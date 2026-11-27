@@ -64,6 +64,7 @@
    },
    "card": "Inkling-2-Mini-NVFP4-MXFP8-loom",
    "preset": "chat",
+   "reasoning_effort": "low",
    "device": "amdgpu://",
    "args": [
     "--pool_backing=fixed"

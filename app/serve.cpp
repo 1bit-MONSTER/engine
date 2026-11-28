@@ -137,6 +137,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sys/klog.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -158,6 +159,31 @@ extern char** environ;
 namespace onebit {
 
 namespace {
+
+// engine#3626: the kernel log, for "was the GPU reset?" when a backend stalls. klogctl needs CAP_SYSLOG under
+// dmesg_restrict=1, which serve has under lemond (root) on the appliance; anywhere else it returns "" and the stall
+// is reported as before.
+std::string kernel_log_text() {
+#if defined(__linux__)
+    const int n = ::klogctl(10 /* SYSLOG_ACTION_SIZE_BUFFER */, nullptr, 0);
+    if (n <= 0) return "";
+    std::string buf(size_t(n), '\0');
+    const int r = ::klogctl(3 /* SYSLOG_ACTION_READ_ALL */, buf.data(), n);
+    if (r <= 0) return "";
+    buf.resize(size_t(r));
+    return buf;
+#else
+    return "";
+#endif
+}
+double boot_seconds() {   // the kernel log's clock
+    double up = 0;
+    if (FILE* f = std::fopen("/proc/uptime", "r")) {
+        if (std::fscanf(f, "%lf", &up) != 1) up = 0;
+        std::fclose(f);
+    }
+    return up;
+}
 
 using json = nlohmann::json;
 namespace fs = std::filesystem;
@@ -3110,6 +3136,7 @@ int serve_child(const Options& given) {
     // warmup graph is scheduled before any request).
     std::atomic<long> placement_worst{-1};
     ProgressWatch watch(o.watchdog);
+    const double serve_boot0 = boot_seconds();   // engine#3626: a GPU reset logged after this took our backend's queues
     ServeMetrics metrics(device);   // GET /metrics (app/serve_metrics.h)
     Lifecycle lifecycle(id);
     std::mutex wedged_mu;
@@ -3124,7 +3151,7 @@ int serve_child(const Options& given) {
         metrics.backend_line(line);
         if (device_lost_line(line)) {
             std::lock_guard<std::mutex> lock(wedged_mu);
-            if (wedged.empty()) wedged = "the backend lost its GPU: " + line.substr(0, 200);
+            if (wedged.empty()) wedged = "GPU reset: device lost - the backend lost its GPU: " + line.substr(0, 200);
         }
         const auto report = metrics.placement();
         // engine #390: the backend's placement report becomes serve's own line at load.
@@ -3675,6 +3702,10 @@ int serve_child(const Options& given) {
             std::fprintf(stderr, "1bit serve: watchdog: %s (%s backend, pid %d); killing it and exiting so it is "
                                  "started again\n", why.c_str(), device.c_str(), bad ? bad->pid() : -1);
         } else {
+            // engine#3626: a backend whose queues a GPU reset took may hang instead of saying so; the kernel log does
+            if (const std::string reset = gpu_reset_in_klog(kernel_log_text(), serve_boot0); !reset.empty())
+                std::fprintf(stderr, "1bit serve: watchdog: GPU reset: device lost - the kernel log says, after this serve "
+                                     "started: %s\n", reset.substr(0, 200).c_str());
             std::fprintf(stderr, "1bit serve: watchdog: %s on the %s backend (port %d, pid %d) made no progress for %.0f s "
                                  "(limit %.0f s; %llu bytes received in %.0f s); killing it and exiting so Lemonade reloads it\n",
                          stall.what.c_str(), device.c_str(), stall.port, bad ? bad->pid() : -1, stall.idle, stall.limit,

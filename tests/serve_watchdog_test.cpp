@@ -64,6 +64,30 @@ int main() {
     expect_line(true, "vk::Device::waitForFences: ErrorDeviceLost");
     expect_line(false, "npu runtime: invalid call (code 614): state 8, run 0 of 28");
     expect_line(false, "");
+    // engine#3626: loom-serve (IREE) after a MODE2 reset, verbatim from strixhalo 2026-11-28 16:27Z
+    expect_line(true, "IREE HAL device event: driver_failure status=DATA_LOSS(15) source=device message=\"gpu.event_wait\"");
+    // not on a bare word: a checksum or a parser message that says DATA_LOSS, or an event that is not a failure
+    expect_line(false, "gguf: DATA_LOSS in a tensor checksum");
+    expect_line(false, "IREE HAL device event: driver_failure status=UNAVAILABLE(14)");
+
+    // engine#3626: the kernel log's reset line, at or after serve's start on the boot clock
+    const std::string klog =
+        "<6>[ 100.000000] amdgpu 0000:c5:00.0: amdgpu: GPU reset begin! Source: 3\n"           // before serve started
+        "<3>[ 250.500000] amdgpu 0000:c5:00.0: [gfxhub] page fault (src_id:0 ring:24 vmid:8)\n"
+        "<3>[ 252.000000] amdgpu 0000:c5:00.0: amdgpu: MES failed to respond to msg=REMOVE_QUEUE\n"
+        "<4>[ 252.100000] amdgpu 0000:c5:00.0: amdgpu: GPU reset begin! Source: 3\n";
+    auto expect_reset = [&](double since, const std::string& want_sub) {
+        const std::string got = onebit::gpu_reset_in_klog(klog, since);
+        const bool ok = want_sub.empty() ? got.empty() : got.find(want_sub) != std::string::npos;
+        if (!ok) { ++failures; std::printf("FAIL gpu_reset_in_klog(since %.1f) -> [%s], want [%s]\n", since, got.c_str(), want_sub.c_str()); }
+    };
+    expect_reset(200.0, "MES failed to respond");   // the first such line after the start
+    expect_reset(50.0, "[ 100.000000]");           // an earlier start sees the earlier reset first
+    expect_reset(300.0, "");                        // nothing after 300 s
+    expect_reset(0.0, "[ 100.000000]");
+    if (!onebit::gpu_reset_in_klog("", 0).empty() || !onebit::gpu_reset_in_klog("no brackets GPU reset begin\n", 0).empty()) {
+        ++failures; std::printf("FAIL gpu_reset_in_klog on an empty / unstamped log\n");
+    }
 
     if (failures) {
         std::printf("%d failure(s)\n", failures);

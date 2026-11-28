@@ -25,6 +25,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -42,10 +43,38 @@ namespace onebit {
 // MODE2 reset ggml-hrx logs "DATA_LOSS; AMDGPU hardware exception" and llama-server returns HTTP 500
 // "Compute error" for good). Serve treats such a line like a wedged backend: kill it, exit non-zero,
 // and let systemd or Lemonade start it again on a working device.
+// engine#3626: loom-serve (the Loom route, IREE) says it with a HAL device event, verbatim from strixhalo 2026-11-28
+// 16:27Z after a page fault -> MES REMOVE_QUEUE timeout -> MODE2 reset:
+//   IREE HAL device event: driver_failure status=DATA_LOSS(15) ... message="gpu.event_wait"
+// The match is IREE's event name plus its status, never a bare DATA_LOSS (a checksum message could carry that word).
 inline bool device_lost_line(const std::string& line) {
     for (const char* mark : {"AMDGPU hardware exception", "ErrorDeviceLost", "VK_ERROR_DEVICE_LOST"})
         if (line.find(mark) != std::string::npos) return true;
+    if (line.find("driver_failure") != std::string::npos && line.find("status=DATA_LOSS") != std::string::npos) return true;
     return false;
+}
+
+// engine#3626: the first line of the kernel log (dmesg's "[<seconds since boot>] <message>" lines) at or after
+// `since_boot` that says the GPU was reset or its scheduler hung, or "" for none. A backend whose queues a MODE2 reset
+// took can hang instead of printing a device-lost line; when the progress watchdog then fires, this line lets serve say
+// "GPU reset: device lost" rather than "made no progress".
+inline std::string gpu_reset_in_klog(const std::string& klog, double since_boot) {
+    size_t pos = 0;
+    while (pos < klog.size()) {
+        size_t end = klog.find('\n', pos);
+        if (end == std::string::npos) end = klog.size();
+        const std::string line = klog.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t lb = line.find('['), rb = line.find(']');
+        if (lb == std::string::npos || rb == std::string::npos || rb < lb) continue;
+        char* stop = nullptr;
+        const std::string ts = line.substr(lb + 1, rb - lb - 1);
+        const double t = std::strtod(ts.c_str(), &stop);
+        if (stop == ts.c_str() || t < since_boot) continue;
+        if (line.find("GPU reset begin") != std::string::npos || line.find("MES failed to respond") != std::string::npos)
+            return line;
+    }
+    return "";
 }
 
 // A request the in-process NPU path ended with a failed runlist: npu/lane.cpp waits on a runlist, whose

@@ -32,6 +32,9 @@
 #      one (2026-11-28 21:03Z: a normal end only logged one, and it pinned the box for 28 min)
 #  12. a holder killed mid-ticket: the next waiter sees no holder alive but the lock held, reaps the leftovers and runs
 #  13. a LIVE holder's daemon is never a waiter's to reap (it may be serving the holder's job); the holder's end reaps it
+#  14. split devices: an NPU ticket's end reaps only NPU-lock leftovers, so the GPU ticket's live daemon survives it
+#  15. a leftover that is (under) a system service (a pidfile names it) is not killed: one loud SERVICE line instead
+#  16. a leftover KILL cannot end (a D-state process; stubbed) is KILLed once, then ONE loud STUCK line, not retried
 set -uo pipefail
 BH=${1:?usage: box_hold_lanes_test.sh <box-hold>}
 T=$(mktemp -d) || exit 1
@@ -172,12 +175,40 @@ jp=$(cat "$T/job.pid" 2> /dev/null); [ -n "$jp" ] && { pkill -P "$jp" 2> /dev/nu
 
 # 13. a LIVE holder's daemon is not a waiter's to reap: the waiter waits for the holder's end, which reaps it
 reset; : > "$T/locks/box-hold.log"
-BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-live sh "$BH" gpu sh -c 'setsid sleep 30 & echo $! > '"$T"'/d.pid; sleep 5' & pl=$!; sleep 0.6
+BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-live sh "$BH" gpu sh -c '( setsid sleep 30 & echo $! > '"$T"'/d.pid ); sleep 5' & pl=$!; sleep 0.6   # ( ): re-parented to init at once, as a daemon is
 dp=$(cat "$T/d.pid" 2> /dev/null)
 BOX_HOLD_WHO=cl-wait sh "$BH" gpu sh -c "$(job W 0.1)" & pw=$!; sleep 3.5
 kill -0 "$dp" 2> /dev/null && ! grep -q "no holder alive" "$T/locks/box-hold.log" && ok "a live holder's daemon is left alone by the waiters during the ticket" || bad "live holder's daemon reaped mid-ticket [$(cat "$T/locks/box-hold.log")]"
 wait "$pl"; wait "$pw"
 gone "$dp" && grep -q "cl-live: ended: 1 leftover" "$T/locks/box-hold.log" && grep -qx W "$T/order" && ok "  ... and the holder's own end reaped it; the waiter then ran" || bad "end reap of a live holder's daemon [$(cat "$T/locks/box-hold.log")]"
+
+# 14. split: the other device's ticket end
+reset; : > "$T/locks/box-hold.log"; touch "$T/split"; export BOX_HOLD_SPLIT_FILE=$T/split
+BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-g sh "$BH" gpu sh -c '( setsid sleep 30 & echo $! > '"$T"'/g.pid ); sleep 3' & pg=$!; sleep 0.6   # a daemon (init's) of a live GPU ticket
+BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-n sh "$BH" npu sh -c 'sleep 0.3'
+gd=$(cat "$T/g.pid" 2> /dev/null)
+kill -0 "$gd" 2> /dev/null && ok "split: an NPU ticket's end left the GPU ticket's live daemon alone" || bad "split: the NPU ticket's end killed the GPU ticket's daemon [$(cat "$T/locks/box-hold.log")]"
+wait "$pg"; gone "$gd" && ok "  ... the GPU ticket's own end reaped it" || bad "GPU end did not reap its daemon"
+export BOX_HOLD_SPLIT_FILE=$T/no-split; rm -f "$T/split"
+
+# 15. a service's process is not killed
+reset; : > "$T/locks/box-hold.log"; mkdir -p "$T/run"
+BOX_HOLD_PIDFILES="$T/run/*.pid" BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-svc sh "$BH" gpu sh -c 'setsid sleep 30 & echo $! > '"$T"'/run/fakesvc.pid; sleep 0.2' 2> "$T/e15"
+sp=$(cat "$T/run/fakesvc.pid" 2> /dev/null)
+kill -0 "$sp" 2> /dev/null && grep -q "SERVICE $T/run/fakesvc.pid (pid $sp) holds the box lock" "$T/locks/box-hold.log" && grep -q "restart it outside box-hold" "$T/e15" \
+  && ok "a service's leftover is not killed: one loud SERVICE line (log + stderr)" || bad "service leftover: alive? $(kill -0 "$sp" 2>/dev/null && echo yes) [$(cat "$T/locks/box-hold.log")]"
+kill "$sp" 2> /dev/null; rm -f "$T/run/fakesvc.pid"
+
+# 16. an unkillable leftover: KILLed once, then one STUCK line
+reset; : > "$T/locks/box-hold.log"; rm -f "$T/locks/box-reaped"
+export BOX_HOLD_TEST_KILL=true BOX_HOLD_STUCK_S=1 BOX_HOLD_REAP_GRACE_S=0
+BOX_HOLD_WHO=cl-stuck sh "$BH" gpu sh -c 'setsid sleep 30 & echo $! > '"$T"'/s.pid; sleep 0.2'
+up=$(cat "$T/s.pid" 2> /dev/null); sleep 1.2
+BOX_HOLD_WHO=cl-next3 sh "$BH" gpu true 2> "$T/e16"; BOX_HOLD_WHO=cl-next4 sh "$BH" gpu true 2>> "$T/e16"
+[ "$(grep -c "still alive after KILL" "$T/locks/box-hold.log")" = 1 ] && [ "$(grep -c "STUCK: the box lock is held by $up(sleep, state" "$T/locks/box-hold.log")" = 1 ] \
+  && grep -q "needs a driver reset or a reboot" "$T/e16" && [ "$(grep -c "TERM, then KILL" "$T/locks/box-hold.log")" = 1 ] \
+  && ok "an unkillable leftover: signalled once, then ONE STUCK line naming its state (not retried every end)" || bad "stuck: [$(cat "$T/locks/box-hold.log")]"
+unset BOX_HOLD_TEST_KILL BOX_HOLD_STUCK_S BOX_HOLD_REAP_GRACE_S; kill "$up" 2> /dev/null
 
 [ "$fail" = 0 ] && echo "box_hold_lanes: PASS" || echo "box_hold_lanes: FAIL"
 exit "$fail"

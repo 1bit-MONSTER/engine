@@ -159,10 +159,17 @@ BOX_HOLD_WAIT_S=${HW_GATE_BOX_HOLD_WAIT:-10800}
 # new one taken (at the back of the CI class). Each step runs under `timeout` for the time left on its ticket, so it
 # cannot outlive the lock. The estimate is max(HW_GATE_STEP_EST_S, the longest step this run has measured).
 HELD_PID="" HELD_T0=0 HELD_DIR="" HELD_MAX_STEP=0
+# engine#3626 follow-up: the boot-clock span of each held ticket, so the kernel-gpu-faults row counts only faults inside the
+# gate's own tickets. Outside them (the wait for the first ticket, a release before a step that does not fit, before
+# the memory retry or the NPU phase) other lanes' jobs hold the GPU, and their page faults are not this gate's.
+HELD_UP0=""
+up_now() { cut -d' ' -f1 /proc/uptime 2> /dev/null || echo 0; }
 HOLD_S=${HW_GATE_HOLD_SECONDS:-$(( ${HW_GATE_HOLD_MINUTES:-45} * 60 ))}
 HOLD_MARGIN_S=${HW_GATE_HOLD_MARGIN_S:-60}
 hold_release() {
     [ -n "$HELD_PID" ] || return 0
+    if [ -n "$HELD_UP0" ] && [ -n "${OUT:-}" ]; then echo "$HELD_UP0 $(up_now)" >> "$OUT/.held-windows"; fi
+    HELD_UP0=""
     rm -f "$HELD_DIR/keep"
     wait "$HELD_PID" 2> /dev/null
     HELD_PID="" HELD_T0=0
@@ -186,6 +193,7 @@ hold_acquire() {   # -> 0 held, 4 the lock never came round (box-hold's code), o
         sleep 1
     done
     HELD_T0=$(date +%s)
+    HELD_UP0=$(up_now)
     return 0
 }
 # hold_for <estimate s>: make sure a ticket is held with room for a step of that length; sets HOLD_BUDGET to the seconds
@@ -482,11 +490,21 @@ klog_since() {   # lines logged at or after the gate's start (boot clock), from 
   kernel_log | awk -v s="$START_UP" 'match($0, /\[ *[0-9]+\.[0-9]+\]/) { t = substr($0, RSTART + 1, RLENGTH - 2) + 0; if (t >= s + 0) print }'
 }
 ring_timeouts() { klog_since | grep -c "ring .*timeout" || true; }
+# the lines of klog_since this gate answers for (engine#3626 follow-up): with held box-hold tickets (BOX_HOLD set), only
+# lines inside a held ticket's span (the closed ones in $OUT/.held-windows plus the one held now); without box-hold, or
+# inside an outer ticket (BOX_HOLD_OUTER), the whole run is the gate's.
+klog_counted() {
+  if [ -z "$BOX_HOLD" ]; then klog_since; return; fi
+  local w=$OUT/.windows-now
+  { cat "$OUT/.held-windows" 2> /dev/null; [ -n "$HELD_UP0" ] && echo "$HELD_UP0 $(up_now)"; } > "$w"
+  klog_since | awk -v W="$w" 'BEGIN { n = 0; while ((getline l < W) > 0) { split(l, x, " "); a[n] = x[1] + 0; b[n] = x[2] + 0; n++ } }
+    match($0, /\[ *[0-9]+\.[0-9]+\]/) { t = substr($0, RSTART + 1, RLENGTH - 2) + 0; for (i = 0; i < n; i++) if (t >= a[i] && t <= b[i]) { print; next } }'
+}
 # A GPU page fault takes the whole GPU down on this hardware (engine#3626: gfxhub fault -> MES REMOVE_QUEUE timeout ->
 # MODE2 reset of every process's queues), so ANY page-fault line during the run fails the gate. The MES and reset lines
 # are counted too, for the detail.
 GPU_FAULT_RE='\[gfxhub\] page fault'
-gpu_faults() { klog_since | grep -c "$GPU_FAULT_RE" || true; }
+gpu_faults() { klog_counted | grep -c "$GPU_FAULT_RE" || true; }
 
 coder_busy_from_json() {  # stdin: the /slots body. prints the busy count, or -1 when it cannot be read
   python3 -c 'import json,sys
@@ -1144,14 +1162,18 @@ for _ph in $(printf '%s' "$PHASES" | tr ',' ' '); do
 done
 # the kernel log over the whole run (engine#3626): any GPU page fault fails the gate
 if kernel_log > /dev/null; then
-  _kl=$(klog_since)
+  _kl=$(klog_counted); _klall=$(klog_since)
   _pf=$(printf '%s\n' "$_kl" | grep -c "$GPU_FAULT_RE")
+  _out=$(( $(printf '%s\n' "$_klall" | grep -c "$GPU_FAULT_RE") - _pf ))
+  _outnote=""; [ "$_out" -gt 0 ] && _outnote="; $_out more outside this gate's box-hold tickets (other jobs held the GPU), not counted"
+  # the process amdgpu names on the line after the first fault ("Process <comm> pid <n> thread ...")
+  _proc=$(printf '%s\n' "$_kl" | grep -A3 -m1 "$GPU_FAULT_RE" | grep -m1 -oE "Process [^ ]+ pid [0-9]+")
   _mes=$(printf '%s\n' "$_kl" | grep -c "MES failed to respond")
   _rst=$(printf '%s\n' "$_kl" | grep -c "GPU reset begin")
   if [ "$_pf" != 0 ]; then
-    result kernel-gpu-faults FAIL 0 "$_pf GPU page fault line(s), $_mes MES timeout(s), $_rst GPU reset(s) in the kernel log during the run; first: $(printf '%s\n' "$_kl" | grep -m1 "$GPU_FAULT_RE" | cut -c1-160)"
+    result kernel-gpu-faults FAIL 0 "$_pf GPU page fault line(s), $_mes MES timeout(s), $_rst GPU reset(s) in the kernel log during the run${_proc:+ ($_proc)}; first: $(printf '%s\n' "$_kl" | grep -m1 "$GPU_FAULT_RE" | cut -c1-160)$_outnote"
   else
-    result kernel-gpu-faults PASS 0 "no GPU page fault in the kernel log during the run ($_mes MES timeout(s), $_rst GPU reset(s))"
+    result kernel-gpu-faults PASS 0 "no GPU page fault in the kernel log during the run ($_mes MES timeout(s), $_rst GPU reset(s))$_outnote"
   fi
 else
   result kernel-gpu-faults SKIP 0 "the kernel log could not be read (dmesg, sudo -n dmesg, journalctl -k): GPU page faults were not checked"

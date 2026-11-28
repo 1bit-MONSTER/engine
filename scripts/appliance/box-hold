@@ -339,6 +339,77 @@ exec 8>$D/box-gpu.lock || { echo "box-hold: cannot open $D/box-gpu.lock" >&2; ex
 exec 9>"$D/box-npu.lock" || { echo "box-hold: cannot open $D/box-npu.lock" >&2; exit 3; }   # no 2>/dev/null here: on a bare exec it would silence stderr for the rest of the script
 # The head TRIES the locks (flock -n) and looks at the queue again between tries, instead of blocking in flock: a head
 # blocked in `flock -w` never sees a CI ticket that arrives behind it, so the CI class could not be served next.
+# ---- leftovers (review cl-flm on #3600; hardened 2026-11-28 21:31Z): a process the ticket started that outlives it and
+# still has a box lock file open keeps the LOCK (the descriptors 8/9 it inherited), and the queue stalls behind it.
+# Measured: cl-lemsync #3549 t8 ended normally at 21:03:11Z; the llama-server it had started (via a Lemonade of its own,
+# root, re-parented to init) held both locks until it was killed at 21:31Z, with 9 release tickets waiting.
+# A leftover = a process with a box lock file open that descends from NO live box-hold (holder or waiter) - so a running
+# holder's job, an older copy's included, is never one - nor from this process. Root's processes are seen and signalled
+# through `sudo -n` when this one is not root (the appliance's accounts have it); without it they are only logged.
+SUDO=""; [ "$(id -u)" = 0 ] || { sudo -n true 2>/dev/null && SUDO="sudo -n"; }
+# a box-hold invocation, by its ARGUMENTS, not its file name (a test copy, an older copy or a renamed one is one too):
+# <a shell> <a script> gpu|npu|both ... (measured: matching the name "box-hold" took a copy named box-hold-reap's
+# waiters for leftovers and killed them)
+is_boxhold() {   # <pid>
+    tr '\0' '\n' < "/proc/$1/cmdline" 2> /dev/null | awk 'NR == 1 { sh = ($0 ~ /(^|\/)(ba|da)?sh$/) } NR == 2 { scr = ($0 !~ /^-/) }
+        NR == 3 { dev = ($0 == "gpu" || $0 == "npu" || $0 == "both") } END { exit !(sh && scr && dev) }'
+}
+leftovers() {   # one find over the fd links (by name), then an inode check of each candidate (a /proc walk took 1-2 s)
+    _b=${D##*/}
+    _w=$(ls "$Q" 2>/dev/null | sed -n 's/^[^.]*\.\([0-9]*\)\..*/\1/p')   # the waiters (their own pids)
+    $SUDO find /proc/[0-9]*/fd -maxdepth 1 \( -lname "*/$_b/box-gpu.lock" -o -lname "*/$_b/box-npu.lock" \) 2>/dev/null |
+    while read -r _fd; do
+        $SUDO test "$_fd" -ef "$D/box-gpu.lock" || $SUDO test "$_fd" -ef "$D/box-npu.lock" || continue
+        _pid=${_fd#/proc/}; _pid=${_pid%%/*}
+        # a leftover only when the walk REACHES init (pid 1): a walk that breaks because a parent exited mid-walk (a
+        # waiter's poll subshell finishing) proves nothing, and counting it TERMed a waiter's helper (measured on the box)
+        _a=$_pid _n=0 _skip=0
+        while [ -n "$_a" ] && [ "$_a" -gt 1 ] && [ $_n -lt 16 ]; do
+            if [ "$_a" = $$ ] || printf '%s\n' "$_w" | grep -qx "$_a" || is_boxhold "$_a"; then _skip=1; break; fi
+            _a=$(sed 's/.*) //' "/proc/$_a/stat" 2>/dev/null | cut -d' ' -f2); _n=$((_n + 1))
+        done
+        [ $_skip = 1 ] || [ "${_a:-}" != 1 ] || echo "$_pid"
+    done | sort -u
+}
+reap_leftovers() {   # <why>: TERM, then KILL, every leftover; logged
+    _left=$(exec 8>&- 9>&-; leftovers)   # the subshell inherits 8/9: closed, so it does not count itself
+    [ -n "$_left" ] || return 0
+    focus_log "$1: $(echo $_left | wc -w) leftover process(es) hold the box lock: TERM, then KILL:" $_left
+    $SUDO kill -TERM $_left 2>/dev/null; sleep "${BOX_HOLD_REAP_GRACE_S:-5}"
+    _left=$(exec 8>&- 9>&-; leftovers)
+    if [ -n "$_left" ]; then
+        $SUDO kill -KILL $_left 2>/dev/null; sleep 1
+        _left=$(exec 8>&- 9>&-; leftovers)
+        [ -n "$_left" ] && focus_log "$1: leftover(s) still alive after KILL (another user's, and no sudo?):" $_left
+    fi
+    return 0
+}
+# Is a holder alive? Any live `box-hold gpu|npu|both` shell, of ANY copy, with no ticket in the queue (a granted ticket
+# has left it) is one - except this process and its own children, and one that names another BOX_HOLD_DIR (read from its
+# environment when we may). Not /proc/locks: box-hold takes the flock with the flock(1) command on an inherited
+# descriptor, so the locker /proc/locks names is always a finished process. A ticket still being submitted (no ticket file
+# yet) counts as a holder too: that only delays a reap, never causes one.
+holder_alive() {
+    _qp=$(ls "$Q" 2>/dev/null | sed -n 's/^[^.]*\.\([0-9]*\)\..*/\1/p')
+    # candidates in one ps pass (argv shaped like <shell> <script> gpu|npu|both), then the exact checks on those only
+    for _hp in $(ps -eo pid=,args= 2>/dev/null | awk '$2 ~ /(^|\/)(ba|da)?sh$/ && $3 !~ /^-/ && $4 ~ /^(gpu|npu|both)$/ { print $1 }'); do
+        [ "$_hp" = $$ ] && continue
+        printf '%s\n' "$_qp" | grep -qx "$_hp" && continue                                   # a waiter
+        [ "$(sed 's/.*) //' "/proc/$_hp/stat" 2> /dev/null | cut -d' ' -f2)" = $$ ] && continue   # my own child
+        is_boxhold "$_hp" || continue
+        # its queue: BOX_HOLD_DIR from its environment, read directly or (root's) through sudo -n; unreadable = counts
+        # (tr INSIDE the substitution: $( ) drops NUL bytes, which would run the entries together; a live process's
+        # environment is never empty, so "" = unreadable)
+        _env=$( { tr '\0' '\n' < "/proc/$_hp/environ"; } 2>/dev/null )
+        [ -z "$_env" ] && [ -n "$SUDO" ] && _env=$($SUDO cat "/proc/$_hp/environ" 2>/dev/null | tr '\0' '\n')
+        if [ -n "$_env" ]; then
+            _hd=$(printf '%s\n' "$_env" | sed -n 's/^BOX_HOLD_DIR=//p')
+            [ "${_hd:-/tmp/box-locks}" = "$D" ] || continue     # another queue's (a test's)
+        fi
+        return 0
+    done
+    return 1
+}
 pick_head() {   # the head of one focus (ctx set) -> $head
     update_focus
     _last=$(cat "$D/box-last$FX" 2>/dev/null)
@@ -402,6 +473,15 @@ while :; do
             fi
         fi
     fi
+    # the head, blocked, every ~5 polls: NO holder alive (of any copy) but processes still hold a box lock file = leftovers
+    # of a finished or killed holder (2026-11-28 21:03Z). Three checks in a row, then reap them. While a holder lives, its
+    # daemons are its business (t8's llama-server was serving t8): only the holder's own end reaps them.
+    if [ "$head" = "$me" ] || [ "${hg:-}" = "$me" ] || [ "${hn:-}" = "$me" ]; then
+        if [ $((_si % 5)) = 0 ]; then
+            if ! holder_alive && [ -n "$(exec 8>&- 9>&-; leftovers)" ]; then _stale=$(( ${_stale:-0} + 1 )); else _stale=0; fi
+            if [ "${_stale:-0}" -ge 3 ]; then reap_leftovers "${BOX_HOLD_WHO:-$(id -un)} (head): no holder alive, the lock is held by leftovers"; _stale=0; fi
+        fi
+    fi
     if [ "$w" -gt 0 ] && [ $(( $(date +%s) - t0 )) -ge "$w" ]; then   # 0 = no expiry
         if [ "$head" = "$me" ]; then
             echo "box-hold: gpu busy: $(cat $D/box-gpu.who 2>/dev/null)" >&2
@@ -439,33 +519,6 @@ rc=$?
 # and the queue's waiters (they hold the files open to poll) that still has a lock file open is this ticket's leftover:
 # logged at a normal end; at the deadline (rc 124) sent TERM, then KILL. Processes of another uid (sudo) cannot be
 # read or signalled here; the log says so when the lock stays held.
-leftovers() {   # one find over the fd links (by name), then an inode check of each candidate: a full /proc walk took ~1-2 s on the box
-    _w=$(ls "$Q" 2>/dev/null | sed -n 's/^[^.]*\.\([0-9]*\)\..*/\1/p')
-    _b=${D##*/}
-    find /proc/[0-9]*/fd -maxdepth 1 \( -lname "*/$_b/box-gpu.lock" -o -lname "*/$_b/box-npu.lock" \) 2>/dev/null |
-    while read -r _fd; do
-        [ "$_fd" -ef "$D/box-gpu.lock" ] || [ "$_fd" -ef "$D/box-npu.lock" ] || continue
-        _pid=${_fd#/proc/}; _pid=${_pid%%/*}
-        # a waiter's own children (its `sleep`, its scan subshells) inherit the descriptors too: anything below a waiter or
-        # below this box-hold is not a leftover (a leftover has been re-parented away from us; measured on the box: 17
-        # waiters' `sleep 2`)
-        _a=$_pid _n=0 _skip=0
-        while [ -n "$_a" ] && [ "$_a" -gt 1 ] && [ $_n -lt 12 ]; do
-            if [ "$_a" = $$ ] || printf '%s\n' "$_w" | grep -qx "$_a"; then _skip=1; break; fi
-            _a=$(sed 's/.*) //' "/proc/$_a/stat" 2>/dev/null | cut -d' ' -f2); _n=$((_n + 1))
-        done
-        [ $_skip = 1 ] || echo "$_pid"
-    done | sort -u
-}
-_left=$(exec 8>&- 9>&-; leftovers)   # the subshell inherits 8/9: closed, so it does not count itself
-if [ -n "$_left" ]; then
-    if [ "$rc" = 124 ]; then
-        focus_log "${BOX_HOLD_WHO}: deadline: $(echo $_left | wc -w) leftover process(es) hold the box lock: TERM, then KILL:" $_left
-        kill -TERM $_left 2>/dev/null; sleep "${BOX_HOLD_REAP_GRACE_S:-5}"
-        _left=$(exec 8>&- 9>&-; leftovers); [ -n "$_left" ] && kill -KILL $_left 2>/dev/null
-    else
-        focus_log "${BOX_HOLD_WHO}: ended with $(echo $_left | wc -w) leftover process(es) holding the box lock (left running):" $_left
-    fi
-fi
+reap_leftovers "${BOX_HOLD_WHO:-$(id -un)}: ended"   # every ticket end (2026-11-28 21:03Z: a normal end only LOGGED one, and it pinned the box)
 for _c in $(held_ctx); do ctx $_c; if [ "$pfx" = 1- ]; then : > "$D/box-running$FX" 2>/dev/null; touch_focus "$mylane"; fi; done   # its grace starts now (truncate: another user may own the file)
 exit $rc

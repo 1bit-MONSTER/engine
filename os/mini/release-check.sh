@@ -1317,14 +1317,14 @@ loom_routes_verdict() {
     awk '
         { n++; id = $1; card = $2; gguf = $3; plan = $4; for (i = 5; i <= NF; i++) plan = plan " " $i
           if (card != "ok") { nc++; mc = mc (mc == "" ? "" : ", ") id " (" substr(card, 9) ")" }
-          if (gguf != "-") { ng++; if (plan == "loom") nl++; else { nf++; mf = mf (mf == "" ? "" : "; ") id ": " plan } } }
+          if (gguf != "-") { ng++; if (plan ~ /^loom($|\+)/) { nl++; if (plan != "loom") np++ } else { nf++; mf = mf (mf == "" ? "" : "; ") id ": " plan } } }
         END {
             if (nc > 0 || nf > 0) {
                 printf "FAIL"
                 if (nc > 0) printf " %d of %d Loom route(s) have no usable card, so their models serve on the llama.cpp fallback: %s.", nc, n, mc
                 if (nf > 0) printf " %d downloaded route model(s) did not plan loom-serve: %s", nf, mf
                 exit }
-            if (nl > 0) { printf "PASS all %d Loom routes have their card; %d downloaded route model(s) plan loom-serve (1bit serve --print-backend rc 5, route matched by sha256)", n, nl; exit }
+            if (nl > 0) { printf "PASS all %d Loom routes have their card; %d downloaded route model(s) plan loom-serve (1bit serve --print-backend rc 5, route matched by sha256)%s", n, nl, (np > 0 ? sprintf("; %d without its vision projector (text only)", np) : ""); exit }
             printf "SKIP all %d Loom routes have their card, but no route model is downloaded, so no plan was proved", n }' "$1"
 }
 
@@ -1353,8 +1353,14 @@ for r in json.load(open(sys.argv[1]))["routes"]:
             # the plan is not the load: every weight the card's model.json names is a link under the card (1bit-loom-cards,
             # repointed by serve at the match) - a dangling one (a companion's MXFP8 experts, an mmproj, a drafter not
             # pulled) means loom-serve would fail to load it (reviews cl-nvfp4, cl-hf)
-            _dl=$(find -L "$2/$_c" -type l 2> /dev/null | sed "s|^$2/$_c/||" | head -3 | tr '\n' ' ')
-            if [ -n "$_dl" ]; then _p="missing-weights:${_dl% }"; else _p=loom; fi
+            # A missing VISION PROJECTOR is not a load failure: text loads and answers without it (measured 28 Nov on
+            # loom-serve 0.3.0: Qwen3.5-4B's card with its mmproj-F16.gguf link dangling took the route and answered
+            # 17*23 = 391, engine#3618), and the onebit catalogue entries pull no projector. It is reported, not failed.
+            _dl=$(find -L "$2/$_c" -type l 2> /dev/null | sed "s|^$2/$_c/||" | grep -v 'mmproj' | head -3 | tr '\n' ' ')
+            _dp=$(find -L "$2/$_c" -type l 2> /dev/null | sed "s|^$2/$_c/||" | grep 'mmproj' | head -2 | tr '\n' ' ')
+            if [ -n "$_dl" ]; then _p="missing-weights:${_dl% }"
+            elif [ -n "$_dp" ]; then _p="loom+no-projector:${_dp% }"
+            else _p=loom; fi
         elif _w=$(grep -m1 -o "loom route $_id [^:]*, but [^:]*" "$7.err"); then _p="fallback:${_w#*, but }"
         else _p="rc$_rc:$(tail -n 1 "$7.err" | cut -c1-100)"; fi
         printf '%s %s %s %s\n' "$_id" "$_cs" "$_g" "$_p" >> "$7"
@@ -1662,7 +1668,9 @@ if [ "${1:-}" = --self-test ]; then
     echo "-- noparser" > "$_lrt"; check FAIL "$(loom_routes_verdict "$_lrt")"
     echo "-- notable /opt/1bit-package/1bit/config/loom-routes.json" > "$_lrt"; check FAIL "$(loom_routes_verdict "$_lrt")"
     printf 'inkling ok /m/i.gguf missing-weights:parameter/experts.safetensors\n' > "$_lrt"   # planned, a companion missing
-    check FAIL "$(loom_routes_verdict "$_lrt")"; rm -f "$_lrt"
+    check FAIL "$(loom_routes_verdict "$_lrt")"
+    printf 'qwen3.5-4b ok /m/q.gguf loom+no-projector:parameter/mmproj-F16.gguf\n' > "$_lrt"   # text only: not a failure
+    check PASS "$(loom_routes_verdict "$_lrt")"; rm -f "$_lrt"
     if command -v python3 > /dev/null 2>&1 && command -v truncate > /dev/null 2>&1; then   # the scan, on a fake tree
         _ft=$(mktemp -d 2> /dev/null || echo /tmp/1bit-lrs.$$); mkdir -p "$_ft/cards/CardA" "$_ft/hf/hub/x" "$_ft/bin"
         printf '{"routes":[{"id":"ra","card":"CardA","match":{"gguf_size":4096}},{"id":"rb","card":"CardB","match":{"gguf_size":8192}}]}' > "$_ft/r.json"
@@ -1676,7 +1684,11 @@ if [ "${1:-}" = --self-test ]; then
         check "ra ok - -" "$(sed -n 1p "$_ft/out")"
         mkdir -p "$_ft/cards/CardA/parameter"; ln -s "$_ft/nowhere.gguf" "$_ft/cards/CardA/parameter/mmproj.gguf"   # dangling
         loom_routes_scan "$_ft/r.json" "$_ft/cards" /x "$_ft/hf" "$_ft/bin/1bit" 1 "$_ft/out"
-        check "ra ok $_ft/hf/hub/x/a.gguf missing-weights:parameter/mmproj.gguf" "$(sed -n 1p "$_ft/out")"
+        check "ra ok $_ft/hf/hub/x/a.gguf loom+no-projector:parameter/mmproj.gguf" "$(sed -n 1p "$_ft/out")"   # text only
+        check PASS "$(grep '^ra ' "$_ft/out" > "$_ft/ra"; loom_routes_verdict "$_ft/ra")"
+        ln -s "$_ft/nowhere2.gguf" "$_ft/cards/CardA/parameter/drafter.gguf"                                         # a drafter missing
+        loom_routes_scan "$_ft/r.json" "$_ft/cards" /x "$_ft/hf" "$_ft/bin/1bit" 1 "$_ft/out"
+        check "ra ok $_ft/hf/hub/x/a.gguf missing-weights:parameter/drafter.gguf" "$(sed -n 1p "$_ft/out")"
         loom_routes_scan "$_ft/none.json" "$_ft/cards" "$_ft/bin/1bit" "$_ft/hf" "$_ft/bin/1bit" 1 "$_ft/out"   # loom-serve, no table
         check "-- notable" "$(cat "$_ft/out")"
         rm -rf "$_ft"
@@ -2923,6 +2935,12 @@ _lrs=${ONEBIT_LOOM_SERVE:-/opt/1bit-package/loom/loom-serve}
 _lrhf=${HF_HOME:-}; [ -n "$_lrhf" ] || { [ -d /data/lemonade ] && _lrhf=/data/lemonade/huggingface || _lrhf=/var/lib/lemonade/huggingface; }
 _lrb=/opt/1bit-package/1bit/1bit; [ -x "$_lrb" ] || _lrb=$(command -v 1bit 2> /dev/null)
 _lrt=$(mktemp 2> /dev/null || echo /tmp/1bit-loom-routes.$$)
+# --fetch: first fetch the cards' COMPANION weights (drafters, the Inkling card's MXFP8 experts: second repositories a
+# lock names, which Lemonade's catalogue pull does not fetch) for every route whose model is pulled, as 10lemonade's
+# watcher would within 5 minutes - measured 28 Nov on strixhalo: without them 2 downloaded routes report missing weights
+if [ -n "$FETCH" ] && [ -x /usr/local/bin/1bit-loom-companions ] && [ -d /opt/1bit-package/loom-cards ]; then
+    /usr/local/bin/1bit-loom-companions --once /opt/1bit-package/loom-cards "$_lrhf" 2>&1 | sed 's/^/info  loom-route: companions: /' | head -8
+fi
 loom_routes_scan "$_lrj" "$_lrc" "$_lrs" "$_lrhf" "$_lrb" "$_lg" "$_lrt"
 LR=$(loom_routes_verdict "$_lrt")
 sed 's/^/info  loom-route: /' "$_lrt" | cut -c1-200

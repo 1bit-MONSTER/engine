@@ -19,6 +19,9 @@
 #      and a FAIL verdict
 #   2. the same lines logged BEFORE the run (boot clock earlier than the gate's start) are not counted -> PASS row
 #   3. no readable kernel log -> a SKIP row, and the run is not green
+#   4. with box-hold tickets: a fault logged while the gate WAITS for its ticket (another lane holds the GPU) is not
+#      counted -> PASS, with the "outside this gate's box-hold tickets" note (engine#3626 follow-up)
+#   5. with box-hold tickets: a fault logged by the gate's own step, inside its ticket -> FAIL, naming the process
 # No GPU, no model: the zero-cases fixture (a fake --bin, HW_GATE_TOKEN=none) plus HW_GATE_KLOG, a file standing in for
 # the kernel log ("[<seconds since boot>] <message>", as dmesg prints it).
 set -u
@@ -67,6 +70,50 @@ rc=$(gate u "$scratch/no-such-klog"); out=$scratch/u/stdout
 grep -q '| kernel-gpu-faults | SKIP |' "$out" && ! grep -q '## HRX hardware gate: PASS' "$out" \
   && echo "ok   no readable kernel log: SKIP row, and the run is not green" || { echo "FAIL: unreadable kernel log"; fail=1; }
 
-if [ "$fail" != 0 ]; then for d in f b u; do echo "--- $d:"; tail -15 "$scratch/$d/stdout" 2> /dev/null; done; fi
+if [ "$fail" != 0 ]; then for d in f b u w i; do echo "--- $d:"; tail -15 "$scratch/$d/stdout" 2> /dev/null; done; fi
+# 4-5: a stub box-hold that, like a queue wait, lets another job "fault" before it grants the ticket; the stub
+# test-backend-ops of 5 faults inside the step. The fault lines carry the real boot clock, as the kernel's would.
+stamp() { awk '{ printf "[%12.6f]", $1 }' /proc/uptime; }
+cat > "$scratch/box-hold" <<'B'
+#!/bin/sh
+# box-hold stub: <dev> <cmd...>; a fault by "another lane" during the wait, then the ticket
+shift
+awk '{ printf "[%12.6f] amdgpu 0000:c5:00.0: [gfxhub] page fault (src_id:0 ring:24 vmid:8 pasid:77)\n[%12.6f] amdgpu 0000:c5:00.0:  Process other-lane pid 1111 thread x pid 1112\n", $1, $1 }' /proc/uptime >> "$KLOG_FILE"
+sleep 1.2
+exec "$@"
+B
+chmod +x "$scratch/box-hold"
+mkdir -p "$scratch/binf"
+cp "$scratch/bin/"* "$scratch/binf/"
+cat > "$scratch/binf/test-backend-ops" <<'T'
+#!/bin/bash
+# a step that faults inside the gate's own ticket
+awk '{ printf "[%12.6f] amdgpu 0000:c5:00.0: [gfxhub] page fault (src_id:0 ring:24 vmid:8 pasid:65)\n[%12.6f] amdgpu 0000:c5:00.0:  Process loom-serve pid 4242 thread amd-numa-0 pid 4243\n", $1, $1 }' /proc/uptime >> "$KLOG_FILE"
+echo "error: no test case ran (check -b/-o/-p and --test-file): refusing to report a pass"; exit 1
+T
+chmod +x "$scratch/binf/test-backend-ops"
+gate_bh() {   # <run dir> <bin dir>: as gate(), with the stub box-hold and a fresh kernel log
+    mkdir -p "$scratch/$1"; : > "$scratch/$1/klog"
+    env KLOG_FILE="$scratch/$1/klog" HW_GATE_BOX_HOLD="$scratch/box-hold" HW_GATE_BOX_HOLD_WAIT=60 \
+        HW_GATE_MODELS="$scratch" HW_GATE_TOKEN=none HW_GATE_PRIVATE=0 HW_GATE_COOL_C=1000 \
+        HW_GATE_MEM_FLOOR=1 HW_GATE_MEM_RETRIES=0 HW_GATE_THERMAL="$scratch/thermal.sh" \
+        HW_GATE_CODER_URL=http://127.0.0.1:9 HW_GATE_LOCK="$scratch/npu.lock" MEM_GUARD_MEMINFO="$scratch/meminfo" \
+        HW_GATE_KLOG="$scratch/$1/klog" HW_GATE_STORE="$scratch/$1/store" HW_GATE_OUT="$scratch/$1/out" GITHUB_STEP_SUMMARY= \
+        timeout 90 "$root/scripts/hw-gate.sh" --phases ops --bin "$scratch/$2" > "$scratch/$1/stdout" 2>&1
+    echo $?
+}
+
+# 4. a fault while the gate waits for its ticket: another job's, not counted
+rc=$(gate_bh w bin); out=$scratch/w/stdout
+grep -q '| kernel-gpu-faults | PASS | .*1 more outside this gate.s box-hold tickets' "$out" \
+  && echo "ok   a fault while waiting for the ticket is not counted: PASS row, with the outside note" || { echo "FAIL: a fault outside the gate's ticket was counted (or no note)"; fail=1; }
+grep -q 'pasid:77' "$scratch/w/klog" && echo "ok     ... (the stub did log it)" || { echo "FAIL: the stub logged no fault"; fail=1; }
+
+# 5. a fault inside the gate's own ticket: FAIL, naming the process
+rc=$(gate_bh i binf); out=$scratch/i/stdout
+grep -qE '\| kernel-gpu-faults \| FAIL \| [0-9]+ \| 1 GPU page fault line\(s\).*\(Process loom-serve pid 4242\).*1 more outside' "$out" \
+  && echo "ok   a fault inside the ticket: FAIL row naming loom-serve pid 4242 (the queue-wait fault noted, not counted)" || { echo "FAIL: no FAIL row for the in-ticket fault"; fail=1; }
+grep -q '## HRX hardware gate: FAIL' "$out" && echo "ok     ... the verdict is FAIL" || { echo "FAIL: verdict not FAIL"; fail=1; }
+
 [ "$fail" = 0 ] && echo "hw_gate_gpu_faults: PASS" || echo "hw_gate_gpu_faults: FAIL"
 [ "$fail" = 0 ]

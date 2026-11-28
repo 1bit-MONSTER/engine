@@ -85,6 +85,20 @@ int main() {
     expect_reset(50.0, "[ 100.000000]");           // an earlier start sees the earlier reset first
     expect_reset(300.0, "");                        // nothing after 300 s
     expect_reset(0.0, "[ 100.000000]");
+    // engine#3626 follow-up: blame a reset only if it was logged since the backend's last progress (the fixture's reset
+    // is at 252 s). Serve started at 200 s throughout.
+    auto expect_since = [&](double now, double idle, double want) {
+        const double got = onebit::reset_blame_since(now, idle, 200.0);
+        if (got != want) { ++failures; std::printf("FAIL reset_blame_since(now %.0f, idle %.0f) = %.1f, want %.1f\n", now, idle, got, want); }
+    };
+    expect_since(400.0, 120.0, 275.0);   // last progress at 280 s: the window opens 5 s before it
+    expect_since(300.0, 500.0, 200.0);   // idle longer than serve has run: never before serve's start
+    // the reset at 252 s: blamed when the backend stalled after it (last progress 250 s) ...
+    expect_reset(onebit::reset_blame_since(380.0, 130.0, 200.0), "MES failed to respond");
+    // ... not when the backend kept making progress after it (last progress 280 s): another process's reset.
+    // With serve's start as the bound (before this follow-up) the same stall blamed it.
+    expect_reset(onebit::reset_blame_since(400.0, 120.0, 200.0), "");
+    expect_reset(200.0, "MES failed to respond");
     if (!onebit::gpu_reset_in_klog("", 0).empty() || !onebit::gpu_reset_in_klog("no brackets GPU reset begin\n", 0).empty()) {
         ++failures; std::printf("FAIL gpu_reset_in_klog on an empty / unstamped log\n");
     }

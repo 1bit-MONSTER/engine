@@ -3703,9 +3703,12 @@ int serve_child(const Options& given) {
                                  "started again\n", why.c_str(), device.c_str(), bad ? bad->pid() : -1);
         } else {
             // engine#3626: a backend whose queues a GPU reset took may hang instead of saying so; the kernel log does
-            if (const std::string reset = gpu_reset_in_klog(kernel_log_text(), serve_boot0); !reset.empty())
-                std::fprintf(stderr, "1bit serve: watchdog: GPU reset: device lost - the kernel log says, after this serve "
-                                     "started: %s\n", reset.substr(0, 200).c_str());
+            // Only a reset since this backend's last progress (reset_blame_since): a reset that only took another
+            // process's queues, hours earlier, is not why this one stalled.
+            const double since = reset_blame_since(boot_seconds(), stall.idle, serve_boot0);
+            if (const std::string reset = gpu_reset_in_klog(kernel_log_text(), since); !reset.empty())
+                std::fprintf(stderr, "1bit serve: watchdog: GPU reset: device lost - the kernel log says, since this backend's "
+                                     "last progress: %s\n", reset.substr(0, 200).c_str());
             std::fprintf(stderr, "1bit serve: watchdog: %s on the %s backend (port %d, pid %d) made no progress for %.0f s "
                                  "(limit %.0f s; %llu bytes received in %.0f s); killing it and exiting so Lemonade reloads it\n",
                          stall.what.c_str(), device.c_str(), stall.port, bad ? bad->pid() : -1, stall.idle, stall.limit,

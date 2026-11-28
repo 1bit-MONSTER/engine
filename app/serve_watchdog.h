@@ -77,6 +77,16 @@ inline std::string gpu_reset_in_klog(const std::string& klog, double since_boot)
     return "";
 }
 
+// engine#3626 follow-up: the boot-clock time a stall's reset must be logged at or after to be blamed for it. A MODE2
+// reset here takes only the FAULTING process's queues ("GPU reset: queues of 1 process(es) are no longer usable",
+// strixhalo 28 Nov, twice), so a reset logged before this backend's last progress is not why it stalled: the backend
+// kept answering after it. Window start = now - the stall's idle time - a slack (the progress clock is steady_clock,
+// the log's is the boot clock, and the reset line follows the fault by ~2 s), never before serve started.
+inline double reset_blame_since(double now_boot, double idle_s, double serve_boot0, double slack_s = 5.0) {
+    const double since = now_boot - idle_s - slack_s;
+    return since > serve_boot0 ? since : serve_boot0;
+}
+
 // A request the in-process NPU path ended with a failed runlist: npu/lane.cpp waits on a runlist, whose
 // wait() throws when a run did not complete, and the runtime's message names the code (614) and the ERT
 // state (8 = ERT_CMD_STATE_TIMEOUT). The TDR behind it power-cycles the array, and the context the process

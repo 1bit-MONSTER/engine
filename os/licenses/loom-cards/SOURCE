@@ -35,3 +35,17 @@ Card: Qwen3.5-4B-GGUF-loom (1bit-MONSTER), Hugging Face 1bit-MONSTER/Qwen3.5-4B-
           the route's GGUF (Qwen3.5-4B-UD-Q4_K_XL.gguf, sha256 b252c561..., 2912109728 B) and mmproj-F16.gguf.
 License: the card Apache-2.0; programs MIT (Loom Fun contributors), kept here as Qwen3.5-4B-GGUF-loom.LICENSE.
 Not shipped: the weights, the projector and the drafter its lock names.
+
+Cards (engine#3618; tested 28 Nov 2026 on strixhalo, box ticket 0-r-000000000088, the image's loom-serve 0.3.0
+e2c41a72: each card planned the Loom route (1bit serve --print-backend rc 5) and answered "17*23" - 391, except
+Qwen3-4B-Instruct-2507, which answers 401 on loom-serve AND on llama.cpp's CPU path with the same GGUF at temperature 0:
+the model's own answer, not the card's). Built for hrx-loom 0.2.0; they load and serve on 0.3.0. Every file pinned by
+sha256 and size in os/v3/puppy/loom-cards.pin (.gitattributes not carried), checked against the HF tree (sizes + LFS
+sha256); each card's model.json.lock pins its route's GGUF (= config/loom-routes.json).
+  loom-fun/unsloth-Qwen3.8-27B-UD-Q4_K_XL @ 3e43d41d0bfa (21 files)       - MIT (loom-fun; .LICENSE here), stock loom-skills kit
+  loom-fun/unsloth-Qwen3-0.6B-loom @ 564d578f4e48 (14 files)              - MIT (loom-fun; .LICENSE here)
+  loom-fun/unsloth-Qwen3-8B-loom @ 35d393f359b5 (14 files)                - MIT (loom-fun; .LICENSE here)
+  loom-fun/unsloth-Qwen3-4B-Instruct-2507-loom @ d0df214dfcbf (14 files)  - MIT (loom-fun; .LICENSE here)
+  1bit-MONSTER/Qwen2.5-Coder-1.5B-Instruct-GGUF-loom @ 9dd33952bdca (14)  - card Apache-2.0, programs MIT (Loom Fun contributors)
+  1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom @ e29232da99b1 (14)    - card Apache-2.0, programs MIT (Loom Fun contributors)
+Not shipped: the weights and companions their locks name (the 27B's bartowski mmproj, the 8B's AtomicChat DFlash drafter).

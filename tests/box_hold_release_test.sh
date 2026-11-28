@@ -121,7 +121,9 @@ reset
 # marker renamed so it cannot pass for this copy
 sed -e 's#if \[ -n "\$_rel" \]; then if \[ "\$_last" = priority \] || \[ -z "\$_ci" \]; then v6head=\$_rel; else v6head=\$_ci; fi#if [ -n "$_rel" ]; then v6head=${_ci:-$_rel}#' \
     -e 's/box-hold-v8\.1/box-hold-v8-pre-alternation/g' "$BH" > "$T/bh-prealt"
-grep -q 'v6head=${_ci:-$_rel}' "$T/bh-prealt" && sh -n "$T/bh-prealt" || bad "could not derive the pre-alternation copy"
+# the derivation must REMOVE the alternation (the old rule alone proves nothing: the gated copy keeps it as its fallback)
+! grep -q 'then v6head=$_rel; else v6head=$_ci' "$T/bh-prealt" && grep -q 'v6head=${_ci:-$_rel}' "$T/bh-prealt" &&
+    sh -n "$T/bh-prealt" || bad "could not derive the pre-alternation copy (has the head line changed? update the sed above)"
 L cl-h H 1 & sleep 0.3                                                          # a holder, so all three queue
 ci gpu sh -c "$(job C1 0.2)" & sleep 0.15
 BOX_HOLD_PRIORITY=release BOX_HOLD_WHO="cl-hrxtest #3580 r1" sh "$T/bh-prealt" gpu sh -c "$(job R1 0.2)" 2>> "$T/err" & sleep 0.15

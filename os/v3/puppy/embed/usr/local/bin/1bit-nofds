@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# 1bit-nofds <command> [args...]: close every inherited file descriptor above 2, then exec the command.
+#
+# engine#3643: the init scripts start their daemons with `setsid ... &`, which re-parents them to init but keeps
+# every descriptor the caller had open. Run from inside a box-hold ticket as root (a release check's 1bit-update, a
+# lane restarting a service), that includes box-hold's two lock files (descriptors 8 and 9): the daemon then held
+# both locks after the ticket ended - before engine#3642 it pinned the box, since #3642 box-hold kills it as a
+# leftover. A daemon started through this helper holds none of the caller's descriptors.
+# (`sudo` already closes descriptors >= 3 by default (closefrom), measured on strixhalo 28 Nov; `setsid` and `su` do
+# not.) Python, not shell: a shell closing its descriptors above 2 would also close the one it reads its own script
+# from (bash keeps it at 255, dash at 10).
+import os
+import sys
+
+
+def main(argv):
+    if len(argv) < 2:
+        print("usage: 1bit-nofds <command> [args...]", file=sys.stderr)
+        return 2
+    for name in os.listdir("/proc/self/fd"):
+        fd = int(name)
+        if fd > 2:
+            try:
+                os.close(fd)
+            except OSError:
+                pass   # the listing's own descriptor, already closed
+    try:
+        os.execvp(argv[1], argv[1:])
+    except OSError as e:
+        print(f"1bit-nofds: {argv[1]}: {e.strerror}", file=sys.stderr)
+        return 127
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

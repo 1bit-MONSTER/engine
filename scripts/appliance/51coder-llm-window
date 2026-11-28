@@ -21,10 +21,13 @@
 # for real CI - a GitHub Actions job or the runner account - so the reviewer's window is in the CI class only as ghrunner.
 # ghrunner is in `render` for /dev/kfd and renderD* (99-1bit-kfd-render.rules) and owns /data/logs/coder-llm; the demand
 # file is in its own home. A clean environment (env -i), as the runner gets.
+# engine#3643: the supervisor starts through 1bit-nofds (when installed), which closes descriptors above 2, so a
+# runner (re)started from inside a box-hold ticket does not hold box-hold's lock files. (`su` keeps them; `sudo`,
+# which 50github-runner uses, closes them by default.)
 case "${1:-start}" in
   start)
     pgrep -f "coder-llm-window-supervisor" > /dev/null 2>&1 && exit 0
-    su ghrunner -s /bin/sh -c 'env -i HOME=/var/lib/ghrunner USER=ghrunner LANG=en_US.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin setsid nohup bash -c "exec -a coder-llm-window-supervisor bash -c \"while :; do /usr/local/bin/coder-llm-window watch; sleep 15; done\"" > /dev/null 2>&1 < /dev/null &'  > /dev/null 2>&1 < /dev/null
+    su ghrunner -s /bin/sh -c 'env -i HOME=/var/lib/ghrunner USER=ghrunner LANG=en_US.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin setsid nohup $([ -x /usr/local/bin/1bit-nofds ] && echo /usr/local/bin/1bit-nofds) bash -c "exec -a coder-llm-window-supervisor bash -c \"while :; do /usr/local/bin/coder-llm-window watch; sleep 15; done\"" > /dev/null 2>&1 < /dev/null &'  > /dev/null 2>&1 < /dev/null
     ;;
   stop)
     kill $(pgrep -f "coder-llm-window-supervisor") 2>/dev/null

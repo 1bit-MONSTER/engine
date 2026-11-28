@@ -28,7 +28,7 @@ start() {
     # No one-shot "is /data mounted yet" test here. rc.services runs this ~7 s into a boot and the partition can
     # mount long after that (measured 4 Nov: 3.7 min), and nothing re-ran the test, so those boots kept no log
     # anywhere. The daemon waits for the mount itself; this only reports which of the two states it started in.
-    "$LOGS" daemon > /var/log/1bit-logs.log 2>&1 &
+    $NOFDS "$LOGS" daemon > /var/log/1bit-logs.log 2>&1 &
     echo $! > "$PIDFILE"
     if grep -q " /data " /proc/mounts 2> /dev/null; then
         echo "06onboard-logs: writing /data/logs/$(cat /tmp/1bit-logs.bootid 2> /dev/null) (pid $(cat "$PIDFILE"))"
@@ -43,6 +43,10 @@ stop() {
     [ -x "$LOGS" ] && "$LOGS" snap shutdown
 }
 
+# engine#3643: daemons are started through 1bit-nofds, which closes the caller's descriptors above 2, so a daemon
+# (re)started from inside a box-hold ticket does not hold box-hold's lock files; without the helper (an older
+# image), the line runs as before.
+NOFDS=; [ -x /usr/local/bin/1bit-nofds ] && NOFDS=/usr/local/bin/1bit-nofds
 case ${1:-start} in
 start) start ;;
 stop) stop ;;

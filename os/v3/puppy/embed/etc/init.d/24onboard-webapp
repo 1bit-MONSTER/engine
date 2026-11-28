@@ -38,6 +38,10 @@ command -v python3 > /dev/null 2>&1 || {
     echo "24onboard-webapp: no python3, the chat screen is not served" > /dev/ttyS0 2> /dev/null; exit 0; }
 # restart (1bit-update --web-password / --web-password-off): stop the running proxy first - by PID, each one's
 # /proc cmdline checked, never by a pattern match - so the next one starts (or no longer starts) the LAN listener
+# engine#3643: daemons are started through 1bit-nofds, which closes the caller's descriptors above 2, so a daemon
+# (re)started from inside a box-hold ticket does not hold box-hold's lock files; without the helper (an older
+# image), the line runs as before.
+NOFDS=; [ -x /usr/local/bin/1bit-nofds ] && NOFDS=/usr/local/bin/1bit-nofds
 case "${1:-start}" in
     stop|restart)
         for p in /proc/[0-9]*; do
@@ -60,6 +64,6 @@ if [ -s "$CRED" ] && [ -s "$CRT" ]; then
     fp=$(openssl x509 -in "$CRT" -noout -fingerprint -sha256 2> /dev/null | sed 's/^.*=//')
     echo "24onboard-webapp: LAN update page https://<this box>:8444/ (sign in as root), certificate SHA-256 $fp" > /dev/ttyS0 2> /dev/null
 fi
-ONEBIT_WEBAPP_PORT=$PORT setsid "$PROXY" > /var/log/1bit-webapp.log 2>&1 < /dev/null &
+ONEBIT_WEBAPP_PORT=$PORT setsid $NOFDS "$PROXY" > /var/log/1bit-webapp.log 2>&1 < /dev/null &
 echo "24onboard-webapp: serving $APP on 127.0.0.1:$PORT (key injected for /api/)" > /dev/ttyS0 2> /dev/null
 exit 0

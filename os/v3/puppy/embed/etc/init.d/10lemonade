@@ -177,18 +177,18 @@ PY
         for _p in /proc/[0-9]*; do
             case "$(tr '\0' ' ' < "$_p/cmdline" 2> /dev/null)" in *"/usr/local/bin/1bit-loom-companions --watch "*) _lcw=1; break ;; esac
         done
-        [ -n "$_lcw" ] || HF_HOME="$HF_HOME" setsid nice -n 10 /usr/local/bin/1bit-loom-companions --watch 300 \
+        [ -n "$_lcw" ] || HF_HOME="$HF_HOME" setsid $NOFDS nice -n 10 /usr/local/bin/1bit-loom-companions --watch 300 \
             /opt/1bit-package/loom-cards "$HF_HOME" >> /var/log/1bit-loom-companions.log 2>&1 < /dev/null &
     fi
     [ -x /opt/1bit-package/loom/loom-serve ] && export ONEBIT_LOOM_SERVE="${ONEBIT_LOOM_SERVE:-/opt/1bit-package/loom/loom-serve}"
     export ONEBIT_LOOM_CARDS="${ONEBIT_LOOM_CARDS:-/data/loom-cards}"
     export LEMONADE_LAYA_MODEL="${LEMONADE_LAYA_MODEL:-/data/laya}"
     export ONEBIT_LAYA_FETCH="${ONEBIT_LAYA_FETCH:-/usr/local/bin/1bit-laya}"
-    "$LEMONADE_ONEBIT" "$LEM/cache" "$LEM/config" --port "$PORT" --host "$host" >> "$LOG" 2>&1 &
+    $NOFDS "$LEMONADE_ONEBIT" "$LEM/cache" "$LEM/config" --port "$PORT" --host "$host" >> "$LOG" 2>&1 &
     echo $! > "$PIDFILE"
     echo "10lemonade: started (pid $(cat "$PIDFILE"), :$PORT, log $LOG)"
     # the router collection (user.Laya-First) is registered once lemond answers; a registered one is left as it is
-    [ -x /usr/local/bin/1bit-laya ] && LEMONADE_PORT=$PORT /usr/local/bin/1bit-laya register >> "$LOG" 2>&1 &
+    [ -x /usr/local/bin/1bit-laya ] && LEMONADE_PORT=$PORT $NOFDS /usr/local/bin/1bit-laya register >> "$LOG" 2>&1 &
 }
 
 stop() {
@@ -196,6 +196,10 @@ stop() {
     rm -f "$PIDFILE"
 }
 
+# engine#3643: daemons are started through 1bit-nofds, which closes the caller's descriptors above 2, so a daemon
+# (re)started from inside a box-hold ticket does not hold box-hold's lock files; without the helper (an older
+# image), the line runs as before.
+NOFDS=; [ -x /usr/local/bin/1bit-nofds ] && NOFDS=/usr/local/bin/1bit-nofds
 case ${1:-start} in
 start) start ;;
 stop) stop ;;

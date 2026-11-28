@@ -23,6 +23,10 @@
 #
 # It is opt-in because a root shell needs no password: append 1bit.serial=1 to the kernel command line
 # (GRUB edit, or the QEMU -append). Without it this script does nothing.
+# engine#3643: daemons are started through 1bit-nofds, which closes the caller's descriptors above 2, so a daemon
+# (re)started from inside a box-hold ticket does not hold box-hold's lock files; without the helper (an older
+# image), the line runs as before.
+NOFDS=; [ -x /usr/local/bin/1bit-nofds ] && NOFDS=/usr/local/bin/1bit-nofds
 grep -q '1bit.serial=1' /proc/cmdline 2>/dev/null || exit 0
 # The shell is started with NO readline and TERM=dumb, and that is a fix, not a preference. Cycle 15 measured what
 # readline costs on this wire: bash 5.3's interactive mode toggles bracketed-paste around every prompt
@@ -36,9 +40,9 @@ if [ -x /bin/bash ]; then
 	# -l as well as -i: a login shell is what sources /etc/profile, and Puppy's PATH entries (e.g. /usr/games)
 	# live there. Without it the appliance's serial shell differed from every other login on the box - measured by
 	# the U1 apt-any row, which installed cowsay to /usr/games and then could not see it.
-	setsid sh -c 'TERM=dumb exec /bin/bash --noediting -li < /dev/ttyS0 > /dev/ttyS0 2>&1' &
+	setsid $NOFDS sh -c 'TERM=dumb exec /bin/bash --noediting -li < /dev/ttyS0 > /dev/ttyS0 2>&1' &
 else
-	setsid sh -c 'TERM=dumb exec /bin/sh -l < /dev/ttyS0 > /dev/ttyS0 2>&1' &
+	setsid $NOFDS sh -c 'TERM=dumb exec /bin/sh -l < /dev/ttyS0 > /dev/ttyS0 2>&1' &
 fi
 # said on ttyS0 directly: rc.services' stdout at this point is not necessarily the console
 echo "21serial-console: root shell on ttyS0 (1bit.serial=1 on the command line)" > /dev/ttyS0

@@ -159,6 +159,8 @@ add_test(NAME box_hold_split COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_spl
 # environment's / (2026-11-28: every hw-gate job failed in "Prepare the appliance runner"), and the running check is
 # anchored to this runner's listener (the pr-agent runner's must not stop it). Stub sudo/pgrep, no runner.
 add_test(NAME appliance_runner_init COMMAND bash ${CMAKE_SOURCE_DIR}/tests/appliance_runner_init_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/50github-runner)
+# engine#3643: daemons the 1bit OS init scripts start do not inherit box-hold's lock descriptors (1bit-nofds)
+add_test(NAME init_nofds COMMAND bash ${CMAKE_SOURCE_DIR}/tests/init_nofds_test.sh ${CMAKE_SOURCE_DIR})
 
 # box-hold RELEASE class (owner 2026-11-28, v2026.49): after CI, before every lane ticket; honoured only for cl-release-rel*
 # labels or a listed lane's ticket carrying one of its issues (box-hold-release.conf). Stub jobs, no device.

@@ -25,6 +25,7 @@
 # lock and output live in a directory made here, and HW_GATE_NPU_DEV points the "is there an NPU" probe at a file
 # that exists, so the phase runs on a machine with none.
 set -u
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "$PWD/hw_gate_npuserve_test.XXXXXX") || exit 1      # the working directory, not /tmp
 trap 'pkill -f "$work/fake1bit" 2> /dev/null; rm -rf "$work"' EXIT

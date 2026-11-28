@@ -32,6 +32,7 @@
 # one's property (the job is in its own session; TERM/INT/HUP kill it, SIGKILL orphans it). The meminfo is fake
 # (MEM_GUARD_MEMINFO): "plenty, then starved" cannot be produced on demand on a shared box.
 set -u
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 src=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 scratch=$(mktemp -d)
 trap 'for f in "$scratch"/*.pid; do [ -f "$f" ] && kill -9 "$(cat "$f")" 2> /dev/null; done; rm -rf "$scratch"' EXIT

@@ -31,6 +31,7 @@
 # The loop is EXTRACTED FROM THE SCRIPT and run, so this pins the shipped code rather than a copy of it. A copy would
 # pass while the real check drifted.
 set -u
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 root=$(cd "$(dirname "$0")/.." && pwd)
 gate=$root/scripts/hw-gate.sh
 fail=0

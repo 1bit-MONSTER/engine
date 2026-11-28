@@ -25,6 +25,7 @@
 #
 # usage: bash tests/hw_gate_npu_phases_test.sh    (exit 0 = every arm passes, 1 = a failure)
 set -uo pipefail
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 gate=$root/scripts/hw-gate.sh

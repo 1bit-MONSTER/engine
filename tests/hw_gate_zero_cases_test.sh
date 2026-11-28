@@ -24,6 +24,7 @@
 # No GPU, no model, no compiler: a fake --bin whose test-backend-ops prints that line, an empty model dir, and
 # HW_GATE_TOKEN=none so no ticket is taken. The arm is the verdict and the exit code, which is what CI reads.
 set -u
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}   # the family's convention: ctest passes ${CMAKE_SOURCE_DIR}
 fail=0
 scratch=$(mktemp -d "${TMPDIR:-$HOME/.cache}/hwgate-zc.XXXXXX") || exit 1

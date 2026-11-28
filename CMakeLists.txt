@@ -1080,6 +1080,9 @@ add_test(NAME accel_sampler_summary COMMAND bash ${CMAKE_SOURCE_DIR}/tests/accel
 # backend that reports "no test case ran". That is the case the fix was for -- zero cases must read INCOMPLETE and exit
 # 2, never PASS. Fakes only (three stub binaries on PATH); no GPU, no device, no ticket.
 add_test(NAME hw_gate_zero_cases COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_zero_cases_test.sh ${CMAKE_SOURCE_DIR})
+# engine#3626: any GPU page fault in the kernel log during the run fails the gate (kernel-gpu-faults row); the log is
+# read from dmesg / sudo -n dmesg / journalctl -k (journalctl alone was blind on the appliance). Stub kernel log, no GPU.
+add_test(NAME hw_gate_gpu_faults COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_gpu_faults_test.sh ${CMAKE_SOURCE_DIR})
 # engine #1504: the release preflight blocks on a runner unit that is down and only warns on a short restart policy.
 # The gate's "is the coder busy?" probe: `0` idle, `N` busy, `-1` cannot tell. The parser answered `0` on any
 # exception while `curl -s` exits 0 on a 404, so a wrong URL, a refused connection and an idle coder were one answer.

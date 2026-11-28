@@ -454,6 +454,7 @@ mkdir -p "$OUT" "$STORE/kld"
 RESULTS=$OUT/results.tsv
 : > "$RESULTS"
 START=$(date +%s)
+START_UP=$(cut -d' ' -f1 /proc/uptime 2> /dev/null || echo 0)   # the kernel log's clock: seconds since boot
 infra=0
 
 note() { printf '%s\n' "$*" | tee -a "$OUT/gate.log"; }
@@ -464,7 +465,28 @@ result() {  # check status secs detail
 has() { case ",$PHASES," in *",$1,"*) return 0 ;; esac; return 1; }
 want_model() { [ -z "$ONLY_MODELS" ] && return 0; case ",$ONLY_MODELS," in *",$1,"*) return 0 ;; esac; return 1; }
 
-ring_timeouts() { journalctl -k --since "@$START" --no-pager 2>/dev/null | grep -c "ring .*timeout" || true; }
+# The kernel log since the gate started, one "[<seconds since boot>] <message>" line each (engine#3626). journalctl alone
+# was blind on the appliance (no journald: "No journal files were found", so the ring check always counted 0), and the
+# runner account cannot read dmesg there (dmesg_restrict=1) except through its passwordless sudo. In order: dmesg,
+# sudo -n dmesg, journalctl -k (only when it has entries). HW_GATE_KLOG=<file> reads a file instead (tests).
+# Prints nothing and returns 1 when no source can be read.
+kernel_log() {
+  if [ -n "${HW_GATE_KLOG:-}" ]; then cat "$HW_GATE_KLOG" 2> /dev/null; return; fi
+  local out
+  out=$(dmesg 2> /dev/null) && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+  out=$(sudo -n dmesg 2> /dev/null) && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+  out=$(journalctl -k -o short-monotonic --no-pager 2> /dev/null | grep -v '^-- ') && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+  return 1
+}
+klog_since() {   # lines logged at or after the gate's start (boot clock), from kernel_log
+  kernel_log | awk -v s="$START_UP" 'match($0, /\[ *[0-9]+\.[0-9]+\]/) { t = substr($0, RSTART + 1, RLENGTH - 2) + 0; if (t >= s + 0) print }'
+}
+ring_timeouts() { klog_since | grep -c "ring .*timeout" || true; }
+# A GPU page fault takes the whole GPU down on this hardware (engine#3626: gfxhub fault -> MES REMOVE_QUEUE timeout ->
+# MODE2 reset of every process's queues), so ANY page-fault line during the run fails the gate. The MES and reset lines
+# are counted too, for the detail.
+GPU_FAULT_RE='\[gfxhub\] page fault'
+gpu_faults() { klog_since | grep -c "$GPU_FAULT_RE" || true; }
 
 coder_busy_from_json() {  # stdin: the /slots body. prints the busy count, or -1 when it cannot be read
   python3 -c 'import json,sys
@@ -586,6 +608,11 @@ gpu() {
   after=$(ring_timeouts)
   if [ "$after" -gt "$before" ]; then
     note "::warning::new amdgpu ring timeout(s) in the kernel log during: $*"
+  fi
+  local fa; fa=$(gpu_faults)
+  if [ "$fa" -gt "${GPU_FAULTS_SEEN:-0}" ]; then
+    note "::error::$((fa - ${GPU_FAULTS_SEEN:-0})) new GPU page fault line(s) in the kernel log during: $* (engine#3626)"
+    GPU_FAULTS_SEEN=$fa
   fi
   return $rc
 }
@@ -1115,6 +1142,21 @@ for _ph in $(printf '%s' "$PHASES" | tr ',' ' '); do
   grep -qE "$_phre" "$RESULTS" 2>/dev/null ||
     printf '%s\tFAIL\t0\trequested but produced no result row: --phases %s ran nothing for it\n' "$_ph" "$_ph" >> "$RESULTS"
 done
+# the kernel log over the whole run (engine#3626): any GPU page fault fails the gate
+if kernel_log > /dev/null; then
+  _kl=$(klog_since)
+  _pf=$(printf '%s\n' "$_kl" | grep -c "$GPU_FAULT_RE")
+  _mes=$(printf '%s\n' "$_kl" | grep -c "MES failed to respond")
+  _rst=$(printf '%s\n' "$_kl" | grep -c "GPU reset begin")
+  if [ "$_pf" != 0 ]; then
+    result kernel-gpu-faults FAIL 0 "$_pf GPU page fault line(s), $_mes MES timeout(s), $_rst GPU reset(s) in the kernel log during the run; first: $(printf '%s\n' "$_kl" | grep -m1 "$GPU_FAULT_RE" | cut -c1-160)"
+  else
+    result kernel-gpu-faults PASS 0 "no GPU page fault in the kernel log during the run ($_mes MES timeout(s), $_rst GPU reset(s))"
+  fi
+else
+  result kernel-gpu-faults SKIP 0 "the kernel log could not be read (dmesg, sudo -n dmesg, journalctl -k): GPU page faults were not checked"
+  infra=1
+fi
 nfail=$(awk -F'\t' '$2 == "FAIL"' "$RESULTS" | wc -l)
 rings=$(ring_timeouts)
 {

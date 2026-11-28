@@ -164,7 +164,7 @@ lane_of() {   # <label> -> the lane: its first word's cl-/pi- lane (dashed names
           b = ""; for (i = 1; i <= nl; i++) if ((w == lanes[i] || index(w, lanes[i] "-") == 1) && length(lanes[i]) > length(b)) b = lanes[i]
           if (b != "") { print b; exit }; split(w, p, "-"); print p[1] "-" p[2]; exit }'
 }
-scan() {   # the queue, oldest first: "LIVE <name> ci|lane <lane> <v3> <v6> <number> <dev> <v7> <v7.1>" per live ticket, "DEAD <name>" per dead one
+scan() {   # the queue, oldest first: "LIVE <name> ci|rel|lane <lane> <v3> <v6> <number> <dev> <v7> <v7.1> <v8.1>" per live ticket, "DEAD <name>" per dead one
     ls "$Q" 2>/dev/null | LC_ALL=C sort | awk -v Q="$Q" -v LANES="$LANES" '
         BEGIN { nl = 0; while ((getline l < LANES) > 0) if (l != "" && l !~ /^#/) lanes[++nl] = l }
         function laneof(w,   i, b, p) {
@@ -176,13 +176,13 @@ scan() {   # the queue, oldest first: "LIVE <name> ci|lane <lane> <v3> <v6> <num
           st = ""; sf = "/proc/" a[2] "/stat"
           if ((getline x < sf) > 0) { sub(/.*\) /, "", x); split(x, y, " "); st = y[20] }; close(sf)
           if (st == "" || st != a[n]) { print "DEAD " f; next }
-          tf = Q "/" f; first = ""; v3 = 0; v6 = 0; v7 = 0; v71 = 0; dv = "both"; ln = 0
+          tf = Q "/" f; first = ""; v3 = 0; v6 = 0; v7 = 0; v71 = 0; v81 = 0; dv = "both"; ln = 0
           while ((getline l < tf) > 0) { if (++ln == 1) first = l; if (l == "box-hold-v3") v3 = 1; if (l == "box-hold-v6") v6 = 1
-              if (l == "box-hold-v7") v7 = 1; if (l == "box-hold-v7.1") v71 = 1; if (l ~ /^dev=(gpu|npu|both)$/) dv = substr(l, 5) }
+              if (l == "box-hold-v7") v7 = 1; if (l == "box-hold-v7.1") v71 = 1; if (l == "box-hold-v8.1") v81 = 1; if (l ~ /^dev=(gpu|npu|both)$/) dv = substr(l, 5) }
           close(tf); split(first, w, " ")
           kind = (f ~ /^0-r-/) ? "rel" : (f ~ /^0-/ && f !~ /^0-b-/) ? "ci" : "lane"
           num = a[1]; sub(/^(0-b-|0-r-|0-|1-)/, "", num); num = num + 0   # the queue number = the age (whatever the prefix)
-          print "LIVE " f " " kind " " laneof(w[1]) " " v3 " " v6 " " num " " dv " " v7 " " v71 }'
+          print "LIVE " f " " kind " " laneof(w[1]) " " v3 " " v6 " " num " " dv " " v7 " " v71 " " v81 }'
 }
 # lane tickets oldest first BY QUEUE NUMBER (a 0-b- ticket of the old board class sorts before 1- by name, not by age:
 # measured at the v6 install, 2026-11-28 04:32Z, it handed the focus to cl-lb over cl-hyperloom's older ticket)
@@ -330,7 +330,7 @@ w=${BOX_HOLD_WAIT-}
 me=$pfx$(printf '%012d' "$n").$$.$(starttime $$)
 # the second line marks a waiter that knows the alternation rule: only such a lane ticket is preferred after a priority
 # turn (a waiter of an older box-hold copy waits for whatever sorts first, and preferring it would stall the queue)
-printf '%s %s %s\nbox-hold-v3\nbox-hold-v6\nbox-hold-v7\nbox-hold-v7.1\ndev=%s\n' "${BOX_HOLD_WHO:-$(id -un)}" "$(date -u +%FT%TZ)" "$*" "$reqdev" > "$Q/$me" 2>/dev/null || { echo "box-hold: cannot write $Q/$me" >&2; exit 3; }
+printf '%s %s %s\nbox-hold-v3\nbox-hold-v6\nbox-hold-v7\nbox-hold-v7.1\nbox-hold-v8.1\ndev=%s\n' "${BOX_HOLD_WHO:-$(id -un)}" "$(date -u +%FT%TZ)" "$*" "$reqdev" > "$Q/$me" 2>/dev/null || { echo "box-hold: cannot write $Q/$me" >&2; exit 3; }
 flock -u 7; exec 7>&-
 trap 'rm -f "$Q/$me"' EXIT
 trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
@@ -355,7 +355,15 @@ EOF
     [ "$_ci" = - ] && _ci=""; [ "$_ft" = - ] && _ft=""
     # v8: release-class tickets (oldest first) run after CI and before EVERY lane ticket: no lane ticket starts while one waits
     _rel=$(printf '%s\n' "$SCAN" | on_dev | awk -v m="$MK" '$3 == "rel" && (m == 6 || $m == 1)' | sort -k7,7n | awk 'NR == 1 { print $2 }')
-    if [ -n "$_rel" ]; then v6head=${_ci:-$_rel}
+    # ... alternating with CI: after a CI turn ("priority" - only CI writes it, a release turn is written "lane") the
+    # oldest release ticket goes next, so a steady CI stream (hw-gate, hrx-build, reviewer windows on every P0 push during
+    # the freeze) cannot starve release verification: a release ticket waits for at most one CI ticket (review #3621)
+    # ... but only when EVERY live CI and release waiter is of this copy (marker box-hold-v8.1; the v7.1 pattern, review
+    # cl-flm #3635): an older copy still picks CI first after a CI turn, a mixed queue would then wait on itself (new CI
+    # waiter -> release ticket, old release waiter -> CI ticket: nothing starts). Until they drain, CI first, as before.
+    _alt=$(printf '%s\n' "$SCAN" | awk '$1 == "LIVE" && ($3 == "ci" || $3 == "rel") && $11 != 1 { n++ } END { print n + 0 }')
+    if [ -n "$_rel" ] && [ "$_alt" != 0 ]; then v6head=${_ci:-$_rel}
+    elif [ -n "$_rel" ]; then if [ "$_last" = priority ] || [ -z "$_ci" ]; then v6head=$_rel; else v6head=$_ci; fi
     elif [ -n "$_ft" ] && { [ "$_last" = priority ] || [ -z "$_ci" ]; }; then v6head=$_ft
     elif [ -n "$_ci" ]; then v6head=$_ci
     else v6head=""; fi

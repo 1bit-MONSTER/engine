@@ -19,6 +19,10 @@
 # No systemd here: the supervisor loop is Restart=always (run.sh exits 0 when its listener stops, engine#1504).
 # A clean environment: started from a shell, the runner inherited that shell's PATH (the owner's ~/.local/bin, which
 # ghrunner cannot stat: EACCES warnings in every checkout, 2026-11-27).
+# engine#3642 follow-up: never hand a daemon box-hold's lock descriptors. Run inside a box-hold ticket (a restart while
+# testing), the daemon this starts would inherit fds 8/9 (box-gpu.lock / box-npu.lock), hold the box after the ticket ends,
+# and be killed as a "leftover" at the ticket's end (#3642). Closing them here costs nothing where they are not open.
+exec 8>&- 9>&-
 D=/var/lib/ghrunner/actions-runner-pr-agent
 case "${1:-start}" in
   start)

@@ -20,6 +20,10 @@
 # badly (cycle 16: the desktop session and then a reset) leaves nothing to read. 1bit-logs writes /data/logs/
 # <boot-id>/ and keeps the last five boots; this unit is the thing that keeps it current, so the evidence is
 # already on the stick when the failure happens.
+# engine#3642 follow-up: never hand a daemon box-hold's lock descriptors. Run inside a box-hold ticket (a restart while
+# testing), the daemon this starts would inherit fds 8/9 (box-gpu.lock / box-npu.lock), hold the box after the ticket ends,
+# and be killed as a "leftover" at the ticket's end (#3642). Closing them here costs nothing where they are not open.
+exec 8>&- 9>&-
 LOGS=/usr/local/bin/1bit-logs
 PIDFILE=/run/1bit-logs.pid
 

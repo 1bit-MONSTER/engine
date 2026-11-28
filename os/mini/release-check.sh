@@ -2862,6 +2862,10 @@ fi
 # the card is not usable (and that answers too), so the row reads the Lemonade log lines written DURING it and counts the
 # loom-serve processes while the model is loaded (loom_verdict). --fetch pulls the model (about 17.6 GB, ~48 GB RAM
 # with the chat preset). The model is unloaded after. ONEBIT_CHECK_LOOM_MODEL / ONEBIT_LEMOND_LOG override.
+# The row asks "17*23" and wants 391: right for the default (Inkling-2-Mini) and for every route model measured on
+# 28 Nov EXCEPT Qwen3-4B-Instruct-2507-1bit, whose own greedy answer at Q4_K_M is 401 - on the Loom route AND on
+# llama.cpp's CPU path with the same GGUF (engine#3618). Pointing ONEBIT_CHECK_LOOM_MODEL at that model FAILs this row on
+# the model's arithmetic, not on Loom; pick another route model to override with.
 LOOM_MODEL=${ONEBIT_CHECK_LOOM_MODEL:-Inkling-2-Mini-1bit}
 LEMLOG=${ONEBIT_LEMOND_LOG:-/var/log/lemond-onebit.log}
 _lg=0; [ -e /dev/kfd ] && ls /dev/dri/renderD* > /dev/null 2>&1 && _lg=1

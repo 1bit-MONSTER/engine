@@ -28,6 +28,10 @@
 # Cycle 17 item 8: it is 1bit-webapp-proxy, not `python3 -m http.server`, because the page must not need the API
 # key in its URL - the proxy adds the Authorization header to /api/ itself (see that file). Same port, same
 # directory, same read-only surface.
+# engine#3642 follow-up: never hand a daemon box-hold's lock descriptors. Run inside a box-hold ticket (a restart while
+# testing), the daemon this starts would inherit fds 8/9 (box-gpu.lock / box-npu.lock), hold the box after the ticket ends,
+# and be killed as a "leftover" at the ticket's end (#3642). Closing them here costs nothing where they are not open.
+exec 8>&- 9>&-
 APP=/opt/1bit/webapp
 PORT=${ONEBIT_WEBAPP_PORT:-8080}
 PROXY=/usr/local/bin/1bit-webapp-proxy

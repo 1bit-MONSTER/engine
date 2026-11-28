@@ -27,6 +27,10 @@
 #   /etc/1bit/lemond.conf   LEMONADE_API_KEY=... (mode 600) - only when a person turned one on (cycle 20)
 #   /etc/1bit/libhsa.env    optional; what the release build pins for HRX (v2's lemond unit used the same
 #                           file as its EnvironmentFile, so an image built for v2 stays valid)
+# engine#3642 follow-up: never hand a daemon box-hold's lock descriptors. Run inside a box-hold ticket (a restart while
+# testing), the daemon this starts would inherit fds 8/9 (box-gpu.lock / box-npu.lock), hold the box after the ticket ends,
+# and be killed as a "leftover" at the ticket's end (#3642). Closing them here costs nothing where they are not open.
+exec 8>&- 9>&-
 LEMONADE_ONEBIT=/opt/1bit-package/lemond-onebit
 CONF=/etc/1bit/lemond.conf
 ENVFILE=/etc/1bit/libhsa.env

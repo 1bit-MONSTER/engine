@@ -28,8 +28,10 @@
 #   9. a lane whose queued tickets all have OLDER-copy waiters (no box-hold-v6 marker) is idle to v6: the next lane runs
 #      (2026-11-28 05:10Z: such a focus lane left the box idle 36 min)
 #  10. a holder SIGKILLed during its command does not pin the focus: the next lane runs after the grace (review cl-flm)
-#  11. at the deadline, a leftover the command forked (it inherited the lock descriptors) is reaped, so the next ticket
-#      runs at once; a leftover at a normal end is logged, not killed (review cl-flm)
+#  11. a leftover the command forked (it inherited the lock descriptors) is reaped at the end, the deadline's or a normal
+#      one (2026-11-28 21:03Z: a normal end only logged one, and it pinned the box for 28 min)
+#  12. a holder killed mid-ticket: the next waiter sees no holder alive but the lock held, reaps the leftovers and runs
+#  13. a LIVE holder's daemon is never a waiter's to reap (it may be serving the holder's job); the holder's end reaps it
 set -uo pipefail
 BH=${1:?usage: box_hold_lanes_test.sh <box-hold>}
 T=$(mktemp -d) || exit 1
@@ -143,17 +145,39 @@ kill -9 "$pk"; wait "$pk" 2> /dev/null; sleep 2   # its command ends on its own
 s=$(date +%s); timeout 10 env BOX_HOLD_WHO=cl-bbb sh "$BH" both sh -c "$(job B-RAN 0.1)"; rc=$?; d=$(( $(date +%s) - s ))
 [ "$rc" = 0 ] && [ "$(order)" = "B-RAN " ] && ok "a SIGKILLed holder does not pin the focus: the next lane ran (${d}s)" || bad "stale running: rc $rc $(order) [$(cat "$T/locks/box-running")]"
 
+# a killed orphan is a zombie until init reaps it, and kill -0 succeeds on a zombie: give init a moment (slow under load)
+gone() { for _g in $(seq 1 20); do kill -0 "$1" 2> /dev/null || return 0; sleep 0.1; done; return 1; }
 # 11. leftovers
 reset; : > "$T/locks/box-hold.log"
 s=$(date +%s); BOX_HOLD_LANE_MAX_S=1 BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-fork sh "$BH" gpu sh -c 'setsid sleep 30 & sleep 30' & pf=$!   # setsid: out of timeout's process group, as a daemonizing server is
 sleep 0.4; timeout 20 env BOX_HOLD_WHO=cl-next sh "$BH" gpu sh -c "$(job N 0.1)" & pn=$!   # a waiter meanwhile: its sleep holds the fds too
 wait "$pf"; rc=$?; wait "$pn"; rc2=$?; d=$(( $(date +%s) - s ))
-[ "$rc" = 124 ] && [ "$rc2" = 0 ] && [ "$d" -le 12 ] && grep -q "cl-fork: deadline: 1 leftover" "$T/locks/box-hold.log" \
+[ "$rc" = 124 ] && [ "$rc2" = 0 ] && [ "$d" -le 12 ] && grep -q "cl-fork: ended: 1 leftover" "$T/locks/box-hold.log" \
   && ok "at the deadline only the forked leftover is reaped (not the waiter's children): the next ticket ran (${d}s), logged" || bad "deadline reap: rc $rc/$rc2 ${d}s [$(tail -2 "$T/locks/box-hold.log")]"
 reset; : > "$T/locks/box-hold.log"
-BOX_HOLD_WHO=cl-bg sh "$BH" gpu sh -c 'setsid sleep 1.5 & sleep 0.2; exit 0'; rc=$?
-grep -q "cl-bg: ended with 1 leftover" "$T/locks/box-hold.log" && ok "a leftover at a normal end is logged (left running)" || bad "normal-end leftover: rc $rc [$(cat "$T/locks/box-hold.log")]"
-sleep 1.6
+BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-bg sh "$BH" gpu sh -c 'setsid sleep 30 & echo $! > '"$T"'/bg.pid; sleep 0.2; exit 0'; rc=$?
+bp=$(cat "$T/bg.pid" 2> /dev/null)
+grep -q "cl-bg: ended: 1 leftover" "$T/locks/box-hold.log" && [ -n "$bp" ] && gone "$bp" \
+  && ok "a leftover at a NORMAL end is killed too (2026-11-28 21:03Z: one logged and left running pinned the box)" || bad "normal-end leftover: rc $rc, pid $bp alive? [$(cat "$T/locks/box-hold.log")]"
+
+# 12. a holder killed mid-ticket (no end reap): the next waiter finds no holder alive but the lock held, and reaps
+reset; : > "$T/locks/box-hold.log"
+BOX_HOLD_WHO=cl-dead sh "$BH" gpu sh -c 'setsid sleep 60 & echo $! > '"$T"'/orph.pid; echo $$ > '"$T"'/job.pid; sleep 60' & ph=$!; sleep 0.6
+kill -9 "$ph"; wait "$ph" 2> /dev/null   # the holder dies; its job (and the setsid'd daemon) keep the inherited lock fds
+op=$(cat "$T/orph.pid" 2> /dev/null)
+s=$(date +%s); BOX_HOLD_REAP_GRACE_S=1 timeout 30 env BOX_HOLD_WHO=cl-next2 sh "$BH" gpu sh -c "$(job N2 0.1)"; rc=$?; d=$(( $(date +%s) - s ))
+[ "$rc" = 0 ] && grep -q "no holder alive, the lock is held by leftovers" "$T/locks/box-hold.log" && gone "$op" \
+  && ok "a dead holder does not pin the queue: the next waiter reaped its leftovers and ran (${d}s)" || bad "dead holder: rc $rc ${d}s, orphan $op alive? [$(tail -3 "$T/locks/box-hold.log")]"
+jp=$(cat "$T/job.pid" 2> /dev/null); [ -n "$jp" ] && { pkill -P "$jp" 2> /dev/null; kill "$jp" 2> /dev/null; }   # by pid: never pkill -f (it matches the caller's own command line)
+
+# 13. a LIVE holder's daemon is not a waiter's to reap: the waiter waits for the holder's end, which reaps it
+reset; : > "$T/locks/box-hold.log"
+BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-live sh "$BH" gpu sh -c 'setsid sleep 30 & echo $! > '"$T"'/d.pid; sleep 5' & pl=$!; sleep 0.6
+dp=$(cat "$T/d.pid" 2> /dev/null)
+BOX_HOLD_WHO=cl-wait sh "$BH" gpu sh -c "$(job W 0.1)" & pw=$!; sleep 3.5
+kill -0 "$dp" 2> /dev/null && ! grep -q "no holder alive" "$T/locks/box-hold.log" && ok "a live holder's daemon is left alone by the waiters during the ticket" || bad "live holder's daemon reaped mid-ticket [$(cat "$T/locks/box-hold.log")]"
+wait "$pl"; wait "$pw"
+gone "$dp" && grep -q "cl-live: ended: 1 leftover" "$T/locks/box-hold.log" && grep -qx W "$T/order" && ok "  ... and the holder's own end reaped it; the waiter then ran" || bad "end reap of a live holder's daemon [$(cat "$T/locks/box-hold.log")]"
 
 [ "$fail" = 0 ] && echo "box_hold_lanes: PASS" || echo "box_hold_lanes: FAIL"
 exit "$fail"

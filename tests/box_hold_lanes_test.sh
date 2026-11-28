@@ -179,5 +179,18 @@ kill -0 "$dp" 2> /dev/null && ! grep -q "no holder alive" "$T/locks/box-hold.log
 wait "$pl"; wait "$pw"
 gone "$dp" && grep -q "cl-live: ended: 1 leftover" "$T/locks/box-hold.log" && grep -qx W "$T/order" && ok "  ... and the holder's own end reaped it; the waiter then ran" || bad "end reap of a live holder's daemon [$(cat "$T/locks/box-hold.log")]"
 
+# 14. engine#3643 stopgap: a leftover that is a shipped service (BOX_HOLD_PROTECT matches its exe + argv) is logged as an
+# ERROR once and NOT killed; an ordinary leftover of the same ticket is still reaped
+reset; : > "$T/locks/box-hold.log"; rm -f "$T/locks/.protected-logged"
+alive() { kill -0 "$1" 2> /dev/null && [ "$(sed 's/.*) //' "/proc/$1/stat" 2> /dev/null | cut -c1)" != Z ]; }
+BOX_HOLD_PROTECT='sleep 4321' BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-svc sh "$BH" gpu sh -c 'setsid sleep 4321 & echo $! > '"$T"'/svc.pid; setsid sleep 30 & echo $! > '"$T"'/plain.pid; sleep 0.2; exit 0'
+sp=$(cat "$T/svc.pid" 2> /dev/null); pp=$(cat "$T/plain.pid" 2> /dev/null)
+gone "$pp" && alive "$sp" && [ "$(grep -c "ERROR: leftover pid $sp is a shipped service" "$T/locks/box-hold.log")" = 1 ] \
+  && ok "a shipped-service leftover is logged as an ERROR and left running; the ordinary one is reaped" || bad "protect: plain $pp gone? svc $sp alive? [$(tail -3 "$T/locks/box-hold.log" | tr '\n' ' ')]"
+# a second reap (the next ticket's end) does not log it again
+BOX_HOLD_PROTECT='sleep 4321' BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-svc2 timeout 5 sh "$BH" gpu true 2> /dev/null
+[ "$(grep -c "ERROR: leftover pid $sp is a shipped service" "$T/locks/box-hold.log")" = 1 ] && ok "  ... logged once per pid" || bad "protect: logged more than once"
+kill "$sp" 2> /dev/null; gone "$sp"
+
 [ "$fail" = 0 ] && echo "box_hold_lanes: PASS" || echo "box_hold_lanes: FAIL"
 exit "$fail"

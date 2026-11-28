@@ -371,15 +371,36 @@ leftovers() {   # one find over the fd links (by name), then an inode check of e
         [ $_skip = 1 ] || [ "${_a:-}" != 1 ] || echo "$_pid"
     done | sort -u
 }
-reap_leftovers() {   # <why>: TERM, then KILL, every leftover; logged
+# engine#3643 stopgap: a SHIPPED SERVICE (re)started from inside a ticket (a root ticket's 1bit-update restarting lemond,
+# a lane restarting the runner) inherits the lock files and looks like any other leftover. Killing it would take the
+# box's Lemonade or runner down, so it is logged as an error (once per pid) and left running - the box stays held until
+# an operator restarts that service outside a ticket. The real fix is at the source (1bit-nofds in the init scripts).
+# Matched against "<exe> <argv>"; BOX_HOLD_PROTECT (an ERE) replaces the list. Lanes' own serve / lemond copies (other
+# paths) are still reaped.
+PROTECT=${BOX_HOLD_PROTECT:-'^/opt/1bit-package/bin/lemond |Runner\.(Listener|Worker)|coder-llm-window|github-runner-pr-agent-supervisor|/usr/local/bin/1bit-webapp-proxy|/usr/local/bin/1bit-loom-companions|/usr/local/bin/1bit-logs daemon'}
+is_service() {   # <pid>: its exe + argv match a shipped service
+    printf '%s %s\n' "$($SUDO readlink "/proc/$1/exe" 2>/dev/null)" "$($SUDO cat "/proc/$1/cmdline" 2>/dev/null | tr '\0' ' ')" | grep -qE "$PROTECT"
+}
+reapable() {   # leftovers minus shipped services
+    for _p in $(exec 8>&- 9>&-; leftovers); do is_service "$_p" || echo "$_p"; done
+}
+reap_leftovers() {   # <why>: TERM, then KILL, every leftover that is not a shipped service; logged
     _left=$(exec 8>&- 9>&-; leftovers)   # the subshell inherits 8/9: closed, so it does not count itself
+    [ -n "$_left" ] || return 0
+    for _p in $_left; do
+        is_service "$_p" || continue
+        grep -qx "$_p" "$D/.protected-logged" 2> /dev/null && continue
+        focus_log "$1: ERROR: leftover pid $_p is a shipped service ($($SUDO cat "/proc/$_p/cmdline" 2>/dev/null | tr '\0' ' ' | cut -c1-120)) holding the box lock: NOT killed (engine#3643); restart it outside a box-hold ticket"
+        echo "$_p" >> "$D/.protected-logged" 2> /dev/null
+    done
+    _left=$(reapable)
     [ -n "$_left" ] || return 0
     focus_log "$1: $(echo $_left | wc -w) leftover process(es) hold the box lock: TERM, then KILL:" $_left
     $SUDO kill -TERM $_left 2>/dev/null; sleep "${BOX_HOLD_REAP_GRACE_S:-5}"
-    _left=$(exec 8>&- 9>&-; leftovers)
+    _left=$(reapable)
     if [ -n "$_left" ]; then
         $SUDO kill -KILL $_left 2>/dev/null; sleep 1
-        _left=$(exec 8>&- 9>&-; leftovers)
+        _left=$(reapable)
         [ -n "$_left" ] && focus_log "$1: leftover(s) still alive after KILL (another user's, and no sudo?):" $_left
     fi
     return 0

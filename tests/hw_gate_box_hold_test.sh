@@ -28,6 +28,7 @@
 #   4. box_ticket passes box-hold's "lock never came round" rc 4 through
 #   5. box_hold_ancestor: true under a box-hold parent, false otherwise (a gate inside a ticket must not re-queue)
 set -uo pipefail
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 root=$(cd "$(dirname "$0")/.." && pwd)
 gate=$root/scripts/hw-gate.sh
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT

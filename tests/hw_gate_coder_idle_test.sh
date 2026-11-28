@@ -27,6 +27,7 @@
 #
 # Usage: hw_gate_coder_idle_test.sh [repo root]
 set -u
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 root=${1:-.}
 script="$root/scripts/hw-gate.sh"
 fails=0

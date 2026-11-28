@@ -21,6 +21,7 @@
 # path. A recording fake gpu-hold is first on PATH, so the internal mode is also proven to take no GPU ticket.
 # No GPU, no model, runs in CI.
 set -u
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 src=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 scratch=$(mktemp -d "${TMPDIR:-$HOME/.cache}/hw-gate-kept-log.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT

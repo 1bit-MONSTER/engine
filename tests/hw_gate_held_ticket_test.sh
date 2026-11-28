@@ -26,6 +26,7 @@
 #   5. the lock never coming round -> hold_for returns box-hold's 4
 #   6. HOLD_BUDGET is the time left on the ticket minus the margin
 set -uo pipefail
+export HW_GATE_KLOG=${HW_GATE_KLOG:-/dev/null}   # engine#3626: the gate reads the kernel log; a test must not read the box's
 root=$(cd "$(dirname "$0")/.." && pwd)
 gate=$root/scripts/hw-gate.sh BH=$root/scripts/appliance/box-hold
 T=$(mktemp -d); trap 'kill $(jobs -p) 2> /dev/null; rm -rf "$T"' EXIT

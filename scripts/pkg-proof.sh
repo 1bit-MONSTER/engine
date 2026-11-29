@@ -116,6 +116,27 @@ fi
 fam=${1:?usage: pkg-proof.sh <deb|rpm|arch> <package-dir>}
 pkgdir=${2:?usage: pkg-proof.sh <deb|rpm|arch> <package-dir>}
 pkgdir=$(cd "$pkgdir" && pwd)
+# OUR kernel's release, from the kernel package itself (the lib/modules/<release>/kernel/ path it ships), or
+# KERNEL_RELEASE=<release>. This container sees only the package dir, never the repo's config/kernel.config, and the
+# release moves with the pin (v2026.49: 7.4.0-rc4-1bit; was the literal 7.4.0-rc1-1bit, which false-FAILed an rc4 set
+# and let the arch scan below take our own modules dir for the distribution's - reviews cl-nvfp4, cl-lb on #3664).
+our_krel() {
+    [ -n "${KERNEL_RELEASE:-}" ] && { printf '%s' "$KERNEL_RELEASE"; return; }
+    _k=""
+    for _f in "$pkgdir"/linux-image-*.deb "$pkgdir"/1bit-kernel-[0-9]*.rpm "$pkgdir"/linux-1bit-[0-9]*.pkg.tar.zst; do
+        [ -f "$_f" ] || continue
+        case $_f in
+            *.deb) _k=$(dpkg-deb -c "$_f" 2>/dev/null) ;;
+            *.rpm) _k=$(rpm -qlp --nosignature "$_f" 2>/dev/null) ;;
+            *)     _k=$(bsdtar -tf "$_f" 2>/dev/null || tar --zstd -tf "$_f" 2>/dev/null) ;;
+        esac
+        _k=$(printf '%s\n' "$_k" | grep -o 'lib/modules/[^/]*/kernel/' | head -1 | cut -d/ -f3)
+        [ -n "$_k" ] && break
+    done
+    printf '%s' "$_k"
+}
+OURKREL=$(our_krel)
+case $OURKREL in ''|[0-9]*) ;; *) echo "pkg-proof: KERNEL_RELEASE=$OURKREL is not a kernel release" >&2; exit 2 ;; esac
 
 # the kernel whose headers this container has (never the running kernel's)
 case $fam in
@@ -126,7 +147,7 @@ case $fam in
     rpm)  kv=''; for d in /lib/modules/*/build; do [ -f "$d/Makefile" ] || continue; v=${d%/build}; v=${v##*/}
               [ -z "$kv" ] && kv=$v; case $(printf '%s\n%s\n' "$kv" "$v" | sort -V | head -1) in "$v") kv=$v ;; esac
           done ;;
-    arch) for d in /usr/lib/modules/*; do case ${d##*/} in 7.4.0-rc1-1bit) continue ;; *) kv=${d##*/}; break ;; esac; done ;;
+    arch) for d in /usr/lib/modules/*; do case ${d##*/} in "${OURKREL:-/}") continue ;; *) kv=${d##*/}; break ;; esac; done ;;
     *) echo "unknown family: $fam" >&2; exit 2 ;;
 esac
 [ -n "$kv" ] || { echo "pkg-proof: no kernel headers in this container; install them first (see the header)" >&2; exit 2; }
@@ -319,7 +340,7 @@ case $fam in
         dpkg -i "$pkgdir"/linux-image-*.deb "$pkgdir"/linux-headers-*.deb >/tmp/k.log 2>&1 \
             && row PASS "install the kernel debs" "linux-image + linux-headers" \
             || row FAIL "install the kernel debs" "$(tail -2 /tmp/k.log)"
-        krel=7.4.0-rc1-1bit
+        krel=$OURKREL
         check "kernel image in the package" "/boot/vmlinuz-$krel" test -s "/boot/vmlinuz-$krel"
         if ! command -v sbverify >/dev/null 2>&1; then
             row FAIL "kernel signed with the shipped MOK" "sbverify missing: install sbsigntool"
@@ -341,7 +362,8 @@ case $fam in
             || row FAIL "install the kernel packages" "$(tail -2 /tmp/k.log)"
         ;;
 esac
-krel=7.4.0-rc1-1bit
+krel=$OURKREL
+[ -n "$krel" ] || [ "$fam" = coexist ] || row FAIL "our kernel's release" "no lib/modules/<release>/kernel/ in the kernel package (set KERNEL_RELEASE=)"
 [ "$fam" = coexist ] && krel=          # this mode installed no kernel package; the rows below are the deb/rpm/arch ones
 if [ -n "$krel" ]; then
 mods=$(find /usr/lib/modules/$krel/kernel /lib/modules/$krel/kernel -name '*.ko*' 2>/dev/null | wc -l)

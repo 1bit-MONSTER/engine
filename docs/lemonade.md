@@ -129,6 +129,12 @@ LEMONADE_ONEBIT_BIN=$PWD/build/1bit ~/.cache/lemonade-pin/bin/lemond
 `.github/workflows/bump-lemonade.yml` opens a PR here when the fork's `main` moves (after
 the upstream release sync below). Before merging, rebuild and rerun the LLM suite on Strix Halo.
 
+`config/lemonade-pin.json` records what is embedded: the upstream Lemonade release the fork carries and the fork commit
+`third_party/lemonade` pins. The README's "Lemonade embedded" badge reads it from `main`, so no page writes the version
+by hand. Every bump updates it in the same commit as the gitlink: `python3 tools/ci/lemonade_pin_check.py --write`
+(the workflow does this, keeping the release), and a bump that lands a **release port** adds `--lemonade vYYYY.WW.N`.
+`tools/ci/lemonade_pin_check.py --check` (a ctest row and a pre-PR row) fails a bump whose file does not match the gitlink.
+
 On Strix Halo the recipe passes Lemonade's own LLM test suite
 (`test/server_llm.py --wrapped-server onebit`) on HRX (the checklist below has the counts;
 Vulkan passed too before RFC #213 stage 3 removed it). It is not proposed upstream yet: the plan is to embed the engine fully

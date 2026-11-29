@@ -14,15 +14,13 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 76 24" width="228" height="72" role="img" aria-label="1bit">
-  <title>1bit</title>
-  <g>
-    <rect x="1" y="1" width="10" height="10" rx="2.2" fill="#6cabff"/>
-    <rect x="13" y="1" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
-    <rect x="1" y="13" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
-    <rect x="13" y="13" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
-  </g>
-  <g transform="translate(32 0)" fill="none" stroke="#e6ecf2" stroke-width="4" stroke-linejoin="miter">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 145 30" width="435" height="90" role="img" aria-label="1bit engine">
+  <title>1bit engine</title>
+  <rect x="1" y="1" width="10" height="10" rx="2.2" fill="#6cabff"/>
+  <rect x="13" y="1" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
+  <rect x="1" y="13" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
+  <rect x="13" y="13" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
+  <g transform="translate(32 0)" fill="none" stroke="#e6ecf2" stroke-width="4">
     <path d="M1.2 6.2 L6 1.6 V24"/>
     <path d="M13 0 V24"/>
     <circle cx="19" cy="17" r="5"/>
@@ -30,4 +28,14 @@ limitations under the License.
     <path d="M38 3 V24 M34.5 10.5 H43"/>
   </g>
   <rect x="61" y="1.5" width="4" height="4" fill="#6cabff"/>
+  <g fill="none" stroke="#e6ecf2" stroke-width="2.4">
+    <path d="M82.2 19 H89.8 A3.8 3.8 0 1 0 88.7 21.7"/>
+    <path d="M94.4 14 V24 M94.4 19 A3.8 3.8 0 0 1 102.0 19 V24"/>
+    <path d="M114.2 19 A3.8 3.8 0 1 0 114.2 19.01"/>
+    <path d="M114.2 14 V25.2 A3.8 3.2 0 0 1 107.0 27.4"/>
+    <path d="M118.8 14 V24"/>
+    <path d="M123.4 14 V24 M123.4 19 A3.8 3.8 0 0 1 131.0 19 V24"/>
+    <path d="M135.6 19 H143.2 A3.8 3.8 0 1 0 142.1 21.7"/>
+  </g>
+  <rect x="117.6" y="9.6" width="2.4" height="2.4" fill="#e6ecf2"/>
 </svg>

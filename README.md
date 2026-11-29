@@ -17,7 +17,7 @@ limitations under the License.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/1bit-logo-dark.svg">
-    <img alt="1bit" src="assets/logo/1bit-logo.svg" width="228" height="72">
+    <img alt="1bit engine" src="assets/logo/1bit-logo.svg" width="290" height="60">
   </picture>
 </p>
 
@@ -29,6 +29,7 @@ limitations under the License.
   <a href="docs/architecture.md"><img alt="Platform: Strix Halo, gfx1151 + XDNA 2" src="https://img.shields.io/badge/Strix_Halo-gfx1151_%2B_XDNA_2-1779e1?labelColor=0e1217"></a>
   <a href="https://1bit.gg/"><img alt="Docs: 1bit.gg" src="https://img.shields.io/badge/docs-1bit.gg-1779e1?labelColor=0e1217"></a>
   <a href="https://huggingface.co/1bit-MONSTER"><img alt="Models on Hugging Face" src="https://img.shields.io/badge/models-Hugging_Face-1779e1?labelColor=0e1217"></a>
+  <a href="https://github.com/lemonade-sdk/lemonade"><img alt="Lemonade embedded" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2F1bit-MONSTER%2Fengine%2Fmain%2Fconfig%2Flemonade-pin.json&query=%24.lemonade&label=Lemonade%20embedded&labelColor=0e1217&color=1779e1"></a>
   <a href="https://discord.gg/fa5m4Vawpa"><img alt="Discord" src="https://img.shields.io/badge/chat-Discord-1779e1?labelColor=0e1217"></a>
 </p>
 

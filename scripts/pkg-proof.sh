@@ -96,6 +96,16 @@ krel_ok() {   # <release>
     case $1 in '') return 0 ;; [0-9]*) case $1 in *[!0-9A-Za-z.+_-]*) return 1 ;; esac; return 0 ;; *) return 1 ;; esac
 }
 
+# One release from the candidates on stdin (one per line, one per kernel package): prints it and returns 0 when exactly
+# one distinct release is there, prints nothing and returns 1 when none, prints them all (space-separated) and returns 2
+# when several are. Two kernel sets side by side in one package dir (an rc1 and an rc4 set) used to check the FIRST
+# package's, which sorts rc1 first, and could PASS an rc4 candidate on the wrong kernel (review cl-loomfun on #3670).
+pick_krel() {
+    _all=$(grep -v '^$' | LC_ALL=C sort -u)
+    _n=$(printf '%s\n' "$_all" | grep -c .)
+    case $_n in 0) return 1 ;; 1) printf '%s' "$_all"; return 0 ;; *) printf '%s' "$_all" | tr '\n' ' '; return 2 ;; esac
+}
+
 # --self-test exercises the row/summary accounting on stubs and exits: the counter this run prints is only worth
 # something if it has been seen to count, in both directions, without four containers. Same rule as the guard audits -
 # a number nobody has watched move is a claim.
@@ -123,7 +133,14 @@ if [ "${1:-}" = --self-test ]; then
     for k in "7.4.0-rc4-1bit /" "7.4.0 *" "7.4;rm" 'v7.4' "7.4.0\$(x)"; do
         krel_ok "$k" && { echo "self-test: FAIL - krel_ok accepted '$k'"; exit 1; }
     done
-    echo "pkg-proof self-test: ok (4 rows through the shipped row()/check(); summary() '== selftest: FAILURES ABOVE (4 rows)'; krel_ok: 5 releases accepted, 5 refused)"
+    # the shipped pick_krel(): one release (also when two packages carry the same one), none, and two different ones
+    k=$(printf '7.4.0-rc4-1bit\n7.4.0-rc4-1bit\n' | pick_krel); r=$?
+    [ "$r" = 0 ] && [ "$k" = 7.4.0-rc4-1bit ] || { echo "self-test: FAIL - pick_krel on one release gave rc $r '$k'"; exit 1; }
+    k=$(printf '' | pick_krel); r=$?
+    [ "$r" = 1 ] && [ -z "$k" ] || { echo "self-test: FAIL - pick_krel on no release gave rc $r '$k'"; exit 1; }
+    k=$(printf '7.4.0-rc4-1bit\n7.4.0-rc1-1bit\n' | pick_krel); r=$?
+    [ "$r" = 2 ] && [ "$k" = "7.4.0-rc1-1bit 7.4.0-rc4-1bit" ] || { echo "self-test: FAIL - pick_krel on two releases gave rc $r '$k'"; exit 1; }
+    echo "pkg-proof self-test: ok (4 rows through the shipped row()/check(); summary() '== selftest: FAILURES ABOVE (4 rows)'; krel_ok: 5 releases accepted, 5 refused; pick_krel: one / none / two)"
     exit 0
 fi
 
@@ -136,7 +153,6 @@ pkgdir=$(cd "$pkgdir" && pwd)
 # and let the arch scan below take our own modules dir for the distribution's - reviews cl-nvfp4, cl-lb on #3664).
 our_krel() {
     [ -n "${KERNEL_RELEASE:-}" ] && { printf '%s' "$KERNEL_RELEASE"; return; }
-    _k=""
     for _f in "$pkgdir"/linux-image-*.deb "$pkgdir"/1bit-kernel-[0-9]*.rpm "$pkgdir"/linux-1bit-[0-9]*.pkg.tar.zst; do
         [ -f "$_f" ] || continue
         case $_f in
@@ -144,12 +160,12 @@ our_krel() {
             *.rpm) _k=$(rpm -qlp --nosignature "$_f" 2>/dev/null) ;;
             *)     _k=$(bsdtar -tf "$_f" 2>/dev/null || tar --zstd -tf "$_f" 2>/dev/null) ;;
         esac
-        _k=$(printf '%s\n' "$_k" | grep -o 'lib/modules/[^/]*/kernel/' | head -1 | cut -d/ -f3)
-        [ -n "$_k" ] && break
-    done
-    printf '%s' "$_k"
+        printf '%s\n' "$_k" | grep -o 'lib/modules/[^/]*/kernel/' | head -1 | cut -d/ -f3
+    done | pick_krel
 }
-OURKREL=$(our_krel)
+OURKREL=$(our_krel); _kr=$?
+KREL_MANY=""   # set when the package dir carries kernel packages of more than one release (the row below FAILs)
+if [ "$_kr" = 2 ]; then KREL_MANY=$OURKREL; OURKREL=""; fi
 krel_ok "$OURKREL" || { echo "pkg-proof: '$OURKREL' is not a kernel release (a digit, then [0-9A-Za-z.+_-])" >&2; exit 2; }
 
 # the kernel whose headers this container has (never the running kernel's)
@@ -377,7 +393,11 @@ case $fam in
         ;;
 esac
 krel=$OURKREL
-[ -n "$krel" ] || [ "$fam" = coexist ] || row FAIL "our kernel's release" "no lib/modules/<release>/kernel/ in the kernel package (set KERNEL_RELEASE=)"
+if [ -n "$KREL_MANY" ]; then
+    row FAIL "our kernel's release" "kernel packages of more than one release in the package dir: $KREL_MANY (set KERNEL_RELEASE= to the one this set ships)"
+elif [ -z "$krel" ] && [ "$fam" != coexist ]; then
+    row FAIL "our kernel's release" "no lib/modules/<release>/kernel/ in the kernel package (set KERNEL_RELEASE=)"
+fi
 [ "$fam" = coexist ] && krel=          # this mode installed no kernel package; the rows below are the deb/rpm/arch ones
 if [ -n "$krel" ]; then
 mods=$(find "/usr/lib/modules/$krel/kernel" "/lib/modules/$krel/kernel" -name '*.ko*' 2>/dev/null | wc -l)

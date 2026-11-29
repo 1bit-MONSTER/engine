@@ -38,6 +38,11 @@ check "tag_object is 40-hex" '[[ "$(val tag_object)" =~ ^[0-9a-f]{40}$ ]]'
 cfg="$root/$(val config)"
 check "the config of record exists ($(val config))" '[ -f "$cfg" ]'
 check "its sha256 is config_sha256" '[ "$(sha256sum "$cfg" 2>/dev/null | cut -d" " -f1)" = "$(val config_sha256)" ]'
+# the patches the build applies on top of sha= (#3667): each named file exists and patches_sha256 lists their sha256 in order
+if [ -n "$(val patches)" ]; then
+    _ps=$(for f in $(val patches); do sha256sum "$root/$f" 2>/dev/null | cut -d" " -f1; done | tr '\n' ' ')
+    check "the patches it is built with exist and match patches_sha256" '[ "${_ps% }" = "$(val patches_sha256)" ]'
+fi
 rel=$(val release)
 check "release ends with the config's LOCALVERSION" '[[ "$rel" == *"$(sed -n "s/^CONFIG_LOCALVERSION=\"\(.*\)\"$/\1/p" "$cfg")" ]]'
 check "release starts with the tag's version (v7.4-rc1 -> 7.4.0-rc1)" '[[ "$rel" == "$(val tag | sed -E "s/^v([0-9]+)\.([0-9]+)(-rc[0-9]+)?$/\1.\2.0\3/")"* ]]'

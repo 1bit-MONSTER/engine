@@ -27,9 +27,11 @@
 # image does not ship, or ships empty, keeps its mark: it may be a person's deliberate removal). The overlay reads the
 # marks at mount time, so a cleared mark takes effect at the NEXT boot; the status file says so. Outcome to
 # /var/lib/1bit/save-opaque.status and syslog. Test overrides: SAVE_UPPER, SAVE_LOWERS (colon list), SAVE_STATUS,
-# SAVE_OPAQUE_ATTR (the test uses a user.* name; root and trusted.* are not needed there).
+# SAVE_OPAQUE_ATTR, SAVE_GETFATTR / SAVE_SETFATTR (the xattr tools: CI has no xattr-capable filesystem, so the test
+# drives the logic with stand-ins that keep the marks in a side file).
 [ "${1:-start}" = start ] || exit 0
 attr=${SAVE_OPAQUE_ATTR:-trusted.overlay.opaque}
+getx=${SAVE_GETFATTR:-getfattr}; setx=${SAVE_SETFATTR:-setfattr}
 status=${SAVE_STATUS:-/var/lib/1bit/save-opaque.status}
 upper=${SAVE_UPPER:-}
 if [ -z "$upper" ]; then
@@ -49,7 +51,7 @@ if [ -z "$lowers" ]; then   # the image's layers: the root overlay's lowerdir, s
     unset IFS
 fi
 [ -n "$lowers" ] || exit 0
-is_opaque() { getfattr -n "$attr" "$1" 2> /dev/null | grep -q '="y"'; }
+is_opaque() { $getx -n "$attr" "$1" 2> /dev/null | grep -q '="y"'; }
 image_has() {   # <relative dir>: 0 when some image layer carries it as a non-empty directory
     _r=1; _ifs=$IFS; IFS=:
     for _l in $lowers; do [ -d "$_l/$1" ] && [ -n "$(ls -A "$_l/$1" 2> /dev/null)" ] && { _r=0; break; }; done
@@ -62,7 +64,7 @@ for d in "$upper"/usr/share/python-wheels "$upper"/usr/lib/python3.*/ensurepip "
     is_opaque "$d" || continue
     rel=${d#"$upper"/}
     if image_has "$rel"; then
-        setfattr -x "$attr" "$d" 2> /dev/null && ! is_opaque "$d" && cleared="$cleared /$rel" || kept="$kept /$rel(clear-failed)"
+        $setx -x "$attr" "$d" 2> /dev/null && ! is_opaque "$d" && cleared="$cleared /$rel" || kept="$kept /$rel(clear-failed)"
     else
         kept="$kept /$rel(not-in-image)"
     fi

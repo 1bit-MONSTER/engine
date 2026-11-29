@@ -66,10 +66,26 @@ jobs:
           # 91.189.92.22 and 91.189.91.82) and turned main red for every PR; `gh run rerun --failed` passed with no code
           # change, so it is the mirror, not the tree. Retrying only the install would reuse the same stale index, so each
           # attempt re-reads the index -- which is also what lets it reach a different mirror.
+          # engine#1814, 2026-11-29: archive.ubuntu.com / security.ubuntu.com unreachable (curl 000), every attempt failed.
+          # Attempts 1-2 use the image's own sources (the default mirror stays first); from attempt 3, apt reads a COPY
+          # of them with those two hosts -> azure.archive.ubuntu.com (same archive, same signing keys). The image's
+          # sources are never edited: the copy is passed with -o, so update and install read the same index.
+          azure_apt_opts() {
+            _d=$(mktemp -d); mkdir -p "$_d/parts"
+            _re='s#https?://(archive|security)\.ubuntu\.com#http://azure.archive.ubuntu.com#g'
+            if [ -f /etc/apt/sources.list ]; then sed -E "$_re" /etc/apt/sources.list > "$_d/sources.list"; else : > "$_d/sources.list"; fi
+            for _f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$_f" ] && sed -E "$_re" "$_f" > "$_d/parts/${_f##*/}"
+            done
+            echo "-o Dir::Etc::sourcelist=$_d/sources.list -o Dir::Etc::sourceparts=$_d/parts"
+          }
           ok=0
           for attempt in 1 2 3 4; do
-            if apt-get update &&
-               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git \
+            aptopts=""
+            if [ "$attempt" -ge 3 ]; then aptopts=$(azure_apt_opts); echo "apt attempt $attempt: azure.archive.ubuntu.com ($aptopts)"; fi
+            # shellcheck disable=SC2086  # $aptopts is a list of -o options, split on purpose
+            if apt-get $aptopts update &&
+               DEBIAN_FRONTEND=noninteractive apt-get $aptopts install -y --no-install-recommends ca-certificates git \
                  python3 python3-venv curl jq file procps make gcc-16 g++-16 cmake ninja-build libcurl4-openssl-dev \
                  libzstd-dev libssl-dev libdrm-dev libpcre2-dev \
                  binutils patchelf squashfs-tools e2fsprogs fdisk; then
@@ -88,7 +104,7 @@ jobs:
             sleep $((attempt * 15))
           done
           if [ "$ok" != 1 ]; then
-            echo "::error::apt-get update+install failed 4 times -- if the 404s name .debs the index lists, it is the mirror (engine#1814), not this tree; re-run the job"
+            echo "::error::apt-get update+install failed 4 times (2 on the image's mirror, 2 on azure.archive.ubuntu.com) -- if the 404s name .debs the index lists, it is the mirror (engine#1814), not this tree; re-run the job"
             exit 1
           fi
           git config --global --add safe.directory "$GITHUB_WORKSPACE"

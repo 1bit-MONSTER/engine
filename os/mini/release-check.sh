@@ -2724,8 +2724,26 @@ else
 fi
 
 # ── one chat per backend that this machine can actually run ─────────────────────────────────────
-chat() {   # chat <model id> [slow] -> sets ANSWER and TPS
+# load_model <model id>: load it FIRST through Lemonade's /api/v1/load, under a cap sized for a COLD load, and set LOAD_S
+# to how long it took. A cold first load is not the answer: cl-flm's v2026.49 dry run (29 Nov) timed chat/chat-hrx out
+# on Inkling-2-Mini's first load - 141 s, 47 s of it the Loom route's sha256 match of the 17.6 GB GGUF (#3620 caches it
+# only after that first time) - while the server did answer. chat-loom already loads first (LOOM_LOAD_WAIT); the chat
+# rows now do too, so the answer caps (20 s, 120 s slow) measure ANSWERING and a hung answer still fails the row.
+# CHAT_LOAD_WAIT overrides the 900 s cap. A load that fails or is refused is reported by the chat that follows.
+load_model() {
+    LOAD_S=; _lt0=$(date +%s)
+    if command -v curl > /dev/null 2>&1; then
+        curl -s -m "${CHAT_LOAD_WAIT:-900}" -X POST ${KEY:+-H "Authorization: Bearer $KEY"} -H 'Content-Type: application/json' \
+             -d "{\"model_name\":\"$1\"}" "$API/api/v1/load" > /dev/null 2>&1
+    else
+        wget -q -T "${CHAT_LOAD_WAIT:-900}" -t 1 -O /dev/null --header='Content-Type: application/json' \
+             ${KEY:+--header="Authorization: Bearer $KEY"} --post-data="{\"model_name\":\"$1\"}" "$API/api/v1/load" 2> /dev/null
+    fi
+    LOAD_S=$(( $(date +%s) - _lt0 ))
+}
+chat() {   # chat <model id> [slow] -> sets ANSWER, TPS and LOAD_S (the model is loaded first: load_model)
     ANSWER=; TPS=
+    load_model "$1"
     R=$(auth_post "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"/no_think Reply with exactly: 1BIT OK\"}],\"max_tokens\":48,\"temperature\":0}" \
         "$API/api/v1/chat/completions" "${2:-}")
     case "$R" in
@@ -2750,8 +2768,8 @@ listed() {   # <ere over the id>
 VMODEL=$(pick '[^"]*')
 if [ -n "$VMODEL" ]; then
     chat "$VMODEL"
-    if [ -n "$TPS" ]; then pass chat "$VMODEL answered \"$ANSWER\" at ${TPS} tok/s"
-    else fail chat "$VMODEL did not answer ($ANSWER)"; fi
+    if [ -n "$TPS" ]; then pass chat "$VMODEL answered \"$ANSWER\" at ${TPS} tok/s (loaded in ${LOAD_S} s)"
+    else fail chat "$VMODEL did not answer ($ANSWER; its load took ${LOAD_S} s)"; fi
 else
     skip chat "Lemonade lists no model this machine can run"
 fi
@@ -2849,8 +2867,8 @@ HRX=$(listed '[^"]*-1bit' | grep -vi 'npu' | head -1)
 if [ -e /dev/kfd ] && [ -n "$HRX" ]; then
     # slow: the first HRX call compiles Loom kernels (see got_slow)
     chat "$HRX" slow
-    if [ -n "$TPS" ]; then pass chat-hrx "$HRX (onebit, HRX) answered \"$ANSWER\" at ${TPS} tok/s"
-    else fail chat-hrx "$HRX (onebit, HRX) did not answer ($ANSWER)"; fi
+    if [ -n "$TPS" ]; then pass chat-hrx "$HRX (onebit, HRX) answered \"$ANSWER\" at ${TPS} tok/s (loaded in ${LOAD_S} s)"
+    else fail chat-hrx "$HRX (onebit, HRX) did not answer ($ANSWER; its load took ${LOAD_S} s)"; fi
 elif [ ! -e /dev/kfd ]; then
     skip chat-hrx "no /dev/kfd: this machine has no AMD GPU, so no HRX entry can run"
 else

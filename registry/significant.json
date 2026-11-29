@@ -276,6 +276,11 @@
    "model_type": "kolibri1_1",
    "family": "Aleph Alpha Kolibri-1.1 (first seen pdchristian/Kolibri-1.1-NVFP4, an NVFP4 requant of Aleph-Alpha/Kolibri-1.1; 2026-11-28 census, 1 uploader). Not an alias of Kolibri1ForCausalLM: the 1.1 config adds indexed_attention layers (every fifth of 50; a sparse-attention indexer computed at index_layers 4/14/19/29: index_topk 2048 over index_pool_size 16384, index_num_heads 12), cross-layer KV sharing (kv_source_layers: layers 9/14/49 reuse layer 4's KV, 34/39/44 reuse layer 29's) and kv_cache_qat; Kolibri-1's config has none of these keys. No pinned or upstream converter registers it. Real support = the indexer + KV-sharing graph, not a mapping.",
    "watch": "report"
+  },
+  "MateriaV2Fast": {
+   "model_type": "materia_v2",
+   "family": "MATERIA v2 one-off (first seen MethodWhite/materia-v2-1b, 2026-11-29 census, 1 uploader, created 2026-11-29, 0 downloads, Apache-2.0). A 1.03B decoder trained from scratch (344M tokens) with its own runtime: library_name 'materia', the repo's modeling_materia.py + load_model.py, no auto_map and no Transformers class. Non-standard pieces: a parallel spiking (SNN) branch (snn_dim 448, quantile-calibrated firing), a diagonal SSM branch and HSAQ adaptive activation sparsity; geometry dim 2560, 28 blocks, 16 heads, GPT-2 vocab 50257. Neither upstream llama.cpp nor Transformers has the class (GitHub code search 'MateriaV2Fast': 0 hits in ggml-org/llama.cpp and huggingface/transformers). Real support = an SNN + SSM graph, not a mapping.",
+   "watch": "report"
   }
  }
 }

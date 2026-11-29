@@ -1613,3 +1613,21 @@ indexer + KV-sharing graph.
 `MODEL_ARCH.KOLIBRI1` but has no `MODEL_ARCH_NAMES` and no `MODEL_TENSORS` entry for it, so `tools/registry_build.py`
 (which reads the converter's tables) correctly finds no HF mapping, and converting a Kolibri-1 checkpoint at the pin would
 fail on the name lookup. Filed separately (see the PR); not part of this review.
+
+## 2026-11-29: `MateriaV2Fast` — reviewed, a from-scratch one-off with its own runtime (engine#3665)
+
+The 2026-11-29 watcher run alerted one new class, from one uploader: `MethodWhite/materia-v2-1b` (created 2026-11-29,
+0 downloads, Apache-2.0). It is not a variant of a known family:
+
+* **Its own runtime.** The card declares `library_name: materia`; the repo ships `modeling_materia.py` and
+  `load_model.py` and has no `auto_map` and no Transformers class. That is the same kind of unmappable one-off as a
+  remote-code class; it alerted as a new class (not REMOTE-CODE) only because `materia` is not in the watcher's
+  `NON_TRANSFORMERS_LIBRARIES` list.
+* **A non-standard graph.** A 1.03B decoder trained from scratch (344M tokens) with a parallel spiking (SNN) branch
+  (`snn_dim` 448, quantile-calibrated firing rate), a diagonal SSM branch, and HSAQ, an adaptive activation-sparsity
+  transform; `dim` 2560, 28 blocks, 16 heads, GPT-2 vocabulary (50257).
+* **No upstream support.** GitHub code search for `MateriaV2Fast` finds 0 hits in `ggml-org/llama.cpp` and in
+  `huggingface/transformers`.
+
+Recorded in `registry/significant.json` as `watch: "report"`: reported by later runs, no alert. Real support would be
+an SNN + SSM graph in a pinned backend, not a mapping; revisit if upstream gains it or more uploaders publish it.

@@ -54,7 +54,11 @@ def say(msg):
 
 
 def companions(cards_dir):
-    """[(card, key, repo, rev, name, size, sha256, checkpoint repo)] from each payload card's model.json.lock"""
+    """[(card, key, repo, rev, name, size, sha256, checkpoint repo, model)] from each payload card's model.json.lock.
+    model is None for a companion repository's file; for an extra file of the CHECKPOINT repository it is (name, size) of
+    the checkpoint's largest file - the model Lemonade's catalogue pull fetches (engine#3618: the native Inkling card's
+    dspark drafter is @checkpoint/dspark-Inkling-2-Mini-Q8_0_Old.gguf, which nothing fetched, and loom-serve failed to load
+    without it). The model itself is never fetched here."""
     out = []
     for card in sorted(os.listdir(cards_dir)) if os.path.isdir(cards_dir) else []:
         p = os.path.join(cards_dir, card, "model.json.lock")
@@ -68,13 +72,19 @@ def companions(cards_dir):
             if req.get("kind") == "hf":
                 origins[k] = (req.get("repository"), (v.get("resolved") or {}).get("revision") or req.get("revision"))
         ck = (origins.get("checkpoint") or (None, None))[0]
+        ckfiles = [f for f in lock.get("files") or [] if isinstance(f, dict) and isinstance(f.get("origin"), str)
+                   and f["origin"].startswith("@checkpoint/") and isinstance(f.get("size"), int)]
+        model = max(ckfiles, key=lambda f: f["size"]) if ckfiles else None
+        model = (model["origin"].split("/", 1)[1], model["size"]) if model else None
         for f in lock.get("files") or []:
             o = f.get("origin") if isinstance(f, dict) else None
             if not isinstance(o, str) or not o.startswith("@"):
                 continue
             key, _, name = o[1:].partition("/")
-            if key == "checkpoint" or key not in origins or not name or "/" in name or name.startswith("."):
+            if key not in origins or not name or "/" in name or name.startswith("."):
                 continue
+            if key == "checkpoint" and (model is None or name == model[0]):
+                continue                                      # the model itself: Lemonade's pull, never fetched here
             repo, rev = origins[key]
             # the lock is downloaded content and this runs as root: a plain org/name and a plain revision only, as
             # 1bit-loom-cards insists for the link it makes (anything else is skipped, never followed)
@@ -82,7 +92,8 @@ def companions(cards_dir):
                     and not repo.startswith("/") and "/" not in rev and rev not in (".", "..")):
                 continue
             if isinstance(f.get("size"), int) and isinstance(f.get("sha256"), str) and len(f["sha256"]) == 64:
-                out.append((card, key, repo, rev, name, f["size"], f["sha256"].lower(), ck))
+                out.append((card, key, repo, rev, name, f["size"], f["sha256"].lower(), ck,
+                            model if key == "checkpoint" else None))
     return out
 
 
@@ -90,13 +101,31 @@ def repo_dir(hf, repo):
     return os.path.join(hf, "hub", "models--" + repo.replace("/", "--"))
 
 
+def model_dir(hf, c):
+    """for a checkpoint-repository extra: the snapshot dir holding the pulled model (its name at its size), else None"""
+    if not c[8]:
+        return None
+    snaps = os.path.join(repo_dir(hf, c[2]), "snapshots")
+    for rev in sorted(os.listdir(snaps)) if os.path.isdir(snaps) else []:
+        m = os.path.join(snaps, rev, c[8][0])
+        if os.path.isfile(m) and os.path.getsize(m) == c[8][1]:
+            return os.path.join(snaps, rev)
+    return None
+
+
 def needed(hf, c):
-    """the card's checkpoint has been pulled (its repository is in the cache)"""
+    """the card's checkpoint has been pulled: its repository is in the cache - and for an extra file of the checkpoint
+    repository, the MODEL itself is there (a cache holding some other file of that repo fetches nothing)"""
+    if c[8]:
+        return model_dir(hf, c) is not None
     return bool(c[7]) and os.path.isdir(os.path.join(repo_dir(hf, c[7]), "snapshots"))
 
 
 def target(hf, c):
-    return os.path.join(repo_dir(hf, c[2]), "snapshots", c[3], c[4])
+    # an extra file of the checkpoint repository goes BESIDE the pulled model: `1bit serve` points the card's parameter/
+    # links at files beside the model it serves (app/loom_route.h loom_link_card_parameters), whatever revision it is
+    d = model_dir(hf, c) if c[8] else None
+    return os.path.join(d, c[4]) if d else os.path.join(repo_dir(hf, c[2]), "snapshots", c[3], c[4])
 
 
 def present(hf, c):

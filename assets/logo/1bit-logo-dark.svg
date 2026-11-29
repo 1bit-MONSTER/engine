@@ -1,0 +1,33 @@
+<!--
+Copyright 2026 bong-water-water-bong
+SPDX-License-Identifier: Apache-2.0
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 76 24" width="228" height="72" role="img" aria-label="1bit">
+  <title>1bit</title>
+  <g>
+    <rect x="1" y="1" width="10" height="10" rx="2.2" fill="#6cabff"/>
+    <rect x="13" y="1" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
+    <rect x="1" y="13" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
+    <rect x="13" y="13" width="10" height="10" rx="2.2" fill="#e6ecf2" fill-opacity="0.18"/>
+  </g>
+  <g transform="translate(32 0)" fill="none" stroke="#e6ecf2" stroke-width="4" stroke-linejoin="miter">
+    <path d="M1.2 6.2 L6 1.6 V24"/>
+    <path d="M13 0 V24"/>
+    <circle cx="19" cy="17" r="5"/>
+    <path d="M31 10 V24"/>
+    <path d="M38 3 V24 M34.5 10.5 H43"/>
+  </g>
+  <rect x="61" y="1.5" width="4" height="4" fill="#6cabff"/>
+</svg>

@@ -331,6 +331,11 @@ PY
     done
     cp "$BASE/vmlinuz" "$BASE/initrd.gz" "$O/"
     sudo -n chown -R "$(id -u):$(id -g)" "$O"
+    # the zdrv carries the modules root loads: no group/other-writable path in it, whatever base-modes did above
+    # (the rc4 base's zdrv shipped modules/<kver>/updates/ 0775 and its .ko 0664, cl-flm's rc2 dry run, 29 Nov)
+    for f in "$O"/zdrv_*.sfs; do
+        bash "$here/sfs-writable-check.sh" "$f" || die "$(basename "$f") has group/other-writable paths (sfs-writable-check.sh)"
+    done
     basedesc="patched from $BASE ($(sha256sum "$bsfs" | cut -c1-16) $sfsname; base layers not rebuilt)"
 fi
 say "== mkimage"

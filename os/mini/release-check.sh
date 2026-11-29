@@ -1283,9 +1283,14 @@ local_system_accounts_verdict() {
 # chat_verdict <answer>: the chat row PASSES on the answer itself ("1BIT OK", any case, the row's request), never on
 # tok/s alone - loom-serve replies through 1bit serve carry no predicted_per_second, which FAILed a correct answer
 # in the v2026.49-rc2 check (29 Nov). Pure, so --self-test drives it.
+# The answer counts only AFTER an inline <think>...</think> block (a server with reasoning parsing off leaves it in
+# content) and only when it STARTS with the phrase (review cl-hrxsys on #3686: a model that only thought "I should
+# say 1BIT OK" passed a substring match).
 chat_verdict() {
-    case "$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')" in
-        *'1BIT OK'*) printf 'PASS answered 1BIT OK' ;;
+    _cva=$(printf '%b' "${1:-}" | tr '\n' ' ' | sed 's/.*<\/think>//; s/<think>.*//' |
+        sed 's/^[[:space:]"'"'"'`*]*//' | tr '[:lower:]' '[:upper:]')
+    case "$_cva" in
+        '1BIT OK'*) printf 'PASS answered 1BIT OK' ;;
         *) printf 'FAIL answered %.60s' "${1:-nothing}" ;;
     esac
 }
@@ -1309,10 +1314,10 @@ for e in ms if isinstance(ms, list) else []:
     if lb and ("chat" not in lb or "embeddings" in lb or "reranking" in lb): continue
     vis = "vision" in lb or re.search(r"(-V-|-VL|vision)", i, re.I) is not None
     test = re.search(r"tiny-test", i, re.I) is not None
-    c.append((test, e.get("recipe") != "onebit", "reasoning" in lb, vis, e.get("size") or 1e9, i))
+    c.append((test, not lb, e.get("recipe") != "onebit", "reasoning" in lb, vis, e.get("size") or 1e9, i))   # labelled chat before unlabelled
 if c:
     t = min(c)
-    print(t[-1], "reasoning" if t[2] else "plain")' 2> /dev/null
+    print(t[-1], "reasoning" if t[3] else "plain")' 2> /dev/null
 }
 # vulkan_gguf_ok <file>: 0 for a GGUF the 1-token run may load on its own - not a speculative drafter (dspark-*, *draft*)
 # or a projector (*mmproj*): the rc2 check picked the Inkling dspark drafter as "the smallest GGUF" and llama.cpp could
@@ -1320,6 +1325,8 @@ if c:
 vulkan_gguf_ok() {
     case "$(basename "${1:-}" | tr '[:upper:]' '[:lower:]')" in
         dspark-*|*draft*|*mmproj*|'') return 1 ;;
+        *-00001-of-[0-9][0-9][0-9][0-9][0-9].gguf) return 0 ;;   # a split GGUF opens from its first shard only
+        *-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9].gguf) return 1 ;;   # (review cl-hf on #3686)
         *.gguf) return 0 ;;
         *) return 1 ;;
     esac
@@ -1762,12 +1769,18 @@ if [ "${1:-}" = --self-test ]; then
     check PASS "$(chat_verdict '1bit ok.')"
     check FAIL "$(chat_verdict '')"
     check FAIL "$(chat_verdict '401')"
+    check FAIL "$(chat_verdict '<think>I should say 1BIT OK</think>')"                  # thinking only, inline
+    check PASS "$(chat_verdict '<think>\nthe user wants it\n</think>\n\n1BIT OK')"     # think block, then the answer
+    check FAIL "$(chat_verdict 'Sure! I will now reply with 1BIT OK as asked')"          # mentions it mid-sentence
+    check PASS "$(chat_verdict '"1BIT OK"')"                                             # quoted
     _cpj='{"data":[{"id":"Inkling-2-Mini-1bit","downloaded":true,"size":17.6,"labels":["chat","reasoning"]},{"id":"jina-reranker-v1-tiny-en-1bit","downloaded":true,"size":0.04,"labels":["reranking"]},{"id":"Qwen3-0.6B-NPU-1bit","downloaded":true,"size":0.7,"labels":["chat"]},{"id":"Qwen3-4B-Instruct-2507-1bit","downloaded":true,"size":2.5,"labels":["chat","tool-calling"],"recipe":"onebit"},{"id":"LFM2-1.2B-1bit","downloaded":false,"size":0.73,"labels":["chat"]},{"id":"Tiny-Test-Model-GGUF","downloaded":true,"size":0.18,"labels":["chat"],"recipe":"llamacpp"},{"id":"MiniCPM-V-4.6-1bit","downloaded":true,"size":0.53,"labels":["chat","tool-calling"],"recipe":"onebit"},{"id":"Qwen3-4B-Instruct-2507-GGUF","downloaded":true,"size":2.4,"labels":["chat"],"recipe":"llamacpp"}]}'
     [ "$(printf '%s' "$_cpj" | chat_pick)" = "Qwen3-4B-Instruct-2507-1bit plain" ] && check PASS "PASS chat_pick: onebit plain text chat, downloaded, no reranker/NPU/test stub/vision" || check PASS "FAIL chat_pick picked '$(printf '%s' "$_cpj" | chat_pick)'"
     [ "$(printf '%s' '{"data":[{"id":"Inkling-2-Mini-1bit","downloaded":true,"size":17.6,"labels":["chat","reasoning"]}]}' | chat_pick)" = "Inkling-2-Mini-1bit reasoning" ] && check PASS "PASS chat_pick: a reasoning model when that is all" || check PASS "FAIL chat_pick: reasoning-only case"
     vulkan_gguf_ok /x/Qwen3-1.7B-Q4_K_M.gguf && check PASS "PASS vulkan_gguf_ok: a model GGUF" || check PASS "FAIL vulkan_gguf_ok refused a model GGUF"
     vulkan_gguf_ok /x/dspark-Inkling-2-Mini-Q8_0_Old.gguf && check PASS "FAIL vulkan_gguf_ok took a drafter" || check PASS "PASS vulkan_gguf_ok: skips a dspark drafter"
     vulkan_gguf_ok /x/mmproj-F16.gguf && check PASS "FAIL vulkan_gguf_ok took a projector" || check PASS "PASS vulkan_gguf_ok: skips a projector"
+    vulkan_gguf_ok /x/Qwen2.5-Coder-32B-Q8_0-00004-of-00004.gguf && check PASS "FAIL vulkan_gguf_ok took a later split shard" || check PASS "PASS vulkan_gguf_ok: skips a later split shard"
+    vulkan_gguf_ok /x/Qwen2.5-Coder-32B-Q8_0-00001-of-00004.gguf && check PASS "PASS vulkan_gguf_ok: a split's first shard" || check PASS "FAIL vulkan_gguf_ok refused a split's first shard"
     check PASS "$(vulkan_verdict 1 "$_vk_ok" none)"
     check FAIL "$(vulkan_verdict 1 'Available devices:' none)"                     # rc1: the loader and no driver
     check FAIL "$(vulkan_verdict 1 'Available devices:' none 'libLLVM.so.21')"     # RADV present, unloadable
@@ -2827,7 +2840,11 @@ chat() {   # chat <model id> [slow] [max tokens, default 48] -> sets ANSWER, TPS
         "$API/api/v1/chat/completions" "${2:-}")
     case "$R" in
         *'"content"'*)
-            ANSWER=$(printf '%s' "$R" | sed -n 's/.*"content":"\([^"]*\)".*/\1/p' | head -1)
+            # choices[0].message.content from the JSON (never reasoning_content; review cl-hf on #3686), else the old sed
+            ANSWER=$(printf '%s' "$R" | python3 -I -c 'import json, sys
+try: print(json.load(sys.stdin)["choices"][0]["message"].get("content") or "")
+except Exception: sys.exit(1)' 2> /dev/null) ||
+                ANSWER=$(printf '%s' "$R" | sed -n 's/.*"content":"\([^"]*\)".*/\1/p' | head -1)
             TPS=$(printf '%s' "$R" | sed -n 's/.*"predicted_per_second":\([0-9.]*\).*/\1/p' | head -1) ;;
         *) ANSWER="no answer: $(printf '%s' "${R:-}" | head -c 120)" ;;
     esac

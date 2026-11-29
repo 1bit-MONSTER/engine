@@ -327,7 +327,9 @@ pack_normalise_base_modes() {
     local kept=0
     # three passes, each one find + a printf: nothing is stat'ed or forked per path
     while IFS=$'\t' read -r rel; do
-        [ -n "$rel" ] || continue
+        # the tree's own root prints as "" (%P): it is the layer's / in the union and no keep-list line names it, so it
+        # is normalised too (a 0775 zdrv root survived here and #3674's sfs-writable-check then refused the cut)
+        [ -n "$rel" ] || { dirs_+=("$tree"); continue; }
         if _pack_keep_match "$rel" "$keep"; then kept=$((kept + 1)); continue; fi
         dirs_+=("$tree/$rel")
     done < <(find "$tree" -type d \( -perm -0020 -o -perm -0002 \) -printf '%P\n')
@@ -356,7 +358,7 @@ pack_writable_base_files() {
     local tree=$1 list=$2 keep m rel
     keep=$(_pack_keep_list "$list")
     while IFS=$'\t' read -r m rel; do
-        [ -n "$rel" ] || continue
+        [ -n "$rel" ] || { printf '. %s\n' "$m"; continue; }   # the tree's own root (see the normaliser)
         _pack_keep_match "$rel" "$keep" && continue
         printf '%s %s\n' "$rel" "$m"
     done < <(find "$tree" \( -type f -o -type d \) \( -perm -0020 -o -perm -0002 \) -printf '%m\t%P\n')

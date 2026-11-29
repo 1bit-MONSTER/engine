@@ -60,14 +60,21 @@ chmod 0775 "$tree/dev"
 chmod 0775 "$tree/var/logrotate"
 mkdir -p "$tree/opt/1bit-package/1bit"; printf 'payload\n' > "$tree/opt/1bit-package/1bit/data"; chmod 0664 "$tree/opt/1bit-package/1bit/data"; chmod 0775 "$tree/opt/1bit-package/1bit"
 
+# the tree's own root, as unsquashfs restores it from a base built under umask 002 (the rc1 zdrv, 29 Nov): it is / in the
+# union, no keep-list line names it, and %P prints it as "" - which both functions used to skip
+chmod 0775 "$tree"
+
 # a keep-list that is the repository's, plus the payload excluded by the caller (the reporter is pointed at the base only)
 before=$(pack_writable_base_files "$tree" "$keep" | wc -l)
 [ "$before" -ge 2 ]; check "the reporter finds the writable base paths before the fix ($before)" $?
+
+pack_writable_base_files "$tree" "$keep" | grep -qx '\. 775'; check "the reporter names a writable tree root as '. 775'" $?
 
 out=$(pack_normalise_base_modes "$tree" "$keep")
 case $out in *"go-w on"*) true ;; *) false ;; esac
 check "the normaliser reports what it changed [$out]" $?
 
+[ "$(stat -c %a "$tree")" = 755 ];                    check "the tree's own root loses g+w (0775 -> 0755)" $?
 [ "$(stat -c %a "$tree/usr/share-doc.txt")" = 644 ]; check "a world-writable data file loses o+w (0664 -> 0644)" $?
 [ "$(stat -c %a "$tree/usr/bin/tool")" = 755 ];       check "a group-writable executable loses g+w (0775 -> 0755)" $?
 [ "$(stat -c %a "$tree/etc/acpi")" = 750 ];            check "a 0770 directory keeps its owner/group bits (-> 0750, not 0755)" $?

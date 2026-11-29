@@ -85,6 +85,11 @@ jobs:
           git config user.email "lemonade-bump@users.noreply.github.com"
           git switch -c "$branch"
           git update-index --cacheinfo "160000,$UPSTREAM,third_party/lemonade"
+          # config/lemonade-pin.json follows the gitlink (the README badge reads it; tools/ci/lemonade_pin_check.py
+          # fails a bump without it). This follows the fork's main, so the upstream release it records is kept; a
+          # release port sets it with --write --lemonade vYYYY.WW.N.
+          python3 tools/ci/lemonade_pin_check.py --write --root .
+          git add config/lemonade-pin.json
           git commit -q -m "Bump Lemonade: 1bit-MONSTER/lemonade ${UPSTREAM:0:12}"
           git push -q origin "$branch"
           gh pr create --base main --head "$branch" \

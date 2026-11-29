@@ -160,7 +160,10 @@ our_krel() {
             *.rpm) _k=$(rpm -qlp --nosignature "$_f" 2>/dev/null) ;;
             *)     _k=$(bsdtar -tf "$_f" 2>/dev/null || tar --zstd -tf "$_f" 2>/dev/null) ;;
         esac
-        printf '%s\n' "$_k" | grep -o 'lib/modules/[^/]*/kernel/' | head -1 | cut -d/ -f3
+        # || true: under pipefail the loop's own status (grep finding nothing: 1, head's SIGPIPE: 141, a read error: 2)
+        # must not become the pipeline's, so $? below is pick_krel's alone (review cl-220 on #3671: a stray 2 would read as
+        # "more than one release")
+        printf '%s\n' "$_k" | grep -o 'lib/modules/[^/]*/kernel/' | head -1 | cut -d/ -f3 || true
     done | pick_krel
 }
 OURKREL=$(our_krel); _kr=$?

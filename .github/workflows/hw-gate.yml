@@ -159,8 +159,24 @@ jobs:
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             echo "installing: ${missing[*]}"
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+            # engine#1814, 2026-11-29: if Canonical's archive/security.ubuntu.com don't answer, retry once against a COPY of the
+            # host's apt sources with those hosts -> azure.archive.ubuntu.com. This is a self-hosted box: its own sources are
+            # never edited (the copy is passed with -o, so update and install read the same index).
+            apt_azure_opts() {
+              local d; d=$(mktemp -d); mkdir -p "$d/parts"
+              local re='s#https?://(archive|security)\.ubuntu\.com#http://azure.archive.ubuntu.com#g'
+              if [ -f /etc/apt/sources.list ]; then sed -E "$re" /etc/apt/sources.list > "$d/sources.list"; else : > "$d/sources.list"; fi
+              local f; for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+                if [ -f "$f" ]; then sed -E "$re" "$f" > "$d/parts/${f##*/}"; fi
+              done
+              echo "-o Dir::Etc::sourcelist=$d/sources.list -o Dir::Etc::sourceparts=$d/parts"
+            }
+            # shellcheck disable=SC2086  # $o is a list of -o options, split on purpose
+            if ! { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends "${missing[@]}"; }; then
+              o=$(apt_azure_opts); echo "apt via azure.archive.ubuntu.com ($o)"
+              sudo apt-get $o update -qq
+              sudo apt-get $o install -y --no-install-recommends "${missing[@]}"
+            fi
           fi
           # HRX dlopens `libhsa-runtime64.so` by its unversioned name, while the ROCm SDK ships only `.so.1`, and the
           # runtime's own dependencies sit under the SDK's site-packages (engine#3520). Without this every HRX0 step

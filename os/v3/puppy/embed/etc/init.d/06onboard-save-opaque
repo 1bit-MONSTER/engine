@@ -1,0 +1,79 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# 06onboard-save-opaque: clear OPAQUE marks the save layer holds over the image's python directories (every boot, idempotent).
+#
+# An overlay upper directory marked opaque (trusted.overlay.opaque=y - set when a directory is removed and made again
+# through the overlay, e.g. hand pip work) hides the WHOLE lower directory, so the image's own copy is invisible. An
+# update made by an OLDER 1bit-update (v2026.48, v2026.49-rc1) moves the shadowing files out of the save layer but
+# leaves the opaque directories: measured on the v2026.49-rc2 T3 box (29 Nov), usr/share/python-wheels and
+# usr/lib/python3.14/ensurepip stayed opaque and empty, `python3 -m venv` lost ensurepip + the pip wheel. rc2's own
+# 1bit-update clears such marks when IT updates; this covers boxes updated TO this release by an older one.
+#
+# Only the listed python directories, only when the image's layers carry that directory NON-EMPTY (a directory the
+# image does not ship, or ships empty, keeps its mark: it may be a person's deliberate removal). The overlay reads the
+# marks at mount time, so a cleared mark takes effect at the NEXT boot; the status file says so. Outcome to
+# /var/lib/1bit/save-opaque.status and syslog. Test overrides: SAVE_UPPER, SAVE_LOWERS (colon list), SAVE_STATUS,
+# SAVE_OPAQUE_ATTR (the test uses a user.* name; root and trusted.* are not needed there).
+[ "${1:-start}" = start ] || exit 0
+attr=${SAVE_OPAQUE_ATTR:-trusted.overlay.opaque}
+status=${SAVE_STATUS:-/var/lib/1bit/save-opaque.status}
+upper=${SAVE_UPPER:-}
+if [ -z "$upper" ]; then
+    upper=$(sed -n "s/^SAVE_LAYER='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" /etc/rc.d/PUPSTATE 2> /dev/null | head -1)
+    case $upper in /*) [ -d "/initrd$upper" ] && upper=/initrd$upper ;; esac
+fi
+[ -n "$upper" ] && [ -d "$upper" ] || exit 0   # no save layer (a live stick without one): nothing to do
+lowers=${SAVE_LOWERS:-}
+if [ -z "$lowers" ]; then   # the image's layers: the root overlay's lowerdir, squashfs mounts only (as 06onboard-accounts)
+    lo=$(awk '$2 == "/" && $3 == "overlay" { n = split($4, o, ","); for (i = 1; i <= n; i++) if (o[i] ~ /^lowerdir=/) { sub(/^lowerdir=/, "", o[i]); print o[i]; exit } }' /proc/mounts)
+    IFS=:
+    for e in $lo; do
+        for m in "/initrd$e" "$e"; do
+            awk -v m="$m" '$2 == m && $3 == "squashfs" { f = 1 } END { exit !f }' /proc/mounts && { lowers=${lowers:+$lowers:}$m; break; }
+        done
+    done
+    unset IFS
+fi
+[ -n "$lowers" ] || exit 0
+is_opaque() { getfattr -n "$attr" "$1" 2> /dev/null | grep -q '="y"'; }
+image_has() {   # <relative dir>: 0 when some image layer carries it as a non-empty directory
+    _r=1; _ifs=$IFS; IFS=:
+    for _l in $lowers; do [ -d "$_l/$1" ] && [ -n "$(ls -A "$_l/$1" 2> /dev/null)" ] && { _r=0; break; }; done
+    IFS=$_ifs; return $_r
+}
+cleared= kept=
+for d in "$upper"/usr/share/python-wheels "$upper"/usr/lib/python3.*/ensurepip "$upper"/usr/share/doc/python3-pip-whl \
+         "$upper"/usr/share/doc/python3-setuptools-whl; do
+    [ -d "$d" ] || continue
+    is_opaque "$d" || continue
+    rel=${d#"$upper"/}
+    if image_has "$rel"; then
+        setfattr -x "$attr" "$d" 2> /dev/null && ! is_opaque "$d" && cleared="$cleared /$rel" || kept="$kept /$rel(clear-failed)"
+    else
+        kept="$kept /$rel(not-in-image)"
+    fi
+done
+now=$(date -u +%FT%TZ)
+if [ -n "$cleared" ]; then
+    out="$now cleared:$cleared - takes effect at the next boot${kept:+; kept:$kept}"
+else
+    out="$now ok: no opaque python directory over the image${kept:+; kept:$kept}"
+fi
+mkdir -p "$(dirname "$status")" 2> /dev/null
+printf '%s\n' "$out" > "$status" 2> /dev/null
+printf '%s\n' "$out" | logger -t 06onboard-save-opaque 2> /dev/null
+exit 0

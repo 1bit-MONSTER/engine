@@ -1290,11 +1290,13 @@ chat_verdict() {
     esac
 }
 # chat_pick (Lemonade's models JSON on stdin) -> "<id> plain|reasoning": a DOWNLOADED chat model, not an embedding or
-# reranking model, not an NPU entry; plain chat before reasoning (a reasoning model spends its budget thinking), then
-# the smallest. Prints nothing when none qualifies (the row then falls back to the first model listed).
+# reranking model, not an NPU entry; the engine's own recipe (onebit) first, then plain chat before reasoning (a
+# reasoning model spends its budget thinking), text before vision (MiniCPM-V answered "" to the text-only request on
+# rc2), then the smallest - "the smallest" alone took Lemonade's Tiny-Test-Model (a 270M stub that answers "Okay,
+# I'm ready."). Prints nothing when none qualifies (the row then falls back to the first model listed).
 chat_pick() {
     python3 -I -c '
-import json, sys
+import json, re, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
@@ -1305,10 +1307,12 @@ for e in ms if isinstance(ms, list) else []:
     i = e.get("id", ""); lb = [str(x).lower() for x in (e.get("labels") or [])]
     if not i or e.get("downloaded") is False or "npu" in i.lower(): continue
     if lb and ("chat" not in lb or "embeddings" in lb or "reranking" in lb): continue
-    c.append(("reasoning" in lb, e.get("size") or 1e9, i))
+    vis = "vision" in lb or re.search(r"(-V-|-VL|vision)", i, re.I) is not None
+    test = re.search(r"tiny-test", i, re.I) is not None
+    c.append((test, e.get("recipe") != "onebit", "reasoning" in lb, vis, e.get("size") or 1e9, i))
 if c:
-    r, _, i = min(c)
-    print(i, "reasoning" if r else "plain")' 2> /dev/null
+    t = min(c)
+    print(t[-1], "reasoning" if t[2] else "plain")' 2> /dev/null
 }
 # vulkan_gguf_ok <file>: 0 for a GGUF the 1-token run may load on its own - not a speculative drafter (dspark-*, *draft*)
 # or a projector (*mmproj*): the rc2 check picked the Inkling dspark drafter as "the smallest GGUF" and llama.cpp could
@@ -1758,8 +1762,8 @@ if [ "${1:-}" = --self-test ]; then
     check PASS "$(chat_verdict '1bit ok.')"
     check FAIL "$(chat_verdict '')"
     check FAIL "$(chat_verdict '401')"
-    _cpj='{"data":[{"id":"Inkling-2-Mini-1bit","downloaded":true,"size":17.6,"labels":["chat","reasoning"]},{"id":"jina-reranker-v1-tiny-en-1bit","downloaded":true,"size":0.04,"labels":["reranking"]},{"id":"Qwen3-0.6B-NPU-1bit","downloaded":true,"size":0.7,"labels":["chat"]},{"id":"Qwen3-4B-Instruct-2507-1bit","downloaded":true,"size":2.5,"labels":["chat","tool-calling"]},{"id":"LFM2-1.2B-1bit","downloaded":false,"size":0.73,"labels":["chat"]}]}'
-    [ "$(printf '%s' "$_cpj" | chat_pick)" = "Qwen3-4B-Instruct-2507-1bit plain" ] && check PASS "PASS chat_pick: plain chat, downloaded, no reranker/NPU" || check PASS "FAIL chat_pick picked '$(printf '%s' "$_cpj" | chat_pick)'"
+    _cpj='{"data":[{"id":"Inkling-2-Mini-1bit","downloaded":true,"size":17.6,"labels":["chat","reasoning"]},{"id":"jina-reranker-v1-tiny-en-1bit","downloaded":true,"size":0.04,"labels":["reranking"]},{"id":"Qwen3-0.6B-NPU-1bit","downloaded":true,"size":0.7,"labels":["chat"]},{"id":"Qwen3-4B-Instruct-2507-1bit","downloaded":true,"size":2.5,"labels":["chat","tool-calling"],"recipe":"onebit"},{"id":"LFM2-1.2B-1bit","downloaded":false,"size":0.73,"labels":["chat"]},{"id":"Tiny-Test-Model-GGUF","downloaded":true,"size":0.18,"labels":["chat"],"recipe":"llamacpp"},{"id":"MiniCPM-V-4.6-1bit","downloaded":true,"size":0.53,"labels":["chat","tool-calling"],"recipe":"onebit"},{"id":"Qwen3-4B-Instruct-2507-GGUF","downloaded":true,"size":2.4,"labels":["chat"],"recipe":"llamacpp"}]}'
+    [ "$(printf '%s' "$_cpj" | chat_pick)" = "Qwen3-4B-Instruct-2507-1bit plain" ] && check PASS "PASS chat_pick: onebit plain text chat, downloaded, no reranker/NPU/test stub/vision" || check PASS "FAIL chat_pick picked '$(printf '%s' "$_cpj" | chat_pick)'"
     [ "$(printf '%s' '{"data":[{"id":"Inkling-2-Mini-1bit","downloaded":true,"size":17.6,"labels":["chat","reasoning"]}]}' | chat_pick)" = "Inkling-2-Mini-1bit reasoning" ] && check PASS "PASS chat_pick: a reasoning model when that is all" || check PASS "FAIL chat_pick: reasoning-only case"
     vulkan_gguf_ok /x/Qwen3-1.7B-Q4_K_M.gguf && check PASS "PASS vulkan_gguf_ok: a model GGUF" || check PASS "FAIL vulkan_gguf_ok refused a model GGUF"
     vulkan_gguf_ok /x/dspark-Inkling-2-Mini-Q8_0_Old.gguf && check PASS "FAIL vulkan_gguf_ok took a drafter" || check PASS "PASS vulkan_gguf_ok: skips a dspark drafter"

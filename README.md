@@ -88,9 +88,9 @@ Every milestone, with its pull requests: [docs/milestones.md](docs/milestones.md
 
 ## License
 
-The source code in this repository is Apache-2.0 ([LICENSE](LICENSE)). The release binaries also contain two components
-compiled in, the 1bit NPU runtime and the 1bit HIP kernels, which are not in this repository and ship under the
-[1bit Binary License](LICENSE-BINARY) ([NOTICE-BINARY](NOTICE-BINARY), [docs/releases.md](docs/releases.md#private-components)).
+The source code in this repository is Apache-2.0 ([LICENSE](LICENSE)). The release binaries also carry compiled
+components built outside this repository; which ones, and under which licence, is listed in [NOTICE-BINARY](NOTICE-BINARY)
+([1bit Binary License](LICENSE-BINARY), [docs/releases.md](docs/releases.md#private-components)).
 How to credit the engine: [docs/credits.md](docs/credits.md).
 
 ## Thank you

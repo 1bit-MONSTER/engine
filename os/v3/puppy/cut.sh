@@ -321,7 +321,9 @@ PY
     done
     # every layer of the image that carries an etc/shadow must ship root with no usable password (never printed)
     for f in "$O"/*.sfs; do
-        rf=$(sudo -n unsquashfs -q -cat "$f" etc/shadow 2> /dev/null | awk -F: '$1 == "root" { print ($2 == "" ? "E" : substr($2, 1, 1)); exit }')   # E: empty = no password at all
+        # a layer with no etc/shadow (fdrv, zdrv) makes unsquashfs -cat exit 2; under `set -euo pipefail` that failed the
+        # assignment and killed the cut with no message (the rc2 cut, 29 Nov 19:20Z, rc 2): such a layer has no root line
+        rf=$( { sudo -n unsquashfs -q -cat "$f" etc/shadow 2> /dev/null || true; } | awk -F: '$1 == "root" { print ($2 == "" ? "E" : substr($2, 1, 1)); exit }')   # E: empty = no password at all
         case $rf in ''|'*'|'!') ;; *) die "$(basename "$f") ships root with a usable password in etc/shadow" ;; esac
         if sudo -n unsquashfs -q -cat "$f" etc/login.defs > "$out/ids/check" 2> /dev/null; then
             grep -Eq '^SYS_UID_MIN[[:space:]]+800$' "$out/ids/check" && grep -Eq '^SYS_UID_MAX[[:space:]]+899$' "$out/ids/check" &&

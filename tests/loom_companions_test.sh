@@ -129,5 +129,30 @@ rm -f "$t/www/MODE"; C --once > /dev/null; [ "$(sha256sum "$dest" | cut -c1-64)"
 sed -i "s|\"org/experts\"|\"org/../../etc\"|" "$t/payload/Card-loom/model.json.lock"
 out=$(C --status); [ -z "$out" ]; check $? "a repository with .. in the lock is not a companion (skipped)"
 
+# engine#3618: an extra file of the CHECKPOINT repository (the native Inkling card's dspark drafter, @checkpoint/dspark-*,
+# which Lemonade's pull did not fetch and loom-serve cannot load without). Fetched only once the model itself is in the
+# cache, BESIDE it (the snapshot that holds the model, which may not be the lock's revision), sha256 = lock; the model
+# itself (the checkpoint's largest file) is never fetched.
+IREV=1111111111111111111111111111111111111111 HEAD=2222222222222222222222222222222222222222
+mkdir -p "$t/www/unsloth/I-GGUF/resolve/$IREV" "$t/p2/Ink-loom" "$t/hf2/hub"
+head -c 400000 /dev/urandom > "$t/www/unsloth/I-GGUF/resolve/$IREV/D.gguf"
+DSHA=$(sha256sum "$t/www/unsloth/I-GGUF/resolve/$IREV/D.gguf" | cut -c1-64)
+cat > "$t/p2/Ink-loom/model.json.lock" <<JSON
+{"origins": {"checkpoint": {"requested": {"kind": "hf", "repository": "unsloth/I-GGUF", "revision": "$IREV"}, "resolved": {"revision": "$IREV"}}},
+ "files": [{"origin": "@checkpoint/I.gguf", "size": 2000000, "sha256": "$(printf %064d 1)"},
+           {"origin": "@checkpoint/D.gguf", "size": 400000, "sha256": "$DSHA"}]}
+JSON
+: > "$t/req.log"
+mkdir -p "$t/hf2/hub/models--unsloth--I-GGUF/snapshots/$HEAD"; echo other > "$t/hf2/hub/models--unsloth--I-GGUF/snapshots/$HEAD/README.md"
+python3 "$tool" --once "$t/p2" "$t/hf2" > "$t/o1" 2>&1
+[ ! -e "$t/hf2/hub/models--unsloth--I-GGUF/snapshots/$HEAD/D.gguf" ] && ! grep -q D.gguf "$t/req.log"
+check $? "checkpoint extra: the repository is cached but the MODEL is not -> nothing fetched"
+head -c 2000000 /dev/zero > "$t/hf2/hub/models--unsloth--I-GGUF/snapshots/$HEAD/I.gguf"   # the pulled model, at another revision
+python3 "$tool" --once "$t/p2" "$t/hf2" > "$t/o2" 2>&1
+f=$t/hf2/hub/models--unsloth--I-GGUF/snapshots/$HEAD/D.gguf
+[ -f "$f" ] && [ "$(sha256sum "$f" | cut -c1-64)" = "$DSHA" ]; check $? "checkpoint extra: fetched BESIDE the pulled model (its snapshot, not the lock's revision), sha256 = lock"
+! grep -q "/I.gguf" "$t/req.log"; check $? "  ... and the model itself (the checkpoint's largest file) is never requested"
+python3 "$tool" --status "$t/p2" "$t/hf2" 2>&1 | grep -q "D.gguf: present"; check $? "  ... and --status says present"
+
 echo "loom_companions_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

@@ -63,10 +63,9 @@ backend ([docs/lemonade.md](docs/lemonade.md)).
 |---|---|---|
 | Radeon 8060S iGPU (`gfx1151`) | Loom model programs on HRX, through `loom-serve` behind `1bit serve`, for each model that passed the Loom gate | [docs/loom-route.md](docs/loom-route.md) |
 | Radeon 8060S iGPU (`gfx1151`) | every other GGUF: our llama.cpp fork on HRX (ggml-hrx), the fallback | [docs/hrx.md](docs/hrx.md) |
-| XDNA 2 NPU | our own NPU runtime: Q4NX packs, Ryzen AI NPU packs, ONNX through our execution provider | [docs/npu.md](docs/npu.md) |
+| XDNA 2 NPU | our own NPU runtime: Q4NX packs and Ryzen AI NPU packs | [docs/npu.md](docs/npu.md) |
 
-Every model is checked on the hardware before it ships; the models and their measured numbers are
-[docs/models.md](docs/models.md).
+The models we measured on the hardware, with their numbers, are in [docs/models.md](docs/models.md).
 
 ## Milestones
 

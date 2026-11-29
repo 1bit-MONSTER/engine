@@ -1100,7 +1100,21 @@ shadow_verdict() {
 # baked public key IS the release key (pinned: a key baked by mistake would make every update refuse, or worse, trust
 # someone else). update_check_verdict <1bit-update --check output>: it answered, or the network did not. Pure, so
 # --self-test drives them and the rows below use the same code.
-RELEASE_PUB_SHA256=0db13630603b2e07795b2074f73a6890a68251d30e757da9cbbdc7394c8607b6   # npu-v2, the release key
+RELEASE_PUB_SHA256=0db13630603b2e07795b2074f73a6890a68251d30e757da9cbbdc7394c8607b6   # npu-v2: sha256 of the RAW 32-byte key
+# release_pub_key_sha FILE: sha256 of the key's RAW 32 bytes, whichever form the file holds - cut.sh bakes 64 hex + a
+# newline (65 bytes, sha f60b6a4c...), a raw npu.pub is 32 bytes; hashing the file as-is FAILed the right key in the
+# v2026.49-rc2 check (29 Nov). Prints nothing for a file that is neither form.
+release_pub_key_sha() {
+    [ -r "${1:-}" ] || return 0
+    python3 -I -c '
+import binascii, hashlib, sys
+b = open(sys.argv[1], "rb").read()
+if len(b) != 32:
+    t = b.strip()
+    try: b = binascii.unhexlify(t) if len(t) == 64 else b""
+    except (binascii.Error, ValueError): b = b""
+if len(b) == 32: print(hashlib.sha256(b).hexdigest())' "$1" 2> /dev/null
+}
 update_tools_verdict() {
     _in=${1:-0} _up=${2:-0} _st=${3:-1} _ph=${4:-}
     [ "$_up" = 1 ] || { printf 'FAIL 1bit-update has no --check / --latest: this image cannot update itself'; return 0; }
@@ -1266,6 +1280,46 @@ local_system_accounts_verdict() {
 # loader without a driver, so the backend listed as "installed" ran on the CPU (21.5 vs 55.8 tok/s published). The
 # device is the first line naming RADV (not the ordinal Vulkan0: a second ICD could come first); a CPU Vulkan device
 # (llvmpipe / lavapipe) is a FAIL, and so is a RADV that is present but cannot load. Pure, so --self-test drives it.
+# chat_verdict <answer>: the chat row PASSES on the answer itself ("1BIT OK", any case, the row's request), never on
+# tok/s alone - loom-serve replies through 1bit serve carry no predicted_per_second, which FAILed a correct answer
+# in the v2026.49-rc2 check (29 Nov). Pure, so --self-test drives it.
+chat_verdict() {
+    case "$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')" in
+        *'1BIT OK'*) printf 'PASS answered 1BIT OK' ;;
+        *) printf 'FAIL answered %.60s' "${1:-nothing}" ;;
+    esac
+}
+# chat_pick (Lemonade's models JSON on stdin) -> "<id> plain|reasoning": a DOWNLOADED chat model, not an embedding or
+# reranking model, not an NPU entry; plain chat before reasoning (a reasoning model spends its budget thinking), then
+# the smallest. Prints nothing when none qualifies (the row then falls back to the first model listed).
+chat_pick() {
+    python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+ms = d.get("data", d) if isinstance(d, dict) else d
+c = []
+for e in ms if isinstance(ms, list) else []:
+    i = e.get("id", ""); lb = [str(x).lower() for x in (e.get("labels") or [])]
+    if not i or e.get("downloaded") is False or "npu" in i.lower(): continue
+    if lb and ("chat" not in lb or "embeddings" in lb or "reranking" in lb): continue
+    c.append(("reasoning" in lb, e.get("size") or 1e9, i))
+if c:
+    r, _, i = min(c)
+    print(i, "reasoning" if r else "plain")' 2> /dev/null
+}
+# vulkan_gguf_ok <file>: 0 for a GGUF the 1-token run may load on its own - not a speculative drafter (dspark-*, *draft*)
+# or a projector (*mmproj*): the rc2 check picked the Inkling dspark drafter as "the smallest GGUF" and llama.cpp could
+# not load it (unknown pre-tokenizer inkling2). Pure, so --self-test drives it.
+vulkan_gguf_ok() {
+    case "$(basename "${1:-}" | tr '[:upper:]' '[:lower:]')" in
+        dspark-*|*draft*|*mmproj*|'') return 1 ;;
+        *.gguf) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 vulkan_verdict() {
     _vi=${1:-0} _vd=${2:-} _vr=${3:-none} _vm=${4:-}
     [ "$_vi" = 2 ] && { printf 'SKIP no AMD GPU render node on this machine (/sys/class/drm/renderD*/device/vendor 0x1002): a VM or another vendor - nothing for RADV to drive'; return 0; }
@@ -1700,6 +1754,16 @@ if [ "${1:-}" = --self-test ]; then
     _vk_ok='Available devices:
   Vulkan0: Radeon 8060S Graphics (RADV STRIX_HALO) (123904 MiB, 98941 MiB free)'
     check PASS "$(vulkan_verdict 1 "$_vk_ok" 'ok Vulkan, 1 token')"
+    check PASS "$(chat_verdict '1BIT OK')"
+    check PASS "$(chat_verdict '1bit ok.')"
+    check FAIL "$(chat_verdict '')"
+    check FAIL "$(chat_verdict '401')"
+    _cpj='{"data":[{"id":"Inkling-2-Mini-1bit","downloaded":true,"size":17.6,"labels":["chat","reasoning"]},{"id":"jina-reranker-v1-tiny-en-1bit","downloaded":true,"size":0.04,"labels":["reranking"]},{"id":"Qwen3-0.6B-NPU-1bit","downloaded":true,"size":0.7,"labels":["chat"]},{"id":"Qwen3-4B-Instruct-2507-1bit","downloaded":true,"size":2.5,"labels":["chat","tool-calling"]},{"id":"LFM2-1.2B-1bit","downloaded":false,"size":0.73,"labels":["chat"]}]}'
+    [ "$(printf '%s' "$_cpj" | chat_pick)" = "Qwen3-4B-Instruct-2507-1bit plain" ] && check PASS "PASS chat_pick: plain chat, downloaded, no reranker/NPU" || check PASS "FAIL chat_pick picked '$(printf '%s' "$_cpj" | chat_pick)'"
+    [ "$(printf '%s' '{"data":[{"id":"Inkling-2-Mini-1bit","downloaded":true,"size":17.6,"labels":["chat","reasoning"]}]}' | chat_pick)" = "Inkling-2-Mini-1bit reasoning" ] && check PASS "PASS chat_pick: a reasoning model when that is all" || check PASS "FAIL chat_pick: reasoning-only case"
+    vulkan_gguf_ok /x/Qwen3-1.7B-Q4_K_M.gguf && check PASS "PASS vulkan_gguf_ok: a model GGUF" || check PASS "FAIL vulkan_gguf_ok refused a model GGUF"
+    vulkan_gguf_ok /x/dspark-Inkling-2-Mini-Q8_0_Old.gguf && check PASS "FAIL vulkan_gguf_ok took a drafter" || check PASS "PASS vulkan_gguf_ok: skips a dspark drafter"
+    vulkan_gguf_ok /x/mmproj-F16.gguf && check PASS "FAIL vulkan_gguf_ok took a projector" || check PASS "PASS vulkan_gguf_ok: skips a projector"
     check PASS "$(vulkan_verdict 1 "$_vk_ok" none)"
     check FAIL "$(vulkan_verdict 1 'Available devices:' none)"                     # rc1: the loader and no driver
     check FAIL "$(vulkan_verdict 1 'Available devices:' none 'libLLVM.so.21')"     # RADV present, unloadable
@@ -1762,6 +1826,14 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(update_tools_verdict 1 1 1 0db13630603b2e07795b2074f73a6890a68251d30e757da9cbbdc7394c8607b6)"   # verifier broken
     check FAIL "$(update_tools_verdict 1 1 0 '')"                                                                 # no key baked
     check FAIL "$(update_tools_verdict 1 1 0 1111111111111111111111111111111111111111111111111111111111111111)"   # another key
+    # the key file in both forms cut.sh / a key dir hold: 64 hex + newline (what the image bakes) and 32 raw bytes
+    _rpk=$(mktemp); printf 'e8219a88b378a1c260b403bcffba73d22306b054fa9715cc1c8f23c515f322bd\n' > "$_rpk"
+    check PASS "$(update_tools_verdict 1 1 0 "$(release_pub_key_sha "$_rpk")")"                                 # baked hex form
+    python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes.fromhex("e8219a88b378a1c260b403bcffba73d22306b054fa9715cc1c8f23c515f322bd"))' "$_rpk"
+    check PASS "$(update_tools_verdict 1 1 0 "$(release_pub_key_sha "$_rpk")")"                                 # raw 32 bytes
+    printf 'not a key\n' > "$_rpk"
+    check FAIL "$(update_tools_verdict 1 1 0 "$(release_pub_key_sha "$_rpk")")"                                 # neither form
+    rm -f "$_rpk"
     check PASS "$(update_check_verdict "$(printf 'running:  v2026.50\nstable: v2026.50 (2026-12-07)\nup to date\n')")"
     check PASS "$(update_check_verdict "$(printf 'running:  v2026.49\nstable: v2026.50 (2026-12-07)\nan update is available: x\n')")"
     # engine#3448: a running release ahead of the channel is still a PASS (the check answered), and the note line after
@@ -2744,10 +2816,10 @@ load_model() {
     fi
     LOAD_S=$(( $(date +%s) - _lt0 ))
 }
-chat() {   # chat <model id> [slow] -> sets ANSWER, TPS and LOAD_S (the model is loaded first: load_model)
+chat() {   # chat <model id> [slow] [max tokens, default 48] -> sets ANSWER, TPS and LOAD_S (the model is loaded first: load_model)
     ANSWER=; TPS=
     load_model "$1"
-    R=$(auth_post "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"/no_think Reply with exactly: 1BIT OK\"}],\"max_tokens\":48,\"temperature\":0}" \
+    R=$(auth_post "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"/no_think Reply with exactly: 1BIT OK\"}],\"max_tokens\":${3:-48},\"temperature\":0}" \
         "$API/api/v1/chat/completions" "${2:-}")
     case "$R" in
         *'"content"'*)
@@ -2768,11 +2840,17 @@ listed() {   # <ere over the id>
         sed -n "s/.*\"id\"[[:space:]]*:[[:space:]]*\"\($1\)\".*/\1/p"
 }
 
-VMODEL=$(pick '[^"]*')
+# the model: chat_pick (a downloaded chat model, plain before reasoning, smallest first), else the first one listed
+_cpk=$(printf '%s' "${MODELS:-}" | chat_pick)
+VMODEL=${_cpk% *}; _cpkind=${_cpk##* }
+[ -n "$VMODEL" ] || { VMODEL=$(pick '[^"]*'); _cpkind=plain; }
 if [ -n "$VMODEL" ]; then
-    chat "$VMODEL"
-    if [ -n "$TPS" ]; then pass chat "$VMODEL answered \"$ANSWER\" at ${TPS} tok/s (loaded in ${LOAD_S} s)"
-    else fail chat "$VMODEL did not answer ($ANSWER; its load took ${LOAD_S} s${LOAD_HTTP:+, HTTP $LOAD_HTTP})"; fi
+    _cmt=48; [ "$_cpkind" = reasoning ] && _cmt=512   # a reasoning model thinks first: 48 tokens were all thinking (rc2)
+    chat "$VMODEL" '' "$_cmt"
+    case "$(chat_verdict "$ANSWER")" in
+        PASS*) pass chat "$VMODEL answered \"$ANSWER\"${TPS:+ at ${TPS} tok/s} (loaded in ${LOAD_S} s)" ;;
+        *)     fail chat "$VMODEL did not answer 1BIT OK (got: ${ANSWER:-nothing}; its load took ${LOAD_S} s${LOAD_HTTP:+, HTTP $LOAD_HTTP})" ;;
+    esac
 else
     skip chat "Lemonade lists no model this machine can run"
 fi
@@ -3059,7 +3137,7 @@ _ut_in=0; [ -e /data/.installed ] && _ut_in=1
 _ut_up=0; _ub=$(command -v 1bit-update 2> /dev/null || echo /usr/local/bin/1bit-update)
 [ -r "$_ub" ] && grep -q -- '--latest)' "$_ub" && grep -q -- '--check)' "$_ub" && _ut_up=1
 _ut_st=1; [ -r /usr/lib/1bit/release_sign.py ] && python3 -I /usr/lib/1bit/release_sign.py --self-test > /dev/null 2>&1 && _ut_st=0
-_ut_ph=$(sha256sum /etc/1bit/release-pub 2> /dev/null | cut -c1-64)
+_ut_ph=$(release_pub_key_sha /etc/1bit/release-pub)
 _uv=$(update_tools_verdict "$_ut_in" "$_ut_up" "$_ut_st" "$_ut_ph")
 case "$_uv" in PASS*) pass update-tools "${_uv#PASS }" ;; *) fail update-tools "${_uv#FAIL }" ;; esac
 if [ "$_ut_up" = 1 ]; then
@@ -3973,8 +4051,9 @@ elif [ -x "$_vb/llama-server" ]; then
         [ -e "$_vl" ] && _vm=$(ldd "$_vl" 2> /dev/null | awk '/not found/ { printf "%s ", $1 }')
     done
     # the 1-token run: the smallest GGUF (<= 4 GB) already in Lemonade's cache (--fetch stages the hrx-placement 4B)
+    # (not a drafter or projector: vulkan_gguf_ok - the rc2 check picked the Inkling dspark drafter, which cannot load alone)
     _vg=$(find "${HF_HOME:-$_vlem/huggingface}/hub" -name '*.gguf' -size -4G -size +100M 2> /dev/null | while IFS= read -r _x; do
-          printf '%s %s\n' "$(stat -c %s "$_x" 2> /dev/null)" "$_x"; done | sort -n | head -1 | cut -d' ' -f2-)
+          vulkan_gguf_ok "$_x" && printf '%s %s\n' "$(stat -c %s "$_x" 2> /dev/null)" "$_x"; done | sort -n | head -1 | cut -d' ' -f2-)
     if [ -n "$_vg" ] && [ -x "$_vb/llama-bench" ]; then
         # GPU work: through box-hold where there is one (review cl-i679: the shared dev box runs this same check), with
         # a short wait - a busy GPU is said, never shared

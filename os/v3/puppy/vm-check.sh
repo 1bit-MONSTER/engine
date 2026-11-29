@@ -165,6 +165,11 @@ import vm_check_verdict as V
 # 0010 debugfs hook; the 0010 hook build for testing), so the medium has to answer for the build it is meant to carry.
 # Another medium: AMDXDNA_SRCVERSION=<its value> vm-check.sh <img> <work>.
 WANT_SV = os.environ.get("AMDXDNA_SRCVERSION", "F87D0BDF248067862F83BA3")
+# The kernel release the medium must boot and its amdxdna must be built for. v2026.49 ships 7.4.0-rc4-1bit (owner,
+# 29 Nov); KERNEL_RELEASE=7.4.0-rc1-1bit checks an rc1 medium (the go/no-go fallback). Measured on strixhalo booted on
+# the rc4 slot: uname -r 7.4.0-rc4-1bit, amdxdna /lib/modules/7.4.0-rc4-1bit/updates/amdxdna.ko, srcversion
+# F87D0BDF248067862F83BA3 (= WANT_SV), vermagic 7.4.0-rc4-1bit, signer 'strixhalo Secure Boot Kernel'.
+WANT_KREL = os.environ.get("KERNEL_RELEASE", "7.4.0-rc4-1bit")
 work = sys.argv[1]
 artifact = sys.argv[2]
 log = open(os.path.join(work, "serial.log"), "ab", buffering=0)
@@ -797,7 +802,7 @@ rows = [
     # kernel release. BTF gets its OWN row below, because a row passes on ONE substring (`want in body`): with the BTF
     # probe folded in here, a board with no /sys/kernel/btf/vmlinux still printed PASS as long as uname matched - the
     # report-without-failing class this row exists to close (pi-prs' #989 verdict, 4 Nov).
-    ("U4 kernel",   "uname -r", "7.4.0-rc1-1bit"),
+    ("U4 kernel",   "uname -r", WANT_KREL),
     # BTF is a 7.4 fact worth a row because the 7.4 board boot showed it working (systemd attaches bpf-restrict-fs
     # instead of logging "Failed to load BPF object"). -s, not ls: an empty file is not a BTF blob.
     ("U4 btf",      "ls -l /sys/kernel/btf/vmlinux 2>&1 | awk '{print $5\" bytes\"}'; "
@@ -820,7 +825,7 @@ rows = [
     # built for another kernel or signed by someone else.
     ("U4 driver sig", "s=$(modinfo -F signer amdxdna); v=$(modinfo -F vermagic amdxdna | cut -d' ' -f1); "
                       "echo signer=$s; echo vermagic=$v; "
-                      "[ \"$s\" = 'strixhalo Secure Boot Kernel' ] && [ \"$v\" = '7.4.0-rc1-1bit' ] && "
+                      f"[ \"$s\" = 'strixhalo Secure Boot Kernel' ] && [ \"$v\" = '{WANT_KREL}' ] && "
                       "echo driver-signed-and-vermagic-ok", "driver-signed-and-vermagic-ok"),
     ("U3 log",       "tail -3 /var/log/lemond-onebit.log 2>&1", None),
     # BEFORE any in-VM fix runs: on an image that carries the fixes these two say so (root, and 1), on an

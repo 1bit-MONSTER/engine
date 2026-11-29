@@ -89,6 +89,13 @@ summary() {   # <family>
     else echo "== $1: FAILURES ABOVE ($rows rows)"; fi
 }
 
+# A kernel release as `uname -r` prints it: a digit, then letters, digits, . + _ - only. Empty is allowed (no kernel package:
+# the coexist family). Anything else is refused: the release is used in paths (/usr/lib/modules/<release>/...), and a
+# space or a glob there word-splits a find into counting EVERY module on the system, a false PASS (review of #3666).
+krel_ok() {   # <release>
+    case $1 in '') return 0 ;; [0-9]*) case $1 in *[!0-9A-Za-z.+_-]*) return 1 ;; esac; return 0 ;; *) return 1 ;; esac
+}
+
 # --self-test exercises the row/summary accounting on stubs and exits: the counter this run prints is only worth
 # something if it has been seen to count, in both directions, without four containers. Same rule as the guard audits -
 # a number nobody has watched move is a claim.
@@ -109,7 +116,14 @@ if [ "${1:-}" = --self-test ]; then
     fail=0; s=$(summary selftest)
     [ "$s" = "== selftest: ALL ROWS PASS (4 rows)" ] || { echo "self-test: FAIL - passing summary() reads '$s'"; exit 1; }
     fail=1
-    echo "pkg-proof self-test: ok (4 rows through the shipped row()/check(); summary() '== selftest: FAILURES ABOVE (4 rows)')"
+    # the shipped krel_ok(): real releases pass, anything a path could word-split or glob on is refused
+    for k in 7.4.0-rc4-1bit 7.4.0-rc1-1bit 6.8.0-90-generic 6.12.1+deb13-amd64 ""; do
+        krel_ok "$k" || { echo "self-test: FAIL - krel_ok refused the release '$k'"; exit 1; }
+    done
+    for k in "7.4.0-rc4-1bit /" "7.4.0 *" "7.4;rm" 'v7.4' "7.4.0\$(x)"; do
+        krel_ok "$k" && { echo "self-test: FAIL - krel_ok accepted '$k'"; exit 1; }
+    done
+    echo "pkg-proof self-test: ok (4 rows through the shipped row()/check(); summary() '== selftest: FAILURES ABOVE (4 rows)'; krel_ok: 5 releases accepted, 5 refused)"
     exit 0
 fi
 
@@ -136,7 +150,7 @@ our_krel() {
     printf '%s' "$_k"
 }
 OURKREL=$(our_krel)
-case $OURKREL in ''|[0-9]*) ;; *) echo "pkg-proof: KERNEL_RELEASE=$OURKREL is not a kernel release" >&2; exit 2 ;; esac
+krel_ok "$OURKREL" || { echo "pkg-proof: '$OURKREL' is not a kernel release (a digit, then [0-9A-Za-z.+_-])" >&2; exit 2; }
 
 # the kernel whose headers this container has (never the running kernel's)
 case $fam in
@@ -366,9 +380,9 @@ krel=$OURKREL
 [ -n "$krel" ] || [ "$fam" = coexist ] || row FAIL "our kernel's release" "no lib/modules/<release>/kernel/ in the kernel package (set KERNEL_RELEASE=)"
 [ "$fam" = coexist ] && krel=          # this mode installed no kernel package; the rows below are the deb/rpm/arch ones
 if [ -n "$krel" ]; then
-mods=$(find /usr/lib/modules/$krel/kernel /lib/modules/$krel/kernel -name '*.ko*' 2>/dev/null | wc -l)
+mods=$(find "/usr/lib/modules/$krel/kernel" "/lib/modules/$krel/kernel" -name '*.ko*' 2>/dev/null | wc -l)
 check "the kernel package carries its modules" "$mods modules" test "$mods" -gt 3000
-build=$(readlink -f /usr/lib/modules/$krel/build /lib/modules/$krel/build 2>/dev/null | head -1)
+build=$(readlink -f "/usr/lib/modules/$krel/build" "/lib/modules/$krel/build" 2>/dev/null | head -1)
 check "the headers package provides modules/$krel/build" "${build:-missing}" \
     bash -c "[ -f '$build/Makefile' ] && [ -f '$build/Module.symvers' ]"
 # the kernel the packages ship is the kernel the box runs: same vmlinuz bytes as the running one

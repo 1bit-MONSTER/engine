@@ -170,6 +170,9 @@ WANT_SV = os.environ.get("AMDXDNA_SRCVERSION", "F87D0BDF248067862F83BA3")
 # the rc4 slot: uname -r 7.4.0-rc4-1bit, amdxdna /lib/modules/7.4.0-rc4-1bit/updates/amdxdna.ko, srcversion
 # F87D0BDF248067862F83BA3 (= WANT_SV), vermagic 7.4.0-rc4-1bit, signer 'strixhalo Secure Boot Kernel'.
 WANT_KREL = os.environ.get("KERNEL_RELEASE", "7.4.0-rc4-1bit")
+# it goes into shell snippets run in the VM: a typo must be a clear error, not a broken quote (reviews cl-nvfp4, cl-lb)
+if not re.fullmatch(r"[0-9][0-9A-Za-z.+_-]*", WANT_KREL):
+    sys.exit("vm-check: KERNEL_RELEASE=%r is not a kernel release (e.g. 7.4.0-rc4-1bit)" % WANT_KREL)
 work = sys.argv[1]
 artifact = sys.argv[2]
 log = open(os.path.join(work, "serial.log"), "ab", buffering=0)

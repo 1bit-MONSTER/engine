@@ -2939,7 +2939,12 @@ _lrt=$(mktemp 2> /dev/null || echo /tmp/1bit-loom-routes.$$)
 # lock names, which Lemonade's catalogue pull does not fetch) for every route whose model is pulled, as 10lemonade's
 # watcher would within 5 minutes - measured 28 Nov on strixhalo: without them 2 downloaded routes report missing weights
 if [ -n "$FETCH" ] && [ -x /usr/local/bin/1bit-loom-companions ] && [ -d /opt/1bit-package/loom-cards ]; then
-    /usr/local/bin/1bit-loom-companions --once /opt/1bit-package/loom-cards "$_lrhf" 2>&1 | sed 's/^/info  loom-route: companions: /' | head -8
+    # to a file, then trimmed: piped into `head`, the fetcher was killed by SIGPIPE on its next write once it had printed
+    # 8 lines - possibly mid-download, so the row then reported the companions it was still fetching as missing
+    _lrco=$(mktemp 2> /dev/null || echo /tmp/1bit-loom-comp-r.$$)
+    /usr/local/bin/1bit-loom-companions --once /opt/1bit-package/loom-cards "$_lrhf" > "$_lrco" 2>&1 || true
+    sed 's/^/info  loom-route: companions: /' "$_lrco" | head -8
+    rm -f "$_lrco"
 fi
 loom_routes_scan "$_lrj" "$_lrc" "$_lrs" "$_lrhf" "$_lrb" "$_lg" "$_lrt"
 LR=$(loom_routes_verdict "$_lrt")

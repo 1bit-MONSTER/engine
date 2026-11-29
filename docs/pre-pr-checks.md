@@ -92,12 +92,13 @@ nobody opens.
 
 ## A private pin (`config/*.config`) is the one bump CI cannot check
 
-Two of these files pin a **private** repository; they are the ones whose bumps need evidence:
+One of these files pins a **private** repository; it is the one whose bumps need evidence (gpu-kernels was the second until
+2026-11-29, when the owner made it public under Apache-2.0):
 
 | file | `repo=` | private? |
 |---|---|---|
 | `config/npu-runtime.config` | `1bit-MONSTER/1bit-MONSTER` | **yes** (`gh api repos/… --jq .private` → `true`) |
-| `config/gpu-kernels.config` | `1bit-MONSTER/gpu-kernels` | **yes** |
+| `config/gpu-kernels.config` | `1bit-MONSTER/gpu-kernels` | no, **public** since 2026-11-29 (its private history: `gpu-kernels-private`) |
 
 The other two are **not** private pins, and assuming otherwise sends a reader looking for evidence that does not exist:
 `config/llama-mirror-hold.config` holds a **bare sha** — which commit the mirror is held at, a decision rather than a fetched

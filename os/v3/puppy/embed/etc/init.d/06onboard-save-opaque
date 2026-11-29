@@ -51,7 +51,17 @@ if [ -z "$lowers" ]; then   # the image's layers: the root overlay's lowerdir, s
     unset IFS
 fi
 [ -n "$lowers" ] || exit 0
-is_opaque() { $getx -n "$attr" "$1" 2> /dev/null | grep -q '="y"'; }
+# Without the xattr tools the marks cannot be read, and "cannot tell" must not read as "no opaque directory": that would
+# be a false all-clear for the exact failure this script exists to report (1bit-update's shadow_have_attr_tools makes
+# the same rule; review of #3687). Say so instead, and touch nothing.
+if ! command -v "$getx" > /dev/null 2>&1 || ! command -v "$setx" > /dev/null 2>&1; then
+    out="$(date -u +%FT%TZ) unchecked: no getfattr/setfattr, so opacity was not read (cannot tell - not an all-clear)"
+    mkdir -p "$(dirname "$status")" 2> /dev/null
+    printf '%s\n' "$out" > "$status" 2> /dev/null
+    printf '%s\n' "$out" | logger -t 06onboard-save-opaque 2> /dev/null
+    exit 0
+fi
+is_opaque() { $getx -h -n "$attr" "$1" 2> /dev/null | grep -q '="y"'; }
 image_has() {   # <relative dir>: 0 when some image layer carries it as a non-empty directory
     _r=1; _ifs=$IFS; IFS=:
     for _l in $lowers; do [ -d "$_l/$1" ] && [ -n "$(ls -A "$_l/$1" 2> /dev/null)" ] && { _r=0; break; }; done
@@ -64,7 +74,7 @@ for d in "$upper"/usr/share/python-wheels "$upper"/usr/lib/python3.*/ensurepip "
     is_opaque "$d" || continue
     rel=${d#"$upper"/}
     if image_has "$rel"; then
-        $setx -x "$attr" "$d" 2> /dev/null && ! is_opaque "$d" && cleared="$cleared /$rel" || kept="$kept /$rel(clear-failed)"
+        $setx -h -x "$attr" "$d" 2> /dev/null && ! is_opaque "$d" && cleared="$cleared /$rel" || kept="$kept /$rel(clear-failed)"
     else
         kept="$kept /$rel(not-in-image)"
     fi

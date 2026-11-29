@@ -26,12 +26,14 @@ bad=0; ok() { echo "ok   $1"; }; no() { echo "FAIL $1"; bad=1; }
 mkdir -p "$w/bin"
 cat > "$w/bin/fgetfattr" << 'G'
 #!/bin/sh
+[ "$1" = -h ] && shift   # the script reads marks with -h (a symlink is never followed)
 [ "$1" = -n ] || exit 2
 grep -qxF "$3	$2" "$FAKE_MARKS" 2> /dev/null && { printf '%s="y"\n' "$2"; exit 0; }
 echo "$3: No data available" >&2; exit 1
 G
 cat > "$w/bin/fsetfattr" << 'G'
 #!/bin/sh
+[ "$1" = -h ] && shift
 case $1 in
     -x) grep -vxF "$3	$2" "$FAKE_MARKS" > "$FAKE_MARKS.n" 2> /dev/null; mv "$FAKE_MARKS.n" "$FAKE_MARKS" ;;
     -n) printf '%s\t%s\n' "$5" "$2" >> "$FAKE_MARKS" ;;   # -n ATTR -v y FILE
@@ -65,6 +67,13 @@ cases() {   # <label> <getfattr> <setfattr> <attr>: build the tree, mark it, run
 }
 export FAKE_MARKS=$w/marks; : > "$FAKE_MARKS"
 cases fake "$w/bin/fgetfattr" "$w/bin/fsetfattr" user.test.opaque || no "fake xattr arm could not run"
+# ARM 1b: no xattr tools -> "unchecked", never the all-clear "ok: no opaque python directory" (review of #3687), and
+# nothing is touched (the marks file is unchanged).
+t=$w/nt; mkdir -p "$t/upper/usr/share/python-wheels" "$t/lower/usr/share/python-wheels"; : > "$t/lower/usr/share/python-wheels/p.whl"
+SAVE_UPPER=$t/upper SAVE_LOWERS=$t/lower SAVE_STATUS=$t/status SAVE_OPAQUE_ATTR=user.test.opaque \
+    SAVE_GETFATTR=$w/bin/no-such-getfattr SAVE_SETFATTR=$w/bin/fsetfattr sh "$S" start
+grep -q ' unchecked: no getfattr/setfattr' "$t/status" 2> /dev/null && ! grep -q ' ok: ' "$t/status" &&
+    ok "no getfattr: status says unchecked, not the all-clear" || no "no getfattr: status reads '$(cat "$t/status" 2> /dev/null)'"
 # ARM 2 (where the filesystem allows user xattrs and the real tools exist): the same cases with real attributes.
 if command -v getfattr > /dev/null 2>&1 && command -v setfattr > /dev/null 2>&1; then
     cases real getfattr setfattr user.test.opaque; [ $? = 77 ] && echo "note real-xattr arm not run: no user xattrs on this filesystem (the fake arm covers the logic)"

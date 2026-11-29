@@ -163,6 +163,6 @@ add_test(NAME appliance_runner_init COMMAND bash ${CMAKE_SOURCE_DIR}/tests/appli
 # box-hold RELEASE class (owner 2026-11-28, v2026.49): after CI, before every lane ticket; honoured only for cl-release-rel*
 # labels or a listed lane's ticket carrying one of its issues (box-hold-release.conf). Stub jobs, no device.
 add_test(NAME box_hold_release COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_release_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/box-hold)
-# box-hold tells its job which devices it holds (BOX_HOLD_HELD), so a nested step runs directly instead of queueing behind
-# its own ticket (release-check's vulkan row, 2026-11-29). Stub jobs, no device.
-add_test(NAME box_hold_held_env COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_held_env_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/box-hold)
+# box-hold is re-entrant for its own ticket: a nested call for held device(s) runs directly instead of queueing behind
+# its own ticket, proven by ancestry, not the environment (release-check vulkan row, 2026-11-29). Stub jobs, no device.
+add_test(NAME box_hold_reentrant COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_reentrant_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/box-hold)

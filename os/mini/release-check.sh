@@ -3902,10 +3902,7 @@ elif [ -x "$_vb/llama-server" ]; then
         # GPU work: through box-hold where there is one (review cl-i679: the shared dev box runs this same check), with
         # a short wait - a busy GPU is said, never shared
         _vh=0
-        # ... unless this check already runs inside a ticket that holds the GPU (box-hold exports BOX_HOLD_HELD): a ticket of
-        # its own would wait behind that one and report "busy" (cl-flm, 2026-11-29 dry run on strixhalo)
-        case " ${BOX_HOLD_HELD:-} " in *" gpu "*) _vheld=1 ;; *) _vheld=0 ;; esac
-        if [ "$_vheld" = 0 ] && command -v box-hold > /dev/null 2>&1; then
+        if command -v box-hold > /dev/null 2>&1; then
             _vh=1
             _vo=$(BOX_HOLD_WAIT="${ONEBIT_CHECK_VULKAN_WAIT:-600}" BOX_HOLD_WHO="release-check vulkan 1-token" \
                 box-hold gpu env LD_LIBRARY_PATH="$_vb" timeout 300 "$_vb/llama-bench" -m "$_vg" -ngl 99 -p 0 -n 1 -r 1 -o md 2>&1); _vrc=$?

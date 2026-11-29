@@ -24,6 +24,11 @@
 #   2. split on: a nested npu call inside a gpu-only ticket is NOT re-entrant (the ticket does not hold the npu): it goes
 #      through the queue as an ordinary ticket (here the npu is free, so it is granted); a nested gpu call runs directly
 #   3. an unrelated process (not a descendant of the holder) still queues while the ticket runs (rc 4)
+#   4. split on: a nested `both` inside a gpu-only ticket (it holds the gpu, not the npu) is refused AT ONCE (rc 4, logged)
+#      instead of queueing behind its own holder for ever (review cl-hf)
+#   5. only the RECORDED holder counts (review cl-kernel): a process shaped like a box-hold call with the gpu lock file
+#      open, that is not the holder the record names, grants nothing - a nested call under it queues (rc 4); and the
+#      record is cleared when the ticket ends
 set -uo pipefail
 BH=${1:?usage: box_hold_reentrant_test.sh <box-hold>}
 T=$(mktemp -d) || exit 1
@@ -59,5 +64,22 @@ BOX_HOLD_WHO=outer sh "$BH" gpu sleep 4 2>> "$T/err" & sleep 1
 r=$(inner gpu 2 unrelated)
 wait
 [ "${r%% *}" = 4 ] && ok "an unrelated process still queues while a ticket runs (rc 4 at its wait)" || bad "unrelated process: '$r' (want rc 4)"
+# 4. partial overlap: refused at once
+touch "$T/split"; export BOX_HOLD_SPLIT_FILE=$T/split
+r=$(BOX_HOLD_WHO=outer sh "$BH" gpu sh -c 'BH=$0 sh "$1/inner.sh" both 30 part' "$BH" "$T" 2>> "$T/err")
+[ "${r%% *}" = 4 ] && [ "${r##* }" -le 2 ] && grep -q "inner-both-part: inside a ticket that holds gpu but not npu: refused" "$T/locks/box-hold.log" &&
+    ok "split on: nested both inside a gpu-only ticket is refused at once (rc 4, ${r##* } s, logged), not left to wait behind itself" ||
+    bad "split on, nested both: '$r' (want rc 4 within 2 s + the refused line)"
+export BOX_HOLD_SPLIT_FILE=$T/no-split; rm -f "$T/split"
+# 5. only the recorded holder counts: a fake "holder" (box-hold-shaped argv, the gpu lock open, not the record's pid)
+printf 'exec 8>"$BOX_HOLD_DIR/box-gpu.lock"; BH=$2 sh "$3/inner.sh" gpu 2 fake\n' > "$T/fake.sh"
+BOX_HOLD_WHO=outer sh "$BH" gpu sleep 4 2>> "$T/err" & sleep 1
+r=$(sh "$T/fake.sh" gpu "$BH" "$T")    # argv: sh <script> gpu ... = the box-hold shape, and it has the lock file open
+wait
+[ "${r%% *}" = 4 ] && ! grep -q "inner-gpu-fake: inside a ticket" "$T/locks/box-hold.log" &&
+    ok "a box-hold-shaped process with the lock open that is not the recorded holder grants nothing: the nested call queued (rc 4)" ||
+    bad "fake holder: '$r' (want rc 4, no re-entry)"
+[ -z "$(cat "$T/locks/box-holder-gpu" 2> /dev/null)" ] && ok "the holder record is cleared when the ticket ends" ||
+    bad "holder record left: $(cat "$T/locks/box-holder-gpu")"
 [ "$fail" = 0 ] && echo "box_hold_reentrant: PASS" || echo "box_hold_reentrant: FAIL"
 exit "$fail"

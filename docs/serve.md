@@ -54,8 +54,7 @@ so it also works on its own with any OpenAI client.
 > **`--device ds4` was removed** (owner decision 2026-11-01, DwarfStar out of the tree 2026-11-02). It ran
 > DwarfStar, whose ds4-server was antirez's CUDA kernels through a HIP shim plus hipBLAS, not our HIP kernels, and
 > it was also the engine's only 1BP reader. `--device ds4`, `--ds4` and `--ssd-streaming` now fail with a message
-> that says so; DeepSeek V4.x, GLM 5.x and Qwen3.8-Flash-Next run on `--device hrx`, and a `.1bp` package has no
-> route (convert it to GGUF).
+> that says so; DeepSeek V4.x, GLM 5.x and Qwen3.8-Flash-Next run on `--device hrx`. 1BP was retired 29 Nov 2026; models are GGUF or Loom packages.
 
 One model per process:
 

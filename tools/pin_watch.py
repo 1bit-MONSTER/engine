@@ -266,7 +266,7 @@ def entry(repo: str, paths: list[str], used_for: list[str], templates: dict[str,
 
 
 # What a repo in our own orgs can ship that this table is about: a model artifact, or a chat template. A
-# repo of `.1bp` packs (the 1BP lane's own format) is not pinned here, and a bare adapter is only interesting
+# repo of `.1bp` packs (the 1BP lane's own format, retired 29 Nov 2026) is not pinned here, and a bare adapter is only interesting
 # when it carries a template file.
 SHIPPED = (".gguf", ".q4nx", "chat_template.jinja", "tokenizer_config.json")
 

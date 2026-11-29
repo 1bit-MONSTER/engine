@@ -240,7 +240,7 @@ pp4096 going 25 → 97 between builds is the size of the error a quiet mix would
 form's sweet spot is `Q6_K`, and **it has no row in this table on purpose**: every number here comes from one build, and the one re-bench I ran for it used a
 different one (details in the footnote below). No ranking is to be read from a bold cell in that column.
 ZR1-1.5B has no row from this harness — its arms are measured by the
-1BP lane on the same KLD harness, not benched here.) **Which rows share a window matters more than which number is bigger**: the three
+1BP lane on the same KLD harness, not benched here. 1BP was retired 29 Nov 2026; models are GGUF or Loom packages.) **Which rows share a window matters more than which number is bigger**: the three
 Zamba2-2.7B rows are one ticket (20:43-21:16) that failed its own control, and the four `Zamba-7B-v1`/`BlackMamba` rows are **one ticket
 (2026-11-06 04:59-05:08) that passed it** — GTT in use 35.7-38.7 GiB across all four arms, the same two idle `llama-server`s at both ends,
 queue wait 0 s, die 62-70 C. Read the decode bullet before comparing any two numbers in the last two columns: the same three 2.7B files

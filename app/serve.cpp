@@ -37,8 +37,6 @@
 //   a .gguf, --device hybrid                    -> the HRX llama-server decodes; the prompt's KV comes
 //                                                  from an external prefill provider (the NPU engine,
 //                                                  ONEBIT_HYBRID_PREFILL; app/serve_hybrid.h, docs/hybrid.md)
-//   a .1bp (1BP v5 package)                     -> refused: the engine's only 1BP reader was DwarfStar's
-//                                                  ds4, and --device ds4 is removed (2026-11-02)
 //   --laya with --device auto                   -> Laya classifies each conversation and the route
 //                                                  policy picks the device (RFC #186, docs/laya.md)
 //   --pm [--pm-experts FILE] [--pm-router model|laya] [--lemonade-url U] [--pm-spawn-url URL]
@@ -395,8 +393,7 @@ void refuse_removed_device(const std::string& device) {
     if (device == "ds4")
         throw std::runtime_error("--device ds4 was removed: DwarfStar ran antirez's CUDA kernels through a HIP shim plus "
                                  "hipBLAS, not our HIP kernels, and it is out of the shipped builds (owner 2026-11-01). "
-                                 "DeepSeek V4.x, GLM 5.x and Qwen3.8-Flash-Next run on --device hrx; a 1BP package has "
-                                 "no route any more (docs/serve.md)");
+                                 "DeepSeek V4.x, GLM 5.x and Qwen3.8-Flash-Next run on --device hrx (docs/serve.md)");
 }
 
 // An "H32" file: a Q4_0 whose matmul weights were rotated by a 32-point Walsh-Hadamard transform
@@ -429,15 +426,6 @@ bool prism_hadamard(const std::string& model) {
 bool prism_ternary_types(const std::string& model) {
     const long long ft = gguf_int(model, "general.file_type");
     return ft == 128 || ft == 129 || ft == 141 || ft == 142 || ft == 143;
-}
-
-// A 1BP package (1bit-MONSTER's model format; DwarfStar's fork read version 5, its docs/1BP.md):
-// its first four bytes are "1BP\0". The reader went with --device ds4, so serve names the file
-// instead of handing it to llama.cpp, which would fail on the magic.
-bool onebp_file(const std::string& model) {
-    std::ifstream f(model, std::ios::binary);
-    char magic[4] = {};
-    return f.read(magic, 4) && std::memcmp(magic, "1BP\0", 4) == 0;
 }
 
 // SIGTERM / SIGINT: stop serving and take the backend down with us.
@@ -996,7 +984,7 @@ std::string model_id(const Options& o) {
     fs::path p(o.model);
     if (!p.has_filename()) p = p.parent_path();
     // Only a .gguf loses its extension: "Qwen3-0.6B-4bit" is a name, not a stem.
-    return p.extension() == ".gguf" || p.extension() == ".1bp" ? p.stem().string() : p.filename().string();
+    return p.extension() == ".gguf" ? p.stem().string() : p.filename().string();
 }
 
 // A GGUF's tokenizer.chat_template is a Jinja2 program that runs on every request, so it can rewrite
@@ -1010,7 +998,7 @@ std::string model_id(const Options& o) {
 void announce_template(const Options& o) {
     namespace fs = std::filesystem;
     // A .gguf and a Q4NX model directory both carry a template (metadata key, tokenizer_config.json);
-    // anything else (a 1BP package) carries none this engine reads.
+    // anything else carries none this engine reads.
     if (fs::path(o.model).extension() != ".gguf" && !fs::is_directory(o.model)) return;
     TemplatePins pins;
     if (!o.no_template_pin) {
@@ -2869,14 +2857,6 @@ int serve_child(const Options& given) {
             throw std::runtime_error("--laya routes among devices; a Hadamard-folded file runs on hrx only");
         std::fprintf(stderr, "1bit serve: %s is Hadamard-folded (prism.hadamard): HRX route\n", o.model.c_str());
     }
-    if (onebp_file(o.model)) {
-        // DwarfStar was the engine's only 1BP reader (docs/1BP.md v5); it went with --device ds4, so a
-        // 1BP package has no route at all now. Say that, with the way out, instead of letting llama.cpp
-        // fail on "1BP\0". Owner decision 2026-11-01 (out of the shipped builds), removal 2026-11-02.
-        throw std::runtime_error(o.model + " is a 1BP package: the engine no longer reads 1BP - its reader was "
-            "DwarfStar (--device ds4), which was removed. Convert the model to GGUF and serve it on --device hrx "
-            "(docs/serve.md)");
-    }
     if (o.print_backend) {
         // --print-backend (docs/serve.md, "One hop from Lemonade"): only a lone llama-server can be
         // started by Lemonade itself; these need serve in the request path
@@ -4513,8 +4493,8 @@ int run_serve(int argc, char** argv) {
         return run_forward_serve(int(av.size()), av.data());
     }
 #endif
-    if (fs::path(o.model).extension() == ".gguf" || onebp_file(o.model)) return serve_child(o);
-    throw std::runtime_error(o.model + ": expected an NPU model directory, a .gguf file or a 1BP package");
+    if (fs::path(o.model).extension() == ".gguf") return serve_child(o);
+    throw std::runtime_error(o.model + ": expected an NPU model directory or a .gguf file");
 }
 
 }  // namespace onebit

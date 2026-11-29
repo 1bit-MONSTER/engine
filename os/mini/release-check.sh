@@ -2865,12 +2865,40 @@ fi
 # ("-NPU-1bit"), and a machine can have both downloaded at once. Without this, the first "-1bit" id in the
 # catalogue order was picked and the HRX row could be answered by the NPU model - a green row that proves
 # nothing about the GPU path the row exists for.
-HRX=$(listed '[^"]*-1bit' | grep -vi 'npu' | head -1)
+# And never a model with a LOOM ROUTE (cl-flm's dry run, 29 Nov, orchestrator): `1bit serve` serves that one on loom-serve,
+# so the row would be answered by Loom and prove nothing about the HRX llama-server path its name says (on strixhalo the
+# first downloaded onebit entry was Inkling-2-Mini-1bit, a Loom route). A route matches by the GGUF's size, then sha256
+# (app/loom_route.h): a downloaded onebit, non-NPU entry whose GGUF size is no route's is picked, the smallest first (a
+# fast load). Without python3 or the route table it falls back to the old pick; either way the log check below FAILs a
+# chat that serve routed to loom-serve.
+HRX=$(command -v python3 > /dev/null 2>&1 && printf '%s' "${MODELS:-}" | python3 -I -c '
+import json, os, sys, glob
+try: d = json.load(sys.stdin)
+except Exception: sys.exit(0)
+ms = d.get("data", d) if isinstance(d, dict) else d
+try: sizes = {r["match"].get("gguf_size") for r in json.load(open(sys.argv[1]))["routes"]}
+except Exception: sizes = None
+hf = sys.argv[2]; best = None
+for e in ms if isinstance(ms, list) else []:
+    i = e.get("id", ""); ck = e.get("checkpoint", "")
+    if not i.endswith("-1bit") or "npu" in i.lower() or e.get("downloaded") is not True or ":" not in ck: continue
+    repo, fn = ck.split(":", 1)
+    fs = glob.glob(os.path.join(hf, "hub", "models--" + repo.replace("/", "--"), "snapshots", "*", fn))
+    if not fs or sizes is None: continue
+    sz = os.path.getsize(fs[0])
+    if sz in sizes: continue
+    if best is None or sz < best[0]: best = (sz, i)
+print(best[1] if best else "")' /opt/1bit-package/1bit/config/loom-routes.json "${HF_HOME:-$([ -d /data/lemonade ] && echo /data/lemonade/huggingface || echo /var/lib/lemonade/huggingface)}" 2> /dev/null)
+[ -n "$HRX" ] || HRX=$(listed '[^"]*-1bit' | grep -vi 'npu' | head -1)
 [ -n "$HRX" ] || HRX=$(pick '[^"]*-1bit')
 if [ -e /dev/kfd ] && [ -n "$HRX" ]; then
     # slow: the first HRX call compiles Loom kernels (see got_slow)
+    _hoff=$(wc -c < "${ONEBIT_LEMOND_LOG:-/var/log/lemond-onebit.log}" 2> /dev/null || echo 0)
     chat "$HRX" slow
-    if [ -n "$TPS" ]; then pass chat-hrx "$HRX (onebit, HRX) answered \"$ANSWER\" at ${TPS} tok/s (loaded in ${LOAD_S} s)"
+    # serve's own word on where it went: a Loom route line for this chat means the HRX llama-server path was NOT tested
+    _hloom=$(tail -c +$((_hoff + 1)) "${ONEBIT_LEMOND_LOG:-/var/log/lemond-onebit.log}" 2> /dev/null | grep -a -m1 -E -- '-> loom-serve card | on loom \(')
+    if [ -n "$_hloom" ]; then fail chat-hrx "$HRX was served by loom-serve, not the HRX llama-server this row tests: $(printf '%s' "$_hloom" | cut -c1-140)"
+    elif [ -n "$TPS" ]; then pass chat-hrx "$HRX (onebit, HRX llama-server) answered \"$ANSWER\" at ${TPS} tok/s (loaded in ${LOAD_S} s)"
     else fail chat-hrx "$HRX (onebit, HRX) did not answer ($ANSWER; its load took ${LOAD_S} s${LOAD_HTTP:+, HTTP $LOAD_HTTP})"; fi
 elif [ ! -e /dev/kfd ]; then
     skip chat-hrx "no /dev/kfd: this machine has no AMD GPU, so no HRX entry can run"

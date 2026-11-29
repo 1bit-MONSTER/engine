@@ -42,7 +42,7 @@
 # either device until both are free and it has started (the oldest such ticket wins, so two cannot block each other).
 # Only tickets of v7 waiters (marker box-hold-v7) are picked while split; older waiters take both locks by their own rule.
 set -u
-D=${BOX_HOLD_DIR:-/tmp/box-locks}; mkdir -p $D 2>/dev/null; chmod 1777 $D 2>/dev/null; (umask 000; touch $D/box-gpu.lock $D/box-npu.lock $D/box-gpu.who $D/box-npu.who) 2>/dev/null; chmod 666 $D/box-* 2>/dev/null
+D=${BOX_HOLD_DIR:-/tmp/box-locks}; mkdir -p $D 2>/dev/null; chmod 1777 $D 2>/dev/null; (umask 000; touch $D/box-gpu.lock $D/box-npu.lock $D/box-gpu.who $D/box-npu.who $D/box-holder-gpu $D/box-holder-npu) 2>/dev/null; chmod 666 $D/box-* 2>/dev/null
 # v5.1 (2026-11-28 orchestrator; found by cl-npuconc): seed the age record of every live lane ticket that has none.
 # v5 writes a job's record on its FIRST v5 submission, so a ticket queued under an older copy had none, and when its
 # wait ran out the re-submission went to the BACK. The ticket file itself holds what the record needs: its queue number
@@ -283,6 +283,47 @@ if [ "$MODE" = focus ]; then
     exit 0
 fi
 # number + ticket under one lock (the lane cap and the age record cannot be raced past)
+# ---- re-entrant (cl-flm, 2026-11-29): a box-hold call from INSIDE a running ticket, for device(s) that ticket already
+# holds, runs its command directly instead of queueing behind its own ticket. The release check's vulkan row takes a
+# `box-hold gpu` ticket of its own, and inside the board run's box-hold ticket it waited its BOX_HOLD_WAIT (600 s) and
+# reported the GPU "busy". Nothing the caller sets is trusted (sudo's env_reset drops variables anyway, review
+# cl-npuconc). Re-entry needs, for EACH requested device, an ANCESTOR of this process that
+#   - is a box-hold invocation (argv <shell> <script> gpu|npu|both, the is_boxhold rule),
+#   - has this queue's lock file for the device open, and
+#   - IS the device's current holder: $D/box-holder-<dev> names its pid and start time (written at the grant, cleared
+#     at its end; review cl-kernel: a leftover child or a stale process must not skip the lock).
+# A split holder has closed the other device's lock and holds no record for it. If an ancestor ticket holds SOME but not
+# all of the requested devices, the call is refused at once (exit 4, the BOX_HOLD_WAIT code): queued, it would wait
+# behind its own holder for ever (lane tickets never expire; review cl-hf). Root's processes are read through sudo -n.
+# It runs BEFORE the sequence lock (fd 7) is taken: an exec while holding it would carry it into the command.
+holds_lock() {   # <pid> <lock file>: the process has that file open
+    _hs=""; [ "$(id -u)" = 0 ] || { sudo -n true 2> /dev/null && _hs="sudo -n"; }
+    for _hf in $($_hs ls "/proc/$1/fd" 2> /dev/null); do $_hs test "/proc/$1/fd/$_hf" -ef "$2" 2> /dev/null && return 0; done
+    return 1
+}
+held_by_ancestor() {   # <gpu|npu>: the device's recorded holder is an ancestor box-hold of this process, with the lock open
+    _hrec=$(cat "$D/box-holder-$1" 2> /dev/null); [ -n "$_hrec" ] || return 1
+    _ha=$$ _hn=0
+    while _ha=$(sed 's/.*) //' "/proc/$_ha/stat" 2> /dev/null | cut -d' ' -f2) && [ -n "$_ha" ] && [ "$_ha" -gt 1 ] && [ $_hn -lt 32 ]; do
+        _hn=$((_hn + 1))
+        [ "$_hrec" = "$_ha $(starttime "$_ha")" ] || continue
+        { tr '\0' '\n' < "/proc/$_ha/cmdline"; } 2> /dev/null | awk 'NR == 1 { sh = ($0 ~ /(^|\/)(ba|da)?sh$/) }
+            NR == 2 { scr = ($0 !~ /^-/) } NR == 3 { dv = ($0 == "gpu" || $0 == "npu" || $0 == "both") } END { exit !(sh && scr && dv) }' || return 1
+        holds_lock "$_ha" "$D/box-$1.lock" && return 0
+        return 1
+    done
+    return 1
+}
+case $reqdev in both) _need="gpu npu" ;; *) _need=$reqdev ;; esac
+_have="" _miss=""; for _x in $_need; do if held_by_ancestor "$_x"; then _have="$_have $_x"; else _miss="$_miss $_x"; fi; done
+if [ -n "$_have" ] && [ -z "$_miss" ]; then
+    echo "$(date -u +%FT%TZ) box-hold: ${BOX_HOLD_WHO:-$(id -un)}: inside a ticket that already holds $reqdev: run directly: $*" >> "$D/box-hold.log" 2> /dev/null
+    exec "$@"
+elif [ -n "$_have" ]; then
+    _m="box-hold: ${BOX_HOLD_WHO:-$(id -un)}: inside a ticket that holds${_have} but not${_miss}: refused (queued, it would wait behind its own ticket for ever)"
+    echo "$_m" >&2; echo "$(date -u +%FT%TZ) $_m" >> "$D/box-hold.log" 2> /dev/null
+    exit 4
+fi
 exec 7>>"$D/box-seq.lock" || { echo "box-hold: cannot open $D/box-seq.lock" >&2; exit 3; }
 flock 7
 n=$(( $(cat "$D/box-seq" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$D/box-seq" || { echo "box-hold: cannot write $D/box-seq" >&2; exit 3; }
@@ -556,6 +597,8 @@ while :; do
 done
 case $HELD in all) _devs="gpu npu" ;; *) _devs=$HELD ;; esac
 for _x in $_devs; do echo "${BOX_HOLD_WHO:-$(id -un)} $(date -u +%FT%TZ) $*" > "$D/box-$_x.who" 2>/dev/null; done
+_hself="$$ $(starttime $$)"   # this ticket, as the re-entry check names it (box-holder-<dev>: pid + start time)
+for _x in $_devs; do printf '%s\n' "$_hself" > "$D/box-holder-$_x" 2>/dev/null; done
 case $HELD in gpu) exec 9>&- ;; npu) exec 8>&- ;; esac   # split: the other device's lock file is not held open
 held_ctx() { case $HELD in all) echo all ;; *) echo $HELD ;; esac; }
 [ -n "$agekey" ] && rm -f "$AGES/$agekey" 2>/dev/null   # granted: this job's original age is used up
@@ -576,6 +619,7 @@ else
     timeout -k 30 "${BOX_HOLD_LANE_MAX_S:-5400}" "$@"   # a lane run's ticket: at most 90 min (crash safety; v6 lifts the 45-min cap)
 fi
 rc=$?
+for _x in $_devs; do [ "$(cat "$D/box-holder-$_x" 2> /dev/null)" = "$_hself" ] && : > "$D/box-holder-$_x" 2> /dev/null; done   # ours only
 # Leftovers (review cl-flm on #3600): `timeout` signals only the process it started, so a server the command forked keeps
 # the inherited lock descriptors (8/9) and the box stays locked after the ticket ends. Any process other than this one
 # and the queue's waiters (they hold the files open to poll) that still has a lock file open is this ticket's leftover:

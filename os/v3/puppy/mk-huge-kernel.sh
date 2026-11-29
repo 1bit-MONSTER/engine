@@ -46,8 +46,13 @@
 # boot cannot show it, so it is refused here.
 #
 # Exit: 0 ok, 1 usage, 2 refused (a module for another kernel, an unsigned one, an unsigned kernel image, or a
-# kernel without the device-table rows of third_party/patches/linux), 3 a tool is missing.
+# kernel without the device-table rows of third_party/patches/linux, a group/other-writable zdrv path), 3 a tool
+# is missing.
 set -euo pipefail
+# The zdrv's modes come from this process: the tree is made with mkdir, tar -x and a heredoc, so a builder's umask 002
+# shipped a group-writable lib/modules/<kver>/updates/ (the rc4 zdrv, 28 Nov). 022 here; sfs-writable-check.sh below
+# refuses what still gets through (tar -x as root keeps the stage's modes, cp -a keeps the firmware's).
+umask 022
 prog=mk-huge-kernel
 die() { printf '%s: REFUSED: %s\n' "$prog" "$*" >&2; exit 2; }
 usage() { sed -n '/^# mk-huge-kernel.sh/,/^# Exit:/p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -189,6 +194,9 @@ nonroot=$(unsquashfs -ll "$out/kernel-modules-zdrv-$kver.sfs" 2>/dev/null |
     echo "$prog: REFUSED: the zdrv carries $nonroot entries that are not root/root (a module owned by uid 1000 is loadable root code)" >&2
     exit 1; }
 echo "   every zdrv entry is root/root"
+# and none is group/other-writable: a writable modules dir is a root-code plant for that group, like a uid-1000 one
+bash "$(dirname "$0")/sfs-writable-check.sh" "$out/kernel-modules-zdrv-$kver.sfs" ||
+    die "the zdrv has group/other-writable paths (sfs-writable-check.sh; fix the stage's modes, rebuild)"
 echo "== the kernel package"
 rm -f "$out/huge-$kver.tar.zst"
 tar -C "$out" --zstd --owner=0 --group=0 -cf "$out/huge-$kver.tar.zst" \

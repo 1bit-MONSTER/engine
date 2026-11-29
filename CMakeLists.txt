@@ -330,6 +330,10 @@ add_test(NAME kernel_pin COMMAND bash ${CMAKE_SOURCE_DIR}/tests/kernel_pin_test.
 # engine#3088: the 1bit kernel's device-table rows (third_party/patches/linux; the YMTC PC41Q's dmapool_align_512) and
 # os/v3/puppy/kernel-quirks-check.sh, which mk-huge-kernel.sh runs on a kernel stage. Offline, fixture stages.
 add_test(NAME kernel_quirks COMMAND bash ${CMAKE_SOURCE_DIR}/tests/kernel_quirks_test.sh ${CMAKE_SOURCE_DIR})
+# os/v3/puppy/sfs-writable-check.sh, which mk-huge-kernel.sh runs on the zdrv: a group/other-writable path (the rc4 zdrv's
+# 0775 modules updates/ dir) is refused. Offline, fixture SFSs; skips (77) without squashfs-tools.
+add_test(NAME sfs_writable_check COMMAND bash ${CMAKE_SOURCE_DIR}/tests/sfs_writable_check_test.sh ${CMAKE_SOURCE_DIR})
+set_tests_properties(sfs_writable_check PROPERTIES SKIP_RETURN_CODE 77)
 # engine#3194: `scripts/npu-kernel-bitx.sh` gave a serve a fixed 60 s and then reported `serve did not come up -- `
 # with the reason grepped away, so a 14B host-GEMM arm that spends minutes warming was filed as a device failure.
 # The budget is `BITX_SERVE_WAIT_S` and the message carries the child's own last line; both are checked here with a stub

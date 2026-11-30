@@ -25,6 +25,9 @@
 #   stop  : end the current window and the watcher.
 # Log: /data/logs/coder-llm/window.log (+ server.log). RAM: ~18 GB weights + ~6 GB KV (64K ctx f16) ~= 25 GB.
 set -u
+# /etc/1bit/coder-llm.conf (optional, KEY=value) pins any CODER_LLM_* setting below for this image: the supervisor
+# starts this script with `env -i`, so a file is how a deployment changes the backend without editing the script here.
+[ -r /etc/1bit/coder-llm.conf ] && . /etc/1bit/coder-llm.conf
 DEMAND=${CODER_LLM_DEMAND:-/var/lib/ghrunner/.cache/coder-llm/demand}
 MODEL=${CODER_LLM_MODEL:-/data/models/qwen3-coder-30b-a3b/Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf}
 PORT=${CODER_LLM_PORT:-8090}
@@ -35,6 +38,14 @@ MAX_HOLD_S=${MAX_HOLD_S:-1200}       # 20 min per ticket (orchestrator 2026-11-2
 STOP_WAIT_S=${STOP_WAIT_S:-30}
 POLL_S=${POLL_S:-5}; WATCH_S=${WATCH_S:-10}
 MIN_FREE_GB=${MIN_FREE_GB:-40}       # need ~25 GB for the server and >= 16 GB left for the box
+# Which backend the reviewer's server runs on. `hrx` is the fast route, but on v2026.49 (engine 0dba283f) every
+# prompt past the load probe fails there: "unsupported HRX node 67: MUL_MAT output=f32[4096,1,1,1]<-MUL_MAT
+# inputs=[85:q5_K[2048,4096,1,1], 84:f32[2048,1,1,1]<-MUL]", the fusion-order guard refusing
+# loom_libs:ggml_mul_mat_f32_f32_decode_wave64 because node 66's MUL "programme did not write" its output. The
+# 1-token probe passes (it builds a different graph), so the window looks healthy and every review 500s.
+# `--device cpu` serves the same requests correctly (measured on the box: 5.7k-token prompt + 16 tokens in 47 s),
+# so the reviewer runs on the CPU until the HRX dispatch is fixed (engine #3693).
+DEVICE=${CODER_LLM_DEVICE:-hrx}
 ONEBIT=${ONEBIT_BIN:-/usr/local/bin/1bit}
 BOX_HOLD=${BOX_HOLD:-box-hold}
 LOGD=${CODER_LLM_LOGDIR:-/data/logs/coder-llm}
@@ -61,7 +72,7 @@ window() {
   echo $$ > "$RUN/window.pid"
   start=$(date +%s)
   LLAMA_ARG_CHAT_TEMPLATE_KWARGS='{"enable_thinking":false}' \
-    setsid "$ONEBIT" serve -m "$MODEL" --device hrx --host 127.0.0.1 --port "$PORT" \
+    setsid "$ONEBIT" serve -m "$MODEL" --device "$DEVICE" --host 127.0.0.1 --port "$PORT" \
       --ctx-size "$CTX" --alias qwen3-coder >> "$LOGD/server.log" 2>&1 < /dev/null &
   sid=$!; echo "$sid" > "$RUN/server.sid"
   log "window: open, server session $sid (MemAvailable $(avail_gb) GB)"

@@ -1989,6 +1989,17 @@ if [ "${1:-}" = --self-test ]; then
     _hg=$(HRXP_PROC=$_hp hrxp_gtt 11 12); rm -rf "${_hp:?}"
     if [ "$_hg" = 3206 ]; then check PASS "PASS hrxp_gtt sums KiB and MiB lines to 3206 MiB"
     else check PASS "FAIL hrxp_gtt read $_hg MiB, want 3206 (the fdinfo unit is not read)"; fi
+    # engine#3689: an arm `1bit serve` sent to loom-serve is not this row's measurement; a matched route whose card is not
+    # usable stays on llama.cpp and is
+    eval "$(sed -n '/^hrxp_loom_routed() {/,/^}/p' "$0")"
+    _hl=$(mktemp)
+    printf '1bit serve: loom route qwen3-4b-instruct-2507-q4_k_m: /m/Q.gguf sha256 ab -> loom-serve card /data/loom-cards/c/model.json (model m; gate g); the card sets these, not applied: --ctx-size\n' > "$_hl"
+    if hrxp_loom_routed "$_hl"; then check PASS "PASS hrxp_loom_routed: a loom-serve route line is loom-routed"
+    else check PASS "FAIL hrxp_loom_routed missed the loom-serve route line"; fi
+    printf '1bit serve: loom route qwen3-4b-instruct-2507-q4_k_m has the size of /m/Q.gguf, but its card is not usable (card path c is not a model.json inside the cards directory): serving on the llama.cpp route (docs/loom-route.md)\n' > "$_hl"
+    if hrxp_loom_routed "$_hl"; then check PASS "FAIL hrxp_loom_routed called an unusable-card fallback loom-routed"
+    else check PASS "PASS hrxp_loom_routed: an unusable-card fallback stays on llama.cpp"; fi
+    rm -f "$_hl"
     # engine#3353: hrxp_has_switch looks for the lib BESIDE THE LAUNCHER, and the shipped launcher is a symlink
     # (/usr/local/bin/1bit -> /opt/1bit-package/1bit/1bit), so the lib is under the payload the link points at. Taking
     # dirname of the link missed it, and the rc1 board run SKIPped hrx-placement "this build's libggml-hrx does not carry
@@ -2524,6 +2535,15 @@ hrxp_has_switch() {  # <engine binary> -> 0 when the shipped libs carry GGML_HRX
     [ -n "$_l" ]
 }
 
+# hrxp_loom_routed <serve log>: 0 when `1bit serve` sent that arm to loom-serve (its route line names the card it serves),
+# so the arm's GTT is not the HRX llama-server's and the two-arm comparison means nothing (engine#3689). A route that
+# MATCHED but whose card is not usable ("... serving on the llama.cpp route") is not loom-routed. Pure, so --self-test
+# drives it.
+hrxp_loom_routed() {
+    [ -r "${1:-}" ] || return 1
+    grep -a -q -- '-> loom-serve card ' "$1" 2> /dev/null
+}
+
 hrxp_arm() {  # <port> <upload 0|1> -> "<own GTT MiB>" on stdout; non-zero when the arm did not come up
     if [ -n "${HRXP_SERVE:-}" ]; then
         _g=$($HRXP_SERVE "$1" "$2" 2>/dev/null | tail -1)
@@ -2533,7 +2553,11 @@ hrxp_arm() {  # <port> <upload 0|1> -> "<own GTT MiB>" on stdout; non-zero when 
     set -- "$1" "$2"
     _port=$1 _optin=$2
     if [ "$_optin" = 1 ]; then export GGML_HRX_MODEL_BUFFER_COPY=1; else unset GGML_HRX_MODEL_BUFFER_COPY; fi
-    setsid "$ONEBIT_BIN" serve -m "$HRXP_MODEL_PATH" --device hrx --ctx-size 512 --host 127.0.0.1 --port "$_port" \
+    # engine#3689: --no-loom. The row's model got a Loom route on 23 Nov (0a0e550a), and on an image whose /data/loom-cards
+    # holds its card both arms went to loom-serve, where --ctx-size and GGML_HRX_MODEL_BUFFER_COPY do not apply: they read
+    # an identical 40506 MiB (36864 of it the KV of the native 262144 ctx) and the row FAILed a mapped path that works
+    # (v2026.49's own build, --no-loom: 3224 vs 4525 MiB). This row measures the HRX llama-server, so it asks for it.
+    setsid "$ONEBIT_BIN" serve -m "$HRXP_MODEL_PATH" --device hrx --no-loom --ctx-size 512 --host 127.0.0.1 --port "$_port" \
         >/tmp/1bit-hrxp-$_port.log 2>&1 &
     _pgid=$!
     _i=0; _w=${HRXP_WAIT:-120}
@@ -2601,6 +2625,9 @@ else
             # an arm that never answered /health is not a measurement of the placement: name which one, and why, rather
             # than reporting "unreadable GTT" and sending the reader after the wrong fault
             VM="FAIL an arm did not come up (default${_drc:+ rc=$_drc} ${DFLT:-no-answer} / upload${_orc:+ rc=$_orc} ${UPLOAD:-no-answer}); see /tmp/1bit-hrxp-1830{1,2}.log"
+        elif hrxp_loom_routed /tmp/1bit-hrxp-18301.log || hrxp_loom_routed /tmp/1bit-hrxp-18302.log; then
+            # serve's own word on where the arm went (engine#3689): even with --no-loom, a loom-served arm is not this row's
+            VM="FAIL an arm was served by loom-serve, not the HRX llama-server whose mapped path this row measures (see /tmp/1bit-hrxp-1830{1,2}.log)"
         else
             _hm=$(( $(stat -c %s "$HRXP_MODEL_PATH" 2> /dev/null || echo 0) / 1048576 ))
             VM=$(hrx_placement_verdict "${DFLT:-}" "${UPLOAD:-}" 15 "$_hm")

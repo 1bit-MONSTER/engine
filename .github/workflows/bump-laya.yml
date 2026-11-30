@@ -104,8 +104,41 @@ jobs:
               text = re.sub(pattern, lambda m, sha=sha: m.group(1) + sha[:12] + m.group(2), text)
           open(path, "w").write(text)
           PY
+          # os/v3/puppy/embed/etc/1bit/laya-files pins the SAME revision and each file's sha256/size; tests/laya_fetch_test.sh
+          # compares the two and fails the build when they disagree (the first auto-bump, #3692, landed red exactly this
+          # way: config/laya.json moved to ad9acb97, the shipped list stayed on 246177e5). Rewrite the pin here and re-hash
+          # every listed file from the Hub's tree at $REV, so a bump that also changes file contents moves those lines too.
+          python3 - "$REV" <<'PY'
+          import hashlib, json, re, sys, urllib.request
+          rev = sys.argv[1]
+          cfg = json.load(open("config/laya.json"))
+          path = "os/v3/puppy/embed/etc/1bit/laya-files"
+          api = f"https://huggingface.co/api/models/{cfg['repo']}/tree/{rev}/typed-decisions?recursive=true"
+          tree = json.load(urllib.request.urlopen(api))
+          meta = {e["path"]: e for e in tree if e.get("type") == "file"}
+          out = []
+          for line in open(path).read().splitlines():
+              f = line.split()
+              if line.startswith("repo "):
+                  line = f"repo {cfg['repo']}"
+              elif line.startswith("revision "):
+                  line = f"revision {rev}"
+              elif len(f) == 3 and re.fullmatch(r"[0-9a-f]{64}", f[0]) and f[2] in meta:
+                  e = meta[f[2]]
+                  lfs = e.get("lfs") or {}
+                  sha, size = lfs.get("oid"), lfs.get("size") or e.get("size")
+                  if not sha:   # small non-LFS file: the Hub lists no oid, so hash the bytes they serve
+                      url = f"https://huggingface.co/{cfg['repo']}/resolve/{rev}/{f[2]}"
+                      data = urllib.request.urlopen(url).read()
+                      sha, size = hashlib.sha256(data).hexdigest(), len(data)
+                  line = f"{sha} {size} {f[2]}"
+              elif len(f) == 3 and re.fullmatch(r"[0-9a-f]{64}", f[0]) and f[2] not in meta:
+                  sys.exit(f"{path} lists {f[2]}, which {cfg['repo']}@{rev[:12]} does not have: a human decides")
+              out.append(line)
+          open(path, "w").write("\n".join(out) + "\n")
+          PY
           # One commit for both pins, so a doc row that already reads correctly cannot leave an empty commit.
-          git add config/laya.json docs/laya.md
+          git add config/laya.json docs/laya.md os/v3/puppy/embed/etc/1bit/laya-files
           git commit -q -m "Bump Laya: source ${SRC:0:12}, model ${REV:0:12}"
           git push -q origin "$branch"
           gh pr create --base main --head "$branch" \

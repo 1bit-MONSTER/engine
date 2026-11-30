@@ -134,6 +134,28 @@ def main():
                          dst, os.path.join(tmp, "twice.gguf")], capture_output=True, text=True)
     assert r3.returncode != 0 and "already carries Hadamard keys" in r3.stderr, r3.stderr
 
+    # 6. the fold is along ne[0] -- the axis the loader rotates the ACTIVATION on (llama-impl.h
+    #    llama_mul_mat_hadamard reshapes it to (block, n/block) and multiplies by H). The reference
+    #    below is three lines of numpy, not the tool's own fold(), because a check that reuses the
+    #    writer's view agrees with it whichever axis it used: that is how a fold along a strided axis
+    #    (a GGUF's ne[0] is the fastest-varying one, so `reshape(dims[0], -1)` is not the logical
+    #    matrix) passed this file's earlier version while the quantized file it produced could not
+    #    reproduce x.W at all.
+    h = hf.hadamard(32)
+    for n, dims in FOLDED.items():
+        w = np.frombuffer(read_tensor(src, n), np.float16).astype(np.float32).reshape(-1, dims[0])
+        wf = np.frombuffer(read_tensor(dst, n), np.float16).astype(np.float32).reshape(-1, dims[0])
+        ref = np.empty_like(w)
+        for a0 in range(0, dims[0], 32):
+            ref[:, a0:a0 + 32] = w[:, a0:a0 + 32] @ h.T
+        err = float(np.abs(wf - ref).max() / (np.abs(w).max() + 1e-9))
+        assert err < 2e-2, f"{n}: stored weight is {err:.2e} from H applied along ne[0]"
+        x = np.random.default_rng(3).standard_normal(dims[0]).astype(np.float32)
+        xs = np.concatenate([h @ x[a:a + 32] for a in range(0, dims[0], 32)])
+        rel = float(np.abs(wf @ xs - w @ x).max() / (np.abs(w @ x).max() + 1e-9))
+        assert rel < 2e-2, f"{n}: x'W' is {rel:.2e} from xW when x is rotated along ne[0]"
+        print(f"  {n}: H along ne[0] {err:.1e}, product {rel:.1e}")
+
     print("hadamard_fold_test: ok")
 
 

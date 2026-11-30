@@ -689,6 +689,39 @@ add_python_test(loomc_pair_check_self ${CMAKE_SOURCE_DIR}/tools/ci/loomc_pair_ch
 # engine#2878: the fold tool is only useful if its output is something llama-hadamard.cpp can run,
 # and that is what this row checks; it had no runner, so tests_referenced named it.
 add_python_test(hadamard_fold_test ${CMAKE_SOURCE_DIR}/tests/hadamard_fold_test.py)
+# The NVFP4 recipe is the thing that produces a 27B's NVFP4 file (docs/nvfp4-recipe.md), and three
+# things about it can only be seen by RUNNING it: whether the fold landed on the axis the loader
+# rotates (llama-impl.h llama_mul_mat_hadamard, ne[0]), whether the python NVFP4 encoder is the C
+# one, and whether the refusals refuse. The self-test is wired too: it is the numeric arm that runs
+# without a llama-quantize, so the row still has arms on a machine that only has python.
+set(ONEBIT_NVFP4_TEST_QUANTIZE "" CACHE FILEPATH
+    "llama-quantize for nvfp4_recipe_test (default: $LLAMA_QUANTIZE, then PATH)")
+add_python_test(nvfp4_recipe_self ${CMAKE_SOURCE_DIR}/tools/nvfp4_recipe.py --self-test)
+# The fixture row is registered only where its quantizer exists. The engine build does not produce
+# llama.cpp's tools, so in CI there is no llama-quantize: the row would SKIP, and the "every test that did
+# not run is a known one" gate refuses to baseline a test whose BINARY is missing (tools/ci/ctest_skips.txt:
+# "that is a build-list mistake, not a fixture"). Registering it only when a quantizer was named keeps that
+# honest: pass -DONEBIT_NVFP4_TEST_QUANTIZE=/path/to/llama-quantize (or set $LLAMA_QUANTIZE) on a machine
+# that has one, and the fold axis, the encoder bit-exactness and the refusals are all exercised there.
+set(_nvfp4_quantize "${ONEBIT_NVFP4_TEST_QUANTIZE}")
+if(NOT _nvfp4_quantize AND DEFINED ENV{LLAMA_QUANTIZE})
+    set(_nvfp4_quantize "$ENV{LLAMA_QUANTIZE}")
+endif()
+if(NOT _nvfp4_quantize)
+    find_program(_nvfp4_quantize NAMES llama-quantize HINTS "${CMAKE_BINARY_DIR}/bin")
+endif()
+if(_nvfp4_quantize)
+    add_python_test(nvfp4_recipe_test ${CMAKE_SOURCE_DIR}/tests/nvfp4_recipe_test.py)
+    set_tests_properties(nvfp4_recipe_test PROPERTIES
+                         ENVIRONMENT "LLAMA_QUANTIZE=${_nvfp4_quantize}")
+else()
+    message(STATUS "nvfp4_recipe_test: not registered (no llama-quantize; pass -DONEBIT_NVFP4_TEST_QUANTIZE=...)")
+endif()
+# One numbering for general.file_type: ggml/include/ggml.h, include/llama.h and gguf-py's
+# LlamaFileType all describe the same number, and they disagreed about MXFP4/NVFP4 (25/26 vs 38/39)
+# until this branch. The row parses the submodule's sources in place, so a pin bump re-checks it.
+add_python_test(ftype_enum_agree_test ${CMAKE_SOURCE_DIR}/tests/ftype_enum_agree_test.py)
+set_tests_properties(ftype_enum_agree_test PROPERTIES SKIP_RETURN_CODE 77)
 add_python_test(ci_targets ${CMAKE_SOURCE_DIR}/tools/ci/ci_targets_check.py --check --root ${CMAKE_SOURCE_DIR})
 add_python_test(ci_targets_self ${CMAKE_SOURCE_DIR}/tools/ci/ci_targets_check.py --self-test)
 # engine#2878: the parser is the part of the fault-burst capture that has to be right, and it is

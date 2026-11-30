@@ -1117,12 +1117,17 @@ parallelised the layer loop would need per-pass counters instead.
 
 ### From a 1BP package
 
-**1BP was retired 29 Nov 2026; models are GGUF or Loom packages.** The retired `tools/onebp_import.py`
-converted a legacy `.1bp` package into this engine's container; it and its test are gone from the tree
-(`git log -- tools/onebp_import.py` has the converter, and the reference fork
+**1BP was retired 29 Nov 2026; models are GGUF or Loom packages.** The old `tools/onebp_import.py`
+converted a legacy `.1bp` package into this engine's container. It is a refusal now — the input is gone
+with the format — and the file stays for one mechanical reason: its ctest row is a registration, and
+`tools/ci/registration_loss_check.py` reads a row that disappears as a deletion the merge will honour,
+with no way to be told one was intended. So the row and the tool keep running, over the refusal
+(`tools/onebp_import.py` says why in its first paragraph). `git log -- tools/onebp_import.py` has the
+converter, and the reference fork
 [1bit-MONSTER/ds4](https://github.com/1bit-MONSTER/ds4) keeps the format's own docs/1BP.md and its
-`gguf_to_1bp.py`). `1BPKCRYP` is **not** that format: it is the magic of a sealed NPU kernel set
+`gguf_to_1bp.py`. `1BPKCRYP` is **not** that format: it is the magic of a sealed NPU kernel set
 (the ciphertext below), and it is current.
+
 ### From a GGUF
 
 `tools/gguf_to_q4nx.py pack <model.gguf> <out dir> --tokenizer <dir>` writes a model

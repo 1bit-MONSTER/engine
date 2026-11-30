@@ -59,7 +59,8 @@ the README is the short version.
   claims MatMul and runs it on the NPU runtime ([onnx.md](onnx.md), [onnx-pack.md](onnx-pack.md)).
 - ~~**DwarfStar**~~ — **removed** (owner decision 2026-11-01, out of the tree 2026-11-02): its DeepSeek V4 Flash /
   GLM 5.x / Qwen3.8-Flash-Next route was antirez's CUDA kernels through a HIP shim plus hipBLAS, not our HIP kernels.
-  Those models run on **HRX**, and the engine keeps no 1BP reader. The reference fork
+  Those models run on **HRX**, and the engine keeps no 1BP reader (1BP itself was retired 29 Nov 2026:
+  models are GGUF or Loom packages, [serve.md](serve.md)). The reference fork
   [1bit-MONSTER/ds4](https://github.com/1bit-MONSTER/ds4) stays in the open for the history.
 - **Laya**, opt-in, which picks where each request runs ([laya.md](laya.md)), and **the Project
   Manager**, ZAYA1-8B delegating to expert models ([pm.md](pm.md)).

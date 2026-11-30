@@ -1539,6 +1539,7 @@ set_tests_properties(serve_embed_vectors_cpu PROPERTIES SKIP_RETURN_CODE 77 RESO
 # `--device ds4` ran DwarfStar (third_party/ds4: antirez's CUDA kernels behind a HIP shim plus
 # hipBLAS), and its ds4-server was the engine's only 1BP reader. It is out of the shipped builds
 # and out of the tree: serve lists it as a removed device, and nothing here builds it any more.
+# (1BP itself was retired 29 Nov 2026: models are GGUF or Loom packages, docs/serve.md.)
 # A stale -DONEBIT_DS4=ON is refused by name instead of being silently ignored.
 if(ONEBIT_DS4)
     message(FATAL_ERROR "ONEBIT_DS4 was removed with DwarfStar (owner 2026-11-01): drop the option and use --device hrx")
@@ -2056,10 +2057,12 @@ add_test(NAME route_port_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/
     # stamp, not a constant -- a plan written for a directory the repack refused would hand the loader the
     # one value it accepts, undoing that refusal.  Stdlib only: no model, no numpy, no device.
     add_test(NAME npu_plan_tile_order COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/npu_plan_tile_order_test.py)
-    # tools/onebp_import.py (a legacy .1bp package -> this engine's container): the v1 package's index
-    # claims Q4NX for every entry while its norms are raw f32, so both the import and --verify have to
-    # classify by rank and size -- verify reading the index quant reported 141 of 337 "differing" tensors
-    # on a container it had just written.  Synthetic: no gguf, no model.
+    # tools/onebp_import.py is a refusal now: 1BP was retired 29 Nov 2026 (models are GGUF or Loom
+    # packages, docs/serve.md) and the converter had no input and no reader left. The ROW stays, and the
+    # test with it, and that is not sentiment: tools/ci/registration_loss_check.py reads a registration
+    # that disappears as a deletion the merge will honour, and it has no way to be told one was intended
+    # -- the file is append-ordered and shared, so a vanishing row is also how another lane's row gets
+    # eaten. The tool's subject is now the retirement itself: it refuses by name, with the way out.
     add_test(NAME onebp_import
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/onebp_import_test.py)
     # the t2 chunk kind (docs/npu.md "The t2 chunk kind"): synthetic only, because the real-model

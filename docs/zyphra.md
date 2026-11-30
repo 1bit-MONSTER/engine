@@ -101,7 +101,7 @@ change a pick.
   wrong at first**: it is not 256-divisible (`ncols` 3712 and 232), so its K-quant/IQ arms substitute 167 recurrent-path tensors to
   a legacy type and keep 76 f16 — partial and upward (q8_0 under Q6_K), so the numbers describe a slightly-finer-than-nominal file.
   The rule that survives all three: read the census before believing a label, and say which case a model is.
-- **ZR1-1.5B (qwen2 arch, measured by pi-onebp on this same 16-chunk harness): Q8_0 is the only arm that meets the bar**
+- **ZR1-1.5B (qwen2 arch, measured by the 1BP lane on this same 16-chunk harness): Q8_0 is the only arm that meets the bar**
   (0.002827 / 97.21 %, 1807 MiB) and `Q4_K_M` is not a fallback at 0.1274 / 82.2 % for 1066 MiB — 4.2× the KLD limit, the same
   verdict as ZAYA1. Their NPU containers do not rescue it: the Q8 container (0.1197 / 82.5 %, 1552 MiB) does beat the Q4_K_M arm it
   was packed from, and it is the only container that beats its own source, but both sit an order of magnitude outside the bar. So on
@@ -196,7 +196,7 @@ What this actually says, in the order I would defend it:
    number, and the arms' PPL ordering inside a corpus still tells you nothing about their KLD ordering.
 4. **Scope, stated so it cannot be read as more than it is**: one code corpus, which is this project's own C++ and Python; it is not a
    general code benchmark, and a model fine-tuned on another language or another style would not necessarily behave the same way. ZAYA1-8B
-   is not in this pass (publish on HOLD), ZR1-1.5B is pi-onebp's and was measured at 8 chunks on wikitext only, and ZAYA1-VL-8B has no
+   is not in this pass (publish on HOLD), ZR1-1.5B was measured by the 1BP lane at 8 chunks on wikitext only, and ZAYA1-VL-8B has no
    row at all.
 
 ## Throughput on Strix Halo (HRX)
@@ -239,8 +239,8 @@ pp4096 going 25 → 97 between builds is the size of the error a quiet mix would
 (`tok/s`, three repeats; bold = the model's sweet-spot pick. **`Zamba2-7B-Instruct`'s bold row is its retired merged-form pick** — the adapter
 form's sweet spot is `Q6_K`, and **it has no row in this table on purpose**: every number here comes from one build, and the one re-bench I ran for it used a
 different one (details in the footnote below). No ranking is to be read from a bold cell in that column.
-ZR1-1.5B has no row from this harness — its arms are measured by the
-1BP lane on the same KLD harness, not benched here.) **Which rows share a window matters more than which number is bigger**: the three
+ZR1-1.5B has no row from this harness — its arms were measured by the
+(retired) 1BP lane on the same KLD harness, not benched here.) **Which rows share a window matters more than which number is bigger**: the three
 Zamba2-2.7B rows are one ticket (20:43-21:16) that failed its own control, and the four `Zamba-7B-v1`/`BlackMamba` rows are **one ticket
 (2026-11-06 04:59-05:08) that passed it** — GTT in use 35.7-38.7 GiB across all four arms, the same two idle `llama-server`s at both ends,
 queue wait 0 s, die 62-70 C. Read the decode bullet before comparing any two numbers in the last two columns: the same three 2.7B files

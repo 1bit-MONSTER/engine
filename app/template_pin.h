@@ -37,7 +37,7 @@
 namespace onebit {
 
 // sha256 of the file's tokenizer.chat_template, "" when it carries none (also "" for a file that is
-// not a GGUF, a non-GGUF model directory, or a 1BP package). The template is read from the metadata
+// not a GGUF, a non-GGUF model directory, or a retired 1BP package). The template is read from the metadata
 // header only; the tensors are never touched.
 inline std::string gguf_chat_template_sha(const std::string& path) {
     const std::string tpl = gguf_string_meta(path, "tokenizer.chat_template");
@@ -82,7 +82,7 @@ inline std::string container_chat_template_sha(const std::string& dir) {
 
 // sha256 of the template a model would run: a GGUF's metadata key, or a model directory's
 // tokenizer_config.json / chat_template.jinja. "" when the model carries none (or is neither, e.g. a
-// 1BP package).
+// retired 1BP package).
 inline std::string template_sha_of(const std::string& model) {
     std::error_code ec;
     if (std::filesystem::is_directory(model, ec)) return container_chat_template_sha(model);

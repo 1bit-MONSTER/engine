@@ -198,7 +198,8 @@ ourselves. `--check --orgs 1bit-MONSTER,bong-water-water-bong` (what the daily w
 orgs with one listing each and reports every repo that **ships a model artifact or a chat template and is not
 in the table**, under *Published, not pinned*. Such a repo changes no pin, so no bump PR opens for it; it
 makes the run's first line say so, and adding it is `--pin` plus a `used_for` that says what published it.
-A repo of `.1bp` packs is not pinned here, and a private repo never is (next section) — both are filtered
+A repo of `.1bp` packs is not pinned here (1BP was retired 29 Nov 2026; models are GGUF or Loom packages,
+[serve.md](serve.md)), and a private repo never is (next section) — both are filtered
 out, so the census cannot go permanently red over something this file must not contain.
 
 ## A fallback source: ModelScope

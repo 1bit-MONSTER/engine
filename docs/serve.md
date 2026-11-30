@@ -52,10 +52,13 @@ so it also works on its own with any OpenAI client.
 ```
 
 > **`--device ds4` was removed** (owner decision 2026-11-01, DwarfStar out of the tree 2026-11-02). It ran
-> DwarfStar, whose ds4-server was antirez's CUDA kernels through a HIP shim plus hipBLAS, not our HIP kernels, and
-> it was also the engine's only 1BP reader. `--device ds4`, `--ds4` and `--ssd-streaming` now fail with a message
-> that says so; DeepSeek V4.x, GLM 5.x and Qwen3.8-Flash-Next run on `--device hrx`, and a `.1bp` package has no
-> route (convert it to GGUF).
+> DwarfStar, whose ds4-server was antirez's CUDA kernels through a HIP shim plus hipBLAS, not our HIP kernels.
+> `--device ds4`, `--ds4` and `--ssd-streaming` now fail with a message that says so; DeepSeek V4.x, GLM 5.x
+> and Qwen3.8-Flash-Next run on `--device hrx`.
+>
+> **1BP was retired 29 Nov 2026; models are GGUF or Loom packages.** A `.1bp` file is refused by name, so
+> llama.cpp never sees its magic. `1BPKCRYP` is not that format: it is the magic of a sealed NPU kernel set
+> ([npu.md](npu.md)), and the engine's sealing and release checks still use it.
 
 One model per process:
 

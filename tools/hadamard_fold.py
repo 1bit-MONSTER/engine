@@ -23,6 +23,12 @@ W' = H (S W), and stamps the prism.hadamard.* keys that tell the loader to rotat
 feeding it, x' = H (S x), blockwise along the input dimension. H H^T = I and S^2 = I, so
 x'^T W' = x^T W: the model is unchanged, but the weights sit in a basis where a block of 32
 values shares its energy, which is what makes low-bit quantization of them cheaper.
+In a GGUF the input dimension is ne[0], the fastest-varying (contiguous) axis, so each tensor is
+viewed as (rows, ne[0]) and the rotation runs along the LAST axis in blocks of `block` consecutive
+values; that is the axis and the grouping the loader uses (llama-impl.h llama_mul_mat_hadamard
+reshapes the activation to (block, n/block) and multiplies by H) and the axis a quantizer blocks
+along. `--check` rotates a random activation the loader's way and compares x'W' with xW, so a fold
+along any other axis fails it; tests/hadamard_fold_test.py repeats that with its own numpy.
 
 Why it is a tool and not a runtime switch: the rotation has to be applied to the WEIGHTS once,
 offline. In practice the file to fold is an F16 or BF16 GGUF and the rotation is pointless unless
@@ -54,7 +60,11 @@ import numpy as np
 
 GGUF_MAGIC = b"GGUF"
 F32, F16, Q4_0, BF16 = 0, 1, 2, 30
-SIZES = {F32: (4, 1), F16: (2, 1), Q4_0: (18, 32), BF16: (2, 1)}
+MXFP4, NVFP4 = 39, 40
+# bytes per block, elements per block. The two FP4 containers are here so that a header reader can
+# size a quantized file (they are 4-bit codes plus one scale: MXFP4 1 byte per 32, NVFP4 4 bytes per
+# 64); neither can be folded, decode() refuses them.
+SIZES = {F32: (4, 1), F16: (2, 1), Q4_0: (18, 32), BF16: (2, 1), MXFP4: (17, 32), NVFP4: (36, 64)}
 # the tensor kinds llama-hadamard.cpp folds (its `foldable` list), without the "blk.N." prefix
 FOLDABLE = (
     "attn_q", "attn_k", "attn_v", "attn_qkv", "attn_gate", "attn_output",
@@ -160,16 +170,24 @@ def hadamard(block):
 
 
 def decode(raw, t, dims):
-    """tensor bytes -> (float32 array shaped (in, rest), dtype to write back)"""
+    """tensor bytes -> (float32 array shaped (rows, width), dtype to write back)
+
+    `width` is dims[0], the input dimension: in a GGUF a tensor's fastest-varying (contiguous) axis
+    is ne[0], so the file holds `rows = ne[1]*ne[2]*ne[3]` rows of `ne[0]` consecutive values, and
+    that is the axis the loader rotates the activation along (llama-impl.h llama_mul_mat_hadamard
+    reshapes to (block, n/block) and multiplies by H) and the axis the quantizer blocks along.
+    """
     n = int(np.prod(dims))
+    width = dims[0]
     if t == F16:
-        return np.frombuffer(raw, dtype=np.float16, count=n).astype(np.float32).reshape(dims[0], -1), t
-    if t == BF16:
-        u = np.frombuffer(raw, dtype=np.uint16, count=n).astype(np.uint32) << 16
-        return u.view(np.float32).astype(np.float32).reshape(dims[0], -1), t
-    if t == F32:
-        return np.frombuffer(raw, dtype=np.float32, count=n).reshape(dims[0], -1), t
-    raise ValueError(f"ggml type {t} cannot be folded: only F32/F16/BF16 weights can be rotated")
+        a = np.frombuffer(raw, dtype=np.float16, count=n).astype(np.float32)
+    elif t == BF16:
+        a = (np.frombuffer(raw, dtype=np.uint16, count=n).astype(np.uint32) << 16).view(np.float32)
+    elif t == F32:
+        a = np.frombuffer(raw, dtype=np.float32, count=n)
+    else:
+        raise ValueError(f"ggml type {t} cannot be folded: only F32/F16/BF16 weights can be rotated")
+    return a.reshape(n // width, width).astype(np.float32), t
 
 
 def encode(a, t):
@@ -182,16 +200,23 @@ def encode(a, t):
 
 
 def fold(a, h, signs, chunk=4096):
-    """(in, rest) float32 -> H (S a) blockwise along axis 0"""
-    n, rest = a.shape
+    """(rows, width) float32 -> H (S a) blockwise along the last axis, the input dimension.
+
+    This is the axis and the grouping llama-hadamard.cpp rotates the activation on: x is reshaped to
+    (block, n/block) and multiplied by H, i.e. blocks of `block` consecutive values of ne[0]. A fold
+    along any other axis (or of a view whose rows are not ne[0]) writes a file the loader then
+    multiplies by a differently-rotated activation, which is a model that answers nonsense while every
+    self-check still passes -- tests/hadamard_fold_test.py arm 6 is the check for this.
+    """
+    rows, width = a.shape
     block = h.shape[0]
     out = np.empty_like(a)
-    for c0 in range(0, rest, chunk):
-        c1 = min(c0 + chunk, rest)
-        v = a[:, c0:c1].reshape(n // block, block, c1 - c0)
-        if signs is not None:  # one +/-1 per input element, so (blocks, block) covers the whole width
-            v = v * signs.reshape(n // block, block, 1)
-        out[:, c0:c1] = np.matmul(h[None, :, :], v).reshape(n, c1 - c0)
+    for r0 in range(0, rows, chunk):
+        r1 = min(r0 + chunk, rows)
+        v = np.array(a[r0:r1].reshape(r1 - r0, width // block, block), dtype=np.float32)
+        if signs is not None:  # one +/-1 per input element, the loader multiplies x by it first
+            v = v * signs.reshape(1, width // block, block)
+        out[r0:r1] = np.matmul(v, h.T).reshape(r1 - r0, width)
     return out
 
 
@@ -337,33 +362,35 @@ def fold_in_place(path, chosen, h, signs):
             print(f"  folded {t['name']} in place", file=sys.stderr)
 
 
-def check_in_place(path, chosen, block, signs, rows):
+def check_in_place(path, chosen, block, signs, nsample):
     """the in-place variant cannot compare against the source, so check the inverse instead:
-    the rotated weight read back through the same transform must reproduce the stored values"""
+    H is its own inverse, so folding a folded row must give back something that is NOT the same row
+    (a tensor the transform leaves alone was never folded)."""
     h = hadamard(block)
     _, _, tensors, _, data = parse(path)
     by_name = {t["name"]: t for t in tensors}
-    rng = np.random.default_rng(1234)
     with open(path, "rb") as f:
         for t in chosen:
             w = by_name[t["name"]]
             nb = nbytes(w["type"], w["dims"])
             f.seek(data + w["offset"])
             a, _ = decode(f.read(nb), w["type"], w["dims"])
-            n, rest = a.shape
-            # H is symmetric and orthogonal: rotating the stored weight back along the input dim
-            # must give a tensor whose rows are a permutation-free copy of a plausible weight, so the
-            # meaningful assertion is that the transform is invertible, numerically and exactly
-            back = fold(a, h, signs.get(n))
+            rows, width = a.shape
+            back = fold(a, h, signs.get(width))
             err = float(np.abs(back - a).max() / (np.abs(a).max() + 1e-9))
             if err < 1e-6:
                 raise SystemExit(f"{t['name']}: the weight is invariant under the transform - it was not folded")
-            cols = list(range(0, rest, max(1, rest // max(rows, 1))))[:rows] if rows else list(range(rest))
-            print(f"  {t['name']}: {len(cols)} of {rest} rows read back", file=sys.stderr)
+            picked = list(range(0, rows, max(1, rows // max(nsample, 1))))[:nsample] if nsample else list(range(rows))
+            print(f"  {t['name']}: {len(picked)} of {rows} rows read back", file=sys.stderr)
 
 
-def check_folded(src, dst, chosen, block, signs, rows):
-    """decode rows back out of both files and prove x'^T W' == x^T W (the fold preserves the matmul)"""
+def check_folded(src, dst, chosen, block, signs, nsample):
+    """decode rows back out of both files and prove x'^T W' == x^T W (the fold preserves the matmul)
+
+    The activation is rotated exactly the way the loader rotates it: blocks of `block` consecutive
+    values of ne[0] (llama-impl.h llama_mul_mat_hadamard). That is the contract, and it is the reason
+    this check is not allowed to reuse whatever axis the writer happened to fold along.
+    """
     h = hadamard(block)
     _, _, st, salign, sdata = parse(src)
     _, _, dt, dalign, ddata = parse(dst)
@@ -379,11 +406,11 @@ def check_folded(src, dst, chosen, block, signs, rows):
             w_plain, _ = decode(fs.read(nb), sby[name]["type"], sby[name]["dims"])
             fd.seek(ddata + dby[name]["offset"])
             w_fold, _ = decode(fd.read(nb), dby[name]["type"], dby[name]["dims"])
-            n, rest = w_plain.shape
-            cols = list(range(0, rest, max(1, rest // max(rows, 1))))[:rows] if rows else list(range(rest))
-            x = rng.standard_normal(n).astype(np.float32)
-            xs = fold(x.reshape(n, 1), h, signs.get(n))[:, 0]
-            plain, rot = x @ w_plain[:, cols], xs @ w_fold[:, cols]
+            rows, width = w_plain.shape
+            picked = list(range(0, rows, max(1, rows // max(nsample, 1))))[:nsample] if nsample else list(range(rows))
+            x = rng.standard_normal(width).astype(np.float32)
+            xs = fold(x.reshape(1, width), h, signs.get(width))[0]
+            plain, rot = w_plain[picked] @ x, w_fold[picked] @ xs
             rel = float(np.abs(plain - rot).max() / (np.abs(plain).max() + 1e-9))
             worst = max(worst, rel)
             # the weights are stored rounded, so the tolerance is the storage type's, not a math one:
@@ -394,8 +421,10 @@ def check_folded(src, dst, chosen, block, signs, rows):
             if moved < 1e-3:
                 raise SystemExit(f"{name}: weight is unchanged - the fold did not run")
             if rel > tol:
-                raise SystemExit(f"{name}: x'W' differs from xW by {rel:.2e} relative - the fold is wrong")
-            print(f"  {name}: {len(cols)} of {rest} rows, relative error {rel:.1e}", file=sys.stderr)
+                raise SystemExit(f"{name}: x'W' differs from xW by {rel:.2e} relative - the fold is wrong "
+                                 f"(are the rows ne[0]-wide? a fold along another axis passes every "
+                                 f"self-consistent check and still reads back wrong)")
+            print(f"  {name}: {len(picked)} of {rows} rows, relative error {rel:.1e}", file=sys.stderr)
     print(f"  worst relative error {worst:.1e}", file=sys.stderr)
 
 

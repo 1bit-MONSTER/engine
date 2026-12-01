@@ -256,7 +256,7 @@ plain client sees something) plus a `pm` object in the style the tool loop alrea
                "workdir": ".", "tokens": 4210, "tokens_reported": 2, "ms": 1832,
                "subtasks": [{"id": "s1", "kind": "retrieve", "status": "passed",
                              "model": "Qwen3.8-27B-NVFP4-HRX", "ms": 1210, "tokens": 1900,
-                             "deliverable": "build/call-sites.txt", "resumed": false,
+                             "deliverable": "build/call-sites.txt",
                              "acceptance": {"check": "file_exists", "arg": "build/call-sites.txt",
                                             "ok": true, "checked": true, "detail": "stat build/call-sites.txt",
                                             "diagnostic": ""}}],

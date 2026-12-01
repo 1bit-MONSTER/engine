@@ -240,7 +240,13 @@ def plan(src, block, fmt):
     keys = [k[0] for k in kvs]
     if any(k.startswith("prism.hadamard") or k.startswith("onebit.hadamard") for k in keys):
         raise Refusal(f"{src}: already carries Hadamard keys - folding twice is not the identity")
-    foldable = [t for t in tensors if hf.foldable(t["name"])]
+    foldable = [t for t in tensors if hf.foldable_prism(t["name"])]
+    # trunk only: the NextN/MTP block is not loaded by a plain llama-model, and llama-hadamard::setup
+    # refuses a stamped name it cannot bind, so the preflight list has to agree with the fold
+    n_trunk = hf.trunk_layers(kvs)
+    if n_trunk is not None:
+        foldable = [t for t in foldable
+                    if not (t["name"].startswith("blk.") and int(t["name"].split(".")[1]) >= n_trunk)]
     if not foldable:
         raise Refusal(f"{src}: no tensor on the loader's foldable list "
                       f"(llama-hadamard.cpp FOLDABLE) - nothing to rotate")
@@ -399,7 +405,7 @@ def main():
         folded = tmpdir + "/folded.gguf"
         if block:
             run([sys.executable, os.path.join(HERE, "hadamard_fold.py"), args.src, folded,
-                 "--block", str(block), "--check", "8"], "hadamard_fold.py")
+                 "--block", str(block), "--check", "8", "--prism"], "hadamard_fold.py")
         else:
             folded = args.src
         partial = tmpdir + "/out.gguf"

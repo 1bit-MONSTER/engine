@@ -689,6 +689,13 @@ add_python_test(loomc_pair_check_self ${CMAKE_SOURCE_DIR}/tools/ci/loomc_pair_ch
 # engine#2878: the fold tool is only useful if its output is something llama-hadamard.cpp can run,
 # and that is what this row checks; it had no runner, so tests_referenced named it.
 add_python_test(hadamard_fold_test ${CMAKE_SOURCE_DIR}/tests/hadamard_fold_test.py)
+# A fold of a qwen35-shaped model is a different question: block_count 65 and nextn_predict_layers 1
+# make blk.64 the MTP block, which a llama-model without --mtp never loads, and the prism loader's
+# foldable list is narrower than llama-hadamard.cpp's (no ssm_alpha/ssm_beta/ssm_ba). A folded file
+# that disagrees with either refused to load at all, which no unit arm of the tool could see: this
+# row folds a synthetic 65-block model and asserts the stamped list, the untouched bytes and the
+# recipe preflight's agreement.
+add_python_test(hadamard_fold_qwen35_test ${CMAKE_SOURCE_DIR}/tests/hadamard_fold_qwen35_test.py)
 # The NVFP4 recipe is the thing that produces a 27B's NVFP4 file (docs/nvfp4-recipe.md), and three
 # things about it can only be seen by RUNNING it: whether the fold landed on the axis the loader
 # rotates (llama-impl.h llama_mul_mat_hadamard, ne[0]), whether the python NVFP4 encoder is the C

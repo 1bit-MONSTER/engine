@@ -94,6 +94,32 @@ Two consequences for this repository:
 - The NVFP4 candidates are `--no-rotate` and `--block 64`; 128/256/1024 exist for the A/B, not as a
   presumed default.
 
+### Measured on the 27B (ZAYA-class, qwen35), 2026-12-01
+
+Rotation is a **measured loss** for NVFP4 on this model, not a win. Same BF16 reference, same machine,
+CPU, 16 prompts x 512 (`tools/logits_kld.py` convention, `--kl-divergence-base`), one file per arm:
+
+| arm | mean KLD | median KLD | top-1 |
+| --- | --- | --- | --- |
+| `--no-rotate` (plain NVFP4) | **0.050482** | 0.021189 | **89.853 %** |
+| `--block 128` | 0.057536 | — | 89.216 % |
+| `--block 64` (the native-block A/B) | 0.059233 | — | 89.044 % |
+| AMD Quark AWQ MXFP4, same model, same reference | 0.055320 | — | 90.098 % |
+
+`--block 128` lands 14.0 % above plain and `--block 64` 17.3 % above it (mean KLD), and both lose
+0.6–0.8 points of top-1 agreement. Both are also worse than AMD's Quark AWQ MXFP4 pack, which is
+itself 9.6 % above plain. The result agrees with the sweep in the table above (NVFP4 loses under
+rotation) and disagrees with the hope that a block aligned to NVFP4's four 16-value sub-blocks would
+recover it: alignment is not the mechanism, the per-16 E4M3 scale already spending the headroom is.
+
+Both rotated arms were unloadable until the three loader-side defects were fixed — the fold stamped
+the NextN/MTP block `blk.64` that a llama-model without `--mtp` never loads, it stamped
+`ssm_alpha`/`ssm_beta` which `llama-model.cpp`'s prism list does not accept, and the head
+`output.weight` (Q6_K for this arch) was left for the recipe's post-check to refuse. With the fold
+stamping the trunk only, `tests/hadamard_fold_qwen35_test.py` pins that contract on a synthetic
+65-block model, so these numbers are reproducible from the recipe rather than from a hand-patched
+file.
+
 ## The fold axis (fixed on this branch)
 
 `tools/hadamard_fold.py` used to decode a tensor as `flat.reshape(dims[0], -1)` and rotate along axis 0.

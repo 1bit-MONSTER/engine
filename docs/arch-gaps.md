@@ -1631,3 +1631,60 @@ The 2026-11-29 watcher run alerted one new class, from one uploader: `MethodWhit
 
 Recorded in `registry/significant.json` as `watch: "report"`: reported by later runs, no alert. Real support would be
 an SNN + SSM graph in a pinned backend, not a mapping; revisit if upstream gains it or more uploaders publish it.
+
+## 2026-12-01: `LoopedQwen3_5MoeForConditionalGeneration` — a trained loop adapter on a family we already serve (engine#3701)
+
+The 2026-12-01 watcher run alerted one new class from one uploader: `ramachandrajoshi/LoopedPhai-A1-35B`
+(created 2026-12-01, 0 downloads, Apache-2.0), with the usual *could not tell whether upstream has it (converter
+unavailable)* note. It is the first looped class on a family this engine serves, so the question was whether it maps
+onto the loop machinery `LLM_ARCH_INKLING2_LOOP` already provides. It does not, and the reason is not "we have no loop
+graph": this loop is a **trained adapter over an unmodified base**, while Inkling's loop is a property of the
+architecture.
+
+* **Class / model_type**: `LoopedQwen3_5MoeForConditionalGeneration` / `qwen3_5_moe` (text tower `qwen3_5_moe_text`).
+  The base is `ramachandrajoshi/Phai-A1-35B-1M-FP8`, a Qwen3.6-35B-A3B post-train whose own config names
+  `Qwen3_5MoeForConditionalGeneration` — **mapped** as `qwen35moe` (`conversion/qwen.py:795`). This repo re-uses those
+  FP8 weights unchanged and adds `"looped": {"adapter": "./adapter", "num_passes": 3}`.
+* **Why it alerted as a new class, not REMOTE-CODE**: `library_name: vllm` is a serving engine, not a loader, so it is
+  not in the watcher's `NON_TRANSFORMERS_LIBRARIES`, and the plugin lives in `looped_qwen_moe/vllm_plugin/modeling.py`
+  rather than a top-level `modeling_*.py`, so neither custom-code signal fires. That is left as it is: adding `vllm`
+  to that list would silence every genuine new class uploaded through vLLM (a vLLM tag on a plain Transformers
+  checkpoint is the common case), and the class name is the signal that matters.
+* **The base needs no review**: 40 layers as 10 x [3 `linear_attention` (GDN) + 1 gated `full_attention`]
+  (`full_attention_interval` 4), hidden 2048, 16 heads / 2 KV, `head_dim` 256, partial rotary 0.25 under yarn mrope,
+  262144 positions, 256 experts top-8 + one shared, vocab 248320; a 27-layer vision tower is kept in the checkpoint
+  and the MTP layer ships separately as `mtp.*`, which `src/models/qwen35moe.cpp` already loads as an extra,
+  unexecuted decoder block.
+* **What the loop adds**: core layers 16..27 (12 layers, three of the family's 4-layer macro-blocks) run
+  `num_passes` times — prelude once, pass 0 = the unmodified base core, then T-1 more passes, **each with its own KV
+  cache and its own GDN recurrent state**, re-grounded on the prelude output, then the coda. The pass behaviour is 262
+  adapter tensors (26 MB), read from the checkpoint's safetensors header on 2026-12-01: `entry.*` (rank 64, `g_state`
+  / `g_mix` gates), per-core-layer `mixer.*` (rank 64 `a`/`b` + `dkappa`/`gamma`), `block.*` (rank-32 down/up +
+  `scale`), `router.*` (rank-16 LoRA on the MoE router logits) and `coda.*`, every gate written as
+  `base + pass_table[p-1] + rem_table[T-1-p]`; `LoopCD` (`omega` on the last two pass outputs) is inference-only.
+  `docs/DESIGN.md` and `adapter/adapter_config.json` in the repo say the same in prose.
+* **Why a mapping is wrong**: `qwen35moe` would run all 40 layers once — the 12 core layers execute once instead of
+  three times — with none of the adapter applied, and emit fluent tokens from the *base* model. The `num_passes: 3`
+  default makes that the likely outcome, not a corner case, and it is exactly the silent substitution this page exists
+  for. A converter run today fails earlier anyway: `architectures[0]` is not registered, and the registry is generated
+  from the fork's tables, so there is no entry to add by hand.
+* **Why `inkling2_loop` does not just take it**: at pin `ce1250c617`, `src/models/inkling2-loop.cpp` already does the
+  reusable part — `hparams.n_layer_all = n_phys + (n_passes-1)*(core_end-core_start)` with `layer_phys()` aliasing
+  executed slots onto shared weight sets, so each pass owns its cache slots. What it does not have: (1) its loop
+  controllers are Inkling's four learned message tensors per loop layer (`loop_msg_query`, `_ctrl_{down,gain,forget}`),
+  not an adapter with entry/mixer/block/router deltas — nothing reads a `looped` block or an adapter directory; (2)
+  its per-pass state is KV and conv, while 9 of these 12 core layers are GDN, whose recurrent state must be per-pass
+  too; (3) the MoE router is adapted per pass, which no pinned graph does.
+* **Minimal path, if it is done**: a `conversion/` module registering `LoopedQwen3_5Moe{ForCausalLM,
+  ForConditionalGeneration}` that reads `looped` plus the adapter and writes `loop.start/end/count` and the adapter
+  tensors in their own namespace; a qwen35moe loop graph that reuses `layer_phys()`/`n_layer_all` for per-pass KV
+  *and* GDN state and applies the mixer/block/router deltas between layers; and the acceptance test the design hands
+  over for free — **T=1 must reproduce the base model's logits exactly** (every gate is zero-initialised), then T=3
+  against `looped_qwen_moe`'s vLLM path. The FP8 weights are not the blocker: `conversion/base.py` dequantises
+  compressed-tensors `float-quantized` W8A8 with 128x128 blocks (`dequant_simple`).
+
+Reported, not alerted (`"watch": "report"`, `registry/significant.json`). One uploader, one model, and the loop is
+load-bearing: a base-model substitution would read as success. The census counts 30 looped classes (220 models) in the
+2026-11-30 snapshot, none on a served family until this one; the dense reference it was ported from
+(`sliderforthewin/Looped-Qwen3.8-27B`) will arrive as its own class. Remove the watch field once a pinned backend gains
+the loop graph, and record `mapped_ok` then.

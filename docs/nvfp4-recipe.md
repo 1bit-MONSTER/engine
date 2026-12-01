@@ -96,8 +96,10 @@ Two consequences for this repository:
 
 ### Measured on the 27B (ZAYA-class, qwen35), 2026-12-01
 
-Rotation is a **measured loss** for NVFP4 on this model, not a win. Same BF16 reference, same machine,
-CPU, 16 prompts x 512 (`tools/logits_kld.py` convention, `--kl-divergence-base`), one file per arm:
+Rotation is a **measured loss** for NVFP4 on this model, not a win. Same BF16 reference
+(`base-bf16.kld`, written by the same build), same machine, CPU: `llama-perplexity
+--kl-divergence-base base-bf16.kld --kl-divergence -c 512 -b 2048 -ub 512 -t 16 -ngl 0` (16 chunks x
+512 = 4080 scored positions, full vocab), one file per arm:
 
 | arm | mean KLD | median KLD | top-1 |
 | --- | --- | --- | --- |
@@ -109,8 +111,9 @@ CPU, 16 prompts x 512 (`tools/logits_kld.py` convention, `--kl-divergence-base`)
 `--block 128` lands 14.0 % above plain and `--block 64` 17.3 % above it (mean KLD), and both lose
 0.6–0.8 points of top-1 agreement. Both are also worse than AMD's Quark AWQ MXFP4 pack, which is
 itself 9.6 % above plain. The result agrees with the sweep in the table above (NVFP4 loses under
-rotation) and disagrees with the hope that a block aligned to NVFP4's four 16-value sub-blocks would
-recover it: alignment is not the mechanism, the per-16 E4M3 scale already spending the headroom is.
+rotation), and aligning the rotation to NVFP4's own block does not rescue it: `--block 64` — one
+64-value quantization block, four 16-value sub-blocks — is the worst of the three. The per-16 E4M3
+scale is what has the headroom, and it spends it whatever the rotation block is.
 
 Both rotated arms were unloadable until the three loader-side defects were fixed — the fold stamped
 the NextN/MTP block `blk.64` that a llama-model without `--mtp` never loads, it stamped

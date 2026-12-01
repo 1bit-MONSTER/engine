@@ -335,6 +335,8 @@ class Fetcher:
                 try:
                     body = e.read()[:400]
                 except Exception:
+                    # the body is only the message's tail: a truncated or reset error stream leaves
+                    # it empty and the HTTP code (below) still decides the verdict
                     pass
                 if e.code in (429, 500, 502, 503, 504) and attempt < 2:
                     time.sleep(1.5 * (attempt + 1))
@@ -484,6 +486,8 @@ def read_header(fetcher, repo, revision, path, tensors=False, refresh=False):
         cache[key] = out
         cachep.write_text(json.dumps(cache, indent=1, sort_keys=True))
     except OSError:
+        # the cache is an optimisation, never the answer: a read-only tree or a full disk leaves this
+        # run uncached and the caller still gets the resolved entry
         pass
     return out
 
@@ -563,20 +567,23 @@ def resolve_loom(fetcher, card, refresh=False):
 
     The card's `model.json` is the contract: `variants.<v>.services.<s>.parameters.model.files[]` names
     `parameter/<file>.gguf` with `origin: @checkpoint/<file>.gguf`, and `origins.checkpoint` names the
-    HF repository + revision. A card that carries its own GGUF is used directly (some do).
+    HF repository + revision. A card that carries its own GGUF (some do) is served from the card itself:
+    its own file is the answer when model.json is absent or names no `@checkpoint` file.
     """
     try:
         sha, names = hf_listing(fetcher, card, refresh=refresh)
     except FetchError as e:
         return None, f"{card} listing: {e.why()}"
+    # 1. a GGUF the card itself carries: served from the card, and then model.json is not the contract
+    own = pick_gguf([n for n in names if n.startswith("parameter/") or n.startswith("program/") or "/" not in n])
     if "model.json" not in names:
+        if own:
+            return (card, sha, own.rsplit("/", 1)[-1], own), None
         return None, f"{card} has {len(names)} files and no model.json ({_summarise(names)})"
     try:
         mj = json.loads(hf_file(fetcher, card, sha, "model.json", refresh=refresh))
     except (FetchError, ValueError) as e:
         return None, f"{card} model.json: {getattr(e, 'why', lambda: str(e))()}"
-    # 1. a GGUF the card itself carries
-    own = pick_gguf([n for n in names if n.startswith("parameter/") or n.startswith("program/") or "/" not in n])
     origins = mj.get("origins") or {}
     files = []
     for variant in (mj.get("variants") or {}).values():
@@ -602,6 +609,9 @@ def resolve_loom(fetcher, card, refresh=False):
         if fallback is None:
             fallback = f
     ck = ck or fallback
+    if ck is None and own:
+        # the card carries the model: serve it from the card, at the revision listed
+        return (card, sha, own.rsplit("/", 1)[-1], own), None
     if ck is None:
         what = _summarise(names)
         if any(n.lower().endswith(".gguf") for n in names):
@@ -1029,7 +1039,10 @@ def self_test():
                   "model": {"files": [{"path": "parameter/mmproj-F16.gguf", "origin": "@checkpoint/mmproj-F16.gguf"},
                                       {"path": "parameter/m-Q4_K_M.gguf", "origin": "@checkpoint/m-Q4_K_M.gguf"}]}}}}}}}
         class F(Fetcher):
+            """A Fetcher with the two methods resolve_loom calls replaced: no socket, no cache write."""
+
             def __init__(self, mj):
+                super().__init__(offline=True)     # the state Fetcher's own methods read
                 self.mj = mj
 
             def get_json(self, url, refresh=False):

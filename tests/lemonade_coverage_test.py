@@ -72,9 +72,11 @@ def with_copy(tmp, mutate):
 
 
 def edit(path, fn):
-    d = json.load(open(path))
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
     fn(d)
-    json.dump(d, open(path, "w"), indent=1)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=1)
 
 
 def main():
@@ -88,8 +90,10 @@ def main():
     check_that(clean.returncode == 0, f"arm 1: the committed snapshot agrees with its baseline (rc {clean.returncode})")
     check_that("no regressions" in clean.stdout, "arm 1: the clean answer says so")
 
-    snap = json.load(open(SNAPSHOT))
-    base = json.load(open(BASELINE))
+    with open(SNAPSHOT, encoding="utf-8") as f:
+        snap = json.load(f)
+    with open(BASELINE, encoding="utf-8") as f:
+        base = json.load(f)
     entries = snap.get("entries") or {}
     check_that(len(snap.get("pin", "")) == 40 and all(c in "0123456789abcdef" for c in snap["pin"]),
                "arm 1: the snapshot pins a 40-hex catalogue commit")
@@ -112,7 +116,9 @@ def main():
     # arm 2: one regression is rc 1 and is named
     with tempfile.TemporaryDirectory() as tmp:
         def flip(s, b):
-            victim = next(k for k, v in json.load(open(s))["entries"].items() if v["status"] == "supported")
+            with open(s, encoding="utf-8") as f:
+                ents = json.load(f)["entries"]
+            victim = next(k for k, v in ents.items() if v["status"] == "supported")
             edit(s, lambda d: d["entries"][victim].update(status="arch-not-accepted", arch="qwen4exp"))
         victim = next(k for k, v in entries.items() if v["status"] == "supported")
         args = with_copy(tmp, flip)
@@ -136,7 +142,9 @@ def main():
     # arm 4: a status the tool never writes is cannot-tell, not a pass
     with tempfile.TemporaryDirectory() as tmp:
         def typo(s, b):
-            victim = next(iter(json.load(open(s))["entries"]))
+            with open(s, encoding="utf-8") as f:
+                ents = json.load(f)["entries"]
+            victim = next(iter(ents))
             edit(s, lambda d: d["entries"][victim].update(status="mostly-fine"))
         args = with_copy(tmp, typo)
         r = run(args)

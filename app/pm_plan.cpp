@@ -843,6 +843,7 @@ Outcome execute(const Config& cfg, const json& plan_field, const std::string& ru
                                     {"ok", r.ok}, {"reason", r.reason}});
                 if (!r.ok) {
                     step.status = "failed";
+                    step.checked = false;  // no acceptance ran: the executor refused before there was a file
                     step.reason = "the executor refused the worker: " + r.reason;
                     step.diagnostic = r.reason + (r.detail.empty() ? "" : " (" + r.detail + ")");
                 } else {
@@ -1026,7 +1027,16 @@ Outcome execute(const Config& cfg, const json& plan_field, const std::string& ru
 
         if (step.status == "failed") {
             // The schema has no on_failure field, so there is no "continue anyway" to honour: the run
-            // stops, the report carries the diagnostic, and a repair loop is the next PR (see the TODO).
+            // stops and the report carries the diagnostic a repair step would be given.
+            //
+            // TODO(pm-plan-repair): on a failed acceptance, feed `step.diagnostic` and the deliverable
+            // back to the SAME class for one bounded retry; if that fails, run a `code` subtask once on
+            // the roster's heavier arm (config/pm-experts.json "code-heavy") instead; if that fails too,
+            // ask the PM itself (kind "plan") to re-plan with the diagnostic as context. Each attempt
+            // appends to this run's JSONL under the same (run_id, subtask_id) with an `attempt` field,
+            // so the idempotency key stays one subtask and its history stays one file. Deliberately not
+            // in this PR: an unbounded retry turns a failed plan into a running one, and the escalation
+            // needs the acceptance diagnostic to be trusted first (it is, now that the engine runs it).
             stopped_at = t.id;
             stop_reason = step.reason;
         }

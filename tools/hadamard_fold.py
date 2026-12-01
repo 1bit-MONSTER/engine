@@ -73,6 +73,10 @@ FOLDABLE = (
     "ffn_gate_shexp", "ffn_up_shexp", "ffn_down_shexp",
     "ssm_out", "ssm_alpha", "ssm_beta", "ssm_ba",
 )
+# llama-model.cpp is_foldable_weight (the prism/NVFP4 loader path) is narrower than llama-hadamard.cpp's:
+# a gated-delta-net layer's alpha/beta are applied through their own op, not build_lora_mm, so a file
+# that stamps them is refused at load with "not on a verified Hadamard-aware matmul path".
+FOLDABLE_PRISM_DROP = ("ssm_alpha", "ssm_beta", "ssm_ba")
 UINT32, STRING, ARRAY = 4, 8, 9
 
 
@@ -229,6 +233,37 @@ def foldable(name):
     return any(kind == k + ".weight" for k in FOLDABLE)
 
 
+def foldable_prism(name):
+    """the narrower list llama-model.cpp's prism (NVFP4) loader accepts"""
+    if name == "output.weight":
+        # the head keeps the type llama-quantize picks for the arch (Q6_K here) in the plain arm too,
+        # and the inverse transform is only wired for token_embd: leave it in the plain basis
+        return False
+    if not foldable(name):
+        return False
+    kind = name.split(".", 2)[-1]
+    return not any(kind == k + ".weight" for k in FOLDABLE_PRISM_DROP)
+
+
+def trunk_layers(kvs):
+    """block_count - nextn_predict_layers, or None: blk.N for N >= this is the NextN/MTP block, which a
+    llama-model without --mtp does not load and llama-hadamard::setup refuses to bind."""
+    def u32(key):
+        return next((struct.unpack_from("<I", raw, 4)[0] for k, t, raw in kvs
+                     if k == key and t == UINT32), None)
+
+    def s(key):
+        return next((raw[12:].decode() for k, t, raw in kvs if k == key and t == STRING), None)
+
+    arch = s("general.architecture")
+    if not arch:
+        return None
+    bc = u32(f"{arch}.block_count")
+    if bc is None:
+        return None
+    return bc - (u32(f"{arch}.nextn_predict_layers") or 0)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("src")
@@ -243,6 +278,9 @@ def main():
                     help="rewrite the folded tensors inside SRC instead of writing DST (same dtype and shape, "
                          "so the offsets do not move; halves the disk a fold of a 60 GB F16 file needs)")
     ap.add_argument("--check", type=int, default=32, help="rows per tensor to verify after writing (0 = all)")
+    ap.add_argument("--prism", action="store_true",
+                    help="fold only what the prism (NVFP4/MXFP4) loader accepts: llama-model.cpp's list is "
+                         "narrower than llama-hadamard.cpp's, it has no ssm_alpha/ssm_beta/ssm_ba")
     args = ap.parse_args()
 
     version, kvs, tensors, alignment, data = parse(args.src)
@@ -250,16 +288,29 @@ def main():
         sys.exit(f"{args.src}: already carries Hadamard keys - folding twice is not the identity")
     h = hadamard(args.block)
 
+    # The file's block_count includes the NextN/MTP prediction layer(s) (qwen35: block_count 65,
+    # nextn_predict_layers 1, so blk.64 is the MTP block). The loader loads them only with --mtp and
+    # otherwise leaves them unused, while llama-hadamard::setup refuses a stamped name it cannot bind
+    # ("prism.hadamard weight not found: blk.64.ffn_up.weight"). Only the trunk is foldable here.
+    n_trunk = trunk_layers(kvs)
+
     chosen, skipped = [], []
+    ok = foldable_prism if args.prism else foldable
     for t in tensors:
         name = t["name"]
         if args.tensors:
             want = any(fnmatch.fnmatch(name, p) or p in name for p in args.tensors)
         else:
-            want = foldable(name)
+            want = ok(name)
         if not want:
             continue
-        if not foldable(name):
+        if n_trunk is not None and name.startswith("blk."):
+            il = int(name.split(".")[1])
+            if il >= n_trunk:
+                skipped.append((name, f"layer {il} >= block_count - nextn_predict_layers ({n_trunk}): "
+                                      f"the MTP block, which the loader leaves unloaded"))
+                continue
+        if not ok(name):
             skipped.append((name, "not on the loader's foldable list"))
             continue
         if t["type"] not in (F32, F16, BF16):

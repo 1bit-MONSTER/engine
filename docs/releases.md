@@ -22,7 +22,10 @@ entry): [os/README.md](../os/README.md), [docs/os-v3.md](os-v3.md). The candidat
 BusyBox `os/mini` image under the name `1bit-os-<tag>.img.zst`; that image is the CI/VM target now, not
 1bit OS. **[v2026.47](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.47) (22 Nov 2026) is the first published release**, and it carries the
 Puppy appliance ([v2026.47](#v202647-22-nov-2026--the-first-published-release)); v2026.44 stays a draft.
-Every release is **held until every open engine issue is fixed** (owner, 2026-11-11).
+Every release is **held until every open engine issue is fixed** (owner, 2026-11-11). A model
+release that ships inside one of those images is held by its own gate: [docs/publishing-gate.md](publishing-gate.md)
+— GGUF + recipe, a Loom card or a recorded `no-loom-yet`, measured quality/speed rows, the licence
+obligations, and the measured sweet spot; `tools/hf_release_check.py` audits a published repo against it.
 
 The first release, **v2026.44**, is a **draft**: it is not published, and nothing is tagged — see
 [v2026.44](#v202644-1-nov-2026--the-first-release-a-draft) for why, and for the candidate that replaces the one it was

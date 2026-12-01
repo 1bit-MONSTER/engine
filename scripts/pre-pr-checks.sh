@@ -156,10 +156,10 @@ if [ "${1:-}" = "--self-test" ]; then
     tree=$(bash "$0" --list --tree-only 2>/dev/null | sed 's|^python3 ||')
     nfull=$(printf '%s\n' "$full" | grep -c .)
     ntree=$(printf '%s\n' "$tree" | grep -c .)
-    if [ "$nfull" = 21 ] && [ "$ntree" = 19 ]; then
+    if [ "$nfull" = 22 ] && [ "$ntree" = 20 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 21 / 19)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 22 / 20)"
         fails=$((fails + 1))
     fi
     if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 2 ] &&
@@ -300,6 +300,10 @@ checks=(
     # excluded from the reference text, and the checker itself). Wired in CMake, and this row keeps the next one
     # from going quiet.
     "tools/ci/tool_selftest_wired_check.py"
+    # The publishing gate's checker (docs/publishing-gate.md). Its live mode reads HF and needs HF_TOKEN, so the row
+    # here is the offline self-test: a lane's pre-PR run must not depend on huggingface.co answering. The audit itself
+    # is run per release against the repo ids being published.
+    "tools/hf_release_check.py --self-test"
     # engine#3057: `pr_branch_stale_check` shipped in #2996 with a ctest row for its SELF-TEST and nothing that ran the
     # check itself, so two PRs tonight (`#3052`, `#3055`) displayed 84 files and `+5993/-373` -- main's work, not theirs
     # -- and nothing said a word. It is NOT the same question as `branch_stale_check.py` above: that one catches the

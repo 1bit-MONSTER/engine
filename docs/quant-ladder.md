@@ -87,9 +87,9 @@ attention side of a hybrid block, full attention and the GDN projections both:
 | ZAYA-C5 shape (attn+head+embd F16) | 0.033189 | 91.789 % | 27.57 GiB | 5.48 | 9.54 | 71.1 % (86/121) |
 | RCO `IQ3_S-mtp`, as shipped | 0.056881 | 89.461 % | 11.29 GiB | — | — | — |
 | **`Q4_K_M` control (`llama-quantize`)** | **0.020742** | **93.627 %** | **15.66 GiB** | **12.54** | **19.83** | 37.9 % (67/177) |
-| `Q4_K_M` + MTP `Q6_K` (candidate) | 0.020742 | 93.627 % | 15.73 GiB | 12.50 | 16.22 | 37.9 % (67/177) |
-| `Q4_K_M` + MTP F16 (probe) | (blind to `blk.64`) | — | 16.20 GiB | — | 18.13 | 37.9 % (67/177) |
-| `Q4_K_M` + head F16 + MTP `Q6_K` | 0.020352 | 93.554 % | 17.13 GiB | — | 16.79 | 48.7 % (75/154) |
+| `Q4_K_M` + MTP `Q6_K` (candidate) | 0.020742 | 93.627 % | 15.73 GiB | 12.51 | 18.93 | 37.9 % (335/885) |
+| `Q4_K_M` + MTP F16 (probe) | (blind to `blk.64`) | — | 16.20 GiB | — | 18.13 | 37.9 % (335/885) |
+| `Q4_K_M` + head F16 + MTP `Q6_K` | 0.020352 | 93.554 % | 17.13 GiB | — | 16.81 | 48.7 % (375/770) |
 | NVFP4 + loud-layer attn F16 (L0/1/2/59/60/63) | 0.046782 | 90.123 % | 15.54 GiB | 7.70 | 13.58 | 65.6 % (84/128) |
 
 ### What the rows say
@@ -133,23 +133,22 @@ touched `blk.64` and only `blk.64`.
 control's count in every one of five reps. Two further probes were built to find out whether that is
 the block's precision at all:
 
-| `blk.64` type | decode +MTP | acceptance |
+| `blk.64` type | decode +MTP | acceptance, 5 reps |
 | --- | --- | --- |
-| `Q4_K` (control) | 19.83 | 67/177 = 37.85 % |
-| `Q6_K` (candidate) | 16.22 | 67/177 = 37.85 % |
-| `F16` (probe, +0.47 GiB) | 18.13 | 67/177 = 37.85 % |
+| `Q4_K` (control) | 19.83 | 335/885 = 37.85 % |
+| `Q6_K` (candidate) | 18.93 | 335/885 = 37.85 % |
+| `F16` (probe, +0.47 GiB) | 18.13 | 335/885 = 37.85 % |
 
-Three precisions spanning 4 to 16 bits, and **not one of 177 draft tokens flips**. The MTP block's
-weight precision is not what set the control's 38 %, so the defect the candidate was built to fix does
-not exist in the form it was described. What does move acceptance is the **head**, which the drafter
-shares: `Q4_K_M` with `--output-tensor-type f16` and the same `Q6_K` MTP block reaches 48.7 %
-(75/154) and a different draft count, for +1.4 GiB and KLD 0.020352 — a real lever, and still not
-worth 1.4 GiB for 0.6 tok/s.
+Three precisions spanning 4 to 16 bits, **not one of 885 draft tokens flips**, and the decode max moves
+by less than the box's own spread. The MTP block's weight precision is not what set the control's
+38 %, so the defect the candidate was built to fix does not exist in the form it was described. What
+does move acceptance is the **head**, which the drafter shares: `Q4_K_M` with
+`--output-tensor-type f16` and the same `Q6_K` MTP block reaches 48.7 % (375/770) and a different draft
+count, for +1.4 GiB and KLD 0.020352 — a real lever, and still not worth 1.4 GiB to lose 2 tok/s.
 
-The +MTP column in the two `Q4_K_M` rows is the box, not the file: identical drafts and an identical
-accepted count (67/177) measured 19.83 tok/s in the control's run and 16.22 in the candidate's. With
-acceptance and the body held equal the work per token is equal, so that 18 % is co-tenant load — which
-is the whole reason decode is quoted as a max and not read below ~20 %.
+The `Q4_K_M` control's 19.83 against the candidate's 18.93 is the box, not the file: identical drafts and
+an identical accepted count (335/885) leave the same work per token, so that 4.5 % is co-tenant load —
+which is why decode is quoted as a max and not read below ~20 %.
 
 The honest reading of the acceptance column is therefore narrower than the ladder first assumed:
 **acceptance tracks the (body, head) greedy trajectory pair, not the drafter's own block**, and rows
@@ -170,7 +169,7 @@ L0/L1/L2/L59/L60/L63 — 28 tensors, 0.91 GiB above the plain NVFP4 arm instead 
 reduction per GiB that uniform attention-F16 gets, so the atlas's ranking holds: the ends carry more of
 the error than the middle. But the absolute number is the one that ships, and at **15.54 GiB the r6 rung
 is 2.26x worse than `Q4_K_M` at 15.66 GiB** (0.046782 against 0.020742), with a worse top-1 and no
-speed advantage worth the trip (7.70 decode against 12.50). The quiet layers were not the problem; the
+speed advantage worth the trip (7.70 decode against 12.51). The quiet layers were not the problem; the
 4-bit format was. Stopped here, as the brief allowed.
 
 ## Ladder 2 — Inkling-2-Mini (MXFP8 experts, looped blocks)
@@ -202,12 +201,12 @@ which component carries which format; the experts are MXFP8 throughout except wh
 ## Decisions
 
 1. **The 27B ships as `Q4_K_M`, MTP block at `Q6_K`**: 0.020742 mean KLD, 93.627 % top-1, 15.73 GiB,
-   12.50 tok/s plain and 16.22 with MTP (the identical-acceptance control run read 19.83 on a quieter
-   box — same work per token, so treat the MTP tok/s as "≥16"). It beats every NVFP4 rung on quality,
-   bytes and both speeds, and the `Q6_K` MTP block is free of any measurable effect in either direction
-   (KLD identical by construction, acceptance identical by measurement) — it is kept because it is the
-   artifact that was measured end to end and it matches the RCO allocation's `nextn` type, not because
-   it buys speed.
+   12.51 tok/s plain and 18.93 with MTP (the identical-acceptance control run read 19.83 — same work
+   per token, so the two are the same speed within the box's spread). It beats every NVFP4 rung on
+   quality, bytes and both speeds, and the `Q6_K` MTP block is free of any measurable effect in either
+   direction (KLD identical by construction, acceptance identical by measurement) — it is kept because
+   it is the artifact that was measured end to end and it matches the RCO allocation's `nextn` type, not
+   because it buys speed.
 2. **NVFP4's value on this model family is on the native Loom kernels, not in ggml.** In ggml, on this
    family, a k-quant is strictly ahead. The NVFP4 ladder's real result is negative and stays written
    down: no per-component F16 island recovers the format's quality gap at a price that a k-quant does

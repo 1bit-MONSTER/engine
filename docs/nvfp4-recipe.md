@@ -24,6 +24,25 @@ and Basalt's QUASAR-NVFP4 27B pack sits at **KLD 0.0262 / top-1 92.82 %**. Our l
 same bpw reads **0.00524 / 96.94 %**. That gap is not NVFP4's price; it is a broken build. This page is
 the recipe that replaces it, the rule the recipe enforces, and what the rotation data actually says.
 
+## The measured conclusion
+
+The recipe works, and it is still the wrong answer for this model family in ggml. Built to this page
+and measured on strixhalo against one BF16 reference, on one instrument (2026-12-01):
+
+| arm | mean KLD | top-1 | bytes | decode | +MTP |
+| --- | --- | --- | --- | --- | --- |
+| all-NVFP4, unrotated | 0.050482 | 89.853 % | 14.63 GiB | 7.87 | 13.26 |
+| NVFP4 + attention F16, head Q6_K | 0.033971 | 91.005 % | 24.47 GiB | 6.38 | 13.23 |
+| NVFP4, attention+head+embd F16 | 0.033189 | 91.789 % | 27.57 GiB | 5.48 | 9.54 |
+| **`Q4_K_M`, plain `llama-quantize`** | **0.020742** | **93.627 %** | **15.66 GiB** | **12.54** | **19.83** |
+
+**On this model family, in ggml, a k-quant beats NVFP4 on quality, bytes and speed — all three at
+once.** No per-component F16 island inside the NVFP4 allocation reaches `Q4_K_M` at any size, and the
+rung that comes closest costs 24.47 GiB against 15.66 GiB. NVFP4's value here is on the native Loom
+kernels, not in ggml: the format's block scales are what the Loom matmul wants, and the ggml route is
+where they are paid for in a 0.05-class KLD. Every row, the instrument, the flags and the MTP
+correction that goes with them are in [quant-ladder.md](quant-ladder.md).
+
 ## The recipe, in full
 
     # 1. a foldable source (F16/BF16/F32). The fold needs 16-bit weights; a Q4_K_M file is refused.
@@ -190,11 +209,12 @@ than different files.
 
 ## What this branch does not do
 
-- **No 27B measurement.** No F16/BF16 27B GGUF is in the tree: `/home/bcloud/hf-stage` holds only README
-  and LICENSE for the three `Qwen3.8-27B-*` repos, and the only 27B file on the box is
+- **No 27B measurement in this branch.** No F16/BF16 27B GGUF is in the tree: `/home/bcloud/hf-stage`
+  holds only README and LICENSE for the three `Qwen3.8-27B-*` repos, and the only 27B file on the box is
   `/home/bcloud/models/dflash2/Qwen3.8-27B-DFlash2-Q4_K_M.gguf`, which the recipe refuses (already
-  quantized) — by design. The fixture gate proves the pipeline; the KLD above is the measurement to run
-  on strixhalo.
+  quantized) — by design. The fixture gate proves the pipeline. The 27B KLD has since been run on
+  strixhalo against a BF16 reference and it is the table at the top of this page: the recipe's rows, and
+  the `Q4_K_M` row that beats all of them, are in [quant-ladder.md](quant-ladder.md).
 - **No importance-aware NVFP4.** `quantize_nvfp4()` in `ggml/src/ggml-quants.c` discards its
   `quant_weights` argument, so `--imatrix` changes nothing for this format. That is the next lever for
   the 0.005-class KLD the XL row already reaches.

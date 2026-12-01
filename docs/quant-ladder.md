@@ -1,0 +1,245 @@
+<!--
+Copyright 2026 bong-water-water-bong
+SPDX-License-Identifier: Apache-2.0
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+# The quantisation ladder: what a k-quant costs, and what 4 bits buy
+
+Two ladders were built and measured on 2026-12-01, on one instrument, and both overturned the plan
+they were built to test. On the dense qwen35 27B, **a plain `Q4_K_M` beats every NVFP4 rung on
+quality, on bytes and on both speeds**: 0.020742 mean KLD against the best NVFP4 rung's 0.033189,
+15.66 GiB against 27.57 GiB for that rung, and 12.54 tok/s decode against 5.48. On Inkling-2-Mini the
+opposite shape appears: **8-bit experts are free, and the 4-bit attention and head cost 4.7x the KLD
+for no measurable speed**.
+
+The pages this extends are [nvfp4-recipe.md](nvfp4-recipe.md) (the recipe, the rotation data and the
+general.file_type repair) and [models.md](models.md) (the rows the engine is checked against). Every
+number below is a measurement on `strixhalo`, not an estimate; the commands are in the sections that
+produced them, and the files behind the rows are kept in `/data/dev/cl-loom/ladder27/keep/`.
+
+## The instrument
+
+Both ladders were read the same way, because two ladders compared through different instruments are
+two anecdotes.
+
+**Quality — `llama-perplexity` KL divergence against the BF16 base logits.** One reference capture per
+source file, then every candidate is scored against it in the same binary with the same flags:
+
+    # once, from the BF16 source of the ladder
+    llama-perplexity -m Qwen3.8-27B-BF16-merged.gguf -f wiki.test.raw -c 512 -b 2048 -ub 512 \
+        -t 16 -ngl 0 --chunks 16 --kl-divergence-base base-bf16.kld
+
+    # every rung, identical flags, CPU only
+    llama-perplexity -m RUNG.gguf -f wiki.test.raw -c 512 -b 2048 -ub 512 -t 16 -ngl 0 \
+        --chunks 16 --kl-divergence-base base-bf16.kld --kl-divergence
+
+16 chunks of 512 tokens is 4,080 scored positions over the full 248,320-token vocabulary; the corpus
+is `wiki.test.raw` (1,292,013 bytes). The reference is `/data/dev/cl-loom/q27out/base-bf16.kld`,
+captured from `/data/dev/cl-loom/q27bf16/Qwen3.8-27B-BF16-merged.gguf` (54,657,735,488 bytes,
+`general.name = Qwen3.8-27B`). Every row ran on the `w536` build, `0.8.0-dev (build 2, commit
+8a263c4fa)`, with `-ngl 0` so the number is the file's, not a kernel's.
+
+**What the KLD cannot see.** `llama-perplexity` runs the base forward pass, and the MTP block
+(`blk.64.*`) is not in it — the loader says so on every run: `model has unused tensor
+blk.64.attn_q.weight ... ignoring`. A KLD row is therefore blind to the MTP block's precision, and a
+change confined to `blk.64` must reproduce the parent row's KLD exactly. It does, and that identity is
+used below as the check that the override touched nothing else.
+
+**Speed — HRX, one job at a time.** `llama-bench -p 512 -n 8 -r 3 -ngl 99 -t 16` for prefill and a
+short decode, and decode proper from `llama-server -ngl 99 -c 4096 -np 1 -fa on`: a fixed 461-token
+prompt, 128 greedy tokens, 5 reps, **max of reps** reported (the box is shared, and load only ever
+lowers a sample). The MTP arm is the same server with `--spec-type draft-mtp --spec-draft-n-max 3`,
+and its acceptance is the server's own `draft acceptance = accepted / generated`. Each arm took the
+box's GPU lock under `box-hold gpu`; the box is shared regardless, and a `1bit serve` lane came up
+beside one run, which is why decode is quoted as max-of-reps and why **a decode difference under ~20 %
+between two runs is not read as a property of the file**. KLD and acceptance are deterministic on this
+harness (the same file reproduces both to the digit); the tok/s columns are the ones that move.
+
+## Ladder 1 — Qwen3.8-27B (qwen35, dense, hybrid attention)
+
+Built from the merged BF16 source with `llama-quantize`'s per-tensor overrides on the same quantizer
+the recipe invokes, unrotated (rotation is a measured loss for NVFP4 on this model —
+[nvfp4-recipe.md](nvfp4-recipe.md#what-rotation-does-per-format)). "attention" is the whole
+attention side of a hybrid block, full attention and the GDN projections both:
+`blk\.[0-9]+\.(attn|ssm)[a-z_0-9]*\.weight`.
+
+| rung | mean KLD | top-1 | bytes | decode | +MTP | MTP acceptance |
+| --- | --- | --- | --- | --- | --- | --- |
+| all-NVFP4 (plain arm) | 0.050482 | 89.853 % | 14.63 GiB | 7.87 | 13.26 | 57.6 % (80/139) |
+| +0.6 % island at F16 (`ssm_alpha/beta`, `attn_k`, `nextn.eh_proj`) | 0.050510 | 89.730 % | 14.86 GiB | ~same | — | — |
+| head F16 | 0.049918 | 90.098 % | 16.03 GiB | 7.62 | 11.26 | 58.8 % (80/136) |
+| embd F16 | 0.049740 | 90.098 % | 16.34 GiB | 7.92 | — | 53.8 % (78/145) |
+| head+embd F16 | 0.049129 | 90.270 % | 17.74 GiB | — | — | — |
+| attn F16 + head NVFP4 | 0.047086 | **88.922 %** (top-1 falls) | 24.16 GiB | 6.19 | 9.34 | 57.1 % (80/140) |
+| attn F16, head Q6_K | 0.033971 | 91.005 % | 24.47 GiB | 6.38 | 13.23 | 76.5 % (88/115) |
+| ZAYA-C5 shape (attn+head+embd F16) | 0.033189 | 91.789 % | 27.57 GiB | 5.48 | 9.54 | 71.1 % (86/121) |
+| RCO `IQ3_S-mtp`, as shipped | 0.056881 | 89.461 % | 11.29 GiB | — | — | — |
+| **`Q4_K_M` control (`llama-quantize`)** | **0.020742** | **93.627 %** | **15.66 GiB** | **12.54** | **19.83** | 37.9 % (67/177) |
+| `Q4_K_M` + MTP `Q6_K` (candidate) | 0.020742 | 93.627 % | 15.73 GiB | 12.50 | 16.22 | 37.9 % (67/177) |
+| `Q4_K_M` + MTP F16 (probe) | (blind to `blk.64`) | — | 16.20 GiB | — | 18.13 | 37.9 % (67/177) |
+| `Q4_K_M` + head F16 + MTP `Q6_K` | 0.020352 | 93.554 % | 17.13 GiB | — | 16.79 | 48.7 % (75/154) |
+| NVFP4 + loud-layer attn F16 (L0/1/2/59/60/63) | 0.046782 | 90.123 % | 15.54 GiB | 7.70 | 13.58 | 65.6 % (84/128) |
+
+### What the rows say
+
+- **The precision ladder inside NVFP4 is flat where it matters and expensive where it works.** The
+  0.6 % F16 island — the smallest change anyone would try — moves KLD by +0.000028, which is noise
+  (the mean has a ±0.0007 standard error): it buys nothing. Two GB of F16 head and embedding buy
+  0.001. The only lever that moves the number is attention at F16, and it costs 9.5 GiB.
+- **Attention at F16 makes top-1 worse before it makes KLD better.** With the head left at NVFP4
+  (0.047086 / 88.922 %) the mean KLD improves while the top-1 agreement *falls* below the plain arm's
+  89.853 %. A row picked on mean KLD alone would have shipped a model that agrees with the reference
+  less often. Both columns have to be read.
+- **`Q4_K_M` wins all three columns at once.** Better KLD than the most expensive NVFP4 rung
+  (0.020742 against 0.033189), better top-1 (93.627 against 91.789), 15.66 GiB against 27.57 GiB, and
+  faster on both arms — 12.54 tok/s decode against 5.48, 19.83 with MTP against 9.54. There is no
+  trade to weigh here; the k-quant is ahead on every axis measured.
+
+### The shipping candidate: `Q4_K_M` with the MTP block at `Q6_K`
+
+The control had one known defect: `llama-quantize`'s `Q4_K_M` rule reaches `blk.64` (the nextn block,
+one full attention+FFN layer) and leaves it at `Q4_K`, while the RCO allocation keeps `nextn.eh_proj`
+at `Q6_K`. Its MTP acceptance, 37.9 %, sat well below the NVFP4 arms' ~58 %. The candidate pins every
+quantizable tensor of that block to `Q6_K` — eight of them, since the seven norms in `blk.64` are F32
+and never quantized:
+
+    llama-quantize --tensor-type-file mtp-q6k.tensors \
+        Qwen3.8-27B-BF16-merged.gguf q4km-mtp-q6k.gguf Q4_K_M 24
+
+with one `name=q6_K` line per tensor: `blk.64.nextn.eh_proj`, `blk.64.attn_q`, `blk.64.attn_k`,
+`blk.64.attn_v`, `blk.64.attn_output`, `blk.64.ffn_gate`, `blk.64.ffn_up`, `blk.64.ffn_down`. A
+`--dry-run` first prints the eight `applying manual override: q4_K -> q6_K` lines and nothing else; the
+written file's tensor table confirms eight `Q6_K` and seven `F32` in `blk.64`, and `quant size` moves
+16,021.46 MiB → 16,102.67 MiB, **+81 MiB**.
+
+**The quality half is exact.** KLD, median KLD and top-1 come back identical to the control's, digit
+for digit — 0.020742 ± 0.000743, median 0.009345, 93.627 ± 0.382 % — because the MTP block is not in
+the base forward pass. That is not a rounding coincidence: it is the instrument confirming the override
+touched `blk.64` and only `blk.64`.
+
+**The acceptance half did not come back.** The candidate drafts 67 of 177, 37.85 %, exactly the
+control's count in every one of five reps. Two further probes were built to find out whether that is
+the block's precision at all:
+
+| `blk.64` type | decode +MTP | acceptance |
+| --- | --- | --- |
+| `Q4_K` (control) | 19.83 | 67/177 = 37.85 % |
+| `Q6_K` (candidate) | 16.22 | 67/177 = 37.85 % |
+| `F16` (probe, +0.47 GiB) | 18.13 | 67/177 = 37.85 % |
+
+Three precisions spanning 4 to 16 bits, and **not one of 177 draft tokens flips**. The MTP block's
+weight precision is not what set the control's 38 %, so the defect the candidate was built to fix does
+not exist in the form it was described. What does move acceptance is the **head**, which the drafter
+shares: `Q4_K_M` with `--output-tensor-type f16` and the same `Q6_K` MTP block reaches 48.7 %
+(75/154) and a different draft count, for +1.4 GiB and KLD 0.020352 — a real lever, and still not
+worth 1.4 GiB for 0.6 tok/s.
+
+The +MTP column in the two `Q4_K_M` rows is the box, not the file: identical drafts and an identical
+accepted count (67/177) measured 19.83 tok/s in the control's run and 16.22 in the candidate's. With
+acceptance and the body held equal the work per token is equal, so that 18 % is co-tenant load — which
+is the whole reason decode is quoted as a max and not read below ~20 %.
+
+The honest reading of the acceptance column is therefore narrower than the ladder first assumed:
+**acceptance tracks the (body, head) greedy trajectory pair, not the drafter's own block**, and rows
+measured on different bodies cannot be compared on it. The NVFP4 arms' ~58 % and 76.5 % are facts
+about those bodies' trajectories; they are not evidence that a better drafter block exists.
+
+### The loud-layer rung
+
+The atlas says weight SQNR does not rank per-layer KLD (Spearman −0.15) and that the ends of the stack
+are loud while L9–L15 are quiet. So the attention-F16 rung was rebuilt with F16 on **six layers only**,
+L0/L1/L2/L59/L60/L63 — 28 tensors, 0.91 GiB above the plain NVFP4 arm instead of r2d's 9.83 GiB:
+
+    llama-quantize --tensor-type 'blk\.(0|1|2|59|60|63)\.(attn|ssm)[a-z_0-9]*\.weight=f16' \
+        Qwen3.8-27B-BF16-merged.gguf r6-loudattnF16.gguf NVFP4 24
+
+**The ends are louder per byte, and it still does not pay.** Six F16 layers buy 0.050482 → 0.046782
+(22 % of what r2d's all-layer F16 bought) for 0.91 GiB (9 % of r2d's 9.83 GiB) — 2.4x the KLD
+reduction per GiB that uniform attention-F16 gets, so the atlas's ranking holds: the ends carry more of
+the error than the middle. But the absolute number is the one that ships, and at **15.54 GiB the r6 rung
+is 2.26x worse than `Q4_K_M` at 15.66 GiB** (0.046782 against 0.020742), with a worse top-1 and no
+speed advantage worth the trip (7.70 decode against 12.50). The quiet layers were not the problem; the
+4-bit format was. Stopped here, as the brief allowed.
+
+## Ladder 2 — Inkling-2-Mini (MXFP8 experts, looped blocks)
+
+Same instrument, same reference-capture method, and the same 4,080 positions. Rungs differ only in
+which component carries which format; the experts are MXFP8 throughout except where stated.
+
+| rung | mean KLD | top-1 | vs previous |
+| --- | --- | --- | --- |
+| MXFP8 experts + F16 attention + F16 head | **0.004535** | **97.99 %** | the knee (reference card: 0.004571) |
+| + MXFP8 attention | 0.006008 | — | +32 % KLD |
+| + NVFP4 head, on top of that | 0.008317 | — | +43 % on top |
+| + NVFP4 attention | 0.018990 | — | +240–350 % |
+| shipped: MXFP8 + NVFP4 + NVFP4 | 0.021246 | — | 4.7x the knee |
+
+### What the rows say
+
+- **The knee is at 8-bit experts with an F16 attention and head, and it is indistinguishable from the
+  reference card** (0.004535 against 0.004571) — the ladder is anchored to a known-good number rather
+  than to itself.
+- **8-bit experts are free.** That is the rung the shipping card should sit on; nothing above it
+  improves.
+- **Every 4-bit component costs quality and buys no speed.** Decode is flat across all five rungs,
+  because the harness arms are the same F16 layout, and the native byte difference between rungs is
+  ≤ 9 %. Four-bit attention and head are a pure loss: 4.7x the KLD of the knee for no measurable
+  tok/s.
+
+## Decisions
+
+1. **The 27B ships as `Q4_K_M`, MTP block at `Q6_K`**: 0.020742 mean KLD, 93.627 % top-1, 15.73 GiB,
+   12.50 tok/s plain and 16.22 with MTP (the identical-acceptance control run read 19.83 on a quieter
+   box — same work per token, so treat the MTP tok/s as "≥16"). It beats every NVFP4 rung on quality,
+   bytes and both speeds, and the `Q6_K` MTP block is free of any measurable effect in either direction
+   (KLD identical by construction, acceptance identical by measurement) — it is kept because it is the
+   artifact that was measured end to end and it matches the RCO allocation's `nextn` type, not because
+   it buys speed.
+2. **NVFP4's value on this model family is on the native Loom kernels, not in ggml.** In ggml, on this
+   family, a k-quant is strictly ahead. The NVFP4 ladder's real result is negative and stays written
+   down: no per-component F16 island recovers the format's quality gap at a price that a k-quant does
+   not beat.
+3. **Inkling-2-Mini's shipping card comes off 4-bit attention and head**: 8-bit experts + F16
+   attention + F16 head, 0.004535 / 97.99 %, which is where the card already was before the 4-bit
+   components were added.
+4. **Acceptance is not a drafter-block metric.** Read it against the body and head it was measured
+   with; do not carry a percentage between arms.
+
+## What the recipe tool could not express
+
+Every rung here had to be built by calling `llama-quantize` directly, with raw per-tensor overrides,
+because `tools/nvfp4_recipe.py` cannot describe a mixed-precision file:
+
+- **No per-tensor type passthrough.** `qargs` (tools/nvfp4_recipe.py:412-416) only ever gains
+  `--pure`; there is no `--tensor-type`, `--tensor-type-file`, `--output-tensor-type` or
+  `--token-embedding-type` on its command line, and `FORMATS[fmt]["quantize"]` is the only type it can
+  print. `--pure` (tools/nvfp4_recipe.py:354-356) is the only control over the mix, and it forces one
+  type everywhere — the opposite of what a ladder needs.
+- **`post_check()` refuses any mixed file by construction.** It walks every foldable tensor and raises
+  unless its type is the format's single type (tools/nvfp4_recipe.py:331-336), and it requires
+  `general.file_type` to be that format's one ftype (tools/nvfp4_recipe.py:316-318). A file with 24
+  layers at F16 and a head at `Q6_K` can never pass, so the tool would reject every rung in this page.
+- **Provenance has no field for an override list.** The stamp records `quantize.flags` as one joined
+  string, `tensors.quantized` as a count of target-format tensors, and `names_rotated`
+  (tools/nvfp4_recipe.py:433-441). There is no per-tensor type map, so a mixed file's provenance could
+  not say which tensor was pinned where — the one thing a mixed build needs to be reproducible.
+
+What a mixed-precision recipe would need, in the order the ladder hit them: (a) a repeatable
+`--tensor-type PATTERN=TYPE` and a `--tensor-type-file`, forwarded into `qargs`; (b) `post_check()`
+taking an expected `{name: type}` map (or an explicit allow-list for tensors that are meant to differ)
+instead of one type, and verifying each override actually landed — the quantizer already prints
+`applying manual override: X -> Y` per tensor, which is a parseable check that the pattern matched what
+the caller thought it did; (c) provenance carrying `quantize.tensor_types: [{pattern, type, matched}]`
+plus a `tensors.types` histogram, with `general.file_type` documented as the *base* type that the
+overrides sit on.

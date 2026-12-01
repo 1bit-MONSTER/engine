@@ -419,7 +419,7 @@
    "arch": "inkling2",
    "card": {
     "repo": "1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom",
-    "revision": "82bf45eb830953abed2b4a80841bb9c49241284a",
+    "revision": "d5c97f9501f956e4c03f26c05434bbb238b85f6b",
     "licence": "apache-2.0",
     "checkpoint": {
      "repo": "unsloth/Inkling-2-Mini-GGUF",

@@ -23,11 +23,15 @@ The gate is five boxes, each one an artefact rather than a promise:
                   unknown parent is not a release.
   3. gguf         GGUF bytes in the repo, or a Loom card that pins a GGUF by repo + revision + sha256; and a
                   recorded recipe (quantizer command, tensor overrides, source sha256) in the README.
-  4. loom         a Loom card in the same model family (a repo carrying model.json + model.json.lock), or the
-                  `no-loom-yet` escape hatch recorded with a reason and a tracking issue.
-  5. measured     quality (KLD / same-top-1 against a named reference, instrument and ISA stated) and speed
-                  (decode and prefill in tok/s) rows in the README -- loom-skills#1724: `loom-card/3` has no
-                  `quality` block, so the README table is where the evidence lives until it does.
+  4. loom         a Loom card in the same model family (a repo carrying model.json + model.json.lock), or one of
+                  the two documented hatches: `no-loom-yet: <arch> -- #issue` (no Loom path exists for this
+                  architecture yet) or `declined: <reason>` (not a release: an input to a card, an experiment, a
+                  superseded quant). A hatch is recorded on the card with its reason, or it does not exist.
+  5. measured     quality (KLD / same-top-1 against a reference named by path or sha, instrument and ISA stated)
+                  and speed (decode and prefill in tok/s) rows in the README -- NUMERIC rows, not rows that say
+                  `unmeasured`; loom-skills#1724: `loom-card/3` has no `quality` block, so the README table is
+                  where the evidence lives until it does, and a card that admits it has no number has not
+                  measured anything.
   6. sweet spot   the candidate shown against at least one higher-quality and one faster/smaller rung on the
                   same reference and instrument, with the selection rule and its arithmetic named -- or a
                   one-line declaration that the pick is deliberately quality-first or speed-first.
@@ -117,12 +121,25 @@ def is_card(siblings):
 FAMILY_STOP = set(QUANT_TAGS) | {"gguf", "loom", "quants", "quant", "mtp", "ud", "1bit", "monster", "model",
                                  "instruct", "chat", "the", "and", "for"}
 
+# Marketing and shape words: sharing one of these says nothing about kinship. `Qwen3.8-Flash-Next` and
+# `GLM-4.7-Flash-GGUF-loom` share exactly `flash`, and they are two vendors' models -- the 2026-12-01 audit
+# read that shared word as "Qwen3.8 has a Loom card" and reported a green Loom box for a GLM card. A size
+# (`27b`) is the same trap, and `sizes()` already guards it; this is the same guard for the words.
+FAMILY_GENERIC = {"flash", "mini", "small", "large", "medium", "tiny", "nano", "micro", "pro", "max", "plus",
+                  "ultra", "lite", "turbo", "base", "next", "preview", "exp", "experimental", "thinking",
+                  "reasoning", "reasoner", "coder", "math", "vision", "vl", "omni", "audio", "speech",
+                  "embedding", "rerank", "reranker", "guard", "draft", "drafter", "eagle", "distill",
+                  "distilled", "spec", "speculative", "text", "hf", "latest", "stable", "release"}
+FAMILY_STOP |= FAMILY_GENERIC
+SIZE_TOKEN = re.compile(r"^\d+(?:\.\d+)?b$")
+
 
 def family_tokens(repo):
     """'1bit-MONSTER/Qwen3.8-27B-Q4_K_M-MTP-Q6K-GGUF' -> {'qwen3.8', '27b'}; enough to say 'same family'.
 
-    Words, not a model registry: a token is a real word of the name with the quant/format noise removed. The size
-    guard in `same_family` is what keeps Qwen2.5-Coder-7B from matching Qwen2.5-Coder-1.5B."""
+    Words, not a model registry: a token is a real word of the name with the quant/format noise, the marketing
+    words (`flash`, `mini`, `next`, `instruct`) and the bare vendor prefix removed. What is left is the family.
+    The size guard in `same_family` is what keeps Qwen2.5-Coder-7B from matching Qwen2.5-Coder-1.5B."""
     name = repo.split("/")[-1].lower()
     return {t for t in re.split(r"[^a-z0-9.]+", name) if len(t) >= 2 and t not in FAMILY_STOP}
 
@@ -132,14 +149,21 @@ def sizes(repo):
 
 
 def same_family(a, b):
-    """Shared non-generic word AND, when both names carry a size, a shared size."""
+    """Shared non-generic, non-size word (the vendor/family name) AND, when both carry a size, a shared size.
+
+    One shared generic word is not a family, and neither is one shared size: the match must contain a token
+    that survives `FAMILY_STOP`, i.e. the name the two repos actually have in common (`qwen3.8`, `inkling`).
+    """
     shared = family_tokens(a) & family_tokens(b)
     if not shared:
+        return []
+    named = {t for t in shared if len(t) >= 3 and re.search(r"[a-z]", t) and not SIZE_TOKEN.match(t)}
+    if not named:
         return []
     sa, sb = sizes(a), sizes(b)
     if sa and sb and not (sa & sb):
         return []
-    return sorted(shared)
+    return sorted(named)
 
 
 NAV_BLOCK = re.compile(r"<!--\s*([a-z0-9-]+):start\s*-->.*?<!--\s*\1:end\s*-->", re.S | re.I)
@@ -149,6 +173,24 @@ def evidence_text(text):
     """The repo's own body: the shared family/nav blocks (a sibling's description, the family table) are not
     evidence about THIS artifact -- an Inkling sub-artifact was matching the flagship card's 'speed variant' line."""
     return NAV_BLOCK.sub("\n", text)
+
+
+REFERENCE_PATH = re.compile(r"[\w./-]+\.(?:kld|npy|npz|pt|pth|bin|safetensors|jsonl|log|txt)\b")
+REFERENCE_SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{8,64}\b")
+
+
+def reference_named(text):
+    """`ref-mini-f32factors-512x16.kld`, `base-bf16.kld`, `22ab9aac...` -- a reference has a name or a hash.
+
+    The word "reference" is not a name: `| Same top-1 | reference-unrecorded |` used to satisfy the reference
+    test, i.e. the card scored against a file nobody recorded and the box went green on the admission.
+    """
+    body = evidence_text(text)
+    m = REFERENCE_PATH.search(body)
+    if m:
+        return m.group(0)
+    m = REFERENCE_SHA.search(body)
+    return m.group(0) if m else None
 
 
 def readme_evidence(text):
@@ -161,7 +203,7 @@ def readme_evidence(text):
     ev = {
         "kld": bool(re.search(r"\bkld\b|kl[- ]divergence", low)),
         "top1": bool(re.search(r"top[- ]?1|same top[- ]?p|top token", low)),
-        "reference": bool(re.search(r"bf16|f16 reference|reference", low)),
+        "reference": bool(reference_named(text)),
         "quality_instrument": bool(re.search(r"llama-perplexity|kl-divergence|perplexity", low)),
         "decode": bool(re.search(r"\bdecod(e|es|ed|ing)\b", low)),
         "prefill": bool(re.search(r"prefill|pp512|prompt processing", low)),
@@ -177,6 +219,49 @@ def readme_evidence(text):
     ev["speed"] = ev["tok_s"] and ev["decode"] and ev["prefill"] and ev["speed_instrument"] and ev["device"]
     ev["sweep"] = ev["ctx_2k"] and ev["ctx_32k"] and ev["four_stream"] and ev["mtp_state"]
     return ev
+
+
+UNMEASURED_CELL = re.compile(r"\bunmeasured\b|\bunrecorded\b|reference-unrecorded|provenance-unrecorded|"
+                             r"not measured|not recorded|\bn/?a\b|\bno data\b|\btbd\b", re.I)
+NUMBER_CELL = re.compile(r"-?\d+(?:\.\d+)?")
+QUALITY_METRIC = re.compile(r"\bkld\b|kl[- ]divergence|top[- ]?1|same top", re.I)
+SPEED_METRIC = re.compile(r"tok/s|tokens/s", re.I)
+
+
+def measured_rows(text):
+    """Table rows that carry a metric AND a number, and the rows that admit theirs has none.
+
+    The 2026-12-01 audit found this box satisfied by rows that say the opposite: `| prefill | unmeasured |`
+    passed `prefill` and `| Same top-1 | reference-unrecorded |` passed `reference`, so a card that confesses
+    it measured nothing scored the same as one that measured. A row is evidence only when a value cell carries
+    a number; a row whose value says unmeasured/unrecorded is listed in `admissions` and counts for nothing.
+    """
+    quality = decode = prefill = 0
+    admits = []
+    for head, rows in markdown_tables(evidence_text(text)):
+        h = " ".join(head)
+        for r in rows:
+            line = " | ".join(r)
+            q = bool(QUALITY_METRIC.search(h) or QUALITY_METRIC.search(line))
+            d = bool(re.search(r"decode", h + " " + line, re.I))
+            p = bool(re.search(r"prefill|pp512|prompt processing", h + " " + line, re.I))
+            if not (q or d or p or SPEED_METRIC.search(h + " " + line)):
+                continue
+            if UNMEASURED_CELL.search(line):
+                # a value cell that says unmeasured/unrecorded is an admission, unless another value cell in the
+                # same row carries the number (`| pp512 (prefill) | 560.3 tok/s | n/a - no drafter |` is measured:
+                # the n/a is the MTP state, not the result)
+                measured_cells = [c for c in (r[1:] or r) if not UNMEASURED_CELL.search(c)]
+                if not any(NUMBER_CELL.search(c) for c in measured_cells):
+                    admits.append(line.strip())
+                    continue
+            # a value column, not the label column: `| prefill pp512 | -- |` has a number in the label, not a result
+            if not any(NUMBER_CELL.search(c) for c in (r[1:] or r)):
+                continue
+            quality += 1 if q else 0
+            decode += 1 if d else 0
+            prefill += 1 if p else 0
+    return {"quality": quality, "decode": decode, "prefill": prefill, "admissions": admits}
 
 
 def markdown_tables(text):
@@ -333,8 +418,90 @@ def walk_chain(hf, repo, org):
     return chain, terminals
 
 
+ISSUE_REF = re.compile(r"(?:#|issues/)(\d{2,6})\b")
+# the declaration, plus up to three indented continuation lines (the gate block wraps)
+NOLOOM_LINE = re.compile(r"no-loom-yet\s*[:：]\s*(.+(?:\n[ \t]+\S.*){0,3})", re.I)
+# the architecture string: an explicit `arch:` / `model_type:` label, a backticked identifier, a class name, or
+# the identifier the declaration leads with (`no-loom-yet: qwen4exp -- ...`)
+ARCH_TOKEN = re.compile(r"(?:arch(?:itecture)?|model_type)\s*[:=]\s*[`\"']?([A-Za-z][\w.-]+)|"
+                        r"`([A-Za-z][\w.-]{2,})`|"
+                        r"\b([A-Z][A-Za-z0-9]*(?:ForCausalLM|ForConditionalGeneration|ForSeq2SeqLM))\b")
+ARCH_LEAD = re.compile(r"^[`\"']?([A-Za-z][A-Za-z0-9_.-]{2,})")
+ARCH_NOT_A_NAME = {"this", "the", "none", "not", "model", "checkpoint", "n/a", "no", "arch", "architecture"}
+
+
+def no_loom_yet(text):
+    """The `no-loom-yet` hatch: (arch, issue, why) when the card declares it properly, else None/malformed.
+
+    The docs ask the line for three things -- the architecture, why no Loom path exists, and the issue that
+    tracks the port -- and until 2026-12-01 `check()` had no branch for it at all, so a repo for an unported
+    architecture failed the Loom box forever with no path to green. A hatch that accepts `no-loom-yet: later`
+    is a free pass out of the box, so a line missing its issue or its reason fails and says which is missing.
+    """
+    body = evidence_text(text)
+    m = NOLOOM_LINE.search(body)
+    if not m:
+        return None
+    tail = " ".join(m.group(1).split()).strip().rstrip("`\\*_ ")
+    issue_m = ISSUE_REF.search(tail) or ISSUE_REF.search(body)   # `#3723` on the line, or the issue it links
+    arch_m = ARCH_TOKEN.search(tail)
+    issue = int(issue_m.group(1)) if issue_m else None
+    arch = next((g for g in arch_m.groups() if g), None) if arch_m else None
+    if not arch:
+        lead = ARCH_LEAD.match(tail)
+        arch = lead.group(1) if lead and lead.group(1).lower() not in ARCH_NOT_A_NAME else None
+    words = [w for w in re.split(r"\W+", tail) if len(w) > 1]
+    missing = []
+    if not arch:
+        missing.append("the architecture string")
+    if not issue:
+        missing.append("the tracking issue (`#NNNN`)")
+    if len(words) < 6:
+        missing.append("the reason (one sentence: why no Loom path exists)")
+    if missing:
+        return {"ok": False, "arch": arch, "issue": issue, "declared": tail,
+                "why": "`no-loom-yet` is declared but missing " + ", ".join(missing)}
+    return {"ok": True, "arch": arch, "issue": issue, "declared": tail}
+
+
+DECLINED_LINE = re.compile(r"\bdeclined\b", re.I)
+
+
+def declined_hatch(text):
+    """The `declined` hatch: the reason, when the card says it declined to publish this as a release.
+
+    Same shape as `no-loom-yet` -- declared on the card, with the reason -- and it must be a statement about
+    the repo, not the word "declined" used for a kernel or a shape: the word has to be followed by a colon or
+    a dash and then a sentence. `declined: later` (no reason) and `declined to measure` are not declarations.
+    The reason runs to the end of the paragraph, because the cards wrap at 100 columns.
+    """
+    lines = evidence_text(text).splitlines()
+    for i, line in enumerate(lines):
+        low = line.lower()
+        m = DECLINED_LINE.search(low)
+        if not m or re.search(r"\bnot\s+declined\b|\bdeclined\s+to\b", low):
+            continue
+        if m.start() > 80:            # the word must introduce the sentence, not trail a paragraph
+            continue
+        tail = re.sub(r"[`*_]|\*\*", "", line[m.end():])
+        mm = re.search(r"[:—–-]\s*(.+)$", tail)
+        if not mm:
+            continue
+        para = [mm.group(1)]
+        for nxt in lines[i + 1:i + 6]:              # the rest of the paragraph: the cards wrap at 100 columns
+            nxt = nxt.strip().lstrip(">").strip()
+            if not nxt or nxt.startswith(("|", "#", "gate:", "```")):
+                break
+            para.append(nxt)
+        reason = " ".join(" ".join(para).split()).strip(" .;")
+        reason = re.sub(r"^[a-z-]{3,}:\s*", "", reason) or reason    # "speed-first: the boxes ..." reads as one sentence
+        if len(reason) >= 25 and len(reason.split()) >= 6:
+            return reason
+    return None
+
+
 def check(hf, repo, org):
-    """{'repo','boxes':{...},'ok'} -- one dict per gate box, each with a verdict and its evidence."""
+    """{'repo','boxes':{...},'ok','status'} -- one dict per gate box, each with a verdict and its evidence."""
     r = {"repo": repo, "boxes": {}, "notes": [], "revision": None}
     d = repo_detail(hf, repo)
     r["revision"] = d.get("sha")
@@ -348,6 +515,9 @@ def check(hf, repo, org):
         readme = ""
     chain, terminals = walk_chain(hf, repo, org)
     r["chain"] = chain
+    # the repo-level hatch, read before the boxes: a repo we decided not to publish is not a publishing failure
+    r["declined"] = declined_hatch(readme)
+    r["no_loom_yet"] = no_loom_yet(readme)
 
     # -- 1 licence -------------------------------------------------------------------------------------
     sources = [t for t in terminals if not t.get("ours") and t.get("family")]
@@ -428,7 +598,7 @@ def check(hf, repo, org):
         box.update(verdict="fail", why="no .gguf in the repo and no GGUF pinned in model.json.lock")
     r["boxes"]["gguf"] = box
 
-    # -- 4 loom card in the family ----------------------------------------------------------------------
+    # -- 4 loom card in the family, or one of the two documented hatches --------------------------------
     cards = []
     try:
         listing = hf.json("/?author=" + urllib.parse.quote(org) + "&limit=200")
@@ -449,31 +619,56 @@ def check(hf, repo, org):
         if is_card(ms):
             cards.append({"repo": m["id"], "matched": sorted(shared),
                           "measured": bool(readme_evidence(hf.text(m["id"])).get("quality"))})
-    box: dict[str, object] = {"cards": cards, "self_is_card": is_card(sibs)}
+    cards.sort(key=lambda c: c["repo"])
+    nl = r["no_loom_yet"]
+    box: dict[str, object] = {"cards": cards, "self_is_card": is_card(sibs), "no_loom_yet": nl,
+                              "family_tokens": sorted(family_tokens(repo))}
     if is_card(sibs):
         box.update(verdict="pass", why="this repo is the card")
     elif cards:
         box.update(verdict="pass", nearest=cards[0]["repo"])
+    elif nl and nl["ok"]:
+        # the documented hatch: a pass, because the docs make it one ("the line moves to a pass the day the
+        # card exists"), with the architecture and the issue that will move it
+        box.update(verdict="waived", arch=nl["arch"], issue=nl["issue"],
+                   why="no-loom-yet: %s; tracks #%d" % (nl["arch"], nl["issue"]))
+    elif nl:
+        box.update(verdict="fail", why=nl["why"])
     else:
-        box.update(verdict="fail", why="no Loom card in the family (model.json + model.json.lock); needs `no-loom-yet`"
-                                       " with a reason and a tracking issue")
+        box.update(verdict="fail", why="no Loom card in the family (model.json + model.json.lock, matched on "
+                                       "the family name: %s) and no `no-loom-yet` with an architecture, a reason "
+                                       "and a tracking issue" % (", ".join(sorted(family_tokens(repo))) or "none"))
     r["boxes"]["loom"] = box
 
     # -- 5 measured rows ---------------------------------------------------------------------------------
     ev = readme_evidence(readme)
+    rows = measured_rows(readme)
     box: dict[str, object] = dict(ev)
+    box["numeric_rows"] = rows
+    box["reference_name"] = reference_named(readme)
     box["evidence"] = "README table: loom-card/3 has no `quality` block yet (loom-skills#1724), so the measured row lives on the card"
+    quality_ok = ev["quality"] and rows["quality"] > 0
+    speed_ok = ev["speed"] and rows["decode"] > 0 and rows["prefill"] > 0
     if not readme:
         box.update(verdict="cannot-tell", why="README did not load")
-    elif ev["quality"] and ev["speed"]:
+    elif quality_ok and speed_ok:
         box.update(verdict="pass")
     else:
         miss = []
         if not ev["quality"]:
             miss.append("quality(" + ",".join(k for k in ("kld", "top1", "reference", "quality_instrument") if not ev[k]) + ")")
+        elif rows["quality"] == 0:
+            miss.append("quality(numeric-row)")
         if not ev["speed"]:
             miss.append("speed(" + ",".join(k for k in ("tok_s", "decode", "prefill", "speed_instrument", "device") if not ev[k]) + ")")
-        box.update(verdict="fail", why="README does not carry the measured row: missing " + " ".join(miss))
+        elif rows["decode"] == 0 or rows["prefill"] == 0:
+            miss.append("speed(numeric-row:" + ",".join(k for k, n in (("decode", rows["decode"]), ("prefill", rows["prefill"])) if not n) + ")")
+        why = "README does not carry the measured row: missing " + " ".join(miss)
+        if rows["admissions"]:
+            # a card that says it has no number has not measured: name the rows that say so, so the author sees
+            # that the box was refused on the admission and not on a missing sentence
+            why += " -- the row(s) that admit it: " + "; ".join(rows["admissions"][:3])
+        box.update(verdict="fail", why=why)
     r["boxes"]["measured"] = box
 
     # -- 6 sweet spot ------------------------------------------------------------------------------------
@@ -491,15 +686,34 @@ def check(hf, repo, org):
         box["refusal"] = "sweet-spot-unmeasured"
     r["boxes"]["sweet_spot"] = box
 
-    r["ok"] = all(b.get("verdict") == "pass" for b in r["boxes"].values())
+    # `waived` is the loom box's hatch verdict (no-loom-yet recorded with arch + reason + issue): the docs make it
+    # a pass -- "the line moves to a pass the day the card exists" -- so it satisfies the repo, and the report
+    # still shows `waiv` rather than `ok` so nobody reads it as a card existing.
+    r["ok"] = all(b.get("verdict") in ("pass", "waived") for b in r["boxes"].values())
     r["untold"] = any(b.get("verdict") == "cannot-tell" for b in r["boxes"].values())
+    if r["declined"]:
+        # `declined` is a recorded decision, not a failure: the repo is not a release, so no box is an obligation.
+        # It is NOT retroactive and it does not touch r["boxes"], which stay readable for the audit.
+        r["status"] = "declined"
+        r["ok"] = True
+    elif r["ok"]:
+        r["status"] = "pass"
+    else:
+        r["status"] = "cannot-tell" if r["untold"] else "fail"
     return r
+
+
+def exit_code(results):
+    bad = [r for r in results if r.get("status") in ("fail", "cannot-tell")]
+    if not bad:
+        return 0
+    return 2 if all(r.get("status") == "cannot-tell" for r in bad) else 1
 
 
 def report(results, out=sys.stdout):
     w = max([len(r["repo"]) for r in results] + [4])
     print("%-*s  %-6s %-6s %-6s %-6s %-6s %-6s" % (w, "repo", "lic", "base", "gguf", "loom", "rows", "sweet"), file=out)
-    tag = {"pass": "ok", "fail": "FAIL", "cannot-tell": "?"}
+    tag = {"pass": "ok", "fail": "FAIL", "cannot-tell": "?", "waived": "waiv"}
     for r in results:
         b = r["boxes"]
         print("%-*s  %-6s %-6s %-6s %-6s %-6s %-6s" % (
@@ -508,7 +722,12 @@ def report(results, out=sys.stdout):
     print("", file=out)
     for r in results:
         rev = (r.get("revision") or "")[:12]
-        print(("PASS  " if r["ok"] else "FAIL  ") + r["repo"] + ("  @ " + rev if rev else ""), file=out)
+        status = r.get("status") or ("pass" if r["ok"] else "fail")
+        label = {"pass": "PASS  ", "fail": "FAIL  ", "declined": "DECLINED  ", "cannot-tell": "?     "}[status]
+        print(label + r["repo"] + ("  @ " + rev if rev else ""), file=out)
+        if r.get("declined"):
+            print("      %-10s %-11s %s" % ("declined", "not-a-release", r["declined"]), file=out)
+            continue
         for name in ("licence", "base_model", "gguf", "loom", "measured", "sweet_spot"):
             b = r["boxes"][name]
             if b.get("verdict") == "pass":
@@ -517,9 +736,11 @@ def report(results, out=sys.stdout):
         if r.get("notes"):
             for n in r["notes"]:
                 print("      note       " + n, file=out)
-    bad = [r for r in results if not r["ok"]]
-    print("%d repo(s), %d pass, %d fail" % (len(results), len(results) - len(bad), len(bad)), file=out)
-    return 0 if not bad else (2 if all(r.get("untold") for r in bad) else 1)
+    counts = {k: sum(1 for r in results if r.get("status") == k) for k in ("pass", "declined", "fail", "cannot-tell")}
+    print("%d repo(s), %d pass, %d declined, %d fail%s" % (
+        len(results), counts["pass"], counts["declined"], counts["fail"],
+        ", %d cannot-tell" % counts["cannot-tell"] if counts["cannot-tell"] else ""), file=out)
+    return exit_code(results)
 
 
 def self_test():
@@ -549,7 +770,7 @@ Base: Qwen/Qwen3.8-27B (Apache-2.0).
 |---|---|
 | Mean KLD | 0.020 |
 | Same top-1 | 93.6 % |
-llama-perplexity --kl-divergence against a BF16 reference, gfx1151, CPU only.
+llama-perplexity --kl-divergence against ref-base-bf16.kld (sha256 22ab9aac), gfx1151, CPU only.
 ## Speed
 | test | result |
 |---|---|
@@ -625,6 +846,85 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
 
     noc = check(hf, "1bit-MONSTER/Qwen3.8-27B-NORECIPE", "1bit-MONSTER")
     ok(noc["boxes"]["gguf"]["verdict"] == "fail", "bytes with no recipe fail gguf")
+
+    # -- the `no-loom-yet` hatch: documented since the gate landed, implemented 2026-12-01 (engine#3724) --------
+    nolo = GGUF_README + ("\ngate:\n  loom: no-loom-yet: qwen4exp (the checkpoint registers a block type the Loom\n"
+                          "        programs do not implement yet); port tracked by #3491\n")
+    base["1bit-MONSTER/Qwen3.8-27B-NOLOOM"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                                     readme=nolo)
+    # its only neighbour is a card of another vendor, which is exactly the token trap below
+    base.pop("1bit-MONSTER/Qwen3.8-27B-loom")
+    nl_ = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM", "1bit-MONSTER")
+    ok(nl_["boxes"]["loom"]["verdict"] == "waived", "no-loom-yet with arch, reason and issue passes the Loom box: %s"
+       % nl_["boxes"]["loom"])
+    ok(nl_["boxes"]["loom"].get("arch") == "qwen4exp" and nl_["boxes"]["loom"].get("issue") == 3491,
+       "the hatch records the architecture and the issue it tracks")
+    ok(nl_["ok"], "a legitimately Loom-less model reaches green instead of failing forever")
+    base["1bit-MONSTER/Qwen3.8-27B-NOLOOM-THIN"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                          ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                                          readme=GGUF_README + "\ngate:\n  loom: no-loom-yet: qwen4exp\n")
+    nthin = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-THIN", "1bit-MONSTER")
+    ok(nthin["boxes"]["loom"]["verdict"] == "fail", "a bare `no-loom-yet: <arch>` with no issue and no reason fails")
+    ok("tracking issue" in nthin["boxes"]["loom"]["why"] and "reason" in nthin["boxes"]["loom"]["why"],
+       "the refusal names the issue and the reason it is missing: %s" % nthin["boxes"]["loom"]["why"])
+
+    # -- the `declined` hatch: a sub-artifact is not a release -----------------------------------------------
+    dec = GGUF_README + ("\n> classified **`declined`**: an input container for the NVFP4/MXFP8 card, not a "
+                         "standalone release and not servable on its own.\n")
+    base["1bit-MONSTER/Qwen3.8-27B-DECLINED"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                      ["README.md", "traits.jsonl"], readme=dec)
+    dc = check(hf, "1bit-MONSTER/Qwen3.8-27B-DECLINED", "1bit-MONSTER")
+    ok(dc["status"] == "declined", "a card that declares `declined` with its reason reports declined, not fail: %s" % dc)
+    ok(dc["boxes"]["gguf"]["verdict"] == "fail", "the boxes stay readable under a declined repo (the audit needs them)")
+    base["1bit-MONSTER/Qwen3.8-27B-DECLARED-NOTHING"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                              ["README.md", "traits.jsonl"],
+                                                              readme=GGUF_README + "\nThis sub-artifact is declined.\n")
+    dn = check(hf, "1bit-MONSTER/Qwen3.8-27B-DECLARED-NOTHING", "1bit-MONSTER")
+    ok(dn["status"] != "declined", "the bare word `declined` with no reason is not a hatch")
+    ok(declined_hatch("we declined to measure prefill on this box") is None, "`declined to measure` is not a hatch")
+    buf_dec = io.StringIO()
+    report([dc], out=buf_dec)
+    ok("DECLINED" in buf_dec.getvalue() and "1 repo(s), 0 pass, 1 declined, 0 fail" in buf_dec.getvalue(),
+       "the report prints DECLINED and counts it apart from pass/fail: %s" % buf_dec.getvalue().splitlines()[-1])
+    ok(report([dc], out=io.StringIO()) == 0, "a declined repo alone exits 0")
+
+    # -- `same_family` on a generic token: `flash` is not a family (engine#3724) ------------------------------
+    ok(same_family("1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER/GLM-4.7-Flash-GGUF-loom") == ["glm"],
+       "GLM-4.7-Flash still finds its own family card")
+    ok(same_family("1bit-MONSTER/Qwen3.8-Flash-Next-UD-Q4_K_XL-MTP", "1bit-MONSTER/GLM-4.7-Flash-GGUF-loom") == [],
+       "Qwen3.8-Flash-Next and GLM-4.7-Flash-loom are not one family (`flash` is a marketing word)")
+    ok(same_family("1bit-MONSTER/Qwen2.5-Coder-7B-GGUF", "1bit-MONSTER/Qwen2.5-Coder-1.5B-loom") == [],
+       "the size guard still separates two sizes of one family")
+    base["1bit-MONSTER/GLM-4.7-Flash-GGUF-loom"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                          ["README.md", "LICENSE", "model.json", "model.json.lock"])
+    base["1bit-MONSTER/Qwen3.8-Flash-Next-UD-Q4_K_XL-MTP"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                                    ["README.md", "LICENSE", "M.gguf"])
+    fn = check(hf, "1bit-MONSTER/Qwen3.8-Flash-Next-UD-Q4_K_XL-MTP", "1bit-MONSTER")
+    ok(fn["boxes"]["loom"]["verdict"] == "fail",
+       "a GLM-...-Flash-loom neighbour does not satisfy a Qwen3.8-Flash-Next repo's Loom box: %s" % fn["boxes"]["loom"])
+    ok(fn["boxes"]["loom"]["cards"] == [], "the false-positive neighbour is not listed as a card at all")
+
+    # -- rows that say the opposite are not evidence (engine#3723, defect 4) ---------------------------------
+    no_ladder = GGUF_README.split("## Ladder")[0] + "## How\nllama-quantize, source sha256 abc.\n"
+    adm = no_ladder.replace("| Mean KLD | 0.020 |", "| Mean KLD | unmeasured |") \
+                   .replace("| Same top-1 | 93.6 % |", "| Same top-1 | reference-unrecorded |") \
+                   .replace("| prefill pp512 | 560 tok/s |", "| prefill pp512 | unmeasured |")
+    base["1bit-MONSTER/Qwen3.8-27B-ADMITS"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                    ["README.md", "LICENSE", "M-Q4_K_M.gguf"], adm)
+    ad = check(hf, "1bit-MONSTER/Qwen3.8-27B-ADMITS", "1bit-MONSTER")
+    ok(ad["boxes"]["measured"]["verdict"] == "fail",
+       "a card whose only quality/prefill rows say unmeasured fails the measured box: %s" % ad["boxes"]["measured"]["why"])
+    ok(ad["boxes"]["measured"]["numeric_rows"]["quality"] == 0 and ad["boxes"]["measured"]["numeric_rows"]["prefill"] == 0,
+       "the admitting rows are not counted as numeric rows")
+    ok(len(ad["boxes"]["measured"]["numeric_rows"]["admissions"]) == 3,
+       "the admissions are listed, so the refusal is legible")
+    ok(reference_named("| Same top-1 | reference-unrecorded |") is None,
+       "the word `reference` alone is not a named reference")
+    ok(reference_named("against ref-mini-f32factors-512x16.kld") == "ref-mini-f32factors-512x16.kld",
+       "a reference path is a named reference")
+    ok(measured_rows("| metric | value |\n|---|---|\n| Mean KLD | 0.020 |\n| prefill | unmeasured |") ==
+       {"quality": 1, "decode": 0, "prefill": 0, "admissions": ["prefill | unmeasured"]},
+       "one real row counts, the admitting row does not")
 
     # a sweet-spot miss and the two honest declarations
     prose = GGUF_README.replace("## Ladder\n| quant | size GiB | mean KLD | decode tok/s |\n|---|---|---|---|\n"
@@ -725,7 +1025,7 @@ def main():
                 print("\n" + r["repo"])
                 print(json.dumps({k: v for k, v in r["boxes"].items()}, indent=1, ensure_ascii=False))
         return rc
-    return 0 if all(r["ok"] for r in results) else (2 if all(r.get("untold") for r in results) else 1)
+    return 0 if all(r.get("status") in ("pass", "declined") for r in results) else exit_code(results)
 
 
 if __name__ == "__main__":

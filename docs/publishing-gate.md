@@ -43,7 +43,10 @@ Evidence: the file in `siblings`, the command line in the README, the 64-hex sou
 - [ ] Or the `no-loom-yet` hatch below, recorded with a reason and a tracking issue.
 
 Evidence: the card repo id, its revision, and the `model.json.lock` checkpoint sha256; or the
-`no-loom-yet:` line naming the unported architecture and the issue that tracks the port.
+`no-loom-yet:` line naming the unported architecture and the issue that tracks the port. The neighbour is
+matched on the **family name** (`qwen3.8`, `inkling`), not on a marketing word: `Qwen3.8-Flash-Next` is
+not served by `GLM-4.7-Flash-GGUF-loom` just because the two share the word `flash`, and a bare size
+(`27b`) is not a family either.
 
 ### 3. Measured rows, quality and speed, on the published bytes
 
@@ -57,7 +60,12 @@ Evidence: the card repo id, its revision, and the `model.json.lock` checkpoint s
       experiment that chose the recipe. Say which it is.
 
 Evidence: the table in the README (loom-skills#1724: `loom-card/3` has no `quality` block yet, so the
-README table **is** the evidence), plus the reference dump's sha256 where one exists.
+README table **is** the evidence), plus the reference dump's sha256 where one exists. The checker wants a
+row that carries a **number** — `| Mean KLD | 0.020 |`, not `| Mean KLD | unmeasured |` — with the
+reference named by path (`ref-mini-f32factors-512x16.kld`) or sha256, the instrument, and the
+device/ISA. A row whose value says `unmeasured`, `unrecorded` or `n/a` is an **admission**, not
+evidence: it is reported as such and cannot satisfy the box. A card that says it has no number fails
+the box; that is the point.
 
 ### 4. Licence obligations actually met
 
@@ -91,12 +99,24 @@ reference and is refused as `sweet-spot-unmeasured`.
 ## The two escape hatches
 
 Both are recorded on the card **and** in the repo's tracking issue; a box with neither a pass nor one
-of these is a missing box.
+of these is a missing box. The checker reads them off the card, so they are written as a line — a
+sentence that mentions the hatch in passing is not a declaration, and `declined to measure` is not one
+either:
+
+```
+gate:
+  loom: no-loom-yet: qwen4exp — the checkpoint registers a block type the Loom programs do not
+        implement yet; port tracked by #3491
+```
+
+```
+> classified `declined`: an input container for the NVFP4/MXFP8 card, not a standalone release.
+```
 
 | hatch | when | what must be recorded |
 |---|---|---|
-| `no-loom-yet` | no Loom path exists for this architecture today (unported arch, no card programs, an upstream that does not register) | the architecture string, why no path exists, and the **issue number** that tracks the port. The line moves to a pass the day the card exists. |
-| `declined` | we decided not to publish this as a model release (an experiment, a data sub-artifact that only feeds a card, a superseded quant) | one sentence of why, and what supersedes it if anything. Nothing is retro-published under this hatch; it records a decision, it does not make one. |
+| `no-loom-yet` | no Loom path exists for this architecture today (unported arch, no card programs, an upstream that does not register) | the architecture string, why no path exists, and the **issue number** that tracks the port. The line moves to a pass the day the card exists, and the checker reports the box `waived` until then — never `ok`, so nobody reads it as a card existing. A line with an architecture but no issue or no reason **fails** and names what is missing. |
+| `declined` | we decided not to publish this as a model release (an experiment, a data sub-artifact that only feeds a card, a superseded quant) | one sentence of why, and what supersedes it if anything. Nothing is retro-published under this hatch; it records a decision, it does not make one. A repo that declares it is reported `DECLINED`, counted apart from pass and fail, and exits 0 — its boxes stay in the JSON for the audit. A bare "declined" with no reason is not a declaration. |
 
 `sweet-spot-unmeasured` is **not** an escape hatch: box 5 has no waiver, only a measurement or a
 declared quality-first / speed-first choice.
@@ -107,10 +127,11 @@ declared quality-first / speed-first choice.
     python3 tools/hf_release_check.py --self-test      # offline; the self-test is a pre-PR row
 
 Read-only: GET requests only, the token from `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` (or `hf auth
-login`), never printed. Exit `0` every repo passes, `1` a repo fails (box named), `2` cannot tell
-(no token, no network, a listing that did not load). It reads what the card **shows**; it cannot
-re-run the instrument, so a pass means the evidence is present and self-consistent, not that the
-numbers were reproduced.
+login`), never printed. Exit `0` every repo passes or declares `declined`, `1` a repo fails (box named),
+`2` cannot tell (no token, no network, a listing that did not load). A `declined` repo is counted apart
+from pass and fail in the summary and printed as `DECLINED`, never as a failure. It reads what the card
+**shows**; it cannot re-run the instrument, so a pass means the evidence is present and self-consistent,
+not that the numbers were reproduced.
 
 ## What a release records
 

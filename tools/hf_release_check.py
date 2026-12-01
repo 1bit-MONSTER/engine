@@ -462,6 +462,7 @@ def check(hf, repo, org):
     # -- 5 measured rows ---------------------------------------------------------------------------------
     ev = readme_evidence(readme)
     box: dict[str, object] = dict(ev)
+    box["evidence"] = "README table: loom-card/3 has no `quality` block yet (loom-skills#1724), so the measured row lives on the card"
     if not readme:
         box.update(verdict="cannot-tell", why="README did not load")
     elif ev["quality"] and ev["speed"]:

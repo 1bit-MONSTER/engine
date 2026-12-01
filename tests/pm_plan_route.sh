@@ -30,6 +30,10 @@
 #   - a `tool` command that is not allowlisted is refused by name;
 #   - a `spawn_worker` subtask with no --pm-spawn-url is refused with a reason instead of hanging, and
 #     with one it is passed on the executor's verdict (acceptance.checked false: no file was verified);
+#   - the run log's path is a boundary: a run id with `..`, `/`, a NUL or 200 characters is refused by
+#     name and adds no file anywhere, a --pm-plan-log that is not absolute is refused quoting the path,
+#     a symlink standing where the log belongs is refused (O_NOFOLLOW) rather than followed, and a
+#     legitimate nested --pm-plan-log directory is created and used;
 #   - the four --pm-plan-* options need --pm.
 #
 # usage: tests/pm_plan_route.sh path/to/1bit
@@ -260,6 +264,62 @@ out=$("$bin" serve -m "$scratch/zaya.gguf" --device cpu --pm-plan-log "$scratch/
 check "--pm-plan-log without --pm is refused" '[ "$rc" != 0 ] && [[ "$out" == *"--pm-plan-* needs --pm"* ]]'
 out=$("$bin" serve -m "$scratch/zaya.gguf" --device cpu --pm-plan-allow " " --pm --llama-server "$here/fake_pm_backend.py" 2>&1); rc=$?
 check "--pm-plan-allow that names no command is refused" '[ "$rc" != 0 ] && [[ "$out" == *"names no command"* ]]'
+
+# ---- the run log's path: a hostile run id or directory is refused, never written elsewhere -------------
+# app/plan_run_log.h resolves --pm-plan-log once (created, then weakly_canonical), joins one file name onto
+# it, and refuses unless the join's parent is still that directory; open() adds O_NOFOLLOW. The evidence
+# here is the refusal AND the absence of the file the hostile name was aiming at.
+cat >"$scratch/one.json" <<'JSON'
+{"plan":[{"id":"s1","kind":"tool","goal":"true","inputs":[],"deliverable":"build/one.log",
+  "acceptance":{"check":"test","arg":"true"},"budget":{"tokens":1,"seconds":10}}]}
+JSON
+# hostile_run RUN_AS_JSON: POST one tool subtask whose plan_run is that JSON fragment (a fragment, so a
+# \u0000 escape survives the shell); the HTTP code goes to stdout and the body to $scratch/hostile.out
+hostile_run() {
+    printf '{"plan":[{"id":"s1","kind":"tool","goal":"true","inputs":[],"deliverable":"build/one.log","acceptance":{"check":"test","arg":"true"},"budget":{"tokens":1,"seconds":10}}],"plan_run":%s}' "$1" \
+        >"$scratch/hostile.req"
+    curl -s -o "$scratch/hostile.out" -w '%{http_code}' "$api/v1/chat/completions" \
+        -H 'Content-Type: application/json' -d @"$scratch/hostile.req"
+}
+runs_before=$(ls -1 "$scratch/runs" | wc -l)
+code=$(hostile_run '"../escaped"')
+check "a run id with .. is refused, and says it is not a run id" '[ "$code" = 400 ] && [[ "$(jq "d[\"error\"][\"message\"]" <"$scratch/hostile.out")" == *"is not a run id"* ]]'
+check "  and nothing was written above the log directory" '[ ! -e "$scratch/escaped.jsonl" ]'
+code=$(hostile_run '"a/b"')
+check "a run id with / is refused, and says it is not a run id" '[ "$code" = 400 ] && [[ "$(jq "d[\"error\"][\"message\"]" <"$scratch/hostile.out")" == *"is not a run id"* ]]'
+check "  and no a/ directory was made under the log directory" '[ ! -e "$scratch/runs/a" ]'
+code=$(hostile_run '"a\u0000b"')
+# a NUL cannot appear in the shell's own string comparison (bash drops it from a command substitution), so
+# the reason is checked in python: it names the id it refused, and that id still has the NUL in it
+check "a run id with a NUL is refused, and the reason quotes it" '[ "$code" = 400 ] && python3 -c "import json,sys
+m = json.load(open(sys.argv[1]))[\"error\"][\"message\"]
+sys.exit(0 if \"is not a run id\" in m and chr(0) in m else 1)" "$scratch/hostile.out"'
+code=$(hostile_run "$(python3 -c 'import json; print(json.dumps("r" * 200))')")
+check "a 200-character run id is refused, and says it is not a run id" '[ "$code" = 400 ] && [[ "$(jq "d[\"error\"][\"message\"]" <"$scratch/hostile.out")" == *"is not a run id"* ]]'
+check "no refused run id added a file to the log directory" '[ "$(ls -1 "$scratch/runs" | wc -l)" = "$runs_before" ]'
+
+# a --pm-plan-log that is not absolute cannot name a file the executor may write
+serve relative --pm-plan-log "rel-plan-runs" || fail=1
+code=$(hostile_run '"rel"')
+check "a relative --pm-plan-log is refused with HTTP 500, quoting the path" '[ "$code" = 500 ] && [[ "$(jq "d[\"error\"][\"message\"]" <"$scratch/hostile.out")" == *"\"rel-plan-runs\" is not an absolute path"* ]]'
+check "  and no directory was made for it" '[ ! -e rel-plan-runs ]'
+
+# a legitimate nested directory still works: created, resolved, and quoted in pm.run
+serve nested --pm-plan-log "$scratch/deep/plan/runs" || fail=1
+reply=$(run_plan "$scratch/one.json" v1.0.2_rc-1)
+echo "$reply" >"$scratch/nested.json"
+check "a nested --pm-plan-log directory is created and used" '[ -s "$scratch/deep/plan/runs/v1.0.2_rc-1.jsonl" ]'
+check "  the run passed" '[ "$(jq "d[\"pm\"][\"run\"][\"status\"]" <"$scratch/nested.json")" = passed ]'
+check "  and pm.run.log is the resolved path" '[ "$(jq "d[\"pm\"][\"run\"][\"log\"]" <"$scratch/nested.json")" = "$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$scratch/deep/plan/runs")/v1.0.2_rc-1.jsonl" ]'
+
+# a symlink standing where the log belongs is not followed (O_NOFOLLOW)
+symdir="$scratch/symruns"
+mkdir -p "$symdir"
+ln -s "$scratch/outside.jsonl" "$symdir/sym.jsonl"
+serve symlog --pm-plan-log "$symdir" || fail=1
+reply=$(run_plan "$scratch/one.json" sym)
+check "a run log that is a symlink is refused, not followed (O_NOFOLLOW)" '[[ "$(echo "$reply" | jq "d[\"error\"][\"message\"]")" == *"symbolic link"* ]]'
+check "  and its target was not created" '[ ! -e "$scratch/outside.jsonl" ]'
 
 if [ $fail -ne 0 ]; then for f in "$scratch"/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi
 echo PASS

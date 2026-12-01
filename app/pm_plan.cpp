@@ -145,7 +145,12 @@ std::string strip_fence(std::string s) {
 std::string default_log_dir() {
     if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) return std::string(x) + "/1bit/plan-runs";
     if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.local/state/1bit/plan-runs";
-    return "plan-runs";
+    // No state root at all: the run log still has to be an absolute path (PlanRunLog refuses anything
+    // else), so the working directory is the only place left to name one from.
+    std::error_code ec;
+    const std::filesystem::path cwd = std::filesystem::current_path(ec);
+    if (!ec) return (cwd / ".local/state/1bit/plan-runs").string();
+    return "";
 }
 
 bool valid_run_id(const std::string& s) {
@@ -751,9 +756,17 @@ Outcome execute(const Config& cfg, const json& plan_field, const std::string& ru
         return o;
     }
     o.run_id = run;
-    PlanRunLog log(settings.log_dir + "/" + run + ".jsonl");
-    const auto already = log.passed(run);
+    // The log's path is decided once, inside PlanRunLog: an absolute directory resolved through symlinks,
+    // one file name appended, and the join checked to still be inside that directory.
     std::string log_err;
+    PlanRunLog log(settings.log_dir, run, log_err);
+    if (!log.ok()) {
+        o.refused = true;
+        o.refusal = "plan: the run log is not writable: " + log_err;
+        o.refusal_status = 500;
+        return o;
+    }
+    const auto already = log.passed(run);
     if (!log.append(PlanEvent{.run = run, .sub = "*", .phase = "start", .kind = "plan", .t_unix = now_unix()},
                    log_err)) {
         o.refused = true;

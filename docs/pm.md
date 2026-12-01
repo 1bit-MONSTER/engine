@@ -238,6 +238,14 @@ subtask start or end (`t`, `run`, `sub`, `phase`, `kind`, `model`, `exit`, `acce
 `deliverable`, `diagnostic`), and one whole line is one `write(2)` to an `O_APPEND` descriptor. The shape
 is `app/route_log.h`'s: flat, and the keys that exist are the ones that were measured.
 
+The directory is created if it is not there and resolved once (`weakly_canonical`), and it has to be an
+absolute path: a relative `--pm-plan-log` — or a relative `$XDG_STATE_HOME` — refuses the run with
+`plan: the run log is not writable: the run log directory "<dir>" is not an absolute path` instead of
+guessing a working directory. The file is `DIR/<run_id>.jsonl`, `run_id` held to `[A-Za-z0-9._-]{1,64}`,
+the join checked to still be inside the resolved directory (and refused, naming both paths, if it is not),
+and the file opened `O_NOFOLLOW`: a symlink standing where a run's log belongs refuses the run rather
+than being written through. `pm.run.log` quotes the resolved path, which is the file a resume reads.
+
 `(run_id, subtask_id)` is the idempotency key. Re-posting a plan with a run id the log already has
 resumes it: every subtask whose last recorded end **passed** is reported `skipped` (`resumed: true`) and
 is not run again. That is the destructive case this exists for — `git apply` of the same patch twice is a
@@ -274,7 +282,7 @@ does not claim a file was verified.
 | option | default | what it does |
 |---|---|---|
 | `--pm-plan-roster FILE` | `config/laya-models-pm.json`, built in | the table `kind` resolves through. A deployment whose Lemonade catalog ids differ from the roster's `alias` values edits this, not the plan |
-| `--pm-plan-log DIR` | `$XDG_STATE_HOME/1bit/plan-runs` | where a run's JSONL goes |
+| `--pm-plan-log DIR` | `$XDG_STATE_HOME/1bit/plan-runs` | where a run's JSONL goes. Must be an absolute path: it is created and resolved once, and a relative one refuses the run (500) rather than landing somewhere the working directory decides |
 | `--pm-plan-workdir DIR` | serve's own directory | where a plan's commands run and its deliverables land. A plan is not sandboxed: it writes here, so point it at the tree the plan is about |
 | `--pm-plan-allow a,b,c` | the twelve in the table above | the commands a `tool` subtask and a `test` acceptance may run |
 

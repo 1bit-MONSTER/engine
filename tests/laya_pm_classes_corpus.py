@@ -134,7 +134,8 @@ def main(argv):
                  "--issues", issues, "--out", cases], "the corpus harvest (tools/laya_pm_classes.py)")
         if p.returncode != 0:
             return 1
-        blob = open(cases, "rb").read()
+        with open(cases, "rb") as f:
+            blob = f.read()
         digest = hashlib.sha256(blob).hexdigest()
         doc = json.loads(blob.decode("utf-8"))
         n = len(doc["cases"])

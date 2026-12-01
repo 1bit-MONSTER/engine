@@ -56,23 +56,25 @@ def pct(a, b):
 
 def read_per5(path):
     rows = []
-    for line in open(path, encoding="utf-8"):
-        line = line.strip()
-        if line:
-            rows.append(json.loads(line))
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
     return rows
 
 
 def read_per4(path):
     """laya_classify_eval --per-case lines, in case order (it never skips a case)."""
     rows = []
-    for line in open(path, encoding="utf-8", errors="replace"):
-        m = re.match(r"per-case: want=(\S+)\s+got=(\S+)\s+conf=([\d.]+)\s+code=([\d.]+)\s+"
-                     r"prose=([\d.]+)\s+short=([\d.]+)", line)
-        if m:
-            rows.append({"want": m.group(1), "got": m.group(2), "conf": float(m.group(3)),
-                         "code": float(m.group(4)), "prose": float(m.group(5)),
-                         "short": float(m.group(6))})
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = re.match(r"per-case: want=(\S+)\s+got=(\S+)\s+conf=([\d.]+)\s+code=([\d.]+)\s+"
+                         r"prose=([\d.]+)\s+short=([\d.]+)", line)
+            if m:
+                rows.append({"want": m.group(1), "got": m.group(2), "conf": float(m.group(3)),
+                             "code": float(m.group(4)), "prose": float(m.group(5)),
+                             "short": float(m.group(6))})
     return rows
 
 
@@ -114,7 +116,8 @@ def main(argv):
                     help="one JSON object of the figures docs/laya-pm-classes.md quotes")
     a = ap.parse_args(argv)
     summary = {"n": 0}
-    doc = json.load(open(a.cases))
+    with open(a.cases) as f:
+        doc = json.load(f)
     cases = {c["id"]: c for c in doc["cases"]}
     order = [c["id"] for c in doc["cases"]]
     summary["n"] = len(order)

@@ -160,16 +160,21 @@ def main(argv):
         return self_test()
     if not a.classify:
         ap.error("one of --classify and --self-test")
-    src = sys.stdin if a.classify == "-" else open(a.classify, encoding="utf-8")
+    # stdin is not ours to close; a named file is, so it is closed on every path out of this loop.
+    src, owned = (sys.stdin, False) if a.classify == "-" else (open(a.classify, encoding="utf-8"), True)
     out = []
-    for line in src:
-        line = line.rstrip("\n")
-        if not line.strip():
-            continue
-        cls = classify(line)
-        out.append({"class": cls, "arm": fired(line)})
-        if not a.json:
-            print(cls)
+    try:
+        for line in src:
+            line = line.rstrip("\n")
+            if not line.strip():
+                continue
+            cls = classify(line)
+            out.append({"class": cls, "arm": fired(line)})
+            if not a.json:
+                print(cls)
+    finally:
+        if owned:
+            src.close()
     if a.json:
         print(json.dumps(out))
     return 0

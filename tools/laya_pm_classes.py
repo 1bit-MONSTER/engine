@@ -173,13 +173,15 @@ def harvest_code(repo, label, rev, quota):
             if payload.count("\n") < 4 or boilerplate(payload.splitlines()[:12]):
                 continue
             lead = pick(sha, [
+                # explicit `+`: the sentence is one string wrapped over two lines, not two entries
+                # that lost a comma (github-code-quality reads same-indent continuation as that).
                 "Read this patch and tell me what it changes, and whether anything that calls into "
-                "it would break.",
+                + "it would break.",
                 "Explain this diff: what does it do, and is any of it a bug?",
                 "This is commit %s (%s). What does it change, and what breaks if I revert it?"
                 % (short, subject),
                 "Here is a patch I do not trust. Tell me what it actually touches and what it might "
-                "break.",
+                + "break.",
                 "Walk me through this patch — what moved, and what still calls the old shape?",
             ])
             items.append({"text": lead + "\n\n" + payload,
@@ -244,7 +246,8 @@ def harvest_code_tests(engine, quota):
         if len(items) >= quota:
             break
         try:
-            src = open(os.path.join(engine, path), encoding="utf-8", errors="replace").read().splitlines()
+            with open(os.path.join(engine, path), encoding="utf-8", errors="replace") as f:
+                src = f.read().splitlines()
         except OSError:
             continue
         hit = None
@@ -277,7 +280,8 @@ def harvest_code_tests(engine, quota):
 
 def ctest_rows(engine, ctest_log=""):
     if ctest_log and os.path.exists(ctest_log):
-        out = open(ctest_log, encoding="utf-8", errors="replace").read()
+        with open(ctest_log, encoding="utf-8", errors="replace") as f:
+            out = f.read()
     else:
         out = subprocess.run(["ctest", "--test-dir", os.path.join(engine, "build"), "-N"],
                              capture_output=True, text=True).stdout
@@ -301,7 +305,8 @@ def source_symbols(engine, want):
                 if not f.endswith((".h", ".hpp")):
                     continue
                 try:
-                    text = open(os.path.join(dirpath, f), encoding="utf-8", errors="replace").read()
+                    with open(os.path.join(dirpath, f), encoding="utf-8", errors="replace") as fh:
+                        text = fh.read()
                 except OSError:
                     continue
                 for l in text.splitlines():
@@ -527,7 +532,8 @@ def doc_retrieve(engine, quota):
     for path in docs:
         if len(items) >= quota:
             break
-        full = open(os.path.join(engine, path), encoding="utf-8", errors="replace").read()
+        with open(os.path.join(engine, path), encoding="utf-8", errors="replace") as f:
+            full = f.read()
         for head, body, start in sections(full):
             if len(items) >= quota:
                 break
@@ -859,7 +865,8 @@ def build(args):
     fam["tool"] = harvest_tool(engine, q, args.ctest_log)
     fam["retrieve-docs"] = doc_retrieve(engine, int(q * 0.66))
     if args.ctest_log and os.path.exists(args.ctest_log):
-        ctest_log = open(args.ctest_log, encoding="utf-8", errors="replace").read()
+        with open(args.ctest_log, encoding="utf-8", errors="replace") as f:
+            ctest_log = f.read()
     else:
         ctest_log = subprocess.run(["ctest", "--test-dir", os.path.join(engine, "build"), "-N"],
                                    capture_output=True, text=True).stdout
@@ -872,7 +879,8 @@ def build(args):
                             % m.group(2)))
     log_r = log_retrieve(ctest_log, "the `ctest -N` output of this build", needles, int(q * 0.34))
     if args.build_log and os.path.exists(args.build_log):
-        blog = open(args.build_log, encoding="utf-8", errors="replace").read()
+        with open(args.build_log, encoding="utf-8", errors="replace") as f:
+            blog = f.read()
         bn = [(l.strip(), "In the build log below, quote the line `{n}`.")
               for l in blog.splitlines() if "Linking CXX executable" in l]
         log_r += log_retrieve(blog, "the `cmake --build` log of this checkout", bn[:3], 3)
@@ -881,7 +889,8 @@ def build(args):
             log_r += log_retrieve(blog, "the `cmake --build` log of this checkout",
                                   [(last[0].strip(), "In the build log below, quote its last line.")], 1)
     if args.build_log and os.path.exists(args.build_log):
-        blog = open(args.build_log, encoding="utf-8", errors="replace").read()
+        with open(args.build_log, encoding="utf-8", errors="replace") as f:
+            blog = f.read()
         nn = []
         for l in blog.splitlines():
             m = re.match(r"^\[(\d+)/(\d+)\] (.+)$", l)
@@ -1153,7 +1162,8 @@ def main(argv):
     text += ',\n "cases": [\n'
     text += ",\n".join(json.dumps(c, ensure_ascii=False) for c in doc["cases"])
     text += "\n ]\n}\n"
-    open(a.out, "w").write(text)
+    with open(a.out, "w") as f:
+        f.write(text)
     print("wrote %s: %d cases (%s)" % (a.out, len(doc["cases"]),
           ", ".join("%s %d" % (k, v) for k, v in doc["counts"].items())))
     print("families: " + ", ".join("%s %d" % (k, v) for k, v in doc["families"].items())

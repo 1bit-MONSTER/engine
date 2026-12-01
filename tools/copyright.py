@@ -108,10 +108,11 @@ LINE_STYLES = [
 BLOCK_STYLES = [(("*.md", "*.html", "*.svg"), ("<!--", "-->")), (("*.css", "*.js"), ("/*", "*/"))]
 
 EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "patches/*", "LICENSE", "NOTICE", "LICENSE-BINARY", "NOTICE-BINARY", "*.gguf", "tests/golden/*.bin", "tests/golden/*/*.bin", "tests/golden/*/*.f32", "*.json", "*.tsv", "tests/golden/*/tokens.txt", "*.embed", "*/Cargo.lock", "*.png", "*.ico",
-          # engine#1313's neighbour: a JSONL cases file is one JSON object per line and JSON has no comment
-          # syntax, so a notice line would BE a case (`tests/laya_pm_route_cases.jsonl`). Same reason `*.json`
-          # is exempt, one line at a time.
-          "*.jsonl",
+          # The PM roster's labelled cases: one JSON object per line, and JSON has no comment syntax, so a
+          # notice line would BE a case (docs/laya-models-pm.md; `1bit route --eval` reads them one line at a
+          # time). Named, not `*.jsonl`, because `tests/copyright_check_untracked_test.py` uses a tracked
+          # `probe-dump.jsonl` as its "no comment style known" example - which is still true of a JSONL file.
+          "tests/laya_pm_route_cases.jsonl",
           # engine#315 evidence artefacts that cannot carry a comment: diffs must stay byte-applicable
           # and data files have no comment syntax. Matches the existing "patches/*" exemption.
           "*.patch", "*.csv", "*.cfg",

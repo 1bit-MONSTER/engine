@@ -83,12 +83,26 @@ std::vector<std::string> strings(const nlohmann::json& j, const char* key, const
     return out;
 }
 
+std::vector<long long> ints(const nlohmann::json& j, const char* key, const std::string& id) {
+    if (!j.is_array()) throw std::runtime_error("recipe " + id + ": " + key + " is not a list");
+    std::vector<long long> out;
+    for (const auto& v : j) {
+        // general.file_type is an integer in the file; a string or a float here is a typo, not a match
+        if (!v.is_number_integer()) throw std::runtime_error("recipe " + id + ": " + key + " holds a non-integer");
+        out.push_back(v.get<long long>());
+    }
+    return out;
+}
+
 }  // namespace
 
 bool Recipe::matches(const RecipeFacts& f) const {
     if (!any_of(device, f.device) || !any_of(architecture, f.architecture) || !any_of(drafter, f.drafter))
         return false;
     if (moe >= 0 && (moe == 1) != f.moe) return false;
+    // a file whose general.file_type is absent reads as -1, which matches no listed type
+    if (!file_type.empty() && std::find(file_type.begin(), file_type.end(), f.file_type) == file_type.end())
+        return false;
     for (const auto& k : gguf_keys)  // every listed metadata key must be in the model file
         if (std::find(f.gguf_keys.begin(), f.gguf_keys.end(), k) == f.gguf_keys.end()) return false;
     return true;
@@ -126,6 +140,7 @@ bool Recipes::parse(const std::string& json_text, std::string& err) {
                         if (mk == "device") rec.device = strings(mv, "match.device", rec.id);
                         else if (mk == "architecture") rec.architecture = strings(mv, "match.architecture", rec.id);
                         else if (mk == "drafter") rec.drafter = strings(mv, "match.drafter", rec.id);
+                        else if (mk == "file_type") rec.file_type = ints(mv, "match.file_type", rec.id);
                         else if (mk == "gguf_keys") rec.gguf_keys = strings(mv, "match.gguf_keys", rec.id);
                         else if (mk == "moe") {
                             if (!mv.is_boolean()) throw std::runtime_error("recipe " + rec.id + ": match." + mk + " is not true/false");
@@ -155,6 +170,12 @@ bool Recipes::parse(const std::string& json_text, std::string& err) {
 bool Recipes::needs_gguf_keys() const {
     for (const auto& r : list)
         if (!r.gguf_keys.empty()) return true;
+    return false;
+}
+
+bool Recipes::needs_file_type() const {
+    for (const auto& r : list)
+        if (!r.file_type.empty()) return true;
     return false;
 }
 

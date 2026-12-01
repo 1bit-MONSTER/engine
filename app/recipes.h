@@ -32,6 +32,7 @@ struct RecipeFacts {
     std::string architecture;       // general.architecture of the -m file
     bool moe = false;               // <architecture>.expert_count > 0
     std::string drafter = "none";   // none, mtp, dflash
+    long long file_type = -1;       // general.file_type of the -m file; -1 when absent (app/gguf_meta.h)
     std::vector<std::string> gguf_keys;  // metadata keys present in the -m file (app/gguf_meta.h)
 };
 
@@ -39,6 +40,10 @@ struct Recipe {
     std::string id, why, measured, source;
     std::vector<std::string> device, architecture, drafter;  // empty: any
     int moe = -1;                                             // -1: any, else 0 / 1
+    // empty: any; else general.file_type must be one of these. The quantisation is a VALUE, not a
+    // metadata key, so key presence cannot express it: this is how a recipe says "the ternary files"
+    // or "the NVFP4 files" (config/recipes.json, docs/recipes.md).
+    std::vector<long long> file_type;
     std::vector<std::string> gguf_keys;                       // empty: any; else every key must be present
     std::vector<std::string> args;                            // llama-server flags and values
     std::vector<std::pair<std::string, std::string>> env;     // backend environment
@@ -62,6 +67,9 @@ struct Recipes {
     // True when any recipe matches on the model file's metadata keys, so serve reads that section
     // of the file only when a recipe needs it.
     bool needs_gguf_keys() const;
+
+    // True when any recipe matches on general.file_type, so serve reads that value only when a recipe needs it.
+    bool needs_file_type() const;
 };
 
 // config/recipes.json as built into this binary.

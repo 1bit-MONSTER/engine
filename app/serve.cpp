@@ -424,7 +424,8 @@ bool prism_hadamard(const std::string& model) {
 
 // PrismML's own ternary types (general.file_type PQ2_0 / PTQ1_0 in its fork): only the HRX
 // build reads them (llama.cpp #62); tools/ternary_to_q4_0.py writes the same weights as Q4_0
-// for any other route.
+// for any other route. config/recipes.json's bonsai-ternary-mtp-n2 names this same set in
+// match.file_type (it is the file's identity; prism.hadamard.version is only "rotated").
 bool prism_ternary_types(const std::string& model) {
     const long long ft = gguf_int(model, "general.file_type");
     return ft == 128 || ft == 129 || ft == 141 || ft == 142 || ft == 143;
@@ -1619,6 +1620,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         facts.architecture = gguf_architecture(o.model);
         facts.moe = gguf_int(o.model, facts.architecture + ".expert_count") > 0;
         facts.drafter = !o.dflash.empty() ? "dflash" : (!o.mtp.empty() || own_mtp) ? "mtp" : "none";
+        // the quantisation is a value, not a key: a recipe that names file types pays for this read (the header only)
+        if (recipes.needs_file_type()) facts.file_type = gguf_int(o.model, "general.file_type");
         if (recipes.needs_gguf_keys()) {
             // only recipes that match on the file's metadata keys pay for this read (the header alone)
             for (const auto& rec : recipes.list)

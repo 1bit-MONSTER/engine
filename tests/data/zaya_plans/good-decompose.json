@@ -1,0 +1,35 @@
+{
+  "why": "A three-step decomposition that names three different roster classes: find the call sites, change the code, run the tests. The deliverable of s1 is s2's input, by id.",
+  "expect": "accept",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "retrieve",
+        "goal": "Find every call site of parse_header in moe/ and list them with file and line.",
+        "inputs": ["moe/"],
+        "deliverable": "build/call-sites.txt",
+        "acceptance": {"check": "file_parses", "arg": "build/call-sites.txt"},
+        "budget": {"tokens": 2000, "seconds": 120}
+      },
+      {
+        "id": "s2",
+        "kind": "code",
+        "goal": "Rename parse_header to parse_gguf_header and update every call site listed in build/call-sites.txt.",
+        "inputs": ["build/call-sites.txt"],
+        "deliverable": "build/rename.patch",
+        "acceptance": {"check": "diff_applies", "arg": "build/rename.patch"},
+        "budget": {"tokens": 8000, "seconds": 900}
+      },
+      {
+        "id": "s3",
+        "kind": "tool",
+        "goal": "Run the gguf and moe ctest rows against the patched tree.",
+        "inputs": [],
+        "deliverable": "build/ctest.log",
+        "acceptance": {"check": "test", "arg": "ctest --test-dir build -R 'gguf|moe' --output-on-failure"},
+        "budget": {"tokens": 1, "seconds": 600}
+      }
+    ]
+  }
+}

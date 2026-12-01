@@ -1,0 +1,136 @@
+{
+  "why": "Eight subtasks is the contract's ceiling, so the ceiling itself has to be a plan the grammar accepts: every class in the roster, ids s1..s8 in order.",
+  "expect": "accept",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "retrieve",
+        "goal": "Locate the model table's parsing code and quote the refusal that names an unknown device.",
+        "inputs": [
+          "npu/"
+        ],
+        "deliverable": "build/refusals.txt",
+        "acceptance": {
+          "check": "file_parses",
+          "arg": "build/refusals.txt"
+        },
+        "budget": {
+          "tokens": 2000,
+          "seconds": 120
+        }
+      },
+      {
+        "id": "s2",
+        "kind": "plan",
+        "goal": "Decide the order of the two changes and what each must prove first.",
+        "inputs": [
+          "build/refusals.txt"
+        ],
+        "deliverable": "build/order.md",
+        "acceptance": {
+          "check": "file_exists",
+          "arg": "build/order.md"
+        },
+        "budget": {
+          "tokens": 2000,
+          "seconds": 120
+        }
+      },
+      {
+        "id": "s3",
+        "kind": "code",
+        "goal": "Add the device refusal for an unknown device name in the table parser.",
+        "inputs": [
+          "build/order.md"
+        ],
+        "deliverable": "build/device-refusal.patch",
+        "acceptance": {
+          "check": "diff_applies",
+          "arg": "build/device-refusal.patch"
+        },
+        "budget": {
+          "tokens": 6000,
+          "seconds": 900
+        }
+      },
+      {
+        "id": "s4",
+        "kind": "tool",
+        "goal": "Apply build/device-refusal.patch to a clean clone.",
+        "inputs": [],
+        "deliverable": "build/apply.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "git apply --check build/device-refusal.patch"
+        },
+        "budget": {
+          "tokens": 1,
+          "seconds": 120
+        }
+      },
+      {
+        "id": "s5",
+        "kind": "tool",
+        "goal": "Run the laya_models ctest row on the patched tree.",
+        "inputs": [],
+        "deliverable": "build/ctest.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "ctest --test-dir build -R laya_models --output-on-failure"
+        },
+        "budget": {
+          "tokens": 1,
+          "seconds": 300
+        }
+      },
+      {
+        "id": "s6",
+        "kind": "answer",
+        "goal": "Explain in two sentences what the new refusal rejects and why it is a refusal and not a warning.",
+        "inputs": [],
+        "deliverable": "build/explanation.md",
+        "acceptance": {
+          "check": "file_exists",
+          "arg": "build/explanation.md"
+        },
+        "budget": {
+          "tokens": 1500,
+          "seconds": 120
+        }
+      },
+      {
+        "id": "s7",
+        "kind": "code",
+        "goal": "Fix the two follow-ups the explanation names, in one patch.",
+        "inputs": [
+          "build/explanation.md"
+        ],
+        "deliverable": "build/follow-ups.patch",
+        "acceptance": {
+          "check": "diff_applies",
+          "arg": "build/follow-ups.patch"
+        },
+        "budget": {
+          "tokens": 6000,
+          "seconds": 900
+        }
+      },
+      {
+        "id": "s8",
+        "kind": "tool",
+        "goal": "Re-run the same ctest row and diff the two logs.",
+        "inputs": [],
+        "deliverable": "build/ctest-2.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "ctest --test-dir build -R laya_models --output-on-failure"
+        },
+        "budget": {
+          "tokens": 1,
+          "seconds": 300
+        }
+      }
+    ]
+  }
+}

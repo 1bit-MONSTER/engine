@@ -178,6 +178,33 @@ with tempfile.TemporaryDirectory() as repo:
     check(rc.returncode == 0, "a second occurrence past the window (emitted notice) stays green",
           rc.stdout + rc.stderr)
 
+    # engine#3700: a GBNF grammar is source with a '#' comment syntax -- app/npu_grammar.h skips `#` lines to the end
+    # of the line -- so the style is REGISTERED in LINE_STYLES, not exempted. Both halves are pinned, because either
+    # one alone would have passed on the PR that needed it: a tracked grammar without a notice is "missing copyright
+    # notice" and NOT "no comment style known" (the message the #3700 build printed before the registration), and
+    # --fix writes the block as '#' lines, i.e. the header it adds is one the grammar's own parser skips.
+    grammar = os.path.join(repo, "plan.gbnf")
+    with open(grammar, "w") as f:
+        f.write('root ::= "{" ws "}" ws\n')
+    git(repo, "add", "plan.gbnf")
+    rc = run(repo, "--check")
+    check("missing copyright notice: plan.gbnf" in rc.stdout,
+          "a TRACKED .gbnf without a notice is reported as MISSING, not as an unknown style", rc.stdout + rc.stderr)
+    check("no comment style known" not in rc.stdout,
+          "...and the unknown-style line does not name it", rc.stdout + rc.stderr)
+    fix_rc = run(repo, "--fix")
+    check(fix_rc.returncode == 0, "--fix exits 0 for the grammar", fix_rc.stdout + fix_rc.stderr)
+    with open(grammar) as fh:
+        got = fh.read()
+    check(got.startswith(NOTICE.splitlines()[0] + "\n"),
+          "--fix writes a .gbnf header in the '#' style", got.splitlines()[0] if got else "empty")
+    check(got.splitlines()[1] == NOTICE.splitlines()[1] and 'root ::= "{" ws "}" ws' in got,
+          "...with the SPDX line second and the grammar's own rules kept", got[:200])
+    rc = run(repo, "--check")
+    check(rc.returncode == 0, "...and --check is green for the grammar", rc.stdout + rc.stderr)
+    os.unlink(grammar)
+    git(repo, "add", "-A", "plan.gbnf")
+
     # engine#1564: an untracked file whose comment style the tool does not know is debris, not repo content —
     # run output a probe dropped (`.hrx123/logs/*.jsonl`), a scratch file. Skipping it is what stops the gate
     # from reding a developer clone while `main` is clean; a TRACKED file of the same name is still an error.

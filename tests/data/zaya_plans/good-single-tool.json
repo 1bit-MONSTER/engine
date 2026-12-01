@@ -1,0 +1,17 @@
+{
+  "why": "The smallest plan the contract allows: one subtask, deterministic work, no inputs. A one-step answer must not be padded to look like a plan.",
+  "expect": "accept",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "tool",
+        "goal": "Run the laya_models ctest row and keep its log.",
+        "inputs": [],
+        "deliverable": "build/laya_models.log",
+        "acceptance": {"check": "test", "arg": "ctest --test-dir build -R laya_models --output-on-failure"},
+        "budget": {"tokens": 1, "seconds": 300}
+      }
+    ]
+  }
+}

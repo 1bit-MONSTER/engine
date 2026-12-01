@@ -174,6 +174,16 @@ than route by guess.
   --laya-model ~/.local/share/1bit/laya --lemonade-url http://127.0.0.1:13305
 ```
 
+## Planning, not one delegation: `docs/zaya-plan.md`
+
+A request that needs several steps is not one `delegate` call. `docs/zaya-plan.md` is the object ZAYA
+writes when it decomposes work: 1-8 subtasks, each with a roster class, a goal, its inputs, a
+deliverable, one machine-checkable `acceptance` predicate and a budget — a JSON Schema for the
+validator and a GBNF grammar that makes anything else unrepresentable while it is decoded. The roster
+those classes name is `config/laya-models-pm.json` (`docs/laya-models-pm.md`), so the class a subtask
+names is the class the router can route to. The plan decides *what* and *in what order*; the two doors
+above (`delegate`, `spawn_worker`) are how a subtask is then handed out.
+
 ## Starting an agent worker (`--pm-spawn-url`)
 
 Some work is not one expert answer: it edits files, builds, measures, or runs for hours. For that

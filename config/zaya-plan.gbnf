@@ -1,0 +1,65 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# The ZAYA planner contract (docs/zaya-plan.md), in llama.cpp's GBNF
+# (third_party/llama.cpp/grammars/*.gbnf is the format; app/npu_grammar.h is the
+# engine's own parser of it). A plan is one object holding 1-8 subtasks; every
+# subtask names a roster class (config/laya-models-pm.json), a goal, its inputs, a
+# deliverable, one machine-checkable acceptance predicate and a budget.
+#
+# What the bounds are, all of them, so a weak 8B planner cannot ramble:
+#   1..8 subtasks (subtasks), 0..4 inputs each (inputs), 1..400 string units
+#   (text: a unit is one character or one escape), 1..999999 for both budget
+#   numbers (num: six digits, no leading zero), 5 kinds (kind) and 5 acceptance
+#   checks (check). Every object is closed: no key this file does not name, and no
+#   text outside a string value. Keys are in a fixed order, which the format does
+#   not require but a small model follows far more often than it picks an order.
+#
+# root
+root ::= ws "{" ws "\"plan\"" ws ":" ws "[" ws subtasks ws "]" ws "}" ws
+
+# 1..8 subtasks
+subtasks ::= sub (ws "," ws sub){0,7}
+
+# one subtask, in the contract's key order
+sub ::= "{" ws "\"id\"" ws ":" ws id ws "," ws "\"kind\"" ws ":" ws kind ws "," ws "\"goal\"" ws ":" ws text ws "," ws "\"inputs\"" ws ":" ws inputs ws "," ws "\"deliverable\"" ws ":" ws text ws "," ws "\"acceptance\"" ws ":" ws acceptance ws "," ws "\"budget\"" ws ":" ws budget ws "}"
+
+# ids are the eight slots; the executor refuses a repeated id
+id ::= "\"s1\"" | "\"s2\"" | "\"s3\"" | "\"s4\"" | "\"s5\"" | "\"s6\"" | "\"s7\"" | "\"s8\""
+
+# the roster: the classes of config/laya-models-pm.json
+kind ::= "\"code\"" | "\"plan\"" | "\"tool\"" | "\"answer\"" | "\"retrieve\""
+
+# 0..4 inputs, each a bounded string
+inputs ::= "[" ws (text (ws "," ws text){0,3} ws)? "]"
+
+# one check kind and its argument
+acceptance ::= "{" ws "\"check\"" ws ":" ws check ws "," ws "\"arg\"" ws ":" ws text ws "}"
+
+# the checks an executor can actually run
+check ::= "\"test\"" | "\"file_exists\"" | "\"file_parses\"" | "\"diff_applies\"" | "\"json_schema\""
+
+# both caps, so the executor stops at whichever binds first
+budget ::= "{" ws "\"tokens\"" ws ":" ws num ws "," ws "\"seconds\"" ws ":" ws num ws "}"
+
+num ::= [1-9] [0-9]{0,5}
+
+# 1..400 units; a unit is one plain character or one JSON escape
+text ::= "\"" (plain | escape){1,400} "\""
+plain ::= [^"\\\x7F\x00-\x1F]
+escape ::= "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4})
+
+# whitespace, bounded at 16 bytes: a two-space-indented plan is fine, a poem is not
+ws ::= [ \t\n\r]{0,16}

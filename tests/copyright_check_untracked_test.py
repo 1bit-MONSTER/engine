@@ -192,8 +192,10 @@ with tempfile.TemporaryDirectory() as repo:
           "a TRACKED .gbnf without a notice is reported as MISSING, not as an unknown style", rc.stdout + rc.stderr)
     check("no comment style known" not in rc.stdout,
           "...and the unknown-style line does not name it", rc.stdout + rc.stderr)
-    rc = run(repo, "--fix")
-    got = open(grammar).read()
+    fix_rc = run(repo, "--fix")
+    check(fix_rc.returncode == 0, "--fix exits 0 for the grammar", fix_rc.stdout + fix_rc.stderr)
+    with open(grammar) as fh:
+        got = fh.read()
     check(got.startswith(NOTICE.splitlines()[0] + "\n"),
           "--fix writes a .gbnf header in the '#' style", got.splitlines()[0] if got else "empty")
     check(got.splitlines()[1] == NOTICE.splitlines()[1] and 'root ::= "{" ws "}" ws' in got,

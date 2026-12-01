@@ -143,6 +143,14 @@ head with `tools/laya_finetune/train_head.py`. `laya_models_pm` (`tests/laya_mod
 floor at 0.70, so a wording change that costs the table three cases is red and one that costs a case is
 not.
 
+Twenty cases say whether the table's wording survives a change; they cannot say whether the *router*
+carries the five classes, because four cases per class is not a measurement. [laya-pm-classes.md](laya-pm-classes.md)
+does that with 1,250 cases cut from this tree's history, logs, docs and tracker: the roster's five-class
+question scores 47.6% with **every** case under the 0.16 floor, the shipped four-class bridge routes
+36.8% to the roster's executor (`plan` is read as `code` 250 times of 250, and `tool` has no class at
+all), and a deterministic rule layer in front of Laya scores 95.8% with no model. Read that before
+choosing between a re-mapping, a rule layer and a fine-tune: it measures all three on one set.
+
 ## Tests
 
 | row | what it proves |

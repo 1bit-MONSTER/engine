@@ -1895,6 +1895,15 @@ add_test(NAME pm_laya_route COMMAND ${_laya_guard} ${CMAKE_SOURCE_DIR}/tests/pm_
 # serve takes, with a floor under it, so a class wording change that costs the table three cases is red
 # and one that costs a case is not. Needs the checkpoint, so it skips like the rows above without one.
 add_test(NAME laya_models_pm COMMAND ${_laya_guard} ${CMAKE_SOURCE_DIR}/tests/laya_models_pm.sh $<TARGET_FILE:onebit> ${ONEBIT_LAYA_ROUTE_MODEL})
+# The roster corpus (docs/laya-pm-classes.md): 1,250 cases whose class is fixed by the artifact they
+# were cut from, so the router can be measured over the five roster classes and not only the four Laya
+# answers. Both rows are checkpoint-free: they assert the corpus's invariants (every class is a roster
+# class, `expect` is a verbatim substring, dev/test disjoint by source, every class has >=100 cases) and
+# the rule layer's arm table. The measurement itself needs the checkpoint and is not a ctest row -- it is
+# a number in a doc, not a floor, because the set measures a gap rather than guarding against a change.
+add_python_test(laya_pm_classes ${CMAKE_SOURCE_DIR}/tools/laya_pm_classes.py --self-test
+                --cases ${CMAKE_SOURCE_DIR}/tests/data/laya_pm_classes/cases.json)
+add_python_test(laya_pm_preclass ${CMAKE_SOURCE_DIR}/tools/laya_pm_preclass.py --self-test)
 
 # engine#3161: no checkpoint (the default) -> 77 with the scripts' own reason, never a green pass. A path that is
 # given and wrong exits 2 from the scripts, which ctest reports as a failure, not a skip.

@@ -22,7 +22,10 @@ question that tells them apart, and for each class the model that answers it and
 A client sends `"model": "auto"` and Laya decides each request.
 
 The first table is the game agent's (engine #1313): quick reflex steps go to a small model on the
-NPU, and planning goes to a bigger model on HRX.
+NPU, and planning goes to a bigger model on HRX. The second is the project manager's roster
+([laya-models-pm.md](laya-models-pm.md)): its classes are the `kind` values of a ZAYA plan
+([zaya-plan.md](zaya-plan.md)), so one file is both the router's table and the roster the planner may
+name, and one test holds the two together.
 
 ```sh
 1bit serve --laya-models config/laya-models-game.json --laya --port 8000

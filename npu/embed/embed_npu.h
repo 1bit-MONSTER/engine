@@ -76,7 +76,8 @@ public:
                     dst.resize(size_t(block) * t->n);
                     for (int n = 0; n < t->n; ++n)
                         for (int i = 0; i < block; ++i)
-                            dst[size_t(i) * t->n + n] = t->code[size_t(n) * t->k + b * block + i];
+                            dst[size_t(i) * size_t(t->n) + size_t(n)] =
+                                t->code[size_t(n) * size_t(t->k) + size_t(b) * size_t(block) + size_t(i)];
                 }
             }
         }

@@ -31,6 +31,7 @@
 
 #include "forward/include/audio_ops.h"
 #include "file_map.h"
+#include "path_guard.h"
 
 namespace onebit::npu::pack_import {
 // engine#1783: this TU is compiled TWICE -- once at the tree's own flags and once with -mavx2 -- and the two
@@ -209,7 +210,10 @@ void load_init_f32(const OnnxGraphInfo& g, const OnnxInit& t, Tensor* dst) {
     std::string why;
     const uint8_t* mapped = nullptr;
     if (!t.location.empty()) {
-        mapped = map_file(g.dir + "/" + t.location, size, &why);
+        // pack content: a relative path that cannot leave the graph's directory, or a refusal (path_guard.h)
+        const std::optional<std::string> side = pack_file_path(g.dir, t.location);
+        if (!side) fail("external_data " + t.location + ": location escapes the pack directory");
+        mapped = map_file(*side, size, &why);
         if (mapped == nullptr) fail("external_data " + t.location + ": " + why);
         const uint64_t off = t.offset, want = t.length;
         if (off > size || want > size - off) fail("external_data " + t.location + ": range past the end");
@@ -259,7 +263,10 @@ void load_init_i64(const OnnxGraphInfo& g, const OnnxInit& t, std::vector<int64_
     std::string why;
     const uint8_t* mapped = nullptr;
     if (!t.location.empty()) {
-        mapped = map_file(g.dir + "/" + t.location, size, &why);
+        // pack content: a relative path that cannot leave the graph's directory, or a refusal (path_guard.h)
+        const std::optional<std::string> side = pack_file_path(g.dir, t.location);
+        if (!side) fail("external_data " + t.location + ": location escapes the pack directory");
+        mapped = map_file(*side, size, &why);
         if (mapped == nullptr) fail("external_data " + t.location + ": " + why);
         if (t.offset > size || t.length > size - t.offset) fail("external_data range past the end");
         src = mapped + t.offset;

@@ -317,13 +317,17 @@ std::vector<float> Model::encode_ids(const std::vector<int>& ids, std::string& w
 
         // attention: no mask needed -- one sentence, no padding, so every token attends to every token
         for (int h = 0; h < nh; ++h) {
+            // The head's offset is a product of two ints in a size_t expression: `h * hd` overflows int for the
+            // large-head geometries this loader accepts, and the cast happens after the multiply (cpp/
+            // integer-multiplication-cast-to-long). Computed once, in size_t, and used by all four subscripts.
+            const size_t hbase = size_t(h) * size_t(hd);
             for (int t = 0; t < T; ++t) {
                 prob.assign(T, 0.0f);
                 float best = -INFINITY;
                 for (int s = 0; s < T; ++s) {
                     float acc = 0.0f;
                     for (int c = 0; c < hd; ++c)
-                        acc += q[size_t(t) * D + h * hd + c] * k_[size_t(s) * D + h * hd + c];
+                        acc += q[size_t(t) * D + hbase + c] * k_[size_t(s) * D + hbase + c];
                     prob[s] = acc * scale;
                     if (prob[s] > best) best = prob[s];
                 }
@@ -334,8 +338,8 @@ std::vector<float> Model::encode_ids(const std::vector<int>& ids, std::string& w
                 }
                 for (int c = 0; c < hd; ++c) {
                     float acc = 0.0f;
-                    for (int s = 0; s < T; ++s) acc += prob[s] * v[size_t(s) * D + h * hd + c];
-                    o[size_t(t) * D + h * hd + c] = acc / sum;
+                    for (int s = 0; s < T; ++s) acc += prob[s] * v[size_t(s) * D + hbase + c];
+                    o[size_t(t) * D + hbase + c] = acc / sum;
                 }
             }
         }

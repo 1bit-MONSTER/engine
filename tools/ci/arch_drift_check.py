@@ -338,7 +338,8 @@ def self_test():
         sha, why = refresh(tmp, repo="example/llama", branch="master", fetch=lambda url: arch_cpp,
                            resolve=lambda repo, branch: "b" * 40)
         ok(not why and sha, f"arm 7: refresh resolves a commit ({why or sha[:12]})")
-        doc = json.load(open(os.path.join(tmp, SNAPSHOT)))
+        with open(os.path.join(tmp, SNAPSHOT), encoding="utf-8") as f:
+            doc = json.load(f)
         ok(doc["architectures"] == names and doc["upstream"]["commit"] == sha,
            "arm 7: the snapshot holds the fetched table and its commit")
         ok(refresh(tmp, repo="example/llama", branch="master", fetch=lambda url: "garbage",

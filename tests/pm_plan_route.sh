@@ -245,6 +245,16 @@ check "  pm.spawns records the worker" '[ "$(jq "d[\"pm\"][\"spawns\"][0][\"work
 reply=$(run_plan "$scratch/spawn.json" r-7)
 check "a resumed run sends the proposal no second time" '[ "$(wc -l <"$scratch/spawn.jsonl")" = 1 ] && [ "$(status_of "$reply" 0)" = skipped ]'
 
+# ---- without --pm a plan is refused, not forwarded into the model's prompt ---------------------------
+"$bin" serve -m "$scratch/zaya.gguf" --device cpu --port 0 --llama-server "$here/fake_pm_backend.py" >"$scratch/nopm.log" 2>&1 &
+nopid=$!
+pids+=("$nopid")
+noport=$(serve_port_wait "$scratch/nopm.log" "$nopid") || fail=1
+code=$(curl -s -o "$scratch/nopm.out" -w '%{http_code}' "http://127.0.0.1:$noport/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model": "x", "messages": [{"role": "user", "content": "hi"}], "plan": [{"id": "s1"}]}')
+check "a plan request without --pm is refused, not forwarded" '[ "$code" = 400 ] && [[ "$(jq "d[\"error\"][\"message\"]" <"$scratch/nopm.out")" == *"needs 1bit serve --pm"* ]]'
+check "  an ordinary request to that serve still forwards" '[[ "$(curl -s "http://127.0.0.1:$noport/v1/chat/completions" -H "Content-Type: application/json" -d "{\"model\": \"x\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}]}")" == *"Hi there"* ]]'
+
 # ---- the options need --pm ---------------------------------------------------------------------------
 out=$("$bin" serve -m "$scratch/zaya.gguf" --device cpu --pm-plan-log "$scratch/runs" --llama-server "$here/fake_pm_backend.py" 2>&1); rc=$?
 check "--pm-plan-log without --pm is refused" '[ "$rc" != 0 ] && [[ "$out" == *"--pm-plan-* needs --pm"* ]]'

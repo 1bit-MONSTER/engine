@@ -466,8 +466,7 @@ std::string brief(const zp::Plan& plan, const zp::Subtask& t, const std::string&
         }
         if (block.empty()) {
             std::string body;
-            if (in.find('/') != std::string::npos && read_text(resolve(in, workdir), body, kInputBytes, true))
-                block = "the file `" + in + "`:\n" + body;
+            if (read_text(resolve(in, workdir), body, kInputBytes, true)) block = "the file `" + in + "`:\n" + body;
         }
         if (block.empty()) block = "the constraint `" + in + "`";  // "C99, no libc beyond string.h"
         if (used + block.size() > kInputsTotal)

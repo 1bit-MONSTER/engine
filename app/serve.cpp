@@ -3281,6 +3281,19 @@ int serve_child(const Options& given) {
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
             return;
         }
+        // A request carrying a plan is the executor's (app/pm_plan.cpp), and the executor runs under --pm
+        // (docs/pm.md "Running a plan"). Without it the field used to be forwarded to llama-server and
+        // silently ignored; say so instead. Only a body that mentions the key is parsed, so an ordinary
+        // request pays a substring search and nothing else.
+        if (!o.pm && q.path == "/v1/chat/completions" && q.body.find("\"plan\"") != std::string::npos) {
+            const json plan_body = json::parse(q.body, nullptr, false);
+            if (plan_body.is_object() && plan_body.contains("plan")) {
+                r.status = 400;
+                r.set_content(R"JSON({"error":{"message":"plan: a request with a plan field needs 1bit serve --pm: the plan executor runs in the Project Manager (docs/pm.md)"}})JSON",
+                              "application/json");
+                return;
+            }
+        }
         // the first backend until it is full, then the one with the fewest in flight;
         // choosing and reserving are one step, or a burst of requests all read "empty"
         std::shared_ptr<InFlight> held;

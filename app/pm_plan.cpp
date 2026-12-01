@@ -861,6 +861,7 @@ Outcome execute(const Config& cfg, const json& plan_field, const std::string& ru
                         step.deliverable = t.deliverable;
                     else {
                         step.status = "failed";
+                        step.acceptance = -1;  // nothing was delivered, so nothing was accepted
                         step.reason = werr;
                         step.diagnostic = werr;
                     }
@@ -1003,7 +1004,10 @@ Outcome execute(const Config& cfg, const json& plan_field, const std::string& ru
         row["acceptance"] = {{"check", t.acceptance.check},
                              {"arg", t.acceptance.arg},
                              {"ok", step.acceptance == 1},
-                             {"checked", step.checked},
+                             // `checked` is false when no verdict was produced: a subtask that failed
+                             // before its acceptance ran (a refused worker, a command off the allowlist,
+                             // a failed write) did not have a check that then failed.
+                             {"checked", step.checked && step.acceptance >= 0},
                              {"detail", step.check_detail},
                              {"diagnostic", step.check_diagnostic}};
         if (!step.reason.empty()) row["reason"] = step.reason;

@@ -74,11 +74,11 @@ that otherwise get written as `test` with a hand-rolled command:
 
 | check | `arg` is | passes when |
 |---|---|---|
-| `test` | a command | it exits 0 |
+| `test` | a command | it exits 0. The command goes through the plan allowlist like a `tool` subtask's, because it is written by the planner too |
 | `file_exists` | a path | the path exists |
-| `file_parses` | a path | it parses as the format its extension names (`json`, `gguf`, `toml`, `patch`, …) |
-| `diff_applies` | a patch file | `git apply --check` accepts it against the tree |
-| `json_schema` | `path::schema` | the file validates against the schema |
+| `file_parses` | a path | it parses as the format its extension names: `json`/`jsonl`, `gguf` (magic and version), `toml`, `patch`/`diff` (the unified-diff shape), `md`/`txt`/`log` (non-empty UTF-8). An extension with no parser is a failure |
+| `diff_applies` | a patch file | `git apply --check` accepts it against the workdir |
+| `json_schema` | `path::schema` | the file validates against that schema, with the same validator the plan itself was checked by |
 
 ## The bounds, all of them
 

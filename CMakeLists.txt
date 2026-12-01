@@ -1922,6 +1922,12 @@ if(Python3_Interpreter_FOUND)
     # the row's own mutant: a fake fork and a fake gitlink in a scratch repo, so the content edit that made every
     # other row green is proved to make this one red, and the no-checkout case is proved to be 77 and not 0.
     add_test(NAME registry_content_fire COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/registry_content_test.py)
+    # engine#3702: the CONTENT axis above asks whether the registry still matches the PIN. This asks whether the
+    # pin still matches UPSTREAM: the accepted GGUF list against a committed snapshot of llama.cpp's LLM_ARCH_NAMES
+    # (registry/upstream-architectures.json), both directions, with registry/arch-drift-ack.json as the reviewed
+    # boundary. Offline; --refresh-upstream is the one network mode (docs/model-coverage.md).
+    add_python_test(arch_drift ${CMAKE_SOURCE_DIR}/tools/ci/arch_drift_check.py --check)
+    add_python_test(arch_drift_self ${CMAKE_SOURCE_DIR}/tools/ci/arch_drift_check.py --self-test)
     # engine#1745 review: pin() reads the INDEX (a staged bump) and refuses an UNMERGED index instead of returning the
     # merge base. Hermetic: a scratch git repo and a copy of the tool, git only, ~0.1 s.
     add_test(NAME registry_pin_index COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/registry_pin_index_test.py)

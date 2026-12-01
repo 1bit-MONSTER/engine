@@ -156,10 +156,10 @@ if [ "${1:-}" = "--self-test" ]; then
     tree=$(bash "$0" --list --tree-only 2>/dev/null | sed 's|^python3 ||')
     nfull=$(printf '%s\n' "$full" | grep -c .)
     ntree=$(printf '%s\n' "$tree" | grep -c .)
-    if [ "$nfull" = 22 ] && [ "$ntree" = 20 ]; then
+    if [ "$nfull" = 23 ] && [ "$ntree" = 21 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 22 / 20)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 23 / 21)"
         fails=$((fails + 1))
     fi
     if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 2 ] &&
@@ -274,6 +274,12 @@ checks=(
     # refs, and none asks CMake to read CMakeLists.txt the way CI's Configure step does. That step caught
     # it in 63s; this is the same read, run here.
     "tools/ci/cmake_configure_check.py --check"
+    # engine#3702: `registry/architectures.json`'s compiled list is the loader's whole vocabulary, and nothing
+    # compared it with upstream's LLM_ARCH_NAMES table -- a new family arrived only when a user downloaded one.
+    # Both directions are checked (upstream architecture we lack; accepted architecture upstream dropped), and
+    # registry/arch-drift-ack.json is the reviewed boundary: anything that drifts and is not explained there
+    # fails, and an entry that stops drifting fails too. Offline; --refresh-upstream is the only network mode.
+    "tools/ci/arch_drift_check.py --check"
     "tools/ci/registration_loss_check.py --check --base $base"
     "tools/ci/registry_loss_check.py --base $base"
     "tools/ci/branch_stale_check.py --base $base"

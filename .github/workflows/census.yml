@@ -61,6 +61,15 @@ jobs:
           set -euo pipefail
           python3 tools/registry_build.py
           python3 tools/registry_build.py --check-gaps
+          # engine#3702: move the upstream architecture sample forward and report the drift in this run. The
+          # snapshot is committed with the other registry files, so the PR that carries it is the one whose
+          # pre-PR row says "clover_moe is upstream and not accepted" -- a new family cannot arrive quietly.
+          # Written as a warning, not a failure, for the reason the counters check is: a check may not cost the
+          # thing it checks, and the day's census must still publish.
+          if python3 tools/ci/arch_drift_check.py --refresh-upstream &&
+             ! python3 tools/ci/arch_drift_check.py --check --strict > census-arch-drift.txt 2>&1; then
+            echo "::warning::architecture drift against upstream (see census-arch-drift.txt)"
+          fi
           python3 tools/census.py | tee census.txt
           # engine#2850: two of the snapshot's counters are a function of the TREE, not of the sweep --
           # declined_architectures (significant.json `watch: report` classes with no backends) and declined_models (the

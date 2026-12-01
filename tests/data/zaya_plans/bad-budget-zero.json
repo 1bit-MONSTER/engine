@@ -1,0 +1,23 @@
+{
+  "why": "A zero cap is not a small budget, it is a subtask that can never finish; both caps are at least 1.",
+  "expect": "reject",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "code",
+        "goal": "Subtask number 1: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-1.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 0,
+          "seconds": 60
+        }
+      }
+    ]
+  }
+}

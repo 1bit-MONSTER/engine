@@ -1,0 +1,23 @@
+{
+  "why": "`compiles` is not one of the five checks an executor can run, so the acceptance predicate cannot be evaluated at all.",
+  "expect": "reject",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "code",
+        "goal": "Subtask number 1: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-1.log",
+        "acceptance": {
+          "check": "compiles",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      }
+    ]
+  }
+}

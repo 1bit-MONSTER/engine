@@ -1,0 +1,19 @@
+{
+  "why": "Without an acceptance predicate 'done' is the model's opinion, which is the one thing a decomposition exists to remove.",
+  "expect": "reject",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "code",
+        "goal": "Subtask number 1: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-1.log",
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      }
+    ]
+  }
+}

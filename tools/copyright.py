@@ -52,6 +52,9 @@ LINE_STYLES = [
     # engine#2819: an awk program is a '#'-comment script like a shell one; without this the check refuses to check it
     # ("no comment style known") and fails the build for a file whose notice is already correct.
     (("*.awk",), "#"),
+    # config/zaya-plan.gbnf and its siblings: a GBNF grammar comments with '#', and the format's own parser skips
+    # those lines, so the notice can sit at the top of the grammar without changing what it accepts.
+    (("*.gbnf",), "#"),
     (("*.py", "*.sh", "*.yml", "*.yaml", "*.cff", "*.cmake", "*.cmake.in", "CMakeLists.txt", ".gitmodules",
       ".gitignore", ".gitattributes", ".clang-format", "*.toml", "*.config", "*.fragment", "*.example",
       "*.service", "*.timer", "*.conf", "*.env", "lemonade-hrx", "packages-extra", "05onboard-data", "10lemonade", "zz-onboard-ports", "20onboard-ssh",
@@ -105,6 +108,10 @@ LINE_STYLES = [
 BLOCK_STYLES = [(("*.md", "*.html", "*.svg"), ("<!--", "-->")), (("*.css", "*.js"), ("/*", "*/"))]
 
 EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "patches/*", "LICENSE", "NOTICE", "LICENSE-BINARY", "NOTICE-BINARY", "*.gguf", "tests/golden/*.bin", "tests/golden/*/*.bin", "tests/golden/*/*.f32", "*.json", "*.tsv", "tests/golden/*/tokens.txt", "*.embed", "*/Cargo.lock", "*.png", "*.ico",
+          # engine#1313's neighbour: a JSONL cases file is one JSON object per line and JSON has no comment
+          # syntax, so a notice line would BE a case (`tests/laya_pm_route_cases.jsonl`). Same reason `*.json`
+          # is exempt, one line at a time.
+          "*.jsonl",
           # engine#315 evidence artefacts that cannot carry a comment: diffs must stay byte-applicable
           # and data files have no comment syntax. Matches the existing "patches/*" exemption.
           "*.patch", "*.csv", "*.cfg",

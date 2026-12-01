@@ -1,0 +1,28 @@
+{
+ "about": "Model table for the project-manager agent (docs/laya-models-pm.md; the format is docs/laya-models.md, the agent is docs/pm.md, the plan contract is docs/zaya-plan.md). `1bit serve --laya-models config/laya-models-pm.json --laya` classifies every `model: auto` request into one of the PM's roster classes with Laya, and the class picks the model and the device. The classes are the `kind` values of a ZAYA plan (config/zaya-plan.schema.json, config/zaya-plan.gbnf), so one file is both the router's table and the roster the planner may name. Four classes, three backends: `plan` and `answer` are the same model doing two different jobs (the plan contract vs prose), `tool` is deterministic work that needs no model at all and shares the PM's row only because this format has no null row. Model paths are this box's (strixhalo, 2026-11-30); copy the file and change them for another deployment - `1bit serve` refuses a path it cannot find, by name.",
+ "question": {
+  "instructions": "Which kind of work is this step of the project-manager agent?",
+  "classes": {
+   "code": "change a program: write, refactor, debug, review or explain source code, write a script, fix a failing test, or produce a patch",
+   "plan": "decide and sequence the work itself: split a task into steps, compare two approaches, weigh a trade-off, design an interface or an order of work; nothing is produced but the decision",
+   "tool": "deterministic work that no model is needed for: run the tests or a build, read a file, count or compute a number, apply a patch, start a command",
+   "answer": "explain or recommend from what is already known: a short factual or conceptual answer, a summary of what was found, a reason for a choice; no new source text has to be read",
+   "retrieve": "find something inside a long text that is already at hand (a log, a document, a diff, a transcript): locate the passage or the call site and quote it, so that another step can use it"
+  }
+ },
+ "default": "answer",
+ "min_confidence": 0.0,
+ "classes": {
+  "code": {"model": "/data/models/qwen3-coder-30b-a3b/Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf",
+           "device": "hrx", "alias": "Qwen3-Coder-30B-A3B-HRX",
+           "args": ["--ctx-size", "32768"]},
+  "plan": {"model": "/data/dev/cl-hf/z3660/ZAYA1-8B-ZQ8L0b.gguf", "device": "hrx",
+           "alias": "ZAYA1-8B-PM", "args": ["--ctx-size", "32768"]},
+  "tool": {"model": "/data/dev/cl-hf/z3660/ZAYA1-8B-ZQ8L0b.gguf", "device": "hrx",
+           "alias": "ZAYA1-8B-PM", "args": ["--ctx-size", "32768"]},
+  "answer": {"model": "/data/dev/cl-hf/z3660/ZAYA1-8B-ZQ8L0b.gguf", "device": "hrx",
+             "alias": "ZAYA1-8B-PM", "args": ["--ctx-size", "32768"]},
+  "retrieve": {"model": "/data/dev/cl-loom/q27out/qwen38-27b-nvfp4-rot128.gguf", "device": "hrx",
+               "alias": "Qwen3.8-27B-NVFP4-HRX", "args": ["--ctx-size", "65536"]}
+ }
+}

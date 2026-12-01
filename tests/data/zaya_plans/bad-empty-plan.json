@@ -1,0 +1,7 @@
+{
+  "why": "An empty plan is a refusal wearing a plan's shape: there is nothing to execute and nothing to check.",
+  "expect": "reject",
+  "plan": {
+    "plan": []
+  }
+}

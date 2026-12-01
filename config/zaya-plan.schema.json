@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://1bit.dev/schema/zaya-plan.json",
+  "title": "A ZAYA plan for the project-manager agent",
+  "description": "The one object ZAYA is allowed to answer with when it decomposes work (docs/zaya-plan.md). config/zaya-plan.gbnf is the same contract as a GBNF grammar, which is what makes the answer parseable rather than merely checked: the grammar is stricter than this schema (it also fixes the key order, bounds each string at 400 units, and refuses whitespace runs over 16 bytes), so everything the grammar accepts validates here. `kind` is the roster of config/laya-models-pm.json, so a subtask can only name a class the router can also route to. String maxLength is 2400 because 400 units of the grammar's `text` are at most 6 JSON characters each (one escape is 2 to 6).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plan"],
+  "properties": {
+    "plan": {
+      "description": "1 to 8 subtasks, in execution order; a plan longer than that is a sign the goal was not decomposed.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "goal", "inputs", "deliverable", "acceptance", "budget"],
+        "properties": {
+          "id": {
+            "description": "The subtask's name; a later subtask names an earlier one by this id in `inputs`. Unique within a plan, which this schema cannot express and the executor checks.",
+            "type": "string",
+            "enum": ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"]
+          },
+          "kind": {
+            "description": "The roster class that executes it: code -> the coder model, plan -> the PM itself, tool -> the deterministic executor and no model at all, answer -> the PM in prose, retrieve -> the long-text reader.",
+            "type": "string",
+            "enum": ["code", "plan", "tool", "answer", "retrieve"]
+          },
+          "goal": {
+            "description": "What this subtask is for, as one instruction to the executor: it must stand on its own, because the executor gets nothing else.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2400
+          },
+          "inputs": {
+            "description": "What the executor starts from: paths, or the ids of earlier subtasks whose deliverable it needs. Empty when the goal is self-contained.",
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2400
+            }
+          },
+          "deliverable": {
+            "description": "What the subtask leaves behind, as a path or a named artefact the next step and the acceptance check can find.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2400
+          },
+          "acceptance": {
+            "description": "The machine-checkable predicate that decides whether this subtask is done: a check kind the executor knows, and its argument.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["check", "arg"],
+            "properties": {
+              "check": {
+                "description": "test: `arg` is a command whose exit status is the verdict. file_exists: a path that must exist. file_parses: a path that must parse as the format its extension names. diff_applies: a patch that must apply to the tree. json_schema: a JSON file that must validate against the schema at `arg` (written `path::schema`).",
+                "type": "string",
+                "enum": ["test", "file_exists", "file_parses", "diff_applies", "json_schema"]
+              },
+              "arg": {
+                "description": "The check's argument, in the form its kind names.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2400
+              }
+            }
+          },
+          "budget": {
+            "description": "Both caps; the executor stops at whichever binds first, and a subtask that hits one is a failure of the plan, not a partial success.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tokens", "seconds"],
+            "properties": {
+              "tokens": {
+                "description": "Output-token cap for the model that runs this subtask. A `tool` subtask runs no model, so its cap is nominal: 1, the smallest honest value.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999
+              },
+              "seconds": {
+                "description": "Wall-clock cap for the subtask, in seconds.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

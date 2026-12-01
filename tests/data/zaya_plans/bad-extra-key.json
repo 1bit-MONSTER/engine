@@ -1,0 +1,24 @@
+{
+  "why": "An extra key is not harmless: every object in the contract is closed, so an executor that reads `owner` and one that ignores it would disagree about the same plan.",
+  "expect": "reject",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "code",
+        "goal": "Subtask number 1: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-1.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        },
+        "owner": "gpu-box"
+      }
+    ]
+  }
+}

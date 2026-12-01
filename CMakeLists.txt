@@ -1725,7 +1725,21 @@ target_link_libraries(laya_encoder_test PRIVATE onebit_laya)
 add_test(NAME laya_encoder COMMAND laya_encoder_test)
 add_executable(laya_models_test tests/laya_models_test.cpp)
 target_link_libraries(laya_models_test PRIVATE onebit_laya)
-add_test(NAME laya_models COMMAND laya_models_test ${CMAKE_SOURCE_DIR}/config/laya-models-game.json)
+# Two shipped tables: the game agent's (engine#1313) and the project manager's roster (docs/laya-models-pm.md),
+# plus the PM's labelled cases - so the table, and the cases that measure it, are parsed in every configure.
+add_test(NAME laya_models COMMAND laya_models_test ${CMAKE_SOURCE_DIR}/config/laya-models-game.json
+         ${CMAKE_SOURCE_DIR}/config/laya-models-pm.json ${CMAKE_SOURCE_DIR}/tests/laya_pm_route_cases.jsonl)
+# The ZAYA planner contract (docs/zaya-plan.md): the shipped JSON Schema, the GBNF that makes the answer
+# parseable (app/npu_grammar.h, the engine's own parser), the case corpus under tests/data/zaya_plans/, and
+# the roster whose classes the schema's `kind` enum has to name. A header-only grammar and a schema -- no
+# checkpoint, no device, no tokenizer -- so the row runs in every configure.
+add_executable(zaya_plan_test tests/zaya_plan_test.cpp)
+target_include_directories(zaya_plan_test PRIVATE app)
+target_link_libraries(zaya_plan_test PRIVATE onebit_laya nlohmann_json::nlohmann_json)
+add_test(NAME zaya_plan COMMAND zaya_plan_test
+         ${CMAKE_SOURCE_DIR}/config/zaya-plan.schema.json ${CMAKE_SOURCE_DIR}/config/zaya-plan.gbnf
+         ${CMAKE_SOURCE_DIR}/tests/data/zaya_plans ${CMAKE_SOURCE_DIR}/config/laya-models-pm.json)
+add_dependencies(onebit zaya_plan_test)
 # The decision record itself (app/route_log.h): the classified state a decision keeps, so a
 # /v1/route/decisions log can become `--eval` cases and fine-tune data (engine#1313, docs/laya-models.md
 # "Measuring and fine-tuning the router").  Header only: no checkpoint, no device.
@@ -1821,10 +1835,14 @@ endif()
 # `--pm-router laya` end to end without a GPU: the same classifier decides the class of two
 # labelled requests and the engine's table decides whether the PM delegates (docs/pm.md).
 add_test(NAME pm_laya_route COMMAND ${_laya_guard} ${CMAKE_SOURCE_DIR}/tests/pm_laya_route.sh $<TARGET_FILE:onebit> ${ONEBIT_LAYA_ROUTE_MODEL})
+# The PM's roster measured on its own labelled cases (docs/laya-models-pm.md): the same `--eval` path
+# serve takes, with a floor under it, so a class wording change that costs the table three cases is red
+# and one that costs a case is not. Needs the checkpoint, so it skips like the rows above without one.
+add_test(NAME laya_models_pm COMMAND ${_laya_guard} ${CMAKE_SOURCE_DIR}/tests/laya_models_pm.sh $<TARGET_FILE:onebit> ${ONEBIT_LAYA_ROUTE_MODEL})
 
 # engine#3161: no checkpoint (the default) -> 77 with the scripts' own reason, never a green pass. A path that is
 # given and wrong exits 2 from the scripts, which ctest reports as a failure, not a skip.
-foreach(_laya_row laya_route_e2e laya_models_e2e laya_eval_e2e laya_route_serve laya_checkpoint pm_laya_route)
+foreach(_laya_row laya_route_e2e laya_models_e2e laya_eval_e2e laya_route_serve laya_checkpoint pm_laya_route laya_models_pm)
     set_tests_properties(${_laya_row} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
 

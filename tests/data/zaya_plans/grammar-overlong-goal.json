@@ -1,0 +1,23 @@
+{
+  "why": "401 characters in `goal`: inside the schema's 2400-character limit, outside the grammar's 400-unit bound. The grammar is the tighter of the two, so this is the case that shows which one the model actually runs under.",
+  "expect": "reject-grammar-only",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "code",
+        "goal": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "inputs": [],
+        "deliverable": "build/step-1.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      }
+    ]
+  }
+}

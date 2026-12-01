@@ -1,0 +1,23 @@
+{
+  "why": "`edit` is not a roster class: the executor would have no model to send it to and no way to run it.",
+  "expect": "reject",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "edit",
+        "goal": "Subtask number 1: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-1.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "why": "`t1` is outside s1..s8, so a later subtask that names it in `inputs` would resolve against nothing.",
+  "expect": "reject",
+  "plan": {
+    "plan": [
+      {
+        "id": "t1",
+        "kind": "code",
+        "goal": "Subtask number 1: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-1.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      }
+    ]
+  }
+}

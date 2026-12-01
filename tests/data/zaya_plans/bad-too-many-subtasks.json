@@ -1,0 +1,143 @@
+{
+  "why": "Nine subtasks: past eight the plan is a transcript, not a decomposition, and the grammar has no way to say it.",
+  "expect": "reject",
+  "plan": {
+    "plan": [
+      {
+        "id": "s1",
+        "kind": "code",
+        "goal": "Subtask number 1: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-1.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      },
+      {
+        "id": "s2",
+        "kind": "code",
+        "goal": "Subtask number 2: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-2.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      },
+      {
+        "id": "s3",
+        "kind": "code",
+        "goal": "Subtask number 3: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-3.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      },
+      {
+        "id": "s4",
+        "kind": "code",
+        "goal": "Subtask number 4: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-4.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      },
+      {
+        "id": "s5",
+        "kind": "code",
+        "goal": "Subtask number 5: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-5.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      },
+      {
+        "id": "s6",
+        "kind": "code",
+        "goal": "Subtask number 6: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-6.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      },
+      {
+        "id": "s7",
+        "kind": "code",
+        "goal": "Subtask number 7: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-7.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      },
+      {
+        "id": "s8",
+        "kind": "code",
+        "goal": "Subtask number 8: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-8.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      },
+      {
+        "id": "s9",
+        "kind": "code",
+        "goal": "Subtask number 9: change one thing and say what changed.",
+        "inputs": [],
+        "deliverable": "build/step-9.log",
+        "acceptance": {
+          "check": "test",
+          "arg": "true"
+        },
+        "budget": {
+          "tokens": 1000,
+          "seconds": 60
+        }
+      }
+    ]
+  }
+}

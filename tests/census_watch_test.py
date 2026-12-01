@@ -172,11 +172,65 @@ rc, res = rc_of([model("z/nano", "NimbusMindForCausalLM", library="pytorch"),
 check("a non-Transformers one-off does not hide a native arrival",
       rc == 1 and res["remote_code"] == ["NimbusMindForCausalLM"])
 rc, res = rc_of([model("z/nano", "NimbusMindForCausalLM")])
-check("an unknown library is not treated as custom", rc == 1 and res["remote_code"] == [])
+check("a model with no library_name at all is not treated as custom", rc == 1 and res["remote_code"] == [])
 rc, res = rc_of([model("z/nano", "NimbusMindForCausalLM", library="pytorch", tags=["transformers"])])
 check("a pytorch library with the transformers tag still alerts", rc == 1 and res["remote_code"] == [])
 rc, res = rc_of([model("z/nano", "Qwen3_5MVLAAbsorbedForCausalLM", library="mlx")])
 check("a reviewed class alerts even when not Transformers", rc == 1)
+
+# 4c-bis. engine#3711: `library_name` is judged by RULE, not by a list of names somebody has
+#     already seen. The record is MethodWhite/materia-v2-1b's listing row of 2026-11-29: class
+#     MateriaV2Fast, `library_name: materia`, its own modeling_materia.py and load_model.py, no
+#     auto_map, 0 downloads, one uploader. It is the same one-off shape as the `pytorch` row
+#     above, and it alerted as `!! UNCOVERED (new class)` only because `materia` was unlisted.
+def materia(mid="MethodWhite/materia-v2-1b"):
+    m = model(mid, "MateriaV2Fast", library="materia")
+    m["siblings"] = [{"rfilename": f} for f in
+                     ("config.json", "modeling_materia.py", "load_model.py", "model.safetensors")]
+    return m
+
+
+rc, text = text_of([materia()])
+check("unknown library_name (materia) -> exit 0, reported as REMOTE-CODE",
+      rc == 0 and "REMOTE-CODE MateriaV2Fast" in text and "UNCOVERED" not in text)
+rc, res = rc_of([materia()])
+check("...and it is grouped as remote_code, not counted native",
+      res["remote_code"] == ["MateriaV2Fast"] and res[cw.UNCOVERED] == ["MethodWhite/materia-v2-1b"])
+# the one-off is only quiet below the spread: three uploaders is demand again, rule or list
+rc, res = rc_of([materia(f"m{i}/materia") for i in range(cw.REMOTE_CODE_SPREAD)])
+check("unknown library_name from REMOTE_CODE_SPREAD uploaders -> exit 1",
+      rc == 1 and res["remote_code"] == [])
+# a rule on library_name must not hide the neighbour: a native class still alerts beside it
+rc, res = rc_of([materia(), model("n/other", "NimbusMindForCausalLM")])
+check("an unknown-library one-off does not hide a native arrival",
+      rc == 1 and res["remote_code"] == ["MateriaV2Fast"])
+# the legitimate exceptions: a library that publishes library_name and still hands the model to
+# Transformers classifies as ordinary, so its class alerts like any Transformers class. Asserted
+# for EVERY member, so adding a name to that list is a deliberate, visible act.
+for _lib in sorted(cw.TRANSFORMERS_COMPATIBLE_LIBRARIES):
+    rc, res = rc_of([model(f"c/{_lib}", "NimbusMindForCausalLM", library=_lib)])
+    check(f"compatible alias {_lib!r} -> ordinary, so its new class alerts",
+          rc == 1 and res["remote_code"] == [] and res[cw.UNCOVERED] == [f"c/{_lib}"])
+# THE regression that matters: a class Transformers really has is uploaded as
+# `library_name: transformers` with the tag, and it must still alert. A rule that keyed on
+# "has a library_name" instead of "is not Transformers" would turn the whole census green here.
+rc, text = text_of([model("new/real", "NimbusMindForCausalLM",
+                          library="transformers", tags=["transformers", "text-generation"])])
+check("a true uncovered Transformers class still ALERTS",
+      rc == 1 and "!! UNCOVERED NimbusMindForCausalLM (new class)" in text)
+rc, res = rc_of([model("new/real", "NimbusMindForCausalLM", library="transformers")])
+check("...and it is never filed as remote code, even without the tag",
+      rc == 1 and res["remote_code"] == [])
+# every name the old frozenset carried keeps its behaviour: still a one-off. The two lists must
+# stay disjoint -- a name in both would make the rule depend on set iteration order nobody reads.
+_old = cw.KNOWN_NON_TRANSFORMERS_LIBRARIES
+check(f"the old list is preserved with all {len(_old)} names", len(_old) == 15)
+check("...and shares no name with the compatible aliases",
+      not (_old & cw.TRANSFORMERS_COMPATIBLE_LIBRARIES))
+for _lib in sorted(_old):
+    rc, res = rc_of([model(f"k/{_lib}", "GPT", library=_lib)])
+    check(f"known non-Transformers library {_lib!r} is still a one-off (exit 0)",
+          rc == 0 and res["remote_code"] == ["GPT"])
 
 # 4d. engine#1922: a repo with no library at all that ships its own modeling_*.py. The record is
 #     Climb-Ai/Climb-1-Toki's listing row of 2026-11-10 (the fields this watcher reads): class

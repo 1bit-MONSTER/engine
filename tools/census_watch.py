@@ -52,7 +52,8 @@ must never be printed as "nothing new" — but when an alert is also present the
 `!! FLM WATCH FAILED` for the log grep.
 
 A class whose models all load through custom modeling code (`auto_map` in the config, a
-runtime library that is not Transformers, or a repo with no library at all that ships its own
+`library_name` that is not Transformers itself — any name outside the short compatible-alias
+list, recognised or not (engine#3711), or a repo with no library at all that ships its own
 `modeling_*.py`; in each case Transformers itself has no implementation of the class) and
 that fewer than REMOTE_CODE_SPREAD uploaders publish is reported but does not alert: research one-offs like that arrive every day and are not something a backend
 could map. Once REMOTE_CODE_SPREAD uploaders use it, or it is a reviewed class
@@ -194,9 +195,42 @@ DERIVATIVE_TAGS = ("gguf", "lora", "peft")
 # its `architectures[0]` is the same kind of unmappable one-off as an `auto_map` class.
 # engine#296: Ihatetomatoes/nanoBeard-sloop-14M is `library_name: pytorch`, declares
 # `model_type: nanobeard-gpt` and `architectures: ["GPT"]`, and no backend has a "GPT" arch.
-NON_TRANSFORMERS_LIBRARIES = frozenset((
-    "pytorch", "onnx", "onnxruntime-genai", "mlx", "mlx-serve", "litert-lm", "llama.cpp",
-    "mlc-llm", "tensorflow", "tf-keras", "keras", "jax", "flax", "openvino", "coreml",
+#
+# engine#3711: this frozenset no longer decides anything -- is_remote_code() keys on a RULE
+# (any `library_name` that is not Transformers is remote-code-like), because a list can only
+# recognise the names somebody already met. On 2026-11-29 `MethodWhite/materia-v2-1b`
+# (`library_name: materia`, its own `modeling_materia.py`, 0 downloads) alerted as
+# `!! UNCOVERED (new class)` for exactly that: `materia` was not listed. The names stay here,
+# with the reasoning each one carried, so the evidence behind the old behaviour is not lost
+# with the list; they are NOT a decision input and adding a name here does not quiet a library
+# (only TRANSFORMERS_COMPATIBLE_LIBRARIES does). tests/census_watch_test.py pins that every
+# name still classifies as a one-off.
+KNOWN_NON_TRANSFORMERS_LIBRARIES = frozenset((
+    "pytorch",                    # engine#296: a raw state_dict, no config-driven class
+    "onnx", "onnxruntime-genai",  # an exported graph, run by ONNX Runtime / GenAI
+    "mlx", "mlx-serve",           # MLX-format weights, run by mlx / mlx_lm
+    "litert-lm", "llama.cpp",     # runtime-specific packs (LiteRT-LM, a GGUF-only repo)
+    "mlc-llm",                    # MLC's compiled library, not a Transformers class
+    "tensorflow", "tf-keras", "keras", "jax", "flax",  # another framework wrote the weights
+    "openvino", "coreml",         # IR / mlpackage exports of another model
+))
+
+# Libraries that publish a `library_name` yet still hand the model to Transformers: the
+# legitimate exceptions to the rule in is_remote_code(), named so each one can be argued about
+# instead of being implied by silence. Everything outside this set -- including a library name
+# nobody has seen before -- is remote code.
+TRANSFORMERS_COMPATIBLE_LIBRARIES = frozenset((
+    "transformers",               # the library itself; the Hub's default for a Transformers repo
+    "sentence-transformers",      # a pooling head over a Transformers model's own config/classes
+    "text-embeddings-inference",  # a serving wrapper; the repo it points at is a Transformers model
+    "peft",                       # LoRA/adapter over a Transformers base (also DERIVATIVE_TAGS)
+    "adapter-transformers",       # the Transformers fork: same config, same classes
+    "diffusers",                  # a pipeline config has no `architectures`, so this only keeps an
+                                  # architectures-bearing one as loud as it was
+    "vllm",                       # a serving engine, not a loader: the common case is a plain
+                                  # Transformers checkpoint uploaded through vLLM, and treating it
+                                  # as remote code would silence every new class uploaded that way
+                                  # (docs/arch-gaps.md, the LoopedQwen3_5Moe review, engine#3701)
 ))
 
 # A repo's own modeling code, by the name Transformers gives such files (`modeling_<name>.py`),
@@ -289,23 +323,34 @@ def model_type_family(model, archs):
 
 
 def is_remote_code(model):
-    """True when Transformers has no implementation: `auto_map`, or not a Transformers model.
+    """True when Transformers has no implementation: `auto_map`, or a non-Transformers loader.
 
-    A raw checkpoint through a non-Transformers library carries an architecture class no
-    backend can map (the library's own code runs it), exactly like an `auto_map` model.
+    engine#3711: `library_name` is a RULE, not a list. Any name outside
+    TRANSFORMERS_COMPATIBLE_LIBRARIES -- including one nobody has seen before -- says the repo
+    is loaded by that library's own code, so `architectures[0]` is no backend's class, exactly
+    like an `auto_map` model (engine#296's `pytorch` nanoGPT used to be the only shape of it
+    the watcher knew). Unknown is therefore remote-code-like: the safe direction, because a
+    class Transformers really has arrives as `library_name: transformers` (with the
+    `transformers` tag) and still alerts, while `MethodWhite/materia-v2-1b` -- `library_name:
+    materia`, its own `modeling_materia.py`, 0 downloads -- alerted as a new class only because
+    `materia` was missing from the old list.
     A missing `library_name` is unknown, not custom, so it alerts - unless the repo ships its
     own `modeling_*.py` and nothing calls it a Transformers model: then the class is whatever
     that file defines, and without `auto_map` Transformers cannot even be told to load it.
     The Hub puts `library_name: transformers` and the `transformers` tag on a repo it can
-    load with the library, so a new class Transformers really has keeps alerting.
+    load with the library, so a new class Transformers really has keeps alerting; the tag is
+    also what keeps a compatible alias loud once a class of its own shows up.
     """
     cfg = model.get("config") or {}
     if cfg.get("auto_map"):
         return True
     transformers = "transformers" in (model.get("tags") or [])
-    if model.get("library_name") in NON_TRANSFORMERS_LIBRARIES:
+    library = model.get("library_name") or ""
+    if library:
+        if library in TRANSFORMERS_COMPATIBLE_LIBRARIES:
+            return False
         return not transformers
-    if not model.get("library_name") and not transformers:
+    if not transformers:
         return any(_OWN_MODELING.match((sib or {}).get("rfilename") or "")
                    for sib in model.get("siblings") or ())
     return False

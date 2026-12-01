@@ -156,10 +156,10 @@ if [ "${1:-}" = "--self-test" ]; then
     tree=$(bash "$0" --list --tree-only 2>/dev/null | sed 's|^python3 ||')
     nfull=$(printf '%s\n' "$full" | grep -c .)
     ntree=$(printf '%s\n' "$tree" | grep -c .)
-    if [ "$nfull" = 22 ] && [ "$ntree" = 20 ]; then
+    if [ "$nfull" = 23 ] && [ "$ntree" = 21 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 22 / 20)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 23 / 21)"
         fails=$((fails + 1))
     fi
     if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 2 ] &&
@@ -269,6 +269,13 @@ checks=(
     # today and a hard row would red every lane's run for it. It prints the map and answers 2 (cannot tell) on a box
     # without the card trees, which is CI's normal state.
     "tools/ci/loom_coverage_check.py --check --advisory"
+    # Lemonade's catalogue advertises models ON OUR STACK (`loom`, `llamacpp-hrx`), and a Discord complaint is how a
+    # catalogue entry we cannot load reached us. `--check` reads two committed files -- the resolved snapshot and the
+    # recorded baseline -- and nothing else, so it runs on every lane: a refresh that lands an entry whose
+    # `general.architecture` our llama.cpp does not build reds HERE, in the PR that lands it. 2 (cannot tell) when the
+    # snapshot or the baseline is missing, never green. Refreshing is the scheduled job `lemonade-coverage.yml`, not
+    # this row.
+    "tools/lemonade_coverage.py --check"
     # engine#2445: the tree must CONFIGURE, not just parse as text. A rebase resolution left one line
     # ending `…_test.py)ms)` and every check above stayed green -- they read files, run Python and diff
     # refs, and none asks CMake to read CMakeLists.txt the way CI's Configure step does. That step caught

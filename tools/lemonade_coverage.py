@@ -1,0 +1,1165 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""lemonade_coverage.py -- which Lemonade catalogue entries our engine can actually load.
+
+Lemonade's catalogue (`lemonade-sdk/lemonade`, `src/cpp/resources/server_models.json`) advertises
+models on our stack: `loom` (a Loom card), `llamacpp-hrx` (a GGUF we serve) and `llamacpp` (a GGUF
+Lemonade serves itself). Whether one of those loads is decided by ONE fact in the file's header,
+`general.architecture`: `app/serve.cpp` refuses an architecture outside
+`registry/architectures.json` (`gguf_architectures.hrx`) with
+
+    <file>: architecture <arch> is not in the engine's llama.cpp (registry/architectures.json)
+
+so the only honest coverage answer is read from the GGUF the entry resolves to, not from its name.
+
+How an entry resolves to a file:
+
+  llamacpp-hrx / llamacpp   `checkpoint` is `repo:file.gguf` (or `repo:QUANT`, a quant tag). The repo
+                            is listed and the named file (or the first/sole .gguf) is used.
+  loom                      `checkpoint` is a Loom CARD (`loom-fun/<owner>-<model>-loom`), which carries
+                            no GGUF of its own: `model.json` names `parameter/<file>.gguf` with
+                            `origin: @checkpoint/<file>.gguf`, and `origins.checkpoint` names the HF
+                            repository and revision. That file is the one the card binds. The drafter
+                            (`@drafter/...`, an MTP/DFlash head) and `mmproj-*.gguf` are never picked:
+                            they are not the text model.
+
+The header is read with an HTTP Range GET -- the key/value block, which starts at byte 24 and holds
+`general.architecture` as (almost always) the first key. No model is downloaded; the request starts at
+64 KiB and grows only if the KV block is larger. A `--tensors` pass (implied for a 1/2-bit file name)
+reads far enough to count tensor types, because a Q1_0 checkpoint on a Q1_0 engine fails on the QUANT,
+not the architecture, and that difference decides whose bug it is.
+
+Classification (one of five, never a guess):
+
+  supported           general.architecture is in registry/architectures.json gguf_architectures.hrx
+  arch-not-accepted   it is not -- the arch is named
+  no-gguf             the repo contains no file the entry can use; the report says what it DOES hold
+  non-text            the recipe does not serve a GGUF at all (whispercpp, sd-cpp, kokoro, ...)
+  fetch-failed        the listing/header could not be read -- the HTTP code is named
+
+Usage:
+
+  lemonade_coverage.py --refresh [--write-baseline]   # network: pin the catalogue, resolve every entry,
+                                                      # write registry/lemonade-catalogue.json (+ baseline)
+  lemonade_coverage.py --check [--offline]            # offline against the committed snapshot: rc 1 on a
+                                                      # regression or a NEW entry we cannot load, 0 clean,
+                                                      # 2 cannot tell (a file is missing/unreadable)
+  lemonade_coverage.py [--models-file F] [--json] [--recipe R ...] [--only SUBSTR ...]
+  lemonade_coverage.py --self-test                    # hermetic arms; no network, no repository reads
+
+`--check` reads two committed files and nothing else, which is why it is a pre-PR row: a catalogue
+refresh that lands an entry we cannot load is a red line in the PR that lands it, not a Discord message
+three weeks later. `--refresh` is the scheduled job (`.github/workflows/lemonade-coverage.yml`) and the
+documented command; it is the only mode that needs the network.
+
+Cached under `.cache/lemonade-coverage/` in the repository (never /tmp): API bodies, parsed headers and
+the catalogue. Nothing binary-sized is kept -- a header is stored as {arch, file_type, tensor_types}.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import re
+import struct
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SNAPSHOT = ROOT / "registry" / "lemonade-catalogue.json"
+BASELINE = ROOT / "registry" / "lemonade-coverage.json"
+REGISTRY = ROOT / "registry" / "architectures.json"
+CACHE = ROOT / ".cache" / "lemonade-coverage"
+
+GH_API = "https://api.github.com"
+HF_API = "https://huggingface.co/api/models"
+HF_RESOLVE = "https://huggingface.co"
+CATALOGUE_REPO = "lemonade-sdk/lemonade"
+CATALOGUE_PATH = "src/cpp/resources/server_models.json"
+
+# Recipes whose serving path hands a GGUF to llama.cpp. Everything else (whispercpp, sd-cpp, kokoro,
+# ryzenai-llm, vllm, ...) is a different loader and is reported non-text rather than guessed at.
+GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom")
+
+STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
+
+# A 1/2-bit checkpoint's failure mode is the quant, not the arch (issue: Bonsai Q1_0). The tensor pass
+# is implied by these names so the report cannot say `supported` for a file whose tensors we cannot read.
+LOW_BIT = re.compile(r"(?<![A-Za-z0-9])(Q1|Q2|IQ1|TQ1|TQ2|PTQ1|PQ2|MXFP4|NVFP4)(?![A-Za-z0-9])", re.I)
+
+# GGUF value types: everything but string (8) and array (9) is a fixed width.
+_SCALAR = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+# Header windows tried in order. `general.architecture` is the first key in practice, so 64 KiB answers
+# the classification; the larger windows exist for the KV block of a file that carries a tokenizer's
+# metadata (Bonsai 8B: 5.9 MB) and for the tensor-type scan.
+WINDOWS = (1 << 16, 1 << 20, 8 << 20, 32 << 20)
+
+
+class FetchError(Exception):
+    def __init__(self, url, code, detail):
+        super().__init__(f"{code}: {detail}" if code else detail)
+        self.url = url
+        self.code = code
+        self.detail = detail
+
+    def why(self):
+        return f"HTTP {self.code}" if self.code else self.detail
+
+
+class Truncated(Exception):
+    """The buffer ends inside the structure being parsed: ask for a bigger window."""
+
+
+# ---------------------------------------------------------------------------------------------------
+# GGUF header (v2/v3, little endian; v1 for old files)
+
+def _u32(b, o):
+    if o + 4 > len(b):
+        raise Truncated(o)
+    return struct.unpack_from("<I", b, o)[0], o + 4
+
+
+def _u64(b, o):
+    if o + 8 > len(b):
+        raise Truncated(o)
+    return struct.unpack_from("<Q", b, o)[0], o + 8
+
+
+def _bytes(b, o, n):
+    if o + n > len(b):
+        raise Truncated(o)
+    return b[o:o + n], o + n
+
+
+def _string(b, o):
+    n, o = _u64(b, o)
+    if n > (1 << 24):
+        raise ValueError(f"string length {n} is not a GGUF key")
+    raw, o = _bytes(b, o, n)
+    return raw.decode("utf-8", "replace"), o
+
+
+def _skip(b, o, t):
+    if t == 8:                      # string
+        return _string(b, o)[1]
+    if t == 9:                      # array: element type, count, elements
+        at, o = _u32(b, o)
+        n, o = _u64(b, o)
+        if n > (1 << 26):
+            raise ValueError(f"array of {n} is not a GGUF value")
+        if at not in _SCALAR and at != 8:
+            raise ValueError(f"array element type {at}")
+        for _ in range(n):
+            o = _skip(b, o, at)
+        return o
+    if t not in _SCALAR:
+        raise ValueError(f"value type {t}")
+    return _bytes(b, o, _SCALAR[t])[1]
+
+
+def gguf_kv(buf):
+    """(kv, offset after the KV block) for a GGUF header window `buf`.
+
+    Only scalars and strings are materialised; arrays are walked and dropped. Raises Truncated when
+    the window ends inside the block, which is the caller's cue to fetch more.
+    """
+    if len(buf) < 8 or buf[:4] != b"GGUF":
+        raise ValueError("not a GGUF (magic %r)" % (buf[:4],))
+    version = struct.unpack_from("<I", buf, 4)[0]
+    if version == 1:
+        nt, o = _u32(buf, 8)
+        nkv, o = _u32(buf, o)
+    elif version in (2, 3):
+        nt, o = _u64(buf, 8)
+        nkv, o = _u64(buf, o)
+    else:
+        raise ValueError(f"GGUF version {version}")
+    if nkv > (1 << 20):
+        raise ValueError(f"{nkv} metadata keys")
+    kv = {}
+    truncated = False
+    for _ in range(nkv):
+        try:
+            k, o = _string(buf, o)
+            t, o = _u32(buf, o)
+            if t == 8:
+                v, o = _string(buf, o)
+            elif t == 9:
+                o = _skip(buf, o, t)
+                v = "<array>"
+            elif t == 4:
+                v, o = _u32(buf, o)
+            elif t == 5:
+                v, o = struct.unpack_from("<i", buf, o)[0], o + 4
+            elif t == 10:
+                v, o = _u64(buf, o)
+            elif t == 11:
+                v, o = struct.unpack_from("<q", buf, o)[0], o + 8
+            elif t in _SCALAR:
+                raw, o = _bytes(buf, o, _SCALAR[t])
+                v = raw[0] if len(raw) == 1 else raw.hex()
+            else:
+                raise ValueError(f"value type {t}")
+        except (Truncated, struct.error):
+            # The window ends inside the block. What was parsed before it is still true -- and
+            # `general.architecture` is the first key in every GGUF this tool reads.
+            truncated = True
+            o = None
+            break
+        kv[k] = v
+    return {"version": version, "tensors": nt, "kv_count": nkv, "kv": kv, "truncated": truncated}, o
+
+
+def gguf_tensor_types(buf, o, nt):
+    """Counter of tensor type ids, or None when the window does not reach the tensor table."""
+    if nt > (1 << 22):
+        raise ValueError(f"{nt} tensors")
+    types = {}
+    try:
+        for _ in range(nt):
+            _, o = _string(buf, o)
+            nd, o = _u32(buf, o)
+            if nd > 8:
+                raise ValueError(f"{nd} dimensions")
+            _, o = _bytes(buf, o, 8 * nd)
+            t, o = _u32(buf, o)
+            _, o = _bytes(buf, o, 8)
+            types[t] = types.get(t, 0) + 1
+    except Truncated:
+        return None
+    return {str(k): v for k, v in sorted(types.items())}
+
+
+# ---------------------------------------------------------------------------------------------------
+# The registry: which GGUF architectures our llama.cpp builds a model for
+
+def accepted_archs(path=REGISTRY):
+    d = json.loads(pathlib.Path(path).read_text())
+    hrx = set(d["gguf_architectures"]["hrx"])
+    gguf_of = {}
+    for cls, v in d["architectures"].items():
+        if "hrx" in (v.get("backends") or []):
+            gguf_of.setdefault(v["gguf"], []).append(cls)
+    return hrx, gguf_of
+
+
+# ---------------------------------------------------------------------------------------------------
+# Network with a cache under the repository
+
+class Fetcher:
+    """GET with an on-disk cache, a minimum interval between requests and no secret in any message.
+
+    Bodies go through `_store`; every request is recorded in `index.json` so `--check`/`--offline` can
+    report the HTTP code a failed entry got instead of an empty answer.
+    """
+
+    def __init__(self, cache=CACHE, offline=False, min_interval=0.25, timeout=45, verbose=False):
+        self.cache = pathlib.Path(cache)
+        self.offline = offline
+        self.min_interval = max(0.0, min_interval)
+        self.timeout = timeout
+        self.verbose = verbose
+        self._last = 0.0
+        self.hits = 0
+        self.misses = 0
+        self.index_path = self.cache / "index.json"
+        self.index = self._load_index()
+
+    def _load_index(self):
+        try:
+            return json.loads(self.index_path.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _save_index(self):
+        self.cache.mkdir(parents=True, exist_ok=True)
+        tmp = self.index_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.index, indent=1, sort_keys=True))
+        tmp.replace(self.index_path)
+
+    def _key(self, url):
+        return hashlib.sha1(url.encode()).hexdigest()
+
+    def _path(self, url):
+        return self.cache / "http" / (self._key(url) + ".body")
+
+    @staticmethod
+    def _ckey(url, headers):
+        """The cache key: the URL AND the Range. Keying on the URL alone made a 64 KiB probe stand in
+        for every larger window of the same file -- the header then read as truncated while the bytes
+        said otherwise (found on Bonsai-8B, whose KV block is 5.9 MB)."""
+        rng = (headers or {}).get("Range") or ""
+        return url + ("#range=" + rng if rng else "")
+
+    def _throttle(self):
+        if self.offline:
+            return
+        wait = self.min_interval - (time.monotonic() - self._last)
+        if wait > 0:
+            time.sleep(wait)
+        self._last = time.monotonic()
+
+    def _request(self, url, headers):
+        h = {"User-Agent": "engine-lemonade-coverage/1 (1bit-MONSTER/engine)"}
+        h.update(headers or {})
+        token = os.environ.get("HF_TOKEN")
+        if token and "huggingface.co" in url and "Authorization" not in h:
+            h["Authorization"] = "Bearer " + token  # never printed, never cached
+        req = urllib.request.Request(url, headers=h)
+        last = None
+        for attempt in range(3):
+            self._throttle()
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as f:
+                    return f.status, f.read()
+            except urllib.error.HTTPError as e:
+                body = b""
+                try:
+                    body = e.read()[:400]
+                except Exception:
+                    pass
+                if e.code in (429, 500, 502, 503, 504) and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    last = FetchError(url, e.code, body.decode("utf-8", "replace").strip()[:200])
+                    continue
+                raise FetchError(url, e.code, body.decode("utf-8", "replace").strip()[:200] or e.reason)
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                last = FetchError(url, None, f"{type(e).__name__}: {getattr(e, 'reason', e)}")
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise last
+        raise last
+
+    def get(self, url, headers=None, refresh=False):
+        """(status, bytes). On a cache hit neither the network nor the throttle is touched."""
+        ck = self._ckey(url, headers)
+        p = self._path(ck)
+        meta = self.index.get(ck)
+        if p.exists() and meta and not refresh:
+            self.hits += 1
+            return meta.get("status", 200), p.read_bytes()
+        if self.offline:
+            self.misses += 1
+            raise FetchError(url, None, "not in the cache (--offline)")
+        status, body = self._request(url, headers)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(body)
+        self.index[ck] = {"status": status, "bytes": len(body), "at": int(time.time()),
+                          "url": url, "range": (headers or {}).get("Range") or "",
+                          "path": str(p.relative_to(self.cache))}
+        self._save_index()
+        self.misses += 1
+        if self.verbose:
+            print(f"  fetched {url} ({status}, {len(body)} B)", file=sys.stderr)
+        return status, body
+
+    def get_json(self, url, refresh=False):
+        _, body = self.get(url, headers={"Accept": "application/json"}, refresh=refresh)
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise FetchError(url, None, "not JSON")
+
+
+def github_catalogue_pin(fetcher, refresh=False):
+    url = f"{GH_API}/repos/{CATALOGUE_REPO}/commits?path={CATALOGUE_PATH}&per_page=1"
+    d = fetcher.get_json(url, refresh=refresh)
+    if not d:
+        raise FetchError(url, None, "no commits for the catalogue path")
+    return d[0]["sha"]
+
+
+def catalogue_at(fetcher, sha, refresh=False):
+    url = f"https://raw.githubusercontent.com/{CATALOGUE_REPO}/{sha}/{CATALOGUE_PATH}"
+    _, body = fetcher.get(url, refresh=refresh)
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise FetchError(url, None, "catalogue is not JSON")
+
+
+def hf_listing(fetcher, repo, revision=None, refresh=False):
+    """(sha, [rfilename]) for an HF repo, at `revision` (a sha) or its HEAD."""
+    url = f"{HF_API}/{repo}"
+    if revision:
+        url += f"/revision/{revision}"
+    url += "?blobs=true"
+    d = fetcher.get_json(url, refresh=refresh)
+    return d.get("sha") or revision, [s["rfilename"] for s in d.get("siblings", [])]
+
+
+def hf_file(fetcher, repo, revision, path, refresh=False):
+    url = f"{HF_RESOLVE}/{repo}/resolve/{revision}/{urllib.parse.quote(path)}"
+    _, body = fetcher.get(url, refresh=refresh)
+    return body
+
+
+def hf_range(fetcher, repo, revision, path, n, refresh=False):
+    """First `n` bytes of a file. A 206 or 200 both answer; a 416 (a tiny file) is re-asked whole."""
+    url = f"{HF_RESOLVE}/{repo}/resolve/{revision}/{urllib.parse.quote(path)}"
+    try:
+        _, body = fetcher.get(url, headers={"Range": f"bytes=0-{n - 1}"}, refresh=refresh)
+    except FetchError as e:
+        if e.code != 416:
+            raise
+        _, body = fetcher.get(url, refresh=refresh)
+    return body
+
+
+def read_header(fetcher, repo, revision, path, tensors=False, refresh=False):
+    """Parse as much of a GGUF header as needed, growing the window only when the KV block demands it.
+
+    Returns {arch, name, file_type, tensors, bytes, truncated}. Never raises for a file that is not a
+    GGUF: the caller classifies that as fetch-failed with the reason.
+    """
+    key = f"{repo}@{revision}:{path}"
+    cachep = fetcher.cache / "headers.json"
+    try:
+        cache = json.loads(cachep.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    if not refresh and key in cache and (not tensors or cache[key].get("tensors")):
+        fetcher.hits += 1
+        return cache[key]
+    out = {"repo": repo, "revision": revision, "path": path, "arch": "", "name": "", "file_type": None,
+           "tensors": None, "bytes": 0, "truncated": False, "error": ""}
+    last = None
+    for n in WINDOWS:
+        try:
+            buf = hf_range(fetcher, repo, revision, path, n, refresh=refresh)
+        except FetchError as e:
+            out["error"] = e.why()
+            last = e
+            break
+        out["bytes"] = len(buf)
+        try:
+            head, off = gguf_kv(buf)
+        except (Truncated, struct.error):
+            if len(buf) < n:
+                out["error"] = f"header truncated at {len(buf)} bytes"
+                out["truncated"] = True
+                break
+            continue
+        except ValueError as e:
+            out["error"] = f"header unreadable: {e}"
+            break
+        kv = head["kv"]
+        # A truncated window is enough for the arch (the first key) and not for the tensor table.
+        if head["truncated"] and ((not kv.get("general.architecture")) or tensors) and len(buf) == n:
+            if n != WINDOWS[-1] and len(buf) >= n:
+                continue
+            out["truncated"] = True
+        out["arch"] = str(kv.get("general.architecture", "") or "")
+        out["name"] = str(kv.get("general.name", "") or "")
+        ft = kv.get("general.file_type")
+        out["file_type"] = ft if isinstance(ft, int) else None
+        if tensors and off is not None:
+            out["tensors"] = gguf_tensor_types(buf, off, head["tensors"])
+            if out["tensors"] is None:
+                out["truncated"] = True
+        break
+    if out["error"] and last is None and not out["truncated"]:
+        out["error"] = "header unreadable"
+    try:
+        fetcher.cache.mkdir(parents=True, exist_ok=True)
+        cache[key] = out
+        cachep.write_text(json.dumps(cache, indent=1, sort_keys=True))
+    except OSError:
+        pass
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------
+# Entry -> file
+
+def split_checkpoint(spec):
+    """`repo:file.gguf` / `repo:QUANT` / `repo` -> (repo, wanted-or-None)."""
+    spec = (spec or "").strip()
+    if ":" in spec:
+        repo, wanted = spec.split(":", 1)
+        return repo.strip(), (wanted.strip() or None)
+    return spec, None
+
+
+def pick_gguf(names, wanted=None):
+    """The file an entry means, from a repo's listing.
+
+    `wanted` is a path or a quant tag. Exact path, then basename, then a stem carrying the quant, then
+    the root, then `parameter/`, then `program/`, then anything -- and `mmproj-*` is never a candidate
+    for the text model. Returns None when the repo holds no .gguf at all.
+    """
+    ggufs = [n for n in names if n.lower().endswith(".gguf")]
+    if not ggufs:
+        return None
+    if wanted and wanted.lower().endswith(".gguf"):
+        for n in ggufs:
+            if n == wanted or n.split("/")[-1] == wanted.split("/")[-1]:
+                return n
+        if wants_quant(wanted):
+            return next((n for n in ggufs if _stem_has_quant(n, _quant_of(wanted))), None)
+        return None
+    if wanted:
+        q = _quant_of(wanted)
+        hit = next((n for n in ggufs if _stem_has_quant(n, q)), None)
+        if hit:
+            return hit
+        # A named file/quant that the repo does not carry is NOT a licence to serve a different quant:
+        # `Muse-Glimmer-30B:UD-Q4_K_XL` silently became the Q8_0 file before this returned None.
+        return None
+    text = [n for n in ggufs if not n.split("/")[-1].lower().startswith("mmproj")]
+    pool = text or ggufs
+    for prefix in ("", "parameter/", "program/"):
+        root = [n for n in pool if "/" not in n[len(prefix):] and n.startswith(prefix)]
+        if root:
+            return sorted(root)[0]
+    return sorted(pool)[0]
+
+
+def wants_quant(name):
+    return bool(_quant_of(name))
+
+
+def _quant_of(name):
+    m = re.search(r"(UD[-_]?)?(IQ\d+_[A-Z]+|Q\d+_K_[A-Z]+|Q\d+_\d|Q\d+_K|BF16|F16|F32|MXFP4|NVFP4|PTQ1_0)", name, re.I)
+    return m.group(0).upper() if m else ""
+
+
+def _stem_has_quant(name, quant):
+    if not quant:
+        return False
+    stem = name.split("/")[-1]
+    if stem.endswith(".gguf"):
+        stem = stem[:-5]
+    up = re.sub(r"[-_.]", "_", stem.upper())
+    q = re.sub(r"[-_.]", "_", quant.upper()).strip("_")
+    # `UD-Q4_K_XL` and `Q4_K_XL` name the same quant; the unpacked-dynamic prefix is a packaging tag.
+    for cand in (q, q[3:] if q.startswith("UD_") else ""):
+        if cand and (cand in up or up.endswith(cand)):
+            return True
+    return False
+
+
+def resolve_loom(fetcher, card, refresh=False):
+    """(repo, revision, path, wanted) for the text checkpoint a Loom card binds, or a reason string.
+
+    The card's `model.json` is the contract: `variants.<v>.services.<s>.parameters.model.files[]` names
+    `parameter/<file>.gguf` with `origin: @checkpoint/<file>.gguf`, and `origins.checkpoint` names the
+    HF repository + revision. A card that carries its own GGUF is used directly (some do).
+    """
+    try:
+        sha, names = hf_listing(fetcher, card, refresh=refresh)
+    except FetchError as e:
+        return None, f"{card} listing: {e.why()}"
+    if "model.json" not in names:
+        return None, f"{card} has {len(names)} files and no model.json ({_summarise(names)})"
+    try:
+        mj = json.loads(hf_file(fetcher, card, sha, "model.json", refresh=refresh))
+    except (FetchError, ValueError) as e:
+        return None, f"{card} model.json: {getattr(e, 'why', lambda: str(e))()}"
+    # 1. a GGUF the card itself carries
+    own = pick_gguf([n for n in names if n.startswith("parameter/") or n.startswith("program/") or "/" not in n])
+    origins = mj.get("origins") or {}
+    files = []
+    for variant in (mj.get("variants") or {}).values():
+        for svc in (variant.get("services") or {}).values():
+            for grp in (svc.get("parameters") or {}).values():
+                files.extend(grp.get("files") or [])
+    ck = None
+    fallback = None
+    for f in files:
+        origin = str(f.get("origin") or "")
+        path = str(f.get("path") or "")
+        ref = re.match(r"@([A-Za-z0-9_.-]+)/", origin)
+        if not ref or not path.lower().endswith(".gguf") or "mmproj" in path.lower():
+            continue
+        ns = ref.group(1)
+        if ns in ("drafter", "draft", "mmproj"):
+            continue          # an MTP/DFlash head or a projector: never the text model
+        if not (origins.get(ns) or {}).get("repository"):
+            continue
+        if ns == "checkpoint":
+            ck = f
+            break
+        if fallback is None:
+            fallback = f
+    ck = ck or fallback
+    if ck is None:
+        what = _summarise(names)
+        if any(n.lower().endswith(".gguf") for n in names):
+            return None, f"{card} names no @checkpoint model file; it holds {what}"
+        return None, f"{card} names no @checkpoint model file in model.json; the card holds {what}"
+    ref = re.match(r"@([A-Za-z0-9_.-]+)/(.+)", str(ck["origin"]))
+    if not ref:
+        return None, f"{card}: origin {ck.get('origin')!r} is not @<namespace>/<path>"
+    ns, origin = ref.group(1), ref.group(2)
+    src = origins.get(ns) or {}
+    repo, rev = src.get("repository"), src.get("revision")
+    if not repo:
+        return None, f"{card} model.json names {origin} but origins.{ns} has no repository"
+    rev = rev or sha
+    return (repo, rev, origin.split("/")[-1] if origin.startswith("@") else origin, origin), None
+
+
+def _summarise(names):
+    """What a repo actually holds, for a `no-gguf` detail: a compact shape, not a file dump."""
+    if not names:
+        return "no files"
+    groups = {}
+    for n in names:
+        d = n.split("/")[0] if "/" in n else "(root)"
+        groups[d] = groups.get(d, 0) + 1
+    top = ", ".join(f"{k}: {v}" for k, v in sorted(groups.items())[:6])
+    kinds = sorted({n.rsplit(".", 1)[-1].lower() for n in names if "." in n})
+    return f"{len(names)} files [{top}] types: {', '.join(kinds[:8])}"
+
+
+def resolve_entry(model_id, spec, fetcher, refresh=False):
+    """{status, arch, file, repo, revision, file_type, detail} for one catalogue entry."""
+    entry = {"id": model_id, "recipe": spec.get("recipe") or "", "status": "", "arch": "", "file": "",
+             "repo": "", "revision": "", "file_type": None, "detail": ""}
+    recipe = entry["recipe"]
+    if recipe not in GGUF_RECIPES:
+        entry["status"] = "non-text"
+        entry["detail"] = f"recipe {recipe} does not serve a GGUF"
+        return entry
+    checkpoint = spec.get("checkpoint") or ""
+    if not checkpoint and isinstance(spec.get("checkpoints"), dict):
+        cps = spec["checkpoints"]
+        # lemonade's other shape: {main, draft, mmproj}. `main` is the text model; the other two are a
+        # drafter head and an image projector, and neither is what the entry serves.
+        checkpoint = cps.get("main") or next(
+            (v for k, v in sorted(cps.items()) if k not in ("draft", "drafter", "mmproj") and isinstance(v, str)), "")
+        if checkpoint:
+            return resolve_gguf(entry, checkpoint, fetcher, refresh)
+    if not checkpoint:
+        entry["status"] = "no-gguf"
+        entry["detail"] = "no checkpoint field and no checkpoints.main"
+        return entry
+    return resolve_gguf(entry, checkpoint, fetcher, refresh)
+
+
+def resolve_gguf(entry, checkpoint, fetcher, refresh=False):
+    """Resolve one GGUF-naming checkpoint (a Loom card, or `repo:file`) to an arch verdict."""
+    if entry["recipe"] == "loom":
+        got, why = resolve_loom(fetcher, checkpoint, refresh=refresh)
+        if got is None:
+            entry["status"] = "fetch-failed" if str(why).startswith("HTTP") else "no-gguf"
+            entry["detail"] = why
+            return entry
+        repo, revision, _, wanted = got
+    else:
+        repo, wanted = split_checkpoint(checkpoint)
+        revision = None
+    try:
+        head_sha, names = hf_listing(fetcher, repo, revision, refresh=refresh)
+    except FetchError as e:
+        entry["status"] = "fetch-failed"
+        entry["detail"] = f"{repo} listing: {e.why()}"
+        entry["repo"] = repo
+        return entry
+    revision = revision or head_sha
+    entry["repo"], entry["revision"] = repo, revision
+    path = pick_gguf(names, wanted)
+    if path is None:
+        entry["status"] = "no-gguf"
+        if wanted:
+            entry["detail"] = (f"{repo}@{revision[:8]} holds no .gguf matching {wanted!r}; "
+                               f"it holds {_summarise(names)}")
+        else:
+            entry["detail"] = f"{repo}@{revision[:8]} holds no .gguf; it holds {_summarise(names)}"
+        return entry
+    entry["file"] = f"{repo}@{revision[:8]}:{path}"
+    try:
+        hdr = read_header(fetcher, repo, revision, path, tensors=bool(LOW_BIT.search(path)), refresh=refresh)
+    except FetchError as e:
+        entry["status"] = "fetch-failed"
+        entry["detail"] = f"{path}: {e.why()}"
+        return entry
+    if hdr.get("error") and not hdr.get("arch"):
+        entry["status"] = "fetch-failed"
+        entry["detail"] = f"{path}: {hdr['error']}"
+        return entry
+    entry["arch"], entry["file_type"] = hdr["arch"], hdr["file_type"]
+    if hdr.get("tensors"):
+        entry["tensors"] = hdr["tensors"]
+    return entry
+
+
+def classify(entry, accepted, gguf_of):
+    """Fill status/arch on an entry that has an arch. Split out so the arms can drive it without I/O."""
+    arch = entry.get("arch") or ""
+    if not arch:
+        entry["status"] = "fetch-failed"
+        entry["detail"] = entry.get("detail") or "header carries no general.architecture"
+        return entry
+    if arch in accepted:
+        entry["status"] = "supported"
+        classes = sorted(gguf_of.get(arch) or [])
+        if classes:
+            more = f", +{len(classes) - 1}" if len(classes) > 1 else ""
+            entry["detail"] = f"{arch} ({classes[0]}{more})"
+        else:
+            entry["detail"] = arch
+    else:
+        entry["status"] = "arch-not-accepted"
+        entry["detail"] = f"arch {arch!r} is not in registry/architectures.json gguf_architectures.hrx"
+    return entry
+
+
+# ---------------------------------------------------------------------------------------------------
+# Run over a catalogue
+
+def run(models, fetcher, accepted, gguf_of, only=None, recipes=None, refresh=False):
+    out = []
+    for model_id in sorted(models):
+        spec = models[model_id]
+        if recipes and spec.get("recipe") not in recipes:
+            continue
+        if only and not any(s.lower() in model_id.lower() for s in only):
+            continue
+        entry = resolve_entry(model_id, spec, fetcher, refresh=refresh)
+        if entry["status"] == "":
+            entry = classify(entry, accepted, gguf_of)
+        out.append(entry)
+    return out
+
+
+def summarise(entries):
+    s = {}
+    for e in entries:
+        s.setdefault(e["recipe"], {k: 0 for k in STATUSES})
+        s[e["recipe"]][e["status"]] = s[e["recipe"]].get(e["status"], 0) + 1
+    return s
+
+
+def summary_lines(entries):
+    lines = []
+    for recipe in sorted(summarise(entries)):
+        s = summarise(entries)[recipe]
+        total = sum(s.values())
+        parts = ", ".join(f"{n} {k}" for k, n in s.items() if n)
+        lines.append(f"{recipe}: {total} entries -- {parts}")
+    return lines
+
+
+def table(entries):
+    head = ("ENTRY", "RECIPE", "STATUS", "ARCH", "FILE")
+    rows = [head] + [(e["id"][:38], e["recipe"], e["status"], e["arch"] or "-",
+                      (e["file"] or e.get("detail") or "")[:70]) for e in entries]
+    widths = tuple(max(len(str(r[i])) for r in rows) for i in range(len(head)))
+    out = []
+    for i, r in enumerate(rows):
+        out.append("  ".join(str(v).ljust(widths[j]) for j, v in enumerate(r)))
+        if i == 0:
+            out.append("  ".join("-" * w for w in widths))
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------------------------------
+# Snapshot + baseline
+
+def snapshot_of(models, pin, entries):
+    return {
+        "about": ("Lemonade's server_models.json at the pin below, resolved to the GGUF each entry "
+                  "actually serves and the general.architecture that file declares. Written by "
+                  "tools/lemonade_coverage.py --refresh; read offline by --check."),
+        "source": f"{CATALOGUE_REPO}:{CATALOGUE_PATH}",
+        "pin": pin,
+        "fetched": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "models": models,
+        "entries": {e["id"]: {k: e[k] for k in ("recipe", "status", "arch", "file", "file_type", "tensors", "detail")
+                              if k in e}
+                    for e in entries},
+    }
+
+
+def baseline_of(pin, entries):
+    return {
+        "about": ("The Lemonade catalogue entries this engine was last measured to load. A status that "
+                  "leaves `supported`, or a new entry that does not arrive `supported`, fails "
+                  "tools/lemonade_coverage.py --check. Rewrite deliberately with --write-baseline."),
+        "pin": pin,
+        "entries": {e["id"]: {"recipe": e["recipe"], "status": e["status"], "arch": e["arch"]} for e in entries},
+    }
+
+
+def diff(snapshot, baseline):
+    """[(id, kind, was, now, detail)]: kind is regressed | new-unloadable | recovered | gone | arch-changed."""
+    now = snapshot.get("entries") or {}
+    was = baseline.get("entries") or {}
+    rows = []
+    for model_id in sorted(now):
+        n, b = now[model_id], was.get(model_id)
+        if b is None:
+            if n["status"] != "supported":
+                rows.append((model_id, "new-unloadable", "", n["status"], n.get("detail", "")))
+            else:
+                rows.append((model_id, "new", "", "supported", ""))
+            continue
+        if b["status"] == "supported" and n["status"] != "supported":
+            rows.append((model_id, "regressed", "supported", n["status"], n.get("detail", "")))
+        elif b["status"] != "supported" and n["status"] == "supported":
+            rows.append((model_id, "recovered", b["status"], "supported", ""))
+        elif n["status"] == "supported" and b.get("arch") and n.get("arch") and b["arch"] != n["arch"]:
+            rows.append((model_id, "arch-changed", b["arch"], n["arch"], ""))
+    for model_id in sorted(set(was) - set(now)):
+        rows.append((model_id, "gone", was[model_id].get("status", ""), "", ""))
+    return rows
+
+
+RED = ("regressed", "new-unloadable")
+
+
+def load_json(path):
+    try:
+        return json.loads(pathlib.Path(path).read_text()), None
+    except OSError as e:
+        return None, f"{path}: {e}"
+    except ValueError as e:
+        return None, f"{path}: not JSON ({e})"
+
+
+# ---------------------------------------------------------------------------------------------------
+# Modes
+
+def cmd_refresh(args, fetcher):
+    pin = args.pin or github_catalogue_pin(fetcher)
+    models = catalogue_at(fetcher, pin)
+    if (args.only or args.recipe) and (args.write_snapshot or args.write_baseline):
+        print("lemonade_coverage: --only/--recipe is a view, not the catalogue: refusing to write a partial "
+              "snapshot/baseline", file=sys.stderr)
+        return 2
+    accepted, gguf_of = accepted_archs(args.registry)
+    print(f"lemonade catalogue {pin[:12]}: {len(models)} entries", file=sys.stderr)
+    entries = run(models, fetcher, accepted, gguf_of, only=args.only, recipes=args.recipe)
+    print(table(entries))
+    print()
+    for line in summary_lines(entries):
+        print(line)
+    if args.json:
+        print(json.dumps({"pin": pin, "summary": summarise(entries), "entries": entries}, indent=1))
+    if args.write_snapshot:
+        snap = snapshot_of(models, pin, entries)
+        pathlib.Path(args.snapshot).write_text(json.dumps(snap, indent=1, sort_keys=True) + "\n")
+        print(f"\nwrote {args.snapshot} ({len(entries)} entries)", file=sys.stderr)
+    if args.write_baseline:
+        pathlib.Path(args.baseline).write_text(json.dumps(baseline_of(pin, entries), indent=1, sort_keys=True) + "\n")
+        print(f"wrote {args.baseline} ({len(entries)} entries)", file=sys.stderr)
+    if args.check_against_baseline:
+        base, err = load_json(args.baseline)
+        if err:
+            print(f"lemonade_coverage: {err}", file=sys.stderr)
+            return 2
+        return report_diff(diff(snapshot_of(models, pin, entries), base), args)
+    return 0
+
+
+def report_diff(rows, args):
+    red = [r for r in rows if r[1] in RED]
+    for model_id, kind, a, b, detail in rows:
+        if kind in ("new", "recovered"):
+            continue
+        if kind in RED or args.verbose:
+            print(f"{kind:14} {model_id}: {a} -> {b} {detail}".rstrip())
+    if red:
+        print(f"lemonade_coverage: {len(red)} red row(s) -- entries Lemonade advertises that this engine cannot load")
+        return 1
+    print("lemonade_coverage: no regressions against the baseline")
+    return 0
+
+
+def cmd_check(args):
+    snap, err = load_json(args.snapshot)
+    if err:
+        print(f"lemonade_coverage: cannot tell: {err}", file=sys.stderr)
+        return 2
+    base, err = load_json(args.baseline)
+    if err:
+        print(f"lemonade_coverage: cannot tell: {err}", file=sys.stderr)
+        return 2
+    if not isinstance(snap.get("entries"), dict) or not isinstance(base.get("entries"), dict):
+        print("lemonade_coverage: cannot tell: a file has no entries object", file=sys.stderr)
+        return 2
+    bad = [(k, v) for k, v in snap["entries"].items() if v.get("status") not in STATUSES]
+    if bad:
+        print(f"lemonade_coverage: {bad[0][0]} has status {bad[0][1].get('status')!r}; not a status this tool writes",
+              file=sys.stderr)
+        return 2
+    rows = diff(snap, base)
+    if args.json:
+        print(json.dumps({"pin": snap.get("pin"), "baseline_pin": base.get("pin"),
+                          "rows": [{"entry": r[0], "kind": r[1], "was": r[2], "now": r[3], "detail": r[4]}
+                                   for r in rows]}, indent=1))
+        return 1 if any(r[1] in RED for r in rows) else 0
+    print(f"lemonade catalogue {str(snap.get('pin'))[:12]} vs baseline {str(base.get('pin'))[:12]}: "
+          f"{len(snap['entries'])} entries, {sum(1 for v in snap['entries'].values() if v['status'] == 'supported')} supported")
+    return report_diff(rows, args)
+
+
+# ---------------------------------------------------------------------------------------------------
+# Self-test: hermetic arms, no network, no repository
+
+def _gguf_bytes(kv_pairs, tensor_types=(), version=3):
+    """A minimal GGUF: magic, version, counts, the KVs given, then tensor infos with the types given."""
+    b = bytearray(b"GGUF" + struct.pack("<I", version))
+    if version == 1:
+        b += struct.pack("<II", len(tensor_types), len(kv_pairs))
+    else:
+        b += struct.pack("<QQ", len(tensor_types), len(kv_pairs))
+    for k, v in kv_pairs:
+        kb = k.encode()
+        b += struct.pack("<Q", len(kb)) + kb
+        if isinstance(v, str):
+            vb = v.encode()
+            b += struct.pack("<I", 8) + struct.pack("<Q", len(vb)) + vb
+        elif isinstance(v, list):       # array of strings: the shape a tokenizer's metadata takes
+            b += struct.pack("<I", 9) + struct.pack("<I", 8) + struct.pack("<Q", len(v))
+            for s in v:
+                sb = s.encode()
+                b += struct.pack("<Q", len(sb)) + sb
+        else:
+            b += struct.pack("<II", 4, int(v))
+    for t in tensor_types:
+        nb = b"blk.0.attn_q.weight"
+        b += struct.pack("<Q", len(nb)) + nb + struct.pack("<I", 2) + struct.pack("<QQ", 4096, 4096)
+        b += struct.pack("<IQ", t, 0)
+    return bytes(b)
+
+
+def self_test():
+    fails = 0
+    n = 0
+
+    def arm(name, fn):
+        nonlocal fails, n
+        n += 1
+        try:
+            fn()
+            print(f"ok   {name}")
+        except Exception as e:            # noqa: BLE001 - an arm reports its own failure
+            fails += 1
+            print(f"FAIL {name}: {type(e).__name__}: {e}")
+
+    def eq(a, b, what=""):
+        if a != b:
+            raise AssertionError(f"{what}: {a!r} != {b!r}")
+
+    def arm_arch():
+        buf = _gguf_bytes([("general.architecture", "qwen3"), ("general.name", "Qwen3-8B"),
+                           ("general.file_type", 40), ("tokenizer.ggml.tokens", ["a", "b"])], tensor_types=(41,))
+        head, off = gguf_kv(buf)
+        eq(head["kv"]["general.architecture"], "qwen3", "arch")
+        eq(head["kv"]["general.file_type"], 40, "file_type")
+        eq(head["tensors"], 1, "tensor count")
+        eq(gguf_tensor_types(buf, off, 1), {"41": 1}, "tensor types")
+
+    def arm_truncated():
+        buf = _gguf_bytes([("general.architecture", "llama")])[:30]
+        head, _ = gguf_kv(buf)
+        if not head["truncated"] or head["kv"]:
+            raise AssertionError("a window ending inside the KV block must be marked truncated and carry no key")
+        try:
+            gguf_kv(b"GGUF" + struct.pack("<I", 3))
+        except Truncated:
+            return
+        raise AssertionError("a window ending in the header must raise Truncated")
+
+    def arm_not_gguf():
+        try:
+            gguf_kv(b"1BP\0" + b"\0" * 40)
+        except ValueError as e:
+            if "not a GGUF" not in str(e):
+                raise
+            return
+        raise AssertionError("a 1BP file must be reported, not parsed")
+
+    def arm_pick():
+        names = ["model.json", "program/llm.loom", "parameters.gguf", "mmproj-F16.gguf"]
+        eq(pick_gguf(names), "parameters.gguf", "root before mmproj")
+        eq(pick_gguf(["x/mmproj-F16.gguf"]), "x/mmproj-F16.gguf", "mmproj is a last resort, not a refusal")
+        eq(pick_gguf(["a/b/Qwen3-4B-Q4_K_M.gguf", "a/b/Qwen3-4B-Q8_0.gguf"], "Qwen3-4B-Q8_0.gguf"),
+           "a/b/Qwen3-4B-Q8_0.gguf", "exact basename")
+        eq(pick_gguf(["a/b/Qwen3-4B-Q4_K_M.gguf", "a/b/Qwen3-4B-Q8_0.gguf"], "Q8_0"),
+           "a/b/Qwen3-4B-Q8_0.gguf", "quant tag")
+        eq(pick_gguf(["README.md", "info.json"]), None, "no gguf")
+        eq(pick_gguf(["s/a-00001-of-00002.gguf", "s/a-00002-of-00002.gguf"]), "s/a-00001-of-00002.gguf",
+           "a shard set starts at 00001")
+
+    def arm_split():
+        eq(split_checkpoint("u/R-GGUF:Q4_K_M.gguf"), ("u/R-GGUF", "Q4_K_M.gguf"), "file")
+        eq(split_checkpoint("u/R-GGUF:Q4_K_M"), ("u/R-GGUF", "Q4_K_M"), "quant")
+        eq(split_checkpoint("u/R-GGUF"), ("u/R-GGUF", None), "repo only")
+
+    def arm_classify():
+        accepted, gguf_of = {"qwen3"}, {"qwen3": ["Qwen3ForCausalLM"]}
+        e = classify({"arch": "qwen3"}, accepted, gguf_of)
+        eq(e["status"], "supported", "accepted arch")
+        e = classify({"arch": "qwen4exp"}, accepted, gguf_of)
+        eq(e["status"], "arch-not-accepted", "unaccepted arch")
+        if "qwen4exp" not in e["detail"]:
+            raise AssertionError("the arch must be named")
+        e = classify({"arch": ""}, accepted, gguf_of)
+        eq(e["status"], "fetch-failed", "empty arch is not a pass")
+
+    def arm_loom_model_json():
+        # the card names a drafter and an mmproj BEFORE the model file: neither may be picked
+        mj = {"origins": {"checkpoint": {"repository": "unsloth/Qwen3-8B-GGUF", "revision": "a" * 40},
+                          "drafter": {"repository": "x/DFlash", "revision": "b" * 40}},
+              "variants": {"gguf": {"services": {"chat": {"parameters": {
+                  "draft": {"files": [{"path": "parameter/Q8.gguf", "origin": "@drafter/Q8.gguf"}]},
+                  "model": {"files": [{"path": "parameter/mmproj-F16.gguf", "origin": "@checkpoint/mmproj-F16.gguf"},
+                                      {"path": "parameter/m-Q4_K_M.gguf", "origin": "@checkpoint/m-Q4_K_M.gguf"}]}}}}}}}
+        class F(Fetcher):
+            def __init__(self, mj):
+                self.mj = mj
+
+            def get_json(self, url, refresh=False):
+                return {"sha": "c" * 40, "siblings": [{"rfilename": "model.json"},
+                                                      {"rfilename": "program/llm.loom"}]}
+
+            def get(self, url, headers=None, refresh=False):
+                return 200, json.dumps(self.mj).encode()
+        got, why = resolve_loom(F(mj), "loom-fun/some-card")
+        eq(why, None, "resolve")
+        eq(got[0], "unsloth/Qwen3-8B-GGUF", "checkpoint repo")
+        eq(got[2], "m-Q4_K_M.gguf", "the model file, not the mmproj or the drafter")
+
+    def arm_diff():
+        snap = {"entries": {"A": {"status": "supported", "arch": "qwen3", "recipe": "llamacpp-hrx"},
+                            "B": {"status": "arch-not-accepted", "arch": "qwen4exp", "recipe": "loom", "detail": "x"},
+                            "C": {"status": "supported", "arch": "llama", "recipe": "llamacpp"}}}
+        base = {"entries": {"A": {"status": "supported", "arch": "qwen3", "recipe": "llamacpp-hrx"},
+                            "B": {"status": "supported", "arch": "qwen3", "recipe": "loom"},
+                            "C": {"status": "supported", "arch": "llama", "recipe": "llamacpp"}}}
+        rows = diff(snap, base)
+        kinds = {r[0]: r[1] for r in rows}
+        eq(kinds, {"B": "regressed"}, "one regression, nothing else")
+        snap2 = {"entries": dict(snap["entries"], D={"status": "no-gguf", "arch": "", "recipe": "loom"})}
+        kinds = {r[0]: r[1] for r in diff(snap2, base)}
+        eq(kinds, {"B": "regressed", "D": "new-unloadable"}, "a new unloadable entry is red")
+        snap3 = {"entries": dict(snap["entries"], E={"status": "supported", "arch": "qwen3", "recipe": "loom"})}
+        kinds = {r[0]: r[1] for r in diff(snap3, base)}
+        eq(kinds, {"B": "regressed", "E": "new"}, "a new supported entry is not red")
+        if report_diff(diff(snap3, base), type("A", (), {"verbose": False})()) != 1:
+            raise AssertionError("a regression must return rc 1")
+
+    def arm_cache_roundtrip():
+        import tempfile
+        d = tempfile.mkdtemp(prefix="lemonade-cov-")
+        for name in (".cache",):
+            pass
+        f = Fetcher(cache=pathlib.Path(d), offline=False, min_interval=0)
+        url = "https://example.invalid/x"
+        p = f._path(url)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"cached")
+        f.index[url] = {"status": 200, "bytes": 6, "at": 0, "path": str(p.relative_to(f.cache))}
+        f.offline = True
+        eq(f.get(url), (200, b"cached"), "a cache hit works offline")
+        try:
+            f.get("https://example.invalid/miss")
+        except FetchError as e:
+            if "--offline" not in e.why():
+                raise
+            return
+        raise AssertionError("a cache miss offline must say so")
+
+    arm_scratch = [arm_arch, arm_truncated, arm_not_gguf, arm_pick, arm_split, arm_classify,
+                   arm_loom_model_json, arm_diff, arm_cache_roundtrip]
+    for fn in arm_scratch:
+        arm(fn.__name__.replace("arm_", ""), fn)
+    print(f"lemonade_coverage self-test: {n - fails}/{n} arms passed")
+    return 0 if fails == 0 else 1
+
+
+# ---------------------------------------------------------------------------------------------------
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
+    ap.add_argument("--refresh", action="store_true", help="network: re-resolve every entry")
+    ap.add_argument("--check", action="store_true", help="offline: regressions against the committed baseline")
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--models-file", help="a server_models.json to read instead of the pinned catalogue")
+    ap.add_argument("--pin", help="catalogue commit (default: the newest commit touching it)")
+    ap.add_argument("--snapshot", default=str(SNAPSHOT))
+    ap.add_argument("--baseline", default=str(BASELINE))
+    ap.add_argument("--registry", default=str(REGISTRY))
+    ap.add_argument("--cache", default=str(CACHE))
+    ap.add_argument("--recipe", action="append", default=None, help="restrict to a recipe (repeatable)")
+    ap.add_argument("--only", action="append", default=None, help="restrict to entries whose id contains this")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--offline", action="store_true", help="never touch the network")
+    ap.add_argument("--write-snapshot", action="store_true")
+    ap.add_argument("--write-baseline", action="store_true")
+    ap.add_argument("--check-against-baseline", action="store_true")
+    ap.add_argument("--refresh-http", action="store_true", help="ignore the HTTP cache")
+    ap.add_argument("--min-interval", type=float, default=0.25)
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args(argv)
+
+    if args.self_test:
+        return self_test()
+
+    if args.check:
+        return cmd_check(args)
+
+    fetcher = Fetcher(cache=pathlib.Path(args.cache), offline=args.offline, min_interval=args.min_interval,
+                      verbose=args.verbose)
+    try:
+        if args.models_file:
+            models = json.loads(pathlib.Path(args.models_file).read_text())
+            pin = args.pin or "local"
+            accepted, gguf_of = accepted_archs(args.registry)
+            entries = run(models, fetcher, accepted, gguf_of, only=args.only, recipes=args.recipe)
+        elif args.refresh:
+            return cmd_refresh(args, fetcher)
+        else:
+            snap, err = load_json(args.snapshot)
+            if err:
+                print(f"lemonade_coverage: {err} (run --refresh to fetch, or --models-file for an offline copy)",
+                      file=sys.stderr)
+                return 2
+            recorded = snap.get("entries")
+            if not isinstance(recorded, dict):
+                print("lemonade_coverage: the snapshot carries no entries object", file=sys.stderr)
+                return 2
+            pin = snap.get("pin", "")
+            entries = [dict(id=k, **v) for k, v in sorted(recorded.items())
+                       if (not args.recipe or v.get("recipe") in args.recipe)
+                       and (not args.only or any(s.lower() in k.lower() for s in args.only))]
+            entries = [{"id": e["id"], "recipe": e.get("recipe", ""), "status": e.get("status", ""),
+                        "arch": e.get("arch", ""), "file": e.get("file", ""), "detail": e.get("detail", ""),
+                        **({"tensors": e["tensors"]} if "tensors" in e else {})} for e in entries]
+        print(table(entries))
+        print()
+        for line in summary_lines(entries):
+            print(line)
+        if args.json:
+            print(json.dumps({"pin": pin, "summary": summarise(entries), "entries": entries}, indent=1))
+        return 0
+    except FetchError as e:
+        print(f"lemonade_coverage: {e.why()} ({e.url})", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

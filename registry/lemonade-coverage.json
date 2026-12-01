@@ -1,0 +1,1581 @@
+{
+ "about": "The Lemonade catalogue entries this engine was last measured to load. A status that leaves `supported`, or a new entry that does not arrive `supported`, fails tools/lemonade_coverage.py --check. Rewrite deliberately with --write-baseline.",
+ "entries": {
+  "ACE-Step-Music": {
+   "arch": "",
+   "recipe": "acestep",
+   "status": "non-text"
+  },
+  "Anima-Aesthetic": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Anima-Base": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Anima-Turbo": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Bert-Phishing-ONNX": {
+   "arch": "",
+   "recipe": "onnxruntime",
+   "status": "non-text"
+  },
+  "Bonsai-1.7B-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Bonsai-1.7B-gguf": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Bonsai-4B-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Bonsai-4B-gguf": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Bonsai-8B-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Bonsai-8B-gguf": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Cogito-v2-llama-109B-MoE-GGUF": {
+   "arch": "llama4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "DeepSeek-Qwen3-8B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "DeepSeek-V4-Flash-Hybrid-Q2Q4-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "DeepSeek-V4-Flash-IQ2XXS-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "DeepSeek-V4-Flash-IQ2XXS-Gufo": {
+   "arch": "",
+   "recipe": "gufo",
+   "status": "non-text"
+  },
+  "DeepSeek-V4-Flash-MXFP4-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "DeepSeek-V4-Flash-Q4-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "DeepSeek-V4-Flash-Vision-Hybrid-Q2Q4-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "DeepSeek-V4-Flash-Vision-IQ2XXS-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "DeepSeek-V4-Flash-Vision-MXFP4-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "DeepSeek-V4.1-Flash-Q2-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "Devstral-Small-2507-GGUF": {
+   "arch": "llama",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Flint-GGUF": {
+   "arch": "flint",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Flint-Loom": {
+   "arch": "flint",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Flux-2-Klein-4B": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Flux-2-Klein-4B-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Flux-2-Klein-9B-GGUF": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Flux-2-Klein-9B-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "GLM-4.5-Air-UD-Q4K-XL-GGUF": {
+   "arch": "glm4moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "GLM-4.7-Flash-FP16-vLLM": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "GLM-4.7-Flash-GGUF": {
+   "arch": "deepseek2",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "GLM-5.3-Flash-Q2-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "GLM-5.3-Flash-Q4_K-DS4": {
+   "arch": "",
+   "recipe": "ds4",
+   "status": "non-text"
+  },
+  "Gemma-3-4b-it-GGUF": {
+   "arch": "gemma3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-12B-it-GGUF": {
+   "arch": "gemma4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-12B-it-MTP-GGUF": {
+   "arch": "gemma4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-12B-it-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Gemma-4-26B-A4B-it-GGUF": {
+   "arch": "gemma4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-26B-A4B-it-MTP-GGUF": {
+   "arch": "gemma4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-26B-A4B-it-ROCmFP4": {
+   "arch": "",
+   "recipe": "rocmfpx",
+   "status": "non-text"
+  },
+  "Gemma-4-31B-it-GGUF": {
+   "arch": "gemma4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-31B-it-MTP-GGUF": {
+   "arch": "gemma4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-E2B-it-GGUF": {
+   "arch": "gemma4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-E2B-it-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Gemma-4-E4B-it-GGUF": {
+   "arch": "gemma4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-E4B-it-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Granite-4.1-8B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "H3-Image-INT8": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "HY-MT1.5-1.8B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "HY-MT1.5-7B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Hunyuan-0.5B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Hunyuan-1.8B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Hunyuan-4B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Hunyuan-7B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Hunyuan3D-2.1": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Hy-MT2-1.8B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "HyperCLOVAX-SEED-Text-Instruct-1.5B-Loom": {
+   "arch": "llama",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Inkling-2-Mini-GGUF": {
+   "arch": "inkling2_loop",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Inkling-2-Mini-Loom": {
+   "arch": "inkling2_loop",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Jan-nano-128k-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Jan-nano-128k-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Jan-v1-4B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Jan-v1-4B-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Julia-1-GGUF": {
+   "arch": "modern-bert",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "K2-Horizon-0.9B-GGUF": {
+   "arch": "k2-horizon",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "K2-Horizon-3.7B-GGUF": {
+   "arch": "k2-horizon",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "K2-Horizon-32B-GGUF": {
+   "arch": "k2-horizon",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "K2-Horizon-7B-GGUF": {
+   "arch": "k2-horizon",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "K2-Horizon-MoVA-36B-A4B-GGUF": {
+   "arch": "k2-horizon",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Krea-2-Turbo": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "LFM2-1.2B-GGUF": {
+   "arch": "lfm2",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM2-1.2B-HRX": {
+   "arch": "lfm2",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "LFM2-24B-A2B-GGUF": {
+   "arch": "lfm2moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM2-8B-A1B-GGUF": {
+   "arch": "lfm2moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM2.5-1.2B-Instruct-GGUF": {
+   "arch": "lfm2",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM2.5-1.2B-Instruct-HRX": {
+   "arch": "lfm2",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "LFM2.5-24B-A2B-GGUF": {
+   "arch": "lfm2moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM2.5-24B-A2B-Loom": {
+   "arch": "lfm2moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "LFM2.5-8B-A1B": {
+   "arch": "lfm2moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM2.5-Encoder-350M-Prompt-Router-ONNX": {
+   "arch": "",
+   "recipe": "onnxruntime",
+   "status": "non-text"
+  },
+  "LFM3-1.7B-GGUF": {
+   "arch": "lfm3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM3-1.7B-Loom": {
+   "arch": "lfm3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "LFM3-Omni-2B-Loom": {
+   "arch": "lfm3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "LFM3-VL-2B-GGUF": {
+   "arch": "lfm3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LMX-Omni-5.5B-Lite": {
+   "arch": "",
+   "recipe": "collection.omni",
+   "status": "non-text"
+  },
+  "LMX-Omni-52B-Halo": {
+   "arch": "",
+   "recipe": "collection.omni",
+   "status": "non-text"
+  },
+  "LSDIR-4x-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "LTX-2.3-22B-Distilled-INT8-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "LTX-2.5-22B-Distilled-INT8-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Laguna-XS-2.1-Loom": {
+   "arch": "laguna",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Laya-GGUF": {
+   "arch": "modern-bert",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Llama-3.1-8B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Llama-3.2-1B-Instruct-GGUF": {
+   "arch": "llama",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Llama-3.2-1B-Instruct-HRX": {
+   "arch": "llama",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Llama-3.2-1B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Llama-3.2-1B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Llama-3.2-3B-Instruct-GGUF": {
+   "arch": "llama",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Llama-3.2-3B-Instruct-HRX": {
+   "arch": "llama",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Llama-3.2-3B-Instruct-Loom": {
+   "arch": "llama",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Llama-3.2-3B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Llama-3.2-3B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Llama-4-Scout-17B-16E-Instruct-GGUF": {
+   "arch": "llama4",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MOSS-Image-Base-8-Steps": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "MOSS-Image-SFT-8-Steps": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "MOSS-SoundEffect": {
+   "arch": "",
+   "recipe": "openmoss",
+   "status": "non-text"
+  },
+  "MOSS-TTS-Local": {
+   "arch": "",
+   "recipe": "openmoss",
+   "status": "non-text"
+  },
+  "MOSS-VoiceGen": {
+   "arch": "",
+   "recipe": "openmoss",
+   "status": "non-text"
+  },
+  "Mellum2.1-12B-A2.5B-Thinking-Loom": {
+   "arch": "mellum",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Meta-Llama-3-8B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Meta-Llama-3.1-8B-Instruct-HRX": {
+   "arch": "llama",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Meta-Llama-3.1-8B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "MiniCPM-V-4-GGUF": {
+   "arch": "llama",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM-V-4.5-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM-V-4.6-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM-V-4.6-HRX": {
+   "arch": "qwen35",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "MiniCPM-V-4.6-Thinking-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM-V-4.6-Thinking-HRX": {
+   "arch": "qwen35",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "MiniCPM-V-4.7-35B-A3B-Loom": {
+   "arch": "qwen35moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "MiniCPM-o-2.6-Vision-GGUF": {
+   "arch": "qwen2",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM-o-4.5-Vision-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM3-4B-GGUF": {
+   "arch": "minicpm3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM3-4B-HRX": {
+   "arch": "minicpm3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "MiniCPM4-8B-GGUF": {
+   "arch": "minicpm",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM4.1-8B-GGUF": {
+   "arch": "minicpm",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM5-1B-GGUF": {
+   "arch": "llama",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM5-1B-HRX": {
+   "arch": "llama",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Ministral-3-3B-Instruct-2512-GGUF": {
+   "arch": "mistral3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Ministral-3-3B-Instruct-2512-HRX": {
+   "arch": "mistral3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Mistral-7B-Instruct-v0.2-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Mistral-7B-Instruct-v0.3-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Mistral-Small-3.2-24B-Instruct-2506-HRX": {
+   "arch": "llama",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Moonshine-Medium-Streaming": {
+   "arch": "",
+   "recipe": "moonshine",
+   "status": "non-text"
+  },
+  "Moonshine-Small-Streaming": {
+   "arch": "",
+   "recipe": "moonshine",
+   "status": "non-text"
+  },
+  "Moonshine-Tiny-Streaming": {
+   "arch": "",
+   "recipe": "moonshine",
+   "status": "non-text"
+  },
+  "Muse-Glimmer-30B-GGUF": {
+   "arch": "muse-glimmer",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Muse-Glimmer-30B-Loom": {
+   "arch": "muse-glimmer",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "NMKD-Siax-CX-200k-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-Loom": {
+   "arch": "gemma4",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF": {
+   "arch": "nemotron_h_moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Nanbeige4.3-33B-Loom": {
+   "arch": "llama",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Nemotron-3-Nano-30B-A3B-GGUF": {
+   "arch": "nemotron_h_moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "OpenMOSS-TTS": {
+   "arch": "",
+   "recipe": "openmoss",
+   "status": "non-text"
+  },
+  "Ornith-1.0-35B-Loom": {
+   "arch": "qwen35moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Ornith-1.0-9B-Loom": {
+   "arch": "qwen35",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Ornith-1.5-122B-Loom": {
+   "arch": "qwen35moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Ornith-1.5-35B-A3B-GGUF": {
+   "arch": "qwen35moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Ornith-1.5-35B-A3B-Loom": {
+   "arch": "qwen35moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Ornith-1.5-9B-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Ornith-1.5-9B-Loom": {
+   "arch": "qwen35",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Phi-3-mini-128k-instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Phi-3.5-mini-instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Phi-4-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Phi-4-mini-instruct-GGUF": {
+   "arch": "phi3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Phi-4-mini-instruct-HRX": {
+   "arch": "phi3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Phi-4-mini-instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Phishing-Email-Detection-ONNX": {
+   "arch": "",
+   "recipe": "onnxruntime",
+   "status": "non-text"
+  },
+  "Playable1-GGUF": {
+   "arch": "qwen2",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "PromptBridge-0.6b-Alpha-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "PromptBridge-0.6b-Alpha-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen-2.5-1.5B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen-Image-2.1-Turbo-INT8": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Qwen-Image-2512-GGUF": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Qwen-Image-GGUF": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Qwen2-1.5B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen2-7B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen2.5-0.5B-Instruct-Loom": {
+   "arch": "qwen2",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen2.5-0.5B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen2.5-1.5B-Instruct-Loom": {
+   "arch": "qwen2",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen2.5-32B-Instruct-Loom": {
+   "arch": "qwen2",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen2.5-3B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen2.5-7B-Instruct-Loom": {
+   "arch": "qwen2",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen2.5-7B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen2.5-Coder-1.5B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen2.5-Coder-32B-Instruct-GGUF": {
+   "arch": "qwen2",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen2.5-Coder-7B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen2.5-Omni-3B-GGUF": {
+   "arch": "qwen2vl",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen2.5-Omni-7B-GGUF": {
+   "arch": "qwen2vl",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen2.5-VL-3B-Instruct-GGUF": {
+   "arch": "qwen2vl",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen2.5-VL-7B-Instruct-GGUF": {
+   "arch": "qwen2vl",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen2.5-VL-7B-Instruct-Loom": {
+   "arch": "qwen2vl",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-0.6B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-0.6B-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3-0.6B-Loom": {
+   "arch": "qwen3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-1.7B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-1.7B-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3-1.7B-Loom": {
+   "arch": "qwen3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-1.7B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen3-14B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-14B-Loom": {
+   "arch": "qwen3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-30B-A3B-GGUF": {
+   "arch": "qwen3moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-30B-A3B-Instruct-2507-GGUF": {
+   "arch": "qwen3moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-30B-A3B-Instruct-2507-HRX": {
+   "arch": "qwen3moe",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3-30B-A3B-Instruct-2507-Loom": {
+   "arch": "qwen3moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-4B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-4B-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3-4B-Instruct-2507-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-4B-Instruct-2507-HRX": {
+   "arch": "qwen3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3-4B-Instruct-2507-Loom": {
+   "arch": "qwen3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-4B-Instruct-2507-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen3-4B-Loom": {
+   "arch": "qwen3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-4B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen3-8B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-8B-Loom": {
+   "arch": "qwen3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-8B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen3-Coder-30B-A3B-Instruct-GGUF": {
+   "arch": "qwen3moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-Coder-30B-A3B-Instruct-Loom": {
+   "arch": "qwen3moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-Coder-Next-GGUF": {
+   "arch": "qwen3next",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-Embedding-0.6B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-Embedding-4B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-Embedding-8B-GGUF": {
+   "arch": "qwen3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-Next-80B-A3B-Instruct-GGUF": {
+   "arch": "qwen3next",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-VL-4B-Instruct-GGUF": {
+   "arch": "qwen3vl",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-VL-4B-Instruct-Loom": {
+   "arch": "qwen3vl",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3-VL-4B-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen3-VL-8B-Instruct-GGUF": {
+   "arch": "qwen3vl",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-VL-8B-Instruct-Loom": {
+   "arch": "qwen3vl",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.5-0.8B-FP16-vLLM": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.5-0.8B-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-0.8B-HRX": {
+   "arch": "qwen35",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3.5-0.8B-Loom": {
+   "arch": "qwen35",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.5-122B-A10B-GGUF": {
+   "arch": "qwen35moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-122B-A10B-MTP-GGUF": {
+   "arch": "qwen35moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-27B-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-2B-FP16-vLLM": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.5-2B-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-2B-HRX": {
+   "arch": "qwen35",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3.5-2B-Loom": {
+   "arch": "qwen35",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.5-35B-A3B-GGUF": {
+   "arch": "qwen35moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-35B-A3B-HRX": {
+   "arch": "qwen35moe",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3.5-35B-A3B-Loom": {
+   "arch": "qwen35moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.5-4B-FP16-vLLM": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.5-4B-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-4B-Loom": {
+   "arch": "qwen35",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.5-4B-MTP-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-4B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen3.5-9B-FP16-vLLM": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.5-9B-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-9B-Loom": {
+   "arch": "qwen35",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.5-9B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen3.6-27B-FP16-vLLM": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.6-27B-FP8-vLLM-highconc": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.6-27B-FP8-vLLM-lowconc": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.6-27B-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.6-27B-Loom": {
+   "arch": "qwen35",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.6-27B-MTP-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.6-35B-A3B-FP16-vLLM": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.6-35B-A3B-FP8-vLLM-highconc": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.6-35B-A3B-FP8-vLLM-lowconc": {
+   "arch": "",
+   "recipe": "vllm",
+   "status": "non-text"
+  },
+  "Qwen3.6-35B-A3B-GGUF": {
+   "arch": "qwen35moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.6-35B-A3B-Loom": {
+   "arch": "qwen35moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.6-35B-A3B-MTP-GGUF": {
+   "arch": "qwen35moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.6-35B-A3B-ROCmFP4-MTP": {
+   "arch": "",
+   "recipe": "rocmfpx",
+   "status": "non-text"
+  },
+  "Qwen3.8-27B-GGUF": {
+   "arch": "qwen35",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.8-27B-Gufo": {
+   "arch": "",
+   "recipe": "gufo",
+   "status": "non-text"
+  },
+  "Qwen3.8-27B-HRX": {
+   "arch": "qwen35",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Qwen3.8-27B-Loom": {
+   "arch": "qwen35",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen3.8-27B-ROCmFP4-STRIX-MTP": {
+   "arch": "",
+   "recipe": "rocmfpx",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Gufo": {
+   "arch": "",
+   "recipe": "gufo",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Halogen": {
+   "arch": "",
+   "recipe": "halogen",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Loom": {
+   "arch": "qwen4exp",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "RPG-HaloTales-V1": {
+   "arch": "",
+   "recipe": "collection.omni",
+   "status": "non-text"
+  },
+  "RPG-HaloTales-V2": {
+   "arch": "",
+   "recipe": "collection.omni",
+   "status": "non-text"
+  },
+  "RealESRGAN-2xplus-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "RealESRGAN-4xplus-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "RealESRGAN-x4plus": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "RealESRGAN-x4plus-anime": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Remacri-4x-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "SD-1.5": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "SD-Turbo": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "SD-Turbo-GGUF": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "SDXL-Base-1.0": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "SDXL-Turbo": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Sage-A1.5-Loom": {
+   "arch": "qwen35moe",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "SmolLM2-135M-Instruct-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "SmolLM3-3B-128K-HRX": {
+   "arch": "smollm3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "SmolLM3-3B-GGUF": {
+   "arch": "smollm3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Spark-X2.5-4B-Loom": {
+   "arch": "spark2_5",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Spark-X2.6-4B-Loom": {
+   "arch": "spark2_5",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "TRELLIS-3D": {
+   "arch": "",
+   "recipe": "trellis",
+   "status": "non-text"
+  },
+  "ThinkSound-SFX": {
+   "arch": "",
+   "recipe": "thinksound",
+   "status": "non-text"
+  },
+  "Tiny-Test-Model-GGUF": {
+   "arch": "gemma3",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "VideoChat-Flash-Qwen2.5-7B-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Wan2.1-T2V-1.3B": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Wan2.2-T2V-A14B-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Wan2.2-T2V-A14B-Turbo-INT8-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Wan2.2-TI2V-5B-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Wan2.2-TI2V-5B-Turbo-INT8-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "Whisper-Base": {
+   "arch": "",
+   "recipe": "whispercpp",
+   "status": "non-text"
+  },
+  "Whisper-Large-v3": {
+   "arch": "",
+   "recipe": "whispercpp",
+   "status": "non-text"
+  },
+  "Whisper-Large-v3-Turbo": {
+   "arch": "",
+   "recipe": "whispercpp",
+   "status": "non-text"
+  },
+  "Whisper-Medium": {
+   "arch": "",
+   "recipe": "whispercpp",
+   "status": "non-text"
+  },
+  "Whisper-Small": {
+   "arch": "",
+   "recipe": "whispercpp",
+   "status": "non-text"
+  },
+  "Whisper-Tiny": {
+   "arch": "",
+   "recipe": "whispercpp",
+   "status": "non-text"
+  },
+  "Z-Image-Turbo": {
+   "arch": "",
+   "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Z-Image-Turbo-TheNoise": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "bge-reranker-v2-m3-GGUF": {
+   "arch": "bert",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "gemma-3-1b-it-Loom": {
+   "arch": "gemma3",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "gemma-3-270m-it-HRX": {
+   "arch": "gemma3",
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "gemma-4-12B-it-Loom": {
+   "arch": "gemma4",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "gemma-4-26B-A4B-it-Loom": {
+   "arch": "gemma4",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "gemma-4-31B-it-Loom": {
+   "arch": "gemma4",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "gemma-4-E2B-it-Loom": {
+   "arch": "gemma4",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "gemma-4-E4B-it-Loom": {
+   "arch": "gemma4",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "gpt-oss-120b-GGUF": {
+   "arch": "gpt-oss",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "gpt-oss-120b-mxfp-GGUF": {
+   "arch": "gpt-oss",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "gpt-oss-20b-GGUF": {
+   "arch": "gpt-oss",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "gpt-oss-20b-Loom": {
+   "arch": "gpt-oss",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "gpt-oss-20b-NPU": {
+   "arch": "",
+   "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "gpt-oss-20b-mxfp4-GGUF": {
+   "arch": "gpt-oss",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "granite-4.0-h-tiny-GGUF": {
+   "arch": "granitehybrid",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "jina-reranker-v1-tiny-en-GGUF": {
+   "arch": "jina-bert-v2",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "kokoro-v1": {
+   "arch": "",
+   "recipe": "kokoro",
+   "status": "non-text"
+  },
+  "nomic-embed-text-v1-GGUF": {
+   "arch": "nomic-bert",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "nomic-embed-text-v2-moe-GGUF": {
+   "arch": "nomic-bert-moe",
+   "recipe": "llamacpp",
+   "status": "supported"
+  }
+ },
+ "pin": "6866c959951234a5aa361865efae42420c5b9e7e"
+}

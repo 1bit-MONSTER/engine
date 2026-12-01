@@ -297,6 +297,48 @@ In the pinned fork ([1bit-MONSTER/lemonade](https://github.com/1bit-MONSTER/lemo
 models only on machines with `hrx` or `npu`. Lemonade's other recipes (its `llamacpp` Vulkan, ROCm
 and CUDA backends, MLX and the rest) are Lemonade's own and unchanged.
 
+## Which catalogue entries load
+
+Lemonade's `server_models.json` advertises models on our stack (`loom`, `llamacpp-hrx` and the
+`llamacpp` rows), and whether one loads is one fact in the GGUF: `general.architecture`.
+`tools/lemonade_coverage.py` resolves every entry to the file it actually serves, reads that key with a
+Range GET of the header (64 KiB, grown only when a file's KV block is larger -- never a model download),
+and classifies it against `registry/architectures.json`:
+
+| status | meaning |
+|---|---|
+| `supported` | the declared architecture is in `gguf_architectures.hrx` |
+| `arch-not-accepted` | it is not, and the arch is named -- `1bit serve` refuses these with that arch in the message |
+| `no-gguf` | the repo holds no file the entry can use; the report names what it does hold |
+| `non-text` | the recipe does not serve a GGUF at all (`whispercpp`, `sd-cpp`, `ryzenai-llm`, ...) |
+| `fetch-failed` | the listing or the header could not be read; the HTTP code is named |
+
+A `loom` entry names a **card**, and a card carries no GGUF: its `model.json` names
+`parameter/<file>.gguf` with an origin (`@checkpoint/...` or `@quantized/...`) that resolves to the HF
+repository and revision of the weights. That file is what gets read -- not the card's `program/*.loom`,
+its drafter (`@drafter/...`) or its `mmproj`. A card that names nothing resolvable is `no-gguf`, with the
+card's actual contents in the row.
+
+Two files, both committed, both offline-readable: `registry/lemonade-catalogue.json` is the catalogue at a
+pinned commit plus each entry's verdict, and `registry/lemonade-coverage.json` is the last set this engine
+was measured to load. `--check` (the pre-PR row) fails on a status that leaves `supported` and on a new
+entry that does not arrive `supported`; it answers cannot-tell when either file is missing. Refreshing is
+deliberate:
+
+```sh
+python3 tools/lemonade_coverage.py --refresh --write-snapshot
+python3 tools/lemonade_coverage.py --refresh --write-snapshot --write-baseline   # after reading a red row
+```
+
+`.github/workflows/lemonade-coverage.yml` runs the refresh daily against the baseline, so an entry Lemonade
+adds that we cannot load is a named red row the day it appears.
+
+At catalogue pin `6866c959` (2026-11-30) all 185 GGUF entries resolve and all 185 are `supported`: 104
+`llamacpp`, 29 `llamacpp-hrx`, 52 `loom`. The three `prism-ml/Bonsai-*` `Q1_0` checkpoints declare
+`general.architecture = qwen3` and `general.file_type = 40` (`LLAMA_FTYPE_MOSTLY_Q1_0`) with the weight
+tensors at ggml type 41, so they are accepted at the architecture and the quant both; the tool's
+`--tensors` pass is what records that, and it is implied for a 1/2-bit file name.
+
 ## On its own
 
 `1bit serve` also works without Lemonade, for any OpenAI client:

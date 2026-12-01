@@ -82,26 +82,32 @@ struct PlanEvent {
 };
 
 // One run's file: DIR/<run_id>.jsonl. `path()` is what a report quotes (pm.run.log).
+//
+// The path is a boundary, not a string join (cpp/path-injection, engine#3719's CodeQL alerts): DIR is
+// resolved once, here, and the file is one name joined onto the resolved directory and then checked to
+// still be its child. A run whose log cannot be named that way does not start, and says why.
 class PlanRunLog {
 public:
-    explicit PlanRunLog(std::string path) : path_(std::move(path)) {}
+    // DIR/<run_id>.jsonl. DIR is created (one level of parents at a time, as mkdir -p) and then resolved
+    // with weakly_canonical, so the string every later call opens is an absolute, symlink-free directory
+    // plus one file name. `err` is set and `ok()` is false when there is no such file to open: a relative
+    // DIR, a DIR that cannot be created, or a join that leaves the directory.
+    PlanRunLog(const std::string& dir, const std::string& run_id, std::string& err) { resolve(dir, run_id, err); }
 
+    bool ok() const { return !path_.empty(); }
     const std::string& path() const { return path_; }
 
     // Appends one whole line. False with the reason when the file cannot be written.
     bool append(const PlanEvent& e, std::string& err) {
+        if (!ok()) {
+            err = "no resolved run log path";
+            return false;
+        }
         const std::string line = e.to_json().dump() + "\n";
         std::lock_guard<std::mutex> lock(mu_);
-        const std::string dir = std::filesystem::path(path_).parent_path().string();
-        if (!dir.empty()) {
-            std::error_code ec;
-            std::filesystem::create_directories(dir, ec);
-            if (ec) {
-                err = "cannot create " + dir + ": " + ec.message();
-                return false;
-            }
-        }
-        const int fd = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        // O_NOFOLLOW: the name is one we resolved ourselves, so a symlink standing where the log should be
+        // is someone else writing the run's state, not a log we may follow.
+        const int fd = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0644);
         if (fd < 0) {
             err = "cannot open " + path_ + ": " + std::strerror(errno);
             return false;
@@ -124,7 +130,9 @@ public:
     // skipped: a shared log directory is not a reason to refuse a run.
     std::vector<PlanEvent> events(const std::string& run) const {
         std::vector<PlanEvent> out;
+        if (!ok()) return out;
         std::ifstream in(path_);
+        if (!in) return out;
         std::string line;
         while (std::getline(in, line)) {
             if (line.empty()) continue;
@@ -168,6 +176,40 @@ public:
     }
 
 private:
+    // resolve(): the one place a run's log path is decided. Each step refuses rather than guesses, and the
+    // last one is the check cpp/path-injection asks for: after the join, the file's own parent must still
+    // be the directory that was resolved, so a name carrying a separator cannot name a file elsewhere.
+    void resolve(const std::string& dir, const std::string& run_id, std::string& err) {
+        namespace stdfs = std::filesystem;
+        const stdfs::path given(dir);
+        if (!given.is_absolute()) {
+            err = "the run log directory \"" + dir + "\" is not an absolute path";
+            return;
+        }
+        std::error_code ec;
+        stdfs::create_directories(given, ec);
+        if (ec) {
+            err = "cannot create " + dir + ": " + ec.message();
+            return;
+        }
+        const stdfs::path canonical = stdfs::weakly_canonical(given, ec);
+        if (ec) {
+            err = "cannot resolve " + dir + ": " + ec.message();
+            return;
+        }
+        if (!canonical.is_absolute()) {
+            err = "the run log directory \"" + dir + "\" did not resolve to an absolute path (got \"" +
+                  canonical.string() + "\")";
+            return;
+        }
+        const stdfs::path file = canonical / (run_id + ".jsonl");
+        if (file.parent_path() != canonical) {
+            err = "refusing to write \"" + file.string() + "\": it is not inside \"" + canonical.string() + "\"";
+            return;
+        }
+        path_ = file.string();
+    }
+
     std::string path_;
     static inline std::mutex mu_;  // one process-wide lock: O_APPEND already orders the writes, this orders the opens
 };

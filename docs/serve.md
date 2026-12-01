@@ -691,6 +691,45 @@ from 25.9 / 20.5 / 21.9, since our HIP kernels check 2 to 8 drafted tokens in on
 verify step went from 121.5 to 88.0 ms ([#487](https://github.com/1bit-MONSTER/engine/pull/487)).
 Without MTP it decodes at 12.15 tok/s (tg128, [hrx.md](hrx.md#not-yet)).
 
+**On a 27B we ship as NVFP4** (`qwen38-27b-nvfp4-plain.gguf`, 15,715,867,168 B, arch `qwen35`,
+`block_count` 65 / `nextn_predict_layers` 1, so `blk.64` is the head — 8 NVFP4 linears and 7 F32
+norms: the same quantisation and block as the trunk, no separate `-md` file, and its `nextn.eh_proj`
+is NVFP4 like every other linear in that block). One `llama-server` on HRX0 (build `8a263c4fa`),
+461-token prompt, 128 greedy tokens, three fresh servers per arm, only the flags differing:
+
+| arm | decode tok/s | mean | drafts accepted |
+|---|---|---|---|
+| no drafter | 7.78 / 7.81 / 7.85 | 7.81 | — |
+| `--spec-type draft-mtp --spec-draft-n-max 3` | 10.20 / 12.55 / 12.51 | **11.75 (+50 %)** | 80/139 = **57.6 %** |
+
+Both rotated arms of the same model carry their `blk.64` in the plain basis once the fold leaves the
+MTP block alone, and they draft from it: `--block 64`, same flags, gives 10.67 / 12.12 / 12.03 tok/s
+with 80/139 accepted, so the fold rule costs nothing here (see
+[nvfp4-recipe.md](nvfp4-recipe.md#measured-on-the-27b-zaya-class-qwen35-2026-12-01)).
+
+What this does to the outputs, measured on the same four prompts (128 greedy tokens each, token ids
+and every emitted token's logprob compared between the two arms):
+
+- **three of four completions are token for token identical** (prose, code, long), and on those the
+  per-token logprob moves by at most **0.023 nats** (mean 0.0019);
+- the fourth diverges at one position in 512 where the model is at a near-tie: the two continuations
+  are `-0.9297` and `-0.9280` nats in the two arms, i.e. about 0.39 each. A verify batch of 3+1 rows
+  does not reduce in the same order as a single row, so at a gap that small the argmax can flip. That
+  is the same effect the Qwen3.8 rows above record, not a change in the distribution: every drafted
+  token is still kept only when the target's own verify pass agrees.
+- Consequence for gates: the absolute ZQ8L0b gates run through `llama-perplexity`, which takes no
+  drafter, so MTP cannot move them and they reproduce exactly on this build — decode walk md5
+  `6b9c5dd61412abf8b378528eae7bdff8` (133,699,588 B), KLD 16x512 0.007205 / same-top-p 96.740 %,
+  64x512 0.007825 / 96.826 %. What a *server* comparison of greedy tokens can and cannot hold is the
+  near-tie above: exact wherever the top-2 gap exceeds the verify batch's noise.
+
+`1bit serve` on `qwen35` imposes `-np 4 -kvu`, and that combination had not been measured with a
+drafter. Measured here: a single greedy request through `-np 4 -kvu --spec-type draft-mtp
+--spec-draft-n-max 3` returns the same ids as one slot, on all four prompts, with the same draft
+acceptance. The `--parallel > 1` opt-out below therefore covers a user-asked slot count, not the
+default this architecture gets.
+
+
 The sweep below was taken on the removed Vulkan build (2026-09-24) and is kept for the settings it
 found; it has not been repeated on HRX. The sweep (draft length x
 `--mtp-p-min`, code / prose / short; 12.2 / 12.3 / 12.3 without MTP):

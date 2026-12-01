@@ -19,6 +19,7 @@
 
 #include "file_map.h"
 #include "pack.h"
+#include "path_guard.h"
 #include "q4nx.h"
 
 #include <nlohmann/json.hpp>
@@ -1080,7 +1081,13 @@ std::string canonical_token_fconst17(const std::string& path, const std::string&
         const uint8_t* ext = nullptr;
         if (!src) {
             std::string why;
-            ext = map_file(pack_dir + "/" + t.location, ext_size, &why);
+            // pack content: `location` is the pack's own text, so it is only honoured as a relative path
+            // that cannot leave the pack directory (engine-ghas, path_guard.h)
+            const std::optional<std::string> side = pack_file_path(pack_dir, t.location);
+            if (!side)
+                throw std::runtime_error(path + ": layer-0 input_layernorm: external data location \"" + t.location +
+                                         "\" escapes the pack directory");
+            ext = map_file(*side, ext_size, &why);
             if (!ext || t.offset + uint64_t(H) * es > ext_size) {
                 if (ext) unmap_file(ext, ext_size);
                 unmap_file(fc.map, fc.size);
@@ -1465,7 +1472,14 @@ EmbedPerLayer read_embedding_per_layer(const std::string& pack_dir, int64_t hidd
     auto maps = std::make_shared<Maps>();
     std::map<std::string, std::pair<const uint8_t*, size_t>> by_path;
     const auto mapped = [&](const OnnxTensor& t, const char* what, size_t* sz) -> const uint8_t* {
-        const std::string base = fs::path(gpath).parent_path().string() + "/" + t.location;
+        // pack content: only a relative path that stays inside the graph's directory (path_guard.h)
+        const std::optional<std::string> resolved = pack_file_path(fs::path(gpath).parent_path().string(), t.location);
+        if (!resolved) {
+            if (why)
+                *why = std::string(what) + ": external data location \"" + t.location + "\" escapes the pack directory";
+            return nullptr;
+        }
+        const std::string& base = *resolved;
         const auto it = by_path.find(base);
         if (it != by_path.end()) { *sz = it->second.second; return it->second.first; }
         std::string w2;
@@ -1691,7 +1705,14 @@ std::vector<float> read_embedding_component(const std::string& pack_dir, std::st
         if (!table->location.empty()) {
             size_t sz = 0;
             std::string w3;
-            const uint8_t* m = map_file(fs::path(gpath).parent_path().string() + "/" + table->location, sz, &w3);
+            const std::optional<std::string> side =
+                pack_file_path(fs::path(gpath).parent_path().string(), table->location);
+            if (!side) {
+                if (why)
+                    *why = "embed_tokens: external data location \"" + table->location + "\" escapes the pack directory";
+                return {};
+            }
+            const uint8_t* m = map_file(*side, sz, &w3);
             if (!m) { if (why) *why = w3; return {}; }
             fext[table->location] = m;
             const uint64_t need = uint64_t(Vf) * uint64_t(Hf) * 4ull;
@@ -1744,7 +1765,17 @@ std::vector<float> read_embedding_component(const std::string& pack_dir, std::st
         std::string w2;
         // external data is named relative to the GRAPH, which for a component pack is a subdirectory: the real pack's
         // embedding graph declares `embedding.onnx.data`, which lives beside it in `embedding/`, not at the pack root.
-        const uint8_t* m = map_file(fs::path(gpath).parent_path().string() + "/" + t->location, sz, &w2);
+        const uint8_t* m = nullptr;
+        {
+            const std::optional<std::string> side =
+                pack_file_path(fs::path(gpath).parent_path().string(), t->location);
+            if (!side) {
+                if (why)
+                    *why = t->name + ": external data location \"" + t->location + "\" escapes the pack directory";
+                return {};
+            }
+            m = map_file(*side, sz, &w2);
+        }
         if (!m) { if (why) *why = w2; return {}; }
         ext[t->location] = m;
         ext_size[t->location] = sz;
@@ -5691,7 +5722,12 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
         if (it == ext.end()) {
             size_t size = 0;
             std::string why;
-            const uint8_t* m = map_file(pack_dir + "/" + t.location, size, &why);
+            // `location` is pack content: a relative path that cannot leave the pack directory, or a refusal
+            const std::optional<std::string> side = pack_file_path(pack_dir, t.location);
+            if (!side)
+                throw std::runtime_error(t.name + ": external data location \"" + t.location +
+                                         "\" escapes the pack directory");
+            const uint8_t* m = map_file(*side, size, &why);
             if (!m) throw std::runtime_error(t.name + ": " + why);
             it = ext.emplace(t.location, std::make_pair(m, size)).first;
         }
@@ -6061,7 +6097,12 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
         if (t.location.empty() || ext.count(t.location)) continue;
         size_t size = 0;
         std::string why;
-        const uint8_t* m = map_file(pack_dir + "/" + t.location, size, &why);
+        // `location` is pack content: a relative path that cannot leave the pack directory, or a refusal
+        const std::optional<std::string> side = pack_file_path(pack_dir, t.location);
+        if (!side)
+            throw std::runtime_error(t.name + ": external data location \"" + t.location +
+                                     "\" escapes the pack directory");
+        const uint8_t* m = map_file(*side, size, &why);
         if (!m) throw std::runtime_error(why);
         ext[t.location] = m;
         ext_size[t.location] = size;

@@ -25,6 +25,7 @@
 #include "target/xdna/rows_host.h"   // engine#1783: the batched launch's host loops, threaded and AVX2, bit-identical
 #include "batch_width.h"
 #include "file_create.h"   // dumps are created 0600, never through a symlink
+#include "path_guard.h"    // an env-named ELF is a bare file name, never a path
 
 #include <algorithm>
 #include <chrono>
@@ -175,6 +176,15 @@ bool XdnaTarget::open_prefill(const Q4nxDesignGeom* designs, int n, std::string&
         if (size_t(i) < setup_.prefill_kernels.size() && !setup_.prefill_kernels[size_t(i)].empty())
             kname = setup_.prefill_kernels[size_t(i)];
         if (const char* sp = std::getenv("NPU_I8_SEALED_PREFILL_ELF"); sp && *sp && b8 && !w4_rows_ && !host_gemm) {
+            // An override names ONE ELF inside the kernel directory (see above), so it is a bare file
+            // name. A path here would put the `dir + "/" + sp` join in pack-independent but still
+            // unvalidated territory (`../../../x.elf`), and the file that arrives is then init_elf'd
+            // onto the device; refuse instead of joining (path_guard.h).
+            if (!onebit::npu::is_plain_filename(sp)) {
+                err = std::string("NPU_I8_SEALED_PREFILL_ELF must be a file name in the kernel directory, not a path: \"") +
+                      sp + "\"";
+                return false;
+            }
             if (const char* inst = q4nx_i8_sealed_prefill_instance(g->role)) {
                 elf = dir + "/" + sp;
                 kname = inst;

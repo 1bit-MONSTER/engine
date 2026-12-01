@@ -51,6 +51,12 @@ instead of an error. Nothing in the PM path sends a `tool` subtask there: the ex
 (`acceptance.check` is its verdict, [zaya-plan.md](zaya-plan.md)). Laya's own `noul` question type — a
 yes/no with no criteria — is a *question* shape, not a route class, so it cannot express this row either.
 
+The plan executor ([zaya-plan.md](zaya-plan.md) "Running a plan") resolves a subtask's `kind` through
+this table, which is what keeps one roster: the row's `alias` is the model id the delegate request names
+and the subtask's `budget.tokens` is its `max_tokens`, so a class's model is a property of the class and
+not of the plan. A deployment whose Lemonade catalog uses other ids points `--pm-plan-roster FILE` at its
+own copy of this file (or edits `alias`), rather than teaching the plan a model name.
+
 `default` is `answer`: a step Laya is unsure about is one the PM answers itself, which is the only
 choice that cannot send work to the wrong specialist. `min_confidence` stays `0.0` for the same reason
 the game table's does — the confidence measured below is far too low to threshold on, and a threshold

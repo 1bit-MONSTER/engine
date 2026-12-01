@@ -17,6 +17,7 @@
 #include "pm.h"
 
 #include "pm_experts_default.h"
+#include "pm_plan.h"
 
 #include <atomic>
 #include <chrono>
@@ -214,65 +215,38 @@ void split_url(const std::string& url, std::string& base, std::string& path) {
 
 // Runs spawn_worker(): one POST of a proposal to the executor (--pm-spawn-url), which validates it
 // and, if it holds, starts the worker. The reply (accepted, or the reason it was refused) is the
-// tool result. ZAYA proposes; the executor decides.
+// tool result. ZAYA proposes; the executor decides. The proposal and the HTTP call live in
+// propose_spawn() so the plan executor (app/pm_plan.cpp) reaches the same executor by the same path.
 std::string run_spawn_worker(const Config& cfg, const json& args, std::vector<Spawn>& log) {
     Spawn s;
     s.worker = json_string(args.value("worker", json()));
     s.box = json_string(args.value("box", json()));
     s.klass = json_string(args.value("class", json()));
-    const std::string task = json_string(args.value("task", json()));
-    const std::string model = json_string(args.value("model", json()));
-    const auto t0 = std::chrono::steady_clock::now();
-    auto failed = [&](const std::string& why) {
-        s.ms = long(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
-        s.ok = false;
-        s.reason = why;
+    SpawnProposal p;
+    p.worker = s.worker;
+    p.box = s.box;
+    p.klass = s.klass;
+    p.task = json_string(args.value("task", json()));
+    p.model = json_string(args.value("model", json()));
+    const SpawnResult r = propose_spawn(cfg, p);
+    s.ms = r.ms;
+    s.ok = r.ok;
+    if (!r.ok) {
+        s.reason = r.reason;
         log.push_back(s);
         std::fprintf(stderr, "1bit serve: pm: spawn %s on %s (%s) %ld ms failed: %s\n", s.worker.c_str(),
-                     s.box.c_str(), s.klass.c_str(), s.ms, why.c_str());
-        return "spawn_worker failed: " + why + ". Tell the user the worker was not started.";
-    };
-    if (s.worker.empty() || s.box.empty() || s.klass.empty() || task.empty())
-        return failed("spawn_worker needs worker, box, class and task");
-
-    json proposal = {{"schema_version", 1}, {"worker", s.worker}, {"box", s.box}, {"class", s.klass},
-                     {"task", task}};
-    if (!model.empty()) proposal["model"] = model;
-
-    std::string base, path;
-    split_url(cfg.spawn_url, base, path);
-    httplib::Client cli(base);
-    if (!cli.is_valid()) return failed("--pm-spawn-url " + cfg.spawn_url + " is not a usable http:// URL");
-    cli.set_connection_timeout(5);
-    cli.set_read_timeout(cfg.spawn_timeout_s);
-    cli.set_write_timeout(60);
-    auto r = cli.Post(path, proposal.dump(), "application/json");
-    if (!r) return failed("the executor at " + cfg.spawn_url + " did not answer (" + httplib::to_string(r.error()) + ")");
-    json out;
-    try {
-        out = json::parse(r->body);
-    } catch (const std::exception&) {
-        return failed("the executor answered HTTP " + std::to_string(r->status) + " with a body that is not JSON");
+                     s.box.c_str(), s.klass.c_str(), s.ms, s.reason.c_str());
+        return "spawn_worker failed: " + s.reason + ". Tell the user the worker was not started.";
     }
-    const bool accepted = out.is_object() && out.value("accepted", false);
-    if (r->status < 200 || r->status >= 300 || !accepted) {
-        std::string why = out.is_object() ? out.value("reason", std::string()) : std::string();
-        if (why.empty()) why = "HTTP " + std::to_string(r->status);
-        const std::string detail = out.is_object() ? json_string(out.value("detail", json())) : "";
-        return failed(why + (detail.empty() ? "" : " (" + detail + ")"));
-    }
-    s.ms = long(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
-    s.ok = true;
-    s.box = out.value("box", s.box);
-    s.klass = out.value("class", s.klass);
-    s.model = out.value("model", std::string());
+    s.box = r.box;
+    s.klass = r.klass;
+    s.model = r.model;
     log.push_back(s);
-    const std::string brief = out.value("brief_path", std::string());
     std::fprintf(stderr, "1bit serve: pm: spawn %s on %s (%s) -> %s, session pi-%s, brief %s, %ld ms ok\n",
                  s.worker.c_str(), s.box.c_str(), s.klass.c_str(), s.model.c_str(), s.worker.c_str(),
-                 brief.c_str(), s.ms);
+                 r.brief_path.c_str(), s.ms);
     return "worker \"" + s.worker + "\" is running on " + s.box + " as the tmux session pi-" + s.worker +
-           " on the local model " + s.model + (brief.empty() ? "" : " (brief " + brief + ")") +
+           " on the local model " + s.model + (r.brief_path.empty() ? "" : " (brief " + r.brief_path + ")") +
            ". The executor tracks it; it works on its own from here, so tell the user it started and what to watch.";
 }
 
@@ -299,59 +273,28 @@ std::string run_delegate(const Config& cfg, const json& args, std::vector<Delega
         log.push_back(d);
         return "delegation failed: delegate() needs a task. Call it again with the full brief in `task`.";
     }
-    json messages = json::array();
-    messages.push_back({{"role", "system"},
-                        {"content", "You are the " + e->domain + " expert of the 1bit engine's team. The Project Manager "
-                                    "sends you one task; answer it completely and directly, code included. Your answer is relayed "
-                                    "to the user as it is."}});
-    messages.push_back({{"role", "user"}, {"content", context.empty() ? task : task + "\n\nContext:\n" + context}});
-    json req = {{"model", e->id}, {"messages", messages}, {"stream", false}};
-    if (e->max_tokens > 0) req["max_tokens"] = e->max_tokens;
-
-    const auto t0 = std::chrono::steady_clock::now();
-    auto elapsed = [&] { return long(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
-    auto fail = [&](const std::string& why) {
-        d.ms = elapsed();
+    DelegateRequest rq;
+    rq.expert = key;
+    rq.model = e->id;
+    rq.system = "You are the " + e->domain + " expert of the 1bit engine's team. The Project Manager "
+                "sends you one task; answer it completely and directly, code included. Your answer is relayed "
+                "to the user as it is.";
+    rq.task = task;
+    rq.context = context;
+    rq.max_tokens = e->max_tokens;
+    const DelegateResult r = delegate_to(cfg, rq);
+    d.ms = r.ms;
+    if (!r.ok) {
         log.push_back(d);
         std::fprintf(stderr, "1bit serve: pm: delegate %s -> %s (task %zu chars) %ld ms failed: %s\n", key.c_str(),
-                     e->id.c_str(), task.size(), d.ms, why.c_str());
-        return "delegation to " + e->id + " failed: " + why + ". Tell the user the expert was not available and answer yourself.";
-    };
-    httplib::Client cli(cfg.lemonade_url);
-    if (!cli.is_valid()) return fail("--lemonade-url " + cfg.lemonade_url + " is not a usable http:// URL");
-    cli.set_connection_timeout(5);
-    cli.set_read_timeout(cfg.delegate_timeout_s);
-    cli.set_write_timeout(60);
-    auto r = cli.Post(cfg.chat_path, req.dump(), "application/json");
-    if (!r) return fail("Lemonade at " + cfg.lemonade_url + " did not answer (" + httplib::to_string(r.error()) + ")");
-    json out;
-    try {
-        out = json::parse(r->body);
-    } catch (const std::exception&) {
-        return fail("Lemonade answered HTTP " + std::to_string(r->status) + " with a body that is not JSON");
+                     e->id.c_str(), task.size(), d.ms, r.reason.c_str());
+        return "delegation to " + e->id + " failed: " + r.reason + ". Tell the user the expert was not available and answer yourself.";
     }
-    if (r->status != 200) {
-        std::string msg = out.is_object() && out.contains("error") ? json_string(out["error"].is_object() ? out["error"].value("message", json()) : out["error"]) : "";
-        return fail("Lemonade answered HTTP " + std::to_string(r->status) + (msg.empty() ? "" : " (" + msg + ")"));
-    }
-    std::string answer;
-    try {
-        const json& m = out.at("choices").at(0).at("message");
-        answer = content_text(m.value("content", json()));
-        if (answer.empty() && m.contains("reasoning_content")) answer = json_string(m["reasoning_content"]);
-    } catch (const std::exception&) {
-        return fail("Lemonade's reply had no choices[0].message");
-    }
-    if (answer.empty()) return fail("the expert returned an empty answer");
-    d.ms = elapsed();
     d.ok = true;
     log.push_back(d);
-    bool cut = false;
-    answer = cut_utf8(answer, cfg.max_result_bytes, &cut);
-    std::fprintf(stderr, "1bit serve: pm: delegate %s -> %s (task %zu chars) %ld ms ok, %zu bytes%s\n", key.c_str(),
-                 e->id.c_str(), task.size(), d.ms, answer.size(), cut ? " (cut)" : "");
-    if (cut) answer += "\n[the expert's answer was cut at " + std::to_string(cfg.max_result_bytes) + " bytes]";
-    return answer;
+    std::fprintf(stderr, "1bit serve: pm: delegate %s -> %s (task %zu chars) %ld ms ok, %zu bytes\n", key.c_str(),
+                 e->id.c_str(), task.size(), d.ms, r.answer.size());
+    return r.answer;
 }
 
 // The final answer as SSE, the chunks a plain forward would relay: a role chunk, the reasoning
@@ -410,6 +353,118 @@ const Expert* Config::find(const std::string& key) const {
     for (const auto& e : experts)
         if (e.key == key) return &e;
     return nullptr;
+}
+
+DelegateResult delegate_to(const Config& cfg, const DelegateRequest& rq) {
+    DelegateResult r;
+    r.model = rq.model;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto elapsed = [&] { return long(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
+    auto fail = [&](const std::string& why) {
+        r.ms = elapsed();
+        r.ok = false;
+        r.reason = why;
+        return r;
+    };
+    if (rq.task.empty()) return fail("the request has no task");
+    json messages = json::array();
+    if (!rq.system.empty()) messages.push_back({{"role", "system"}, {"content", rq.system}});
+    messages.push_back({{"role", "user"}, {"content", rq.context.empty() ? rq.task : rq.task + "\n\nContext:\n" + rq.context}});
+    json req = {{"model", rq.model}, {"messages", messages}, {"stream", false}};
+    if (rq.max_tokens > 0) req["max_tokens"] = rq.max_tokens;
+
+    httplib::Client cli(cfg.lemonade_url);
+    if (!cli.is_valid()) return fail("--lemonade-url " + cfg.lemonade_url + " is not a usable http:// URL");
+    cli.set_connection_timeout(5);
+    cli.set_read_timeout(rq.timeout_s > 0 ? rq.timeout_s : cfg.delegate_timeout_s);
+    cli.set_write_timeout(60);
+    auto res = cli.Post(cfg.chat_path, req.dump(), "application/json");
+    if (!res) return fail("Lemonade at " + cfg.lemonade_url + " did not answer (" + httplib::to_string(res.error()) + ")");
+    json out;
+    try {
+        out = json::parse(res->body);
+    } catch (const std::exception&) {
+        return fail("Lemonade answered HTTP " + std::to_string(res->status) + " with a body that is not JSON");
+    }
+    if (res->status != 200) {
+        std::string msg = out.is_object() && out.contains("error")
+                              ? json_string(out["error"].is_object() ? out["error"].value("message", json()) : out["error"])
+                              : "";
+        return fail("Lemonade answered HTTP " + std::to_string(res->status) + (msg.empty() ? "" : " (" + msg + ")"));
+    }
+    std::string answer;
+    try {
+        const json& m = out.at("choices").at(0).at("message");
+        answer = content_text(m.value("content", json()));
+        if (answer.empty() && m.contains("reasoning_content")) answer = json_string(m["reasoning_content"]);
+        r.finish = json_string(out["choices"][0].value("finish_reason", json("stop")));
+    } catch (const std::exception&) {
+        return fail("Lemonade's reply had no choices[0].message");
+    }
+    if (out.contains("usage") && out["usage"].is_object() && out["usage"].contains("completion_tokens") &&
+        out["usage"]["completion_tokens"].is_number_integer())
+        r.tokens = out["usage"]["completion_tokens"].get<long>();
+    if (answer.empty()) return fail("the expert returned an empty answer");
+    r.ms = elapsed();
+    r.ok = true;
+    bool cut = false;
+    r.answer = cut_utf8(answer, cfg.max_result_bytes, &cut);
+    if (cut) r.answer += "\n[the expert's answer was cut at " + std::to_string(cfg.max_result_bytes) + " bytes]";
+    return r;
+}
+
+SpawnResult propose_spawn(const Config& cfg, const SpawnProposal& p) {
+    SpawnResult s;
+    s.worker = p.worker;
+    s.box = p.box;
+    s.klass = p.klass;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto elapsed = [&] { return long(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
+    auto failed = [&](const std::string& why) {
+        s.ms = elapsed();
+        s.ok = false;
+        s.reason = why;
+        return s;
+    };
+    if (p.worker.empty() || p.box.empty() || p.klass.empty() || p.task.empty())
+        return failed("spawn_worker needs worker, box, class and task");
+    // No executor: refuse at once and say why. A plan subtask that names a worker must not wait out a
+    // timeout for an executor nobody configured.
+    if (cfg.spawn_url.empty()) return failed("no executor is configured (1bit serve --pm-spawn-url)");
+
+    json proposal = {{"schema_version", 1}, {"worker", p.worker}, {"box", p.box}, {"class", p.klass}, {"task", p.task}};
+    if (!p.model.empty()) proposal["model"] = p.model;
+
+    std::string base, path;
+    split_url(cfg.spawn_url, base, path);
+    httplib::Client cli(base);
+    if (!cli.is_valid()) return failed("--pm-spawn-url " + cfg.spawn_url + " is not a usable http:// URL");
+    cli.set_connection_timeout(5);
+    cli.set_read_timeout(cfg.spawn_timeout_s);
+    cli.set_write_timeout(60);
+    auto r = cli.Post(path, proposal.dump(), "application/json");
+    if (!r) return failed("the executor at " + cfg.spawn_url + " did not answer (" + httplib::to_string(r.error()) + ")");
+    json out;
+    try {
+        out = json::parse(r->body);
+    } catch (const std::exception&) {
+        return failed("the executor answered HTTP " + std::to_string(r->status) + " with a body that is not JSON");
+    }
+    const bool accepted = out.is_object() && out.value("accepted", false);
+    if (r->status < 200 || r->status >= 300 || !accepted) {
+        std::string why = out.is_object() ? out.value("reason", std::string()) : std::string();
+        if (why.empty()) why = "HTTP " + std::to_string(r->status);
+        s.detail = out.is_object() ? json_string(out.value("detail", json())) : "";
+        return failed(why + (s.detail.empty() ? "" : " (" + s.detail + ")"));
+    }
+    s.ms = elapsed();
+    s.ok = true;
+    s.box = out.value("box", s.box);
+    s.klass = out.value("class", s.klass);
+    s.model = out.value("model", std::string());
+    s.session = out.value("session", std::string());
+    s.brief_path = out.value("brief_path", std::string());
+    return s;
 }
 
 std::string parse_router(const std::string& value) {
@@ -547,7 +602,34 @@ void handle_chat(const Config& cfg, int backend_port, const std::string& our_id,
     } catch (const std::exception&) {
         return error(res, 400, "request body is not JSON");
     }
-    if (!body.is_object() || !body.contains("messages") || !body["messages"].is_array() || body["messages"].empty())
+    if (!body.is_object()) return error(res, 400, "request body is not a JSON object");
+    // A `plan` field runs the plan executor instead of the tool loop (app/pm_plan.cpp, docs/zaya-plan.md
+    // "Running a plan"). The plan is per-request data, so it is a field and not a serve option, and the
+    // request needs no `messages`: nothing is asked of the PM model here. `plan_run` names the run, and
+    // a run id the log already has resumes it rather than repeating its side effects.
+    if (body.contains("plan")) {
+        const std::string id = now_id("chatcmpl-");
+        const bool stream = body.value("stream", false);
+        const std::string run_id = body.value("plan_run", std::string());
+        const plan::Outcome out = plan::execute(cfg, body["plan"], run_id);
+        if (out.refused) return error(res, out.refusal_status, out.refusal);
+        json pm = {{"rounds", 0}, {"delegations", out.delegations}, {"spawns", out.spawns}, {"run", out.report}};
+        json message = {{"role", "assistant"}, {"content", out.summary}};
+        res.set_header("X-1bit-PM", "plan " + out.run_id + " " + out.status);
+        std::fprintf(stderr, "1bit serve: pm: plan %s %s (%zu subtasks), log %s\n", out.run_id.c_str(),
+                     out.status.c_str(), out.report["subtasks"].size(),
+                     out.report.value("log", std::string()).c_str());
+        if (stream) return stream_final(res, id, our_id, message, "stop");
+        json reply = {{"id", id},
+                      {"object", "chat.completion"},
+                      {"created", now_s()},
+                      {"model", our_id},
+                      {"choices", json::array({{{"index", 0}, {"message", message}, {"finish_reason", "stop"}}})},
+                      {"pm", pm}};
+        res.set_content(reply.dump(), "application/json");
+        return;
+    }
+    if (!body.contains("messages") || !body["messages"].is_array() || body["messages"].empty())
         return error(res, 400, "bad request: messages must be a non-empty array");
     const bool stream = body.value("stream", false);
     const std::string id = now_id("chatcmpl-");

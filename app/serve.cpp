@@ -48,7 +48,9 @@
 //                                                  asks --pm-spawn-url for an agent worker
 //                                                  (app/pm.cpp, docs/pm.md). --pm-router laya asks
 //                                                  the Laya router which expert the request fits,
-//                                                  before the PM's first round
+//                                                  before the PM's first round. A request with a
+//                                                  "plan" field runs the plan executor instead
+//                                                  (app/pm_plan.cpp, docs/zaya-plan.md)
 //   --mtp <head.gguf> on hrx or cpu             -> multi-token prediction: the model's MTP
 //                                                  head drafts, the model verifies (docs/serve.md)
 //   --dflash <draft.gguf> on hrx or cpu         -> a DFlash block-diffusion draft model
@@ -250,6 +252,12 @@ struct Options {
     std::string pm_experts;              // --pm-experts FILE (default: config/pm-experts.json, built in)
     std::string pm_router;               // --pm-router model|laya: who picks the expert (default: model)
     std::string pm_spawn_url;            // --pm-spawn-url URL: the executor that starts agent workers (off by default)
+    // The plan executor (app/pm_plan.cpp, docs/zaya-plan.md "Running a plan"): a request carrying a
+    // `plan` field runs it. These four are its deployment knobs; all have a working default.
+    std::string pm_plan_roster;          // --pm-plan-roster FILE: the roster `kind` resolves through (default: built in)
+    std::string pm_plan_log;             // --pm-plan-log DIR: where run logs land (default: $XDG_STATE_HOME/1bit/plan-runs)
+    std::string pm_plan_workdir;         // --pm-plan-workdir DIR: where a plan's commands and deliverables land
+    std::string pm_plan_allow;           // --pm-plan-allow a,b,c: the commands a plan may run (default: built in)
     std::string lemonade_url = "http://127.0.0.1:8000";  // --lemonade-url: the Lemonade that runs the experts
     bool mem_check = true;               // --no-mem-check (or ONEBIT_MEM_CHECK=0): skip the admission check
     bool mem_check_only = false;         // --mem-check: print the estimate and exit (0 fits, 3 does not)
@@ -2902,8 +2910,27 @@ int serve_child(const Options& given) {
         pm_cfg = pm::load_config(o.pm_experts, o.lemonade_url);
         pm_cfg.router = pm::parse_router(o.pm_router);
         pm_cfg.spawn_url = o.pm_spawn_url;
-    } else if (!o.pm_router.empty()) {
-        throw std::runtime_error("--pm-router needs --pm");
+        // The plan executor (app/pm_plan.cpp): a request carrying `plan` runs it instead of the tool loop.
+        pm_cfg.plan.roster = o.pm_plan_roster;
+        pm_cfg.plan.log_dir = o.pm_plan_log;
+        if (!o.pm_plan_workdir.empty()) pm_cfg.plan.workdir = o.pm_plan_workdir;
+        if (!o.pm_plan_allow.empty()) {
+            std::stringstream in(o.pm_plan_allow);
+            std::string item;
+            while (std::getline(in, item, ',')) {
+                const size_t a = item.find_first_not_of(" \t");
+                const size_t b = item.find_last_not_of(" \t");
+                if (a == std::string::npos) continue;
+                pm_cfg.plan.allow.push_back(item.substr(a, b - a + 1));
+            }
+            if (pm_cfg.plan.allow.empty())
+                throw std::runtime_error("--pm-plan-allow: \"" + o.pm_plan_allow +
+                                         "\" names no command (a comma-separated list, e.g. \"ctest,git,python3\")");
+        }
+    } else if (!o.pm_router.empty() || !o.pm_plan_roster.empty() || !o.pm_plan_log.empty() ||
+               !o.pm_plan_workdir.empty() || !o.pm_plan_allow.empty()) {
+        if (!o.pm_router.empty()) throw std::runtime_error("--pm-router needs --pm");
+        throw std::runtime_error("--pm-plan-* needs --pm: it configures the plan executor that --pm runs");
     }
     std::vector<Launch> backends;
     // --laya / --laya-model with --device auto (RFC #186): Laya classifies each conversation
@@ -3253,6 +3280,19 @@ int serve_child(const Options& given) {
             r.status = 503;
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
             return;
+        }
+        // A request carrying a plan is the executor's (app/pm_plan.cpp), and the executor runs under --pm
+        // (docs/pm.md "Running a plan"). Without it the field used to be forwarded to llama-server and
+        // silently ignored; say so instead. Only a body that mentions the key is parsed, so an ordinary
+        // request pays a substring search and nothing else.
+        if (!o.pm && q.path == "/v1/chat/completions" && q.body.find("\"plan\"") != std::string::npos) {
+            const json plan_body = json::parse(q.body, nullptr, false);
+            if (plan_body.is_object() && plan_body.contains("plan")) {
+                r.status = 400;
+                r.set_content(R"JSON({"error":{"message":"plan: a request with a plan field needs 1bit serve --pm: the plan executor runs in the Project Manager (docs/pm.md)"}})JSON",
+                              "application/json");
+                return;
+            }
         }
         // the first backend until it is full, then the one with the fewest in flight;
         // choosing and reserving are one step, or a burst of requests all read "empty"
@@ -3620,11 +3660,15 @@ int serve_child(const Options& given) {
     std::fprintf(stderr, "1bit serve: ready on http://%s:%d%s\n", o.host.c_str(), bound_port,
                  laya ? " (laya routes each request; a device's backend starts when first picked)" : "");
     if (o.pm) {
-        std::string experts;
-        for (const auto& e : pm_cfg.experts) experts += (experts.empty() ? "" : ", ") + e.key + "=" + e.id;
-        std::fprintf(stderr, "1bit serve: pm: %s is the project manager; experts through %s: %s (%s, %d rounds max)\n",
-                     id.c_str(), o.lemonade_url.c_str(), experts.empty() ? "none" : experts.c_str(),
-                     o.pm_experts.empty() ? "config/pm-experts.json" : o.pm_experts.c_str(), pm_cfg.max_rounds);
+    std::string experts;
+    for (const auto& e : pm_cfg.experts) experts += (experts.empty() ? "" : ", ") + e.key + "=" + e.id;
+    std::fprintf(stderr, "1bit serve: pm: %s is the project manager; experts through %s: %s (%s, %d rounds max)\n",
+                 id.c_str(), o.lemonade_url.c_str(), experts.empty() ? "none" : experts.c_str(),
+                 o.pm_experts.empty() ? "config/pm-experts.json" : o.pm_experts.c_str(), pm_cfg.max_rounds);
+    std::fprintf(stderr, "1bit serve: pm: a request with a \"plan\" field runs the plan executor; roster %s, workdir %s, log %s\n",
+                 o.pm_plan_roster.empty() ? "config/laya-models-pm.json" : o.pm_plan_roster.c_str(),
+                 pm_cfg.plan.workdir.c_str(),
+                 o.pm_plan_log.empty() ? "$XDG_STATE_HOME/1bit/plan-runs" : o.pm_plan_log.c_str());
         if (pm_cfg.router == "laya") {
             std::string routes;
             for (const auto& [label, key] : pm_cfg.routes)
@@ -4052,6 +4096,10 @@ void usage(FILE* out) {
                  "                  config/pm-experts.json, built in; URL default http://127.0.0.1:8000; docs/pm.md)\n"
                  "                  [--pm-spawn-url URL]   with --pm: the tool spawn_worker asks this executor, a local\n"
                  "                  http:// URL (off by default), to start a long-running agent worker (docs/pm.md)\n"
+                 "                  [--pm-plan-roster FILE] [--pm-plan-log DIR] [--pm-plan-workdir DIR]\n"
+                 "                  [--pm-plan-allow a,b,c]   with --pm: a request carrying a \"plan\" field runs the\n"
+                 "                  plan executor (roster default config/laya-models-pm.json, built in; log default\n"
+                 "                  $XDG_STATE_HOME/1bit/plan-runs; commands allowlisted, docs/zaya-plan.md)\n"
                  "                  [--no-mem-check | --mem-check]   before a .gguf loads, serve estimates its memory and\n"
                  "                  refuses one that does not fit (--no-mem-check or ONEBIT_MEM_CHECK=0: skip;\n"
                  "                  --mem-check: print the estimate and exit, 0 fits, 3 does not; docs/serve.md)\n"
@@ -4172,6 +4220,10 @@ int run_serve(int argc, char** argv) {
         else if (a == "--pm-experts") o.pm_experts = next();
         else if (a == "--pm-router") o.pm_router = next();
         else if (a == "--pm-spawn-url") o.pm_spawn_url = next();
+        else if (a == "--pm-plan-roster") o.pm_plan_roster = next();
+        else if (a == "--pm-plan-log") o.pm_plan_log = next();
+        else if (a == "--pm-plan-workdir") o.pm_plan_workdir = next();
+        else if (a == "--pm-plan-allow") o.pm_plan_allow = next();
         else if (a == "--no-mem-check") o.mem_check = false;
         else if (a == "--mem-check") o.mem_check_only = true;
         else if (a == "--strict-device") {

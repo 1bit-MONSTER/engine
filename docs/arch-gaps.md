@@ -1623,6 +1623,9 @@ The 2026-11-29 watcher run alerted one new class, from one uploader: `MethodWhit
   `load_model.py` and has no `auto_map` and no Transformers class. That is the same kind of unmappable one-off as a
   remote-code class; it alerted as a new class (not REMOTE-CODE) only because `materia` is not in the watcher's
   `NON_TRANSFORMERS_LIBRARIES` list.
+  *(engine#3711, 2026-12-01: that list is a rule now — an unknown `library_name` is remote-code-like, and
+  `TRANSFORMERS_COMPATIBLE_LIBRARIES` is the only quieting set. This class reports `. REMOTE-CODE` and no longer
+  alerts; the registry row below is kept as the review, not as the fix.)*
 * **A non-standard graph.** A 1.03B decoder trained from scratch (344M tokens) with a parallel spiking (SNN) branch
   (`snn_dim` 448, quantile-calibrated firing rate), a diagonal SSM branch, and HSAQ, an adaptive activation-sparsity
   transform; `dim` 2560, 28 blocks, 16 heads, GPT-2 vocabulary (50257).
@@ -1650,6 +1653,8 @@ architecture.
   rather than a top-level `modeling_*.py`, so neither custom-code signal fires. That is left as it is: adding `vllm`
   to that list would silence every genuine new class uploaded through vLLM (a vLLM tag on a plain Transformers
   checkpoint is the common case), and the class name is the signal that matters.
+  *(engine#3711, 2026-12-01: `vllm` is now an explicit non-remote alias for exactly that reason; this class still
+  reports `!! UNCOVERED (new class)` and still alerts.)*
 * **The base needs no review**: 40 layers as 10 x [3 `linear_attention` (GDN) + 1 gated `full_attention`]
   (`full_attention_interval` 4), hidden 2048, 16 heads / 2 KV, `head_dim` 256, partial rotary 0.25 under yarn mrope,
   262144 positions, 256 experts top-8 + one shared, vocab 248320; a 27-layer vision tower is kept in the checkpoint
@@ -1688,3 +1693,43 @@ load-bearing: a base-model substitution would read as success. The census counts
 2026-11-30 snapshot, none on a served family until this one; the dense reference it was ported from
 (`sliderforthewin/Looped-Qwen3.8-27B`) will arrive as its own class. Remove the watch field once a pinned backend gains
 the loop graph, and record `mapped_ok` then.
+
+## 2026-12-01: the watcher keys on a rule, not a library list (engine#3711)
+
+`tools/census_watch.py` decided whether an uncovered class was `. REMOTE-CODE` (reported, quiet below three uploaders) or
+`!! UNCOVERED (new class)` (the alert) by asking whether the repo's `library_name` was a member of a fixed frozenset. A
+frozenset can only recognise names somebody has already met, so every new runtime's first upload alerted as a coverage
+breach: `MethodWhite/materia-v2-1b` (2026-11-29, `library_name: materia`, its own `modeling_materia.py` and `load_model.py`,
+no `auto_map`, 0 downloads, one uploader) alerted as a new class purely because `materia` was missing from the list, while
+the same shape under a listed library reported quietly. The `watch: "report"` row the review added (engine#3668) fixed the
+symptom for one class and left the rule.
+
+The rule now: **a `library_name` that is set and is not Transformers is remote-code-like** — the class is whatever that
+library's code defines, the same verdict an `auto_map` model gets. An unknown name is remote code, not silence, because the
+opposite direction is the one a list got wrong. Kept explicit as exceptions are the libraries that publish a `library_name`
+and still hand the model to Transformers, so each one's behaviour survives the change:
+
+| `library_name` | why it is not remote code |
+|---|---|
+| `transformers` | the library itself; the Hub's default, and the shape a class Transformers really has arrives in |
+| `sentence-transformers` | a pooling head over a Transformers model's own config and classes |
+| `text-embeddings-inference` | a serving wrapper; the repo it points at is a Transformers model |
+| `peft` | a LoRA/adapter over a Transformers base (already a `DERIVATIVE_TAGS` member) |
+| `adapter-transformers` | the Transformers fork: same config, same classes |
+| `diffusers` | a pipeline config has no `architectures`, so this only keeps an architectures-bearing one as loud as it was |
+| `vllm` | a serving engine, not a loader: a plain Transformers checkpoint uploaded through vLLM is the common case, and treating it as remote code would silence every new class uploaded that way (the `LoopedQwen3_5Moe` review above) |
+
+The fifteen names the old list carried — `pytorch`, `onnx`, `onnxruntime-genai`, `mlx`, `mlx-serve`, `litert-lm`,
+`llama.cpp`, `mlc-llm`, `tensorflow`, `tf-keras`, `keras`, `jax`, `flax`, `openvino`, `coreml` — keep their behaviour by
+the rule (every one is a non-Transformers loader) and stay enumerated in `KNOWN_NON_TRANSFORMERS_LIBRARIES` as evidence
+rather than as a decision input; `tests/census_watch_test.py` pins that each one is still a one-off and that the two sets
+are disjoint.
+
+What must stay loud, and does: a class Transformers really has arrives as `library_name: transformers` with the
+`transformers` tag and still prints `!! UNCOVERED (new class)` and exits 1 (that arm is asserted by name), a reviewed class
+in `registry/significant.json` still alerts, and three uploaders still turn an unknown library's class into the alert.
+
+`MateriaV2Fast`'s `"watch": "report"` row is now redundant for the alert it was added for: measured against the committed
+registry, the same listing row reports `. REMOTE-CODE MateriaV2Fast … alerts once 3 uploaders use it` and exits 0 without
+it. It is kept on purpose — the review is the verdict that outranks the heuristic if three uploaders ever publish the class,
+this page and `docs/registry.md` cite it, and `tools/ci/registry_loss_check.py` treats a dropped reviewed class as a loss.

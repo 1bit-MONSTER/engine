@@ -81,13 +81,25 @@ The measurement is the path serve takes: the table's question over the last user
 
 ```sh
 scripts/fetch-laya.sh                      # once: the pinned typed-decisions checkpoint, ~808 MiB
-1bit route --laya-models config/laya-models-pm.json --eval tests/laya_pm_route_cases.jsonl --json
-1bit route --laya-models config/laya-models-pm.json --eval tests/laya_pm_route_cases.jsonl --per-case out.jsonl
+tests/laya_models_pm.sh build/1bit ~/.local/share/1bit/laya/typed-decisions   # the ctest row: 20 cases, the 0.70 floor
 ```
 
-`tests/laya_pm_route_cases.jsonl` is 20 lines, four per class, each `{"state", "label", "src"}` — a
+`tests/laya_pm_route_cases.json` holds 20 cases, four per class, each `{"src", "state", "label"}` — a
 one-sentence step phrased the way a subtask's `goal` is phrased, so one corpus measures both places the
-table is used (triaging an inbox message, and picking an executor for a planned subtask). The cases were
+table is used (triaging an inbox message, and picking an executor for a planned subtask). It is a JSON
+*document*, not a `.jsonl`, for the reason the tree's other labelled corpora are (`tests/laya_route_cases.json`,
+`tests/laya_class_boundary_cases.json`): `*.jsonl` is where this tree puts run output, and `tools/copyright.py`
+refuses to pass a *tracked* one — one object per line has no comment syntax, so the file cannot carry the
+notice every tracked file carries. `1bit route --eval` reads one object per line, so the script above writes
+that form into its scratch directory; for a `--per-case` run, write it yourself:
+
+```sh
+python3 -c 'import json,sys; [print(json.dumps(c)) for c in json.load(open(sys.argv[1]))["cases"]]' \
+    tests/laya_pm_route_cases.json > /tmp/pm-cases.jsonl
+1bit route --laya-models config/laya-models-pm.json --eval /tmp/pm-cases.jsonl --per-case out.jsonl --json
+```
+
+The cases were
 written before the first run, with one edit after it: `pm-retrieve-03` said "the decision about the plan
 grammar", which carries `plan`'s own word, and was reworded to "what we settled about the plan grammar".
 Both versions score 16/20; the reworded one misses to `answer` instead of `plan`.

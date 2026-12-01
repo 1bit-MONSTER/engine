@@ -141,20 +141,24 @@ int main(int argc, char** argv) {
         }
     }
     // The PM's labelled cases (`1bit route --laya-models config/laya-models-pm.json --eval`): 4 per class,
-    // every label a class of the table above, no size gate and no unlabelled line - a case file that drifted
-    // from the roster would otherwise still measure something.
+    // every label a class of the table above, no unlabelled case - a case file that drifted from the roster would
+    // otherwise still measure something. A JSON document, like the corpora this tree already ships
+    // (tests/laya_route_cases.json, tests/laya_class_boundary_cases.json): a tracked `*.jsonl` is run output to
+    // this tree (tools/copyright.py refuses one by name), so tests/laya_models_pm.sh writes the one-object-per-line
+    // form the eval reads into its scratch dir and the corpus itself stays a document.
     if (argc > 3) {
         try {
             const ModelTable pm = load_model_table(argv[2]);
             std::ifstream in(argv[3]);
             if (!in) throw std::runtime_error(std::string("cannot read ") + argv[3]);
+            const nlohmann::json doc = nlohmann::json::parse(in);
+            if (!doc.contains("cases") || !doc["cases"].is_array())
+                throw std::runtime_error(std::string(argv[3]) + ": needs a \"cases\" array");
             std::map<std::string, int> per_class;
-            int lines = 0, labelled = 0, unknown_label = 0;
-            for (std::string line; std::getline(in, line);) {
-                if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
-                lines++;
-                const nlohmann::json j = nlohmann::json::parse(line);
-                if (!j.contains("label")) continue;
+            int cases = 0, labelled = 0, unknown_label = 0;
+            for (const nlohmann::json& j : doc["cases"]) {
+                cases++;
+                if (!j.contains("label") || !j["label"].is_string()) continue;
                 labelled++;
                 const std::string label = j["label"].get<std::string>();
                 if (!pm.row_for(label)) {
@@ -163,7 +167,7 @@ int main(int argc, char** argv) {
                 }
                 per_class[label]++;
             }
-            check("pm cases: every line is labelled", lines > 0 && labelled == lines);
+            check("pm cases: every case is labelled", cases > 0 && labelled == cases);
             check("pm cases: every label is a class of the table", unknown_label == 0);
             check("pm cases: every class has 3 to 5 cases", [&] {
                 for (const auto& [cls, desc] : pm.classes) {

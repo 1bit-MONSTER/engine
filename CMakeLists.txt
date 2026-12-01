@@ -1728,7 +1728,7 @@ target_link_libraries(laya_models_test PRIVATE onebit_laya)
 # Two shipped tables: the game agent's (engine#1313) and the project manager's roster (docs/laya-models-pm.md),
 # plus the PM's labelled cases - so the table, and the cases that measure it, are parsed in every configure.
 add_test(NAME laya_models COMMAND laya_models_test ${CMAKE_SOURCE_DIR}/config/laya-models-game.json
-         ${CMAKE_SOURCE_DIR}/config/laya-models-pm.json ${CMAKE_SOURCE_DIR}/tests/laya_pm_route_cases.jsonl)
+         ${CMAKE_SOURCE_DIR}/config/laya-models-pm.json ${CMAKE_SOURCE_DIR}/tests/laya_pm_route_cases.json)
 # The ZAYA planner contract (docs/zaya-plan.md): the shipped JSON Schema, the GBNF that makes the answer
 # parseable (app/npu_grammar.h, the engine's own parser), the case corpus under tests/data/zaya_plans/, and
 # the roster whose classes the schema's `kind` enum has to name. A header-only grammar and a schema -- no

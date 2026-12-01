@@ -52,8 +52,11 @@ LINE_STYLES = [
     # engine#2819: an awk program is a '#'-comment script like a shell one; without this the check refuses to check it
     # ("no comment style known") and fails the build for a file whose notice is already correct.
     (("*.awk",), "#"),
-    # config/zaya-plan.gbnf and its siblings: a GBNF grammar comments with '#', and the format's own parser skips
-    # those lines, so the notice can sit at the top of the grammar without changing what it accepts.
+    # engine#3700: config/zaya-plan.gbnf and its siblings. A GBNF grammar comments with '#', and the engine's own
+    # parser of the format skips those lines (app/npu_grammar.h, skip_ws/comments), so the notice can sit at the top
+    # of the grammar without changing what it accepts. Registered rather than exempted: a grammar is source, and
+    # `tests/copyright_check_untracked_test.py` pins both halves - a tracked .gbnf without a notice is "missing
+    # copyright notice" (not "no comment style known"), and --fix writes it as '#' lines.
     (("*.gbnf",), "#"),
     (("*.py", "*.sh", "*.yml", "*.yaml", "*.cff", "*.cmake", "*.cmake.in", "CMakeLists.txt", ".gitmodules",
       ".gitignore", ".gitattributes", ".clang-format", "*.toml", "*.config", "*.fragment", "*.example",
@@ -108,11 +111,13 @@ LINE_STYLES = [
 BLOCK_STYLES = [(("*.md", "*.html", "*.svg"), ("<!--", "-->")), (("*.css", "*.js"), ("/*", "*/"))]
 
 EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "patches/*", "LICENSE", "NOTICE", "LICENSE-BINARY", "NOTICE-BINARY", "*.gguf", "tests/golden/*.bin", "tests/golden/*/*.bin", "tests/golden/*/*.f32", "*.json", "*.tsv", "tests/golden/*/tokens.txt", "*.embed", "*/Cargo.lock", "*.png", "*.ico",
-          # The PM roster's labelled cases: one JSON object per line, and JSON has no comment syntax, so a
-          # notice line would BE a case (docs/laya-models-pm.md; `1bit route --eval` reads them one line at a
-          # time). Named, not `*.jsonl`, because `tests/copyright_check_untracked_test.py` uses a tracked
-          # `probe-dump.jsonl` as its "no comment style known" example - which is still true of a JSONL file.
-          "tests/laya_pm_route_cases.jsonl",
+          # NOT "*.jsonl" and not the cases file by name either: the one-object-per-line form is where this tree puts
+          # RUN OUTPUT (decisions.jsonl, a harness's per-case dump), and `tests/copyright_*` pin the two halves of what
+          # an unknown style means - untracked is debris and skipped, tracked would ship without a notice and is an
+          # error. A blanket `*.jsonl` exemption reddened the #3700 build on both halves; naming one file keeps the
+          # notice off a corpus whose siblings (tests/laya_route_cases.json, tests/laya_class_boundary_cases.json)
+          # carry none only because `*.json`, above, has no comment syntax to carry it. The corpus therefore IS a
+          # `*.json` document (tests/laya_pm_route_cases.json), and nothing here has to be exempted for it.
           # engine#315 evidence artefacts that cannot carry a comment: diffs must stay byte-applicable
           # and data files have no comment syntax. Matches the existing "patches/*" exemption.
           "*.patch", "*.csv", "*.cfg",

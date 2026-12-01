@@ -15,9 +15,12 @@
 # limitations under the License.
 #
 # laya_models_pm.sh: the project manager's roster measured, not described (docs/laya-models-pm.md).
-# `1bit route --laya-models config/laya-models-pm.json --eval tests/laya_pm_route_cases.jsonl --json`
-# is the same path serve --laya-models takes for `model: auto`: the size gate (none here), then Laya's
-# question over the last user message. Checks:
+# `1bit route --laya-models config/laya-models-pm.json --eval <jsonl> --json` is the same path serve
+# --laya-models takes for `model: auto`: the size gate (none here), then Laya's question over the last user
+# message. The corpus is tests/laya_pm_route_cases.json, a JSON document like the tree's other labelled
+# corpora (tests/laya_route_cases.json): a TRACKED `*.jsonl` is run output to this tree and tools/copyright.py
+# refuses one by name, so the one-object-per-line form `--eval` reads is written into the scratch dir below.
+# Checks:
 #   - the report covers all 20 cases, none size-gated, and every class has its 4 cases;
 #   - the classes in the report are the table's 5, in the table's order;
 #   - accuracy is at or above the floor. Measured 0.80 on the pinned typed-decisions checkpoint
@@ -33,12 +36,23 @@ bin=${1:?usage: laya_models_pm.sh path/to/1bit path/to/laya-checkpoint-dir}
 laya=${2:?usage: laya_models_pm.sh path/to/1bit path/to/laya-checkpoint-dir}
 root=$(cd "$(dirname "$0")/.." && pwd)
 table=$root/config/laya-models-pm.json
-cases=$root/tests/laya_pm_route_cases.jsonl
+corpus=$root/tests/laya_pm_route_cases.json
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 val() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))" "$1" "$2"; }
+
+# The corpus is the JSON document a reader can annotate; `--eval` reads one object per line. Written here so the
+# tracked file keeps the shape the tree's other labelled corpora have and the scratch copy is throwaway.
+cases=$scratch/cases.jsonl
+python3 - "$corpus" "$cases" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    for c in doc["cases"]:
+        f.write(json.dumps({"src": c["src"], "state": c["state"], "label": c["label"]}) + "\n")
+PY
 
 "$bin" route --laya-models "$table" --laya-model "$laya" --eval "$cases" --json \
     >"$scratch/report.json" 2>"$scratch/report.err"

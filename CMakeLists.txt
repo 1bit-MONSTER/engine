@@ -1051,6 +1051,10 @@ add_test(NAME npu_pad_head_rows COMMAND npu_pad_head_rows_test)
 # two false conclusions about a pack in one night. `--self-test` drives the rule on a synthetic shard (no network):
 # the same offset from the data section returns the tensor, from byte 8 it does not.
 add_python_test(hf_tensor_self ${CMAKE_SOURCE_DIR}/tools/hf_tensor.py --self-test)
+# docs/publishing-gate.md: the gate every model release passes before it goes to Hugging Face. The live audit needs
+# HF_TOKEN and the network, so the ctest row is the offline self-test -- one arm per box (licence obligation, broken
+# base_model chain, a GGUF with no recipe, a missing Loom card, a missing measured row, a sweet spot with no ladder).
+add_python_test(hf_release_check_self ${CMAKE_SOURCE_DIR}/tools/hf_release_check.py --self-test)
 # engine#1946: a test that returns 77 is green, and green-because-it-did-not-run is the failure this fleet keeps paying
 # for. `tools/ci/ctest_skips.py` reads a ctest log and reports every test that did not execute -- `***Skipped` (77) against
 # `tools/ci/ctest_skips.txt`, and `(Not Run)` (a missing binary) as a build-list mistake that can never be baselined.

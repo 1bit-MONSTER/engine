@@ -86,6 +86,10 @@ Every milestone, with its pull requests: [docs/milestones.md](docs/milestones.md
 [Blog](https://1bit.gg/blog.html) · [Discord](https://discord.gg/fa5m4Vawpa) · [Releases](https://github.com/1bit-MONSTER/engine/releases) ·
 [Contributing](CONTRIBUTING.md)
 
+Before a model goes to Hugging Face: [docs/publishing-gate.md](docs/publishing-gate.md) — GGUF + recipe, a Loom card
+or a recorded `no-loom-yet`, measured quality/speed rows, the licence obligations, and the measured sweet spot
+(`tools/hf_release_check.py` audits a published repo against it; [the audit of what we shipped](https://github.com/1bit-MONSTER/engine/issues/3723)).
+
 ## License
 
 The source code in this repository is Apache-2.0 ([LICENSE](LICENSE)). The release binaries also carry compiled

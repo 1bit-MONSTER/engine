@@ -44,8 +44,9 @@ source file, then every candidate is scored against it in the same binary with t
     llama-perplexity -m RUNG.gguf -f wiki.test.raw -c 512 -b 2048 -ub 512 -t 16 -ngl 0 \
         --chunks 16 --kl-divergence-base base-bf16.kld --kl-divergence
 
-16 chunks of 512 tokens is 4,080 scored positions over the full 248,320-token vocabulary; the corpus
-is `wiki.test.raw` (1,292,013 bytes). The reference is `/data/dev/cl-loom/q27out/base-bf16.kld`,
+16 chunks of 512 tokens score **4,080 positions** — the base file holds 4,080 × 248,320 logits, i.e. the
+whole vocabulary at every scored position; the corpus is `wiki.test.raw` (1,292,013 bytes). The
+reference is `/data/dev/cl-loom/q27out/base-bf16.kld`,
 captured from `/data/dev/cl-loom/q27bf16/Qwen3.8-27B-BF16-merged.gguf` (54,657,735,488 bytes,
 `general.name = Qwen3.8-27B`). Every row ran on the `w536` build, `0.8.0-dev (build 2, commit
 8a263c4fa)`, with `-ngl 0` so the number is the file's, not a kernel's.
@@ -95,8 +96,8 @@ attention side of a hybrid block, full attention and the GDN projections both:
 
 - **The precision ladder inside NVFP4 is flat where it matters and expensive where it works.** The
   0.6 % F16 island — the smallest change anyone would try — moves KLD by +0.000028, which is noise
-  (the mean has a ±0.0007 standard error): it buys nothing. Two GB of F16 head and embedding buy
-  0.001. The only lever that moves the number is attention at F16, and it costs 9.5 GiB.
+  (the mean has a ±0.0007 standard error): it buys nothing. F16 head and embedding together cost 3.1 GiB
+  and buy 0.0014. The only lever that moves the number is attention at F16, and it costs 9.83 GiB.
 - **Attention at F16 makes top-1 worse before it makes KLD better.** With the head left at NVFP4
   (0.047086 / 88.922 %) the mean KLD improves while the top-1 agreement *falls* below the plain arm's
   89.853 %. A row picked on mean KLD alone would have shipped a model that agrees with the reference
@@ -177,13 +178,13 @@ speed advantage worth the trip (7.70 decode against 12.50). The quiet layers wer
 Same instrument, same reference-capture method, and the same 4,080 positions. Rungs differ only in
 which component carries which format; the experts are MXFP8 throughout except where stated.
 
-| rung | mean KLD | top-1 | vs previous |
+| rung | mean KLD | top-1 | x the knee |
 | --- | --- | --- | --- |
-| MXFP8 experts + F16 attention + F16 head | **0.004535** | **97.99 %** | the knee (reference card: 0.004571) |
-| + MXFP8 attention | 0.006008 | — | +32 % KLD |
-| + NVFP4 head, on top of that | 0.008317 | — | +43 % on top |
-| + NVFP4 attention | 0.018990 | — | +240–350 % |
-| shipped: MXFP8 + NVFP4 + NVFP4 | 0.021246 | — | 4.7x the knee |
+| MXFP8 experts + F16 attention + F16 head | **0.004535** | **97.99 %** | 1.00 — the knee (reference card: 0.004571) |
+| + MXFP8 attention | 0.006008 | — | 1.32x |
+| + NVFP4 head, on top of that | 0.008317 | — | 1.83x |
+| + NVFP4 attention | 0.018990 | — | 4.19x |
+| shipped: MXFP8 + NVFP4 + NVFP4 | 0.021246 | — | 4.69x |
 
 ### What the rows say
 
@@ -192,10 +193,11 @@ which component carries which format; the experts are MXFP8 throughout except wh
   than to itself.
 - **8-bit experts are free.** That is the rung the shipping card should sit on; nothing above it
   improves.
-- **Every 4-bit component costs quality and buys no speed.** Decode is flat across all five rungs,
-  because the harness arms are the same F16 layout, and the native byte difference between rungs is
-  ≤ 9 %. Four-bit attention and head are a pure loss: 4.7x the KLD of the knee for no measurable
-  tok/s.
+- **Every 4-bit component costs quality and buys no speed.** Each step multiplies the error — MXFP8
+  attention 1.32x, the NVFP4 head a further 1.38x, NVFP4 attention a further 2.28x — and the shipped
+  MXFP8+NVFP4+NVFP4 card reads 4.69x the knee. Decode is flat across all five rungs, because the
+  harness arms are the same F16 layout, and the native byte difference between rungs is ≤ 9 %: what the
+  4-bit components buy is nothing measurable, and what they cost is the KLD.
 
 ## Decisions
 
@@ -211,8 +213,8 @@ which component carries which format; the experts are MXFP8 throughout except wh
    down: no per-component F16 island recovers the format's quality gap at a price that a k-quant does
    not beat.
 3. **Inkling-2-Mini's shipping card comes off 4-bit attention and head**: 8-bit experts + F16
-   attention + F16 head, 0.004535 / 97.99 %, which is where the card already was before the 4-bit
-   components were added.
+   attention + F16 head, 0.004535 / 97.99 % — the knee, and the rung the card should sit on instead of
+   the shipped MXFP8+NVFP4+NVFP4 mixture at 4.69x its KLD.
 4. **Acceptance is not a drafter-block metric.** Read it against the body and head it was measured
    with; do not carry a percentage between arms.
 

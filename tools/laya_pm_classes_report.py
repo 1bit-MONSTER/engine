@@ -117,6 +117,7 @@ def main(argv):
     doc = json.load(open(a.cases))
     cases = {c["id"]: c for c in doc["cases"]}
     order = [c["id"] for c in doc["cases"]]
+    summary["n"] = len(order)
     print("corpus: %d cases, %s" % (len(order), ", ".join(
         "%s %d" % (k, v) for k, v in doc["counts"].items())))
     fam = doc.get("families", {})

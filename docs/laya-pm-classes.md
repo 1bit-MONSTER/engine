@@ -62,8 +62,11 @@ an issue number — and `expect` holds what the artifact fixes (the quote, the c
 checker re-derives the label with no model in the loop:
 
 ```sh
-python3 tools/laya_pm_classes.py --self-test --cases tests/data/laya_pm_classes/cases.json
-# laya_pm_classes: 1250 cases, answer 250, code 250, plan 250, retrieve 250, tool 250; OK
+# the committed fixture: 50 cases, 10 a class, ids and `why` from the full harvest (the
+# `laya_pm_classes_sample` row runs exactly this)
+python3 tools/laya_pm_classes.py --self-test --cases tests/data/laya_pm_classes/sample.json \
+    --min-per-class 10 --min-per-split 5
+# laya_pm_classes: 50 cases, answer 10, code 10, plan 10, retrieve 10, tool 10; OK
 ```
 
 Three examples, one per kind of evidence:
@@ -87,7 +90,7 @@ inputs, because every variant choice is a crc32 of the case's source key and nev
 | `code-engine` | 155 | `1bit-MONSTER/engine` history: diffs, added hunks, the code a commit replaced |
 | `code-llama` | 75 | `1bit-MONSTER/llama.cpp` history, the same way |
 | `code-tests` | 40 | a ctest row whose source is in the tree, with its own failing assertion quoted |
-| `plan` | 250 | `tests/data/laya_pm_classes/issues.json`: closed engine issues that enumerate ≥2 steps |
+| `plan` | 250 | the cached `gh issue list` dump (gitignored; `--fetch-issues` writes it): closed engine issues that enumerate ≥2 steps |
 | `tool` | 250 | registered ctest rows, verified `git grep` symbols, churning paths, build targets, 12 one-command asks |
 | `retrieve-docs` | 133 | sections of `docs/*.md`, `KNOWN-ISSUES.md`, `README.md` |
 | `retrieve-logs` | 137 | `ctest -N`, the `cmake --build` log of this checkout, `git log`, `git show --stat` |
@@ -95,17 +98,54 @@ inputs, because every variant choice is a crc32 of the case's source key and nev
 | `answer-docs` | 215 | definition sentences in `docs/*.md` |
 | `answer-curated` | 10 | ten questions the roster docs answer in one paragraph, each with the line |
 
-The issue dump is tracked (`issues.json`, bodies cut at 1,500 characters) so the `plan` half
-reproduces with no network; everything else is read from the checkout and its git objects.
+### The corpus is generated, not committed
+
+`tests/data/laya_pm_classes/cases.json` is **not in git**, and neither is the issue dump. 1,250 cases
+is 1.2 MB of JSON; with its 780 KB issue cache it is a 2 MB data blob that no reviewer can read and
+that `pr_agent` cannot screen inside its timeout (engine#3720). Nothing is lost by leaving it out,
+because the harvest is deterministic — byte-identical for the same inputs — so the ctest row
+(`laya_pm_classes`, `tests/laya_pm_classes_corpus.py`) builds the full set into a scratch directory at
+test time, runs `--self-test` over it at the full floors (≥100 a class, ≥20 a split) and scores the
+rule layer across all five classes.
+
+Two things are committed instead:
+
+- `tests/data/laya_pm_classes/sample.json` — **50 cases, 10 per class**, cut from the same harvest by
+  `--sample-per-class 10`, half `dev` and half `test`. Ids are the full corpus's and `why`/`expect`
+  are verbatim, so the file shows the shape of the evidence, and the `laya_pm_classes_sample` row
+  checks it at the floors 50 cases can meet (≥10 a class, ≥5 a split). The cut is systematic (even
+  strides through each class and split), not a prefix: the families are harvested in id order and the
+  early ids are the easy ones, so a prefix sample reads flattering — it scored the rule layer 100%
+  against 95.8% on the full set, while the stride sample scores 94.0% and `tool` 70% against 79.2%.
+  The sample is a reviewable excerpt, never the measurement.
+- the harvester and the rule layer (`tools/laya_pm_classes.py`, `tools/laya_pm_preclass.py`), which is
+  what actually reproduces the numbers:
+
+```sh
+python3 tools/laya_pm_classes.py --llama ../llama.cpp --out build/laya_pm_classes/cases.json
+python3 tools/laya_pm_classes.py --self-test --cases build/laya_pm_classes/cases.json
+# laya_pm_classes: 1250 cases, answer 250, code 250, plan 250, retrieve 250, tool 250; OK
+```
+
+The one input a fresh clone cannot rebuild is the issue dump: `plan` cases are cut from closed tracker
+issues, and issue bodies live in the tracker, not in git. `tools/laya_pm_classes.py --fetch-issues`
+writes it (network, once, by hand). Without it the ctest row **skips** with
+`SKIPPED: plan cases need a full history or the cached issue list` rather than measuring four classes
+and calling it five; `LAYA_PM_CLASSES_FETCH=1` lets the row fetch it first. The numbers in §3 are from
+the full generated set at the tree state this document describes; a rerun at a later `HEAD` harvests
+later commits and will move them, which is why the corpus is generated from the tree rather than
+frozen with it.
+
+`--self-test` asserts the invariants a reviewer would otherwise have to hold in their head: every class
+is a roster class, every `retrieve` answer is a verbatim substring of its own text, no duplicate ids or
+texts, ≥100 cases per class, ≥20 per split (the floors are options, so the 50-case fixture runs the
+same code path at 10/5).
 
 ### Splits
 
 `dev`/`test` are disjoint **by source**, not by case: a commit's sha, an issue's number, a test's
 name, or a doc *file* belongs to exactly one half, so no paragraph, patch or issue is measured twice
-and a rule tuned on `dev` has not seen a `test` sibling. `--self-test` asserts the invariants a
-reviewer would otherwise have to hold in their head: every class is a roster class, every `retrieve`
-answer is a verbatim substring of its own text, no duplicate ids or texts, ≥100 cases per class,
-≥20 per split.
+and a rule tuned on `dev` has not seen a `test` sibling.
 
 ## 2. What was measured
 
@@ -124,13 +164,16 @@ reduces their per-case output, and every table below is printed by it — no num
 hand:
 
 ```sh
+# the corpus is generated, not committed (SS1): build/ is gitignored, so this is the natural home
+mkdir -p build/laya_pm_classes && d=$PWD/build/laya_pm_classes
+python3 tools/laya_pm_classes.py --llama ../llama.cpp --out $d/cases.json
 python3 -c 'import json,sys; [print(json.dumps({"state":c["text"],"label":c["class"],"src":c["id"]}))
             for c in json.load(open(sys.argv[1]))["cases"]]' \
-    tests/data/laya_pm_classes/cases.json > /tmp/cases.jsonl
-build/1bit route --laya-models config/laya-models-pm.json --eval /tmp/cases.jsonl \
-    --per-case /tmp/per5.jsonl --json
-python3 tools/laya_pm_classes_report.py --cases tests/data/laya_pm_classes/cases.json \
-    --per5 /tmp/per5.jsonl --per4 /tmp/per4.err
+    $d/cases.json > $d/cases.jsonl
+build/1bit route --laya-models config/laya-models-pm.json --eval $d/cases.jsonl \
+    --per-case $d/per5.jsonl --json
+python3 tools/laya_pm_classes_report.py --cases $d/cases.json \
+    --per5 $d/per5.jsonl --per4 $d/per4.err
 ```
 
 ## 3. The measurement, printed
@@ -372,5 +415,6 @@ mismatch is.
 
 | row | what it proves |
 |---|---|
-| `laya_pm_classes` (`tools/laya_pm_classes.py --self-test`) | the corpus is well-formed: five roster classes only, `expect` a verbatim substring of its case, ids unique, splits disjoint by source and non-empty, ≥100 cases per class |
+| `laya_pm_classes` (`tests/laya_pm_classes_corpus.py`) | the corpus regenerates from this checkout into a scratch dir and is well-formed at the full floors (five roster classes only, `expect` a verbatim substring, ids unique, splits disjoint by source and non-empty, ≥100 cases per class, ≥20 per split), and the rule layer scores it across all five classes. Skips with `SKIPPED: plan cases need a full history or the cached issue list` when the issue cache is absent |
+| `laya_pm_classes_sample` (`tools/laya_pm_classes.py --self-test` on `tests/data/laya_pm_classes/sample.json`) | the committed 50-case fixture holds the same invariants at the floors 50 cases can meet (≥10 a class, ≥5 a split): the reviewable half of the corpus cannot rot silently |
 | `laya_pm_preclass` (`tools/laya_pm_preclass.py --self-test`) | the rule layer's arm table: each of the roster's own class descriptions lands in its own class, and the neighbouring classes' probes do not move |

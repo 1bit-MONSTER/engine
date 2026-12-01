@@ -21,13 +21,25 @@ a ctest row that exists, a doc section that contains the answer verbatim, an iss
 body enumerates more than one step. A synthetic set labelled by an LLM measures agreement with that
 LLM; this one measures the router against facts the tree already holds.
 
-    python3 tools/laya_pm_classes.py --llama ../llama.cpp --out tests/data/laya_pm_classes/cases.json
-    python3 tools/laya_pm_classes.py --self-test --cases tests/data/laya_pm_classes/cases.json
+    python3 tools/laya_pm_classes.py --fetch-issues      # once: writes the --issues cache (gitignored)
+    python3 tools/laya_pm_classes.py --llama ../llama.cpp --out <dir>/cases.json
+    python3 tools/laya_pm_classes.py --self-test --cases <dir>/cases.json
+
+The corpus is NOT in git. It is 1.2 MB of JSON for 1,250 cases -- not reviewable by a person, and not
+needed in the diff, because it is a pure function of this tree's git objects, its docs/config, a
+second repo's history and the issue cache. `tests/data/laya_pm_classes/cases.json` is gitignored and
+`tests/laya_pm_classes_corpus.py` (the `laya_pm_classes` ctest row) regenerates it into a scratch dir
+at test time, then runs this file's `--self-test` and the rule layer over the result. What IS
+committed is `tests/data/laya_pm_classes/sample.json`: ten cases per class (50), cut from the same
+harvest by `--sample-per-class 10` with the ids, `why` evidence and dev/test split intact, so a
+reviewer can read the shape of the data and the sample row has something real to check.
 
 Inputs, all local: this checkout's git history, a second repo's history (--llama, the llama.cpp
 fork), `docs/*.md` and `config/*.json` at HEAD, real build/ctest output (--ctest-log, --build-log),
-and `--issues` (a `gh issue list --json` dump tracked next to the corpus, so the harvest reproduces
-without network).
+and `--issues`, a `gh issue list --json` dump. The dump is the one input a checkout cannot rebuild:
+issue bodies live in the tracker, not in git, so `plan` needs either the cache or `--fetch-issues`.
+Without it the harvest produces the other four classes and says so -- it does not silently ship a
+smaller corpus (`tests/laya_pm_classes_corpus.py` turns that into a loud SKIP).
 
 Deterministic: the same commits, docs, logs and issue dump produce byte-identical output (every
 variant choice is a crc32 of the item's source key, never `random`).
@@ -833,7 +845,12 @@ def assign_splits(items):
 
 def build(args):
     engine = args.engine
-    issues = json.load(open(args.issues))
+    # The issue dump is the one input git cannot reproduce (#3700 review): a checkout has no issue
+    # bodies. Absent, the `plan` family is empty and the document records why -- the ctest row reads
+    # that and skips with a reason instead of measuring four classes and calling it five.
+    issues = None
+    if args.issues and os.path.exists(args.issues):
+        issues = json.load(open(args.issues))
     q = args.quota
     fam = {}
     fam["code-engine"] = harvest_code(engine, "engine", "HEAD", int(q * 0.62))
@@ -887,7 +904,7 @@ def build(args):
                           "the `git show --stat` output of this checkout", stat_needles[:80],
                           int(q * 0.55) - len(log_r))
     fam["retrieve-logs"] = log_r
-    fam["plan"] = harvest_plan(issues, q)
+    fam["plan"] = harvest_plan(issues, q) if issues else []
     fam["answer-config"] = harvest_answer_config(engine, int(q * 0.52))
     fam["answer-docs"] = harvest_answer_docs(engine, int(q * 0.86))
     fam["answer-curated"] = [{"text": t, "why": "one paragraph at %s answers it" % ref, "expect": a,
@@ -942,12 +959,72 @@ def build(args):
         "executors": EXECUTOR,
         "counts": {c: len(pools[c][:q]) for c in CLASSES},
         "families": {k: len(v) for k, v in sorted(fam.items())},
+        # what the `plan` half was cut from, or that it could not be: a reader (and the ctest row)
+        # must be able to tell "four classes measured" from "five".
+        "plan_source": (args.issues if issues else
+                        "ABSENT: no issue cache, so `plan` has no artifact to be cut from "
+                        "(`tools/laya_pm_classes.py --fetch-issues` writes one)"),
         "cases": items,
     }
     return doc
 
 
-def self_test(path, engine):
+def sample_doc(doc, per_class):
+    """A stratified cut of `doc`: `per_class` cases per class, half dev and half test.
+
+    The committed fixture (tests/data/laya_pm_classes/sample.json). Ids are the full corpus's, so a
+    sample case and its full-corpus sibling share an id and a reviewer can find the rest; `why` and
+    `expect` are untouched, which is the point -- the sample has to show the evidence, not a summary
+    of it. Selection is by id order inside each (class, split), so it is reproducible and has no
+    randomness to argue about.
+    """
+    keep = []
+    for cls in CLASSES:
+        xs = [c for c in doc["cases"] if c["class"] == cls]
+        want_dev = per_class // 2
+        for split, n in (("dev", want_dev), ("test", per_class - want_dev)):
+            xs_split = [c for c in xs if c["split"] == split]
+            if not xs_split or not n:
+                continue
+            # Systematic, not "the first n": the families are harvested in id order and the early ids
+            # are the easy ones -- the first ten per class scored the rule layer 100%, against 95.8%
+            # on the full set. Evenly spaced indices span the whole class, so the sample carries the
+            # misses it should (tool 52/250, plan 1/250) and its accuracy is not flattering.
+            idx = []
+            for i in range(n):
+                j = int((i + 0.5) * len(xs_split) / n)
+                if j not in idx and j < len(xs_split):
+                    idx.append(j)
+            keep.extend([xs_split[j] for j in idx])
+    out = {k: v for k, v in doc.items() if k not in ("cases", "families", "plan_source")}
+    out["counts"] = {c: sum(1 for k in keep if k["class"] == c) for c in CLASSES}
+    out["about"] = ("A %d-case sample of the roster corpus (docs/laya-pm-classes.md): %d cases per "
+                    "class, half dev and half test, cut from the same structurally-labelled harvest "
+                    "the full set comes from. Cases are taken at even strides through each "
+                    "(class, split), not as the first N: the families are harvested in id order and "
+                    "the early ids are the easy ones, so a prefix sample reads flattering. The full "
+                    "set is generated, not committed "
+                    "(tests/data/laya_pm_classes/cases.json is gitignored; regenerate it with "
+                    "tools/laya_pm_classes.py), because 1,250 cases is 1.2 MB and not reviewable in a "
+                    "diff. This file is the reviewable part: ids are the full corpus's, and `why` and "
+                    "`expect` are verbatim, so the shape of the evidence is visible and the "
+                    "`laya_pm_classes_sample` row has real data to check. `families` is omitted on "
+                    "purpose -- the harvest counts those per run, and the full set prints them."
+                    % (len(keep), per_class))
+    out["sample_of"] = {"per_class": per_class, "total": sum(doc["counts"].values()),
+                        "full_counts": doc["counts"], "families": doc.get("families", {})}
+    out["cases"] = keep
+    return out
+
+
+def self_test(path, engine, min_per_class=100, min_per_split=20):
+    if not os.path.exists(path):
+        # A missing corpus is a fact to report, not a traceback: the full set is generated, so a
+        # checkout without a harvest has no cases.json and the committed fixture is sample.json.
+        print("laya_pm_classes: no corpus at %s (the full set is generated, not committed; "
+              "--out writes one, tests/data/laya_pm_classes/sample.json is the committed "
+              "fixture)" % path, file=sys.stderr)
+        return 2
     cases = json.load(open(path))
     errs = []
     roster = list(json.load(open(os.path.join(engine, "config/laya-models-pm.json")))["classes"])
@@ -975,11 +1052,12 @@ def self_test(path, engine):
             errs.append("%s: expect %r not in text" % (c["id"], c["expect"][:40]))
     for cls in roster:
         n = sum(per.get(cls, {}).values())
-        if n < 100:
-            errs.append("%s: only %d cases" % (cls, n))
+        if n < min_per_class:
+            errs.append("%s: only %d cases (floor %d)" % (cls, n, min_per_class))
         for s in ("dev", "test"):
-            if per.get(cls, {}).get(s, 0) < 20:
-                errs.append("%s: %s split has %d" % (cls, s, per.get(cls, {}).get(s, 0)))
+            if per.get(cls, {}).get(s, 0) < min_per_split:
+                errs.append("%s: %s split has %d (floor %d)"
+                            % (cls, s, per.get(cls, {}).get(s, 0), min_per_split))
     texts = [c["text"] for c in cases["cases"]]
     if len(texts) != len(set(texts)):
         errs.append("duplicate text")
@@ -994,6 +1072,45 @@ def self_test(path, engine):
     return 0
 
 
+ISSUE_REPO = "1bit-MONSTER/engine"
+ISSUE_ABOUT = (
+    "The `plan` family's candidate set: `gh issue list -R 1bit-MONSTER/engine --state all --limit "
+    "2000 --json number,title,state,body,closedAt`, filtered to CLOSED issues whose body enumerates "
+    "at least two steps, bodies cut at 1500 characters. Cached so tools/laya_pm_classes.py reproduces "
+    "the plan cases without network; `steps` is the count on the untruncated body. The cache is NOT "
+    "tracked (`tests/data/laya_pm_classes/issues.json` is gitignored, 780 KB of tracker text): "
+    "`tools/laya_pm_classes.py --fetch-issues` writes it, and without it `plan` cannot be harvested "
+    "at all -- issue bodies are not in git.")
+STEP_RE = re.compile(r"(?m)^\s*(?:- \[[ xX]\]|\d+\.\s|[-*]\s+\S)")
+
+
+def fetch_issues(path):
+    """Reconstitute the `--issues` cache from the tracker. Network, once, by hand -- not in ctest."""
+    p = subprocess.run(["gh", "issue", "list", "-R", ISSUE_REPO, "--state", "all", "--limit", "2000",
+                        "--json", "number,title,state,body,closedAt"],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        print("laya_pm_classes: --fetch-issues: `gh issue list` failed (rc %d): %s"
+              % (p.returncode, p.stderr.strip()[:300]), file=sys.stderr)
+        return 1
+    rows = []
+    for it in json.loads(p.stdout or "[]"):
+        if it.get("state") != "CLOSED":
+            continue
+        body = (it.get("body") or "").replace("\r", "")
+        steps = len(STEP_RE.findall(body))
+        if steps < 2:
+            continue
+        rows.append({"number": it["number"], "title": it["title"], "state": it["state"],
+                     "closedAt": it.get("closedAt") or "", "steps": steps, "body": body[:1500]})
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump({"about": ISSUE_ABOUT, "repo": ISSUE_REPO, "issues": rows}, f, indent=1)
+        f.write("\n")
+    print("wrote %s: %d closed issues with >=2 steps (the `plan` family's candidates)" % (path, len(rows)))
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--engine", default=ROOT)
@@ -1003,13 +1120,33 @@ def main(argv):
     ap.add_argument("--build-log", default="")
     ap.add_argument("--out", default=os.path.join(ROOT, "tests/data/laya_pm_classes/cases.json"))
     ap.add_argument("--quota", type=int, default=250, help="cases per class")
+    ap.add_argument("--sample-per-class", type=int, default=0,
+                    help="write N per class instead of the full set (what sample.json is)")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--cases", default="")
+    ap.add_argument("--min-per-class", type=int, default=100,
+                    help="self-test floor per class (the sample row passes 10)")
+    ap.add_argument("--min-per-split", type=int, default=20,
+                    help="self-test floor per split per class (the sample row passes 5)")
+    ap.add_argument("--fetch-issues", action="store_true",
+                    help="write the --issues cache from `gh issue list`, then exit")
     a = ap.parse_args(argv)
+    if a.fetch_issues:
+        return fetch_issues(a.issues)
     if a.self_test:
-        return self_test(a.cases or a.out, a.engine)
-    doc = build(a)
-    os.makedirs(os.path.dirname(a.out), exist_ok=True)
+        return self_test(a.cases or a.out, a.engine, a.min_per_class, a.min_per_split)
+    doc = None
+    if a.sample_per_class and a.cases:
+        # Cut the fixture from an existing harvest rather than re-running it: the sample is then
+        # provably a subset of the corpus the numbers were measured on, and cutting it needs none
+        # of the harvest's inputs (no issue cache, no llama.cpp, no ctest log).
+        doc = json.load(open(a.cases))
+    if doc is None:
+        doc = build(a)
+    if a.sample_per_class:
+        doc = sample_doc(doc, a.sample_per_class)
+    if os.path.dirname(a.out):
+        os.makedirs(os.path.dirname(a.out), exist_ok=True)
     # one case per line: the header stays readable, and a diff names the case that moved
     head = {k: v for k, v in doc.items() if k != "cases"}
     text = json.dumps(head, indent=1, ensure_ascii=False)[:-2].rstrip()
@@ -1019,7 +1156,11 @@ def main(argv):
     open(a.out, "w").write(text)
     print("wrote %s: %d cases (%s)" % (a.out, len(doc["cases"]),
           ", ".join("%s %d" % (k, v) for k, v in doc["counts"].items())))
-    print("families: " + ", ".join("%s %d" % (k, v) for k, v in doc["families"].items()))
+    print("families: " + ", ".join("%s %d" % (k, v) for k, v in doc["families"].items())
+          if doc.get("families") else "families: (a sample carries none -- the full set prints them)")
+    if str(doc.get("plan_source", "")).startswith("ABSENT"):
+        # Loud: four classes is not five, and a caller that cannot tell will measure the wrong thing.
+        print("laya_pm_classes: plan 0 -- %s" % doc["plan_source"], file=sys.stderr)
     return 0
 
 

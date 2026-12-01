@@ -1897,12 +1897,28 @@ add_test(NAME pm_laya_route COMMAND ${_laya_guard} ${CMAKE_SOURCE_DIR}/tests/pm_
 add_test(NAME laya_models_pm COMMAND ${_laya_guard} ${CMAKE_SOURCE_DIR}/tests/laya_models_pm.sh $<TARGET_FILE:onebit> ${ONEBIT_LAYA_ROUTE_MODEL})
 # The roster corpus (docs/laya-pm-classes.md): 1,250 cases whose class is fixed by the artifact they
 # were cut from, so the router can be measured over the five roster classes and not only the four Laya
-# answers. Both rows are checkpoint-free: they assert the corpus's invariants (every class is a roster
-# class, `expect` is a verbatim substring, dev/test disjoint by source, every class has >=100 cases) and
-# the rule layer's arm table. The measurement itself needs the checkpoint and is not a ctest row -- it is
-# a number in a doc, not a floor, because the set measures a gap rather than guarding against a change.
-add_python_test(laya_pm_classes ${CMAKE_SOURCE_DIR}/tools/laya_pm_classes.py --self-test
-                --cases ${CMAKE_SOURCE_DIR}/tests/data/laya_pm_classes/cases.json)
+# answers. The corpus itself is NOT in git -- 1.2 MB of JSON is not reviewable, and with its issue cache
+# it put this PR's diff at 2 MB and the reviewer over its timeout (engine#3720). It is deterministic, so:
+#
+#   laya_pm_classes         generates the full set into a scratch dir (tests/laya_pm_classes_corpus.py),
+#                           runs the corpus self-test at the full floors (>=100 a class, >=20 a split) and
+#                           scores the rule layer over all five classes. SKIPS (rc 77) with a named reason
+#                           when an input the harvest cannot synthesise is absent -- `plan` needs the
+#                           cached issue dump, because issue bodies are not in git; LAYA_PM_CLASSES_FETCH=1
+#                           fetches it with `gh` first.
+#   laya_pm_classes_sample  the committed 50-case fixture (tests/data/laya_pm_classes/sample.json, 10 a
+#                           class, ids and `why` from the same harvest): the invariants, at the floors that
+#                           fit 50 cases (>=10 a class, >=5 a split). Always runs; no inputs.
+#
+# The measurement's two checkpoint passes are not rows -- they need the 808 MiB typed-decisions
+# checkpoint, and docs/laya-pm-classes.md quotes them as a number, not a floor, because the set measures
+# a gap rather than guarding against a change.
+add_python_test(laya_pm_classes ${CMAKE_SOURCE_DIR}/tests/laya_pm_classes_corpus.py
+                --root ${CMAKE_SOURCE_DIR})
+set_tests_properties(laya_pm_classes PROPERTIES SKIP_RETURN_CODE 77)
+add_python_test(laya_pm_classes_sample ${CMAKE_SOURCE_DIR}/tools/laya_pm_classes.py --self-test
+                --cases ${CMAKE_SOURCE_DIR}/tests/data/laya_pm_classes/sample.json
+                --min-per-class 10 --min-per-split 5)
 add_python_test(laya_pm_preclass ${CMAKE_SOURCE_DIR}/tools/laya_pm_preclass.py --self-test)
 
 # engine#3161: no checkpoint (the default) -> 77 with the scripts' own reason, never a green pass. A path that is

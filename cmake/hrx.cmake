@@ -250,17 +250,35 @@ if(ONEBIT_GPU_PRIVATE)
 endif()
 
 # engine#315 candidate 1 (docs/hrx.md, "CWSR save-area placement"): serve moves the CWSR save area
-# into GTT only when the hrx-system it builds has the HRX_ALLOW_NO_SVM gate; without it, ROCr's
+# into GTT only when the hrx-system it builds cannot refuse an SVM-less ROCr; without that, ROCr's
 # HSA_USE_SVM=0 leaves HRX no device.
+#
+# Two shapes are allowed, and they are different questions:
+#  * the OLD driver (runtime/src/iree/hal/drivers/amdgpu): it refused an SVM-less agent, and the fork's
+#    no_svm_gate.c let HRX_ALLOW_NO_SVM=1 opt out. The answer is "does the gate file declare the hook".
+#  * the NEW driver (hrx-system 5fbb30ba84, runtime/src/iree/hal/driver/amd): the amdgpu driver and its
+#    gate were both deleted with the owned-group re-architecture, and the refusal went with them -- the
+#    new tree has no no_svm_gate.c and no HSA_USE_SVM reference anywhere under runtime/src/iree/hal. The
+#    answer there is the ABSENCE of the refusal, not the presence of a hook, so an absent gate file must
+#    not read as "not allowed": that would keep the save area out of GTT on a driver that no longer cares.
 set(_hrx_no_svm_gate "${CMAKE_SOURCE_DIR}/third_party/hrx-system/runtime/src/iree/hal/drivers/amdgpu/util/no_svm_gate.c")
+set(_hrx_amd_driver "${CMAKE_SOURCE_DIR}/third_party/hrx-system/runtime/src/iree/hal/driver/amd/driver.c")
 set(ONEBIT_HRX_ALLOW_NO_SVM 0)
+set(_hrx_no_svm_why "no gate file and no owned-group amd driver: this tree is neither shape, so not allowed")
 if(EXISTS "${_hrx_no_svm_gate}")
     file(STRINGS "${_hrx_no_svm_gate}" _hrx_no_svm_hook REGEX "HRX_ALLOW_NO_SVM")
     if(_hrx_no_svm_hook)
         set(ONEBIT_HRX_ALLOW_NO_SVM 1)
+        set(_hrx_no_svm_why "old amdgpu driver with the fork's no_svm_gate.c hook")
+    else()
+        set(_hrx_no_svm_why "old amdgpu driver, gate file present but no HRX_ALLOW_NO_SVM hook")
     endif()
+elseif(EXISTS "${_hrx_amd_driver}")
+    # The old driver (and the gate inside it) is gone: there is no refusal left to opt out of.
+    set(ONEBIT_HRX_ALLOW_NO_SVM 1)
+    set(_hrx_no_svm_why "owned-group amd driver, no no_svm gate: the refusal was deleted with the old driver")
 endif()
-message(STATUS "ONEBIT_HRX: HRX_ALLOW_NO_SVM gate in hrx-system: ${ONEBIT_HRX_ALLOW_NO_SVM}")
+message(STATUS "ONEBIT_HRX: HRX_ALLOW_NO_SVM gate in hrx-system: ${ONEBIT_HRX_ALLOW_NO_SVM} (${_hrx_no_svm_why})")
 
 set(ONEBIT_HRX_SERVER "${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server")
 # engine#3085: the suites' targets, empty unless the option is on (see BUILD_COMMAND below).

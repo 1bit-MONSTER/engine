@@ -19,12 +19,12 @@
 # the card's parameter/ files there at boot (engine#3350 rc1, orchestrator 23 Nov).
 #
 # card <directory name> <hf repo> <revision>, then that card's files: <sha256> <size> <path>
-card Inkling-2-Mini-NVFP4-MXFP8-loom 1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom 82bf45eb830953abed2b4a80841bb9c49241284a
+card Inkling-2-Mini-NVFP4-MXFP8-loom 1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom d5c97f9501f956e4c03f26c05434bbb238b85f6b
 3f69585535b3a5bb688326e39a844f22552f9d92cb6f98f9b0361ab2a17f31a1 11352 LICENSE
-527abbf33250f601fb30edcc6a8bb7be7ce4c272cd8eec4188b68330c94ab4f4 1563 NOTICE
+0744c006ccb3de5c243003da3623106aa08958f29e06b15c5e4fb02f442233b2 1598 NOTICE
 3729d40fa70e754a853af0967607522e7facac3da7249e0259121f25a799ebed 5370 PROVENANCE.json
 3ab7cee720fefafc5bbec76a7f9a48b152b13b3f6f658c67c2f350925aad3584 11481 README.loom-fun-r8.md
-80315cc3553c511ffa3d5b8d429a9fe54e6596593ac9c6da4a54dccf0786790f 5610 README.md
+72fc8c7d5e9878f513a49f816b9425de98d9cba4531eb3f08e9065a0287e8d99 8475 README.md
 746132fc59c158cd5d6b43a57275b023280675d97c1c477e1ec3b41ed7f66ded 3846 head_weights.loom
 88238cab82ff00f28fe2663858e930bfb63ce981a6bf0533db06563f718c340c 31866 info.json
 1f26dc55da0bb31d8ac1ae02b5ddaa686192e1a68d41ae7d41983ec68febaf52 4459 llm_config.json

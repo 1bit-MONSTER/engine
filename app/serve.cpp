@@ -1281,7 +1281,10 @@ static void log_request_line(const std::string& path, const Launch& b, const htt
 // draft-mtp` and no -md, so llama-server loads the head from the model file. Lemonade's standard benchmark
 // (P1, 2026-10-21) had Lemonade's Qwen3.8-27B entry drafting at 24-28 tok/s while the onebit recipe ran it
 // without a drafter at 11-12. Not when another drafter is asked for (--mtp, --dflash), for a role server
-// (--embedding, --reranking), with --parallel > 1 (llama-server drafts per slot; not measured on HRX), or
+// (--embedding, --reranking), with a user-asked --parallel > 1 (llama-server drafts per slot; the -np 4
+// -kvu default that serve imposes for a gated delta-net model *is* measured: qwen38-27b-nvfp4-plain,
+// 2026-12-01, one greedy request gave the same ids and the same 80/139 acceptance as one slot, on four
+// prompts, so the guard is about a slot count the user asked for rather than that default), or
 // with --no-mtp / ONEBIT_NO_MTP=1.
 bool own_mtp_head(const Options& o, const std::string& device) {
     if (device != "hrx" || o.no_mtp || !o.mtp.empty() || !o.dflash.empty() || !o.role.empty() || o.parallel > 1)

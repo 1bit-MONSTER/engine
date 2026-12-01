@@ -48,53 +48,89 @@ ci() { GITHUB_ACTIONS=true BOX_HOLD_PRIORITY=ci "$T/Runner.Worker" -c 'sh "$0" "
 reset() { : > "$T/order"; rm -f "$T/overlap"; mkdir -p "$T/locks"; for f in box-focus box-running box-focus-done box-last; do : > "$T/locks/$f"; done; rm -rf "${T:?}/locks/box-ages" 2> /dev/null; }
 L() { BOX_HOLD_WHO="$1" sh "$BH" gpu sh -c "$(job "$2" "${3:-0.2}")" 2>> "$T/err"; }   # <label> <tag> [secs]
 order() { tr '\n' ' ' < "$T/order"; }
+# ---- NO assertion below may be timed by a fixed sleep (2026-12-01: arm 7 failed at 11:09Z on the busy self-hosted
+# runner -- the box shares the machine with live GPU lanes -- and it blocked two innocent PRs). "submit, sleep 0.2, read
+# the queue" is a bet on the runner's timing, not a setup: under load the tickets are not there yet when the assertion
+# reads them. Two idioms, both already accepted here (arm 5 was the first, after #3608, #3611 and #3633):
+#   * poll for the QUEUE STATE the assertion needs (waitq/waitci), bounded, and fail as SETUP -- a slow box, not a
+#     scheduling result -- when it never arrives, instead of a misleading assertion failure;
+#   * hold the ticket that must still be RUNNING on a GATE FILE (held/ciheld), so its end is this script's decision
+#     rather than a race against a 2 s command.
+# A `sleep` that stays is a duration inside a ticket's own command or a bounded observation window, never a wait for
+# the scheduler; each one says why on its line.
+queued() { [ "$(cat "$T"/locks/queue/* 2> /dev/null | grep -c "^$1 ")" -ge "$2" ]; }   # <lane> <n> lane tickets queued
+waitq() { for _i in $(seq 1 "${3:-200}"); do queued "$1" "$2" && return 0; sleep 0.05; done; queued "$1" "$2"; }   # 10 s
+qci() { [ "$(ls "$T"/locks/queue/0-* 2> /dev/null | wc -l)" -ge "$1" ]; }   # CI tickets are named 0-<n>
+waitci() { for _i in $(seq 1 "${2:-200}"); do qci "$1" && return 0; sleep 0.05; done; qci "$1"; }
+started() { for _i in $(seq 1 "${2:-200}"); do grep -qx "$1" "$T/order" 2> /dev/null && return 0; sleep 0.05; done; grep -qx "$1" "$T/order" 2> /dev/null; }   # its job wrote its first line: it runs
+# a ticket that stays RUNNING until the gate file exists (capped at 60 s, so a broken arm cannot hang CI)
+held() { BOX_HOLD_WHO="$1" sh "$BH" gpu sh -c "echo $2 >> $T/order; i=0; while [ ! -e $3 ] && [ \$i -lt 1200 ]; do sleep 0.05; i=\$((i + 1)); done" 2>> "$T/err"; }
+ciheld() { ci gpu sh -c "echo $1 >> $T/order; i=0; while [ ! -e $2 ] && [ \$i -lt 1200 ]; do sleep 0.05; i=\$((i + 1)); done" 2>> "$T/err"; }
+lockfree() { flock -n "$T/locks/box-$1.lock" true 2> /dev/null; }   # <gpu|npu>: the device's lock is not held
 
 # 1. focus runs back to back
-reset; L cl-h H 1.5 & sleep 0.3
-L cl-a A1 & sleep 0.2; L cl-b B1 & sleep 0.2; L cl-a A2 & sleep 0.2
-wait
+reset; rm -f "$T/go1"; _s=1
+held cl-h H "$T/go1" & started H || _s=0                        # H holds the box; its end is the gate, not a 1.5 s bet
+L cl-a A1 & waitq cl-a 1 || _s=0                                 # each ticket queued before the next is submitted:
+L cl-b B1 & waitq cl-b 1 || _s=0                                 # submitted together they race for their numbers
+L cl-a A2 & waitq cl-a 2 || _s=0
+[ "$_s" = 1 ] || bad "back-to-back SETUP: A1, B1 and A2 were not all queued behind H within 10 s each (a slow box, not a scheduling result)"
+touch "$T/go1"; wait
+if [ "$_s" = 1 ]; then
 [ "$(order)" = "H A1 A2 B1 " ] && ok "the focus lane runs back to back: H A1 A2 B1 (A2, queued after B1, runs first)" || bad "focus run: $(order)"
 [ ! -e "$T/overlap" ] && ok "  ... never two jobs at once" || bad "overlap"
+fi
 
 # 2. no cap for the focus lane, cap 2 for the others
-reset; L cl-a A0 2 & sleep 0.3                           # cl-a has the focus (its ticket runs)
-for i in 1 2 3 4 5; do L cl-a "A$i" & sleep 0.15; done  # the focus lane queues its whole job
-L cl-b B1 & sleep 0.15; L cl-b B2 & sleep 0.15
+reset; rm -f "$T/go2"; _s=1
+held cl-a A0 "$T/go2" & started A0 || _s=0                       # cl-a has the focus (its ticket runs)
+for i in 1 2 3 4 5; do L cl-a "A$i" & waitq cl-a "$i" || _s=0; done   # the focus lane queues its whole job
+L cl-b B1 & waitq cl-b 1 || _s=0; L cl-b B2 & waitq cl-b 2 || _s=0
+[ "$_s" = 1 ] || bad "lane-cap SETUP: A0 running with A1..A5 and B1, B2 queued was not reached within 10 s each (a slow box, not a scheduling result)"
+if [ "$_s" = 1 ]; then
 BOX_HOLD_WHO=cl-b sh "$BH" gpu true 2> "$T/e2"; rc=$?
 [ "$rc" = 4 ] && grep -q "lane cap: 2 queued for cl-b" "$T/e2" && ok "another lane keeps the cap of 2 (3rd refused)" || bad "cap for others: rc $rc [$(cat "$T/e2")]"
 grep -q "lane cap.*cl-a" "$T/err" 2> /dev/null && bad "the focus lane was capped" || ok "the focus lane queued 5 more tickets, none refused"
-wait
+fi
+touch "$T/go2"; wait
+if [ "$_s" = 1 ]; then
 [ "$(order)" = "A0 A1 A2 A3 A4 A5 B1 B2 " ] && ok "  ... and runs them all before the next lane" || bad "focus job: $(order)"
+fi
 
 # 3. grace keeps the focus
-reset; export BOX_HOLD_FOCUS_GRACE=3
-L cl-a A1 0.5 & sleep 0.2
-L cl-b B1 & sleep 1.0                                    # B waits while A1 runs; A1 ends at ~0.5 s
-L cl-a A2 &                                              # A re-submits ~0.7 s after its ticket ended: within the grace
+reset; export BOX_HOLD_FOCUS_GRACE=3; rm -f "$T/go3"; _s=1
+held cl-a A1 "$T/go3" & pa=$!; started A1 || _s=0                # A1 runs while B queues
+L cl-b B1 & waitq cl-b 1 || _s=0                                 # B waits behind A1, as the arm needs
+[ "$_s" = 1 ] || bad "grace SETUP: A1 running and B1 queued was not reached within 10 s each (a slow box, not a scheduling result)"
+touch "$T/go3"; wait "$pa"                                       # A1 ends: the grace starts here, not on a clock
+L cl-a A2 &                                                      # A re-submits inside the grace (3 s)
 wait
+if [ "$_s" = 1 ]; then
 [ "$(order)" = "A1 A2 B1 " ] && ok "a re-submission within the grace keeps the focus (A1 A2 B1)" || bad "grace: $(order)"
+fi
 export BOX_HOLD_FOCUS_GRACE=1
 
 # 4. the focus passes after the grace
-reset; s=$(date +%s)
-L cl-a A1 0.3 & sleep 0.2
+reset; s=$(date +%s); _s=1
+L cl-a A1 0.3 & started A1 || _s=0                               # A1 runs (and has the focus) before B queues
+[ "$_s" = 1 ] || bad "pass-on-idle SETUP: A1 never started within 10 s (a slow box, not a scheduling result)"
 L cl-b B1 & wait; d=$(( $(date +%s) - s ))
+if [ "$_s" = 1 ]; then
 [ "$(order)" = "A1 B1 " ] && [ "$d" -le 4 ] && ok "with nothing queued for the grace, the focus passes (A1 B1, ${d}s)" || bad "pass on idle: $(order) ${d}s"
 grep -q "focus: cl-a has had nothing queued" "$T/locks/box-hold.log" && ok "  ... and the hand-over is logged" || bad "no hand-over line"
+fi
 
 # 5. the budget, with no wall-clock race (flaky under CI load twice: #3608, #3611, then #3633's build): A1 waits on a gate
 #    file; once A2, A3 and B1 are all queued, the focus record is written (under its lock) as already past the budget while
 #    A1 still runs (the budget is not enforced during a focus-lane ticket); then the gate opens. When A1 ends the focus
 #    must pass: cl-b runs, then cl-a again, its tickets in their own order.
 reset; export BOX_HOLD_FOCUS_BUDGET=600; rm -f "$T/go"
-BOX_HOLD_WHO=cl-a sh "$BH" gpu sh -c "echo A1 >> $T/order; i=0; while [ ! -e $T/go ] && [ \$i -lt 600 ]; do sleep 0.05; i=\$((i + 1)); done" 2>> "$T/err" &
-for _i in $(seq 1 100); do grep -qx A1 "$T/order" 2> /dev/null && break; sleep 0.1; done      # A1 runs: cl-a has the focus
+held cl-a A1 "$T/go" & started A1 || bad "budget arm SETUP: A1 never started within 10 s (a slow box, not a scheduling result)"   # A1 runs: cl-a has the focus
 # submitted ONE AT A TIME, each queued before the next (concurrent submissions race for their numbers: A3 before A2)
-queued() { [ "$(cat "$T"/locks/queue/* 2> /dev/null | grep -c "^$1 ")" -ge "$2" ]; }
 _q=1
-L cl-a A2 & for _i in $(seq 1 100); do queued cl-a 1 && break; sleep 0.1; done; queued cl-a 1 || _q=0
-L cl-a A3 & for _i in $(seq 1 100); do queued cl-a 2 && break; sleep 0.1; done; queued cl-a 2 || _q=0
-L cl-b B1 & for _i in $(seq 1 100); do queued cl-b 1 && break; sleep 0.1; done; queued cl-b 1 || _q=0
+L cl-a A2 & waitq cl-a 1 || _q=0
+L cl-a A3 & waitq cl-a 2 || _q=0
+L cl-b B1 & waitq cl-b 1 || _q=0
 [ "$_q" = 1 ] || bad "budget arm SETUP: A2, A3, B1 not all queued within 10 s each (a slow box, not a scheduling result)"
 _now=$(date +%s); flock "$T/locks/box-focus.lock" sh -c "echo 'cl-a $((_now - 1000)) $_now' > '$T/locks/box-focus'"   # budget used
 touch "$T/go"; wait
@@ -105,21 +141,36 @@ grep -q "focus: cl-a used its 600s budget" "$T/locks/box-hold.log" && ok "  ... 
 unset BOX_HOLD_FOCUS_BUDGET
 
 # 6. CI between the focus lane's tickets
-reset; ci gpu sh -c "$(job C0 1)" & sleep 0.3
-L cl-a A1 & sleep 0.15; L cl-a A2 & sleep 0.15; L cl-a A3 & sleep 0.15
-ci gpu sh -c "$(job C1 0.2)" & sleep 0.15; ci gpu sh -c "$(job C2 0.2)" & sleep 0.15
-wait
+reset; rm -f "$T/go6"; _s=1
+ciheld C0 "$T/go6" & started C0 || _s=0                          # C0 (CI) holds the box until the gate
+L cl-a A1 & waitq cl-a 1 || _s=0
+L cl-a A2 & waitq cl-a 2 || _s=0
+L cl-a A3 & waitq cl-a 3 || _s=0
+ci gpu sh -c "$(job C1 0.2)" & waitci 1 || _s=0
+ci gpu sh -c "$(job C2 0.2)" & waitci 2 || _s=0
+[ "$_s" = 1 ] || bad "CI-interleave SETUP: A1..A3 and C1, C2 were not all queued behind C0 within 10 s each (a slow box, not a scheduling result)"
+touch "$T/go6"; wait
+if [ "$_s" = 1 ]; then
 [ "$(order)" = "C0 A1 C1 A2 C2 A3 " ] && ok "CI runs between the focus lane's tickets: C0 A1 C1 A2 C2 A3" || bad "CI interleave: $(order)"
 [ ! -e "$T/overlap" ] && ok "  ... never during one" || bad "overlap"
+fi
 
-# 7. box-hold focus
-reset; L cl-a A0 2 & sleep 0.3                           # cl-a has the focus
-L cl-a A1 & sleep 0.2; L cl-a A2 & sleep 0.2; L cl-b B1 & sleep 0.3
+# 7. box-hold focus: the focus lane, its remaining tickets, then the lane order and the holder. The running ticket and
+#    the three queued ones are the setup, so they are POLLED for, not slept for (11:09Z: on the busy runner the fixed
+#    sleeps left cl-b's ticket unsent, and the arm failed as a display regression -- "focus print" -- when nothing was wrong).
+reset; rm -f "$T/go7"; _s=1
+held cl-a A0 "$T/go7" & started A0 || _s=0                        # cl-a has the focus, its ticket running
+L cl-a A1 & waitq cl-a 1 || _s=0
+L cl-a A2 & waitq cl-a 2 || _s=0
+L cl-b B1 & waitq cl-b 1 || _s=0
+[ "$_s" = 1 ] || bad "focus print SETUP: cl-a running with 2 more queued and cl-b with 1 was not reached within 10 s each (a slow box, not a scheduling result)"
+if [ "$_s" = 1 ]; then
 out=$(sh "$BH" focus)
 echo "$out" | grep -q "^focus: cl-a" && echo "$out" | grep -q "^remaining for cl-a:" && [ "$(echo "$out" | grep -c '^  1-')" = 2 ] \
   && echo "$out" | grep -q "1\. cl-b (1 queued)" && ok "box-hold focus: the focus lane, its 2 remaining tickets, then cl-b" || bad "focus print: $out"
 echo "$out" | grep -q "^holder gpu: cl-a " && ok "  ... and who holds the box now (cl-a's running ticket)" || bad "no holder line: $out"
-wait
+fi
+touch "$T/go7"; wait
 
 # 8. focus by age, not by name
 reset; mkdir -p "$T/locks/queue"
@@ -142,21 +193,30 @@ echo "$out" | grep -q "^older-copy waiters (skipped by v6.*: 1$" && ok "  ... an
 kill "$p1" 2> /dev/null; wait "$p1" 2> /dev/null
 
 # 10. SIGKILLed holder
-reset
-BOX_HOLD_WHO=cl-aaa sh "$BH" both sh -c 'sleep 2' & pk=$!; sleep 0.6
-kill -9 "$pk"; wait "$pk" 2> /dev/null; sleep 2   # its command ends on its own
+reset; _s=1
+BOX_HOLD_WHO=cl-aaa sh "$BH" both sh -c 'sleep 2' & pk=$!
+for _i in $(seq 1 200); do lockfree gpu || break; sleep 0.05; done; lockfree gpu && _s=0   # the holder must HOLD before the kill
+[ "$_s" = 1 ] || bad "SIGKILL-holder SETUP: cl-aaa did not take the lock within 10 s (a slow box, not a scheduling result)"
+kill -9 "$pk"; wait "$pk" 2> /dev/null
+for _i in $(seq 1 200); do lockfree gpu && break; sleep 0.05; done   # its command (sleep 2) ends on its own: poll for the lock, don't bet on 2 s
 s=$(date +%s); timeout 10 env BOX_HOLD_WHO=cl-bbb sh "$BH" both sh -c "$(job B-RAN 0.1)"; rc=$?; d=$(( $(date +%s) - s ))
+if [ "$_s" = 1 ]; then
 [ "$rc" = 0 ] && [ "$(order)" = "B-RAN " ] && ok "a SIGKILLed holder does not pin the focus: the next lane ran (${d}s)" || bad "stale running: rc $rc $(order) [$(cat "$T/locks/box-running")]"
+fi
 
 # a killed orphan is a zombie until init reaps it, and kill -0 succeeds on a zombie: give init a moment (slow under load)
 gone() { for _g in $(seq 1 20); do kill -0 "$1" 2> /dev/null || return 0; sleep 0.1; done; return 1; }
 # 11. leftovers
-reset; : > "$T/locks/box-hold.log"
+reset; : > "$T/locks/box-hold.log"; _s=1
 s=$(date +%s); BOX_HOLD_LANE_MAX_S=1 BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-fork sh "$BH" gpu sh -c 'setsid sleep 30 & sleep 30' & pf=$!   # setsid: out of timeout's process group, as a daemonizing server is
-sleep 0.4; timeout 20 env BOX_HOLD_WHO=cl-next sh "$BH" gpu sh -c "$(job N 0.1)" & pn=$!   # a waiter meanwhile: its sleep holds the fds too
+for _i in $(seq 1 200); do lockfree gpu || break; sleep 0.05; done; lockfree gpu && _s=0   # the holder runs before the waiter queues behind it
+[ "$_s" = 1 ] || bad "leftover SETUP: cl-fork did not take the lock within 10 s (a slow box, not a scheduling result)"
+timeout 20 env BOX_HOLD_WHO=cl-next sh "$BH" gpu sh -c "$(job N 0.1)" & pn=$!   # a waiter meanwhile: its sleep holds the fds too
 wait "$pf"; rc=$?; wait "$pn"; rc2=$?; d=$(( $(date +%s) - s ))
+if [ "$_s" = 1 ]; then
 [ "$rc" = 124 ] && [ "$rc2" = 0 ] && [ "$d" -le 12 ] && grep -q "cl-fork: ended: 1 leftover" "$T/locks/box-hold.log" \
   && ok "at the deadline only the forked leftover is reaped (not the waiter's children): the next ticket ran (${d}s), logged" || bad "deadline reap: rc $rc/$rc2 ${d}s [$(tail -2 "$T/locks/box-hold.log")]"
+fi
 reset; : > "$T/locks/box-hold.log"
 BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-bg sh "$BH" gpu sh -c 'setsid sleep 30 & echo $! > '"$T"'/bg.pid; sleep 0.2; exit 0'; rc=$?
 bp=$(cat "$T/bg.pid" 2> /dev/null)
@@ -164,31 +224,48 @@ grep -q "cl-bg: ended: 1 leftover" "$T/locks/box-hold.log" && [ -n "$bp" ] && go
   && ok "a leftover at a NORMAL end is killed too (2026-11-28 21:03Z: one logged and left running pinned the box)" || bad "normal-end leftover: rc $rc, pid $bp alive? [$(cat "$T/locks/box-hold.log")]"
 
 # 12. a holder killed mid-ticket (no end reap): the next waiter finds no holder alive but the lock held, and reaps
-reset; : > "$T/locks/box-hold.log"
-BOX_HOLD_WHO=cl-dead sh "$BH" gpu sh -c 'setsid sleep 60 & echo $! > '"$T"'/orph.pid; echo $$ > '"$T"'/job.pid; sleep 60' & ph=$!; sleep 0.6
+reset; : > "$T/locks/box-hold.log"; rm -f "$T/job.pid" "$T/orph.pid"; _s=1
+BOX_HOLD_WHO=cl-dead sh "$BH" gpu sh -c 'setsid sleep 60 & echo $! > '"$T"'/orph.pid; echo $$ > '"$T"'/job.pid; sleep 60' & ph=$!
+for _i in $(seq 1 200); do [ -s "$T/job.pid" ] && break; sleep 0.05; done; [ -s "$T/job.pid" ] || _s=0   # the job runs (and wrote its pids) before the kill
+[ "$_s" = 1 ] || bad "dead-holder SETUP: the cl-dead job did not start within 10 s (a slow box, not a scheduling result)"
 kill -9 "$ph"; wait "$ph" 2> /dev/null   # the holder dies; its job (and the setsid'd daemon) keep the inherited lock fds
 op=$(cat "$T/orph.pid" 2> /dev/null)
 s=$(date +%s); BOX_HOLD_REAP_GRACE_S=1 timeout 30 env BOX_HOLD_WHO=cl-next2 sh "$BH" gpu sh -c "$(job N2 0.1)"; rc=$?; d=$(( $(date +%s) - s ))
+if [ "$_s" = 1 ]; then
 [ "$rc" = 0 ] && grep -q "no holder alive, the lock is held by leftovers" "$T/locks/box-hold.log" && gone "$op" \
   && ok "a dead holder does not pin the queue: the next waiter reaped its leftovers and ran (${d}s)" || bad "dead holder: rc $rc ${d}s, orphan $op alive? [$(tail -3 "$T/locks/box-hold.log")]"
+fi
 jp=$(cat "$T/job.pid" 2> /dev/null); [ -n "$jp" ] && { pkill -P "$jp" 2> /dev/null; kill "$jp" 2> /dev/null; }   # by pid: never pkill -f (it matches the caller's own command line)
 
 # 13. a LIVE holder's daemon is not a waiter's to reap: the waiter waits for the holder's end, which reaps it
-reset; : > "$T/locks/box-hold.log"
-BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-live sh "$BH" gpu sh -c '( setsid sleep 30 & echo $! > '"$T"'/d.pid ); sleep 5' & pl=$!; sleep 0.6   # ( ): re-parented to init at once, as a daemon is
+reset; : > "$T/locks/box-hold.log"; rm -f "$T/go13" "$T/d.pid"; _s=1
+BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-live sh "$BH" gpu sh -c '( setsid sleep 30 & echo $! > '"$T"'/d.pid ); i=0; while [ ! -e '"$T"'/go13 ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i + 1)); done' & pl=$!   # ( ): re-parented to init at once, as a daemon is; gated, so it cannot end under the waiter
+for _i in $(seq 1 200); do [ -s "$T/d.pid" ] && break; sleep 0.05; done; [ -s "$T/d.pid" ] || _s=0
 dp=$(cat "$T/d.pid" 2> /dev/null)
-BOX_HOLD_WHO=cl-wait sh "$BH" gpu sh -c "$(job W 0.1)" & pw=$!; sleep 3.5
+BOX_HOLD_WHO=cl-wait sh "$BH" gpu sh -c "$(job W 0.1)" & pw=$!
+waitq cl-wait 1 || _s=0     # the waiter is queued and polling: its poll cycles follow
+for _i in $(seq 1 30); do kill -0 "$dp" 2> /dev/null || break; sleep 0.1; done   # a bounded observation window (3 s) over those polls, not a bet on 3.5 s
+if [ "$_s" = 1 ]; then
 kill -0 "$dp" 2> /dev/null && ! grep -q "no holder alive" "$T/locks/box-hold.log" && ok "a live holder's daemon is left alone by the waiters during the ticket" || bad "live holder's daemon reaped mid-ticket [$(cat "$T/locks/box-hold.log")]"
-wait "$pl"; wait "$pw"
+fi
+touch "$T/go13"; wait "$pl"; wait "$pw"
+if [ "$_s" = 1 ]; then
 gone "$dp" && grep -q "cl-live: ended: 1 leftover" "$T/locks/box-hold.log" && grep -qx W "$T/order" && ok "  ... and the holder's own end reaped it; the waiter then ran" || bad "end reap of a live holder's daemon [$(cat "$T/locks/box-hold.log")]"
+fi
 
 # 14. split: the other device's ticket end
-reset; : > "$T/locks/box-hold.log"; touch "$T/split"; export BOX_HOLD_SPLIT_FILE=$T/split
-BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-g sh "$BH" gpu sh -c '( setsid sleep 30 & echo $! > '"$T"'/g.pid ); sleep 3' & pg=$!; sleep 0.6   # a daemon (init's) of a live GPU ticket
+reset; : > "$T/locks/box-hold.log"; touch "$T/split"; export BOX_HOLD_SPLIT_FILE=$T/split; rm -f "$T/go14" "$T/g.pid"; _s=1
+BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-g sh "$BH" gpu sh -c '( setsid sleep 30 & echo $! > '"$T"'/g.pid ); i=0; while [ ! -e '"$T"'/go14 ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i + 1)); done' & pg=$!   # a daemon (init's) of a live GPU ticket
+for _i in $(seq 1 200); do [ -s "$T/g.pid" ] && break; sleep 0.05; done; [ -s "$T/g.pid" ] || _s=0
 BOX_HOLD_REAP_GRACE_S=1 BOX_HOLD_WHO=cl-n sh "$BH" npu sh -c 'sleep 0.3'
 gd=$(cat "$T/g.pid" 2> /dev/null)
+if [ "$_s" = 1 ]; then
 kill -0 "$gd" 2> /dev/null && ok "split: an NPU ticket's end left the GPU ticket's live daemon alone" || bad "split: the NPU ticket's end killed the GPU ticket's daemon [$(cat "$T/locks/box-hold.log")]"
-wait "$pg"; gone "$gd" && ok "  ... the GPU ticket's own end reaped it" || bad "GPU end did not reap its daemon"
+fi
+touch "$T/go14"; wait "$pg"
+if [ "$_s" = 1 ]; then
+gone "$gd" && ok "  ... the GPU ticket's own end reaped it" || bad "GPU end did not reap its daemon"
+fi
 export BOX_HOLD_SPLIT_FILE=$T/no-split; rm -f "$T/split"
 
 # 15. a service's process is not killed
@@ -203,7 +280,9 @@ kill "$sp" 2> /dev/null; rm -f "$T/run/fakesvc.pid"
 reset; : > "$T/locks/box-hold.log"; rm -f "$T/locks/box-reaped"
 export BOX_HOLD_TEST_KILL=true BOX_HOLD_STUCK_S=1 BOX_HOLD_REAP_GRACE_S=0
 BOX_HOLD_WHO=cl-stuck sh "$BH" gpu sh -c 'setsid sleep 30 & echo $! > '"$T"'/s.pid; sleep 0.2'
-up=$(cat "$T/s.pid" 2> /dev/null); sleep 1.2
+up=$(cat "$T/s.pid" 2> /dev/null)
+# the STUCK line comes STUCK_S (1 s) after the KILL; poll for it instead of betting on 1.2 s (a loaded box outran that)
+for _i in $(seq 1 200); do grep -q "STUCK: the box lock is held by $up(sleep, state" "$T/locks/box-hold.log" 2> /dev/null && break; sleep 0.05; done
 BOX_HOLD_WHO=cl-next3 sh "$BH" gpu true 2> "$T/e16"; BOX_HOLD_WHO=cl-next4 sh "$BH" gpu true 2>> "$T/e16"
 [ "$(grep -c "still alive after KILL" "$T/locks/box-hold.log")" = 1 ] && [ "$(grep -c "STUCK: the box lock is held by $up(sleep, state" "$T/locks/box-hold.log")" = 1 ] \
   && grep -q "needs a driver reset or a reboot" "$T/e16" && [ "$(grep -c "TERM, then KILL" "$T/locks/box-hold.log")" = 1 ] \

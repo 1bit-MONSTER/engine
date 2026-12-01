@@ -42,6 +42,7 @@
 // edit is either honoured or red - never quietly ignored (the rule app/npu_json_schema.h follows).
 #include "models.h"
 #include "npu_grammar.h"
+#include "zaya_plan.h"
 
 #include <nlohmann/json.hpp>
 
@@ -77,113 +78,16 @@ std::string read_file(const std::string& path) {
     return ss.str();
 }
 
-// ---- the JSON Schema subset the shipped plan schema uses -------------------------------------------
+// ---- the validator: app/zaya_plan.cpp (shared with the plan executor) -------------------------------
 
-// Keywords a schema object may carry: the annotations, and the constraints. Anything else is refused
-// by name, so a constraint added to config/zaya-plan.schema.json cannot be silently unenforced here.
-const char* const kSchemaKeys[] = {"$schema",  "$id",      "title",   "description", "type",
-                                   "enum",     "minLength", "maxLength", "minimum",    "maximum",
-                                   "minItems", "maxItems", "items",   "properties",  "required",
-                                   "additionalProperties"};
+// The contract's validator lives in the engine now (app/zaya_plan.h), because the plan executor
+// (app/pm_plan.cpp) has to refuse a plan with the same message this test asserts on. It works on
+// nlohmann::json; this file keeps ordered_json for the grammar's key order, and validation does not
+// care about order, so the two calls below are the whole adapter.
+nlohmann::json plain(const json& j) { return nlohmann::json(j); }
 
-bool known_key(const std::string& key) {
-    for (const char* k : kSchemaKeys)
-        if (key == k) return true;
-    return false;
-}
-
-struct Verdict {
-    bool ok = true;
-    std::string why;
-};
-
-Verdict fail(const std::string& why) { return {false, why}; }
-
-Verdict validate(const json& v, const json& s, const std::string& at);
-
-Verdict validate_object(const json& v, const json& s, const std::string& at) {
-    const json props = s.value("properties", json::object());
-    if (!props.is_object()) return fail(at + ": properties is not an object");
-    std::vector<std::string> required;
-    if (s.contains("required")) {
-        if (!s["required"].is_array()) return fail(at + ": required is not an array");
-        for (const auto& name : s["required"]) {
-            if (!name.is_string()) return fail(at + ": required holds a non-string");
-            required.push_back(name.get<std::string>());
-            if (!props.contains(required.back()))
-                return fail(at + ": required names \"" + required.back() + "\", which properties does not declare");
-        }
-    }
-    for (const auto& name : required)
-        if (!v.contains(name)) return fail(at + ": missing required \"" + name + "\"");
-    const bool closed = s.contains("additionalProperties") && s["additionalProperties"] == false;
-    for (const auto& item : v.items()) {
-        if (!props.contains(item.key())) {
-            if (closed) return fail(at + ": unexpected key \"" + item.key() + "\"");
-            continue;
-        }
-        const Verdict sub = validate(item.value(), props.at(item.key()), at + "." + item.key());
-        if (!sub.ok) return sub;
-    }
-    return {};
-}
-
-Verdict validate_array(const json& v, const json& s, const std::string& at) {
-    const auto n = static_cast<long long>(v.size());
-    if (s.contains("minItems") && n < s["minItems"].get<long long>())
-        return fail(at + ": " + std::to_string(n) + " items, fewer than minItems " + s["minItems"].dump());
-    if (s.contains("maxItems") && n > s["maxItems"].get<long long>())
-        return fail(at + ": " + std::to_string(n) + " items, more than maxItems " + s["maxItems"].dump());
-    if (s.contains("items"))
-        for (size_t i = 0; i < v.size(); i++) {
-            const Verdict sub = validate(v[i], s["items"], at + "[" + std::to_string(i) + "]");
-            if (!sub.ok) return sub;
-        }
-    return {};
-}
-
-Verdict validate(const json& v, const json& s, const std::string& at) {
-    if (!s.is_object()) return fail(at + ": the schema is not an object");
-    for (const auto& item : s.items())
-        if (!known_key(item.key()))
-            return fail(at + ": the schema uses \"" + item.key() + "\", which this validator does not implement");
-    if (s.contains("type")) {
-        std::vector<std::string> types;
-        if (s["type"].is_string()) types.push_back(s["type"].get<std::string>());
-        else if (s["type"].is_array())
-            for (const auto& t : s["type"]) types.push_back(t.get<std::string>());
-        else
-            return fail(at + ": type is neither a string nor a list");
-        bool matched = false;
-        for (const auto& t : types)
-            matched = matched || (t == "object" && v.is_object()) || (t == "array" && v.is_array()) ||
-                      (t == "string" && v.is_string()) || (t == "boolean" && v.is_boolean()) ||
-                      (t == "null" && v.is_null()) || (t == "number" && v.is_number()) ||
-                      (t == "integer" && v.is_number_integer());
-        if (!matched) return fail(at + ": " + v.dump() + " is not " + s["type"].dump());
-    }
-    if (s.contains("enum")) {
-        bool found = false;
-        for (const auto& e : s["enum"]) found = found || e == v;
-        if (!found) return fail(at + ": " + v.dump() + " is not one of " + s["enum"].dump());
-    }
-    if (v.is_string()) {
-        const auto n = static_cast<long long>(v.get<std::string>().size());
-        if (s.contains("minLength") && n < s["minLength"].get<long long>())
-            return fail(at + ": " + std::to_string(n) + " characters, fewer than minLength");
-        if (s.contains("maxLength") && n > s["maxLength"].get<long long>())
-            return fail(at + ": " + std::to_string(n) + " characters, more than maxLength " + s["maxLength"].dump());
-    }
-    if (v.is_number()) {
-        const double d = v.get<double>();
-        if (s.contains("minimum") && d < s["minimum"].get<double>())
-            return fail(at + ": " + v.dump() + " is below minimum " + s["minimum"].dump());
-        if (s.contains("maximum") && d > s["maximum"].get<double>())
-            return fail(at + ": " + v.dump() + " is above maximum " + s["maximum"].dump());
-    }
-    if (v.is_object()) return validate_object(v, s, at);
-    if (v.is_array()) return validate_array(v, s, at);
-    return {};
+onebit::plan::Verdict validate(const json& v, const json& s, const std::string& at) {
+    return onebit::plan::validate(plain(v), plain(s), at);
 }
 
 // ---- the GBNF -------------------------------------------------------------------------------------
@@ -232,16 +136,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     {
-        std::vector<std::string> bad;
-        std::function<void(const json&, const std::string&)> audit = [&](const json& s, const std::string& at) {
-            if (!s.is_object()) return;
-            for (const auto& item : s.items())
-                if (!known_key(item.key())) bad.push_back(at + ": " + item.key());
-            if (s.contains("properties"))
-                for (const auto& p : s["properties"].items()) audit(p.value(), at + "." + p.key());
-            if (s.contains("items")) audit(s["items"], at + "[]");
-        };
-        audit(schema, "$");
+        const std::vector<std::string> bad = onebit::plan::unknown_schema_keywords(plain(schema));
         check(bad.empty() ? "the schema uses only the keywords this validator implements"
                           : "the schema uses a keyword this validator does not implement: " + bad.front(),
               bad.empty());
@@ -306,7 +201,7 @@ int main(int argc, char** argv) {
         const std::string expect = doc["expect"];
         const json plan = doc["plan"];
         const std::string text = plan.dump();  // the compact text a model emits
-        const Verdict v = validate(plan, schema, "$");
+        const onebit::plan::Verdict v = validate(plan, schema, "$");
         const bool schema_ok = v.ok;
         const bool grammar_ok = accepts(g, text);
         if (expect == "accept") {
@@ -392,6 +287,31 @@ int main(int argc, char** argv) {
         json plan = json{{"plan", json::array({subtask(1), subtask(1)})}};
         check("a repeated id passes both checkers, so the executor's uniqueness rule is not optional",
               validate(plan, schema, "$").ok && accepts(g, plan.dump()));
+    }
+    // 6b. the loader (app/zaya_plan.cpp) is what the executor calls: it refuses the rules neither checker
+    // can express, and reads a good plan into the struct the executor runs.
+    {
+        onebit::plan::Plan loaded;
+        const json good = json{{"plan", json::array({subtask(1), subtask(2, "tool", "true")})}};
+        const auto ok = onebit::plan::load(plain(good), plain(schema), loaded);
+        check("the loader reads a good plan into its subtasks",
+              ok.ok && loaded.tasks.size() == 2 && loaded.tasks[1].kind == "tool" && loaded.tasks[1].goal == "true");
+        const json dup = json{{"plan", json::array({subtask(1), subtask(1)})}};
+        auto v = onebit::plan::load(plain(dup), plain(schema), loaded);
+        check("the loader refuses a repeated id: " + v.why, !v.ok && v.why.find("used twice") != std::string::npos);
+        json later = json{{"plan", json::array({subtask(1), subtask(2)})}};
+        later["plan"][0]["inputs"] = json::array({"s2"});
+        v = onebit::plan::load(plain(later), plain(schema), loaded);
+        check("the loader refuses an input that names a later subtask: " + v.why,
+              !v.ok && v.why.find("does not run before") != std::string::npos);
+        json paths = json{{"plan", json::array({subtask(1)})}};
+        paths["plan"][0]["inputs"] = json::array({"moe/", "build/x.txt"});
+        v = onebit::plan::load(plain(paths), plain(schema), loaded);
+        check("an input that is a path is not a reference", v.ok && loaded.tasks[0].inputs.size() == 2);
+        // The compiled-in schema is the file the row was given, byte for byte: the executor refuses against
+        // the shipped contract, not a copy that could drift.
+        check("the compiled-in schema is config/zaya-plan.schema.json",
+              nlohmann::json::parse(onebit::plan::default_schema_json()) == plain(schema));
     }
 
     // 5. the roster: the table's classes are the schema's kinds, and the sharing is the sharing we mean.

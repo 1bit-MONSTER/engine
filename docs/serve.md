@@ -40,6 +40,8 @@ so it also works on its own with any OpenAI client.
            [--laya | --laya-model DIR] [--route-policy FILE]
            [--laya-models FILE --laya]                       # no -m: model auto per request (docs/laya-models.md)
            [--pm [--pm-experts FILE] [--lemonade-url URL]]
+           [--pm-plan-roster FILE] [--pm-plan-log DIR] [--pm-plan-workdir DIR] [--pm-plan-allow a,b,c]
+                                                              # with --pm: the plan executor (docs/pm.md)
            [--moe-slots N|auto] [--moe-subst R] [--moe-prefetch N] [--moe-predict off|router|block]
                                                               # refused in this build, below
            [--parallel N]
@@ -627,6 +629,19 @@ comes back as the tool result. The experts are listed in `config/pm-experts.json
 `--pm-experts FILE` replaces it). At most `pm.max_rounds` (4) rounds; a Lemonade that is down
 becomes a tool result that says so, and the PM answers alone. Every other route forwards
 unchanged. Lemonade's catalog entry `ZAYA1-8B-PM-1bit` runs this (recipe option `onebit_pm`).
+
+A `/v1/chat/completions` request that carries a **`plan` field** runs a ZAYA plan instead of the tool
+loop ([pm.md](pm.md) "Running a plan", the contract in [zaya-plan.md](zaya-plan.md)): the subtasks run in
+order, each through the door its `kind` names, and the engine runs each one's `acceptance` itself. The
+reply's `pm.run` carries the per-subtask verdicts, tokens and milliseconds, and the run log's path. Four
+options configure it, all requiring `--pm`:
+
+| option | default | what it does |
+|---|---|---|
+| `--pm-plan-roster FILE` | `config/laya-models-pm.json`, built in | the model table a subtask's `kind` resolves through |
+| `--pm-plan-log DIR` | `$XDG_STATE_HOME/1bit/plan-runs` | where a run's append-only JSONL goes (what a resume reads) |
+| `--pm-plan-workdir DIR` | serve's own directory | where a plan's commands run and its deliverables land |
+| `--pm-plan-allow a,b,c` | `true,false,ctest,git,cmake,ninja,python3,pytest,cat,grep,wc,ls` | the commands a `tool` subtask and a `test` acceptance may run |
 
 ## Images (`--mmproj`)
 

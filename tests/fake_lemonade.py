@@ -56,7 +56,10 @@ class H(BaseHTTPRequestHandler):
         self._json(200, {"id": "exp", "object": "chat.completion", "model": req.get("model"),
                          "choices": [{"index": 0, "finish_reason": "stop",
                                       "message": {"role": "assistant",
-                                                  "content": "EXPERT_ANSWER: void rev(char *s) { /* ... */ } /* tests follow */"}}]})
+                                                  "content": "EXPERT_ANSWER: void rev(char *s) { /* ... */ } /* tests follow */"}}],
+                         # A backend reports usage; the plan executor records completion_tokens from it
+                         # (pm.run.tokens), so the fake reports one the test can assert on.
+                         "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}})
 
 
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

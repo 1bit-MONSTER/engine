@@ -181,8 +181,113 @@ writes when it decomposes work: 1-8 subtasks, each with a roster class, a goal, 
 deliverable, one machine-checkable `acceptance` predicate and a budget — a JSON Schema for the
 validator and a GBNF grammar that makes anything else unrepresentable while it is decoded. The roster
 those classes name is `config/laya-models-pm.json` (`docs/laya-models-pm.md`), so the class a subtask
-names is the class the router can route to. The plan decides *what* and *in what order*; the two doors
-above (`delegate`, `spawn_worker`) are how a subtask is then handed out.
+names is the class the router can route to. The plan decides *what* and *in what order*; the executor
+below decides *who runs it* and *whether it worked*.
+
+## Running a plan (`plan` in the request)
+
+A request with a `plan` field runs the plan in the engine (`app/pm_plan.cpp`) instead of the tool loop:
+
+```sh
+curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "plan": [
+    {"id":"s1","kind":"retrieve","goal":"List every call site of parse_header in moe/ with file and line.",
+     "inputs":["moe/"],"deliverable":"build/call-sites.txt",
+     "acceptance":{"check":"file_exists","arg":"build/call-sites.txt"},"budget":{"tokens":2000,"seconds":120}}
+  ],
+  "plan_run": "rename-parse-header"
+}'
+```
+
+The field is the contract's subtask array; the plan document itself (`{"plan":[...]}`) and the string
+holding that JSON — what the model answered — are accepted too. `plan_run` names the run; without it the
+engine makes one. The request needs no `messages`, and no PM round runs: nothing has to be remembered
+between subtasks because the plan already says the order, and the engine holds it. A plan that does not
+validate is refused with HTTP 400 and the validator's own message, before anything runs:
+
+```json
+{"error":{"message":"plan: $.plan[1].kind: \"edit\" is not one of [\"code\",\"plan\",\"tool\",\"answer\",\"retrieve\"]"}}
+```
+
+What each subtask goes through:
+
+| `kind` | who runs it | what the engine does |
+|---|---|---|
+| `code`, `plan`, `answer`, `retrieve` | the **delegate** door | the roster row for the class (`config/laya-models-pm.json`, built in; `--pm-plan-roster FILE`) names the model; the brief is the goal, the deliverable path and the inputs *resolved* — an input naming an earlier subtask becomes that subtask's deliverable's text, a path becomes the file's text (a chat model cannot open a file, so handing it a path hands it a guess); `budget.tokens` is its `max_tokens`, and the answer is written to the deliverable |
+| `tool` | the **allowlisted runner** | the goal *is* the command line: split into argv (**no shell** — `;`, `|`, `&`, `$`, backticks, `<>`, globs are refused by name), `argv[0]` must be on the allowlist (`true`, `false`, `ctest`, `git`, `cmake`, `ninja`, `python3`, `pytest`, `cat`, `grep`, `wc`, `ls`; `--pm-plan-allow a,b,c` replaces it; a path is never a name), and stdout/stderr/exit are written to the deliverable |
+| `tool` whose goal starts `spawn_worker` | the **spawn_worker** door | `spawn_worker worker=NAME box=BOX class=CLASS task=TEXT` posts the same versioned proposal as the tool does; with no `--pm-spawn-url` the subtask is refused with that reason instead of waiting |
+
+A `tool` subtask whose `goal` is prose is not a command: the allowlist refuses its first word and the
+subtask fails with that word in the diagnostic. That is the rule — the deterministic executor runs
+deterministic work, and `acceptance` is where the plan says what the result must look like.
+
+Then the acceptance predicate, and **the engine runs it, never the model that produced the output**
+([zaya-plan.md](zaya-plan.md#the-five-checks) has the table). Nothing is graded by the party being
+graded: an `acceptance.ok` in the report is a check this process executed, and its `diagnostic` is the
+text a repair step would need.
+
+A failed acceptance stops the run. The contract has no `on_failure` field, so there is no "continue
+anyway" to honour: the subtask is `failed` with its diagnostic, the ones after it are `not_run`, and
+`pm.run.stopped` says where. The repair/escalation loop is the next PR (see "Next" below).
+
+### State: `--pm-plan-log`, and running a plan again
+
+A run's state is an append-only JSONL file, one directory (`--pm-plan-log DIR`; default
+`$XDG_STATE_HOME/1bit/plan-runs`, else `~/.local/state/1bit/plan-runs`), one file per run id. A line is a
+subtask start or end (`t`, `run`, `sub`, `phase`, `kind`, `model`, `exit`, `acceptance`, `tokens`, `ms`,
+`deliverable`, `diagnostic`), and one whole line is one `write(2)` to an `O_APPEND` descriptor. The shape
+is `app/route_log.h`'s: flat, and the keys that exist are the ones that were measured.
+
+`(run_id, subtask_id)` is the idempotency key. Re-posting a plan with a run id the log already has
+resumes it: every subtask whose last recorded end **passed** is reported `skipped` (`resumed: true`) and
+is not run again. That is the destructive case this exists for — `git apply` of the same patch twice is a
+failure at best — so a tool subtask's command, an expert call and a worker proposal are each made once
+per `(run id, subtask)`.
+
+### Reading the report: `pm.run`
+
+The reply is an ordinary OpenAI body (its `choices[0].message.content` is a one-paragraph summary, so a
+plain client sees something) plus a `pm` object in the style the tool loop already uses:
+
+```json
+"pm": {"rounds": 0, "delegations": [...], "spawns": [...],
+       "run": {"id": "rename-parse-header", "status": "passed",
+               "log": "/home/me/.local/state/1bit/plan-runs/rename-parse-header.jsonl",
+               "workdir": ".", "tokens": 4210, "tokens_reported": 2, "ms": 1832,
+               "subtasks": [{"id": "s1", "kind": "retrieve", "status": "passed",
+                             "model": "Qwen3.8-27B-NVFP4-HRX", "ms": 1210, "tokens": 1900,
+                             "deliverable": "build/call-sites.txt", "resumed": false,
+                             "acceptance": {"check": "file_exists", "arg": "build/call-sites.txt",
+                                            "ok": true, "checked": true, "detail": "stat build/call-sites.txt",
+                                            "diagnostic": ""}}],
+               "deliverables": ["build/call-sites.txt"]}}
+```
+
+`status` is `passed`/`failed`/`skipped`/`not_run` per subtask, and the run is `failed` if any subtask is.
+`tokens` is the sum of the backends' `usage.completion_tokens`; `tokens_reported` says how many subtasks
+reported one, so a `0` is never mistaken for "no usage". A `spawn_worker` subtask's verdict is the
+executor's acceptance, and its `acceptance.checked` is `false`: the worker delivers later, and the report
+does not claim a file was verified.
+
+### The plan options
+
+| option | default | what it does |
+|---|---|---|
+| `--pm-plan-roster FILE` | `config/laya-models-pm.json`, built in | the table `kind` resolves through. A deployment whose Lemonade catalog ids differ from the roster's `alias` values edits this, not the plan |
+| `--pm-plan-log DIR` | `$XDG_STATE_HOME/1bit/plan-runs` | where a run's JSONL goes |
+| `--pm-plan-workdir DIR` | serve's own directory | where a plan's commands run and its deliverables land. A plan is not sandboxed: it writes here, so point it at the tree the plan is about |
+| `--pm-plan-allow a,b,c` | the twelve in the table above | the commands a `tool` subtask and a `test` acceptance may run |
+
+All four need `--pm`. A serve that cannot write its run log, or whose roster does not parse, refuses the
+run with 500 and the reason rather than running unlogged.
+
+### Next: the repair loop (not in this PR)
+
+A failed subtask stops the run with its diagnostic, which is the input a repair step needs and this PR
+deliberately does not build. The shape it should take: feed the diagnostic and the deliverable back to
+the **same** class for one bounded retry, then escalate `code` to the roster's heavier arm
+(`code-heavy` in `config/pm-experts.json`), then re-plan with the failure as context — every step
+recorded in the same JSONL with the attempt number, so a run's history stays one file.
 
 ## Starting an agent worker (`--pm-spawn-url`)
 
@@ -224,6 +329,9 @@ its own machine, so a PM on another machine reaches it over an ssh tunnel and no
   an API key (`LEMONADE_API_KEY`), delegation requests carry none and fail with HTTP 401: the
   engine has no API key of its own (Lemonade leads on auth), so run the PM against a Lemonade
   without one, or on its loopback address where none is required.
+- No persistence between requests: the PM has nothing but the conversation the client sends, and the
+  delegation log (one line per delegation) is the only record. A **plan run** is the exception, because
+  it is a run: its JSONL (`--pm-plan-log`) is what a resumed run reads.
 - The routing is the model's decision; an expert's `use_when` text is the lever.
 
 ## Tests
@@ -238,3 +346,16 @@ that errors, the round cap, `/v1/completions` untouched, and the refusals. With 
 (tests/fake_spawn_exec.py) it checks that `spawn_worker` posts the proposal and records it in
 `pm.spawns`, that a refusal and an unreachable executor are relayed with the PM still answering, and
 that the tool is not offered without `--pm-spawn-url`.
+
+`ctest -R pm_plan_route` ([tests/pm_plan_route.sh](../tests/pm_plan_route.sh), no GPU): the plan
+executor, same mocks plus a scratch workdir. A good plan runs five subtasks in order and all five
+acceptance checks pass; each model-backed subtask went to the roster's model for its class at
+`budget.tokens`, and s2's brief carried s1's deliverable's text; `pm.run` reports the statuses, the
+tokens, the milliseconds and the deliverables, and the run log has a header, one start and one end per
+subtask. Re-posting the same `plan_run` calls no expert and sends no worker proposal again (every
+subtask is `skipped`, `resumed: true`). A failing acceptance stops the run with its diagnostic and the
+next subtask is `not_run`. An invalid plan is refused with the validator's own message and writes no
+log. A `tool` command that is not allowlisted, and a command carrying a shell metacharacter, are refused
+by name. A `spawn_worker` subtask with no executor is refused in under ten seconds, and with one it is
+passed on the executor's verdict with `acceptance.checked` false.
+

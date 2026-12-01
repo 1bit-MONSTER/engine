@@ -157,7 +157,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DI
 # (npu/q4nx_device.cpp, the conversion that writes entries). Its own library so each binary links exactly one copy.
 add_library(onebit_q4nx_cache STATIC npu/q4nx_cache_sweep.cpp)
 target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
-add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
+add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
+                     app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
@@ -173,6 +174,22 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/pm_experts_default.h
      "// generated from config/pm-experts.json by CMakeLists.txt\n#pragma once\n"
      "static const char kDefaultPmExpertsJson[] = R\"ONEBITPM(${ONEBIT_PM_EXPERTS_JSON})ONEBITPM\";\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/pm-experts.json)
+# config/zaya-plan.schema.json (the plan contract, docs/zaya-plan.md) is compiled in for the same reason:
+# the plan executor (app/pm_plan.cpp) refuses a plan with the validator's own message, and it must be
+# refusing against the schema this tree ships, wherever serve is started from.
+file(READ ${CMAKE_SOURCE_DIR}/config/zaya-plan.schema.json ONEBIT_ZAYA_PLAN_SCHEMA_JSON)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/zaya_plan_schema_default.h
+     "// generated from config/zaya-plan.schema.json by CMakeLists.txt\n#pragma once\n"
+     "static const char kDefaultPlanSchemaJson[] = R\"ONEBITZAYAPLAN(${ONEBIT_ZAYA_PLAN_SCHEMA_JSON})ONEBITZAYAPLAN\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/zaya-plan.schema.json)
+# config/laya-models-pm.json (the PM's roster, docs/laya-models-pm.md) is the table the plan executor
+# resolves a subtask's `kind` through, so `kind` and the router's classes cannot drift; `--pm-plan-roster`
+# replaces it at run time.
+file(READ ${CMAKE_SOURCE_DIR}/config/laya-models-pm.json ONEBIT_PM_ROSTER_JSON)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/pm_roster_default.h
+     "// generated from config/laya-models-pm.json by CMakeLists.txt\n#pragma once\n"
+     "static const char kDefaultPmRosterJson[] = R\"ONEBITPMROSTER(${ONEBIT_PM_ROSTER_JSON})ONEBITPMROSTER\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/laya-models-pm.json)
 # config/template-pins.json (the chat-template sha256 expected per model, docs/serve.md "Chat template") is
 # compiled in the same way; `serve --template-pin FILE` replaces it, `--no-template-pin` drops it.
 file(READ ${CMAKE_SOURCE_DIR}/config/template-pins.json ONEBIT_TEMPLATE_PINS_JSON)
@@ -1417,9 +1434,11 @@ target_include_directories(hrx_runtime_test PRIVATE app)
 add_test(NAME hrx_runtime COMMAND hrx_runtime_test)
 # --pm-router's class -> expert table and its flag values (app/pm.cpp, docs/pm.md "Routing with
 # Laya"); no GPU, no checkpoint, no Lemonade: config in, mapping out.
-add_executable(pm_routes_test tests/pm_routes_test.cpp app/pm.cpp)
+# app/pm.cpp now reaches the plan executor (app/pm_plan.cpp) for a request with a `plan` field, so this
+# row links the executor too: the alternative was a hook a serve could forget to set.
+add_executable(pm_routes_test tests/pm_routes_test.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp)
 target_include_directories(pm_routes_test PRIVATE app ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(pm_routes_test PRIVATE nlohmann_json::nlohmann_json httplib::httplib Threads::Threads)
+target_link_libraries(pm_routes_test PRIVATE onebit_laya nlohmann_json::nlohmann_json httplib::httplib Threads::Threads)
 add_test(NAME pm_routes COMMAND pm_routes_test)
 
 # ── `1bit serve` end to end (docs/serve.md) ───────────────────────────────
@@ -1750,13 +1769,19 @@ add_test(NAME laya_models COMMAND laya_models_test ${CMAKE_SOURCE_DIR}/config/la
 # parseable (app/npu_grammar.h, the engine's own parser), the case corpus under tests/data/zaya_plans/, and
 # the roster whose classes the schema's `kind` enum has to name. A header-only grammar and a schema -- no
 # checkpoint, no device, no tokenizer -- so the row runs in every configure.
-add_executable(zaya_plan_test tests/zaya_plan_test.cpp)
-target_include_directories(zaya_plan_test PRIVATE app)
+add_executable(zaya_plan_test tests/zaya_plan_test.cpp app/zaya_plan.cpp)
+target_include_directories(zaya_plan_test PRIVATE app ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(zaya_plan_test PRIVATE onebit_laya nlohmann_json::nlohmann_json)
 add_test(NAME zaya_plan COMMAND zaya_plan_test
          ${CMAKE_SOURCE_DIR}/config/zaya-plan.schema.json ${CMAKE_SOURCE_DIR}/config/zaya-plan.gbnf
          ${CMAKE_SOURCE_DIR}/tests/data/zaya_plans ${CMAKE_SOURCE_DIR}/config/laya-models-pm.json)
 add_dependencies(onebit zaya_plan_test)
+# The plan executor (app/pm_plan.cpp): a good plan runs in order and passes, a failing acceptance stops
+# the run with its diagnostic, an invalid plan is refused with the validator's message, a resumed run
+# does not repeat a passed subtask's side effects, a non-allowlisted command is refused, and a spawn
+# subtask with no executor is refused with a reason. A fake llama-server, a fake Lemonade and a fake
+# spawn executor: no checkpoint, no device.
+add_test(NAME pm_plan_route COMMAND ${CMAKE_SOURCE_DIR}/tests/pm_plan_route.sh $<TARGET_FILE:onebit>)
 # The decision record itself (app/route_log.h): the classified state a decision keeps, so a
 # /v1/route/decisions log can become `--eval` cases and fine-tune data (engine#1313, docs/laya-models.md
 # "Measuring and fine-tuning the router").  Header only: no checkpoint, no device.

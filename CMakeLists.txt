@@ -1780,8 +1780,10 @@ add_dependencies(onebit zaya_plan_test)
 # the run with its diagnostic, an invalid plan is refused with the validator's message, a resumed run
 # does not repeat a passed subtask's side effects, a non-allowlisted command is refused, and a spawn
 # subtask with no executor is refused with a reason. A fake llama-server, a fake Lemonade and a fake
-# spawn executor: no checkpoint, no device.
+# spawn executor: no checkpoint, no device. RESOURCE_LOCK route_ports: the mocks and the serve under test
+# pick loopback ports (tests/route_port_lock_test.py reads this script and requires the lock).
 add_test(NAME pm_plan_route COMMAND ${CMAKE_SOURCE_DIR}/tests/pm_plan_route.sh $<TARGET_FILE:onebit>)
+set_tests_properties(pm_plan_route PROPERTIES RESOURCE_LOCK route_ports)
 # The decision record itself (app/route_log.h): the classified state a decision keeps, so a
 # /v1/route/decisions log can become `--eval` cases and fine-tune data (engine#1313, docs/laya-models.md
 # "Measuring and fine-tuning the router").  Header only: no checkpoint, no device.

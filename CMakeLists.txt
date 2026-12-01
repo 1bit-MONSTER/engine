@@ -482,6 +482,16 @@ add_test(NAME lemond_onebit COMMAND ${CMAKE_SOURCE_DIR}/tests/lemond_onebit.sh)
 set_tests_properties(lemond_onebit PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME parallel_args COMMAND ${CMAKE_SOURCE_DIR}/tests/parallel_args.sh $<TARGET_FILE:onebit>)
 add_test(NAME recipes_route COMMAND ${CMAKE_SOURCE_DIR}/tests/recipes_route.sh $<TARGET_FILE:onebit>)
+# The match decisions of the recipe set serve ships (config/recipes.json), against the compiled default set: no
+# server and no device, so CI runs the shape of every recipe and not only the mechanism. The case it exists for is
+# `bonsai-ternary-mtp-n2` matching on `prism.hadamard.version`, which tools/hadamard_fold.py also stamps on our
+# rotated NVFP4 arms: those came out at 2 drafts (9.25 against 10.67 tok/s) for a ternary measurement.
+add_executable(recipes_test tests/recipes_test.cpp app/recipes.cpp)
+target_include_directories(recipes_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(recipes_test PRIVATE nlohmann_json::nlohmann_json)
+add_test(NAME recipes_match COMMAND recipes_test)
+# built with onebit, so the configuration CI builds has it (tools/ci/ci_targets_check.py)
+add_dependencies(onebit recipes_test)
 # The Loom GPU route (app/loom_route.h, docs/loom-route.md): the table, the match, readiness and the request/reply
 # normalisation as pure functions, then `1bit serve` end to end against tests/fake_loom_serve.py (route chosen,
 # fallback with no entry, a card that fails to prepare, a foreign process on the port, the normalised fields).

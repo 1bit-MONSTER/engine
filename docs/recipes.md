@@ -45,7 +45,13 @@ recipe against the launch:
 | `architecture` | the file's `general.architecture` is in the list |
 | `moe` | the file has (`true`) or lacks (`false`) an `<architecture>.expert_count` above 0 |
 | `drafter` | the drafter is in the list: `none`, `mtp` (`--mtp`) or `dflash` (`--dflash`) |
+| `file_type` | the file's `general.file_type` is in the list of integers (quantisation: 143 = `PTQ1_0`, 142 = `PQ2_0`, 40 = `NVFP4`, 39 = `MXFP4`, 2 = mostly `Q4_0`) |
 | `gguf_keys` | every listed GGUF metadata key is present in the `-m` file (for example `prism.hadamard.version`, which PrismML's Hadamard-folded files carry and Qwen3.8 files do not) |
+
+`file_type` exists because a quantisation is a **value**, and `gguf_keys` can only see that a key is
+there. Where `gguf_keys` is the right test (a format's metadata says what it is), use it; where the
+recipe turns on what the weights ARE, `file_type` is the statement. Serve reads `general.file_type`
+from the model's header only when a recipe names one.
 
 A key that is left out matches anything. A matching recipe adds each flag in `args`, with the
 values after it, unless the backend's command line already has that flag. For `-ub` and `-b` it also
@@ -65,19 +71,21 @@ It adds each variable in `env` unless it is already set. Serve prints what it ad
 - `--no-recipes` turns recipes off.
 - A malformed file (an unknown key, a recipe without `measured`) stops serve and names the problem.
 
-`tests/recipes_route.sh` (ctest `recipes_route`) checks all of this without a GPU.
+`tests/recipes_route.sh` (ctest `recipes_route`) checks all of this without a GPU, and
+`tests/recipes_test.cpp` (ctest `recipes_match`) checks the decisions of the shipped set itself against the
+compiled default, so the match each recipe makes is asserted and not only the mechanism.
 
 ## The built-in recipes
 
 Five. Three are on `hrx` for the `qwen35` architecture, from the 2026-10-24/25 HRX drafter measurements
-(the Bonsai one is narrowed to PrismML's ternary files by a metadata key, below). Two are on `hrx` for
-`qwen4exp` (Qwen3.8-Flash-Next): an environment setting, the only recipe that is not a llama-server
-flag, and the prefill micro-batch:
+(the Bonsai one is narrowed to PrismML's ternary **quantisation types**, `general.file_type`, below). Two
+are on `hrx` for `qwen4exp` (Qwen3.8-Flash-Next): an environment setting, the only recipe that is not a
+llama-server flag, and the prefill micro-batch:
 
 | id | matches | adds | measured |
 |---|---|---|---|
 | `qwen35-dflash-p-min-0` | `hrx`, `qwen35`, drafter `dflash` | `--spec-draft-p-min 0` | 56.6 / 30.8 / 20.6 tok/s code / prose / short with the Q8_0 drafter; a non-zero threshold cut prose to 22.5-23.3 |
-| `bonsai-ternary-mtp-n2` | `hrx`, `qwen35`, drafter `mtp`, `prism.hadamard.version` present | `--spec-draft-n-max 2` | 40.4 / 38.3 / 30.4 / 34.7 tok/s (code / prose / short / translation) against 41.7 / 36.8 / 27.2 / 33.2 at 3 drafts: the ternary files accept 0.76 of 2-token drafts, so short answers and translation win at 2 and only code wants 3-4 |
+| `bonsai-ternary-mtp-n2` | `hrx`, `qwen35`, drafter `mtp`, `file_type` 128 / 129 / 141 / 142 / 143 (PrismML's ternary types) | `--spec-draft-n-max 2` | 40.4 / 38.3 / 30.4 / 34.7 tok/s (code / prose / short / translation) against 41.7 / 36.8 / 27.2 / 33.2 at 3 drafts: the ternary files accept 0.76 of 2-token drafts, so short answers and translation win at 2 and only code wants 3-4. Narrowed by `file_type`, not by `prism.hadamard.version`: `tools/hadamard_fold.py` stamps that key on any rotated file, so key matching also caught the rotated NVFP4 arms and cost them 10-15% of decode (n2 9.25 / 10.78 / 10.84 against n3 10.67 / 12.12 / 12.03 tok/s on the 27B rotated arm, HRX0, 461-token prompt, 128 greedy tokens). The file type also covers Ternary-Bonsai-1.7B, which ships without the `prism.hadamard` keys |
 | `qwen35-mtp-max-3` | `hrx`, `qwen35`, drafter `mtp` | `--spec-draft-n-max 3` (what serve's `--mtp-max 3` passes) | 32.6 / 26.9 / 28.0 tok/s; acceptance falls to 0.17-0.60 past 7 drafts, so do not raise it |
 | `hrx-graph-program-cache-128` | `hrx`, `qwen4exp` | `GGML_HRX_GRAPH_PROGRAM_CACHE=128` | Flash-Next's decode graph needs 66 programs against a default limit of 64 (933 and 779 trims in two 40-minute 18.8k runs), and one program that is not resident costs 41 ms (44-1584 nodes, warm, flat in graph size): ~4 ms/step at the observed ~1 trim per 10 steps, ~41 ms/step if it were 1 per step. The tok/s row itself is not measured - the 76.33 GiB file needs the whole box |
 | `qwen4exp-hrx-ub2048` | `hrx`, `qwen4exp` | `-ub 2048` | product path pp4096 205.05 vs 101.05 tok/s at `-ub 512` (2.03x; UD-IQ4_XS, ctx 16384, one library), pp512 183.76 vs 133.38; `llama-bench` on UD-IQ3_XXS pp4096 548.94 vs 343.71 (1.60x), pp512 tied (703 vs 710). The routed expert GEMMs are 34 % of prefill device time and see about 10 rows per expert at 512 (10 of 512 experts per token). Scoped to `qwen4exp`: Qwen3-Coder-30B-A3B loses 12 % at pp512 with 2048, and dense models are fastest at 512 |

@@ -772,8 +772,10 @@ The ternary files accept 0.76 of **two**-token drafts against 0.67 at three, so 
 prose, short answers and translation and 4 when the traffic is code (40.4 / 38.3 / 30.4 / 34.7 tok/s at
 two drafts over code / prose / short / translation, 43.7 / 36.0 / 24.6 / 30.1 at four).
 `config/recipes.json` pins the 2-draft default for these files only: the recipe matches on the
-PrismML metadata key the Hadamard-folded files carry (`prism.hadamard.version`), so it cannot catch a
-plain Qwen3.8-27B, which has the same architecture. Raising the draft length is `--mtp-max 4`.
+quantisation their weights are in (`general.file_type`, PrismML's ternary types 142 and 143), so it cannot
+catch a plain Qwen3.8-27B, which has the same architecture. It is not the `prism.hadamard.*` metadata key:
+`tools/hadamard_fold.py` stamps that on any rotated file, so matching it also caught our rotated NVFP4
+27B arm and held it at 2 drafts (n2 9.25 against n3 10.67 tok/s). Raising the draft length is `--mtp-max 4`.
 
 Both the PQ2_0 dense prefill kernels and the ternary verify kernels come with the next private-add-on
 pin; on the current one, PQ2_0 prefill runs at 188 tok/s instead of 553.

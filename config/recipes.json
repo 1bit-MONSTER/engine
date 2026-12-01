@@ -13,15 +13,19 @@
     "drafter": [
      "mtp"
     ],
-    "gguf_keys": [
-     "prism.hadamard.version"
+    "file_type": [
+     128,
+     129,
+     141,
+     142,
+     143
     ]
    },
    "args": [
     "--spec-draft-n-max",
     "2"
    ],
-   "why": "Ternary-Bonsai-2-27B (PrismML, Hadamard-folded qwen35) accepts 0.76 of 2-token MTP drafts vs 0.67 at 3: n2 wins prose / short / translation, n3-n4 win code by 4-8%.",
+   "why": "Ternary-Bonsai-2-27B (PrismML, Hadamard-folded qwen35) accepts 0.76 of 2-token MTP drafts vs 0.67 at 3: n2 wins prose / short / translation, n3-n4 win code by 4-8%. The ternary weights are what the draft acceptance follows from, and general.file_type is the only field that says so: it is 143 (PTQ1_0) or 142 (PQ2_0) on PrismML's files. prism.hadamard.version is NOT that statement - tools/hadamard_fold.py stamps the same key on any rotated file, so matching it also caught the rotated NVFP4 arms and capped them at 2 drafts (9.25 vs 10.67 tok/s on the 27B rotated arm, 461-token prompt, 128 greedy tokens).",
    "measured": "Ternary-Bonsai-2-27B-PQ2_0 + mtp-Qwen3.8-27B-Q4_0, HRX, performance mode, 2 servers, medians, code / prose / short / translation tok/s: n2 40.36 / 38.25 / 30.40 / 34.66, n3 41.65 / 36.81 / 27.18 / 33.18, n4 43.67 / 36.00 / 24.56 / 30.13 (2026-10-25).",
    "source": "TBONSAI-SWEET 2026-10-25"
   },

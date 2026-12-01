@@ -22,6 +22,10 @@
 #   - --no-recipes adds nothing, --recipes FILE replaces the built-in set (flags and environment),
 #   - a recipe can match on the model file's metadata keys (match.gguf_keys): a file that carries
 #     every listed key matches, the same architecture without it does not, and a non-list is refused,
+#   - a recipe can match on general.file_type (match.file_type, a list of integers): the quantisation is
+#     a VALUE, and key presence cannot express it. The shipped set uses it to keep the Bonsai draft length
+#     on PrismML's ternary types: prism.hadamard.version is stamped by tools/hadamard_fold.py on rotated
+#     files too, so key matching was capping our rotated NVFP4 arms at 2 drafts (regression, below),
 #   - the qwen4exp (Qwen3.8-Flash-Next) recipes are hrx-only: GGML_HRX_GRAPH_PROGRAM_CACHE=128 and -ub 2048 (engine #572),
 #     added once, and nothing for another architecture on hrx or for qwen4exp on cpu,
 #   - a recipe flag with a llama-server environment variable (-ub: LLAMA_ARG_UBATCH) is not added over that
@@ -54,13 +58,23 @@ d = sys.argv[1]
 gguf(d + "/moe.gguf", "qwen3moe", {"qwen3moe.expert_count": 128})
 gguf(d + "/plain.gguf")
 gguf(d + "/draft.gguf", "dflash", {"dflash.block_size": 8})
-gguf(d + "/prism.gguf", "qwen35", strs={"prism.hadamard.version": "1"})   # PrismML ternary, Hadamard-folded
+gguf(d + "/prism.gguf", "qwen35", {"general.file_type": 143}, strs={"prism.hadamard.version": "1"})   # PrismML ternary (PTQ1_0), folded
 gguf(d + "/plainq35.gguf", "qwen35")                                      # same architecture, no PrismML key
+# Two qwen35 arms with the same folded metadata key and the same in-file MTP head, told apart only by
+# general.file_type: PrismML's ternary Bonsai (143) and our rotated NVFP4 arm (39, MXFP4).
+gguf(d + "/bonsai.gguf", "qwen35", {"general.file_type": 143, "qwen35.nextn_predict_layers": 1},
+     strs={"prism.hadamard.version": "1"})
+gguf(d + "/rot.gguf", "qwen35", {"general.file_type": 39, "qwen35.nextn_predict_layers": 1},
+     strs={"prism.hadamard.version": "1", "prism.hadamard.sign_mode": "identity"})
 gguf(d + "/q4exp.gguf", "qwen4exp", {"qwen4exp.expert_count": 128})        # Qwen3.8-Flash-Next's architecture
 open(d + "/gk.json", "w").write("""{"recipes": [{"id": "gk", "match": {"architecture": ["qwen35"],
   "gguf_keys": ["prism.hadamard.version"]}, "args": ["--spec-draft-n-max", "2"], "measured": "test"}]}""")
 open(d + "/gkbad.json", "w").write("""{"recipes": [{"id": "gkbad", "match": {"gguf_keys": "prism.hadamard.version"},
   "args": ["--spec-draft-n-max", "2"], "measured": "test"}]}""")
+open(d + "/ft.json", "w").write("""{"recipes": [{"id": "ft", "match": {"architecture": ["qwen35"], "file_type": [143]},
+  "args": ["--threads", "7"], "measured": "test"}]}""")
+open(d + "/ftbad.json", "w").write("""{"recipes": [{"id": "ftbad", "match": {"file_type": 143},
+  "args": ["--threads", "7"], "measured": "test"}]}""")
 open(d + "/gkorder.json", "w").write("""{"recipes": [
   {"id": "gkb", "match": {"architecture": ["qwen35"], "gguf_keys": ["prism.hadamard.version"]},
    "args": ["--spec-draft-n-max", "2"], "measured": "test"},
@@ -137,6 +151,22 @@ if [ -e "$hsalib" ]; then
     check "  and leaves another hrx architecture alone" \
           '[ "$(field "$scratch/q35-hrx.json" "r[\"env\"].get(\"GGML_HRX_GRAPH_PROGRAM_CACHE\")")" = None ]'
     check "  nor gives another hrx architecture a micro-batch" '[ "$(after "$scratch/q35-hrx.json" -ub)" = None ]'
+
+    # The regression: two qwen35 arms with the in-file MTP head and the same prism.hadamard.version, told apart
+    # only by general.file_type. The ternary one keeps the measured 2 drafts; our rotated NVFP4 arm, which the
+    # Hadamard key used to catch, keeps llama-server's 3 (n2 9.25 against n3 10.67 tok/s on the 27B rotated arm).
+    SERVE_DEVICE=hrx run "$scratch/bonsai.gguf" "$scratch/bonsai-hrx.json"
+    check "on hrx the ternary Bonsai arm gets --spec-draft-n-max 2 from bonsai-ternary-mtp-n2" \
+          '[ "$(after "$scratch/bonsai-hrx.json" --spec-draft-n-max)" = 2 ] && [ "$(count "$scratch/bonsai-hrx.json" --spec-draft-n-max)" = 1 ] && grep -q "recipe bonsai-ternary-mtp-n2: --spec-draft-n-max 2" "$scratch/bonsai-hrx.json.log"'
+    SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-hrx.json"
+    check "  and the rotated NVFP4 arm, which carries prism.hadamard.version too, keeps 3" \
+          '[ "$(after "$scratch/rot-hrx.json" --spec-draft-n-max)" = 3 ] && grep -q "recipe qwen35-mtp-max-3: --spec-draft-n-max 3" "$scratch/rot-hrx.json.log" && ! grep -q "recipe bonsai-ternary-mtp-n2" "$scratch/rot-hrx.json.log"'
+    SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-nomtp.json" --no-mtp
+    check "  --no-mtp still turns the head and the draft length off" \
+          '[ "$(after "$scratch/rot-nomtp.json" --spec-draft-n-max)" = None ] && ! grep -q "spec-draft-n-max" "$scratch/rot-nomtp.json"'
+    ONEBIT_NO_MTP=1 SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-envnomtp.json"
+    check "  and ONEBIT_NO_MTP=1 does too" \
+          '[ "$(after "$scratch/rot-envnomtp.json" --spec-draft-n-max)" = None ] && ! grep -q "spec-draft-n-max" "$scratch/rot-envnomtp.json"'
 else
     echo "skip  qwen4exp recipe on hrx (no HSA runtime at $hsalib)"
 fi
@@ -175,6 +205,17 @@ check "file order: the narrower gguf_keys recipe wins (2, once) on a file that c
 run "$scratch/plainq35.gguf" "$scratch/gk-order-plain.json" --recipes "$scratch/gkorder.json"
 check "  and the broader one still applies without the key" '[ "$(after "$scratch/gk-order-plain.json" --spec-draft-n-max)" = 3 ] && grep -q "recipe gkg" "$scratch/gk-order-plain.json.log"'
 
+run "$scratch/prism.gguf" "$scratch/ft-on.json" --recipes "$scratch/ft.json"
+check "a file_type recipe matches the file whose general.file_type it names (143, PrismML ternary)" '[ "$(after "$scratch/ft-on.json" --threads)" = 7 ]'
+run "$scratch/rot.gguf" "$scratch/ft-off.json" --recipes "$scratch/ft.json"
+check "  and not a rotated file with the same prism.hadamard key and another quantisation (39)" '[ "$(after "$scratch/ft-off.json" --threads)" = None ] && ! grep -q recipe "$scratch/ft-off.json.log"'
+
+# The shipped set on a CPU serve: a qwen35 file with an in-file MTP head gets nothing there (the recipes are
+# hrx-scoped, and own_mtp_head() only heads on hrx). The ternary fixture itself cannot be served on the CPU:
+# serve refuses PrismML's types there, tests/prism_route.sh.
+SERVE_DEVICE=cpu run "$scratch/rot.gguf" "$scratch/rot-cpu.json"
+check "the built-in draft-length recipes are hrx-scoped: nothing on cpu" '[ "$(after "$scratch/rot-cpu.json" --spec-draft-n-max)" = None ] && ! grep -q "recipe " "$scratch/rot-cpu.json.log"'
+
 # serve exits on the malformed recipe before it binds anything, so no port is needed here
 bad=$(timeout 20 "$bin" serve -m "$scratch/plain.gguf" --device auto --port 0 --llama-server "$scratch/backend.py" \
       --recipes "$scratch/bad.json" 2>&1)
@@ -183,6 +224,10 @@ check "a malformed recipe file stops serve with the reason" '[[ "$bad" == *"unkn
 badk=$(timeout 20 "$bin" serve -m "$scratch/plain.gguf" --device auto --port 0 --llama-server "$scratch/backend.py" \
        --recipes "$scratch/gkbad.json" 2>&1)
 check "a non-list gguf_keys stops serve with the reason" '[[ "$badk" == *"match.gguf_keys is not a list"* ]]'
+
+badft=$(timeout 20 "$bin" serve -m "$scratch/plain.gguf" --device auto --port 0 --llama-server "$scratch/backend.py" \
+        --recipes "$scratch/ftbad.json" 2>&1)
+check "a non-list file_type stops serve with the reason" '[[ "$badft" == *"match.file_type is not a list"* ]]'
 
 if [ $fail -ne 0 ]; then for f in "$scratch"/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi
 echo PASS

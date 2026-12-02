@@ -21,12 +21,39 @@
 model = "openai/qwen3-coder"
 fallback_models = []
 custom_model_max_tokens = 65536
+# engine#3733: the reviewer prefills at ~50-77 tok/s on the CPU window, so the prompt is the timeout.
+# The model's window is 65536 (custom_model_max_tokens above) -- this is the PR-agent budget, and at
+# 32000 a 33.8k prompt spent 842 s of the 900 s ai_timeout on prefill alone. 24000 keeps a 30k-token
+# diff reviewable (pr-agent prunes to fit, saying so in the log) with the ceiling left alone.
+max_model_tokens = 24000
+# num_retries (engine#3716) is NOT set here: `config.num_retries` is host-only for a repository's own
+# settings -- pr_agent.config_security.is_repo_host_only_key("config", "num_retries") is True -- so a
+# value in this file would be silently ignored. It is set as CONFIG__NUM_RETRIES in the workflow's env
+# instead, beside the endpoint, where the operator owns it.
 temperature = 0.2
 ai_timeout = 900
 
 [pr_agent]
 publish_output = true
 publish_output_progress = false
+
+# engine#3733: a generated catalogue is not reviewable content, and it is where the tokens went -- the
+# 2 MB diff that timed out twice carried a 6,359-line registry snapshot. `vendor/**` is the shipped
+# default and is repeated here because an in-repo [ignore] replaces the file, it does not merge into it.
+# Glob semantics: `**/` is zero or more directories, `*` matches across `/` (fnmatch).
+[ignore]
+glob = [
+    "vendor/**",
+    "third_party/**",
+    "registry/*.json",
+    "registry/**/*.json",
+    "tests/data/**/*.json",
+    "docs/**/*.json",
+    "*.lock",
+    "**/*.lock",
+    "**/package-lock.json",
+    "**/Cargo.lock",
+]
 
 [pr_reviewer]
 require_score_review = false

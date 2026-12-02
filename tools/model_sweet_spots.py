@@ -166,7 +166,8 @@ def build(boards, out_path, model=None):
     rows = []
     sources = []
     for b in boards:
-        data = json.load(open(b, encoding="utf-8"))
+        with open(b, encoding="utf-8") as fh:
+            data = json.load(fh)
         rows += rows_from(data)
         sources.append(os.path.basename(b))
     fams = families(rows)
@@ -196,7 +197,8 @@ def build(boards, out_path, model=None):
 
 
 def check(out_path=DEFAULT_OUT):
-    doc = json.load(open(out_path, encoding="utf-8"))
+    with open(out_path, encoding="utf-8") as fh:
+        doc = json.load(fh)
     bad = []
     for r in doc["families"]:
         if r["status"] != "picked":

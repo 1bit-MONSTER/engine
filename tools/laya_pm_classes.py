@@ -77,6 +77,12 @@ PLACEHOLDERS = {"n", "x", "y", "m", "k", "t", "s", "true", "false", "none", "nul
                 "model", "class", "text", "num", "count", "secs", "ms"}
 
 
+def load_json(path):
+    """`json.load` with the handle closed on every path (a config read must not leak a descriptor)."""
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def crc(s):
     return zlib.crc32(s.encode("utf-8"))
 
@@ -657,7 +663,7 @@ def harvest_answer_config(engine, quota):
     def add(text, why, expect, key):
         items.append({"text": text, "why": why, "expect": expect, "split_key": key})
 
-    table = json.load(open(os.path.join(engine, "config/laya-models-pm.json")))
+    table = load_json(os.path.join(engine, "config/laya-models-pm.json"))
     for cls, row in table["classes"].items():
         add("Which device does the `%s` class of the PM roster run on, and what context size does it "
             "set?" % cls,
@@ -676,7 +682,7 @@ def harvest_answer_config(engine, quota):
         % (table["default"], table["min_confidence"]),
         "`%s`, min_confidence %s" % (table["default"], table["min_confidence"]), "cfg:laya-models-pm")
 
-    experts = json.load(open(os.path.join(engine, "config/pm-experts.json")))
+    experts = load_json(os.path.join(engine, "config/pm-experts.json"))
     for label, name in sorted(experts["pm"]["routes"].items()):
         if not name:
             add("With `--pm-router laya`, what happens to a request the router calls `%s`?" % label,
@@ -698,7 +704,7 @@ def harvest_answer_config(engine, quota):
         "config/pm-experts.json: pm.routes_min_confidence = %s" % experts["pm"]["routes_min_confidence"],
         "%s; the request is left to the PM" % experts["pm"]["routes_min_confidence"], "cfg:pm-routes")
 
-    policy = json.load(open(os.path.join(engine, "config/route-policy.json")))
+    policy = load_json(os.path.join(engine, "config/route-policy.json"))
     for cls, row in sorted(policy.get("classes", {}).items()):
         add("Which device does the route policy pick for the `%s` class, and why?" % cls,
             "config/route-policy.json: classes.%s" % cls,
@@ -711,7 +717,7 @@ def harvest_answer_config(engine, quota):
 
     schema_path = os.path.join(engine, "config/zaya-plan.schema.json")
     if os.path.exists(schema_path):
-        flat = json.dumps(json.load(open(schema_path)))
+        flat = json.dumps(load_json(schema_path))
         m = re.search(r'"kind":\s*\{[^}]*?"enum":\s*\[([^\]]*)\]', flat)
         if m:
             kinds = re.findall(r'"(\w+)"', m.group(1))
@@ -726,7 +732,7 @@ def harvest_answer_config(engine, quota):
 
     game_path = os.path.join(engine, "config/laya-models-game.json")
     if os.path.exists(game_path):
-        game = json.load(open(game_path))
+        game = load_json(game_path)
         for cls, row in game["classes"].items():
             add("In the game agent's model table, which model and device does the `%s` class use?" % cls,
                 "config/laya-models-game.json: classes.%s.model = %s, device = %s"
@@ -739,14 +745,14 @@ def harvest_answer_config(engine, quota):
 
     first_path = os.path.join(engine, "config/laya-first.json")
     if os.path.exists(first_path):
-        first = json.load(open(first_path))
+        first = load_json(first_path)
         add("What is `laya-first`'s default model, and what does its pull budget control?",
             "config/laya-first.json: default_model = %s, pull_budget_s = %s"
             % (first.get("default_model"), first.get("pull_budget_s")),
             "%s, with a pull budget of %s seconds"
             % (first.get("default_model"), first.get("pull_budget_s")), "cfg:laya-first")
 
-    laya = json.load(open(os.path.join(engine, "config/laya.json")))
+    laya = load_json(os.path.join(engine, "config/laya.json"))
     add("Which Hugging Face repo and revision does the Laya checkpoint pin?",
         "config/laya.json: repo = %s, revision = %s" % (laya["repo"], laya["revision"]),
         "%s at %s" % (laya["repo"], laya["revision"]), "cfg:laya")
@@ -764,33 +770,34 @@ def harvest_answer_docs(engine, quota):
     for path in docs:
         if len(items) >= quota:
             break
-        for i, line in enumerate(open(os.path.join(engine, path), encoding="utf-8", errors="replace"), 1):
-            if len(items) >= quota:
-                break
-            l = line.strip()
-            if not l or l.startswith(("|", "#", "```", "<!--", "//", "* ", "-", ">")):
-                continue
-            m = re.match(r"^([^`\n]{6,90})`([^`\n]{2,42})`([^`\n]{12,170})$", l)
-            if not m:
-                continue
-            pre, term, post = m.groups()
-            if not re.search(r"\b(is|are|means|defaults to|returns|takes|runs|names|costs)\b",
-                             pre + post):
-                continue
-            if len(pre + term + post) > 280 or weak(term):
-                continue
-            items.append({
-                "text": pick(term + path, [
-                    "What does `%s` mean here, in one short paragraph?" % term,
-                    "Explain `%s` in a sentence or two — what is it for?" % term,
-                    "Briefly: what is `%s`?" % term,
-                    "In a paragraph, what is `%s` and when would I use it?" % term,
-                ]),
-                "why": "%s:%d states it in one sentence, so a paragraph answers it with no command and "
-                       "no patch" % (path, i),
-                "expect": (pre + "`" + term + "`" + post).strip(),
-                "split_key": "doc:" + path,
-            })
+        with open(os.path.join(engine, path), encoding="utf-8", errors="replace") as f:
+            for i, line in enumerate(f, 1):
+                if len(items) >= quota:
+                    break
+                l = line.strip()
+                if not l or l.startswith(("|", "#", "```", "<!--", "//", "* ", "-", ">")):
+                    continue
+                m = re.match(r"^([^`\n]{6,90})`([^`\n]{2,42})`([^`\n]{12,170})$", l)
+                if not m:
+                    continue
+                pre, term, post = m.groups()
+                if not re.search(r"\b(is|are|means|defaults to|returns|takes|runs|names|costs)\b",
+                                 pre + post):
+                    continue
+                if len(pre + term + post) > 280 or weak(term):
+                    continue
+                items.append({
+                    "text": pick(term + path, [
+                        "What does `%s` mean here, in one short paragraph?" % term,
+                        "Explain `%s` in a sentence or two — what is it for?" % term,
+                        "Briefly: what is `%s`?" % term,
+                        "In a paragraph, what is `%s` and when would I use it?" % term,
+                    ]),
+                    "why": "%s:%d states it in one sentence, so a paragraph answers it with no command and "
+                           "no patch" % (path, i),
+                    "expect": (pre + "`" + term + "`" + post).strip(),
+                    "split_key": "doc:" + path,
+                })
     return items
 
 
@@ -856,7 +863,7 @@ def build(args):
     # that and skips with a reason instead of measuring four classes and calling it five.
     issues = None
     if args.issues and os.path.exists(args.issues):
-        issues = json.load(open(args.issues))
+        issues = load_json(args.issues)
     q = args.quota
     fam = {}
     fam["code-engine"] = harvest_code(engine, "engine", "HEAD", int(q * 0.62))
@@ -1034,9 +1041,9 @@ def self_test(path, engine, min_per_class=100, min_per_split=20):
               "--out writes one, tests/data/laya_pm_classes/sample.json is the committed "
               "fixture)" % path, file=sys.stderr)
         return 2
-    cases = json.load(open(path))
+    cases = load_json(path)
     errs = []
-    roster = list(json.load(open(os.path.join(engine, "config/laya-models-pm.json")))["classes"])
+    roster = list(load_json(os.path.join(engine, "config/laya-models-pm.json"))["classes"])
     if cases["classes"] != roster:
         errs.append("classes %s != roster %s" % (cases["classes"], roster))
     seen, per = set(), {}
@@ -1149,7 +1156,7 @@ def main(argv):
         # Cut the fixture from an existing harvest rather than re-running it: the sample is then
         # provably a subset of the corpus the numbers were measured on, and cutting it needs none
         # of the harvest's inputs (no issue cache, no llama.cpp, no ctest log).
-        doc = json.load(open(a.cases))
+        doc = load_json(a.cases)
     if doc is None:
         doc = build(a)
     if a.sample_per_class:

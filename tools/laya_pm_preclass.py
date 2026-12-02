@@ -150,6 +150,20 @@ def self_test():
     return 1 if bad else 0
 
 
+def classify_stream(src, as_json):
+    """Classify every non-blank line of `src`; returns the rows, printing them unless `as_json`."""
+    out = []
+    for line in src:
+        line = line.rstrip("\n")
+        if not line.strip():
+            continue
+        cls = classify(line)
+        out.append({"class": cls, "arm": fired(line)})
+        if not as_json:
+            print(cls)
+    return out
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--classify", nargs="?", const="-", help="file of messages, one per line ('-' stdin)")
@@ -160,21 +174,11 @@ def main(argv):
         return self_test()
     if not a.classify:
         ap.error("one of --classify and --self-test")
-    # stdin is not ours to close; a named file is, so it is closed on every path out of this loop.
-    src, owned = (sys.stdin, False) if a.classify == "-" else (open(a.classify, encoding="utf-8"), True)
-    out = []
-    try:
-        for line in src:
-            line = line.rstrip("\n")
-            if not line.strip():
-                continue
-            cls = classify(line)
-            out.append({"class": cls, "arm": fired(line)})
-            if not a.json:
-                print(cls)
-    finally:
-        if owned:
-            src.close()
+    if a.classify == "-":
+        out = classify_stream(sys.stdin, a.json)
+    else:
+        with open(a.classify, encoding="utf-8") as f:
+            out = classify_stream(f, a.json)
     if a.json:
         print(json.dumps(out))
     return 0

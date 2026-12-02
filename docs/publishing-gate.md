@@ -96,12 +96,13 @@ the sentence naming the rule. A comparison against arms of a different family (e
 the candidate is a k-quant, with Q4_K_XL / Q5_K_M / Q6_K unmeasured) is **not** a ladder on the same
 reference and is refused as `sweet-spot-unmeasured`.
 
-## The two escape hatches
+## The three escape hatches
 
-Both are recorded on the card **and** in the repo's tracking issue; a box with neither a pass nor one
+The first two are recorded on the card **and** in the repo's tracking issue; a box with neither a pass nor one
 of these is a missing box. The checker reads them off the card, so they are written as a line — a
 sentence that mentions the hatch in passing is not a declaration, and `declined to measure` is not one
-either:
+either. `mirror` is the provenance hatch: it is recorded on the card only, and it is a declaration about
+provenance, not a pass.
 
 ```
 gate:
@@ -113,13 +114,25 @@ gate:
 > classified `declined`: an input container for the NVFP4/MXFP8 card, not a standalone release.
 ```
 
+```
+mirror: TheBloke/phi-2-GGUF@5a454d977c64a5f6a4d1c3f4e0b2a8916f4b7d02 — re-hosted TheBloke's
+        Q4_K_M bytes unchanged; we did not quantise, convert or re-card them.
+```
+
 | hatch | when | what must be recorded |
 |---|---|---|
 | `no-loom-yet` | no Loom path exists for this architecture today (unported arch, no card programs, an upstream that does not register) | the architecture string, why no path exists, and the **issue number** that tracks the port. The line moves to a pass the day the card exists, and the checker reports the box `waived` until then — never `ok`, so nobody reads it as a card existing. A line with an architecture but no issue or no reason **fails** and names what is missing. |
 | `declined` | we decided not to publish this as a model release (an experiment, a data sub-artifact that only feeds a card, a superseded quant) | one sentence of why, and what supersedes it if anything. Nothing is retro-published under this hatch; it records a decision, it does not make one. A repo that declares it is reported `DECLINED`, counted apart from pass and fail, and exits 0 — its boxes stay in the JSON for the audit. A bare "declined" with no reason is not a declaration. |
+| `mirror` | we host bytes we did not make: an upstream GGUF re-uploaded unchanged, with no local quantisation, conversion or Loom card | `mirror: <upstream-owner>/<repo>@<full 40-hex revision>` followed by a dash and **what we did not do**. The upstream repo, the full revision and the reason are all required; `mirror: yes`, a short revision, or a missing reason is malformed and fails. A repo whose bytes differ from upstream, or that carries our own quantisation recipe, is not a mirror: the first stays red, the second is reported `mirrored` **with a warning that a recipe contradicts the claim**. A proper declaration is reported `mirrored` in its own column and the summary tally, is **never** counted as `ok`, and exits 0. |
 
 `sweet-spot-unmeasured` is **not** an escape hatch: box 5 has no waiver, only a measurement or a
 declared quality-first / speed-first choice.
+
+An honest `unmeasured` row is not a missing instrument: `| prefill | unmeasured | not measured for these
+files |` says why there is no number, so the checker does not demand `speed_instrument`/`device` for that
+row. If every part the card does not measure is declared that way, the measured box reports `unmeasured`
+— still red, because the repo did not measure — and names the declaration, not a missing instrument. A
+card with no measurement at all stays red.
 
 ## How it is checked
 
@@ -127,9 +140,9 @@ declared quality-first / speed-first choice.
     python3 tools/hf_release_check.py --self-test      # offline; the self-test is a pre-PR row
 
 Read-only: GET requests only, the token from `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` (or `hf auth
-login`), never printed. Exit `0` every repo passes or declares `declined`, `1` a repo fails (box named),
-`2` cannot tell (no token, no network, a listing that did not load). A `declined` repo is counted apart
-from pass and fail in the summary and printed as `DECLINED`, never as a failure. It reads what the card
+login`), never printed. Exit `0` every repo passes or declares `declined`/`mirrored`, `1` a repo fails (box named),
+`2` cannot tell (no token, no network, a listing that did not load). A `declined` or `mirrored` repo is counted apart
+from pass and fail in the summary and printed as `DECLINED`/`MIRRORED`, never as a failure. It reads what the card
 **shows**; it cannot re-run the instrument, so a pass means the evidence is present and self-consistent,
 not that the numbers were reproduced.
 
@@ -145,4 +158,5 @@ gate:
   speed:       decode <short>/<2k>/<32k>, prefill <1k→32k>, 4-stream <x>, mtp <state>
   licence:     <name>, <file in repo>, obligations <note>   # or declined: <reason>
   sweet spot:  <pick> vs <higher-quality rung> / <faster rung>, rule <criterion + arithmetic>
+  mirror:      <upstream-owner>/<repo>@<40-hex revision> — what we did NOT do   # only for a pure re-host
 ```

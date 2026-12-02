@@ -50,6 +50,7 @@ python3 - "$scratch" <<'PY'
 import struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 for name, arch, extra in (("plain", "llama", b""), ("flashnext", "qwen4exp", b""), ("zamba", "zamba2", b""),
+                          ("domynedge", "domynedge", b""),
                           ("madeup", "not-an-arch", b""), ("renamed", "zaya1", b""), ("delta", "qwen35", b""),
                           ("h32", "qwen35", s("onebit.hadamard_q4_0") + struct.pack("<I", 5) + struct.pack("<i", 32))):
     kv = s("general.architecture") + struct.pack("<I", 8) + s(arch) + extra
@@ -112,8 +113,13 @@ run "$scratch/flashnext.json" flashnext
 check "--device auto runs Flash-Next (qwen4exp) on $where" '[ "$(after "$scratch/flashnext.json" --device)" = "$expected" ]'
 run "$scratch/zamba.json" zamba
 check "Zyphra Zamba2 (mapped since the 817d0815b pin bump) routes like a plain file: $where" '[ "$(after "$scratch/zamba.json" --device)" = "$expected" ]'
+# the backport this branch lands (llama.cpp 83d469e2, docs/model-coverage.md): serve must pass it through to
+# llama-server like any other accepted architecture, not refuse it, and not answer it as a near-miss spelling
+run "$scratch/domyn.json" domynedge
+check "Domyn Edge (domynedge, backported in llama.cpp 83d469e2) routes like a plain file: $where" '[ "$(after "$scratch/domyn.json" --device)" = "$expected" ]'
+check "  and is not answered as a near-miss of another architecture" '[ -s "$scratch/domyn.json.log" ] && ! grep -q "did you mean" "$scratch/domyn.json.log"'
 check "  and any architecture the registry does not list" 'refused "architecture \"not-an-arch\" is not one the pinned llama.cpp builds" madeup'
-check "  the refusal says how many it does accept" 'refused "(173 accepted, registry/architectures.json)" madeup'
+check "  the refusal says how many it does accept" 'refused "(174 accepted, registry/architectures.json)" madeup'
 check "  and points at the drift guard and the coverage page" 'refused "tools/ci/arch_drift_check.py" madeup && refused "docs/model-coverage.md" madeup'
 check "  a renamed family is answered with the accepted spelling" 'refused "did you mean \"zaya\"?" renamed'
 check "an H32 file is refused by name" 'refused "H32 file" h32'

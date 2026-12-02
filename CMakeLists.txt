@@ -1936,6 +1936,11 @@ if(Python3_Interpreter_FOUND)
     # boundary. Offline; --refresh-upstream is the one network mode (docs/model-coverage.md).
     add_python_test(arch_drift ${CMAKE_SOURCE_DIR}/tools/ci/arch_drift_check.py --check)
     add_python_test(arch_drift_self ${CMAKE_SOURCE_DIR}/tools/ci/arch_drift_check.py --self-test)
+    # the backports this branch lands: architectures ported into the pinned fork and proved to load, which must
+    # STAY in gguf_architectures.hrx. The drift comparison above cannot say that on its own -- if one slipped out
+    # of the registry the ledger would grow a row and the check would still pass. Add a name here when a backport
+    # lands, with its checkpoint and load evidence in docs/model-coverage.md.
+    add_python_test(arch_drift_backported ${CMAKE_SOURCE_DIR}/tools/ci/arch_drift_check.py --check --require domynedge)
     # engine#1745 review: pin() reads the INDEX (a staged bump) and refuses an UNMERGED index instead of returning the
     # merge base. Hermetic: a scratch git repo and a copy of the tool, git only, ~0.1 s.
     add_test(NAME registry_pin_index COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/registry_pin_index_test.py)

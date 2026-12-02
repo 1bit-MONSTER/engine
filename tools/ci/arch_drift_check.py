@@ -40,7 +40,7 @@ also fails on the acknowledged drift, which is what the scheduled job runs: the 
 place that cannot block an unrelated PR.
 
 usage:
-    tools/ci/arch_drift_check.py [--check] [--strict] [--json] [--root R]
+    tools/ci/arch_drift_check.py [--check] [--strict] [--require ARCH ...] [--json] [--root R]
     tools/ci/arch_drift_check.py --refresh-upstream [--root R]
     tools/ci/arch_drift_check.py --self-test
 
@@ -156,8 +156,14 @@ def drift(accepted, upstream):
     return sorted(upstream - accepted), sorted(accepted - upstream)
 
 
-def evaluate(root):
-    """The whole question, as a dict: what drifted, what is acknowledged, what is new, and why not."""
+def evaluate(root, require=()):
+    """The whole question, as a dict: what drifted, what is acknowledged, what is new, and why not.
+
+    `require` is the backport assertion: architecture names that must be in the accepted set, whether or
+    not upstream lists them. A backport lands in the pinned fork, so `arch_drift --check` alone would keep
+    passing if the registry stopped carrying it (it would just become a new unacknowledged drift row) --
+    this says out loud what the PR was for.
+    """
     accepted, why_a = accepted_archs(root)
     if accepted is None:
         return {"rc": 2, "why": why_a}
@@ -173,7 +179,8 @@ def evaluate(root):
     new_dropped = [a for a in dropped if a not in ack_dropped]
     stale = sorted([a for a in ack_missing if a not in missing])
     stale += sorted([a for a in ack_dropped if a not in dropped])
-    return {"rc": 1 if (new_missing or new_dropped or stale) else 0,
+    absent = sorted(a for a in require if a not in accepted)
+    return {"rc": 1 if (new_missing or new_dropped or stale or absent) else 0, "required_absent": absent,
             "accepted": sorted(accepted), "upstream": sorted(upstream), "commit": commit,
             "missing": missing, "dropped": dropped, "ack_missing": ack_missing, "ack_dropped": ack_dropped,
             "new_missing": new_missing, "new_dropped": new_dropped, "stale": stale}
@@ -199,7 +206,10 @@ def render(r, strict=False):
     for a in r["stale"]:
         out.append(f"FAIL arch_drift: {ACK} still explains {a}, which no longer drifts: remove the entry "
                    f"(the ledger must shrink when a family arrives)")
-    bad = r["new_missing"] or r["new_dropped"] or r["stale"]
+    for a in r.get("required_absent", []):
+        out.append(f"FAIL arch_drift --require: {a} must be accepted (a backport that landed in the pin) and "
+                   f"{REGISTRY}'s gguf_architectures.hrx does not list it -- regenerate the registry")
+    bad = r["new_missing"] or r["new_dropped"] or r["stale"] or r.get("required_absent")
     if bad:
         out.append("  fix: add the architecture to " + ACK + " with its class and why (a review), or move the")
         out.append("  pin so it is really accepted; tools/registry_build.py --check is the content axis.")
@@ -346,6 +356,19 @@ def self_test():
                    resolve=lambda repo, branch: "b" * 40)[1] != "",
            "arm 7b: a fetched file with no table is cannot-tell, and nothing is written")
 
+    # arm 8: --require is the backport assertion. A backport widens the accepted set, so the drift
+    # comparison alone cannot say the registry still carries it -- an arch that silently vanished would
+    # come back as unacknowledged drift, but one that was re-acknowledged by mistake would pass.
+    with tempfile.TemporaryDirectory() as tmp:
+        setup(tmp, {"llama", "domynedge"}, {"llama", "domynedge"})
+        r = evaluate(tmp, require=["domynedge"])
+        ok(r["rc"] == 0 and not r["required_absent"], "arm 8: --require passes when the backport is accepted")
+        r = evaluate(tmp, require=["domynedge", "kokoro"])
+        ok(r["rc"] == 1 and r["required_absent"] == ["kokoro"],
+           "arm 8b: --require FAILS and names the architecture the registry dropped")
+        ok("FAIL arch_drift --require: kokoro must be accepted" in "\n".join(render(r)),
+           "arm 8c: ...and the message says which one and where to look")
+
     print(f"arch_drift_check --self-test: {'ok' if not fails else f'{fails} failure(s)'}")
     return 0 if not fails else 1
 
@@ -354,6 +377,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="compare (default)")
     ap.add_argument("--strict", action="store_true", help="acknowledged drift is a failure too")
+    ap.add_argument("--require", action="append", default=[], metavar="ARCH",
+                    help="an architecture that must be in the accepted set (a backport's assertion); repeatable")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     ap.add_argument("--refresh-upstream", action="store_true",
@@ -368,14 +393,14 @@ def main():
             print(f"arch_drift: cannot tell -- {why}")
             return 2
         print(f"arch_drift: wrote {SNAPSHOT} from {UPSTREAM_REPO} {sha[:12]}")
-    r = evaluate(a.root)
+    r = evaluate(a.root, require=a.require)
     if a.json:
         print(json.dumps(r, indent=1))
     else:
         print("\n".join(render(r, strict=a.strict)))
     if r["rc"] == 2:
         return 2
-    if r["new_missing"] or r["new_dropped"] or r["stale"]:
+    if r["new_missing"] or r["new_dropped"] or r["stale"] or r.get("required_absent"):
         return 1
     if a.strict and (r["missing"] or r["dropped"]):
         return 1

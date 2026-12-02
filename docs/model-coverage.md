@@ -43,19 +43,20 @@ base is `11924d4c` (2026-08-02) — against upstream `ggml-org/llama.cpp` at `94
 
 | measure | count |
 |---|---|
-| GGUF architectures `1bit serve` accepts (`gguf_architectures.hrx`) | **173** |
+| GGUF architectures `1bit serve` accepts (`gguf_architectures.hrx`) | **174** |
 | GGUF architecture names in upstream's `LLM_ARCH_NAMES` | **185** |
-| upstream architectures we do not accept | **19** (18 model families + `(unknown)`) |
+| upstream architectures we do not accept | **18** (17 model families + `(unknown)`) |
 | accepted architectures upstream no longer lists | **7** |
-| of the 19, text decoders that would run once the loader has them | **12** (13 counting the renamed `zaya1`) |
-| of the 19, non-text (vision/audio/TTS) | **5** (`clip`, `moshi`, `kokoro`, `zonos3`, `tiny-voca` — one more than the vision/audio/TTS four usually named, because upstream's own enum calls `tiny-voca` "audio generation") |
-| of the 19, the `(unknown)` placeholder | **1** |
+| of the 18, text decoders that would run once the loader has them | **11** (12 counting `zaya1`) |
+| of the 18, non-text (vision/audio/TTS) | **5** (`clip`, `moshi`, `kokoro`, `zonos3`, `tiny-voca` — one more than the vision/audio/TTS four usually named, because upstream's own enum calls `tiny-voca` "audio generation") |
+| of the 18, the `(unknown)` placeholder | **1** |
+| backported into the pinned fork by hand (see below) | **1** (`domynedge`, llama.cpp `83d469e2`) |
 | Lemonade catalogue entries | 315 total, 202 LLM recipes, **81 advertised on this stack** (`loom` 52 + `llamacpp-hrx` 29) |
 
 The 81 Lemonade rows are the concrete test: they are entries another project already advertises as
 running here. Architecture coverage is what decides how many of them the loader can even open.
 
-## The 19 upstream architectures we do not accept
+## The 18 upstream architectures we do not accept
 
 `class` is the reviewed resolution; the same record lives in
 [`registry/arch-drift-ack.json`](../registry/arch-drift-ack.json), which the guard requires before it will
@@ -65,7 +66,6 @@ pass.
 |---|---|---|---|
 | `clef-omni` | needs-pin-bump | `94be107`, 2026-12-01 | text LM with a vision tower; the fork has `clef`, not `clef-omni` |
 | `clover_moe` | needs-pin-bump | `e4b6c8ca6`, 2026-11-03 | text MoE decoder |
-| `domynedge` | needs-pin-bump | `55d323507`, 2026-11-20 | text decoder |
 | `hy_v4_flash` | needs-pin-bump | `c94333133`, 2026-11-25 | text decoder on the DSA iSWA cache |
 | `kimi-k31` | needs-pin-bump | `bcb015287`, 2026-11-06 | text decoder |
 | `limite` | needs-pin-bump | `abb76ab38`, 2026-10-29 | text decoder |
@@ -75,7 +75,7 @@ pass.
 | `raon1` | needs-pin-bump | `5a09582d8`, 2026-11-26 | text decoder |
 | `ricursive` | needs-pin-bump | `fecdc81ee`, 2026-11-05 | text decoder |
 | `xing4_0` | needs-pin-bump | `45b6604b2`, 2026-11-06 | text decoder |
-| `zaya1` | renamed | `98d67c8d5`, 2026-11-18 | upstream's new spelling of the Zyphra Zaya family; our fork's `zaya` is the pre-rename name, so a `zaya1` checkpoint does not load on the pin (and a `zaya` checkpoint does not load on upstream) |
+| `zaya1` | needs-pin-bump | `98d67c8d5`, 2026-11-18 | text decoder, but **not an alias** of our `zaya`: upstream re-implemented the family with a disjoint tensor vocabulary (`res_scale_in`, `cca_temp`, `router_eda`/`router_fc1`/`router_fc2`/`router_out`, `attn_res_scale_hs`, `attn_resid_scale`, `ffn_res_scale_hs`, `ffn_resid_scale`, plus `router_hidden_size`), while our `zaya` reads `zaya_router_mlp2`/`mlp4`/`biases`, `res_scale_hs`/`res` and `input_hidden_states_scale`. Neither checkpoint loads the other's builder, so an alias would accept the string and fail on the first tensor |
 | `clip` | non-text | `3e3cb19f6`, 2025-10-15 | vision/projector graph only; the runtime list excludes it deliberately |
 | `moshi` | non-text | `c622f623f`, 2026-11-21 | full-duplex audio (Kyutai Hibiki), mtmd |
 | `kokoro` | non-text | `307e3f155`, 2026-11-17 | TTS model, mtmd |
@@ -93,6 +93,38 @@ except `clip`, so a fork merge brings the HF-class mapping with the runtime entr
 
 The `loom`/`llamacpp-hrx` Lemonade rows that name these families cannot load here until that merge lands.
 They fail through the loader with the message below, not with a wrong graph.
+
+## What is backported by hand, and what that has to mean
+
+A backport is a *port*, not an alias: the builder goes into the pinned fork, the registry is regenerated
+from that pin, and the architecture is only counted as accepted once a real checkpoint of it **loads and
+generates**. An entry that accepted the string and then aborted on a missing tensor would be worse than the
+refusal it replaced, so the evidence is part of the change:
+
+| architecture | ported from | evidence |
+|---|---|---|
+| `domynedge` | upstream `55d323507` (PR #32559, 2026-11-20) | `83d469e2` in the fork (`a918b34` is the port, plus the `test-llama-archs` fixture entry the port needed to load its own generated model); `prithivMLmods/Domyn-Edge-Teacher-IF-GGUF`, `Domyn-Edge-Teacher-IF.Q3_K_M.gguf` (arch `domynedge`, 36 layers, 2560 embd, 434 tensors) loads and generates on the CPU build. `tests/device_route.sh` pins the serve side (the arch routes like a plain file) and ctest `arch_drift_backported` pins that it stays in the registry |
+
+`zaya1` is the case this rule exists for. It looks like a rename and is not: upstream's `zaya1` builder and
+our `zaya` builder read different tensors for the same family, so the "cheap alias" would have been a string
+that loads nothing. It stays in the ledger until someone ports the builder, with a checkpoint to prove it.
+
+Reading the headers of the published ZAYA1-8B GGUFs (Abiray, JusteLeo; 4.5 GiB, over this lane's 2 GiB cap, so
+these are range-GETs of the header, not loads) shows both declare `general.architecture = "zaya"` with
+`zaya_router_mlp2`/`mlp4`/`biases`, `res_scale_hs`/`res` and `cca_val_proj1`/`2`: the converter in the wild is
+**this pin's**, and no published checkpoint is spelled `zaya1` at all. So the answer to "does an
+old-tokenizer checkpoint of the other spelling still load" is: the old spelling is the only one that exists,
+it loads on the pin unchanged, and a `zaya1` alias today would only create a second name for a vocabulary
+nothing writes.
+
+The remaining text decoders are new graphs, not config variants: `clover_moe` (mamba2 layers interleaved with
+full attention) and `hy_v4_flash` (iHC + engram tables), `kimi-k31` (KDA + DSA indexer), `limite` (value
+embeddings, XSA, MUDD taps), `metis16` (30 new tensor types), `mistral-large4` (MLA + kv-source map), `raon1`
+(RDA mixed with MLA), `ricursive` (vres lambda + swiglu clamp), `xing4_0` (MLA + hyper-connections +
+sinkhorn router), `clef-omni` (text LM behind a deepstack vision tower). `minicpm5_moe` is the one that *is*
+a config variant -- 221 lines, no new tensors, no new KV keys, the MoE sibling of the dense family -- and it
+is left in the ledger for one reason: its checkpoints are 15B with no GGUF, so a load cannot be shown inside
+the 2 GiB budget this lane downloads in.
 
 ## The 7 we accept that upstream no longer lists
 
@@ -130,7 +162,7 @@ The check does not replace `tools/registry_build.py --check` (ctest `registry_co
 the registry from the pinned fork and catches a hand-edited content list. This one asks the different
 question — is the pinned fork's vocabulary still upstream's?
 
-## Full accepted list (173)
+## Full accepted list (174)
 
 <details>
 <summary>Every GGUF architecture <code>1bit serve</code> accepts at pin <code>ce1250c617d3</code></summary>
@@ -138,7 +170,7 @@ question — is the pinned fork's vocabulary still upstream's?
 `afmoe`, `apertus`, `arcee`, `arctic`, `arwkv7`, `baichuan`, `bailingmoe`, `bailingmoe2`, `bailingmoe3`,
 `beam`, `bert`, `bitnet`, `blackmamba`, `bloom`, `chameleon`, `chatglm`, `clef`, `codegen`, `codeshell`,
 `cogvlm`, `cohere2`, `cohere2moe`, `command-r`, `dbrx`, `deci`, `deepseek`, `deepseek2`, `deepseek2-ocr`,
-`deepseek32`, `deepseek4`, `deepseek41`, `dflash`, `dots1`, `dots3note`, `dream`, `eagle3`, `ernie4_5`,
+`deepseek32`, `deepseek4`, `deepseek41`, `dflash`, `domynedge`, `dots1`, `dots3note`, `dream`, `eagle3`, `ernie4_5`,
 `ernie4_5-moe`, `eurobert`, `exaone`, `exaone-moe`, `exaone4`, `falcon`, `falcon-h1`, `flint`, `gemma`,
 `gemma-embedding`, `gemma-embedding2`, `gemma2`, `gemma3`, `gemma3n`, `gemma4`, `gemma4-assistant`, `glm-dsa`,
 `glm4`, `glm4moe`, `glm5-next`, `gpt-oss`, `gpt2`, `gptj`, `gptneo`, `gptneox`, `granite`, `granite_swa`,
@@ -163,7 +195,7 @@ An unknown `general.architecture` is refused by name, on every device, before an
 
 ```
 1bit serve: model.gguf: architecture "clover_moe" is not one the pinned llama.cpp builds a model for
-    (173 accepted, registry/architectures.json)
+    (174 accepted, registry/architectures.json)
     The runtime is not the limit: this engine runs the graphs its llama.cpp builds, and the loader is the
     part that tracks upstream. tools/ci/arch_drift_check.py names the architectures upstream has that the
     pin does not carry; docs/model-coverage.md states what is served. Until the pin carries it, Lemonade's
@@ -177,7 +209,8 @@ a file `serve` cannot read — is still left to llama-server.
 
 ```sh
 python3 tools/registry_build.py --check                 # the registry matches the pinned fork
-python3 tools/ci/arch_drift_check.py                    # 173 accepted / 185 upstream, both directions
+python3 tools/ci/arch_drift_check.py                    # 174 accepted / 185 upstream, both directions
+python3 tools/ci/arch_drift_check.py --require domynedge # the backports must stay accepted
 python3 tools/ci/arch_drift_check.py --refresh-upstream # move the upstream sample to master
 ```
 

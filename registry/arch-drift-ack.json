@@ -20,7 +20,7 @@
    "class": "needs-pin-bump",
    "since": "2026-12-01",
    "commit": "94be107ac2",
-   "why": "text LM with a vision tower; the fork has clef but not clef-omni"
+   "why": "96-line text builder over the clef stack plus a deepstack VLM path and expert_weights_scale; 0 new tensors, 0 new KV keys -- port is small, but it is a vision-language graph and no text-only checkpoint exists to prove a load"
   },
   "clip": {
    "class": "non-text",
@@ -32,25 +32,19 @@
    "class": "needs-pin-bump",
    "since": "2026-11-03",
    "commit": "e4b6c8ca6",
-   "why": "text MoE decoder"
-  },
-  "domynedge": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-20",
-   "commit": "55d323507",
-   "why": "text decoder"
+   "why": "428-line hybrid builder (mamba2 SSM layers interleaved with full attention by full_attention_interval) on 0 new tensors/0 new KV keys; the layer mix and the SSM cache wiring are new graph work, not a config variant of qwen3next"
   },
   "hy_v4_flash": {
    "class": "needs-pin-bump",
    "since": "2026-11-25",
    "commit": "c94333133",
-   "why": "text decoder on the DSA iSWA cache"
+   "why": "1081 lines: hy_v4 iHC plus engram tables, DSA iSWA cache and 5 new tensor types; a new graph"
   },
   "kimi-k31": {
    "class": "needs-pin-bump",
    "since": "2026-11-06",
    "commit": "bcb015287",
-   "why": "text decoder"
+   "why": "691 lines: kimi-k3 plus the KDA/DSA lightning indexer and its own key cache (4 indexer tensors, all new); a new graph"
   },
   "kokoro": {
    "class": "non-text",
@@ -62,25 +56,25 @@
    "class": "needs-pin-bump",
    "since": "2026-10-29",
    "commit": "abb76ab38",
-   "why": "text decoder"
+   "why": "265 lines, 7 new tensor types (value embeddings, XSA alpha, MUDD taps) and 5 new KV keys; a new graph"
   },
   "metis16": {
    "class": "needs-pin-bump",
    "since": "2026-11-03",
    "commit": "9309bf1bc",
-   "why": "text decoder"
+   "why": "403 lines and 30 new tensor types (depth-memory, hyper-connection passes); the largest port of the twelve"
   },
   "minicpm5_moe": {
    "class": "needs-pin-bump",
    "since": "2026-11-30",
    "commit": "e18d1b215",
-   "why": "text MoE decoder"
+   "why": "221-line MoE sibling of MiniCPM5 dense: 0 new tensors, 0 new KV keys, and the graph is qwen-like with a dense lead -- the cheapest of the twelve to port, but both HF checkpoints are 15B with no GGUF and the cap is 2 GiB, so a load cannot be shown"
   },
   "mistral-large4": {
    "class": "needs-pin-bump",
    "since": "2026-10-29",
    "commit": "78feec062",
-   "why": "text decoder"
+   "why": "467 lines: MLA + the DSA indexer with a per-layer kv_source map (2 new tensors, 1 new KV key); a new graph"
   },
   "moshi": {
    "class": "non-text",
@@ -92,13 +86,13 @@
    "class": "needs-pin-bump",
    "since": "2026-11-26",
    "commit": "5a09582d8",
-   "why": "text decoder"
+   "why": "484 lines: RDA (recurrent) layers mixed with MLA layers plus hyper-connections (SSM_RDA and latent-norm eps are new); a new graph"
   },
   "ricursive": {
    "class": "needs-pin-bump",
    "since": "2026-11-05",
    "commit": "fecdc81ee",
-   "why": "text decoder"
+   "why": "229 lines, 1 new tensor (attn_vres_lambda): rope only on the SWA layers, swiglu clamp, embedding scale. The closest thing to a config variant of gemma3 here, but the clamp and the vres lambda are new builder code"
   },
   "tiny-voca": {
    "class": "non-text",
@@ -110,13 +104,13 @@
    "class": "needs-pin-bump",
    "since": "2026-11-06",
    "commit": "45b6604b2",
-   "why": "text decoder"
+   "why": "816 lines: deepseek2 MLA plus hyper-connections and a sinkhorn router (0 new tensors, but the routing maths is new); a new graph"
   },
   "zaya1": {
-   "class": "renamed",
+   "class": "needs-pin-bump",
    "since": "2026-11-18",
    "commit": "98d67c8d5",
-   "why": "upstream's new spelling of the Zyphra Zaya family; our fork's zaya is the pre-rename name, so a zaya1 checkpoint does not load on the pin"
+   "why": "text decoder, but NOT a rename/alias of our zaya: upstream's builder reads res_scale_in/cca_temp/router_{eda,fc1,fc2,out}/attn_res_scale_hs/attn_resid_scale/ffn_res_scale_hs/ffn_resid_scale + router_hidden_size, none of which this pin's tensor table has, while our zaya reads zaya_router_mlp2/mlp4/biases, res_scale_hs/res and input_hidden_states_scale. The alias would accept the string and abort on the first tensor"
   },
   "zonos3": {
    "class": "non-text",

@@ -50,7 +50,7 @@ python3 - "$scratch" <<'PY'
 import struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 for name, arch, extra in (("plain", "llama", b""), ("flashnext", "qwen4exp", b""), ("zamba", "zamba2", b""),
-                          ("madeup", "not-an-arch", b""), ("delta", "qwen35", b""),
+                          ("madeup", "not-an-arch", b""), ("renamed", "zaya1", b""), ("delta", "qwen35", b""),
                           ("h32", "qwen35", s("onebit.hadamard_q4_0") + struct.pack("<I", 5) + struct.pack("<i", 32))):
     kv = s("general.architecture") + struct.pack("<I", 8) + s(arch) + extra
     open(f"{sys.argv[1]}/{name}.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 2 if extra else 1) + kv)
@@ -112,7 +112,10 @@ run "$scratch/flashnext.json" flashnext
 check "--device auto runs Flash-Next (qwen4exp) on $where" '[ "$(after "$scratch/flashnext.json" --device)" = "$expected" ]'
 run "$scratch/zamba.json" zamba
 check "Zyphra Zamba2 (mapped since the 817d0815b pin bump) routes like a plain file: $where" '[ "$(after "$scratch/zamba.json" --device)" = "$expected" ]'
-check "  and any architecture the registry does not list" 'refused "architecture not-an-arch is not in" madeup'
+check "  and any architecture the registry does not list" 'refused "architecture \"not-an-arch\" is not one the pinned llama.cpp builds" madeup'
+check "  the refusal says how many it does accept" 'refused "(173 accepted, registry/architectures.json)" madeup'
+check "  and points at the drift guard and the coverage page" 'refused "tools/ci/arch_drift_check.py" madeup && refused "docs/model-coverage.md" madeup'
+check "  a renamed family is answered with the accepted spelling" 'refused "did you mean \"zaya\"?" renamed'
 check "an H32 file is refused by name" 'refused "H32 file" h32'
 check "  on --device hrx too" 'refused "dropped that format" h32 --device hrx'
 check "--moe-slots is refused as not in this build" 'refused "--moe-slots is not available in this build" plain --moe-slots 64'

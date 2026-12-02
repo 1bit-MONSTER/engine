@@ -1356,6 +1356,8 @@ uint64_t mem_available() {
 // family (zamba2, zamba, blackmamba) to it. Anything else (Qwen3.8-Flash-Next's qwen4exp, the upstream-only
 // architectures the removed Vulkan build ran) serve declines with a clear message, and Lemonade's own
 // llamacpp backend serves it. An empty architecture (a file serve cannot read) is left to llama-server.
+std::size_t hrx_arch_count() { return sizeof(kHrxGgufArchs) / sizeof(kHrxGgufArchs[0]); }
+
 bool hrx_missing_arch(const std::string& arch) {
     if (arch.empty()) return false;
     for (const char* a : kHrxGgufArchs)
@@ -1363,10 +1365,33 @@ bool hrx_missing_arch(const std::string& arch) {
     return true;
 }
 
+// A name one prefix away from an accepted one is the rename case (zaya -> zaya1, engine#3702): the file is
+// readable and the family is the same, so the error should say so instead of only "not accepted". One name
+// must be a PREFIX of the other (min length 4), so a shared stem like "qwen" does not suggest a sibling
+// family by accident.
+std::string hrx_arch_close(const std::string& arch) {
+    std::string best;
+    for (const char* a : kHrxGgufArchs) {
+        const std::string s(a);
+        const std::size_t shorter = std::min(s.size(), arch.size());
+        if (shorter < 4 || s.compare(0, shorter, arch, 0, shorter) != 0) continue;
+        if (shorter > best.size()) best = s;
+    }
+    return best;
+}
+
 void refuse_missing_arch(const std::string& model) {
-    if (const std::string arch = gguf_architecture(model); hrx_missing_arch(arch))
-        throw std::runtime_error(model + ": architecture " + arch + " is not in the engine's llama.cpp "
-                                 "(registry/architectures.json); Lemonade's llamacpp backend serves it");
+    const std::string arch = gguf_architecture(model);
+    if (!hrx_missing_arch(arch)) return;
+    const std::string close = hrx_arch_close(arch);
+    throw std::runtime_error(
+        model + ": architecture \"" + arch + "\" is not one the pinned llama.cpp builds a model for (" +
+        std::to_string(hrx_arch_count()) + " accepted, registry/architectures.json)" +
+        (close.empty() ? "" : "; did you mean \"" + close + "\"?") +
+        "\n    The runtime is not the limit: this engine runs the graphs its llama.cpp builds, and the loader is "
+        "the part that tracks upstream. tools/ci/arch_drift_check.py names the architectures upstream has that the "
+        "pin does not carry; docs/model-coverage.md states what is served. Until the pin carries it, Lemonade's "
+        "llamacpp backend serves this file.");
 }
 
 bool delta_net_arch(const std::string& arch) {

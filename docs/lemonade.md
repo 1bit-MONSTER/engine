@@ -93,7 +93,10 @@ Lemonade plus the `onebit` backend (fork PR #1). Build `lemond` from the fork an
 put `1bit` on PATH (or set `$LEMONADE_ONEBIT_BIN`).
 
 Lemonade has a second HRX recipe — upstream's `llamacpp-hrx`, which the `*-HRX` catalogue rows name — and
-the release package serves that one too, with the same build. `lemond-onebit`
+the release package serves that one too, with the same build. Which of those catalogue entries this engine
+can actually open is the architecture question: 81 of Lemonade's 315 entries (52 `loom` + 29 `llamacpp-hrx`)
+are advertised on this stack, and the loader's accepted set decides it. [model-coverage.md](model-coverage.md)
+states that set and the 19 upstream architectures it does not yet carry. `lemond-onebit`
 ([scripts/lemond-onebit.sh](../scripts/lemond-onebit.sh)) sets `LEMONADE_HRX_HRX_BIN` to the package's
 `1bit/lemonade-hrx` unless the caller already set it, so Lemonade starts the package's HRX
 `llama-server` through the environment `1bit serve` builds for an HRX backend ([the Ubuntu section

@@ -1,0 +1,158 @@
+{
+ "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
+ "reviewed": "2026-12-01",
+ "upstream_snapshot": "94be107ac2f2069d8751950487fa7c117242111f",
+ "classes": {
+  "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
+  "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
+  "renamed": "upstream renamed the family, so a checkpoint of the old name does not load",
+  "placeholder": "the table's (unknown) entry, which names no model",
+  "fork-only": "our HRX line carries it; upstream dropped or never had it"
+ },
+ "upstream_not_accepted": {
+  "(unknown)": {
+   "class": "placeholder",
+   "since": "",
+   "commit": "",
+   "why": "the table's placeholder entry, which names no model and has no llama_model_mapping case"
+  },
+  "clef-omni": {
+   "class": "needs-pin-bump",
+   "since": "2026-12-01",
+   "commit": "94be107ac2",
+   "why": "text LM with a vision tower; the fork has clef but not clef-omni"
+  },
+  "clip": {
+   "class": "non-text",
+   "since": "2025-10-15",
+   "commit": "3e3cb19f6",
+   "why": "vision/projector graph only (the LLM_ARCH_NAMES entry says so); runtime_archs() deliberately excludes it"
+  },
+  "clover_moe": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-03",
+   "commit": "e4b6c8ca6",
+   "why": "text MoE decoder"
+  },
+  "domynedge": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-20",
+   "commit": "55d323507",
+   "why": "text decoder"
+  },
+  "hy_v4_flash": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-25",
+   "commit": "c94333133",
+   "why": "text decoder on the DSA iSWA cache"
+  },
+  "kimi-k31": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-06",
+   "commit": "bcb015287",
+   "why": "text decoder"
+  },
+  "kokoro": {
+   "class": "non-text",
+   "since": "2026-11-17",
+   "commit": "307e3f155",
+   "why": "TTS model (mtmd)"
+  },
+  "limite": {
+   "class": "needs-pin-bump",
+   "since": "2026-10-29",
+   "commit": "abb76ab38",
+   "why": "text decoder"
+  },
+  "metis16": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-03",
+   "commit": "9309bf1bc",
+   "why": "text decoder"
+  },
+  "minicpm5_moe": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-30",
+   "commit": "e18d1b215",
+   "why": "text MoE decoder"
+  },
+  "mistral-large4": {
+   "class": "needs-pin-bump",
+   "since": "2026-10-29",
+   "commit": "78feec062",
+   "why": "text decoder"
+  },
+  "moshi": {
+   "class": "non-text",
+   "since": "2026-11-21",
+   "commit": "c622f623f",
+   "why": "full-duplex audio (Kyutai Hibiki), mtmd"
+  },
+  "raon1": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-26",
+   "commit": "5a09582d8",
+   "why": "text decoder"
+  },
+  "ricursive": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-05",
+   "commit": "fecdc81ee",
+   "why": "text decoder"
+  },
+  "tiny-voca": {
+   "class": "non-text",
+   "since": "2026-11-18",
+   "commit": "3574df84b",
+   "why": "audio generation / TTS vocoder, no KV cache"
+  },
+  "xing4_0": {
+   "class": "needs-pin-bump",
+   "since": "2026-11-06",
+   "commit": "45b6604b2",
+   "why": "text decoder"
+  },
+  "zaya1": {
+   "class": "renamed",
+   "since": "2026-11-18",
+   "commit": "98d67c8d5",
+   "why": "upstream's new spelling of the Zyphra Zaya family; our fork's zaya is the pre-rename name, so a zaya1 checkpoint does not load on the pin"
+  },
+  "zonos3": {
+   "class": "non-text",
+   "since": "2026-11-15",
+   "commit": "7ae3c6b23",
+   "why": "TTS model (mtmd)"
+  }
+ },
+ "accepted_not_upstream": {
+  "blackmamba": {
+   "class": "fork-only",
+   "why": "Zyphra BlackMamba on our HRX line; upstream has no such entry"
+  },
+  "codegen": {
+   "class": "fork-only",
+   "why": "legacy decoder our fork kept; upstream dropped it (llama-arch.cpp 2026-04-07, #21531)"
+  },
+  "gptneo": {
+   "class": "fork-only",
+   "why": "legacy decoder our fork kept; upstream dropped it (llama-arch.cpp 2026-04-07, #21531)"
+  },
+  "opt": {
+   "class": "fork-only",
+   "why": "legacy decoder our fork kept; upstream dropped it"
+  },
+  "zamba": {
+   "class": "fork-only",
+   "why": "Zyphra Zamba on our HRX line; upstream has no such entry"
+  },
+  "zamba2": {
+   "class": "fork-only",
+   "why": "Zyphra Zamba2 on our HRX line (added by the 2026-11-05 pin bump); upstream has no such entry"
+  },
+  "zaya": {
+   "class": "renamed",
+   "why": "our fork's pre-rename spelling of Zyphra Zaya; upstream renamed the family to zaya1 (98d67c8d, 2026-11-18), so the two names do not load each other's checkpoints"
+  }
+ }
+}

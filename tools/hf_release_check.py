@@ -27,6 +27,11 @@ The gate is five boxes, each one an artefact rather than a promise:
                   the two documented hatches: `no-loom-yet: <arch> -- #issue` (no Loom path exists for this
                   architecture yet) or `declined: <reason>` (not a release: an input to a card, an experiment, a
                   superseded quant). A hatch is recorded on the card with its reason, or it does not exist.
+  4b. mirror      a repo we only re-host: `mirror: <owner>/<repo>@<40-hex revision> -- what we did NOT do`.
+                  A mirror is a declaration about provenance, not a pass: it reports `mirrored`, never `ok`,
+                  and the upstream repo, the full revision and a reason are all required. If the card also
+                  carries our own quantisation recipe, the declaration still stands but is warned as a
+                  contradiction (a recipe says we made the bytes, a mirror says we did not).
   5. measured     quality (KLD / same-top-1 against a reference named by path or sha, instrument and ISA stated)
                   and speed (decode and prefill in tok/s) rows in the README -- NUMERIC rows, not rows that say
                   `unmeasured`; loom-skills#1724: `loom-card/3` has no `quality` block, so the README table is
@@ -208,8 +213,8 @@ def readme_evidence(text):
         "decode": bool(re.search(r"\bdecod(e|es|ed|ing)\b", low)),
         "prefill": bool(re.search(r"prefill|pp512|prompt processing", low)),
         "tok_s": bool(re.search(r"tok/s|tokens/s", low)),
-        "speed_instrument": bool(re.search(r"llama-bench|llama-server|1bit serve|loom-serve", low)),
-        "device": bool(re.search(r"gfx\d{3,4}|strix halo|radeon 8060s|vulkan|rocm|amdgpu|cpu only", low)),
+        "speed_instrument": bool(re.search(r"llama-bench|llama-cli|llama-server|1bit serve|loom-serve", low)),
+        "device": bool(re.search(r"gfx\d{3,4}|strix halo|radeon 8060s|vulkan|rocm|amdgpu|cpu only|\bcpu\b", low)),
         "ctx_2k": bool(re.search(r"\b2k\b|2,?048|2048", low)),
         "ctx_32k": bool(re.search(r"\b32k\b|32,?768|32768", low)),
         "four_stream": bool(re.search(r"4[- ]stream|four streams|4 rows|--parallel 4|-np 4", low)),
@@ -223,6 +228,10 @@ def readme_evidence(text):
 
 UNMEASURED_CELL = re.compile(r"\bunmeasured\b|\bunrecorded\b|reference-unrecorded|provenance-unrecorded|"
                              r"not measured|not recorded|\bn/?a\b|\bno data\b|\btbd\b", re.I)
+# A cell that is ONLY the admission token (not a sentence explaining it). The explanation is the reason, and
+# "not measured for these files" must not be mistaken for a second admission cell and discarded.
+ADMISSION_ONLY = re.compile(r"^[*_`\s]*(?:unmeasured|unrecorded|reference-unrecorded|provenance-unrecorded|"
+                            r"not measured|not recorded|n/?a|no data|tbd)[*_`\s.]*$", re.I)
 NUMBER_CELL = re.compile(r"-?\d+(?:\.\d+)?")
 QUALITY_METRIC = re.compile(r"\bkld\b|kl[- ]divergence|top[- ]?1|same top", re.I)
 SPEED_METRIC = re.compile(r"tok/s|tokens/s", re.I)
@@ -234,10 +243,16 @@ def measured_rows(text):
     The 2026-12-01 audit found this box satisfied by rows that say the opposite: `| prefill | unmeasured |`
     passed `prefill` and `| Same top-1 | reference-unrecorded |` passed `reference`, so a card that confesses
     it measured nothing scored the same as one that measured. A row is evidence only when a value cell carries
-    a number; a row whose value says unmeasured/unrecorded is listed in `admissions` and counts for nothing.
+    a number; a row whose value says unmeasured/unrecorded is an admission and counts for nothing.
+
+    An admission that also says WHY (`| prefill | unmeasured | not measured for these files |`) is honest about
+    the gap, not a lie, so it is tracked per category in `admitted`. The gate can then stop demanding an
+    instrument the row explicitly says it does not have, while a card with no measurement at all still fails.
     """
     quality = decode = prefill = 0
     admits = []
+    admitted = {}
+    admission_rows = []
     for head, rows in markdown_tables(evidence_text(text)):
         h = " ".join(head)
         for r in rows:
@@ -251,9 +266,17 @@ def measured_rows(text):
                 # a value cell that says unmeasured/unrecorded is an admission, unless another value cell in the
                 # same row carries the number (`| pp512 (prefill) | 560.3 tok/s | n/a - no drafter |` is measured:
                 # the n/a is the MTP state, not the result)
-                measured_cells = [c for c in (r[1:] or r) if not UNMEASURED_CELL.search(c)]
-                if not any(NUMBER_CELL.search(c) for c in measured_cells):
+                value_cells = r[1:] or r
+                if not any(NUMBER_CELL.search(c) and not UNMEASURED_CELL.search(c) for c in value_cells):
+                    kind = "quality" if q else ("prefill" if p else ("decode" if d else None))
+                    # a reason is a real sentence in a cell, not the metric label and not a bare admission token
+                    reason = next((c for c in value_cells
+                                   if len(c) >= 12 and len(c.split()) >= 3
+                                   and not ADMISSION_ONLY.match(c) and c.strip() != r[0].strip()), "")
                     admits.append(line.strip())
+                    admission_rows.append({"line": line.strip(), "kind": kind, "reason": reason})
+                    if kind and reason:
+                        admitted[kind] = True
                     continue
             # a value column, not the label column: `| prefill pp512 | -- |` has a number in the label, not a result
             if not any(NUMBER_CELL.search(c) for c in (r[1:] or r)):
@@ -261,7 +284,8 @@ def measured_rows(text):
             quality += 1 if q else 0
             decode += 1 if d else 0
             prefill += 1 if p else 0
-    return {"quality": quality, "decode": decode, "prefill": prefill, "admissions": admits}
+    return {"quality": quality, "decode": decode, "prefill": prefill, "admissions": admits,
+            "admitted": admitted, "admission_rows": admission_rows}
 
 
 def markdown_tables(text):
@@ -500,6 +524,48 @@ def declined_hatch(text):
     return None
 
 
+# `mirror:` is a declaration line, so it is anchored: the word "mirror" is ordinary prose and must not turn a
+# sentence into a provenance claim. Same shape as NOLOOM_LINE -- the declaration plus up to three wrapped lines.
+MIRROR_LINE = re.compile(r"(?:^|\n)[ \t>*-]*mirror\s*[:：][ \t]*(.+(?:\n[ \t]+\S.*){0,3})", re.I)
+MIRROR_TARGET = re.compile(r"([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*)(?:@([^\s—–:;,`*]+))?")
+MIRROR_HEX = re.compile(r"[0-9a-fA-F]{40}")
+
+
+def mirror_hatch(text, org="1bit-MONSTER"):
+    """The `mirror` hatch: (upstream, 40-hex revision, reason) when the card declares a pure re-host.
+
+    A mirror is not a pass: it is a statement that these bytes are upstream's, unchanged, and that we did not
+    quantise, convert or re-card them. The declaration is therefore held to the same evidence standard as a
+    measurement: a bare `mirror: yes`, a short revision, or a missing reason is malformed and fails. The
+    reason must say what we did NOT do -- that is the part a reviewer checks against the bytes.
+    """
+    body = evidence_text(text)
+    m = MIRROR_LINE.search(body)
+    if not m:
+        return None
+    tail = " ".join(m.group(1).split()).strip().rstrip("`\\*_ ")
+    t = MIRROR_TARGET.match(tail)
+    upstream = t.group(1) if t else None
+    rev = (t.group(2) or "") if t else ""
+    rest = tail[t.end():] if t else tail
+    rm = re.match(r"\s*(?:[—–]|\s-{1,2}\s|:)\s*(.*)$", rest)
+    reason = rm.group(1).strip(" `*_") if rm else ""
+    missing = []
+    if not upstream:
+        missing.append("the upstream `<owner>/<repo>@<40-hex revision>`")
+    if not MIRROR_HEX.fullmatch(rev or ""):
+        missing.append("a full 40-hex revision")
+    if upstream and upstream.split("/")[0] == org:
+        missing.append("an upstream outside our own org (a repo cannot mirror itself)")
+    if len(reason) < 20 or len(reason.split()) < 5:
+        missing.append("the reason (one sentence: what we did NOT do)")
+    declared = {"ok": not missing, "upstream": upstream, "revision": rev.lower() or None,
+                "reason": reason, "declared": tail}
+    if missing:
+        declared["why"] = "`mirror` is declared but missing " + ", ".join(missing)
+    return declared
+
+
 def check(hf, repo, org):
     """{'repo','boxes':{...},'ok','status'} -- one dict per gate box, each with a verdict and its evidence."""
     r = {"repo": repo, "boxes": {}, "notes": [], "revision": None}
@@ -515,8 +581,10 @@ def check(hf, repo, org):
         readme = ""
     chain, terminals = walk_chain(hf, repo, org)
     r["chain"] = chain
-    # the repo-level hatch, read before the boxes: a repo we decided not to publish is not a publishing failure
+    # the repo-level hatches, read before the boxes: a repo we did not publish, or only re-host, is not a
+    # publishing failure -- and neither is a pass, so the status is reported apart from `ok`.
     r["declined"] = declined_hatch(readme)
+    r["mirror"] = mirror_hatch(readme, org)
     r["no_loom_yet"] = no_loom_yet(readme)
 
     # -- 1 licence -------------------------------------------------------------------------------------
@@ -648,27 +716,46 @@ def check(hf, repo, org):
     box["reference_name"] = reference_named(readme)
     box["evidence"] = "README table: loom-card/3 has no `quality` block yet (loom-skills#1724), so the measured row lives on the card"
     quality_ok = ev["quality"] and rows["quality"] > 0
-    speed_ok = ev["speed"] and rows["decode"] > 0 and rows["prefill"] > 0
+    # a numeric decode row still needs its instrument and device; a numeric prefill row stands on its own,
+    # unless the card explicitly says prefill was not measured (an admission, handled below)
+    decode_ok = (rows["decode"] > 0 and ev["tok_s"] and ev["decode"]
+                 and ev["speed_instrument"] and ev["device"])
+    prefill_ok = rows["prefill"] > 0 or bool(rows["admitted"].get("prefill"))
+    missing = [k for k, ok in (("quality", quality_ok), ("decode", decode_ok), ("prefill", prefill_ok)) if not ok]
     if not readme:
         box.update(verdict="cannot-tell", why="README did not load")
-    elif quality_ok and speed_ok:
+    elif not missing:
         box.update(verdict="pass")
     else:
-        miss = []
-        if not ev["quality"]:
-            miss.append("quality(" + ",".join(k for k in ("kld", "top1", "reference", "quality_instrument") if not ev[k]) + ")")
-        elif rows["quality"] == 0:
-            miss.append("quality(numeric-row)")
-        if not ev["speed"]:
-            miss.append("speed(" + ",".join(k for k in ("tok_s", "decode", "prefill", "speed_instrument", "device") if not ev[k]) + ")")
-        elif rows["decode"] == 0 or rows["prefill"] == 0:
-            miss.append("speed(numeric-row:" + ",".join(k for k, n in (("decode", rows["decode"]), ("prefill", rows["prefill"])) if not n) + ")")
-        why = "README does not carry the measured row: missing " + " ".join(miss)
-        if rows["admissions"]:
-            # a card that says it has no number has not measured: name the rows that say so, so the author sees
-            # that the box was refused on the admission and not on a missing sentence
-            why += " -- the row(s) that admit it: " + "; ".join(rows["admissions"][:3])
-        box.update(verdict="fail", why=why)
+        # an honest `unmeasured` row is not a missing instrument: if every part that is absent is declared
+        # absent with a reason, the box reports `unmeasured` -- still not a pass, so the repo stays red, but
+        # the cause is the card's own declaration rather than an instrument the row never claimed to have.
+        unmet = [k for k in missing if not rows["admitted"].get(k)]
+        if not unmet:
+            declared = [k for k in missing]
+            box.update(verdict="unmeasured", declared=True,
+                       why="the card declares " + ", ".join(declared) + " unmeasured with a reason: "
+                           + "; ".join(a["line"] for a in rows["admission_rows"] if a["kind"] in declared)[:500])
+        else:
+            miss = []
+            if "quality" in unmet:
+                if not ev["quality"]:
+                    miss.append("quality(" + ",".join(k for k in ("kld", "top1", "reference", "quality_instrument") if not ev[k]) + ")")
+                else:
+                    miss.append("quality(numeric-row)")
+            if "decode" in unmet:
+                if not ev["speed"]:
+                    miss.append("speed(" + ",".join(k for k in ("tok_s", "decode", "prefill", "speed_instrument", "device") if not ev[k]) + ")")
+                else:
+                    miss.append("speed(numeric-row:decode)")
+            if "prefill" in unmet:
+                miss.append("speed(numeric-row:prefill)")
+            why = "README does not carry the measured row: missing " + " ".join(miss)
+            if rows["admissions"]:
+                # a card that says it has no number has not measured: name the rows that say so, so the author sees
+                # that the box was refused on the admission and not on a missing sentence
+                why += " -- the row(s) that admit it: " + "; ".join(rows["admissions"][:3])
+            box.update(verdict="fail", why=why)
     r["boxes"]["measured"] = box
 
     # -- 6 sweet spot ------------------------------------------------------------------------------------
@@ -691,11 +778,25 @@ def check(hf, repo, org):
     # still shows `waiv` rather than `ok` so nobody reads it as a card existing.
     r["ok"] = all(b.get("verdict") in ("pass", "waived") for b in r["boxes"].values())
     r["untold"] = any(b.get("verdict") == "cannot-tell" for b in r["boxes"].values())
+    mir = r.get("mirror")
+    if mir and mir["ok"] and r["boxes"]["gguf"].get("recipe"):
+        # a recipe is our own work by definition; the declaration still stands (the bytes may be the mirror)
+        # but the contradiction must be visible, not silently averaged away
+        mir["warning"] = "a quantisation recipe on the card contradicts the mirror claim: a recipe says we made these bytes"
     if r["declined"]:
         # `declined` is a recorded decision, not a failure: the repo is not a release, so no box is an obligation.
         # It is NOT retroactive and it does not touch r["boxes"], which stay readable for the audit.
         r["status"] = "declined"
         r["ok"] = True
+    elif mir and not mir["ok"]:
+        # a malformed mirror is a failed declaration, never a quiet fall-through to the ordinary boxes
+        r["status"] = "fail"
+        r["ok"] = False
+    elif mir:
+        # a mirror is a declaration about provenance, not a pass: it is reported apart, and `ok` stays False
+        # so nothing downstream counts the row as green.
+        r["status"] = "mirrored"
+        r["ok"] = False
     elif r["ok"]:
         r["status"] = "pass"
     else:
@@ -712,22 +813,37 @@ def exit_code(results):
 
 def report(results, out=sys.stdout):
     w = max([len(r["repo"]) for r in results] + [4])
-    print("%-*s  %-6s %-6s %-6s %-6s %-6s %-6s" % (w, "repo", "lic", "base", "gguf", "loom", "rows", "sweet"), file=out)
-    tag = {"pass": "ok", "fail": "FAIL", "cannot-tell": "?", "waived": "waiv"}
+    print("%-*s  %-6s %-6s %-6s %-6s %-6s %-6s %-9s" % (w, "repo", "lic", "base", "gguf", "loom", "rows", "sweet",
+                                                          "mirror"), file=out)
+    tag = {"pass": "ok", "fail": "FAIL", "cannot-tell": "?", "waived": "waiv", "unmeasured": "unm"}
     for r in results:
         b = r["boxes"]
-        print("%-*s  %-6s %-6s %-6s %-6s %-6s %-6s" % (
+        mir = "mirrored" if (r.get("mirror") or {}).get("ok") else "-"
+        print("%-*s  %-6s %-6s %-6s %-6s %-6s %-6s %-9s" % (
             w, r["repo"], tag[b["licence"]["verdict"]], tag[b["base_model"]["verdict"]], tag[b["gguf"]["verdict"]],
-            tag[b["loom"]["verdict"]], tag[b["measured"]["verdict"]], tag[b["sweet_spot"]["verdict"]]), file=out)
+            tag[b["loom"]["verdict"]], tag[b["measured"]["verdict"]], tag[b["sweet_spot"]["verdict"]], mir), file=out)
     print("", file=out)
     for r in results:
         rev = (r.get("revision") or "")[:12]
         status = r.get("status") or ("pass" if r["ok"] else "fail")
-        label = {"pass": "PASS  ", "fail": "FAIL  ", "declined": "DECLINED  ", "cannot-tell": "?     "}[status]
+        label = {"pass": "PASS  ", "fail": "FAIL  ", "declined": "DECLINED  ", "mirrored": "MIRRORED  ",
+                 "cannot-tell": "?     "}[status]
         print(label + r["repo"] + ("  @ " + rev if rev else ""), file=out)
         if r.get("declined"):
             print("      %-10s %-11s %s" % ("declined", "not-a-release", r["declined"]), file=out)
             continue
+        mir = r.get("mirror")
+        if mir and mir.get("ok"):
+            # a mirror is provenance, not a pass: the boxes are not obligations here, so only the declaration
+            # (and any contradiction) is printed. The JSON keeps every box for the audit.
+            print("      %-10s %-11s %s @ %s" % ("mirror", "mirrored", mir.get("upstream"),
+                                                 (mir.get("revision") or "")[:12]), file=out)
+            print("      %-10s %-11s %s" % ("", "", mir.get("reason")), file=out)
+            if mir.get("warning"):
+                print("      %-10s %-11s %s" % ("warning", "contradiction", mir["warning"]), file=out)
+            continue
+        if mir and not mir.get("ok"):
+            print("      %-10s %-11s %s" % ("mirror", "malformed", mir.get("why", "")), file=out)
         for name in ("licence", "base_model", "gguf", "loom", "measured", "sweet_spot"):
             b = r["boxes"][name]
             if b.get("verdict") == "pass":
@@ -736,9 +852,10 @@ def report(results, out=sys.stdout):
         if r.get("notes"):
             for n in r["notes"]:
                 print("      note       " + n, file=out)
-    counts = {k: sum(1 for r in results if r.get("status") == k) for k in ("pass", "declined", "fail", "cannot-tell")}
-    print("%d repo(s), %d pass, %d declined, %d fail%s" % (
-        len(results), counts["pass"], counts["declined"], counts["fail"],
+    counts = {k: sum(1 for r in results if r.get("status") == k)
+              for k in ("pass", "mirrored", "declined", "fail", "cannot-tell")}
+    print("%d repo(s), %d pass, %d mirrored, %d declined, %d fail%s" % (
+        len(results), counts["pass"], counts["mirrored"], counts["declined"], counts["fail"],
         ", %d cannot-tell" % counts["cannot-tell"] if counts["cannot-tell"] else ""), file=out)
     return exit_code(results)
 
@@ -884,9 +1001,56 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(declined_hatch("we declined to measure prefill on this box") is None, "`declined to measure` is not a hatch")
     buf_dec = io.StringIO()
     report([dc], out=buf_dec)
-    ok("DECLINED" in buf_dec.getvalue() and "1 repo(s), 0 pass, 1 declined, 0 fail" in buf_dec.getvalue(),
+    ok("DECLINED" in buf_dec.getvalue() and "1 repo(s), 0 pass, 0 mirrored, 1 declined, 0 fail" in buf_dec.getvalue(),
        "the report prints DECLINED and counts it apart from pass/fail: %s" % buf_dec.getvalue().splitlines()[-1])
     ok(report([dc], out=io.StringIO()) == 0, "a declined repo alone exits 0")
+
+    # -- the `mirror` hatch: provenance, not a pass ---------------------------------------------------------
+    rev = "5a454d977c64a5f6a4d1c3f4e0b2a8916f4b7d02"
+    mir_line = ("mirror: TheBloke/phi-2-GGUF@%s — re-hosted TheBloke's Q4_K_M bytes unchanged; "
+                "we did not quantise, convert or re-card them." % rev)
+    base["1bit-MONSTER/phi-2-MIRROR"] = model("mit", ["microsoft/phi-2"], ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                              readme="# phi-2\n\n" + mir_line + "\n")
+    mr = check(hf, "1bit-MONSTER/phi-2-MIRROR", "1bit-MONSTER")
+    ok(mr["status"] == "mirrored", "a well-formed `mirror:` reports mirrored: %s" % mr.get("mirror"))
+    ok(mr["ok"] is False, "a mirror is never counted as ok, even when its declaration is valid")
+    ok(mr["mirror"]["upstream"] == "TheBloke/phi-2-GGUF" and mr["mirror"]["revision"] == rev,
+       "the declaration keeps the upstream repo and the full 40-hex revision")
+    buf_m = io.StringIO()
+    report([mr], out=buf_m)
+    table_rows = [l for l in buf_m.getvalue().splitlines() if l.startswith("1bit-MONSTER/phi-2-MIRROR")]
+    ok("MIRRORED" in buf_m.getvalue() and table_rows and table_rows[0].rstrip().endswith("mirrored")
+       and "1 repo(s), 0 pass, 1 mirrored, 0 declined, 0 fail" in buf_m.getvalue(),
+       "the report prints MIRRORED in its own column and counts it in the tally: %s" % buf_m.getvalue().splitlines()[-1])
+    ok(report([mr], out=io.StringIO()) == 0, "a well-formed mirror alone exits 0 (it is not a failure)")
+
+    missing_rev = mir_line.replace("@" + rev, "@5a454d977c64")
+    base["1bit-MONSTER/phi-2-MIRROR-SHORTREV"] = model("mit", ["microsoft/phi-2"], ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                                       readme="# phi-2\n\n" + missing_rev + "\n")
+    ms = check(hf, "1bit-MONSTER/phi-2-MIRROR-SHORTREV", "1bit-MONSTER")
+    ok(ms["mirror"]["ok"] is False and ms["status"] == "fail", "a short revision is malformed and fails")
+    ok("40-hex revision" in ms["mirror"]["why"], "the malformed revision is named: %s" % ms["mirror"].get("why"))
+
+    missing_reason = "mirror: TheBloke/phi-2-GGUF@" + rev
+    base["1bit-MONSTER/phi-2-MIRROR-NOREASON"] = model("mit", ["microsoft/phi-2"], ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                                       readme="# phi-2\n\n" + missing_reason + "\n")
+    mn = check(hf, "1bit-MONSTER/phi-2-MIRROR-NOREASON", "1bit-MONSTER")
+    ok(mn["mirror"]["ok"] is False and mn["status"] == "fail", "a mirror with no reason fails")
+    ok("the reason" in mn["mirror"]["why"], "the missing reason is named: %s" % mn["mirror"].get("why"))
+
+    base["1bit-MONSTER/phi-2-MIRROR-BARE"] = model("mit", ["microsoft/phi-2"], ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                                   readme="# phi-2\n\nmirror: yes\n")
+    mb = check(hf, "1bit-MONSTER/phi-2-MIRROR-BARE", "1bit-MONSTER")
+    ok(mb["mirror"]["ok"] is False and mb["status"] == "fail", "a bare `mirror: yes` is malformed and fails")
+
+    # the contradiction arm: a recipe on the card says we made the bytes, the declaration says we did not.
+    # The declaration still stands (the bytes may still be upstream's) but the warning must be visible.
+    base["1bit-MONSTER/phi-2-MIRROR-RECIPE"] = model("mit", ["microsoft/phi-2"], ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                                     readme=GGUF_README.replace("# M", "# M\n\n" + mir_line))
+    mrec = check(hf, "1bit-MONSTER/phi-2-MIRROR-RECIPE", "1bit-MONSTER")
+    ok(mrec["status"] == "mirrored", "a mirror with a recipe is still reported mirrored, not silently reclassified")
+    ok(mrec["mirror"].get("warning") and "recipe" in mrec["mirror"]["warning"],
+       "the recipe contradiction is warned: %s" % mrec["mirror"].get("warning"))
 
     # -- `same_family` on a generic token: `flash` is not a family (engine#3724) ------------------------------
     ok(same_family("1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER/GLM-4.7-Flash-GGUF-loom") == ["glm"],
@@ -923,8 +1087,30 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(reference_named("against ref-mini-f32factors-512x16.kld") == "ref-mini-f32factors-512x16.kld",
        "a reference path is a named reference")
     ok(measured_rows("| metric | value |\n|---|---|\n| Mean KLD | 0.020 |\n| prefill | unmeasured |") ==
-       {"quality": 1, "decode": 0, "prefill": 0, "admissions": ["prefill | unmeasured"]},
+       {"quality": 1, "decode": 0, "prefill": 0, "admissions": ["prefill | unmeasured"], "admitted": {},
+        "admission_rows": [{"line": "prefill | unmeasured", "kind": "prefill", "reason": ""}]},
        "one real row counts, the admitting row does not")
+
+    # -- an honest `unmeasured` row: why it is absent is part of the evidence ---------------------------------
+    honest = GGUF_README.replace("| prefill pp512 | 560 tok/s |",
+                                 "| prefill pp512 | unmeasured | not measured for these files |")
+    # same repo object, a README that admits one gap: the box passes on the measured parts, not on the gap
+    base["1bit-MONSTER/Qwen3.8-27B-HONEST"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                    ["README.md", "LICENSE", "M-Q4_K_M.gguf"], honest)
+    hb = check(hf, "1bit-MONSTER/Qwen3.8-27B-HONEST", "1bit-MONSTER")
+    ok(hb["boxes"]["measured"]["verdict"] == "pass",
+       "quality + decode measured and prefill declared unmeasured with a reason passes the measured box: %s"
+       % hb["boxes"]["measured"].get("why"))
+    ok(hb["boxes"]["measured"]["numeric_rows"]["admitted"].get("prefill") is True,
+       "the declared prefill gap is recorded as an admission with a reason")
+    allgap = "# M\n| metric | value |\n|---|---|\n| quality (KLD) | unmeasured | the drafter is verified by the target's output |\n| decode | unmeasured | not measured for these files |\n| prefill | unmeasured | not measured for these files |\n"
+    base["1bit-MONSTER/Qwen3.8-27B-ALLGAP"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                     ["README.md", "LICENSE", "M-Q4_K_M.gguf"], allgap)
+    ag = check(hf, "1bit-MONSTER/Qwen3.8-27B-ALLGAP", "1bit-MONSTER")
+    ok(ag["boxes"]["measured"]["verdict"] == "unmeasured" and ag["status"] == "fail",
+       "a card with no measurement at all is `unmeasured`, and stays red: %s" % ag["boxes"]["measured"].get("why"))
+    ok("unmeasured with a reason" in ag["boxes"]["measured"]["why"],
+       "the unmeasured verdict names the declaration rather than a missing instrument")
 
     # a sweet-spot miss and the two honest declarations
     prose = GGUF_README.replace("## Ladder\n| quant | size GiB | mean KLD | decode tok/s |\n|---|---|---|---|\n"

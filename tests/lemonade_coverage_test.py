@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Pin the firing of `tools/lemonade_coverage.py --check`: the row that makes a bad catalogue entry red.
+
+The tool answers "of Lemonade's advertised models, which does this engine load?" from the GGUF header the
+entry resolves to, and `--check` compares that answer with `registry/lemonade-coverage.json`. The row is
+only worth having if it fires, so this drives it the way a reviewer would want it driven:
+
+  1. the committed snapshot and baseline agree (rc 0) -- main's state;
+  2. ONE supported entry turning unsupported is rc 1 and is NAMED -- the regression;
+  3. a NEW catalogue entry that does not arrive `supported` is rc 1 -- the Discord complaint, pre-empted;
+  4. a status this tool never writes (a typo, a hand edit) is rc 2, cannot tell, not a pass;
+  5. a missing baseline is rc 2 -- a gate that cannot look must not look green;
+  6. `--check` does not touch the network (it runs behind a dead proxy and still answers);
+  7. the 81 `loom` + `llamacpp-hrx` entries are all resolved to a file, and the per-recipe counts are the
+     catalogue's -- a claim about Lemonade that would otherwise drift silently.
+
+The tool's own arms (`--self-test`) are arm 0: GGUF parsing, file picking, card resolution and the diff are
+ours to get wrong, and they are unit-testable without the network.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+TOOL = os.path.join(ROOT, "tools", "lemonade_coverage.py")
+SNAPSHOT = os.path.join(ROOT, "registry", "lemonade-catalogue.json")
+BASELINE = os.path.join(ROOT, "registry", "lemonade-coverage.json")
+STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
+GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom")
+
+checks, fails = [], []
+
+
+def check_that(cond, what):
+    checks.append(what)
+    if not cond:
+        fails.append(what)
+
+
+def run(args, env=None):
+    e = dict(os.environ)
+    e.update(env or {})
+    return subprocess.run([sys.executable, TOOL] + args, capture_output=True, text=True, env=e, timeout=120)
+
+
+def with_copy(tmp, mutate):
+    """A copy of the two committed files, mutated, and the argv that points the tool at it."""
+    snap = os.path.join(tmp, "catalogue.json")
+    base = os.path.join(tmp, "coverage.json")
+    shutil.copy(SNAPSHOT, snap)
+    shutil.copy(BASELINE, base)
+    mutate(snap, base)
+    return ["--check", "--snapshot", snap, "--baseline", base]
+
+
+def edit(path, fn):
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    fn(d)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=1)
+
+
+def main():
+    # arm 0: the tool's own arms
+    st = run(["--self-test"])
+    check_that(st.returncode == 0 and "arms passed" in st.stdout,
+               f"arm 0: the tool's --self-test passes (rc {st.returncode})")
+
+    # arm 1: main's committed state is clean
+    clean = run(["--check"])
+    check_that(clean.returncode == 0, f"arm 1: the committed snapshot agrees with its baseline (rc {clean.returncode})")
+    check_that("no regressions" in clean.stdout, "arm 1: the clean answer says so")
+
+    with open(SNAPSHOT, encoding="utf-8") as f:
+        snap = json.load(f)
+    with open(BASELINE, encoding="utf-8") as f:
+        base = json.load(f)
+    entries = snap.get("entries") or {}
+    check_that(len(snap.get("pin", "")) == 40 and all(c in "0123456789abcdef" for c in snap["pin"]),
+               "arm 1: the snapshot pins a 40-hex catalogue commit")
+    check_that(all(v.get("status") in STATUSES for v in entries.values()),
+               "arm 1: every recorded entry has one of the five statuses")
+    check_that(set(entries) <= set(base.get("entries") or {}),
+               "arm 1: the baseline covers every recorded entry")
+
+    # arm 7: the claim the owner asked about -- the 81 loom + llamacpp-hrx entries, and their counts
+    loom = [k for k, v in entries.items() if v.get("recipe") == "loom"]
+    hrx = [k for k, v in entries.items() if v.get("recipe") == "llamacpp-hrx"]
+    check_that(len(loom) == 52, f"arm 7: the snapshot holds 52 loom entries (found {len(loom)})")
+    check_that(len(hrx) == 29, f"arm 7: the snapshot holds 29 llamacpp-hrx entries (found {len(hrx)})")
+    unresolved = [k for k in loom + hrx if not entries[k].get("file") and entries[k].get("status") == "supported"]
+    check_that(not unresolved, f"arm 7: every supported loom/hrx entry names the file it was read from "
+                               f"(unresolved: {unresolved[:3]})")
+    check_that(all(entries[k].get("arch") for k in loom + hrx if entries[k].get("status") == "supported"),
+               "arm 7: every supported loom/hrx entry carries the arch the header declared")
+
+    # arm 2: one regression is rc 1 and is named
+    with tempfile.TemporaryDirectory() as tmp:
+        def flip(s, b):
+            with open(s, encoding="utf-8") as f:
+                ents = json.load(f)["entries"]
+            victim = next(k for k, v in ents.items() if v["status"] == "supported")
+            edit(s, lambda d: d["entries"][victim].update(status="arch-not-accepted", arch="qwen4exp"))
+        victim = next(k for k, v in entries.items() if v["status"] == "supported")
+        args = with_copy(tmp, flip)
+        r = run(args)
+        check_that(r.returncode == 1, f"arm 2: a supported entry turning unsupported is rc 1 (got {r.returncode})")
+        check_that(victim in r.stdout and "regressed" in r.stdout,
+                   f"arm 2: the failing entry is named ({victim})")
+
+    # arm 3: a NEW entry that does not load is red -- the defect this row exists for
+    with tempfile.TemporaryDirectory() as tmp:
+        def add(s, b):
+            edit(s, lambda d: d["entries"].update(
+                {"A-New-Lemonade-Model-Loom": {"recipe": "loom", "status": "no-gguf", "arch": "",
+                                               "file": "", "detail": "card names no GGUF"}}))
+        args = with_copy(tmp, add)
+        r = run(args)
+        check_that(r.returncode == 1, f"arm 3: a new unloadable entry is rc 1 (got {r.returncode})")
+        check_that("A-New-Lemonade-Model-Loom" in r.stdout and "new-unloadable" in r.stdout,
+                   "arm 3: the new entry is named as new-unloadable")
+
+    # arm 4: a status the tool never writes is cannot-tell, not a pass
+    with tempfile.TemporaryDirectory() as tmp:
+        def typo(s, b):
+            with open(s, encoding="utf-8") as f:
+                ents = json.load(f)["entries"]
+            victim = next(iter(ents))
+            edit(s, lambda d: d["entries"][victim].update(status="mostly-fine"))
+        args = with_copy(tmp, typo)
+        r = run(args)
+        check_that(r.returncode == 2, f"arm 4: an unknown status is rc 2, cannot tell (got {r.returncode})")
+
+    # arm 5: no baseline, no green
+    with tempfile.TemporaryDirectory() as tmp:
+        snap2 = os.path.join(tmp, "catalogue.json")
+        shutil.copy(SNAPSHOT, snap2)
+        r = run(["--check", "--snapshot", snap2, "--baseline", os.path.join(tmp, "absent.json")])
+        check_that(r.returncode == 2, f"arm 5: a missing baseline is rc 2 (got {r.returncode})")
+
+    # arm 6: --check reads two files and nothing else. A dead proxy is how that is measurable here.
+    dead = {"http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9",
+            "HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9"}
+    r = run(["--check"], env=dead)
+    check_that(r.returncode == 0, f"arm 6: --check answers behind a dead proxy, so it uses no network (rc {r.returncode})")
+
+    for c in checks:
+        print(f"ok   {c}")
+    for f in fails:
+        print(f"FAIL {f}", file=sys.stderr)
+    print(f"lemonade_coverage_test: {len(checks) - len(fails)}/{len(checks)} "
+          f"{'passed' if not fails else 'FAILED'}")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

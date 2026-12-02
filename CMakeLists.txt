@@ -334,6 +334,14 @@ add_test(NAME loom_cards_check COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/loom_ca
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME loom_cards_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/loom_cards.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# Lemonade advertises models on our stack (`loom`, `llamacpp-hrx`); `registry/lemonade-catalogue.json` is every
+# entry resolved to the GGUF it serves, with the `general.architecture` that file declares, and
+# `registry/lemonade-coverage.json` is the last set this engine was measured to load. The check is a diff of those
+# two files, so it needs no network and no model: a catalogue refresh that lands an entry we cannot load is red here.
+add_test(NAME lemonade_coverage_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/lemonade_coverage.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME lemonade_coverage COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/lemonade_coverage_test.py
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
 # 2026-11-09 and 2026-11-13 with no change in this tree. Offline, reads the tree only.

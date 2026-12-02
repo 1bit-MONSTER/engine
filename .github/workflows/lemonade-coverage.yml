@@ -1,0 +1,90 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Lemonade's catalogue, resolved against this engine, on a schedule.
+#
+# `tools/lemonade_coverage.py --check` (the pre-PR row) reads the two committed files and nothing else, so it can
+# only see a catalogue refresh that has already been LANDED. This job is the other half: it re-resolves the live
+# catalogue every day and against the recorded baseline, so an entry Lemonade adds that we cannot load shows up
+# here -- with the entry named -- before it reaches a user, rather than as a Discord complaint. It is also the
+# documented way to refresh the snapshot by hand:
+#
+#     python3 tools/lemonade_coverage.py --refresh --write-snapshot
+#     python3 tools/lemonade_coverage.py --refresh --write-snapshot --write-baseline   # after reviewing a red row
+#
+# Only public API reads: the HF listing of each repo, the card's model.json, and a Range GET of each GGUF header
+# (64 KiB to 8 MiB, never a model). No secrets; HF_TOKEN is optional and only lifts anonymous rate limits.
+
+name: lemonade-coverage
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "registry/lemonade-catalogue.json"
+      - "registry/lemonade-coverage.json"
+      - "registry/architectures.json"
+      - "tools/lemonade_coverage.py"
+      - "tests/lemonade_coverage_test.py"
+      - ".github/workflows/lemonade-coverage.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Self-tests
+        run: |
+          python3 tools/lemonade_coverage.py --self-test
+          python3 tests/lemonade_coverage_test.py
+
+      - name: Committed snapshot vs baseline (offline)
+        run: python3 tools/lemonade_coverage.py --check
+
+      - name: Header reads are cached between runs (headers only, never weights)
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: .cache/lemonade-coverage
+          key: lemonade-coverage-${{ github.run_id }}
+          restore-keys: lemonade-coverage-
+
+      - name: Live catalogue vs the recorded baseline
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -o pipefail
+          rc=0
+          # --write-snapshot rewrites the tracked file in the RUNNER only, so the diff shows what a refresh would
+          # land; the job never pushes.
+          python3 tools/lemonade_coverage.py --refresh --write-snapshot --check-against-baseline \
+            --min-interval 0.2 > coverage.txt 2>&1 || rc=$?
+          cat coverage.txt
+          echo '--- what a refresh would change in registry/lemonade-catalogue.json:'
+          git --no-pager diff --stat -- registry/lemonade-catalogue.json || true
+          { echo '## Lemonade coverage'; echo
+            echo 'Every `loom` / `llamacpp-hrx` / `llamacpp` entry, resolved to the GGUF it serves, with the'
+            echo '`general.architecture` read from that file'"'"'s header (Range GET, no download).'
+            echo 'A red row is an entry Lemonade advertises that this engine cannot load.'; echo
+            echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc

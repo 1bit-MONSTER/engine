@@ -48,8 +48,9 @@ them `zamba`, `zamba2`, `blackmamba`; `qwen4exp` is back since pin `e57beb97`) a
 The `zinc` column (ZINC's `parseArchitecture`; 63 HF architectures on 2026-10-03) left with ZINC in
 the core strip (2026-10-04).
 
-At the current pins (llama.cpp `ce1250c617d3`, 2026-11-30): 355 HF architectures mapped, hrx 355, npu 9, and 173 GGUF
-architectures in `gguf_architectures.hrx` (upstream's table has 185; the 19 it has that this pin does not, and the
+At the current pins (llama.cpp `a918b34db31d`, 2026-12-01 -- the 2026-11-30 pin plus the `domynedge` backport):
+356 HF architectures mapped, hrx 356, npu 9, and 174 GGUF
+architectures in `gguf_architectures.hrx` (upstream's table has 185; the 18 it has that this pin does not, and the
 7 this pin has that upstream dropped, are [model-coverage.md](model-coverage.md)). On 2026-10-04 (core strip):
 290 HF architectures mapped, hrx 290, npu 7. The file
 also lists `gguf_architectures.hrx`, every GGUF architecture the pinned fork's runtime builds (141

@@ -174,6 +174,30 @@ than route by guess.
   --laya-model ~/.local/share/1bit/laya --lemonade-url http://127.0.0.1:13305
 ```
 
+### What this router scores on our own corpus, and why it is not our default
+
+Measured 2026-12-01/02 on 1,250 structurally-labelled cases with the pinned `typed-decisions` checkpoint
+(`docs/laya-pm-classes.md`, engine#3720):
+
+| path | correct | accuracy | model calls |
+|---|---|---|---|
+| the deterministic rule layer alone | 1197 / 1250 | **95.8 %** | 0 |
+| the roster's own five-class question (`--laya-models --eval`) | 595 / 1250 | 47.6 % | 1 |
+| **this section's bridge (`pm.routes` + the 0.16 floor)** | 460 / 1250 | **36.8 %** | 1 |
+
+Two facts decide the default. `retrieve` is read correctly 4 % of the time, `plan` is read as `code` on all 250
+of its cases, and `tool` has no Laya class at all, so it cannot be routed in principle. And on the five-class
+question **every one of the 1,250 cases lands below the 0.16 floor** (mean confidence 0.022), which means the
+floor — not the model — is already deciding every request: the bridge falls through to "the PM answers itself"
+100 % of the time.
+
+So the router stays available (`--pm-router laya`, and the `pm.routes` table above is still the contract) but it
+is **not the configuration we ship or run**: the deterministic rule layer in front of it is 59 points better on
+the same cases for no call, and a router that never clears its own floor is a cost with no routing. The bar for
+returning a model to this slot is the rule layer's residue, not the 47.6 % — and a candidate that answers below
+`pm.routes_min_confidence` is not in the loop at all, however good its answers would have been. engine#3718
+carries the pre-registered comparison (Nemotron 3.5 Decision, mid-December) against exactly this table.
+
 ## Planning, not one delegation: `docs/zaya-plan.md`
 
 A request that needs several steps is not one `delegate` call. `docs/zaya-plan.md` is the object ZAYA

@@ -1,0 +1,109 @@
+{
+ "about": "Our side of Lemonade's Auto-Tune working group, phase 3 (profile distribution): the tuned backend profile for the Strix Halo archetype, captured from our own engine rather than hand-written, plus the mapping onto the phase-1 schema and the three things that schema cannot express for us. Phase 3 wants profiles fetched at runtime, versioned, with bench --submit contributions; our `1bit serve --print-backend` already emits exactly the object a profile row would carry, and it refuses to emit one when the model does not fit the box.",
+ "source": "1bit serve --print-backend (strixhalo, 2026-12-02)",
+ "autotune_phase": "3 (profile distribution), aligned to phase 1 (archetype + schema)",
+ "archetype": {
+  "id": "strix-halo-128gb",
+  "gpu": "AMD Radeon 890M / gfx1151 (Strix Halo, unified memory)",
+  "unified_memory_gib": 120,
+  "measured_stream_gibps": 224.7,
+  "measured_stream_note": "streaming-kernel calibration on this box, not the 228 GB/s spec sheet; every percent-of-roof row inherits this number",
+  "detection_source": "system-info: GPU name, GTT size, unified-vs-discrete"
+ },
+ "profiles": {
+  "Inkling-2-Mini-UD-Q4_K_XL": {
+   "backend": "hrx",
+   "device": "hrx",
+   "argv": [
+    "/opt/1bit-package/1bit/hrx/llama/bin/llama-server",
+    "-m",
+    "<checkpoint>/Inkling-2-Mini-UD-Q4_K_XL.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "8000",
+    "--metrics",
+    "--device",
+    "HRX0",
+    "-ngl",
+    "99",
+    "--jinja",
+    "--cache-reuse",
+    "256"
+   ],
+   "env": {
+    "GGML_HRX_REPORT": "1",
+    "GGML_HRX_STRICT": "1",
+    "HRX_ALLOW_NO_SVM": "1",
+    "HSA_USERPTR_FOR_PAGED_MEM": "0",
+    "HSA_USE_SVM": "0",
+    "IREE_HAL_AMDGPU_LIBHSA_PATH": "/opt/rocm-therock/lib/python3.14/site-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1"
+   },
+   "port": 8000,
+   "warmups": [
+    "POST /v1/chat/completions (decode+prefill shapes, max_tokens 8)",
+    "POST /completion (n_predict 0)"
+   ],
+   "fit": {
+    "checked_at": "the model's own ctx 1048576, no --ctx-size override",
+    "need_gib": 33.27,
+    "breakdown": {
+     "weights": 16.42,
+     "kv_state": 16.35,
+     "compute": 0.5
+    },
+    "free_gib_at_check": 119.99,
+    "verdict": "fits; --print-backend exits 3 when it does not"
+   },
+   "checkpoint_sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"
+  }
+ },
+ "lemonade_phase1_schema_mapping": {
+  "their_shape": {
+   "archetype-id": {
+    "backend_args": {
+     "flags": "..."
+    },
+    "backend_name": "choice"
+   }
+  },
+  "our_shape": {
+   "backend": "...",
+   "device": "...",
+   "argv": [
+    "..."
+   ],
+   "env": {
+    "...": "..."
+   },
+   "port": 0,
+   "warmups": [
+    "..."
+   ]
+  },
+  "same_information": [
+   "the backend choice",
+   "the flags that change performance (ngl, cache-reuse, batch sizes)"
+  ],
+  "we_carry_more": [
+   "env - load-bearing for HRX/Loom (GGML_HRX_STRICT, HSA_USE_SVM, the libhsa path); their schema has args only, so a profile distributed without env silently runs a different placement policy",
+   "a per-model fit verdict at the model's own context (need 33.27 GiB vs free 119.99 GiB here) - an archetype-only profile cannot say this model does not fit this box at this ctx, which is the failure mode that matters on unified memory",
+   "warmup requests - our first-token cost is shape-dependent, so a profile that omits warmup measures a cold engine"
+  ],
+  "gaps_in_their_schema": [
+   "no loom/hrx backend name, though 52 catalogue entries already advertise loom and 29 advertise llamacpp-hrx",
+   "no env block",
+   "no fit or capacity verdict, no per-model context assumption",
+   "no warmup description"
+  ]
+ },
+ "submission_shape": {
+  "their_phase3_item": "lemonade bench --submit generates a structured benchmark contribution from local runs",
+  "our_equivalent": "perf.py rows in perf_log.jsonl plus registry/model-sweet-spots.json, each stamped with checkpoint sha256, toolchain (hrx-loom 0.3.0 + runtime commit), measured device roof and harness revision",
+  "missing_for_a_clean_submission": "a schema agreed with the working group; ours carries more fields than phase 1 defines"
+ },
+ "notes": [
+  "This file is the mapping, not a claim that Lemonade accepts it: the working group is upstream's and the contribution shape has to be agreed with its lead before anything is submitted.",
+  "Numbers are from one machine (strixhalo, gfx1151) at one checkpoint; a profile row that cannot name its checkpoint, toolchain and measured roof is not comparable to another row."
+ ]
+}

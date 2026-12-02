@@ -35,7 +35,6 @@ wrong before any measurement.
 """
 import argparse
 import json
-import os
 import re
 import sys
 

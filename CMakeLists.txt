@@ -1063,6 +1063,12 @@ add_python_test(hf_tensor_self ${CMAKE_SOURCE_DIR}/tools/hf_tensor.py --self-tes
 # HF_TOKEN and the network, so the ctest row is the offline self-test -- one arm per box (licence obligation, broken
 # base_model chain, a GGUF with no recipe, a missing Loom card, a missing measured row, a sweet spot with no ladder).
 add_python_test(hf_release_check_self ${CMAKE_SOURCE_DIR}/tools/hf_release_check.py --self-test)
+# tools/model_sweet_spots.py computes the per-model sweet spot (the smallest quant that clears the 95 % same-top
+# bar, confirmed by both neighbours) from a measured ladder. Its arms are the refusals that keep the registry
+# honest: no pick below the bar, no pick at the top of a ladder, no `unmeasured` family guessed at, and a `UD-`
+# line never mixed with a bare-quant line.
+add_python_test(model_sweet_spots_self ${CMAKE_SOURCE_DIR}/tools/model_sweet_spots.py --self-test)
+add_python_test(model_sweet_spots_registry ${CMAKE_SOURCE_DIR}/tools/model_sweet_spots.py --check)
 # engine#1946: a test that returns 77 is green, and green-because-it-did-not-run is the failure this fleet keeps paying
 # for. `tools/ci/ctest_skips.py` reads a ctest log and reports every test that did not execute -- `***Skipped` (77) against
 # `tools/ci/ctest_skips.txt`, and `(Not Run)` (a missing binary) as a build-list mistake that can never be baselined.

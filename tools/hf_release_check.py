@@ -168,6 +168,12 @@ def same_family(a, b):
     sa, sb = sizes(a), sizes(b)
     if sa and sb and not (sa & sb):
         return []
+    # A size on ONE side only is the same trap in the other direction. `Qwen3.8-Flash-Next-UD-Q4_K_XL` shares
+    # `qwen3.8` with every other Qwen3.8 repo, and it is a different MODEL from `Qwen3.8-27B`, not a container
+    # of it: a name token cannot bridge a size, so a 27B Loom card must not answer this repo's box 4. Cards and
+    # quants of one model (both carry the size, or neither does) still match.
+    if bool(sa) != bool(sb):
+        return []
     return sorted(named)
 
 
@@ -451,6 +457,14 @@ ARCH_TOKEN = re.compile(r"(?:arch(?:itecture)?|model_type)\s*[:=]\s*[`\"']?([A-Z
                         r"`([A-Za-z][\w.-]{2,})`|"
                         r"\b([A-Z][A-Za-z0-9]*(?:ForCausalLM|ForConditionalGeneration|ForSeq2SeqLM))\b")
 ARCH_LEAD = re.compile(r"^[`\"']?([A-Za-z][A-Za-z0-9_.-]{2,})")
+# The documented form is `no-loom-yet: <arch> -- why -- #issue`, and the declaration usually sits inside a code
+# span (`no-loom-yet: qwen35`), so the text after the colon opens MID-span and its next backtick CLOSES it. The
+# architecture is the token the declaration leads with, and it is only accepted when what follows it is a
+# separator -- a backtick, an em/en dash, `--`, a comma, `;`, `(`, `)` or end of line -- so prose that starts
+# with a word (`see `qwen4exp``) still falls through to the labelled/backticked search below. Measured
+# 2026-12-02: searching the tail for `\`token\`` first reported `base-bf16.kld` and `llama-bench` as the
+# architecture for two cards that declare `qwen35`.
+ARCH_LEAD_SHAPE = re.compile(r"^([A-Za-z][A-Za-z0-9_.-]{2,})(?=`|\s+--|\s*[\u2014\u2013]|,|;|\)|\s*\(|$)")
 ARCH_NOT_A_NAME = {"this", "the", "none", "not", "model", "checkpoint", "n/a", "no", "arch", "architecture"}
 
 
@@ -468,12 +482,12 @@ def no_loom_yet(text):
         return None
     tail = " ".join(m.group(1).split()).strip().rstrip("`\\*_ ")
     issue_m = ISSUE_REF.search(tail) or ISSUE_REF.search(body)   # `#3723` on the line, or the issue it links
-    arch_m = ARCH_TOKEN.search(tail)
     issue = int(issue_m.group(1)) if issue_m else None
-    arch = next((g for g in arch_m.groups() if g), None) if arch_m else None
+    lead = ARCH_LEAD_SHAPE.match(tail)
+    arch = lead.group(1) if lead and lead.group(1).lower() not in ARCH_NOT_A_NAME else None
     if not arch:
-        lead = ARCH_LEAD.match(tail)
-        arch = lead.group(1) if lead and lead.group(1).lower() not in ARCH_NOT_A_NAME else None
+        arch_m = ARCH_TOKEN.search(tail)
+        arch = next((g for g in arch_m.groups() if g), None) if arch_m else None
     words = [w for w in re.split(r"\W+", tail) if len(w) > 1]
     missing = []
     if not arch:
@@ -956,6 +970,17 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     mis = check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER")
     ok(mis["boxes"]["licence"]["verdict"] == "fail", "declaring mit for an apache base fails")
 
+    # A shared family name is not a shared model: `Qwen3.8-Flash-Next` and a `Qwen3.8-27B` card agree on
+    # `qwen3.8` and on nothing that identifies the model. Box 4 asks whether a Loom path exists for THIS
+    # architecture, so a same-name, different-size card must not answer it -- the 2026-12-01 audit's false green
+    # on the `flash` token was the same defect, and this arm covers the size form of it.
+    ok(same_family("1bit-MONSTER/Qwen3.8-Flash-Next-UD-Q4_K_XL-MTP", "1bit-MONSTER/Qwen3.8-27B-loom") == [],
+       "a same-name, different-size card is not the same family")
+    ok(same_family("1bit-MONSTER/Inkling-2-Mini-GGUF-quants", "1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom") == ["inkling"],
+       "a card and the quants of its own model are still the same family")
+    ok(same_family("1bit-MONSTER/Qwen3.8-27B-UD-Q4_K_XL-MTP", "1bit-MONSTER/Qwen3.8-27B-loom") == ["qwen3.8"],
+       "...and so are two 27B repos")
+
     card_repo = check(hf, "1bit-MONSTER/Qwen3.8-27B-loom", "1bit-MONSTER")
     ok(card_repo["boxes"]["loom"]["verdict"] == "pass" and card_repo["boxes"]["loom"].get("why") == "this repo is the card",
        "a card repo is its own Loom evidence")
@@ -984,6 +1009,22 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(nthin["boxes"]["loom"]["verdict"] == "fail", "a bare `no-loom-yet: <arch>` with no issue and no reason fails")
     ok("tracking issue" in nthin["boxes"]["loom"]["why"] and "reason" in nthin["boxes"]["loom"]["why"],
        "the refusal names the issue and the reason it is missing: %s" % nthin["boxes"]["loom"]["why"])
+    # The architecture is the token the declaration LEADS with, not the first backticked thing in the rest of
+    # the paragraph. Measured 2026-12-02: on cards whose `gate:` line also cites a reference path and an
+    # instrument (`base-bf16.kld`, `llama-bench`), the old search reported one of those as the architecture.
+    for label, text, arch in (
+            ("inline in a gate line, with a backticked path after it",
+             "- **Loom card** waived (`no-loom-yet: qwen35` \u2014 no Loom card exists for this family at our pin; "
+             "the port is tracked in engine#3730) - **measured** fail (no KLD on `base-bf16.kld`)\n", "qwen35"),
+            ("the bracketed form the Qwen3.8 cards use",
+             "- **Loom card** waived (`no-loom-yet: qwen35`, tracked in engine#3730) - **measured** pass on "
+             "`llama-bench`\n", "qwen35"),
+            ("prose that starts with a word",
+             "no-loom-yet: see `qwen4exp` in the table, because the builder does not exist yet -- #3401\n", "qwen4exp"),
+            ("the documented dash form",
+             "no-loom-yet: deepseek2 -- no builder in the pin -- #3512\n", "deepseek2")):
+        got = (no_loom_yet(text) or {}).get("arch")
+        ok(got == arch, "the hatch reads the architecture from %s (%s, not a later token)" % (label, got))
 
     # -- the `declined` hatch: a sub-artifact is not a release -----------------------------------------------
     dec = GGUF_README + ("\n> classified **`declined`**: an input container for the NVFP4/MXFP8 card, not a "

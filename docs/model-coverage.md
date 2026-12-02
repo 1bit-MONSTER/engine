@@ -50,7 +50,7 @@ base is `11924d4c` (2026-08-02) — against upstream `ggml-org/llama.cpp` at `94
 | of the 18, text decoders that would run once the loader has them | **11** (12 counting `zaya1`) |
 | of the 18, non-text (vision/audio/TTS) | **5** (`clip`, `moshi`, `kokoro`, `zonos3`, `tiny-voca` — one more than the vision/audio/TTS four usually named, because upstream's own enum calls `tiny-voca` "audio generation") |
 | of the 18, the `(unknown)` placeholder | **1** |
-| backported into the pinned fork by hand (see below) | **1** (`domynedge`, llama.cpp `a918b34`) |
+| backported into the pinned fork by hand (see below) | **1** (`domynedge`, llama.cpp `83d469e2`) |
 | Lemonade catalogue entries | 315 total, 202 LLM recipes, **81 advertised on this stack** (`loom` 52 + `llamacpp-hrx` 29) |
 
 The 81 Lemonade rows are the concrete test: they are entries another project already advertises as
@@ -103,7 +103,7 @@ refusal it replaced, so the evidence is part of the change:
 
 | architecture | ported from | evidence |
 |---|---|---|
-| `domynedge` | upstream `55d323507` (PR #32559, 2026-11-20) | `a918b34` in the fork; `prithivMLmods/Domyn-Edge-Teacher-IF-GGUF`, `Domyn-Edge-Teacher-IF.Q3_K_M.gguf` (arch `domynedge`, 36 layers, 2560 embd, 434 tensors) loads and generates on the CPU build. `tests/device_route.sh` pins the serve side (the arch routes like a plain file) and ctest `arch_drift_backported` pins that it stays in the registry |
+| `domynedge` | upstream `55d323507` (PR #32559, 2026-11-20) | `83d469e2` in the fork (`a918b34` is the port, plus the `test-llama-archs` fixture entry the port needed to load its own generated model); `prithivMLmods/Domyn-Edge-Teacher-IF-GGUF`, `Domyn-Edge-Teacher-IF.Q3_K_M.gguf` (arch `domynedge`, 36 layers, 2560 embd, 434 tensors) loads and generates on the CPU build. `tests/device_route.sh` pins the serve side (the arch routes like a plain file) and ctest `arch_drift_backported` pins that it stays in the registry |
 
 `zaya1` is the case this rule exists for. It looks like a rename and is not: upstream's `zaya1` builder and
 our `zaya` builder read different tensors for the same family, so the "cheap alias" would have been a string

@@ -113,10 +113,10 @@ run "$scratch/flashnext.json" flashnext
 check "--device auto runs Flash-Next (qwen4exp) on $where" '[ "$(after "$scratch/flashnext.json" --device)" = "$expected" ]'
 run "$scratch/zamba.json" zamba
 check "Zyphra Zamba2 (mapped since the 817d0815b pin bump) routes like a plain file: $where" '[ "$(after "$scratch/zamba.json" --device)" = "$expected" ]'
-# the backport this branch lands (llama.cpp a918b34, docs/model-coverage.md): serve must pass it through to
+# the backport this branch lands (llama.cpp 83d469e2, docs/model-coverage.md): serve must pass it through to
 # llama-server like any other accepted architecture, not refuse it, and not answer it as a near-miss spelling
 run "$scratch/domyn.json" domynedge
-check "Domyn Edge (domynedge, backported in llama.cpp a918b34) routes like a plain file: $where" '[ "$(after "$scratch/domyn.json" --device)" = "$expected" ]'
+check "Domyn Edge (domynedge, backported in llama.cpp 83d469e2) routes like a plain file: $where" '[ "$(after "$scratch/domyn.json" --device)" = "$expected" ]'
 check "  and is not answered as a near-miss of another architecture" '[ -s "$scratch/domyn.json.log" ] && ! grep -q "did you mean" "$scratch/domyn.json.log"'
 check "  and any architecture the registry does not list" 'refused "architecture \"not-an-arch\" is not one the pinned llama.cpp builds" madeup'
 check "  the refusal says how many it does accept" 'refused "(174 accepted, registry/architectures.json)" madeup'

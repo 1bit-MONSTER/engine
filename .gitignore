@@ -46,3 +46,14 @@ pin-report.json
 # ./q4nx-container when the test runs with no golden dir -- so a run from the source root left them where `git add -A`
 # picks them up, and #1986 committed five of them (820 KB) and reddened the copyright gate. Run output, not source.
 q4nx-container/
+
+# the roster corpus (docs/laya-pm-classes.md): tools/laya_pm_classes.py writes cases.json (1.2 MB, 1,250
+# cases) here, and it is a pure function of this checkout - git objects, docs, config, a second repo's
+# history, `ctest -N` and the issue cache - so it is REGENERATED at test time by
+# tests/laya_pm_classes_corpus.py into a scratch dir and must not be in the diff: 2 MB of data is not
+# reviewable, and it put the reviewer over its timeout (engine#3720). The committed fixture is
+# tests/data/laya_pm_classes/sample.json, 50 cases. `issues.json` is the `plan` half's input cache
+# (`--fetch-issues` writes it, 780 KB of tracker text that git cannot hold) - ignored for the same reason,
+# and its absence makes the ctest row SKIP with a named reason instead of measuring four classes.
+tests/data/laya_pm_classes/cases.json
+tests/data/laya_pm_classes/issues.json

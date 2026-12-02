@@ -1,0 +1,1307 @@
+{
+ "about": "The text models Lemonade advertises on a route we do not own, with the route we could serve each on. Every entry here has an architecture this fork already registers (see registry/architectures.json), so none of them needs a port: each needs a catalogue row on our recipe plus a served-model check. Generated from the pinned catalogue, not from an opinion.",
+ "pin": "6866c959951234a5aa361865efae42420c5b9e7e",
+ "source": "lemonade-sdk/lemonade:src/cpp/resources/server_models.json",
+ "fetched": "2026-12-02T04:30:00Z",
+ "counts": {
+  "catalogue_entries": 315,
+  "text_entries": 185,
+  "text_with_registered_arch": 185,
+  "on_our_routes": 81,
+  "on_llamacpp": 104,
+  "llamacpp_already_dual_served": 32,
+  "gap_needing_a_row_of_ours": 72,
+  "gap_fits_16_gib_vram": 43
+ },
+ "routes_we_own": [
+  "loom",
+  "llamacpp-hrx",
+  "ryzenai-llm",
+  "onebit"
+ ],
+ "gap": [
+  {
+   "entry": "Cogito-v2-llama-109B-MoE-GGUF",
+   "arch": "llama4",
+   "size_gib": 65.4,
+   "main": "unsloth/cogito-v2-preview-llama-109B-MoE-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "DeepSeek-Qwen3-8B-GGUF",
+   "arch": "qwen3",
+   "size_gib": 5.25,
+   "main": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_1",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Devstral-Small-2507-GGUF",
+   "arch": "llama",
+   "size_gib": 14.3,
+   "main": "mistralai/Devstral-Small-2507_gguf:Q4_K_M",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "coding",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Flint-GGUF",
+   "arch": "flint",
+   "size_gib": 25.1,
+   "main": "unsloth/flint-GGUF:flint-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "coding",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "GLM-4.5-Air-UD-Q4K-XL-GGUF",
+   "arch": "glm4moe",
+   "size_gib": 67.7,
+   "main": "unsloth/GLM-4.5-Air-GGUF:UD-Q4_K_XL",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "GLM-4.7-Flash-GGUF",
+   "arch": "deepseek2",
+   "size_gib": 17.5,
+   "main": "unsloth/GLM-4.7-Flash-GGUF:GLM-4.7-Flash-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Gemma-3-4b-it-GGUF",
+   "arch": "gemma3",
+   "size_gib": 3.34,
+   "main": "ggml-org/gemma-3-4b-it-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-model-f16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Gemma-4-12B-it-GGUF",
+   "arch": "gemma4",
+   "size_gib": 7.29,
+   "main": "unsloth/gemma-4-12b-it-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "tool-calling",
+    "vision",
+    "llamacpp"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Gemma-4-12B-it-MTP-GGUF",
+   "arch": "gemma4",
+   "size_gib": 7.75,
+   "main": "unsloth/gemma-4-12b-it-GGUF:Q4_K_M",
+   "draft": "unsloth/gemma-4-12b-it-GGUF:mtp-gemma-4-12b-it.gguf",
+   "mmproj": "unsloth/gemma-4-12b-it-GGUF:mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "tool-calling",
+    "llamacpp",
+    "vision",
+    "mtp"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Gemma-4-26B-A4B-it-GGUF",
+   "arch": "gemma4",
+   "size_gib": 18.1,
+   "main": "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "hot",
+    "tool-calling",
+    "vision",
+    "llamacpp"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Gemma-4-26B-A4B-it-MTP-GGUF",
+   "arch": "gemma4",
+   "size_gib": 18.5,
+   "main": "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_M",
+   "draft": "unsloth/gemma-4-26B-A4B-it-GGUF:mtp-gemma-4-26B-A4B-it.gguf",
+   "mmproj": "unsloth/gemma-4-26B-A4B-it-GGUF:mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "hot",
+    "tool-calling",
+    "vision",
+    "llamacpp",
+    "mtp"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Julia-1-GGUF",
+   "arch": "modern-bert",
+   "size_gib": 0.17,
+   "main": "ggml-org/Julia-1-GGUF:Q8_0",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "classification",
+    "systemone"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "K2-Horizon-0.9B-GGUF",
+   "arch": "k2-horizon",
+   "size_gib": 0.67,
+   "main": "IFM/K2-Horizon-0.9B-GGUF:K2-Horizon-1B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling",
+    "hot"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "K2-Horizon-3.7B-GGUF",
+   "arch": "k2-horizon",
+   "size_gib": 3.16,
+   "main": "IFM/K2-Horizon-3.7B-GGUF:K2-Horizon-4B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "K2-Horizon-32B-GGUF",
+   "arch": "k2-horizon",
+   "size_gib": 21.08,
+   "main": "IFM/K2-Horizon-32B-GGUF:K2-Horizon-32B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "K2-Horizon-7B-GGUF",
+   "arch": "k2-horizon",
+   "size_gib": 5.59,
+   "main": "IFM/K2-Horizon-7B-GGUF:K2-Horizon-7B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "K2-Horizon-MoVA-36B-A4B-GGUF",
+   "arch": "k2-horizon",
+   "size_gib": 22.37,
+   "main": "IFM/K2-Horizon-MoVA-36B-A4B-GGUF:K2-Horizon-MoVA-36B-A4B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "LFM2-24B-A2B-GGUF",
+   "arch": "lfm2moe",
+   "size_gib": 14.4,
+   "main": "LiquidAI/LFM2-24B-A2B-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "LFM2-8B-A1B-GGUF",
+   "arch": "lfm2moe",
+   "size_gib": 5.04,
+   "main": "LiquidAI/LFM2-8B-A1B-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "LFM2.5-24B-A2B-GGUF",
+   "arch": "lfm2moe",
+   "size_gib": 14.9,
+   "main": "unsloth/LFM2.5-24B-A2B-GGUF:LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "LFM2.5-8B-A1B",
+   "arch": "lfm2moe",
+   "size_gib": 5.16,
+   "main": "LiquidAI/LFM2.5-8B-A1B-GGUF:LFM2.5-8B-A1B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "LFM3-1.7B-GGUF",
+   "arch": "lfm3",
+   "size_gib": 1.1,
+   "main": "LiquidAI/LFM3-1.7B-GGUF:LFM3-1.7B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "LFM3-VL-2B-GGUF",
+   "arch": "lfm3",
+   "size_gib": 1.48,
+   "main": "LiquidAI/LFM3-VL-2B-GGUF:LFM3-VL-2B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": "mmproj-LFM3-VL-2B-F16.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Laya-GGUF",
+   "arch": "modern-bert",
+   "size_gib": 0.45,
+   "main": "ggml-org/Laya-GGUF:Q8_0",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "classification",
+    "systemone"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Llama-4-Scout-17B-16E-Instruct-GGUF",
+   "arch": "llama4",
+   "size_gib": 63.2,
+   "main": "unsloth/Llama-4-Scout-17B-16E-Instruct-GGUF:Q4_K_S",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "MiniCPM-V-4-GGUF",
+   "arch": "llama",
+   "size_gib": 3.15,
+   "main": "OpenBMB/MiniCPM-V-4-gguf:ggml-model-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": "mmproj-model-f16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "MiniCPM-V-4.5-GGUF",
+   "arch": "qwen3",
+   "size_gib": 6.12,
+   "main": "OpenBMB/MiniCPM-V-4_5-gguf:MiniCPM-V-4_5-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": "mmproj-model-f16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "MiniCPM-o-2.6-Vision-GGUF",
+   "arch": "qwen2",
+   "size_gib": 5.73,
+   "main": "OpenBMB/MiniCPM-o-2_6-gguf:Model-7.6B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": "mmproj-model-f16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "MiniCPM-o-4.5-Vision-GGUF",
+   "arch": "qwen3",
+   "size_gib": 6.12,
+   "main": "OpenBMB/MiniCPM-o-4_5-gguf:MiniCPM-o-4_5-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": "vision/MiniCPM-o-4_5-vision-F16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "MiniCPM4-8B-GGUF",
+   "arch": "minicpm",
+   "size_gib": 4.97,
+   "main": "OpenBMB/MiniCPM4-8B-GGUF:MiniCPM4-8B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "MiniCPM4.1-8B-GGUF",
+   "arch": "minicpm",
+   "size_gib": 4.97,
+   "main": "OpenBMB/MiniCPM4.1-8B-GGUF:MiniCPM4.1-8B-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Muse-Glimmer-30B-GGUF",
+   "arch": "muse-glimmer",
+   "size_gib": 19.9,
+   "main": "unsloth/Muse-Glimmer-30B-GGUF:UD-Q4_K_XL",
+   "draft": "unsloth/Muse-Glimmer-30B-GGUF:dflash-kquant.gguf",
+   "mmproj": "unsloth/Muse-Glimmer-30B-GGUF:mmproj-Muse-Glimmer-30B-BF16.gguf",
+   "labels": [
+    "chat",
+    "hot",
+    "tool-calling",
+    "vision",
+    "reasoning",
+    "llamacpp",
+    "dflash"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
+   "arch": "nemotron_h_moe",
+   "size_gib": 25.5,
+   "main": "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling",
+    "mtp",
+    "hot"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Nemotron-3-Nano-30B-A3B-GGUF",
+   "arch": "nemotron_h_moe",
+   "size_gib": 22.8,
+   "main": "unsloth/Nemotron-3-Nano-30B-A3B-GGUF:Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Ornith-1.5-35B-A3B-GGUF",
+   "arch": "qwen35moe",
+   "size_gib": 22.6,
+   "main": "ornith-ai/Ornith-1.5-35B-A3B-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-Ornith-1.5-35B-BF16.gguf",
+   "labels": [
+    "chat",
+    "coding",
+    "reasoning",
+    "tool-calling",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Ornith-1.5-9B-GGUF",
+   "arch": "qwen35",
+   "size_gib": 6.7,
+   "main": "ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-Ornith-1.5-9B-BF16.gguf",
+   "labels": [
+    "chat",
+    "coding",
+    "reasoning",
+    "tool-calling",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Playable1-GGUF",
+   "arch": "qwen2",
+   "size_gib": 4.68,
+   "main": "playable/Playable1-GGUF:Playable1-q4_k_m.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "coding"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen2.5-Coder-32B-Instruct-GGUF",
+   "arch": "qwen2",
+   "size_gib": 19.9,
+   "main": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "coding"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen2.5-Omni-3B-GGUF",
+   "arch": "qwen2vl",
+   "size_gib": 4.73,
+   "main": "ggml-org/Qwen2.5-Omni-3B-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-Qwen2.5-Omni-3B-f16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "chat-transcription"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen2.5-Omni-7B-GGUF",
+   "arch": "qwen2vl",
+   "size_gib": 7.33,
+   "main": "ggml-org/Qwen2.5-Omni-7B-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-Qwen2.5-Omni-7B-f16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "chat-transcription"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen2.5-VL-3B-Instruct-GGUF",
+   "arch": "qwen2vl",
+   "size_gib": 3.27,
+   "main": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-14B-GGUF",
+   "arch": "qwen3",
+   "size_gib": 8.54,
+   "main": "unsloth/Qwen3-14B-GGUF:Q4_0",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-30B-A3B-GGUF",
+   "arch": "qwen3moe",
+   "size_gib": 17.4,
+   "main": "unsloth/Qwen3-30B-A3B-GGUF:Q4_0",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-8B-GGUF",
+   "arch": "qwen3",
+   "size_gib": 5.25,
+   "main": "unsloth/Qwen3-8B-GGUF:Q4_1",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-Coder-30B-A3B-Instruct-GGUF",
+   "arch": "qwen3moe",
+   "size_gib": 18.6,
+   "main": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "coding",
+    "tool-calling",
+    "hot"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-Coder-Next-GGUF",
+   "arch": "qwen3next",
+   "size_gib": 48.0,
+   "main": "unsloth/Qwen3-Coder-Next-GGUF:Qwen3-Coder-Next-MXFP4_MOE.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "coding",
+    "tool-calling",
+    "hot"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-Embedding-0.6B-GGUF",
+   "arch": "qwen3",
+   "size_gib": 0.64,
+   "main": "Qwen/Qwen3-Embedding-0.6B-GGUF:Qwen3-Embedding-0.6B-Q8_0.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "embeddings"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-Embedding-4B-GGUF",
+   "arch": "qwen3",
+   "size_gib": 4.28,
+   "main": "Qwen/Qwen3-Embedding-4B-GGUF:Qwen3-Embedding-4B-Q8_0.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "embeddings"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-Embedding-8B-GGUF",
+   "arch": "qwen3",
+   "size_gib": 8.05,
+   "main": "Qwen/Qwen3-Embedding-8B-GGUF:Qwen3-Embedding-8B-Q8_0.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "embeddings"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-Next-80B-A3B-Instruct-GGUF",
+   "arch": "qwen3next",
+   "size_gib": 46.1,
+   "main": "unsloth/Qwen3-Next-80B-A3B-Instruct-GGUF:Qwen3-Next-80B-A3B-Instruct-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-VL-4B-Instruct-GGUF",
+   "arch": "qwen3vl",
+   "size_gib": 3.33,
+   "main": "Qwen/Qwen3-VL-4B-Instruct-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-Qwen3VL-4B-Instruct-F16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3-VL-8B-Instruct-GGUF",
+   "arch": "qwen3vl",
+   "size_gib": 6.19,
+   "main": "Qwen/Qwen3-VL-8B-Instruct-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+   "labels": [
+    "chat",
+    "vision"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.5-122B-A10B-GGUF",
+   "arch": "qwen35moe",
+   "size_gib": 77.9,
+   "main": "unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q4_K_XL",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.5-122B-A10B-MTP-GGUF",
+   "arch": "qwen35moe",
+   "size_gib": 79.6,
+   "main": "unsloth/Qwen3.5-122B-A10B-MTP-GGUF:UD-Q4_K_XL",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "mtp"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.5-27B-GGUF",
+   "arch": "qwen35",
+   "size_gib": 18.5,
+   "main": "unsloth/Qwen3.5-27B-GGUF:Qwen3.5-27B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.5-35B-A3B-GGUF",
+   "arch": "qwen35moe",
+   "size_gib": 23.1,
+   "main": "unsloth/Qwen3.5-35B-A3B-GGUF:Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.5-4B-GGUF",
+   "arch": "qwen35",
+   "size_gib": 3.58,
+   "main": "unsloth/Qwen3.5-4B-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "hot"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.5-4B-MTP-GGUF",
+   "arch": "qwen35",
+   "size_gib": 3.66,
+   "main": "unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "mtp"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.5-9B-GGUF",
+   "arch": "qwen35",
+   "size_gib": 6.88,
+   "main": "unsloth/Qwen3.5-9B-GGUF:Qwen3.5-9B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.6-27B-GGUF",
+   "arch": "qwen35",
+   "size_gib": 18.5,
+   "main": "unsloth/Qwen3.6-27B-GGUF:Qwen3.6-27B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.6-27B-MTP-GGUF",
+   "arch": "qwen35",
+   "size_gib": 18.8,
+   "main": "unsloth/Qwen3.6-27B-MTP-GGUF:Qwen3.6-27B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "mtp",
+    "hot"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.6-35B-A3B-GGUF",
+   "arch": "qwen35moe",
+   "size_gib": 23.3,
+   "main": "unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "hot"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.6-35B-A3B-MTP-GGUF",
+   "arch": "qwen35moe",
+   "size_gib": 23.8,
+   "main": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "mtp"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "Qwen3.8-27B-GGUF",
+   "arch": "qwen35",
+   "size_gib": 18.8,
+   "main": "unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-Q4_K_XL.gguf",
+   "draft": null,
+   "mmproj": "mmproj-F16.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "vision",
+    "tool-calling",
+    "mtp",
+    "hot"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "bge-reranker-v2-m3-GGUF",
+   "arch": "bert",
+   "size_gib": 0.636,
+   "main": "pqnet/bge-reranker-v2-m3-Q8_0-GGUF",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "reranking"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "gpt-oss-120b-GGUF",
+   "arch": "gpt-oss",
+   "size_gib": 62.8,
+   "main": "unsloth/gpt-oss-120b-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "gpt-oss-120b-mxfp-GGUF",
+   "arch": "gpt-oss",
+   "size_gib": 63.4,
+   "main": "ggml-org/gpt-oss-120b-GGUF:gpt-oss-120b-MXFP4.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "hot",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "gpt-oss-20b-mxfp4-GGUF",
+   "arch": "gpt-oss",
+   "size_gib": 12.1,
+   "main": "ggml-org/gpt-oss-20b-GGUF:gpt-oss-20b-MXFP4.gguf",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "hot",
+    "reasoning",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "granite-4.0-h-tiny-GGUF",
+   "arch": "granitehybrid",
+   "size_gib": 4.25,
+   "main": "unsloth/granite-4.0-h-tiny-GGUF:Q4_K_M",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "chat",
+    "tool-calling"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "jina-reranker-v1-tiny-en-GGUF",
+   "arch": "jina-bert-v2",
+   "size_gib": 0.0367,
+   "main": "mradermacher/jina-reranker-v1-tiny-en-GGUF:Q8_0",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "reranking"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "nomic-embed-text-v1-GGUF",
+   "arch": "nomic-bert",
+   "size_gib": 0.0781,
+   "main": "nomic-ai/nomic-embed-text-v1-GGUF:Q4_K_S",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "embeddings"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  },
+  {
+   "entry": "nomic-embed-text-v2-moe-GGUF",
+   "arch": "nomic-bert-moe",
+   "size_gib": 0.51,
+   "main": "nomic-ai/nomic-embed-text-v2-moe-GGUF:Q8_0",
+   "draft": null,
+   "mmproj": null,
+   "labels": [
+    "embeddings"
+   ],
+   "blocked_by": "no catalogue row on our routes; arch already registered, so this is wiring, not a port",
+   "needs": [
+    "a row on llamacpp-hrx (same checkpoint; mmproj/draft carried when the entry has them)",
+    "a served-model check on the box"
+   ]
+  }
+ ]
+}

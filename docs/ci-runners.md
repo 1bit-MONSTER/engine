@@ -393,6 +393,29 @@ A silent `:8090` is therefore **not** evidence of a failed restart on its own �
 purpose, and a window that reports them as failures is how lanes learn to ignore failures (#2496, #2547, #2566).
 `--restart-rc` encodes the same table, and its self-test asserts each row.
 
+### What the reviewer spends, and how a cold start is told apart from a red change (engine#3716, engine#3733)
+
+Two failure modes made `pr_agent` red for reasons that were not the change, and both are answered in
+`.github/workflows/pr-agent.yml` and `.pr_agent.toml` rather than in pr-agent itself:
+
+- **A cold model is not a broken reviewer.** llama-server answers `503 model is loading` for 20-40 s while it maps
+  an 18 GB file, and the shipped `config.num_retries = 4` (over ~5 min) ran out before we got an answer — twice, on
+  a run whose neighbouring push passed. The `pr_agent` job now (a) starts the demand toucher **before** the venv
+  step, because the `reviewer` job's gate can pass while this job is still installing and the window closes after
+  `IDLE_MIN` without demand, (b) waits for a real 1-token completion before its first inference, and (c) retries the
+  whole invocation up to 3 times on `ServiceUnavailableError` / `model is loading` / `Connection error`, failing with
+  the provider's own words if it still does not answer. `num_retries` is raised to 12 as `CONFIG__NUM_RETRIES` in the
+  workflow env, **not** in `.pr_agent.toml`: `config.num_retries` is host-only for repository settings
+  (`is_repo_host_only_key("config", "num_retries")` is `True`), so a value in that file is silently ignored.
+- **The prompt is the timeout.** The reviewer prefills at ~50-77 tok/s on the CPU window, so 32k tokens of prompt is
+  7-11 minutes *before the first output token* — measured 842 s of the 900 s `ai_timeout` on a 33,864-token prompt.
+  `[config] max_model_tokens = 24000` bounds the prompt (pr-agent prunes to fit and says so), and `[ignore] glob`
+  drops the blobs that inflate it — `registry/*.json` catalogue snapshots, `tests/data/**/*.json` corpora, lockfiles
+  and `third_party/**`. An in-repo `[ignore]` **replaces** the shipped list rather than merging into it (pr-agent's
+  own merge loader replaces list fields), so `vendor/**` is repeated there deliberately. The job also prints the eight
+  largest files of the diff into its step summary, so a truncation or a slow review is attributable without reading
+  the diff.
+
 ### Other resident models: 1bit-canonical on :8095 (engine#2579)
 
 The same wrapper runs any model that used to stay resident. engine#2579 measured `1bit-canonical.service` (Qwen3-4B

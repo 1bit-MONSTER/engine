@@ -34,6 +34,12 @@
    "commit": "e4b6c8ca6",
    "why": "428-line hybrid builder (mamba2 SSM layers interleaved with full attention by full_attention_interval) on 0 new tensors/0 new KV keys; the layer mix and the SSM cache wiring are new graph work, not a config variant of qwen3next"
   },
+  "ergo": {
+   "class": "needs-pin-bump",
+   "since": "2026-12-02",
+   "commit": "9b4a75c47",
+   "why": "Amazon-FMR/Ergo (upstream #33485): MoE text decoder with a leading dense block run, a shared expert and sigmoid gating, plus expert feed-forward length read as an array; added to master after our fork's upstream base, so the HRX line has no ergo graph yet"
+  },
   "hy_v4_flash": {
    "class": "needs-pin-bump",
    "since": "2026-11-25",

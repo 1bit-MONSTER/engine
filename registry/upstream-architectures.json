@@ -3,9 +3,9 @@
  "upstream": {
   "repo": "ggml-org/llama.cpp",
   "branch": "master",
-  "commit": "02227e87aee6eb68bb4841e7dd0a351aeba18560",
+  "commit": "8c447d583f5705723106cd989ea4c2e1019214f4",
   "source": "src/llama-arch.cpp",
-  "sampled": "2026-12-02"
+  "sampled": "2026-12-03"
  },
  "architectures": [
   "clip",
@@ -187,6 +187,7 @@
   "tiny-voca",
   "k2-horizon",
   "beam",
+  "ergo",
   "kolibri1",
   "ricursive",
   "inkling2",

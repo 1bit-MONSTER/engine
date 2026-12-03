@@ -1,0 +1,171 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Card performance on our own Strix Halo box.
+#
+# The published Loom cards carry no performance rows because make_info.py perf refuses a local run: a card's numbers
+# have to come from a DevLab devlab-perf job, or from "a named machine" (source kind machine) when the GPU has no
+# DevLab runner at all. The AMD DevLab Dispatch runners are attached to loom-fun's repos, not ours (0 self-hosted
+# runners on our fork; we hold pull-only access there), so the machine path is the one available to us — and this
+# runner IS that machine ([self-hosted, strixhalo, bench], the box hw-gate.yml also uses).
+#
+# mode=probe: prove the dispatch reaches the runner and show what the box has (no GPU work).
+# mode=perf:  fetch a published card, serve it, measure Loom and llama.cpp on the same runner, upload the raw rows.
+#
+# The rows are ingested later with: make_info.py perf --source-kind machine …
+name: card-perf
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe (runner identity only) or perf (measure a card)"
+        required: true
+        default: probe
+      card:
+        description: "card repo, e.g. 1bit-MONSTER/qwen3.5-4b-loom (perf mode)"
+        required: false
+        default: ""
+      memory_bytes:
+        description: "loom-serve --memory_bytes for that card"
+        required: false
+        default: "30000000000"
+      gguf_llamacpp:
+        description: "llama.cpp ROCm build dir on the box"
+        required: false
+        default: "/home/bcloud/llamacpp-rocm/b1395"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: card-perf          # one job at a time: the bench runner serialises anyway, and the GPU is system RAM
+
+jobs:
+  measure:
+    # The DevLab label set: registry.runner_labels() maps the strix device to [strix-halo, devlab-dispatch, Linux,
+    # self-hosted], so a job asking for those runs on whatever runner carries them — here, the box's bench runner,
+    # which now carries strix-halo and devlab-dispatch alongside strixhalo/bench (added via the runners API).
+    runs-on: [self-hosted, devlab-dispatch, strix-halo]
+    timeout-minutes: 300
+    steps:
+      - name: probe the runner
+        run: |
+          set -uo pipefail
+          echo "runner:      $RUNNER_NAME"
+          echo "whoami:      $(id -un) ($(id -u))"
+          echo "workspace:   $GITHUB_WORKSPACE"
+          echo "python:      $(python3 -V 2>&1)"
+          echo "loom root:   $(ls -d /data/dev/cl-ports/loomroot 2>/dev/null || echo MISSING)"
+          echo "loom-fetch:  $(ls -l /data/dev/cl-ports/loomroot/.venv/bin/loom-fetch 2>/dev/null || echo MISSING)"
+          echo "box-hold:    $(command -v box-hold || echo MISSING)"
+          echo "llama.cpp:   $(ls -d ${GITHUB_EVENT_INPUTS_GGUF_LLAMACPP:-/home/bcloud/llamacpp-rocm/b1395} 2>/dev/null || echo MISSING)"
+          echo "--- gpu ---"
+          (rocm-smi --showproductname 2>/dev/null || true) | head -6
+          echo "--- free ---"
+          free -g | head -2
+          ls -d /data/dev/cl-ports/nightly 2>/dev/null || true
+
+      - name: measure the card
+        if: ${{ github.event.inputs.mode == 'perf' }}
+        env:
+          CARD: ${{ github.event.inputs.card }}
+          MEM: ${{ github.event.inputs.memory_bytes }}
+          LLAMACPP: ${{ github.event.inputs.gguf_llamacpp }}
+        run: |
+          set -euo pipefail
+          test -n "$CARD" || { echo "::error::card input is required for perf mode"; exit 1; }
+          # ONE box-hold for the whole measurement: box-hold takes the process group with it when its wrapped command
+          # exits, so wrapping serve.sh alone reports READY and the server is dead seconds later (three runs died
+          # that way on 2026-12-02). qualify.sh then does the llama.cpp baseline with Loom stopped and restarts it.
+          cat > /tmp/card-perf-run.sh <<'SH'
+          set -euo pipefail
+          CARD="$1"; MEM="$2"; LLAMACPP="$3"
+          W=/data/dev/cl-ports/cardperf/$(echo "$CARD" | tr '/' '-')
+          K=/data/dev/cl-loom/loomskills-674aa68
+          T=/data/dev/cl-ports/loomroot/.tools/bin/python
+          export LOOM_ROOT=/data/dev/cl-ports/loomroot LOOM_SERVE_STATE=$W/state LOOM_KIT=$K/loom-port-llm/starter
+          mkdir -p "$W/pkg" "$W/bench"
+          cd "$W"
+          echo "== fetch the card as published"
+                    # loom-fetch takes the card's model.json URL directly and pulls the files it lists (nightly_gates.sh does the same);
+          # handing it a LOCAL model.json makes it insist on local program/ files, which a published card does not ship.
+          BASE="https://huggingface.co/$CARD/resolve/main"
+          /data/dev/cl-ports/loomroot/.venv/bin/loom-fetch "$BASE/model.json" --no-input --materialize=share --output="$W/pkg"
+          for f in llm_config.json info.json; do curl -fsSL --retry 3 "$BASE/$f" -o "$W/pkg/$f" || true; done
+          python3 - "$W/pkg" <<'PY'
+          import json, os, sys
+          p = sys.argv[1]; f = os.path.join(p, "llm_config.json")
+          if not os.path.exists(f):
+              raise SystemExit(0)
+          c = json.load(open(f))
+          def fix(d, k):
+              if isinstance(d, dict) and isinstance(d.get(k), str):
+                  q = os.path.join(p, "parameter", os.path.basename(d[k]))
+                  if os.path.exists(q):
+                      d[k] = q
+          fix(c, "gguf"); fix(c.get("vision"), "mmproj")
+          for k in ("draft", "drafter", "assistant", "mtp"):
+              fix(c.get(k), "gguf")
+          json.dump(c, open(f, "w"), indent=1)
+          PY
+          M=$("$T" -c "import json;print(json.load(open('$W/pkg/model.json'))['model']['id'])")
+          # The checkpoint, not "the first .gguf": a vision card also ships mmproj-F16 and a drafter, and handing roofline.py
+          # the wrong one crashes it in model_shape (no output.weight/token_embd.weight) and leaves llama.cpp baseline empty.
+          GGUF=$("$T" -c "import json;print(json.load(open('$W/pkg/llm_config.json'))['gguf'])")
+          [ -f "$GGUF" ] || GGUF=$(readlink -f "$W"/pkg/parameter/*.gguf | head -1)
+          echo "gguf chosen: $GGUF"
+          echo "model=$M"; echo "gguf=$GGUF"
+          echo "== serve"
+          VENV=$LOOM_ROOT/.venv "$K/loom-setup/scripts/serve.sh" port 8180 amdgpu "$MEM" "$W/pkg/model.json"
+          for i in $(seq 60); do curl -s -m 5 http://127.0.0.1:8180/v1/models | grep -q "$M" && break; sleep 3; done
+          curl -s -m 300 http://127.0.0.1:8180/v1/chat/completions -H 'Content-Type: application/json' \
+            -d "{\"model\":\"$M\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":8}" >/dev/null
+          # A vision card's FIRST image request compiles the projector and can take loom-serve down with it (engine#3746: the
+          # publish deadline is exceeded and the process dies instead of refusing). That crash inside qualify takes the Loom
+          # perf rows with it, so spend it here: one throwaway image request, then restart the server on the warm cache.
+          if python3 -c "import json,sys;sys.exit(0 if (json.load(open('$W/pkg/llm_config.json')).get('vision') or {}).get('mmproj') else 1)"; then
+            echo "== prewarm the projector (a cold publish can kill the server; the cache is warm afterwards)"
+            IMG=$(python3 -c "import base64;print('data:image/png;base64,'+base64.b64encode(bytes.fromhex('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea735d3f60000000049454e44ae426082')).decode())")
+            curl -s -m 600 "http://127.0.0.1:8180/v1/chat/completions" -H 'Content-Type: application/json' \
+              -d "{\"model\":\"$M\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"What is this?\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"$IMG\"}}]}],\"max_tokens\":4}" \
+              -o /tmp/prewarm.json -w "prewarm http=%{http_code}\n" || echo "prewarm killed the server (expected on a cold cache)"
+            "$K/loom-setup/scripts/stop.sh" port || true
+            sleep 3
+            VENV=$LOOM_ROOT/.venv "$K/loom-setup/scripts/serve.sh" port 8180 amdgpu "$MEM" "$W/pkg/model.json"
+            for i in $(seq 60); do curl -s -m 5 http://127.0.0.1:8180/v1/models | grep -q "$M" && break; sleep 3; done
+            curl -s -m 300 "http://127.0.0.1:8180/v1/chat/completions" -H 'Content-Type: application/json' \
+              -d "{\"model\":\"$M\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":4}" >/dev/null
+          fi
+          echo "== qualify (llama.cpp baseline with Loom stopped, LEVEL=quick gates, roofline, Loom rows)"
+          LLAMACPP_DIR="$LLAMACPP" E2E_BUDGET_MIN=45 SPEC_TUNE=0 \
+            "$K/loom-benchmark/scripts/qualify.sh" "$W/pkg" http://127.0.0.1:8180 "$GGUF" "$W/bench" 8131 || echo "qualify rc=$?"
+          "$K/loom-setup/scripts/stop.sh" port || true
+          SH
+          sudo -E box-hold gpu bash /tmp/card-perf-run.sh "$CARD" "$MEM" "$LLAMACPP"
+
+      - name: collect the rows
+        if: ${{ github.event.inputs.mode == 'perf' }}
+        # No artifact action: the repo's moving_ref_check forbids unpinned action refs, and the rows are wanted on
+        # this box anyway (ingestion runs here). Publish a stable path and print it.
+        run: |
+          set -euo pipefail
+          W=/data/dev/cl-ports/cardperf/$(echo "${{ github.event.inputs.card }}" | tr '/' '-')
+          O=/data/dev/cl-ports/cardperf/out/$(echo "${{ github.event.inputs.card }}" | tr '/' '-')
+          mkdir -p "$O"
+          sudo cp -f "$W"/bench/perf_log.jsonl "$W"/bench/c4_loom.txt "$W"/bench/roofline.json "$O"/ 2>/dev/null || true
+          sudo chmod -R a+rX "$O" || true
+          ls -l "$O"
+          echo "rows for ingestion: $O/perf_log.jsonl"

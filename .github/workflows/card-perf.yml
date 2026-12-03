@@ -97,7 +97,10 @@ jobs:
           mkdir -p "$W/pkg" "$W/bench"
           cd "$W"
           echo "== fetch the card as published"
-          curl -fsSL "https://huggingface.co/$CARD/resolve/main/model.json" -o "$W/pkg/model.json"
+          # loom-fetch needs the card's own lock beside model.json (it reads it to pin each parameter's origin)
+          for f in model.json model.json.lock llm_config.json; do
+            curl -fsSL "https://huggingface.co/$CARD/resolve/main/$f" -o "$W/pkg/$f"
+          done
           /data/dev/cl-ports/loomroot/.venv/bin/loom-fetch "$W/pkg/model.json" --no-input --materialize=share --output="$W/pkg"
           M=$("$T" -c "import json;print(json.load(open('$W/pkg/model.json'))['model']['id'])")
           GGUF=$(readlink -f "$W"/pkg/parameter/*.gguf | head -1)

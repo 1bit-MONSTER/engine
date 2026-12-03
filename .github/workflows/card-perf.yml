@@ -84,32 +84,35 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CARD" || { echo "::error::card input is required for perf mode"; exit 1; }
+          # ONE box-hold for the whole measurement: box-hold takes the process group with it when its wrapped command
+          # exits, so wrapping serve.sh alone reports READY and the server is dead seconds later (three runs died
+          # that way on 2026-12-02). qualify.sh then does the llama.cpp baseline with Loom stopped and restarts it.
+          cat > /tmp/card-perf-run.sh <<'SH'
+          set -euo pipefail
+          CARD="$1"; MEM="$2"; LLAMACPP="$3"
           W=/data/dev/cl-ports/cardperf/$(echo "$CARD" | tr '/' '-')
           K=/data/dev/cl-loom/loomskills-674aa68
           T=/data/dev/cl-ports/loomroot/.tools/bin/python
+          export LOOM_ROOT=/data/dev/cl-ports/loomroot LOOM_SERVE_STATE=$W/state LOOM_KIT=$K/loom-port-llm/starter
           mkdir -p "$W/pkg" "$W/bench"
-          export LOOM_ROOT=/data/dev/cl-ports/loomroot LOOM_SERVE_STATE=$W/state
-          export LOOM_KIT=$K/loom-port-llm/starter
+          cd "$W"
           echo "== fetch the card as published"
           curl -fsSL "https://huggingface.co/$CARD/resolve/main/model.json" -o "$W/pkg/model.json"
-          "$LOOM_ROOT/.venv/bin/loom-fetch" "$W/pkg/model.json" --no-input --materialize=share --output="$W/pkg"
+          /data/dev/cl-ports/loomroot/.venv/bin/loom-fetch "$W/pkg/model.json" --no-input --materialize=share --output="$W/pkg"
           M=$("$T" -c "import json;print(json.load(open('$W/pkg/model.json'))['model']['id'])")
           GGUF=$(readlink -f "$W"/pkg/parameter/*.gguf | head -1)
           echo "model=$M"; echo "gguf=$GGUF"
-          cd "$W"
-          echo "== serve (box-held: the GPU is shared with other lanes on this box)"
-          sudo -E box-hold gpu env VENV=$LOOM_ROOT/.venv "$K/loom-setup/scripts/serve.sh" port 8180 amdgpu "$MEM" "$W/pkg/model.json"
+          echo "== serve"
+          VENV=$LOOM_ROOT/.venv "$K/loom-setup/scripts/serve.sh" port 8180 amdgpu "$MEM" "$W/pkg/model.json"
           for i in $(seq 60); do curl -s -m 5 http://127.0.0.1:8180/v1/models | grep -q "$M" && break; sleep 3; done
           curl -s -m 300 http://127.0.0.1:8180/v1/chat/completions -H 'Content-Type: application/json' \
             -d "{\"model\":\"$M\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":8}" >/dev/null
-          echo "== llama.cpp baseline (Loom stopped by gates.sh's helper is not needed: measured in its own pass)"
-          sudo -E box-hold gpu env LLAMACPP_DIR="$LLAMACPP" "$K/loom-benchmark/scripts/llamacpp_server.sh" "$GGUF" 8131 4 8192
-          cd "$W/bench"
-          echo "== Loom rows"
-          sudo -E box-hold gpu "$T" "$K/loom-benchmark/scripts/perf.py" http://127.0.0.1:8180 loom-baseline --model "$M" --log perf_log.jsonl
-          sudo -E box-hold gpu "$T" "$K/loom-benchmark/scripts/perf.py" http://127.0.0.1:8180 loom-baseline --model "$M" --long --log perf_log.jsonl
-          sudo -E box-hold gpu "$T" "$K/loom-benchmark/scripts/c4_steady.py" http://127.0.0.1:8180 4 --model "$M" --label loom-baseline --log perf_log.jsonl
-          sudo -E "$K/loom-setup/scripts/stop.sh" port || true
+          echo "== qualify (llama.cpp baseline with Loom stopped, LEVEL=quick gates, roofline, Loom rows)"
+          LLAMACPP_DIR="$LLAMACPP" E2E_BUDGET_MIN=45 SPEC_TUNE=0 \
+            "$K/loom-benchmark/scripts/qualify.sh" "$W/pkg" http://127.0.0.1:8180 "$GGUF" "$W/bench" 8131 || echo "qualify rc=$?"
+          "$K/loom-setup/scripts/stop.sh" port || true
+          SH
+          sudo -E box-hold gpu bash /tmp/card-perf-run.sh "$CARD" "$MEM" "$LLAMACPP"
 
       - name: upload the rows
         if: ${{ github.event.inputs.mode == 'perf' }}

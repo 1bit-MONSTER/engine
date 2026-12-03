@@ -838,6 +838,21 @@ re-used slot never answers from the previous conversation's K/V.
   forward instance each as the reference, and every row of every pass must match its own sequence's logits bit for
   bit. It is host-GEMM and device-free (`ONEBIT_TEST_Q4NX=<container>`), so it runs where no NPU does.
 
+What those two mechanisms measure, on `Qwen3-1.7B-NPU2` and with texts byte-identical to the serial route
+(engine#2689, #2734):
+
+| shape | result |
+| --- | --- |
+| one model on a **4-column half array** (`-c 4 --partition 4`, sealed route) against the same container on the 8-column per-role route (8 contexts) | **4.46 vs 3.90 tok/s**, 24/24 f32 logits dumps identical. Asking for half the columns is **not** a throughput penalty on this design -- the prerequisite for two models fitting side by side |
+| **N users of one model** in one pass (`--npu-batch-users N`) | **1.64x / 2.80x / 5.49x / 8.08x** at N = 2 / 4 / 8 / 16; 3.80 -> **30.72 tok/s** at N=16, 768 decode steps in 63 passes (12.2 rows per pass) |
+| eight clients arriving **mid-decode**, staggered 1.5 s apart | **4.19x**, 8/8 requests byte-identical, 55-68 passes, differing only in arrival order |
+
+Two shapes are unmeasured: mixed prompt lengths (prefill was uniform in every row above) and concurrency above 16.
+
+The caveat that keeps these from being one claim: the half-array row is **one** model on half the array, and the batch
+row is N users of **one** model on the whole array. Two *different* models on separate halves is the shape the parked
+two-model soak was for, and it is still unrun -- engine#3759 has the blockers.
+
 #### The t2s family is M=16 today, and that is what caps prefill (#1416)
 
 Measured, not inferred: a t2s container's kernel set contains **only `*_t2s2_m16.elf`** for 8 of the nine decode roles, and the engine reports the

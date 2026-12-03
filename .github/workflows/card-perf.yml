@@ -55,7 +55,10 @@ concurrency:
 
 jobs:
   measure:
-    runs-on: [self-hosted, strixhalo, bench]
+    # The DevLab label set: registry.runner_labels() maps the strix device to [strix-halo, devlab-dispatch, Linux,
+    # self-hosted], so a job asking for those runs on whatever runner carries them — here, the box's bench runner,
+    # which now carries strix-halo and devlab-dispatch alongside strixhalo/bench (added via the runners API).
+    runs-on: [self-hosted, devlab-dispatch, strix-halo]
     timeout-minutes: 300
     steps:
       - name: probe the runner

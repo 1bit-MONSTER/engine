@@ -153,13 +153,16 @@ jobs:
           SH
           sudo -E box-hold gpu bash /tmp/card-perf-run.sh "$CARD" "$MEM" "$LLAMACPP"
 
-      - name: upload the rows
+      - name: collect the rows
         if: ${{ github.event.inputs.mode == 'perf' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: card-perf-${{ github.run_id }}
-          path: |
-            /data/dev/cl-ports/cardperf/*/bench/perf_log.jsonl
-            /data/dev/cl-ports/cardperf/*/bench/*.log
-          retention-days: 30
-          if-no-files-found: warn
+        # No artifact action: the repo's moving_ref_check forbids unpinned action refs, and the rows are wanted on
+        # this box anyway (ingestion runs here). Publish a stable path and print it.
+        run: |
+          set -euo pipefail
+          W=/data/dev/cl-ports/cardperf/$(echo "${{ github.event.inputs.card }}" | tr '/' '-')
+          O=/data/dev/cl-ports/cardperf/out/$(echo "${{ github.event.inputs.card }}" | tr '/' '-')
+          mkdir -p "$O"
+          sudo cp -f "$W"/bench/perf_log.jsonl "$W"/bench/c4_loom.txt "$W"/bench/roofline.json "$O"/ 2>/dev/null || true
+          sudo chmod -R a+rX "$O" || true
+          ls -l "$O"
+          echo "rows for ingestion: $O/perf_log.jsonl"

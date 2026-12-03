@@ -97,11 +97,27 @@ jobs:
           mkdir -p "$W/pkg" "$W/bench"
           cd "$W"
           echo "== fetch the card as published"
-          # loom-fetch needs the card's own lock beside model.json (it reads it to pin each parameter's origin)
-          for f in model.json model.json.lock llm_config.json; do
-            curl -fsSL "https://huggingface.co/$CARD/resolve/main/$f" -o "$W/pkg/$f"
-          done
-          /data/dev/cl-ports/loomroot/.venv/bin/loom-fetch "$W/pkg/model.json" --no-input --materialize=share --output="$W/pkg"
+                    # loom-fetch takes the card's model.json URL directly and pulls the files it lists (nightly_gates.sh does the same);
+          # handing it a LOCAL model.json makes it insist on local program/ files, which a published card does not ship.
+          BASE="https://huggingface.co/$CARD/resolve/main"
+          /data/dev/cl-ports/loomroot/.venv/bin/loom-fetch "$BASE/model.json" --no-input --materialize=share --output="$W/pkg"
+          for f in llm_config.json info.json; do curl -fsSL --retry 3 "$BASE/$f" -o "$W/pkg/$f" || true; done
+          python3 - "$W/pkg" <<'PY'
+          import json, os, sys
+          p = sys.argv[1]; f = os.path.join(p, "llm_config.json")
+          if not os.path.exists(f):
+              raise SystemExit(0)
+          c = json.load(open(f))
+          def fix(d, k):
+              if isinstance(d, dict) and isinstance(d.get(k), str):
+                  q = os.path.join(p, "parameter", os.path.basename(d[k]))
+                  if os.path.exists(q):
+                      d[k] = q
+          fix(c, "gguf"); fix(c.get("vision"), "mmproj")
+          for k in ("draft", "drafter", "assistant", "mtp"):
+              fix(c.get(k), "gguf")
+          json.dump(c, open(f, "w"), indent=1)
+          PY
           M=$("$T" -c "import json;print(json.load(open('$W/pkg/model.json'))['model']['id'])")
           GGUF=$(readlink -f "$W"/pkg/parameter/*.gguf | head -1)
           echo "model=$M"; echo "gguf=$GGUF"

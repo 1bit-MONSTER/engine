@@ -1,6 +1,6 @@
 {
   "repo": "convaiinnovations/laya",
-  "revision": "44240c3b14f06c5559c20adeb61eb6aa89fa2007",
+  "revision": "ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5",
   "note": "Laya's three checkpoints (root, multilingual/, typed-decisions/) at one Hugging Face revision; scripts/fetch-laya.sh downloads exactly this revision and checks every file's hash against the Hub's file list.",
   "gguf": {
     "repo": "mys/laya-typed-decisions-GGUF",

@@ -33,8 +33,8 @@ checkpoints and a router that picks between them.
 
 | | Pin | Kept current by |
 |---|---|---|
-| Source | `third_party/laya` = `NandhaKishorM/laya` main **`6d2c61d733e7`** | `bump-laya.yml` |
-| Checkpoints | `config/laya.json` = Hugging Face `convaiinnovations/laya` at revision **`44240c3b14f0`**: root (842 MB), `multilingual/` (644 MB, 34 MB tokenizer), `typed-decisions/` (842 MB) | `bump-laya.yml` (moves the source and the revision together) |
+| Source | `third_party/laya` = `NandhaKishorM/laya` main **`a105ae3e7206`** | `bump-laya.yml` |
+| Checkpoints | `config/laya.json` = Hugging Face `convaiinnovations/laya` at revision **`ed6524f5ce89`**: root (842 MB), `multilingual/` (644 MB, 34 MB tokenizer), `typed-decisions/` (842 MB) | `bump-laya.yml` (moves the source and the revision together) |
 
 ```sh
 scripts/fetch-laya.sh            # into ~/.local/share/1bit/laya, where serve --laya looks

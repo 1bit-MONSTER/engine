@@ -1,0 +1,111 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Card performance on our own Strix Halo box.
+#
+# The published Loom cards carry no performance rows because make_info.py perf refuses a local run: a card's numbers
+# have to come from a DevLab devlab-perf job, or from "a named machine" (source kind machine) when the GPU has no
+# DevLab runner at all. The AMD DevLab Dispatch runners are attached to loom-fun's repos, not ours (0 self-hosted
+# runners on our fork; we hold pull-only access there), so the machine path is the one available to us — and this
+# runner IS that machine ([self-hosted, strixhalo, bench], the box hw-gate.yml also uses).
+#
+# mode=probe: prove the dispatch reaches the runner and show what the box has (no GPU work).
+# mode=perf:  fetch a published card, serve it, measure Loom and llama.cpp on the same runner, upload the raw rows.
+#
+# The rows are ingested later with: make_info.py perf --source-kind machine …
+name: card-perf
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe (runner identity only) or perf (measure a card)"
+        required: true
+        default: probe
+      card:
+        description: "card repo, e.g. 1bit-MONSTER/qwen3.5-4b-loom (perf mode)"
+        required: false
+        default: ""
+      memory_bytes:
+        description: "loom-serve --memory_bytes for that card"
+        required: false
+        default: "30000000000"
+      gguf_llamacpp:
+        description: "llama.cpp ROCm build dir on the box"
+        required: false
+        default: "/home/bcloud/llamacpp-rocm/b1395"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: card-perf          # one job at a time: the bench runner serialises anyway, and the GPU is system RAM
+
+jobs:
+  measure:
+    runs-on: [self-hosted, strixhalo, bench]
+    timeout-minutes: 300
+    steps:
+      - name: probe the runner
+        run: |
+          set -uo pipefail
+          echo "runner:      $RUNNER_NAME"
+          echo "whoami:      $(id -un) ($(id -u))"
+          echo "workspace:   $GITHUB_WORKSPACE"
+          echo "python:      $(python3 -V 2>&1)"
+          echo "loom root:   $(ls -d /data/dev/cl-ports/loomroot 2>/dev/null || echo MISSING)"
+          echo "loom-fetch:  $(ls -l /data/dev/cl-ports/loomroot/.venv/bin/loom-fetch 2>/dev/null || echo MISSING)"
+          echo "box-hold:    $(command -v box-hold || echo MISSING)"
+          echo "llama.cpp:   $(ls -d ${GITHUB_EVENT_INPUTS_GGUF_LLAMACPP:-/home/bcloud/llamacpp-rocm/b1395} 2>/dev/null || echo MISSING)"
+          echo "--- gpu ---"
+          (rocm-smi --showproductname 2>/dev/null || true) | head -6
+          echo "--- free ---"
+          free -g | head -2
+          ls -d /data/dev/cl-ports/nightly 2>/dev/null || true
+
+      - name: measure the card
+        if: ${{ github.event.inputs.mode == 'perf' }}
+        env:
+          CARD: ${{ github.event.inputs.card }}
+          MEM: ${{ github.event.inputs.memory_bytes }}
+          LLAMACPP: ${{ github.event.inputs.gguf_llamacpp }}
+        run: |
+          set -euo pipefail
+          test -n "$CARD" || { echo "::error::card input is required for perf mode"; exit 1; }
+          W=/data/dev/cl-ports/cardperf/$(echo "$CARD" | tr '/' '-')
+          K=/data/dev/cl-loom/loomskills-674aa68
+          T=/data/dev/cl-ports/loomroot/.tools/bin/python
+          mkdir -p "$W/pkg" "$W/bench"
+          export LOOM_ROOT=/data/dev/cl-ports/loomroot LOOM_SERVE_STATE=$W/state
+          export LOOM_KIT=$K/loom-port-llm/starter
+          echo "== fetch the card as published"
+          curl -fsSL "https://huggingface.co/$CARD/resolve/main/model.json" -o "$W/pkg/model.json"
+          "$LOOM_ROOT/.venv/bin/loom-fetch" "$W/pkg/model.json" --no-input --materialize=share --output="$W/pkg"
+          M=$("$T" -c "import json;print(json.load(open('$W/pkg/model.json'))['model']['id'])")
+          GGUF=$(readlink -f "$W"/pkg/parameter/*.gguf | head -1)
+          echo "model=$M"; echo "gguf=$GGUF"
+          cd "$W"
+          echo "== serve (box-held: the GPU is shared with other lanes on this box)"
+          sudo -E box-hold gpu env VENV=$LOOM_ROOT/.venv "$K/loom-setup/scripts/serve.sh" port 8180 amdgpu "$MEM" "$W/pkg/model.json"
+          for i in $(seq 60); do curl -s -m 5 http://127.0.0.1:8180/v1/models | grep -q "$M" && break; sleep 3; done
+          curl -s -m 300 http://127.0.0.1:8180/v1/chat/completions -H 'Content-Type: application/json' \
+            -d "{\"model\":\"$M\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":8}" >/dev/null
+          echo "== llama.cpp baseline (Loom stopped by gates.sh's helper is not needed: measured in its own pass)"
+          sudo -E box-hold gpu env LLAMACPP_DIR="$LLAMACPP" "$K/loom-benchmark/scripts/llamacpp_server.sh" "$GGUF" 8131 4 8192
+          cd "$W/bench"
+          echo "== Loom rows"
+          sudo -E box-hold gpu "$T" "$K/loom-benchmark/scripts/perf.py" http://127.0.0.1:8180 loom-baseline --model "$M" --log perf_log.jsonl
+          sudo -E box-hold gpu "$T" "$K/loom-benchmark/scripts/perf.py" http://127.0.0.1:8180 loom-baseline --model "$M" --long --log perf_log.jsonl
+          sudo -E box-hold gpu "$T" "$K/loom-benchmark/scripts/c4_steady.py" http://127.0.0.1:8180 4 --model "$M" --label loom-baseline --log perf_log.jsonl
+          sudo -E "$K/loom-setup/scripts/stop.sh" port || true
+
+      - name: upload the rows
+        if: ${{ github.event.inputs.mode == 'perf' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: card-perf-${{ github.run_id }}
+          path: |
+            /data/dev/cl-ports/cardperf/*/bench/perf_log.jsonl
+            /data/dev/cl-ports/cardperf/*/bench/*.log
+          retention-days: 30
+          if-no-files-found: warn

@@ -130,6 +130,22 @@ jobs:
           for i in $(seq 60); do curl -s -m 5 http://127.0.0.1:8180/v1/models | grep -q "$M" && break; sleep 3; done
           curl -s -m 300 http://127.0.0.1:8180/v1/chat/completions -H 'Content-Type: application/json' \
             -d "{\"model\":\"$M\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":8}" >/dev/null
+          # A vision card's FIRST image request compiles the projector and can take loom-serve down with it (engine#3746: the
+          # publish deadline is exceeded and the process dies instead of refusing). That crash inside qualify takes the Loom
+          # perf rows with it, so spend it here: one throwaway image request, then restart the server on the warm cache.
+          if python3 -c "import json,sys;sys.exit(0 if (json.load(open('$W/pkg/llm_config.json')).get('vision') or {}).get('mmproj') else 1)"; then
+            echo "== prewarm the projector (a cold publish can kill the server; the cache is warm afterwards)"
+            IMG=$(python3 -c "import base64;print('data:image/png;base64,'+base64.b64encode(bytes.fromhex('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea735d3f60000000049454e44ae426082')).decode())")
+            curl -s -m 600 "http://127.0.0.1:8180/v1/chat/completions" -H 'Content-Type: application/json' \
+              -d "{\"model\":\"$M\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"What is this?\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"$IMG\"}}]}],\"max_tokens\":4}" \
+              -o /tmp/prewarm.json -w "prewarm http=%{http_code}\n" || echo "prewarm killed the server (expected on a cold cache)"
+            "$K/loom-setup/scripts/stop.sh" port || true
+            sleep 3
+            VENV=$LOOM_ROOT/.venv "$K/loom-setup/scripts/serve.sh" port 8180 amdgpu "$MEM" "$W/pkg/model.json"
+            for i in $(seq 60); do curl -s -m 5 http://127.0.0.1:8180/v1/models | grep -q "$M" && break; sleep 3; done
+            curl -s -m 300 "http://127.0.0.1:8180/v1/chat/completions" -H 'Content-Type: application/json' \
+              -d "{\"model\":\"$M\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":4}" >/dev/null
+          fi
           echo "== qualify (llama.cpp baseline with Loom stopped, LEVEL=quick gates, roofline, Loom rows)"
           LLAMACPP_DIR="$LLAMACPP" E2E_BUDGET_MIN=45 SPEC_TUNE=0 \
             "$K/loom-benchmark/scripts/qualify.sh" "$W/pkg" http://127.0.0.1:8180 "$GGUF" "$W/bench" 8131 || echo "qualify rc=$?"

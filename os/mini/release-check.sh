@@ -830,6 +830,7 @@ payload_name_from_image() {  # <identity file> <payload dir>
 #   CVE-2026-98232  "USB2Shell": `scsi_cdl_enable()` trusts the MODE SENSE length fields a USB storage device returns and
 #                   reads/writes past a 64-byte stack buffer during AUTOMATIC SCAN - before any login or mount - so an
 #                   appliance with a reachable port is the target. The fix validates and consumes the mode header and
+#                   A patch floor is a release (engine#3782): a pre-release is never fixed by its patch number.
 #                   block-descriptor lengths and requires 5 bytes of page. Floors: 6.6.158, 6.12.112, 6.18.54, 7.2.8,
 #                   7.3 (the public PoC ran on a vulnerable 7.3-rc1), 7.4-rc1 (advisory; gated on 7.4=rc4).
 #
@@ -971,12 +972,14 @@ kernel_cve_verdict() {
                 printf 'FAIL %s is a pre-release below %s-rc%s, the first rc the table accepts for this fix - a -1bit tree'"'"'s rc cannot be told from one cut before the fix, so it fails closed (a source tree on the image proves it instead)' "$_v" "$_maj.$_min" "$_frc"
             fi ;;
         *)
-            if [ "$_pat" -gt "$_floor" ]; then
-                printf 'PASS %s is after %s.%s.%s, the advisory'"'"'s floor for its line (no kernel source on the image to read the function from)' "$_v" "$_maj" "$_min" "$_floor"
-            elif [ "$_pat" -eq "$_floor" ] && [ -z "$_rc" ]; then
-                printf 'PASS %s is the advisory'"'"'s floor for its line (no kernel source on the image to read the function from)' "$_v"
-            elif [ "$_pat" -eq "$_floor" ]; then
-                printf 'FAIL %s is a pre-release AT the floor patch %s.%s.%s - the fix landed in the release, not the rc' "$_v" "$_maj" "$_min" "$_floor"
+            # A patch floor is a RELEASE, so a pre-release fails closed here too (engine#3782): `6.6.159-rc1`
+            # against a `6.6=158` floor used to PASS on "159 > 158", which is the same unprovable tree the rc
+            # branch above was fixed for - the version string says which release it precedes, not which commits
+            # the tree carries. The source predicate is what answers it; the patch number never does.
+            if [ -n "$_rc" ]; then
+                printf 'FAIL %s is a pre-release, and the floor for its line is the release %s.%s.%s - a pre-release fails closed because its version string cannot show the fix is in it (a source tree on the image proves it instead)' "$_v" "$_maj" "$_min" "$_floor"
+            elif [ "$_pat" -gt "$_floor" ] || [ "$_pat" -eq "$_floor" ]; then
+                printf 'PASS %s is %s %s.%s.%s, the advisory'"'"'s floor for its line (no kernel source on the image to read the function from)' "$_v" "$([ "$_pat" -eq "$_floor" ] && echo at || echo after)" "$_maj" "$_min" "$_floor"
             else
                 printf 'FAIL %s is before %s.%s.%s, the advisory'"'"'s floor for its line' "$_v" "$_maj" "$_min" "$_floor"
             fi ;;
@@ -2404,6 +2407,16 @@ next')
     check PASS "$(kernel_cve_verdict CVE-2026-98432 5.10.272 absent)"
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 6.6.158 absent)"
     check PASS "$(kernel_cve_verdict CVE-2026-98432 6.6.159 absent)"
+    # #3782: a patch floor is a release, so every pre-release above it fails closed too. 6.6.159-rc1 is a
+    # pre-release of the release that carries the fix, and it used to PASS on "159 > 158" - the tree it was cut
+    # from is exactly what the version string cannot show, the same reason an rc below an rc floor fails.
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 6.6.159-rc1 absent)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 6.6.160-rc1-1bit absent)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 6.6.200-rc1 absent)"        # far above the floor, still an rc
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 5.10.273-rc1 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 6.6.159-rc1 yes)"          # the source predicate is the answer
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 6.6.159-rc1 no)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 7.4-rc4 absent)"           # control: an rc floor still decides on the rc
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.2.9 absent)"
     check PASS "$(kernel_cve_verdict CVE-2026-98432 7.2.10 absent)"
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 4.19.0 absent)"           # a line the advisory does not list

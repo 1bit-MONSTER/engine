@@ -122,15 +122,6 @@ case "$vm" in
 esac
 
 if [ -n "$MOK" ]; then
-  # The fleet's key material is stored as PEM (MOK-Kernel.pem + MOK-Kernel.priv); sign-file wants a DER certificate.
-  # Deriving it here rather than failing keeps a PEM-only key directory usable -- otherwise the build compiles for
-  # minutes and then exits on "no MOK-Kernel.der", which reads like a missing key rather than a missing conversion.
-  if [ ! -f "$MOK/MOK-Kernel.der" ] && [ -f "$MOK/MOK-Kernel.pem" ]; then
-    command -v openssl >/dev/null 2>&1 || die "--sign: MOK-Kernel.pem present but openssl is not installed"
-    openssl x509 -in "$MOK/MOK-Kernel.pem" -outform DER -out "$MOK/MOK-Kernel.der" \
-      || die "--sign: could not convert MOK-Kernel.pem to DER"
-    say "derived MOK-Kernel.der from MOK-Kernel.pem"
-  fi
   for f in MOK-Kernel.priv MOK-Kernel.der; do
     [ -f "$MOK/$f" ] || die "--sign: no $f in $MOK"
   done

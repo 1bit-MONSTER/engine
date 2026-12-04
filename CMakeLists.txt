@@ -1069,6 +1069,9 @@ add_python_test(hf_release_check_self ${CMAKE_SOURCE_DIR}/tools/hf_release_check
 # line never mixed with a bare-quant line.
 add_python_test(model_sweet_spots_self ${CMAKE_SOURCE_DIR}/tools/model_sweet_spots.py --self-test)
 add_python_test(model_sweet_spots_registry ${CMAKE_SOURCE_DIR}/tools/model_sweet_spots.py --check)
+# tools/day0_s5.py: day-0 stage S5 as one command (model pin + Lemonade-fork catalogue entry + sweet spot from a
+# measured board; routes stay gated). Offline self-test: split variants, projector size, refusals.
+add_python_test(day0_s5_self ${CMAKE_SOURCE_DIR}/tools/day0_s5.py --self-test)
 # engine#1946: a test that returns 77 is green, and green-because-it-did-not-run is the failure this fleet keeps paying
 # for. `tools/ci/ctest_skips.py` reads a ctest log and reports every test that did not execute -- `***Skipped` (77) against
 # `tools/ci/ctest_skips.txt`, and `(Not Run)` (a missing binary) as a build-list mistake that can never be baselined.

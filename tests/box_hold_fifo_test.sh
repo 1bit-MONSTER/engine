@@ -183,7 +183,11 @@ sleep 0.4
 for f in "$T"/locks/queue/*; do cat "$f"; done 2> /dev/null | grep -q '^cl-inkling-npu x' && grep -q '^cl-hf y' $(ls "$T"/locks/queue/* 2> /dev/null) /dev/null \
   && ok "other lanes queue normally, incl. a dashed lane name (cl-inkling-npu is not cl-inkling)" || bad "other lanes: [$(cat "$T/err19a" "$T/err19b")]"
 BOX_HOLD_PRIORITY=board BOX_HOLD_WHO=cl-lb-z sh "$BH" gpu true & sleep 0.3
-for i in 1 2 3 4; do BOX_HOLD_WHO="coder-llm" sh "$BH" gpu true & done; sleep 1.2   # v6: submissions are serialised by the sequence lock
+for i in 1 2 3 4; do BOX_HOLD_WHO="coder-llm" sh "$BH" gpu true & done
+# v6: submissions are serialised by the sequence lock, so under a loaded ctest -j the 4th can take well over a second to
+# queue (CI run 47402591410 saw 3 after a fixed 1.2 s). Poll for the count instead of sleeping a fixed time: a capped
+# label would stop at 2 and never reach 4, so the timeout still fails a real cap.
+nq=0; for _ in $(seq 1 75); do nq=$(grep -l '^coder-llm' "$T"/locks/queue/* 2> /dev/null | wc -l); [ "$nq" -ge 4 ] && break; sleep 0.2; done
 [ "$(grep -l '^coder-llm' "$T"/locks/queue/* 2> /dev/null | wc -l)" = 4 ] && ok "a label of no cl-/pi- lane is not capped (4 queued)" || bad "coder-llm capped: $(grep -l '^coder-llm' "$T"/locks/queue/* 2> /dev/null | wc -l)"
 ls "$T/locks/queue" | grep -q '^1-' && ok "(v6) a board request is a lane ticket" || bad "no lane ticket from the board request"
 wait

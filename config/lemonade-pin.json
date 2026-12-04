@@ -1,5 +1,5 @@
 {
  "about": "The Lemonade this engine embeds: the upstream lemonade-sdk/lemonade release our fork carries, and the 1bit-MONSTER/lemonade commit third_party/lemonade pins. Read by the README's 'Lemonade embedded' badge; tools/ci/lemonade_pin_check.py holds 'fork' equal to the gitlink and writes this file (--write).",
- "lemonade": "v2026.48.3",
- "fork": "9c50b790b07d61a561798d8e6ca90c1f0e8ca5fb"
+ "lemonade": "v2026.50.2",
+ "fork": "5cf366cd3b0bbd752d85f27ed869d0f08c7ec550"
 }

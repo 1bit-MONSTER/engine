@@ -36,7 +36,7 @@
 #   1bit-logs dir            print (and create) this boot's directory
 #   1bit-logs snap [why]     append what is new in every source; `why` is written to the directory as a marker
 #   1bit-logs thermal <dir>  append one thermal.log line to <dir> (when the GPU/NPU is in use, or the first idle one)
-#   1bit-logs daemon         snap every 15 s and prune to the last five boots (that is what /etc/init.d/06onboard-logs runs)
+#   1bit-logs daemon         snap every 5 s and prune to the last five boots (that is what /etc/init.d/06onboard-logs runs)
 #   1bit-logs prune          keep only the five newest boot directories
 #   1bit-logs pstore [dir]   file the pstore records into this boot's directory (or dir) and clear them
 #
@@ -319,9 +319,12 @@ daemon() {
     fi
     n=0
     while : ; do
-        # one loop, two cadences: the log copy every 15 s (3 x 5), thermals every 10 s (2 x 5). A separate sleep loop
-        # would drift against this one and, worse, run while this one is blocked in a slow tail.
-        if [ $((n % 3)) = 0 ]; then snap; fi
+        # one loop, two cadences: the log copy every 5 s (each pass), thermals every 10 s (2 x 5). A separate sleep loop
+        # would drift against this one and, worse, run while this one is blocked in a slow tail. The copy was every 15 s
+        # until 4 Dec: a hang can stop the box at any moment, and what was not copied yet is lost, so the last seconds
+        # before the 19:44Z hang were missing (owner: "the OS better get logs installed"). Each copy is a tail -c from
+        # the last offset (snap), so a 5 s cadence copies only what was written since.
+        snap
         if [ $((n % 2)) = 0 ]; then thermal_snap "$d"; fi
         n=$((n + 1))
         [ $((n % 120)) = 0 ] && prune

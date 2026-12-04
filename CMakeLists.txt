@@ -660,6 +660,9 @@ add_test(NAME grow_data COMMAND sh ${CMAKE_SOURCE_DIR}/tests/grow_data_test.sh)
 set_tests_properties(grow_data PROPERTIES SKIP_RETURN_CODE 77)
 add_python_test(npu_catalogue_filter_self ${CMAKE_SOURCE_DIR}/tools/npu_catalogue_filter.py --self-test)  # engine#3287
 add_test(NAME pstore_harvest COMMAND sh ${CMAKE_SOURCE_DIR}/tests/pstore_harvest_test.sh)
+# The crash store loads on every boot path (03onboard-efivars loads efi_pstore even when efivarfs was already mounted)
+# and the lockup sysctls panic without rebooting (owner, 4 Dec: "the OS better get logs installed").
+add_test(NAME efivars_pstore COMMAND sh ${CMAKE_SOURCE_DIR}/tests/efivars_pstore_test.sh)
 add_test(NAME thermal_log COMMAND sh ${CMAKE_SOURCE_DIR}/tests/thermal_log_test.sh)
 # scripts/thermal-run.sh: rc passthrough, and a job frozen when the sensor becomes unreadable is thawed and reported.
 add_test(NAME thermal_run COMMAND sh ${CMAKE_SOURCE_DIR}/tests/thermal_run_test.sh)

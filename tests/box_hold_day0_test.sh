@@ -28,7 +28,11 @@ trap 'kill $(jobs -p) 2> /dev/null; rm -rf "${T:?}" 2> /dev/null' EXIT
 unset GITHUB_ACTIONS BOX_HOLD_WAIT BOX_HOLD_PRIORITY BOX_HOLD_WHO
 export BOX_HOLD_DIR=$T/locks BOX_HOLD_POLL=0.2 BOX_HOLD_FOCUS_GRACE=1 BOX_HOLD_SPLIT_FILE=$T/no-split \
        BOX_HOLD_DAY0_CONF=$T/day0.conf BOX_HOLD_RELEASE_CONF=$T/rel.conf
-printf '# active launches\n3790 Qwen/Qwen4-35B-A3B 2026-12-03\n# 3791 org/old-launch (done)\n' > "$T/day0.conf"; : > "$T/rel.conf"
+# T0s relative to NOW, so the fixture does not expire: 3790 fresh (today), 3792 fresh in the ISO form, 3793 stale (100 h
+# ago), 3794 an unreadable T0, 3795 no T0 (honoured until removed), 3791 commented out
+TODAY=$(date -u +%F); ISO=$(date -u -d '-2 hours' +%FT%H:%MZ); OLD=$(date -u -d '-100 hours' +%FT%H:%MZ)
+printf '# active launches\n3790 Qwen/Qwen4-35B-A3B %s\n3792 org/iso-launch %s\n3793 org/stale-launch %s\n3794 org/bad-t0 not-a-date\n3795 org/no-t0\n# 3791 org/old-launch (done)\n' \
+    "$TODAY" "$ISO" "$OLD" > "$T/day0.conf"; : > "$T/rel.conf"
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
 job() { printf 'if [ -e %q/busy ]; then echo overlap >> %q/overlap; fi; touch %q/busy; echo %s >> %q/order; sleep %s; rm -f %q/busy\n' "$T" "$T" "$T" "$1" "$T" "$2" "$T"; }
 L() { BOX_HOLD_WHO="$1" sh "$BH" gpu sh -c "$(job "$2" "${3:-0.2}")" 2>> "$T/err"; }
@@ -71,6 +75,19 @@ grep -q "day0 class: only labels" "$T/locks/box-hold.log" && ok "  ... and in bo
 wait
 ( unset BOX_HOLD_WHO; BOX_HOLD_PRIORITY=day0 sh "$BH" gpu true 2> "$T/e5" ); grep -q "ignored" "$T/e5" && ok "no label: refused" || bad "no label: $(cat "$T/e5")"
 ( BOX_HOLD_DAY0_CONF=$T/missing BOX_HOLD_PRIORITY=day0 BOX_HOLD_WHO="cl-hf day0 #3790" sh "$BH" gpu true 2> "$T/e6" ); grep -q "ignored" "$T/e6" && ok "no list file: refused" || bad "no list file: $(cat "$T/e6")"
+
+# 5. the T0 window (review cl-kernel, #3784): fresh T0 (date or ISO) and no T0 honoured; stale or unreadable T0 refused
+reset
+for who in "cl-x day0 #3792 iso" "cl-x day0 #3795 no-t0"; do D0 "$who" X 0.1; done
+grep -q "ignored" "$T/err" && bad "fresh ISO T0 / no T0 refused: $(cat "$T/err")" || ok "T0 window: a fresh ISO T0 and a line without T0 are honoured"
+reset
+L cl-h H 3 & sleep 0.3
+D0 "cl-s1 day0 #3793 stale" X 0.1 & sleep 0.2; D0 "cl-s2 day0 #3794 bad" X 0.1 & sleep 1.2
+[ "$(klass 0-r-)" = 0 ] && [ "$(klass 1-)" -ge 2 ] && ok "T0 window: a stale T0 and an unreadable T0 are refused (queued as lanes)" || bad "stale/bad: 0-r-=$(klass 0-r-)"
+grep -q "past its 72 h day-0 window (T0 $OLD): renew or remove its line" "$T/err" && ok "  ... stale: 'past its 72 h day-0 window ... renew or remove'" || bad "stale message: $(cat "$T/err")"
+grep -q "launch #3794 has a T0 ('not-a-date') that is not a UTC date or time: renew or remove" "$T/err" && ok "  ... unreadable: names the T0" || bad "bad-T0 message: $(cat "$T/err")"
+wait
+( BOX_HOLD_DAY0_HOURS=1 BOX_HOLD_PRIORITY=day0 BOX_HOLD_WHO="cl-x day0 #3792 iso" sh "$BH" gpu true 2> "$T/e7" ); grep -q "past its 1 h day-0 window" "$T/e7" && ok "BOX_HOLD_DAY0_HOURS narrows the window (a 2 h old T0 is past 1 h)" || bad "hours knob: $(cat "$T/e7")"
 
 echo "box_hold_day0_test: $([ $fail = 0 ] && echo ok || echo FAIL)"
 exit $fail

@@ -55,7 +55,10 @@ def gb(size_bytes):
 
 def fetch_pin(repo, pin_json=None):
     if pin_json:
-        return json.load(open(pin_json))[repo]
+        doc = json.load(open(pin_json))
+        if repo not in doc:
+            raise Refuse("%s has no entry for %s (a saved pin_watch --pin output for another repo?)" % (pin_json, repo))
+        return doc[repo]
     out = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "pin_watch.py"), "--pin", repo],
                          capture_output=True, text=True, timeout=600)
     if out.returncode != 0:
@@ -159,6 +162,7 @@ def run(a):
     if not a.write:
         print("dry run: nothing written (--write to apply)")
         return 0
+    before = {pins_path: open(pins_path).read(), cat_path: open(cat_path).read()}
     pins_doc["pins"][a.repo] = new_pin
     pins_doc["pins"] = dict(sorted(pins_doc["pins"].items()))
     open(pins_path, "w").write(dump(pins_doc, 1))
@@ -169,9 +173,17 @@ def run(a):
     if a.board:
         rc |= subprocess.call([sys.executable, "-I", os.path.join(ROOT, "tools", "model_sweet_spots.py"),
                                "--build", a.board, "--model", a.repo])
-    for tool in (["loom_cards.py", "--check"], ["model_sweet_spots.py", "--check"]):
-        rc |= subprocess.call([sys.executable, "-I", os.path.join(ROOT, "tools", tool[0])] + tool[1:])
-    return rc
+    checks = [[sys.executable, "-I", os.path.join(ROOT, "tools", "loom_cards.py"), "--check"],
+              [sys.executable, "-I", os.path.join(ROOT, "tools", "model_sweet_spots.py"), "--check"]]
+    checks += [c.split() for c in (a.extra_check or [])]
+    for c in checks:
+        rc |= subprocess.call(c)
+    if rc != 0:
+        # a failed check leaves nothing half-done: both files go back to what they were (review cl-pragent, #3787)
+        for path, text in before.items():
+            open(path, "w").write(text)
+        raise Refuse("a check failed after the write; %s and %s restored" % (pins_path, cat_path))
+    return 0
 
 
 def self_test():
@@ -245,6 +257,20 @@ def self_test():
         check("variant: both shards + the projector pinned, not K_S / MTP / BF16",
               {"UD-Q4_K_XL/M-UD-Q4_K_XL-00001-of-00002.gguf", "UD-Q4_K_XL/M-UD-Q4_K_XL-00002-of-00002.gguf",
                "mmproj-F16.gguf"} <= fl and not any(("K_S" in f) or ("mtp-" in f) or ("BF16" in f) for f in fl))
+        before_c, before_p = open(os.path.join(fork, CATALOGUE)).read(), open(pf).read()
+        try:
+            run(ap().parse_args(["q/Model-GGUF", "--gguf", "UD-Q4_K_S/M-UD-Q4_K_S-00001-of-00001.gguf", "--name", "F-1bit",
+                                 "--labels", "chat", "--fork", fork, "--pins", pf, "--pin-json", fj, "--write",
+                                 "--extra-check", "false"]))
+            fails.append("a failing check refuses")
+        except Refuse:
+            pass
+        check("a failing check restores both files", open(os.path.join(fork, CATALOGUE)).read() == before_c and open(pf).read() == before_p)
+        try:
+            run(ap().parse_args(["q/Absent", "--gguf", "x.gguf", "--name", "A-1bit", "--labels", "chat", "--fork", fork,
+                                 "--pins", pf, "--pin-json", fj])); fails.append("refuses a repo the pin json lacks")
+        except Refuse:
+            pass
         moved = dict(fetched); moved["q/Model-GGUF"] = dict(fetched["q/Model-GGUF"], commit="9" * 40)
         open(fj, "w").write(json.dumps(moved))
         try:
@@ -256,7 +282,7 @@ def self_test():
         sys.stdout = so
     for f in fails:
         print("FAIL:", f)
-    print("day0_s5 self-test: %d checks, %d failed" % (17, len(fails)))
+    print("day0_s5 self-test: %d checks, %d failed" % (20, len(fails)))
     return 1 if fails else 0
 
 
@@ -276,6 +302,7 @@ def ap():
     p.add_argument("--pin-json", help="a saved tools/pin_watch.py --pin output (offline)")
     p.add_argument("--pins", help="models/pins.json (default: the tree's)")
     p.add_argument("--write", action="store_true")
+    p.add_argument("--extra-check", action="append", help=argparse.SUPPRESS)   # the self-test forces a failing check
     p.add_argument("--self-test", action="store_true")
     return p
 

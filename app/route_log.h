@@ -220,11 +220,25 @@ private:
 // "draft_accepted_inputs",...}, hrx-system loom/src/loom/service/text/statistics.c) were one hop away and never shown.
 // This keeps every loom_serve_* family of every child body, adds backend="<alias>" to each sample so two backends
 // serving one model id stay distinct, and emits each family once (its first HELP/TYPE, then all its samples): the text
-// format wants a family's lines in one group. The children's own onebit_* series are left out (the outer serve reports
+// format wants a family's lines in one group. A histogram's or summary's samples carry suffixed names (X_bucket, X_sum,
+// X_count, X_created) under '# TYPE X histogram|summary'; they are grouped under X, so the family keeps its TYPE and stays
+// one group (loom-serve 0.3.0 exports three histograms, metrics.c:339-416). The children's own onebit_* series are left out (the outer serve reports
 // those for itself). A child body with no loom_serve_ lines (a llama-server backend) contributes nothing.
 inline std::string backend_loom_series(const std::vector<std::pair<std::string, std::string>>& bodies) {
     std::vector<std::string> order;
     std::map<std::string, std::pair<std::vector<std::string>, std::vector<std::string>>> fam;  // name -> (HELP/TYPE, samples)
+    std::map<std::string, std::string> kind;  // family name -> its TYPE (counter, gauge, histogram, summary, ...)
+    // the family a sample belongs to: its own name, or X for X_bucket/_sum/_count/_created when X is a histogram/summary
+    auto family_of = [&](const std::string& sample_name) {
+        for (const char* suffix : {"_bucket", "_sum", "_count", "_created"}) {
+            const std::string sfx(suffix);
+            if (sample_name.size() <= sfx.size() || sample_name.compare(sample_name.size() - sfx.size(), sfx.size(), sfx) != 0) continue;
+            const std::string base = sample_name.substr(0, sample_name.size() - sfx.size());
+            const auto k = kind.find(base);
+            if (k != kind.end() && (k->second == "histogram" || k->second == "summary")) return base;
+        }
+        return sample_name;
+    };
     auto family = [&](const std::string& name) -> auto& {
         if (!fam.count(name)) order.push_back(name);
         return fam[name];
@@ -249,8 +263,13 @@ inline std::string backend_loom_series(const std::vector<std::pair<std::string, 
             static const std::string kPrefix = "loom_serve_";
             if (line.rfind("# HELP " + kPrefix, 0) == 0 || line.rfind("# TYPE " + kPrefix, 0) == 0) {
                 const size_t s = 7, e = line.find(' ', s);
-                auto& meta = family(line.substr(s, e == std::string::npos ? std::string::npos : e - s)).first;
+                const std::string fname = line.substr(s, e == std::string::npos ? std::string::npos : e - s);
+                auto& meta = family(fname).first;
                 const bool help = line[2] == 'H';
+                if (!help && e != std::string::npos) {
+                    const size_t ke = line.find_first_of(" \t", e + 1);
+                    kind[fname] = line.substr(e + 1, ke == std::string::npos ? std::string::npos : ke - e - 1);
+                }
                 bool have = false;
                 for (const auto& m : meta) have |= (m[2] == 'H') == help;
                 if (!have) meta.push_back(line);
@@ -269,7 +288,7 @@ inline std::string backend_loom_series(const std::vector<std::pair<std::string, 
                 name   = line.substr(0, space);
                 sample = name + "{" + tag + "}" + line.substr(space);
             }
-            family(name).second.push_back(sample);
+            family(family_of(name)).second.push_back(sample);
         }
     }
     std::string out;

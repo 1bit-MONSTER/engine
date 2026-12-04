@@ -57,16 +57,34 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    /* the array's column count from the driver (it differs between parts); 0 when the query is not available */
+    struct amdxdna_drm_query_aie_metadata md;
+    memset(&md, 0, sizeof(md));
+    struct amdxdna_drm_get_info gi;
+    memset(&gi, 0, sizeof(gi));
+    gi.param       = DRM_AMDXDNA_QUERY_AIE_METADATA;
+    gi.buffer_size = sizeof(md);
+    gi.buffer      = (uint64_t)(uintptr_t)&md;
+    unsigned array_cols = ioctl(fd, DRM_IOCTL_AMDXDNA_GET_INFO, &gi) == 0 ? md.cols : 0;
+
     printf("%-4s %-7s %-8s %-9s %-6s %-9s %-10s %s\n",
            "ctx", "pid", "start", "num_col", "pasid", "migrate", "preempt", "state");
-    unsigned cols_used = 0;
+    /* distinct columns: time-shared contexts overlap, so a plain sum of num_col could exceed the array */
+    uint64_t claimed = 0;
     for (unsigned i = 0; i < a.num_element; i++) {
         printf("%-4u %-7lld %-8u %-9u %-6u %-9llu %-10llu %u\n",
                e[i].context_id, (long long)e[i].pid, e[i].start_col, e[i].num_col, e[i].pasid,
                (unsigned long long)e[i].migrations, (unsigned long long)e[i].preemptions, e[i].state);
-        cols_used += e[i].num_col;
+        for (unsigned c = e[i].start_col; c < e[i].start_col + e[i].num_col && c < 64; c++) {
+            claimed |= (uint64_t)1 << c;
+        }
     }
-    printf("\n%u context(s), %u column(s) claimed of 8\n", a.num_element, cols_used);   /* 8 = this part's columns */
+    unsigned cols_used = (unsigned)__builtin_popcountll(claimed);
+    if (array_cols) {
+        printf("\n%u context(s), %u distinct column(s) claimed of %u\n", a.num_element, cols_used, array_cols);
+    } else {
+        printf("\n%u context(s), %u distinct column(s) claimed\n", a.num_element, cols_used);
+    }
 
     close(fd);
     free(e);

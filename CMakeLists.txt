@@ -3212,8 +3212,14 @@ if(ONEBIT_NPU)
     # engine#3759: which columns each hardware context holds, and whether it was migrated or preempted -- the driver's own
     # answer to "spatial or time-shared" (DRM_IOCTL_AMDXDNA_GET_ARRAY / HW_CONTEXT_ALL). Needs only the kernel uapi header,
     # not the runtime. A tool, not a ctest row: it lists live contexts, so it is run beside serving clients, as root.
-    include(CheckIncludeFile)
-    check_include_file("drm/amdxdna_accel.h" ONEBIT_HAVE_AMDXDNA_UAPI)
+    # The header alone is not enough: GET_ARRAY / HW_CONTEXT_ALL / hwctx_entry came after amdxdna_accel.h itself, so an
+    # older linux-libc-dev would pass an include check and then fail to compile (review cl-air); probe the symbols.
+    include(CheckSourceCompiles)
+    check_source_compiles(C "
+#include <sys/ioctl.h>
+#include <drm/amdxdna_accel.h>
+int main(void) { struct amdxdna_drm_hwctx_entry e; struct amdxdna_drm_query_aie_metadata m; (void)e; (void)m;
+  return DRM_AMDXDNA_HW_CONTEXT_ALL + (int)DRM_IOCTL_AMDXDNA_GET_ARRAY + DRM_AMDXDNA_QUERY_AIE_METADATA; }" ONEBIT_HAVE_AMDXDNA_UAPI)
     if(ONEBIT_HAVE_AMDXDNA_UAPI)
         add_executable(npuctx tools/npuctx.c)
     endif()

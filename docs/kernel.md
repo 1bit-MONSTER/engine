@@ -267,7 +267,14 @@ quietly. Adding the next CVE is a row of data plus its self-test cases.
 
 The evidence, strongest first: a source tree on the image (`/usr/src/linux-<release>`, `/lib/modules/<release>/build`)
 where the named function must itself carry the fix, else the version floor for the kernel's own line.
-A pre-release at a floor is **not** fixed: the fix lands in the release, not in the rc before it.
+A pre-release at a bare or patch floor is **not** fixed: the fix lands in the release, not in the rc before it.
+An `rc` floor decides on the rc number alone — the patch number of a pre-release is 0 by construction —
+and it is the last rc we verified (`7.4=rc4`: `release=` in `config/kernel.config`, whose compiled
+`scsi_cdl_enable` was read on the appliance), not the advisory's earliest. A `-1bit` version string cannot
+prove which tree a kernel was cut from, so an earlier rc of the line fails closed and proves itself with a
+source tree instead. Anything the table cannot read — a malformed floor token (including `<line>=` with
+nothing after it, which is a typo for `<line>=<patch>`, never a bare line), a source verdict that is not
+`yes`/`no`/`absent` — is unknown and fails, never "no evidence, so the version decides".
 
 The two directions differ on purpose. A line **newer** than every floor in the table carries the fix and
 **passes** — the fix is in mainline, so 7.5 and 8.0 pass on the version without a table edit, and a bump
@@ -277,13 +284,13 @@ advisory that lists 6.6/6.12/... is silent about 5.10 and silence is not a fix. 
 boundary — a newer line needs nothing, and a hand-built tree cut from a branch without the fix commit
 still fails on the source predicate, which outranks the version either way.
 
-- **CVE-2026-98432** (remote `ip_options` UAF): fixed in 5.10.272 / 5.15.223 / 6.1.190 / 6.6.159 /
-  6.12.113 / 6.18.56 / 7.2.10 / 7.3 / 7.4-rc1 — frees `ireq_opt` with `kfree_rcu` in
-  `tcp_v4_reqsk_destructor`.
+- **CVE-2026-98432** (remote `ip_options` UAF): the advisory's floors are 5.10.272 / 5.15.223 / 6.1.190 /
+  6.6.159 / 6.12.113 / 6.18.56 / 7.2.10 / 7.3 / 7.4-rc1, and this table gates on the last of those as
+  `7.4=rc4` — frees `ireq_opt` with `kfree_rcu` in `tcp_v4_reqsk_destructor`.
 - **CVE-2026-98232, "USB2Shell"**: `scsi_cdl_enable()` trusts the MODE SENSE length fields a USB
   storage device returns and writes past a 64-byte stack buffer during **automatic scan**, before any
   login or mount, so a reachable port is enough (CVSS 8.4). Fixed by `3d676e458fe0` in 6.6.158 /
-  6.12.112 / 6.18.54 / 7.2.8 / 7.3 / 7.4-rc1. The appliance default stands as shipped:
+  6.12.112 / 6.18.54 / 7.2.8 / 7.3 / 7.4-rc1 (gated at `7.4=rc4`). The appliance default stands as shipped:
   `CONFIG_USB_STORAGE=y`, because the live medium is a USB stick, so a `modprobe.d` blacklist is inert
   (built-in) and `usbcore.authorized_default=0` would cut the boot medium, USB keyboards and USB
   network. The kernel fix is the mitigation; the table row is what keeps the next pin from going

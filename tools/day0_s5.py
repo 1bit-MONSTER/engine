@@ -20,7 +20,10 @@ is missing. It prepares, in the working trees, what "in the next RC" needs for a
   1. models/pins.json: the HF repo pinned at a commit, with ONLY the files we take (tools/pin_watch.py's entry)
   2. the Lemonade fork's catalogue entry (src/cpp/resources/server_models.json): <Name> -> {checkpoint repo:file,
      recipe onebit, labels, size in decimal GB from the pinned file, suggested}
-  3. the sweet spot (tools/model_sweet_spots.py --build), only from a measured ladder board (S4)
+  3. `suggested`: false until S4 measured the sweet spot (orchestrator 2026-12-04): with a ladder board, the pick of
+     tools/model_sweet_spots.py --build (into a temporary file - registry/model-sweet-spots.json holds ONE model and
+     is not overwritten here) must match the entry's variant at >= 95 % same-top-1; a re-run with the board flips an
+     existing -1bit entry. Names are <Model>-1bit, and Lemonade's own entries are never touched (Lemonade leads).
   4. the Loom route is NOT written here: it lands after the model passed the gate (engine#3158); with a gate log that
      says PASS, the route PR is printed as the next step
   5. checks: its own invariants + tools/loom_cards.py --check + tools/model_sweet_spots.py --check
@@ -104,7 +107,21 @@ def resolve(entry, gguf=None, variant=None):
     return variant, hit
 
 
+def measured_ok(sweet, variant):
+    """-> (ok, why): a family of the built sweet-spot document picked this variant at or above its bar."""
+    for fam in sweet.get("families", []):
+        p = fam.get("pick") or {}
+        if fam.get("status") == "picked" and variant and variant in p.get("label", "") \
+                and p.get("top1", 0) >= sweet.get("bar", 95.0):
+            return True, "%s picked %s at %.3f %% same-top-1" % (fam["family"], p["label"], p["top1"])
+    picks = ", ".join("%s=%s" % (f["family"], (f.get("pick") or f.get("best") or {}).get("label")) for f in sweet.get("families", []))
+    return False, "no picked family matches %r at the bar (%s)" % (variant, picks or "no families")
+
+
 def plan_catalogue(cat, name, repo, gguf, labels, size_bytes, mmproj=None):
+    if not name.endswith("-1bit"):
+        raise Refuse("a day-0 catalogue name is <Model>-1bit (orchestrator 2026-12-04): %r; Lemonade's own entries are "
+                     "never written by S5" % name)
     if name in cat:
         raise Refuse("the fork catalogue already has %r" % name)
     bad = [l for l in labels if l not in LABELS]
@@ -115,7 +132,7 @@ def plan_catalogue(cat, name, repo, gguf, labels, size_bytes, mmproj=None):
     e = {"checkpoint": "%s:%s" % (repo, gguf)}
     if mmproj:
         e["mmproj"] = mmproj
-    e.update({"recipe": "onebit", "labels": labels, "size": gb(size_bytes), "suggested": True})
+    e.update({"recipe": "onebit", "labels": labels, "size": gb(size_bytes), "suggested": False})
     return e
 
 
@@ -144,13 +161,31 @@ def run(a):
     # `size` counts the projector too: upstream's own Qwen4-35B-A3B-GGUF entry (UD-Q4_K_XL + mmproj-F16) says 37.1 =
     # its two shards (36.2) + mmproj-F16 (0.90)
     sized = model_files + ([a.mmproj] if a.mmproj else [])
-    new_cat = plan_catalogue(cat, a.name, a.repo, ck, labels, sum(entry["files"][f]["size"] for f in sized), a.mmproj)
+    sweet = None
+    if a.sweet_json:
+        sweet = json.load(open(a.sweet_json))
+    elif a.board:
+        tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False).name
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "model_sweet_spots.py"), "--build", a.board,
+                            "--model", a.repo, "--out", tmp], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Refuse("model_sweet_spots --build %s failed: %s" % (a.board, (r.stderr or r.stdout).strip()[-300:]))
+        sweet = json.load(open(tmp))
+    flip, why = measured_ok(sweet, ck) if sweet else (False, "no ladder board (S4 pending)")
+    existing = cat.get(a.name)
+    if existing is not None:
+        if not (a.name.endswith("-1bit") and existing.get("recipe") == "onebit"
+                and existing.get("checkpoint") == "%s:%s" % (a.repo, ck)):
+            raise Refuse("the fork catalogue already has %r, and it is not this -1bit entry" % a.name)
+        if not sweet:
+            raise Refuse("%r exists; a re-run only flips `suggested` and needs a ladder board" % a.name)
+        new_cat = dict(existing, suggested=flip)
+    else:
+        new_cat = plan_catalogue(cat, a.name, a.repo, ck, labels, sum(entry["files"][f]["size"] for f in sized), a.mmproj)
+        new_cat["suggested"] = flip
     print("1 pin      %s @ %s: %s" % (a.repo, new_pin["commit"][:12], ", ".join(take)))
     print("2 catalogue %s = %s" % (a.name, json.dumps(new_cat)))
-    if a.board:
-        print("3 sweet spot: tools/model_sweet_spots.py --build %s --model %s" % (a.board, a.repo))
-    else:
-        print("3 sweet spot: no ladder board (S4 pending) - the registry keeps sweet-spot-unmeasured for %s" % a.repo)
+    print("3 suggested=%s: %s" % ("true" if flip else "false", why))
     if a.route_gate:
         txt = open(a.route_gate).read()
         if "PASS" in txt and "FAIL" not in txt:
@@ -170,9 +205,6 @@ def run(a):
     open(cat_path, "w").write(dump(cat, 4))
     print("wrote %s and %s" % (pins_path, cat_path))
     rc = 0
-    if a.board:
-        rc |= subprocess.call([sys.executable, "-I", os.path.join(ROOT, "tools", "model_sweet_spots.py"),
-                               "--build", a.board, "--model", a.repo])
     checks = [[sys.executable, "-I", os.path.join(ROOT, "tools", "loom_cards.py"), "--check"],
               [sys.executable, "-I", os.path.join(ROOT, "tools", "model_sweet_spots.py"), "--check"]]
     checks += [c.split() for c in (a.extra_check or [])]
@@ -225,6 +257,7 @@ def self_test():
         check("catalogue entry written", c.get("Model-1bit", {}).get("checkpoint") == "q/Model-GGUF:M-Q4.gguf")
         check("size is decimal GB, 3 significant figures", c.get("Model-1bit", {}).get("size") == 21.2)
         check("recipe onebit + labels", c.get("Model-1bit", {}).get("recipe") == "onebit" and c["Model-1bit"]["labels"] == ["chat", "reasoning"])
+        check("suggested is false before S4", c.get("Model-1bit", {}).get("suggested") is False)
         check("existing catalogue entries kept", "Old-1bit" in c)
         check("pin takes ONLY the named file", list(p.get("q/Model-GGUF", {}).get("files", {})) == ["M-Q4.gguf"])
         check("pin commit + used_for", p["q/Model-GGUF"]["commit"] == "2" * 40 and "Model-1bit" in p["q/Model-GGUF"]["used_for"][0])
@@ -238,7 +271,7 @@ def self_test():
             except Refuse:
                 pass
         try:
-            go(); fails.append("refuses a name already in the catalogue")
+            go(); fails.append("refuses a re-run of an existing entry without a board")
         except Refuse:
             pass
         try:
@@ -257,6 +290,21 @@ def self_test():
         check("variant: both shards + the projector pinned, not K_S / MTP / BF16",
               {"UD-Q4_K_XL/M-UD-Q4_K_XL-00001-of-00002.gguf", "UD-Q4_K_XL/M-UD-Q4_K_XL-00002-of-00002.gguf",
                "mmproj-F16.gguf"} <= fl and not any(("K_S" in f) or ("mtp-" in f) or ("BF16" in f) for f in fl))
+        sj = os.path.join(t, "sweet.json")
+        json.dump({"bar": 95.0, "families": [{"family": "unsloth:ud", "status": "picked", "pick": {"label": "UD-Q4_K_XL", "top1": 96.1}}]}, open(sj, "w"))
+        run(ap().parse_args(["q/Model-GGUF", "--variant", "UD-Q4_K_XL", "--name", "V-1bit", "--labels", "chat", "--fork", fork,
+                             "--pins", pf, "--pin-json", fj, "--sweet-json", sj, "--write"]))
+        v = json.load(open(os.path.join(fork, CATALOGUE)))["V-1bit"]
+        check("S4 pick >= 95 % flips an existing -1bit entry to suggested, keeping its fields", v["suggested"] is True and v["mmproj"] == "mmproj-F16.gguf")
+        json.dump({"bar": 95.0, "families": [{"family": "unsloth:ud", "status": "picked", "pick": {"label": "UD-Q5_K_M", "top1": 97.0}}]}, open(sj, "w"))
+        run(ap().parse_args(["q/Model-GGUF", "--variant", "UD-Q4_K_XL", "--name", "V-1bit", "--labels", "chat", "--fork", fork,
+                             "--pins", pf, "--pin-json", fj, "--sweet-json", sj, "--write"]))
+        check("a pick of ANOTHER variant leaves it unsuggested", json.load(open(os.path.join(fork, CATALOGUE)))["V-1bit"]["suggested"] is False)
+        try:
+            run(ap().parse_args(["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "Model-GGUF", "--labels", "chat", "--fork", fork,
+                                 "--pins", pf, "--pin-json", fj])); fails.append("refuses a name that is not -1bit")
+        except Refuse:
+            pass
         before_c, before_p = open(os.path.join(fork, CATALOGUE)).read(), open(pf).read()
         try:
             run(ap().parse_args(["q/Model-GGUF", "--gguf", "UD-Q4_K_S/M-UD-Q4_K_S-00001-of-00001.gguf", "--name", "F-1bit",
@@ -282,7 +330,7 @@ def self_test():
         sys.stdout = so
     for f in fails:
         print("FAIL:", f)
-    print("day0_s5 self-test: %d checks, %d failed" % (20, len(fails)))
+    print("day0_s5 self-test: %d checks, %d failed" % (24, len(fails)))
     return 1 if fails else 0
 
 
@@ -298,6 +346,7 @@ def ap():
     p.add_argument("--extra", nargs="*")
     p.add_argument("--used-for")
     p.add_argument("--board")
+    p.add_argument("--sweet-json", help=argparse.SUPPRESS)   # a built model_sweet_spots document (self-test)
     p.add_argument("--route-gate")
     p.add_argument("--pin-json", help="a saved tools/pin_watch.py --pin output (offline)")
     p.add_argument("--pins", help="models/pins.json (default: the tree's)")

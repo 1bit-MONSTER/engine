@@ -26,7 +26,7 @@
 # configure_kernel.sh not found" -- a message that reads like a missing kernel header and is not. Staging here copies
 # the tool, so the tree builds first time.
 #
-# The series order is not numeric: 0001 0002 0004 0005 0003 0008 0009 is the set that reproduces the driver the
+# The series order is not numeric: 0001 0002 0004 0005 0003 0009 is the set that reproduces the driver the
 # boards run (third_party/patches/amdxdna/README.md, fingerprint table). 0014 (--temporal-only) is carried but not
 # installed by default; it changes the srcversion, so a build with it will not match a board running the plain series.
 set -uo pipefail
@@ -34,9 +34,9 @@ set -uo pipefail
 E=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 XDNA=$E/third_party/xdna-driver
 PATCHES=$E/third_party/patches/amdxdna
-SERIES="0001 0002 0004 0005 0003 0008 0009"
+SERIES="0001 0002 0004 0005 0003 0009"   # 0008 is upstream since d11056b (pin 5b5686e1)
 KVER=""; HEADERS=""; OUT=""; MOK=""; T14=0; DRY=0
-MODULE_VER_STR='2.21.0_20261104,526c6081974ea4f0f7dd22329186c5d6adb8fad5'
+MODULE_VER_STR='2.21.0_20261204,5b5686e1a55a7d63f3d75b0382af7ea18225fae8'
 
 usage() { sed -n '18,30p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 say() { echo "$(date -u +%FT%TZ) $*"; }

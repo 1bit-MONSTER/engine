@@ -7,7 +7,7 @@ picks it up.
 
 aie2_hwctx_restart() fails only when firmware refuses one of its four
 messages, which cannot be arranged from user space, so what the driver does
-with a context whose restart failed (engine#1750, patches 0010 and 0013)
+with a context whose restart failed (engine#1750; was patches 0010 and 0013, upstream since 0c697fc in the 5b5686e1 pin)
 could not be measured on the array. Two module parameters make the next
 restarts fail on purpose:
 
@@ -23,7 +23,7 @@ Each injected failure logs "TEST ONLY: injecting a restart failure for
 failed restart. Applies on top of 0001-0013.
 ---
 diff --git a/drivers/accel/amdxdna/aie2_ctx.c b/drivers/accel/amdxdna/aie2_ctx.c
-index 100a07d..55d99a7 100644
+index 386ff16..d405443 100644
 --- a/drivers/accel/amdxdna/aie2_ctx.c
 +++ b/drivers/accel/amdxdna/aie2_ctx.c
 @@ -34,6 +34,36 @@ uint tdr_timeout_ms = 2000;
@@ -63,7 +63,7 @@ index 100a07d..55d99a7 100644
  struct aie2_ctx_health {
  	struct amdxdna_ctx_health header;
  	u32 txn_op_idx;
-@@ -174,6 +204,12 @@ int aie2_hwctx_restart(struct amdxdna_dev *xdna, struct amdxdna_hwctx *hwctx)
+@@ -172,6 +202,12 @@ int aie2_hwctx_restart(struct amdxdna_dev *xdna, struct amdxdna_hwctx *hwctx)
  		goto out;
  	}
  
@@ -76,7 +76,7 @@ index 100a07d..55d99a7 100644
  	ret = aie2_create_context(xdna->dev_handle, hwctx);
  	if (ret) {
  		XDNA_ERR(xdna, "Create hwctx failed, ret %d", ret);
-@@ -183,6 +219,8 @@ int aie2_hwctx_restart(struct amdxdna_dev *xdna, struct amdxdna_hwctx *hwctx)
+@@ -181,6 +217,8 @@ int aie2_hwctx_restart(struct amdxdna_dev *xdna, struct amdxdna_hwctx *hwctx)
  	ret = aie2_map_host_buf(xdna->dev_handle, hwctx->fw_ctx_id,
  				amdxdna_obj_dma_addr(heap),
  				heap->mem.size);
@@ -84,4 +84,4 @@ index 100a07d..55d99a7 100644
 +		ret = -EIO;
  	if (ret) {
  		XDNA_ERR(xdna, "Map host buf failed, ret %d", ret);
- 		goto out;
+ 		goto destroy;

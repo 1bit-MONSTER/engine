@@ -86,9 +86,9 @@ case $families in *[!a-z,]*|'') echo "bad --families: $families" >&2; exit 2 ;; 
 # what the fleet runs (c26's amdxdna.ko is reproducible from exactly this set); 0006-0007 are carried
 # and owner-gated, so no package applies them on a user's machine either.
 DRV_VER=0.18.0
-DRV_PIN=526c6081974ea4f0f7dd22329186c5d6adb8fad5
+DRV_PIN=5b5686e1a55a7d63f3d75b0382af7ea18225fae8
 DRV_SERIES="0001 0002 0004 0005 0003"
-DRV_VER_STR="2.21.0_20261104,$DRV_PIN"
+DRV_VER_STR="2.21.0_20261204,$DRV_PIN"
 EC_VER=0.1
 CFG_VER=1
 MAINT='bong-water-water-bong <bong-water-water-bong@1bit.gg>'

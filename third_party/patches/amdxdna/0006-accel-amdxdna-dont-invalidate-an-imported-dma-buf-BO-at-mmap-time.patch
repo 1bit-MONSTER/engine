@@ -30,13 +30,17 @@ runtime proof is the owner's run. Compile-proven here: pin + 0001..0005 + this +
 to srcversion 336751493A77C50DE0B50F7, rc 0, no warnings.
 
 Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github.com>
+
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
 ---
- drivers/accel/amdxdna/amdxdna_gem.c | 41 +++++++++--------------------------
+ drivers/accel/amdxdna/amdxdna_gem.c | 41 +++++++----------------------
  1 file changed, 10 insertions(+), 31 deletions(-)
 
+diff --git a/drivers/accel/amdxdna/amdxdna_gem.c b/drivers/accel/amdxdna/amdxdna_gem.c
+index 07f08b2..2a88cda 100644
 --- a/drivers/accel/amdxdna/amdxdna_gem.c
 +++ b/drivers/accel/amdxdna/amdxdna_gem.c
-@@ -496,36 +496,6 @@
+@@ -577,36 +577,6 @@ static void amdxdna_gem_dev_obj_free(struct drm_gem_object *gobj)
  	amdxdna_gem_destroy_obj(abo);
  }
  
@@ -73,7 +77,7 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
  static int amdxdna_insert_pages(struct amdxdna_gem_obj *abo,
  				struct vm_area_struct *vma)
  {
-@@ -549,7 +519,16 @@
+@@ -630,7 +600,16 @@ static int amdxdna_insert_pages(struct amdxdna_gem_obj *abo,
  			return ret;
  		}
  
@@ -90,4 +94,4 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
 +		 */
  
  		/* Drop the reference drm_gem_mmap_obj() acquired.*/
- 		drm_gem_object_put(to_gobj(abo));
+ 		amdxdna_gem_put_obj(abo);

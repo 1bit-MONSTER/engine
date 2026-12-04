@@ -17,42 +17,20 @@ Same provenance and the same status as the previous patch: rebased onto this dir
 installed, owner-gated (#812), compile-proven (srcversion 336751493A77C50DE0B50F7).
 
 Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github.com>
----
- drivers/accel/amdxdna/amdxdna_drm.c |  6 +++---
- drivers/accel/amdxdna/amdxdna_gem.c | 14 +++++++++++---
- 2 files changed, 13 insertions(+), 7 deletions(-)
 
---- a/drivers/accel/amdxdna/amdxdna_gem.c
-+++ b/drivers/accel/amdxdna/amdxdna_gem.c
-@@ -317,10 +317,19 @@
- 		 client && amdxdna_client_has_pending_jobs(client));
- 
- 	down_write(&xdna->notifier_lock);
--	if (client && !abo->dying && list_empty(&abo->node))
--		list_add_tail(&abo->node, &client->bo_invalid_list);
--	abo->mem.map_invalid = true;
--	mapp->invalid = true;
-+	/*
-+	 * An imported BO's population and migration belong to its exporter: any real invalidation of that range
-+	 * (typically the exporter calling unmap_mapping_range() while it evicts or migrates) would put the BO back on
-+	 * client->bo_invalid_list, and the next submit of the process would fail -EFAULT for every job, not just for
-+	 * the one touching the range. The sequence update and the unmap cleanup below stay: readers waiting in
-+	 * mmu_interval_read_retry() must make progress, and the notifier must be unregistered on unmap.
-+	 */
-+	if (!is_import_bo(abo)) {
-+		if (client && !abo->dying && list_empty(&abo->node))
-+			list_add_tail(&abo->node, &client->bo_invalid_list);
-+		abo->mem.map_invalid = true;
-+		mapp->invalid = true;
-+	}
- 	mmu_interval_set_seq(&mapp->notifier, cur_seq);
- 	if (range->event == MMU_NOTIFY_UNMAP && !mapp->unmapped) {
- 		queue_work(xdna->notifier_wq, &mapp->hmm_unreg_work);
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
+---
+ drivers/accel/amdxdna/amdxdna_drm.c | 7 +++----
+ drivers/accel/amdxdna/amdxdna_gem.c | 9 ++++++++-
+ 2 files changed, 11 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/accel/amdxdna/amdxdna_drm.c b/drivers/accel/amdxdna/amdxdna_drm.c
+index d5fd6a3..1779f27 100644
 --- a/drivers/accel/amdxdna/amdxdna_drm.c
 +++ b/drivers/accel/amdxdna/amdxdna_drm.c
-@@ -166,10 +166,9 @@
- 	list_del(&client->node);
+@@ -170,10 +170,9 @@ static void amdxdna_client_cleanup(struct amdxdna_client *client)
  	amdxdna_hwctx_remove_all(client);
+ 	list_del(&client->node);
  	/*
 -	 * amdxdna_hmm_invalidate() and amdxdna_mark_mapp_invalid() copy
 -	 * abo->client and then hold client->hwctx_srcu while they link the BO
@@ -64,3 +42,23 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
  	 * there was a hardware context left to destroy; a client that closes
  	 * with none (the normal XRT exit order destroys them by ioctl first)
  	 * got no grace period at all, so a reader that copied the pointer
+diff --git a/drivers/accel/amdxdna/amdxdna_gem.c b/drivers/accel/amdxdna/amdxdna_gem.c
+index 2a88cda..9859dc6 100644
+--- a/drivers/accel/amdxdna/amdxdna_gem.c
++++ b/drivers/accel/amdxdna/amdxdna_gem.c
+@@ -352,7 +352,14 @@ static bool amdxdna_hmm_invalidate(struct mmu_interval_notifier *mni,
+ 			mapp->unmapped = true;
+ 			queue_work(xdna->notifier_wq, &abo->hmm_unreg_work);
+ 		}
+-	} else {
++	} else if (!is_import_bo(abo)) {
++		/*
++		 * An imported BO's population and migration belong to its exporter: any real invalidation of that range
++		 * (typically the exporter calling unmap_mapping_range() while it evicts or migrates) would put the BO back on
++		 * client->bo_invalid_list, and the next submit of the process would fail -EFAULT for every job, not just for
++		 * the one touching the range. The sequence update below stays: readers waiting in mmu_interval_read_retry()
++		 * must make progress. (An unmap is handled above for every BO.)
++		 */
+ 		if (client && !abo->dying && list_empty(&abo->node))
+ 			list_add_tail(&abo->node, &client->bo_invalid_list);
+ 		abo->mem.map_invalid = true;

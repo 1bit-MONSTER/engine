@@ -123,6 +123,8 @@ static int aie2_config_cu(struct amdxdna_hwctx *hwctx, void *cb)
     fw_configured = true;
     return 0;
 }
+// xdna-driver 5b5686e1: a successful restart re-attaches the context's debug BO; the checks never attach one
+static void aie2_hwctx_resume_debug_bo(struct amdxdna_hwctx *hwctx) { (void)hwctx; }
 static void aie2_job_run(struct amdxdna_sched_job *job)
 {
     if (!job->hwctx->priv->mbox_chann) { job->state = FAILED; job->err = -ENODEV; return; }

@@ -392,7 +392,9 @@ SUDO=""; [ "$(id -u)" = 0 ] || { sudo -n true 2>/dev/null && SUDO="sudo -n"; }
 # <a shell> <a script> gpu|npu|both ... (measured: matching the name "box-hold" took a copy named box-hold-reap's
 # waiters for leftovers and killed them)
 is_boxhold() {   # <pid>
-    tr '\0' '\n' < "/proc/$1/cmdline" 2> /dev/null | awk 'NR == 1 { sh = ($0 ~ /(^|\/)(ba|da)?sh$/) } NR == 2 { scr = ($0 !~ /^-/) }
+    # 2> before <: a process that exits between the scan and this read makes the < fail, and dash reports a failed
+    # redirection BEFORE a later 2> applies (every waiter's log filled with "cannot open /proc/N/cmdline")
+    tr '\0' '\n' 2> /dev/null < "/proc/$1/cmdline" | awk 'NR == 1 { sh = ($0 ~ /(^|\/)(ba|da)?sh$/) } NR == 2 { scr = ($0 !~ /^-/) }
         NR == 3 { dev = ($0 == "gpu" || $0 == "npu" || $0 == "both") } END { exit !(sh && scr && dev) }'
 }
 leftovers() {   # [gpu] [npu]: the lock files to look at (default both); one find over the fd links, then an inode check

@@ -2714,7 +2714,19 @@ int serve_models(const Options& o) {
         res.set_content(log.recent(since, limit).dump(), "application/json");
     });
     srv.Get("/metrics", [&](const httplib::Request&, httplib::Response& r) {
-        r.set_content(metrics.render(lifecycle) + log.render(), "text/plain; version=0.0.4; charset=utf-8");
+        // engine#3743: then each backend's loom-serve series (its draft counters among them), which the child's own
+        // /metrics carries one hop down (route_log.h backend_loom_series); only once every backend is up and its port known
+        std::vector<std::pair<std::string, std::string>> bodies;
+        if (ready)
+            for (const auto& b : backends) {
+                if (b.port <= 0) continue;
+                httplib::Client c("127.0.0.1", b.port);
+                c.set_connection_timeout(1);
+                c.set_read_timeout(3);
+                if (auto br = c.Get("/metrics"); br && br->status == 200) bodies.emplace_back(b.row.alias, br->body);
+            }
+        r.set_content(metrics.render(lifecycle) + log.render() + onebit::backend_loom_series(bodies),
+                      "text/plain; version=0.0.4; charset=utf-8");
     });
     auto post = [&](const httplib::Request& q, httplib::Response& r) {
         if (!ready) {

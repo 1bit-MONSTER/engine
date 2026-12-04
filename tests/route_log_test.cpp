@@ -102,6 +102,72 @@ int main() {
         check("a pinned decision has no state field", !j.contains("state") && !j.contains("state_len"));
     }
 
+    {   // engine#3743: the --laya-models /metrics carries each backend's loom-serve series (draft counters included)
+        using onebit::backend_loom_series;
+        // what a `1bit serve` child on the loom route answers: its own onebit_* series, then loom-serve's (hrx-system
+        // e2c41a72 loom/src/loom/serve/server/http/metrics.c:118-149 shapes)
+        const std::string loom_child =
+            "# HELP onebit_up 1 while this 1bit serve runs; device names the route\n# TYPE onebit_up gauge\n"
+            "onebit_up{device=\"loom\"} 1\n"
+            "# HELP loom_serve_model_observation_total Source-defined cumulative work within this incarnation; unit "
+            "identifies the value scale.\n"
+            "# TYPE loom_serve_model_observation_total counter\n"
+            "loom_serve_model_observation_total{model=\"Qwen/Qwen3.5-4B\",kind=\"text\",incarnation=\"1\",topic=\"text\","
+            "schema=\"1\",field=\"draft_proposed_tokens\",unit=\"tokens\"} 300\n"
+            "loom_serve_model_observation_total{model=\"Qwen/Qwen3.5-4B\",kind=\"text\",incarnation=\"1\",topic=\"text\","
+            "schema=\"1\",field=\"draft_accepted_inputs\",unit=\"tokens\"} 210\n"
+            "# HELP loom_serve_requests_total Requests.\r\n# TYPE loom_serve_requests_total counter\r\n"
+            "loom_serve_requests_total 2\r\n";
+        const std::string llama_child =
+            "# HELP onebit_up x\n# TYPE onebit_up gauge\nonebit_up{device=\"hrx\"} 1\n"
+            "# HELP llamacpp:prompt_tokens_total x\n# TYPE llamacpp:prompt_tokens_total counter\nllamacpp:prompt_tokens_total 9\n";
+        const std::string out = backend_loom_series({{"qwen-small", loom_child}, {"coder", llama_child}});
+        check("the draft counters come through, tagged with the backend",
+              out.find("loom_serve_model_observation_total{backend=\"qwen-small\",model=\"Qwen/Qwen3.5-4B\"") != std::string::npos &&
+              out.find("field=\"draft_proposed_tokens\",unit=\"tokens\"} 300\n") != std::string::npos &&
+              out.find("field=\"draft_accepted_inputs\",unit=\"tokens\"} 210\n") != std::string::npos);
+        check("a label-less sample gets a label set of its own (CR stripped)",
+              out.find("loom_serve_requests_total{backend=\"qwen-small\"} 2\n") != std::string::npos &&
+              out.find('\r') == std::string::npos);
+        check("the children's own onebit_* and llama-server series are left out",
+              out.find("onebit_up") == std::string::npos && out.find("llamacpp:") == std::string::npos);
+        check("a llama-server-only body contributes nothing",
+              backend_loom_series({{"coder", llama_child}}).empty() && backend_loom_series({}).empty());
+
+        // two loom backends serving the same model id: one family group, HELP/TYPE once, two distinct samples
+        const std::string two = backend_loom_series({{"a", loom_child}, {"b", loom_child}});
+        auto count = [&](const std::string& needle) {
+            size_t n = 0;
+            for (size_t at = two.find(needle); at != std::string::npos; at = two.find(needle, at + 1)) ++n;
+            return n;
+        };
+        check("HELP and TYPE once per family across backends",
+              count("# HELP loom_serve_model_observation_total") == 1 && count("# TYPE loom_serve_model_observation_total") == 1);
+        check("both backends' samples, kept apart by the backend label",
+              count("draft_accepted_inputs") == 2 && count("{backend=\"a\"") == 3 && count("{backend=\"b\"") == 3);
+        const size_t type_at = two.find("# TYPE loom_serve_model_observation_total");
+        const size_t next_family = two.find("# HELP loom_serve_requests_total");
+        check("a family's lines stay in one group (both backends' samples before the next family)",
+              type_at < next_family && two.rfind("loom_serve_model_observation_total{", next_family) > type_at &&
+              two.find("loom_serve_model_observation_total{", next_family) == std::string::npos);
+        // the loom-benchmark parser (bench_common.draft_counters) keys on field="..." and reads the last token
+        check("the bench's draft_counters() parse still finds both counters",
+              [&] {
+                  bool p = false, a = false;
+                  size_t at = 0;
+                  while (at < out.size()) {
+                      size_t e = out.find('\n', at);
+                      const std::string l = out.substr(at, e - at);
+                      at = e + 1;
+                      const std::string v = l.substr(l.rfind(' ') + 1);
+                      if (l.find("field=\"draft_proposed_tokens\"") != std::string::npos) p = v == "300";
+                      if (l.find("field=\"draft_accepted_inputs\"") != std::string::npos) a = v == "210";
+                  }
+                  return p && a;
+              }());
+        check("a quote in a backend alias is escaped", backend_loom_series({{"q\"x", loom_child}}).find("backend=\"q\\\"x\"") != std::string::npos);
+    }
+
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

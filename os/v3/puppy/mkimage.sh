@@ -138,8 +138,10 @@ datauuid=${ONEBIT_STICK_DATA_UUID:-$(python3 -c 'import uuid; print(uuid.uuid4()
 # copies the SFS set to RAM), down from 45.6 / 51.6 s; the stick and the NVMe are found exactly as before.
 # engine#3287 (the c35 installer's reboot froze the AI MAX+ 395 and left no log): `printk.always_kmsg_dump=1` makes every
 # reboot and power-off leave its kernel log tail in the board's EFI pstore, written by kernel_restart() AFTER
-# "reboot: Restarting system", so the record survives a power-cycle. efi_pstore is loaded on this board (registered at
-# 4.2 s) but without the parameter it records only oopses and panics, and the frozen boot left nothing. With it, the next
+# "reboot: Restarting system", so the record survives a power-cycle. efi_pstore is a MODULE on the 7.4.0-rc4-1bit kernel
+# (CONFIG_EFI_VARS_PSTORE=m) with no autoload this image runs, so /etc/init.d/03onboard-efivars loads it (4 Dec: the
+# 19:44Z hang left no record because it was not loaded); without the parameter it records only oopses and panics, and
+# the frozen boot left nothing. With it, the next
 # boot's 1bit-logs files the record as pstore/ in the boot directory (and clears it, so NVRAM never fills): a record
 # that ends in "Restarting system" means the kernel finished and the hang is in the firmware; no record means the
 # shutdown never reached the kernel's reset.

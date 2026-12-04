@@ -1559,6 +1559,23 @@ python_venv_verdict() {
     esac
 }
 
+# efi_pstore_verdict <EFI booted 0|1> <the /sys/fs/pstore line of /proc/mounts, or empty> <pstore's registered backend>:
+# a hang must be able to leave a crash record (owner, 4 Dec: "the OS better get logs installed"). That needs pstore
+# MOUNTED and its backend the EFI one: 03onboard-efivars loads efi_pstore (a module on 7.4.0-rc4-1bit, with no autoload
+# this image runs), 1bit-logs mounts /sys/fs/pstore, and /sys/module/pstore/parameters/backend reads the name of the
+# backend pstore_register() accepted ("efi_pstore"). An EFI-less boot has no EFI store at all: SKIP, not a pass.
+efi_pstore_verdict() {
+    if [ "${1:-0}" != 1 ]; then
+        printf 'SKIP booted without EFI: there is no EFI pstore to keep a crash record in'
+    elif [ -z "${2:-}" ]; then
+        printf 'FAIL /sys/fs/pstore is not mounted (1bit-logs mounts it once /data is up): a crash or lockup record could not be read back'
+    elif [ "${3:-}" != efi_pstore ]; then
+        printf 'FAIL pstore is mounted but its backend is %s, not efi_pstore: a panic writes nowhere that survives a power-cycle (03onboard-efivars loads efi_pstore)' "${3:-none}"
+    else
+        printf 'PASS pstore is mounted with the efi_pstore backend: a panic, a lockup (61-1bit-lockup-panic.conf) or a reboot leaves its log tail in NVRAM for the next boot'
+    fi
+}
+
 # privileged_groups_verdict <group file> <passwd file>: no user but root may be in a group whose members are root in all
 # but name - disk (raw block devices), kmem (kernel memory), shadow (password hashes), root, sudo, wheel - as a listed
 # member or by primary gid. Puppy's base put its desktop user spot (uid 502) in disk and kmem, which undercuts the
@@ -1817,6 +1834,11 @@ if [ "${1:-}" = --self-test ]; then
     printf 'root:x:0:0::/root:/bin/sh\nspot:x:502:502::/home/spot:/bin/bash\n' > "$_pg/p"
     check PASS "$(privileged_groups_verdict "$_pg/g" "$_pg/p")"                     # the hardened group file
     sed 's/^disk:x:6:root$/disk:x:6:root,spot/' "$_pg/g" > "$_pg/g2"
+    check PASS "$(efi_pstore_verdict 1 'none /sys/fs/pstore pstore rw,nosuid,nodev,noexec,relatime 0 0' efi_pstore)"
+    check FAIL "$(efi_pstore_verdict 1 '' efi_pstore)"                                  # loaded, not mounted
+    check FAIL "$(efi_pstore_verdict 1 'none /sys/fs/pstore pstore rw 0 0' '')"          # mounted, no backend (module not loaded)
+    check FAIL "$(efi_pstore_verdict 1 'none /sys/fs/pstore pstore rw 0 0' ramoops)"     # another backend
+    check SKIP "$(efi_pstore_verdict 0 '' '')"                                           # an EFI-less boot
     check FAIL "$(privileged_groups_verdict "$_pg/g2" "$_pg/p")"                    # Puppy's base: spot in disk
     printf 'root:x:0:0::/root:/bin/sh\neve:x:600:15::/home/eve:/bin/sh\n' > "$_pg/p2"
     check FAIL "$(privileged_groups_verdict "$_pg/g" "$_pg/p2")"                    # kmem as a primary group
@@ -4234,6 +4256,14 @@ if [ -n "$_nd_v" ]; then
     _nd_pre=$(npm prefix -g 2> /dev/null | head -1)
     [ -n "$_nd_pre" ] && [ -d "$_nd_pre" ] && _nd_mnt=$(df -P "$_nd_pre" 2> /dev/null | awk 'NR == 2 {print $6}')
 fi
+_ep_efi=0; [ -d /sys/firmware/efi ] && _ep_efi=1
+EP=$(efi_pstore_verdict "$_ep_efi" "$(grep -m1 ' /sys/fs/pstore pstore ' /proc/mounts 2> /dev/null)" \
+     "$(cat /sys/module/pstore/parameters/backend 2> /dev/null)")
+case "$EP" in
+    PASS*) pass efi-pstore "${EP#PASS }" ;;
+    SKIP*) skip efi-pstore "${EP#SKIP }" ;;
+    *)     fail efi-pstore "${EP#FAIL }" ;;
+esac
 PG=$(privileged_groups_verdict /etc/group /etc/passwd)
 case "$PG" in
     PASS*) pass privileged-groups "${PG#PASS }" ;;

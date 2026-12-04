@@ -32,13 +32,27 @@ if [ ! -d /sys/firmware/efi ]; then
     exit 0   # booted without EFI (or a legacy boot): nothing to mount, and nothing to complain about
 fi
 if grep -q ' /sys/firmware/efi/efivars ' /proc/mounts 2> /dev/null; then
-    exit 0   # already mounted by the firmware path or an earlier script
-fi
-modprobe efivarfs 2> /dev/null || true
-mkdir -p /sys/firmware/efi/efivars
-if mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2> /dev/null; then
-    echo "03onboard-efivars: /sys/firmware/efi/efivars mounted"
+    :   # already mounted by the firmware path or an earlier script (the crash store below still loads)
 else
-    echo "03onboard-efivars: could not mount efivarfs - Secure Boot state and efibootmgr stay unreadable" >&2
+    modprobe efivarfs 2> /dev/null || true
+    mkdir -p /sys/firmware/efi/efivars
+    if mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2> /dev/null; then
+        echo "03onboard-efivars: /sys/firmware/efi/efivars mounted"
+    else
+        echo "03onboard-efivars: could not mount efivarfs - Secure Boot state and efibootmgr stay unreadable" >&2
+    fi
+fi
+# The kernel's crash store (owner, 4 Dec: "the OS better get logs installed"). The 4 Dec 19:44Z hang left the boot log
+# (/data/logs: GPU reset, a second page fault 3 s later, then nothing) but no crash record: 1bit-logs said "pstore: no
+# record from the previous shutdown" because nothing loaded the EFI backend. os/kernel/config-7.4.0-rc4-1bit has
+# CONFIG_PSTORE=y but CONFIG_EFI_VARS_PSTORE=m, and the module's only autoload is a udev `platform:efivars` coldplug
+# this image does not run (modules.alias: `alias platform:efivars efi_pstore`). Loaded here, before 06onboard-logs
+# mounts /sys/fs/pstore, so the mount carries the EFI backend and a panic writes its log tail to NVRAM; the lockup
+# sysctls (/etc/sysctl.d/61-1bit-lockup-panic.conf) turn a soft or hard lockup into such a panic. efi-pstore.ko ships
+# in the zdrv (kernel/drivers/firmware/efi/efi-pstore.ko.xz). release-check's efi-pstore row asserts the result.
+if modprobe efi_pstore 2> /dev/null; then
+    echo "03onboard-efivars: efi_pstore loaded (pstore backend: $(cat /sys/module/pstore/parameters/backend 2> /dev/null || echo unknown))"
+else
+    echo "03onboard-efivars: could not load efi_pstore - a crash or lockup leaves no record in NVRAM" >&2
 fi
 exit 0

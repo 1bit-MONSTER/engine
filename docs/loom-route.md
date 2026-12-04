@@ -123,6 +123,10 @@ by decision rather than as open bugs (the fallback is frozen, GPU direction 2026
   (`--dflash`; acceptance 36-57 % greedy, engine#3764).
 - **Routed experts prefill on the CPU** (engine#3710): there is no HRX NVFP4 `MUL_MAT_ID` for them on this path.
   Prefill runs at tens of tok/s (44 tok/s at 1.9k tokens), so use the Loom route for long prompts.
+- **Attention is on HRX at `-fa 0` only** (engine#3709): under `GGML_HRX_STRICT=1` the decode graph's MUL_MAT and SOFT_MAX
+  are claimed at `-fa 0` (242 of 12,370 nodes off HRX, all of them MUL_MAT_ID/FILL/CPY/GET_ROWS). Inkling cannot use flash
+  attention (its per-head `kq_b` bias), so `-fa 1` still runs the non-FA path, with an f16 mask the sink softmax does not
+  take and a transposed-V CONT: 48 SOFT_MAX + 48 CONT stay on the CPU there (338 off). Serve Inkling on the fallback with `-fa 0`.
 
 ## Card map
 

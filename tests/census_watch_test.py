@@ -1402,6 +1402,23 @@ check("upstream_classes reads EVERY name in a multi-name registration",
 check("upstream_classes on empty text is empty, not an error", cw.upstream_classes("") == set())
 check("upstream_classes on None is empty", cw.upstream_classes(None) == set())
 
+# engine#3742: upstream's converter went modular in 2026-11 -- convert_hf_to_gguf.py holds no `@Model.register`
+# classes any more and `conversion/__init__.py`'s TEXT_MODEL_MAP does. A decorator-only read of the old file therefore
+# names NO class, which classify_uncovered() reports as "upstream does not have it": the label that tells a lane to do
+# nothing about `ErgoForCausalLM`, which upstream maps to `ergo`.
+_modular = '''
+TEXT_MODEL_MAP: dict[str, str] = {
+    "NimbusMindForCausalLM": "nimbus",
+    "ErgoForCausalLM": "ergo",
+}
+'''
+check("upstream_classes reads a modular converter's TEXT_MODEL_MAP",
+      cw.upstream_classes(_modular) == {"NimbusMindForCausalLM", "ErgoForCausalLM"})
+check("…and no class comes from another table in the same file",
+      cw.upstream_classes('MODEL_TYPE_MAP = {"qwen3": "qwen", "llama": "llama"}') == set())
+check("…and one file needs no decorators to answer",
+      cw.upstream_classes('x = 1\n' + _modular) == {"NimbusMindForCausalLM", "ErgoForCausalLM"})
+
 v = cw.classify_uncovered({"NimbusMindForCausalLM", "MicroLlamaForCausalLM"}, up)
 check("a class upstream registers but we lack is pin-behind", v["NimbusMindForCausalLM"] == "pin-behind")
 check("a class nobody registers is upstream-only", v["MicroLlamaForCausalLM"] == "upstream")

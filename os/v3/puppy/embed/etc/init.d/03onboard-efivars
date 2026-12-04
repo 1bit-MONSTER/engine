@@ -48,7 +48,7 @@ fi
 # CONFIG_PSTORE=y but CONFIG_EFI_VARS_PSTORE=m, and the module's only autoload is a udev `platform:efivars` coldplug
 # this image does not run (modules.alias: `alias platform:efivars efi_pstore`). Loaded here, before 06onboard-logs
 # mounts /sys/fs/pstore, so the mount carries the EFI backend and a panic writes its log tail to NVRAM; the lockup
-# sysctls (/etc/sysctl.d/61-1bit-lockup-panic.conf) turn a soft or hard lockup into such a panic. efi-pstore.ko ships
+# sysctls (/etc/sysctl.d/61-1bit-lockup-panic.conf) turn a hard lockup into such a panic (soft lockups log only). efi-pstore.ko ships
 # in the zdrv (kernel/drivers/firmware/efi/efi-pstore.ko.xz). release-check's efi-pstore row asserts the result.
 if modprobe efi_pstore 2> /dev/null; then
     echo "03onboard-efivars: efi_pstore loaded (pstore backend: $(cat /sys/module/pstore/parameters/backend 2> /dev/null || echo unknown))"

@@ -1572,7 +1572,7 @@ efi_pstore_verdict() {
     elif [ "${3:-}" != efi_pstore ]; then
         printf 'FAIL pstore is mounted but its backend is %s, not efi_pstore: a panic writes nowhere that survives a power-cycle (03onboard-efivars loads efi_pstore)' "${3:-none}"
     else
-        printf 'PASS pstore is mounted with the efi_pstore backend: a panic, a lockup (61-1bit-lockup-panic.conf) or a reboot leaves its log tail in NVRAM for the next boot'
+        printf 'PASS pstore is mounted with the efi_pstore backend: a panic, a hard lockup (61-1bit-lockup-panic.conf) or a reboot leaves its log tail in NVRAM for the next boot'
     fi
 }
 

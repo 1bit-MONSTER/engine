@@ -18,7 +18,7 @@
 # 7.4.0-rc4-1bit with no autoload this image runs) is now loaded AFTER that check, so both paths must reach it. The
 # script runs as shipped except that /sys/firmware/efi points at a temp dir (a CI container may have no EFI) and grep,
 # modprobe and mount are recording stubs on PATH. It runs under an absolute /bin/sh: `busybox sh` prefers its own
-# applets (sh, grep, modprobe, mount) over PATH, which would bypass the stubs. Plus the lockup sysctls: both panics on, the NMI watchdog on, and
+# applets (sh, grep, modprobe, mount) over PATH, which would bypass the stubs. Plus the lockup sysctls: a hard lockup panics, a soft lockup logs only, the NMI watchdog on, and
 # kernel.panic = 0 (a panic records and waits; the owner decides reboots).
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,8 +50,8 @@ rm -rf "$T/efi"; rc=$(run 1)   # an EFI-less boot: nothing to do
 [ "$rc" = 0 ] && [ ! -s "$T/calls" ] && ok "no EFI: no mount, no module" || bad "no EFI: calls were $(tr '\n' ';' < "$T/calls")"
 
 val() { awk -F= -v k="$1" '{ gsub(/[ \t]/, "") } $1 == k { print $2 }' "$C"; }
-[ "$(val kernel.softlockup_panic)" = 1 ] && [ "$(val kernel.hardlockup_panic)" = 1 ] && [ "$(val kernel.nmi_watchdog)" = 1 ] &&
-    ok "lockup sysctls: soft + hard lockup panic, NMI watchdog on" || bad "lockup sysctls: $(grep -v '^#' "$C" | tr '\n' ';')"
+[ "$(val kernel.softlockup_panic)" = 0 ] && [ "$(val kernel.hardlockup_panic)" = 1 ] && [ "$(val kernel.nmi_watchdog)" = 1 ] &&
+    ok "lockup sysctls: hard lockup panics, soft lockup logs only, NMI watchdog on" || bad "lockup sysctls: $(grep -v '^#' "$C" | tr '\n' ';')"
 [ "$(val kernel.panic)" = 0 ] && ok "kernel.panic = 0: a panic records and waits (no automatic reboot)" ||
     bad "kernel.panic is '$(val kernel.panic)', not 0"
 

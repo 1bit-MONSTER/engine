@@ -267,7 +267,14 @@ quietly. Adding the next CVE is a row of data plus its self-test cases.
 
 The evidence, strongest first: a source tree on the image (`/usr/src/linux-<release>`, `/lib/modules/<release>/build`)
 where the named function must itself carry the fix, else the version floor for the kernel's own line.
-A pre-release at a bare or patch floor is **not** fixed: the fix lands in the release, not in the rc before it.
+A pre-release at a bare or patch floor is **not** fixed: the fix lands in the release, not in the rc before it,
+and that holds above the floor as well as at it — `6.6.159-rc1` is not accepted against a `6.6=158` floor on the
+strength of `159 > 158`, because the version string says which release it precedes, not which commits the tree
+carries. Only the source predicate accepts a pre-release; the patch number never does.
+The asymmetry with the line's own `rc` floor above is deliberate: there the comparison is rc against rc, which is
+the numbering the line itself publishes, while a `<line>=<patch>` floor names a *release* and a pre-release of it is
+not that release — so on the patch branch every `-rc` fails closed and only the source predicate or the release
+itself settles it.
 An `rc` floor decides on the rc number alone — the patch number of a pre-release is 0 by construction —
 and it is the last rc we verified (`7.4=rc4`: `release=` in `config/kernel.config`, whose compiled
 `scsi_cdl_enable` was read on the appliance), not the advisory's earliest. A `-1bit` version string cannot

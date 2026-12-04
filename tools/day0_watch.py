@@ -150,7 +150,9 @@ def tables():
             if row.get("passed"):
                 checked.add(row.get("arch", ""))
     except (OSError, KeyError, ValueError):
-        pass
+        # A missing (or reshaped) checked.json is not an error: `checked` is evidence, and an empty set
+        # means "not measured yet", which is exactly what the issue body then reports.
+        checked = set()
     return {"classes": classes, "arches": arches, "checked": checked,
             "pin": (reg.get("sources") or {}).get("llama.cpp (hrx)", ""), "loom": loom_families()}
 

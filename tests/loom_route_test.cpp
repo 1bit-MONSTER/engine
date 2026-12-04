@@ -768,6 +768,10 @@ int main() {
               !p.contains("error"));
         p = onebit::loom::loom_props(write("zero.json", R"({"presets":{"chat":{"execution":{"draft_depth":0}}}})"), "chat", "m", "");
         check("draft_depth 0 is no drafting", p["loom"]["draft_depth"] == 0 && p["speculative"]["type"] == "none");
+        p = onebit::loom::loom_props(write("neg.json", R"({"presets":{"chat":{"execution":{"draft_depth":-1}}}})"), "chat", "m", "");
+        check("a negative draft_depth is an error, unknown in both fields (no -1 beside n_max 0)",
+              p["loom"]["draft_depth"].is_null() && p["speculative"]["n_max"] == 0 && p["speculative"]["type"] == "none" &&
+              p.value("error", "").find("is negative (-1)") != std::string::npos);
         p = onebit::loom::loom_props(drafted, "missing", "Org/M", "");
         check("a preset the card does not have says so", p.value("error", "").find("presets.missing.execution") != std::string::npos);
         p = onebit::loom::loom_props(write("bad.json", "{not json"), "chat", "m", "");

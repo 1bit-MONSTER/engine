@@ -69,6 +69,7 @@
 #include "built_path.h"
 
 #include "gguf_meta.h"
+#include "fa_default.h"   // the -fa serve adds when the user gave none (engine#3709)
 #include "q4nx_cache.h"
 #include "hrx_archs.h"
 #include "hrx_cwsr.h"
@@ -1476,7 +1477,13 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // offloaded). Only when asked for by name: auto's CPU fallback is unchanged. A value the caller set wins.
         if (device == "cpu" && o.device == "cpu") env.push_back("GGML_HRX_DISABLE=1");
         if (o.ctx_size > 0) { argv.push_back("-c"); argv.push_back(std::to_string(o.ctx_size)); }
-        if (!o.flash_attn.empty()) { argv.insert(argv.end(), {"-fa", o.flash_attn}); }
+        if (!o.flash_attn.empty()) {
+            argv.insert(argv.end(), {"-fa", o.flash_attn});
+        } else if (const std::string fa = default_flash_attn(gguf_architecture(o.model)); !fa.empty()) {
+            // engine#3709 (#3804 review): llama-server's -fa auto resolves to ON for an architecture with no FA node,
+            // which builds the worse graph; app/fa_default.h says which and why. A value the user gave wins (above).
+            argv.insert(argv.end(), {"-fa", fa});
+        }
         if (o.moe_slots != 0) {
             // --moe-slots (docs/moe-streaming.md) is kept, not dropped: the expert streamer lives in
             // the Vulkan llama.cpp build the engine no longer ships (RFC #213 stage 3), and it moves to

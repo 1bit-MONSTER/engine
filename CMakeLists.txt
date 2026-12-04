@@ -1409,6 +1409,10 @@ add_dependencies(npu_sampling_test q4nx_state_planes_test)
 add_executable(gguf_meta_test tests/gguf_meta_test.cpp)
 target_include_directories(gguf_meta_test PRIVATE app)
 add_test(NAME gguf_meta COMMAND gguf_meta_test)
+add_executable(fa_default_test tests/fa_default_test.cpp)
+target_include_directories(fa_default_test PRIVATE app)
+add_test(NAME fa_default COMMAND fa_default_test)
+add_dependencies(onebit fa_default_test)   # CI builds onebit, so this test reaches ctest (ci_targets_check)
 # serve's memory admission (app/mem_admit.h, docs/serve.md "Will it fit?"): KV/state sizes against
 # HRX0 logs, the box readings on a fake /proc and /sys; header only, runs in CI.
 add_executable(serve_foreign_ready_test tests/serve_foreign_ready_test.cpp)

@@ -126,7 +126,10 @@ by decision rather than as open bugs (the fallback is frozen, GPU direction 2026
 - **Attention is on HRX at `-fa 0` only** (engine#3709): under `GGML_HRX_STRICT=1` the decode graph's MUL_MAT and SOFT_MAX
   are claimed at `-fa 0` (242 of 12,370 nodes off HRX, all of them MUL_MAT_ID/FILL/CPY/GET_ROWS). Inkling cannot use flash
   attention (its per-head `kq_b` bias), so `-fa 1` still runs the non-FA path, with an f16 mask the sink softmax does not
-  take and a transposed-V CONT: 48 SOFT_MAX + 48 CONT stay on the CPU there (338 off). Serve Inkling on the fallback with `-fa 0`.
+  take and a transposed-V CONT: 48 SOFT_MAX + 48 CONT stay on the CPU there (338 off). llama-server's own default,
+  `-fa auto`, resolves to **on** for Inkling (its graph has no FA node for the auto probe to reject), so `1bit serve`
+  passes `-fa off` itself for an `inkling2`/`inkling2_loop` model when you give no `-fa` (`app/fa_default.h`); a
+  `-fa` you pass wins.
 
 ## Card map
 

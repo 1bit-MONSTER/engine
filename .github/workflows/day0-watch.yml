@@ -42,6 +42,10 @@ on:
         description: "Window to replay (days; 1 is the hourly window, 7 replays the week)"
         type: string
         default: "1"
+      dry_run:
+        description: "List what would be filed and file nothing (a first run by hand is a dry run)"
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -75,6 +79,7 @@ jobs:
         id: watch
         env:
           SINCE: ${{ github.event_name == 'workflow_dispatch' && inputs.since_days || '1' }}
+          DRYRUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
         run: |
           set +e
           python3 tools/day0_watch.py --since-days "$SINCE" --json --issue-bodies /tmp/day0 > /tmp/day0.json 2>/tmp/day0.err
@@ -85,6 +90,7 @@ jobs:
           # One line per release for the summary: verdict, repo, target.
           python3 - <<'PY' > /tmp/summary.txt 2>&1 || true
           import json
+          import os
           try:
               rows = json.load(open("/tmp/day0.json"))["rows"]
           except Exception as e:
@@ -96,6 +102,9 @@ jobs:
                                         ("-> " + r["target"]) if r["target"] else ""))
           print("")
           print("%d release row(s) in the window, %d needing triage" % (len(rows), len(hot)))
+          if os.environ.get("DRYRUN"):
+              print("DRY RUN: the runs above are the issues a live run would file, one per release;")
+              print("nothing was filed. Nothing that is already open and carries its marker would be touched.")
           PY
           cat /tmp/summary.txt
           echo "summary=$(base64 -w0 /tmp/summary.txt)" >> "$GITHUB_OUTPUT"
@@ -108,7 +117,11 @@ jobs:
   file:
     name: File a deduped day-0 issue per release
     needs: watch
-    if: always() && needs.watch.result != 'cancelled' && needs.watch.outputs.rc == '1'
+    # A dry run (a dispatch with dry_run true, the default) stops after the list: the first run by hand is
+    # how the owner sees what the schedule would file before it is allowed to file it.
+    if: >-
+      always() && needs.watch.result != 'cancelled' && needs.watch.outputs.rc == '1'
+      && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -126,8 +139,12 @@ jobs:
           mkdir -p /tmp/bodies
           printf '%s' "$INDEX" | base64 -d > /tmp/bodies/index.json
           n=0
-          jq -r '.[] | [.title, .marker, .file, (.repos | join(","))] | @tsv' /tmp/bodies/index.json > /tmp/bodies/rows.tsv
-          while IFS=$'\t' read -r title marker file repos; do
+          # The body TRAVELS in the index (base64), it is not a path into the watch runner's /tmp: this job
+          # runs on another machine, so a path here pointed at a file that does not exist (engine review of
+          # this PR, 12-04). One decoded body per row, reused by the comment and the create branch.
+          jq -r '.[] | [.title, .marker, .body_b64, (.repos | join(","))] | @tsv' /tmp/bodies/index.json > /tmp/bodies/rows.tsv
+          while IFS=$'\t' read -r title marker body_b64 repos; do
+            printf '%s' "$body_b64" | base64 -d > /tmp/bodies/body.md
             # Dedupe on the marker, which carries (repo, verdict, target): the same model never files
             # twice, and a verdict that CHANGED (alias -> runs-as-is after a pin bump) is new information
             # and lands as one comment. Only open issues are considered -- a closed day-0 issue means the
@@ -140,13 +157,13 @@ jobs:
                 echo "#${open_issue} already carries ${marker}: nothing to do"
                 continue
               fi
-              gh issue comment "$open_issue" --body-file "$file"
+              gh issue comment "$open_issue" --body-file /tmp/bodies/body.md
               echo "appended ${repos} to #${open_issue}"
               n=$((n + 1))
               continue
             fi
             {
-              cat "$file"
+              cat /tmp/bodies/body.md
               echo ""
               echo "Run: $RUN_URL"
             } > /tmp/issue.md

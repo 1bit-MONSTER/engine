@@ -63,7 +63,7 @@ still lands.
 tools/day0_watch.py                    # last 24 h, human rows
 tools/day0_watch.py --json             # machine rows (the workflow's input)
 tools/day0_watch.py --since-days 7     # what an hourly window would have caught this week
-tools/day0_watch.py --issue-bodies DIR # one body per release + index.json
+tools/day0_watch.py --issue-bodies DIR # one body per release + index.json (the bodies also travel in it)
 tools/day0_watch.py --self-test        # offline replay of tests/fixtures/day0/replay-7d.json
 tools/day0_watch.py --capture-fixture tests/fixtures/day0/replay-7d.json   # re-record the replay (network)
 ```
@@ -72,6 +72,11 @@ Exit codes are the census-watch contract, because the workflow branches on them:
 **1** at least one model needs triage, **2** the watch did not run (a listing failed). A network hiccup is
 never "no new models". The workflow gates on `rc`: `1` keeps the run green (a finding is not a failure) and
 files the issues, `2` turns the run red and files nothing but the failure.
+
+The filing job runs on a different runner than the watch, so `index.json` carries each body base64'd rather
+than a path into `/tmp`: a path there names a file the filing job cannot open. A `workflow_dispatch` is a
+**dry run** by default (`dry_run: true`) — the run lists what a live run would file and opens nothing, which
+is how the first run by hand is read before the hourly schedule is allowed to file.
 
 ## What this does not do
 

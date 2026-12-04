@@ -51,6 +51,7 @@ failed) -- the census-watch contract, so a network hiccup is never reported as "
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import json
 import os
@@ -495,9 +496,14 @@ def write_bodies(hot, tab, outdir):
                 "`%s`" % safe(r["repo"]) for r in rows[1:])
         marker = "<!-- day0: %s %s%s -->" % (safe(head["repo"]), head["verdict"],
                                              " " + head["target"] if head["target"] else "")
-        path = os.path.join(outdir, re.sub(r"[^A-Za-z0-9._-]+", "_", title) + ".md")
-        open(path, "w").write(text + "\n\n" + marker + "\n")
-        index.append({"title": title.replace("`", "'"), "file": path, "marker": marker,
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", title) + ".md"
+        full = text + "\n\n" + marker + "\n"
+        open(os.path.join(outdir, name), "w").write(full)
+        # The body TRAVELS in the index, base64'd: the workflow's filing job runs on another runner, so
+        # a path in this index points at a file it cannot see (engine review of #3785, 12-04). The base64
+        # keeps a body with newlines, tabs, backticks and quotes on one TSV field.
+        index.append({"title": title.replace("`", "'"), "file": name, "marker": marker,
+                      "body_b64": base64.b64encode(full.encode()).decode(),
                       "repos": [r["repo"] for r in rows], "verdict": head["verdict"]})
     json.dump(index, open(os.path.join(outdir, "index.json"), "w"), indent=1)
     return index

@@ -33,11 +33,13 @@ No network: the live listing walk is exercised by the hourly workflow; the repla
 captured from the live listing on 2026-12-04 with only the config keys triage reads kept
 (`tools/day0_watch.py --capture-fixture`).
 """
+import base64
 import contextlib
 import io
 import json
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -178,6 +180,32 @@ b = dw.body({"repo": "evil`\n```@here", "created": "2026-12-04T00:00:00Z", "verd
 fences = b.count("```")
 check("the issue body cannot be closed by untrusted text (balanced fence, no @)",
       fences == 2 and "@" not in b, "fences=%d" % fences)
+
+# --- 5. the hand-off to the filing job: the body must TRAVEL, not be a path ---------------------
+# The filing job runs on another runner, so an absolute path in index.json points at a file it
+# cannot see (engine review of #3785: `cat` of that path failed and the job filed nothing).
+with tempfile.TemporaryDirectory() as outdir:
+    row = {"repo": "Acme/Widget-4B", "created": "2026-12-04T00:00:00Z", "verdict": "new-arch",
+           "target": "", "classes": ["WidgetForCausalLM"], "evidence": ["no arch widget in the registry"],
+           "downloads": 0, "likes": 0, "loom": None, "checked": False,
+           "pipeline": "text-generation", "backends": [], "significant": True, "why": ""}
+    index = dw.write_bodies([row], tab, outdir)
+    check("index: one row per release", len(index) == 1, repr(index))
+    name = index[0]["file"]
+    check("index: the file is a bare name, not a path (a path here was the #3785 blocker)",
+          os.path.basename(name) == name and not os.path.isabs(name), repr(name))
+    on_disk = open(os.path.join(outdir, name), encoding="utf-8").read()
+    travelled = base64.b64decode(index[0]["body_b64"]).decode()
+    check("index: body_b64 carries the body itself (what the filing job decodes)",
+          travelled == on_disk and "<!-- day0: Acme/Widget-4B new-arch -->" in travelled,
+          "%d vs %d bytes" % (len(travelled), len(on_disk)))
+
+wt = open(os.path.join(ROOT, ".github", "workflows", "day0-watch.yml"), encoding="utf-8").read()
+check("workflow: the filing job decodes body_b64 instead of reading a path",
+      "body_b64" in wt and "base64 -d > /tmp/bodies/body.md" in wt, "")
+check("workflow: no step reads the watch runner's path", '"$file"' not in wt and "cat $file" not in wt, "")
+check("workflow: a dispatch is a dry run unless asked to file",
+      "dry_run" in wt and "inputs.dry_run" in wt, "")
 
 print()
 if failures:

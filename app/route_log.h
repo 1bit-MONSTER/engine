@@ -26,6 +26,8 @@
 #include <mutex>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -211,5 +213,75 @@ private:
     std::map<Key, Totals> totals_;
     std::map<std::pair<std::string, std::string>, double> last_decode_;
 };
+
+// engine#3743: loom-serve's own series, for the --laya-models /metrics. Each backend of that path is a `1bit serve` child
+// whose /metrics already ends with its loom-serve's (the plain path appends the backend's body), so the speculative
+// decoding counters loom-serve keeps (loom_serve_model_observation_total{...,field="draft_proposed_tokens"|
+// "draft_accepted_inputs",...}, hrx-system loom/src/loom/service/text/statistics.c) were one hop away and never shown.
+// This keeps every loom_serve_* family of every child body, adds backend="<alias>" to each sample so two backends
+// serving one model id stay distinct, and emits each family once (its first HELP/TYPE, then all its samples): the text
+// format wants a family's lines in one group. The children's own onebit_* series are left out (the outer serve reports
+// those for itself). A child body with no loom_serve_ lines (a llama-server backend) contributes nothing.
+inline std::string backend_loom_series(const std::vector<std::pair<std::string, std::string>>& bodies) {
+    std::vector<std::string> order;
+    std::map<std::string, std::pair<std::vector<std::string>, std::vector<std::string>>> fam;  // name -> (HELP/TYPE, samples)
+    auto family = [&](const std::string& name) -> auto& {
+        if (!fam.count(name)) order.push_back(name);
+        return fam[name];
+    };
+    auto esc = [](const std::string& v) {
+        std::string o;
+        for (char c : v) {
+            if (c == '\\' || c == '"') { o += '\\'; o += c; }
+            else if (c == '\n') o += "\\n";
+            else o += c;
+        }
+        return o;
+    };
+    for (const auto& [alias, body] : bodies) {
+        size_t at = 0;
+        while (at < body.size()) {
+            size_t end = body.find('\n', at);
+            if (end == std::string::npos) end = body.size();
+            std::string line = body.substr(at, end - at);
+            at = end + 1;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            static const std::string kPrefix = "loom_serve_";
+            if (line.rfind("# HELP " + kPrefix, 0) == 0 || line.rfind("# TYPE " + kPrefix, 0) == 0) {
+                const size_t s = 7, e = line.find(' ', s);
+                auto& meta = family(line.substr(s, e == std::string::npos ? std::string::npos : e - s)).first;
+                const bool help = line[2] == 'H';
+                bool have = false;
+                for (const auto& m : meta) have |= (m[2] == 'H') == help;
+                if (!have) meta.push_back(line);
+                continue;
+            }
+            if (line.rfind(kPrefix, 0) != 0) continue;
+            const size_t brace = line.find('{'), space = line.find(' ');
+            if (space == std::string::npos) continue;
+            const std::string tag = "backend=\"" + esc(alias) + "\"";
+            std::string name, sample;
+            if (brace != std::string::npos && brace < space) {
+                name   = line.substr(0, brace);
+                const bool empty = brace + 1 < line.size() && line[brace + 1] == '}';
+                sample = name + "{" + tag + (empty ? "" : ",") + line.substr(brace + 1);
+            } else {
+                name   = line.substr(0, space);
+                sample = name + "{" + tag + "}" + line.substr(space);
+            }
+            family(name).second.push_back(sample);
+        }
+    }
+    std::string out;
+    for (const auto& name : order) {
+        const auto& [meta, samples] = fam[name];
+        if (samples.empty()) continue;  // HELP/TYPE with no sample: a family nobody reported
+        for (const char kind : {'H', 'T'})
+            for (const auto& m : meta)
+                if (m[2] == kind) out += m + "\n";
+        for (const auto& smp : samples) out += smp + "\n";
+    }
+    return out;
+}
 
 }  // namespace onebit

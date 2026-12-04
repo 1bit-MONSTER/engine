@@ -108,7 +108,11 @@ model and device. `GET /v1/models` lists `auto` and every alias. `GET /metrics` 
 device: `onebit_route_decisions_total`, `onebit_route_router_ms_sum` / `_count` (Laya decisions only),
 `onebit_route_request_ms_sum` / `_count`, `onebit_route_completion_tokens_total`,
 `onebit_route_prompt_tokens_total`, and `onebit_route_last_decode_tok_s` by model and device. These are the
-numbers a demo HUD reads; every one was measured by serve or reported by the backend.
+numbers a demo HUD reads; every one was measured by serve or reported by the backend. After them come the
+`loom_serve_*` series of every backend on the Loom route, as its loom-serve reports them, with a
+`backend="<alias>"` label added (engine#3743). That includes the speculative-decoding counters
+`loom_serve_model_observation_total{…,field="draft_proposed_tokens"}` and `{…,field="draft_accepted_inputs"}`, which
+loom-benchmark's `perf.py` reads acceptance from. A llama.cpp backend adds nothing there.
 
 ## Limits
 

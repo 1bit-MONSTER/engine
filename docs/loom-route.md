@@ -104,9 +104,13 @@ the card sets context, rows and drafting.
 
 ### Inkling-2-Mini off the Loom route
 
-The Loom card above is the Inkling-2-Mini route: vision (its `mmproj-F16`), DSpark drafting (`draft_depth` 3, the
-knee: depths 4-5 lose 15-25 % on short and code, engine#3728) and native NVFP4/MXFP8 expert prefill (~2,000 tok/s at
-19k tokens). On the llama.cpp path - `--device cpu`, or a box without the card - the same GGUF serves with these limits,
+The Loom card above is the Inkling-2-Mini route: DSpark drafting (`draft_depth` 3, the knee: depths 4-5 lose
+15-25 % on short and code, engine#3728) and native NVFP4/MXFP8 expert prefill (~2,000 tok/s at 19k tokens). It is
+**text only**: the pinned card (`os/v3/puppy/loom-cards.pin`) has no image component, and `1bit serve` sends a load
+with a projector (`--mmproj`, which Lemonade passes for a vision entry) to the llama.cpp route (`loom_blocker` in
+`app/serve.cpp`), which cannot encode `inkling2v` either (below). So **Inkling-2-Mini has no image input on either
+path today**; it needs a vision Loom card and a `loom_blocker` that lets a card with an image component take the
+projector itself. On the llama.cpp path - `--device cpu`, or a box without the card - the same GGUF serves with these limits,
 by decision rather than as open bugs (the fallback is frozen, GPU direction 2026-11-21):
 
 - **No image input** (engine#3726): `clip.cpp` has no `inkling2v` projector. A request with an image gets an error

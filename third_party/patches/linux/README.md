@@ -17,7 +17,7 @@ limitations under the License.
 
 # The Linux kernel patches the 1bit kernel carries (not upstream)
 
-The 1bit kernel is upstream `v7.4-rc1` (`config/kernel.config`) built with the config of record plus
+The 1bit kernel is upstream `v7.4-rc4` (`config/kernel.config`) built with the config of record plus
 `os/v3/puppy/kernel-puppy.fragment` (docs/kernel.md §1). The patches in this directory are applied on top
 of the tag before `olddefconfig`, in order:
 

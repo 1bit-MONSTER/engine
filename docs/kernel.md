@@ -20,15 +20,20 @@ The Strix Halo box runs a kernel we build, not the distribution's: everything th
 need is pinned by hand, so the next kernel is a step list, not an investigation. This page is that
 list, with the facts that go stale marked as facts and the commands that do not.
 
-- **The pin:** [`config/kernel.config`](../config/kernel.config) names the kernel: the tag (`v7.4-rc1`), the
-  commit it points at (`6628e7d4c6b2`), the release string `uname -r` prints, the compiler that built it, and the
+- **The pin:** [`config/kernel.config`](../config/kernel.config) names the kernel: the tag (`v7.4-rc4`), the
+  commit it points at (`b6a9fa34ce41`), the release string `uname -r` prints, the compiler that built it, and the
   sha256 of the config of record. The config itself is
-  [`os/kernel/config-7.4.0-rc1-1bit`](../os/kernel/config-7.4.0-rc1-1bit), byte for byte the box's
-  `/boot/config-7.4.0-rc1-1bit`. ctest `kernel_pin` checks the file against the pin, offline.
+  [`os/kernel/config-7.4.0-rc4-1bit`](../os/kernel/config-7.4.0-rc4-1bit), byte for byte the config the running
+  kernel was built from — on the box that is `/proc/config.gz`, not a `/boot/config-*` file, because the appliance
+  keeps no kernel files under `/boot` at all (verified 2026-12-04: `sha256` `f827cc14…`, equal to
+  `config_sha256`). ctest `kernel_pin` checks the file against the pin, offline.
   `tests/kernel_pin_test.sh . --box` compares the running kernel too, and is the check to run on the box
   before a release. A kernel bump is a change to that file plus the new `os/kernel/config-<release>`.
-- **Runs today:** `7.4.0-rc1-1bit` — Linux `v7.4-rc1`, in use since 2026-11-04 05:45
-  (`/boot/vmlinuz-7.4.0-rc1-1bit`); every boot since has loaded it, and the box reboots on each Puppy
+- **Runs today:** `7.4.0-rc4-1bit` — Linux `v7.4-rc4` (the pin's commit plus the YMTC quirk), in use since
+  2026-11-30 22:04:56 (`uptime -s`); the boot line names its image as `BOOT_IMAGE=/1bit-alt/vmlinuz
+  psubdir=1bit-alt`, and that slot's `vmlinuz` is byte-identical to the image's `/data/1bit-rc4/vmlinuz`
+  (`sha256 4c663e13…`). The box has no `/boot/vmlinuz-*`; the images live on the data partition (`/data/1bit`,
+  `/data/1bit-rc4`, `/data/1bit-alt`), so read `/proc/cmdline` rather than `/boot`. Every boot since has loaded it, and the box reboots on each Puppy
   board cycle, so read `uptime -s` for the boot you are looking at. PerfOpt is present in it,
   measured: this box's boot prints
   `amdgpu 0000:c5:00.0: AMD-Vi: PerfOpt armed on IOMMU0`. The 7.3 A/B below stays as the measurement
@@ -115,7 +120,7 @@ machine with the box's config.
 ```sh
 git clone --depth 1 --branch <tag> https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git ~/wt/k74/<tag>
 cd ~/wt/k74/<tag>
-cp <engine>/os/kernel/config-7.4.0-rc1-1bit .config     # the config of record (config/kernel.config names it)
+cp <engine>/os/kernel/config-7.4.0-rc4-1bit .config     # the config of record (config/kernel.config names it)
 scripts/config --file .config --set-str LOCALVERSION "-1bit-perfopt"
 # only while the tag lacks the series: our patch files are plain `diff --git` (a prose paragraph, then
 # the diff), so `git am` refuses them with "Patch format detection failed" - strip to the first diff
@@ -136,12 +141,13 @@ nice -n 19 make LLVM=1 -j12 bindeb-pkg
 ```
 
 - The **config of record** is the one the box's running kernel was built from
-  (`/boot/config-$(uname -r)`): `CONFIG_AMD_IOMMU=y`, `CONFIG_DRM_AMDGPU=m`,
+  (`/proc/config.gz`; the appliance has no `/boot/config-$(uname -r)`): `CONFIG_AMD_IOMMU=y`, `CONFIG_DRM_AMDGPU=m`,
   `CONFIG_MODULE_SIG{,_ALL,_SHA256}=y`, `CONFIG_DEBUG_INFO_NONE=y`. **It is not
   `CONFIG_CC_IS_CLANG=y`.** Read off the running kernel on 2026-11-05, that file says
   `CONFIG_CC_IS_GCC=y` with `CONFIG_GCC_VERSION=150200` and `CONFIG_CLANG_VERSION=0`; so does
-  `/proc/config.gz`; and so does the kernel's own version line,
-  `Linux version 7.4.0-rc1-1bit (bcloud@strixhalo) (gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, …)`. The
+  `/proc/config.gz`; and so does the kernel's own version line, which the rc4 image now reports as
+  `Linux version 7.4.0-rc4-1bit (bcloud@ryzen) (gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, …)` (`/proc/version`,
+  2026-12-04). The
   `7.3.0-rc4-1bit-perfopt+` image it replaced reports the same three ways. So the `LLVM=1` recipe below
   is **not** what built the kernels this box has booted — which is precisely the failure the next bullet
   warns about. Whether the recipe or the images should change is a kernel-lane decision, not a docs edit,

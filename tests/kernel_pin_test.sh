@@ -45,7 +45,7 @@ if [ -n "$(val patches)" ]; then
 fi
 rel=$(val release)
 check "release ends with the config's LOCALVERSION" '[[ "$rel" == *"$(sed -n "s/^CONFIG_LOCALVERSION=\"\(.*\)\"$/\1/p" "$cfg")" ]]'
-check "release starts with the tag's version (v7.4-rc1 -> 7.4.0-rc1)" '[[ "$rel" == "$(val tag | sed -E "s/^v([0-9]+)\.([0-9]+)(-rc[0-9]+)?$/\1.\2.0\3/")"* ]]'
+check "release starts with the tag's version (<tag> -> <tag as X.Y.0-rcN>)" '[[ "$rel" == "$(val tag | sed -E "s/^v([0-9]+)\.([0-9]+)(-rc[0-9]+)?$/\1.\2.0\3/")"* ]]'
 check "compiler is the config's CC_VERSION_TEXT" '[ "$(sed -n "s/^CONFIG_CC_VERSION_TEXT=\"\(.*\)\"$/\1/p" "$cfg")" = "$(val compiler)" ]'
 if [ "$box" = 1 ]; then
     check "the running kernel is the pinned release ($(uname -r))" '[ "$(uname -r)" = "$rel" ]'

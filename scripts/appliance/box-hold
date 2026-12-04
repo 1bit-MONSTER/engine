@@ -124,6 +124,41 @@ release_ok() {   # the label may ask for the release class (see RELCONF)
         w == $1 { for (i = 2; i <= NF; i++) if ($i in want) ok = 1 }
         END { exit !ok }' "$RELCONF" 2> /dev/null
 }
+DAY0CONF=${BOX_HOLD_DAY0_CONF:-/etc/1bit/box-hold-day0.conf}
+day0_ok() {   # the label may ask for the DAY0 class: it says "day0" and carries an ACTIVE launch's issue (see DAY0CONF)
+    DAY0_WHY=
+    _dw=${BOX_HOLD_WHO:-}
+    case " $_dw " in *[!A-Za-z0-9]day0[!A-Za-z0-9]*) ;; *) return 1 ;; esac
+    _diss=$(printf '%s\n' "$_dw" | grep -oE '#[0-9]+' | tr -d '#')
+    [ -n "$_diss" ] && [ -r "$DAY0CONF" ] || return 1
+    # A launch line is "<issue> <HF repo id> [<T0>]" (a line starting # is off). With a T0 it is honoured for
+    # BOX_HOLD_DAY0_HOURS (72) from T0 and refused after that, so a forgotten line cannot become a standing priority
+    # (review cl-kernel, #3784); a line without a T0 is honoured until it is removed. T0: 2026-12-03, 2026-12-03T14:00Z
+    # or "2026-12-03 14:00" (UTC; normalised so GNU and BusyBox date both read it).
+    _now=$(date -u +%s)
+    # `|| [ -n "$_n" ]`: a hand-edited list whose last line has no newline is still read (review cl-kernel #3784)
+    while read -r _n _repo _t0 _rest || [ -n "$_n" ]; do
+        case $_n in ''|'#'*) continue ;; esac
+        for _i in $_diss; do
+            [ "$_i" = "$_n" ] || continue
+            [ -n "$_t0" ] || return 0
+            _t=$(printf '%s' "$_t0" | sed 's/T/ /; s/Z$//')
+            if ! _e=$(date -u -d "$_t" +%s 2> /dev/null); then
+                DAY0_WHY="launch #$_n has a T0 ('$_t0') that is not a UTC date or time: renew or remove its line in $DAY0CONF"
+                continue
+            fi
+            # a T0 in the future (past an hour's clock skew) would be "within the window" until it came round: a year
+            # typo (2027-12-03) would recreate the standing priority the window exists to prevent (review cl-kernel #3784)
+            if [ "$_e" -gt $((_now + 3600)) ]; then
+                DAY0_WHY="launch #$_n has a T0 in the future ($_t0): fix or remove its line in $DAY0CONF"
+                continue
+            fi
+            [ $((_now - _e)) -le $((${BOX_HOLD_DAY0_HOURS:-72} * 3600)) ] && return 0
+            DAY0_WHY="launch #$_n is past its ${BOX_HOLD_DAY0_HOURS:-72} h day-0 window (T0 $_t0): renew or remove its line in $DAY0CONF"
+        done
+    done < "$DAY0CONF"
+    return 1
+}
 # The class: ticket names sort CI (0-<n>) < board (0-b-<n>) < previous format (<n>) < lanes (1-<n>), in C collation.
 pfx=1- cap=0
 case "${BOX_HOLD_PRIORITY:-}" in
@@ -133,10 +168,16 @@ case "${BOX_HOLD_PRIORITY:-}" in
     release)   # v8 (owner 2026-11-28 15:45Z, v2026.49): release-class tickets run after CI and before every lane ticket
         if release_ok; then pfx=0-r-
         else ignored "release class: only labels starting cl-release-rel, or a lane listed in $RELCONF whose label carries one of its issues as #<number>"; fi ;;
+    day0)   # owner 2026-12-04 (~/briefs/DAY0-SUPPORT.md): a model launch's day-0 run takes the box before lane tickets.
+        # It queues AS a release-class ticket (0-r-: after CI, before every lane ticket, alternating with CI): no new
+        # queue kind, so every waiter copy already on the box orders it the same way (no mixed-copy stall). What is new
+        # is only who may ask: a label saying day0 with a launch's issue listed in $DAY0CONF.
+        if day0_ok; then pfx=0-r-
+        else ignored "${DAY0_WHY:-day0 class: only labels that say day0 and carry an active launch's issue (#<number>) listed in $DAY0CONF}"; fi ;;
     board)   # v6 (owner 2026-11-28, lane runs): no separate board priority - cl-lb's tickets run as cl-lb's lane run
         ignored "the board class is folded into lane runs (v6): cl-lb's tickets run when cl-lb has the focus" ;;
     '') ;;
-    *) ignored "no such class (ci, release)" ;;
+    *) ignored "no such class (ci, release, day0)" ;;
 esac
 # ---- box-hold v6: LANE RUNS (owner 2026-11-28: "stop splitting GPU time between lanes - give the box to ONE lane until
 # its job is done") ----

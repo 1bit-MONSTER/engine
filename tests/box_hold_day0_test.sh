@@ -87,6 +87,14 @@ D0 "cl-s1 day0 #3793 stale" X 0.1 & sleep 0.2; D0 "cl-s2 day0 #3794 bad" X 0.1 &
 grep -q "past its 72 h day-0 window (T0 $OLD): renew or remove its line" "$T/err" && ok "  ... stale: 'past its 72 h day-0 window ... renew or remove'" || bad "stale message: $(cat "$T/err")"
 grep -q "launch #3794 has a T0 ('not-a-date') that is not a UTC date or time: renew or remove" "$T/err" && ok "  ... unreadable: names the T0" || bad "bad-T0 message: $(cat "$T/err")"
 wait
+# a future T0 (a year typo) is refused; 30 min ahead is clock skew and honoured (review cl-kernel #3784)
+NEXT=$(date -u -d '+1 year' +%F); SOON=$(date -u -d '+30 minutes' +%FT%H:%MZ)
+printf '3796 org/typo %s\n3797 org/skew %s\n' "$NEXT" "$SOON" >> "$T/day0.conf"
+( BOX_HOLD_PRIORITY=day0 BOX_HOLD_WHO="cl-x day0 #3796 typo" sh "$BH" gpu true 2> "$T/e8" ); grep -q "launch #3796 has a T0 in the future ($NEXT): fix or remove" "$T/e8" && ok "T0 window: a T0 next year is refused ('fix or remove')" || bad "future T0: $(cat "$T/e8")"
+( BOX_HOLD_PRIORITY=day0 BOX_HOLD_WHO="cl-x day0 #3797 skew" sh "$BH" gpu true 2> "$T/e9" ); grep -q "ignored" "$T/e9" && bad "30 min skew refused: $(cat "$T/e9")" || ok "T0 window: a T0 30 min ahead (clock skew) is honoured"
+# a list whose last line has no trailing newline is still read
+printf '3798 org/no-newline %s' "$(date -u +%F)" > "$T/nonl.conf"
+( BOX_HOLD_DAY0_CONF=$T/nonl.conf BOX_HOLD_PRIORITY=day0 BOX_HOLD_WHO="cl-x day0 #3798" sh "$BH" gpu true 2> "$T/e10" ); grep -q "ignored" "$T/e10" && bad "last line without newline not read: $(cat "$T/e10")" || ok "a last line without a trailing newline is read"
 ( BOX_HOLD_DAY0_HOURS=1 BOX_HOLD_PRIORITY=day0 BOX_HOLD_WHO="cl-x day0 #3792 iso" sh "$BH" gpu true 2> "$T/e7" ); grep -q "past its 1 h day-0 window" "$T/e7" && ok "BOX_HOLD_DAY0_HOURS narrows the window (a 2 h old T0 is past 1 h)" || bad "hours knob: $(cat "$T/e7")"
 
 echo "box_hold_day0_test: $([ $fail = 0 ] && echo ok || echo FAIL)"

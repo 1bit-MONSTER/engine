@@ -90,7 +90,10 @@ loom-fetch huggingface:1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom:chat --m
   is named ("select a preset explicitly (N choices)"), and most cards have several (55 of the 59 loom-fun
   cards on 21 Nov); the gate measured one preset, so the entry names it.
 - `device`, `args`, `env`: passed to `loom-serve` (`--device=`, as written, and its environment; a
-  variable the user set wins).
+  variable the user set wins). One exception: an `amdgpu://` device gets `code_publication_timeout_ms=600000`
+  added unless its URI already sets a deadline (`loom_device_uri`, engine#3746). The device's default is 60 s,
+  loom-serve 0.3.0 publishes cold on every start, and a cold vision publish past 60 s fails the device: a 503, or
+  loom-serve exits.
 - `gate`: required. Where the result that admitted the model is recorded.
 
 `--loom-routes FILE` replaces the built-in table, `--loom-serve PATH` (or `ONEBIT_LOOM_SERVE`) names the

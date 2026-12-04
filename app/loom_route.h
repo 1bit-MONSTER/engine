@@ -1033,6 +1033,26 @@ inline std::string default_cards_dir(const std::string& flag, const char* env, b
     if (home && *home) return (std::filesystem::path(home) / ".cache" / "1bit" / "loom-cards").string();
     return "";
 }
+// engine#3746: hrx-system's AMDGPU device gives a compute-code publication 60 s by default, and a first (cold) publish
+// that runs past it fails the device: the request answers 503 "image component is unavailable", or loom-serve exits.
+// loom-serve 0.3.0 keeps no compile cache across starts, so every start publishes cold. The deadline is a device URI
+// parameter, so the device every Loom route launches with carries 600 s unless its URI already names a deadline.
+// Measured on strixhalo (box ticket tv3746b, cold, Qwen3.5-4B card, image request): HTTP 200 in 31 s at the default
+// and 20 s at 600 s - the longer deadline costs nothing when the publish is fast, and keeps a slow one alive.
+inline constexpr const char* kLoomCodePublicationTimeoutMs = "600000";
+inline std::string loom_device_uri(const std::string& device) {
+    const std::string uri = device.empty() ? std::string("amdgpu://") : device;
+    if (uri.rfind("amdgpu://", 0) != 0) return uri;  // another device kind: leave it exactly as the route wrote it
+    const auto q = uri.find('?');
+    if (q != std::string::npos) {
+        const std::string query = "&" + uri.substr(q + 1);
+        if (query.find("&code_publication_timeout_ms=") != std::string::npos) return uri;  // the route chose its own
+    }
+    const char sep = q == std::string::npos ? '?' : (uri.back() == '?' || uri.back() == '&' ? '\0' : '&');
+    std::string out = uri;
+    if (sep) out += sep;
+    return out + "code_publication_timeout_ms=" + kLoomCodePublicationTimeoutMs;
+}
 inline std::string default_loom_serve_path(const std::string& flag, const char* env, const std::string& beside) {
     if (!flag.empty()) return flag;
     if (env && *env) return env;

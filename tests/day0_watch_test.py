@@ -64,7 +64,8 @@ def quiet(fn, *a, **kw):
 
 
 # --- 1. the recorded 7-day replay -------------------------------------------------------------
-fx = json.load(open(FIXTURE))
+with open(FIXTURE, encoding="utf-8") as f:
+    fx = json.load(f)
 tab = {"classes": {c: (a, ("hrx",)) for c, a in fx["tables"]["classes"].items()},
        "arches": set(fx["tables"]["arches"]), "checked": set(fx["tables"].get("checked", ())),
        "pin": fx["tables"].get("pin", ""), "loom": {x.lower() for x in fx["tables"].get("loom", ())}}
@@ -194,13 +195,15 @@ with tempfile.TemporaryDirectory() as outdir:
     name = index[0]["file"]
     check("index: the file is a bare name, not a path (a path here was the #3785 blocker)",
           os.path.basename(name) == name and not os.path.isabs(name), repr(name))
-    on_disk = open(os.path.join(outdir, name), encoding="utf-8").read()
+    with open(os.path.join(outdir, name), encoding="utf-8") as f:
+        on_disk = f.read()
     travelled = base64.b64decode(index[0]["body_b64"]).decode()
     check("index: body_b64 carries the body itself (what the filing job decodes)",
           travelled == on_disk and "<!-- day0: Acme/Widget-4B new-arch -->" in travelled,
           "%d vs %d bytes" % (len(travelled), len(on_disk)))
 
-wt = open(os.path.join(ROOT, ".github", "workflows", "day0-watch.yml"), encoding="utf-8").read()
+with open(os.path.join(ROOT, ".github", "workflows", "day0-watch.yml"), encoding="utf-8") as f:
+    wt = f.read()
 check("workflow: the filing job decodes body_b64 instead of reading a path",
       "body_b64" in wt and "base64 -d > /tmp/bodies/body.md" in wt, "")
 check("workflow: no step reads the watch runner's path", '"$file"' not in wt and "cat $file" not in wt, "")

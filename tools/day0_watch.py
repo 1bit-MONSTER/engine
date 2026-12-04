@@ -135,7 +135,8 @@ def loom_families():
 
 
 def tables():
-    reg = json.load(open(os.path.join(REG, "architectures.json")))
+    with open(os.path.join(REG, "architectures.json"), encoding="utf-8") as f:
+        reg = json.load(f)
     classes = {}
     for cls, info in reg["architectures"].items():
         classes[cls] = (info.get("gguf", ""), tuple(info.get("backends") or ()))
@@ -143,7 +144,9 @@ def tables():
     arches |= {a for a, _ in classes.values() if a}
     checked = set()
     try:
-        for row in json.load(open(os.path.join(REG, "checked.json")))["results"]:
+        with open(os.path.join(REG, "checked.json"), encoding="utf-8") as f:
+            checked_rows = json.load(f)["results"]
+        for row in checked_rows:
             if row.get("passed"):
                 checked.add(row.get("arch", ""))
     except (OSError, KeyError, ValueError):
@@ -335,7 +338,8 @@ def self_test(path=FIXTURES):
     """Replay the recorded 7 days offline against the tables AS THEY STOOD THEN (the fixture carries
     them), because the point is the verdict the watch would have produced at T0 -- today's registry
     legitimately answers runs-as-is for a class that has since been aliased."""
-    fx = json.load(open(path))
+    with open(path, encoding="utf-8") as f:
+        fx = json.load(f)
     tab = {"classes": {c: (a, ("hrx",)) for c, a in fx["tables"]["classes"].items()},
            "arches": set(fx["tables"]["arches"]), "checked": set(fx["tables"].get("checked", ())),
            "pin": fx["tables"].get("pin", ""), "loom": {x.lower() for x in fx["tables"].get("loom", ())}}
@@ -390,7 +394,8 @@ def capture_fixture(path, limit=100):
                             "tags": m.get("tags") or [], "pipeline_tag": m.get("pipeline_tag") or "",
                             "downloads": m.get("downloads", 0), "likes": m.get("likes", 0)})
     try:
-        fx = json.load(open(path))
+        with open(path, encoding="utf-8") as f:
+            fx = json.load(f)
     except (OSError, ValueError):
         fx = {"expect": []}
     fx.update({
@@ -404,7 +409,8 @@ def capture_fixture(path, limit=100):
                    "loom": sorted(tab["loom"] or ())},
         "listing": rows,
     })
-    json.dump(fx, open(path, "w"), indent=1, sort_keys=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(fx, f, indent=1, sort_keys=True)
     print("day0_watch: wrote %d row(s) to %s (tables pinned at %s)" % (len(rows), path, tab["pin"][:9]))
     return 0
 
@@ -498,14 +504,16 @@ def write_bodies(hot, tab, outdir):
                                              " " + head["target"] if head["target"] else "")
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", title) + ".md"
         full = text + "\n\n" + marker + "\n"
-        open(os.path.join(outdir, name), "w").write(full)
+        with open(os.path.join(outdir, name), "w", encoding="utf-8") as f:
+            f.write(full)
         # The body TRAVELS in the index, base64'd: the workflow's filing job runs on another runner, so
         # a path in this index points at a file it cannot see (engine review of #3785, 12-04). The base64
         # keeps a body with newlines, tabs, backticks and quotes on one TSV field.
         index.append({"title": title.replace("`", "'"), "file": name, "marker": marker,
                       "body_b64": base64.b64encode(full.encode()).decode(),
                       "repos": [r["repo"] for r in rows], "verdict": head["verdict"]})
-    json.dump(index, open(os.path.join(outdir, "index.json"), "w"), indent=1)
+    with open(os.path.join(outdir, "index.json"), "w", encoding="utf-8") as f:
+        json.dump(index, f, indent=1)
     return index
 
 
@@ -537,14 +545,18 @@ def body(r, tab):
     want = {"runs-as-is": "none -- S2 is a load + probe for the lane that owns the family",
             "alias": "assign the one-file converter PR to whoever holds S2 today",
             "new-arch": "assign a port lane and a box-hold `day0` slot for S2"}.get(r["verdict"], "")
+    # One sentence, one line: the clock reads as a single paragraph in the issue, so it is built here
+    # rather than as adjacent literals inside the list below (where a missing comma would silently
+    # split it in two, and a reader cannot tell the difference from the source).
+    clock_line = ("Clock (docs/day0-support.md): S1 this issue · S2 runs in `1bit serve` T0+6 h · "
+                  "S3 Loom route T0+24 h · S4 sweet-spot quant + drafter T0+48 h · S5 registry + catalogue + "
+                  "card in the next RC T0+72 h.")
     rows += ["", "**Needs orchestrator:** " + want, "", "Context: %d download(s), %d like(s), pipeline `%s`, hourly window." % (
                  r["downloads"], r["likes"], r["pipeline"] or "unknown"),
              "Loom: %s. Checked (serve_e2e): %s." % (
                  "card exists" if r["loom"] else ("no card for this family" if r["loom"] is False else "could not look"),
                  "yes" if r["checked"] else "no"), "",
-             "Clock (docs/day0-support.md): S1 this issue · S2 runs in `1bit serve` T0+6 h · "
-             "S3 Loom route T0+24 h · S4 sweet-spot quant + drafter T0+48 h · S5 registry + catalogue + "
-             "card in the next RC T0+72 h.", "",
+             clock_line, "",
              "Filed by `tools/day0_watch.py` at %s; tables are `registry/architectures.json` at pin `%s`."
              % (clock.strftime("%Y-%m-%d %H:%MZ"), tab.get("pin", "?")[:9])]
     return "\n".join(rows)

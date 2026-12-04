@@ -745,6 +745,38 @@ int main() {
         check("a non-amdgpu device is passed through untouched", loom_device_uri("local-task://") == "local-task://");
     }
 
+    {   // engine#3743: /props on the Loom route, from the card's preset
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("loom_props_test_" + std::to_string(::getpid()));
+        fs::create_directories(dir);
+        auto write = [&](const char* name, const std::string& text) {
+            const fs::path p = dir / name;
+            std::ofstream(p) << text;
+            return p.string();
+        };
+        const std::string drafted = write("drafted.json",
+            R"({"model":{"id":"Org/M"},"presets":{"chat":{"execution":{"rows":4,"draft_depth":3}},"chat-16gb":{"execution":{"rows":2}}}})");
+        auto p = onebit::loom::loom_props(drafted, "chat", "Org/M", "/m.gguf");
+        check("the preset's draft depth is the drafter depth",
+              p["loom"]["draft_depth"] == 3 && p["speculative"]["type"] == "loom-draft" && p["speculative"]["n_max"] == 3);
+        check("with the card, preset, model, model path and the whole execution block",
+              p["loom"]["card"] == drafted && p["loom"]["preset"] == "chat" && p["loom"]["model"] == "Org/M" &&
+              p["model_path"] == "/m.gguf" && p["loom"]["execution"]["rows"] == 4 && !p.contains("error"));
+        p = onebit::loom::loom_props(drafted, "chat-16gb", "Org/M", "/m.gguf");
+        check("a preset without draft_depth: no drafting, depth unknown (null)",
+              p["loom"]["draft_depth"].is_null() && p["speculative"]["type"] == "none" && p["speculative"]["n_max"] == 0 &&
+              !p.contains("error"));
+        p = onebit::loom::loom_props(write("zero.json", R"({"presets":{"chat":{"execution":{"draft_depth":0}}}})"), "chat", "m", "");
+        check("draft_depth 0 is no drafting", p["loom"]["draft_depth"] == 0 && p["speculative"]["type"] == "none");
+        p = onebit::loom::loom_props(drafted, "missing", "Org/M", "");
+        check("a preset the card does not have says so", p.value("error", "").find("presets.missing.execution") != std::string::npos);
+        p = onebit::loom::loom_props(write("bad.json", "{not json"), "chat", "m", "");
+        check("an unparsable card says so", p.value("error", "").find("is not JSON") != std::string::npos);
+        p = onebit::loom::loom_props((dir / "gone.json").string(), "chat", "m", "");
+        check("an unreadable card says so", p.value("error", "").find("cannot read") != std::string::npos);
+        fs::remove_all(dir);
+    }
+
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

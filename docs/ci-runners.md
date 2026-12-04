@@ -579,6 +579,19 @@ ticket waits.
 
 Tests: `tests/box_hold_release_test.sh` (ctest `box_hold_release`).
 
+**Day-0 class (owner 2026-12-04).** `BOX_HOLD_PRIORITY=day0` gives a model
+launch's day-0 run the box before lane tickets. It queues **as a release-class ticket** (`0-r-<n>`: after CI, before
+every lane ticket, alternating with CI). There's no new queue kind, so every waiter copy on the box orders it the same
+way and a mixed queue can't stall.
+- **Who:** a label that says `day0` (as a word: `cl-hyperloom day0 #3790 qwen4`, `cl-hf-day0 #3790`) and carries a
+  launch's issue as `#<number>`, listed in `/etc/1bit/box-hold-day0.conf`
+  ([source](../scripts/appliance/box-hold-day0.conf), one line per active launch: `<issue> <HF repo id> [<T0>]`).
+  Any lane working the launch qualifies. Anything else is queued as a lane ticket and reported.
+- **The list is the switch:** the orchestrator adds a launch's line when its `day0:` issue opens and removes it when
+  the launch reaches S5 (registry + catalogue + card in an RC), so the class can't become a standing priority.
+
+Tests: `tests/box_hold_day0_test.sh` (ctest `box_hold_day0`).
+
 **Split devices (v7, owner 2026-11-28; behind a switch).** This is for testing GPU and NPU used by two different jobs at
 once (the 2026-11-23 both-locks rule; #3372 closed as not reproducible).
 - **Switch:** `/etc/box-hold/split` (`BOX_HOLD_SPLIT_FILE`). Absent means today's behaviour: every ticket takes both

@@ -163,6 +163,9 @@ add_test(NAME appliance_runner_init COMMAND bash ${CMAKE_SOURCE_DIR}/tests/appli
 # box-hold RELEASE class (owner 2026-11-28, v2026.49): after CI, before every lane ticket; honoured only for cl-release-rel*
 # labels or a listed lane's ticket carrying one of its issues (box-hold-release.conf). Stub jobs, no device.
 add_test(NAME box_hold_release COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_release_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/box-hold)
+# box-hold DAY0 class (owner 2026-12-04, day-0 model support): a launch's day-0 run queues as a release-class ticket;
+# honoured only for labels saying day0 with an active launch's issue (box-hold-day0.conf). Stub jobs, no device.
+add_test(NAME box_hold_day0 COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_day0_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/box-hold)
 # box-hold is re-entrant for its own ticket: a nested call for held device(s) runs directly instead of queueing behind
 # its own ticket, proven by ancestry, not the environment (release-check vulkan row, 2026-11-29). Stub jobs, no device.
 add_test(NAME box_hold_reentrant COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_reentrant_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/box-hold)

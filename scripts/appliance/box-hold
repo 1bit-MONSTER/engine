@@ -124,6 +124,16 @@ release_ok() {   # the label may ask for the release class (see RELCONF)
         w == $1 { for (i = 2; i <= NF; i++) if ($i in want) ok = 1 }
         END { exit !ok }' "$RELCONF" 2> /dev/null
 }
+DAY0CONF=${BOX_HOLD_DAY0_CONF:-/etc/1bit/box-hold-day0.conf}
+day0_ok() {   # the label may ask for the DAY0 class: it says "day0" and carries an ACTIVE launch's issue (see DAY0CONF)
+    _dw=${BOX_HOLD_WHO:-}
+    case " $_dw " in *[!A-Za-z0-9]day0[!A-Za-z0-9]*) ;; *) return 1 ;; esac
+    _diss=$(printf '%s\n' "$_dw" | grep -oE '#[0-9]+' | tr -d '#')
+    [ -n "$_diss" ] || return 1
+    awk -v iss="$_diss" 'BEGIN { n = split(iss, x, "\n"); for (i = 1; i <= n; i++) want[x[i]] = 1 }
+        /^#/ || NF < 1 { next } { k = $1; sub(/^#/, "", k); if (k in want) ok = 1 }
+        END { exit !ok }' "$DAY0CONF" 2> /dev/null
+}
 # The class: ticket names sort CI (0-<n>) < board (0-b-<n>) < previous format (<n>) < lanes (1-<n>), in C collation.
 pfx=1- cap=0
 case "${BOX_HOLD_PRIORITY:-}" in
@@ -133,10 +143,16 @@ case "${BOX_HOLD_PRIORITY:-}" in
     release)   # v8 (owner 2026-11-28 15:45Z, v2026.49): release-class tickets run after CI and before every lane ticket
         if release_ok; then pfx=0-r-
         else ignored "release class: only labels starting cl-release-rel, or a lane listed in $RELCONF whose label carries one of its issues as #<number>"; fi ;;
+    day0)   # owner 2026-12-04 (~/briefs/DAY0-SUPPORT.md): a model launch's day-0 run takes the box before lane tickets.
+        # It queues AS a release-class ticket (0-r-: after CI, before every lane ticket, alternating with CI): no new
+        # queue kind, so every waiter copy already on the box orders it the same way (no mixed-copy stall). What is new
+        # is only who may ask: a label saying day0 with a launch's issue listed in $DAY0CONF.
+        if day0_ok; then pfx=0-r-
+        else ignored "day0 class: only labels that say day0 and carry an active launch's issue (#<number>) listed in $DAY0CONF"; fi ;;
     board)   # v6 (owner 2026-11-28, lane runs): no separate board priority - cl-lb's tickets run as cl-lb's lane run
         ignored "the board class is folded into lane runs (v6): cl-lb's tickets run when cl-lb has the focus" ;;
     '') ;;
-    *) ignored "no such class (ci, release)" ;;
+    *) ignored "no such class (ci, release, day0)" ;;
 esac
 # ---- box-hold v6: LANE RUNS (owner 2026-11-28: "stop splitting GPU time between lanes - give the box to ONE lane until
 # its job is done") ----

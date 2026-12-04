@@ -166,6 +166,41 @@ int main() {
                   return p && a;
               }());
         check("a quote in a backend alias is escaped", backend_loom_series({{"q\"x", loom_child}}).find("backend=\"q\\\"x\"") != std::string::npos);
+
+        // loom-serve 0.3.0 also exports histograms (metrics.c:339-416: X_bucket{le}, X_sum, X_count under TYPE X
+        // histogram). Their suffixed samples must stay under X, so the family keeps its HELP/TYPE and is one group.
+        const std::string hist_child =
+            "# HELP loom_serve_model_first_output_seconds Time to first output.\n"
+            "# TYPE loom_serve_model_first_output_seconds histogram\n"
+            "loom_serve_model_first_output_seconds_bucket{model=\"m\",le=\"0.5\"} 3\n"
+            "loom_serve_model_first_output_seconds_bucket{model=\"m\",le=\"+Inf\"} 4\n"
+            "loom_serve_model_first_output_seconds_sum{model=\"m\"} 1.75\n"
+            "loom_serve_model_first_output_seconds_count{model=\"m\"} 4\n"
+            "# HELP loom_serve_queue_count A gauge that merely ends in _count.\n"
+            "# TYPE loom_serve_queue_count gauge\n"
+            "loom_serve_queue_count 7\n";
+        const std::string h = backend_loom_series({{"a", hist_child}, {"b", hist_child}});
+        auto hcount = [&](const std::string& needle) {
+            size_t n = 0;
+            for (size_t at = h.find(needle); at != std::string::npos; at = h.find(needle, at + 1)) ++n;
+            return n;
+        };
+        const size_t htype = h.find("# TYPE loom_serve_model_first_output_seconds histogram");
+        const size_t hnext = h.find("# HELP loom_serve_queue_count");
+        check("a histogram keeps its HELP/TYPE once across two backends",
+              htype != std::string::npos && hcount("# TYPE loom_serve_model_first_output_seconds histogram") == 1 &&
+              hcount("# HELP loom_serve_model_first_output_seconds ") == 1);
+        check("all its _bucket/_sum/_count samples, both backends, sit in that one group",
+              hcount("loom_serve_model_first_output_seconds_bucket{backend=") == 4 &&
+              hcount("loom_serve_model_first_output_seconds_sum{backend=") == 2 &&
+              hcount("loom_serve_model_first_output_seconds_count{backend=") == 2 && hnext != std::string::npos &&
+              h.rfind("loom_serve_model_first_output_seconds_", hnext) > htype &&
+              h.find("loom_serve_model_first_output_seconds_", hnext) == std::string::npos);
+        check("no suffixed name becomes a family of its own (no TYPE-less group)",
+              h.find("# TYPE loom_serve_model_first_output_seconds_bucket") == std::string::npos &&
+              h.find("\nloom_serve_model_first_output_seconds_bucket{backend=\"a\",model=\"m\",le=\"+Inf\"} 4\n") != std::string::npos);
+        check("a gauge whose name merely ends in _count keeps its own family",
+              hcount("# TYPE loom_serve_queue_count gauge") == 1 && hcount("loom_serve_queue_count{backend=") == 2);
     }
 
     std::printf("%s\n", failures ? "FAIL" : "PASS");

@@ -75,7 +75,7 @@ One model per process:
 | `POST /v1/embeddings` or `/v1/rerank` | with `--embedding` or `--reranking`: the model itself is an embedding or reranking model |
 | `POST /v1/responses` | OpenAI Responses API, streamed or not (llama-server devices) |
 | `POST /tokenize`, `/detokenize`, `/apply-template` | llama-server devices |
-| `GET /slots`, `POST /slots/<id>?action=…`, `GET /props` | llama-server devices; slot save and restore answer 501 (llama-server runs without `--slot-save-path`) |
+| `GET /slots`, `POST /slots/<id>?action=…`, `GET /props` | llama-server devices; slot save and restore answer 501 (llama-server runs without `--slot-save-path`). On the Loom route, `/slots` answers 501 and `/props` answers from the card loom-serve was started with: `loom.{card,preset,model,execution,draft_depth}` and `speculative.n_max` (the preset's `draft_depth`, 0 when it does not draft), engine#3743 |
 | `GET /metrics` | Prometheus text: the engine's own series (GTT, Tctl, CPU fallbacks, program-cache flushes, starts, watchdog kills) on every child-process device, then the backend's own ([below](#metrics)) |
 
 "llama-server devices" means `hrx` and `cpu`. These routes go to the llama-server

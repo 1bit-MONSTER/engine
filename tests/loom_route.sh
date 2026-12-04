@@ -53,7 +53,7 @@ gguf(d + "/plain.gguf")
 gguf(d + "/other.gguf", "qwen3")
 PY
 mkdir -p "$scratch/cards/q"
-echo '{"schema_version": 1, "model": {"id": "Org/Plain-Loom"}}' >"$scratch/cards/q/model.json"
+echo '{"schema_version": 1, "model": {"id": "Org/Plain-Loom"}, "presets": {"chat": {"service": "chat", "execution": {"rows": 4, "draft_depth": 3}}}}' >"$scratch/cards/q/model.json"
 size=$(stat -c %s "$scratch/plain.gguf")
 sha=$(sha256sum "$scratch/plain.gguf" | cut -d' ' -f1)
 cat >"$scratch/by-name.json" <<EOF
@@ -87,6 +87,12 @@ if start "$scratch/name.log" -m "$scratch/plain.gguf" --loom-routes "$scratch/by
     check "the backend is loom-serve" 'grep -q "plain on loom (.*fake_loom_serve.py)" "$scratch/name.log"'
     check "/v1/models names the device loom" '[[ "$(curl -s "$api/v1/models")" == *"\"device\":\"loom\""* ]]'
     check "/health is 200 (loom-serve /readyz)" '[ "$(curl -s -o /dev/null -w "%{http_code}" "$api/health")" = 200 ]'
+    # engine#3743: /props answers on the Loom route with the drafter depth of the preset loom-serve was started with
+    props=$(curl -s -w ' %{http_code}' "$api/props")
+    check "/props is 200 on --device loom ($props)" '[[ "$props" == *" 200" ]]'
+    check "/props names the card's preset, model and draft depth 3 (speculative.n_max 3)" \
+        'python3 -c "import json,sys; p=json.loads(sys.argv[1].rsplit(\" \",1)[0]); l=p[\"loom\"]; sys.exit(not (l[\"preset\"]==\"chat\" and l[\"model\"]==\"Org/Plain-Loom\" and l[\"draft_depth\"]==3 and p[\"speculative\"]==dict(type=\"loom-draft\",n_max=3) and \"error\" not in p))" "$props"'
+    check "/slots stays 501 on --device loom" '[ "$(curl -s -o /dev/null -w "%{http_code}" "$api/slots")" = 501 ]'
     reply=$(chat '{"model": "plain", "messages": [{"role": "user", "content": "hi"}], "cache_prompt": true, "id_slot": 0, "n_predict": 16, "temperature": 0}')
     check "a chat reply comes through ($reply)" '[[ "$reply" == *Paris* ]]'
     check "under the served name" '[[ "$reply" == *"\"model\":\"plain\""* ]]'

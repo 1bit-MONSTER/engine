@@ -1024,6 +1024,42 @@ inline StreamShape loom_stream_shape(const std::string& bytes) {
 //           /opt/1bit-package/loom-cards is NOT used: it is the read-only payload copy, without the parameter/ links.
 //   server: --loom-serve > ONEBIT_LOOM_SERVE > <dir of this binary>/../loom/loom-serve when it exists (the payload's
 //           layout: /opt/1bit-package/1bit/1bit and /opt/1bit-package/loom/loom-serve) > "loom-serve" (PATH).
+// engine#3743: GET /props on the Loom route. llama-server answers /props; loom-serve has no such route, so serve
+// answers from the card it launched loom-serve with: the preset's execution block, whose draft_depth is the drafter
+// depth loom-serve loads (it has no flag that overrides it; --preset picks the block). `speculative.n_max` mirrors
+// llama-server's name for the same number, so a reader of either backend finds it in one place; draft_depth 0 or
+// a preset with none reports "none". An unreadable card answers what it can, with `error` saying why.
+inline json loom_props(const std::string& card, const std::string& preset, const std::string& loom_model,
+                       const std::string& model_path) {
+    json loom = {{"card", card}, {"preset", preset}, {"model", loom_model}};
+    json out = {{"model_path", model_path}, {"backend", "loom-serve"}, {"loom", loom}};
+    json exec;
+    std::ifstream in(card, std::ios::binary);
+    if (!in) {
+        out["error"] = "cannot read " + card;
+    } else {
+        try {
+            const json j = json::parse(in);
+            const json* p = nullptr;
+            if (j.contains("presets") && j["presets"].is_object() && j["presets"].contains(preset))
+                p = &j["presets"][preset];
+            if (p && p->is_object() && p->contains("execution") && (*p)["execution"].is_object())
+                exec = (*p)["execution"];
+            else
+                out["error"] = card + " has no presets." + preset + ".execution";
+        } catch (const std::exception& e) {
+            out["error"] = card + " is not JSON: " + e.what();
+        }
+    }
+    const bool have = exec.is_object() && exec.contains("draft_depth") && exec["draft_depth"].is_number_integer();
+    const long long depth = have ? exec["draft_depth"].get<long long>() : 0;
+    out["loom"]["execution"] = exec.is_object() ? exec : json(nullptr);
+    out["loom"]["draft_depth"] = have ? json(depth) : json(nullptr);
+    out["speculative"] = depth > 0 ? json{{"type", "loom-draft"}, {"n_max", depth}}
+                                   : json{{"type", "none"}, {"n_max", 0}};
+    return out;
+}
+
 inline std::string default_cards_dir(const std::string& flag, const char* env, bool data_cards_is_dir, const char* xdg,
                                      const char* home) {
     if (!flag.empty()) return flag;

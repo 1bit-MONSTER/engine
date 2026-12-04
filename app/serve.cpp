@@ -1215,6 +1215,8 @@ struct Launch {
     std::string slot_dir;    // hybrid: the backend's --slot-save-path, where the handoff files go
     bool loom = false;       // the Loom GPU route: loom-serve, not llama-server (app/loom_route.h)
     std::string loom_model;  // loom: the card's model.id, which every request must name
+    std::string loom_card;   // loom: the card's model.json, and the preset it was started with (/props, engine#3743)
+    std::string loom_preset;
 };
 
 // A Child for this launch, with the launch's readiness rule: loom-serve answers /v1/status at once and lists the
@@ -1815,6 +1817,8 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
     l.loom = true;
     l.port = child_port;
     l.loom_model = loom_model;
+    l.loom_card = card;
+    l.loom_preset = r->preset;
     l.ready_path = "/v1/status";
     l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + loom::loom_device_uri(r->device),
               loom_listen_arg(child_port), "--heartbeat_ms=0"};
@@ -3521,8 +3525,24 @@ int serve_child(const Options& given) {
     };
     for (const char* path : {"/v1/responses", "/tokenize", "/detokenize", "/apply-template"})
         srv.Post(path, llama ? httplib::Server::Handler(first_json) : httplib::Server::Handler(unsupported));
-    for (const char* path : {"/slots", "/props"})
+    // engine#3743: on the Loom route /props answers from the card loom-serve was started with (its preset's execution
+    // block: draft_depth is the drafter depth it loaded) instead of a 501. cpp-httplib takes the first handler that
+    // matches, so the generic one is not registered for /props there.
+    const bool loom_props_route = !backends.empty() && backends[0].loom;
+    for (const char* path : {"/slots", "/props"}) {
+        if (loom_props_route && std::string(path) == "/props") continue;
         srv.Get(path, llama ? httplib::Server::Handler(first) : httplib::Server::Handler(unsupported));
+    }
+    if (loom_props_route)
+        srv.Get("/props", [&](const httplib::Request&, httplib::Response& r) {
+            if (!ready) {
+                r.status = 503;
+                r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
+                return;
+            }
+            const Launch& b = backends[0];
+            r.set_content(loom::loom_props(b.loom_card, b.loom_preset, b.loom_model, o.model).dump(), "application/json");
+        });
     // what only the engine sees (app/serve_metrics.h: GTT, Tctl, CPU fallbacks, program-cache
     // flushes, backend starts and watchdog kills; Lemonade already reports requests, TTFT and
     // tok/s), then the backend's own where it has them (llama-server runs with --metrics)

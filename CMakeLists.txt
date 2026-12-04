@@ -3209,6 +3209,20 @@ if(ONEBIT_NPU)
     # row: it needs a device and a deliberate kill, so it is a tool a lane runs under an npu-hold ticket.
     add_executable(npu_ctx_create_probe tools/npu_ctx_create_probe.cpp)
     target_link_libraries(npu_ctx_create_probe PRIVATE onebit_npu_lane)
+    # engine#3759: which columns each hardware context holds, and whether it was migrated or preempted -- the driver's own
+    # answer to "spatial or time-shared" (DRM_IOCTL_AMDXDNA_GET_ARRAY / HW_CONTEXT_ALL). Needs only the kernel uapi header,
+    # not the runtime. A tool, not a ctest row: it lists live contexts, so it is run beside serving clients, as root.
+    # The header alone is not enough: GET_ARRAY / HW_CONTEXT_ALL / hwctx_entry came after amdxdna_accel.h itself, so an
+    # older linux-libc-dev would pass an include check and then fail to compile (review cl-air); probe the symbols.
+    include(CheckSourceCompiles)
+    check_source_compiles(C "
+#include <sys/ioctl.h>
+#include <drm/amdxdna_accel.h>
+int main(void) { struct amdxdna_drm_hwctx_entry e; struct amdxdna_drm_query_aie_metadata m; (void)e; (void)m;
+  return DRM_AMDXDNA_HW_CONTEXT_ALL + (int)DRM_IOCTL_AMDXDNA_GET_ARRAY + DRM_AMDXDNA_QUERY_AIE_METADATA; }" ONEBIT_HAVE_AMDXDNA_UAPI)
+    if(ONEBIT_HAVE_AMDXDNA_UAPI)
+        add_executable(npuctx tools/npuctx.c)
+    endif()
     # engine#753: does the engine EXECUTE on a dma-buf it did not allocate? This one does open the device (it imports a udmabuf and
     # hands the exporter's mapping to the runtime), so it takes the kernel ELF as an argument and SKIPS (77) without one -- a box
     # with no ELF registers a skip rather than a red row, the same rule as the other device-dependent rows.

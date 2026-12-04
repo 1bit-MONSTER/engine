@@ -814,6 +814,31 @@ same `code 102 / No such device` a dead array gives), a serve in partition mode 
 no `temporal_only` parameter (a module that predates `third_party/patches/amdxdna/0014`), `temporal_only=1`, or
 `temporal_only=0` (spatial, so another client holds the columns) (engine#3318).
 
+**What the driver programs, and what each sharing route measures (engine#3759).** `tools/npuctx.c` (target `npuctx`,
+built when `<drm/amdxdna_accel.h>` has these ioctls; run as root) asks the driver for every hardware context
+(`DRM_IOCTL_AMDXDNA_GET_ARRAY` / `DRM_AMDXDNA_HW_CONTEXT_ALL`) and prints its start column, width, PASID, migration and
+preemption counters. Spatial placement shows as disjoint `start`/`num_col` ranges, distinct PASIDs, and `migrate` /
+`preempt` staying 0 while both clients serve; time-sharing shows as overlapping ranges with the counters moving. With
+two 4-column servers on strixhalo (2026-12-03, `temporal_only=0`): `start 0 / num_col 4` and `start 4 / num_col 4`,
+PASIDs 2 and 3, 0 migrations and 0 preemptions after a request to each, all 8 columns claimed.
+
+- **Two partitions is the ceiling on this part.** With 4-column partitions, 8 columns hold exactly two; a third
+  4-column client is refused with `code 102 / No such device`. Narrower partitions are not available to our models.
+- **Measured routes, Qwen3-0.6B b8, one box, 2026-12-03** (recorded in engine#3759):
+
+  | route | aggregate tok/s | vs one 4-column client |
+  |---|---|---|
+  | one client, 4 columns | 12.15-12.45 | 1.00x |
+  | one client, 8 columns | 14.38 | 1.15-1.18x |
+  | two clients, 4 columns each (spatial) | 18.35-18.54 | 1.51-1.57x |
+  | up to 8 clients time-sharing the array (`temporal_only=1`) | 8.82 | 0.71-0.73x (serialised) |
+  | one 8-column context, `--npu-batch-users 16 --prefix-slots 0` | 92.29 | 7.06x vs the same route at 1 user (13.08) |
+
+  Extra columns help little and extra users in one pass help most: for many users of one model, decode batching (the
+  section below) is the route, not partitions. Partitions are for two *different* models resident at once.
+- **The released driver can't do spatial placement.** The `amdxdna` our releases install has no `temporal_only`
+  parameter. A box needs the module from `scripts/build-amdxdna.sh --temporal-only`, loaded with `temporal_only=0`.
+
 **Several users in one decode pass (#2689 item 3).** A decode step is M rows of the M=16 design, and one user fills
 one of them: the step costs the same from 1 to 16 rows (measured 11-16: Llama-3.2-1B about 146 ms, Qwen3-1.7B about
 214 ms, exact at every N), so 16 users of one model cost about what one does. `Q4nxNpuForward::step_users(tokens,

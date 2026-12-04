@@ -131,7 +131,7 @@ day0_ok() {   # the label may ask for the DAY0 class: it says "day0" and carries
     _diss=$(printf '%s\n' "$_dw" | grep -oE '#[0-9]+' | tr -d '#')
     [ -n "$_diss" ] || return 1
     awk -v iss="$_diss" 'BEGIN { n = split(iss, x, "\n"); for (i = 1; i <= n; i++) want[x[i]] = 1 }
-        /^#/ || NF < 1 { next } { k = $1; sub(/^#/, "", k); if (k in want) ok = 1 }
+        /^#/ || NF < 1 { next } $1 in want { ok = 1 }   # a launch is a bare number; a line starting # is off
         END { exit !ok }' "$DAY0CONF" 2> /dev/null
 }
 # The class: ticket names sort CI (0-<n>) < board (0-b-<n>) < previous format (<n>) < lanes (1-<n>), in C collation.

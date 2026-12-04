@@ -589,6 +589,10 @@ way and a mixed queue can't stall.
   Any lane working the launch qualifies. Anything else is queued as a lane ticket and reported.
 - **The list is the switch:** the orchestrator adds a launch's line when its `day0:` issue opens and removes it when
   the launch reaches S5 (registry + catalogue + card in an RC), so the class can't become a standing priority.
+- **Time limit:** a day0 ticket has the lane limit (`BOX_HOLD_LANE_MAX_S`, 90 min), like a release ticket. A longer
+  day-0 step (a full quant ladder) chains tickets.
+- **Release and day0 share one queue, in age order:** a launch's day0 tickets queued before the release check's run
+  first. When release verification must win (an RC day), the orchestrator empties the day0 list for the release window.
 
 Tests: `tests/box_hold_day0_test.sh` (ctest `box_hold_day0`).
 

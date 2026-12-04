@@ -1733,3 +1733,118 @@ in `registry/significant.json` still alerts, and three uploaders still turn an u
 registry, the same listing row reports `. REMOTE-CODE MateriaV2Fast … alerts once 3 uploaders use it` and exits 0 without
 it. It is kept on purpose — the review is the verdict that outranks the heuristic if three uploaders ever publish the class,
 this page and `docs/registry.md` cite it, and `tools/ci/registry_loss_check.py` treats a dropped reviewed class as a loss.
+
+## 2026-12-04: three of the ten classes behind #3742 are pin-behind, seven are neither aliases nor ours to map (engine#3742)
+
+The 2026-12-03 and 2026-12-04 watcher runs alerted ten distinct classes between them — `ErgoForCausalLM`,
+`HyperNix0xV3ForCausalLM`, `HyperNix0xV32ForCausalLM`, `HyperNix0xV33ForCausalLM`, `MinistralForCausalLM`,
+`Qwen4MoeForConditionalGeneration`, `LoopedBailingMoeV3ForCausalLM`, `MiniCPM5MoEForCausalLM`, `NovaLMForCausalLM`,
+`DgModel` — and every uncovered line carried the same *could not tell whether upstream has it (converter unavailable);
+check before mapping* note. The check was done here instead, against the pinned fork and against upstream's converter.
+
+**No `registry/architectures.json` entry is available for any of the ten**, and for none of them because of an
+unreviewed alias. Three arrive free with a pin bump; the other seven need a graph that does not exist yet, here or
+upstream. Two facts settle the whole set, and the issue's *Fix* line ("map the class in `registry/architectures.json`")
+is only reachable through them:
+
+1. That file is **generated** — `tools/registry_build.py` says so in the `about` field and reads every entry from the
+   pinned fork's converter (`@ModelBase.register` classes) and runtime (`src/llama-arch.cpp`). An entry typed in by hand
+   is deleted by the next daily census and fails `registry_build.py --check` (ctest `registry_content`) until then, so
+   "not in the registry" never means "add it to the registry"; it means no pinned source names the class. A pin bump
+   regenerates the file for free, which is why the three below need no review at all.
+2. Upstream's converter is **modular** now: `convert_hf_to_gguf.py` at ggml-org master holds no `@Model.register(...)`
+   at all (15,178 bytes, zero matches, fetched 2026-12-04) and the class → arch table moved to
+   `conversion/__init__.py` as `TEXT_MODEL_MAP` (343 entries). That is what produced the *converter unavailable* note on
+   every line; the digest's own classifier is fixed in the next section.
+
+Read against our pin `83d469e21f5e7e70a2f5c33005fbea9c345cac62` with `tools/registry_build.py`'s own parser, the fork
+registers 356 classes and **not one of the ten is among them**; its `LLM_ARCH_NAMES` has `bailingmoe3`, `qwen4exp`,
+`minicpm` and `mistral3`, and no `ergo`, `minicpm5_moe` or `qwen4_moe`. Upstream's table, read the same day, maps
+`ErgoForCausalLM -> ergo`, `MiniCPM5MoEForCausalLM -> minicpm` and `Qwen4MoeForConditionalGeneration -> qwen4exp`, and
+names none of the other seven.
+
+### pin-behind — a pin bump maps them, nothing to decide here
+
+* **`ErgoForCausalLM`** (`model_type: ergo`) — `davislm/Ergo-Uncensored`, 4 models from 4 uploaders by 2026-12-04 (the
+  2026-12-03 example was `inferencerlabs/Ergo-MLX-Q4i`, an MLX pack): 64 layers, hidden 8192, 64 heads / 8 KV, 256
+  experts with `moe_intermediate_size` 4096, vocab 262144, 1048576 positions. Upstream maps it to `ergo`, which our
+  fork already carries as `needs-pin-bump` in `registry/arch-drift-ack.json` ("added to master after our fork's upstream
+  base", upstream #33485).
+* **`MiniCPM5MoEForCausalLM`** (`model_type: minicpm5_moe`) — `johnlockejrr/MiniCPM5-15B-A2.5B-loom`: 28 layers, hidden
+  2048, 32 heads / 2 KV, 160 routed experts, `moe_intermediate_size` 512, vocab 130560. Upstream maps it to `minicpm`;
+  the fork's ack has `minicpm5_moe` as `needs-pin-bump` ("221-line MoE sibling of MiniCPM5 dense: 0 new tensors, 0 new
+  KV keys, and the graph is qwen-like with a dense lead"). The repo itself is not a Transformers checkpoint —
+  `library_name: loom`, no weights, only `gen/*.loom` and `program/*.loom` — which is why the watcher filed it
+  `. REMOTE-CODE` (an unknown library is remote code, engine#3711) rather than as an alert. Both readings are right:
+  the class is real and pin-behind, and this upload is a Loom runtime package.
+* **`Qwen4MoeForConditionalGeneration`** (`model_type: qwen4_moe`) — `mlx-community/Qwen4-35B-A3B-6bit-text` and three
+  more, 2 uploaders, every one of them an MLX quantization of `Qwen/Qwen4-35B-A3B` (`library_name: mlx`, nine shards; the
+  config carries only `architectures` and `model_type`). Upstream maps the class to **`qwen4exp`**, and this engine
+  already converts and runs `qwen4exp` (`Qwen4ExpForCausalLM` and `Qwen4ExpForConditionalGeneration -> qwen4exp`, hrx).
+  This is the one of the ten with immediate value: the line our fork lacks is one upstream already wrote, the target
+  arch is served today, and it is the only entry that would also make the family's MLX packs recognisable as a served
+  architecture instead of a runtime's own format.
+
+### reviewed, not aliases — a mapping would run the wrong graph, and upstream has no class either
+
+* **`MinistralForCausalLM`** — a second uploader since the 2026-10-15 review above
+  (`ray0rf1re/HyperNix.3-mini-ministral`: 8 layers, hidden 512, `sliding_window` 512 = `max_position_embeddings`, vocab
+  32000). Upstream's table still names only `Ministral3ForCausalLM -> mistral3`, so the recorded verdict stands
+  unchanged: same shape and same `model_type` as `MistralForCausalLM`, the fork's converter does not register the name,
+  and the fix is a registration in the fork — which is why it is not silenced here.
+* **`HyperNix0xV3ForCausalLM`, `HyperNix0xV32ForCausalLM`, `HyperNix0xV33ForCausalLM`** — `ray0rf1re`, one uploader,
+  three sibling classes with their own `model_type`s (`hypernix0x_v3`, `hypernix0x_v3_2`, `hypernix0x_v3_3`) and one
+  shape: 4 layers, hidden 192, 4 heads / 2 KV, no experts, vocab 8192, 1664 positions. `library_name: transformers`,
+  no `auto_map`, no `modeling_*.py`, tags `from-scratch` / `experimental`, so they arrive as the alert rather than as
+  remote code — correctly, since nothing but the class name distinguishes them. Upstream has none of the three, and
+  H=192 / 4 layers matches no mapped architecture, so there is no graph to point a mapping at: these need a converter
+  class and a graph of their own, in the fork, or nothing.
+* **`LoopedBailingMoeV3ForCausalLM`** — `jstarks/WebBrain-LingLoop-8B-A1.3B-WSP`, base `inclusionAI/Ling-3.0-tiny`:
+  `model_type: bailing_hybrid`, `auto_map` to its own `configuration_bailing_moe_v3.BailingMoeV3Config` and
+  `looped_ling3.LoopedBailingMoeV3ForCausalLM`, shipped with `lingloop_cuda/modeling_lingloop_cuda.py`,
+  `lingloop_cuda/cuda_gguf_kernels.py` and a Q6_K GGUF. 24 layers, hidden 1536, 16 heads / 16 KV, 128 experts,
+  `moe_intermediate_size` 512, vocab 157184. The base family **is** mapped (`BailingMoeV3ForCausalLM -> bailingmoe3`,
+  hrx), which is exactly why a mapping is wrong: `bailingmoe3` runs the 24 layers once and the loop is the point of the
+  model (weight-space programming / Woodbury projection). Same shape as the `LoopedQwen3_5Moe` review above, one family
+  over, and `inkling2_loop` does not take it for the same three reasons (its controllers are Inkling's learned message
+  tensors, not an adapter; its per-pass state is KV and conv, not the loop's own; nothing reads a `looped` block).
+* **`NovaLMForCausalLM`** — `PreTrainBench/gemini-4-neon-seed3-*`, one uploader, `401` to anonymous reads; the sibling
+  `...-seed1-...` repo the same run called `? UNVERIFIABLE` carries `auto_map` plus its own `model.py`, so the family is
+  its own code from a synthetic pretraining bench, not a converter class. Upstream does not name it.
+* **`DgModel`** — `tonybbcoy/dgx3`: `model_type: dg`, `auto_map` to `configuration_dg.DgConfig` and
+  `modeling_dg.DgModelForCausalLM`, `vocab_size` 256, tagged `custom_code`. Tidy remote code, one uploader, upstream
+  does not name it.
+
+**Recorded, not declined.** None of the ten gets a `registry/significant.json` row. The three pin-behind classes must
+not: a row would silence a gap the fork closes by moving, and `watch: "report"` is for classes that need *real engine
+support*. The other seven are already quiet where they should be (three are `. REMOTE-CODE`: `LoopedBailingMoeV3`,
+`NovaLM`, `DgModel`), or are one experimental uploader whose only honest state is "upstream has no converter class
+yet" — `MinistralForCausalLM` and the three `HyperNix0x*` classes keep alerting, which is the reminder that a converter
+registration, not a registry entry, is what is missing.
+
+## 2026-12-04: the watcher read the file upstream moved its classes out of (engine#3742)
+
+`tools/census_watch.py` asks upstream whether it registers an uncovered class, so a digest line can say *pin-behind*
+(bump the pin, the registry regenerates) or *upstream does not have it* (do nothing here) instead of leaving a lane to
+find out by hand (engine#1922). It did that by fetching one URL — `master/convert_hf_to_gguf.py` — and collecting the
+names in `@Model.register(...)` decorators. Upstream then made the converter modular: that file is now a 15 KB loader
+with **zero** `@Model.register` calls, and the classes live in `conversion/__init__.py`'s `TEXT_MODEL_MAP` (343 entries
+at master on 2026-12-04). The classifier therefore had two live failure modes and both were wrong:
+
+* the fetch fails, and every class reads *could not tell whether upstream has it (converter unavailable)* — what the
+  2026-12-03 and 2026-12-04 comments on #3742 show;
+* the fetch succeeds against the new layout, and every class reads *UPSTREAM DOES NOT HAVE IT: there is nothing to map
+  here until one does* — the label that tells a lane to ignore exactly the gaps a pin bump closes. This batch alone has
+  three of them (`ErgoForCausalLM`, `MiniCPM5MoEForCausalLM`, `Qwen4MoeForConditionalGeneration`), all mapped upstream.
+
+`upstream_classes()` now reads both shapes: the decorator scan it had, plus `converter_table()`, which `ast`-parses the
+text and returns only the keys of the `TEXT_MODEL_MAP` assignment. Only that one table, deliberately: the same file
+holds model_type and quant tables, and a name collected from those would report a class *pin-behind* that a bump cannot
+fix — the mirror of the bug, sending a lane to bump a pin for nothing. Empty text, `None` or a textual fetch that names
+no class returns nothing, as before.
+
+The digest fetches `UPSTREAM_CONVERTER_URLS` (both files) and unions what they name; a source that raises, or answers
+with no class at all, does not become an answer, so an unreachable or re-shaped converter still reads *unknown* rather
+than being read as "upstream has nothing" — the arm engine#1922 exists for. `tests/census_watch_test.py` gains three
+arms beside the four existing ones: a modular `TEXT_MODEL_MAP` is read, another table in the same file is not, and a
+file needs no decorators to answer.

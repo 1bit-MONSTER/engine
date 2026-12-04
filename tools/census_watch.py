@@ -100,6 +100,7 @@ The daily systemd timer on the development box (scripts/1bit-census-watch.{servi
 runs scripts/census-watch.sh, which wraps this.
 """
 import argparse
+import ast
 import json
 import os
 import re
@@ -405,7 +406,30 @@ def upstream_classes(text):
             i += 1
         for name in re.findall(r'"([A-Za-z0-9_]+)"', src[m.end():i]):
             out.add(name)
+    out |= converter_table(src)
     return out
+
+
+def converter_table(text):
+    """The HF architectures a MODULAR converter's TEXT_MODEL_MAP names, or nothing.
+
+    Read with `ast` and only from that one assignment, not by matching `"X": "y"` pairs: the same file holds
+    model_type and quant tables, and a class reported pin-behind when it is not sends a lane to bump a pin for nothing
+    -- the mirror of the bug this fixes.
+    """
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return set()
+    for node in tree.body:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(node.value, ast.Dict):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if not any(isinstance(t, ast.Name) and t.id == "TEXT_MODEL_MAP" for t in targets):
+            continue
+        return {k.value for k in node.value.keys
+                if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+    return set()
 
 
 def classify_uncovered(classes, upstream):
@@ -572,7 +596,14 @@ def remember(state, res):
     return state
 
 
-UPSTREAM_CONVERTER_URL = "https://raw.githubusercontent.com/ggml-org/llama.cpp/master/convert_hf_to_gguf.py"
+# Both, because upstream's converter went modular in 2026-11: convert_hf_to_gguf.py no longer holds the
+# `@Model.register` classes, `conversion/__init__.py`'s TEXT_MODEL_MAP does. Reading only the old file finds no class
+# at all, which classify_uncovered() reads as "nobody upstream has this class" -- the label that tells a lane to do
+# nothing about a gap a pin bump would close (engine#3742: `ErgoForCausalLM`, upstream #33485).
+UPSTREAM_CONVERTER_URLS = (
+    "https://raw.githubusercontent.com/ggml-org/llama.cpp/master/conversion/__init__.py",
+    "https://raw.githubusercontent.com/ggml-org/llama.cpp/master/convert_hf_to_gguf.py",
+)
 
 
 def get_text(url, tries=3):
@@ -1146,10 +1177,13 @@ def report(models, res, previously_seen):
     # A failed fetch is recorded as None so the report says "could not tell" rather than guessing either way.
     if res["classes"]:
         upstream = None
-        try:
-            upstream = upstream_classes(get_text(UPSTREAM_CONVERTER_URL))
-        except Exception:
-            upstream = None
+        for url in UPSTREAM_CONVERTER_URLS:
+            try:
+                names = upstream_classes(get_text(url))
+            except Exception:       # noqa: BLE001 - an unreachable file must leave the answer unknown, not empty
+                continue
+            if names:               # a source that names no class is not an answer; empty would read as "upstream"
+                upstream = names if upstream is None else upstream | names
         res["upstream_verdict"] = classify_uncovered(res["classes"], upstream)
     for mid in sorted(res.get(MODEL_TYPE, ())):
         cls, mt = res["model_type_reasons"][mid]

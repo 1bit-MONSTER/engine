@@ -14,6 +14,8 @@ Measured on strixhalo (NPU 17f0:11, fw 17f0_11/npu_7.sbin): with
 tdr_timeout_ms=1 the TDR path executes, the NPU is power-cycled, and the array
 answers again with no reboot; srcversion with the 7.4.0-rc1-1bit headers is
 56AB94758C18FEEC838D18C.
+
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
 ---
  drivers/accel/amdxdna/aie2_ctx.c     | 19 +++++++++
  drivers/accel/amdxdna/aie2_message.c |  6 +++
@@ -23,7 +25,7 @@ answers again with no reboot; srcversion with the 7.4.0-rc1-1bit headers is
  5 files changed, 91 insertions(+), 19 deletions(-)
 
 diff --git a/drivers/accel/amdxdna/aie2_ctx.c b/drivers/accel/amdxdna/aie2_ctx.c
-index 4964dea0..2ab2b245 100644
+index 027e09b..39bec87 100644
 --- a/drivers/accel/amdxdna/aie2_ctx.c
 +++ b/drivers/accel/amdxdna/aie2_ctx.c
 @@ -148,6 +148,19 @@ int aie2_hwctx_restart(struct amdxdna_dev *xdna, struct amdxdna_hwctx *hwctx)
@@ -46,7 +48,7 @@ index 4964dea0..2ab2b245 100644
  	ret = aie2_create_context(xdna->dev_handle, hwctx);
  	if (ret) {
  		XDNA_ERR(xdna, "Create hwctx failed, ret %d", ret);
-@@ -1136,6 +1149,12 @@ int aie2_cmd_submit(struct amdxdna_hwctx *hwctx, struct amdxdna_sched_job *job,
+@@ -1263,6 +1276,12 @@ int aie2_cmd_submit(struct amdxdna_hwctx *hwctx, struct amdxdna_sched_job *job,
  	struct dma_fence_chain *chain;
  	int ret;
  
@@ -60,10 +62,10 @@ index 4964dea0..2ab2b245 100644
  	if (ret) {
  		XDNA_ERR(xdna, "Grab job sem failed, ret %d", ret);
 diff --git a/drivers/accel/amdxdna/aie2_message.c b/drivers/accel/amdxdna/aie2_message.c
-index 49945acf..eb763fad 100644
+index c3a16ed..b0900cb 100644
 --- a/drivers/accel/amdxdna/aie2_message.c
 +++ b/drivers/accel/amdxdna/aie2_message.c
-@@ -320,6 +320,12 @@ int aie2_create_context(struct amdxdna_dev_hdl *ndev, struct amdxdna_hwctx *hwct
+@@ -342,6 +342,12 @@ int aie2_create_context(struct amdxdna_dev_hdl *ndev, struct amdxdna_hwctx *hwct
  	u32 intr_reg;
  	int ret;
  
@@ -77,10 +79,10 @@ index 49945acf..eb763fad 100644
  	req.start_col = hwctx->start_col;
  	req.num_col = hwctx->num_col;
 diff --git a/drivers/accel/amdxdna/aie2_pci.c b/drivers/accel/amdxdna/aie2_pci.c
-index a6a8fcd9..666f5a54 100644
+index 80e1f8d..838cc25 100644
 --- a/drivers/accel/amdxdna/aie2_pci.c
 +++ b/drivers/accel/amdxdna/aie2_pci.c
-@@ -447,6 +447,7 @@ static int aie2_hw_start(struct amdxdna_dev *xdna)
+@@ -459,6 +459,7 @@ static int aie2_hw_start(struct amdxdna_dev *xdna)
  	}
  
  	ndev->dev_status = AIE2_DEV_START;
@@ -88,7 +90,7 @@ index a6a8fcd9..666f5a54 100644
  
  	return 0;
  
-@@ -512,22 +513,25 @@ static int aie2_hw_resume(struct amdxdna_dev *xdna)
+@@ -548,22 +549,25 @@ static int aie2_hw_resume(struct amdxdna_dev *xdna)
   * reset storm must not hammer the SMU power-cycle. One reset per window
   * is enough; repeated timeouts after that indicate a deeper firmware
   * problem and are reported to the log instead of resetting in a loop.
@@ -117,7 +119,7 @@ index a6a8fcd9..666f5a54 100644
  	}
  
  	/*
-@@ -541,8 +545,12 @@ void aie2_hw_reset(struct amdxdna_dev *xdna)
+@@ -577,8 +581,12 @@ void aie2_hw_reset(struct amdxdna_dev *xdna)
  	aie2_hw_stop(xdna);
  
  	ret = aie2_hw_start(xdna);
@@ -132,10 +134,10 @@ index a6a8fcd9..666f5a54 100644
  
  static int aie2_init(struct amdxdna_dev *xdna)
 diff --git a/drivers/accel/amdxdna/aie2_pci.h b/drivers/accel/amdxdna/aie2_pci.h
-index 487b26d0..c5977f3b 100644
+index 2f42a98..f54b604 100644
 --- a/drivers/accel/amdxdna/aie2_pci.h
 +++ b/drivers/accel/amdxdna/aie2_pci.h
-@@ -151,6 +151,14 @@ struct amdxdna_dev_hdl {
+@@ -161,6 +161,14 @@ struct amdxdna_dev_hdl {
  	enum aie2_dev_status		dev_status;
  	u32				hwctx_num;
  
@@ -150,7 +152,7 @@ index 487b26d0..c5977f3b 100644
  	enum aie2_tdr_status		tdr_status;
  	struct aie2_tdr			tdr; /* TDR for device recovery */
  
-@@ -313,7 +321,7 @@ void aie2_hwctx_suspend(struct amdxdna_client *client);
+@@ -334,7 +342,7 @@ void aie2_hwctx_suspend(struct amdxdna_client *client);
  int aie2_hwctx_resume(struct amdxdna_client *client);
  int aie2_hwctx_restart(struct amdxdna_dev *xdna, struct amdxdna_hwctx *hwctx);
  #define AIE2_HW_RESET_MIN_INTERVAL_MS	60000
@@ -160,10 +162,10 @@ index 487b26d0..c5977f3b 100644
  int aie2_hwctx_heap_expand(struct amdxdna_hwctx *hwctx, struct amdxdna_gem_obj *heap);
  
 diff --git a/drivers/accel/amdxdna/aie2_tdr.c b/drivers/accel/amdxdna/aie2_tdr.c
-index 9362c6a2..4cc3d461 100644
+index bdb5058..92f1ed0 100644
 --- a/drivers/accel/amdxdna/aie2_tdr.c
 +++ b/drivers/accel/amdxdna/aie2_tdr.c
-@@ -114,14 +114,21 @@ static int aie2_tdr_stop_hwctx(struct amdxdna_hwctx *hwctx, void *arg)
+@@ -118,14 +118,21 @@ static int aie2_tdr_stop_hwctx(struct amdxdna_hwctx *hwctx, void *arg)
  	return 0;
  }
  
@@ -189,9 +191,9 @@ index 9362c6a2..4cc3d461 100644
  
  	/* Always return 0 so the walk visits every context. */
  	return 0;
-@@ -129,25 +136,49 @@ static int aie2_tdr_resume_hwctx(struct amdxdna_hwctx *hwctx, void *arg)
+@@ -187,25 +194,49 @@ static void aie2_tdr_starvation_detect_and_recover(struct amdxdna_dev *xdna)
  
- static void aie2_tdr_recover_all(struct amdxdna_dev *xdna)
+ static void aie2_tdr_dead_fw_recover_all(struct amdxdna_dev *xdna)
  {
 +	struct amdxdna_dev_hdl *ndev = xdna->dev_handle;
 +	struct aie2_tdr_resume_arg rarg = { .xdna = xdna };
@@ -249,6 +251,3 @@ index 9362c6a2..4cc3d461 100644
  }
  
  static void aie2_tdr_work_func(struct work_struct *work)
--- 
-2.53.0
-

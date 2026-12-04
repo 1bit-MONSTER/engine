@@ -13,12 +13,17 @@ Carried from drm-misc-next-2026-10-16 (tag 41cec5feed4687aea2a59378b271faf363c7d
 upstream commit 5d7b464a4f5b (12-hex prefix as recorded; full id not retained). Unmodified upstream change: it applies to our pinned
 xdna-driver (526c6081974e) both on the bare pin and on top of 0001-0010.
 Applied by: pi-kernel-74 (carried, not installed).
+
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
 ---
- amdxdna_mailbox.c
+ drivers/accel/amdxdna/amdxdna_mailbox.c | 12 +++++++-----
+ 1 file changed, 7 insertions(+), 5 deletions(-)
+
 diff --git a/drivers/accel/amdxdna/amdxdna_mailbox.c b/drivers/accel/amdxdna/amdxdna_mailbox.c
+index 08268fd..ddf52b2 100644
 --- a/drivers/accel/amdxdna/amdxdna_mailbox.c
 +++ b/drivers/accel/amdxdna/amdxdna_mailbox.c
-@@ -569,11 +569,13 @@ xdna_mailbox_start_channel(struct mailbox_channel *mb_chann,
+@@ -639,11 +639,13 @@ xdna_mailbox_start_channel(struct mailbox_channel *mb_chann,
  {
  	int ret;
  

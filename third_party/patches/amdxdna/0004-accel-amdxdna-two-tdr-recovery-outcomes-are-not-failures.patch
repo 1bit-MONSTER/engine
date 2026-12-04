@@ -23,14 +23,18 @@ they installed was built from; verified by rebuilding: pin + 0001 + 0002 + this 
 srcversion 6483D31718A008B3602114E, which is exactly the module that was installed at 23:2x that night.
 
 Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github.com>
----
- drivers/accel/amdxdna/aie2_ctx.c | 14 ++++++++++----
- drivers/accel/amdxdna/aie2_tdr.c | 29 ++++++++++++++++++++++-------
- 2 files changed, 36 insertions(+), 7 deletions(-)
 
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
+---
+ drivers/accel/amdxdna/aie2_ctx.c | 14 ++++++++++++--
+ drivers/accel/amdxdna/aie2_tdr.c | 26 +++++++++++++++++++++++---
+ 2 files changed, 35 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/accel/amdxdna/aie2_ctx.c b/drivers/accel/amdxdna/aie2_ctx.c
+index bfb6dbe..32e72ad 100644
 --- a/drivers/accel/amdxdna/aie2_ctx.c
 +++ b/drivers/accel/amdxdna/aie2_ctx.c
-@@ -156,8 +156,18 @@
+@@ -156,8 +156,18 @@ int aie2_hwctx_restart(struct amdxdna_dev *xdna, struct amdxdna_hwctx *hwctx)
  	 * locally so the log says what actually went wrong.
  	 */
  	if (amdxdna_obj_dma_addr(heap) == AMDXDNA_INVALID_ADDR) {
@@ -51,9 +55,11 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
  		goto out;
  	}
  
+diff --git a/drivers/accel/amdxdna/aie2_tdr.c b/drivers/accel/amdxdna/aie2_tdr.c
+index 92f1ed0..808d0c4 100644
 --- a/drivers/accel/amdxdna/aie2_tdr.c
 +++ b/drivers/accel/amdxdna/aie2_tdr.c
-@@ -117,6 +117,7 @@
+@@ -121,6 +121,7 @@ static int aie2_tdr_stop_hwctx(struct amdxdna_hwctx *hwctx, void *arg)
  struct aie2_tdr_resume_arg {
  	struct amdxdna_dev *xdna;
  	bool failed;
@@ -61,7 +67,7 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
  };
  
  static int aie2_tdr_resume_hwctx(struct amdxdna_hwctx *hwctx, void *arg)
-@@ -125,7 +126,15 @@
+@@ -129,7 +130,15 @@ static int aie2_tdr_resume_hwctx(struct amdxdna_hwctx *hwctx, void *arg)
  	int ret;
  
  	ret = aie2_hwctx_restart(rarg->xdna, hwctx);
@@ -78,7 +84,7 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
  		XDNA_ERR(rarg->xdna, "%s restart failed, ret %d", hwctx->name, ret);
  		rarg->failed = true;
  	}
-@@ -163,13 +172,24 @@
+@@ -221,13 +230,24 @@ static void aie2_tdr_dead_fw_recover_all(struct amdxdna_dev *xdna)
  		XDNA_WARN(xdna, "Array stopped dispatching, power-cycling NPU to recover");
  
  	ret = aie2_hw_reset(xdna);

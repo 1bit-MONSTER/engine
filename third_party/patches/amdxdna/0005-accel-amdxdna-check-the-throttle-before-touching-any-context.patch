@@ -20,13 +20,17 @@ This is patch 0009 on strixhalo (2026-11-04). Verified: adding it to pin + 0001 
 srcversion BBE1E5F0EE7A5FB235CA811 - the 0007+0008+0009 module.
 
 Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github.com>
----
- drivers/accel/amdxdna/aie2_tdr.c | 20 ++++++++++++++++++++
- 1 file changed, 20 insertions(+)
 
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
+---
+ drivers/accel/amdxdna/aie2_tdr.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/drivers/accel/amdxdna/aie2_tdr.c b/drivers/accel/amdxdna/aie2_tdr.c
+index 808d0c4..9f192c0 100644
 --- a/drivers/accel/amdxdna/aie2_tdr.c
 +++ b/drivers/accel/amdxdna/aie2_tdr.c
-@@ -143,6 +143,20 @@
+@@ -147,6 +147,20 @@ static int aie2_tdr_resume_hwctx(struct amdxdna_hwctx *hwctx, void *arg)
  	return 0;
  }
  
@@ -44,10 +48,10 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
 +			   ndev->last_reset_jiffies + msecs_to_jiffies(AIE2_HW_RESET_MIN_INTERVAL_MS));
 +}
 +
- static void aie2_tdr_recover_all(struct amdxdna_dev *xdna)
+ static int aie2_hwctx_starvation_detect_and_recover(struct amdxdna_hwctx *hwctx, void *arg)
  {
- 	struct amdxdna_dev_hdl *ndev = xdna->dev_handle;
-@@ -151,6 +165,14 @@
+ 	struct amdxdna_dev *xdna = hwctx->client->xdna;
+@@ -209,6 +223,14 @@ static void aie2_tdr_dead_fw_recover_all(struct amdxdna_dev *xdna)
  	bool fw_dead = false;
  	int ret;
  

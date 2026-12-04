@@ -14,6 +14,8 @@ link window is closed before the client is freed.
 
 Measured: the 2026-11-04 01:48 panic replay no longer panics; the module's
 srcversion on strixhalo with the 7.4.0-rc1-1bit headers is EBC78CDA6FD7F3F6E824064.
+
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
 ---
  drivers/accel/amdxdna/amdxdna_drm.c  | 12 ++++++++++++
  drivers/accel/amdxdna/amdxdna_gem.c  | 24 ++++++++++++++++++++----
@@ -22,13 +24,13 @@ srcversion on strixhalo with the 7.4.0-rc1-1bit headers is EBC78CDA6FD7F3F6E8240
  4 files changed, 48 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/accel/amdxdna/amdxdna_drm.c b/drivers/accel/amdxdna/amdxdna_drm.c
-index fec29d41..05fa72a7 100644
+index a8d7d31..d5fd6a3 100644
 --- a/drivers/accel/amdxdna/amdxdna_drm.c
 +++ b/drivers/accel/amdxdna/amdxdna_drm.c
-@@ -165,6 +165,18 @@ static void amdxdna_client_cleanup(struct amdxdna_client *client)
- 
- 	list_del(&client->node);
+@@ -169,6 +169,18 @@ static void amdxdna_client_cleanup(struct amdxdna_client *client)
+ 	 */
  	amdxdna_hwctx_remove_all(client);
+ 	list_del(&client->node);
 +	/*
 +	 * amdxdna_hmm_invalidate() and amdxdna_mark_mapp_invalid() copy
 +	 * abo->client and then hold client->hwctx_srcu while they link the BO
@@ -45,27 +47,27 @@ index fec29d41..05fa72a7 100644
  	cleanup_srcu_struct(&client->hwctx_srcu);
  
 diff --git a/drivers/accel/amdxdna/amdxdna_gem.c b/drivers/accel/amdxdna/amdxdna_gem.c
-index 98535b90..2d1b5bf4 100644
+index 1e83461..07f08b2 100644
 --- a/drivers/accel/amdxdna/amdxdna_gem.c
 +++ b/drivers/accel/amdxdna/amdxdna_gem.c
-@@ -317,7 +317,7 @@ static bool amdxdna_hmm_invalidate(struct mmu_interval_notifier *mni,
- 		 client && amdxdna_client_has_pending_jobs(client));
- 
- 	down_write(&xdna->notifier_lock);
--	if (client && list_empty(&abo->node))
-+	if (client && !abo->dying && list_empty(&abo->node))
- 		list_add_tail(&abo->node, &client->bo_invalid_list);
- 	abo->mem.map_invalid = true;
- 	mapp->invalid = true;
-@@ -479,6 +479,7 @@ static void amdxdna_gem_dev_obj_free(struct drm_gem_object *gobj)
- 	unsigned long heap_id;
+@@ -353,7 +353,7 @@ static bool amdxdna_hmm_invalidate(struct mmu_interval_notifier *mni,
+ 			queue_work(xdna->notifier_wq, &abo->hmm_unreg_work);
+ 		}
+ 	} else {
+-		if (client && list_empty(&abo->node))
++		if (client && !abo->dying && list_empty(&abo->node))
+ 			list_add_tail(&abo->node, &client->bo_invalid_list);
+ 		abo->mem.map_invalid = true;
+ 		mapp->invalid = true;
+@@ -560,6 +560,7 @@ static void amdxdna_gem_dev_obj_free(struct drm_gem_object *gobj)
+ 	cancel_work_sync(&abo->hmm_unreg_work);
  
  	down_write(&xdna->notifier_lock);
 +	abo->dying = true;
  	list_del_init(&abo->node);
  	up_write(&xdna->notifier_lock);
  
-@@ -510,7 +511,7 @@ static void amdxdna_mark_mapp_invalid(struct amdxdna_gem_obj *abo,
+@@ -591,7 +592,7 @@ static void amdxdna_mark_mapp_invalid(struct amdxdna_gem_obj *abo,
  	mutex_unlock(&abo->lock);
  
  	down_write(&xdna->notifier_lock);
@@ -74,15 +76,15 @@ index 98535b90..2d1b5bf4 100644
  		list_add_tail(&abo->node, &client->bo_invalid_list);
  	abo->mem.map_invalid = true;
  	list_for_each_entry(mapp, &abo->mem.umap_list, node) {
-@@ -804,6 +805,7 @@ static void amdxdna_gem_obj_free(struct drm_gem_object *gobj)
- 	flush_workqueue(xdna->notifier_wq);
+@@ -911,6 +912,7 @@ static void amdxdna_gem_obj_free(struct drm_gem_object *gobj)
+ 	cancel_work_sync(&abo->hmm_unreg_work);
  
  	down_write(&xdna->notifier_lock);
 +	abo->dying = true;
  	list_del_init(&abo->node);
  	up_write(&xdna->notifier_lock);
  
-@@ -863,6 +865,7 @@ int amdxdna_gem_obj_open(struct drm_gem_object *gobj, struct drm_file *filp)
+@@ -970,6 +972,7 @@ int amdxdna_gem_obj_open(struct drm_gem_object *gobj, struct drm_file *filp)
  
  void amdxdna_gem_obj_close(struct drm_gem_object *gobj, struct drm_file *filp)
  {
@@ -90,7 +92,7 @@ index 98535b90..2d1b5bf4 100644
  	struct amdxdna_gem_obj *abo = to_xdna_obj(gobj);
  	struct amdxdna_client *client = NULL;
  
-@@ -876,8 +879,21 @@ void amdxdna_gem_obj_close(struct drm_gem_object *gobj, struct drm_file *filp)
+@@ -983,8 +986,21 @@ void amdxdna_gem_obj_close(struct drm_gem_object *gobj, struct drm_file *filp)
  	}
  	mutex_unlock(&abo->lock);
  
@@ -115,10 +117,10 @@ index 98535b90..2d1b5bf4 100644
  
  static int amdxdna_gem_obj_vmap(struct drm_gem_object *obj, struct iosys_map *map)
 diff --git a/drivers/accel/amdxdna/amdxdna_gem.h b/drivers/accel/amdxdna/amdxdna_gem.h
-index 759aaf38..ba433a19 100644
+index 1a8e657..e712f25 100644
 --- a/drivers/accel/amdxdna/amdxdna_gem.h
 +++ b/drivers/accel/amdxdna/amdxdna_gem.h
-@@ -50,6 +50,11 @@ struct amdxdna_gem_obj {
+@@ -49,6 +49,11 @@ struct amdxdna_gem_obj {
  	struct amdxdna_client		*client;
  	u8				type;
  	bool				pinned;
@@ -131,12 +133,12 @@ index 759aaf38..ba433a19 100644
  	struct amdxdna_mem		mem;
  	int				open_ref;
 diff --git a/drivers/accel/amdxdna/amdxdna_ubuf.c b/drivers/accel/amdxdna/amdxdna_ubuf.c
-index e41aad8d..9b3f69b5 100644
+index 22b20b2..4d61510 100644
 --- a/drivers/accel/amdxdna/amdxdna_ubuf.c
 +++ b/drivers/accel/amdxdna/amdxdna_ubuf.c
-@@ -37,6 +37,17 @@ static void amdxdna_gem_ubuf_obj_free(struct drm_gem_object *gobj)
- 	amdxdna_hmm_unregister(abo, NULL, 0, 0);
- 	flush_workqueue(xdna->notifier_wq);
+@@ -42,6 +42,17 @@ static void amdxdna_gem_ubuf_obj_free(struct drm_gem_object *gobj)
+ 	list_del_init(&abo->node);
+ 	up_write(&xdna->notifier_lock);
  
 +	/*
 +	 * The MMU notifiers are gone, so nothing can link this BO into its
@@ -152,6 +154,3 @@ index e41aad8d..9b3f69b5 100644
  	amdxdna_dma_unmap_bo(xdna, abo);
  	amdxdna_ubuf_unmap_dma(abo);
  	/* Foreign pages are borrowed from the Xen mapping; never unpin them. */
--- 
-2.53.0
-

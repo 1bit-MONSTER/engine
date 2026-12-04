@@ -1,0 +1,47 @@
+From: bong-water-water-bong <bong-water-water-bong@1bit.gg>
+Subject: [PATCH] accel/amdxdna: a failed restart is logged as failed, with its
+ context
+
+Reduced on the 5b5686e1 pin (engine pin bump, 2026-12-04, cl-qat). The old 0013 made a failed
+aie2_hwctx_restart() destroy its half-built firmware context and fail the parked jobs with -ENODEV
+(engine#1750 / #1855). Upstream now does exactly that: 0c697fc ("destroy the firmware context of a failed
+aie2 restart") adds the destroy on every failure after aie2_create_context(), and the shared out: label then
+unpauses, so aie2_job_run() fails the parked and later jobs with -ENODEV on the channel-less context.
+tests/amdxdna_restart_test.sh's behavioural checks all pass on upstream's code.
+
+What upstream does not do is say so: its out: label logs every outcome as "%s restarted, ret %d" at debug
+level, including a failure that left the context with no firmware context. This keeps only that part of the
+old patch: success logs "restarted" at debug level, a failure logs "restart failed" at error level with the
+context's name, and -ESRCH (a context being torn down, logged at debug level where it is detected) is not
+reported as a failure.
+
+Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github.com>
+
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
+---
+ drivers/accel/amdxdna/aie2_ctx.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/accel/amdxdna/aie2_ctx.c b/drivers/accel/amdxdna/aie2_ctx.c
+index 386ff16..1c75c74 100644
+--- a/drivers/accel/amdxdna/aie2_ctx.c
++++ b/drivers/accel/amdxdna/aie2_ctx.c
+@@ -217,7 +217,17 @@ destroy:
+ 	aie2_destroy_context(xdna->dev_handle, hwctx);
+ 
+ out:
+-	XDNA_DBG(xdna, "%s restarted, ret %d", hwctx->name, ret);
++	/*
++	 * Say what happened. The shared label used to log every outcome as "restarted", including a failure that left the
++	 * context with no firmware context at all; its parked jobs and every later submission now fail with -ENODEV through
++	 * aie2_job_run(), and the log should be where that is attributable. -ESRCH (a context being torn down) is logged at
++	 * debug level above and is not a failure.
++	 */
++	if (!ret)
++		XDNA_DBG(xdna, "%s restarted", hwctx->name);
++	else if (ret != -ESRCH)
++		XDNA_ERR(xdna, "%s restart failed, ret %d: no firmware context; its parked and later jobs fail with -ENODEV",
++			 hwctx->name, ret);
+ 	aie2_hwctx_job_unpause(hwctx);
+ 	return ret;
+ }

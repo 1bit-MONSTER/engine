@@ -37,25 +37,32 @@ client's multi-context route (measured by the ZR1 lane, 3/3), which is why the o
 is the unit here.
 
 Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github.com>
+
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
 ---
  drivers/accel/amdxdna/aie2_ctx.c    |  2 ++
- drivers/accel/amdxdna/aie2_solver.c | 22 ++++++++++++++++++++--
+ drivers/accel/amdxdna/aie2_solver.c | 18 ++++++++++++++++--
  drivers/accel/amdxdna/aie2_solver.h |  1 +
- 3 files changed, 23 insertions(+), 2 deletions(-)
+ 3 files changed, 19 insertions(+), 2 deletions(-)
 
---- a/drivers/accel/amdxdna/aie2_solver.h
-+++ b/drivers/accel/amdxdna/aie2_solver.h
-@@ -52,6 +52,7 @@
-  */
- struct alloc_requests {
- 	u64			rid;
-+	u64			owner;		/* who owns the request; only one owner may share a partition */
- 	struct cdo_parts	cdo;
- 	struct aie_qos		rqos;		/* Requested QoS */
- };
+diff --git a/drivers/accel/amdxdna/aie2_ctx.c b/drivers/accel/amdxdna/aie2_ctx.c
+index 39bec87..bfb6dbe 100644
+--- a/drivers/accel/amdxdna/aie2_ctx.c
++++ b/drivers/accel/amdxdna/aie2_ctx.c
+@@ -684,6 +684,8 @@ static int aie2_alloc_resource(struct amdxdna_hwctx *hwctx)
+ 	xrs_req->rqos.priority = hwctx->qos.priority;
+ 
+ 	xrs_req->rid = (uintptr_t)hwctx;
++	/* The solver lets contexts of one client share a partition, but never two clients. */
++	xrs_req->owner = (uintptr_t)hwctx->client;
+ 
+ 	ret = xrs_allocate_resource(xdna->xrs_hdl, xrs_req, hwctx);
+ 	if (ret)
+diff --git a/drivers/accel/amdxdna/aie2_solver.c b/drivers/accel/amdxdna/aie2_solver.c
+index d106e94..4cff78b 100644
 --- a/drivers/accel/amdxdna/aie2_solver.c
 +++ b/drivers/accel/amdxdna/aie2_solver.c
-@@ -19,6 +19,7 @@
+@@ -19,6 +19,7 @@ struct partition_node {
  	u32			start_col;	/* start column */
  	u32			ncols;		/* # columns */
  	bool			exclusive;	/* can not be shared if set */
@@ -63,7 +70,7 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
  };
  
  struct solver_node {
-@@ -215,9 +216,11 @@
+@@ -215,9 +216,11 @@ static int get_free_partition(struct solver_state *xrs,
  	pt_node->nshared = 1;
  	pt_node->start_col = col;
  	pt_node->ncols = ncols;
@@ -76,7 +83,7 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
  	 */
  	pt_node->exclusive = false;
  
-@@ -241,11 +244,22 @@
+@@ -241,11 +244,22 @@ static int allocate_partition(struct solver_state *xrs,
  	if (!ret)
  		return ret;
  
@@ -100,14 +107,15 @@ Signed-off-by: bong-water-water-bong <bong-water-water-bong@users.noreply.github
  		if (rpt_node && pt_node->nshared >= rpt_node->nshared)
  			continue;
  
---- a/drivers/accel/amdxdna/aie2_ctx.c
-+++ b/drivers/accel/amdxdna/aie2_ctx.c
-@@ -652,6 +652,8 @@
- 	xrs_req->rqos.priority = hwctx->qos.priority;
- 
- 	xrs_req->rid = (uintptr_t)hwctx;
-+	/* The solver lets contexts of one client share a partition, but never two clients. */
-+	xrs_req->owner = (uintptr_t)hwctx->client;
- 
- 	ret = xrs_allocate_resource(xdna->xrs_hdl, xrs_req, hwctx);
- 	if (ret)
+diff --git a/drivers/accel/amdxdna/aie2_solver.h b/drivers/accel/amdxdna/aie2_solver.h
+index 248f82d..c10efd4 100644
+--- a/drivers/accel/amdxdna/aie2_solver.h
++++ b/drivers/accel/amdxdna/aie2_solver.h
+@@ -52,6 +52,7 @@ struct cdo_parts {
+  */
+ struct alloc_requests {
+ 	u64			rid;
++	u64			owner;		/* who owns the request; only one owner may share a partition */
+ 	struct cdo_parts	cdo;
+ 	struct aie_qos		rqos;		/* Requested QoS */
+ };

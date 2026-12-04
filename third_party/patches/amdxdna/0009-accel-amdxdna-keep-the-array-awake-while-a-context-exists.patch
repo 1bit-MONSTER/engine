@@ -3,12 +3,13 @@ From: pi-kernel-74 <kernel@1bit.local>
 Date: Fri, 6 Nov 2026 16:29:34 -0400
 Subject: [PATCH] accel/amdxdna: keep the array awake while a context exists
 
+Rebased onto amd/xdna-driver 5b5686e1 (engine pin bump, 2026-12-04, cl-qat).
 ---
  drivers/accel/amdxdna/aie2_ctx.c | 35 ++++++++++++++++++++++++++++++++
  1 file changed, 35 insertions(+)
 
 diff --git a/drivers/accel/amdxdna/aie2_ctx.c b/drivers/accel/amdxdna/aie2_ctx.c
-index 7333b15..76623a7 100644
+index 32e72ad..f1a2e01 100644
 --- a/drivers/accel/amdxdna/aie2_ctx.c
 +++ b/drivers/accel/amdxdna/aie2_ctx.c
 @@ -10,6 +10,7 @@
@@ -19,7 +20,7 @@ index 7333b15..76623a7 100644
  #include <linux/sched/mm.h>
  #include <linux/types.h>
  #include <linux/xarray.h>
-@@ -836,6 +837,32 @@ int aie2_hwctx_init(struct amdxdna_hwctx *hwctx)
+@@ -869,6 +870,32 @@ int aie2_hwctx_init(struct amdxdna_hwctx *hwctx)
  	}
  	amdxdna_pm_suspend_put(xdna);
  
@@ -52,7 +53,7 @@ index 7333b15..76623a7 100644
  	XDNA_DBG(xdna, "hwctx %s init completed", hwctx->name);
  
  	return 0;
-@@ -886,6 +913,14 @@ void aie2_hwctx_fini(struct amdxdna_hwctx *hwctx)
+@@ -919,6 +946,14 @@ void aie2_hwctx_fini(struct amdxdna_hwctx *hwctx)
  
  	xdna = hwctx->client->xdna;
  
@@ -65,8 +66,5 @@ index 7333b15..76623a7 100644
 +	pm_runtime_put_autosuspend(xdna->ddev.dev);
 +
  	XDNA_DBG(xdna, "%s sequence number %lld", hwctx->name, hwctx->priv->seq);
- 	aie2_hwctx_job_unpause(hwctx);
- 	aie2_hwctx_wait_for_idle(hwctx);
--- 
-2.53.0
-
+ 	/* No job is left: aborted by aie2_hwctx_abort(), or never submitted. */
+ 	drm_WARN_ON(&xdna->ddev, atomic64_read(&hwctx->job_submit_cnt) !=

@@ -171,7 +171,11 @@ s=$(date +%s); BOX_HOLD_LANE_MAX_S=1 BOX_HOLD_WHO=cl-cap sh "$BH" gpu sleep 5; r
 printf 'cl-inkling-npu\n' > "$T/lanes"; export BOX_HOLD_LANES=$T/lanes
 q() { BOX_HOLD_WHO="$1" sh "$BH" gpu sleep "${2:-0.1}" 2>> "$T/errq" & sleep 0.2; }
 : > "$T/errq"
-sh "$BH" gpu sleep 3 & sleep 0.3
+# The holder keeps the box until arms 17-20 have counted the queue (released below), not for a fixed 3 s: under a loaded
+# ctest -j a timed holder could exit mid-block and the queue would drain, so a count could read low because a ticket
+# had already RUN, not because it was capped (review cl-loomfun, #3797). 60 s is only a safety limit for a broken run.
+rm -f "$T/release20"
+sh "$BH" gpu sh -c 'i=0; while [ ! -e "$1" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done' _ "$T/release20" & sleep 0.3
 q "cl-inkling a"; q "cl-inkling b"
 s=$(date +%s); BOX_HOLD_WHO="cl-inkling d" sh "$BH" gpu true 2> "$T/err17"; rc=$?; d=$(( $(date +%s) - s ))
 [ "$rc" = 4 ] && [ "$d" -le 1 ] && grep -q "lane cap: 2 queued for cl-inkling" "$T/err17" \
@@ -186,10 +190,12 @@ BOX_HOLD_PRIORITY=board BOX_HOLD_WHO=cl-lb-z sh "$BH" gpu true & sleep 0.3
 for i in 1 2 3 4; do BOX_HOLD_WHO="coder-llm" sh "$BH" gpu true & done
 # v6: submissions are serialised by the sequence lock, so under a loaded ctest -j the 4th can take well over a second to
 # queue (CI run 47402591410 saw 3 after a fixed 1.2 s). Poll for the count instead of sleeping a fixed time: a capped
-# label would stop at 2 and never reach 4, so the timeout still fails a real cap.
+# label would stop at 2 and never reach 4, so the timeout still fails a real cap. The holder above keeps them queued,
+# and the assertion judges the poll's own count (one count, not a re-count).
 nq=0; for _ in $(seq 1 75); do nq=$(grep -l '^coder-llm' "$T"/locks/queue/* 2> /dev/null | wc -l); [ "$nq" -ge 4 ] && break; sleep 0.2; done
-[ "$(grep -l '^coder-llm' "$T"/locks/queue/* 2> /dev/null | wc -l)" = 4 ] && ok "a label of no cl-/pi- lane is not capped (4 queued)" || bad "coder-llm capped: $(grep -l '^coder-llm' "$T"/locks/queue/* 2> /dev/null | wc -l)"
+[ "$nq" = 4 ] && ok "a label of no cl-/pi- lane is not capped (4 queued)" || bad "coder-llm capped: $nq"
 ls "$T/locks/queue" | grep -q '^1-' && ok "(v6) a board request is a lane ticket" || bad "no lane ticket from the board request"
+touch "$T/release20"   # arms 17-20 have counted: let the holder go and the queue drain
 wait
 # 18. the running ticket does not count
 : > "$T/errq"; : > "$T/locks/box-focus"; : > "$T/locks/box-running"; : > "$T/locks/box-focus-done"; sleep 1.2   # no focus left from arm 20

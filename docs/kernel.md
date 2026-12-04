@@ -258,6 +258,29 @@ or moves a node off HRX fails there rather than in a customer's run. Details:
 - Record the kernel version in the release notes: a box that moves kernel is a release-visible
   change, and the gate result belongs next to it.
 
+## 9. CVEs against the shipped kernel
+
+`os/mini/release-check.sh` keeps a pinned table of CVE → first fixed releases (`kernel_cve_row`) and
+reports the running kernel's standing on each row, so a pin that moves back below a fix floor — or a
+hand-built tree cut from a branch without the fix commit — fails the release gate instead of shipping
+quietly. Adding the next CVE is a row of data plus its self-test cases.
+
+The evidence, strongest first: a source tree on the image (`/usr/src/linux-<release>`, `/lib/modules/<release>/build`)
+where the named function must itself carry the fix, else the version floor for the kernel's own line.
+A pre-release at a floor is **not** fixed: the fix lands in the release, not in the rc before it.
+
+- **CVE-2026-98432** (remote `ip_options` UAF): fixed in 5.10.272 / 5.15.223 / 6.1.190 / 6.6.159 /
+  6.12.113 / 6.18.56 / 7.2.10 / 7.3 / 7.4-rc1 — frees `ireq_opt` with `kfree_rcu` in
+  `tcp_v4_reqsk_destructor`.
+- **CVE-2026-98232, "USB2Shell"**: `scsi_cdl_enable()` trusts the MODE SENSE length fields a USB
+  storage device returns and writes past a 64-byte stack buffer during **automatic scan**, before any
+  login or mount, so a reachable port is enough (CVSS 8.4). Fixed by `3d676e458fe0` in 6.6.158 /
+  6.12.112 / 6.18.54 / 7.2.8 / 7.3 / 7.4-rc1. The appliance default stands as shipped:
+  `CONFIG_USB_STORAGE=y`, because the live medium is a USB stick, so a `modprobe.d` blacklist is inert
+  (built-in) and `usbcore.authorized_default=0` would cut the boot medium, USB keyboards and USB
+  network. The kernel fix is the mitigation; the table row is what keeps the next pin from going
+  below it.
+
 ## Checklist
 
 - [ ] tag chosen; is the PerfOpt series native (drop the backports) or not (re-apply, and note any rebase)?
@@ -270,6 +293,8 @@ or moves a node off HRX fails there rather than in a customer's run. Details:
 - [ ] fallback kernel and `GRUB_DEFAULT` untouched
 - [ ] owner reboots with console access; MOKs still enrolled
 - [ ] hardware gate passes on the new kernel
+- [ ] `os/mini/release-check.sh` self-test passes with the new floors in `kernel_cve_row` (add the row
+      for any advisory published since the last pin)
 - [ ] weekly package and OS image built from the new kernel
 
 ## Rehearsal, 2026-10-23

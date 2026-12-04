@@ -819,24 +819,59 @@ payload_name_from_image() {  # <identity file> <payload dir>
     payload_name_verdict "$_pval" "$_ptag"
 }
 
-# ── the shipped kernel carries the ip_options UAF fix (CVE-2026-98432) ─────────────────────────
-# CVE-2026-98432: a remote, unauthenticated use-after-free in IPv4 `ip_options` (the request-socket path). The fix is to free
-# `ireq_opt` with `kfree_rcu` in `tcp_v4_reqsk_destructor`; upstream fixed it in 5.10.272, 5.15.223, 6.1.190, 6.6.159, 6.12.113,
-# 6.18.56, 7.2.10, 7.3 - and 7.4-rc1 carries it.
+# ── the pinned CVE table, and the running kernel's standing on each row ─────────────────────────
+# The release gate asks one question per advisory that matters to what we ship: is the fix IN this kernel? Adding the
+# next CVE is a row of DATA here (engine#3727: a pinned table of CVE -> fixed releases, read on the image, rather than
+# the archaeology a version-string guess needs - a hand-built tree can be cut from a branch without the commit).
+#
+#   CVE-2026-98432  remote, unauthenticated use-after-free in IPv4 `ip_options` (request-socket path). The fix frees
+#                   `ireq_opt` with `kfree_rcu` in `tcp_v4_reqsk_destructor`. Floors: 5.10.272, 5.15.223, 6.1.190,
+#                   6.6.159, 6.12.113, 6.18.56, 7.2.10, 7.3, 7.4-rc1.
+#   CVE-2026-98232  "USB2Shell": `scsi_cdl_enable()` trusts the MODE SENSE length fields a USB storage device returns and
+#                   reads/writes past a 64-byte stack buffer during AUTOMATIC SCAN - before any login or mount - so an
+#                   appliance with a reachable port is the target. The fix validates and consumes the mode header and
+#                   block-descriptor lengths and requires 5 bytes of page. Floors: 6.6.158, 6.12.112, 6.18.54, 7.2.8,
+#                   7.3 (the public PoC ran on a vulnerable 7.3-rc1), 7.4-rc1.
+#
+# A floor token is `<line>` (that release and every later release of the line), `<line>=<patch>` (that patch and later
+# patches of the line) or `<line>=rc<N>` (that rc and later rcs: the fix landed before the release). A pre-release at a
+# bare or patch floor is NOT fixed - the fix lands in the release, not in the rc before it. A line NEWER than every
+# pinned line carries the fix too; an older line is only fixed if it is pinned, because an advisory that lists
+# 6.6/6.12/... is silent about 5.10.
 #
 # Two kinds of evidence, and the STRONGER one decides where it exists:
-#   * a kernel source tree on the image (`net/ipv4/tcp_ipv4.c`): the function must free with `kfree_rcu`, which is the fix itself
-#     and outranks a version number - a backport can carry the fix below the floor (this box's 7.3-rc4 perfopt tree does), and a
-#     vendor tree can lack it above the floor;
+#   * a kernel source tree on the image: the named function must carry the fix itself, which outranks a version number -
+#     a backport can carry the fix below the floor (this box's 7.3-rc4 perfopt tree does), and a vendor tree can lack it
+#     above the floor. Headers packages carry no .c files, so on a normal appliance this is absent;
 #   * otherwise the VERSION FLOOR for the shipped kernel's own line, which is what an appliance with no sources can offer.
-# Pure, so --self-test drives it: <kernel release> <source verdict: yes|no|absent>
-kernel_cve_verdict() {
-    _v=${1:-} _src=${2:-absent}
-    case "$_src" in
-        yes) printf 'PASS %s'"'"'s tcp_v4_reqsk_destructor frees ireq_opt with kfree_rcu (read from its own net/ipv4/tcp_ipv4.c, which outranks the version floor)' "$_v"; return 0 ;;
-        no)  printf 'FAIL %s'"'"'s tcp_v4_reqsk_destructor frees ireq_opt WITHOUT kfree_rcu - the CVE-2026-98432 use-after-free, whatever the version says' "$_v"; return 0 ;;
+kernel_cve_row() {  # <cve> -> "<source path>|<function start>|<fix marker>|<floors>", nothing when the CVE is not pinned
+    case "${1:-}" in
+        CVE-2026-98432) printf '%s' 'net/ipv4/tcp_ipv4.c|static void tcp_v4_reqsk_destructor|kfree_rcu|5.10=272 5.15=223 6.1=190 6.6=159 6.12=113 6.18=56 7.2=10 7.3 7.4=rc1' ;;
+        CVE-2026-98232) printf '%s' 'drivers/scsi/scsi.c|int scsi_cdl_enable|data.header_length > avail|6.6=158 6.12=112 6.18=54 7.2=8 7.3 7.4=rc1' ;;
+        *) return 1 ;;
     esac
-    # version floor per line, from the advisory: a patch equal to the floor is the fix; a PRE-release at that patch is not.
+}
+
+kernel_cve_source_verdict() {  # <file> <function start> <fix marker> -> yes|no|absent
+    [ -r "$1" ] || { printf 'absent'; return 0; }
+    awk -v start="$2" -v marker="$3" '
+        index($0, start) == 1 { seen = 1; inside = 1 }
+        inside { body = body "\n" $0; if ($0 ~ /^}/) inside = 0 }
+        END { if (!seen) print "absent"; else if (index(body, marker) > 0) print "yes"; else print "no" }' "$1" 2>/dev/null
+}
+
+# Pure, so --self-test drives it: <cve> <kernel release> <source verdict: yes|no|absent>
+kernel_cve_verdict() {
+    _cve=${1:-} _v=${2:-} _src=${3:-absent}
+    _row=$(kernel_cve_row "$_cve") || { printf 'FAIL %s is not in the pinned CVE table, so whether this kernel carries its fix is unknown' "${_cve:-no CVE}"; return 0; }
+    _cvefile=${_row%%|*}; _row=${_row#*|}
+    _cvefn=${_row%%|*}; _row=${_row#*|}
+    _floors=${_row#*|}
+    case "$_src" in
+        yes) printf 'PASS %s: this kernel'"'"'s own %s carries the fix (source evidence, which outranks the version floor)' "$_cve" "$_cvefn"; return 0 ;;
+        no)  printf 'FAIL %s: this kernel'"'"'s own %s does NOT carry the fix, whatever the version says' "$_cve" "$_cvefn"; return 0 ;;
+    esac
+    # version floor per line, from the table: a patch equal to the floor is the fix; a PRE-release at that patch is not.
     # The advisory writes "7.4-rc1" and "5.10.272"; `uname -r` writes "7.4.0-rc1-1bit". Both must parse, so the
     # numeric part is taken from the text BEFORE the first '-': without this, `_min` kept the suffix ("4-rc1") and
     # every `X.Y-rcN` release - the advisory's own 7.4-rc1 included - fell through to "cannot be parsed".
@@ -845,32 +880,50 @@ kernel_cve_verdict() {
     _min=${_rest%%.*}; _rest2=${_rest#*.}
     if [ "$_rest2" = "$_rest" ]; then _pat=0; else _pat=${_rest2%%[!0-9]*}; fi   # "7.3" is 7.3.0, not 7.3.3
     _rc=$(printf '%s' "$_v" | sed -n 's/.*-rc\([0-9][0-9]*\).*/\1/p')
-    case "$_maj$_min" in ''|*[!0-9]*) printf 'FAIL the kernel release (%s) cannot be parsed, so whether it carries the CVE-2026-98432 fix is unknown' "${_v:-empty}"; return 0 ;; esac
+    case "$_maj$_min" in ''|*[!0-9]*) printf 'FAIL the kernel release (%s) cannot be parsed, so whether it carries the %s fix is unknown' "${_v:-empty}" "$_cve"; return 0 ;; esac
     case "$_pat" in ''|*[!0-9]*) printf 'FAIL the kernel release (%s) has no patch number, so it is a pre-release of %s.%s and cannot be compared with the fix floor' "$_v" "$_maj" "$_min"; return 0 ;; esac
-    if [ "$_maj" -gt 7 ] || { [ "$_maj" = 7 ] && [ "$_min" -ge 4 ]; }; then
-        # the 7.4 line: 7.4-rc1 is the advisory's own "carries it"; earlier rc of 7.4 is unknown, and 7.4 release is fixed
-        if [ -z "$_rc" ] || [ "$_rc" -ge 1 ]; then
-            printf 'PASS %s is at or after 7.4%s, the advisory'"'"'s own floor for this fix (no kernel source on the image to read the function from)' "$_v" "$([ -n "$_rc" ] && echo "-rc1")"
+    _floor= _pinned= _newmaj=0 _newmin=0
+    for _t in $_floors; do
+        _line=${_t%%=*}; _m=${_line%%.*}; _n=${_line#*.}
+        if [ "$_m" -gt "$_newmaj" ] || { [ "$_m" -eq "$_newmaj" ] && [ "$_n" -gt "$_newmin" ]; }; then _newmaj=$_m _newmin=$_n; fi
+        case "$_t" in
+            "$_maj.$_min")   _pinned=1 _floor= ;;
+            "$_maj.$_min"=*) _pinned=1 _floor=${_t#*=} ;;
+        esac
+    done
+    if [ -z "$_pinned" ]; then
+        if [ "$_maj" -gt "$_newmaj" ] || { [ "$_maj" -eq "$_newmaj" ] && [ "$_min" -gt "$_newmin" ]; }; then
+            printf 'PASS %s is on a line newer than the newest one %s pins (%s.%s), so it carries the fix (no kernel source on the image to read the function from)' "$_v" "$_cve" "$_newmaj" "$_newmin"
         else
-            printf 'FAIL %s predates 7.4-rc1, the advisory'"'"'s floor for this fix' "$_v"
+            printf 'FAIL no fix floor is pinned for the %s.%s line (%s lists %s), so this kernel cannot be confirmed either way' "$_maj" "$_min" "$_cve" "$(printf '%s' "$_floors" | sed 's/=[^ ]*//g' | tr ' ' '/')"
         fi
         return 0
     fi
-    case "$_maj.$_min" in
-        5.10) _floor=272 ;; 5.15) _floor=223 ;; 6.1) _floor=190 ;; 6.6) _floor=159 ;;
-        6.12) _floor=113 ;; 6.18) _floor=56 ;; 7.2) _floor=10 ;;
-        7.3)  _floor=0 ;;
-        *) printf 'FAIL no fix floor is known for the %s.%s line (the advisory lists 5.10/5.15/6.1/6.6/6.12/6.18/7.2/7.3/7.4), so this kernel cannot be confirmed either way' "$_maj" "$_min"; return 0 ;;
+    case "$_floor" in
+        '')  # bare line: the release itself is the floor, its rcs are not
+            if [ -z "$_rc" ]; then
+                printf 'PASS %s is the advisory'"'"'s floor for its line (no kernel source on the image to read the function from)' "$_v"
+            else
+                printf 'FAIL %s is a pre-release AT the floor release %s.%s - the fix landed in the release, not the rc' "$_v" "$_maj" "$_min"
+            fi ;;
+        rc*)
+            _frc=${_floor#rc}
+            if [ -z "$_rc" ] || [ "$_rc" -ge "$_frc" ]; then
+                printf 'PASS %s is at or after %s-rc%s, the advisory'"'"'s own floor for this fix (no kernel source on the image to read the function from)' "$_v" "$_maj.$_min" "$_frc"
+            else
+                printf 'FAIL %s predates %s-rc%s, the advisory'"'"'s floor for this fix' "$_v" "$_maj.$_min" "$_frc"
+            fi ;;
+        *)
+            if [ "$_pat" -gt "$_floor" ]; then
+                printf 'PASS %s is after %s.%s.%s, the advisory'"'"'s floor for its line (no kernel source on the image to read the function from)' "$_v" "$_maj" "$_min" "$_floor"
+            elif [ "$_pat" -eq "$_floor" ] && [ -z "$_rc" ]; then
+                printf 'PASS %s is the advisory'"'"'s floor for its line (no kernel source on the image to read the function from)' "$_v"
+            elif [ "$_pat" -eq "$_floor" ]; then
+                printf 'FAIL %s is a pre-release AT the floor patch %s.%s.%s - the fix landed in the release, not the rc' "$_v" "$_maj" "$_min" "$_floor"
+            else
+                printf 'FAIL %s is before %s.%s.%s, the advisory'"'"'s floor for its line' "$_v" "$_maj" "$_min" "$_floor"
+            fi ;;
     esac
-    if [ "$_pat" -gt "$_floor" ]; then
-        printf 'PASS %s is after %s.%s.%s, the advisory'"'"'s floor for its line (no kernel source on the image to read the function from)' "$_v" "$_maj" "$_min" "$_floor"
-    elif [ "$_pat" -eq "$_floor" ] && [ -z "$_rc" ]; then
-        printf 'PASS %s is the advisory'"'"'s floor for its line (no kernel source on the image to read the function from)' "$_v"
-    elif [ "$_pat" -eq "$_floor" ] && [ -n "$_rc" ]; then
-        printf 'FAIL %s is a pre-release AT the floor patch %s.%s.%s - the fix landed in the release, not the rc' "$_v" "$_maj" "$_min" "$_floor"
-    else
-        printf 'FAIL %s is before %s.%s.%s, the advisory'"'"'s floor for its line' "$_v" "$_maj" "$_min" "$_floor"
-    fi
 }
 
 payload_modes_noexec() {   # <payload dir> -> the binaries present but not executable, space-separated and payload-relative
@@ -2269,27 +2322,51 @@ next')
     check SKIP "$(hrx_recipe_verdict builtin 0 0)"                                  # the documented opt-out
 
     [ $rc = 0 ] && echo "release-check self-test PASS" || echo "release-check self-test FAIL"
-    # ── kernel_cve_verdict: the CVE-2026-98432 fix standing of a kernel release ──────────────────────────
+    # ── kernel_cve_verdict: the pinned CVE table's standing on a kernel release ──────────────────────────
     # The advisory's own spelling, `X.Y-rcN` and `X.Y` with no patch component, is driven first: the first
     # version of the parse rejected those as unparsable while the code had a 7.4 branch waiting for them.
-    check PASS "$(kernel_cve_verdict 7.4-rc1 absent)"          # the advisory's floor for this fix
-    check PASS "$(kernel_cve_verdict 7.4.0-rc1-1bit absent)"   # the same kernel as `uname -r` writes it
-    check PASS "$(kernel_cve_verdict 7.4 absent)"              # the release
-    check FAIL "$(kernel_cve_verdict 7.4-rc0 absent)"          # before the advisory's rc1
-    check PASS "$(kernel_cve_verdict 7.3 absent)"              # a release with no patch component
-    check FAIL "$(kernel_cve_verdict 7.3-rc4 absent)"          # a pre-release AT the floor patch
-    check FAIL "$(kernel_cve_verdict 7.3.0-rc4-1bit absent)"   # the same, in `uname -r` form
-    check PASS "$(kernel_cve_verdict 7.3-rc4 yes)"             # source evidence outranks the floor
-    check FAIL "$(kernel_cve_verdict 7.4-rc1 no)"              # ... and can convict above it
-    check FAIL "$(kernel_cve_verdict 5.10.272-rc1 absent)"     # pre-release at a patch floor
-    check PASS "$(kernel_cve_verdict 5.10.272 absent)"
-    check FAIL "$(kernel_cve_verdict 6.6.158 absent)"
-    check PASS "$(kernel_cve_verdict 6.6.159 absent)"
-    check FAIL "$(kernel_cve_verdict 7.2.9 absent)"
-    check PASS "$(kernel_cve_verdict 7.2.10 absent)"
-    check FAIL "$(kernel_cve_verdict 4.19.0 absent)"           # a line the advisory does not list
-    check FAIL "$(kernel_cve_verdict '' absent)"               # nothing may read as safe
-    check FAIL "$(kernel_cve_verdict 7.x.0 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 7.4-rc1 absent)"          # the advisory's floor for this fix
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 7.4.0-rc1-1bit absent)"   # the same kernel as `uname -r` writes it
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 7.4 absent)"              # the release
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.4-rc0 absent)"          # before the advisory's rc1
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 7.3 absent)"              # a release with no patch component
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.3-rc4 absent)"          # a pre-release AT the floor patch
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.3.0-rc4-1bit absent)"   # the same, in `uname -r` form
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 7.3-rc4 yes)"             # source evidence outranks the floor
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.4-rc1 no)"              # ... and can convict above it
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 5.10.272-rc1 absent)"     # pre-release at a patch floor
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 5.10.272 absent)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 6.6.158 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 6.6.159 absent)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.2.9 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 7.2.10 absent)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 4.19.0 absent)"           # a line the advisory does not list
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 '' absent)"               # nothing may read as safe
+    check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.x.0 absent)"
+    # CVE-2026-98232 on its own floors, including the two kernels this fleet actually runs: the public PoC's
+    # 7.3-rc1 (vulnerable - rc's are below the 7.3 release) and the appliance's 7.4.0-rc4-1bit (fixed).
+    check FAIL "$(kernel_cve_verdict CVE-2026-98232 7.3-rc1 absent)"          # the PoC's kernel
+    check PASS "$(kernel_cve_verdict CVE-2026-98232 7.3 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98232 7.4.0-rc4-1bit absent)"   # the kernel 1bit OS ships
+    check FAIL "$(kernel_cve_verdict CVE-2026-98232 7.2.7 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98232 7.2.8 absent)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-98232 6.6.157 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98232 6.6.158 absent)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-98232 5.10.272 absent)"         # a line its advisory does not list
+    check FAIL "$(kernel_cve_verdict CVE-2026-98232 7.4.0-rc4-1bit no)"       # its scsi_cdl_enable lacks the validation
+    check PASS "$(kernel_cve_verdict CVE-2026-98232 7.4.0-rc4-1bit yes)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-00000 7.4 absent)"              # not in the pinned table at all
+    # ... and the source predicate the rows read, on fixtures: the fixed body, the pre-fix body, a file that does
+    # not define the function, and a file that does not exist (absent, never a silent "no").
+    _csd=$(mktemp -d "${TMPDIR:-/tmp}/cve-src.XXXXXX") || exit 1
+    printf 'int scsi_cdl_enable(struct scsi_device *sdev, bool enable)\n{\n\tif (data.header_length > avail)\n\t\treturn -EINVAL;\n}\n' >"$_csd/fixed.c"
+    printf 'int scsi_cdl_enable(struct scsi_device *sdev, bool enable)\n{\n\tlen = min_t(size_t, sizeof(buf), data.length);\n}\n' >"$_csd/unfixed.c"
+    printf 'int sd_probe(struct device *dev)\n{\n}\n' >"$_csd/other.c"
+    check yes "$(kernel_cve_source_verdict "$_csd/fixed.c" 'int scsi_cdl_enable' 'data.header_length > avail')"
+    check no "$(kernel_cve_source_verdict "$_csd/unfixed.c" 'int scsi_cdl_enable' 'data.header_length > avail')"
+    check absent "$(kernel_cve_source_verdict "$_csd/other.c" 'int scsi_cdl_enable' 'data.header_length > avail')"
+    check absent "$(kernel_cve_source_verdict "$_csd/missing.c" 'int scsi_cdl_enable' 'data.header_length > avail')"
+    rm -rf "$_csd"
     # A self-test is not a check run: without this the EXIT trap above appended "RESULT: FAIL (this check died
     # before its footer)" to every green self-test, which reads exactly like the death the trap exists to report.
     RC_FOOTER=1
@@ -4259,33 +4336,39 @@ else
     esac
 fi
 
-# ── the shipped kernel carries the CVE-2026-98432 ip_options use-after-free fix ──────────────────────────
+# ── every pinned CVE, judged against the kernel this image boots ─────────────────────────────────
+_kver=$(uname -r 2>/dev/null)
+# Kernel-headers packages do NOT carry the .c files the table names, so on a normal appliance this is absent and
+# the version floor decides. When a source tree IS here it outranks the floor: a backport can carry the fix below
+# the floor and a vendor tree can lack it above it. <cve> - one row, reported under kernel-cve-<lowercased cve>.
+kernel_cve_row_check() {
+    _ccve=$1
+    _crow=$(kernel_cve_row "$_ccve") || return 0
+    _cfile=${_crow%%|*}; _crest=${_crow#*|}
+    _cfn=${_crest%%|*}; _crest=${_crest#*|}
+    _cmarker=${_crest%%|*}
+    _cpath= _ckind=absent
+    for _d in "/usr/src/linux-headers-$_kver" "/usr/src/linux-source-$_kver" "/usr/src/linux-$_kver" /usr/src/linux "/lib/modules/$_kver/build"; do
+        if [ -f "$_d/$_cfile" ]; then _cpath="$_d/$_cfile"; break; fi
+    done
+    [ -n "$_cpath" ] && _ckind=$(kernel_cve_source_verdict "$_cpath" "$_cfn" "$_cmarker")
+    _cv=$(kernel_cve_verdict "$_ccve" "$_kver" "$_ckind")
+    _cname=$(printf '%s' "$_ccve" | tr 'A-Z' 'a-z')
+    case "$_cv" in
+        PASS*) pass "kernel-$_cname" "${_cv#PASS }" ;;
+        *)     fail "kernel-$_cname" "${_cv#FAIL }" ;;
+    esac
+}
+
 # Remote, unauthenticated UAF in the IPv4 request-socket path; the fix frees ireq_opt with kfree_rcu in
 # tcp_v4_reqsk_destructor. An appliance is exactly the thing this CVE is aimed at: a listening socket someone
 # else can reach - so the released kernel's standing on it is a release fact, not a distro footnote.
-_kver=$(uname -r 2>/dev/null)
-# Kernel-headers packages do NOT carry net/ipv4/*.c, so on a normal appliance this is absent and the version
-# floor decides. When a source tree IS here it outranks the floor: a backport can carry the fix below the floor
-# and a vendor tree can lack it above it.
-_ksrc=""
-for _d in "/usr/src/linux-headers-$_kver" "/usr/src/linux-source-$_kver" "/usr/src/linux-$_kver" /usr/src/linux "/lib/modules/$_kver/build"; do
-    if [ -f "$_d/net/ipv4/tcp_ipv4.c" ]; then _ksrc="$_d/net/ipv4/tcp_ipv4.c"; break; fi
-done
-if [ -n "$_ksrc" ]; then
-    _kfn=$(sed -n '/^static void tcp_v4_reqsk_destructor/,/^}/p' "$_ksrc" 2>/dev/null)
-    case "$_kfn" in
-        *kfree_rcu*) _ksrckind=yes ;;
-        '')          _ksrckind=absent ;;   # the function is not in that file: not a v4-TCP kernel, so no claim from it
-        *)           _ksrckind=no ;;
-    esac
-else
-    _ksrckind=absent
-fi
-KC=$(kernel_cve_verdict "$_kver" "$_ksrckind")
-case "$KC" in
-    PASS*) pass kernel-cve-2026-98432 "${KC#PASS }" ;;
-    *)     fail kernel-cve-2026-98432 "${KC#FAIL }" ;;
-esac
+kernel_cve_row_check CVE-2026-98432
+
+# "USB2Shell" fires during AUTOMATIC scan, before any login or mount, and on this image nothing userspace does can
+# stop it: CONFIG_USB_STORAGE=y (the boot medium is the USB stick, so the driver cannot be dropped) with
+# CONFIG_USB_UAS=m. The kernel fix is the mitigation - this row is what keeps a future pin from going back below it.
+kernel_cve_row_check CVE-2026-98232
 say ""
 # The back-off leaves a trace: a run that only passed because the partition freed in time must say so, or the next
 # person reads a clean transcript and believes nothing was ever refused.

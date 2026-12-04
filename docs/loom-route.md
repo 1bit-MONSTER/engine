@@ -102,6 +102,21 @@ line naming why, when the load asks for something only the llama.cpp route has (
 read. `--ctx-size`, `-fa`, `--parallel` and the draft-length options are not applied on the Loom route:
 the card sets context, rows and drafting.
 
+### Inkling-2-Mini off the Loom route
+
+The Loom card above is the Inkling-2-Mini route: vision (its `mmproj-F16`), DSpark drafting (`draft_depth` 3, the
+knee: depths 4-5 lose 15-25 % on short and code, engine#3728) and native NVFP4/MXFP8 expert prefill (~2,000 tok/s at
+19k tokens). On the llama.cpp path - `--device cpu`, or a box without the card - the same GGUF serves with these limits,
+by decision rather than as open bugs (the fallback is frozen, GPU direction 2026-11-21):
+
+- **No image input** (engine#3726): `clip.cpp` has no `inkling2v` projector. A request with an image gets an error
+  ("image input is not supported"), never a silent text-only answer; an `inkling2v` mmproj is refused at load.
+- **Drafting is DFlash2, not DSpark** (engine#3725): the published Inkling DSpark drafters use a joint-projection
+  layout the llama.cpp DSpark graph does not implement. `incoai/Inkling-2-Mini-DFlash2` drafts there instead
+  (`--dflash`; acceptance 36-57 % greedy, engine#3764).
+- **Routed experts prefill on the CPU** (engine#3710): there is no HRX NVFP4 `MUL_MAT_ID` for them on this path.
+  Prefill runs at tens of tok/s (44 tok/s at 1.9k tokens), so use the Loom route for long prompts.
+
 ## Card map
 
 `config/loom-cards.json` lists every onebit model in the shipped Lemonade catalogue with its

@@ -834,7 +834,11 @@ Measured with the fork's Vulkan `llama-server` on Strix Halo, 2026-10-01. Settin
 
 ## DFlash draft models (`--dflash`)
 
-> **Not on this pin.** On llama.cpp pins before fork `e91b608cd` (this one, and the release candidate built on it) a DFlash2 drafter fails to load with `done_getting_tensors: wrong number of tensors; expected 81, got 58`; fixed by fork #139 + #140, lands with the next pin bump.
+> **Inkling-2-Mini's DFlash2 drafter** (`incoai/Inkling-2-Mini-DFlash2`; the published Q8_0 is `ethanwtodd`'s) loads and drafts
+> on this pin. Its last capture id is the post-final-norm state (id = the target's `n_layer`, 48), which the drafter reads
+> from `h_nextn`, as EAGLE3 does (fork #549, engine#3764). Measured on strixhalo, CPU, greedy, 3 prompts x 128 tokens:
+> acceptance 36-57 %, mean accepted run 2.1-2.7. On the CPU that roughly breaks even with no drafter. (The older note here,
+> "expected 81, got 58", was fixed by fork #139 + #140 long ago.)
 
 `--dflash <draft.gguf>` uses a DFlash block-diffusion draft model instead of the MTP head: the
 draft emits a whole block of tokens in one pass, reading the model's hidden states, and the

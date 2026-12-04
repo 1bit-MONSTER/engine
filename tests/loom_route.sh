@@ -93,6 +93,12 @@ if start "$scratch/name.log" -m "$scratch/plain.gguf" --loom-routes "$scratch/by
     check "/props names the card's preset, model and draft depth 3 (speculative.n_max 3)" \
         'python3 -c "import json,sys; p=json.loads(sys.argv[1].rsplit(\" \",1)[0]); l=p[\"loom\"]; sys.exit(not (l[\"preset\"]==\"chat\" and l[\"model\"]==\"Org/Plain-Loom\" and l[\"draft_depth\"]==3 and p[\"speculative\"]==dict(type=\"loom-draft\",n_max=3) and \"error\" not in p))" "$props"'
     check "/slots stays 501 on --device loom" '[ "$(curl -s -o /dev/null -w "%{http_code}" "$api/slots")" = 501 ]'
+    # the answer is the card as loom-serve loaded it: editing the file afterwards does not change /props
+    cp "$scratch/cards/q/model.json" "$scratch/card.bak"
+    echo '{"schema_version": 1, "model": {"id": "Org/Plain-Loom"}, "presets": {"chat": {"execution": {"draft_depth": 7}}}}' >"$scratch/cards/q/model.json"
+    check "/props still reports the depth loaded at start (3), not the edited file's 7" \
+        '[[ "$(curl -s "$api/props")" == *"\"n_max\":3"* ]]'
+    cp "$scratch/card.bak" "$scratch/cards/q/model.json"
     reply=$(chat '{"model": "plain", "messages": [{"role": "user", "content": "hi"}], "cache_prompt": true, "id_slot": 0, "n_predict": 16, "temperature": 0}')
     check "a chat reply comes through ($reply)" '[[ "$reply" == *Paris* ]]'
     check "under the served name" '[[ "$reply" == *"\"model\":\"plain\""* ]]'

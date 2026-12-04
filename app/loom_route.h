@@ -1028,7 +1028,8 @@ inline StreamShape loom_stream_shape(const std::string& bytes) {
 // answers from the card it launched loom-serve with: the preset's execution block, whose draft_depth is the drafter
 // depth loom-serve loads (it has no flag that overrides it; --preset picks the block). `speculative.n_max` mirrors
 // llama-server's name for the same number, so a reader of either backend finds it in one place; draft_depth 0 or
-// a preset with none reports "none". An unreadable card answers what it can, with `error` saying why.
+// a preset with none reports "none". An unreadable card answers what it can, with `error` saying why. serve calls it
+// once, when it launches loom-serve, so /props keeps describing the card as it was loaded even if the file changes.
 inline json loom_props(const std::string& card, const std::string& preset, const std::string& loom_model,
                        const std::string& model_path) {
     json loom = {{"card", card}, {"preset", preset}, {"model", loom_model}};
@@ -1051,8 +1052,13 @@ inline json loom_props(const std::string& card, const std::string& preset, const
             out["error"] = card + " is not JSON: " + e.what();
         }
     }
-    const bool have = exec.is_object() && exec.contains("draft_depth") && exec["draft_depth"].is_number_integer();
-    const long long depth = have ? exec["draft_depth"].get<long long>() : 0;
+    bool have = exec.is_object() && exec.contains("draft_depth") && exec["draft_depth"].is_number_integer();
+    long long depth = have ? exec["draft_depth"].get<long long>() : 0;
+    if (have && depth < 0) {  // not a depth loom-serve can run; report it as unknown in both fields, with why
+        out["error"] = card + " presets." + preset + ".execution.draft_depth is negative (" + std::to_string(depth) + ")";
+        have  = false;
+        depth = 0;
+    }
     out["loom"]["execution"] = exec.is_object() ? exec : json(nullptr);
     out["loom"]["draft_depth"] = have ? json(depth) : json(nullptr);
     out["speculative"] = depth > 0 ? json{{"type", "loom-draft"}, {"n_max", depth}}

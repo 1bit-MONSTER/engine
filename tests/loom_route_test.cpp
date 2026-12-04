@@ -722,6 +722,29 @@ int main() {
               loom::companion_fix_hint("", false).empty() && loom::companion_fix_hint("", true).empty());
     }
 
+    {   // engine#3746: every Loom route's device gets a 600 s code-publication deadline unless its URI names one
+        using onebit::loom::loom_device_uri;
+        check("an empty device is amdgpu:// with the deadline",
+              loom_device_uri("") == "amdgpu://?code_publication_timeout_ms=600000");
+        check("the shipped table's amdgpu:// gets the deadline",
+              loom_device_uri("amdgpu://") == "amdgpu://?code_publication_timeout_ms=600000");
+        check("a device index keeps its path and gains the query",
+              loom_device_uri("amdgpu://0") == "amdgpu://0?code_publication_timeout_ms=600000");
+        check("other query parameters are kept, the deadline is appended",
+              loom_device_uri("amdgpu://?queue_count=2") == "amdgpu://?queue_count=2&code_publication_timeout_ms=600000");
+        check("a trailing ? or & is not doubled",
+              loom_device_uri("amdgpu://?") == "amdgpu://?code_publication_timeout_ms=600000" &&
+              loom_device_uri("amdgpu://?a=1&") == "amdgpu://?a=1&code_publication_timeout_ms=600000");
+        check("a route's own deadline wins, first or later in the query",
+              loom_device_uri("amdgpu://?code_publication_timeout_ms=5000") == "amdgpu://?code_publication_timeout_ms=5000" &&
+              loom_device_uri("amdgpu://?a=1&code_publication_timeout_ms=5000") ==
+                  "amdgpu://?a=1&code_publication_timeout_ms=5000");
+        check("a parameter that merely ends in the name is not the deadline",
+              loom_device_uri("amdgpu://?xcode_publication_timeout_ms=1") ==
+                  "amdgpu://?xcode_publication_timeout_ms=1&code_publication_timeout_ms=600000");
+        check("a non-amdgpu device is passed through untouched", loom_device_uri("local-task://") == "local-task://");
+    }
+
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

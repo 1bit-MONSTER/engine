@@ -1816,7 +1816,7 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
     l.port = child_port;
     l.loom_model = loom_model;
     l.ready_path = "/v1/status";
-    l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + (r->device.empty() ? std::string("amdgpu://") : r->device),
+    l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + loom::loom_device_uri(r->device),
               loom_listen_arg(child_port), "--heartbeat_ms=0"};
     l.argv.push_back("--preset=" + r->preset);  // required by the table: a card with several presets refuses to start without one
     for (const auto& a : r->args) l.argv.push_back(a);

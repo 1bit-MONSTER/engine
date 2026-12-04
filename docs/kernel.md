@@ -269,6 +269,14 @@ The evidence, strongest first: a source tree on the image (`/usr/src/linux-<rele
 where the named function must itself carry the fix, else the version floor for the kernel's own line.
 A pre-release at a floor is **not** fixed: the fix lands in the release, not in the rc before it.
 
+The two directions differ on purpose. A line **newer** than every floor in the table carries the fix and
+**passes** — the fix is in mainline, so 7.5 and 8.0 pass on the version without a table edit, and a bump
+needs none. A line **older** than the newest floor that the table does not pin **fails**, because an
+advisory that lists 6.6/6.12/... is silent about 5.10 and silence is not a fix. So a kernel-bump PR
+(`config/kernel.config`) edits the table only when it moves to an older line or crosses a floor
+boundary — a newer line needs nothing, and a hand-built tree cut from a branch without the fix commit
+still fails on the source predicate, which outranks the version either way.
+
 - **CVE-2026-98432** (remote `ip_options` UAF): fixed in 5.10.272 / 5.15.223 / 6.1.190 / 6.6.159 /
   6.12.113 / 6.18.56 / 7.2.10 / 7.3 / 7.4-rc1 — frees `ireq_opt` with `kfree_rcu` in
   `tcp_v4_reqsk_destructor`.

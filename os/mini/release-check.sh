@@ -2356,6 +2356,15 @@ next')
     check FAIL "$(kernel_cve_verdict CVE-2026-98232 7.4.0-rc4-1bit no)"       # its scsi_cdl_enable lacks the validation
     check PASS "$(kernel_cve_verdict CVE-2026-98232 7.4.0-rc4-1bit yes)"
     check FAIL "$(kernel_cve_verdict CVE-2026-00000 7.4 absent)"              # not in the pinned table at all
+    # The two directions of a line the table does not pin, which is where a kernel bump lands: newer than every
+    # floor PASSES (the fix is in mainline, so a bump needs no table edit), older FAILS (an advisory silent about
+    # 5.10 is not a fix for it). The source predicate still convicts a newer line whose tree lacks the fix.
+    check PASS "$(kernel_cve_verdict CVE-2026-98432 7.5-rc1 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98232 7.5-rc1 absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98232 7.5.0-rc1-1bit absent)"
+    check PASS "$(kernel_cve_verdict CVE-2026-98232 8.0-rc1 absent)"
+    check FAIL "$(kernel_cve_verdict CVE-2026-98232 7.5.0-rc1-1bit no)"        # a newer line without the fix
+    check FAIL "$(kernel_cve_verdict CVE-2026-98232 6.1.190 absent)"           # an older unpinned line
     # ... and the source predicate the rows read, on fixtures: the fixed body, the pre-fix body, a file that does
     # not define the function, and a file that does not exist (absent, never a silent "no").
     _csd=$(mktemp -d "${TMPDIR:-/tmp}/cve-src.XXXXXX") || exit 1

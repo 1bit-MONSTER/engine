@@ -34,7 +34,9 @@ Nothing is pushed or opened. Without --write it only prints what it would change
   day0_s5.py --self-test
 """
 import argparse
+import contextlib
 import datetime
+import io
 import json
 import os
 import subprocess
@@ -51,6 +53,21 @@ class Refuse(Exception):
     pass
 
 
+def read_text(path):
+    with open(path) as fh:
+        return fh.read()
+
+
+def read_json(path):
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def write_text(path, text):
+    with open(path, "w") as fh:
+        fh.write(text)
+
+
 def gb(size_bytes):
     """The catalogue's `size`: decimal GB (lemon/model_size.h), three significant figures like the existing entries."""
     return float("%.3g" % (size_bytes / 1e9))
@@ -58,7 +75,7 @@ def gb(size_bytes):
 
 def fetch_pin(repo, pin_json=None):
     if pin_json:
-        doc = json.load(open(pin_json))
+        doc = read_json(pin_json)
         if repo not in doc:
             raise Refuse("%s has no entry for %s (a saved pin_watch --pin output for another repo?)" % (pin_json, repo))
         return doc[repo]
@@ -152,12 +169,12 @@ def run(a):
     if bool(a.gguf) == bool(a.variant):
         raise Refuse("give exactly one of --gguf FILE or --variant TAG")
     pins_path = a.pins or PINS
-    pins_doc = json.load(open(pins_path))
-    if dump(pins_doc, 1) != open(pins_path).read():
+    pins_doc = read_json(pins_path)
+    if dump(pins_doc, 1) != read_text(pins_path):
         raise Refuse("%s does not re-dump byte for byte (indent 1): refusing to rewrite it" % pins_path)
     cat_path = os.path.join(a.fork, CATALOGUE)
-    cat = json.load(open(cat_path))
-    if dump(cat, 4) != open(cat_path).read():
+    cat = read_json(cat_path)
+    if dump(cat, 4) != read_text(cat_path):
         raise Refuse("%s does not re-dump byte for byte (indent 4): refusing to rewrite it" % cat_path)
     entry = fetch_pin(a.repo, a.pin_json)
     ck, model_files = resolve(entry, a.gguf, a.variant)
@@ -169,14 +186,14 @@ def run(a):
     sized = model_files + ([a.mmproj] if a.mmproj else [])
     sweet = None
     if a.sweet_json:
-        sweet = json.load(open(a.sweet_json))
+        sweet = read_json(a.sweet_json)
     elif a.board:
         tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False).name
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "model_sweet_spots.py"), "--build", a.board,
                             "--model", a.repo, "--out", tmp], capture_output=True, text=True)
         if r.returncode != 0:
             raise Refuse("model_sweet_spots --build %s failed: %s" % (a.board, (r.stderr or r.stdout).strip()[-300:]))
-        sweet = json.load(open(tmp))
+        sweet = read_json(tmp)
     flip, why = measured_ok(sweet, ck) if sweet else (False, "no ladder board (S4 pending)")
     existing = cat.get(a.name)
     if existing is not None:
@@ -193,7 +210,7 @@ def run(a):
     print("2 catalogue %s = %s" % (a.name, json.dumps(new_cat)))
     print("3 suggested=%s: %s" % ("true" if flip else "false", why))
     if a.route_gate:
-        txt = open(a.route_gate).read()
+        txt = read_text(a.route_gate)
         if "PASS" in txt and "FAIL" not in txt:
             print("4 route: gate PASS in %s - next: the loom-routes PR (cl-hyperloom), not written by S5" % a.route_gate)
         else:
@@ -203,12 +220,12 @@ def run(a):
     if not a.write:
         print("dry run: nothing written (--write to apply)")
         return 0
-    before = {pins_path: open(pins_path).read(), cat_path: open(cat_path).read()}
+    before = {pins_path: read_text(pins_path), cat_path: read_text(cat_path)}
     pins_doc["pins"][a.repo] = new_pin
     pins_doc["pins"] = dict(sorted(pins_doc["pins"].items()))
-    open(pins_path, "w").write(dump(pins_doc, 1))
+    write_text(pins_path, dump(pins_doc, 1))
     cat[a.name] = new_cat
-    open(cat_path, "w").write(dump(cat, 4))
+    write_text(cat_path, dump(cat, 4))
     print("wrote %s and %s" % (pins_path, cat_path))
     rc = 0
     checks = [[sys.executable, "-I", os.path.join(ROOT, "tools", "loom_cards.py"), "--check"],
@@ -219,7 +236,7 @@ def run(a):
     if rc != 0:
         # a failed check leaves nothing half-done: both files go back to what they were (review cl-pragent, #3787)
         for path, text in before.items():
-            open(path, "w").write(text)
+            write_text(path, text)
         raise Refuse("a check failed after the write; %s and %s restored" % (pins_path, cat_path))
     return 0
 
@@ -229,9 +246,9 @@ def self_test():
     t = tempfile.mkdtemp()
     fork = os.path.join(t, "fork"); os.makedirs(os.path.join(fork, os.path.dirname(CATALOGUE)))
     cat = {"Old-1bit": {"checkpoint": "a/b:c.gguf", "recipe": "onebit", "labels": ["chat"], "size": 1.0, "suggested": True}}
-    open(os.path.join(fork, CATALOGUE), "w").write(dump(cat, 4))
+    write_text(os.path.join(fork, CATALOGUE), dump(cat, 4))
     pins = {"about": "x", "pins": {"z/old": {"commit": "1" * 40, "pinned": "2026-01-01", "used_for": ["u"], "files": {}}}}
-    pf = os.path.join(t, "pins.json"); open(pf, "w").write(dump(pins, 1))
+    pf = os.path.join(t, "pins.json"); write_text(pf, dump(pins, 1))
     fetched = {"q/Model-GGUF": {"commit": "2" * 40, "files": {
         "M-Q4.gguf": {"lfs": True, "oid": "3" * 64, "size": 21234567890, "template_sha256": "4" * 64},
         "BF16/M-BF16-00001-of-00002.gguf": {"lfs": True, "oid": "5" * 64, "size": 36e9, "template_sha256": None},
@@ -240,7 +257,7 @@ def self_test():
         "UD-Q4_K_S/M-UD-Q4_K_S-00001-of-00001.gguf": {"lfs": True, "oid": "a" * 64, "size": 2e10, "template_sha256": None},
         "mmproj-F16.gguf": {"lfs": True, "oid": "b" * 64, "size": 9e8, "template_sha256": None},
         "MTP/mtp-M-Q8_0.gguf": {"lfs": True, "oid": "c" * 64, "size": 2e9, "template_sha256": None}}}}
-    fj = os.path.join(t, "pin.json"); open(fj, "w").write(json.dumps(fetched))
+    fj = os.path.join(t, "pin.json"); write_text(fj, json.dumps(fetched))
 
     def go(*extra):
         p = ap()
@@ -250,16 +267,15 @@ def self_test():
     def check(name, ok):
         (None if ok else fails.append(name))
 
-    devnull = open(os.devnull, "w"); so = sys.stdout; sys.stdout = devnull
-    try:
+    with contextlib.redirect_stdout(io.StringIO()):
         check("dry run returns 0", go() == 0)
-        check("dry run writes nothing", json.load(open(pf)) == pins and json.load(open(os.path.join(fork, CATALOGUE))) == cat)
+        check("dry run writes nothing", read_json(pf) == pins and read_json(os.path.join(fork, CATALOGUE)) == cat)
         try:
             go("--write")
         except Exception:
             pass
-        c = json.load(open(os.path.join(fork, CATALOGUE)))
-        p = json.load(open(pf))["pins"]
+        c = read_json(os.path.join(fork, CATALOGUE))
+        p = read_json(pf)["pins"]
         check("catalogue entry written", c.get("Model-1bit", {}).get("checkpoint") == "q/Model-GGUF:M-Q4.gguf")
         check("size is decimal GB, 3 significant figures", c.get("Model-1bit", {}).get("size") == 21.2)
         check("recipe onebit + labels", c.get("Model-1bit", {}).get("recipe") == "onebit" and c["Model-1bit"]["labels"] == ["chat", "reasoning"])
@@ -267,7 +283,7 @@ def self_test():
         check("existing catalogue entries kept", "Old-1bit" in c)
         check("pin takes ONLY the named file", list(p.get("q/Model-GGUF", {}).get("files", {})) == ["M-Q4.gguf"])
         check("pin commit + used_for", p["q/Model-GGUF"]["commit"] == "2" * 40 and "Model-1bit" in p["q/Model-GGUF"]["used_for"][0])
-        check("pins file still re-dumps byte for byte", dump(json.load(open(pf)), 1) == open(pf).read())
+        check("pins file still re-dumps byte for byte", dump(read_json(pf), 1) == read_text(pf))
         for bad, why in ((["--labels", "chat,bogus"], "an unknown label"),
                          (["--labels", "reasoning"], "no kind label")):
             try:
@@ -287,7 +303,7 @@ def self_test():
             pass
         run(ap().parse_args(["q/Model-GGUF", "--variant", "UD-Q4_K_XL", "--mmproj", "mmproj-F16.gguf", "--name", "V-1bit",
                              "--labels", "chat,vision", "--fork", fork, "--pins", pf, "--pin-json", fj, "--write"]))
-        c = json.load(open(os.path.join(fork, CATALOGUE))); p = json.load(open(pf))["pins"]
+        c = read_json(os.path.join(fork, CATALOGUE)); p = read_json(pf)["pins"]
         v = c.get("V-1bit", {})
         check("variant: checkpoint repo:TAG", v.get("checkpoint") == "q/Model-GGUF:UD-Q4_K_XL")
         check("variant: size = all shards + the projector (38.0, not the first shard's 24.7)", v.get("size") == 38.0)
@@ -297,15 +313,15 @@ def self_test():
               {"UD-Q4_K_XL/M-UD-Q4_K_XL-00001-of-00002.gguf", "UD-Q4_K_XL/M-UD-Q4_K_XL-00002-of-00002.gguf",
                "mmproj-F16.gguf"} <= fl and not any(("K_S" in f) or ("mtp-" in f) or ("BF16" in f) for f in fl))
         sj = os.path.join(t, "sweet.json")
-        json.dump({"bar": 95.0, "families": [{"family": "unsloth:ud", "status": "picked", "pick": {"label": "UD-Q4_K_XL", "top1": 96.1}}]}, open(sj, "w"))
+        write_text(sj, json.dumps({"bar": 95.0, "families": [{"family": "unsloth:ud", "status": "picked", "pick": {"label": "UD-Q4_K_XL", "top1": 96.1}}]}))
         run(ap().parse_args(["q/Model-GGUF", "--variant", "UD-Q4_K_XL", "--name", "V-1bit", "--labels", "chat", "--fork", fork,
                              "--pins", pf, "--pin-json", fj, "--sweet-json", sj, "--write"]))
-        v = json.load(open(os.path.join(fork, CATALOGUE)))["V-1bit"]
+        v = read_json(os.path.join(fork, CATALOGUE))["V-1bit"]
         check("S4 pick >= 95 % flips an existing -1bit entry to suggested, keeping its fields", v["suggested"] is True and v["mmproj"] == "mmproj-F16.gguf")
-        json.dump({"bar": 95.0, "families": [{"family": "unsloth:ud", "status": "picked", "pick": {"label": "UD-Q5_K_M", "top1": 97.0}}]}, open(sj, "w"))
+        write_text(sj, json.dumps({"bar": 95.0, "families": [{"family": "unsloth:ud", "status": "picked", "pick": {"label": "UD-Q5_K_M", "top1": 97.0}}]}))
         run(ap().parse_args(["q/Model-GGUF", "--variant", "UD-Q4_K_XL", "--name", "V-1bit", "--labels", "chat", "--fork", fork,
                              "--pins", pf, "--pin-json", fj, "--sweet-json", sj, "--write"]))
-        check("a pick of ANOTHER variant leaves it unsuggested", json.load(open(os.path.join(fork, CATALOGUE)))["V-1bit"]["suggested"] is False)
+        check("a pick of ANOTHER variant leaves it unsuggested", read_json(os.path.join(fork, CATALOGUE))["V-1bit"]["suggested"] is False)
         # review cl-pragent #3787: exact match only - a plain quant never rides on a UD rung's measurement
         def sw(label):
             return {"bar": 95.0, "families": [{"family": "f", "status": "picked", "pick": {"label": label, "top1": 97.0}}]}
@@ -320,7 +336,7 @@ def self_test():
                                  "--pins", pf, "--pin-json", fj])); fails.append("refuses a name that is not -1bit")
         except Refuse:
             pass
-        before_c, before_p = open(os.path.join(fork, CATALOGUE)).read(), open(pf).read()
+        before_c, before_p = read_text(os.path.join(fork, CATALOGUE)), read_text(pf)
         try:
             run(ap().parse_args(["q/Model-GGUF", "--gguf", "UD-Q4_K_S/M-UD-Q4_K_S-00001-of-00001.gguf", "--name", "F-1bit",
                                  "--labels", "chat", "--fork", fork, "--pins", pf, "--pin-json", fj, "--write",
@@ -328,21 +344,19 @@ def self_test():
             fails.append("a failing check refuses")
         except Refuse:
             pass
-        check("a failing check restores both files", open(os.path.join(fork, CATALOGUE)).read() == before_c and open(pf).read() == before_p)
+        check("a failing check restores both files", read_text(os.path.join(fork, CATALOGUE)) == before_c and read_text(pf) == before_p)
         try:
             run(ap().parse_args(["q/Absent", "--gguf", "x.gguf", "--name", "A-1bit", "--labels", "chat", "--fork", fork,
                                  "--pins", pf, "--pin-json", fj])); fails.append("refuses a repo the pin json lacks")
         except Refuse:
             pass
         moved = dict(fetched); moved["q/Model-GGUF"] = dict(fetched["q/Model-GGUF"], commit="9" * 40)
-        open(fj, "w").write(json.dumps(moved))
+        write_text(fj, json.dumps(moved))
         try:
             run(ap().parse_args(["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "N3-1bit", "--labels", "chat",
                                  "--fork", fork, "--pins", pf, "--pin-json", fj])); fails.append("refuses moving an existing pin")
         except Refuse:
             pass
-    finally:
-        sys.stdout = so
     for f in fails:
         print("FAIL:", f)
     print("day0_s5 self-test: %d checks, %d failed" % (30, len(fails)))

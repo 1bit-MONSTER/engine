@@ -267,13 +267,21 @@ def self_test():
     def check(name, ok):
         (None if ok else fails.append(name))
 
+    def expect_refusal(why, args):
+        """The refusal IS the behaviour under test: Refuse is the expected outcome, anything else a failure."""
+        try:
+            run(ap().parse_args(args))
+        except Refuse:
+            return
+        fails.append("refuses " + why)
+
     with contextlib.redirect_stdout(io.StringIO()):
         check("dry run returns 0", go() == 0)
         check("dry run writes nothing", read_json(pf) == pins and read_json(os.path.join(fork, CATALOGUE)) == cat)
         try:
             go("--write")
-        except Exception:
-            pass
+        except Refuse as e:   # the main write path must succeed; a refusal here is a self-test failure, not ignored
+            fails.append("the --write run refused: %s" % e)
         c = read_json(os.path.join(fork, CATALOGUE))
         p = read_json(pf)["pins"]
         check("catalogue entry written", c.get("Model-1bit", {}).get("checkpoint") == "q/Model-GGUF:M-Q4.gguf")
@@ -284,23 +292,13 @@ def self_test():
         check("pin takes ONLY the named file", list(p.get("q/Model-GGUF", {}).get("files", {})) == ["M-Q4.gguf"])
         check("pin commit + used_for", p["q/Model-GGUF"]["commit"] == "2" * 40 and "Model-1bit" in p["q/Model-GGUF"]["used_for"][0])
         check("pins file still re-dumps byte for byte", dump(read_json(pf), 1) == read_text(pf))
+        base = ["--fork", fork, "--pins", pf, "--pin-json", fj]
         for bad, why in ((["--labels", "chat,bogus"], "an unknown label"),
                          (["--labels", "reasoning"], "no kind label")):
-            try:
-                p2 = ap().parse_args(["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "Other-1bit", "--fork", fork,
-                                      "--pins", pf, "--pin-json", fj] + bad)
-                run(p2); fails.append("refuses " + why)
-            except Refuse:
-                pass
-        try:
-            go(); fails.append("refuses a re-run of an existing entry without a board")
-        except Refuse:
-            pass
-        try:
-            run(ap().parse_args(["q/Model-GGUF", "--gguf", "nope.gguf", "--name", "N2-1bit", "--labels", "chat",
-                                 "--fork", fork, "--pins", pf, "--pin-json", fj])); fails.append("refuses a file not in the repo")
-        except Refuse:
-            pass
+            expect_refusal(why, ["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "Other-1bit"] + base + bad)
+        expect_refusal("a re-run of an existing entry without a board",
+                       ["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "Model-1bit", "--labels", "chat,reasoning"] + base)
+        expect_refusal("a file not in the repo", ["q/Model-GGUF", "--gguf", "nope.gguf", "--name", "N2-1bit", "--labels", "chat"] + base)
         run(ap().parse_args(["q/Model-GGUF", "--variant", "UD-Q4_K_XL", "--mmproj", "mmproj-F16.gguf", "--name", "V-1bit",
                              "--labels", "chat,vision", "--fork", fork, "--pins", pf, "--pin-json", fj, "--write"]))
         c = read_json(os.path.join(fork, CATALOGUE)); p = read_json(pf)["pins"]
@@ -331,32 +329,15 @@ def self_test():
             check("measured_ok(%s, pick %s) is %s" % (ck_, pick, want), measured_ok(sw(pick), ck_)[0] is want)
         check("below the bar never flips", measured_ok({"bar": 95.0, "families": [{"family": "f", "status": "picked",
               "pick": {"label": "UD-Q4_K_XL", "top1": 94.99}}]}, "UD-Q4_K_XL")[0] is False)
-        try:
-            run(ap().parse_args(["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "Model-GGUF", "--labels", "chat", "--fork", fork,
-                                 "--pins", pf, "--pin-json", fj])); fails.append("refuses a name that is not -1bit")
-        except Refuse:
-            pass
+        expect_refusal("a name that is not -1bit", ["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "Model-GGUF", "--labels", "chat"] + base)
         before_c, before_p = read_text(os.path.join(fork, CATALOGUE)), read_text(pf)
-        try:
-            run(ap().parse_args(["q/Model-GGUF", "--gguf", "UD-Q4_K_S/M-UD-Q4_K_S-00001-of-00001.gguf", "--name", "F-1bit",
-                                 "--labels", "chat", "--fork", fork, "--pins", pf, "--pin-json", fj, "--write",
-                                 "--extra-check", "false"]))
-            fails.append("a failing check refuses")
-        except Refuse:
-            pass
+        expect_refusal("after a failing check", ["q/Model-GGUF", "--gguf", "UD-Q4_K_S/M-UD-Q4_K_S-00001-of-00001.gguf", "--name",
+                                                 "F-1bit", "--labels", "chat", "--write", "--extra-check", "false"] + base)
         check("a failing check restores both files", read_text(os.path.join(fork, CATALOGUE)) == before_c and read_text(pf) == before_p)
-        try:
-            run(ap().parse_args(["q/Absent", "--gguf", "x.gguf", "--name", "A-1bit", "--labels", "chat", "--fork", fork,
-                                 "--pins", pf, "--pin-json", fj])); fails.append("refuses a repo the pin json lacks")
-        except Refuse:
-            pass
+        expect_refusal("a repo the pin json lacks", ["q/Absent", "--gguf", "x.gguf", "--name", "A-1bit", "--labels", "chat"] + base)
         moved = dict(fetched); moved["q/Model-GGUF"] = dict(fetched["q/Model-GGUF"], commit="9" * 40)
         write_text(fj, json.dumps(moved))
-        try:
-            run(ap().parse_args(["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "N3-1bit", "--labels", "chat",
-                                 "--fork", fork, "--pins", pf, "--pin-json", fj])); fails.append("refuses moving an existing pin")
-        except Refuse:
-            pass
+        expect_refusal("moving an existing pin", ["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "N3-1bit", "--labels", "chat"] + base)
     for f in fails:
         print("FAIL:", f)
     print("day0_s5 self-test: %d checks, %d failed" % (30, len(fails)))

@@ -100,6 +100,13 @@ describes that route.
 | `third_party/hrx-system` | [1bit-MONSTER/hrx-system](https://github.com/1bit-MONSTER/hrx-system), pinned on branch `1bit/e3e6a976-pin-6` (the commit `config/hrx-system-hold.config` names; `1bit/main` is where the unheld bump merges AMD) | [ROCm/hrx-system](https://github.com/ROCm/hrx-system) (libhrx, loomc and the Loom tools) at AMD's pin plus our commits ("Our hrx-system commits") |
 | private HIP kernels | a private kernel add-on (not a submodule: a build points at a checkout with `-DONEBIT_GPU_PRIVATE`) | `4f586cac` — the commit the release builds and the hardware gate were run at |
 
+- **The branch the engine builds is `1bit/hrx-vulkan-patched`** (`.gitmodules` names it), and a pin that does not
+  descend from its tip is a pin of another line: `83d469e21` (the domynedge backport) was pinned while the branch
+  went on to #542-#547 (`060f0d00`), and `35a5702a` (the #3764 converter fix) is pinned without either. A pin
+  therefore moves only to a commit that descends from every line the engine ships — the fork merges first, the pin
+  moves to the merge — never by rewriting one line onto another. `pins_on_branch` in `scripts/weekly.sh` fails the
+  release when the gitlink is not on the branch.
+
 - **Our hrx-system commits** (since 2026-10-18 on branch `1bit/e3e6a976-pin-6` of our fork, on
   AMD's `e3e6a9766ccb`): two libhrx device knobs for diagnosis, `HRX_AQL_BLOCK_SIZE` and
   `HRX_COMMAND_BUFFER_MODE` (defaults unchanged); engine#409 (libhrx bounds-checks a length-less ELF

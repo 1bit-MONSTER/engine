@@ -88,9 +88,22 @@ wait
 # 6. split
 reset; touch "$T/split"; export BOX_HOLD_SPLIT_FILE=$T/split
 S() { BOX_HOLD_WHO="$1" sh "$BH" "$2" sh -c "$(job "$3" "$4")" 2>> "$T/err"; }
-S cl-g gpu G1 1.5 & sleep 0.2; S cl-n npu N1 0.8 & sleep 0.2
-S cl-n npu N2 0.2 & sleep 0.15
-BOX_HOLD_PRIORITY=release BOX_HOLD_WHO="cl-loom #3521 npu" sh "$BH" npu sh -c "$(job RN 0.2)" 2>> "$T/err" & sleep 0.15
+# N1 holds the NPU until N2 and RN are both queued (a release file, 30 s safety limit), and each step waits for the
+# previous one to be TRUE rather than for a fixed time. Under a loaded ctest -j, N1's waiter could still be waiting
+# when RN arrived 0.35 s later, and a release ticket rightly goes before a waiting lane ticket: main's CI at 351d4f10
+# recorded "RN N1 N2" (a test timing assumption, not a box-hold fault).
+hjob() { printf 'echo %s >> %q/order; i=0; while [ ! -e %q ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done\n' "$1" "$T" "$2"; }
+until_true() { _i=0; while ! eval "$1" && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i + 1)); done; }   # at most 10 s
+queued() { grep -l "^$1" "$T"/locks/queue/* > /dev/null 2>&1; }
+rm -f "$T/relN1"
+S cl-g gpu G1 1.5 & sleep 0.2
+BOX_HOLD_WHO="cl-n n1" sh "$BH" npu sh -c "$(hjob N1 "$T/relN1")" 2>> "$T/err" &
+until_true 'grep -qx N1 "$T/order"'                     # N1 has the NPU
+BOX_HOLD_WHO="cl-n n2" sh "$BH" npu sh -c "$(job N2 0.2)" 2>> "$T/err" &
+until_true 'queued "cl-n n2"'                            # the lane ticket queued first ...
+BOX_HOLD_PRIORITY=release BOX_HOLD_WHO="cl-loom #3521 npu" sh "$BH" npu sh -c "$(job RN 0.2)" 2>> "$T/err" &
+until_true 'queued "cl-loom #3521"'                      # ... and the release ticket behind it
+touch "$T/relN1"
 wait
 o=$(awk '$1 ~ /^(N|RN)/ { printf "%s ", $1 }' "$T/order")
 [ "$o" = "N1 RN N2 " ] && grep -q G1 "$T/order" && ok "split: the npu release ticket went before the npu lane's N2 ($o), the GPU ran its own lane" || bad "split release: $(order)"

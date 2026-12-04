@@ -108,10 +108,16 @@ def resolve(entry, gguf=None, variant=None):
 
 
 def measured_ok(sweet, variant):
-    """-> (ok, why): a family of the built sweet-spot document picked this variant at or above its bar."""
+    """-> (ok, why): a family of the built sweet-spot document picked EXACTLY this variant at or above its bar.
+
+    Exact, never a substring (review cl-pragent #3787): Q4_K_M must not ride on UD-Q4_K_M's measurement, nor Q2_K on
+    UD-Q2_K_XL's - the 95 % bar is the owner's rule for anything we advertise. A --gguf entry (a file path) has no
+    variant tag to compare, and a path rule would read UD-Q4_K_XL as Q4_K_XL, so only a --variant entry can flip."""
+    if not variant or variant.endswith(".gguf"):
+        return False, "a --gguf entry is not matched to a ladder rung; give --variant <tag> to flip `suggested`"
     for fam in sweet.get("families", []):
         p = fam.get("pick") or {}
-        if fam.get("status") == "picked" and variant and variant in p.get("label", "") \
+        if fam.get("status") == "picked" and p.get("label", "") == variant \
                 and p.get("top1", 0) >= sweet.get("bar", 95.0):
             return True, "%s picked %s at %.3f %% same-top-1" % (fam["family"], p["label"], p["top1"])
     picks = ", ".join("%s=%s" % (f["family"], (f.get("pick") or f.get("best") or {}).get("label")) for f in sweet.get("families", []))
@@ -300,6 +306,15 @@ def self_test():
         run(ap().parse_args(["q/Model-GGUF", "--variant", "UD-Q4_K_XL", "--name", "V-1bit", "--labels", "chat", "--fork", fork,
                              "--pins", pf, "--pin-json", fj, "--sweet-json", sj, "--write"]))
         check("a pick of ANOTHER variant leaves it unsuggested", json.load(open(os.path.join(fork, CATALOGUE)))["V-1bit"]["suggested"] is False)
+        # review cl-pragent #3787: exact match only - a plain quant never rides on a UD rung's measurement
+        def sw(label):
+            return {"bar": 95.0, "families": [{"family": "f", "status": "picked", "pick": {"label": label, "top1": 97.0}}]}
+        for ck_, pick, want in (("Q4_K_M", "UD-Q4_K_M", False), ("Q4_K", "UD-Q4_K_XL", False), ("Q2_K", "UD-Q2_K_XL", False),
+                                ("UD-Q4_K_XL", "UD-Q4_K_XL", True),
+                                ("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", "UD-Q4_K_XL", False)):
+            check("measured_ok(%s, pick %s) is %s" % (ck_, pick, want), measured_ok(sw(pick), ck_)[0] is want)
+        check("below the bar never flips", measured_ok({"bar": 95.0, "families": [{"family": "f", "status": "picked",
+              "pick": {"label": "UD-Q4_K_XL", "top1": 94.99}}]}, "UD-Q4_K_XL")[0] is False)
         try:
             run(ap().parse_args(["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "Model-GGUF", "--labels", "chat", "--fork", fork,
                                  "--pins", pf, "--pin-json", fj])); fails.append("refuses a name that is not -1bit")
@@ -330,7 +345,7 @@ def self_test():
         sys.stdout = so
     for f in fails:
         print("FAIL:", f)
-    print("day0_s5 self-test: %d checks, %d failed" % (24, len(fails)))
+    print("day0_s5 self-test: %d checks, %d failed" % (30, len(fails)))
     return 1 if fails else 0
 
 

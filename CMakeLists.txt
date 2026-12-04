@@ -2014,6 +2014,12 @@ if(Python3_Interpreter_FOUND)
     # payloads under tests/fixtures/fflm/ — engine #588), so a regression cannot leave the
     # daily alert permanently green.
     add_test(NAME census_watch COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/census_watch_test.py)
+    # The day-0 watch (docs/day0-support.md, S1) routes work: `alias` is a one-file converter PR, `new-arch` is a
+    # port. A rule change one character too loose would answer runs-as-is for a class the pin does not map and
+    # quietly tell the porting lane there is nothing to do, so the verdict contract is pinned offline against the
+    # recorded 7 days (tests/fixtures/day0/replay-7d.json), including Qwen4 -> alias -> qwen4exp.
+    add_python_test(day0_watch ${CMAKE_SOURCE_DIR}/tools/day0_watch.py --self-test)
+    add_python_test(day0_watch_contract ${CMAKE_SOURCE_DIR}/tests/day0_watch_test.py)
     # engine#2710: the WATCHER is tested above; the issue EXCERPT that carries its findings is shell in
     # .github/workflows/census-watch.yml, and it is capped at 40 lines, so which lines fill it decides whether the
     # issue says anything. Runs the workflow's own block against a log of the 11-16 13:00Z shape.

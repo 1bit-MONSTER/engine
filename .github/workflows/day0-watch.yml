@@ -1,0 +1,157 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Intent: the day-0 clock's S1 (docs/day0-support.md) -- when a significant model is published, file one
+# `day0: <model>` issue within the hour carrying the triage verdict that decides which lane works on it.
+# tools/day0_watch.py does the watching and the triage; this workflow is the hourly clock and the issue
+# filing, and it holds the only `issues: write` permission (RFC #246: the token is read-only by default,
+# and the job that checks out and runs repository code never gets it).
+#
+# Hourly, not daily: the daily census (census-watch.yml) asks whether every class the registry maps is
+# still mapped; this asks whether something published in the last hour will run at all. A day-0 window
+# that opens a day later is not day-0.
+#
+# A FINDING IS NOT A BROKEN WORKFLOW. rc 0 (quiet) and rc 1 (something needs triage) both leave the run
+# green -- the finding lands in the step summary and in an issue, so red keeps meaning "the watch did not
+# run" (rc 2), which is the failure that would otherwise go unnoticed for weeks.
+#
+# Only scheduled runs get the issue token's full value; `workflow_dispatch` exists to replay a window by
+# hand. No pull_request trigger: this watch reads Hugging Face, not the diff, so it cannot gate a PR --
+# its contract is checked offline by ctest `day0_watch` (tests/day0_watch_test.py, run by ci.yml).
+
+name: Day-0 watch
+
+on:
+  schedule:
+    - cron: "7 * * * *"   # hourly at :07 -- after the top-of-hour HF traffic, before the :30 census watch
+  workflow_dispatch:
+    inputs:
+      since_days:
+        description: "Window to replay (days; 1 is the hourly window, 7 replays the week)"
+        type: string
+        default: "1"
+
+permissions: {}
+
+concurrency:
+  group: day0-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: New releases are triaged
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      rc: ${{ steps.watch.outputs.rc }}
+      index: ${{ steps.watch.outputs.index }}
+      summary: ${{ steps.watch.outputs.summary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # No state is carried between runs: the window is re-listed every hour and the issue marker
+      # dedupes, so a missed run (a GitHub outage) self-heals on the next one instead of dropping a
+      # release silently.
+      - name: Watch, triage, and write one issue body per release
+        id: watch
+        env:
+          SINCE: ${{ github.event_name == 'workflow_dispatch' && inputs.since_days || '1' }}
+        run: |
+          set +e
+          python3 tools/day0_watch.py --since-days "$SINCE" --json --issue-bodies /tmp/day0 > /tmp/day0.json 2>/tmp/day0.err
+          rc=$?
+          head -c 4000 /tmp/day0.err
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "index=$(base64 -w0 /tmp/day0/index.json 2>/dev/null || echo W10=)" >> "$GITHUB_OUTPUT"
+          # One line per release for the summary: verdict, repo, target.
+          python3 - <<'PY' > /tmp/summary.txt 2>&1 || true
+          import json
+          try:
+              rows = json.load(open("/tmp/day0.json"))["rows"]
+          except Exception as e:
+              print("could not read the watch output: %s" % e)
+              raise SystemExit(0)
+          hot = [r for r in rows if r["significant"] and r["verdict"] in ("runs-as-is", "alias", "new-arch")]
+          for r in hot:
+              print("%-10s %-52s %s" % (r["verdict"], r["repo"],
+                                        ("-> " + r["target"]) if r["target"] else ""))
+          print("")
+          print("%d release row(s) in the window, %d needing triage" % (len(rows), len(hot)))
+          PY
+          cat /tmp/summary.txt
+          echo "summary=$(base64 -w0 /tmp/summary.txt)" >> "$GITHUB_OUTPUT"
+          # rc 0 quiet, 1 a finding (green), 2 the watch did not run (red).
+          case "$rc" in
+            0|1) exit 0 ;;
+            *) echo "::error::day0-watch did not run (rc=$rc): the release watch is blind"; exit "$rc" ;;
+          esac
+
+  file:
+    name: File a deduped day-0 issue per release
+    needs: watch
+    if: always() && needs.watch.result != 'cancelled' && needs.watch.outputs.rc == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or comment, one issue per release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INDEX: ${{ needs.watch.outputs.index }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh label create day0 --color 0E8A16 --description "Day-0 model release: triage verdict attached" 2>/dev/null || true
+          mkdir -p /tmp/bodies
+          printf '%s' "$INDEX" | base64 -d > /tmp/bodies/index.json
+          n=0
+          jq -r '.[] | [.title, .marker, .file, (.repos | join(","))] | @tsv' /tmp/bodies/index.json > /tmp/bodies/rows.tsv
+          while IFS=$'\t' read -r title marker file repos; do
+            # Dedupe on the marker, which carries (repo, verdict, target): the same model never files
+            # twice, and a verdict that CHANGED (alias -> runs-as-is after a pin bump) is new information
+            # and lands as one comment. Only open issues are considered -- a closed day-0 issue means the
+            # work is done, and reopening it on the next hourly run would be noise.
+            open_issue=$(gh issue list --label day0 --state open --limit 100 --json number,title \
+              --jq '.[] | select(.title == "'"${title//\"/\\\"}"'") | .number' | head -n 1)
+            if [ -n "$open_issue" ]; then
+              if gh issue view "$open_issue" --json body,comments \
+                   --jq '[.body // ""] + [.comments[].body // ""] | join("\n")' | grep -qF "$marker"; then
+                echo "#${open_issue} already carries ${marker}: nothing to do"
+                continue
+              fi
+              gh issue comment "$open_issue" --body-file "$file"
+              echo "appended ${repos} to #${open_issue}"
+              n=$((n + 1))
+              continue
+            fi
+            {
+              cat "$file"
+              echo ""
+              echo "Run: $RUN_URL"
+            } > /tmp/issue.md
+            gh issue create --title "$title" --label day0 --body-file /tmp/issue.md
+            echo "filed: $title"
+            n=$((n + 1))
+          done < /tmp/bodies/rows.tsv
+          echo "filed or updated ${n} day-0 issue(s)" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

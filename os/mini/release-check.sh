@@ -1949,6 +1949,10 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT ! -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # negated -s, bash -S spelling
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -p tcp -m multiport --dports 13000:13400 -j ACCEPT')")"   # range, any source
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 192.168.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # a private source is not a finding
+    # a sub-chain: INPUT jumps to LEMON, which accepts 13305 from anywhere
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-A LEMON -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # sub-chain accept
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-N LEMON' '-A LEMON -p tcp -m multiport --dports 13000:13400 -j ACCEPT')")"   # sub-chain range
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-N LEMON' '-A LEMON -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # sub-chain, private
     check FAIL "$(privileged_groups_verdict "$_pg/g2" "$_pg/p")"                    # Puppy's base: spot in disk
     printf 'root:x:0:0::/root:/bin/sh\neve:x:600:15::/home/eve:/bin/sh\n' > "$_pg/p2"
     check FAIL "$(privileged_groups_verdict "$_pg/g" "$_pg/p2")"                    # kmem as a primary group

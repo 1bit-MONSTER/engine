@@ -1,5 +1,13 @@
 {
- "about": "The Lemonade catalogue entries this engine was last measured to load. A status that leaves `supported`, or a new entry that does not arrive `supported`, fails tools/lemonade_coverage.py --check. Rewrite deliberately with --write-baseline.",
+ "about": "The Lemonade catalogue entries this engine was last measured to load. A status that leaves `supported`, or a new entry that does not arrive `supported`, fails tools/lemonade_coverage.py --check. Rewrite deliberately with --write-baseline. `accepted` holds known upstream breakages, each keyed on the snapshot's exact `file` (repo@revision:path) and status: it stops being accepted the moment Lemonade re-pins that entry (see diff()).",
+ "accepted": {
+  "NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-Loom": {
+   "file": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB@1db54d5b:Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+   "reason": "upstream revision 1db54d5b removed by NVIDIA; Lemonade must re-pin",
+   "recorded": "2026-12-05 (engine#3811, orchestrator decision; self-expiring: keyed on file + status)",
+   "status": "fetch-failed"
+  }
+ },
  "entries": {
   "ACE-Step-Music": {
    "arch": "",
@@ -77,9 +85,9 @@
    "status": "non-text"
   },
   "DeepSeek-V4-Flash-IQ2XXS-Gufo": {
-   "arch": "",
+   "arch": "deepseek4",
    "recipe": "gufo",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-MXFP4-DS4": {
    "arch": "",
@@ -1272,9 +1280,9 @@
    "status": "supported"
   },
   "Qwen3.8-27B-Gufo": {
-   "arch": "",
+   "arch": "qwen35",
    "recipe": "gufo",
-   "status": "non-text"
+   "status": "supported"
   },
   "Qwen3.8-27B-HRX": {
    "arch": "qwen35",
@@ -1292,9 +1300,9 @@
    "status": "non-text"
   },
   "Qwen3.8-Flash-Next-Gufo": {
-   "arch": "",
+   "arch": "qwen4exp",
    "recipe": "gufo",
-   "status": "non-text"
+   "status": "supported"
   },
   "Qwen3.8-Flash-Next-Halogen": {
    "arch": "",
@@ -1302,6 +1310,21 @@
    "status": "non-text"
   },
   "Qwen3.8-Flash-Next-Loom": {
+   "arch": "qwen4exp",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-GGUF": {
+   "arch": "qwen4exp",
+   "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-Gufo": {
+   "arch": "qwen4exp",
+   "recipe": "gufo",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-Loom": {
    "arch": "qwen4exp",
    "recipe": "loom",
    "status": "supported"
@@ -1577,5 +1600,5 @@
    "status": "supported"
   }
  },
- "pin": "6866c959951234a5aa361865efae42420c5b9e7e"
+ "pin": "ddd944da04fac6c82402907ec2fe3639d07100da"
 }

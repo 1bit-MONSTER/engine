@@ -52,8 +52,10 @@ Classification (one of five, never a guess):
 
 Usage:
 
-  lemonade_coverage.py --refresh [--write-baseline]   # network: pin the catalogue, resolve every entry,
-                                                      # write registry/lemonade-catalogue.json (+ baseline)
+  lemonade_coverage.py --refresh [--write-snapshot] [--write-baseline]
+                                                      # network: pin the catalogue, resolve every entry;
+                                                      # --write-snapshot writes registry/lemonade-catalogue.json,
+                                                      # --write-baseline the baseline (without them, --refresh writes nothing)
   lemonade_coverage.py --check [--offline]            # offline against the committed snapshot: rc 1 on a
                                                       # regression or a NEW entry we cannot load, 0 clean,
                                                       # 2 cannot tell (a file is missing/unreadable)
@@ -97,7 +99,7 @@ CATALOGUE_PATH = "src/cpp/resources/server_models.json"
 
 # Recipes whose serving path hands a GGUF to llama.cpp. Everything else (whispercpp, sd-cpp, kokoro,
 # ryzenai-llm, vllm, ...) is a different loader and is reported non-text rather than guessed at.
-GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom")
+GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom", "gufo")  # gufo (another engine, v0.37+) serves plain GGUF checkpoints: Qwen4-35B-A3B-Gufo = unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL, the same file as Qwen4-35B-A3B-GGUF
 
 STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
 
@@ -802,18 +804,29 @@ def snapshot_of(models, pin, entries):
     }
 
 
-def baseline_of(pin, entries):
-    return {
+def baseline_of(pin, entries, accepted=None, prev_entries=None):
+    # An accepted breakage keeps its LAST MEASURED-GOOD baseline record: writing its current (broken) status into the
+    # baseline would make a later re-pin that is still broken look unchanged, defeating the self-expiry in diff().
+    keep = {k: v for k, v in (prev_entries or {}).items() if k in (accepted or {})}
+    out = {
         "about": ("The Lemonade catalogue entries this engine was last measured to load. A status that "
                   "leaves `supported`, or a new entry that does not arrive `supported`, fails "
-                  "tools/lemonade_coverage.py --check. Rewrite deliberately with --write-baseline."),
+                  "tools/lemonade_coverage.py --check. Rewrite deliberately with --write-baseline. "
+                  "`accepted` holds known upstream breakages, each keyed on the snapshot's exact "
+                  "`file` (repo@revision:path) and status: it stops being accepted the moment Lemonade "
+                  "re-pins that entry (see diff())."),
         "pin": pin,
-        "entries": {e["id"]: {"recipe": e["recipe"], "status": e["status"], "arch": e["arch"]} for e in entries},
+        "entries": {e["id"]: keep.get(e["id"], {"recipe": e["recipe"], "status": e["status"], "arch": e["arch"]})
+                    for e in entries},
     }
+    if accepted:
+        out["accepted"] = accepted
+    return out
 
 
 def diff(snapshot, baseline):
-    """[(id, kind, was, now, detail)]: kind is regressed | new-unloadable | recovered | gone | arch-changed."""
+    """[(id, kind, was, now, detail)]: kind is regressed | new-unloadable | recovered | gone | arch-changed |
+    accepted (a red row matching a baseline `accepted` entry) | accepted-stale (an acceptance that no longer matches)."""
     now = snapshot.get("entries") or {}
     was = baseline.get("entries") or {}
     rows = []
@@ -833,7 +846,24 @@ def diff(snapshot, baseline):
             rows.append((model_id, "arch-changed", b["arch"], n["arch"], ""))
     for model_id in sorted(set(was) - set(now)):
         rows.append((model_id, "gone", was[model_id].get("status", ""), "", ""))
-    return rows
+    # Known upstream breakages (baseline `accepted`), self-expiring: a red row is accepted only while the snapshot
+    # still shows the SAME file (repo@revision:path) and status the acceptance was recorded for. A re-pin changes
+    # `file`, so the entry is checked again (red if still broken, nothing to report if it loads).
+    accepted = baseline.get("accepted") or {}
+    out = []
+    for model_id, kind, a, b, detail in rows:
+        acc = accepted.get(model_id)
+        n = now.get(model_id) or {}
+        if kind in RED and acc and acc.get("file") == n.get("file") and acc.get("status") == n.get("status"):
+            out.append((model_id, "accepted", a, b, f"{detail} [accepted: {acc.get('reason', '')}]".strip()))
+        else:
+            out.append((model_id, kind, a, b, detail))
+    for model_id, acc in sorted(accepted.items()):
+        n = now.get(model_id) or {}
+        if n.get("file") != acc.get("file") or n.get("status") != acc.get("status"):
+            out.append((model_id, "accepted-stale", acc.get("file", ""), n.get("file", ""),
+                        "the acceptance no longer matches the snapshot (re-pinned or recovered): remove it from the baseline"))
+    return out
 
 
 RED = ("regressed", "new-unloadable")
@@ -872,7 +902,11 @@ def cmd_refresh(args, fetcher):
         pathlib.Path(args.snapshot).write_text(json.dumps(snap, indent=1, sort_keys=True) + "\n")
         print(f"\nwrote {args.snapshot} ({len(entries)} entries)", file=sys.stderr)
     if args.write_baseline:
-        pathlib.Path(args.baseline).write_text(json.dumps(baseline_of(pin, entries), indent=1, sort_keys=True) + "\n")
+        prev, _ = load_json(args.baseline)          # carry the accepted block: a rewrite must not drop it silently
+        acc = (prev or {}).get("accepted") if isinstance(prev, dict) else None
+        prev_entries = (prev or {}).get("entries") if isinstance(prev, dict) else None
+        pathlib.Path(args.baseline).write_text(
+            json.dumps(baseline_of(pin, entries, acc, prev_entries), indent=1, sort_keys=True) + "\n")
         print(f"wrote {args.baseline} ({len(entries)} entries)", file=sys.stderr)
     if args.check_against_baseline:
         base, err = load_json(args.baseline)
@@ -888,7 +922,7 @@ def report_diff(rows, args):
     for model_id, kind, a, b, detail in rows:
         if kind in ("new", "recovered"):
             continue
-        if kind in RED or args.verbose:
+        if kind in RED or kind in ("accepted", "accepted-stale") or args.verbose:
             print(f"{kind:14} {model_id}: {a} -> {b} {detail}".rstrip())
     if red:
         print(f"lemonade_coverage: {len(red)} red row(s) -- entries Lemonade advertises that this engine cannot load")
@@ -1075,6 +1109,36 @@ def self_test():
         if report_diff(diff(snap3, base), type("A", (), {"verbose": False})()) != 1:
             raise AssertionError("a regression must return rc 1")
 
+    def arm_accepted_self_expiring():
+        f1 = "nvidia/N@1db54d5b:n-Q4_K_M.gguf"
+        base = {"entries": {"N": {"status": "supported", "arch": "nemotron", "recipe": "loom"}},
+                "accepted": {"N": {"file": f1, "status": "fetch-failed", "reason": "upstream revision removed"}}}
+        quiet = type("A", (), {"verbose": False})()
+        # 1. the accepted breakage, same file + status: not red
+        snap = {"entries": {"N": {"status": "fetch-failed", "arch": "", "recipe": "loom", "file": f1, "detail": "403"}}}
+        eq({r[0]: r[1] for r in diff(snap, base)}, {"N": "accepted"}, "a matching acceptance is not red")
+        eq(report_diff(diff(snap, base), quiet), 0, "an accepted row returns rc 0")
+        # 2. Lemonade re-pins and it is STILL broken: the acceptance does not carry over, the row is red again
+        snap2 = {"entries": {"N": {"status": "fetch-failed", "arch": "", "recipe": "loom",
+                                   "file": "nvidia/N@f42033d1:n-Q4_K_M.gguf", "detail": "403"}}}
+        eq(sorted(r[1] for r in diff(snap2, base)), ["accepted-stale", "regressed"], "a re-pin re-arms the check")
+        eq(report_diff(diff(snap2, base), quiet), 1, "a re-pinned breakage returns rc 1")
+        # 3. Lemonade re-pins and it loads: no red row, only the stale acceptance reported for removal
+        snap3 = {"entries": {"N": {"status": "supported", "arch": "nemotron", "recipe": "loom",
+                                   "file": "nvidia/N@f42033d1:n-Q4_K_M.gguf"}}}
+        eq([r[1] for r in diff(snap3, base)], ["accepted-stale"], "a fixed re-pin is green, acceptance flagged stale")
+        eq(report_diff(diff(snap3, base), quiet), 0, "a fixed re-pin returns rc 0")
+        # 4. the same file but another failure mode is not what was accepted: red
+        snap4 = {"entries": {"N": {"status": "no-gguf", "arch": "", "recipe": "loom", "file": f1}}}
+        eq(report_diff(diff(snap4, base), quiet), 1, "a different status on the accepted file is red")
+        # 5. --write-baseline keeps an accepted entry's last measured-good record (not its broken status), and the block
+        b2 = baseline_of("p", [{"id": "N", "recipe": "loom", "status": "fetch-failed", "arch": ""},
+                               {"id": "M", "recipe": "loom", "status": "supported", "arch": "qwen3"}],
+                         base["accepted"], base["entries"])
+        eq(b2["entries"]["N"]["status"], "supported", "an accepted entry keeps its measured-good baseline")
+        eq(b2["entries"]["M"]["status"], "supported", "other entries take the refresh")
+        eq(b2["accepted"], base["accepted"], "the accepted block is carried")
+
     def arm_cache_roundtrip():
         import tempfile
         d = tempfile.mkdtemp(prefix="lemonade-cov-")
@@ -1097,7 +1161,7 @@ def self_test():
         raise AssertionError("a cache miss offline must say so")
 
     arm_scratch = [arm_arch, arm_truncated, arm_not_gguf, arm_pick, arm_split, arm_classify,
-                   arm_loom_model_json, arm_diff, arm_cache_roundtrip]
+                   arm_loom_model_json, arm_diff, arm_accepted_self_expiring, arm_cache_roundtrip]
     for fn in arm_scratch:
         arm(fn.__name__.replace("arm_", ""), fn)
     print(f"lemonade_coverage self-test: {n - fails}/{n} arms passed")

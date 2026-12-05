@@ -112,14 +112,18 @@ int main(int argc, char** argv) {
         f.architecture = onebit::gguf_architecture(file);
         f.moe = onebit::gguf_int(file, f.architecture + ".expert_count") > 0;
         f.file_type = onebit::gguf_int(file, "general.file_type");
-        const bool own_head = onebit::gguf_int(file, f.architecture + ".nextn_predict_layers") > 0;
+        const onebit::MtpBlock block = onebit::gguf_mtp_block(file);
+        // the same rule serve applies: absent means "the key has nothing behind it", unknown keeps the key
+        const bool own_head = onebit::gguf_declares_mtp_head(file) && block != onebit::MtpBlock::absent;
         f.drafter = argc > 3 ? argv[3] : (own_head ? "mtp" : "none");
         for (const auto& rec : r.list)
             for (const auto& k : rec.gguf_keys)
                 if (onebit::gguf_has_keys(file, {k})) f.gguf_keys.push_back(k);
-        std::printf("facts %s: device=%s architecture=%s moe=%d file_type=%lld mtp_head=%d drafter=%s\n",
+        std::printf("facts %s: device=%s architecture=%s moe=%d file_type=%lld mtp_head=%d mtp_block=%s drafter=%s\n",
                     file.c_str(), f.device.c_str(), f.architecture.c_str(), f.moe ? 1 : 0, f.file_type,
-                    own_head ? 1 : 0, f.drafter.c_str());
+                    own_head ? 1 : 0,
+                    block == onebit::MtpBlock::present ? "present" : block == onebit::MtpBlock::absent ? "absent" : "unknown",
+                    f.drafter.c_str());
         const Result res = applied(r, f);
         std::printf("applied: %s\n", res.added().empty() ? "(nothing)" : res.added().c_str());
         std::printf("argv: %s\n", [&] {

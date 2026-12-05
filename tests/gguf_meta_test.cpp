@@ -30,6 +30,7 @@ namespace {
 struct Gguf {
     std::string b;
     uint64_t n_kv = 0;
+    std::vector<std::string> tensors;
     template <class T> void raw(T v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
     void str(const std::string& s) { raw<uint64_t>(s.size()); b += s; }
     void kv_u32(const std::string& k, uint32_t v) { str(k); raw<uint32_t>(4); raw(v); ++n_kv; }
@@ -44,15 +45,28 @@ struct Gguf {
         for (size_t i = 0; i < n; ++i) raw<float>(0.5f * i);
         ++n_kv;
     }
+    void tensor(const std::string& name) { tensors.push_back(name); }
     std::string write(const std::string& path) const {
         std::ofstream f(path, std::ios::binary);
         const uint32_t magic = 0x46554747u, version = 3;
-        const uint64_t n_tensors = 0;
+        const uint64_t n_tensors = tensors.size();
         f.write(reinterpret_cast<const char*>(&magic), 4);
         f.write(reinterpret_cast<const char*>(&version), 4);
         f.write(reinterpret_cast<const char*>(&n_tensors), 8);
         f.write(reinterpret_cast<const char*>(&n_kv), 8);
         f << b;
+        // tensor_info: name, n_dims, dims[n_dims], type (0 = F32), offset
+        for (const auto& t : tensors) {
+            const uint64_t len = t.size();
+            const uint32_t n_dims = 1, type = 0;
+            const uint64_t dim = 1, off = 0;
+            f.write(reinterpret_cast<const char*>(&len), 8);
+            f.write(t.data(), static_cast<std::streamsize>(t.size()));
+            f.write(reinterpret_cast<const char*>(&n_dims), 4);
+            f.write(reinterpret_cast<const char*>(&dim), 8);
+            f.write(reinterpret_cast<const char*>(&type), 4);
+            f.write(reinterpret_cast<const char*>(&off), 8);
+        }
         return path;
     }
 };
@@ -61,6 +75,11 @@ int failures = 0;
 void expect(const std::string& what, const std::string& got, const std::string& want) {
     const bool ok = got == want;
     std::printf("%s %s: \"%s\"\n", ok ? "ok  " : "FAIL", what.c_str(), got.c_str());
+    failures += !ok;
+}
+void expect(const std::string& what, bool got) {
+    const bool ok = got;
+    std::printf("%s %s: %s\n", ok ? "ok  " : "FAIL", what.c_str(), got ? "yes" : "no");
     failures += !ok;
 }
 
@@ -117,6 +136,104 @@ int main() {
     expect("not a GGUF", onebit::gguf_architecture((dir / "text.gguf").string()), "");
     expect("not a GGUF, string key", onebit::gguf_string_meta((dir / "text.gguf").string(), "general.architecture"), "");
     expect("missing file", onebit::gguf_architecture((dir / "missing.gguf").string()), "");
+
+    // The MTP head: the metadata key is a claim, the nextn.* tensors are what the graph reads
+    // (engine#3792: microsoft/Sico-GUI declares mtp_num_hidden_layers = 1 and carries no mtp weights,
+    // so serve enabled draft-mtp and the qwen35 MTP graph aborted before the server bound).
+    using onebit::MtpBlock;
+    Gguf claims;      // exactly that shape: the key, a block_count that counts a phantom block, no tensors
+    claims.kv_str("general.architecture", "qwen35");
+    claims.kv_u32("qwen35.block_count", 25);
+    claims.kv_u32("qwen35.nextn_predict_layers", 1);
+    claims.tensor("blk.0.attn_q.weight");
+    claims.tensor("blk.23.ffn_down.weight");
+    const std::string claims_path = claims.write(dir / "claims.gguf");
+    expect("a file that declares an MTP head", onebit::gguf_declares_mtp_head(claims_path));
+    expect("  but carries no nextn tensor is absent", onebit::gguf_mtp_block(claims_path) == MtpBlock::absent);
+    expect("  and naming one tensor that is not nextn changes nothing",
+           !onebit::gguf_has_tensors(claims_path, {"nextn.eh_proj"}));
+
+    Gguf whole = claims;
+    whole.tensor("blk.24.nextn.eh_proj.weight");
+    whole.tensor("blk.24.nextn.enorm.weight");
+    whole.tensor("blk.24.nextn.hnorm.weight");
+    const std::string whole_path = whole.write(dir / "whole.gguf");
+    expect("a complete MTP block is present", onebit::gguf_mtp_block(whole_path) == MtpBlock::present);
+    expect("  the names match inside a tensor name", onebit::gguf_has_tensors(whole_path, {"nextn.hnorm"}));
+
+    Gguf partial = claims;
+    partial.tensor("blk.24.nextn.eh_proj.weight");
+    const std::string partial_path = partial.write(dir / "partial.gguf");
+    expect("an incomplete MTP block is absent", onebit::gguf_mtp_block(partial_path) == MtpBlock::absent);
+    expect("  though the one tensor it has is found", onebit::gguf_has_tensors(partial_path, {"nextn.eh_proj"}));
+
+    Gguf bare;
+    bare.kv_str("general.architecture", "qwen3");
+    bare.tensor("blk.0.attn_q.weight");
+    expect("no key, no head", !onebit::gguf_declares_mtp_head(bare.write(dir / "bare.gguf")));
+    expect("an empty wanted list is true", onebit::gguf_has_tensors(claims_path, {}));
+    expect("tensors in a file that is not a GGUF", !onebit::gguf_has_tensors((dir / "text.gguf").string(), {"nextn.eh_proj"}));
+    expect("tensors in a missing file", !onebit::gguf_has_tensors((dir / "missing.gguf").string(), {"nextn.eh_proj"}));
+
+    // A header that cannot be walked is "cannot confirm", never "no tensors": a truncated tensor
+    // directory must not be read as evidence of absence (review 7438335500).
+    expect("a truncated single file is unknown", onebit::gguf_mtp_block([&] {
+        std::string trunc = whole.write(dir / "trunc.gguf");
+        std::filesystem::resize_file(trunc, std::filesystem::file_size(trunc) - 40);
+        return trunc;
+    }()) == MtpBlock::unknown);
+
+    // Split GGUFs: the block can live in a later shard (GLM-4.5-Air UD puts all of it in shard 2),
+    // so every shard is searched before concluding "absent".
+    const std::string split2 = (dir / "glm-00002-of-00002.gguf").string();
+    Gguf shard1 = claims;                       // declares the head, carries nothing
+    shard1.kv_u32("split.count", 2);
+    shard1.write((dir / "glm-00001-of-00002.gguf").string());
+    Gguf shard2 = whole;                        // the tensors are here
+    shard2.kv_u32("split.count", 2);
+    shard2.write(split2);
+    expect("a split whose block is in shard 2 is present",
+           onebit::gguf_mtp_block((dir / "glm-00001-of-00002.gguf").string()) == MtpBlock::present);
+    expect("  and asking through shard 2 agrees", onebit::gguf_mtp_block(split2) == MtpBlock::present);
+
+    const std::string gone2 = (dir / "half-00002-of-00002.gguf").string();
+    Gguf half2 = whole;
+    half2.kv_u32("split.count", 2);
+    half2.write(gone2);
+    std::filesystem::remove(gone2);             // shard 1 is readable, shard 2 is not on disk
+    Gguf half1 = claims;
+    half1.kv_u32("split.count", 2);
+    const std::string half1_path = half1.write((dir / "half-00001-of-00002.gguf").string());
+    expect("a split with a missing shard is unknown", onebit::gguf_mtp_block(half1_path) == MtpBlock::unknown);
+
+    Gguf says_split = claims;                   // split.count says 2, but the name does not, so the
+    says_split.kv_u32("split.count", 2);        // siblings cannot be named
+    expect("split.count > 1 with an unsplit name is unknown",
+           onebit::gguf_mtp_block(says_split.write(dir / "nosplit.gguf")) == MtpBlock::unknown);
+
+    Gguf split_all = claims;                    // every shard readable, none carries the block
+    split_all.kv_u32("split.count", 2);
+    split_all.write((dir / "none-00001-of-00002.gguf").string());
+    split_all.write((dir / "none-00002-of-00002.gguf").string());
+    expect("a split searched in full with no block is absent",
+           onebit::gguf_mtp_block((dir / "none-00001-of-00002.gguf").string()) == MtpBlock::absent);
+
+    // A block that STRADDLES shards: gguf-split cuts at tensor boundaries by size, not by block, so one
+    // shard can hold eh_proj and the next the two norms. Only the union across shards is evidence
+    // (review 7438717415).
+    Gguf strad1 = claims;
+    strad1.kv_u32("split.count", 2);
+    strad1.tensor("blk.46.nextn.eh_proj.weight");
+    const std::string strad1_path = strad1.write((dir / "strad-00001-of-00002.gguf").string());
+    Gguf strad2 = claims;
+    strad2.kv_u32("split.count", 2);
+    strad2.tensor("blk.46.nextn.enorm.weight");
+    strad2.tensor("blk.46.nextn.hnorm.weight");
+    const std::string strad2_path = strad2.write((dir / "strad-00002-of-00002.gguf").string());
+    expect("a block split across two shards is present", onebit::gguf_mtp_block(strad1_path) == MtpBlock::present);
+    expect("  asked through shard 2 too", onebit::gguf_mtp_block(strad2_path) == MtpBlock::present);
+    expect("  while shard 2 on its own does not carry eh_proj",
+           !onebit::gguf_has_tensors(strad2_path, {"nextn.eh_proj"}));
 
     std::filesystem::remove_all(dir);
     return failures ? 1 : 0;

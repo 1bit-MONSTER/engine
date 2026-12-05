@@ -48,13 +48,20 @@ python3 - "$scratch" <<'PY'
 import os, struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 def u32(k, v): return s(k) + struct.pack("<I", 4) + struct.pack("<I", v)
+# tensor_info: name, n_dims, dims[n_dims], type (0 = F32), offset
+def tensor(name): return s(name) + struct.pack("<I", 1) + struct.pack("<Q", 1) + struct.pack("<I", 0) + struct.pack("<Q", 0)
 kv = [s("general.architecture") + struct.pack("<I", 8) + s("qwen3"), u32("qwen3.block_count", 28),
       u32("qwen3.context_length", 40960), u32("qwen3.embedding_length", 1024), u32("qwen3.attention.head_count", 16),
       u32("qwen3.attention.head_count_kv", 8)]
-for name, size, extra in (("huge", 4 << 40, []), ("small", 0, []), ("mtp", 0, [u32("qwen3.nextn_predict_layers", 1)])):
+# "mtp" carries the block its key declares, which is what a real MTP file looks like; "mtpclaim" is the
+# engine#3792 shape - the key, no tensors behind it - and must not turn drafting on (docs/serve.md).
+block = [tensor("blk.28.nextn.eh_proj.weight"), tensor("blk.28.nextn.enorm.weight"), tensor("blk.28.nextn.hnorm.weight")]
+for name, size, extra, tens in (("huge", 4 << 40, [], []), ("small", 0, [], []),
+                                ("mtp", 0, [u32("qwen3.nextn_predict_layers", 1)], block),
+                                ("mtpclaim", 0, [u32("qwen3.nextn_predict_layers", 1)], [])):
     p = f"{sys.argv[1]}/{name}.gguf"
     with open(p, "wb") as f:
-        f.write(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv) + len(extra)) + b"".join(kv + extra))
+        f.write(b"GGUF" + struct.pack("<IQQ", 3, len(tens), len(kv) + len(extra)) + b"".join(kv + extra) + b"".join(tens))
     if size:
         os.truncate(p, size)
 PY
@@ -172,6 +179,13 @@ out=$(mplan mtp hrx --mtp-max 6); rc=$?
 check "hrx plan: --mtp-max applies to the own head" '[ "$rc" = 0 ] && [ "$(get "d[\"argv\"][d[\"argv\"].index(\"--spec-draft-n-max\")+1]")" = 6 ]'
 out=$(mplan mtp hrx --no-mtp); rc=$?
 check "hrx plan: --no-mtp leaves it out (exit $rc)" '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
+# engine#3792: the key is a claim. A file that declares the head with no nextn tensor behind it must
+# serve without a drafter (the graph would abort on the missing block, before the port binds).
+out=$(mplan mtpclaim hrx); rc=$?
+check "hrx plan: a declared head with no tensors drafts nothing (exit $rc, --spec-type $(spec))" \
+    '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
+check "  and serve says the key is unbacked" \
+    'grep -q "no shard carries nextn.eh_proj/enorm/hnorm" "$scratch/err"'
 out=$(ONEBIT_NO_MTP=1 "$bin" serve -m "$scratch/mtp.gguf" --device hrx --llama-server "$here/fake_backend.py" \
       --no-mem-check --port 43131 --print-backend 2>"$scratch/err"); rc=$?
 check "hrx plan: ONEBIT_NO_MTP=1 leaves it out (exit $rc)" '[ "$rc" = 0 ] && [ "$(spec)" = - ]'

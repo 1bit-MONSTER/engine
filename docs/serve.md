@@ -685,6 +685,20 @@ Not on `cpu`, not with `--parallel` > 1, not for `--embedding` / `--reranking`, 
 `ONEBIT_NO_MTP=1`; Lemonade: `onebit.args=--no-mtp`) turns it off. A file without the key is
 unchanged.
 
+The key is a claim and the tensors are the evidence: serve drafts only when the file also carries
+the block the MTP graph reads (`nextn.eh_proj`, `nextn.enorm`, `nextn.hnorm`). A checkpoint can
+declare `text_config.mtp_num_hidden_layers` with no MTP weights behind it, and a conversion that
+mirrors the config writes the key anyway (engine#3792, `microsoft/Sico-GUI`); drafting then hit a
+`GGML_ASSERT` inside the graph, a second into the load and before the port bound, which read from
+outside as "serve never reported a port". Such a file now serves without a drafter and serve says
+so on stderr.
+
+Two limits on that check, both deliberate. A **split** GGUF is searched shard by shard — the block
+can live in the last shard (GLM-4.5-Air's UD splits keep every `nextn.*` tensor in shard 2), so
+shard 1 alone proves nothing. And a shard that is missing, or a header that cannot be walked, is
+"cannot confirm" rather than "no tensors": serve keeps the head the key declares, exactly as it did
+before this check, and says that too.
+
 Lemonade's standard benchmark (`lemonade bench --scenarios chat-short code-short --runs 5
 --warmup 1`, the pinned CI's protocol, a reload before every run), onebit recipe on the one-hop
 route, Qwen3.8-27B UD-Q4_K_XL, Strix Halo, 2026-10-21 (decode tok/s, chat-short / code-short):

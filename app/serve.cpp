@@ -1302,7 +1302,31 @@ bool own_mtp_head(const Options& o, const std::string& device) {
         return false;
     if (const char* e = std::getenv("ONEBIT_NO_MTP"); e && *e && std::string(e) != "0") return false;
     if (fs::path(o.model).extension() != ".gguf") return false;
-    return gguf_int(o.model, gguf_architecture(o.model) + ".nextn_predict_layers") > 0;
+    if (!gguf_declares_mtp_head(o.model)) return false;
+    // The key is a claim; the tensors are what the graph reads. A checkpoint can declare
+    // text_config.mtp_num_hidden_layers while shipping no mtp.* weights, and a converter that copies
+    // the config writes the key anyway (microsoft/Sico-GUI, engine#3792). Trusting the key cost a
+    // GGML_ASSERT inside qwen35.cpp's graph_mtp - an abort ~1 s into the load, before the port bound,
+    // which a probe sees only as "serve never reported a port". A split GGUF is searched shard by
+    // shard first (its tensors can be in the last one), and a header that cannot be read is not
+    // evidence of absence, so that case keeps the head the key declares.
+    switch (gguf_mtp_block(o.model)) {
+        case MtpBlock::present:
+            return true;
+        case MtpBlock::unknown:
+            std::fprintf(stderr,
+                         "1bit serve: %s declares %s.nextn_predict_layers and its MTP block could not be read "
+                         "(a shard is missing or a header does not parse): drafting with the head the key "
+                         "declares, as before this check\n", o.model.c_str(), gguf_architecture(o.model).c_str());
+            return true;
+        case MtpBlock::absent:
+        default:
+            std::fprintf(stderr,
+                         "1bit serve: %s declares %s.nextn_predict_layers but no shard carries nextn.eh_proj/"
+                         "enorm/hnorm tensors: serving without a drafter\n",
+                         o.model.c_str(), gguf_architecture(o.model).c_str());
+            return false;
+    }
 }
 
 // The backend process for one device: its command line and environment.

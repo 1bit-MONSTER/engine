@@ -1627,54 +1627,76 @@ lockup_reboot_verdict() {
 # `-s ! 10.0.0.0/8` is judged fail-closed as "any source"; a plain `! -s 10.0.0.0/8` is not (an accept that excludes
 # one source is not an accept from all), so it is still FAIL, naming the rule instead of overstating the source.
 lemonade_port_verdict() {
+    # second argument: the rules of the chains INPUT jumps to. The live call passes `iptables -S`, because an accept
+    # that hides in a user chain is invisible to an INPUT-only listing (engine#3836 review).
     [ -n "${1:-}" ] || { printf 'SKIP iptables -S INPUT returned nothing (no iptables, or not root): the Lemonade port rules cannot be read'; return 0; }
     printf '%s\n' "$1" | grep -qx -- '-P INPUT DROP' ||
         { printf 'FAIL the INPUT policy is not DROP (%s): every port, Lemonade tcp/13305 included, is open to anyone' "$(printf '%s\n' "$1" | grep -m1 -- '^-P INPUT' || echo unread)"; return 0; }
-    # a rule "carries 13305" when --dport is 13305, or a port list/range covers it (multiport counts)
-    _lr=$(printf '%s\n' "$1" | awk '
-        { ports = ""; acc = 0
-          for (i = 1; i < NF; i++) {
-              if (($i == "--dport" || $i == "--dports" || $i == "--destination-port") && i + 1 <= NF) ports = $(i + 1)
-              else if ($i == "-j" && $(i + 1) == "ACCEPT") acc = 1 }
-          if (!acc || ports == "") next
-          n = split(ports, p, ",")
-          for (k = 1; k <= n; k++) { h = split(p[k], q, ":")
-              if (p[k] == "13305" || (h == 2 && q[1] + 0 <= 13305 && 13305 <= q[2] + 0)) { print; next } } }')
-    [ -n "$_lr" ] || { printf 'FAIL no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)'; return 0; }
-    _bad=$(printf '%s\n' "$1" | awk '
-        BEGIN { split("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8 127.0.0.1 127.0.0.1/32", a, " ")
-                for (i in a) prv[a[i]] = 1
-                split("ACCEPT DROP REJECT RETURN LOG QUEUE MARK SNAT DNAT MASQUERADE REDIRECT", b, " ")
-                for (i in b) known[b[i]] = 1 }
-        function covers(d,   n, p, lo, hi) {
-            if (d == "13305") return 1
-            n = split(d, p, ":")
-            if (n == 2) { lo = p[1]; hi = p[2]; return (lo + 0 <= 13305 && 13305 <= hi + 0) }
-            return 0 }
+
+    # One awk program prints one line per finding. Conventions that keep this readable on every awk on this host:
+    #  - no `x = "" + 1` style arithmetic: gawk 5.3.2 parses an assignment from a number-coerced string as a plain
+    #    string assignment, so that idiom silently yields "" here (measured, engine#3836);
+    #  - every variable is compared, never coerced, and `-F' '` is explicit so a field is a field.
+    # One awk pass over the rules prints finding-tagged lines and (for a private port set) note-tagged ones, so a
+    # private port set and a finding can never be confused for each other.
+    _scan=$(printf '%s\n' "$1" "${2:-}" | awk -F' ' '
+        BEGIN {
+            split("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8 127.0.0.1 127.0.0.1/32", a, " ")
+            for (i in a) prv[a[i]] = 1
+        }
+        function covers(tok,   parts, np) {
+            if (tok == "13305") return 1
+            np = split(tok, parts, ":")
+            if (np == 2) { if (parts[1] != "" && parts[2] != "" && (parts[1] + 0) <= 13305 && 13305 <= (parts[2] + 0)) return 1 }
+            return 0
+        }
         /^-P / { next }
         {
-            s = ""; neg = 0; ports = ""; jump = ""
+            src = ""; neg = 0; ports = ""; jump = ""; baseline = 0
+            portno = portno + 1
             for (i = 1; i < NF; i++) {
-                if ($i == "!" && i + 1 <= NF && ($(i + 1) == "-s" || $(i + 1) == "--source")) { neg = 1; i++ }
-                else if (($i == "-s" || $i == "--source") && i + 1 <= NF) { if ($(i + 1) == "!") neg = 1; else s = $(i + 1) }
-                else if (($i == "--dport" || $i == "--dports" || $i == "--destination-port") && i + 1 <= NF) ports = $(i + 1)
-                else if (($i == "-j" || $i == "--jump") && i + 1 <= NF) jump = $(i + 1)
+                if ($i == "-i" || $i == "--in-interface") { if ($(i + 1) == "lo") baseline = 1 }
+                else if ($i == "--ctstate" || $i == "--state") { if ($(i + 1) ~ /ESTABLISHED/ || $(i + 1) ~ /RELATED/) baseline = 1 }
+                else if ($i == "!") { if ($(i + 1) == "-s" || $(i + 1) == "--source") { neg = 1; i++ } }
+                else if ($i == "-s" || $i == "--source") { if ($(i + 1) == "!") neg = 1; else src = $(i + 1) }
+                else if ($i == "--dport" || $i == "--dports" || $i == "--destination-port") { ports = $(i + 1) }
+                else if ($i == "-j" || $i == "--jump") { jump = $(i + 1) }
             }
-            if (jump == "ACCEPT" && ports == "") { print "a blanket ACCEPT (" $0 ")"; next }
-            if (ports == "") next
-            n = split(ports, p, ",")
-            for (k = 1; k <= n; k++) {
-                if (!covers(p[k])) continue
-                if (neg) { print "a negated source (" $0 ")"; break }
-                if (s == "") { print "tcp/13305 from any source (" $0 ")"; break }
-                if (p[k] != "13305" || ports != "13305") { print "a port set covering 13305 from " (s == "" ? "any source" : s) " (" $0 ")"; break }
-                if (!(s in prv)) { print s " (" $0 ")"; break }
+            if (jump != "ACCEPT") next
+            # the image baseline: loopback and conntrack. install-probe.sh:652 counts both as expected, so neither a
+            # source-less accept on lo nor an ESTABLISHED/RELATED accept is "a blanket ACCEPT" (engine#3836 review).
+            if (ports == "") { if (!baseline) printf "BAD a blanket ACCEPT (%s)\n", $0; next }
+            ntok = split(ports, tok, ",")
+            hit = 0
+            for (k = 1; k <= ntok; k++) { if (covers(tok[k])) hit = 1 }
+            if (!hit) next
+            found = found + 1
+            if (ports != "13305") {
+                # a port set that only the private ranges and link-local can reach is a note; anything else is a finding
+                if (neg) printf "BAD a negated source (%s)\n", $0
+                else if (src == "") printf "BAD a port set covering 13305 from any source (%s)\n", $0
+                else if (src in prv) printf "SET %s %s\n", src, ports
+                else printf "BAD a port set covering 13305 from %s (%s)\n", src, $0
+                next
             }
-        }' | sort -u | tr '\n' ' ')
+            if (neg) printf "BAD a negated source (%s)\n", $0
+            else if (src == "") printf "BAD tcp/13305 from any source (%s)\n", $0
+            else if (!(src in prv)) printf "BAD %s (%s)\n", src, $0
+        }
+        END { if (portno > 0 && found == 0) printf "NONE no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)\n" }
+        ' | sort -u)
+    if printf '%s\n' "$_scan" | grep -q '^NONE '; then
+        printf 'FAIL no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)'; return 0
+    fi
+    _bad=$(printf '%s\n' "$_scan" | sed -n 's/^BAD //p' | tr '\n' ' ')
+    _set=$(printf '%s\n' "$_scan" | sed -n 's/^SET //p' | head -1)
+
     if [ -n "$_bad" ]; then
-        printf 'FAIL tcp/13305 (Lemonade, no API key by default) may be open beyond the private ranges: %s- it must be the private ranges or link-local only (zz-onboard-ports)' "$_bad"
+        printf 'FAIL tcp/13305 (Lemonade, no API key by default) is reachable beyond the private ranges: %s- it must be the private ranges or link-local only (zz-onboard-ports)' "$_bad"
+    elif [ -n "$_set" ]; then
+        printf 'PASS tcp/13305 (Lemonade) is reachable from the private ranges and link-local only, over a port set (%s) rather than the single-port rules zz-onboard-ports writes, INPUT policy DROP' "$_set"
     else
-        printf 'PASS tcp/13305 (Lemonade) is open to the private ranges and link-local only (%s rule(s)), INPUT policy DROP' "$(printf '%s\n' "$_lr" | grep -c .)"
+        printf 'PASS tcp/13305 (Lemonade) is open to the private ranges and link-local only, INPUT policy DROP'
     fi
 }
 
@@ -1951,6 +1973,12 @@ if [ "${1:-}" = --self-test ]; then
         '-A INPUT -s 172.16.0.0/12 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' \
         '-A INPUT -s 169.254.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')
     check PASS "$(lemonade_port_verdict "$_lpok")"                                         # the image's rules
+    _lpbase=$(printf '%s\n' '-P INPUT DROP' '-A INPUT -i lo -j ACCEPT' \
+        '-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT' \
+        '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')
+    check PASS "$(lemonade_port_verdict "$_lpbase")"                                       # the image baseline is not a blanket ACCEPT
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lpbase" '-A INPUT -j ACCEPT')")"  # a real blanket ACCEPT beside it
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -i lo -j ACCEPT' '-A INPUT -p tcp -m tcp --dport 13305 -j ACCEPT')")"  # lo alone does not make an any-source rule private
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 169.254.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # link-local alone (a cabled laptop)
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 169.254.0.0/15 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # wider than link-local
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # any source
@@ -1961,8 +1989,12 @@ if [ "${1:-}" = --self-test ]; then
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 133050 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # another port
     check SKIP "$(lemonade_port_verdict '')"                                               # unreadable
     # engine#3836: a rule carries 13305 without naming it in --dport 13305. Each of these reported PASS before.
-    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m multiport --dports 13305,1935 -j ACCEPT')")"   # multiport
-    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13000:13400 -j ACCEPT')")"   # port range
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m multiport --dports 13305,1935 -j ACCEPT')")"   # multiport, any source
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 13000:13400 -j ACCEPT')")"   # port range, any source
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m multiport --dports 13305,1935 -j ACCEPT')")"   # a private port set passes
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13000:13400 -j ACCEPT')")"   # a private range passes
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 100.64.0.0/10 -p tcp -m multiport --dports 13305,1935 -j ACCEPT')")"   # a port set outside the private ranges
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s ! 10.0.0.0/8 -p tcp -m multiport --dports 13305,1935 -j ACCEPT')")"   # a negated source on a port set
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j ACCEPT')")"   # blanket ACCEPT
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -s ! 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # negated -s
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT ! -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # negated -s, bash -S spelling

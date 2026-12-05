@@ -156,6 +156,28 @@ int main() {
         }
         check("a --ple path that does not exist is refused by name", threw);
     }
+    // ---- a shared directory: only the sibling whose name stem matches the model (engine#3852 review) ----
+    {
+        const fs::path dir = root / "shared";
+        fs::create_directories(dir);
+        touch(dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-Q4_0.gguf");
+        touch(dir / "Qwen3.8-Flash-Next-PLE-Q8_0.gguf");
+        touch(dir / "Other-Model-PLE-Q8_0.gguf");
+        const onebit::PleShardPlan p =
+            onebit::ple_plan((dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-Q4_0.gguf").string(), {}, dir.string(), true);
+        check("a shared directory attaches only the sibling whose name stem matches the model",
+              p.attach.size() == 1 && fs::path(p.attach[0]).filename() == "Qwen3.8-Flash-Next-PLE-Q8_0.gguf");
+    }
+    // ---- a stranger's table alone beside the model: nothing is attached ----------------
+    {
+        const fs::path dir = root / "strangers";
+        fs::create_directories(dir);
+        touch(dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-Q4_0.gguf");
+        touch(dir / "Other-Model-PLE-Q8_0.gguf");
+        const onebit::PleShardPlan p =
+            onebit::ple_plan((dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-Q4_0.gguf").string(), {}, dir.string(), true);
+        check("a stranger's -PLE- file beside the model is not attached", p.attach.empty());
+    }
     fs::remove_all(root);
     std::printf("%s\n", failures == 0 ? "ple_shards_test: ok" : "ple_shards_test: FAILED");
     return failures == 0 ? 0 : 1;

@@ -1685,10 +1685,15 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // Gemma 3) need all of it in one, and Qwen2.5-VL towers cap an image at 4096 tokens
         argv.insert(argv.end(), {"--mmproj", o.mmproj, "-b", "4096", "-ub", "4096"});
     }
-    {
+    if (o.device == "hrx" || o.device == "cpu" || o.device == "auto") {
         // engine#3852: -m carries the weights, --ple the table beside them (app/ple_shards.h): what the
         // caller named, or one sibling the model's own metadata says it needs, and a refusal -- never a
-        // guess -- when two candidates cannot be told apart.
+        // guess -- when two candidates cannot be told apart. llama-server is the only child that takes
+        // --ple, and it is only ever spawned for hrx and cpu; the npu and hybrid paths reject the flag,
+        // so an explicit --ple there is refused here instead of forwarded.
+        if (!o.ple.empty() && device != "hrx" && device != "cpu")
+            throw std::runtime_error("--ple/--shard: only the hrx and cpu routes load llama-server; " + device +
+                                     " takes its model from its own pack");
         const PleShardPlan ple = ple_plan(o.model, o.ple, fs::path(o.model).parent_path().string(),
                                           gguf_needs_ple_table(o.model));
         if (!ple.note.empty()) std::fprintf(stderr, "1bit serve: %s\n", ple.note.c_str());

@@ -382,26 +382,30 @@ inline bool gguf_declares_mtp_head(const std::string& path) {
 //   - llama.cpp's per-architecture engram pair (LLM_KV_ENGRAM_TOKEN_MAP / PAD_TOKEN_ID, src/llama-arch.cpp);
 //   - a non-zero per-layer-embedding size (LLM_KV_EMBEDDING_LENGTH_PER_LAYER, "%s.embedding_length_per_layer_input",
 //     and the per-layer-input Qwen3.5 shape "%s.per_layer_input_size");
-//   - a table the split itself declares and this file does not hold: the header says N shards but its tensor
-//     list has no per_layer_token_embd.weight, which is the ISTA-DASLab/sleepyeldrazi split (shard 1 weights,
-//     shard 2 the table). Shard 1's own bytes are identical to a plain model's, so nothing else can tell.
+//   - a per-layer-embedding size the header declares while this shard's tensor list holds no table: then the table
+//     lives in a sibling and somebody must hand it over. Merely being a split is not evidence.
 // All false: a sibling file is somebody else's and must not be attached.
 inline bool gguf_needs_ple_table(const std::string& path) {
     const std::string arch = gguf_architecture(path);
     if (arch.empty()) return false;
     static const char* text_keys[] = {"engram.token_map"};
-    static const char* size_keys[] = {"engram.pad_token_id", "per_layer_token_embd_size", "per_layer_embedding_size",
-                                     "embedding_length_per_layer_input", "per_layer_input_size"};
+    static const char* size_keys[] = {"engram.pad_token_id"};
     for (const char* k : text_keys) {
         if (!gguf_string_meta(path, arch + "." + k).empty()) return true;
     }
     for (const char* k : size_keys) {
         if (gguf_int(path, arch + "." + k) > 0) return true;
     }
-    // A split whose header announces more than one shard, carrying none of the table itself: the table is the
-    // second file. `split.count` is llama.cpp's own key for that (LLM_KV_SPLIT_COUNT, src/llama-arch.cpp).
-    if (gguf_int(path, "split.count") > 1 && !gguf_has_tensors(path, {arch + ".per_layer_token_embd.weight"})) return true;
-    return false;
+    // Being a split is not evidence on its own: GLM-4.5-Air splits five ways with no per-layer table anywhere, and
+    // the Qwen4 UD bundle puts the table inside one of its shards (`unsloth/Qwen3.8-Flash-Next-GGUF`
+    // UD-Q4_K_XL, shard 4 of 4 carries per_layer_token_embd.weight), so llama.cpp loads it with no --ple at all.
+    // What DOES mean "a table is needed and is not in this file": the header declares a per-layer-embedding size
+    // and this shard's tensor list has no table. Then the table is in a sibling, and serve must be handed one.
+    if (gguf_has_tensors(path, {"per_layer_token_embd.weight", arch + ".per_layer_token_embd.weight"})) return false;
+    const bool declares_size = gguf_int(path, arch + ".embedding_length_per_layer_input") > 0 ||
+                               gguf_int(path, arch + ".per_layer_token_embd_size") > 0 ||
+                               gguf_int(path, arch + ".per_layer_embedding_size") > 0;
+    return declares_size;
 }
 
 }  // namespace onebit

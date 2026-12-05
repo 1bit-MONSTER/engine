@@ -59,6 +59,28 @@ bool same_file(const std::string& a, const std::string& b) {
 
 }  // namespace
 
+namespace {
+
+// "Qwen3.8-Flash-Next-UD-Q4_K_XL-Q4_0.gguf" -> "Qwen3.8-Flash-Next"; "-PLE-", a quant tail or a split suffix ends
+// the stem. Two files that agree on this share a model, not just a prefix.
+std::string name_stem(const std::string& file) {
+    std::string n = file;
+    const auto dot = n.rfind(".gguf");
+    if (dot != std::string::npos) n.resize(dot);
+    const auto ple = n.find("-PLE-");
+    if (ple != std::string::npos) n.resize(ple);
+    // a quant or split tail: "-UD-Q4_K_XL", "-Q4_0", "-IQ4_NL", "-Q8_0", "-00001-of-00002"
+    static const char* tails[] = {"-UD-", "-Q", "-IQ", "-F16", "-BF16", "-0000", "-MTP", "-DFlash2", "-1bit"};
+    std::string best = n;
+    for (const char* t : tails) {
+        const auto p = n.find(t);
+        if (p != std::string::npos && p < best.size()) best = n.substr(0, p);
+    }
+    return best;
+}
+
+}  // namespace
+
 PleShardPlan ple_plan(const std::string& model, const std::vector<std::string>& requested, const std::string& dir,
                       bool needs_table) {
     PleShardPlan plan;
@@ -77,6 +99,10 @@ PleShardPlan ple_plan(const std::string& model, const std::vector<std::string>& 
         return plan;
     }
     if (!needs_table) return plan;
+    // A shared directory holds other people's files: only a `*-PLE-*` whose name stem matches the model's is this
+    // model's table. `Qwen3.8-Flash-Next-PLE-Q8_0.gguf` beside `Qwen3.8-Flash-Next-UD-Q4_K_XL-Q4_0.gguf` shares
+    // the prefix up to the quant, so the stem is the model name up to its first quant-ish tail.
+    const std::string model_stem = name_stem(fs::path(model).filename().string());
     // A model that needs a per-layer-embedding table but was served without one: look beside it.
     std::error_code ec;
     std::vector<std::string> found;
@@ -86,6 +112,7 @@ PleShardPlan ple_plan(const std::string& model, const std::vector<std::string>& 
         const std::string name = entry.path().filename().string();
         if (entry.path().extension() != ".gguf") continue;
         if (name.find("-PLE-") == std::string::npos) continue;
+        if (name_stem(name) != model_stem) continue;   // a stranger's table in a shared directory
         if (same_file(entry.path().string(), model)) continue;
         found.push_back(entry.path().string());
     }

@@ -319,6 +319,8 @@
     "gguf_sha256": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
     "gguf_size": 24719106144,
     "model": [
+     "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002",
+     "Qwen4-35B-A3B-GGUF",
      "Qwen4-35B-A3B-UD-Q4_K_XL"
     ]
    },

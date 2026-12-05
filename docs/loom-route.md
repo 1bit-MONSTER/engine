@@ -82,6 +82,9 @@ loom-fetch huggingface:1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom:chat --m
 - `match`: every key given must hold. `model` compares with serve's model id (`--alias`) and the file
   name; `gguf_sha256` + `gguf_size` name the exact checkpoint the gate measured. The size is compared
   first, so a file of another size is never hashed; an empty table never reads the model.
+  `model` must list the names the checkpoint is really served under: the file's stem (a split GGUF is served by its
+  first shard, so `<name>-00001-of-0000N`) and Lemonade's catalogue name (passed as the alias). `loom_route_test`
+  runs every shipped entry through serve's matcher with those names and no `--alias` (engine#3881 review).
   A verified sha256 is cached (engine#3619), so a second load of the same unchanged file does not hash it
   again (a 17.66 GB GGUF took 124-170 s per load). The key is the file's device, inode, size, `mtime_ns` and
   `ctime_ns`, and any change to one of them means a new hash: a rewrite, a `touch`, a file renamed over it, a copy.

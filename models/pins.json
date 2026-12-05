@@ -1741,10 +1741,11 @@
    }
   },
   "unsloth/Qwen4-35B-A3B-GGUF": {
-   "commit": "0813a7b787906bca5b033be7a99fc952497374c5",
+   "commit": "85a51187d937d87d799be9a10fa30732ee31432c",
    "pinned": "2026-12-05",
    "used_for": [
-    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom (engine#3840)"
+    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom (engine#3840)",
+    "pinned at 85a51187 (the repo head, Lemonade's pin): the card lock's 0813a7b7 was rewritten off main (same four files, same oids and sizes at 85a51187)"
    ],
    "files": {
     "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": {

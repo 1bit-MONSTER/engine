@@ -361,6 +361,13 @@ struct LoomRoutes {
     }
 };
 
+// The names `1bit serve` matches a model by: its --alias (Lemonade passes its catalogue name), the file's stem and the
+// file's name. A split GGUF is served by its first shard, so its stem ends in -00001-of-0000N (engine#3881 review).
+inline std::vector<std::string> loom_route_names(const std::string& alias, const std::string& model_path) {
+    const std::filesystem::path p(model_path);
+    return {alias, p.stem().string(), p.filename().string()};
+}
+
 // The entry a model matches, or none. Every condition an entry names must hold: its model names (any
 // one of them equals one of `names`) and its checkpoint (the file's size, then its sha256). `sha_of`
 // is called at most once, and only for a file whose size equals an entry's, so an empty table or a

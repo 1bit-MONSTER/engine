@@ -1,0 +1,31 @@
+# Licence of the Loom card loom-draft/ggml-org-Qwen3-1.7B-loom
+
+The card (its `.loom` programs, `model.json`, `llm_config.json`, README and report) is published by loom-draft on Hugging Face
+(https://huggingface.co/loom-draft/ggml-org-Qwen3-1.7B-loom) under the MIT licence (the card's `license: mit`), generated with the stock
+loom-skills kit (https://github.com/loom-fun/loom-skills). The card ships no licence file of its own; this is the MIT
+text with the notice loom-fun's cards carry where they do ship one (as for loom-fun/unsloth-Qwen3-0.6B-loom). The
+weights it names (ggml-org/Qwen3-1.7B-GGUF, apache-2.0) are not part of the card.
+
+```
+MIT License
+
+Copyright (c) 2026 Loom Fun contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

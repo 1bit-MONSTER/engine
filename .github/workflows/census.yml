@@ -118,7 +118,10 @@ jobs:
           git switch -c "$branch"
           git add registry
           git commit -q -m "Census $day: $summary"
-          # persist-credentials is off (see the checkout): the token goes to this one push, as a header, never to disk
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-              push -q origin "$branch"
+          # persist-credentials is off (see the checkout): the token goes to this one push, as a header, never to disk,
+          # and through git's environment config, not its command line (/proc/*/cmdline is readable by the whole job).
+          # printf is a shell builtin and base64 reads the token on stdin, so no argv carries it.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+              git push -q origin "$branch"
           gh pr create --base main --head "$branch" --title "Census $day" --body-file body.md

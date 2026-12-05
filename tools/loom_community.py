@@ -20,8 +20,10 @@ loom-fun, its staging and draft orgs, its contributors, and anyone else who tags
 tool turns that set into registry entries without hand-editing hundreds of rows:
 
   1. --fetch DIR      list the repos (HF API, public data, no token) and fetch ONLY the four small metadata files of
-                      each package at its current commit: model.json, model.json.lock, llm_config.json, info.json.
-                      No weights. Writes DIR/listing.json and DIR/meta/<owner>__<repo>.json.
+                      each package at its current commit: model.json, model.json.lock, llm_config.json, info.json;
+                      then hash every repo file model.json names (programs, their data, tokenizers), streamed, unless
+                      the lock or the previous registry at the same commit already pins it. No weights. Writes
+                      DIR/listing.json and DIR/meta/<owner>__<repo>.json.
   2. --build DIR      offline: filter to packages our engine can load (below), and write one entry per package with
                       `source: community`, the repo pinned at its commit, the checkpoint pinned by sha256 + size (from
                       the package's own lock), the card and weights licences, the card's recorded numbers, and a gate
@@ -41,7 +43,11 @@ Loadable (`--build` keeps it) when all hold:
   - its llm_config.json pins an hrx-loom version the config/loom.config pin loads (LOADS), or, unpinned, the card
     records a measurement on one;
   - it targets gfx1151 (Strix Halo): `strix-halo` in the card's devices, or the repo is tagged `strix-halo`;
-  - its checkpoint origin is a Hugging Face repo pinned at a 40-hex revision, and so is its drafter, if it has one.
+  - its checkpoint origin is a Hugging Face repo pinned at a 40-hex revision, and so is its drafter, if it has one;
+  - every repo file it installs is pinned (`card_files`: path, sha256, size), with `card_json`, the canonical sha256
+    of model.json and model.json.lock as loom-fetch installs them for the preset. Serve verifies the whole installed
+    card directory against these on fetch and on every start, and refuses a changed, extra or missing file
+    (engine#3843 review: the package lock alone leaves model.json and the programs, what loom-serve runs, unpinned).
 Licences: `licence.card` is the package repo's licence (the Loom programs), `licence.weights` the model's (from the
 card's info.json, else the checkpoint repo is unknown). A licence outside PERMISSIVE marks the entry `licence.flag`;
 flagged entries are never a default route: --check refuses a flagged entry at gate-pass, and a route to a flagged
@@ -58,6 +64,7 @@ Usage:
 """
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -116,7 +123,81 @@ def _list(query):
     return out
 
 
-def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6):
+def _sha_url(url, tries=6):
+    """(sha256, size) of one file, streamed; None when it cannot be read."""
+    for i in range(tries):
+        try:
+            h, n = hashlib.sha256(), 0
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r:
+                while True:
+                    b = r.read(1 << 20)
+                    if not b:
+                        break
+                    h.update(b)
+                    n += len(b)
+            return h.hexdigest(), n
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403, 404):
+                return None
+            time.sleep((20 if e.code == 429 else 2) * (i + 1))
+        except (urllib.error.URLError, TimeoutError, OSError):
+            time.sleep(2 * (i + 1))
+    return None
+
+
+def card_file_paths(mj, tree):
+    """Every repo file the card's model.json names (programs, their data, tokenizers): the files loom-fetch installs
+    from the package repo itself. `tree` = the repo's file paths at the pinned commit."""
+    out = set()
+
+    def walk(x):
+        if isinstance(x, str):
+            if x in tree:
+                out.add(x)
+        elif isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk({k: v for k, v in (mj or {}).items() if k != "origins"})
+    return sorted(out)
+
+
+def fetch_card_files(repo, rev, mj, lock, known=None):
+    """{path: [sha256, size]} for every repo file the card's model.json names, at the pinned commit. Sizes come from the
+    tree; the sha256 from the lock when it pins the file, from `known` (the previous registry at the same commit), else
+    by streaming the file once. None when the tree cannot be read or a file cannot be hashed."""
+    b = _get(f"{API}/{repo}/tree/{rev}?recursive=true")
+    try:
+        tree = {f["path"]: f.get("size") for f in json.loads(b) if f.get("type") == "file"} if b else None
+    except ValueError:
+        tree = None
+    if tree is None:
+        return None
+    locked = {f.get("origin"): (f.get("sha256"), f.get("size")) for f in (lock or {}).get("files") or []}
+    out = {}
+    for path in card_file_paths(mj, tree):
+        if path in locked and SHA64.match(str(locked[path][0])):
+            out[path] = [locked[path][0], locked[path][1]]
+        elif known and path in known and known[path][1] == tree[path]:
+            out[path] = list(known[path])
+        else:
+            got = _sha_url(f"https://huggingface.co/{repo}/resolve/{rev}/{path}")
+            if not got or got[1] != tree[path]:
+                return None
+            out[path] = [got[0], got[1]]
+    return out
+
+
+def gated_refresh(cks, want):
+    """The checkpoint keys to (re)query: new ones, and cached ones that never recorded `gated` (an older census)."""
+    return sorted(k for k in want if k not in cks or "gated" not in cks[k] or not cks[k].get("found"))
+
+
+def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6, previous=None):
+    prev = {(e["id"], e["revision"]): {p: [h, n] for p, h, n in e.get("card_files") or []}
+            for e in (previous or {}).get("entries") or []}
     listing = {}
     for o in owners:
         for m in _list(f"author={o}"):
@@ -138,7 +219,8 @@ def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6):
         path = os.path.join(outdir, "meta", m["id"].replace("/", "__") + ".json")
         if os.path.exists(path):
             with open(path) as fh:
-                if json.load(fh).get("_sha") == m["sha"]:
+                old = json.load(fh)
+                if old.get("_sha") == m["sha"] and old.get("_files") is not None:
                     return
         data = {"_sha": m["sha"]}
         for f in META_FILES:
@@ -147,6 +229,10 @@ def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6):
                 data[f] = json.loads(b) if b else None
             except ValueError:
                 data[f] = None
+        # every repo file the card installs, pinned by sha256 + size (engine#3843 review: model.json and the programs
+        # are what loom-serve executes, and the package lock does not cover them)
+        data["_files"] = fetch_card_files(m["id"], m["sha"], data.get("model.json"), data.get("model.json.lock"),
+                                          prev.get((m["id"], m["sha"])))
         with open(path, "w") as fh:
             json.dump(data, fh)
 
@@ -179,7 +265,7 @@ def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6):
         return key, {"licence": norm_licence(d.get("cardData")), "gated": d.get("gated"), "found": bool(b)}
 
     with concurrent.futures.ThreadPoolExecutor(workers) as ex:
-        for k, v in ex.map(card, sorted(want - set(cks))):
+        for k, v in ex.map(card, gated_refresh(cks, want)):
             cks[k] = v
     with open(ck_path, "w") as fh:
         json.dump(cks, fh, indent=0, sort_keys=True)
@@ -247,6 +333,66 @@ def origin_pin(lock, name):
     f = files[0]
     return {"repo": req.get("repository"), "revision": rev, "file": f["origin"].split("/", 1)[1],
             "sha256": f.get("sha256"), "size": f.get("size")}
+
+
+def safe_rel(path):
+    """A relative path that stays inside its directory: no absolute path, backslash, empty, '.' or '..' component."""
+    return (isinstance(path, str) and bool(path) and not path.startswith("/") and "\\" not in path
+            and all(c not in ("", ".", "..") for c in path.split("/")))
+
+
+def canonical_sha(doc):
+    """sha256 of a JSON document in canonical form (sorted keys, no whitespace, UTF-8): what serve recomputes from the
+    installed card (app/loom_community.h `canonical_sha`), so the two must serialise alike."""
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                          .encode("utf-8")).hexdigest()
+
+
+def _strings(x, out):
+    if isinstance(x, str):
+        out.add(x)
+    elif isinstance(x, dict):
+        for v in x.values():
+            _strings(v, out)
+    elif isinstance(x, list):
+        for v in x:
+            _strings(v, out)
+    return out
+
+
+def installed_model_json(mj, preset):
+    """model.json as loom-fetch 0.3.0 installs it for `preset` (measured on strixhalo, engine#3843 review), its document
+    origins undone: only that preset, its program set, its service, and its variant with only that service (whose
+    program list keeps only that set)."""
+    m = json.loads(json.dumps(mj))
+    p = m["presets"][preset]
+    m["presets"] = {preset: p}
+    ps, svc, var = p.get("programs"), p.get("service"), p.get("variant")
+    if isinstance(m.get("programs"), dict) and ps in m["programs"]:
+        m["programs"] = {ps: m["programs"][ps]}
+    if isinstance(m.get("services"), dict) and svc in m["services"]:
+        m["services"] = {svc: m["services"][svc]}
+    if isinstance(m.get("variants"), dict) and var in m["variants"]:
+        v = m["variants"][var]
+        if isinstance(v.get("services"), dict) and svc in v["services"]:
+            v["services"] = {svc: v["services"][svc]}
+            s = v["services"][svc]
+            if isinstance(s, dict) and isinstance(s.get("programs"), list):
+                s["programs"] = [x for x in s["programs"] if x == ps]
+        m["variants"] = {var: v}
+    return m
+
+
+def installed_card_json(mj, lock, preset):
+    """{"model.json": sha, "model.json.lock": sha}: the canonical sha256 of the two documents as loom-fetch installs
+    them for `preset`, with its document-origin rewrite undone (serve undoes it the same way before comparing): the
+    pruned model.json (installed_model_json), and the lock keeping only the files that model.json still names, sorted
+    by origin."""
+    m = installed_model_json(mj, preset)
+    used = _strings(m, set())
+    lk = json.loads(json.dumps(lock))
+    lk["files"] = sorted((f for f in lk.get("files") or [] if f.get("origin") in used), key=lambda f: str(f.get("origin")))
+    return {"model.json": canonical_sha(m), "model.json.lock": canonical_sha(lk)}
 
 
 NONCOMMERCIAL = re.compile(r"(-nc\b|-nc-|noncommercial|non-commercial|research|polyform-strict|polyform-noncommercial|"
@@ -334,6 +480,23 @@ def classify(m, meta, sdk, checkpoints=None):
         if not drafter or not drafter["repo"]:
             return None, "drafter not pinned (hf repo + commit + sha256 in the lock)"
     presets = sorted((mj.get("presets") or {}).keys())
+    if not safe_rel(ck["file"]) or (drafter and not safe_rel(drafter["file"])):
+        return None, "checkpoint or drafter file name is not a plain relative path"
+    preset = "chat" if "chat" in presets else (presets[0] if presets else None)
+    if not preset:
+        return None, "no preset"
+    cf = meta.get("_files")
+    if cf is None:
+        return None, "card files not pinned (tree or a file could not be read at the commit)"
+    if any(p.endswith(".xz") for p in cf):
+        return None, "compressed programs: loom-fetch unpacks them, so the installed bytes are not the repo's"
+    # what loom-fetch installs for the preset: the files its pruned model.json names (_files pins every file any
+    # preset names)
+    cf = {p: cf[p] for p in card_file_paths(installed_model_json(mj, preset), set(cf))}
+    if not any(p.startswith("program/") and p.endswith(".loom") for p in cf):
+        return None, "card names no program/*.loom file"
+    if any(not safe_rel(p) for p in cf):
+        return None, "card file path is not a plain relative path"
     card_lic = norm_licence(m.get("cardData"))
     w_lic = ((info or {}).get("card") or {}).get("license")
     if not w_lic:
@@ -354,7 +517,11 @@ def classify(m, meta, sdk, checkpoints=None):
         # every file the package's lock pins, [origin, sha256, size]: serve verifies a fetched card against these
         "lock": [[f.get("origin"), f.get("sha256"), f.get("size")] for f in files],
         "bytes": sum(int(f.get("size") or 0) for f in files),
-        "preset": "chat" if "chat" in presets else (presets[0] if presets else None),
+        # every repo file the installed card holds, [path, sha256, size], and the canonical sha256 of model.json and
+        # model.json.lock as installed for `preset`: serve refuses an installed card with any other, extra or missing file
+        "card_files": [[p, h, n] for p, (h, n) in sorted(cf.items())],
+        "card_json": installed_card_json(mj, lock, preset),
+        "preset": preset,
         "presets": presets,
         "gfx1151": gfx,
         "licence": {"card": card_lic, "weights": w_lic},
@@ -500,6 +667,16 @@ def check(doc, routes_doc):
             errs.append(w + ": lock must list [origin, sha256, size] for every file")
         elif ck.get("origin") and ["@%s/%s" % (ck["origin"], ck.get("file")), ck.get("sha256"), ck.get("size")] not in lk:
             errs.append(w + ": the checkpoint is not in its own lock")
+        if not safe_rel(ck.get("file")):
+            errs.append(w + ": checkpoint file is not a plain relative path")
+        cf = e.get("card_files")
+        if not isinstance(cf, list) or not cf or any(
+                not (isinstance(x, list) and len(x) == 3 and safe_rel(x[0]) and SHA64.match(str(x[1]))
+                     and isinstance(x[2], int)) for x in cf):
+            errs.append(w + ": card_files must list [path, sha256, size] for every file the card installs")
+        cj = e.get("card_json") or {}
+        if not all(SHA64.match(str(cj.get(k))) for k in ("model.json", "model.json.lock")):
+            errs.append(w + ": card_json must pin model.json and model.json.lock")
         if e.get("sdk") not in (doc.get("loads") or [doc.get("sdk")]):
             errs.append(w + f": card sdk {e.get('sdk')} is not one the pinned {doc.get('sdk')} loads")
         if not e.get("preset"):
@@ -515,14 +692,36 @@ def check(doc, routes_doc):
             errs.append(w + f": licence {bad} not permissive and not flagged")
         if lic.get("flag") and g.get("status") == "gate-pass" and not lic.get("owner_ack"):
             errs.append(w + ": a flagged licence needs licence.owner_ack before it is gate-pass")
-    # A route whose card is a community package must point at an entry that passed the gate.
-    by_name = {e["id"].split("/")[1]: e for e in doc.get("entries") or []}
+    # A route whose card is a community package must point at THE entry that passed the gate for it (#3874 review): that
+    # entry is gate-pass, names this route (gate.route), pins the checkpoint the route matches (sha256 + size), and the
+    # route's gate text links the same record (its first URL == gate.link). An untested or gate-fail card, a borrowed
+    # link, or another upload of the model never takes a route. Same-named copies (a staging mirror) are looked at
+    # together: one of them must be the gated one.
+    by_name = {}
+    for e in doc.get("entries") or []:
+        by_name.setdefault(e["id"].split("/")[1], []).append(e)
     for r in (routes_doc or {}).get("routes") or []:
-        e = by_name.get(os.path.basename(str(r.get("card") or "").rstrip("/")))
-        if e and e["gate"]["status"] == "gate-fail":
-            errs.append(f"route {r.get('id')}: card {e['id']} is recorded gate-fail")
-        if e and (e.get("licence") or {}).get("flag") and not e["licence"].get("owner_ack"):
-            errs.append(f"route {r.get('id')}: card {e['id']} has a flagged licence and no licence.owner_ack")
+        rid = r.get("id")
+        cands = by_name.get(os.path.basename(str(r.get("card") or "").rstrip("/")))
+        if not cands:
+            continue
+        m = r.get("match") or {}
+        gated = [e for e in cands if (e.get("gate") or {}).get("status") == "gate-pass"
+                 and (e.get("gate") or {}).get("route") == rid]
+        if not gated:
+            states = ", ".join("%s is %s" % (e["id"], (e.get("gate") or {}).get("status")) for e in cands)
+            errs.append(f"route {rid}: its card is a community package with no gate-pass entry for this route ({states})")
+            continue
+        e = gated[0]
+        ck = e.get("checkpoint") or {}
+        if (ck.get("sha256"), ck.get("size")) != (m.get("gguf_sha256"), m.get("gguf_size")):
+            errs.append(f"route {rid}: match {m.get('gguf_sha256')}/{m.get('gguf_size')} is not the checkpoint "
+                        f"{e['id']} was gated on ({ck.get('sha256')}/{ck.get('size')})")
+        if not e["gate"].get("link") or first_link(r.get("gate")) != e["gate"]["link"]:
+            errs.append(f"route {rid}: its gate record {first_link(r.get('gate'))!r} is not {e['id']}'s gate.link "
+                        f"{e['gate'].get('link')!r}")
+        if (e.get("licence") or {}).get("flag") and not e["licence"].get("owner_ack"):
+            errs.append(f"route {rid}: card {e['id']} has a flagged licence and no licence.owner_ack")
     return errs
 
 
@@ -537,6 +736,8 @@ def self_test():
              "siblings": ["model.json", "model.json.lock", "program/llm.loom", "info.json", "llm_config.json"]}
         meta = {
             "model.json": {"model": {"id": f"o/x{i}"}, "presets": {"chat": {}, "chat-16gb": {}},
+                           "programs": {"source": {"inputs": [{"path": "program/prepare.loom", "data": ["weights.loom"]}],
+                                                   "libraries": ["program/llm.loom"]}},
                            "origins": {"checkpoint": {"kind": "hf", "repository": f"o/x{i}-GGUF", "revision": "c" * 40}},
                            "variants": {"gguf": {"services": {"chat": {"parameters": {"model": {"files": [
                                {"origin": f"@checkpoint/x{i}-Q4_K_M.gguf"}]}}}}}}},
@@ -548,6 +749,8 @@ def self_test():
             "info.json": {"card": {"license": wlic}, "devices": {dev: {"gates": {"golden": {"status": "pass"}},
                                                                        "performance": {"sessions": [
                                                                            {"date": "2026-12-01", "metrics": {"decode": {"loom": 50.0, "baseline": 40.0}}}]}}}},
+            "_files": {"program/llm.loom": ["1" * 64, 10], "program/prepare.loom": ["2" * 64, 20],
+                       "weights.loom": ["3" * 64, 30]},
         }
         return m, meta
 
@@ -637,7 +840,89 @@ def self_test():
        and not noncommercial("apache-2.0") and not noncommercial("other:lfm1.0"), "non-commercial licences recognised")
     bad = json.loads(json.dumps(doc))
     bad["entries"][0]["gate"] = {"status": "gate-fail", "link": "u"}
-    ok(any("recorded gate-fail" in x for x in check(bad, routes)), "route to a gate-fail card refused")
+    ok(any("route r1" in x and "is gate-fail" in x for x in check(bad, routes)), "route to a gate-fail card refused")
+    # #3874 review: a route to an UNTESTED card (any link) is refused, as are a borrowed link, another upload, and a
+    # gate-pass recorded for a different route id
+    bad = json.loads(json.dumps(doc))
+    bad["entries"][0]["gate"] = {"status": "untested", "link": None}
+    ok(any("route r1" in x and "no gate-pass entry" in x for x in check(bad, routes)), "route to an untested card refused")
+    bad["entries"][0]["gate"] = {"status": "untested", "link": "https://example/1", "note": "x"}
+    ok(any("route r1" in x and "no gate-pass entry" in x for x in check(bad, routes)),
+       "route to an untested card refused even with the route's own link")
+    fake = json.loads(json.dumps(routes))
+    fake["routes"][0]["gate"] = "https://example/999 (not this card's record)"
+    ok(any("route r1" in x and "gate record" in x for x in check(doc, fake)), "a route whose gate link is not the entry's refused")
+    fake = json.loads(json.dumps(routes))
+    fake["routes"][0]["match"] = dict(fake["routes"][0]["match"], gguf_sha256="d" * 64)
+    ok(any("route r1" in x and "not the checkpoint" in x for x in check(doc, fake)), "a route matching another upload refused")
+    fake = json.loads(json.dumps(routes))
+    fake["routes"].append(dict(fake["routes"][0], id="r9"))
+    ok(any("route r9" in x and "no gate-pass entry" in x for x in check(doc, fake)),
+       "a second route borrowing a card gated for another route refused")
+    # engine#3843 review: every file the installed card holds is pinned (model.json and the programs included)
+    e1 = ids["loom-fun/x1-loom"]
+    ok(e1["card_files"] == [["program/llm.loom", "1" * 64, 10], ["program/prepare.loom", "2" * 64, 20],
+                            ["weights.loom", "3" * 64, 30]], "card files pinned by sha256 + size")
+    mj1 = metas["loom-fun/x1-loom"]["model.json"]
+    ok(card_file_paths(dict(mj1, tokenizers={"text": "tokenizer.json"}),
+                       {"program/llm.loom", "program/prepare.loom", "weights.loom", "tokenizer.json", "README.md"})
+       == ["program/llm.loom", "program/prepare.loom", "tokenizer.json", "weights.loom"],
+       "card files = what model.json names (programs, their data, tokenizers), not the parameters or the README")
+    one = json.loads(json.dumps(mj1))
+    one["presets"] = {"chat": {}}
+    ok(e1["card_json"]["model.json"] == canonical_sha(one), "model.json pinned as installed for the preset (one preset)")
+    ok(canonical_sha({"b": [1, 1.5, "\u00e9\n"], "a": None}) ==
+       hashlib.sha256('{"a":null,"b":[1,1.5,"\u00e9\\n"]}'.encode()).hexdigest(), "canonical form: sorted, compact, UTF-8")
+    # loom-fetch installs one preset: its program set, service and variant (measured, engine#3843 review)
+    m14, meta14 = pkg(14)
+    mj14 = meta14["model.json"]
+    mj14["presets"] = {"chat": {"programs": "source", "service": "chat", "variant": "gguf"},
+                       "chat-r9700": {"programs": "rdna4", "service": "chat", "variant": "q8"}}
+    mj14["programs"]["rdna4"] = {"libraries": ["program/rdna4/llm.loom"]}
+    mj14["variants"]["gguf"]["services"]["chat"]["programs"] = ["source", "rdna4"]
+    mj14["variants"]["q8"] = {"services": {"chat": {"parameters": {"model": {"files": [
+        {"path": "parameter/x14-Q8_0.gguf", "origin": "@checkpoint/x14-Q8_0.gguf"}]}}}}}
+    meta14["model.json.lock"]["files"].append({"origin": "@checkpoint/x14-Q8_0.gguf", "sha256": "9" * 64, "size": 9})
+    meta14["_files"]["program/rdna4/llm.loom"] = ["5" * 64, 50]
+    e14 = build([m14], {m14["id"]: meta14}, sdk, routes, None)["entries"][0]
+    inst = installed_model_json(mj14, "chat")
+    ok(list(inst["presets"]) == ["chat"] and list(inst["programs"]) == ["source"] and list(inst["variants"]) == ["gguf"]
+       and inst["variants"]["gguf"]["services"]["chat"]["programs"] == ["source"],
+       "installed model.json keeps the preset's program set, service and variant only")
+    ok([f[0] for f in e14["card_files"]] == ["program/llm.loom", "program/prepare.loom", "weights.loom"],
+       "card files are the preset's (another program set's files are not installed)")
+    lk14 = json.loads(json.dumps(meta14["model.json.lock"]))
+    lk14["files"] = lk14["files"][:1]
+    ok(e14["card_json"]["model.json.lock"] == canonical_sha(lk14), "the installed lock keeps the files the preset names")
+    m10, meta10 = pkg(10)
+    meta10["_files"] = None
+    m11, meta11 = pkg(11)
+    meta11["model.json.lock"]["files"][0]["origin"] = "@checkpoint/../../x11.gguf"
+    meta11["model.json"]["variants"]["gguf"]["services"]["chat"]["parameters"]["model"]["files"][0]["origin"] = \
+        "@checkpoint/../../x11.gguf"
+    m12, meta12 = pkg(12)
+    meta12["_files"]["program/llm.loom.xz"] = ["4" * 64, 5]
+    d4 = build([m10, m11, m12], {m10["id"]: meta10, m11["id"]: meta11, m12["id"]: meta12}, sdk, routes, None)
+    why4 = dict(d4["excluded"])
+    ok(why4.get("loom-fun/x10-loom", "").startswith("card files not pinned"), "a card whose files cannot be pinned is excluded")
+    ok("plain relative path" in why4.get("loom-fun/x11-loom", ""), "a checkpoint name with '..' is excluded")
+    ok(why4.get("loom-fun/x12-loom", "").startswith("compressed programs"), "compressed programs excluded")
+    bad = json.loads(json.dumps(doc))
+    del bad["entries"][0]["card_files"]
+    ok(any("card_files" in x for x in check(bad, routes)), "--check refuses an entry without card_files")
+    bad = json.loads(json.dumps(doc))
+    bad["entries"][0]["card_files"][0][0] = "../program/llm.loom"
+    ok(any("card_files" in x for x in check(bad, routes)), "--check refuses a card file path with '..'")
+    bad = json.loads(json.dumps(doc))
+    bad["entries"][0]["checkpoint"]["file"] = "/etc/x.gguf"
+    ok(any("checkpoint file" in x for x in check(bad, routes)), "--check refuses an absolute checkpoint file")
+    # the gated flag: an older census's cache entry without it is queried again, and a gated repo is recorded
+    ok(gated_refresh({"a@1": {"licence": "mit", "found": True}, "b@2": {"gated": False, "found": True},
+                      "c@3": {"gated": None, "found": False}}, {"a@1", "b@2", "c@3", "d@4"}) == ["a@1", "c@3", "d@4"],
+       "gated refreshed where the cache never recorded it")
+    m13, meta13 = pkg(13)
+    d5 = build([m13], {m13["id"]: meta13}, sdk, routes, None, {"o/x13-GGUF@" + "c" * 40: {"gated": "manual"}})
+    ok(d5["entries"][0]["checkpoint"].get("gated") == "manual", "a gated checkpoint repo is recorded")
     bad = json.loads(json.dumps(doc))
     bad["entries"][0]["revision"] = "main"
     ok(any("40-hex" in x for x in check(bad, routes)), "unpinned revision refused")
@@ -663,7 +948,11 @@ def main():
     if a.self_test:
         return self_test()
     if a.fetch:
-        n = fetch(a.fetch, [o for o in a.owners.split(",") if o], [t for t in a.tags.split(",") if t])
+        prev = None
+        if os.path.exists(a.registry):  # card files already hashed at an unchanged commit are not downloaded again
+            with open(a.registry) as fh:
+                prev = json.load(fh)
+        n = fetch(a.fetch, [o for o in a.owners.split(",") if o], [t for t in a.tags.split(",") if t], previous=prev)
         print(f"listed {n} repos into {a.fetch}")
         if not a.build:
             return 0

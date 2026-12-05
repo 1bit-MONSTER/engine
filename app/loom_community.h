@@ -27,14 +27,16 @@
 //   - gated HF repos need the user's own HF login: the card is fetched by loom-fetch with the user's credentials and
 //     the checkpoint is the user's own file; 1bit never proxies or mirrors weights.
 // First use fetches the card at its pinned commit (loom-fetch huggingface:REPO:PRESET@REV, with the checkpoint origin
-// pointed at the user's file, so no weights are downloaded for it), then verifies every file the card's lock names
-// against the sha256 + size the registry recorded for that commit. A failure at any step is one line and the
-// llama.cpp route.
+// pointed at the user's file, so no weights are downloaded for it), then verifies the whole installed card directory
+// against the registry's pin of that commit: model.json, model.json.lock, every program, data file, tokenizer and
+// parameter, by sha256 + size, with no file extra or missing. Every start verifies it again. A failure at any step is
+// one line and the llama.cpp route.
 //
 // Pure functions of their inputs (plus the filesystem where named), so tests/loom_route_test.cpp checks them.
 
 #pragma once
 
+#include "hrx_runtime.h"  // sha256_hex
 #include "loom_route.h"
 
 #include <set>
@@ -61,6 +63,10 @@ struct CommunityEntry {
     uint64_t size = 0;
     bool ck_gated = false;
     std::vector<CommunityLockFile> lock;
+    // every repo file the installed card holds (programs, their data, tokenizers) as [path, sha256, size], and the
+    // canonical sha256 of model.json / model.json.lock as loom-fetch installs them for `preset` (engine#3843 review)
+    std::vector<CommunityLockFile> card_files;
+    std::string card_mj_sha, card_lock_sha;
     // licences: card = the package's (the Loom programs); weights = the model's
     std::string licence_card, licence_weights, licence_link;
     bool licence_flag = false, noncommercial = false;
@@ -110,6 +116,13 @@ struct LoomCommunity {
                 c.ck_gated = ck.contains("gated") && !ck["gated"].is_null() && ck["gated"] != false;
                 for (const auto& f : e.at("lock"))
                     c.lock.push_back({f.at(0).get<std::string>(), f.at(1).get<std::string>(), f.at(2).get<uint64_t>()});
+                if (e.contains("card_files") && e["card_files"].is_array())
+                    for (const auto& f : e["card_files"])
+                        c.card_files.push_back({f.at(0).get<std::string>(), f.at(1).get<std::string>(), f.at(2).get<uint64_t>()});
+                if (e.contains("card_json") && e["card_json"].is_object()) {
+                    c.card_mj_sha = e["card_json"].value("model.json", "");
+                    c.card_lock_sha = e["card_json"].value("model.json.lock", "");
+                }
                 const json& lic = e.value("licence", json::object());
                 auto s = [&](const char* k) { return lic.contains(k) && lic[k].is_string() ? lic[k].get<std::string>() : ""; };
                 c.licence_card = s("card");
@@ -191,9 +204,15 @@ inline std::vector<const CommunityEntry*> community_size_candidates(const LoomCo
 // The licence a user accepts for an entry, or "" when its licences are permissive (nothing to accept). An unstated
 // weights licence is accepted under the name "unstated:<checkpoint repo>", since there is no licence text to agree to
 // once for every model.
+// A bare "other" (or "unknown") names no licence either: 10 entries from 6 publishers carry it, each with its own
+// terms, so it is accepted per checkpoint repository, "other:<checkpoint repo>" (engine#3843 review). A named one,
+// "other:lfm1.0", is one licence and is accepted once for every card under it.
 inline std::string licence_key(const CommunityEntry& e) {
     if (!e.licence_flag) return "";
     if (e.licence_weights.empty()) return "unstated:" + e.ck_repo;
+    std::string w = e.licence_weights;
+    std::transform(w.begin(), w.end(), w.begin(), [](unsigned char ch) { return std::tolower(ch); });
+    if (w == "other" || w == "unknown") return "other:" + e.ck_repo;
     return e.licence_weights;
 }
 
@@ -277,6 +296,26 @@ inline std::string community_card_dir(const std::string& cards_dir, const Commun
     return cards_dir + "/community/" + e.id.substr(0, slash) + "__" + e.id.substr(slash + 1) + "@" + e.revision.substr(0, 12);
 }
 
+// A relative path that stays inside its directory: not empty or absolute, no backslash, no "", "." or ".." component.
+inline bool safe_rel_path(const std::string& p) {
+    if (p.empty() || p[0] == '/' || p.find('\\') != std::string::npos) return false;
+    size_t at = 0;
+    while (true) {
+        const size_t slash = p.find('/', at);
+        const std::string c = p.substr(at, slash == std::string::npos ? std::string::npos : slash - at);
+        if (c.empty() || c == "." || c == "..") return false;
+        if (slash == std::string::npos) return true;
+        at = slash + 1;
+    }
+}
+
+// Where serve links the user's checkpoint for loom-fetch: <origin_root>/<checkpoint file>, or "" when the registry's
+// file name would put the link anywhere else (engine#3843 review: "../../x" wrote a link outside the cards directory).
+inline std::string community_origin_link(const std::string& origin_root, const CommunityEntry& e) {
+    if (origin_root.empty() || !safe_rel_path(e.ck_file)) return "";
+    return (std::filesystem::path(origin_root) / e.ck_file).lexically_normal().string();
+}
+
 // The loom-fetch command that installs the card into `out`, reading the checkpoint origin from `origin_root` (a
 // directory holding the user's file under the card's checkpoint name), so the checkpoint is never downloaded.
 inline std::vector<std::string> community_fetch_argv(const std::string& loom_fetch, const CommunityEntry& e,
@@ -290,19 +329,96 @@ inline std::vector<std::string> community_fetch_argv(const std::string& loom_fet
             "--quiet"};
 }
 
-// Every file the card's lock names, checked against the registry's record of that lock: present, the recorded size
-// and sha256. The checkpoint itself is skipped (it is the served file, already matched by sha256). `sha_of` hashes a
-// path (serve passes the cached hasher). Files are found where model.json's parameters put them, or, for a plain
-// origin (tokenizer.json), at that path in the card directory. Returns "" when every file verifies, else the reason.
+// sha256 of a JSON document in canonical form: sorted keys, no whitespace, UTF-8 (nlohmann's dump()). The importer
+// computes the same (tools/loom_community.py canonical_sha, Python's sort_keys + compact separators).
+inline std::string canonical_sha(const json& j) {
+    const std::string s = j.dump();
+    return sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size());
+}
+
+// loom-fetch installs a card's own files through a "document" origin: a path P becomes {"path": P, "origin":
+// "@document/P"}, and the origin itself is added. This undoes that, so the installed model.json compares with the
+// repo's. Any other origin is kept as written.
+inline json undo_document_origins(const json& x) {
+    if (x.is_object()) {
+        if (x.contains("path") && x["path"].is_string() && x.contains("origin") && x["origin"].is_string() &&
+            x["origin"].get<std::string>() == "@document/" + x["path"].get<std::string>()) {
+            if (x.size() == 2) return x["path"];
+            json y = json::object();
+            for (const auto& [k, v] : x.items())
+                if (k != "origin") y[k] = undo_document_origins(v);
+            return y;
+        }
+        json y = json::object();
+        for (const auto& [k, v] : x.items()) y[k] = undo_document_origins(v);
+        return y;
+    }
+    if (x.is_array()) {
+        json y = json::array();
+        for (const auto& v : x) y.push_back(undo_document_origins(v));
+        return y;
+    }
+    return x;
+}
+
+// The installed card directory, checked against the registry's pin of that card commit (engine#3843 review: the
+// package lock alone left model.json and the programs, which loom-serve executes, unverified):
+//   - model.json and model.json.lock, with loom-fetch's document origin undone (it must name this repo at this
+//     commit), have the canonical sha256 the registry recorded;
+//   - every other file is one the registry pins: a card file (program, data, tokenizer) or a parameter the verified
+//     model.json places from a locked origin, the served checkpoint included, at its size and sha256;
+//   - every pinned card file and the checkpoint are present; no other file, and no link to a directory, is there
+//     (loom-fetch's own empty .loom-fetch.lock excepted).
+// `sha_of` hashes a path (serve passes the cached hasher). "" when it verifies, else the first reason.
 inline std::string verify_community_card(const std::string& card_dir, const CommunityEntry& e,
                                          const std::function<std::string(const std::string&)>& sha_of) {
     namespace fs = std::filesystem;
+    if (e.card_files.empty() || e.card_mj_sha.empty() || e.card_lock_sha.empty())
+        return "the registry pins none of this card's files (card_files/card_json missing: rebuild the registry)";
     const fs::path dir(card_dir);
-    std::ifstream in(dir / "model.json", std::ios::binary);
-    if (!in) return "no model.json in " + card_dir;
-    json mj;
-    try { mj = json::parse(in); } catch (const std::exception& x) { return "model.json is not JSON: " + std::string(x.what()); }
-    std::map<std::string, std::vector<std::string>> where;  // origin -> paths in the card directory
+    const std::string doc_url = "https://huggingface.co/" + e.id + "/resolve/" + e.revision + "/";
+    auto load = [&](const char* name, json& out) -> std::string {
+        std::error_code ec;
+        if (fs::is_symlink(dir / name, ec) || !fs::is_regular_file(dir / name, ec)) return std::string(name) + " is missing";
+        std::ifstream in(dir / name, std::ios::binary);
+        try { out = json::parse(in); } catch (const std::exception& x) { return std::string(name) + " is not JSON: " + x.what(); }
+        return out.is_object() ? "" : std::string(name) + " is not a JSON object";
+    };
+    json mj, lk;
+    if (std::string bad = load("model.json", mj); !bad.empty()) return bad;
+    if (mj.contains("origins") && mj["origins"].is_object() && mj["origins"].contains("document")) {
+        if (mj["origins"]["document"] != json{{"kind", "url"}, {"url", doc_url}})
+            return "model.json: its document origin is not " + doc_url;
+        mj["origins"].erase("document");
+    }
+    mj = undo_document_origins(mj);
+    if (canonical_sha(mj) != e.card_mj_sha) return "model.json is not the one the registry pinned for this commit";
+    if (std::string bad = load("model.json.lock", lk); !bad.empty()) return bad;
+    if (lk.contains("origins") && lk["origins"].is_object() && lk["origins"].contains("document")) {
+        if (lk["origins"]["document"] != json{{"requested", {{"kind", "url"}, {"url", doc_url}}}})
+            return "model.json.lock: its document origin is not " + doc_url;
+        lk["origins"].erase("document");
+    }
+    if (lk.contains("files") && lk["files"].is_array()) {
+        for (auto& f : lk["files"])
+            if (f.is_object() && f.contains("origin") && f["origin"].is_string() &&
+                f["origin"].get<std::string>().rfind("@document/", 0) == 0)
+                f["origin"] = f["origin"].get<std::string>().substr(10);
+        std::stable_sort(lk["files"].begin(), lk["files"].end(), [](const json& a, const json& b) {
+            return a.value("origin", "") < b.value("origin", "");
+        });
+    }
+    if (canonical_sha(lk) != e.card_lock_sha) return "model.json.lock is not the one the registry pinned for this commit";
+
+    struct Want { std::string sha; uint64_t size; bool required; };
+    std::map<std::string, Want> want;
+    for (const auto& f : e.card_files) {
+        if (!safe_rel_path(f.origin)) return "card file " + f.origin + " is not a plain relative path";
+        want[f.origin] = {f.sha256, f.size, true};
+    }
+    std::map<std::string, const CommunityLockFile*> locked;
+    for (const auto& l : e.lock) locked[l.origin] = &l;
+    const std::string served = "@" + e.ck_origin + "/" + e.ck_file;
     if (mj.contains("variants") && mj["variants"].is_object())
         for (const auto& [vn, v] : mj["variants"].items()) {
             (void)vn;
@@ -313,31 +429,47 @@ inline std::string verify_community_card(const std::string& card_dir, const Comm
                 for (const auto& [pn, p] : s["parameters"].items()) {
                     (void)pn;
                     if (!p.is_object() || !p.contains("files") || !p["files"].is_array()) continue;
-                    for (const auto& f : p["files"])
-                        if (f.is_object() && f.contains("origin") && f.contains("path") && f["origin"].is_string() &&
-                            f["path"].is_string())
-                            where[f["origin"].get<std::string>()].push_back(f["path"].get<std::string>());
+                    for (const auto& f : p["files"]) {
+                        if (!f.is_object() || !f.contains("origin") || !f.contains("path") || !f["origin"].is_string() ||
+                            !f["path"].is_string())
+                            continue;
+                        const auto l = locked.find(f["origin"].get<std::string>());
+                        if (l == locked.end()) continue;
+                        const std::string rel = f["path"].get<std::string>();
+                        if (!safe_rel_path(rel)) return "parameter path " + rel + " is not a plain relative path";
+                        Want& w = want[rel];
+                        w.sha = l->second->sha256;
+                        w.size = l->second->size;
+                        w.required = w.required || l->first == served;
+                    }
                 }
             }
         }
-    const std::string served = "@" + e.ck_origin + "/" + e.ck_file;
-    int checked = 0;
-    for (const auto& l : e.lock) {
-        if (l.origin == served) continue;
-        std::vector<std::string> paths = where[l.origin];
-        if (l.origin.empty() || l.origin[0] != '@') paths.push_back(l.origin);
-        if (paths.empty()) continue;  // a file of a variant this card does not install
-        for (const auto& rel : paths) {
-            const fs::path p = (dir / rel).lexically_normal();
-            if (rel.find("..") != std::string::npos) return "lock path " + rel + " climbs out of the card";
-            std::error_code ec;
-            if (!fs::is_regular_file(p, ec)) return l.origin + ": " + p.string() + " is missing";
-            if (fs::file_size(p, ec) != l.size) return l.origin + ": " + p.string() + " is not " + std::to_string(l.size) + " bytes";
-            if (sha_of(p.string()) != l.sha256) return l.origin + ": " + p.string() + " does not have the registry's sha256";
-            ++checked;
+    std::set<std::string> seen;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        const fs::path p = it->path();
+        const std::string rel = p.lexically_relative(dir).generic_string();
+        std::error_code e2;
+        const bool link = it->is_symlink(e2);
+        if (!link && it->is_directory(e2)) continue;
+        if (link && fs::is_directory(p, e2)) return rel + " is a link to a directory";
+        if (rel == "model.json" || rel == "model.json.lock") continue;
+        if (rel == ".loom-fetch.lock") {
+            if (link || fs::file_size(p, e2) != 0) return ".loom-fetch.lock is not loom-fetch's empty lock file";
+            continue;
         }
+        const auto w = want.find(rel);
+        if (w == want.end()) return "unexpected file " + rel + ": the registry does not pin it for this card";
+        if (!fs::is_regular_file(p, e2)) return rel + ": " + p.string() + " is missing";
+        if (fs::file_size(p, e2) != w->second.size)
+            return rel + ": " + p.string() + " is not " + std::to_string(w->second.size) + " bytes";
+        if (sha_of(p.string()) != w->second.sha) return rel + ": " + p.string() + " does not have the registry's sha256";
+        seen.insert(rel);
     }
-    (void)checked;
+    if (ec) return "cannot list " + card_dir + ": " + ec.message();
+    for (const auto& [rel, w] : want)
+        if (w.required && !seen.count(rel)) return rel + ": " + (dir / rel).string() + " is missing";
     return "";
 }
 

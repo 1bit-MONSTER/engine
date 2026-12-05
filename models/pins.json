@@ -1740,6 +1740,21 @@
     }
    }
   },
+  "XHToken/Spark-X2.5-4B-GGUF": {
+   "commit": "9826e0be84e6e6e8b9668abc91421109a1df1e2d",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route xhtoken-spark-x2.5-4b: checkpoint of the community card loom-draft/XHToken-Spark-X2.5-4B-loom (engine#3840 batch 1)"
+   ],
+   "files": {
+    "Spark-X2.5-4B-Q4_K_M.gguf": {
+     "oid": "adfcfa19a4ed6a5985da8bf565fe15f8e1a7e131d79bae2d19d48d1c40109428",
+     "size": 2600224352,
+     "lfs": true,
+     "template_sha256": "705345721970da40e6aa56db548a46ecd1d8d94a5418808fa180ac19ee77a9ba"
+    }
+   }
+  },
   "allenai/OLMo-2-0425-1B-Instruct-GGUF": {
    "commit": "62f8c199538474c3e33ed5d7e0580abd66686a27",
    "pinned": "2026-11-05",
@@ -1845,6 +1860,21 @@
     }
    }
   },
+  "bartowski/Mellum2.1-12B-A2.5B-Thinking-GGUF": {
+   "commit": "355e97042763a75b33efc51efd731ce0149413d4",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route bartowski-mellum2.1-12b-a2.5b-thinking: checkpoint of the community card loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom (engine#3840 batch 1)"
+   ],
+   "files": {
+    "Mellum2.1-12B-A2.5B-Thinking-Q4_K_M.gguf": {
+     "oid": "7adfc5bc1f8bf180db6e94c9d207600aadbe7b9368314b8533d6c4df1d7b8fea",
+     "size": 8819358432,
+     "lfs": true,
+     "template_sha256": "4593a34d52f3364ac13ce57f4bea5688924e8942da6df8201e411db17e729f48"
+    }
+   }
+  },
   "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF": {
    "commit": "bf5b95e96dac0462e2a09145ec66cae9a3f12067",
    "pinned": "2026-11-05",
@@ -1857,6 +1887,36 @@
      "size": 4920739232,
      "lfs": true,
      "template_sha256": "e10ca381b1ccc5cf9db52e371f3b6651576caee0a630b452e2816b2d404d4b65"
+    }
+   }
+  },
+  "bartowski/Phi-3.5-mini-instruct-GGUF": {
+   "commit": "6d70da17e749a471ccb62ade694486011a75cda3",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route bartowski-phi-3.5-mini-instruct: checkpoint of the community card loom-draft/bartowski-Phi-3.5-mini-instruct-loom (engine#3840 batch 1)"
+   ],
+   "files": {
+    "Phi-3.5-mini-instruct-Q4_K_M.gguf": {
+     "oid": "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5",
+     "size": 2393232672,
+     "lfs": true,
+     "template_sha256": "78d976a442bcde2f0be15aafbb8e3050e1104f86732266f68403251b89982a90"
+    }
+   }
+  },
+  "bartowski/Qwen2.5-0.5B-Instruct-GGUF": {
+   "commit": "41ba88dbac95fed2528c92514c131d73eb5a174b",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route bartowski-qwen2.5-0.5b-instruct: checkpoint of the community card loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom (engine#3840 batch 1)"
+   ],
+   "files": {
+    "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf": {
+     "oid": "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653",
+     "size": 397808192,
+     "lfs": true,
+     "template_sha256": "cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f"
     }
    }
   },
@@ -1887,6 +1947,21 @@
      "size": 5761057728,
      "lfs": true,
      "template_sha256": "ecd6ae513fe103f0eb62e8ab5bfa8d0fe45c1074fa398b089c93a7e70c15cfd6"
+    }
+   }
+  },
+  "bartowski/granite-3.1-1b-a400m-instruct-GGUF": {
+   "commit": "940d2e1f9f65330615c7c8e980e6c5ac73d3360c",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route bartowski-granite-3.1-1b-a400m-instruct: checkpoint of the community card loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom (engine#3840 batch 1)"
+   ],
+   "files": {
+    "granite-3.1-1b-a400m-instruct-Q4_K_M.gguf": {
+     "oid": "3a2ec1c2a78cb29d901e29bbf5162dcd03381e13803d2cbdcff838d4d08142eb",
+     "size": 821847360,
+     "lfs": true,
+     "template_sha256": "22da301945ac6b617a8835d435cbbdc780c0ac08d69c07e1e17e6c6799eed800"
     }
    }
   },
@@ -2036,6 +2111,21 @@
      "size": 54571616,
      "lfs": true,
      "template_sha256": null
+    }
+   }
+  },
+  "ggml-org/Qwen3-1.7B-GGUF": {
+   "commit": "daeb8e2d528a760970442092f6bf1e55c3b659eb",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route ggml-org-qwen3-1.7b: checkpoint of the community card loom-draft/ggml-org-Qwen3-1.7B-loom (engine#3840 batch 1)"
+   ],
+   "files": {
+    "Qwen3-1.7B-Q4_K_M.gguf": {
+     "oid": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5",
+     "size": 1282439264,
+     "lfs": true,
+     "template_sha256": "87a2728cb8dc9fe424d624542f6060ec05a1d285ebbec578bb078900e33396b5"
     }
    }
   },
@@ -2397,6 +2487,36 @@
      "size": 18556689568,
      "lfs": true,
      "template_sha256": "87710339d25b4e789c1d723f93c91ee861a86d305bb3d20a845536f251d6ea8a"
+    }
+   }
+  },
+  "unsloth/Qwen3-VL-4B-Instruct-GGUF": {
+   "commit": "00c00da0690c4b14b5539b02c4ea5d7c9102b35e",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route unsloth-qwen3-vl-4b-instruct: checkpoint of the community card loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom (engine#3840 batch 1)"
+   ],
+   "files": {
+    "Qwen3-VL-4B-Instruct-Q4_K_M.gguf": {
+     "oid": "d4dcd426bfba75752a312b266b80fec8136fbaca13c62d93b7ac41fa67f0492b",
+     "size": 2497282336,
+     "lfs": true,
+     "template_sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+    }
+   }
+  },
+  "unsloth/Qwen3.5-0.8B-GGUF": {
+   "commit": "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route unsloth-qwen3.5-0.8b: checkpoint of the community card loom-draft/unsloth-Qwen3.5-0.8B-loom (engine#3840 batch 1)"
+   ],
+   "files": {
+    "Qwen3.5-0.8B-Q4_K_M.gguf": {
+     "oid": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+     "size": 532517120,
+     "lfs": true,
+     "template_sha256": "7f0e529032c25183bcd66c7f238da2d377f43be754a94e2725a58c4e16d2ed67"
     }
    }
   },

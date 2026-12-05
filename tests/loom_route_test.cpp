@@ -706,10 +706,33 @@ int main() {
         bool pinned = true, gated = true;
         for (const loom::LoomRoute& r : shipped.routes) {
             pinned = pinned && r.sha256.size() == 64 && r.size > 0 && !r.card.empty() && !r.preset.empty();
-            gated = gated && r.gate.find("issues/3158") != std::string::npos;
+            // the gate record is on #3158 (our cards), or on #3840 for a community card gated in a batch
+            gated = gated && (r.gate.find("issues/3158") != std::string::npos ||
+                              r.gate.find("issues/3840#issuecomment-") != std::string::npos);
         }
         check("every shipped entry pins a sha256 + size, a card and a preset", pinned);
-        check("every shipped entry links its #3158 gate record", gated);
+        check("every shipped entry links its gate record (#3158, or a #3840 community batch comment)", gated);
+        // #3874 review: a shipped route whose card is a registry package serves only the entry that passed for it:
+        // gate-pass, the same checkpoint bytes, and the route's gate text carries that entry's gate.link
+        loom::LoomCommunity reg;
+        std::string rerr;
+        const bool reg_ok = reg.parse(kDefaultLoomCommunityJson, rerr);
+        check("the shipped registry parses for the route cross-check" + (reg_ok ? std::string() : ": " + rerr), reg_ok);
+        bool community_ok = true;
+        std::string bad;
+        for (const loom::LoomRoute& r : shipped.routes) {
+            const std::string card = fs::path(r.card).filename().string();
+            bool named = false, passed = false;
+            for (const loom::CommunityEntry& e : reg.entries) {
+                if (e.id.substr(e.id.find('/') + 1) != card) continue;
+                named = true;
+                passed = passed || (e.gate == "gate-pass" && e.sha256 == r.sha256 && e.size == r.size &&
+                                    !e.gate_link.empty() && r.gate.find(e.gate_link) != std::string::npos);
+            }
+            if (named && !passed) { community_ok = false; bad += " " + r.id; }
+        }
+        check("every shipped route to a community card names a gate-pass entry with its bytes and gate link" +
+                  (bad.empty() ? std::string() : ":" + bad), community_ok);
     }
 
     {   // engine#3562 review: the fix a person is told about for a missing companion origin
@@ -824,14 +847,43 @@ int main() {
         };
         const std::string model = put(dir / "m.gguf", "GGUF-model-bytes");
         const std::string msha = loom::sha256_of_file(model);
-        const std::string tok = "tokenizer-bytes", drf = "drafter-bytes";
+        const std::string tok = "tokenizer-bytes", drf = "drafter-bytes", prog = "llm-program-bytes";
+        fs::create_directories(dir / "card" / "program");
         put(dir / "card" / "tokenizer.json", tok);
         put(dir / "card" / "parameter" / "d.gguf", drf);
+        put(dir / "card" / "parameter" / "m.gguf", "GGUF-model-bytes");
+        put(dir / "card" / "program" / "llm.loom", prog);
+        put(dir / "card" / ".loom-fetch.lock", "");
         const std::string tsha = loom::sha256_of_file((dir / "card" / "tokenizer.json").string());
         const std::string dsha = loom::sha256_of_file((dir / "card" / "parameter" / "d.gguf").string());
-        put(dir / "card" / "model.json", R"({"model": {"id": "Org/M"}, "variants": {"gguf": {"services": {"chat": {"parameters": {
+        const std::string psha = loom::sha256_of_file((dir / "card" / "program" / "llm.loom").string());
+        // the card as loom-fetch installs it: its own files through the "document" origin of this repo at this commit
+        const std::string doc = "https://huggingface.co/own/M-loom/resolve/" + std::string(40, 'a') + "/";
+        const std::string installed_mj = R"({"model": {"id": "Org/M"}, "origins": {"checkpoint": {"kind": "hf", "repository": "own/M-GGUF"}, "document": {"kind": "url", "url": ")" +
+            doc + R"("}}, "programs": {"source": {"libraries": [{"path": "program/llm.loom", "origin": "@document/program/llm.loom"}]}},
+              "presets": {"chat": {"execution": {"rows": 4, "temperature": 0.7}}},
+              "variants": {"gguf": {"services": {"chat": {"tokenizers": {"text": {"path": "tokenizer.json", "origin": "@document/tokenizer.json"}},
+              "parameters": {
+              "model": {"files": [{"path": "parameter/m.gguf", "origin": "@checkpoint/m.gguf"}]},
+              "draft": {"files": [{"path": "parameter/d.gguf", "origin": "@drafter/d.gguf"}]}}}}}}})";
+        // ... and as the repo has it (what the importer pins: tools/loom_community.py installed_card_json)
+        const json repo_mj = json::parse(R"({"model": {"id": "Org/M"}, "origins": {"checkpoint": {"kind": "hf", "repository": "own/M-GGUF"}}, "programs": {"source": {"libraries": ["program/llm.loom"]}},
+              "presets": {"chat": {"execution": {"rows": 4, "temperature": 0.7}}},
+              "variants": {"gguf": {"services": {"chat": {"tokenizers": {"text": "tokenizer.json"}, "parameters": {
               "model": {"files": [{"path": "parameter/m.gguf", "origin": "@checkpoint/m.gguf"}]},
               "draft": {"files": [{"path": "parameter/d.gguf", "origin": "@drafter/d.gguf"}]}}}}}}})");
+        put(dir / "card" / "model.json", installed_mj);
+        auto lock_doc = [&](bool installed, const std::string& d) {
+            json files = json::array({{{"origin", "@checkpoint/m.gguf"}, {"sha256", msha}, {"size", fs::file_size(model)}},
+                                      {{"origin", "@drafter/d.gguf"}, {"sha256", d}, {"size", drf.size()}},
+                                      {{"origin", installed ? "@document/tokenizer.json" : "tokenizer.json"}, {"sha256", tsha},
+                                       {"size", tok.size()}}});
+            json l = {{"schema_version", 2}, {"files", files},
+                      {"origins", {{"checkpoint", {{"requested", {{"kind", "hf"}, {"repository", "own/M-GGUF"}}}}}}}};
+            if (installed) l["origins"]["document"] = {{"requested", {{"kind", "url"}, {"url", doc}}}};
+            return l;
+        };
+        put(dir / "card" / "model.json.lock", lock_doc(true, dsha).dump(2));
         auto reg = [&](const std::string& gate, const std::string& lic, bool nc, const std::string& dsha_rec) {
             json e = {{"id", "own/M-loom"}, {"revision", std::string(40, 'a')}, {"preset", "chat"}, {"sdk", "0.2.0"},
                       {"gate", {{"status", gate}, {"link", nullptr}}},
@@ -840,6 +892,10 @@ int main() {
                       {"lock", json::array({json::array({"@checkpoint/m.gguf", msha, fs::file_size(model)}),
                                             json::array({"@drafter/d.gguf", dsha_rec, drf.size()}),
                                             json::array({"tokenizer.json", tsha, tok.size()})})},
+                      {"card_files", json::array({json::array({"program/llm.loom", psha, prog.size()}),
+                                                  json::array({"tokenizer.json", tsha, tok.size()})})},
+                      {"card_json", {{"model.json", loom::canonical_sha(repo_mj)},
+                                     {"model.json.lock", loom::canonical_sha(lock_doc(false, dsha_rec))}}},
                       {"licence", {{"card", "mit"}, {"weights", lic.empty() ? json(nullptr) : json(lic)},
                                    {"link", "https://huggingface.co/own/M-GGUF/blob/b/README.md"}, {"noncommercial", nc}}}};
             if (lic != "apache-2.0") e["licence"]["flag"] = "weights licence not permissive";
@@ -917,19 +973,73 @@ int main() {
                   argv[2] == "--output=/out" && argv[3] == "--origin=checkpoint=/origin" && argv[5] == "--no-input");
 
         const std::string cd = (dir / "card").string();
-        check("a card whose files match the lock verifies", loom::verify_community_card(cd, c.entries[0], sha_of).empty());
+        auto why_not = [&](const loom::CommunityEntry& en) { return loom::verify_community_card(cd, en, sha_of); };
+        auto refused = [&](const loom::CommunityEntry& en, const std::string& reason) {
+            const std::string w = why_not(en);
+            if (w.find(reason) == std::string::npos) std::printf("     (got: %s)\n", w.c_str());
+            return w.find(reason) != std::string::npos;
+        };
+        check("canonical JSON: sorted keys, compact, UTF-8, shortest floats (= tools/loom_community.py canonical_sha)",
+              loom::canonical_sha(json::parse(R"({"b":[1,1.5,"\u00e9\n",0.1,1e-05,100000.0],"a":null,"c":{"z":1,"\u00e9":2}})")) ==
+                  "bae1c983d1d98c03707f0481c93d3ad0af32a0c64859aae04a19d74e2f73be35");
+        check("loom-fetch's document origins undone give the repo's model.json",
+              [&] { json m = json::parse(installed_mj); m["origins"].erase("document"); return loom::undo_document_origins(m) == repo_mj; }());
+        check("a card whose every file matches the registry's pin verifies (" + why_not(c.entries[0]) + ")",
+              why_not(c.entries[0]).empty());
+        loom::CommunityEntry unpinned = c.entries[0];
+        unpinned.card_files.clear();
+        check("an entry that pins no card files is refused", refused(unpinned, "pins none of this card's files"));
         loom::LoomCommunity wrong;
         wrong.parse(reg("untested", "apache-2.0", false, std::string(64, 'f')), err);
-        check("a drafter with another sha256 is refused",
-              loom::verify_community_card(cd, wrong.entries[0], sha_of).find("does not have the registry's sha256") !=
-                  std::string::npos);
+        check("a lock that is not the pinned one is refused", refused(wrong.entries[0], "model.json.lock is not the one"));
+        put(dir / "card" / "parameter" / "d.gguf", "drafter-BYTES");
+        check("a drafter with another sha256 is refused", refused(c.entries[0], "parameter/d.gguf: " + cd + "/parameter/d.gguf does not have the registry's sha256"));
+        put(dir / "card" / "parameter" / "d.gguf", drf);
         put(dir / "card" / "tokenizer.json", tok + "x");
-        check("a tokenizer of another size is refused",
-              loom::verify_community_card(cd, c.entries[0], sha_of).find("is not " + std::to_string(tok.size()) + " bytes") !=
-                  std::string::npos);
+        check("a tokenizer of another size is refused", refused(c.entries[0], "is not " + std::to_string(tok.size()) + " bytes"));
+        put(dir / "card" / "tokenizer.json", tok);
+        put(dir / "card" / "program" / "llm.loom", "llm-program-BYTES");
+        check("a program edited in place (same size) is refused", refused(c.entries[0], "program/llm.loom: "));
+        put(dir / "card" / "program" / "llm.loom", prog);
+        put(dir / "card" / "program" / "evil.loom", "x");
+        check("an extra program is refused", refused(c.entries[0], "unexpected file program/evil.loom"));
+        fs::remove(dir / "card" / "program" / "evil.loom");
+        put(dir / "card" / "model.json", [&] { json m = json::parse(installed_mj); m["presets"]["chat"]["execution"]["rows"] = 64; return m.dump(); }());
+        check("a model.json edited after install is refused (engine#3843 review)", refused(c.entries[0], "model.json is not the one"));
+        put(dir / "card" / "model.json", [&] { json m = json::parse(installed_mj); m["origins"]["document"]["url"] = "https://example/x/"; return m.dump(); }());
+        check("a model.json whose document origin is another repo is refused", refused(c.entries[0], "document origin is not " + doc));
+        put(dir / "card" / "model.json", installed_mj);
+        fs::create_directory_symlink(dir, dir / "card" / "linked");
+        check("a link to a directory is refused", refused(c.entries[0], "linked is a link to a directory"));
+        fs::remove(dir / "card" / "linked");
+        put(dir / "card" / ".loom-fetch.lock", "x");
+        check("a non-empty .loom-fetch.lock is refused", refused(c.entries[0], ".loom-fetch.lock is not"));
+        put(dir / "card" / ".loom-fetch.lock", "");
+        check("the card verifies again once restored", why_not(c.entries[0]).empty());
+        fs::remove(dir / "card" / "parameter" / "m.gguf");
+        check("a missing checkpoint is refused", refused(c.entries[0], "parameter/m.gguf: " + cd + "/parameter/m.gguf is missing"));
+        put(dir / "card" / "parameter" / "m.gguf", "GGUF-model-bytes");
         fs::remove(dir / "card" / "tokenizer.json");
-        check("a missing file is refused", loom::verify_community_card(cd, c.entries[0], sha_of).find("is missing") !=
-                                               std::string::npos);
+        check("a missing file is refused", refused(c.entries[0], "tokenizer.json: " + cd + "/tokenizer.json is missing"));
+
+        check("plain relative paths only", loom::safe_rel_path("a.gguf") && loom::safe_rel_path("Q4/a.gguf") &&
+                                               !loom::safe_rel_path("../a.gguf") && !loom::safe_rel_path("/a.gguf") &&
+                                               !loom::safe_rel_path("a/../../b") && !loom::safe_rel_path("a//b") &&
+                                               !loom::safe_rel_path("./a") && !loom::safe_rel_path("a\\b") &&
+                                               !loom::safe_rel_path(""));
+        loom::CommunityEntry esc = c.entries[0];
+        check("the checkpoint link stays in the origin directory", loom::community_origin_link("/o/x", esc) == "/o/x/m.gguf");
+        esc.ck_file = "../../escape.gguf";
+        check("a checkpoint name with '..' gets no link (engine#3843 review)", loom::community_origin_link("/o/x", esc).empty());
+        esc.ck_file = "/etc/passwd";
+        check("nor an absolute one", loom::community_origin_link("/o/x", esc).empty());
+
+        loom::CommunityEntry other_lic = nc.entries[0];
+        other_lic.licence_weights = "other";
+        check("a bare 'other' licence is accepted per checkpoint repo (engine#3843 review)",
+              loom::licence_key(other_lic) == "other:own/M-GGUF");
+        other_lic.licence_weights = "other:lfm1.0";
+        check("a named 'other:' licence is one key for every card under it", loom::licence_key(other_lic) == "other:lfm1.0");
         const json label = loom::community_route_json(nc.entries[0]);
         check("the API label says untested, the card at its commit, and the licence",
               label["route"] == "untested" && label["card"] == "own/M-loom" && label["licence"]["noncommercial"] == true);

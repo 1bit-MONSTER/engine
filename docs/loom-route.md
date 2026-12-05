@@ -40,6 +40,15 @@ The shipped table holds only models that passed the gate below (each entry's `ga
 | `ornith-1.5-9b-q4_k_m` | [1bit-MONSTER/ornith-1.5-9b-loom](https://huggingface.co/1bit-MONSTER/ornith-1.5-9b-loom) @ `465c53b3` | engine#3741 batch 1 (loom-benchmark quick gates vs llama.cpp ROCm b12853, all PASS; the engine#3158 accuracy + speed A/B is not run yet, so this row does not meet the Gate rule below until it is) |
 | `qwen3-vl-8b-instruct-q4_k_m` | [1bit-MONSTER/qwen3-vl-8b-instruct-loom](https://huggingface.co/1bit-MONSTER/qwen3-vl-8b-instruct-loom) @ `47792776` | engine#3741 batch 1 (loom-benchmark quick gates vs llama.cpp ROCm b12853, all PASS; the engine#3158 accuracy + speed A/B is not run yet, so this row does not meet the Gate rule below until it is) |
 | `qwen3.5-9b-ud-q4_k_xl` | [1bit-MONSTER/qwen3.5-9b-loom](https://huggingface.co/1bit-MONSTER/qwen3.5-9b-loom) @ `485a89df` | engine#3741 batch 1 (loom-benchmark quick gates vs llama.cpp ROCm b12853, all PASS; the engine#3158 accuracy + speed A/B is not run yet, so this row does not meet the Gate rule below until it is) |
+| `xhtoken-spark-x2.5-4b` | [loom-draft/XHToken-Spark-X2.5-4B-loom](https://huggingface.co/loom-draft/XHToken-Spark-X2.5-4B-loom) @ `80c55f6b` | engine#3840 batch 1 (community card) |
+| `bartowski-mellum2.1-12b-a2.5b-thinking` | [loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom](https://huggingface.co/loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom) @ `bf03e35d` | engine#3840 batch 1 (community card) |
+| `bartowski-phi-3.5-mini-instruct` | [loom-draft/bartowski-Phi-3.5-mini-instruct-loom](https://huggingface.co/loom-draft/bartowski-Phi-3.5-mini-instruct-loom) @ `e539ce6a` | engine#3840 batch 1 (community card) |
+| `bartowski-qwen2.5-0.5b-instruct` | [loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom](https://huggingface.co/loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom) @ `e1cefa48` | engine#3840 batch 1 (community card) |
+| `bartowski-granite-3.1-1b-a400m-instruct` | [loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom](https://huggingface.co/loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom) @ `d14333dd` | engine#3840 batch 1 (community card) |
+| `ggml-org-qwen3-1.7b` | [loom-draft/ggml-org-Qwen3-1.7B-loom](https://huggingface.co/loom-draft/ggml-org-Qwen3-1.7B-loom) @ `2fec5040` | engine#3840 batch 1 (community card) |
+| `ggml-org-smollm3-3b` | [loom-draft/ggml-org-SmolLM3-3B-loom](https://huggingface.co/loom-draft/ggml-org-SmolLM3-3B-loom) @ `8a8fe469` | engine#3840 batch 1 (community card) |
+| `unsloth-qwen3-vl-4b-instruct` | [loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom](https://huggingface.co/loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom) @ `a2515a25` | engine#3840 batch 1 (community card) |
+| `unsloth-qwen3.5-0.8b` | [loom-draft/unsloth-Qwen3.5-0.8B-loom](https://huggingface.co/loom-draft/unsloth-Qwen3.5-0.8B-loom) @ `cdf4d8f1` | engine#3840 batch 1 (community card) |
 
 An entry takes effect only where its card is installed (below) and `loom-serve` is available (hrx-loom; on PATH,
 or `--loom-serve PATH` / `ONEBIT_LOOM_SERVE`); without the card the entry is skipped, with one line naming why, and
@@ -170,18 +179,22 @@ The card map above starts from our catalogue and looks for a card; this file sta
 members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
 
 - **Import.** `--fetch DIR` lists the repos (public HF API, no token) and fetches only each package's
-  `model.json`, `model.json.lock`, `llm_config.json` and `info.json` at its current commit (no weights);
+  `model.json`, `model.json.lock`, `llm_config.json` and `info.json` at its current commit (no weights), then hashes
+  every repo file `model.json` names (programs, their data, tokenizers), streamed, unless the lock or the previous
+  registry at the same commit already pins it, and asks the HF API whether each checkpoint repo is gated;
   `--build DIR` keeps a package only when it is a full Loom package whose lock has a sha256 for every file, its
   `llm_config.json` pins an SDK the pinned hrx-loom is recorded to load (`LOADS` in the tool: 0.3.0 loads 0.2.0-built
   cards, as the shipped Qwen2.5-Coder, Qwen3-4B, Qwen3.5-4B and Inkling-2-Mini routes do; or, unpinned, the card
   measured on one), it targets `strix-halo`, and
   its checkpoint (and drafter, if any) is an HF repo pinned at a commit. Each entry is `source: community`, pinned at
   the package commit, at the checkpoint's sha256 + size, at its drafter's commit + sha256 + size, with every file of
-  the package's lock (`lock`: origin, sha256, size), and the card's recorded numbers (`evidence`, as the card states them, not
+  the package's lock (`lock`: origin, sha256, size), every repo file the installed card holds (`card_files`: path,
+  sha256, size), the canonical sha256 of `model.json` and `model.json.lock` as loom-fetch installs them for the preset
+  (`card_json`), and the card's recorded numbers (`evidence`, as the card states them, not
   measured here). Everything else is listed under `excluded` with its reason. The daily census workflow runs it.
 - **Gate status.** `untested` on import; `gate-pass` when a route in the table above serves the card's checkpoint
   under the card's name, or a batch recorded a pass for that exact commit; `gate-fail` when a batch recorded a
-  fail. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
+  fail. A flagged-licence package that passed stays `untested` with the batch `link` and a `note` ("passed the gate; flagged licence, opt-in only by owner rule"): servable only behind the opt-in below, never a default route. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
   again. Entries are gated in batches as engine#3741 does: one box-hold ticket per model, `gates.sh` against the
   llama.cpp reference, then one PR that adds the passing models to `config/loom-routes.json` (the route stays the
   only thing that changes serving) and writes each result into this file.
@@ -200,15 +213,22 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
      non-commercial one with its own "NON-COMMERCIAL USE ONLY" line), and the user accepts each distinct licence
      once on the machine: `1bit models accept-licence <licence | OWNER/REPO>`, stored in `ONEBIT_LICENCE_STORE`, else
      `$XDG_CONFIG_HOME/1bit/accepted-licences.json`, else `~/.config/1bit/accepted-licences.json`. Until then the card
-     is neither fetched nor served.
+     is neither fetched nor served. A licence with no name of its own (none stated, a bare `other`) is accepted per
+     checkpoint repository (`unstated:<repo>`, `other:<repo>`): one acceptance never covers another publisher's terms.
   2. First use fetches the card into `<cards>/community/<owner>__<name>@<rev12>` with
      `loom-fetch huggingface:REPO:PRESET@REVISION` (`ONEBIT_LOOM_FETCH`, else beside loom-serve, else on PATH). The
-     checkpoint origin points at the user's own file, so its weights are never downloaded; companions (a drafter, a
+     checkpoint origin points at the user's own file (a link in `<cards>/community/.origin/`; a registry file name
+     with `..` or an absolute path is refused before anything is written), so its weights are never downloaded; companions (a drafter, a
      projector) come through loom-fetch with the user's own Hugging Face login. A gated repository needs that login
      (`hf auth login`); 1bit never proxies or mirrors weights.
-  3. Every file the lock names is checked against the registry's sha256 + size, after the fetch and on every start
-     (hashes cached by file identity, engine#3619). A mismatch is one line and the llama.cpp route; a fetch that does
-     not verify is not installed.
+  3. The whole card directory is checked against the registry's pin of that commit, after the fetch and on every
+     start (hashes cached by file identity, engine#3619): `model.json` and `model.json.lock` with loom-fetch's
+     `document` origin undone (it must name this repo at this commit) have the pinned canonical sha256; every program,
+     data file and tokenizer is a pinned card file, every parameter a locked origin the verified `model.json` places
+     (the checkpoint included), each at its sha256 + size; none is missing and nothing else is there (loom-fetch's
+     empty `.loom-fetch.lock` excepted; no link to a directory). The package lock alone does not cover `model.json` or
+     the programs, which are what loom-serve runs (engine#3843 review). A mismatch is one line and the llama.cpp route;
+     a fetch that does not verify is not installed.
   4. The served model is labelled: the log says `UNTESTED`, `/v1/models` carries `"loom": {"route": "untested",
      "card", "revision", "licence": {...}}`, and `/props` the same under `loom.route` (a gated route says
      `"route": "gated"`).
@@ -218,8 +238,8 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
 - **Fallback.** Nothing here changes a model without a route: any `.gguf`, from any repository, still loads
   through the llama.cpp/HRX route exactly as before.
 
-CI runs `tools/loom_community.py --check` (shape, pins, sdk = the pin, drafter and lock pins, gate links, licence
-rule, no route to a `gate-fail` card) and `--self-test`; `loom_route_unit` and `tests/loom_route.sh` (with
+CI runs `tools/loom_community.py --check` (shape, pins, sdk = the pin, drafter, lock and card-file pins, plain
+relative file names, gate links, licence rule; a route whose card is a registry package needs that package's `gate-pass` entry for this route: `gate.route` = the route id, the same checkpoint sha256 + size, and the route's gate record = `gate.link`, so an untested or `gate-fail` card never takes a route) and `--self-test`; `loom_route_unit` and `tests/loom_route.sh` (with
 `tests/fake_loom_fetch.py`) cover the opt-in, the licence acceptance, the fetch and its verification. After an hrx-loom pin bump the check fails until the file is rebuilt for the
 new version.
 

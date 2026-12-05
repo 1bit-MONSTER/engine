@@ -1662,10 +1662,16 @@ lemonade_port_verdict() {
     #  - every variable is compared, never coerced, and `-F' '` is explicit so a field is a field.
     # One awk pass over the rules prints finding-tagged lines and (for a private port set) note-tagged ones, so a
     # private port set and a finding can never be confused for each other.
-    _scan=$(printf '%s\n' "$1" "${2:-}" | awk -F' ' '
-        BEGIN {
+    _scan=$(printf '%s\n' "$1" ${2:+"$2"} | awk -F' ' '        BEGIN {
             split("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8 127.0.0.1 127.0.0.1/32", a, " ")
             for (i in a) prv[a[i]] = 1
+            split("ESTABLISHED RELATED", st, " ")
+            for (i in st) ok_state[st[i]] = 1
+            split("ACCEPT DROP REJECT RETURN LOG MARK QUEUE", t, " ")
+            for (i in t) terminal[t[i]] = 1
+            # ne must start as the NUMBER 0: an unset variable used as a subscript makes the string key "", so
+            # `ed_from[ne]` and `ed_from[0]` would be different elements and the first edge would vanish.
+            ne = 0
         }
         function covers(tok,   parts, np) {
             if (tok == "13305") return 1
@@ -1673,41 +1679,103 @@ lemonade_port_verdict() {
             if (np == 2) { if (parts[1] != "" && parts[2] != "" && (parts[1] + 0) <= 13305 && 13305 <= (parts[2] + 0)) return 1 }
             return 0
         }
+        # Only the chains a packet arriving on 13305 can reach decide whether it is open: INPUT, then whatever INPUT
+        # jumps (-j) or goes (-g) to, transitively. The stock image accepts everything on OUTPUT
+        # (zz-onboard-ports:71 lifts the OUTPUT drop), and a FORWARD accept never sees a locally delivered packet, so
+        # judging every -A rule convicted a correctly built box.
+        /^-N / { declared[$2] = 1; next }
         /^-P / { next }
         {
-            src = ""; neg = 0; ports = ""; jump = ""; baseline = 0
-            portno = portno + 1
-            for (i = 1; i < NF; i++) {
-                if ($i == "-i" || $i == "--in-interface") { if ($(i + 1) == "lo") baseline = 1 }
-                else if ($i == "--ctstate" || $i == "--state") { if ($(i + 1) ~ /ESTABLISHED/ || $(i + 1) ~ /RELATED/) baseline = 1 }
-                else if ($i == "!") { if ($(i + 1) == "-s" || $(i + 1) == "--source") { neg = 1; i++ } }
-                else if ($i == "-s" || $i == "--source") { if ($(i + 1) == "!") neg = 1; else src = $(i + 1) }
-                else if ($i == "--dport" || $i == "--dports" || $i == "--destination-port") { ports = $(i + 1) }
-                else if ($i == "-j" || $i == "--jump") { jump = $(i + 1) }
+            if ($1 != "-A") next
+            chain = $2
+            nr[chain] = nr[chain] + 1
+            rules[chain, nr[chain]] = $0
+            for (i = 3; i <= NF; i++) {
+                if ($i != "-j" && $i != "--jump" && $i != "-g" && $i != "--goto") continue
+                tgt = $(i + 1)
+                if (tgt == "" || (tgt in terminal)) continue
+                if ((chain SUBSEP tgt) in seen) continue
+                seen[chain SUBSEP tgt] = 1
+                ed_from[ne] = chain; ed_to[ne] = tgt; ne = ne + 1
             }
-            if (jump != "ACCEPT") next
-            # the image baseline: loopback and conntrack. install-probe.sh:652 counts both as expected, so neither a
-            # source-less accept on lo nor an ESTABLISHED/RELATED accept is "a blanket ACCEPT" (engine#3836 review).
-            if (ports == "") { if (!baseline) printf "BAD a blanket ACCEPT (%s)\n", $0; next }
-            ntok = split(ports, tok, ",")
-            hit = 0
-            for (k = 1; k <= ntok; k++) { if (covers(tok[k])) hit = 1 }
-            if (!hit) next
-            found = found + 1
-            if (ports != "13305") {
-                # a port set that only the private ranges and link-local can reach is a note; anything else is a finding
-                if (neg) printf "BAD a negated source (%s)\n", $0
-                else if (src == "") printf "BAD a port set covering 13305 from any source (%s)\n", $0
-                else if (src in prv) printf "SET %s %s\n", src, ports
-                else printf "BAD a port set covering 13305 from %s (%s)\n", src, $0
-                next
-            }
-            if (neg) printf "BAD a negated source (%s)\n", $0
-            else if (src == "") printf "BAD tcp/13305 from any source (%s)\n", $0
-            else if (!(src in prv)) printf "BAD %s (%s)\n", src, $0
         }
-        END { if (portno > 0 && found == 0) printf "NONE no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)\n" }
+        # A chain INPUT jumps to, whose rules were not given: the jump cannot be judged, and an accept inside it
+        # would let 13305 in unseen. Refuse rather than call it clean.
+        END {
+            # Breadth-first over the jump/goto edges from INPUT.
+            rch["INPUT"] = 1; bfsq[0] = "INPUT"; nq = 1; bh = 0
+            while (bh < nq) {
+                cur = bfsq[bh]; bh = bh + 1
+                for (ei = 0; ei < ne; ei++) {
+                    if (ed_from[ei] != cur) continue
+                    if (ed_to[ei] in rch) continue
+                    rch[ed_to[ei]] = 1; bfsq[nq] = ed_to[ei]; nq = nq + 1
+                }
+            }
+            for (ei = 0; ei < ne; ei++) {
+                if (!(ed_to[ei] in rch)) continue
+                if (nr[ed_to[ei]] > 0) continue
+                # A chain the listing declares with -N and gives no rules is EMPTY, not missing: a packet that
+                # jumps there falls back to the caller, which is exactly what is being judged. Only a chain that
+                # was never mentioned is "rules not given".
+                if (ed_to[ei] in declared) continue
+                printf "UNJUDGED INPUT reaches chain %s, whose rules were not given (pass the whole ruleset: iptables -S)\n", ed_to[ei]
+            }
+            for (ci = 0; ci < nq; ci++) {
+                c = bfsq[ci]
+                for (r = 1; r <= nr[c]; r++) {
+                    line = rules[c, r]
+                    split(line, f, " ")
+                    src = ""; neg = 0; ports = ""; jump = ""; neg_i_t = 0; ct_ok_t = 1; ct_neg_t = 0; ct = ""
+                    for (i = 3; i < length(f); i++) {
+                        if (f[i] == "!") {
+                            if (f[i + 1] == "-s" || f[i + 1] == "--source") { neg = 1; i++ }
+                            else if (f[i + 1] == "-i" || f[i + 1] == "--in-interface") { neg_i_t = 2; i++ }
+                            else if (f[i + 1] == "--ctstate" || f[i + 1] == "--state") { ct_neg_t = 1; i++ }
+                            continue
+                        }
+                        if (f[i] == "-i" || f[i] == "--in-interface") { neg_i_t = (f[i + 1] == "lo") ? 1 : 2; i++; continue }
+                        if (f[i] == "--ctstate" || f[i] == "--state") {
+                            ct = f[i + 1]
+                            nst = split(ct, sl, ",")
+                            for (k = 1; k <= nst; k++) if (!(sl[k] in ok_state)) ct_ok_t = 0
+                            i++; continue
+                        }
+                        if (f[i] == "-s" || f[i] == "--source") { if (f[i + 1] == "!") neg = 1; else src = f[i + 1]; i++; continue }
+                        if (f[i] == "--dport" || f[i] == "--dports" || f[i] == "--destination-port") { ports = f[i + 1]; i++; continue }
+                        if (f[i] == "-j" || f[i] == "--jump") { jump = f[i + 1]; i++; continue }
+                    }
+                    if (jump != "ACCEPT") continue
+                    portno = portno + 1
+                    baseline = (neg_i_t == 1) || (neg_i_t == 0 && ct != "" && ct_ok_t == 1 && ct_neg_t == 0)
+                    if (ports == "") { if (!baseline) { printf "BAD a blanket ACCEPT (%s)\n", line; nb = nb + 1 } continue }
+                    ntok = split(ports, tok, ",")
+                    hit = 0
+                    for (k = 1; k <= ntok; k++) { if (covers(tok[k])) hit = 1 }
+                    if (!hit) continue
+                    found = found + 1
+                    if (ports != "13305") {
+                        if (neg) { printf "BAD a negated source (%s)\n", line; nb = nb + 1 }
+                        else if (src == "") { printf "BAD a port set covering 13305 from any source (%s)\n", line; nb = nb + 1 }
+                        else if (src in prv) printf "SET %s %s\n", src, ports
+                        else { printf "BAD a port set covering 13305 from %s (%s)\n", src, line; nb = nb + 1 }
+                        continue
+                    }
+                    if (neg) { printf "BAD a negated source (%s)\n", line; nb = nb + 1 }
+                    else if (src == "") { printf "BAD tcp/13305 from any source (%s)\n", line; nb = nb + 1 }
+                    else if (!(src in prv)) { printf "BAD %s (%s)\n", src, line; nb = nb + 1 }
+                }
+            }
+            # "no reachable rule carries 13305" is a finding of its own: a policy-only listing reaches nothing, so the
+            # rule counter stays unset and testing it let a bare DROP policy read as "open to the private ranges".
+            if (found == 0 && nb == 0) printf "NONE no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)\n"
+        }
         ' | sort -u)
+    # A chain INPUT reaches whose rules were not given: an accept could hide there, so it is a refusal, and it comes
+    # before every other verdict because it is the only one that cannot be decided from what was passed.
+    if printf '%s\n' "$_scan" | grep -q '^UNJUDGED '; then
+        printf 'FAIL %s' "$(printf '%s\n' "$_scan" | sed -n 's/^UNJUDGED //p' | tr '\n' ';' | sed 's/;$//')"; return 0
+    fi
     if printf '%s\n' "$_scan" | grep -q '^NONE '; then
         printf 'FAIL no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)'; return 0
     fi
@@ -2009,6 +2077,18 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 100.64.0.0/10 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # not private
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"    # policy ACCEPT
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')")"  # no 13305 rule
+    check FAIL "$(lemonade_port_verdict '-P INPUT DROP')"
+# engine#3836 review: a chain the listing declares with -N and leaves empty is reached but decides nothing, so the
+# answer is "no rule lets 13305 in", not "rules not given"; with the port rule inside it, it decides as usual.
+check FAIL "$(lemonade_port_verdict '-P INPUT DROP
+-N LEMON
+-A INPUT -j LEMON')"
+check PASS "$(lemonade_port_verdict '-P INPUT DROP
+-N LEMON
+-A LEMON -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT
+-A INPUT -j LEMON')"
+check FAIL "$(lemonade_port_verdict '-P INPUT DROP
+-A INPUT -j GHOST')"  # a policy-only listing: nothing reaches 13305, not even a rule
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 133050 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # another port
     check SKIP "$(lemonade_port_verdict '')"                                               # unreadable
     # engine#3836: a rule carries 13305 without naming it in --dport 13305. Each of these reported PASS before.
@@ -2027,6 +2107,14 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-A LEMON -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # sub-chain accept
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-N LEMON' '-A LEMON -p tcp -m multiport --dports 13000:13400 -j ACCEPT')")"   # sub-chain range
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-N LEMON' '-A LEMON -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # sub-chain, private
+    # engine#3836 review: only the chains a packet arriving on 13305 can reach are judged. The stock image accepts
+    # everything on OUTPUT (zz-onboard-ports:71 lifts the OUTPUT drop) and a FORWARD accept never sees a locally
+    # delivered packet, so judging every rule convicted a correctly built box.
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -i lo -j ACCEPT' '-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A OUTPUT -p ALL -j ACCEPT')")"   # the stock image, OUTPUT accept and all
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A FORWARD -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # a FORWARD accept is not judged
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -j A' '-A A -j C')")"   # INPUT -> A -> C, C undefined
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -g LEMON')")"   # -g to an undefined chain
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -j A' '-A A -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # the same jump with the chain given
     # engine#3830: the detector itself. With nmi_watchdog off nothing detects the lockup, so both settings above are
     # inert - the arm that would have reported PASS before this change.
     check 'FAIL kernel.nmi_watchdog = 0, not 1' "$(lockup_reboot_verdict 10 1 0)"        # the detector itself is off
@@ -4500,7 +4588,7 @@ case "$LR" in
 esac
 CR=$(container_runtime_verdict /)
 case "$CR" in PASS*) pass no-container-runtime "${CR#PASS }" ;; *) fail no-container-runtime "${CR#FAIL }" ;; esac
-LP=$(lemonade_port_verdict "$(iptables -S INPUT 2> /dev/null)")
+LP=$(lemonade_port_verdict "$(iptables -S 2> /dev/null)")
 case "$LP" in
     PASS*) pass lemonade-port "${LP#PASS }" ;;
     SKIP*) skip lemonade-port "${LP#SKIP }" ;;

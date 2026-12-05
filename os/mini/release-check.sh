@@ -1578,6 +1578,26 @@ efi_pstore_verdict() {
     fi
 }
 
+# lockup_reboot_verdict <kernel.panic> <kernel.hardlockup_panic> (owner, 5 Dec, D4): a hard lockup must panic (so
+# efi_pstore keeps its record, the efi-pstore row) AND the panic must reboot the box, not hold it until someone
+# power-cycles it. kernel.panic is the reboot delay in seconds: 0 = wait forever (FAIL), > 0 = reboot after that long,
+# < 0 = reboot at once (both PASS). /etc/sysctl.d/61-1bit-lockup-panic.conf sets 10 and 1. An unreadable value FAILs.
+lockup_reboot_verdict() {
+    _lp=${1:-} _lh=${2:-}
+    case "$_lp" in
+        ''|*[!0-9-]*|-|*?-*) printf 'FAIL kernel.panic cannot be read (%s): whether a lockup reboots the box cannot be told' "${_lp:-empty}"; return 0 ;;
+    esac
+    if [ "$_lp" -eq 0 ]; then
+        printf 'FAIL kernel.panic = 0: after a panic or a hard lockup the box halts until it is power-cycled (61-1bit-lockup-panic.conf sets 10)'
+    elif [ "$_lh" != 1 ]; then
+        printf 'FAIL kernel.hardlockup_panic = %s, not 1: a hard lockup does not panic, so it neither leaves a crash record nor reboots' "${_lh:-unreadable}"
+    elif [ "$_lp" -lt 0 ]; then
+        printf 'PASS a hard lockup panics (hardlockup_panic = 1) and the box reboots at once (kernel.panic = %s)' "$_lp"
+    else
+        printf 'PASS a hard lockup panics (hardlockup_panic = 1) and the box reboots %s s later (kernel.panic = %s)' "$_lp" "$_lp"
+    fi
+}
+
 # privileged_groups_verdict <group file> <passwd file>: no user but root may be in a group whose members are root in all
 # but name - disk (raw block devices), kmem (kernel memory), shadow (password hashes), root, sudo, wheel - as a listed
 # member or by primary gid. Puppy's base put its desktop user spot (uid 502) in disk and kmem, which undercuts the
@@ -1841,6 +1861,12 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(efi_pstore_verdict 1 'none /sys/fs/pstore pstore rw 0 0' '')"          # mounted, no backend (module not loaded)
     check FAIL "$(efi_pstore_verdict 1 'none /sys/fs/pstore pstore rw 0 0' ramoops)"     # another backend
     check SKIP "$(efi_pstore_verdict 0 '' '')"                                           # an EFI-less boot
+    check PASS "$(lockup_reboot_verdict 10 1)"                                             # the image's setting
+    check PASS "$(lockup_reboot_verdict -1 1)"                                             # reboot at once
+    check FAIL "$(lockup_reboot_verdict 0 1)"                                              # halts until power-cycled
+    check FAIL "$(lockup_reboot_verdict 10 0)"                                             # a hard lockup never panics
+    check FAIL "$(lockup_reboot_verdict '' 1)"                                             # unreadable
+    check FAIL "$(lockup_reboot_verdict 1x 1)"                                             # not a number
     check FAIL "$(privileged_groups_verdict "$_pg/g2" "$_pg/p")"                    # Puppy's base: spot in disk
     printf 'root:x:0:0::/root:/bin/sh\neve:x:600:15::/home/eve:/bin/sh\n' > "$_pg/p2"
     check FAIL "$(privileged_groups_verdict "$_pg/g" "$_pg/p2")"                    # kmem as a primary group
@@ -4266,6 +4292,11 @@ case "$EP" in
     PASS*) pass efi-pstore "${EP#PASS }" ;;
     SKIP*) skip efi-pstore "${EP#SKIP }" ;;
     *)     fail efi-pstore "${EP#FAIL }" ;;
+esac
+LR=$(lockup_reboot_verdict "$(cat /proc/sys/kernel/panic 2> /dev/null)" "$(cat /proc/sys/kernel/hardlockup_panic 2> /dev/null)")
+case "$LR" in
+    PASS*) pass lockup-reboot "${LR#PASS }" ;;
+    *)     fail lockup-reboot "${LR#FAIL }" ;;
 esac
 PG=$(privileged_groups_verdict /etc/group /etc/passwd)
 case "$PG" in

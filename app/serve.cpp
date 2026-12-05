@@ -211,6 +211,10 @@ struct Options {
     // PLE-split model failed a load that could not find its table. Empty: app/ple_shards.h looks for one
     // sibling of -m when the model's metadata says its graph needs a table, and attaches nothing else.
     std::vector<std::string> ple;
+    // engine#3853: the qwen4exp per-layer n-gram embedding table shipped outside the GGUF (CIRUPLE1
+    // sidecar directory: ple.manifest.json + ple.payload.bin + ple.scale.bf16). Forwarded verbatim to
+    // llama-server, which reads one checksummed page per lookup.
+    std::string ple_sidecar;
     bool no_mtp = false;  // --no-mtp (or ONEBIT_NO_MTP=1): no drafting from the GGUF's own MTP head (own_mtp_head)
     std::string dflash;  // DFlash block-diffusion draft model for the target
     int moe_slots = 0;   // --moe-slots N: stream routed experts from the model file, N held in RAM (-1: auto)
@@ -1492,8 +1496,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // without HRX, so the path runs anywhere), from a KV cache an external prefill provider computed
         // and serve restored into its one slot. The handoff is a sequence-state file in --slot-save-path.
         // Nothing else is handed over: no drafter, no images, no second slot.
-        if (!o.mtp.empty() || !o.dflash.empty() || !o.mmproj.empty() || o.parallel > 1 || !o.role.empty() || o.moe_slots != 0)
-            throw std::runtime_error("--device hybrid takes no --mtp, --dflash, --mmproj, --moe-slots, --parallel > 1 or a role: "
+        if (!o.mtp.empty() || !o.dflash.empty() || !o.mmproj.empty() || !o.ple_sidecar.empty() || o.parallel > 1 || !o.role.empty() || o.moe_slots != 0)
+            throw std::runtime_error("--device hybrid takes no --mtp, --dflash, --mmproj, --ple-sidecar, --moe-slots, --parallel > 1 or a role: "
                                      "one slot, decoding from the provider's KV (docs/hybrid.md)");
 #if defined(_WIN32)
         throw std::runtime_error("--device hybrid is a Linux route");
@@ -1703,6 +1707,10 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         const std::vector<std::string> tail = ple.argv();
         argv.insert(argv.end(), tail.begin(), tail.end());
     }
+    if (!o.ple_sidecar.empty()) {
+        // engine#3853: the PLE table is outside the GGUF; llama-server pages it and checks each page
+        argv.insert(argv.end(), {"--ple-sidecar", o.ple_sidecar});
+    }
     if ((device == "hrx" || device == "cpu") && !o.no_recipes &&
         std::filesystem::path(o.model).extension() == ".gguf") {
         // tuned settings for this model and route (config/recipes.json, docs/recipes.md); what
@@ -1781,6 +1789,7 @@ std::string loom_blocker(const Options& o) {
     // silently here unless named (engine#3852 review).
     if (!o.ple.empty()) return "--ple/--shard";
     if (!o.mtp.empty()) return "--mtp";
+    if (!o.ple_sidecar.empty()) return "--ple-sidecar";
     if (!o.dflash.empty()) return "--dflash";
     if (!o.mmproj.empty()) return "--mmproj";
     if (o.moe_slots != 0) return "--moe-slots";
@@ -4308,6 +4317,9 @@ void usage(FILE* out) {
                  "                  HSA_USERPTR_FOR_PAGED_MEM=0 HRX_ALLOW_NO_SVM=1, which puts the CWSR save area in\n"
                  "                  GTT. auto (the default) always does this; off, or HRX_SVM=1, turns it off (docs/hrx.md)\n"
                  "                  [--mtp HEAD.gguf] [--mtp-max N] [--mtp-p-min P]   multi-token prediction (hrx, cpu)\n"
+                 "                  [--ple-sidecar DIR]   qwen4exp per-layer n-gram table from a CIRUPLE1 sidecar\n"
+                 "                                    (ple.manifest.json + ple.payload.bin + ple.scale.bf16): one\n"
+                 "                                    SHA-256-checked 4 KiB page per lookup (engine#3853)\n"
                  "                  [--precise]             re-prefill each request in full: follow-up turns come out\n"
                  "                                          identical to a cold run, at the cost of the TTFT (ONEBIT_PRECISE=1)\n"
                  "                  [--no-mtp]   a GGUF with its own MTP head drafts with it on hrx by default;\n"
@@ -4550,6 +4562,7 @@ int run_serve(int argc, char** argv) {
         else if (a == "--moe-subst") o.moe_subst = next();
         else if (a == "--mmproj") o.mmproj = next();
         else if (a == "--ple" || a == "--shard") ple_split(next(), o.ple);   // repeatable, comma separated
+        else if (a == "--ple-sidecar") o.ple_sidecar = next();
         else if (a == "--mtp-max") o.mtp_max = std::stoi(next());
         else if (a == "--mtp-p-min") o.mtp_p_min = next();
         // engine#679: the KV cache type, passed straight to llama-server (see Options::ctk for why it is not a default).

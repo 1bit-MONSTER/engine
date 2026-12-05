@@ -236,7 +236,7 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
   through the llama.cpp/HRX route exactly as before.
 
 CI runs `tools/loom_community.py --check` (shape, pins, sdk = the pin, drafter, lock and card-file pins, plain
-relative file names, gate links, licence rule, no route to a `gate-fail` card) and `--self-test`; `loom_route_unit` and `tests/loom_route.sh` (with
+relative file names, gate links, licence rule; a route whose card is a registry package needs that package's `gate-pass` entry for this route: `gate.route` = the route id, the same checkpoint sha256 + size, and the route's gate record = `gate.link`, so an untested or `gate-fail` card never takes a route) and `--self-test`; `loom_route_unit` and `tests/loom_route.sh` (with
 `tests/fake_loom_fetch.py`) cover the opt-in, the licence acceptance, the fetch and its verification. After an hrx-loom pin bump the check fails until the file is rebuilt for the
 new version.
 

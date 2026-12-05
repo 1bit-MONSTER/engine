@@ -1213,7 +1213,9 @@ shadow_verdict() {
 # baked public key IS the release key (pinned: a key baked by mistake would make every update refuse, or worse, trust
 # someone else). update_check_verdict <1bit-update --check output>: it answered, or the network did not. Pure, so
 # --self-test drives them and the rows below use the same code.
-RELEASE_PUB_SHA256=0db13630603b2e07795b2074f73a6890a68251d30e757da9cbbdc7394c8607b6   # npu-v2: sha256 of the RAW 32-byte key
+RELEASE_PUB_SHA256=18346c4850290d0e9b60c314c21cc72754582522fe3cb90002a5a13bea6382e0   # release-v3 (from v2026.50): sha256 of the RAW 32-byte key
+# v2026.47-v2026.49 baked npu-v2 (0db13630603b2e07...); its secret was lost 12-04 and the owner rotated the key
+# (12-05). A box still on npu-v2 FAILs this row by design: the release notes carry the one-time re-key step.
 # release_pub_key_sha FILE: sha256 of the key's RAW 32 bytes, whichever form the file holds - cut.sh bakes 64 hex + a
 # newline (65 bytes, sha f60b6a4c...), a raw npu.pub is 32 bytes; hashing the file as-is FAILed the right key in the
 # v2026.49-rc2 check (29 Nov). Prints nothing for a file that is neither form.
@@ -1973,15 +1975,16 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(account_merge_verdict '2026-11-27T12:00:00Z refused: account lemonade is 1001/1001 on this box but 990/990 in the image')"
     check FAIL "$(account_merge_verdict 'garbage')"
     # OS updater U7: the update rows
-    check PASS "$(update_tools_verdict 1 1 0 0db13630603b2e07795b2074f73a6890a68251d30e757da9cbbdc7394c8607b6)"
-    check FAIL "$(update_tools_verdict 1 0 0 0db13630603b2e07795b2074f73a6890a68251d30e757da9cbbdc7394c8607b6)"   # no --latest
-    check FAIL "$(update_tools_verdict 1 1 1 0db13630603b2e07795b2074f73a6890a68251d30e757da9cbbdc7394c8607b6)"   # verifier broken
+    check PASS "$(update_tools_verdict 1 1 0 18346c4850290d0e9b60c314c21cc72754582522fe3cb90002a5a13bea6382e0)"
+    check FAIL "$(update_tools_verdict 1 0 0 18346c4850290d0e9b60c314c21cc72754582522fe3cb90002a5a13bea6382e0)"   # no --latest
+    check FAIL "$(update_tools_verdict 1 1 1 18346c4850290d0e9b60c314c21cc72754582522fe3cb90002a5a13bea6382e0)"   # verifier broken
+    check FAIL "$(update_tools_verdict 1 1 0 0db13630603b2e07795b2074f73a6890a68251d30e757da9cbbdc7394c8607b6)"   # the retired npu-v2 key
     check FAIL "$(update_tools_verdict 1 1 0 '')"                                                                 # no key baked
     check FAIL "$(update_tools_verdict 1 1 0 1111111111111111111111111111111111111111111111111111111111111111)"   # another key
     # the key file in both forms cut.sh / a key dir hold: 64 hex + newline (what the image bakes) and 32 raw bytes
-    _rpk=$(mktemp); printf 'e8219a88b378a1c260b403bcffba73d22306b054fa9715cc1c8f23c515f322bd\n' > "$_rpk"
+    _rpk=$(mktemp); printf '47258f67b0b850cf6efe331957a6cdbac32a1212f04e290c95dfbaba69fb582b\n' > "$_rpk"
     check PASS "$(update_tools_verdict 1 1 0 "$(release_pub_key_sha "$_rpk")")"                                 # baked hex form
-    python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes.fromhex("e8219a88b378a1c260b403bcffba73d22306b054fa9715cc1c8f23c515f322bd"))' "$_rpk"
+    python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes.fromhex("47258f67b0b850cf6efe331957a6cdbac32a1212f04e290c95dfbaba69fb582b"))' "$_rpk"
     check PASS "$(update_tools_verdict 1 1 0 "$(release_pub_key_sha "$_rpk")")"                                 # raw 32 bytes
     printf 'not a key\n' > "$_rpk"
     check FAIL "$(update_tools_verdict 1 1 0 "$(release_pub_key_sha "$_rpk")")"                                 # neither form

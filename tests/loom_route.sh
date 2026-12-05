@@ -196,19 +196,24 @@ open(sys.argv[1] + "/community.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 
 PY
 csize=$(stat -c %s "$scratch/community.gguf")
 csha=$(sha256sum "$scratch/community.gguf" | cut -d' ' -f1)
-tsha=$(printf 'tokenizer-bytes' | sha256sum | cut -d' ' -f1)
 rev=0123456789abcdef0123456789abcdef01234567
-registry() {  # <file> <weights licence or ""> <noncommercial true|false>
-    python3 - "$@" "$csha" "$csize" "$tsha" "$rev" <<'PY'
+# The registry pins (lock, card_files, card_json) come from the fake loom-fetch's own repo documents, through
+# tools/loom_community.py: the same code the census runs, so the importer and serve's verifier are tested together.
+pins=$(python3 "$here/fake_loom_fetch.py" --pins "$csha" "$csize")
+registry() {  # <file> <weights licence or ""> <noncommercial true|false> [gated] [checkpoint file]
+    python3 - "$1" "$2" "$3" "$csha" "$csize" "$rev" "$pins" "${4:-}" "${5:-community.gguf}" <<'PY'
 import json, sys
-out, lic, nc, csha, csize, tsha, rev = sys.argv[1:]
+out, lic, nc, csha, csize, rev, pins, gated, ckfile = sys.argv[1:]
+pins = json.loads(pins)
 e = {"id": "own/Community-loom", "revision": rev, "preset": "chat", "sdk": "0.2.0",
      "gate": {"status": "untested", "link": None},
-     "checkpoint": {"origin": "checkpoint", "repo": "own/Community-GGUF", "revision": "b" * 40, "file": "community.gguf",
+     "checkpoint": {"origin": "checkpoint", "repo": "own/Community-GGUF", "revision": "b" * 40, "file": ckfile,
                     "sha256": csha, "size": int(csize)},
-     "lock": [["@checkpoint/community.gguf", csha, int(csize)], ["tokenizer.json", tsha, 15]],
+     "lock": pins["lock"], "card_files": pins["card_files"], "card_json": pins["card_json"],
      "licence": {"card": "mit", "weights": lic or None, "link": "https://huggingface.co/own/Community-GGUF/blob/b/README.md",
                  "noncommercial": nc == "true"}, "bytes": int(csize)}
+if gated:
+    e["checkpoint"]["gated"] = gated
 if lic != "apache-2.0":
     e["licence"]["flag"] = "weights licence not permissive"
 json.dump({"sdk": "0.3.0", "loads": ["0.2.0", "0.3.0"], "entries": [e], "excluded": []}, open(out, "w"))
@@ -239,6 +244,17 @@ FAKE_LOOM_FETCH_FAIL=1 "$bin" serve -m "$scratch/community.gguf" --loom-communit
     --print-backend >"$scratch/c-fail.log" 2>&1
 check "a failed fetch names the user's own HF login, and falls back" \
     'grep -q "loom-fetch failed (rc 3); a gated companion repository needs your own HF login" "$scratch/c-fail.log" && ! grep -q "on loom" "$scratch/c-fail.log"'
+registry "$scratch/reg-gated.json" apache-2.0 false manual
+FAKE_LOOM_FETCH_FAIL=1 "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gated.json" --allow-untested "${comm[@]}" \
+    --print-backend >"$scratch/c-gated.log" 2>&1
+check "a gated checkpoint repo says so: the user's own HF login, never a proxy" \
+    'grep -q "own/Community-GGUF is gated on Hugging Face: log in with your own account (.hf auth login.), 1bit never proxies or mirrors weights" "$scratch/c-gated.log"'
+: >"$scratch/fetch.log"
+registry "$scratch/reg-escape.json" apache-2.0 false "" ../../escape.gguf
+"$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-escape.json" --allow-untested "${comm[@]}" \
+    --print-backend >"$scratch/c-escape.log" 2>&1
+check "a checkpoint name with '..' is refused before any link is written (engine#3843 review)" \
+    'grep -q "checkpoint file name .../../escape.gguf. is not a plain relative path" "$scratch/c-escape.log" && [ -z "$(find "$scratch" -name escape.gguf)" ] && [ ! -s "$scratch/fetch.log" ]'
 : >"$scratch/fetch.log"
 if start "$scratch/c-on.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}"; then
     check "--allow-untested serves the untested card on loom" 'grep -q "community on loom" "$scratch/c-on.log"'
@@ -257,10 +273,52 @@ if start "$scratch/c-again.log" -m "$scratch/community.gguf" --loom-community "$
         'grep -q "community on loom" "$scratch/c-again.log" && [ "$(wc -l <"$scratch/fetch.log")" = 1 ]'
     stop
 fi
-printf 'tokenizer-bytes-edited' >"$(ls -d "$scratch"/ccards/community/own__Community-loom@*)/tokenizer.json"
-"$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}" --print-backend \
-    >"$scratch/c-edited.log" 2>&1
-check "an installed card edited afterwards is refused" 'grep -q "the installed card at .* does not match the registry.s lock" "$scratch/c-edited.log"'
+card=$(ls -d "$scratch"/ccards/community/own__Community-loom@*)
+cp -a "$card" "$scratch/card.good"
+reinstall() { rm -rf "$card"; cp -a "$scratch/card.good" "$card"; }
+edited() {  # <log name> <what> <expected reason>: serve refuses the edited install, and does not fetch again
+    local log="$scratch/$1" reason=$3   # check() evals its condition in its own frame: pass these as locals
+    : >"$scratch/fetch.log"
+    "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}" --print-backend \
+        >"$log" 2>&1
+    check "$2" 'grep -q "the installed card at .* does not match the registry.s lock: $reason" "$log" && ! grep -q "on loom" "$log" && [ ! -s "$scratch/fetch.log" ]'
+}
+printf 'tokenizer-bytes-edited' >"$card/tokenizer.json"
+edited c-edited.log "an installed card edited afterwards is refused" "tokenizer.json"
+# the engine#3843 review's repro: model.json rewritten after install (a preset's execution changed, a program added
+# to it) and an arbitrary program written beside it
+reinstall
+python3 - "$card/model.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["presets"]["chat"]["execution"]["rows"] = 64
+m["programs"]["source"]["libraries"].append({"path": "program/evil.loom", "origin": "@document/program/evil.loom"})
+json.dump(m, open(sys.argv[1], "w"))
+PY
+printf 'arbitrary-program' >"$card/program/evil.loom"
+edited c-repro.log "a rewritten model.json with an added program is refused" "model.json is not the one the registry pinned"
+reinstall
+printf 'arbitrary-program' >"$card/program/extra.loom"
+edited c-extra.log "an extra file in the card is refused" "unexpected file program/extra.loom"
+reinstall
+printf 'llm-program-BYTES' >"$card/program/llm.loom"
+edited c-prog.log "a program edited at the same size is refused" "program/llm.loom: .* does not have the registry.s sha256"
+reinstall
+rm "$card/program/prepare.loom"
+edited c-missing.log "a missing program is refused" "program/prepare.loom: .* is missing"
+reinstall
+python3 - "$card/model.json.lock" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["files"].append({"origin": "@document/program/evil.loom", "size": 17, "sha256": "0" * 64})
+json.dump(m, open(sys.argv[1], "w"))
+PY
+edited c-lock.log "an edited model.json.lock is refused" "model.json.lock is not the one the registry pinned"
+reinstall
+if start "$scratch/c-reinstalled.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}"; then
+    check "the untouched install still serves" 'grep -q "community on loom" "$scratch/c-reinstalled.log"'
+    stop
+fi
 rm -rf "$scratch/ccards"
 : >"$scratch/fetch.log"
 "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-nc.json" --allow-untested "${comm[@]}" --print-backend \

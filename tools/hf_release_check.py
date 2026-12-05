@@ -332,6 +332,13 @@ def sweet_spot(text, siblings=()):
     ladders = []
     for head, rows in markdown_tables(evidence_text(text)):
         h = " ".join(head).lower()
+        # a row cell that admits its metric was not measured (`| quality | **unmeasured** |`) is not a rung: reading
+        # it as one let a 2-rung ladder (`rung | size | KLD` over the candidate plus one other arm) into `3 >= 3`.
+        # The box counts rungs that carry a number, so an admission row is skipped here.
+        if LADDER_METRIC.search(h) and LADDER_COST.search(h):
+            rows = [r for r in rows if not (UNMEASURED_CELL.search(" | ".join(r))
+                                            and not any(NUMBER_CELL.search(x) and not UNMEASURED_CELL.search(x)
+                                                        for x in (r[1:] or r)))]
         if LADDER_METRIC.search(h) and LADDER_COST.search(h) and len(rows) >= 3:
             # FIRST match wins: SWEET_PICK also matches a bolded model-name HEADER row (`| **Qwen3.8-27B** | ...`),
             # which made a ladder with both neighbours and the rule fail as `ladder-no-both-sides` (27B Q4_0 card,
@@ -1183,6 +1190,11 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                            "\nSweet spot: best KLD per GiB.\n")
     ok(sweet_spot(_ladder_bold_header, ["Q8_0.gguf", "M-Q4_0.gguf"])["verdict"] == "measured",
        "a bolded model-name header does not shadow the pick row")
+    # a rung whose cell admits it is unmeasured is not a rung: two measured arms plus one `**unmeasured**` row
+    # was accepted as a 3-rung ladder, which is the audit's "no neighbours" case passing by coincidence
+    ok(sweet_spot(_ladder_bold_header.replace("| Q8_0 | 1 | 3 | 9 |", "| Q8_0 | 1 | **unmeasured** | 9 |"),
+                  ["Q8_0.gguf", "M-Q4_0.gguf"])["verdict"] != "measured",
+       "an admission row does not count as a ladder rung")
     _no_pick = _ladder_bold_header.replace("| **this file, Q4_0** | 4 | 6 | 9 |", "| Q4_0 | 4 | 6 | 9 |")
     ok(sweet_spot(_no_pick, ["Q8_0.gguf", "M-Q4_0.gguf"])["verdict"] == "ladder-no-both-sides",
        "first-match pick never invents a pick that is not marked")

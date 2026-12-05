@@ -165,6 +165,19 @@ inline void gguf_tensor_names_seen(std::ifstream& f, uint64_t n_tensors, const s
 
 // True when every name in `wanted` occurs in some tensor name of this one file. An empty list is
 // true. Reads the header and the tensor directory only - never a tensor's bytes.
+// True when at least one of `wanted` is present (gguf_has_tensors wants them all).
+inline bool gguf_has_any_tensor(const std::string& path, const std::vector<std::string>& wanted) {
+    if (wanted.empty()) return true;
+    std::ifstream f;
+    uint64_t n_tensors = 0;
+    if (!gguf_skip_to_tensors(path, f, n_tensors)) return false;
+    std::vector<char> seen(wanted.size(), 0);
+    gguf_tensor_names_seen(f, n_tensors, wanted, seen, nullptr);
+    for (char c : seen)
+        if (c) return true;
+    return false;
+}
+
 inline bool gguf_has_tensors(const std::string& path, const std::vector<std::string>& wanted) {
     if (wanted.empty()) return true;
     std::ifstream f;
@@ -372,6 +385,47 @@ inline MtpBlock gguf_mtp_block(const std::string& path) {
 // The file's metadata says it carries an MTP head (<architecture>.nextn_predict_layers > 0).
 inline bool gguf_declares_mtp_head(const std::string& path) {
     return gguf_int(path, gguf_architecture(path) + ".nextn_predict_layers") > 0;
+}
+
+// The file needs a per-layer-embedding (PLE, "engram") table it does not carry itself (engine#3852).
+// A separate shard is only attached -- or looked for beside the model -- when the model SAYS it needs one:
+// llama.cpp loads every --shard as another part of the same model, so attaching a file a model does not
+// need is a load error, not a harmless extra. Three claims count, judged by the file's own header, which is
+// what the *-00001-of-NNNNN.gguf bytes actually carry:
+//   - llama.cpp's per-architecture engram pair (LLM_KV_ENGRAM_TOKEN_MAP / PAD_TOKEN_ID, src/llama-arch.cpp);
+//   - a non-zero per-layer-embedding size (LLM_KV_EMBEDDING_LENGTH_PER_LAYER, "%s.embedding_length_per_layer_input",
+//     and the per-layer-input Qwen3.5 shape "%s.per_layer_input_size");
+//   - a per-layer-embedding size the header declares while this shard's tensor list holds no table: then the table
+//     lives in a sibling and somebody must hand it over. Merely being a split is not evidence.
+// All false: a sibling file is somebody else's and must not be attached.
+inline bool gguf_needs_ple_table(const std::string& path) {
+    // A split's later shards carry no `general.architecture` (unsloth's UD shard 2 has none) and can still hold the
+    // table, so an empty arch must not short-circuit: the bare TENSOR name is read without one. Only the prefixed
+    // metadata keys below go unanswered, and they are what the model's own shard (which has an arch) answers.
+    const std::string arch = gguf_architecture(path);
+    if (arch.empty()) return !gguf_has_any_tensor(path, {"per_layer_token_embd.weight"});
+    static const char* text_keys[] = {"engram.token_map"};
+    static const char* size_keys[] = {"engram.pad_token_id"};
+    for (const char* k : text_keys) {
+        if (!gguf_string_meta(path, arch + "." + k).empty()) return true;
+    }
+    for (const char* k : size_keys) {
+        if (gguf_int(path, arch + "." + k) > 0) return true;
+    }
+    // Being a split is not evidence on its own: GLM-4.5-Air splits five ways with no per-layer table anywhere, and
+    // the Qwen4 UD bundle puts the table inside one of its shards (`unsloth/Qwen3.8-Flash-Next-GGUF`
+    // UD-Q4_K_XL, shard 4 of 4 carries per_layer_token_embd.weight), so llama.cpp loads it with no --ple at all.
+    // What DOES mean "a table is needed and is not in this file": the header declares a per-layer-embedding size
+    // and this shard's tensor list has no table. Then the table is in a sibling, and serve must be handed one.
+    // A real PLE shard names the tensor with NO arch prefix: only metadata KEYS carry one. Checked against
+    // PaoAI/Qwen4-35B-A3B-PaoAI-STRIX-GGUF `-PaoAI-PLE-Q8_0.gguf`, whose single tensor is exactly
+    // `per_layer_token_embd.weight` (2 dims, Q8_0), and against unsloth's UD bundle, whose shard 4 carries the
+    // same bare name -- and a UD shard 2 has no `general.architecture` at all, so this must not need one.
+    if (gguf_has_any_tensor(path, {"per_layer_token_embd.weight"})) return false;
+    const bool declares_size = gguf_int(path, arch + ".embedding_length_per_layer_input") > 0 ||
+                               gguf_int(path, arch + ".per_layer_token_embd_size") > 0 ||
+                               gguf_int(path, arch + ".per_layer_embedding_size") > 0;
+    return declares_size;
 }
 
 }  // namespace onebit

@@ -13,7 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// `1bit serve -m <model> [--port 8000] [--device auto|npu|hrx|hybrid|cpu] [--mtp HEAD]`
+// `1bit serve -m <model> [--port 8000] [--device auto|npu|hrx|hybrid|cpu] [--mtp HEAD] [--ple FILE,...]`
 //                        [--npu-opt KEY=VALUE ...] [--npu-streams N] [--load-queue-ms N]
 //                        [--prefill-provider PATH]
 //
@@ -55,6 +55,10 @@
 //                                                  head drafts, the model verifies (docs/serve.md)
 //   --dflash <draft.gguf> on hrx or cpu         -> a DFlash block-diffusion draft model
 //                                                  drafts a block per step (docs/serve.md)
+//   --ple FILE,... (alias --shard) on hrx or cpu -> the PLE/engram table a Qwen4-class model ships as
+//                                                 its own GGUF; unset, a single sibling -PLE-*.gguf is
+//                                                 attached when the model's metadata says its graph needs
+//                                                 one (app/ple_shards.h, engine#3852)
 //   --mmproj <mmproj.gguf> on hrx or cpu        -> images: the vision encoder runs beside the
 //                                                  model, and chat messages may carry image parts
 // For a .gguf, the engine starts that server as a private child on a loopback
@@ -82,6 +86,7 @@
 #include "loom_community.h"  // untested community Loom cards behind --allow-untested (engine#3840)
 #include "loom_community_default.h"  // generated from registry/loom-community.json
 #include "loom_routes_default.h"  // generated from config/loom-routes.json
+#include "ple_shards.h"
 #include "recipes.h"
 #include "route_log.h"
 #include "serve_metrics.h"
@@ -200,6 +205,12 @@ struct Options {
     std::string llama_server, hrx_libhsa;
     bool ssd_streaming_removed = false;  // --ssd-streaming: was --device ds4's knob, refused with a named message
     std::string mtp;
+    // engine#3852: the PLE ("engram") table a Qwen4-class model ships as its OWN GGUF -- PaoAI
+    // `-PLE-Q8_0.gguf`, strata-engine `-PLE-Q4.gguf`, unsloth `engram/*.gguf_file`. llama-server takes
+    // it as `--ple FILE,...`, an alias of `--shard` (common/arg.cpp); serve passed nothing, so every
+    // PLE-split model failed a load that could not find its table. Empty: app/ple_shards.h looks for one
+    // sibling of -m when the model's metadata says its graph needs a table, and attaches nothing else.
+    std::vector<std::string> ple;
     bool no_mtp = false;  // --no-mtp (or ONEBIT_NO_MTP=1): no drafting from the GGUF's own MTP head (own_mtp_head)
     std::string dflash;  // DFlash block-diffusion draft model for the target
     int moe_slots = 0;   // --moe-slots N: stream routed experts from the model file, N held in RAM (-1: auto)
@@ -1468,6 +1479,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
     std::string& set_model = l.set_model;
     if (o.ssd_streaming_removed) throw std::runtime_error("--ssd-streaming was removed with --device ds4 (2026-11-02)");
     if (o.npu_streams != 1 && device != "npu") throw std::runtime_error("--npu-streams works with --device npu");
+    // engine#3852 review: only the hrx and cpu routes spawn llama-server, the one child that takes --ple.
+    // Saying so here (rather than only in the launch arm below) means the npu and hybrid routes refuse by name
+    // instead of dropping the flag on the floor.
+    if (!o.ple.empty() && device != "hrx" && device != "cpu")
+        throw std::runtime_error("--ple/--shard: only the hrx and cpu routes load llama-server; " + device +
+                                 " takes its model from its own pack, so name the table inside the pack instead");
     if (o.npu_streams < 1 || o.npu_streams > 16)  // 16 = the device's hwctx limit (app/npu_device_lock.h)
         throw std::runtime_error("--npu-streams takes 1..16 (the device's hwctx limit), not " + std::to_string(o.npu_streams));
     if (device == "hybrid") {
@@ -1483,6 +1500,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #else
         Options one = o;
         one.parallel = 1;
+        one.ple.clear();     // refused above for the hybrid device; never forwarded through the recursion
         one.no_mtp = true;   // the slot's KV comes from the provider; the GGUF's own MTP head would draft over it unverified
         Launch l = launch_for(one, auto_gguf_device(o), child_port);
         char dir[] = "/tmp/1bit-hybrid-XXXXXX";
@@ -1674,6 +1692,17 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // Gemma 3) need all of it in one, and Qwen2.5-VL towers cap an image at 4096 tokens
         argv.insert(argv.end(), {"--mmproj", o.mmproj, "-b", "4096", "-ub", "4096"});
     }
+    if (o.device == "hrx" || o.device == "cpu" || o.device == "auto") {
+        // engine#3852: -m carries the weights, --ple the table beside them (app/ple_shards.h): what the
+        // caller named, or one sibling the model's own metadata says it needs, and a refusal -- never a
+        // guess -- when two candidates cannot be told apart. The npu/hybrid refusal is up in launch_for,
+        // before any arm runs: this arm is only entered for hrx, cpu and auto.
+        const PleShardPlan ple = ple_plan(o.model, o.ple, fs::path(o.model).parent_path().string(),
+                                          gguf_needs_ple_table(o.model));
+        if (!ple.note.empty()) std::fprintf(stderr, "1bit serve: %s\n", ple.note.c_str());
+        const std::vector<std::string> tail = ple.argv();
+        argv.insert(argv.end(), tail.begin(), tail.end());
+    }
     if ((device == "hrx" || device == "cpu") && !o.no_recipes &&
         std::filesystem::path(o.model).extension() == ".gguf") {
         // tuned settings for this model and route (config/recipes.json, docs/recipes.md); what
@@ -1748,6 +1777,9 @@ loom::LoomRoutes load_loom_routes(const Options& o) {
 // (another drafter, a projector, a role, expert streaming) keep the model on that route; the ones that only
 // tune llama-server are named and left out (the card sets context, rows and drafting itself).
 std::string loom_blocker(const Options& o) {
+    // --ple/--shard is llama-server's flag: the Loom route takes its model from its own pack, so it would be dropped
+    // silently here unless named (engine#3852 review).
+    if (!o.ple.empty()) return "--ple/--shard";
     if (!o.mtp.empty()) return "--mtp";
     if (!o.dflash.empty()) return "--dflash";
     if (!o.mmproj.empty()) return "--mmproj";
@@ -4289,6 +4321,10 @@ void usage(FILE* out) {
                  "                                    router (cheap) or block (that layer's own mixer block; untested on\n"
                  "                                    device). Only with --moe-slots. Default off\n"
                  "                  [--mmproj MMPROJ.gguf]   images in chat messages (hrx, cpu)\n"
+                 "                  [--ple FILE,...] (alias --shard)   extra GGUF file(s) for the model: the PLE/engram\n"
+                 "                                    table a Qwen4-class model ships as its own GGUF (PaoAI -PLE-*, unsloth\n"
+                 "                                    engram/*). Unset, one sibling -PLE-*.gguf is attached when the model's\n"
+                 "                                    metadata says its graph needs a table (engine#3852)\n"
                  "                  [--parallel N]   N requests decoded together (continuous batching)\n"
                  "                  [--ctk T] [--ctv T]   KV cache types (f16 default; q8_0 halves the KV read at long context —\n"
                  "                                    an accuracy decision, so it is asked for and never defaulted)\n"
@@ -4513,6 +4549,7 @@ int run_serve(int argc, char** argv) {
         }
         else if (a == "--moe-subst") o.moe_subst = next();
         else if (a == "--mmproj") o.mmproj = next();
+        else if (a == "--ple" || a == "--shard") ple_split(next(), o.ple);   // repeatable, comma separated
         else if (a == "--mtp-max") o.mtp_max = std::stoi(next());
         else if (a == "--mtp-p-min") o.mtp_p_min = next();
         // engine#679: the KV cache type, passed straight to llama-server (see Options::ctk for why it is not a default).

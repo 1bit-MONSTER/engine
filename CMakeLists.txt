@@ -159,7 +159,7 @@ add_library(onebit_q4nx_cache STATIC npu/q4nx_cache_sweep.cpp)
 target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
-                     app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp)
+                     app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -1426,6 +1426,12 @@ add_test(NAME gguf_meta COMMAND gguf_meta_test)
 add_executable(fa_default_test tests/fa_default_test.cpp)
 target_include_directories(fa_default_test PRIVATE app)
 add_test(NAME fa_default COMMAND fa_default_test)
+# the PLE/engram table a Qwen4-class model ships beside itself (app/ple_shards.h, engine#3852): which
+# file serve hands llama-server as --ple, worked out as data; runs in CI, no model needed.
+add_executable(ple_shards_test tests/ple_shards_test.cpp app/ple_shards.cpp)
+target_include_directories(ple_shards_test PRIVATE ${CMAKE_SOURCE_DIR}/app)
+add_test(NAME ple_shards COMMAND ple_shards_test)
+add_dependencies(onebit ple_shards_test)
 add_dependencies(onebit fa_default_test)   # CI builds onebit, so this test reaches ctest (ci_targets_check)
 # serve's memory admission (app/mem_admit.h, docs/serve.md "Will it fit?"): KV/state sizes against
 # HRX0 logs, the box readings on a fake /proc and /sys; header only, runs in CI.

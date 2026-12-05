@@ -705,7 +705,7 @@ def main():
             print(summary(doc))
         print(f"loom-community: {len(doc.get('entries') or [])} entries, {len(errs)} errors")
         return 1 if errs else 0
-    ap.error("one of --fetch, --build, --check, --self-test")
+    return ap.error("one of --fetch, --build, --check, --self-test")
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@
 #     rc.firewall already accepts all output, so this rule cannot change the verdict - it is asserted here so
 #     nobody re-adds it per boot or drops it by accident;
 #   * a second run against the same ruleset inserts nothing (`-C` first, which is what keeps a re-run a no-op);
-#   * ssh (tcp/22) is still opened, and Lemonade (tcp/13305) to the three private ranges only: no any-source 13305 rule
+#   * ssh (tcp/22) is still opened, and Lemonade (tcp/13305) to the three private ranges + link-local only: no any-source 13305 rule
 #     is left, and one a previous run added is deleted (5 Dec).
 #
 # The measured behaviour on a booted image (`vm-check`'s `U3 mdns rule` row, and the counter test in #1016's body)
@@ -75,7 +75,7 @@ u2=$((in2 + out2))
 echo "run 1: $i1 insert(s): $in1 inbound udp/5353, $out1 outbound, $c1 udp/5353 command(s)"
 echo "run 2 (same ruleset): $((i2 - i1)) insert(s), $((c2 - c1)) udp/5353 command(s) - all -C, none -I"
 fail=
-[ "$i1" -ge 9 ] || fail="$fail first-run-inserts=$i1(expected 9: ssh, three tcp/13305, four inbound udp/5353, one outbound)"
+[ "$i1" -ge 10 ] || fail="$fail first-run-inserts=$i1(expected 10: ssh, four tcp/13305, four inbound udp/5353, one outbound)"
 [ "$in1" -eq 4 ] || fail="$fail inbound-udp5353-inserts=$in1(expected 4)"
 [ "$out1" -eq 1 ] || fail="$fail outbound-udp5353-inserts=$out1(expected 1 to 224.0.0.251)"
 [ "$u2" -eq $((in1 + out1)) ] || fail="$fail re-run-inserted-udp5353=$u2(not idempotent)"
@@ -86,12 +86,12 @@ done
 grep -qxF "OUTPUT -p udp --dport 5353 -d 224.0.0.251 -j ACCEPT" "$STATE" || fail="$fail missing-outbound-group-rule"
 grep -qxF "INPUT -p tcp --dport 22 -j ACCEPT" "$STATE" || fail="$fail missing-ssh-rule"
 grep -qxF "INPUT -p tcp --dport 13305 -j ACCEPT" "$STATE" && fail="$fail any-source-13305-rule-left"
-for src in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+for src in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
     [ "$(grep -cxF "INPUT -p tcp --dport 13305 -s $src -j ACCEPT" "$STATE")" = 1 ] || fail="$fail lemonade-rule-$src-not-once"
 done
-[ "$(grep -c -- '--dport 13305' "$STATE")" = 3 ] || fail="$fail lemonade-rules=$(grep -c -- '--dport 13305' "$STATE")(expected 3)"
+[ "$(grep -c -- '--dport 13305' "$STATE")" = 4 ] || fail="$fail lemonade-rules=$(grep -c -- '--dport 13305' "$STATE")(expected 4)"
 if [ -n "$fail" ]; then
     echo "RESULT: FAIL -$fail"
     exit 1
 fi
-echo "RESULT: PASS (tcp/13305 to the three private ranges only, the old any-source rule removed; four inbound udp/5353 rules, one outbound to the mDNS group, inserted once each; the re-run inserts nothing)"
+echo "RESULT: PASS (tcp/13305 to the three private ranges + link-local only, the old any-source rule removed; four inbound udp/5353 rules, one outbound to the mDNS group, inserted once each; the re-run inserts nothing)"

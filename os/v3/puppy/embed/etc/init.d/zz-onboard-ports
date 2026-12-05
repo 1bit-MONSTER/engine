@@ -34,11 +34,12 @@ open_port() {
     return 1
 }
 open_port 22      # ssh, the owner's key (U7)
-# Lemonade (U3), tcp/13305: to the private ranges only, the same ranges as the update page below and hosts.allow (5 Dec).
-# The appliance is a LAN device and Lemonade ships with no API key. An any-source rule from an older run is removed
-# first, so a re-run (1bit-update re-runs this script) leaves only the three range rules.
+# Lemonade (U3), tcp/13305: to the private ranges and link-local only (5 Dec) - the same sources as mDNS below, so a
+# laptop cabled straight to the box (no DHCP: 169.254/16 on both ends) reaches the API. The appliance is a LAN device
+# and Lemonade ships with no API key. An any-source rule from an older run is removed first, so a re-run (1bit-update
+# re-runs this script) leaves only the four source rules.
 while iptables -D INPUT -p tcp --dport 13305 -j ACCEPT 2> /dev/null; do :; done
-for src in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+for src in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
     iptables -C INPUT -p tcp --dport 13305 -s "$src" -j ACCEPT 2> /dev/null ||
         iptables -I INPUT 1 -p tcp --dport 13305 -s "$src" -j ACCEPT 2> /dev/null ||
         echo "zz-onboard-ports: could not open tcp/13305 for $src" >&2

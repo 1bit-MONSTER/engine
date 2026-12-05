@@ -1082,18 +1082,42 @@ inline std::string default_cards_dir(const std::string& flag, const char* env, b
 // Measured on strixhalo (box ticket tv3746b, cold, Qwen3.5-4B card, image request): HTTP 200 in 31 s at the default
 // and 20 s at 600 s - the longer deadline costs nothing when the publish is fast, and keeps a slow one alive.
 inline constexpr const char* kLoomCodePublicationTimeoutMs = "600000";
-inline std::string loom_device_uri(const std::string& device) {
-    const std::string uri = device.empty() ? std::string("amdgpu://") : device;
-    if (uri.rfind("amdgpu://", 0) != 0) return uri;  // another device kind: leave it exactly as the route wrote it
+// engine#3746, second half: the deadline is a wait, and on a box with amdgpu.cwsr_enable=0 (the shipped default,
+// KNOWN-ISSUES #315) the publish can wait forever. hrx-system's AMDGPU device opens four compute queues by default
+// plus an independent cold queue that publishes code (its driver README, "Executable loading"). Once another process
+// has run GPU work while loom-serve was up (a llama.cpp/HIP server, another route), loom-serve's next cold publish
+// never retires, even after that process has exited: no kernel message, the device fails at the deadline, and every
+// image request after it answers 503 "image component is unavailable" (the vision program is published on the first
+// image, so vision is what hits it). With queue_count=1 the same sequence publishes. Measured on strixhalo
+// (kernel 7.4.0-rc4-1bit, cwsr_enable=0, loom-serve 0.3.0 e2c41a72, Qwen3.5-4B Loom package, llama.cpp b1374 ROCm
+// alongside): box ticket tv3746r C1 default 0/6 images, C2 queue_count=1 6/6, C3 llama.cpp loaded but idle 6/6;
+// tv3746s single-stream decode 89.0-89.5 tok/s default vs 87.8-90.0 queue_count=1, 15k-token prefill 5.6-5.7 s both.
+// So on a CWSR-off host every Loom route's device gets queue_count=1 unless its URI names its own queue_count.
+inline constexpr const char* kLoomQueueCountCwsrOff = "1";
+namespace detail {
+// true when the URI's query has NAME=... as a whole parameter (not a parameter whose name merely ends in NAME)
+inline bool device_uri_has_param(const std::string& uri, const std::string& name) {
     const auto q = uri.find('?');
-    if (q != std::string::npos) {
-        const std::string query = "&" + uri.substr(q + 1);
-        if (query.find("&code_publication_timeout_ms=") != std::string::npos) return uri;  // the route chose its own
-    }
-    const char sep = q == std::string::npos ? '?' : (uri.back() == '?' || uri.back() == '&' ? '\0' : '&');
-    std::string out = uri;
-    if (sep) out += sep;
-    return out + "code_publication_timeout_ms=" + kLoomCodePublicationTimeoutMs;
+    if (q == std::string::npos) return false;
+    return ("&" + uri.substr(q + 1)).find("&" + name + "=") != std::string::npos;
+}
+// appends NAME=VALUE to the URI's query, starting the query or adding '&' as needed (a trailing ? or & is reused)
+inline std::string device_uri_add_param(std::string uri, const std::string& kv) {
+    const auto q = uri.find('?');
+    if (q == std::string::npos) uri += '?';
+    else if (uri.back() != '?' && uri.back() != '&') uri += '&';
+    return uri + kv;
+}
+}  // namespace detail
+// cwsr_enable: read_cwsr_enable() (app/hrx_cwsr.h): 1, 0, or -1 when unknown. Only an explicit 0 adds queue_count.
+inline std::string loom_device_uri(const std::string& device, int cwsr_enable = -1) {
+    std::string uri = device.empty() ? std::string("amdgpu://") : device;
+    if (uri.rfind("amdgpu://", 0) != 0) return uri;  // another device kind: leave it exactly as the route wrote it
+    if (!detail::device_uri_has_param(uri, "code_publication_timeout_ms"))  // else the route chose its own
+        uri = detail::device_uri_add_param(uri, std::string("code_publication_timeout_ms=") + kLoomCodePublicationTimeoutMs);
+    if (cwsr_enable == 0 && !detail::device_uri_has_param(uri, "queue_count"))
+        uri = detail::device_uri_add_param(uri, std::string("queue_count=") + kLoomQueueCountCwsrOff);
+    return uri;
 }
 inline std::string default_loom_serve_path(const std::string& flag, const char* env, const std::string& beside) {
     if (!flag.empty()) return flag;

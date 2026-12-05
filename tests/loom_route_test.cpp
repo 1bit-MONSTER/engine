@@ -743,6 +743,33 @@ int main() {
               loom_device_uri("amdgpu://?xcode_publication_timeout_ms=1") ==
                   "amdgpu://?xcode_publication_timeout_ms=1&code_publication_timeout_ms=600000");
         check("a non-amdgpu device is passed through untouched", loom_device_uri("local-task://") == "local-task://");
+
+        // engine#3746 second half: with amdgpu.cwsr_enable=0 a cold publish after another process's GPU work never
+        // retires at the default four compute queues (tv3746r: 0/6 images) and does at queue_count=1 (6/6)
+        check("CWSR off: the device also gets queue_count=1",
+              loom_device_uri("amdgpu://", 0) == "amdgpu://?code_publication_timeout_ms=600000&queue_count=1");
+        check("CWSR off, empty device: deadline and queue_count",
+              loom_device_uri("", 0) == "amdgpu://?code_publication_timeout_ms=600000&queue_count=1");
+        check("CWSR off: other parameters are kept and both are appended",
+              loom_device_uri("amdgpu://0?completion_spin_ns=4294967295", 0) ==
+                  "amdgpu://0?completion_spin_ns=4294967295&code_publication_timeout_ms=600000&queue_count=1");
+        check("CWSR off: a route's own queue_count wins, first or later in the query",
+              loom_device_uri("amdgpu://?queue_count=4", 0) ==
+                  "amdgpu://?queue_count=4&code_publication_timeout_ms=600000" &&
+              loom_device_uri("amdgpu://?a=1&queue_count=2", 0) ==
+                  "amdgpu://?a=1&queue_count=2&code_publication_timeout_ms=600000");
+        check("CWSR off: a route's own deadline and queue_count both win",
+              loom_device_uri("amdgpu://?code_publication_timeout_ms=5000&queue_count=4", 0) ==
+                  "amdgpu://?code_publication_timeout_ms=5000&queue_count=4");
+        check("CWSR off: a parameter that merely ends in queue_count is not it",
+              loom_device_uri("amdgpu://?xqueue_count=4", 0) ==
+                  "amdgpu://?xqueue_count=4&code_publication_timeout_ms=600000&queue_count=1");
+        check("CWSR on: no queue_count is added",
+              loom_device_uri("amdgpu://", 1) == "amdgpu://?code_publication_timeout_ms=600000");
+        check("CWSR unknown (no amdgpu, file unreadable): no queue_count is added",
+              loom_device_uri("amdgpu://", -1) == "amdgpu://?code_publication_timeout_ms=600000");
+        check("CWSR off: a non-amdgpu device is still passed through untouched",
+              loom_device_uri("local-task://", 0) == "local-task://");
     }
 
     {   // engine#3743: /props on the Loom route, from the card's preset

@@ -45,8 +45,9 @@ marked latest, and `1bit-update --check --channel test` finds it.
 <!-- DRAFT for the owner. Every [MEASURE] slot is filled only from this build's own release check on the AI MAX+ 395;
      every [D*] is an owner decision still open. Remove this comment and the DRAFT mark when the owner tags. -->
 
-v2026.50 is built from engine `b5b5402a` (branch `release/v2026.50`: main `5e3465217a` plus the release-check key
-change that main received as #3827 and the lockup-reboot policy, #3830), Lemonade v2026.50.5 (fork `8457854c`), llama.cpp `8128e5ce84`, hrx-system
+v2026.50 is built from engine `dd1167c7` (branch `release/v2026.50`: main `5e3465217a` plus the release-check key
+change that main received as #3827, the lockup-reboot policy (#3830), the Lemonade port limit (#3834) and the cut and
+release-check changes in #3846), Lemonade v2026.50.5 (fork `8457854c`), llama.cpp `8128e5ce84`, hrx-system
 `7f4236924a` (the same HRX runtime as v2026.49) and kernel `7.4.0-rc4-1bit`. 82 commits since v2026.49
 (`18f37c32bfcc`).
 
@@ -97,7 +98,13 @@ With sudo: `sudo env ONEBIT_UPDATE_PUB=/root/release-v3.pub 1bit-update --latest
   #3800, #3807).
 - NPU driver: amd/xdna-driver `5b5686e1` with the amdxdna series rebased onto it (#3796).
 - Lemonade v2026.50.5 (from v2026.48.3 in v2026.49; #3775, #3788, #3795, #3810). Every model Lemonade lists is
-  visible in the image, Lemonade's own entries included.
+  visible in the image, Lemonade's own entries included. `lemond --version` and `/api/v1/health` now report the
+  release it carries, `2026.50.5+1bit.8457854c261e`; before, the untagged fork commit read as a development version.
+- Lemonade's API port (tcp/13305) answers the private ranges (10/8, 172.16/12, 192.168/16) and link-local
+  169.254/16 only, the same sources as the update page and mDNS. A laptop cabled straight to the box still reaches
+  it (#3834). New release-check row: `lemonade-port`.
+- No container runtime in the image: Lemonade's container backends (Gufo, halobox, nathanw) are not installable on
+  1bit OS, so their models stay hidden in the model list. New release-check row: `no-container-runtime`.
 - Retired: the 1BP model format (#3696).
 
 ### Security
@@ -128,6 +135,11 @@ the update from v2026.49 with the re-key step, rollback. Numbers come from this 
 ### Known limits
 
 - Updating from v2026.49 needs the one-time re-key step above.
+- **Secure Boot on another machine:** the image's kernel is signed with our own key (`strixhalo Secure Boot Kernel`),
+  so a machine that has not enrolled it refuses the live stick with Secure Boot on. The full install queues the key
+  for MokManager; the live stick does not. Enrol it first (`mokutil --import`, then confirm in MokManager), or boot
+  with Secure Boot off. [verify on ryzen tonight; owner: ship a live-stick enrolment path?]
+- `GET /api/v1/models` lists downloaded models only; add `?show_all=true` for every model this machine can run.
 - New NPU kernel sets cannot be signed for runtimes that trust the retired `npu-v2` key. The sets in this release
   were signed before the key was retired and verify as before. [owner decision: NPU key]
 - ZAYA1-8B: use `ZAYA1-8B-ZQ8L0b.gguf`. The older quantized files on the model page are below the 95 % bar and are

@@ -37,6 +37,15 @@ The shipped table holds only models that passed the gate below (each entry's `ga
 | `qwen3.5-4b-ud-q4_k_xl` | [1bit-MONSTER/Qwen3.5-4B-GGUF-loom](https://huggingface.co/1bit-MONSTER/Qwen3.5-4B-GGUF-loom) @ `96c2f2f7` | engine#3158 |
 | `qwen3-8b-q4_k_m` | [loom-fun/unsloth-Qwen3-8B-loom](https://huggingface.co/loom-fun/unsloth-Qwen3-8B-loom) @ `35d393f3` | engine#3158 |
 | `inkling-2-mini-ud-q4_k_xl` | [1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom](https://huggingface.co/1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom) @ `d5c97f95` | engine#3158 (issuecomment-7216723223; no fallback arm: Loom vs the CPU arbiter). Our re-card of loom-fun's r8 `4e018e88` for unsloth's mainline GGUF, with layers 20-23's routed experts read as published (MXFP8) on native NVFP4/MXFP8 kernels (engine#3333); Apache-2.0 |
+| `xhtoken-spark-x2.5-4b` | [loom-draft/XHToken-Spark-X2.5-4B-loom](https://huggingface.co/loom-draft/XHToken-Spark-X2.5-4B-loom) @ `80c55f6b` | engine#3840 batch 1 (community card) |
+| `bartowski-mellum2.1-12b-a2.5b-thinking` | [loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom](https://huggingface.co/loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom) @ `bf03e35d` | engine#3840 batch 1 (community card) |
+| `bartowski-phi-3.5-mini-instruct` | [loom-draft/bartowski-Phi-3.5-mini-instruct-loom](https://huggingface.co/loom-draft/bartowski-Phi-3.5-mini-instruct-loom) @ `e539ce6a` | engine#3840 batch 1 (community card) |
+| `bartowski-qwen2.5-0.5b-instruct` | [loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom](https://huggingface.co/loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom) @ `e1cefa48` | engine#3840 batch 1 (community card) |
+| `bartowski-granite-3.1-1b-a400m-instruct` | [loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom](https://huggingface.co/loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom) @ `d14333dd` | engine#3840 batch 1 (community card) |
+| `ggml-org-qwen3-1.7b` | [loom-draft/ggml-org-Qwen3-1.7B-loom](https://huggingface.co/loom-draft/ggml-org-Qwen3-1.7B-loom) @ `2fec5040` | engine#3840 batch 1 (community card) |
+| `ggml-org-smollm3-3b` | [loom-draft/ggml-org-SmolLM3-3B-loom](https://huggingface.co/loom-draft/ggml-org-SmolLM3-3B-loom) @ `8a8fe469` | engine#3840 batch 1 (community card) |
+| `unsloth-qwen3-vl-4b-instruct` | [loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom](https://huggingface.co/loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom) @ `a2515a25` | engine#3840 batch 1 (community card) |
+| `unsloth-qwen3.5-0.8b` | [loom-draft/unsloth-Qwen3.5-0.8B-loom](https://huggingface.co/loom-draft/unsloth-Qwen3.5-0.8B-loom) @ `cdf4d8f1` | engine#3840 batch 1 (community card) |
 
 An entry takes effect only where its card is installed (below) and `loom-serve` is available (hrx-loom; on PATH,
 or `--loom-serve PATH` / `ONEBIT_LOOM_SERVE`); without the card the entry is skipped, with one line naming why, and
@@ -182,7 +191,7 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
   measured here). Everything else is listed under `excluded` with its reason. The daily census workflow runs it.
 - **Gate status.** `untested` on import; `gate-pass` when a route in the table above serves the card's checkpoint
   under the card's name, or a batch recorded a pass for that exact commit; `gate-fail` when a batch recorded a
-  fail. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
+  fail. A flagged-licence package that passed stays `untested` with the batch `link` and a `note` ("passed the gate; flagged licence, opt-in only by owner rule"): servable only behind the opt-in below, never a default route. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
   again. Entries are gated in batches as engine#3741 does: one box-hold ticket per model, `gates.sh` against the
   llama.cpp reference, then one PR that adds the passing models to `config/loom-routes.json` (the route stays the
   only thing that changes serving) and writes each result into this file.
@@ -227,7 +236,7 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
   through the llama.cpp/HRX route exactly as before.
 
 CI runs `tools/loom_community.py --check` (shape, pins, sdk = the pin, drafter, lock and card-file pins, plain
-relative file names, gate links, licence rule, no route to a `gate-fail` card) and `--self-test`; `loom_route_unit` and `tests/loom_route.sh` (with
+relative file names, gate links, licence rule; a route whose card is a registry package needs that package's `gate-pass` entry for this route: `gate.route` = the route id, the same checkpoint sha256 + size, and the route's gate record = `gate.link`, so an untested or `gate-fail` card never takes a route) and `--self-test`; `loom_route_unit` and `tests/loom_route.sh` (with
 `tests/fake_loom_fetch.py`) cover the opt-in, the licence acceptance, the fetch and its verification. After an hrx-loom pin bump the check fails until the file is rebuilt for the
 new version.
 

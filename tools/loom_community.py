@@ -692,14 +692,36 @@ def check(doc, routes_doc):
             errs.append(w + f": licence {bad} not permissive and not flagged")
         if lic.get("flag") and g.get("status") == "gate-pass" and not lic.get("owner_ack"):
             errs.append(w + ": a flagged licence needs licence.owner_ack before it is gate-pass")
-    # A route whose card is a community package must point at an entry that passed the gate.
-    by_name = {e["id"].split("/")[1]: e for e in doc.get("entries") or []}
+    # A route whose card is a community package must point at THE entry that passed the gate for it (#3874 review): that
+    # entry is gate-pass, names this route (gate.route), pins the checkpoint the route matches (sha256 + size), and the
+    # route's gate text links the same record (its first URL == gate.link). An untested or gate-fail card, a borrowed
+    # link, or another upload of the model never takes a route. Same-named copies (a staging mirror) are looked at
+    # together: one of them must be the gated one.
+    by_name = {}
+    for e in doc.get("entries") or []:
+        by_name.setdefault(e["id"].split("/")[1], []).append(e)
     for r in (routes_doc or {}).get("routes") or []:
-        e = by_name.get(os.path.basename(str(r.get("card") or "").rstrip("/")))
-        if e and e["gate"]["status"] == "gate-fail":
-            errs.append(f"route {r.get('id')}: card {e['id']} is recorded gate-fail")
-        if e and (e.get("licence") or {}).get("flag") and not e["licence"].get("owner_ack"):
-            errs.append(f"route {r.get('id')}: card {e['id']} has a flagged licence and no licence.owner_ack")
+        rid = r.get("id")
+        cands = by_name.get(os.path.basename(str(r.get("card") or "").rstrip("/")))
+        if not cands:
+            continue
+        m = r.get("match") or {}
+        gated = [e for e in cands if (e.get("gate") or {}).get("status") == "gate-pass"
+                 and (e.get("gate") or {}).get("route") == rid]
+        if not gated:
+            states = ", ".join("%s is %s" % (e["id"], (e.get("gate") or {}).get("status")) for e in cands)
+            errs.append(f"route {rid}: its card is a community package with no gate-pass entry for this route ({states})")
+            continue
+        e = gated[0]
+        ck = e.get("checkpoint") or {}
+        if (ck.get("sha256"), ck.get("size")) != (m.get("gguf_sha256"), m.get("gguf_size")):
+            errs.append(f"route {rid}: match {m.get('gguf_sha256')}/{m.get('gguf_size')} is not the checkpoint "
+                        f"{e['id']} was gated on ({ck.get('sha256')}/{ck.get('size')})")
+        if not e["gate"].get("link") or first_link(r.get("gate")) != e["gate"]["link"]:
+            errs.append(f"route {rid}: its gate record {first_link(r.get('gate'))!r} is not {e['id']}'s gate.link "
+                        f"{e['gate'].get('link')!r}")
+        if (e.get("licence") or {}).get("flag") and not e["licence"].get("owner_ack"):
+            errs.append(f"route {rid}: card {e['id']} has a flagged licence and no licence.owner_ack")
     return errs
 
 
@@ -818,7 +840,25 @@ def self_test():
        and not noncommercial("apache-2.0") and not noncommercial("other:lfm1.0"), "non-commercial licences recognised")
     bad = json.loads(json.dumps(doc))
     bad["entries"][0]["gate"] = {"status": "gate-fail", "link": "u"}
-    ok(any("recorded gate-fail" in x for x in check(bad, routes)), "route to a gate-fail card refused")
+    ok(any("route r1" in x and "is gate-fail" in x for x in check(bad, routes)), "route to a gate-fail card refused")
+    # #3874 review: a route to an UNTESTED card (any link) is refused, as are a borrowed link, another upload, and a
+    # gate-pass recorded for a different route id
+    bad = json.loads(json.dumps(doc))
+    bad["entries"][0]["gate"] = {"status": "untested", "link": None}
+    ok(any("route r1" in x and "no gate-pass entry" in x for x in check(bad, routes)), "route to an untested card refused")
+    bad["entries"][0]["gate"] = {"status": "untested", "link": "https://example/1", "note": "x"}
+    ok(any("route r1" in x and "no gate-pass entry" in x for x in check(bad, routes)),
+       "route to an untested card refused even with the route's own link")
+    fake = json.loads(json.dumps(routes))
+    fake["routes"][0]["gate"] = "https://example/999 (not this card's record)"
+    ok(any("route r1" in x and "gate record" in x for x in check(doc, fake)), "a route whose gate link is not the entry's refused")
+    fake = json.loads(json.dumps(routes))
+    fake["routes"][0]["match"] = dict(fake["routes"][0]["match"], gguf_sha256="d" * 64)
+    ok(any("route r1" in x and "not the checkpoint" in x for x in check(doc, fake)), "a route matching another upload refused")
+    fake = json.loads(json.dumps(routes))
+    fake["routes"].append(dict(fake["routes"][0], id="r9"))
+    ok(any("route r9" in x and "no gate-pass entry" in x for x in check(doc, fake)),
+       "a second route borrowing a card gated for another route refused")
     # engine#3843 review: every file the installed card holds is pinned (model.json and the programs included)
     e1 = ids["loom-fun/x1-loom"]
     ok(e1["card_files"] == [["program/llm.loom", "1" * 64, 10], ["program/prepare.loom", "2" * 64, 20],

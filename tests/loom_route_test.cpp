@@ -706,10 +706,33 @@ int main() {
         bool pinned = true, gated = true;
         for (const loom::LoomRoute& r : shipped.routes) {
             pinned = pinned && r.sha256.size() == 64 && r.size > 0 && !r.card.empty() && !r.preset.empty();
-            gated = gated && r.gate.find("issues/3158") != std::string::npos;
+            // the gate record is on #3158 (our cards), or on #3840 for a community card gated in a batch
+            gated = gated && (r.gate.find("issues/3158") != std::string::npos ||
+                              r.gate.find("issues/3840#issuecomment-") != std::string::npos);
         }
         check("every shipped entry pins a sha256 + size, a card and a preset", pinned);
-        check("every shipped entry links its #3158 gate record", gated);
+        check("every shipped entry links its gate record (#3158, or a #3840 community batch comment)", gated);
+        // #3874 review: a shipped route whose card is a registry package serves only the entry that passed for it:
+        // gate-pass, the same checkpoint bytes, and the route's gate text carries that entry's gate.link
+        loom::LoomCommunity reg;
+        std::string rerr;
+        const bool reg_ok = reg.parse(kDefaultLoomCommunityJson, rerr);
+        check("the shipped registry parses for the route cross-check" + (reg_ok ? std::string() : ": " + rerr), reg_ok);
+        bool community_ok = true;
+        std::string bad;
+        for (const loom::LoomRoute& r : shipped.routes) {
+            const std::string card = fs::path(r.card).filename().string();
+            bool named = false, passed = false;
+            for (const loom::CommunityEntry& e : reg.entries) {
+                if (e.id.substr(e.id.find('/') + 1) != card) continue;
+                named = true;
+                passed = passed || (e.gate == "gate-pass" && e.sha256 == r.sha256 && e.size == r.size &&
+                                    !e.gate_link.empty() && r.gate.find(e.gate_link) != std::string::npos);
+            }
+            if (named && !passed) { community_ok = false; bad += " " + r.id; }
+        }
+        check("every shipped route to a community card names a gate-pass entry with its bytes and gate link" +
+                  (bad.empty() ? std::string() : ":" + bad), community_ok);
     }
 
     {   // engine#3562 review: the fix a person is told about for a missing companion origin

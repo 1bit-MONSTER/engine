@@ -159,6 +159,159 @@
     "--pool_backing=fixed"
    ],
    "gate": "https://github.com/1bit-MONSTER/engine/issues/3158#issuecomment-7115828650 (hrx-loom 0.3.0: ids MATCH thinking off + on; accuracy 37.5 % vs fallback 25.0 % with the reasoning's edge whitespace ignored (#3433), other splits near-ties 0.065-0.397 nats; via serve decode 61.5 -> 103.0 / 59.0 -> 107.9 tok/s (DFlash drafter), prefill 262 -> 1,249 / 2,156 -> 3,295); card huggingface.co/1bit-MONSTER/Qwen3.5-4B-GGUF-loom @ 96c2f2f7 (ours: loom-skills port of loom-fun/unsloth-Qwen3.5-4B-loom@64bf4025 for the unsloth UD-Q4_K_XL, z-lab-derived DFlash drafter, mmproj)"
+  },
+  {
+   "id": "bartowski-qwen2.5-0.5b-instruct",
+   "match": {
+    "gguf_sha256": "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653",
+    "gguf_size": 397808192,
+    "model": [
+     "Qwen2.5-0.5B-Instruct-Q4_K_M"
+    ]
+   },
+   "card": "bartowski-Qwen2.5-0.5B-Instruct-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom @ e1cefa48"
+  },
+  {
+   "id": "unsloth-qwen3.5-0.8b",
+   "match": {
+    "gguf_sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+    "gguf_size": 532517120,
+    "model": [
+     "Qwen3.5-0.8B-Q4_K_M"
+    ]
+   },
+   "card": "unsloth-Qwen3.5-0.8B-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/unsloth-Qwen3.5-0.8B-loom @ cdf4d8f1"
+  },
+  {
+   "id": "ggml-org-qwen3-1.7b",
+   "match": {
+    "gguf_sha256": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5",
+    "gguf_size": 1282439264,
+    "model": [
+     "Qwen3-1.7B-Q4_K_M"
+    ]
+   },
+   "card": "ggml-org-Qwen3-1.7B-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/ggml-org-Qwen3-1.7B-loom @ 2fec5040"
+  },
+  {
+   "id": "xhtoken-spark-x2.5-4b",
+   "match": {
+    "gguf_sha256": "adfcfa19a4ed6a5985da8bf565fe15f8e1a7e131d79bae2d19d48d1c40109428",
+    "gguf_size": 2600224352,
+    "model": [
+     "Spark-X2.5-4B-Q4_K_M"
+    ]
+   },
+   "card": "XHToken-Spark-X2.5-4B-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/XHToken-Spark-X2.5-4B-loom @ 80c55f6b"
+  },
+  {
+   "id": "unsloth-qwen3-vl-4b-instruct",
+   "match": {
+    "gguf_sha256": "d4dcd426bfba75752a312b266b80fec8136fbaca13c62d93b7ac41fa67f0492b",
+    "gguf_size": 2497282336,
+    "model": [
+     "Qwen3-VL-4B-Instruct-Q4_K_M"
+    ]
+   },
+   "card": "unsloth-Qwen3-VL-4B-Instruct-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom @ a2515a25"
+  },
+  {
+   "id": "bartowski-mellum2.1-12b-a2.5b-thinking",
+   "match": {
+    "gguf_sha256": "7adfc5bc1f8bf180db6e94c9d207600aadbe7b9368314b8533d6c4df1d7b8fea",
+    "gguf_size": 8819358432,
+    "model": [
+     "Mellum2.1-12B-A2.5B-Thinking-Q4_K_M"
+    ]
+   },
+   "card": "bartowski-Mellum2.1-12B-A2.5B-Thinking-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom @ bf03e35d"
+  },
+  {
+   "id": "bartowski-granite-3.1-1b-a400m-instruct",
+   "match": {
+    "gguf_sha256": "3a2ec1c2a78cb29d901e29bbf5162dcd03381e13803d2cbdcff838d4d08142eb",
+    "gguf_size": 821847360,
+    "model": [
+     "granite-3.1-1b-a400m-instruct-Q4_K_M"
+    ]
+   },
+   "card": "bartowski-granite-3.1-1b-a400m-instruct-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom @ d14333dd"
+  },
+  {
+   "id": "ggml-org-smollm3-3b",
+   "match": {
+    "gguf_sha256": "8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e",
+    "gguf_size": 1915305312,
+    "model": [
+     "SmolLM3-Q4_K_M"
+    ]
+   },
+   "card": "ggml-org-SmolLM3-3B-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/ggml-org-SmolLM3-3B-loom @ 8a8fe469"
+  },
+  {
+   "id": "bartowski-phi-3.5-mini-instruct",
+   "match": {
+    "gguf_sha256": "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5",
+    "gguf_size": 2393232672,
+    "model": [
+     "Phi-3.5-mini-instruct-Q4_K_M"
+    ]
+   },
+   "card": "bartowski-Phi-3.5-mini-instruct-loom",
+   "preset": "chat",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/bartowski-Phi-3.5-mini-instruct-loom @ e539ce6a"
   }
  ]
 }

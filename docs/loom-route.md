@@ -191,7 +191,7 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
   measured here). Everything else is listed under `excluded` with its reason. The daily census workflow runs it.
 - **Gate status.** `untested` on import; `gate-pass` when a route in the table above serves the card's checkpoint
   under the card's name, or a batch recorded a pass for that exact commit; `gate-fail` when a batch recorded a
-  fail. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
+  fail. A flagged-licence package that passed stays `untested` with the batch `link` and a `note` ("passed the gate; flagged licence, opt-in only by owner rule"): servable only behind the opt-in below, never a default route. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
   again. Entries are gated in batches as engine#3741 does: one box-hold ticket per model, `gates.sh` against the
   llama.cpp reference, then one PR that adds the passing models to `config/loom-routes.json` (the route stays the
   only thing that changes serving) and writes each result into this file.

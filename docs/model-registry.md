@@ -27,7 +27,7 @@ already measured, and it refuses to answer when the rows cannot answer.
 ## The rule
 
 The bar is the fleet's, not the tool's: **an advertised quant keeps >= 95 % of the next tokens identical to full
-precision** ([an-advertised-quant-clears-95-percent-top-1](policies/an-advertised-quant-clears-95-percent-top-1.md)).
+precision** (stated in [the quantisation ladder](quant-ladder.md)).
 So the sweet spot is
 
 > **the smallest file of its ladder that clears 95 % same-top, confirmed by both neighbours** — the rung below must

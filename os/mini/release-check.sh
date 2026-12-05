@@ -1608,20 +1608,62 @@ lockup_reboot_verdict() {
     fi
 }
 
-# lemonade_port_verdict <`iptables -S INPUT` output> (5 Dec): Lemonade (tcp/13305, no API key by default) is reachable from
-# the private ranges and link-local only. FAIL: the INPUT policy is not DROP (every port is open); a 13305 ACCEPT with no
-# source or a source outside 10/8, 172.16/12, 192.168/16, 169.254/16 (127/8 allowed); or no 13305 rule at all (the LAN
-# cannot reach the box, U3). SKIP: no ruleset could be read (no iptables, not root). zz-onboard-ports writes the four.
+# lemonade_port_verdict <`iptables -S INPUT` output> (5 Dec): Lemonade (tcp/13305, no API key by default) is
+# reachable from the private ranges and link-local only. FAIL: the INPUT policy is not DROP (every port is open); no
+# rule lets 13305 in at all (the LAN cannot reach the box, U3); or any ACCEPT that can carry 13305 from beyond the
+# private ranges. SKIP: no ruleset could be read (no iptables, not root). zz-onboard-ports writes the four.
+# engine#3836, from #3834's row: "a rule that carries 13305" is not only `--dport 13305` on an INPUT line. A multiport
+# (`-m multiport --dports 13305,1935`), a port range (`--dport 13000:13400`), a blanket `-A INPUT -j ACCEPT` and a
+# negated source each let 13305 in without naming it, and the first version of this row reported PASS on all of them.
+# `-s ! 10.0.0.0/8` is judged fail-closed as "any source"; a plain `! -s 10.0.0.0/8` is not (an accept that excludes
+# one source is not an accept from all), so it is still FAIL, naming the rule instead of overstating the source.
 lemonade_port_verdict() {
     [ -n "${1:-}" ] || { printf 'SKIP iptables -S INPUT returned nothing (no iptables, or not root): the Lemonade port rules cannot be read'; return 0; }
     printf '%s\n' "$1" | grep -qx -- '-P INPUT DROP' ||
         { printf 'FAIL the INPUT policy is not DROP (%s): every port, Lemonade tcp/13305 included, is open to anyone' "$(printf '%s\n' "$1" | grep -m1 -- '^-P INPUT' || echo unread)"; return 0; }
-    _lr=$(printf '%s\n' "$1" | grep -E -- '--dport 13305( |$)' | grep -E -- '-j ACCEPT')
+    # a rule "carries 13305" when --dport is 13305, or a port list/range covers it (multiport counts)
+    _lr=$(printf '%s\n' "$1" | awk '
+        { ports = ""; acc = 0
+          for (i = 1; i < NF; i++) {
+              if (($i == "--dport" || $i == "--dports" || $i == "--destination-port") && i + 1 <= NF) ports = $(i + 1)
+              else if ($i == "-j" && $(i + 1) == "ACCEPT") acc = 1 }
+          if (!acc || ports == "") next
+          n = split(ports, p, ",")
+          for (k = 1; k <= n; k++) { h = split(p[k], q, ":")
+              if (p[k] == "13305" || (h == 2 && q[1] + 0 <= 13305 && 13305 <= q[2] + 0)) { print; next } } }')
     [ -n "$_lr" ] || { printf 'FAIL no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)'; return 0; }
-    _bad=$(printf '%s\n' "$_lr" | awk '{ s = ""; for (i = 1; i < NF; i++) if ($i == "-s") s = $(i + 1)
-        if (s !~ /^(10\.0\.0\.0\/8|172\.16\.0\.0\/12|192\.168\.0\.0\/16|169\.254\.0\.0\/16|127\.0\.0\.0\/8|127\.0\.0\.1(\/32)?)$/) print (s == "" ? "any source" : s) }' | sort -u | tr '\n' ' ')
+    _bad=$(printf '%s\n' "$1" | awk '
+        BEGIN { split("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8 127.0.0.1 127.0.0.1/32", a, " ")
+                for (i in a) prv[a[i]] = 1
+                split("ACCEPT DROP REJECT RETURN LOG QUEUE MARK SNAT DNAT MASQUERADE REDIRECT", b, " ")
+                for (i in b) known[b[i]] = 1 }
+        function covers(d,   n, p, lo, hi) {
+            if (d == "13305") return 1
+            n = split(d, p, ":")
+            if (n == 2) { lo = p[1]; hi = p[2]; return (lo + 0 <= 13305 && 13305 <= hi + 0) }
+            return 0 }
+        /^-P / { next }
+        {
+            s = ""; neg = 0; ports = ""; jump = ""
+            for (i = 1; i < NF; i++) {
+                if ($i == "!" && i + 1 <= NF && ($(i + 1) == "-s" || $(i + 1) == "--source")) { neg = 1; i++ }
+                else if (($i == "-s" || $i == "--source") && i + 1 <= NF) { if ($(i + 1) == "!") neg = 1; else s = $(i + 1) }
+                else if (($i == "--dport" || $i == "--dports" || $i == "--destination-port") && i + 1 <= NF) ports = $(i + 1)
+                else if (($i == "-j" || $i == "--jump") && i + 1 <= NF) jump = $(i + 1)
+            }
+            if (jump == "ACCEPT" && ports == "") { print "a blanket ACCEPT (" $0 ")"; next }
+            if (ports == "") next
+            n = split(ports, p, ",")
+            for (k = 1; k <= n; k++) {
+                if (!covers(p[k])) continue
+                if (neg) { print "a negated source (" $0 ")"; break }
+                if (s == "") { print "tcp/13305 from any source (" $0 ")"; break }
+                if (p[k] != "13305" || ports != "13305") { print "a port set covering 13305 from " (s == "" ? "any source" : s) " (" $0 ")"; break }
+                if (!(s in prv)) { print s " (" $0 ")"; break }
+            }
+        }' | sort -u | tr '\n' ' ')
     if [ -n "$_bad" ]; then
-        printf 'FAIL tcp/13305 (Lemonade, no API key by default) is open to %s- it must be the private ranges or link-local only (zz-onboard-ports)' "$_bad"
+        printf 'FAIL tcp/13305 (Lemonade, no API key by default) may be open beyond the private ranges: %s- it must be the private ranges or link-local only (zz-onboard-ports)' "$_bad"
     else
         printf 'PASS tcp/13305 (Lemonade) is open to the private ranges and link-local only (%s rule(s)), INPUT policy DROP' "$(printf '%s\n' "$_lr" | grep -c .)"
     fi
@@ -1909,6 +1951,18 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')")"  # no 13305 rule
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 133050 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # another port
     check SKIP "$(lemonade_port_verdict '')"                                               # unreadable
+    # engine#3836: a rule carries 13305 without naming it in --dport 13305. Each of these reported PASS before.
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m multiport --dports 13305,1935 -j ACCEPT')")"   # multiport
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13000:13400 -j ACCEPT')")"   # port range
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j ACCEPT')")"   # blanket ACCEPT
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -s ! 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # negated -s
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT ! -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # negated -s, bash -S spelling
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -p tcp -m multiport --dports 13000:13400 -j ACCEPT')")"   # range, any source
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 192.168.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # a private source is not a finding
+    # a sub-chain: INPUT jumps to LEMON, which accepts 13305 from anywhere
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-A LEMON -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # sub-chain accept
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-N LEMON' '-A LEMON -p tcp -m multiport --dports 13000:13400 -j ACCEPT')")"   # sub-chain range
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-N LEMON' '-A LEMON -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # sub-chain, private
     check FAIL "$(privileged_groups_verdict "$_pg/g2" "$_pg/p")"                    # Puppy's base: spot in disk
     printf 'root:x:0:0::/root:/bin/sh\neve:x:600:15::/home/eve:/bin/sh\n' > "$_pg/p2"
     check FAIL "$(privileged_groups_verdict "$_pg/g" "$_pg/p2")"                    # kmem as a primary group

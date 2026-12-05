@@ -693,6 +693,12 @@ mirrors the config writes the key anyway (engine#3792, `microsoft/Sico-GUI`); dr
 outside as "serve never reported a port". Such a file now serves without a drafter and serve says
 so on stderr.
 
+Two limits on that check, both deliberate. A **split** GGUF is searched shard by shard — the block
+can live in the last shard (GLM-4.5-Air's UD splits keep every `nextn.*` tensor in shard 2), so
+shard 1 alone proves nothing. And a shard that is missing, or a header that cannot be walked, is
+"cannot confirm" rather than "no tensors": serve keeps the head the key declares, exactly as it did
+before this check, and says that too.
+
 Lemonade's standard benchmark (`lemonade bench --scenarios chat-short code-short --runs 5
 --warmup 1`, the pinned CI's protocol, a reload before every run), onebit recipe on the one-hop
 route, Qwen3.8-27B UD-Q4_K_XL, Strix Halo, 2026-10-21 (decode tok/s, chat-short / code-short):

@@ -140,6 +140,7 @@ int main() {
     // The MTP head: the metadata key is a claim, the nextn.* tensors are what the graph reads
     // (engine#3792: microsoft/Sico-GUI declares mtp_num_hidden_layers = 1 and carries no mtp weights,
     // so serve enabled draft-mtp and the qwen35 MTP graph aborted before the server bound).
+    using onebit::MtpBlock;
     Gguf claims;      // exactly that shape: the key, a block_count that counts a phantom block, no tensors
     claims.kv_str("general.architecture", "qwen35");
     claims.kv_u32("qwen35.block_count", 25);
@@ -148,7 +149,7 @@ int main() {
     claims.tensor("blk.23.ffn_down.weight");
     const std::string claims_path = claims.write(dir / "claims.gguf");
     expect("a file that declares an MTP head", onebit::gguf_declares_mtp_head(claims_path));
-    expect("  but carries no nextn tensor is not a head", !onebit::gguf_mtp_block_present(claims_path));
+    expect("  but carries no nextn tensor is absent", onebit::gguf_mtp_block(claims_path) == MtpBlock::absent);
     expect("  and naming one tensor that is not nextn changes nothing",
            !onebit::gguf_has_tensors(claims_path, {"nextn.eh_proj"}));
 
@@ -157,13 +158,13 @@ int main() {
     whole.tensor("blk.24.nextn.enorm.weight");
     whole.tensor("blk.24.nextn.hnorm.weight");
     const std::string whole_path = whole.write(dir / "whole.gguf");
-    expect("a complete MTP block is a head", onebit::gguf_mtp_block_present(whole_path));
+    expect("a complete MTP block is present", onebit::gguf_mtp_block(whole_path) == MtpBlock::present);
     expect("  the names match inside a tensor name", onebit::gguf_has_tensors(whole_path, {"nextn.hnorm"}));
 
     Gguf partial = claims;
     partial.tensor("blk.24.nextn.eh_proj.weight");
     const std::string partial_path = partial.write(dir / "partial.gguf");
-    expect("an incomplete MTP block is not a head", !onebit::gguf_mtp_block_present(partial_path));
+    expect("an incomplete MTP block is absent", onebit::gguf_mtp_block(partial_path) == MtpBlock::absent);
     expect("  though the one tensor it has is found", onebit::gguf_has_tensors(partial_path, {"nextn.eh_proj"}));
 
     Gguf bare;
@@ -174,11 +175,48 @@ int main() {
     expect("tensors in a file that is not a GGUF", !onebit::gguf_has_tensors((dir / "text.gguf").string(), {"nextn.eh_proj"}));
     expect("tensors in a missing file", !onebit::gguf_has_tensors((dir / "missing.gguf").string(), {"nextn.eh_proj"}));
 
-    {   // a directory that claims more tensors than it holds must read as "not found", never as a crash
+    // A header that cannot be walked is "cannot confirm", never "no tensors": a truncated tensor
+    // directory must not be read as evidence of absence (review 7438335500).
+    expect("a truncated single file is unknown", onebit::gguf_mtp_block([&] {
         std::string trunc = whole.write(dir / "trunc.gguf");
         std::filesystem::resize_file(trunc, std::filesystem::file_size(trunc) - 40);
-        expect("a truncated tensor directory", !onebit::gguf_mtp_block_present(trunc));
-    }
+        return trunc;
+    }()) == MtpBlock::unknown);
+
+    // Split GGUFs: the block can live in a later shard (GLM-4.5-Air UD puts all of it in shard 2),
+    // so every shard is searched before concluding "absent".
+    const std::string split2 = (dir / "glm-00002-of-00002.gguf").string();
+    Gguf shard1 = claims;                       // declares the head, carries nothing
+    shard1.kv_u32("split.count", 2);
+    shard1.write((dir / "glm-00001-of-00002.gguf").string());
+    Gguf shard2 = whole;                        // the tensors are here
+    shard2.kv_u32("split.count", 2);
+    shard2.write(split2);
+    expect("a split whose block is in shard 2 is present",
+           onebit::gguf_mtp_block((dir / "glm-00001-of-00002.gguf").string()) == MtpBlock::present);
+    expect("  and asking through shard 2 agrees", onebit::gguf_mtp_block(split2) == MtpBlock::present);
+
+    const std::string gone2 = (dir / "half-00002-of-00002.gguf").string();
+    Gguf half2 = whole;
+    half2.kv_u32("split.count", 2);
+    half2.write(gone2);
+    std::filesystem::remove(gone2);             // shard 1 is readable, shard 2 is not on disk
+    Gguf half1 = claims;
+    half1.kv_u32("split.count", 2);
+    const std::string half1_path = half1.write((dir / "half-00001-of-00002.gguf").string());
+    expect("a split with a missing shard is unknown", onebit::gguf_mtp_block(half1_path) == MtpBlock::unknown);
+
+    Gguf says_split = claims;                   // split.count says 2, but the name does not, so the
+    says_split.kv_u32("split.count", 2);        // siblings cannot be named
+    expect("split.count > 1 with an unsplit name is unknown",
+           onebit::gguf_mtp_block(says_split.write(dir / "nosplit.gguf")) == MtpBlock::unknown);
+
+    Gguf split_all = claims;                    // every shard readable, none carries the block
+    split_all.kv_u32("split.count", 2);
+    split_all.write((dir / "none-00001-of-00002.gguf").string());
+    split_all.write((dir / "none-00002-of-00002.gguf").string());
+    expect("a split searched in full with no block is absent",
+           onebit::gguf_mtp_block((dir / "none-00001-of-00002.gguf").string()) == MtpBlock::absent);
 
     std::filesystem::remove_all(dir);
     return failures ? 1 : 0;

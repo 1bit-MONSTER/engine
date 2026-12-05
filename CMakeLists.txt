@@ -334,6 +334,12 @@ add_test(NAME loom_cards_check COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/loom_ca
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME loom_cards_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/loom_cards.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# registry/loom-community.json (every Loom package on HF the pinned hrx-loom loads on gfx1151; docs/loom-route.md
+# "Community packages"): offline shape, pins, gate links and the licence rule.
+add_test(NAME loom_community_check COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/loom_community.py --check
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME loom_community_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/loom_community.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Lemonade advertises models on our stack (`loom`, `llamacpp-hrx`); `registry/lemonade-catalogue.json` is every
 # entry resolved to the GGUF it serves, with the `general.architecture` that file declares, and
 # `registry/lemonade-coverage.json` is the last set this engine was measured to load. The check is a diff of those

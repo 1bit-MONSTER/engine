@@ -158,6 +158,40 @@ licence is read from the weights repository at our pinned commit, never taken fr
 Rebuild with `tools/loom_cards.py --build` from freshly fetched card locks; CI runs `--check`
 (offline: every `exact` claim against `models/pins.json`) and `--self-test`.
 
+## Community packages
+
+`registry/loom-community.json` is every Loom package published on Hugging Face that the pinned `hrx-loom`
+(`config/loom.config` `version=`) can load on gfx1151, imported by `tools/loom_community.py` instead of by hand.
+The card map above starts from our catalogue and looks for a card; this file starts from the cards. Sources:
+[loom-fun](https://huggingface.co/loom-fun), its `loom-fun-staging` and `loom-draft` orgs, loom-fun's public
+members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
+
+- **Import.** `--fetch DIR` lists the repos (public HF API, no token) and fetches only each package's
+  `model.json`, `model.json.lock`, `llm_config.json` and `info.json` at its current commit (no weights);
+  `--build DIR` keeps a package only when it is a full Loom package whose lock has a sha256 for every file, its
+  `llm_config.json` pins an SDK the pinned hrx-loom is recorded to load (`LOADS` in the tool: 0.3.0 loads 0.2.0-built
+  cards, as the shipped Qwen2.5-Coder, Qwen3-4B, Qwen3.5-4B and Inkling-2-Mini routes do; or, unpinned, the card
+  measured on one), it targets `strix-halo`, and
+  its checkpoint is an HF repo pinned at a commit. Each entry is `source: community`, pinned at the package commit
+  and at the checkpoint's sha256 + size, with the card's recorded numbers (`evidence`, as the card states them, not
+  measured here). Everything else is listed under `excluded` with its reason. The daily census workflow runs it.
+- **Gate status.** `untested` on import; `gate-pass` when a route in the table above serves the card's checkpoint
+  under the card's name, or a batch recorded a pass for that exact commit; `gate-fail` when a batch recorded a
+  fail. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
+  again. Entries are gated in batches as engine#3741 does: one box-hold ticket per model, `gates.sh` against the
+  llama.cpp reference, then one PR that adds the passing models to `config/loom-routes.json` (the route stays the
+  only thing that changes serving) and writes each result into this file.
+- **Licences.** `licence.card` is the package repo's licence (the Loom programs), `licence.weights` the model's
+  (the card's `info.json`). A licence outside the permissive list is kept, flagged in `licence.flag`, and `--check`
+  refuses a flagged entry with `gate-pass` unless it carries `licence.owner_ack`. Packages that ship in a payload are
+  attributed in NOTICE like the loom-fun cards.
+- **Fallback.** Nothing here changes a model without a route: any `.gguf`, from any repository, still loads
+  through the llama.cpp/HRX route exactly as before.
+
+CI runs `tools/loom_community.py --check` (shape, pins, sdk = the pin, gate links, licence rule, no route to a
+`gate-fail` card) and `--self-test`. After an hrx-loom pin bump the check fails until the file is rebuilt for the
+new version.
+
 ## Card sources
 
 **Open (owner, 2026-11-27): the "cards are public" line recorded here on 2026-11-24 was not an owner decision and is

@@ -230,8 +230,11 @@ fi
 #     cut destroyed the previous good artifact as well as failing. Now a refusal removes only the temp.
 final=$out; out=$out.partial
 rm -f "$out"
+# 4 processors and a 2 GB cache by default (ryzen rule, 5 Dec): mksquashfs's own default is every core and 25 % of
+# physical RAM, and a cut's root mksquashfs beside three other heavy jobs hard-locked the build host (5 Dec 13:59Z).
+# Same bytes either way: the processor count and the cache size do not change the packed SFS.
 mksquashfs "$work/new" "$out" -comp zstd -Xcompression-level 19 -b 256K -no-exports -no-xattrs -noappend \
-    -processors "${SFS_JOBS:-$(nproc)}" > "$work/mksquashfs.log" 2>&1 ||
+    -processors "${SFS_JOBS:-4}" -mem "${SFS_MEM:-2G}" > "$work/mksquashfs.log" 2>&1 ||
     { echo "$prog: mksquashfs failed:" >&2; tail -5 "$work/mksquashfs.log" >&2; rm -f "$out"; exit 1; }
 
 echo "$prog: verifying the packed SFS unpacks to the tree that was packed"

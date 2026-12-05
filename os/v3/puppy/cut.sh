@@ -316,7 +316,8 @@ PY
         fi
         case $l in zdrv) opts="-comp xz -b 128K" ;; *) opts="-comp zstd -Xcompression-level 19 -b 256K" ;; esac
         # shellcheck disable=SC2086
-        sudo -n mksquashfs "$t" "$O/$(basename "$src")" $opts -no-exports -no-xattrs -noappend -quiet > /dev/null
+        # 4 processors, a 2 GB cache (as patch-sfs.sh; mksquashfs's default is every core + 25 % of RAM, 5 Dec 13:59Z)
+        sudo -n mksquashfs "$t" "$O/$(basename "$src")" $opts -processors 4 -mem 2G -no-exports -no-xattrs -noappend -quiet > /dev/null
         sudo -n rm -rf "$t"
     done
     # every layer of the image that carries an etc/shadow must ship root with no usable password (never printed)

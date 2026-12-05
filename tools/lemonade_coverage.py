@@ -52,8 +52,10 @@ Classification (one of five, never a guess):
 
 Usage:
 
-  lemonade_coverage.py --refresh [--write-baseline]   # network: pin the catalogue, resolve every entry,
-                                                      # write registry/lemonade-catalogue.json (+ baseline)
+  lemonade_coverage.py --refresh [--write-snapshot] [--write-baseline]
+                                                      # network: pin the catalogue, resolve every entry;
+                                                      # --write-snapshot writes registry/lemonade-catalogue.json,
+                                                      # --write-baseline the baseline (without them, --refresh writes nothing)
   lemonade_coverage.py --check [--offline]            # offline against the committed snapshot: rc 1 on a
                                                       # regression or a NEW entry we cannot load, 0 clean,
                                                       # 2 cannot tell (a file is missing/unreadable)
@@ -97,7 +99,7 @@ CATALOGUE_PATH = "src/cpp/resources/server_models.json"
 
 # Recipes whose serving path hands a GGUF to llama.cpp. Everything else (whispercpp, sd-cpp, kokoro,
 # ryzenai-llm, vllm, ...) is a different loader and is reported non-text rather than guessed at.
-GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom")
+GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom", "gufo")  # gufo (another engine, v0.37+) serves plain GGUF checkpoints: Qwen4-35B-A3B-Gufo = unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL, the same file as Qwen4-35B-A3B-GGUF
 
 STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
 

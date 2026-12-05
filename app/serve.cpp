@@ -1825,7 +1825,7 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
     l.loom_model = loom_model;
     l.loom_props = loom::loom_props(card, r->preset, loom_model, o.model).dump();  // read once, at launch
     l.ready_path = "/v1/status";
-    l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + loom::loom_device_uri(r->device),
+    l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + loom::loom_device_uri(r->device, read_cwsr_enable()),
               loom_listen_arg(child_port), "--heartbeat_ms=0"};
     l.argv.push_back("--preset=" + r->preset);  // required by the table: a card with several presets refuses to start without one
     for (const auto& a : r->args) l.argv.push_back(a);

@@ -93,7 +93,12 @@ loom-fetch huggingface:1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom:chat --m
   variable the user set wins). One exception: an `amdgpu://` device gets `code_publication_timeout_ms=600000`
   added unless its URI already sets a deadline (`loom_device_uri`, engine#3746). The device's default is 60 s,
   loom-serve 0.3.0 publishes cold on every start, and a cold vision publish past 60 s fails the device: a 503, or
-  loom-serve exits.
+  loom-serve exits. A second one, on a host whose amdgpu runs with `cwsr_enable=0` (the shipped default,
+  KNOWN-ISSUES #315): the device also gets `queue_count=1` unless its URI names its own. With CWSR off and the
+  default four queues, a cold publish (the vision program, on the first image) never retires once another process
+  has run GPU work while loom-serve was up, even after that process exits: every image request then answers 503
+  "image component is unavailable" (engine#3746: 0 of 6 images at the default, 6 of 6 at `queue_count=1`;
+  single-stream decode and prefill unchanged).
 - `gate`: required. Where the result that admitted the model is recorded.
 
 `--loom-routes FILE` replaces the built-in table, `--loom-serve PATH` (or `ONEBIT_LOOM_SERVE`) names the

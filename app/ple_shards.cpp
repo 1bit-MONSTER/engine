@@ -15,6 +15,8 @@
 
 #include "ple_shards.h"
 
+#include "gguf_meta.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <stdexcept>
@@ -79,6 +81,25 @@ std::string name_stem(const std::string& file) {
     return best;
 }
 
+// Two files whose names agree once the "-00001-of-00004" suffix is cut are shards of one model: llama.cpp loads
+// every shard from the -m name alone.
+bool same_split(const std::string& a, const std::string& b) {
+    const auto cut = [](std::string n) {
+        const auto at = n.find("-of-");
+        if (at == std::string::npos) return n;
+        const auto dash = n.rfind('-', at == 0 ? 0 : at - 1);
+        return dash == std::string::npos ? n : n.substr(0, dash);
+    };
+    return cut(a) == cut(b);
+}
+
+// Does this file carry the per-layer-embedding table itself? Ask for exactly one name: a file writes tensors with
+// the arch prefix, and gguf_has_tensors wants EVERY name it is given.
+bool holds_ple_table(const std::string& path) {
+    const std::string arch = gguf_architecture(path);
+    return !arch.empty() && gguf_has_tensors(path, {arch + ".per_layer_token_embd.weight"});
+}
+
 }  // namespace
 
 PleShardPlan ple_plan(const std::string& model, const std::vector<std::string>& requested, const std::string& dir,
@@ -99,6 +120,26 @@ PleShardPlan ple_plan(const std::string& model, const std::vector<std::string>& 
         return plan;
     }
     if (!needs_table) return plan;
+    // An engram-named model already holds the table: `PaoAI/Qwen4-35B-A3B-PaoAI-STRIX-GGUF` ships
+    // `Qwen4-35B-A3B-PaoAI-PLE-Q8_0.gguf` beside `Qwen4-35B-A3B-STRIX-Q4-1.0.gguf`, and the packager means the table
+    // to be named with --ple, never guessed: the quant is the user's choice (IQ4_NL is half the size of Q8_0).
+    if (fs::path(model).filename().string().find("-PLE-") != std::string::npos) return plan;
+    // A split puts the table in SOME shard, and llama.cpp loads every shard from the -m name: when a sibling shard
+    // holds it, nothing is missing and nothing may be attached (a same-stem table would add a second one).
+    {
+        const std::string model_name = fs::path(model).filename().string();
+        std::error_code sec;
+        for (const auto& entry : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, sec)) {
+            if (sec) break;
+            if (!entry.is_regular_file()) continue;
+            const std::string name = entry.path().filename().string();
+            if (entry.path().extension() != ".gguf" || name == model_name) continue;
+            if (!same_split(name, model_name)) continue;
+            if (!holds_ple_table(entry.path().string())) continue;
+            plan.note = "the per-layer table is in " + name + ", a shard of this model: nothing to attach";
+            return plan;
+        }
+    }
     // A shared directory holds other people's files: only a `*-PLE-*` whose name stem matches the model's is this
     // model's table. `Qwen3.8-Flash-Next-PLE-Q8_0.gguf` beside `Qwen3.8-Flash-Next-UD-Q4_K_XL-Q4_0.gguf` shares
     // the prefix up to the quant, so the stem is the model name up to its first quant-ish tail.

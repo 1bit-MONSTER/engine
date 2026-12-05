@@ -25,6 +25,9 @@
 // projector where an engram table belongs.
 #include "ple_shards.h"
 
+#include "gguf_meta.h"
+#include "ple_test_gguf_writer.h"
+
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -177,6 +180,56 @@ int main() {
         const onebit::PleShardPlan p =
             onebit::ple_plan((dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-Q4_0.gguf").string(), {}, dir.string(), true);
         check("a stranger's -PLE- file beside the model is not attached", p.attach.empty());
+    }
+    fs::remove_all(root);
+    // ---- a table inside another shard of the same split: nothing to attach (engine#3852 review) ------
+    {
+        const fs::path dir = root / "ud";
+        fs::create_directories(dir);
+        // unsloth's UD bundle: the table sits in shard 4 of 4 and llama.cpp loads all four from -m
+        pleg::write_gguf((dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf").string(), "qwen3.8",
+                         {"token_embd.weight", "blk.0.attn_q.weight"});
+        pleg::write_gguf((dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf").string(), "qwen3.8",
+                         {"per_layer_token_embd.weight"});
+        const onebit::PleShardPlan p = onebit::ple_plan(
+            (dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf").string(), {}, dir.string(), true);
+        check("a table in another shard of the split is not attached again", p.attach.empty() && p.argv().empty());
+        check("and the note says which shard holds it", p.note.find("-00004-of-00004.gguf") != std::string::npos);
+    }
+    // ---- a same-stem -PLE- file beside a split that already holds the table: still nothing -----------
+    {
+        const fs::path dir = root / "ud2";
+        fs::create_directories(dir);
+        pleg::write_gguf((dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf").string(), "qwen3.8",
+                         {"token_embd.weight"});
+        pleg::write_gguf((dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf").string(), "qwen3.8",
+                         {"per_layer_token_embd.weight"});
+        touch(dir / "Qwen3.8-Flash-Next-PLE-Q8_0.gguf");
+        const onebit::PleShardPlan p = onebit::ple_plan(
+            (dir / "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf").string(), {}, dir.string(), true);
+        check("a table in a shard wins over a same-stem -PLE- sibling (never two tables)", p.attach.empty());
+    }
+    // ---- the PaoAI pair: different stems, so the packager's table is named, not guessed ----------------
+    {
+        const fs::path dir = root / "paoaipair";
+        fs::create_directories(dir);
+        pleg::write_gguf((dir / "Qwen4-35B-A3B-STRIX-Q4-1.0.gguf").string(), "qwen4", {"token_embd.weight"});
+        touch(dir / "Qwen4-35B-A3B-PaoAI-PLE-Q8_0.gguf");
+        touch(dir / "Qwen4-35B-A3B-PaoAI-PLE-IQ4_NL.gguf");
+        const std::string model = (dir / "Qwen4-35B-A3B-STRIX-Q4-1.0.gguf").string();
+        const onebit::PleShardPlan guess = onebit::ple_plan(model, {}, dir.string(), true);
+        check("the PaoAI pair is never auto-attached: the quant is the user's choice", guess.attach.empty());
+        const onebit::PleShardPlan named = onebit::ple_plan(model, {(dir / "Qwen4-35B-A3B-PaoAI-PLE-IQ4_NL.gguf").string()}, dir.string(), true);
+        check("and an explicit --ple names it, even the half-size IQ4_NL over Q8_0",
+              named.attach.size() == 1 && fs::path(named.attach[0]).filename() == "Qwen4-35B-A3B-PaoAI-PLE-IQ4_NL.gguf");
+    }
+    // ---- the arch prefix is what a file writes, and the check must ask for exactly one name ----------
+    {
+        const fs::path dir = root / "arch";
+        fs::create_directories(dir);
+        pleg::write_gguf((dir / "Qwen4-35B-A3B-PLE-Q8_0.gguf").string(), "qwen4", {"per_layer_token_embd.weight"});
+        check("gguf_needs_ple_table sees the table in a file that carries it",
+              !onebit::gguf_needs_ple_table((dir / "Qwen4-35B-A3B-PLE-Q8_0.gguf").string()));
     }
     fs::remove_all(root);
     std::printf("%s\n", failures == 0 ? "ple_shards_test: ok" : "ple_shards_test: FAILED");

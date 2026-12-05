@@ -1479,6 +1479,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
     std::string& set_model = l.set_model;
     if (o.ssd_streaming_removed) throw std::runtime_error("--ssd-streaming was removed with --device ds4 (2026-11-02)");
     if (o.npu_streams != 1 && device != "npu") throw std::runtime_error("--npu-streams works with --device npu");
+    // engine#3852 review: only the hrx and cpu routes spawn llama-server, the one child that takes --ple.
+    // Saying so here (rather than only in the launch arm below) means the npu and hybrid routes refuse by name
+    // instead of dropping the flag on the floor.
+    if (!o.ple.empty() && device != "hrx" && device != "cpu")
+        throw std::runtime_error("--ple/--shard: only the hrx and cpu routes load llama-server; " + device +
+                                 " takes its model from its own pack, so name the table inside the pack instead");
     if (o.npu_streams < 1 || o.npu_streams > 16)  // 16 = the device's hwctx limit (app/npu_device_lock.h)
         throw std::runtime_error("--npu-streams takes 1..16 (the device's hwctx limit), not " + std::to_string(o.npu_streams));
     if (device == "hybrid") {
@@ -1494,6 +1500,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #else
         Options one = o;
         one.parallel = 1;
+        one.ple.clear();     // refused above for the hybrid device; never forwarded through the recursion
         one.no_mtp = true;   // the slot's KV comes from the provider; the GGUF's own MTP head would draft over it unverified
         Launch l = launch_for(one, auto_gguf_device(o), child_port);
         char dir[] = "/tmp/1bit-hybrid-XXXXXX";

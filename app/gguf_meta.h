@@ -131,43 +131,50 @@ inline bool gguf_skip_to_tensors(const std::string& path, std::ifstream& f, uint
     return true;
 }
 
-// True when every name in `wanted` occurs in some tensor name of the file (a substring match, so
-// "nextn.eh_proj" finds "blk.24.nextn.eh_proj.weight"). An empty list is true. Reads the header and
-// the tensor directory only - never a tensor's bytes - and stops as soon as every name was seen.
-// `ok` is set false when the directory could not be read to the end: a caller that is deciding
-// whether a model HAS a tensor must not read that as "it does not have it" (engine#3792 review).
-inline bool gguf_tensor_names_include(std::ifstream& f, uint64_t n_tensors, const std::vector<std::string>& wanted,
-                                      bool* ok) {
+// Marks, in `seen`, every name in `wanted` that occurs in some tensor name of a directory already
+// positioned at its first entry (a substring match, so "nextn.eh_proj" finds
+// "blk.24.nextn.eh_proj.weight"). `seen` is carried in from the caller and keeps what an earlier
+// call found: gguf-split cuts at tensor boundaries by SIZE, not by block, so the three tensors of one
+// MTP block can straddle two shards and only the union across shards is evidence (review 7438717415).
+// `ok` is set false when the directory could not be read to the end - a caller deciding whether a
+// model HAS a tensor must not read that as "it does not have it" (engine#3792 review).
+inline void gguf_tensor_names_seen(std::ifstream& f, uint64_t n_tensors, const std::vector<std::string>& wanted,
+                                   std::vector<char>& seen, bool* ok) {
     if (ok) *ok = true;
-    if (wanted.empty()) return true;
+    if (seen.size() != wanted.size()) seen.assign(wanted.size(), 0);
     auto rd = [&](void* p, size_t n) { return static_cast<bool>(f.read(static_cast<char*>(p), n)); };
-    std::vector<bool> seen(wanted.size(), false);
-    size_t left = wanted.size();
+    size_t left = 0;
+    for (size_t w = 0; w < wanted.size(); ++w) left += !seen[w];
     for (uint64_t i = 0; i < n_tensors && left > 0; ++i) {
         // tensor_info: name, n_dims, dims[n_dims], type, offset
         uint64_t len = 0;
-        if (!rd(&len, 8) || len > (1u << 20)) { if (ok) *ok = false; return false; }
+        if (!rd(&len, 8) || len > (1u << 20)) { if (ok) *ok = false; return; }
         std::string name(len, '\0');
-        if (!rd(name.data(), len)) { if (ok) *ok = false; return false; }
+        if (!rd(name.data(), len)) { if (ok) *ok = false; return; }
         uint32_t n_dims = 0;
-        if (!rd(&n_dims, 4) || n_dims > 8) { if (ok) *ok = false; return false; }  // a GGUF tensor has at most 8 dims
+        if (!rd(&n_dims, 4) || n_dims > 8) { if (ok) *ok = false; return; }  // a GGUF tensor has at most 8 dims
         f.ignore(static_cast<std::streamsize>(8 * n_dims + 4 + 8));
-        if (!f) { if (ok) *ok = false; return false; }
+        if (!f) { if (ok) *ok = false; return; }
         for (size_t w = 0; w < wanted.size(); ++w)
             if (!seen[w] && name.find(wanted[w]) != std::string::npos) {
-                seen[w] = true;
+                seen[w] = 1;
                 --left;
             }
     }
-    return left == 0;
 }
 
+// True when every name in `wanted` occurs in some tensor name of this one file. An empty list is
+// true. Reads the header and the tensor directory only - never a tensor's bytes.
 inline bool gguf_has_tensors(const std::string& path, const std::vector<std::string>& wanted) {
     if (wanted.empty()) return true;
     std::ifstream f;
     uint64_t n_tensors = 0;
     if (!gguf_skip_to_tensors(path, f, n_tensors)) return false;
-    return gguf_tensor_names_include(f, n_tensors, wanted, nullptr);
+    std::vector<char> seen(wanted.size(), 0);
+    gguf_tensor_names_seen(f, n_tensors, wanted, seen, nullptr);
+    for (char c : seen)
+        if (!c) return false;
+    return true;
 }
 
 // The shards of a split GGUF, or the path alone when the name does not say it is one. A split is
@@ -342,15 +349,20 @@ enum class MtpBlock { present, absent, unknown };
 
 inline MtpBlock gguf_mtp_block(const std::string& path) {
     const auto shards = gguf_shards(path);
+    const auto& wanted = gguf_mtp_block_tensors();
+    std::vector<char> seen(wanted.size(), 0);   // carried across shards: the block can straddle them
     bool unknown = false;
     for (const auto& shard : shards) {
         std::ifstream f;
         uint64_t n_tensors = 0;
         if (!gguf_skip_to_tensors(shard, f, n_tensors)) { unknown = true; continue; }
         bool ok = true;
-        if (gguf_tensor_names_include(f, n_tensors, gguf_mtp_block_tensors(), &ok)) return MtpBlock::present;
+        gguf_tensor_names_seen(f, n_tensors, wanted, seen, &ok);
         if (!ok) unknown = true;
     }
+    bool all = true;
+    for (char c : seen) all = all && c;
+    if (all) return MtpBlock::present;
     // a file that says it is split but whose shard names could not be derived: only one was read, so
     // the block cannot be ruled out
     if (shards.size() == 1 && gguf_int(path, "split.count") > 1) return MtpBlock::unknown;

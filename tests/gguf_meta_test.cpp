@@ -218,6 +218,23 @@ int main() {
     expect("a split searched in full with no block is absent",
            onebit::gguf_mtp_block((dir / "none-00001-of-00002.gguf").string()) == MtpBlock::absent);
 
+    // A block that STRADDLES shards: gguf-split cuts at tensor boundaries by size, not by block, so one
+    // shard can hold eh_proj and the next the two norms. Only the union across shards is evidence
+    // (review 7438717415).
+    Gguf strad1 = claims;
+    strad1.kv_u32("split.count", 2);
+    strad1.tensor("blk.46.nextn.eh_proj.weight");
+    const std::string strad1_path = strad1.write((dir / "strad-00001-of-00002.gguf").string());
+    Gguf strad2 = claims;
+    strad2.kv_u32("split.count", 2);
+    strad2.tensor("blk.46.nextn.enorm.weight");
+    strad2.tensor("blk.46.nextn.hnorm.weight");
+    const std::string strad2_path = strad2.write((dir / "strad-00002-of-00002.gguf").string());
+    expect("a block split across two shards is present", onebit::gguf_mtp_block(strad1_path) == MtpBlock::present);
+    expect("  asked through shard 2 too", onebit::gguf_mtp_block(strad2_path) == MtpBlock::present);
+    expect("  while shard 2 on its own does not carry eh_proj",
+           !onebit::gguf_has_tensors(strad2_path, {"nextn.eh_proj"}));
+
     std::filesystem::remove_all(dir);
     return failures ? 1 : 0;
 }

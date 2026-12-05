@@ -1588,6 +1588,29 @@ efi_pstore_verdict() {
     fi
 }
 
+# container_runtime_verdict <root> (owner, 5 Dec: no container runtime in the image): 1bit OS ships no podman, docker,
+# containerd or other OCI runtime, and no socket of one. Lemonade's container backends (gufo, halobox, nathanw) stay
+# uninstallable on the appliance; Gufo's models come to the engine through the model-compatibility work instead.
+# FAIL names every binary or socket found under <root> ("/" on the box); PASS when there is none.
+container_runtime_verdict() {
+    _cr=${1:-/}; _crf=''
+    for _d in usr/bin usr/sbin bin sbin usr/local/bin usr/local/sbin usr/libexec/podman opt/bin; do
+        for _n in podman docker dockerd containerd containerd-shim containerd-shim-runc-v2 ctr nerdctl runc crun \
+                  buildah skopeo conmon lxc-start lxd incus; do
+            [ -e "$_cr/$_d/$_n" ] || [ -L "$_cr/$_d/$_n" ] && _crf="$_crf /$_d/$_n"
+        done
+    done
+    for _s in "$_cr"/run/docker.sock "$_cr"/var/run/docker.sock "$_cr"/run/podman/podman.sock \
+              "$_cr"/run/containerd/containerd.sock "$_cr"/run/user/*/podman/podman.sock "$_cr"/run/user/*/docker.sock; do
+        [ -e "$_s" ] || [ -L "$_s" ] && _crf="$_crf ${_s#"$_cr"}"
+    done
+    if [ -n "$_crf" ]; then
+        printf 'FAIL a container runtime is in the image:%s - the owner ruled none (5 Dec)' "$_crf"
+    else
+        printf 'PASS no podman/docker/containerd/runc/crun binary and no container socket in the image'
+    fi
+}
+
 # lockup_reboot_verdict <kernel.panic> <kernel.hardlockup_panic> [kernel.nmi_watchdog] (owner, 5 Dec, D4): a hard
 # lockup must panic (so efi_pstore keeps its record, the efi-pstore row) AND the panic must reboot the box, not hold it
 # until someone power-cycles it. kernel.panic is the reboot delay in seconds: 0 = wait forever (FAIL), > 0 = reboot after
@@ -2011,6 +2034,18 @@ if [ "${1:-}" = --self-test ]; then
     check 'FAIL kernel.nmi_watchdog = 2, not 1'   "$(lockup_reboot_verdict 10 1 2)"       # not a flag
     check PASS "$(lockup_reboot_verdict 10 1 1)"                                          # both armed
     check PASS "$(lockup_reboot_verdict 10 1)"                                            # not checked: previous meaning kept
+    _crt=$(mktemp -d); mkdir -p "$_crt/usr/bin" "$_crt/run/user/1000/podman" "$_crt/run/containerd"
+    check PASS "$(container_runtime_verdict "$_crt")"                                       # none
+    : > "$_crt/usr/bin/podman"; check FAIL "$(container_runtime_verdict "$_crt")"           # podman binary
+    rm -f "$_crt/usr/bin/podman"; ln -s /nowhere "$_crt/usr/bin/runc"
+    check FAIL "$(container_runtime_verdict "$_crt")"                                       # a dangling runc link counts
+    rm -f "$_crt/usr/bin/runc"; : > "$_crt/run/user/1000/podman/podman.sock"
+    check FAIL "$(container_runtime_verdict "$_crt")"                                       # a rootless podman socket
+    rm -f "$_crt/run/user/1000/podman/podman.sock"; : > "$_crt/run/containerd/containerd.sock"
+    check FAIL "$(container_runtime_verdict "$_crt")"                                       # containerd socket
+    rm -f "$_crt/run/containerd/containerd.sock"; : > "$_crt/usr/bin/runcon"
+    check PASS "$(container_runtime_verdict "$_crt")"                                       # runcon is not runc
+    rm -rf "$_crt"
     check FAIL "$(privileged_groups_verdict "$_pg/g2" "$_pg/p")"                    # Puppy's base: spot in disk
     printf 'root:x:0:0::/root:/bin/sh\neve:x:600:15::/home/eve:/bin/sh\n' > "$_pg/p2"
     check FAIL "$(privileged_groups_verdict "$_pg/g" "$_pg/p2")"                    # kmem as a primary group
@@ -4463,6 +4498,8 @@ case "$LR" in
     PASS*) pass lockup-reboot "${LR#PASS }" ;;
     *)     fail lockup-reboot "${LR#FAIL }" ;;
 esac
+CR=$(container_runtime_verdict /)
+case "$CR" in PASS*) pass no-container-runtime "${CR#PASS }" ;; *) fail no-container-runtime "${CR#FAIL }" ;; esac
 LP=$(lemonade_port_verdict "$(iptables -S INPUT 2> /dev/null)")
 case "$LP" in
     PASS*) pass lemonade-port "${LP#PASS }" ;;

@@ -38,13 +38,17 @@ A rebuild keeps `gate` from the previous file only while repo AND revision are u
 
 Loadable (`--build` keeps it) when all hold:
   - it is a Loom package (model.json + at least one program/*.loom + model.json.lock with a sha256 for every file);
-  - its llm_config.json pins hrx-loom at the version config/loom.config pins (`version=`), or, unpinned, the card
-    records a measurement on that version;
+  - its llm_config.json pins an hrx-loom version the config/loom.config pin loads (LOADS), or, unpinned, the card
+    records a measurement on one;
   - it targets gfx1151 (Strix Halo): `strix-halo` in the card's devices, or the repo is tagged `strix-halo`;
-  - its checkpoint origin is a Hugging Face repo pinned at a 40-hex revision.
+  - its checkpoint origin is a Hugging Face repo pinned at a 40-hex revision, and so is its drafter, if it has one.
 Licences: `licence.card` is the package repo's licence (the Loom programs), `licence.weights` the model's (from the
 card's info.json, else the checkpoint repo is unknown). A licence outside PERMISSIVE marks the entry `licence.flag`;
-flagged entries are listed but must not be routed without an owner decision (--check enforces it).
+flagged entries are never a default route: --check refuses a flagged entry at gate-pass, and a route to a flagged
+card, without `licence.owner_ack`. Owner 12-05: every entry, flagged or not, is servable behind the user's explicit
+opt-in (`1bit serve --allow-untested`), after the user accepts each distinct non-permissive licence once
+(`1bit models accept-licence`). `licence.link` is where the weights licence is stated, `licence.noncommercial` marks
+non-commercial terms, and a missing weights licence is shown as "licence not stated by the publisher".
 
 Usage:
   loom_community.py --fetch DIR [--owners a,b] [--tags loom-serve,hrx-loom]
@@ -227,9 +231,31 @@ def checkpoint_of(mj, lock):
         if req.get("kind", "hf") != "hf":
             continue
         f = by_origin[o]
-        return {"repo": req.get("repository"), "revision": rev, "file": path,
+        return {"origin": name, "repo": req.get("repository"), "revision": rev, "file": path,
                 "sha256": f.get("sha256"), "size": f.get("size")}
     return None
+
+
+def origin_pin(lock, name):
+    """Every lock file of origin `name` pinned: {repo, revision, file, sha256, size}, or None when the lock does not pin it."""
+    org = ((lock or {}).get("origins") or {}).get(name) or {}
+    req = org.get("requested") or {}
+    rev = (org.get("resolved") or {}).get("revision") or req.get("revision")
+    files = [f for f in (lock or {}).get("files") or [] if str(f.get("origin", "")).startswith("@" + name + "/")]
+    if req.get("kind", "hf") != "hf" or not files or not SHA40.match(str(rev or "")):
+        return None
+    f = files[0]
+    return {"repo": req.get("repository"), "revision": rev, "file": f["origin"].split("/", 1)[1],
+            "sha256": f.get("sha256"), "size": f.get("size")}
+
+
+NONCOMMERCIAL = re.compile(r"(-nc\b|-nc-|noncommercial|non-commercial|research|polyform-strict|polyform-noncommercial|"
+                           r"\bmrl\b|creativeml)", re.I)
+
+
+def noncommercial(lic):
+    """Terms that forbid commercial use: CC-BY-NC*, research-only licences, PolyForm Strict/Noncommercial, Mistral MRL."""
+    return bool(lic) and bool(NONCOMMERCIAL.search(lic))
 
 
 def quant_of(name):
@@ -302,6 +328,11 @@ def classify(m, meta, sdk, checkpoints=None):
     ck = checkpoint_of(mj, lock)
     if not ck or not ck["repo"] or not SHA40.match(str(ck["revision"] or "")) or not isinstance(ck["size"], int):
         return None, "checkpoint not pinned (hf repo + commit + size)"
+    drafter = None
+    if "drafter" in (mj.get("origins") or {}):
+        drafter = origin_pin(lock, "drafter")
+        if not drafter or not drafter["repo"]:
+            return None, "drafter not pinned (hf repo + commit + sha256 in the lock)"
     presets = sorted((mj.get("presets") or {}).keys())
     card_lic = norm_licence(m.get("cardData"))
     w_lic = ((info or {}).get("card") or {}).get("license")
@@ -319,7 +350,9 @@ def classify(m, meta, sdk, checkpoints=None):
         "model": (mj.get("model") or {}).get("id"),
         "checkpoint": ck,
         "quant": quant_of(ck["file"]),
-        "drafter": (((mj.get("origins") or {}).get("drafter") or {}).get("repository")),
+        "drafter": drafter,
+        # every file the package's lock pins, [origin, sha256, size]: serve verifies a fetched card against these
+        "lock": [[f.get("origin"), f.get("sha256"), f.get("size")] for f in files],
         "bytes": sum(int(f.get("size") or 0) for f in files),
         "preset": "chat" if "chat" in presets else (presets[0] if presets else None),
         "presets": presets,
@@ -328,6 +361,13 @@ def classify(m, meta, sdk, checkpoints=None):
         "evidence": card_evidence(info),
         "gate": {"status": "untested", "link": None},
     }
+    e["licence"]["link"] = f"https://huggingface.co/{ck['repo']}/blob/{ck['revision']}/README.md"
+    e["licence"]["noncommercial"] = noncommercial(w_lic) or noncommercial(card_lic)
+    if not w_lic:
+        e["licence"]["weights_note"] = "licence not stated by the publisher"
+    gated = ((checkpoints or {}).get(f"{ck['repo']}@{ck['revision']}") or {}).get("gated")
+    if gated:
+        ck["gated"] = gated  # the weights need the user's own HF login; 1bit never proxies or mirrors them
     if flag:
         e["licence"]["flag"] = "; ".join(f"{k} licence {v or 'missing'} is not in PERMISSIVE" for k, v in flag)
     return e, None
@@ -449,6 +489,17 @@ def check(doc, routes_doc):
             errs.append(w + ": checkpoint sha256/size not pinned")
         if not SHA40.match(str(ck.get("revision"))):
             errs.append(w + ": checkpoint revision is not a 40-hex commit")
+        dr = e.get("drafter")
+        if dr is not None and (not SHA40.match(str(dr.get("revision"))) or not SHA64.match(str(dr.get("sha256")))
+                               or not isinstance(dr.get("size"), int) or not dr.get("repo")):
+            errs.append(w + ": drafter not pinned by commit + sha256 + size")
+        lk = e.get("lock")
+        if not isinstance(lk, list) or not lk or any(
+                not (isinstance(x, list) and len(x) == 3 and isinstance(x[0], str) and SHA64.match(str(x[1]))
+                     and isinstance(x[2], int)) for x in lk):
+            errs.append(w + ": lock must list [origin, sha256, size] for every file")
+        elif ck.get("origin") and ["@%s/%s" % (ck["origin"], ck.get("file")), ck.get("sha256"), ck.get("size")] not in lk:
+            errs.append(w + ": the checkpoint is not in its own lock")
         if e.get("sdk") not in (doc.get("loads") or [doc.get("sdk")]):
             errs.append(w + f": card sdk {e.get('sdk')} is not one the pinned {doc.get('sdk')} loads")
         if not e.get("preset"):
@@ -463,13 +514,15 @@ def check(doc, routes_doc):
         if bad and not lic.get("flag"):
             errs.append(w + f": licence {bad} not permissive and not flagged")
         if lic.get("flag") and g.get("status") == "gate-pass" and not lic.get("owner_ack"):
-            errs.append(w + ": a flagged licence needs licence.owner_ack before it routes")
+            errs.append(w + ": a flagged licence needs licence.owner_ack before it is gate-pass")
     # A route whose card is a community package must point at an entry that passed the gate.
     by_name = {e["id"].split("/")[1]: e for e in doc.get("entries") or []}
     for r in (routes_doc or {}).get("routes") or []:
         e = by_name.get(os.path.basename(str(r.get("card") or "").rstrip("/")))
         if e and e["gate"]["status"] == "gate-fail":
             errs.append(f"route {r.get('id')}: card {e['id']} is recorded gate-fail")
+        if e and (e.get("licence") or {}).get("flag") and not e["licence"].get("owner_ack"):
+            errs.append(f"route {r.get('id')}: card {e['id']} has a flagged licence and no licence.owner_ack")
     return errs
 
 
@@ -540,6 +593,23 @@ def self_test():
     ok(i2["loom-fun/x7-loom"]["licence"]["weights"] == "apache-2.0", "weights licence from the checkpoint repo")
     ok(check(doc2, routes) == [], "mixed doc passes --check")
     ok(json.loads(dumps(doc2)) == doc2, "one-entry-per-line writer round-trips")
+    # drafters are pinned by commit + sha256 from the lock; a drafter the lock does not pin excludes the package
+    m8, meta8 = pkg(8)
+    meta8["model.json"]["origins"]["drafter"] = {"kind": "hf", "repository": "d/D-GGUF", "revision": "f" * 40}
+    meta8["model.json.lock"]["files"].append({"origin": "@drafter/D-Q8_0.gguf", "sha256": "e" * 64, "size": 9})
+    meta8["model.json.lock"]["origins"]["drafter"] = {"requested": {"kind": "hf", "repository": "d/D-GGUF",
+                                                                    "revision": "f" * 40}}
+    m9, meta9 = pkg(9)
+    meta9["model.json"]["origins"]["drafter"] = {"kind": "hf", "repository": "d/D-GGUF", "revision": "f" * 40}
+    doc3 = build([m8, m9], {m8["id"]: meta8, m9["id"]: meta9}, sdk, routes, None)
+    i3 = {e["id"]: e for e in doc3["entries"]}
+    ok(i3.get("loom-fun/x8-loom", {}).get("drafter") == {"repo": "d/D-GGUF", "revision": "f" * 40, "file": "D-Q8_0.gguf",
+                                                       "sha256": "e" * 64, "size": 9}, "drafter pinned by commit + sha256")
+    ok(dict(doc3["excluded"]).get("loom-fun/x9-loom", "").startswith("drafter not pinned"), "unpinned drafter excluded")
+    ok(len(i3["loom-fun/x8-loom"]["lock"]) == 2 and check(doc3, routes) == [], "every lock file recorded, doc checks")
+    bad = json.loads(json.dumps(doc3))
+    bad["entries"][0]["drafter"]["revision"] = "main"
+    ok(any("drafter not pinned" in x for x in check(bad, routes)), "--check refuses an unpinned drafter")
     # gate memory: kept at the same revision, reset on a new one
     ids["loom-fun/x5-loom"]["gate"] = {"status": "gate-fail", "link": "https://example/2"}
     again = build(listing, metas, sdk, routes, doc)
@@ -554,7 +624,17 @@ def self_test():
     ok(any("needs its link" in x for x in check(bad, routes)), "gate result without link refused")
     bad = json.loads(json.dumps(doc))
     [e for e in bad["entries"] if e["id"] == "loom-fun/x5-loom"][0]["gate"] = {"status": "gate-pass", "link": "u"}
-    ok(any("owner_ack" in x for x in check(bad, routes)), "flagged licence cannot route without owner_ack")
+    ok(any("owner_ack" in x for x in check(bad, routes)), "a flagged licence cannot be gate-pass without owner_ack")
+    bad = json.loads(json.dumps(doc))
+    [e for e in bad["entries"] if e["id"] == "loom-fun/x1-loom"][0]["licence"]["flag"] = "weights licence x"
+    ok(any("route r1" in x and "flagged" in x for x in check(bad, routes)), "a route to a flagged card is refused")
+    [e for e in bad["entries"] if e["id"] == "loom-fun/x1-loom"][0]["licence"]["owner_ack"] = "owner 12-05, engine#3840"
+    ok(not any("route r1" in x for x in check(bad, routes)), "owner_ack lets a flagged card route")
+    nc = [e for e in doc["entries"] if e["id"] == "loom-fun/x5-loom"][0]["licence"]
+    ok(nc["link"] == "https://huggingface.co/o/x5-GGUF/blob/" + "c" * 40 + "/README.md" and nc["noncommercial"] is False,
+       "licence link at the pinned checkpoint commit")
+    ok(noncommercial("cc-by-nc-4.0") and noncommercial("other:qwen-research") and noncommercial("other:polyform-strict-1-0-0")
+       and not noncommercial("apache-2.0") and not noncommercial("other:lfm1.0"), "non-commercial licences recognised")
     bad = json.loads(json.dumps(doc))
     bad["entries"][0]["gate"] = {"status": "gate-fail", "link": "u"}
     ok(any("recorded gate-fail" in x for x in check(bad, routes)), "route to a gate-fail card refused")

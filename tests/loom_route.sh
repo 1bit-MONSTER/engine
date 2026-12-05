@@ -187,6 +187,107 @@ echo '{"routes": [{"id": "x", "card": "q", "match": {"model": ["plain"]}}]}' >"$
 out=$("$bin" serve -m "$scratch/plain.gguf" --port 0 --loom-routes "$scratch/bad.json" "${loom[@]}" 2>&1); rc=$?
 check "a malformed table stops serve with the reason (rc $rc)" '[ "$rc" != 0 ] && [[ "$out" == *"\"gate\" is required"* ]]'
 
+# --- engine#3840: untested community cards, only behind --allow-untested ---------------------------------
+python3 - "$scratch" <<'PY'
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = [s("general.architecture") + struct.pack("<I", 8) + s("llama"), s("general.name") + struct.pack("<I", 8) + s("community")]
+open(sys.argv[1] + "/community.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv)) + b"".join(kv))
+PY
+csize=$(stat -c %s "$scratch/community.gguf")
+csha=$(sha256sum "$scratch/community.gguf" | cut -d' ' -f1)
+tsha=$(printf 'tokenizer-bytes' | sha256sum | cut -d' ' -f1)
+rev=0123456789abcdef0123456789abcdef01234567
+registry() {  # <file> <weights licence or ""> <noncommercial true|false>
+    python3 - "$@" "$csha" "$csize" "$tsha" "$rev" <<'PY'
+import json, sys
+out, lic, nc, csha, csize, tsha, rev = sys.argv[1:]
+e = {"id": "own/Community-loom", "revision": rev, "preset": "chat", "sdk": "0.2.0",
+     "gate": {"status": "untested", "link": None},
+     "checkpoint": {"origin": "checkpoint", "repo": "own/Community-GGUF", "revision": "b" * 40, "file": "community.gguf",
+                    "sha256": csha, "size": int(csize)},
+     "lock": [["@checkpoint/community.gguf", csha, int(csize)], ["tokenizer.json", tsha, 15]],
+     "licence": {"card": "mit", "weights": lic or None, "link": "https://huggingface.co/own/Community-GGUF/blob/b/README.md",
+                 "noncommercial": nc == "true"}, "bytes": int(csize)}
+if lic != "apache-2.0":
+    e["licence"]["flag"] = "weights licence not permissive"
+json.dump({"sdk": "0.3.0", "loads": ["0.2.0", "0.3.0"], "entries": [e], "excluded": []}, open(out, "w"))
+PY
+}
+registry "$scratch/reg.json" apache-2.0 false
+registry "$scratch/reg-nc.json" cc-by-nc-4.0 true
+export ONEBIT_LOOM_FETCH="$here/fake_loom_fetch.py" FAKE_LOOM_FETCH_LOG="$scratch/fetch.log" ONEBIT_LOOM_SHA_CACHE=
+export ONEBIT_LICENCE_STORE="$scratch/licences.json"
+unset ONEBIT_LOOM_ALLOW_UNTESTED
+comm=(--loom-serve "$here/fake_loom_serve.py" --llama-server "$here/fake_backend.py" --loom-cards "$scratch/ccards")
+if start "$scratch/c-default.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" "${comm[@]}"; then
+    check "without the opt-in an untested card is never the route" '! grep -q "on loom" "$scratch/c-default.log" && [ ! -e "$scratch/fetch.log" ]'
+    check "and serve says one line about it, without hashing" \
+        'grep -q "1 untested community Loom card(s) have the size of .*own/Community-loom.*--allow-untested=own/Community-loom" "$scratch/c-default.log" && ! grep -q "sha256 of" "$scratch/c-default.log"'
+    stop
+fi
+if start "$scratch/c-other.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested=other/x "${comm[@]}"; then
+    check "--allow-untested=ID for another entry keeps the llama.cpp route" \
+        'grep -q "community:own/Community-loom@0123456789ab (UNTESTED) matches .*not named by --allow-untested" "$scratch/c-other.log" && ! grep -q "on loom" "$scratch/c-other.log"'
+    stop
+fi
+FAKE_LOOM_FETCH_TAMPER=1 "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}" \
+    --print-backend >"$scratch/c-tamper.log" 2>&1
+check "a fetched card that does not match the registry's lock is refused and not installed" \
+    'grep -q "does not match the registry.s lock: tokenizer.json: .* is not 15 bytes" "$scratch/c-tamper.log" && [ -z "$(ls "$scratch/ccards/community" 2>/dev/null | grep -v "^\.origin$")" ]'
+FAKE_LOOM_FETCH_FAIL=1 "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}" \
+    --print-backend >"$scratch/c-fail.log" 2>&1
+check "a failed fetch names the user's own HF login, and falls back" \
+    'grep -q "loom-fetch failed (rc 3); a gated companion repository needs your own HF login" "$scratch/c-fail.log" && ! grep -q "on loom" "$scratch/c-fail.log"'
+: >"$scratch/fetch.log"
+if start "$scratch/c-on.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}"; then
+    check "--allow-untested serves the untested card on loom" 'grep -q "community on loom" "$scratch/c-on.log"'
+    check "and the log says UNTESTED, not gated" 'grep -q "loom route community:own/Community-loom@0123456789ab is UNTESTED" "$scratch/c-on.log"'
+    check "the card was fetched once, at its pinned commit, with the checkpoint from the user's file" \
+        '[ "$(wc -l <"$scratch/fetch.log")" = 1 ] && grep -q "huggingface:own/Community-loom:chat@$rev .*--origin=checkpoint=$scratch/ccards/community/.origin/" "$scratch/fetch.log"'
+    models=$(curl -s "$api/v1/models")
+    check "/v1/models labels it untested, with its licence ($models)" \
+        'python3 -c "import json,sys; m=json.loads(sys.argv[1])[\"data\"][0][\"loom\"]; sys.exit(not (m[\"route\"]==\"untested\" and m[\"card\"]==\"own/Community-loom\" and m[\"licence\"][\"weights\"]==\"apache-2.0\"))" "$models"'
+    check "/props too" '[[ "$(curl -s "$api/props")" == *"\"route\":\"untested\""* ]]'
+    check "and it answers" '[[ "$(chat "{\"messages\": [{\"role\": \"user\", \"content\": \"hi\"}]}")" == *Paris* ]]'
+    stop
+fi
+if start "$scratch/c-again.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested=own/Community-loom "${comm[@]}"; then
+    check "a second start reuses the verified card (no second fetch), with the per-model opt-in" \
+        'grep -q "community on loom" "$scratch/c-again.log" && [ "$(wc -l <"$scratch/fetch.log")" = 1 ]'
+    stop
+fi
+printf 'tokenizer-bytes-edited' >"$(ls -d "$scratch"/ccards/community/own__Community-loom@*)/tokenizer.json"
+"$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}" --print-backend \
+    >"$scratch/c-edited.log" 2>&1
+check "an installed card edited afterwards is refused" 'grep -q "the installed card at .* does not match the registry.s lock" "$scratch/c-edited.log"'
+rm -rf "$scratch/ccards"
+: >"$scratch/fetch.log"
+"$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-nc.json" --allow-untested "${comm[@]}" --print-backend \
+    >"$scratch/c-nc.log" 2>&1
+check "a non-commercial licence is shown by name and link, with its own line" \
+    'grep -q "weights licence cc-by-nc-4.0 (https://huggingface.co/own/Community-GGUF/blob/b/README.md); non-commercial use only" "$scratch/c-nc.log" && grep -q "NON-COMMERCIAL USE ONLY" "$scratch/c-nc.log"'
+check "and until it is accepted the card is neither fetched nor served" \
+    'grep -q "is not accepted on this machine: read it, then run .1bit models accept-licence cc-by-nc-4.0. once" "$scratch/c-nc.log" && [ ! -s "$scratch/fetch.log" ]'
+out=$("$bin" models list --loom-community "$scratch/reg-nc.json" 2>&1)
+check "1bit models list shows UNTESTED, the licence and how to accept it" \
+    '[[ "$out" == *"UNTESTED  own/Community-loom@0123456789ab"* && "$out" == *"non-commercial use only  [not accepted: 1bit models accept-licence cc-by-nc-4.0]"* ]]'
+out=$("$bin" models accept-licence own/Community-loom --loom-community "$scratch/reg-nc.json" 2>&1); rc=$?
+check "accept-licence by entry shows the terms and records the licence (rc $rc)" \
+    '[ "$rc" = 0 ] && [[ "$out" == *"NON-COMMERCIAL USE ONLY"* ]] && grep -q "cc-by-nc-4.0" "$ONEBIT_LICENCE_STORE"'
+if start "$scratch/c-nc2.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg-nc.json" --allow-untested "${comm[@]}"; then
+    check "once accepted, the flagged card is servable behind the opt-in" 'grep -q "community on loom" "$scratch/c-nc2.log"'
+    stop
+fi
+out=$("$bin" models list --loom-community "$scratch/reg-nc.json" 2>&1)
+check "and listed as accepted" '[[ "$out" == *"[accepted]"* ]]'
+registry "$scratch/reg-unstated.json" "" false
+out=$("$bin" models list --loom-community "$scratch/reg-unstated.json" 2>&1)
+check "an unstated licence reads 'licence not stated by the publisher'" '[[ "$out" == *"licence: licence not stated by the publisher"* ]]'
+out=$("$bin" models accept-licence nope/nope --loom-community "$scratch/reg-nc.json" 2>&1); rc=$?
+check "accept-licence refuses a name no entry needs (rc $rc)" '[ "$rc" = 1 ]'
+unset ONEBIT_LOOM_FETCH FAKE_LOOM_FETCH_LOG ONEBIT_LOOM_SHA_CACHE ONEBIT_LICENCE_STORE
+
 # --- readiness failure --------------------------------------------------------------------------------
 t0=$(date +%s)
 FAKE_LOOM_FAIL=1 timeout 60 "$bin" serve -m "$scratch/plain.gguf" --port 0 --loom-routes "$scratch/by-name.json" "${loom[@]}" \

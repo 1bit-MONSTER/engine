@@ -172,8 +172,9 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
   `llm_config.json` pins an SDK the pinned hrx-loom is recorded to load (`LOADS` in the tool: 0.3.0 loads 0.2.0-built
   cards, as the shipped Qwen2.5-Coder, Qwen3-4B, Qwen3.5-4B and Inkling-2-Mini routes do; or, unpinned, the card
   measured on one), it targets `strix-halo`, and
-  its checkpoint is an HF repo pinned at a commit. Each entry is `source: community`, pinned at the package commit
-  and at the checkpoint's sha256 + size, with the card's recorded numbers (`evidence`, as the card states them, not
+  its checkpoint (and drafter, if any) is an HF repo pinned at a commit. Each entry is `source: community`, pinned at
+  the package commit, at the checkpoint's sha256 + size, at its drafter's commit + sha256 + size, with every file of
+  the package's lock (`lock`: origin, sha256, size), and the card's recorded numbers (`evidence`, as the card states them, not
   measured here). Everything else is listed under `excluded` with its reason. The daily census workflow runs it.
 - **Gate status.** `untested` on import; `gate-pass` when a route in the table above serves the card's checkpoint
   under the card's name, or a batch recorded a pass for that exact commit; `gate-fail` when a batch recorded a
@@ -182,14 +183,41 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
   llama.cpp reference, then one PR that adds the passing models to `config/loom-routes.json` (the route stays the
   only thing that changes serving) and writes each result into this file.
 - **Licences.** `licence.card` is the package repo's licence (the Loom programs), `licence.weights` the model's
-  (the card's `info.json`). A licence outside the permissive list is kept, flagged in `licence.flag`, and `--check`
-  refuses a flagged entry with `gate-pass` unless it carries `licence.owner_ack`. Packages that ship in a payload are
-  attributed in NOTICE like the loom-fun cards.
+  (the card's `info.json`, else the checkpoint repo's card at the pinned commit), `licence.link` where it is stated,
+  `licence.noncommercial` for non-commercial terms (CC-BY-NC, research-only, PolyForm Strict, Mistral MRL). A licence
+  outside the permissive list, or none stated, is flagged in `licence.flag`. A flagged entry is never a default
+  route: `--check` refuses it at `gate-pass`, and a route to it, without `licence.owner_ack`. Packages that ship in a
+  payload are attributed in NOTICE like the loom-fun cards.
+- **Untested cards, behind the user's opt-in** (owner, 12-05). `1bit serve --allow-untested` (every entry), or
+  `--allow-untested=ID[,ID]` (named entries, checkpoint files or served model names: a per-model setting), or
+  `ONEBIT_LOOM_ALLOW_UNTESTED`, lets serve take an `untested` entry whose checkpoint is the loaded `.gguf` (size, then
+  sha256). Without it nothing changes: the llama.cpp route, and one line when an entry has the file's size (no hash).
+  The rules, in order:
+  1. A flagged licence is shown by name and link (an unstated one as "licence not stated by the publisher"; a
+     non-commercial one with its own "NON-COMMERCIAL USE ONLY" line), and the user accepts each distinct licence
+     once on the machine: `1bit models accept-licence <licence | OWNER/REPO>`, stored in `ONEBIT_LICENCE_STORE`, else
+     `$XDG_CONFIG_HOME/1bit/accepted-licences.json`, else `~/.config/1bit/accepted-licences.json`. Until then the card
+     is neither fetched nor served.
+  2. First use fetches the card into `<cards>/community/<owner>__<name>@<rev12>` with
+     `loom-fetch huggingface:REPO:PRESET@REVISION` (`ONEBIT_LOOM_FETCH`, else beside loom-serve, else on PATH). The
+     checkpoint origin points at the user's own file, so its weights are never downloaded; companions (a drafter, a
+     projector) come through loom-fetch with the user's own Hugging Face login. A gated repository needs that login
+     (`hf auth login`); 1bit never proxies or mirrors weights.
+  3. Every file the lock names is checked against the registry's sha256 + size, after the fetch and on every start
+     (hashes cached by file identity, engine#3619). A mismatch is one line and the llama.cpp route; a fetch that does
+     not verify is not installed.
+  4. The served model is labelled: the log says `UNTESTED`, `/v1/models` carries `"loom": {"route": "untested",
+     "card", "revision", "licence": {...}}`, and `/props` the same under `loom.route` (a gated route says
+     `"route": "gated"`).
+
+  `1bit models list [--json]` shows every entry's label (`gated`, `UNTESTED`), size and weights licence, and whether
+  it is accepted here; `1bit models licences` lists the accepted ones.
 - **Fallback.** Nothing here changes a model without a route: any `.gguf`, from any repository, still loads
   through the llama.cpp/HRX route exactly as before.
 
-CI runs `tools/loom_community.py --check` (shape, pins, sdk = the pin, gate links, licence rule, no route to a
-`gate-fail` card) and `--self-test`. After an hrx-loom pin bump the check fails until the file is rebuilt for the
+CI runs `tools/loom_community.py --check` (shape, pins, sdk = the pin, drafter and lock pins, gate links, licence
+rule, no route to a `gate-fail` card) and `--self-test`; `loom_route_unit` and `tests/loom_route.sh` (with
+`tests/fake_loom_fetch.py`) cover the opt-in, the licence acceptance, the fetch and its verification. After an hrx-loom pin bump the check fails until the file is rebuilt for the
 new version.
 
 ## Card sources

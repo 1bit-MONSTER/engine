@@ -22,4 +22,7 @@ namespace onebit {
 // argv holds the options after "serve".
 int run_serve(int argc, char** argv);
 
+// argv holds the options after "models" (community Loom cards and accepted licences, engine#3840).
+int run_models(int argc, char** argv);
+
 }  // namespace onebit

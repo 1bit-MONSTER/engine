@@ -17,6 +17,8 @@
 // loom-serve's /v1/status means for readiness, and the request/reply normalisation between a llama-server
 // client and loom-serve. Header only: no server, no model, no device. tests/loom_route.sh runs `1bit serve`.
 #include "loom_route.h"
+#include "loom_community.h"
+#include "loom_community_default.h"  // generated from registry/loom-community.json
 #include "loom_routes_default.h"  // generated from config/loom-routes.json (the table serve ships)
 
 #include <fcntl.h>
@@ -805,6 +807,132 @@ int main() {
         check("an unparsable card says so", p.value("error", "").find("is not JSON") != std::string::npos);
         p = onebit::loom::loom_props((dir / "gone.json").string(), "chat", "m", "");
         check("an unreadable card says so", p.value("error", "").find("cannot read") != std::string::npos);
+        fs::remove_all(dir);
+    }
+
+    {   // engine#3840: untested community Loom cards behind the user's opt-in
+        loom::LoomCommunity shipped;
+        std::string err;
+        check("the shipped registry/loom-community.json parses (" + err + ")", shipped.parse(kDefaultLoomCommunityJson, err));
+        check("and has entries", shipped.entries.size() > 100);
+        const fs::path dir = fs::temp_directory_path() / ("loom_community_test_" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        fs::create_directories(dir / "card" / "parameter");
+        auto put = [&](const fs::path& p, const std::string& body) {
+            std::ofstream(p, std::ios::binary) << body;
+            return p.string();
+        };
+        const std::string model = put(dir / "m.gguf", "GGUF-model-bytes");
+        const std::string msha = loom::sha256_of_file(model);
+        const std::string tok = "tokenizer-bytes", drf = "drafter-bytes";
+        put(dir / "card" / "tokenizer.json", tok);
+        put(dir / "card" / "parameter" / "d.gguf", drf);
+        const std::string tsha = loom::sha256_of_file((dir / "card" / "tokenizer.json").string());
+        const std::string dsha = loom::sha256_of_file((dir / "card" / "parameter" / "d.gguf").string());
+        put(dir / "card" / "model.json", R"({"model": {"id": "Org/M"}, "variants": {"gguf": {"services": {"chat": {"parameters": {
+              "model": {"files": [{"path": "parameter/m.gguf", "origin": "@checkpoint/m.gguf"}]},
+              "draft": {"files": [{"path": "parameter/d.gguf", "origin": "@drafter/d.gguf"}]}}}}}}})");
+        auto reg = [&](const std::string& gate, const std::string& lic, bool nc, const std::string& dsha_rec) {
+            json e = {{"id", "own/M-loom"}, {"revision", std::string(40, 'a')}, {"preset", "chat"}, {"sdk", "0.2.0"},
+                      {"gate", {{"status", gate}, {"link", nullptr}}},
+                      {"checkpoint", {{"origin", "checkpoint"}, {"repo", "own/M-GGUF"}, {"revision", std::string(40, 'b')},
+                                      {"file", "m.gguf"}, {"sha256", msha}, {"size", fs::file_size(model)}}},
+                      {"lock", json::array({json::array({"@checkpoint/m.gguf", msha, fs::file_size(model)}),
+                                            json::array({"@drafter/d.gguf", dsha_rec, drf.size()}),
+                                            json::array({"tokenizer.json", tsha, tok.size()})})},
+                      {"licence", {{"card", "mit"}, {"weights", lic.empty() ? json(nullptr) : json(lic)},
+                                   {"link", "https://huggingface.co/own/M-GGUF/blob/b/README.md"}, {"noncommercial", nc}}}};
+            if (lic != "apache-2.0") e["licence"]["flag"] = "weights licence not permissive";
+            return json{{"sdk", "0.3.0"}, {"entries", json::array({e})}}.dump();
+        };
+        loom::LoomCommunity c;
+        check("an entry parses", c.parse(reg("untested", "apache-2.0", false, dsha), err) && c.entries.size() == 1);
+        int hashed = 0;
+        auto sha_of = [&](const std::string& p) { ++hashed; return loom::sha256_of_file(p); };
+        const loom::CommunityEntry* e = loom::match_community(c, model, sha_of);
+        check("the user's file matches the untested entry by size + sha256", e && e->id == "own/M-loom" && hashed == 1);
+        const std::string other = put(dir / "other.gguf", "another model");
+        hashed = 0;
+        check("a file of another size is not hashed", !loom::match_community(c, other, sha_of) && hashed == 0);
+        check("a same-size file is found as a hint without a hash", loom::community_size_candidates(c, model).size() == 1);
+        loom::LoomCommunity passed;
+        passed.parse(reg("gate-pass", "apache-2.0", false, dsha), err);
+        check("a gate-pass entry is not an untested match (its route serves it)", !loom::match_community(passed, model, sha_of));
+        loom::LoomCommunity failed;
+        failed.parse(reg("gate-fail", "apache-2.0", false, dsha), err);
+        check("a gate-fail entry never matches", !loom::match_community(failed, model, sha_of));
+        loom::LoomCommunity bad;
+        check("an entry without its lock is refused",
+              !bad.parse(R"({"entries": [{"id": "a/b", "revision": "x", "preset": "chat", "gate": {}, "checkpoint": {"file": "f", "sha256": "0", "size": 1}, "lock": []}]})", err));
+
+        loom::UntestedOptIn none, all, named, env_off;
+        all.add("");
+        named.add("x/y,own/M-loom");
+        env_off.add("0");
+        check("no opt-in by default", !none.any() && !none.allows(c.entries[0], {"m"}));
+        check("--allow-untested allows every entry", all.allows(c.entries[0], {}));
+        check("--allow-untested=ID allows the named entry", named.allows(c.entries[0], {}));
+        loom::UntestedOptIn other_name;
+        other_name.add("x/y");
+        check("and not another", !other_name.allows(c.entries[0], {"m"}));
+        loom::UntestedOptIn by_model;
+        by_model.add("m");
+        check("a served model name is a per-model setting", by_model.allows(c.entries[0], {"m"}));
+        check("ONEBIT_LOOM_ALLOW_UNTESTED=0 opts in to nothing", !env_off.any());
+
+        check("a permissive entry has nothing to accept", loom::licence_key(c.entries[0]).empty());
+        loom::LoomCommunity nc;
+        nc.parse(reg("untested", "cc-by-nc-4.0", true, dsha), err);
+        check("a flagged licence is accepted under its name", loom::licence_key(nc.entries[0]) == "cc-by-nc-4.0");
+        check("its label names it, links it and says non-commercial",
+              loom::licence_label(nc.entries[0]) ==
+                  "cc-by-nc-4.0 (https://huggingface.co/own/M-GGUF/blob/b/README.md); non-commercial use only");
+        loom::LoomCommunity unstated;
+        unstated.parse(reg("untested", "", false, dsha), err);
+        check("an unstated licence reads 'licence not stated by the publisher'",
+              loom::licence_label(unstated.entries[0]).rfind("licence not stated by the publisher", 0) == 0 &&
+                  loom::licence_key(unstated.entries[0]) == "unstated:own/M-GGUF" &&
+                  loom::licence_json(unstated.entries[0])["note"] == "licence not stated by the publisher");
+        const std::string store = (dir / "cfg" / "accepted.json").string();
+        check("nothing is accepted on a new machine", !loom::licence_accepted(store, "cc-by-nc-4.0"));
+        std::string why;
+        check("accept-licence records it", loom::accept_licence(store, "cc-by-nc-4.0", "x", why));
+        check("once, for every card under it", loom::licence_accepted(store, "cc-by-nc-4.0") &&
+                                                  !loom::licence_accepted(store, "unstated:own/M-GGUF"));
+        check("the store path: env, then XDG, then HOME",
+              loom::default_licence_store("/e", "/x", "/h") == "/e" &&
+                  loom::default_licence_store(nullptr, "/x", "/h") == "/x/1bit/accepted-licences.json" &&
+                  loom::default_licence_store(nullptr, nullptr, "/h") == "/h/.config/1bit/accepted-licences.json");
+
+        check("the card directory is pinned by commit",
+              loom::community_card_dir("/c", c.entries[0]) == "/c/community/own__M-loom@aaaaaaaaaaaa");
+        loom::CommunityEntry evil = c.entries[0];
+        evil.id = "../x";
+        check("an id with a path trick has no card directory", loom::community_card_dir("/c", evil).empty());
+        evil.id = "a/b/c";
+        check("nor one with two slashes", loom::community_card_dir("/c", evil).empty());
+        const auto argv = loom::community_fetch_argv("loom-fetch", c.entries[0], "/out", "/origin");
+        check("loom-fetch gets the repo at its pinned commit and preset, the checkpoint from the user's file",
+              argv.size() == 7 && argv[1] == "huggingface:own/M-loom:chat@" + std::string(40, 'a') &&
+                  argv[2] == "--output=/out" && argv[3] == "--origin=checkpoint=/origin" && argv[5] == "--no-input");
+
+        const std::string cd = (dir / "card").string();
+        check("a card whose files match the lock verifies", loom::verify_community_card(cd, c.entries[0], sha_of).empty());
+        loom::LoomCommunity wrong;
+        wrong.parse(reg("untested", "apache-2.0", false, std::string(64, 'f')), err);
+        check("a drafter with another sha256 is refused",
+              loom::verify_community_card(cd, wrong.entries[0], sha_of).find("does not have the registry's sha256") !=
+                  std::string::npos);
+        put(dir / "card" / "tokenizer.json", tok + "x");
+        check("a tokenizer of another size is refused",
+              loom::verify_community_card(cd, c.entries[0], sha_of).find("is not " + std::to_string(tok.size()) + " bytes") !=
+                  std::string::npos);
+        fs::remove(dir / "card" / "tokenizer.json");
+        check("a missing file is refused", loom::verify_community_card(cd, c.entries[0], sha_of).find("is missing") !=
+                                               std::string::npos);
+        const json label = loom::community_route_json(nc.entries[0]);
+        check("the API label says untested, the card at its commit, and the licence",
+              label["route"] == "untested" && label["card"] == "own/M-loom" && label["licence"]["noncommercial"] == true);
         fs::remove_all(dir);
     }
 

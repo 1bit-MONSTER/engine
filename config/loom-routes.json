@@ -174,8 +174,7 @@
    "preset": "chat",
    "device": "amdgpu://?completion_spin_ns=4294967295",
    "args": [
-    "--pool_backing=fixed",
-    "--parameter_mode=preload"
+    "--pool_backing=fixed"
    ],
    "gate": "https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7439500074 (loom-benchmark gates, LEVEL=quick, vs llama.cpp ROCm b12853: consistency, spec, golden, compare, vision 6/6, agent, agent_think_off, sampling all PASS; 262,066 of 262,144 context tokens admitted); card huggingface.co/1bit-MONSTER/ornith-1.5-9b-loom @ 465c53b3 (with its mmproj) for ornith-ai/Ornith-1.5-9B-GGUF@abdd624b"
   },
@@ -193,8 +192,7 @@
    "preset": "chat",
    "device": "amdgpu://?completion_spin_ns=4294967295",
    "args": [
-    "--pool_backing=fixed",
-    "--parameter_mode=preload"
+    "--pool_backing=fixed"
    ],
    "gate": "https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7439680894 (loom-benchmark gates, LEVEL=quick, vs llama.cpp ROCm b12853: consistency, golden, compare, vision 6/6, agent, sampling all PASS; 208,822 of 208,896 context tokens admitted); card huggingface.co/1bit-MONSTER/qwen3-vl-8b-instruct-loom @ 47792776 (with its mmproj F16) for Qwen/Qwen3-VL-8B-Instruct-GGUF@f982a075"
   },
@@ -212,8 +210,7 @@
    "preset": "chat",
    "device": "amdgpu://?completion_spin_ns=4294967295",
    "args": [
-    "--pool_backing=fixed",
-    "--parameter_mode=preload"
+    "--pool_backing=fixed"
    ],
    "gate": "https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7439938767 (loom-benchmark gates, LEVEL=quick, vs llama.cpp ROCm b12853: consistency, spec, golden, compare, vision 6/6, agent, agent_think_off, sampling all PASS; 262,066 of 262,144 context tokens admitted); card huggingface.co/1bit-MONSTER/qwen3.5-9b-loom @ 485a89df (with its mmproj F16 and DFlash drafter) for unsloth/Qwen3.5-9B-GGUF@3885219b"
   }

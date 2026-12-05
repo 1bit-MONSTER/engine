@@ -857,6 +857,16 @@ kernel_cve_row() {  # <cve> -> "<source path>|<function start>|<fix marker>|<flo
     case "${1:-}" in
         CVE-2026-98432) printf '%s' 'net/ipv4/tcp_ipv4.c|static void tcp_v4_reqsk_destructor|kfree_rcu|5.10=272 5.15=223 6.1=190 6.6=159 6.12=113 6.18=56 7.2=10 7.3 7.4=rc4' ;;
         CVE-2026-98232) printf '%s' 'drivers/scsi/scsi.c|int scsi_cdl_enable|data.header_length > avail|6.6=158 6.12=112 6.18=54 7.2=8 7.3 7.4=rc4' ;;
+        # engine#3836: the AMD rows of docs/security-mitigations.md. Each marker is a line the fix itself adds (the
+        # cve.org record names the fix commit, and config/kernel.config pins the tag: all five commits are ancestors
+        # of v7.4-rc4's commit b6a9fa34, checked with `git merge-base --is-ancestor` against a kernel.org clone).
+        # The floors are CVE-5.10's own "unaffected from" listing (CNA versions), so a 1bit row fails closed exactly
+        # where the advisory says the line was fixed.
+        CVE-2026-97496) printf '%s' 'drivers/gpu/drm/amd/amdkfd/kfd_mqd_manager_v9.c|static int get_wave_state(struct mqd_manager *mm, void *mqd,|cntl_stack_size = min_t(u32, m->cp_hqd_cntl_stack_size,|6.6=158 6.12=111 6.18=53 7.2 7.4=rc4' ;;
+        CVE-2026-97422) printf '%s' 'drivers/gpu/drm/amd/amdkfd/kfd_smi_events.c|void kfd_smi_event_update_vmfault(struct kfd_node *dev, uint16_t pasid)|kfd_smi_event_add(task_info->tgid, dev,|6.1=191 6.6=160 6.12=114 6.18=53 7.2 7.4=rc4' ;;
+        CVE-2026-99867) printf '%s' 'drivers/gpu/drm/amd/amdkfd/kfd_smi_events.c|static bool kfd_smi_ev_enabled|client->tgid != tgid|7.3=4 7.4=rc1' ;;
+        CVE-2026-99869) printf '%s' 'drivers/gpu/drm/amd/amdgpu/amdgpu_cs.c|static int amdgpu_cs_pass1(struct amdgpu_cs_parser *p,|size > INT_MAX / sizeof(uint32_t)|5.10=275 5.15=226 6.1=193 6.6=163 6.12=118 6.18=63 7.3=4 7.4=rc1' ;;
+        CVE-2026-99591) printf '%s' 'drivers/iommu/amd/init.c|static struct amd_iommu_pci_seg *__init alloc_pci_segment(u16 id,|amd_iommu_force_max_dev_table()|5.10=275 5.15=226 6.1=193 6.6=163 6.12=118 6.18=64 7.3=5 7.4=rc3' ;;
         *) return 1 ;;
     esac
 }
@@ -2500,6 +2510,15 @@ next')
     check PASS "$(kernel_cve_verdict CVE-2026-98432 6.6.159-rc1 yes)"          # the source predicate is the answer
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 6.6.159-rc1 no)"
     check PASS "$(kernel_cve_verdict CVE-2026-98432 7.4-rc4 absent)"           # control: an rc floor still decides on the rc
+    # engine#3836: the five AMD rows must exist in the real table and must answer the shipped kernel (7.4.0-rc4-1bit)
+    # with PASS on the version floor alone - the appliance has no kernel sources, so `absent` is the live case.
+    for _ac in CVE-2026-97496 CVE-2026-97422 CVE-2026-99867 CVE-2026-99869 CVE-2026-99591; do
+        check PASS "$(kernel_cve_verdict "$_ac" 7.4.0-rc4-1bit absent)"        # the shipped kernel, floor decides
+        check FAIL "$(kernel_cve_verdict "$_ac" 7.3-rc1 absent)"               # a pre-release below every floor
+        check FAIL "$(kernel_cve_verdict "$_ac" 6.6.1 absent)"                 # an old line, far below its floor
+        check FAIL "$(kernel_cve_verdict "$_ac" 7.4.0-rc4-1bit no)"            # source evidence convicts anyway
+        check PASS "$(kernel_cve_verdict "$_ac" 7.3-rc1 yes)"                  # ... and acquits
+    done
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.2.9 absent)"
     check PASS "$(kernel_cve_verdict CVE-2026-98432 7.2.10 absent)"
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 4.19.0 absent)"           # a line the advisory does not list
@@ -4613,6 +4632,18 @@ kernel_cve_row_check CVE-2026-98432
 # stop it: CONFIG_USB_STORAGE=y (the boot medium is the USB stick, so the driver cannot be dropped) with
 # CONFIG_USB_UAS=m. The kernel fix is the mitigation - this row is what keeps a future pin from going back below it.
 kernel_cve_row_check CVE-2026-98232
+
+# engine#3836: the AMD rows of docs/security-mitigations.md, which named each fix commit and each commit's ancestry of
+# the v7.4-rc4 tag but had no row that would catch a future pin falling below a fix. The amdkfd three leak GPU memory
+# or another process's details to an unprivileged client, amdgpu takes a submission too large for kvmalloc(), and the
+# AMD IOMMU reads past its device table (the kernel side of AMD-SB-3060 / CVE-2024-21963). Same fail-closed rule as the
+# two above: a source tree that lacks the fix convicts, one that has it acquits, and with no tree the version floor
+# decides - so a pre-release below the floor is a FAIL, not a benefit of the doubt.
+kernel_cve_row_check CVE-2026-97496
+kernel_cve_row_check CVE-2026-97422
+kernel_cve_row_check CVE-2026-99867
+kernel_cve_row_check CVE-2026-99869
+kernel_cve_row_check CVE-2026-99591
 say ""
 # The back-off leaves a trace: a run that only passed because the partition freed in time must say so, or the next
 # person reads a clean transcript and believes nothing was ever refused.

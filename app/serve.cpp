@@ -1695,12 +1695,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
     if (o.device == "hrx" || o.device == "cpu" || o.device == "auto") {
         // engine#3852: -m carries the weights, --ple the table beside them (app/ple_shards.h): what the
         // caller named, or one sibling the model's own metadata says it needs, and a refusal -- never a
-        // guess -- when two candidates cannot be told apart. llama-server is the only child that takes
-        // --ple, and it is only ever spawned for hrx and cpu; the npu and hybrid paths reject the flag,
-        // so an explicit --ple there is refused here instead of forwarded.
-        if (!o.ple.empty() && device != "hrx" && device != "cpu")
-            throw std::runtime_error("--ple/--shard: only the hrx and cpu routes load llama-server; " + device +
-                                     " takes its model from its own pack");
+        // guess -- when two candidates cannot be told apart. The npu/hybrid refusal is up in launch_for,
+        // before any arm runs: this arm is only entered for hrx, cpu and auto.
         const PleShardPlan ple = ple_plan(o.model, o.ple, fs::path(o.model).parent_path().string(),
                                           gguf_needs_ple_table(o.model));
         if (!ple.note.empty()) std::fprintf(stderr, "1bit serve: %s\n", ple.note.c_str());
@@ -1781,6 +1777,9 @@ loom::LoomRoutes load_loom_routes(const Options& o) {
 // (another drafter, a projector, a role, expert streaming) keep the model on that route; the ones that only
 // tune llama-server are named and left out (the card sets context, rows and drafting itself).
 std::string loom_blocker(const Options& o) {
+    // --ple/--shard is llama-server's flag: the Loom route takes its model from its own pack, so it would be dropped
+    // silently here unless named (engine#3852 review).
+    if (!o.ple.empty()) return "--ple/--shard";
     if (!o.mtp.empty()) return "--mtp";
     if (!o.dflash.empty()) return "--dflash";
     if (!o.mmproj.empty()) return "--mmproj";

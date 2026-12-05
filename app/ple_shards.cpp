@@ -93,14 +93,10 @@ bool same_split(const std::string& a, const std::string& b) {
     return cut(a) == cut(b);
 }
 
-// Does this file carry the per-layer-embedding table itself? Ask for exactly one name per call: a real PLE shard
-// names the tensor with no arch prefix (PaoAI `-PaoAI-PLE-Q8_0.gguf` holds exactly `per_layer_token_embd.weight`),
-// and gguf_has_tensors wants EVERY name it is given.
-bool holds_ple_table(const std::string& path) {
-    const std::string arch = gguf_architecture(path);
-    const std::vector<std::string> names = {"per_layer_token_embd.weight", arch + ".per_layer_token_embd.weight"};
-    return gguf_has_any_tensor(path, names);
-}
+// Does this file carry the per-layer-embedding table itself? Real shards name it with NO arch prefix -- only
+// metadata KEYS carry one (PaoAI's `-PaoAI-PLE-Q8_0.gguf` holds exactly `per_layer_token_embd.weight`) -- so the
+// bare name is the question, and it needs no `general.architecture`, which a later shard of a split lacks.
+bool holds_ple_table(const std::string& path) { return gguf_has_any_tensor(path, {"per_layer_token_embd.weight"}); }
 
 }  // namespace
 

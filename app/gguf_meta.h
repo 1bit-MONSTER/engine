@@ -399,8 +399,11 @@ inline bool gguf_declares_mtp_head(const std::string& path) {
 //     lives in a sibling and somebody must hand it over. Merely being a split is not evidence.
 // All false: a sibling file is somebody else's and must not be attached.
 inline bool gguf_needs_ple_table(const std::string& path) {
+    // A split's later shards carry no `general.architecture` (unsloth's UD shard 2 has none) and can still hold the
+    // table, so an empty arch must not short-circuit: the bare TENSOR name is read without one. Only the prefixed
+    // metadata keys below go unanswered, and they are what the model's own shard (which has an arch) answers.
     const std::string arch = gguf_architecture(path);
-    if (arch.empty()) return false;
+    if (arch.empty()) return !gguf_has_any_tensor(path, {"per_layer_token_embd.weight"});
     static const char* text_keys[] = {"engram.token_map"};
     static const char* size_keys[] = {"engram.pad_token_id"};
     for (const char* k : text_keys) {
@@ -414,13 +417,11 @@ inline bool gguf_needs_ple_table(const std::string& path) {
     // UD-Q4_K_XL, shard 4 of 4 carries per_layer_token_embd.weight), so llama.cpp loads it with no --ple at all.
     // What DOES mean "a table is needed and is not in this file": the header declares a per-layer-embedding size
     // and this shard's tensor list has no table. Then the table is in a sibling, and serve must be handed one.
-    // gguf_has_tensors requires EVERY listed name, so this asks for one name per call. A real PLE shard names
-    // the tensor with NO arch prefix (PaoAI `-PaoAI-PLE-Q8_0.gguf` holds exactly `per_layer_token_embd.weight`,
-    // 2 dims, Q8_0), so the bare name is what must match; the prefixed spelling is a second chance for a
-    // repacker that prefixes. Built in one vector: two temporary initializer_lists read as a gcc false positive
-    // (`-Wfree-nonheap-object` on the second's destructor), which is a build failure under -Werror.
-    const std::vector<std::string> in_file = {"per_layer_token_embd.weight", arch + ".per_layer_token_embd.weight"};
-    if (gguf_has_any_tensor(path, in_file)) return false;
+    // A real PLE shard names the tensor with NO arch prefix: only metadata KEYS carry one. Checked against
+    // PaoAI/Qwen4-35B-A3B-PaoAI-STRIX-GGUF `-PaoAI-PLE-Q8_0.gguf`, whose single tensor is exactly
+    // `per_layer_token_embd.weight` (2 dims, Q8_0), and against unsloth's UD bundle, whose shard 4 carries the
+    // same bare name -- and a UD shard 2 has no `general.architecture` at all, so this must not need one.
+    if (gguf_has_any_tensor(path, {"per_layer_token_embd.weight"})) return false;
     const bool declares_size = gguf_int(path, arch + ".embedding_length_per_layer_input") > 0 ||
                                gguf_int(path, arch + ".per_layer_token_embd_size") > 0 ||
                                gguf_int(path, arch + ".per_layer_embedding_size") > 0;

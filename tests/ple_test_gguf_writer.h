@@ -48,15 +48,16 @@ inline void put_string_array_kv(std::ofstream& f, const std::string& key, const 
 // arch prefix (checked against PaoAI/Qwen4-35B-A3B-PaoAI-STRIX-GGUF, `-PaoAI-PLE-Q8_0.gguf`, whose single
 // tensor is exactly that), so a fixture that adds a prefix would be testing a file that never ships.
 // `extra_kv` adds uint32 keys (the per-layer-embedding size is one: it is what makes a table required).
+// An empty `arch` writes NO `general.architecture` at all, which is what a later shard of a split looks like
+// (unsloth's UD shard 2 has none).
 inline void write_gguf(const std::string& path, const std::string& arch, const std::vector<std::string>& tensors,
                        const std::vector<std::pair<std::string, uint32_t>>& extra_kv = {}) {
-    (void) arch;  // kept in the signature so a caller still states which model the file belongs to
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     f.write("GGUF", 4);
     put_u32(f, 3);                                              // version
     put_u64(f, tensors.size());                                 // tensor count
-    put_u64(f, 2 + extra_kv.size());                            // kv count
-    put_string_kv(f, "general.architecture", arch);
+    put_u64(f, 1 + (arch.empty() ? 0 : 1) + extra_kv.size());   // kv count
+    if (!arch.empty()) put_string_kv(f, "general.architecture", arch);
     put_string_kv(f, "general.name", path);
     for (const auto& kv : extra_kv) {
         put_str(f, kv.first);

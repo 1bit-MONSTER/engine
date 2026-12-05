@@ -224,6 +224,23 @@ int main() {
         check("and an explicit --ple names it, even the half-size IQ4_NL over Q8_0",
               named.attach.size() == 1 && fs::path(named.attach[0]).filename() == "Qwen4-35B-A3B-PaoAI-PLE-IQ4_NL.gguf");
     }
+    // ---- a later shard of the split has no general.architecture, and can be the one holding the table ------
+    {
+        const fs::path dir = root / "noarch";
+        fs::create_directories(dir);
+        // the model shard declares a size and has an arch; the table lives in a shard that declares NEITHER
+        pleg::write_gguf((dir / "M-00001-of-00002.gguf").string(), "qwen4", {"token_embd.weight"},
+                         {{"qwen4.embedding_length_per_layer_input", 256}});
+        pleg::write_gguf((dir / "M-00002-of-00002.gguf").string(), "", {"per_layer_token_embd.weight"});
+        const std::string model = (dir / "M-00001-of-00002.gguf").string();
+        check("the model shard needs a table", onebit::gguf_needs_ple_table(model));
+        check("a table in an arch-less shard of the same split satisfies it, nothing is attached", [&] {
+            const onebit::PleShardPlan q = onebit::ple_plan(model, {}, dir.string(), true);
+            return q.attach.empty() && q.note.find("-00002-of-00002.gguf") != std::string::npos;
+        }());
+        check("an arch-less shard that HOLDS the table does not itself need one",
+              !onebit::gguf_needs_ple_table((dir / "M-00002-of-00002.gguf").string()));
+    }
     // ---- the arch prefix is what a file writes, and the check must ask for exactly one name ----------
     {
         const fs::path dir = root / "arch";

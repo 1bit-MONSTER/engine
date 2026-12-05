@@ -333,6 +333,9 @@ def sweet_spot(text, siblings=()):
     for head, rows in markdown_tables(evidence_text(text)):
         h = " ".join(head).lower()
         if LADDER_METRIC.search(h) and LADDER_COST.search(h) and len(rows) >= 3:
+            # FIRST match wins: SWEET_PICK also matches a bolded model-name HEADER row (`| **Qwen3.8-27B** | ...`),
+            # which made a ladder with both neighbours and the rule fail as `ladder-no-both-sides` (27B Q4_0 card,
+            # 2026-12-04). Pick still has to be an interior row whose quant token is a published file.
             pick = next((i for i, r in enumerate(rows) if SWEET_PICK.search(" ".join(r))), None)
             published = None
             if pick is not None:
@@ -1174,6 +1177,15 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     base["1bit-MONSTER/Qwen3.8-27B-SPEED"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"], speed)
     sp = check(hf, "1bit-MONSTER/Qwen3.8-27B-SPEED", "1bit-MONSTER")
     ok(sp["boxes"]["sweet_spot"]["verdict"] == "pass", "a declared speed-first pick passes box 6")
+    # the ladder also needs a cost column, not only `\bkld\b` (LADDER_METRIC + LADDER_COST)
+    _ladder_bold_header = ("| **Qwen3.8-27B** | size | Mean KLD | Same top-1 |\n|---|---|---|---|\n"
+                           "| Q8_0 | 1 | 3 | 9 |\n| **this file, Q4_0** | 4 | 6 | 9 |\n| Q4_0 W4A4 | 7 | 9 | 9 |\n"
+                           "\nSweet spot: best KLD per GiB.\n")
+    ok(sweet_spot(_ladder_bold_header, ["Q8_0.gguf", "M-Q4_0.gguf"])["verdict"] == "measured",
+       "a bolded model-name header does not shadow the pick row")
+    _no_pick = _ladder_bold_header.replace("| **this file, Q4_0** | 4 | 6 | 9 |", "| Q4_0 | 4 | 6 | 9 |")
+    ok(sweet_spot(_no_pick, ["Q8_0.gguf", "M-Q4_0.gguf"])["verdict"] == "ladder-no-both-sides",
+       "first-match pick never invents a pick that is not marked")
     ok(sweet_spot("nothing here")["verdict"] == "unmeasured", "an empty README is unmeasured")
     ok(sweet_spot("KLD 0.02 for IQ4_XS, Q5_K_M and Q8_0")["verdict"] == "prose-only",
        "neighbours in prose are not a ladder")

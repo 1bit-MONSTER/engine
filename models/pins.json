@@ -2698,27 +2698,6 @@
    "pinned": "2026-11-27",
    "used_for": "the Loom route's native card (1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom @ d5c97f95): layers 20-23's 16 routed-expert tensors as Thinking Machines published them (MXFP8), byte-identical to thinkingmachines/Inkling-2-Mini@b85c3cfa; the card binds it beside the unsloth GGUF (origin @mxfp8)"
   },
-  "ornith-ai/Ornith-1.5-9B-GGUF": {
-   "commit": "abdd624b12ebf020b767fff532ff44fe552b28c3",
-   "files": {
-    "Ornith-1.5-9B-Q4_K_M.gguf": {
-     "lfs": true,
-     "oid": "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6",
-     "size": 5780090816,
-     "template_sha256": "f55f52930aa8bf44ab5cb85f99370fcc3c56e9a85640b812086d5330bce5d86b"
-    },
-    "mmproj-Ornith-1.5-9B-BF16.gguf": {
-     "lfs": true,
-     "oid": "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d",
-     "size": 921704672,
-     "template_sha256": null
-    }
-   },
-   "pinned": "2026-12-05",
-   "used_for": [
-    "loom route ornith-1.5-9b-q4_k_m (engine#3741), Lemonade catalogue Ornith-1.5-9B-GGUF"
-   ]
-  },
   "Qwen/Qwen3-VL-8B-Instruct-GGUF": {
    "commit": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
    "files": {

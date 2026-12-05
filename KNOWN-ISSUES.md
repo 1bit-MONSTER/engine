@@ -17,6 +17,43 @@ limitations under the License.
 
 # Known issues
 
+## engine#3773 — whole-GPU MODE2 resets on strixhalo: every one traced to development builds, none to the shipped stack
+
+**Status: OPEN as a documented limit (2026-12-05).** Not fixed at source; the firmware / CWSR A/B that would decide the
+driver side needs two attended reboots and is not scheduled.
+
+**What happens:** a GPU queue whose waves cannot stop -- a page-faulted wave or a kernel that never finishes -- has to be
+removed by MES; on this box `REMOVE_QUEUE` times out and amdgpu falls back to a MODE2 whole-GPU reset. Every process with
+a queue loses it (`queues of N process(es) are no longer usable`), lemond's included. On 2026-12-04 a second fault seconds
+after a reset hung the machine (power-cycle needed).
+
+**Attribution (13 resets, 30 Nov - 4 Dec, from `/data/logs/<boot>/dmesg.log` + syslog; table on the issue):**
+- **none came from the shipped stack** (the release engine pin serving lemond traffic);
+- each came from a development build or experiment: a locally patched libhrx without the dependency barrier's memory
+  fence (2), the owned-group SDK port before its fixes (4, incl. the IQ4_NL dense decode page fault), loom-serve 0.3.0
+  under 4 streams with a drafter (1), an unreviewed fork tree with a minutes-old drafter conversion (2), hand-edited Loom
+  kernel tests run outside box-hold (4).
+
+**Why a hang becomes a reset here (inference, not measured):** the boot line carries `amdgpu.cwsr_enable=0` (set for
+engine#315). Without compute-wave save/restore MES cannot preempt and unmap a queue whose waves are still resident, so a
+stuck queue cannot be removed gracefully. The MES firmware on the box (`gc_11_5_1_mes_2`, upstream 2026-02-25) is also
+older than linux-firmware's current one (2026-10-16).
+
+**In place:**
+- the IQ4_NL dense-decode path that faulted twice on 4 Dec is refused in product code on the owned-group SDK (fork #557,
+  #562; engine #3818) until an attended hardware run proves its fix;
+- the multipass flash-attention reducer that the owned-group SDK refused to compile (ZAYA1-8B 'Compute error') is fixed
+  (fork #563, engine #3821) -- not a reset, but found on the same move;
+- box tickets that could fault the GPU are kept out of unattended windows (orchestrator rule, 4 Dec).
+
+**What would close it:** an attended A/B on strixhalo -- current MES firmware vs the box's, and `cwsr_enable=1` (with
+engine#315's GTT check) -- each followed by a known faulting kernel under box-hold, reading whether the queue is removed
+without MODE2. Both firmware sets are staged at `/data/dev/cl-220/mesfw/{new-7a4a30b0,box-feb}`.
+
+**Process gaps the attribution found (separate fixes):** `box-hold.log` lives on tmpfs and is lost at every reboot (a copy
+under `/data/logs/<boot>/` would keep it); interactive `sudo` kernel tests ran without box-hold; some lane scripts
+`kill -9` every `/dev/kfd` holder before taking box-hold.
+
 ## engine#3397 — `ssm_conv_prefill_recurrent.q6_K.gathered` intermittently wrong on the Loom route: not reproduced at the pin
 
 **Status: CLOSED 2026-11-24 — closed as not reproducible, not as fixed at source** (the same disposition as engine#370).

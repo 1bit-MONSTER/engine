@@ -98,6 +98,10 @@
    "answer": "not served: `inkling2_loop` is mapped for hrx only, and the route has no inkling2_loop model type or kernels; NPU first light for the family is engine#3335",
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
    "issue": 3335
+  },
+  "MiniCPM5MoEForCausalLM": {
+   "answer": "not served: the pin does not register this MoE class (upstream does; registry/arch-drift-ack.json records minicpm5_moe as needs-pin-bump), and the route has no minicpm5_moe model type or kernels",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve"
   }
  },
  "repos": {

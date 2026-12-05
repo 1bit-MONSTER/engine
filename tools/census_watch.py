@@ -60,6 +60,10 @@ could map. Once REMOTE_CODE_SPREAD uploaders use it, or it is a reviewed class
 (registry/significant.json), it alerts like any other. The exception is a reviewed class
 whose entry says `"watch": "report"`: a research architecture reviewed as not an alias that
 nothing upstream implements, so a new upload of it needs no action. It is reported, not alerted.
+A class upstream llama.cpp converts while our pin does not, whose configs' `model_type` names an architecture
+registry/arch-drift-ack.json records as `needs-pin-bump`, is reported as PIN-BEHIND, not alerted (engine#3816): the
+gap already has its entry, and the pin bump that carries the architecture maps the class. An unknown upstream verdict
+still alerts.
 
 The FastFlowLM watch (engine#588) reads their HF org and their runtime releases, because
 that is where a model family arrives that this engine may have to serve on the NPU. One
@@ -430,6 +434,37 @@ def converter_table(text):
         return {k.value for k in node.value.keys
                 if isinstance(k, ast.Constant) and isinstance(k.value, str)}
     return set()
+
+
+ARCH_DRIFT_ACK_PATH = os.path.join(ROOT, "registry", "arch-drift-ack.json")
+
+
+def pin_bump_acks(path=None):
+    """{arch: entry} for the architectures registry/arch-drift-ack.json records as `needs-pin-bump` (engine#3816)."""
+    try:
+        with open(path or ARCH_DRIFT_ACK_PATH) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {arch: e for arch, e in (data.get("upstream_not_accepted") or {}).items()
+            if isinstance(e, dict) and e.get("class") == "needs-pin-bump"}
+
+
+def acknowledged_pin_behind(models, res, acks=None):
+    """{class: (arch, entry)} for uncovered classes that upstream converts AND whose configs' `model_type` names an
+    architecture arch-drift-ack.json records as needs-pin-bump (engine#3816). Every model of the class must agree on
+    that model_type: one stray config keeps the alert."""
+    acks = pin_bump_acks() if acks is None else acks
+    by_id = {m.get("id"): m for m in models}
+    out = {}
+    for cls, ids in res.get("classes", {}).items():
+        if res.get("upstream_verdict", {}).get(cls) != "pin-behind":
+            continue
+        mts = {str(((by_id.get(i) or {}).get("config") or {}).get("model_type") or "").lower().replace("-", "_")
+               for i in ids}
+        if len(mts) == 1 and (mt := mts.pop()) in acks:
+            out[cls] = (mt, acks[mt])
+    return out
 
 
 def classify_uncovered(classes, upstream):
@@ -1129,8 +1164,27 @@ def report(models, res, previously_seen):
     if not models:
         print(f"census-watch: nothing new since the last run "
               f"({len(previously_seen)} models already classified)")
+    # engine#1922: ask upstream ONCE whether it knows the uncovered classes, and only when there is something to ask about.
+    # A failed fetch is recorded as None so the report says "could not tell" rather than guessing either way.
+    # engine#3816: this ran AFTER the loop below printed the verdict, so every uncovered class read "could not tell
+    # (converter unavailable)" whatever upstream said -- ErgoForCausalLM on 2026-12-05, a class upstream has.
+    if res["classes"] and "upstream_verdict" not in res:
+        upstream = None
+        for url in UPSTREAM_CONVERTER_URLS:
+            try:
+                names = upstream_classes(get_text(url))
+            except Exception:       # noqa: BLE001 - an unreachable file must leave the answer unknown, not empty
+                continue
+            if names:               # a source that names no class is not an answer; empty would read as "upstream"
+                upstream = names if upstream is None else upstream | names
+        res["upstream_verdict"] = classify_uncovered(res["classes"], upstream)
     reviewed_report = set(res.get("reviewed_report", ()))
-    quiet = set(res.get("remote_code", ())) | reviewed_report
+    # engine#3816: a pin-behind class whose architecture registry/arch-drift-ack.json already records as
+    # `needs-pin-bump` is known, tracked work (the pin bump that carries it maps it); alerting on it re-filed the census
+    # issue every day for a gap that already has its entry. Reported, not alerted -- and only when upstream is known to
+    # have the class: an unknown verdict still alerts.
+    acked = acknowledged_pin_behind(models, res)
+    quiet = set(res.get("remote_code", ())) | reviewed_report | set(acked)
     # engine#2814: reported, but below the alerts and never in `classes` -- the exit code below only looks at
     # `classes`, so a fixture cannot turn the run red.
     for cls, ids in sorted(res.get("fixtures", {}).items(), key=lambda kv: kv[0]):
@@ -1139,7 +1193,14 @@ def report(models, res, previously_seen):
         print(f"     -> an HF test fixture rather than a family to map (engine#2814): reported for the record, "
               f"never an alert and never the run's exit code")
     for cls, ids in sorted(res["classes"].items(), key=lambda kv: (-len(kv[1]), kv[0])):
-        if cls in reviewed_report:
+        if cls in acked:
+            arch, entry = acked[cls]
+            print(f"  . PIN-BEHIND {cls}: {len(ids)} model(s) from {len({i.split('/')[0] for i in ids})} uploader(s), "
+                  f"e.g. {ids[0]}")
+            print(f"     -> upstream llama.cpp converts it and our pin does not; acknowledged in registry/arch-drift-ack.json "
+                  f"as `{arch}` (needs-pin-bump since {entry.get('since', '?')}, upstream {entry.get('commit', '?')}): "
+                  f"the pin bump that carries it maps it")
+        elif cls in reviewed_report:
             print(f"  . REVIEWED {cls}: {len(ids)} model(s), e.g. {ids[0]}")
             print(f"     -> reviewed, not an alias, report only (registry/significant.json, "
                   f"docs/arch-gaps.md)")
@@ -1173,18 +1234,6 @@ def report(models, res, previously_seen):
                 print(f"     -> could not tell whether upstream has it (converter unavailable); check before mapping")
             print(f"     -> map it in registry/architectures.json (a pinned backend's code "
                   f"must accept the architecture)")
-    # engine#1922: ask upstream ONCE whether it knows the uncovered classes, and only when there is something to ask about.
-    # A failed fetch is recorded as None so the report says "could not tell" rather than guessing either way.
-    if res["classes"]:
-        upstream = None
-        for url in UPSTREAM_CONVERTER_URLS:
-            try:
-                names = upstream_classes(get_text(url))
-            except Exception:       # noqa: BLE001 - an unreachable file must leave the answer unknown, not empty
-                continue
-            if names:               # a source that names no class is not an answer; empty would read as "upstream"
-                upstream = names if upstream is None else upstream | names
-        res["upstream_verdict"] = classify_uncovered(res["classes"], upstream)
     for mid in sorted(res.get(MODEL_TYPE, ())):
         cls, mt = res["model_type_reasons"][mid]
         print(f"  . MODEL_TYPE {mid}: config names model_type `{mt}` -> registry class {cls} (mapped), "

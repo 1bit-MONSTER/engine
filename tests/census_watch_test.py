@@ -1446,6 +1446,49 @@ rc, res = rc_of([model("example/nimbus", "NimbusMindForCausalLM")])
 check("control: a real unmapped class still alerts at exit 1", rc == 1 and res[cw.UNCOVERED] == ["example/nimbus"])
 
 
+# engine#3816: the upstream verdict was computed AFTER the report printed it, so every uncovered class read "could not
+# tell (converter unavailable)". Drive the real fetch path with a stand-in converter source.
+def typed(mid, arch, mt):
+    m = model(mid, arch)
+    m["config"]["model_type"] = mt
+    return m
+
+
+_real_get_text = cw.get_text
+cw.get_text = lambda url, tries=3: 'TEXT_MODEL_MAP: dict[str, str] = {"NimbusMindForCausalLM": "nimbus"}\n'
+try:
+    rc, text = text_of([typed("n/one", "NimbusMindForCausalLM", "nimbus")])
+finally:
+    cw.get_text = _real_get_text
+check("the upstream verdict is known when the report prints it (UPSTREAM HAS IT, not 'could not tell')",
+      "UPSTREAM HAS IT" in text and "could not tell" not in text)
+check("…and a pin-behind class with no arch-drift-ack entry still alerts", rc == 1 and "!! UNCOVERED NimbusMind" in text)
+
+# a pin-behind class whose model_type arch-drift-ack.json records as needs-pin-bump is reported, not alerted
+_ack = cw.pin_bump_acks()
+check("arch-drift-ack.json's needs-pin-bump entries are read (ergo is one)", "ergo" in _ack)
+ergo = [typed("yujiepan/ergo-mxfp4-tiny-random", "ErgoForCausalLM", "ergo"), typed("x/ergo-2", "ErgoForCausalLM", "ergo")]
+
+
+def text_with_verdict(models, verdict):
+    res = cw.classify(models, ARCHS, SIG, ())
+    res["upstream_verdict"] = {c: verdict for c in res["classes"]}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = cw.report(models, res, ())
+    return rc, buf.getvalue()
+
+
+rc, text = text_with_verdict(ergo, "pin-behind")
+check("an acknowledged pin-behind class is reported (PIN-BEHIND), exit 0",
+      rc == 0 and "PIN-BEHIND ErgoForCausalLM" in text and "!! UNCOVERED" not in text)
+rc, text = text_with_verdict(ergo, "unknown")
+check("…but an unknown upstream verdict still alerts", rc == 1 and "!! UNCOVERED ErgoForCausalLM" in text)
+rc, text = text_with_verdict(ergo, "upstream")
+check("…and so does a class upstream does not convert", rc == 1)
+rc, text = text_with_verdict(ergo[:1] + [typed("x/odd", "ErgoForCausalLM", "ergo_v2")], "pin-behind")
+check("…and so does a class whose models disagree on model_type", rc == 1)
+
 print("\nall checks passed")
 # engine#2966: the single exit gate used to sit mid-file, so the sections after it could not fail the build.
 if failures:

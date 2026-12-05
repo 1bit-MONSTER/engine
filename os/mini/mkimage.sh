@@ -1056,8 +1056,12 @@ llama_to_data() {   # <llama-server> <directory holding its lib*.so*>
     # no `strings | grep -q` here: under set -o pipefail, grep -q closing the pipe on the first match kills
     # strings with SIGPIPE (a 2 MB file) and the pipeline reports failure for a file that HAS the string -
     # candidate 11's two package runs refused a correct libhrx exactly so. grep -a reads the binary itself.
-    if ! grep -qa HRX_ALLOW_NO_SVM "$out/data.dir/1bit-llama/libhrx.so.0" 2>/dev/null; then
-        echo "   libhrx.so.0 has no HRX_ALLOW_NO_SVM gate: the engine's CWSR placement needs it (engine #315, pin #565)"
+    # The marker is the owned-group entry point: the pinned hrx-system (ROCm/hrx-system 5fbb30ba84 and later)
+    # creates devices through hrx_device_group_create, and ggml-hrx is built against that API (llama.cpp fork
+    # #557). A libhrx without it is an older ROCr-based HRX - Lemonade's bundle or a stale build - which the
+    # backend cannot load. (The previous marker, HRX_ALLOW_NO_SVM, was a ROCr-only gate that is gone with ROCr.)
+    if ! grep -qa hrx_device_group_create "$out/data.dir/1bit-llama/libhrx.so.0" 2>/dev/null; then
+        echo "   libhrx.so.0 has no hrx_device_group_create: it is not the owned-group HRX runtime this build's ggml-hrx needs"
         ls -l "$out/data.dir/1bit-llama/libhrx.so.0" 2>&1 | sed 's/^/   /'
         file "$out/data.dir/1bit-llama/libhrx.so.0" 2>&1 | sed 's/^/   /'
         exit 1

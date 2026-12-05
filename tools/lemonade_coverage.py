@@ -804,7 +804,10 @@ def snapshot_of(models, pin, entries):
     }
 
 
-def baseline_of(pin, entries, accepted=None):
+def baseline_of(pin, entries, accepted=None, prev_entries=None):
+    # An accepted breakage keeps its LAST MEASURED-GOOD baseline record: writing its current (broken) status into the
+    # baseline would make a later re-pin that is still broken look unchanged, defeating the self-expiry in diff().
+    keep = {k: v for k, v in (prev_entries or {}).items() if k in (accepted or {})}
     out = {
         "about": ("The Lemonade catalogue entries this engine was last measured to load. A status that "
                   "leaves `supported`, or a new entry that does not arrive `supported`, fails "
@@ -813,7 +816,8 @@ def baseline_of(pin, entries, accepted=None):
                   "`file` (repo@revision:path) and status: it stops being accepted the moment Lemonade "
                   "re-pins that entry (see diff())."),
         "pin": pin,
-        "entries": {e["id"]: {"recipe": e["recipe"], "status": e["status"], "arch": e["arch"]} for e in entries},
+        "entries": {e["id"]: keep.get(e["id"], {"recipe": e["recipe"], "status": e["status"], "arch": e["arch"]})
+                    for e in entries},
     }
     if accepted:
         out["accepted"] = accepted
@@ -900,7 +904,9 @@ def cmd_refresh(args, fetcher):
     if args.write_baseline:
         prev, _ = load_json(args.baseline)          # carry the accepted block: a rewrite must not drop it silently
         acc = (prev or {}).get("accepted") if isinstance(prev, dict) else None
-        pathlib.Path(args.baseline).write_text(json.dumps(baseline_of(pin, entries, acc), indent=1, sort_keys=True) + "\n")
+        prev_entries = (prev or {}).get("entries") if isinstance(prev, dict) else None
+        pathlib.Path(args.baseline).write_text(
+            json.dumps(baseline_of(pin, entries, acc, prev_entries), indent=1, sort_keys=True) + "\n")
         print(f"wrote {args.baseline} ({len(entries)} entries)", file=sys.stderr)
     if args.check_against_baseline:
         base, err = load_json(args.baseline)
@@ -1125,6 +1131,13 @@ def self_test():
         # 4. the same file but another failure mode is not what was accepted: red
         snap4 = {"entries": {"N": {"status": "no-gguf", "arch": "", "recipe": "loom", "file": f1}}}
         eq(report_diff(diff(snap4, base), quiet), 1, "a different status on the accepted file is red")
+        # 5. --write-baseline keeps an accepted entry's last measured-good record (not its broken status), and the block
+        b2 = baseline_of("p", [{"id": "N", "recipe": "loom", "status": "fetch-failed", "arch": ""},
+                               {"id": "M", "recipe": "loom", "status": "supported", "arch": "qwen3"}],
+                         base["accepted"], base["entries"])
+        eq(b2["entries"]["N"]["status"], "supported", "an accepted entry keeps its measured-good baseline")
+        eq(b2["entries"]["M"]["status"], "supported", "other entries take the refresh")
+        eq(b2["accepted"], base["accepted"], "the accepted block is carried")
 
     def arm_cache_roundtrip():
         import tempfile

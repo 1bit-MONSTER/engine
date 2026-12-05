@@ -33,8 +33,16 @@ open_port() {
     echo "zz-onboard-ports: could not open tcp/$1" >&2
     return 1
 }
-open_port 13305   # Lemonade (U3)
 open_port 22      # ssh, the owner's key (U7)
+# Lemonade (U3), tcp/13305: to the private ranges only, the same ranges as the update page below and hosts.allow (5 Dec).
+# The appliance is a LAN device and Lemonade ships with no API key. An any-source rule from an older run is removed
+# first, so a re-run (1bit-update re-runs this script) leaves only the three range rules.
+while iptables -D INPUT -p tcp --dport 13305 -j ACCEPT 2> /dev/null; do :; done
+for src in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+    iptables -C INPUT -p tcp --dport 13305 -s "$src" -j ACCEPT 2> /dev/null ||
+        iptables -I INPUT 1 -p tcp --dport 13305 -s "$src" -j ACCEPT 2> /dev/null ||
+        echo "zz-onboard-ports: could not open tcp/13305 for $src" >&2
+done
 # OS updater U5b: the LAN update page (tcp/8444), to the private ranges only and only while an update credential is
 # set; without one any rule a previous run added is removed. Idempotent: 1bit-update --web-password(-off) re-runs this.
 for src in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do

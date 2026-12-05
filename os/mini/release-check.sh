@@ -1598,6 +1598,25 @@ lockup_reboot_verdict() {
     fi
 }
 
+# lemonade_port_verdict <`iptables -S INPUT` output> (5 Dec): Lemonade (tcp/13305, no API key by default) is reachable from
+# the private ranges only. FAIL: the INPUT policy is not DROP (every port is open); a 13305 ACCEPT with no source or a
+# source outside 10/8, 172.16/12, 192.168/16 (127/8 allowed); or no 13305 rule at all (the LAN cannot reach the box,
+# U3). SKIP: no ruleset could be read (no iptables, not root). zz-onboard-ports writes the three private rules.
+lemonade_port_verdict() {
+    [ -n "${1:-}" ] || { printf 'SKIP iptables -S INPUT returned nothing (no iptables, or not root): the Lemonade port rules cannot be read'; return 0; }
+    printf '%s\n' "$1" | grep -qx -- '-P INPUT DROP' ||
+        { printf 'FAIL the INPUT policy is not DROP (%s): every port, Lemonade tcp/13305 included, is open to anyone' "$(printf '%s\n' "$1" | grep -m1 -- '^-P INPUT' || echo unread)"; return 0; }
+    _lr=$(printf '%s\n' "$1" | grep -E -- '--dport 13305( |$)' | grep -E -- '-j ACCEPT')
+    [ -n "$_lr" ] || { printf 'FAIL no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)'; return 0; }
+    _bad=$(printf '%s\n' "$_lr" | awk '{ s = ""; for (i = 1; i < NF; i++) if ($i == "-s") s = $(i + 1)
+        if (s !~ /^(10\.0\.0\.0\/8|172\.16\.0\.0\/12|192\.168\.0\.0\/16|127\.0\.0\.0\/8|127\.0\.0\.1(\/32)?)$/) print (s == "" ? "any source" : s) }' | sort -u | tr '\n' ' ')
+    if [ -n "$_bad" ]; then
+        printf 'FAIL tcp/13305 (Lemonade, no API key by default) is open to %s- it must be the private ranges only (zz-onboard-ports)' "$_bad"
+    else
+        printf 'PASS tcp/13305 (Lemonade) is open to the private ranges only (%s rule(s)), INPUT policy DROP' "$(printf '%s\n' "$_lr" | grep -c .)"
+    fi
+}
+
 # privileged_groups_verdict <group file> <passwd file>: no user but root may be in a group whose members are root in all
 # but name - disk (raw block devices), kmem (kernel memory), shadow (password hashes), root, sudo, wheel - as a listed
 # member or by primary gid. Puppy's base put its desktop user spot (uid 502) in disk and kmem, which undercuts the
@@ -1867,6 +1886,17 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lockup_reboot_verdict 10 0)"                                             # a hard lockup never panics
     check FAIL "$(lockup_reboot_verdict '' 1)"                                             # unreadable
     check FAIL "$(lockup_reboot_verdict 1x 1)"                                             # not a number
+    _lpok=$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 192.168.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT' \
+        '-A INPUT -s 172.16.0.0/12 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' \
+        '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')
+    check PASS "$(lemonade_port_verdict "$_lpok")"                                         # the image's rules
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # any source
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lpok" '-A INPUT -p tcp -m tcp --dport 13305 -j ACCEPT')")"           # + an old any-source rule
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 100.64.0.0/10 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # not private
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"    # policy ACCEPT
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')")"  # no 13305 rule
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 133050 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # another port
+    check SKIP "$(lemonade_port_verdict '')"                                               # unreadable
     check FAIL "$(privileged_groups_verdict "$_pg/g2" "$_pg/p")"                    # Puppy's base: spot in disk
     printf 'root:x:0:0::/root:/bin/sh\neve:x:600:15::/home/eve:/bin/sh\n' > "$_pg/p2"
     check FAIL "$(privileged_groups_verdict "$_pg/g" "$_pg/p2")"                    # kmem as a primary group
@@ -4297,6 +4327,12 @@ LR=$(lockup_reboot_verdict "$(cat /proc/sys/kernel/panic 2> /dev/null)" "$(cat /
 case "$LR" in
     PASS*) pass lockup-reboot "${LR#PASS }" ;;
     *)     fail lockup-reboot "${LR#FAIL }" ;;
+esac
+LP=$(lemonade_port_verdict "$(iptables -S INPUT 2> /dev/null)")
+case "$LP" in
+    PASS*) pass lemonade-port "${LP#PASS }" ;;
+    SKIP*) skip lemonade-port "${LP#SKIP }" ;;
+    *)     fail lemonade-port "${LP#FAIL }" ;;
 esac
 PG=$(privileged_groups_verdict /etc/group /etc/passwd)
 case "$PG" in

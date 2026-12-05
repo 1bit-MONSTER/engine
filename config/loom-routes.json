@@ -159,6 +159,63 @@
     "--pool_backing=fixed"
    ],
    "gate": "https://github.com/1bit-MONSTER/engine/issues/3158#issuecomment-7115828650 (hrx-loom 0.3.0: ids MATCH thinking off + on; accuracy 37.5 % vs fallback 25.0 % with the reasoning's edge whitespace ignored (#3433), other splits near-ties 0.065-0.397 nats; via serve decode 61.5 -> 103.0 / 59.0 -> 107.9 tok/s (DFlash drafter), prefill 262 -> 1,249 / 2,156 -> 3,295); card huggingface.co/1bit-MONSTER/Qwen3.5-4B-GGUF-loom @ 96c2f2f7 (ours: loom-skills port of loom-fun/unsloth-Qwen3.5-4B-loom@64bf4025 for the unsloth UD-Q4_K_XL, z-lab-derived DFlash drafter, mmproj)"
+  },
+  {
+   "id": "ornith-1.5-9b-q4_k_m",
+   "match": {
+    "gguf_sha256": "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6",
+    "gguf_size": 5780090816,
+    "model": [
+     "Ornith-1.5-9B-GGUF",
+     "Ornith-1.5-9B-Q4_K_M"
+    ]
+   },
+   "card": "ornith-1.5-9b-loom",
+   "preset": "chat",
+   "device": "amdgpu://?completion_spin_ns=4294967295",
+   "args": [
+    "--pool_backing=fixed",
+    "--parameter_mode=preload"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7439500074 (loom-benchmark gates, LEVEL=quick, vs llama.cpp ROCm b12853: consistency, spec, golden, compare, vision 6/6, agent, agent_think_off, sampling all PASS; 262,066 of 262,144 context tokens admitted); card huggingface.co/1bit-MONSTER/ornith-1.5-9b-loom @ 465c53b3 (with its mmproj) for ornith-ai/Ornith-1.5-9B-GGUF@abdd624b"
+  },
+  {
+   "id": "qwen3-vl-8b-instruct-q4_k_m",
+   "match": {
+    "gguf_sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+    "gguf_size": 5027784800,
+    "model": [
+     "Qwen3-VL-8B-Instruct-GGUF",
+     "Qwen3VL-8B-Instruct-Q4_K_M"
+    ]
+   },
+   "card": "qwen3-vl-8b-instruct-loom",
+   "preset": "chat",
+   "device": "amdgpu://?completion_spin_ns=4294967295",
+   "args": [
+    "--pool_backing=fixed",
+    "--parameter_mode=preload"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7439680894 (loom-benchmark gates, LEVEL=quick, vs llama.cpp ROCm b12853: consistency, golden, compare, vision 6/6, agent, sampling all PASS; 208,822 of 208,896 context tokens admitted); card huggingface.co/1bit-MONSTER/qwen3-vl-8b-instruct-loom @ 47792776 (with its mmproj F16) for Qwen/Qwen3-VL-8B-Instruct-GGUF@f982a075"
+  },
+  {
+   "id": "qwen3.5-9b-ud-q4_k_xl",
+   "match": {
+    "gguf_sha256": "6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293",
+    "gguf_size": 5966095584,
+    "model": [
+     "Qwen3.5-9B-GGUF",
+     "Qwen3.5-9B-UD-Q4_K_XL"
+    ]
+   },
+   "card": "qwen3.5-9b-loom",
+   "preset": "chat",
+   "device": "amdgpu://?completion_spin_ns=4294967295",
+   "args": [
+    "--pool_backing=fixed",
+    "--parameter_mode=preload"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7439938767 (loom-benchmark gates, LEVEL=quick, vs llama.cpp ROCm b12853: consistency, spec, golden, compare, vision 6/6, agent, agent_think_off, sampling all PASS; 262,066 of 262,144 context tokens admitted); card huggingface.co/1bit-MONSTER/qwen3.5-9b-loom @ 485a89df (with its mmproj F16 and DFlash drafter) for unsloth/Qwen3.5-9B-GGUF@3885219b"
   }
  ]
 }

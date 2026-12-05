@@ -2577,6 +2577,69 @@
    },
    "pinned": "2026-11-27",
    "used_for": "the Loom route's native card (1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom @ d5c97f95): layers 20-23's 16 routed-expert tensors as Thinking Machines published them (MXFP8), byte-identical to thinkingmachines/Inkling-2-Mini@b85c3cfa; the card binds it beside the unsloth GGUF (origin @mxfp8)"
+  },
+  "ornith-ai/Ornith-1.5-9B-GGUF": {
+   "commit": "abdd624b12ebf020b767fff532ff44fe552b28c3",
+   "files": {
+    "Ornith-1.5-9B-Q4_K_M.gguf": {
+     "lfs": true,
+     "oid": "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6",
+     "size": 5780090816,
+     "template_sha256": "f55f52930aa8bf44ab5cb85f99370fcc3c56e9a85640b812086d5330bce5d86b"
+    },
+    "mmproj-Ornith-1.5-9B-BF16.gguf": {
+     "lfs": true,
+     "oid": "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d",
+     "size": 921704672,
+     "template_sha256": null
+    }
+   },
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom route ornith-1.5-9b-q4_k_m (engine#3741), Lemonade catalogue Ornith-1.5-9B-GGUF"
+   ]
+  },
+  "Qwen/Qwen3-VL-8B-Instruct-GGUF": {
+   "commit": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
+   "files": {
+    "Qwen3VL-8B-Instruct-Q4_K_M.gguf": {
+     "lfs": true,
+     "oid": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+     "size": 5027784800,
+     "template_sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+    },
+    "mmproj-Qwen3VL-8B-Instruct-F16.gguf": {
+     "lfs": true,
+     "oid": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38",
+     "size": 1159029824,
+     "template_sha256": null
+    }
+   },
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom route qwen3-vl-8b-instruct-q4_k_m (engine#3741), Lemonade catalogue Qwen3-VL-8B-Instruct-GGUF"
+   ]
+  },
+  "unsloth/Qwen3.5-9B-GGUF": {
+   "commit": "3885219b6810b007914f3a7950a8d1b469d598a5",
+   "files": {
+    "Qwen3.5-9B-UD-Q4_K_XL.gguf": {
+     "lfs": true,
+     "oid": "6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293",
+     "size": 5966095584,
+     "template_sha256": "7f0e529032c25183bcd66c7f238da2d377f43be754a94e2725a58c4e16d2ed67"
+    },
+    "mmproj-F16.gguf": {
+     "lfs": true,
+     "oid": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
+     "size": 918166080,
+     "template_sha256": null
+    }
+   },
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom route qwen3.5-9b-ud-q4_k_xl (engine#3741), Lemonade catalogue Qwen3.5-9B-GGUF"
+   ]
   }
  }
 }

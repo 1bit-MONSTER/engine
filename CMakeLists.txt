@@ -204,6 +204,14 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/loom_routes_default.h
      "// generated from config/loom-routes.json by CMakeLists.txt\n#pragma once\n"
      "static const char kDefaultLoomRoutesJson[] = R\"ONEBITLOOM(${ONEBIT_LOOM_ROUTES_JSON})ONEBITLOOM\";\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/loom-routes.json)
+# registry/loom-community.json (every Loom package on HF the pinned hrx-loom loads, docs/loom-route.md "Community
+# packages") is compiled in the same way: `serve --allow-untested` serves an UNTESTED entry from it, `1bit models` lists it;
+# `--loom-community FILE` replaces it. Data only: config/loom-routes.json stays the default route.
+file(READ ${CMAKE_SOURCE_DIR}/registry/loom-community.json ONEBIT_LOOM_COMMUNITY_JSON)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/loom_community_default.h
+     "// generated from registry/loom-community.json by CMakeLists.txt\n#pragma once\n"
+     "static const char kDefaultLoomCommunityJson[] = R\"ONEBITCOMM(${ONEBIT_LOOM_COMMUNITY_JSON})ONEBITCOMM\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/registry/loom-community.json)
 target_include_directories(onebit PRIVATE ${CMAKE_BINARY_DIR}/generated)
 # The GGUF architectures the pinned llama.cpp fork builds a model for (registry/architectures.json,
 # gguf_architectures.hrx, from tools/registry_build.py): serve refuses any other on hrx and cpu.

@@ -91,6 +91,8 @@ void usage(FILE* out) {
                  "\n"
                  "commands:\n"
                  "  serve -m <model>            one model on any device, OpenAI-compatible API\n"
+                 "  models list | accept-licence <licence|repo> | licences   community Loom cards (untested ones are\n"
+                 "                              served only with serve --allow-untested) and accepted licences\n"
 #ifdef ONEBIT_NPU
                  "  unified -m <model dir>      serve one NPU model (OpenAI endpoints)\n"
                  "  npu-run [options]           generate on the NPU fast lane (npu-run --help)\n"
@@ -325,6 +327,7 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    if (cmd == "models") return onebit::run_models(argc - 2, argv + 2);
     if (cmd == "q4nx-cache") {
         // engine#1788 / disk pressure: the sweep as a command, because a serve start is otherwise the only trigger and
         // nothing serves while the NPU is off. Deliberately outside every #ifdef -- host only, no device.

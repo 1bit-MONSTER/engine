@@ -52,6 +52,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.HRX_BUMP_TOKEN }}
+          # The job parses untrusted Hugging Face metadata (tools/loom_community.py), so the token is not left in
+          # .git/config for every later step; the push below hands it to git for that one command only.
+          persist-credentials: false
 
       - name: Check out the pinned sources the registry reads
         run: git submodule update --init --depth 1 third_party/llama.cpp
@@ -115,5 +118,7 @@ jobs:
           git switch -c "$branch"
           git add registry
           git commit -q -m "Census $day: $summary"
-          git push -q origin "$branch"
+          # persist-credentials is off (see the checkout): the token goes to this one push, as a header, never to disk
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+              push -q origin "$branch"
           gh pr create --base main --head "$branch" --title "Census $day" --body-file body.md

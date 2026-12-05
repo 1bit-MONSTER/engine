@@ -79,6 +79,8 @@
 #include "pm.h"
 #include "laya_checkpoint.h"
 #include "loom_route.h"
+#include "loom_community.h"  // untested community Loom cards behind --allow-untested (engine#3840)
+#include "loom_community_default.h"  // generated from registry/loom-community.json
 #include "loom_routes_default.h"  // generated from config/loom-routes.json
 #include "recipes.h"
 #include "route_log.h"
@@ -239,6 +241,10 @@ struct Options {
     // ONEBIT_LOOM_CARDS) is where a relative card resolves, --no-loom (or ONEBIT_NO_LOOM=1) keeps the llama.cpp route
     std::string loom_routes, loom_serve, loom_cards;
     bool no_loom = false;
+    // engine#3840: --allow-untested[=ID,...] (or ONEBIT_LOOM_ALLOW_UNTESTED) serves an UNTESTED community Loom card
+    // from registry/loom-community.json (built in; --loom-community FILE replaces it). Never the default route.
+    onebit::loom::UntestedOptIn allow_untested;
+    std::string loom_community;
     bool no_recipes = false;             // --no-recipes: the backend gets serve's own flags only
     // --template-pin FILE: expected chat-template sha256 per model (default: config/template-pins.json,
     // built in); --no-template-pin logs the sha without comparing it; --template-pin-strict (or
@@ -1217,6 +1223,7 @@ struct Launch {
     bool loom = false;       // the Loom GPU route: loom-serve, not llama-server (app/loom_route.h)
     std::string loom_model;  // loom: the card's model.id, which every request must name
     std::string loom_props;  // loom: the /props answer, from the card as loom-serve was started with it (engine#3743)
+    std::string loom_label;  // loom, engine#3840: {"route": "untested", ...} for a community card the user opted into
 };
 
 // A Child for this launch, with the launch's readiness rule: loom-serve answers /v1/status at once and lists the
@@ -1752,6 +1759,89 @@ std::string loom_blocker(const Options& o) {
     return "";
 }
 
+std::string loom_sha_of(const std::string& path) {
+    // engine#3619: a verified digest is cached by (device, inode, size, mtime_ns); app/loom_route.h says when
+    const auto t0 = std::chrono::steady_clock::now();
+    const loom::CachedSha h = loom::sha256_of_file_cached(
+        path, loom::default_sha_cache_dir(std::getenv("ONEBIT_LOOM_SHA_CACHE"), std::getenv("XDG_STATE_HOME"),
+                                          std::getenv("HOME")));
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (h.cached) {
+        char when[32] = "?";
+        const time_t t = time_t(h.verified);
+        if (struct tm tm {}; gmtime_r(&t, &tm)) std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", &tm);
+        std::fprintf(stderr, "1bit serve: loom route: sha256 of %s (cached, verified %s) in %.3f s\n", path.c_str(),
+                     when, s);
+    } else {
+        std::fprintf(stderr, "1bit serve: loom route: sha256 of %s (size matches an entry) in %.1f s\n", path.c_str(), s);
+    }
+    if (!h.note.empty()) std::fprintf(stderr, "1bit serve: loom route: %s\n", h.note.c_str());
+    return h.sha;
+}
+
+// The Loom launch for a matched route (a gated entry of config/loom-routes.json, or a community card the user opted
+// into: `label` is then its {"route": "untested", ...} JSON, shown in the log, /v1/models and /props).
+std::optional<Launch> loom_launch_from_route(const Options& o, int child_port, const loom::LoomRoute& r,
+                                             const std::string& sha, const std::string& label) {
+    if (const std::string b = loom_blocker(o); !b.empty()) {
+        std::fprintf(stderr, "1bit serve: loom route %s matches %s, but %s is a llama.cpp-route option: serving on the "
+                             "llama.cpp route (docs/loom-route.md)\n", r.id.c_str(), o.model.c_str(), b.c_str());
+        return std::nullopt;
+    }
+    const std::string card = loom::loom_card_path(r, loom_cards_dir(o));
+    std::string why = "card path " + r.card + " is not a model.json inside the cards directory";
+    const std::string loom_model = card.empty() ? std::string() : loom::loom_card_model_id(card, why);
+    if (loom_model.empty()) {
+        std::fprintf(stderr, "1bit serve: loom route %s matches %s, but its card is not usable (%s): serving on the "
+                             "llama.cpp route (docs/loom-route.md)\n", r.id.c_str(), o.model.c_str(), why.c_str());
+        return std::nullopt;
+    }
+    {
+        std::string lwhy;
+        bool refused = false;
+        if (const int n = loom::loom_link_card_parameters(card, o.model, lwhy, &refused); n > 0)
+            std::fprintf(stderr, "1bit serve: loom route %s: %d card weight link(s) now point beside %s\n", r.id.c_str(), n,
+                         o.model.c_str());
+        if (!lwhy.empty()) std::fprintf(stderr, "1bit serve: loom route %s: %s\n", r.id.c_str(), lwhy.c_str());
+        if (refused) {
+            std::fprintf(stderr, "1bit serve: loom route %s matches %s, but its card is not usable (a weight link it needs is missing "
+                                 "or wrong; the reason is on the line above): serving on the llama.cpp route "
+                                 "(docs/loom-route.md)\n", r.id.c_str(), o.model.c_str());
+            return std::nullopt;
+        }
+    }
+    Launch l;
+    l.device = "loom";
+    l.loom = true;
+    l.port = child_port;
+    l.loom_model = loom_model;
+    {
+        json props = loom::loom_props(card, r.preset, loom_model, o.model);  // read once, at launch
+        props["loom"]["route"] = label.empty() ? json{{"route", "gated"}, {"gate", r.gate}} : json::parse(label);
+        l.loom_props = props.dump();
+    }
+    l.ready_path = "/v1/status";
+    l.loom_label = label;
+    l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + loom::loom_device_uri(r.device, read_cwsr_enable()),
+              loom_listen_arg(child_port), "--heartbeat_ms=0"};
+    l.argv.push_back("--preset=" + r.preset);  // required by the table: a card with several presets refuses to start without one
+    for (const auto& a : r.args) l.argv.push_back(a);
+    // the same ROCr HRX gets (a distro libhsa rejects gfx1151's probe, docs/hrx.md); the entry's own variables after it
+    if (const std::string hsa = hrx_libhsa(o.hrx_libhsa); !hsa.empty()) l.env.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
+    for (const auto& e : r.env) l.env.push_back(e);
+    std::string ignored;
+    if (o.ctx_size > 0) ignored += " --ctx-size";
+    if (!o.flash_attn.empty()) ignored += " -fa";
+    if (o.parallel > 0) ignored += " --parallel";
+    if (o.mtp_max > 0 || !o.mtp_p_min.empty()) ignored += " --mtp-max/--mtp-p-min";
+    std::fprintf(stderr, "1bit serve: loom route %s: %s%s%s -> loom-serve card %s (model %s; gate %s)%s%s\n", r.id.c_str(),
+                 o.model.c_str(), sha.empty() ? "" : " sha256 ", sha.c_str(), card.c_str(), loom_model.c_str(), r.gate.c_str(),
+                 ignored.empty() ? "" : "; the card sets these, not applied:", ignored.c_str());
+    return l;
+}
+
+std::optional<Launch> community_launch_for(const Options& o, int child_port, const std::vector<std::string>& names);
+
 // The Loom launch for this model, or nothing (the llama.cpp route serves it). Only for the GPU route: --device auto
 // or hrx, a .gguf, no --no-loom / ONEBIT_NO_LOOM=1.
 std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
@@ -1789,82 +1879,131 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
         }
         table.routes = std::move(usable);
     }
-    if (table.routes.empty()) return std::nullopt;
     const std::vector<std::string> names = {o.alias, fs::path(o.model).stem().string(), fs::path(o.model).filename().string()};
+    if (table.routes.empty()) return community_launch_for(o, child_port, names);
     std::string sha;
-    const loom::LoomRoute* r = loom::match_loom_route(
-        table, o.model, names,
-        [](const std::string& path) {
-            // engine#3619: a verified digest is cached by (device, inode, size, mtime_ns); app/loom_route.h says when
-            const auto t0 = std::chrono::steady_clock::now();
-            const loom::CachedSha h = loom::sha256_of_file_cached(
-                path, loom::default_sha_cache_dir(std::getenv("ONEBIT_LOOM_SHA_CACHE"), std::getenv("XDG_STATE_HOME"),
-                                                  std::getenv("HOME")));
-            const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            if (h.cached) {
-                char when[32] = "?";
-                const time_t t = time_t(h.verified);
-                if (struct tm tm {}; gmtime_r(&t, &tm)) std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", &tm);
-                std::fprintf(stderr, "1bit serve: loom route: sha256 of %s (cached, verified %s) in %.3f s\n", path.c_str(),
-                             when, s);
-            } else {
-                std::fprintf(stderr, "1bit serve: loom route: sha256 of %s (size matches an entry) in %.1f s\n", path.c_str(), s);
-            }
-            if (!h.note.empty()) std::fprintf(stderr, "1bit serve: loom route: %s\n", h.note.c_str());
-            return h.sha;
-        },
-        &sha);
-    if (!r) return std::nullopt;
-    if (const std::string b = loom_blocker(o); !b.empty()) {
-        std::fprintf(stderr, "1bit serve: loom route %s matches %s, but %s is a llama.cpp-route option: serving on the "
-                             "llama.cpp route (docs/loom-route.md)\n", r->id.c_str(), o.model.c_str(), b.c_str());
+    const loom::LoomRoute* r = loom::match_loom_route(table, o.model, names, loom_sha_of, &sha);
+    if (!r) return community_launch_for(o, child_port, names);
+    return loom_launch_from_route(o, child_port, *r, sha, "");
+}
+
+int run_program(const std::vector<std::string>& argv, bool quiet);
+std::string command_text(const std::vector<std::string>& argv);
+
+// registry/loom-community.json: built in, or --loom-community FILE / ONEBIT_LOOM_COMMUNITY. Throws on a malformed file
+// (a file the user named), and is empty-but-valid if the built-in copy cannot be read.
+loom::LoomCommunity load_loom_community(const std::string& flag) {
+    std::string text = kDefaultLoomCommunityJson, err, src = "built-in registry/loom-community.json";
+    std::string path = flag;
+    if (path.empty())
+        if (const char* e = std::getenv("ONEBIT_LOOM_COMMUNITY"); e && *e) path = e;
+    if (!path.empty()) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) throw std::runtime_error("--loom-community: cannot read " + path);
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        src = path;
+    }
+    loom::LoomCommunity c;
+    if (!c.parse(text, err)) throw std::runtime_error(src + ": " + err);
+    return c;
+}
+
+std::string licence_store_path() {
+    return loom::default_licence_store(std::getenv("ONEBIT_LICENCE_STORE"), std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME"));
+}
+
+// loom-fetch: ONEBIT_LOOM_FETCH, else beside the loom-serve serve would run, else on PATH
+std::string default_loom_fetch(const Options& o) {
+    if (const char* e = std::getenv("ONEBIT_LOOM_FETCH"); e && *e) return e;
+    std::error_code ec;
+    const fs::path serve = default_loom_serve(o);
+    if (serve.has_parent_path()) {
+        const fs::path f = serve.parent_path() / "loom-fetch";
+        if (fs::is_regular_file(f, ec)) return f.string();
+    }
+    return "loom-fetch";
+}
+
+// engine#3840: an UNTESTED community card for this .gguf, only when the user opted in. Never the default route: without
+// the opt-in this costs no hash and says one line when an entry has the file's size. Every refusal is one line and the
+// llama.cpp route.
+std::optional<Launch> community_launch_for(const Options& o, int child_port, const std::vector<std::string>& names) {
+    loom::UntestedOptIn optin = o.allow_untested;
+    if (const char* e = std::getenv("ONEBIT_LOOM_ALLOW_UNTESTED"); e && *e) optin.add(e);
+    const loom::LoomCommunity reg = load_loom_community(o.loom_community);
+    if (!optin.any()) {
+        const auto cands = loom::community_size_candidates(reg, o.model);
+        if (!cands.empty())
+            std::fprintf(stderr, "1bit serve: %zu untested community Loom card(s) have the size of %s (e.g. %s): "
+                                 "`--allow-untested=%s` serves it on Loom if the sha256 matches; serving on the llama.cpp "
+                                 "route (docs/loom-route.md \"Community packages\")\n", cands.size(), o.model.c_str(),
+                         cands[0]->id.c_str(), cands[0]->id.c_str());
         return std::nullopt;
     }
-    const std::string card = loom::loom_card_path(*r, loom_cards_dir(o));
-    std::string why = "card path " + r->card + " is not a model.json inside the cards directory";
-    const std::string loom_model = card.empty() ? std::string() : loom::loom_card_model_id(card, why);
-    if (loom_model.empty()) {
-        std::fprintf(stderr, "1bit serve: loom route %s matches %s, but its card is not usable (%s): serving on the "
-                             "llama.cpp route (docs/loom-route.md)\n", r->id.c_str(), o.model.c_str(), why.c_str());
-        return std::nullopt;
-    }
-    {
-        std::string lwhy;
-        bool refused = false;
-        if (const int n = loom::loom_link_card_parameters(card, o.model, lwhy, &refused); n > 0)
-            std::fprintf(stderr, "1bit serve: loom route %s: %d card weight link(s) now point beside %s\n", r->id.c_str(), n,
-                         o.model.c_str());
-        if (!lwhy.empty()) std::fprintf(stderr, "1bit serve: loom route %s: %s\n", r->id.c_str(), lwhy.c_str());
-        if (refused) {
-            std::fprintf(stderr, "1bit serve: loom route %s matches %s, but its card is not usable (a weight link it needs is missing "
-                                 "or wrong; the reason is on the line above): serving on the llama.cpp route "
-                                 "(docs/loom-route.md)\n", r->id.c_str(), o.model.c_str());
-            return std::nullopt;
+    const loom::CommunityEntry* e = loom::match_community(reg, o.model, loom_sha_of);
+    if (!e) return std::nullopt;
+    const std::string tag = "community:" + e->id + "@" + e->revision.substr(0, 12);
+    auto refuse = [&](const std::string& why) {
+        std::fprintf(stderr, "1bit serve: loom route %s (UNTESTED) matches %s, but %s: serving on the llama.cpp route "
+                             "(docs/loom-route.md \"Community packages\")\n", tag.c_str(), o.model.c_str(), why.c_str());
+        return std::optional<Launch>();
+    };
+    if (!optin.allows(*e, names))
+        return refuse("it is not named by --allow-untested (add " + e->id + ")");
+    if (const std::string b = loom_blocker(o); !b.empty()) return refuse(b + " is a llama.cpp-route option");
+    std::fprintf(stderr, "1bit serve: loom route %s: weights licence %s\n", tag.c_str(), loom::licence_label(*e).c_str());
+    if (e->noncommercial)
+        std::fprintf(stderr, "1bit serve: loom route %s: NON-COMMERCIAL USE ONLY under the weights licence\n", tag.c_str());
+    if (const std::string key = loom::licence_key(*e); !key.empty() && !loom::licence_accepted(licence_store_path(), key))
+        return refuse("its weights licence (" + loom::licence_label(*e) + ") is not accepted on this machine: read it, then "
+                      "run `1bit models accept-licence " + key + "` once");
+    const std::string dir = loom::community_card_dir(loom_cards_dir(o), *e);
+    if (dir.empty()) return refuse("no cards directory for it");
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::path(dir) / "model.json", ec)) {
+        // first use: fetch the card at its pinned commit; the checkpoint origin is the user's own file (linked from a
+        // persistent origin directory), so loom-fetch downloads only the card and its companions, with the user's HF login
+        const fs::path origin = fs::path(loom_cards_dir(o)) / "community" / ".origin" / fs::path(dir).filename();
+        const fs::path link = (origin / e->ck_file).lexically_normal();
+        fs::create_directories(link.parent_path(), ec);
+        fs::remove(link, ec);
+        fs::create_symlink(fs::absolute(o.model, ec), link, ec);
+        if (ec) return refuse("cannot link the checkpoint for loom-fetch (" + ec.message() + ")");
+        const std::string tmp = dir + ".tmp-" + std::to_string(::getpid());
+        fs::remove_all(tmp, ec);
+        const std::vector<std::string> argv = loom::community_fetch_argv(default_loom_fetch(o), *e, tmp, origin.string());
+        std::fprintf(stderr, "1bit serve: loom route %s: first use, fetching the card: %s\n", tag.c_str(), command_text(argv).c_str());
+        if (const int rc = run_program(argv, false); rc != 0) {
+            fs::remove_all(tmp, ec);
+            return refuse("loom-fetch failed (rc " + std::to_string(rc) + ")" +
+                          (e->ck_gated ? std::string("; ") + e->ck_repo + " is gated on Hugging Face: log in with your own "
+                                         "account (`hf auth login`), 1bit never proxies or mirrors weights"
+                                       : std::string("; a gated companion repository needs your own HF login (`hf auth login`)")));
         }
+        if (const std::string bad = loom::verify_community_card(tmp, *e, loom_sha_of); !bad.empty()) {
+            fs::remove_all(tmp, ec);
+            return refuse("the fetched card does not match the registry's lock: " + bad);
+        }
+        fs::rename(tmp, dir, ec);
+        if (ec && !fs::is_regular_file(fs::path(dir) / "model.json")) {  // another serve may have won the rename
+            fs::remove_all(tmp, ec);
+            return refuse("cannot install the card at " + dir);
+        }
+        fs::remove_all(tmp, ec);
     }
-    Launch l;
-    l.device = "loom";
-    l.loom = true;
-    l.port = child_port;
-    l.loom_model = loom_model;
-    l.loom_props = loom::loom_props(card, r->preset, loom_model, o.model).dump();  // read once, at launch
-    l.ready_path = "/v1/status";
-    l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + loom::loom_device_uri(r->device, read_cwsr_enable()),
-              loom_listen_arg(child_port), "--heartbeat_ms=0"};
-    l.argv.push_back("--preset=" + r->preset);  // required by the table: a card with several presets refuses to start without one
-    for (const auto& a : r->args) l.argv.push_back(a);
-    // the same ROCr HRX gets (a distro libhsa rejects gfx1151's probe, docs/hrx.md); the entry's own variables after it
-    if (const std::string hsa = hrx_libhsa(o.hrx_libhsa); !hsa.empty()) l.env.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
-    for (const auto& e : r->env) l.env.push_back(e);
-    std::string ignored;
-    if (o.ctx_size > 0) ignored += " --ctx-size";
-    if (!o.flash_attn.empty()) ignored += " -fa";
-    if (o.parallel > 0) ignored += " --parallel";
-    if (o.mtp_max > 0 || !o.mtp_p_min.empty()) ignored += " --mtp-max/--mtp-p-min";
-    std::fprintf(stderr, "1bit serve: loom route %s: %s%s%s -> loom-serve card %s (model %s; gate %s)%s%s\n", r->id.c_str(),
-                 o.model.c_str(), sha.empty() ? "" : " sha256 ", sha.c_str(), card.c_str(), loom_model.c_str(), r->gate.c_str(),
-                 ignored.empty() ? "" : "; the card sets these, not applied:", ignored.c_str());
-    return l;
+    // every start: the installed card still matches the lock (hashes are cached by file identity, so this is cheap)
+    if (const std::string bad = loom::verify_community_card(dir, *e, loom_sha_of); !bad.empty())
+        return refuse("the installed card at " + dir + " does not match the registry's lock: " + bad);
+    loom::LoomRoute r;
+    r.id = tag;
+    r.card = dir;
+    r.preset = e->preset;
+    r.device = "amdgpu://";
+    r.args = {"--pool_backing=fixed"};  // what every shipped route runs with
+    r.gate = "UNTESTED: not gated by 1bit, served because the user opted in (--allow-untested)";
+    std::fprintf(stderr, "1bit serve: loom route %s is UNTESTED: not gated by 1bit (engine#3840); the llama.cpp route stays "
+                         "the default without --allow-untested\n", tag.c_str());
+    return loom_launch_from_route(o, child_port, r, e->sha256, loom::community_route_json(*e).dump());
 }
 
 // One request to loom-serve (POST /v1/chat/completions; the route serves no other generation path). The body is
@@ -3315,6 +3454,8 @@ int serve_child(const Options& given) {
     srv.Get("/v1/health", health);
     srv.Get("/v1/models", [&](const httplib::Request&, httplib::Response& res) {
         json data = json::array({{{"id", id}, {"object", "model"}, {"owned_by", "1bit"}, {"device", device}}});
+        // engine#3840: a community card the user opted into says so where clients list models
+        if (!backends.empty() && !backends[0].loom_label.empty()) data[0]["loom"] = json::parse(backends[0].loom_label);
         if (!o.embed.empty()) data.push_back({{"id", stem(o.embed)}, {"object", "model"}, {"owned_by", "1bit"},
                                               {"device", rag.empty() ? rag_device() : rag[0].device.substr(0, rag[0].device.find(' '))},
                                               {"role", "embedding"}});
@@ -4171,6 +4312,10 @@ void usage(FILE* out) {
                  "                  models that passed the gate) is served by loom-serve (ONEBIT_LOOM_SERVE) with\n"
                  "                  its Loom card (relative cards under ONEBIT_LOOM_CARDS); any other model, or --no-loom\n"
                  "                  (ONEBIT_NO_LOOM=1), takes the llama.cpp route (docs/loom-route.md)\n"
+                 "                  [--allow-untested[=ID,...]] [--loom-community FILE]   also serve an UNTESTED community\n"
+                 "                  Loom card (registry/loom-community.json, built in) for this .gguf: every entry, or the\n"
+                 "                  named ones (ONEBIT_LOOM_ALLOW_UNTESTED); fetched on first use and sha256-checked; a\n"
+                 "                  non-permissive licence must be accepted once (`1bit models accept-licence`)\n"
                  "                  [--template-pin FILE | --no-template-pin] [--template-pin-strict]   a GGUF's\n"
                  "                  tokenizer.chat_template is a program that runs on every request: the load logs\n"
                  "                  its sha256, and a pin (default: config/template-pins.json, built in) is compared\n"
@@ -4210,6 +4355,102 @@ void usage(FILE* out) {
 }
 
 }  // namespace
+
+// `1bit models`: the community Loom cards (registry/loom-community.json) and the licences accepted on this machine
+// (engine#3840). `list` shows each entry's gate label and weights licence; `accept-licence` records one licence once.
+int run_models(int argc, char** argv) {
+    std::vector<std::string> args(argv, argv + argc);
+    std::string file;
+    bool json_out = false, all = false;
+    std::vector<std::string> rest;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--loom-community" && i + 1 < args.size()) file = args[++i];
+        else if (args[i] == "--json") json_out = true;
+        else if (args[i] == "--all") all = true;
+        else rest.push_back(args[i]);
+    }
+    const std::string sub = rest.empty() ? "" : rest[0];
+    auto usage = [] {
+        std::fprintf(stderr,
+                     "usage: 1bit models list [--all] [--json] [--loom-community FILE]\n"
+                     "         community Loom cards: gate label (gated / UNTESTED / gate-fail), size, weights licence\n"
+                     "         (--all: also gate-fail entries)\n"
+                     "       1bit models accept-licence <licence | OWNER/REPO>   accept a weights licence once, on this machine,\n"
+                     "         so `1bit serve --allow-untested` may serve cards under it (stored in ONEBIT_LICENCE_STORE,\n"
+                     "         default ~/.config/1bit/accepted-licences.json)\n"
+                     "       1bit models licences   the licences accepted here\n");
+        return 2;
+    };
+    const std::string store = licence_store_path();
+    if (sub == "licences") {
+        const json j = loom::read_licence_store(store);
+        if (json_out) { std::printf("%s\n", j.dump(1).c_str()); return 0; }
+        for (const auto& [k, v] : j["accepted"].items())
+            std::printf("%s  accepted %s\n", k.c_str(), v.value("at", "?").c_str());
+        return 0;
+    }
+    loom::LoomCommunity reg;
+    try {
+        reg = load_loom_community(file);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "1bit models: %s\n", e.what());
+        return 1;
+    }
+    if (sub == "list") {
+        json out = json::array();
+        for (const auto& e : reg.entries) {
+            if (e.gate == "gate-fail" && !all) continue;
+            const std::string key = loom::licence_key(e);
+            const bool ok = loom::licence_accepted(store, key);
+            const std::string label = e.gate == "gate-pass" ? "gated" : e.gate == "untested" ? "UNTESTED" : "gate-fail";
+            if (json_out) {
+                out.push_back({{"id", e.id}, {"revision", e.revision}, {"gate", label}, {"gate_link", e.gate_link},
+                               {"checkpoint", e.ck_repo + "/" + e.ck_file}, {"bytes", e.bytes},
+                               {"licence", loom::licence_json(e)}, {"licence_key", key}, {"licence_accepted", ok}});
+                continue;
+            }
+            std::printf("%-9s %-60s %6.1f GB  licence: %s%s\n", label.c_str(), (e.id + "@" + e.revision.substr(0, 12)).c_str(),
+                        double(e.bytes) / 1e9, loom::licence_label(e).c_str(),
+                        key.empty() ? "" : ok ? "  [accepted]" : ("  [not accepted: 1bit models accept-licence " + key + "]").c_str());
+        }
+        if (json_out) std::printf("%s\n", out.dump(1).c_str());
+        else std::printf("UNTESTED = not gated by 1bit: served only with `1bit serve --allow-untested`, never by default\n");
+        return 0;
+    }
+    if (sub == "accept-licence" && rest.size() == 2) {
+        const std::string want = rest[1];
+        const loom::CommunityEntry* shown = nullptr;
+        std::string key;
+        for (const auto& e : reg.entries)
+            if (e.id == want) { shown = &e; key = loom::licence_key(e); break; }
+        if (!shown)
+            for (const auto& e : reg.entries)
+                if (loom::licence_key(e) == want) { shown = &e; key = want; break; }
+        if (!shown) {
+            std::fprintf(stderr, "1bit models: %s is neither a community entry nor a licence one of them needs "
+                                 "(`1bit models list` shows them)\n", want.c_str());
+            return 1;
+        }
+        if (key.empty()) {
+            std::printf("%s: its licences are permissive (%s); nothing to accept\n", shown->id.c_str(),
+                        loom::licence_label(*shown).c_str());
+            return 0;
+        }
+        std::printf("licence: %s\n", key.c_str());
+        std::printf("terms:   %s\n", loom::licence_label(*shown).c_str());
+        if (shown->noncommercial) std::printf("NON-COMMERCIAL USE ONLY: these weights may not be used commercially\n");
+        if (shown->licence_weights.empty())
+            std::printf("the publisher states no licence for these weights: you accept using them as published, at your own risk\n");
+        std::string why;
+        if (!loom::accept_licence(store, key, loom::licence_label(*shown), why)) {
+            std::fprintf(stderr, "1bit models: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("accepted on this machine (%s); it covers every card under this licence\n", store.c_str());
+        return 0;
+    }
+    return usage();
+}
 
 int run_serve(int argc, char** argv) {
     Options o;
@@ -4298,6 +4539,9 @@ int run_serve(int argc, char** argv) {
         else if (a == "--loom-serve") o.loom_serve = next();
         else if (a == "--loom-cards") o.loom_cards = next();
         else if (a == "--no-loom") o.no_loom = true;
+        else if (a == "--allow-untested") o.allow_untested.add("");
+        else if (a.rfind("--allow-untested=", 0) == 0) o.allow_untested.add(a.substr(17));
+        else if (a == "--loom-community") o.loom_community = next();
         else if (a == "--template-pin") o.template_pin = next();
         else if (a == "--no-template-pin") o.no_template_pin = true;
         else if (a == "--template-pin-strict") o.template_pin_strict = true;

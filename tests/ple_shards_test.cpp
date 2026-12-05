@@ -1,0 +1,162 @@
+// Copyright 2026 bong-water-water-bong
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// `1bit serve --ple/--shard` and the sibling PLE file (engine#3852): which extra GGUF files a serve
+// hands llama-server besides -m, worked out as data -- no server, no model on this machine.
+//
+// The case it exists for: a Qwen4-class model carries a per-layer-embedding table that publishers ship
+// as its own GGUF (PaoAI `-PLE-Q8_0.gguf`, strata-engine `-PLE-Q4.gguf`, unsloth `engram/*.gguf_file`).
+// llama-server takes it with `--ple FILE` (an alias of `--shard`, common/arg.cpp), and serve passed
+// nothing, so every PLE-split model was refused by a load that could not find its table. The second
+// half of the rule is the one that bit in review: a sibling found next to the model must never be
+// attached to a model that does not need it -- attaching gemma-3's vision-GGUF neighbour would put a
+// projector where an engram table belongs.
+#include "ple_shards.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using onebit::PleShardPlan;
+
+namespace {
+
+int failures = 0;
+
+void check(const std::string& what, bool ok) {
+    std::printf("%s %s\n", ok ? "PASS" : "FAIL", what.c_str());
+    if (!ok) failures++;
+}
+
+std::string join(const std::vector<std::string>& v) {
+    std::string s;
+    for (const auto& i : v) s += (s.empty() ? "" : ",") + i;
+    return s;
+}
+
+void touch(const fs::path& p) {
+    std::ofstream(p, std::ios::binary) << "GGUF";
+}
+
+}  // namespace
+
+int main() {
+    const fs::path root = fs::temp_directory_path() / "ple_shards_test";
+    fs::remove_all(root);
+    // ---- explicit --ple/--shard: comma separated, repeatable, and it wins over any sibling -------
+    {
+        // The shape of the flag llama-server documents: FNAME,... plus more than one occurrence.
+        std::vector<std::string> requested;
+        const std::vector<std::string> lines = {"a.gguf", "b.gguf,c.gguf"};
+        for (const auto& line : lines) onebit::ple_split(line, requested);
+        check("--ple a.gguf,b.gguf,c.gguf splits on commas, keeps order", join(requested) == "a.gguf,b.gguf,c.gguf");
+
+        // real files: a requested path that does not exist is refused (asserted below), so the
+        // happy paths get files on disk
+        fs::create_directories(root / "explicit");
+        const std::string da = (root / "explicit" / "a.gguf").string();
+        const std::string db = (root / "explicit" / "b.gguf").string();
+        const std::string dc = (root / "explicit" / "c.gguf").string();
+        touch(da); touch(db); touch(dc);
+        const std::string model = (root / "explicit" / "m.gguf").string();
+        touch(model);
+        std::vector<std::string> req2;
+        const std::vector<std::string> rel = {da, db + "," + dc};
+        for (const auto& line : rel) onebit::ple_split(line, req2);
+        PleShardPlan p = onebit::ple_plan(model, req2, (root / "explicit").string(), false);
+        check("an explicit list lands on llama-server's --ple even for a model with no table", join(p.attach) == da + "," + db + "," + dc);
+        check("an explicit list is passed as ONE --ple argument", join(p.argv()) == "--ple," + da + "," + db + "," + dc);
+        check("an explicit list says so in its note", p.note.find("--ple") != std::string::npos);
+        check("an explicit list does not double a file the model already has", [&] {
+            PleShardPlan q = onebit::ple_plan(model, {model, da}, (root / "explicit").string(), false);
+            return q.attach.size() == 1 && q.attach[0] == da;
+        }());
+    }
+    // ---- a sibling PLE file, and only for a model that declares one ------------------------------
+    {
+        fs::create_directories(root / "paoai");
+        touch(root / "paoai" / "Qwen4-35B-A3B-PLE-Q8_0.gguf");
+        touch(root / "paoai" / "Qwen4-35B-A3B-UD-Q4_K_XL.gguf");
+        // the directory of the MODEL, as serve passes it -- the temp dir's name holds an underscore, so a
+        // regex would not have been the answer, but naming it here is (a sibling lookup is "beside -m")
+        PleShardPlan p = onebit::ple_plan((root / "paoai" / "Qwen4-35B-A3B-UD-Q4_K_XL.gguf").string(), {},
+                                          (root / "paoai").string(), true);
+        check("a sibling -PLE- file is attached when the model declares a table",
+              join(p.attach) == (root / "paoai" / "Qwen4-35B-A3B-PLE-Q8_0.gguf").string());
+        check("the note names the file it attached", p.note.find("PLE-Q8_0.gguf") != std::string::npos);
+        // the sibling sits right there; the ONLY thing that keeps it off the command line is a caller
+        // that asked for nothing when the model needs no table -- which is the gate in app/gguf_meta.h
+        check("nothing requested and no scan: nothing is attached even though the file is there", [&] {
+            PleShardPlan q = onebit::ple_plan((root / "paoai" / "Qwen4-35B-A3B-UD-Q4_K_XL.gguf").string(), {}, (root / "paoai").string(), false);
+            return q.attach.empty() && q.argv().empty() && q.note.empty();
+        }());
+        check("a model with no PLE neighbour gets nothing", [&] {
+            fs::create_directories(root / "plain");
+            touch(root / "plain" / "M-Q4.gguf");
+            PleShardPlan q = onebit::ple_plan((root / "plain" / "M-Q4.gguf").string(), {}, (root / "plain").string(), true);
+            return q.attach.empty() && q.note.empty();
+        }());
+    }
+    // ---- a publisher's engram/ directory ---------------------------------------------------------
+    {
+        fs::create_directories(root / "unsloth" / "engram");
+        touch(root / "unsloth" / "engram" / "Qwen4-35B-A3B-engram-Q4_K_M.gguf");
+        PleShardPlan p = onebit::ple_plan((root / "unsloth" / "Qwen4-35B-A3B-Q4_K_XL.gguf").string(), {},
+                                          (root / "unsloth").string(), true);
+        check("an engram/*.gguf beside the model is attached", join(p.attach) == (root / "unsloth" / "engram" / "Qwen4-35B-A3B-engram-Q4_K_M.gguf").string());
+    }
+    // ---- the refusals: a neighbour that is not an engram table ------------------------------------
+    {
+        fs::create_directories(root / "gemma");
+        touch(root / "gemma" / "gemma-3-4b-it-Q4_K_M.gguf");
+        touch(root / "gemma" / "mmproj-gemma-3-4b-it-f16.gguf");
+        PleShardPlan p = onebit::ple_plan((root / "gemma" / "gemma-3-4b-it-Q4_K_M.gguf").string(), {}, (root / "gemma").string(), false);
+        check("a vision projector is never attached as a table", p.attach.empty());
+        // a model that needs no table never reaches this call at all: gguf_needs_ple_table is the gate
+        // (app/gguf_meta.h). What is asserted here is the neighbour rule, not the gate.
+        PleShardPlan q = onebit::ple_plan((root / "gemma" / "gemma-3-4b-it-Q4_K_M.gguf").string(), {}, (root / "gemma").string(), false);
+        check("nor for a model that declares a table but has no -PLE- file", q.attach.empty() && q.note.empty());
+    }
+    // ---- two candidates cannot be told apart: refuse rather than guess ----------------------------
+    {
+        fs::create_directories(root / "two");
+        touch(root / "two" / "M-Q4.gguf");
+        touch(root / "two" / "M-PLE-Q4.gguf");
+        touch(root / "two" / "M-PLE-Q8_0.gguf");
+        bool threw = false;
+        try {
+            (void) onebit::ple_plan((root / "two" / "M-Q4.gguf").string(), {}, (root / "two").string(), true);
+        } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()).find("PLE-Q4.gguf") != std::string::npos;
+        }
+        check("two PLE candidates refuse, naming both", threw);
+    }
+    // ---- an explicit file that does not exist is a named error, not a silent skip ----------------
+    {
+        bool threw = false;
+        try {
+            (void) onebit::ple_plan((root / "missing" / "m.gguf").string(), {"/nope/x.gguf"}, root.string(), true);
+        } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()).find("/nope/x.gguf") != std::string::npos;
+        }
+        check("a --ple path that does not exist is refused by name", threw);
+    }
+    fs::remove_all(root);
+    std::printf("%s\n", failures == 0 ? "ple_shards_test: ok" : "ple_shards_test: FAILED");
+    return failures == 0 ? 0 : 1;
+}

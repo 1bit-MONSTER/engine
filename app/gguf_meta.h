@@ -374,4 +374,34 @@ inline bool gguf_declares_mtp_head(const std::string& path) {
     return gguf_int(path, gguf_architecture(path) + ".nextn_predict_layers") > 0;
 }
 
+// The file needs a per-layer-embedding (PLE, "engram") table it does not carry itself (engine#3852).
+// A separate shard is only attached -- or looked for beside the model -- when the model SAYS it needs one:
+// llama.cpp loads every --shard as another part of the same model, so attaching a file a model does not
+// need is a load error, not a harmless extra. Three claims count, judged by the file's own header, which is
+// what the *-00001-of-NNNNN.gguf bytes actually carry:
+//   - llama.cpp's per-architecture engram pair (LLM_KV_ENGRAM_TOKEN_MAP / PAD_TOKEN_ID, src/llama-arch.cpp);
+//   - a non-zero per-layer-embedding size (LLM_KV_EMBEDDING_LENGTH_PER_LAYER, "%s.embedding_length_per_layer_input",
+//     and the per-layer-input Qwen3.5 shape "%s.per_layer_input_size");
+//   - a table the split itself declares and this file does not hold: the header says N shards but its tensor
+//     list has no per_layer_token_embd.weight, which is the ISTA-DASLab/sleepyeldrazi split (shard 1 weights,
+//     shard 2 the table). Shard 1's own bytes are identical to a plain model's, so nothing else can tell.
+// All false: a sibling file is somebody else's and must not be attached.
+inline bool gguf_needs_ple_table(const std::string& path) {
+    const std::string arch = gguf_architecture(path);
+    if (arch.empty()) return false;
+    static const char* text_keys[] = {"engram.token_map"};
+    static const char* size_keys[] = {"engram.pad_token_id", "per_layer_token_embd_size", "per_layer_embedding_size",
+                                     "embedding_length_per_layer_input", "per_layer_input_size"};
+    for (const char* k : text_keys) {
+        if (!gguf_string_meta(path, arch + "." + k).empty()) return true;
+    }
+    for (const char* k : size_keys) {
+        if (gguf_int(path, arch + "." + k) > 0) return true;
+    }
+    // A split whose header announces more than one shard, carrying none of the table itself: the table is the
+    // second file. `split.count` is llama.cpp's own key for that (LLM_KV_SPLIT_COUNT, src/llama-arch.cpp).
+    if (gguf_int(path, "split.count") > 1 && !gguf_has_tensors(path, {arch + ".per_layer_token_embd.weight"})) return true;
+    return false;
+}
+
 }  // namespace onebit

@@ -45,9 +45,9 @@ marked latest, and `1bit-update --check --channel test` finds it.
 <!-- DRAFT for the owner. Every [MEASURE] slot is filled only from this build's own release check on the AI MAX+ 395;
      every [D*] is an owner decision still open. Remove this comment and the DRAFT mark when the owner tags. -->
 
-v2026.50 is built from engine `33633bf7` (branch `release/v2026.50`: main `5e3465217a` plus the release-check key
-change that main received as #3827), Lemonade v2026.50.5 (fork `8457854c`), llama.cpp `8128e5ce84`, hrx-system
-`7f4236924a` (the same HRX runtime as v2026.49) and kernel `7.4.0-rc4-1bit`. 81 commits since v2026.49
+v2026.50 is built from engine `b5b5402a` (branch `release/v2026.50`: main `5e3465217a` plus the release-check key
+change that main received as #3827 and the lockup-reboot policy, #3830), Lemonade v2026.50.5 (fork `8457854c`), llama.cpp `8128e5ce84`, hrx-system
+`7f4236924a` (the same HRX runtime as v2026.49) and kernel `7.4.0-rc4-1bit`. 82 commits since v2026.49
 (`18f37c32bfcc`).
 
 ### Updating from v2026.49: one manual re-key step, once
@@ -89,15 +89,15 @@ With sudo: `sudo env ONEBIT_UPDATE_PUB=/root/release-v3.pub 1bit-update --latest
 
 ### New
 
-- **A hang leaves a crash record.** The EFI pstore backend loads at boot, a hard lockup panics and writes the kernel
-  log to EFI storage, the next boot copies it into the logs, and logs are copied every 5 s (#3802). New release-check
-  row `efi-pstore`. [D4: the image ships `kernel.hardlockup_panic=1` + `kernel.panic=0`, so a box halts on a hard
-  lockup until it is power-cycled; state the policy that ships.]
+- **A hang leaves a crash record, and the box comes back.** The EFI pstore backend loads at boot. A hard lockup
+  panics and writes the kernel log to EFI storage, and the box reboots 10 s later (`kernel.panic = 10`). The next
+  boot copies the record into the logs, and logs are copied every 5 s (#3802, #3830). Soft lockups are logged, not
+  panicked. New release-check rows: `efi-pstore` and `lockup-reboot`.
 - `/props` and `/metrics` on the Loom route report the drafter depth and loom-serve's draft counters (#3798, #3799,
   #3800, #3807).
 - NPU driver: amd/xdna-driver `5b5686e1` with the amdxdna series rebased onto it (#3796).
-- Lemonade v2026.50.5 (from v2026.48.3 in v2026.49; #3775, #3788, #3795, #3810). [D5: Lemonade's own Qwen4 entries
-  ship as Lemonade publishes them, or are hidden.]
+- Lemonade v2026.50.5 (from v2026.48.3 in v2026.49; #3775, #3788, #3795, #3810). Every model Lemonade lists is
+  visible in the image, Lemonade's own entries included.
 - Retired: the 1BP model format (#3696).
 
 ### Security
@@ -117,7 +117,8 @@ With sudo: `sudo env ONEBIT_UPDATE_PUB=/root/release-v3.pub 1bit-update --latest
 We do not offer Qwen4 in this release. Our rule is that an advertised quant reaches at least 95 % same-top-1 against
 full precision. No Qwen4-35B-A3B quant has reached it yet: the best measured, UD-Q8_K_XL, is about 94 % on our
 16x512 and 64x512 runs. On HRX, `1bit serve` also refuses the model today under strict placement (engine#3824).
-Lemonade's own Qwen4 entries are Lemonade's, not ours. [D5]
+Lemonade's own entries (`Qwen4-35B-A3B-Loom`, `Qwen4-35B-A3B-GGUF`) are visible in the image as Lemonade ships
+them. They are Lemonade's entries, not ours, and our 95 % rule does not apply to them.
 
 ### Measured on the AI MAX+ 395 (128 GB), this build
 

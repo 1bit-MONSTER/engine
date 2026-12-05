@@ -214,6 +214,7 @@ int main() {
         const fs::path dir = root / "paoaipair";
         fs::create_directories(dir);
         pleg::write_gguf((dir / "Qwen4-35B-A3B-STRIX-Q4-1.0.gguf").string(), "qwen4", {"token_embd.weight"});
+        // the size key is what makes a table required: a shard that does not declare it needs none
         touch(dir / "Qwen4-35B-A3B-PaoAI-PLE-Q8_0.gguf");
         touch(dir / "Qwen4-35B-A3B-PaoAI-PLE-IQ4_NL.gguf");
         const std::string model = (dir / "Qwen4-35B-A3B-STRIX-Q4-1.0.gguf").string();
@@ -228,8 +229,15 @@ int main() {
         const fs::path dir = root / "arch";
         fs::create_directories(dir);
         pleg::write_gguf((dir / "Qwen4-35B-A3B-PLE-Q8_0.gguf").string(), "qwen4", {"per_layer_token_embd.weight"});
-        check("gguf_needs_ple_table sees the table in a file that carries it",
-              !onebit::gguf_needs_ple_table((dir / "Qwen4-35B-A3B-PLE-Q8_0.gguf").string()));
+        const fs::path ple = dir / "Qwen4-35B-A3B-PLE-Q8_0.gguf";
+        check("gguf_needs_ple_table sees the table in a file that carries it", !onebit::gguf_needs_ple_table(ple.string()));
+        // and a shard WITHOUT the table but WITH a declared size is the case that must still ask for one: the size
+        // key is what makes a table required, so the fixture has to declare it (otherwise this arm tests nothing)
+        pleg::write_gguf((dir / "Qwen4-35B-A3B-STRIX-Q4-1.0.gguf").string(), "qwen4", {"token_embd.weight"},
+                         {{"qwen4.embedding_length_per_layer_input", 256}});
+        // the size key is what makes a table required: a shard that does not declare it needs none
+        const fs::path shard = dir / "Qwen4-35B-A3B-STRIX-Q4-1.0.gguf";
+        check("and a file with no table but a declared size needs one", onebit::gguf_needs_ple_table(shard.string()));
     }
     fs::remove_all(root);
     std::printf("%s\n", failures == 0 ? "ple_shards_test: ok" : "ple_shards_test: FAILED");

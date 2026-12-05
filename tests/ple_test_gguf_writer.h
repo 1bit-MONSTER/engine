@@ -16,6 +16,7 @@
 #include <fstream>
 #include <string>
 #include <utility>
+#include <utility>
 #include <vector>
 
 namespace pleg {
@@ -43,18 +44,27 @@ inline void put_string_array_kv(std::ofstream& f, const std::string& key, const 
 }
 
 // `tensors` are the tensor names to declare (one dimension of 16, F32, type 0 -- the data is never written).
-// A real file ALWAYS prefixes a tensor with the arch, so `arch` is prefixed for the caller: an arm that writes
-// "per_layer_token_embd.weight" produces "qwen4.per_layer_token_embd.weight", which is what a reader looks for.
-inline void write_gguf(const std::string& path, const std::string& arch, const std::vector<std::string>& tensors) {
+// The names are written VERBATIM: a real PLE shard names its table `per_layer_token_embd.weight` with no
+// arch prefix (checked against PaoAI/Qwen4-35B-A3B-PaoAI-STRIX-GGUF, `-PaoAI-PLE-Q8_0.gguf`, whose single
+// tensor is exactly that), so a fixture that adds a prefix would be testing a file that never ships.
+// `extra_kv` adds uint32 keys (the per-layer-embedding size is one: it is what makes a table required).
+inline void write_gguf(const std::string& path, const std::string& arch, const std::vector<std::string>& tensors,
+                       const std::vector<std::pair<std::string, uint32_t>>& extra_kv = {}) {
+    (void) arch;  // kept in the signature so a caller still states which model the file belongs to
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     f.write("GGUF", 4);
     put_u32(f, 3);                                              // version
     put_u64(f, tensors.size());                                 // tensor count
-    put_u64(f, 2);                                              // kv count: architecture, repo basename
+    put_u64(f, 2 + extra_kv.size());                            // kv count
     put_string_kv(f, "general.architecture", arch);
     put_string_kv(f, "general.name", path);
+    for (const auto& kv : extra_kv) {
+        put_str(f, kv.first);
+        put_u32(f, 4);                                          // type: uint32
+        put_u32(f, kv.second);
+    }
     for (const auto& bare : tensors) {
-        put_str(f, arch + "." + bare);
+        put_str(f, bare);
         put_u32(f, 1);                                          // n_dims
         put_u64(f, 16);                                         // ne[0]
         put_u32(f, 0);                                          // type: f32

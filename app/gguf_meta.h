@@ -165,6 +165,19 @@ inline void gguf_tensor_names_seen(std::ifstream& f, uint64_t n_tensors, const s
 
 // True when every name in `wanted` occurs in some tensor name of this one file. An empty list is
 // true. Reads the header and the tensor directory only - never a tensor's bytes.
+// True when at least one of `wanted` is present (gguf_has_tensors wants them all).
+inline bool gguf_has_any_tensor(const std::string& path, const std::vector<std::string>& wanted) {
+    if (wanted.empty()) return true;
+    std::ifstream f;
+    uint64_t n_tensors = 0;
+    if (!gguf_skip_to_tensors(path, f, n_tensors)) return false;
+    std::vector<char> seen(wanted.size(), 0);
+    gguf_tensor_names_seen(f, n_tensors, wanted, seen, nullptr);
+    for (char c : seen)
+        if (c) return true;
+    return false;
+}
+
 inline bool gguf_has_tensors(const std::string& path, const std::vector<std::string>& wanted) {
     if (wanted.empty()) return true;
     std::ifstream f;
@@ -401,9 +414,13 @@ inline bool gguf_needs_ple_table(const std::string& path) {
     // UD-Q4_K_XL, shard 4 of 4 carries per_layer_token_embd.weight), so llama.cpp loads it with no --ple at all.
     // What DOES mean "a table is needed and is not in this file": the header declares a per-layer-embedding size
     // and this shard's tensor list has no table. Then the table is in a sibling, and serve must be handed one.
-    // gguf_has_tensors requires EVERY listed name, so the list must name exactly one tensor: a file's
-    // tensors are written with the arch prefix, and the arch-free spelling alone would never match.
-    if (gguf_has_tensors(path, {arch + ".per_layer_token_embd.weight"})) return false;
+    // gguf_has_tensors requires EVERY listed name, so this asks for one name per call. A real PLE shard names
+    // the tensor with NO arch prefix (PaoAI `-PaoAI-PLE-Q8_0.gguf` holds exactly `per_layer_token_embd.weight`,
+    // 2 dims, Q8_0), so the bare name is what must match; the prefixed spelling is a second chance for a
+    // repacker that prefixes. Built in one vector: two temporary initializer_lists read as a gcc false positive
+    // (`-Wfree-nonheap-object` on the second's destructor), which is a build failure under -Werror.
+    const std::vector<std::string> in_file = {"per_layer_token_embd.weight", arch + ".per_layer_token_embd.weight"};
+    if (gguf_has_any_tensor(path, in_file)) return false;
     const bool declares_size = gguf_int(path, arch + ".embedding_length_per_layer_input") > 0 ||
                                gguf_int(path, arch + ".per_layer_token_embd_size") > 0 ||
                                gguf_int(path, arch + ".per_layer_embedding_size") > 0;

@@ -93,11 +93,13 @@ bool same_split(const std::string& a, const std::string& b) {
     return cut(a) == cut(b);
 }
 
-// Does this file carry the per-layer-embedding table itself? Ask for exactly one name: a file writes tensors with
-// the arch prefix, and gguf_has_tensors wants EVERY name it is given.
+// Does this file carry the per-layer-embedding table itself? Ask for exactly one name per call: a real PLE shard
+// names the tensor with no arch prefix (PaoAI `-PaoAI-PLE-Q8_0.gguf` holds exactly `per_layer_token_embd.weight`),
+// and gguf_has_tensors wants EVERY name it is given.
 bool holds_ple_table(const std::string& path) {
     const std::string arch = gguf_architecture(path);
-    return !arch.empty() && gguf_has_tensors(path, {arch + ".per_layer_token_embd.weight"});
+    const std::vector<std::string> names = {"per_layer_token_embd.weight", arch + ".per_layer_token_embd.weight"};
+    return gguf_has_any_tensor(path, names);
 }
 
 }  // namespace

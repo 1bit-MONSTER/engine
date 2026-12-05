@@ -50,3 +50,21 @@ sha256); each card's model.json.lock pins its route's GGUF (= config/loom-routes
   1bit-MONSTER/Qwen2.5-Coder-1.5B-Instruct-GGUF-loom @ 9dd33952bdca (14)  - card Apache-2.0, programs MIT (Loom Fun contributors)
   1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom @ e29232da99b1 (14)    - card Apache-2.0, programs MIT (Loom Fun contributors)
 Not shipped: the weights and companions their locks name (the 27B's bartowski mmproj, the 8B's AtomicChat DFlash drafter).
+
+Cards (engine#3840 batch 1, gated 5 Dec 2026 on strixhalo with gates.sh quick vs llama.cpp b12853 and an interleaved
+Loom/llama.cpp speed run, results https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481; routes in
+config/loom-routes.json via #3874): loom-draft community cards, stock loom-skills kit, built for hrx-loom 0.2.0, served
+by loom-serve 0.3.0 in the gate. Every file pinned by sha256 and size in os/v3/puppy/loom-cards.pin (.gitattributes not
+carried), checked against the HF tree at the pinned revision (sizes, LFS sha256, git blob ids); each card's
+model.json.lock pins its route's GGUF (= the registry entry's checkpoint), and 1bit-loom-cards assembles all nine
+(rehearsed against an empty Hugging Face cache: every parameter/ link lands at the pinned snapshot).
+  loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom @ e1cefa486daf (14 files)  - MIT (loom-draft; .LICENSE here)
+  loom-draft/unsloth-Qwen3.5-0.8B-loom @ cdf4d8f14b17 (18 files)             - MIT (loom-draft; .LICENSE here)
+  loom-draft/ggml-org-Qwen3-1.7B-loom @ 2fec5040f584 (14 files)              - MIT (loom-draft; .LICENSE here)
+  loom-draft/XHToken-Spark-X2.5-4B-loom @ 80c55f6be46b (14 files)            - MIT (loom-draft; .LICENSE here)
+  loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom @ a2515a250a62 (18 files)     - MIT (loom-draft; .LICENSE here)
+  loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom @ bf03e35d72ee (14 files) - MIT (loom-draft; .LICENSE here)
+  loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom @ d14333ddc36c (14 files) - MIT (loom-draft; .LICENSE here)
+  loom-draft/ggml-org-SmolLM3-3B-loom @ 8a8fe4695204 (14 files)              - MIT (loom-draft; .LICENSE here)
+  loom-draft/bartowski-Phi-3.5-mini-instruct-loom @ e539ce6aba7e (14 files)  - MIT (loom-draft; .LICENSE here)
+Not shipped: the weights and projectors their locks name (the 0.8B's and the VL-4B's mmproj files).

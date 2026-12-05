@@ -92,6 +92,11 @@ attention side of a hybrid block, full attention and the GDN projections both:
 | `Q4_K_M` + head F16 + MTP `Q6_K` | 0.020352 | 93.554 % | 17.13 GiB | — | 16.81 | 48.7 % (375/770) |
 | NVFP4 + loud-layer attn F16 (L0/1/2/59/60/63) | 0.046782 | 90.123 % | 15.54 GiB | 7.70 | 13.58 | 65.6 % (84/128) |
 
+**Same-top-1 bar: 95 % against full precision** (owner, 2026-11-29: an advertised quant below it carries a warning).
+Every rung in this table is below it, the shipping candidate `Q4_K_M` + MTP `Q6_K` included (93.627 %). The lowest
+rung that clears it is `Q5_K_M` + MTP `Q6_K`, 95.833 % at 18.23 GiB, on the k-quant ladder of
+[1bit-MONSTER/Qwen3.8-27B-Q4_K_M-MTP-Q6K-GGUF](https://huggingface.co/1bit-MONSTER/Qwen3.8-27B-Q4_K_M-MTP-Q6K-GGUF).
+
 ### What the rows say
 
 - **The precision ladder inside NVFP4 is flat where it matters and expensive where it works.** The

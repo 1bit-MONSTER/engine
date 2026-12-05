@@ -115,6 +115,46 @@
   },
   {
    "backend": "hrx",
+   "model": "Sico-GUI-0.8B-Q8_0.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2026-12-05",
+   "engine": "02bf9bcad18c"
+  },
+  {
+   "backend": "hrx",
+   "model": "Sico-GUI-2B-Q8_0.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2026-12-05",
+   "engine": "02bf9bcad18c"
+  },
+  {
+   "backend": "hrx",
+   "model": "Sico-GUI-4B-Q8_0.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2026-12-05",
+   "engine": "02bf9bcad18c"
+  },
+  {
+   "backend": "hrx",
+   "model": "Sico-GUI-9B-Q8_0.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2026-12-05",
+   "engine": "02bf9bcad18c"
+  },
+  {
+   "backend": "hrx",
    "model": "Qwen3.6-35B-A3B-Q8_0.gguf",
    "arch": "qwen35moe",
    "passed": true,

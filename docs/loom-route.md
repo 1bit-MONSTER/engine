@@ -46,6 +46,7 @@ The shipped table holds only models that passed the gate below (each entry's `ga
 | `ggml-org-smollm3-3b` | [loom-draft/ggml-org-SmolLM3-3B-loom](https://huggingface.co/loom-draft/ggml-org-SmolLM3-3B-loom) @ `8a8fe469` | engine#3840 batch 1 (community card) |
 | `unsloth-qwen3-vl-4b-instruct` | [loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom](https://huggingface.co/loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom) @ `a2515a25` | engine#3840 batch 1 (community card) |
 | `unsloth-qwen3.5-0.8b` | [loom-draft/unsloth-Qwen3.5-0.8B-loom](https://huggingface.co/loom-draft/unsloth-Qwen3.5-0.8B-loom) @ `cdf4d8f1` | engine#3840 batch 1 (community card) |
+| `loom-fun-qwen4-35b-a3b-ud-q4_k_xl` | [loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom](https://huggingface.co/loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom) @ `facdd82c` | engine#3840 (community card; agent/vision reference = the GGUF's own chat template; confident-token top-1 99.04 % vs F32) |
 
 An entry takes effect only where its card is installed (below) and `loom-serve` is available (hrx-loom; on PATH,
 or `--loom-serve PATH` / `ONEBIT_LOOM_SERVE`); without the card the entry is skipped, with one line naming why, and

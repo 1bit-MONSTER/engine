@@ -1740,6 +1740,39 @@
     }
    }
   },
+  "unsloth/Qwen4-35B-A3B-GGUF": {
+   "commit": "0813a7b787906bca5b033be7a99fc952497374c5",
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom (engine#3840)"
+   ],
+   "files": {
+    "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": {
+     "oid": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+     "size": 24719106144,
+     "lfs": true,
+     "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
+    },
+    "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf": {
+     "oid": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+     "size": 11520258240,
+     "lfs": true,
+     "template_sha256": null
+    },
+    "mmproj-BF16.gguf": {
+     "oid": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+     "size": 902822144,
+     "lfs": true,
+     "template_sha256": null
+    },
+    "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": {
+     "oid": "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89",
+     "size": 2006805984,
+     "lfs": true,
+     "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
+    }
+   }
+  },
   "XHToken/Spark-X2.5-4B-GGUF": {
    "commit": "9826e0be84e6e6e8b9668abc91421109a1df1e2d",
    "pinned": "2026-12-05",

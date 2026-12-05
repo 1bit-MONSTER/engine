@@ -312,6 +312,23 @@
     "--pool_backing=fixed"
    ],
    "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7443451481 (engine#3840 batch 1: gates.sh quick vs llama.cpp b12853 + interleaved speed, measured on strixhalo 5 Dec); community card huggingface.co/loom-draft/bartowski-Phi-3.5-mini-instruct-loom @ e539ce6a"
+  },
+  {
+   "id": "loom-fun-qwen4-35b-a3b-ud-q4_k_xl",
+   "match": {
+    "gguf_sha256": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+    "gguf_size": 24719106144,
+    "model": [
+     "Qwen4-35B-A3B-UD-Q4_K_XL"
+    ]
+   },
+   "card": "Qwen4-35B-A3B-UD-Q4_K_XL-loom",
+   "preset": "vision-mtp",
+   "device": "amdgpu://",
+   "args": [
+    "--pool_backing=fixed"
+   ],
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7445589313 (engine#3840: gates.sh quick vs llama.cpp b1399 with the GGUF's own chat template as the agent/vision reference, + interleaved speed, measured on strixhalo 5 Dec; confident-token top-1 99.041 % vs F32); community card huggingface.co/loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom @ facdd82c"
   }
  ]
 }

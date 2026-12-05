@@ -71,6 +71,30 @@ else
     mode=base
 fi
 sudo -n true 2> /dev/null || die "needs passwordless sudo (patch-sfs, base-modes, mkimage run as root)"
+# A cut unpacks and repacks gigabytes, part of it as root. Run it inside a memory-capped cgroup (5 Dec: an uncapped cut
+# beside other heavy jobs hard-locked the build host). The tightest memory.max on this process's cgroup and its ancestors
+# must be at most half the RAM: a desktop session's own slice can carry a cap near the whole RAM, which protects nothing.
+# sudo children stay in the same cgroup. ONEBIT_CUT_UNCAPPED=1 overrides, for a host with nothing else running.
+cut_mem_cap() {   # prints the tightest memory.max in bytes, "max" when none, "unknown" without cgroup v2
+    _cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2> /dev/null); [ -n "$_cg" ] || { echo unknown; return; }
+    _best=max
+    while :; do
+        _m=$(cat "/sys/fs/cgroup${_cg%/}/memory.max" 2> /dev/null || echo max)
+        if [ "$_m" != max ] && { [ "$_best" = max ] || [ "$_m" -lt "$_best" ]; }; then _best=$_m; fi
+        [ -n "$_cg" ] && [ "$_cg" != / ] || break
+        _cg=${_cg%/*}
+    done
+    echo "$_best"
+}
+if [ "${ONEBIT_CUT_UNCAPPED:-0}" != 1 ]; then
+    cap=$(cut_mem_cap); half=$(( $(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo) * 512 ))
+    case $cap in
+        max|unknown|*[!0-9]*) cap_ok=0 ;;
+        *) [ "$cap" -le "$half" ] && cap_ok=1 || cap_ok=0 ;;
+    esac
+    [ "$cap_ok" = 1 ] || die "not inside a memory-capped cgroup of at most half the RAM (tightest memory.max: $cap, half the RAM: $half). Run it as: flock ~/.cache/ryzen-heavy.lock systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 bash os/v3/puppy/cut.sh ... (or ONEBIT_CUT_UNCAPPED=1 on a host with nothing else running)"
+    say "memory cap: $cap bytes (tightest memory.max of this cgroup and its ancestors; half the RAM is $half)"
+fi
 head=$(git -C "$T" rev-parse HEAD)
 say "cut $tag from engine $head (${mode} mode), build $build, out $out"
 

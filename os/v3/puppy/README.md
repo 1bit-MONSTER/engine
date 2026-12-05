@@ -168,6 +168,10 @@ same run**, so a re-roll cannot leave a stale staged payload behind. The image i
 (`BASE=<osfiles dir>`, through `patch-sfs.sh`; `BUILT-FROM.txt` then says the base layers were not rebuilt). `ESP=`
 names the signed shim chain mkimage embeds.
 
+It refuses to start outside a memory-capped cgroup of at most half the RAM (5 Dec): run it as `flock ~/.cache/ryzen-heavy.lock
+systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 bash os/v3/puppy/cut.sh ...` (`ONEBIT_CUT_UNCAPPED=1` overrides on an
+otherwise idle host). Its mksquashfs runs use 4 processors and a 2 GB cache.
+
 Before anything is kept, `image-probe.sh <img> --payload <dir> --tag <tag>` opens the image's **own** filesystem
 (debugfs at the partition's byte offset and unsquashfs on the SFS file - no mount, no root, so "could not mount" is not a
 way to skip), checks `/1bit` against its `SHA256SUMS`, and compares `opt/1bit-package` with the payload tree byte for

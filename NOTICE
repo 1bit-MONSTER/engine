@@ -296,3 +296,11 @@ loom-fun model cards (https://github.com/loom-fun, https://huggingface.co/loom-f
   They are downloaded by the user, not redistributed.
   config/loom-cards.json names the card each catalogue model maps to, pinned at its commit,
   with that card's license (MIT for the LLM cards it lists) next to the weights' own license.
+
+loom-draft community Loom cards (https://huggingface.co/loom-draft): nine cards gated in engine#3840 batch 1
+(bartowski-Qwen2.5-0.5B-Instruct, unsloth-Qwen3.5-0.8B, ggml-org-Qwen3-1.7B, XHToken-Spark-X2.5-4B,
+unsloth-Qwen3-VL-4B-Instruct, bartowski-Mellum2.1-12B-A2.5B-Thinking, bartowski-granite-3.1-1b-a400m-instruct,
+ggml-org-SmolLM3-3B, bartowski-Phi-3.5-mini-instruct, each `-loom`), carried in the 1bit OS payload and pinned in
+os/v3/puppy/loom-cards.pin; generated with the loom-skills kit
+  License: MIT (each card's `license: mit`; os/licenses/loom-cards/<card>.LICENSE). The weights they name keep their
+  own licenses and are downloaded, not shipped.

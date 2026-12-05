@@ -1959,12 +1959,16 @@ std::optional<Launch> community_launch_for(const Options& o, int child_port, con
                       "run `1bit models accept-licence " + key + "` once");
     const std::string dir = loom::community_card_dir(loom_cards_dir(o), *e);
     if (dir.empty()) return refuse("no cards directory for it");
+    // the checkpoint origin is the user's own file, linked from a persistent origin directory; a registry file name
+    // that would put that link anywhere else ("..", an absolute path) is refused before anything is written
+    const fs::path origin = fs::path(loom_cards_dir(o)) / "community" / ".origin" / fs::path(dir).filename();
+    const std::string link_path = loom::community_origin_link(origin.string(), *e);
+    if (link_path.empty()) return refuse("its checkpoint file name '" + e->ck_file + "' is not a plain relative path");
     std::error_code ec;
     if (!fs::is_regular_file(fs::path(dir) / "model.json", ec)) {
-        // first use: fetch the card at its pinned commit; the checkpoint origin is the user's own file (linked from a
-        // persistent origin directory), so loom-fetch downloads only the card and its companions, with the user's HF login
-        const fs::path origin = fs::path(loom_cards_dir(o)) / "community" / ".origin" / fs::path(dir).filename();
-        const fs::path link = (origin / e->ck_file).lexically_normal();
+        // first use: fetch the card at its pinned commit; loom-fetch reads the checkpoint origin from the link, so it
+        // downloads only the card and its companions, with the user's HF login
+        const fs::path link(link_path);
         fs::create_directories(link.parent_path(), ec);
         fs::remove(link, ec);
         fs::create_symlink(fs::absolute(o.model, ec), link, ec);

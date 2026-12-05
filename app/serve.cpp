@@ -1216,8 +1216,7 @@ struct Launch {
     std::string slot_dir;    // hybrid: the backend's --slot-save-path, where the handoff files go
     bool loom = false;       // the Loom GPU route: loom-serve, not llama-server (app/loom_route.h)
     std::string loom_model;  // loom: the card's model.id, which every request must name
-    std::string loom_card;   // loom: the card's model.json, and the preset it was started with (/props, engine#3743)
-    std::string loom_preset;
+    std::string loom_props;  // loom: the /props answer, from the card as loom-serve was started with it (engine#3743)
 };
 
 // A Child for this launch, with the launch's readiness rule: loom-serve answers /v1/status at once and lists the
@@ -1824,8 +1823,7 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
     l.loom = true;
     l.port = child_port;
     l.loom_model = loom_model;
-    l.loom_card = card;
-    l.loom_preset = r->preset;
+    l.loom_props = loom::loom_props(card, r->preset, loom_model, o.model).dump();  // read once, at launch
     l.ready_path = "/v1/status";
     l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + loom::loom_device_uri(r->device),
               loom_listen_arg(child_port), "--heartbeat_ms=0"};
@@ -3547,8 +3545,7 @@ int serve_child(const Options& given) {
                 r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
                 return;
             }
-            const Launch& b = backends[0];
-            r.set_content(loom::loom_props(b.loom_card, b.loom_preset, b.loom_model, o.model).dump(), "application/json");
+            r.set_content(backends[0].loom_props, "application/json");
         });
     // what only the engine sees (app/serve_metrics.h: GTT, Tctl, CPU fallbacks, program-cache
     // flushes, backend starts and watchdog kills; Lemonade already reports requests, TTFT and

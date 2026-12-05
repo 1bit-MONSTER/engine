@@ -1683,6 +1683,7 @@ lemonade_port_verdict() {
         # jumps (-j) or goes (-g) to, transitively. The stock image accepts everything on OUTPUT
         # (zz-onboard-ports:71 lifts the OUTPUT drop), and a FORWARD accept never sees a locally delivered packet, so
         # judging every -A rule convicted a correctly built box.
+        /^-N / { declared[$2] = 1; next }
         /^-P / { next }
         {
             if ($1 != "-A") next
@@ -1714,6 +1715,10 @@ lemonade_port_verdict() {
             for (ei = 0; ei < ne; ei++) {
                 if (!(ed_to[ei] in rch)) continue
                 if (nr[ed_to[ei]] > 0) continue
+                # A chain the listing declares with -N and gives no rules is EMPTY, not missing: a packet that
+                # jumps there falls back to the caller, which is exactly what is being judged. Only a chain that
+                # was never mentioned is "rules not given".
+                if (ed_to[ei] in declared) continue
                 printf "UNJUDGED INPUT reaches chain %s, whose rules were not given (pass the whole ruleset: iptables -S)\n", ed_to[ei]
             }
             for (ci = 0; ci < nq; ci++) {
@@ -1761,7 +1766,9 @@ lemonade_port_verdict() {
                     else if (!(src in prv)) { printf "BAD %s (%s)\n", src, line; nb = nb + 1 }
                 }
             }
-            if (portno > 0 && found == 0 && nb == 0) printf "NONE no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)\n"
+            # "no reachable rule carries 13305" is a finding of its own: a policy-only listing reaches nothing, so the
+            # rule counter stays unset and testing it let a bare DROP policy read as "open to the private ranges".
+            if (found == 0 && nb == 0) printf "NONE no rule lets tcp/13305 in: Lemonade cannot be reached from the LAN (zz-onboard-ports)\n"
         }
         ' | sort -u)
     # A chain INPUT reaches whose rules were not given: an accept could hide there, so it is a refusal, and it comes
@@ -2070,6 +2077,18 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 100.64.0.0/10 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # not private
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"    # policy ACCEPT
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')")"  # no 13305 rule
+    check FAIL "$(lemonade_port_verdict '-P INPUT DROP')"
+# engine#3836 review: a chain the listing declares with -N and leaves empty is reached but decides nothing, so the
+# answer is "no rule lets 13305 in", not "rules not given"; with the port rule inside it, it decides as usual.
+check FAIL "$(lemonade_port_verdict '-P INPUT DROP
+-N LEMON
+-A INPUT -j LEMON')"
+check PASS "$(lemonade_port_verdict '-P INPUT DROP
+-N LEMON
+-A LEMON -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT
+-A INPUT -j LEMON')"
+check FAIL "$(lemonade_port_verdict '-P INPUT DROP
+-A INPUT -j GHOST')"  # a policy-only listing: nothing reaches 13305, not even a rule
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 133050 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # another port
     check SKIP "$(lemonade_port_verdict '')"                                               # unreadable
     # engine#3836: a rule carries 13305 without naming it in --dport 13305. Each of these reported PASS before.
@@ -4569,7 +4588,7 @@ case "$LR" in
 esac
 CR=$(container_runtime_verdict /)
 case "$CR" in PASS*) pass no-container-runtime "${CR#PASS }" ;; *) fail no-container-runtime "${CR#FAIL }" ;; esac
-LP=$(lemonade_port_verdict "$(iptables -S INPUT 2> /dev/null)")
+LP=$(lemonade_port_verdict "$(iptables -S 2> /dev/null)")
 case "$LP" in
     PASS*) pass lemonade-port "${LP#PASS }" ;;
     SKIP*) skip lemonade-port "${LP#SKIP }" ;;

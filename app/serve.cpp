@@ -4652,6 +4652,11 @@ int run_serve(int argc, char** argv) {
     if (o.strict == StrictDevice::On && (o.device == "cpu" || o.device == "npu"))
         throw std::runtime_error("--strict-device needs --device hrx or auto: it refuses a graph that is not all on HRX");
     refuse_removed_device(o.device);
+    // engine#3853 review: the external PLE table is read by llama.cpp's qwen4exp loader. The NPU lane has no
+    // reader for it, and ignoring the flag there would serve a model whose embedding table nobody loaded.
+    if (!o.ple_sidecar.empty() && o.device == "npu")
+        throw std::runtime_error("--device npu takes no --ple-sidecar: the CIRUPLE1 table is read on the "
+                                 "llama.cpp route (--device hrx or cpu)");
     // A load names its GGUF's chat-template sha256 (and can refuse it): before every route below,
     // including --print-backend, which names what would load (docs/serve.md "Chat template").
     announce_template(o);

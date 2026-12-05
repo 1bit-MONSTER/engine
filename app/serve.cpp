@@ -1302,7 +1302,17 @@ bool own_mtp_head(const Options& o, const std::string& device) {
         return false;
     if (const char* e = std::getenv("ONEBIT_NO_MTP"); e && *e && std::string(e) != "0") return false;
     if (fs::path(o.model).extension() != ".gguf") return false;
-    return gguf_int(o.model, gguf_architecture(o.model) + ".nextn_predict_layers") > 0;
+    if (!gguf_declares_mtp_head(o.model)) return false;
+    // The key is a claim; the tensors are what the graph reads. A checkpoint can declare
+    // text_config.mtp_num_hidden_layers while shipping no mtp.* weights, and a converter that copies
+    // the config writes the key anyway (microsoft/Sico-GUI, engine#3792). Trusting the key cost a
+    // GGML_ASSERT inside qwen35.cpp's graph_mtp - an abort ~1 s into the load, before the port bound,
+    // which a probe sees only as "serve never reported a port". Say what was ignored and serve.
+    if (gguf_mtp_block_present(o.model)) return true;
+    std::fprintf(stderr,
+                 "1bit serve: %s declares %s.nextn_predict_layers but carries no nextn.eh_proj/enorm/hnorm "
+                 "tensors: serving without a drafter\n", o.model.c_str(), gguf_architecture(o.model).c_str());
+    return false;
 }
 
 // The backend process for one device: its command line and environment.

@@ -84,6 +84,93 @@ inline std::string gguf_architecture(const std::string& path) {
     return gguf_string_meta(path, "general.architecture");
 }
 
+// Walks a GGUF header up to its tensor directory: the key/value section exactly as gguf_has_keys does,
+// then the directory is left at the first tensor name.
+inline bool gguf_skip_to_tensors(const std::string& path, std::ifstream& f, uint64_t& n_tensors) {
+    f.open(path, std::ios::binary);
+    auto rd = [&](void* p, size_t n) { return static_cast<bool>(f.read(static_cast<char*>(p), n)); };
+    uint32_t magic = 0, version = 0;
+    uint64_t n_kv = 0;
+    if (!rd(&magic, 4) || magic != 0x46554747u /* "GGUF" */ || !rd(&version, 4) || version < 2 ||
+        !rd(&n_tensors, 8) || !rd(&n_kv, 8))
+        return false;
+    auto str = [&](std::string* out) {
+        uint64_t n = 0;
+        if (!rd(&n, 8) || n > (1u << 20)) return false;
+        if (!out) return static_cast<bool>(f.ignore(static_cast<std::streamsize>(n)));
+        out->resize(n);
+        return rd(out->data(), n);
+    };
+    static const int size[] = {1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8};
+    auto scalar = [](uint32_t t) -> int { return t < 13 ? size[t] : -1; };
+    for (uint64_t i = 0; i < n_kv; ++i) {
+        std::string key;
+        uint32_t type = 0;
+        if (!str(&key) || !rd(&type, 4)) return false;
+        if (type == 8) {
+            if (!str(nullptr)) return false;
+        } else if (type == 9) {
+            uint32_t et = 0;
+            uint64_t n = 0;
+            if (!rd(&et, 4) || !rd(&n, 8)) return false;
+            if (et == 8) {
+                for (uint64_t j = 0; j < n; ++j)
+                    if (!str(nullptr)) return false;
+            } else if (scalar(et) > 0) {
+                f.ignore(static_cast<std::streamsize>(n * scalar(et)));
+            } else {
+                return false;
+            }
+        } else if (scalar(type) > 0) {
+            f.ignore(static_cast<std::streamsize>(scalar(type)));
+        } else {
+            return false;
+        }
+        if (!f) return false;
+    }
+    return true;
+}
+
+// True when every name in `wanted` occurs in some tensor name of the file (a substring match, so
+// "nextn.eh_proj" finds "blk.24.nextn.eh_proj.weight"). An empty list is true. Reads the header and
+// the tensor directory only - never a tensor's bytes - and stops as soon as every name was seen.
+inline bool gguf_has_tensors(const std::string& path, const std::vector<std::string>& wanted) {
+    if (wanted.empty()) return true;
+    std::ifstream f;
+    uint64_t n_tensors = 0;
+    if (!gguf_skip_to_tensors(path, f, n_tensors)) return false;
+    auto rd = [&](void* p, size_t n) { return static_cast<bool>(f.read(static_cast<char*>(p), n)); };
+    std::vector<bool> seen(wanted.size(), false);
+    size_t left = wanted.size();
+    for (uint64_t i = 0; i < n_tensors && left > 0; ++i) {
+        // tensor_info: name, n_dims, dims[n_dims], type, offset
+        uint64_t len = 0;
+        if (!rd(&len, 8) || len > (1u << 20)) return false;
+        std::string name(len, '\0');
+        if (!rd(name.data(), len)) return false;
+        uint32_t n_dims = 0;
+        if (!rd(&n_dims, 4) || n_dims > 8) return false;   // a GGUF tensor has at most 8 dimensions
+        f.ignore(static_cast<std::streamsize>(8 * n_dims + 4 + 8));
+        if (!f) return false;
+        for (size_t w = 0; w < wanted.size(); ++w)
+            if (!seen[w] && name.find(wanted[w]) != std::string::npos) {
+                seen[w] = true;
+                --left;
+            }
+    }
+    return left == 0;
+}
+
+// The tensors that head is made of - the ones llama.cpp's MTP graph reads (qwen35.cpp's graph_mtp
+// asserts on each). A checkpoint can declare text_config.mtp_num_hidden_layers while shipping no
+// mtp.* weights, and a converter that copies the config writes the key anyway, so the key alone is
+// not evidence the head exists (engine#3792: serve enabled draft-mtp on such a file and the graph
+// aborted before the server bound). gguf_declares_mtp_head is defined below, beside gguf_int.
+inline bool gguf_mtp_block_present(const std::string& path) {
+    return gguf_has_tensors(path, {"nextn.eh_proj", "nextn.enorm", "nextn.hnorm"});
+}
+
+
 // True when every key in `wanted` appears in the file's metadata section (GGUF v2/v3, little
 // endian, same format assumptions as gguf_architecture). An empty list is true. Only the key/value
 // header is read; the tensors are never touched, and the walk stops as soon as every key was seen.
@@ -195,6 +282,12 @@ inline long long gguf_int(const std::string& path, const std::string& key) {
         if (!f) return -1;
     }
     return -1;
+}
+
+// The file's metadata says it carries an MTP head (<architecture>.nextn_predict_layers > 0). Defined
+// here, after gguf_int, so the pair reads in one place.
+inline bool gguf_declares_mtp_head(const std::string& path) {
+    return gguf_int(path, gguf_architecture(path) + ".nextn_predict_layers") > 0;
 }
 
 }  // namespace onebit

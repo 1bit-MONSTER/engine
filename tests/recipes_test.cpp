@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
         f.architecture = onebit::gguf_architecture(file);
         f.moe = onebit::gguf_int(file, f.architecture + ".expert_count") > 0;
         f.file_type = onebit::gguf_int(file, "general.file_type");
-        const bool own_head = onebit::gguf_int(file, f.architecture + ".nextn_predict_layers") > 0;
+        const bool own_head = onebit::gguf_declares_mtp_head(file) && onebit::gguf_mtp_block_present(file);
         f.drafter = argc > 3 ? argv[3] : (own_head ? "mtp" : "none");
         for (const auto& rec : r.list)
             for (const auto& k : rec.gguf_keys)

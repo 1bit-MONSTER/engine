@@ -19,7 +19,7 @@
 # script runs as shipped except that /sys/firmware/efi points at a temp dir (a CI container may have no EFI) and grep,
 # modprobe and mount are recording stubs on PATH. It runs under an absolute /bin/sh: `busybox sh` prefers its own
 # applets (sh, grep, modprobe, mount) over PATH, which would bypass the stubs. Plus the lockup sysctls: a hard lockup panics, a soft lockup logs only, the NMI watchdog on, and
-# kernel.panic = 0 (a panic records and waits; the owner decides reboots).
+# kernel.panic = 10 (a panic records, then the box reboots 10 s later; owner, 5 Dec, D4).
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 S=$here/os/v3/puppy/embed/etc/init.d/03onboard-efivars
@@ -52,8 +52,8 @@ rm -rf "$T/efi"; rc=$(run 1)   # an EFI-less boot: nothing to do
 val() { awk -F= -v k="$1" '{ gsub(/[ \t]/, "") } $1 == k { print $2 }' "$C"; }
 [ "$(val kernel.softlockup_panic)" = 0 ] && [ "$(val kernel.hardlockup_panic)" = 1 ] && [ "$(val kernel.nmi_watchdog)" = 1 ] &&
     ok "lockup sysctls: hard lockup panics, soft lockup logs only, NMI watchdog on" || bad "lockup sysctls: $(grep -v '^#' "$C" | tr '\n' ';')"
-[ "$(val kernel.panic)" = 0 ] && ok "kernel.panic = 0: a panic records and waits (no automatic reboot)" ||
-    bad "kernel.panic is '$(val kernel.panic)', not 0"
+[ "$(val kernel.panic)" = 10 ] && ok "kernel.panic = 10: a panic records, then the box reboots after 10 s" ||
+    bad "kernel.panic is '$(val kernel.panic)', not 10 (owner, 5 Dec: a lockup reboots the box)"
 
 [ "$fails" = 0 ] && { echo "efivars_pstore: ok"; exit 0; }
 echo "efivars_pstore: $fails FAILED"; exit 1

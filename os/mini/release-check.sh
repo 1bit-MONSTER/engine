@@ -862,8 +862,8 @@ kernel_cve_row() {  # <cve> -> "<source path>|<function start>|<fix marker>|<flo
         # of v7.4-rc4's commit b6a9fa34, checked with `git merge-base --is-ancestor` against a kernel.org clone).
         # The floors are CVE-5.10's own "unaffected from" listing (CNA versions), so a 1bit row fails closed exactly
         # where the advisory says the line was fixed.
-        CVE-2026-97496) printf '%s' 'drivers/gpu/drm/amd/amdkfd/kfd_mqd_manager_v9.c|static int get_wave_state(struct mqd_manager *mm, void *mqd,|cntl_stack_size = min_t(u32, m->cp_hqd_cntl_stack_size,|6.6=158 6.12=111 6.18=53 7.2 7.4=rc4' ;;
-        CVE-2026-97422) printf '%s' 'drivers/gpu/drm/amd/amdkfd/kfd_smi_events.c|void kfd_smi_event_update_vmfault(struct kfd_node *dev, uint16_t pasid)|kfd_smi_event_add(task_info->tgid, dev,|6.1=191 6.6=160 6.12=114 6.18=53 7.2 7.4=rc4' ;;
+        CVE-2026-97496) printf '%s' 'drivers/gpu/drm/amd/amdkfd/kfd_mqd_manager_v9.c|static int get_wave_state(struct mqd_manager *mm, void *mqd,|cntl_stack_size = min_t(u32, m->cp_hqd_cntl_stack_size,|6.6=158 6.12=111 6.18=53 7.2' ;;
+        CVE-2026-97422) printf '%s' 'drivers/gpu/drm/amd/amdkfd/kfd_smi_events.c|void kfd_smi_event_update_vmfault(struct kfd_node *dev, uint16_t pasid)|kfd_smi_event_add(task_info->tgid, dev,|6.1=191 6.6=160 6.12=114 6.18=53 7.2' ;;
         CVE-2026-99867) printf '%s' 'drivers/gpu/drm/amd/amdkfd/kfd_smi_events.c|static bool kfd_smi_ev_enabled|client->tgid != tgid|7.3=4 7.4=rc1' ;;
         CVE-2026-99869) printf '%s' 'drivers/gpu/drm/amd/amdgpu/amdgpu_cs.c|static int amdgpu_cs_pass1(struct amdgpu_cs_parser *p,|size > INT_MAX / sizeof(uint32_t)|5.10=275 5.15=226 6.1=193 6.6=163 6.12=118 6.18=63 7.3=4 7.4=rc1' ;;
         CVE-2026-99591) printf '%s' 'drivers/iommu/amd/init.c|static struct amd_iommu_pci_seg *__init alloc_pci_segment(u16 id,|amd_iommu_force_max_dev_table()|5.10=275 5.15=226 6.1=193 6.6=163 6.12=118 6.18=64 7.3=5 7.4=rc3' ;;
@@ -2566,12 +2566,24 @@ next')
     check PASS "$(kernel_cve_verdict CVE-2026-98432 7.4-rc4 absent)"           # control: an rc floor still decides on the rc
     # engine#3836: the five AMD rows must exist in the real table and must answer the shipped kernel (7.4.0-rc4-1bit)
     # with PASS on the version floor alone - the appliance has no kernel sources, so `absent` is the live case.
-    for _ac in CVE-2026-97496 CVE-2026-97422 CVE-2026-99867 CVE-2026-99869 CVE-2026-99591; do
+    # 97496 and 97422 are fixed in v7.2 itself (the CNA record's original_commit_for_fix), so they carry no rc floor:
+    # every 7.2.x and every 7.4 pre-release is at or above the fix. Their arms and the three that DO carry an rc floor
+    # are therefore split - a shared arm here is what let a stale `7.4=rc4` survive review (engine#3836).
+    for _ac in CVE-2026-97496 CVE-2026-97422; do
+        check PASS "$(kernel_cve_verdict "$_ac" 7.4.0-rc4-1bit absent)"        # the shipped kernel, floor decides
+        check PASS "$(kernel_cve_verdict "$_ac" 7.3-rc1 absent)"               # fixed in 7.2, so a later pre-release is fixed
+        check PASS "$(kernel_cve_verdict "$_ac" 7.2.0 absent)"                 # the release the fix landed in
+        check FAIL "$(kernel_cve_verdict "$_ac" 7.1.0 absent)"                 # below the 7.2 floor
+        check FAIL "$(kernel_cve_verdict "$_ac" 6.6.157 absent)"               # an old line, below its floor
+        check FAIL "$(kernel_cve_verdict "$_ac" 7.4.0-rc4-1bit no)"            # source evidence convicts anyway
+        check PASS "$(kernel_cve_verdict "$_ac" 7.1.0 yes)"                    # ... and acquits
+    done
+    for _ac in CVE-2026-99867 CVE-2026-99869 CVE-2026-99591; do
         check PASS "$(kernel_cve_verdict "$_ac" 7.4.0-rc4-1bit absent)"        # the shipped kernel, floor decides
         check FAIL "$(kernel_cve_verdict "$_ac" 7.3-rc1 absent)"               # a pre-release below every floor
         check FAIL "$(kernel_cve_verdict "$_ac" 6.6.1 absent)"                 # an old line, far below its floor
         check FAIL "$(kernel_cve_verdict "$_ac" 7.4.0-rc4-1bit no)"            # source evidence convicts anyway
-        check PASS "$(kernel_cve_verdict "$_ac" 7.3-rc1 yes)"                  # ... and acquits
+        check PASS "$(kernel_cve_verdict "$_ac" 7.4.0-rc4-1bit yes)"           # ... and acquits
     done
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.2.9 absent)"
     check PASS "$(kernel_cve_verdict CVE-2026-98432 7.2.10 absent)"

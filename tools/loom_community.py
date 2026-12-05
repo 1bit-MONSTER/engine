@@ -1,0 +1,632 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""registry/loom-community.json: every Loom package published on Hugging Face that our pinned hrx-loom can load.
+
+Loom packages (`model.json` + `program/*.loom` + `model.json.lock`, built by AMD's loom-skills kit) are published by
+loom-fun, its staging and draft orgs, its contributors, and anyone else who tags a repo `loom-serve`/`hrx-loom`. This
+tool turns that set into registry entries without hand-editing hundreds of rows:
+
+  1. --fetch DIR      list the repos (HF API, public data, no token) and fetch ONLY the four small metadata files of
+                      each package at its current commit: model.json, model.json.lock, llm_config.json, info.json.
+                      No weights. Writes DIR/listing.json and DIR/meta/<owner>__<repo>.json.
+  2. --build DIR      offline: filter to packages our engine can load (below), and write one entry per package with
+                      `source: community`, the repo pinned at its commit, the checkpoint pinned by sha256 + size (from
+                      the package's own lock), the card and weights licences, the card's recorded numbers, and a gate
+                      status. Everything else is listed under `excluded` with the reason.
+  3. --check          offline: shape, pins and gate rules of the committed file (ctest).
+
+An entry is DATA, not a route. config/loom-routes.json still decides what `1bit serve` sends to loom-serve, and a
+community entry reaches it only through the gate in batches (engine#3741, the engine#3158 A/B). Gate status:
+  untested    imported, never gated here (the default; also after the package moved to a new commit)
+  gate-pass   a config/loom-routes.json entry serves this card's checkpoint (sha256 + size) under this card's name,
+              or a batch recorded a pass for this exact repo commit (kept across rebuilds while the commit is unchanged)
+  gate-fail   a batch recorded a fail for this exact repo commit; `gate.link` says where
+A rebuild keeps `gate` from the previous file only while repo AND revision are unchanged.
+
+Loadable (`--build` keeps it) when all hold:
+  - it is a Loom package (model.json + at least one program/*.loom + model.json.lock with a sha256 for every file);
+  - its llm_config.json pins hrx-loom at the version config/loom.config pins (`version=`), or, unpinned, the card
+    records a measurement on that version;
+  - it targets gfx1151 (Strix Halo): `strix-halo` in the card's devices, or the repo is tagged `strix-halo`;
+  - its checkpoint origin is a Hugging Face repo pinned at a 40-hex revision.
+Licences: `licence.card` is the package repo's licence (the Loom programs), `licence.weights` the model's (from the
+card's info.json, else the checkpoint repo is unknown). A licence outside PERMISSIVE marks the entry `licence.flag`;
+flagged entries are listed but must not be routed without an owner decision (--check enforces it).
+
+Usage:
+  loom_community.py --fetch DIR [--owners a,b] [--tags loom-serve,hrx-loom]
+  loom_community.py --build DIR [-o registry/loom-community.json] [--summary]
+  loom_community.py --check [--registry registry/loom-community.json] [--routes config/loom-routes.json]
+  loom_community.py --self-test
+"""
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SHA40 = re.compile(r"^[0-9a-f]{40}$")
+SHA64 = re.compile(r"^[0-9a-f]{64}$")
+GATES = ("untested", "gate-pass", "gate-fail")
+# Orgs that publish Loom packages (loom-fun and its staging/draft orgs), ours, and loom-fun's public members.
+OWNERS = ("loom-fun", "loom-fun-staging", "loom-draft", "1bit-MONSTER",
+          "sawansri", "dhndhn", "ilintar", "jeremyfowers", "ramkrishna2910", "bconsolvo", "benvanik")
+TAGS = ("loom-serve", "hrx-loom")
+PRIORITY = ("ours", "loom-fun", "loom-fun-staging", "loom-draft")
+GROUPS = {"loom-fun": "loom-fun", "loom-fun-staging": "loom-fun-staging", "loom-draft": "loom-draft",
+          "1bit-MONSTER": "ours"}
+# Licences a user may run and redistribute without terms beyond attribution. Anything else is flagged, not dropped.
+PERMISSIVE = ("apache-2.0", "mit", "bsd-2-clause", "bsd-3-clause", "cc-by-4.0", "cc0-1.0", "unlicense", "isc")
+# Card SDKs (a package's llm_config.json `sdk.hrx_loom`, the SDK it was built and gated with) that each engine pin of
+# hrx-loom is recorded to load. 0.3.0 -> 0.2.0: config/loom.config records the 0.2.0-built cards re-checked on 0.3.0
+# (Qwen2.5-Coder-1.5B/-7B through `1bit serve --loom-routes`, engine#3158; the Inkling-2-Mini card, issuecomment-7216723223),
+# and those routes' cards still pin 0.2.0. Loading is not the gate: every imported entry is still `untested` until gated.
+LOADS = {"0.3.0": ("0.2.0", "0.3.0")}
+META_FILES = ("model.json", "model.json.lock", "llm_config.json", "info.json")
+API = "https://huggingface.co/api/models"
+UA = {"User-Agent": "1bit-engine-loom-community/1"}
+
+
+# ---------------------------------------------------------------- fetch (network, metadata only)
+
+def _get(url, tries=6):
+    for i in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403, 404):
+                return None
+            time.sleep((20 if e.code == 429 else 2) * (i + 1))
+        except (urllib.error.URLError, TimeoutError, OSError):
+            time.sleep(2 * (i + 1))
+    return None
+
+
+def _list(query):
+    b = _get(f"{API}?{query}&limit=1000&full=true&cardData=true")
+    if b is None:  # a partial listing would silently drop entries: fail the import instead
+        raise SystemExit(f"HF listing failed: {query}")
+    out = json.loads(b)
+    if len(out) >= 1000:  # the API pages past 1000; this tool does not, so say so rather than truncate
+        raise SystemExit(f"HF listing hit the 1000-row page limit: {query} (add paging)")
+    return out
+
+
+def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6):
+    listing = {}
+    for o in owners:
+        for m in _list(f"author={o}"):
+            listing.setdefault(m["id"], m)
+    for t in tags:
+        for m in _list(f"filter={t}"):
+            listing.setdefault(m["id"], m)
+    os.makedirs(os.path.join(outdir, "meta"), exist_ok=True)
+    keep = ("id", "sha", "lastModified", "tags", "cardData", "siblings", "private", "gated")
+    slim = [{k: m.get(k) for k in keep} for m in sorted(listing.values(), key=lambda m: m["id"])]
+    for m in slim:
+        m["siblings"] = [s["rfilename"] for s in m.get("siblings") or []]
+    with open(os.path.join(outdir, "listing.json"), "w") as fh:
+        json.dump(slim, fh, indent=0)
+
+    def one(m):
+        if not is_package_files(m["siblings"]) or not m.get("sha"):
+            return
+        path = os.path.join(outdir, "meta", m["id"].replace("/", "__") + ".json")
+        if os.path.exists(path):
+            with open(path) as fh:
+                if json.load(fh).get("_sha") == m["sha"]:
+                    return
+        data = {"_sha": m["sha"]}
+        for f in META_FILES:
+            b = _get(f"https://huggingface.co/{m['id']}/resolve/{m['sha']}/{f}")
+            try:
+                data[f] = json.loads(b) if b else None
+            except ValueError:
+                data[f] = None
+        with open(path, "w") as fh:
+            json.dump(data, fh)
+
+    with concurrent.futures.ThreadPoolExecutor(workers) as ex:
+        list(ex.map(one, slim))
+
+    # The weights licence: the checkpoint repo's card at the commit the package pins (one small API call per repo@rev).
+    ck_path = os.path.join(outdir, "checkpoints.json")
+    cks = {}
+    if os.path.exists(ck_path):
+        with open(ck_path) as fh:
+            cks = json.load(fh)
+    want = set()
+    for m in slim:
+        mp = os.path.join(outdir, "meta", m["id"].replace("/", "__") + ".json")
+        if os.path.exists(mp):
+            with open(mp) as fh:
+                meta = json.load(fh)
+            ck = checkpoint_of(meta.get("model.json"), meta.get("model.json.lock"))
+            if ck and ck["repo"] and ck["revision"]:
+                want.add(f"{ck['repo']}@{ck['revision']}")
+
+    def card(key):
+        repo, _, rev = key.partition("@")
+        b = _get(f"{API}/{repo}/revision/{rev}")
+        try:
+            d = json.loads(b) if b else {}
+        except ValueError:
+            d = {}
+        return key, {"licence": norm_licence(d.get("cardData")), "gated": d.get("gated"), "found": bool(b)}
+
+    with concurrent.futures.ThreadPoolExecutor(workers) as ex:
+        for k, v in ex.map(card, sorted(want - set(cks))):
+            cks[k] = v
+    with open(ck_path, "w") as fh:
+        json.dump(cks, fh, indent=0, sort_keys=True)
+    return len(slim)
+
+
+# ---------------------------------------------------------------- build (offline)
+
+def is_package_files(sibs):
+    return "model.json" in sibs and any(s.startswith("program/") and s.endswith(".loom") for s in sibs)
+
+
+def pinned_sdk(config_path):
+    with open(config_path) as fh:
+        for line in fh:
+            if line.startswith("version="):
+                return line.split("=", 1)[1].strip()
+    raise SystemExit(f"{config_path}: no version= line")
+
+
+def norm_licence(cd):
+    if not isinstance(cd, dict):
+        return None
+    lic = cd.get("license")
+    if isinstance(lic, list):
+        lic = lic[0] if lic else None
+    if lic == "other" and cd.get("license_name"):
+        return "other:" + cd["license_name"]
+    return lic or None
+
+
+def checkpoint_of(mj, lock):
+    """The main text checkpoint: (repo, revision, file, sha256, size) from model.json + model.json.lock."""
+    origins = (lock or {}).get("origins") or {}
+    model_files = []
+    for v in ((mj or {}).get("variants") or {}).values():
+        for s in (v.get("services") or {}).values():
+            for f in ((s.get("parameters") or {}).get("model") or {}).get("files") or []:
+                if f.get("origin"):
+                    model_files.append(f["origin"])
+    by_origin = {f.get("origin"): f for f in (lock or {}).get("files") or []}
+    for o in model_files:
+        if not o.startswith("@") or o not in by_origin:
+            continue
+        name, _, path = o[1:].partition("/")
+        org = origins.get(name) or {}
+        req = org.get("requested") or {}
+        rev = (org.get("resolved") or {}).get("revision") or req.get("revision")
+        if req.get("kind", "hf") != "hf":
+            continue
+        f = by_origin[o]
+        return {"repo": req.get("repository"), "revision": rev, "file": path,
+                "sha256": f.get("sha256"), "size": f.get("size")}
+    return None
+
+
+def quant_of(name):
+    m = re.search(r"(UD-)?(IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_K(?:_XL|_L|_M|_S)?|Q[2-8]_[01]|TQ[12]_0|MXFP4(?:_MOE)?|"
+                  r"NVFP4|BF16|F16|F32)", name or "", re.I)
+    return m.group(0).upper() if m else None
+
+
+def card_evidence(info):
+    devs = (info or {}).get("devices") or {}
+    sh = devs.get("strix-halo") or {}
+    gates = sh.get("gates") or {}
+    st = [v.get("status") for v in gates.values() if isinstance(v, dict)]
+    ev = {"gates_pass": st.count("pass"), "gates_fail": st.count("fail")} if st else {}
+    sess = (sh.get("performance") or {}).get("sessions") or []
+    if sess:
+        dec = (sess[-1].get("metrics") or {}).get("decode") or {}
+        if isinstance(dec.get("loom"), (int, float)):
+            ev["decode_tok_s"] = dec["loom"]
+        if isinstance(dec.get("baseline"), (int, float)):
+            ev["llamacpp_decode_tok_s"] = dec["baseline"]
+        ev["date"] = sess[-1].get("date")
+    return ev
+
+
+def card_sdks(info):
+    out = set()
+    for s in ((info or {}).get("sources") or {}).values():
+        h = s.get("hrx_loom") if isinstance(s, dict) else None
+        if isinstance(h, dict):
+            h = h.get("hrx_loom")
+        if isinstance(h, str) and h:
+            out.add(h)
+    return sorted(out)
+
+
+def classify(m, meta, sdk, checkpoints=None):
+    """-> (entry, None) or (None, reason)."""
+    if not is_package_files(m.get("siblings") or []):
+        return None, "not a Loom package"
+    if not meta:
+        return None, "metadata not fetched"
+    mj, lock, lc, info = (meta.get(f) for f in META_FILES)
+    if not mj or not lock:
+        return None, "no model.json/model.json.lock"
+    files = lock.get("files") or []
+    if not files or any(not SHA64.match(str(f.get("sha256") or "")) for f in files):
+        return None, "lock without a sha256 for every file"
+    rev = m.get("sha") or ""
+    if not SHA40.match(rev):
+        return None, "repo revision not a commit"
+    pin = ((lc or {}).get("sdk") or {}).get("hrx_loom") if isinstance((lc or {}).get("sdk"), dict) else None
+    loads = LOADS.get(sdk, (sdk,))
+    if pin and pin not in loads:
+        return None, f"sdk {pin} (engine pins {sdk}, loads {'/'.join(loads)})"
+    if not pin:
+        ok = [v for v in card_sdks(info) if v in loads]
+        if not ok:
+            return None, f"no sdk pin and no measurement on {'/'.join(loads)}"
+        pin = ok[-1]
+    devs = (info or {}).get("devices") or {}
+    tags = m.get("tags") or []
+    sh = devs.get("strix-halo")
+    if isinstance(sh, dict) and (sh.get("gates") or sh.get("performance")):
+        gfx = "measured"
+    elif "strix-halo" in devs or "strix-halo" in tags:
+        gfx = "listed"
+    else:
+        return None, "not built for gfx1151 (strix-halo)"
+    ck = checkpoint_of(mj, lock)
+    if not ck or not ck["repo"] or not SHA40.match(str(ck["revision"] or "")) or not isinstance(ck["size"], int):
+        return None, "checkpoint not pinned (hf repo + commit + size)"
+    presets = sorted((mj.get("presets") or {}).keys())
+    card_lic = norm_licence(m.get("cardData"))
+    w_lic = ((info or {}).get("card") or {}).get("license")
+    if not w_lic:
+        w_lic = ((checkpoints or {}).get(f"{ck['repo']}@{ck['revision']}") or {}).get("licence")
+    flag = [x for x in (("card", card_lic), ("weights", w_lic)) if (x[1] or "").lower() not in PERMISSIVE]
+    owner = m["id"].split("/")[0]
+    e = {
+        "id": m["id"],
+        "source": "community",
+        "group": GROUPS.get(owner, "contributor" if owner in OWNERS else "community"),
+        "revision": rev,
+        "sdk": pin,
+        "arch": (lc or {}).get("arch"),
+        "model": (mj.get("model") or {}).get("id"),
+        "checkpoint": ck,
+        "quant": quant_of(ck["file"]),
+        "drafter": (((mj.get("origins") or {}).get("drafter") or {}).get("repository")),
+        "bytes": sum(int(f.get("size") or 0) for f in files),
+        "preset": "chat" if "chat" in presets else (presets[0] if presets else None),
+        "presets": presets,
+        "gfx1151": gfx,
+        "licence": {"card": card_lic, "weights": w_lic},
+        "evidence": card_evidence(info),
+        "gate": {"status": "untested", "link": None},
+    }
+    if flag:
+        e["licence"]["flag"] = "; ".join(f"{k} licence {v or 'missing'} is not in PERMISSIVE" for k, v in flag)
+    return e, None
+
+
+def routed(routes_doc):
+    """(sha256, size) -> list of (route id, card name, gate) from config/loom-routes.json."""
+    out = {}
+    for r in (routes_doc or {}).get("routes") or []:
+        mt = r.get("match") or {}
+        out.setdefault((mt.get("gguf_sha256"), mt.get("gguf_size")), []).append(
+            (r.get("id"), os.path.basename(str(r.get("card") or "").rstrip("/")), r.get("gate")))
+    return out
+
+
+def first_link(text):
+    m = re.search(r"https?://\S+", text or "")
+    return m.group(0).rstrip(")(,;") if m else (text or None)
+
+
+def build(listing, metas, sdk, routes_doc, previous, checkpoints=None):
+    prev = {e["id"]: e for e in (previous or {}).get("entries") or []}
+    by_ck = routed(routes_doc)
+    entries, excluded, claimed = [], [], set()
+    for m in sorted(listing, key=lambda m: (PRIORITY.index(GROUPS.get(m["id"].split("/")[0], "x"))
+                                            if GROUPS.get(m["id"].split("/")[0]) in PRIORITY else len(PRIORITY), m["id"])):
+        e, why = classify(m, metas.get(m["id"]), sdk, checkpoints)
+        if not e:
+            if m["id"].split("/")[0] in OWNERS or why != "not a Loom package":
+                excluded.append([m["id"], why])
+            continue
+        ck = e["checkpoint"]
+        for rid, card, gate in by_ck.get((ck["sha256"], ck["size"]), []):
+            # Route cards are named, not owned: the first package of that name (PRIORITY order) is the gated one,
+            # a same-named copy elsewhere (a staging mirror) is only `also_routed_as`.
+            if card == e["id"].split("/")[1] and rid not in claimed:
+                claimed.add(rid)
+                e["gate"] = {"status": "gate-pass", "link": first_link(gate), "route": rid}
+            else:
+                e.setdefault("also_routed_as", []).append(rid)
+        p = prev.get(e["id"])
+        if e["gate"]["status"] == "untested" and p and p.get("revision") == e["revision"]:
+            e["gate"] = p.get("gate") or e["gate"]
+        entries.append(e)
+    entries.sort(key=lambda e: e["id"])
+    excluded.sort()
+    return {
+        "about": "Loom packages published on Hugging Face (loom-fun, loom-fun-staging, loom-draft, their contributors, "
+                 "and repos tagged loom-serve/hrx-loom) that the pinned hrx-loom can load on gfx1151, one entry each, "
+                 "pinned at the package commit and the checkpoint's sha256 + size. DATA, not a route: "
+                 "config/loom-routes.json decides serving, after the gate in batches (engine#3741, engine#3158). "
+                 "Built and checked by tools/loom_community.py; docs/loom-route.md \"Community packages\".",
+        "sdk": sdk,
+        "loads": list(LOADS.get(sdk, (sdk,))),
+        "entries": entries,
+        "excluded": excluded,
+    }
+
+
+def dumps(doc):
+    """One entry per line: a census diff shows exactly the packages that moved."""
+    head = {k: v for k, v in doc.items() if k not in ("entries", "excluded")}
+    out = json.dumps(head, indent=1)[:-2] + ',\n "entries": [\n'
+    out += ",\n".join("  " + json.dumps(e, separators=(",", ":")) for e in doc["entries"])
+    out += '\n ],\n "excluded": [\n'
+    out += ",\n".join("  " + json.dumps(x) for x in doc["excluded"])
+    return out + "\n ]\n}\n"
+
+
+def load_dir(d):
+    with open(os.path.join(d, "listing.json")) as fh:
+        listing = json.load(fh)
+    metas = {}
+    md = os.path.join(d, "meta")
+    if os.path.isdir(md):
+        for f in os.listdir(md):
+            if f.endswith(".json"):
+                with open(os.path.join(md, f)) as fh:
+                    metas[f[:-5].replace("__", "/", 1)] = json.load(fh)
+    cks = {}
+    if os.path.exists(os.path.join(d, "checkpoints.json")):
+        with open(os.path.join(d, "checkpoints.json")) as fh:
+            cks = json.load(fh)
+    return listing, metas, cks
+
+
+def summary(doc):
+    from collections import Counter
+    es = doc["entries"]
+    lines = [f"entries {len(es)} (sdk {doc['sdk']}), excluded {len(doc['excluded'])}"]
+    for k, f in (("group", lambda e: e["group"]), ("gate", lambda e: e["gate"]["status"]),
+                 ("gfx1151", lambda e: e["gfx1151"]), ("licence", lambda e: "flag" if e["licence"].get("flag") else "permissive"),
+                 ("evidence", lambda e: "decode measured" if "decode_tok_s" in e["evidence"] else "none"),
+                 ("quant", lambda e: e["quant"]), ("arch", lambda e: e["arch"])):
+        lines.append(f"{k}: " + ", ".join(f"{a} {b}" for a, b in Counter(map(f, es)).most_common(12)))
+    lines.append("excluded: " + ", ".join(f"{a} {b}" for a, b in
+                                          Counter(re.sub(r"\d+\.\d+\.\d+", "X", r) for _, r in doc["excluded"]).most_common()))
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- check (offline)
+
+def check(doc, routes_doc):
+    errs = []
+    if not isinstance(doc.get("sdk"), str):
+        errs.append("sdk missing")
+    seen = set()
+    for e in doc.get("entries") or []:
+        w = e.get("id", "?")
+        if w in seen:
+            errs.append(w + ": duplicate")
+        seen.add(w)
+        if e.get("source") != "community":
+            errs.append(w + ": source must be community")
+        if not SHA40.match(str(e.get("revision"))):
+            errs.append(w + ": revision is not a 40-hex commit")
+        ck = e.get("checkpoint") or {}
+        if not SHA64.match(str(ck.get("sha256"))) or not isinstance(ck.get("size"), int) or ck.get("size", 0) <= 0:
+            errs.append(w + ": checkpoint sha256/size not pinned")
+        if not SHA40.match(str(ck.get("revision"))):
+            errs.append(w + ": checkpoint revision is not a 40-hex commit")
+        if e.get("sdk") not in (doc.get("loads") or [doc.get("sdk")]):
+            errs.append(w + f": card sdk {e.get('sdk')} is not one the pinned {doc.get('sdk')} loads")
+        if not e.get("preset"):
+            errs.append(w + ": no preset")
+        g = e.get("gate") or {}
+        if g.get("status") not in GATES:
+            errs.append(w + f": gate status {g.get('status')!r} not in {GATES}")
+        elif g["status"] != "untested" and not g.get("link"):
+            errs.append(w + ": a gate result needs its link")
+        lic = e.get("licence") or {}
+        bad = [v for v in (lic.get("card"), lic.get("weights")) if (v or "").lower() not in PERMISSIVE]
+        if bad and not lic.get("flag"):
+            errs.append(w + f": licence {bad} not permissive and not flagged")
+        if lic.get("flag") and g.get("status") == "gate-pass" and not lic.get("owner_ack"):
+            errs.append(w + ": a flagged licence needs licence.owner_ack before it routes")
+    # A route whose card is a community package must point at an entry that passed the gate.
+    by_name = {e["id"].split("/")[1]: e for e in doc.get("entries") or []}
+    for r in (routes_doc or {}).get("routes") or []:
+        e = by_name.get(os.path.basename(str(r.get("card") or "").rstrip("/")))
+        if e and e["gate"]["status"] == "gate-fail":
+            errs.append(f"route {r.get('id')}: card {e['id']} is recorded gate-fail")
+    return errs
+
+
+# ---------------------------------------------------------------- self-test
+
+def self_test():
+    sdk = "0.3.0"
+    ck_sha, ck_size = "a" * 64, 123
+
+    def pkg(i, licence="mit", wlic="apache-2.0", pin=sdk, dev="strix-halo", sha="b" * 40, lock_ok=True):
+        m = {"id": f"loom-fun/x{i}-loom", "sha": sha, "tags": ["loom", dev], "cardData": {"license": licence},
+             "siblings": ["model.json", "model.json.lock", "program/llm.loom", "info.json", "llm_config.json"]}
+        meta = {
+            "model.json": {"model": {"id": f"o/x{i}"}, "presets": {"chat": {}, "chat-16gb": {}},
+                           "origins": {"checkpoint": {"kind": "hf", "repository": f"o/x{i}-GGUF", "revision": "c" * 40}},
+                           "variants": {"gguf": {"services": {"chat": {"parameters": {"model": {"files": [
+                               {"origin": f"@checkpoint/x{i}-Q4_K_M.gguf"}]}}}}}}},
+            "model.json.lock": {"files": [{"origin": f"@checkpoint/x{i}-Q4_K_M.gguf",
+                                           "sha256": ck_sha if lock_ok else "", "size": ck_size}],
+                                "origins": {"checkpoint": {"requested": {"kind": "hf", "repository": f"o/x{i}-GGUF",
+                                                                         "revision": "c" * 40}}}},
+            "llm_config.json": {"arch": "qwen3", "sdk": {"hrx_loom": pin} if pin else None},
+            "info.json": {"card": {"license": wlic}, "devices": {dev: {"gates": {"golden": {"status": "pass"}},
+                                                                       "performance": {"sessions": [
+                                                                           {"date": "2026-12-01", "metrics": {"decode": {"loom": 50.0, "baseline": 40.0}}}]}}}},
+        }
+        return m, meta
+
+    fails = []
+
+    def ok(cond, what):
+        print(("ok   " if cond else "FAIL ") + what)
+        if not cond:
+            fails.append(what)
+
+    rows = [pkg(1), pkg(2, pin="0.1.0"), pkg(3, dev="radeon-r9700"), pkg(4, lock_ok=False), pkg(5, wlic="llama3.2"),
+            pkg(6, pin=None)]
+    listing = [m for m, _ in rows] + [{"id": "loom-fun/readme-only", "sha": "d" * 40, "siblings": ["README.md"]}]
+    metas = {m["id"]: meta for m, meta in rows}
+    metas["loom-fun/x6-loom"]["info.json"]["sources"] = {"s": {"hrx_loom": {"hrx_loom": sdk}}}
+    routes = {"routes": [{"id": "r1", "card": "x1-loom", "gate": "see https://example/1 (A/B)",
+                          "match": {"gguf_sha256": ck_sha, "gguf_size": ck_size}}]}
+    doc = build(listing, metas, sdk, routes, None)
+    ids = {e["id"]: e for e in doc["entries"]}
+    why = dict(doc["excluded"])
+    ok(set(ids) == {"loom-fun/x1-loom", "loom-fun/x5-loom", "loom-fun/x6-loom"}, "loadable set = pinned sdk + gfx1151 + full lock")
+    ok(why["loom-fun/x2-loom"].startswith("sdk 0.1.0"), "sdk the pin does not load excluded with reason")
+    ok("gfx1151" in why["loom-fun/x3-loom"], "other device excluded")
+    ok("sha256" in why["loom-fun/x4-loom"], "incomplete lock excluded")
+    ok(why["loom-fun/readme-only"] == "not a Loom package", "non-package listed as excluded")
+    ok(ids["loom-fun/x1-loom"]["gate"] == {"status": "gate-pass", "link": "https://example/1", "route": "r1"},
+       "routed card = gate-pass with link")
+    ok(ids["loom-fun/x5-loom"]["licence"].get("flag", "").startswith("weights licence llama3.2"), "non-permissive flagged")
+    ok(ids["loom-fun/x1-loom"]["evidence"]["decode_tok_s"] == 50.0, "card numbers recorded")
+    ok(ids["loom-fun/x1-loom"]["checkpoint"]["sha256"] == ck_sha, "checkpoint pinned by sha256")
+    ok(check(doc, routes) == [], "built doc passes --check")
+    # a 0.2.0-built card loads on the 0.3.0 pin (LOADS); a staging copy of a routed card is not the gated one;
+    # the weights licence falls back to the checkpoint repo's card
+    m7, meta7 = pkg(7, pin="0.2.0", wlic=None)
+    stg = dict(listing[0], id="loom-fun-staging/x1-loom")
+    doc2 = build(listing + [m7, stg], dict(metas, **{m7["id"]: meta7, stg["id"]: metas["loom-fun/x1-loom"]}), sdk,
+                 routes, None, {"o/x7-GGUF@" + "c" * 40: {"licence": "apache-2.0"}})
+    i2 = {e["id"]: e for e in doc2["entries"]}
+    ok(i2.get("loom-fun/x7-loom", {}).get("sdk") == "0.2.0", "0.2.0 card admitted on the 0.3.0 pin")
+    ok(i2["loom-fun-staging/x1-loom"]["gate"]["status"] == "untested"
+       and i2["loom-fun-staging/x1-loom"].get("also_routed_as") == ["r1"]
+       and i2["loom-fun/x1-loom"]["gate"]["status"] == "gate-pass", "only loom-fun's copy of a routed card is gate-pass")
+    ok(i2["loom-fun/x7-loom"]["licence"]["weights"] == "apache-2.0", "weights licence from the checkpoint repo")
+    ok(check(doc2, routes) == [], "mixed doc passes --check")
+    ok(json.loads(dumps(doc2)) == doc2, "one-entry-per-line writer round-trips")
+    # gate memory: kept at the same revision, reset on a new one
+    ids["loom-fun/x5-loom"]["gate"] = {"status": "gate-fail", "link": "https://example/2"}
+    again = build(listing, metas, sdk, routes, doc)
+    ok([e for e in again["entries"] if e["id"] == "loom-fun/x5-loom"][0]["gate"]["status"] == "gate-fail",
+       "gate result kept at the same commit")
+    listing2 = [dict(m, sha="e" * 40) if m["id"] == "loom-fun/x5-loom" else m for m in listing]
+    moved = build(listing2, metas, sdk, routes, doc)
+    ok([e for e in moved["entries"] if e["id"] == "loom-fun/x5-loom"][0]["gate"]["status"] == "untested",
+       "new commit resets the gate to untested")
+    bad = json.loads(json.dumps(doc))
+    bad["entries"][0]["gate"] = {"status": "gate-pass", "link": None}
+    ok(any("needs its link" in x for x in check(bad, routes)), "gate result without link refused")
+    bad = json.loads(json.dumps(doc))
+    [e for e in bad["entries"] if e["id"] == "loom-fun/x5-loom"][0]["gate"] = {"status": "gate-pass", "link": "u"}
+    ok(any("owner_ack" in x for x in check(bad, routes)), "flagged licence cannot route without owner_ack")
+    bad = json.loads(json.dumps(doc))
+    bad["entries"][0]["gate"] = {"status": "gate-fail", "link": "u"}
+    ok(any("recorded gate-fail" in x for x in check(bad, routes)), "route to a gate-fail card refused")
+    bad = json.loads(json.dumps(doc))
+    bad["entries"][0]["revision"] = "main"
+    ok(any("40-hex" in x for x in check(bad, routes)), "unpinned revision refused")
+    print("self-test:", "FAIL" if fails else "PASS")
+    return 1 if fails else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--fetch", metavar="DIR")
+    ap.add_argument("--build", metavar="DIR")
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--summary", action="store_true", help="with --build/--check: print counts")
+    ap.add_argument("--owners", default=",".join(OWNERS))
+    ap.add_argument("--tags", default=",".join(TAGS))
+    ap.add_argument("--sdk", help="default: version= in config/loom.config")
+    ap.add_argument("--loom-config", default=os.path.join(ROOT, "config", "loom.config"))
+    ap.add_argument("--routes", default=os.path.join(ROOT, "config", "loom-routes.json"))
+    ap.add_argument("--registry", default=os.path.join(ROOT, "registry", "loom-community.json"))
+    ap.add_argument("-o", "--output", help="with --build: write here (default: --registry); '-' = stdout")
+    a = ap.parse_args()
+    if a.self_test:
+        return self_test()
+    if a.fetch:
+        n = fetch(a.fetch, [o for o in a.owners.split(",") if o], [t for t in a.tags.split(",") if t])
+        print(f"listed {n} repos into {a.fetch}")
+        if not a.build:
+            return 0
+    with open(a.routes) as fh:
+        routes_doc = json.load(fh)
+    if a.build:
+        sdk = a.sdk or pinned_sdk(a.loom_config)
+        prev = None
+        if os.path.exists(a.registry):
+            with open(a.registry) as fh:
+                prev = json.load(fh)
+        listing, metas, cks = load_dir(a.build)
+        if not listing:
+            raise SystemExit(f"{a.build}/listing.json is empty: refusing to write an empty registry")
+        doc = build(listing, metas, sdk, routes_doc, prev, cks)
+        errs = check(doc, routes_doc)
+        out = a.output or a.registry
+        text = dumps(doc)
+        if out == "-":
+            sys.stdout.write(text)
+        else:
+            with open(out, "w") as fh:
+                fh.write(text)
+        if a.summary or out != "-":
+            print(summary(doc), file=sys.stderr if out == "-" else sys.stdout)
+        for x in errs:
+            print("ERROR", x, file=sys.stderr)
+        return 1 if errs else 0
+    if a.check:
+        with open(a.registry) as fh:
+            doc = json.load(fh)
+        errs = check(doc, routes_doc)
+        sdk = a.sdk or pinned_sdk(a.loom_config)
+        if doc.get("sdk") != sdk or doc.get("loads") != list(LOADS.get(sdk, (sdk,))):
+            errs.append(f"registry sdk {doc.get('sdk')} != config/loom.config version {sdk}: rebuild after the pin bump")
+        for x in errs:
+            print("ERROR", x, file=sys.stderr)
+        if a.summary:
+            print(summary(doc))
+        print(f"loom-community: {len(doc.get('entries') or [])} entries, {len(errs)} errors")
+        return 1 if errs else 0
+    ap.error("one of --fetch, --build, --check, --self-test")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

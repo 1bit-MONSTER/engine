@@ -71,6 +71,13 @@ jobs:
             echo "::warning::architecture drift against upstream (see census-arch-drift.txt)"
           fi
           python3 tools/census.py | tee census.txt
+          # Loom packages on HF (docs/loom-route.md "Community packages"): metadata only, no weights. A failure is a
+          # warning so the day's census still publishes; the committed file keeps its last good state.
+          if ! python3 tools/loom_community.py --fetch "$RUNNER_TEMP/loom-community" --build "$RUNNER_TEMP/loom-community" \
+               > census-loom-community.txt 2>&1; then
+            echo "::warning::loom community import failed (see census-loom-community.txt)"
+            git checkout -- registry/loom-community.json
+          fi
           # engine#2850: two of the snapshot's counters are a function of the TREE, not of the sweep --
           # declined_architectures (significant.json `watch: report` classes with no backends) and declined_models (the
           # same classes' counts in this run). 2026-11-17 shipped them as 23/465 while the tree computed 30/1008: a

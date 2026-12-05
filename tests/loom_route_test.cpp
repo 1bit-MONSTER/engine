@@ -706,10 +706,12 @@ int main() {
         bool pinned = true, gated = true;
         for (const loom::LoomRoute& r : shipped.routes) {
             pinned = pinned && r.sha256.size() == 64 && r.size > 0 && !r.card.empty() && !r.preset.empty();
-            gated = gated && r.gate.find("issues/3158") != std::string::npos;
+            // the gate record is on #3158 (our cards), or on #3840 for a community card gated in a batch
+            gated = gated && (r.gate.find("issues/3158") != std::string::npos ||
+                              r.gate.find("issues/3840#issuecomment-") != std::string::npos);
         }
         check("every shipped entry pins a sha256 + size, a card and a preset", pinned);
-        check("every shipped entry links its #3158 gate record", gated);
+        check("every shipped entry links its gate record (#3158, or a #3840 community batch comment)", gated);
     }
 
     {   // engine#3562 review: the fix a person is told about for a missing companion origin

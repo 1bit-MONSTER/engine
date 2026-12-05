@@ -16,7 +16,6 @@
 #include <fstream>
 #include <string>
 #include <utility>
-#include <utility>
 #include <vector>
 
 namespace pleg {

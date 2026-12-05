@@ -1217,8 +1217,8 @@ RELEASE_PUB_SHA256=18346c4850290d0e9b60c314c21cc72754582522fe3cb90002a5a13bea638
 # v2026.47-v2026.49 baked npu-v2 (0db13630603b2e07...); its secret was lost 12-04 and the owner rotated the key
 # (12-05). A box still on npu-v2 FAILs this row by design: the release notes carry the one-time re-key step.
 # release_pub_key_sha FILE: sha256 of the key's RAW 32 bytes, whichever form the file holds - cut.sh bakes 64 hex + a
-# newline (65 bytes, sha f60b6a4c...), a raw npu.pub is 32 bytes; hashing the file as-is FAILed the right key in the
-# v2026.49-rc2 check (29 Nov). Prints nothing for a file that is neither form.
+# newline (65 bytes; release-v3's hex file hashes to 2c884bb6...), a raw key file is 32 bytes; hashing the file as-is
+# FAILed the right key in the v2026.49-rc2 check (29 Nov). Prints nothing for a file that is neither form.
 release_pub_key_sha() {
     [ -r "${1:-}" ] || return 0
     python3 -I -c '

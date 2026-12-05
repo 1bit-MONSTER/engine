@@ -40,6 +40,105 @@ Releases are tagged `v<ISO year>.<ISO week>` (`v2026.40`), like Lemonade's `2026
 release in the same week gets `.1`. A test build is a GitHub **pre-release** tagged `v<year>.<week>-rc<N>` (`v2026.49-rc1`); it is never
 marked latest, and `1bit-update --check --channel test` finds it.
 
+## v2026.50 (planned 6 Dec 2026) — DRAFT, not released
+
+<!-- DRAFT for the owner. Every [MEASURE] slot is filled only from this build's own release check on the AI MAX+ 395;
+     every [D*] is an owner decision still open. Remove this comment and the DRAFT mark when the owner tags. -->
+
+v2026.50 is built from engine `33633bf7` (branch `release/v2026.50`: main `5e3465217a` plus the release-check key
+change that main received as #3827), Lemonade v2026.50.5 (fork `8457854c`), llama.cpp `8128e5ce84`, hrx-system
+`7f4236924a` (the same HRX runtime as v2026.49) and kernel `7.4.0-rc4-1bit`. 81 commits since v2026.49
+(`18f37c32bfcc`).
+
+### Updating from v2026.49: one manual re-key step, once
+
+v2026.50 is signed with a **new release key, `release-v3`**. The key that signed v2026.47 to v2026.49 (`npu-v2`,
+public key `e8219a88…`) is retired. Because a v2026.49 box trusts only the key baked into its image, a plain
+`1bit-update --latest` on v2026.49 **refuses** v2026.50 with "signed by key release-v3 …, not by this release key".
+That refusal is the updater doing its job. Do this once, as root, on the console or over ssh:
+
+```sh
+printf '%s\n' 47258f67b0b850cf6efe331957a6cdbac32a1212f04e290c95dfbaba69fb582b > /root/release-v3.pub
+ONEBIT_UPDATE_PUB=/root/release-v3.pub 1bit-update --latest
+```
+
+With sudo: `sudo env ONEBIT_UPDATE_PUB=/root/release-v3.pub 1bit-update --latest`.
+
+- Compare the key with this page and the release page before you run it. One wrong character and the update is
+  refused; nothing is installed.
+- The override applies to that one run. Nothing on the box changes until the update installs.
+- v2026.50 bakes `release-v3` as `/etc/1bit/release-pub`, so every later update is the usual `1bit-update --latest`
+  with no override. `1bit-release-check`'s `update-tools` row checks that key.
+- The LAN update page on a v2026.49 box uses the baked key, so it cannot do this step. Use the console or ssh.
+- Rollback to v2026.49 (`1bit-update --rollback`) works as before.
+- A new install or a live stick needs no step: write `1bit-os-v2026.50.img.zst` after `sha256sum -c SHA256SUMS`.
+
+### Fixed
+
+- `1bit-release-check` reports what it tests: the chat, update-tools and vulkan rows test the feature, not a proxy
+  (#3686), and `hrx-placement` measures the HRX llama-server and fails a Loom-served arm (#3690, engine#3689).
+- `python3 -m venv` works after an update from an older release without a manual `setfattr` step: opaque python
+  directories in the save layer are cleared at boot (#3687), and a box without the xattr tools reports "unchecked",
+  not "ok" (#3688).
+- The Vulkan backend builds again from the pinned tree (#3698, engine#3697).
+- ZAYA1-8B on HRX: tied output head and dim-1 concat, the fusion-boundary guard that made a reviewer model fail every
+  real prompt (engine#3693), F16/BF16 decode codegen (#3698).
+- Inkling-2 runs with flash attention off unless you pass `-fa` (#3806).
+- Every Loom route's GPU code publication has a 600 s deadline, so a stalled publication fails instead of hanging
+  (#3791).
+
+### New
+
+- **A hang leaves a crash record.** The EFI pstore backend loads at boot, a hard lockup panics and writes the kernel
+  log to EFI storage, the next boot copies it into the logs, and logs are copied every 5 s (#3802). New release-check
+  row `efi-pstore`. [D4: the image ships `kernel.hardlockup_panic=1` + `kernel.panic=0`, so a box halts on a hard
+  lockup until it is power-cycled; state the policy that ships.]
+- `/props` and `/metrics` on the Loom route report the drafter depth and loom-serve's draft counters (#3798, #3799,
+  #3800, #3807).
+- NPU driver: amd/xdna-driver `5b5686e1` with the amdxdna series rebased onto it (#3796).
+- Lemonade v2026.50.5 (from v2026.48.3 in v2026.49; #3775, #3788, #3795, #3810). [D5: Lemonade's own Qwen4 entries
+  ship as Lemonade publishes them, or are hidden.]
+- Retired: the 1BP model format (#3696).
+
+### Security
+
+- **Release signing key rotated to `release-v3`** (see the re-key step above). Its public key is
+  `47258f67b0b850cf6efe331957a6cdbac32a1212f04e290c95dfbaba69fb582b`.
+- **CVE-2026-98232 ("USB2Shell")**: the image kernel `7.4.0-rc4-1bit` carries the upstream fix `3d676e458fe0`
+  (engine#3727). USB storage stays enabled on the appliance so models can be loaded from a stick (owner decision,
+  4 Dec). The release check now has a pinned CVE table and reports the shipped kernel's exposure per CVE (#3771).
+- The CVE row fails closed: an rc floor and an unknown source verdict (#3781; engine#3776-#3779), and a pre-release
+  above a patch floor (#3790; engine#3782).
+- NPU model packs: a pack that names a side file outside its own directory is refused. Before this, a third-party
+  pack's path could read a file elsewhere on the disk into the container (#3699, from code scanning).
+
+### Qwen4
+
+We do not offer Qwen4 in this release. Our rule is that an advertised quant reaches at least 95 % same-top-1 against
+full precision. No Qwen4-35B-A3B quant has reached it yet: the best measured, UD-Q8_K_XL, is about 94 % on our
+16x512 and 64x512 runs. On HRX, `1bit serve` also refuses the model today under strict placement (engine#3824).
+Lemonade's own Qwen4 entries are Lemonade's, not ours. [D5]
+
+### Measured on the AI MAX+ 395 (128 GB), this build
+
+[MEASURE: live stick and installed-disk `1bit-release-check` totals (pass / skip / fail), chat-hrx and NPU tok/s,
+the update from v2026.49 with the re-key step, rollback. Numbers come from this build's release check only.]
+
+### Known limits
+
+- Updating from v2026.49 needs the one-time re-key step above.
+- New NPU kernel sets cannot be signed for runtimes that trust the retired `npu-v2` key. The sets in this release
+  were signed before the key was retired and verify as before. [owner decision: NPU key]
+- ZAYA1-8B: use `ZAYA1-8B-ZQ8L0b.gguf`. The older quantized files on the model page are below the 95 % bar and are
+  marked (engine#3660).
+- Qwen VL models ported to the Loom route answer text, but image requests fail with 503 (engine#3746).
+- 102 of 160 catalogue GGUF models run only on Lemonade's upstream llama.cpp backend, not on HRX or Loom
+  (engine#3741).
+- Whole-GPU resets (MES queue timeouts) were seen on our test box between 30 Nov and 3 Dec; under investigation
+  (engine#3773).
+- [D6: NPU chat device error 101 seen on a v2026.49 install; known limit or fixed, from tonight's NPU rows.]
+- [any row that SKIPs or FAILs in tonight's release check, with its reason]
+
 ## v2026.49-rc1 (24 Nov 2026) — a test build: Inkling-2-Mini on the Loom route
 
 [v2026.49-rc1](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.49-rc1) is a **GitHub pre-release**, not the

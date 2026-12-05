@@ -1588,12 +1588,19 @@ efi_pstore_verdict() {
     fi
 }
 
-# lockup_reboot_verdict <kernel.panic> <kernel.hardlockup_panic> (owner, 5 Dec, D4): a hard lockup must panic (so
-# efi_pstore keeps its record, the efi-pstore row) AND the panic must reboot the box, not hold it until someone
-# power-cycles it. kernel.panic is the reboot delay in seconds: 0 = wait forever (FAIL), > 0 = reboot after that long,
-# < 0 = reboot at once (both PASS). /etc/sysctl.d/61-1bit-lockup-panic.conf sets 10 and 1. An unreadable value FAILs.
+# lockup_reboot_verdict <kernel.panic> <kernel.hardlockup_panic> [kernel.nmi_watchdog] (owner, 5 Dec, D4): a hard
+# lockup must panic (so efi_pstore keeps its record, the efi-pstore row) AND the panic must reboot the box, not hold it
+# until someone power-cycles it. kernel.panic is the reboot delay in seconds: 0 = wait forever (FAIL), > 0 = reboot after
+# that long, < 0 = reboot at once (both PASS). /etc/sysctl.d/61-1bit-lockup-panic.conf sets 10 and 1. An unreadable
+# value FAILs.
+# kernel.nmi_watchdog (engine#3830): the hard-lockup detector IS the NMI watchdog, so with it off
+# hardlockup_panic = 1 and kernel.panic are both inert - nothing detects the lockup to panic on. The kernel watches
+# /proc/sys/kernel/hardlockup_panic only while the watchdog runs (kernel/watchdog.c arms it in
+# watchdog_enable_hardlockup_detector), so a box can read 1 while nothing fires.
+# The READER therefore decides whether it is checked: the third argument defaults to "not checked" here, while the
+# live row always passes the value it read (empty when the file is missing), so an unreadable watchdog still FAILs.
 lockup_reboot_verdict() {
-    _lp=${1:-} _lh=${2:-}
+    _lp=${1:-} _lh=${2:-} _nw=${3-not checked}
     case "$_lp" in
         ''|*[!0-9-]*|-|*?-*) printf 'FAIL kernel.panic cannot be read (%s): whether a lockup reboots the box cannot be told' "${_lp:-empty}"; return 0 ;;
     esac
@@ -1601,10 +1608,12 @@ lockup_reboot_verdict() {
         printf 'FAIL kernel.panic = 0: after a panic or a hard lockup the box halts until it is power-cycled (61-1bit-lockup-panic.conf sets 10)'
     elif [ "$_lh" != 1 ]; then
         printf 'FAIL kernel.hardlockup_panic = %s, not 1: a hard lockup does not panic, so it neither leaves a crash record nor reboots' "${_lh:-unreadable}"
+    elif [ "$_nw" != 'not checked' ] && [ "$_nw" != 1 ]; then
+        printf 'FAIL kernel.nmi_watchdog = %s, not 1: the NMI watchdog is what DETECTS a hard lockup, so hardlockup_panic = 1 and kernel.panic never fire (the kernel refuses to arm a panic it cannot trigger)' "${_nw:-unreadable}"
     elif [ "$_lp" -lt 0 ]; then
-        printf 'PASS a hard lockup panics (hardlockup_panic = 1) and the box reboots at once (kernel.panic = %s)' "$_lp"
+        printf 'PASS a hard lockup panics (hardlockup_panic = 1%s) and the box reboots at once (kernel.panic = %s)' "$( [ "$_nw" = 1 ] && printf ', nmi_watchdog = 1')" "$_lp"
     else
-        printf 'PASS a hard lockup panics (hardlockup_panic = 1) and the box reboots %s s later (kernel.panic = %s)' "$_lp" "$_lp"
+        printf 'PASS a hard lockup panics (hardlockup_panic = 1%s) and the box reboots %s s later (kernel.panic = %s)' "$( [ "$_nw" = 1 ] && printf ', nmi_watchdog = 1')" "$_lp" "$_lp"
     fi
 }
 
@@ -1963,6 +1972,13 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-A LEMON -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # sub-chain accept
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-N LEMON' '-A LEMON -p tcp -m multiport --dports 13000:13400 -j ACCEPT')")"   # sub-chain range
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -j LEMON' '-N LEMON' '-A LEMON -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # sub-chain, private
+    # engine#3830: the detector itself. With nmi_watchdog off nothing detects the lockup, so both settings above are
+    # inert - the arm that would have reported PASS before this change.
+    check 'FAIL kernel.nmi_watchdog = 0, not 1' "$(lockup_reboot_verdict 10 1 0)"        # the detector itself is off
+    check 'FAIL kernel.nmi_watchdog = unreadable' "$(lockup_reboot_verdict 10 1 '')"      # unreadable watchdog
+    check 'FAIL kernel.nmi_watchdog = 2, not 1'   "$(lockup_reboot_verdict 10 1 2)"       # not a flag
+    check PASS "$(lockup_reboot_verdict 10 1 1)"                                          # both armed
+    check PASS "$(lockup_reboot_verdict 10 1)"                                            # not checked: previous meaning kept
     check FAIL "$(privileged_groups_verdict "$_pg/g2" "$_pg/p")"                    # Puppy's base: spot in disk
     printf 'root:x:0:0::/root:/bin/sh\neve:x:600:15::/home/eve:/bin/sh\n' > "$_pg/p2"
     check FAIL "$(privileged_groups_verdict "$_pg/g" "$_pg/p2")"                    # kmem as a primary group
@@ -4398,7 +4414,7 @@ case "$EP" in
     SKIP*) skip efi-pstore "${EP#SKIP }" ;;
     *)     fail efi-pstore "${EP#FAIL }" ;;
 esac
-LR=$(lockup_reboot_verdict "$(cat /proc/sys/kernel/panic 2> /dev/null)" "$(cat /proc/sys/kernel/hardlockup_panic 2> /dev/null)")
+LR=$(lockup_reboot_verdict "$(cat /proc/sys/kernel/panic 2> /dev/null)" "$(cat /proc/sys/kernel/hardlockup_panic 2> /dev/null)" "$(cat /proc/sys/kernel/nmi_watchdog 2> /dev/null)")
 case "$LR" in
     PASS*) pass lockup-reboot "${LR#PASS }" ;;
     *)     fail lockup-reboot "${LR#FAIL }" ;;

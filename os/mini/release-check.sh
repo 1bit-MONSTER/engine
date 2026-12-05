@@ -1578,6 +1578,29 @@ efi_pstore_verdict() {
     fi
 }
 
+# container_runtime_verdict <root> (owner, 5 Dec: no container runtime in the image): 1bit OS ships no podman, docker,
+# containerd or other OCI runtime, and no socket of one. Lemonade's container backends (gufo, halobox, nathanw) stay
+# uninstallable on the appliance; Gufo's models come to the engine through the model-compatibility work instead.
+# FAIL names every binary or socket found under <root> ("/" on the box); PASS when there is none.
+container_runtime_verdict() {
+    _cr=${1:-/}; _crf=''
+    for _d in usr/bin usr/sbin bin sbin usr/local/bin usr/local/sbin usr/libexec/podman opt/bin; do
+        for _n in podman docker dockerd containerd containerd-shim containerd-shim-runc-v2 ctr nerdctl runc crun \
+                  buildah skopeo conmon lxc-start lxd incus; do
+            [ -e "$_cr/$_d/$_n" ] || [ -L "$_cr/$_d/$_n" ] && _crf="$_crf /$_d/$_n"
+        done
+    done
+    for _s in "$_cr"/run/docker.sock "$_cr"/var/run/docker.sock "$_cr"/run/podman/podman.sock \
+              "$_cr"/run/containerd/containerd.sock "$_cr"/run/user/*/podman/podman.sock "$_cr"/run/user/*/docker.sock; do
+        [ -e "$_s" ] || [ -L "$_s" ] && _crf="$_crf ${_s#"$_cr"}"
+    done
+    if [ -n "$_crf" ]; then
+        printf 'FAIL a container runtime is in the image:%s - the owner ruled none (5 Dec)' "$_crf"
+    else
+        printf 'PASS no podman/docker/containerd/runc/crun binary and no container socket in the image'
+    fi
+}
+
 # lemonade_port_verdict <`iptables -S INPUT` output> (5 Dec): Lemonade (tcp/13305, no API key by default) is reachable from
 # the private ranges and link-local only. FAIL: the INPUT policy is not DROP (every port is open); a 13305 ACCEPT with no
 # source or a source outside 10/8, 172.16/12, 192.168/16, 169.254/16 (127/8 allowed); or no 13305 rule at all (the LAN
@@ -1899,6 +1922,18 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')")"  # no 13305 rule
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 133050 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # another port
     check SKIP "$(lemonade_port_verdict '')"                                               # unreadable
+    _crt=$(mktemp -d); mkdir -p "$_crt/usr/bin" "$_crt/run/user/1000/podman" "$_crt/run/containerd"
+    check PASS "$(container_runtime_verdict "$_crt")"                                       # none
+    : > "$_crt/usr/bin/podman"; check FAIL "$(container_runtime_verdict "$_crt")"           # podman binary
+    rm -f "$_crt/usr/bin/podman"; ln -s /nowhere "$_crt/usr/bin/runc"
+    check FAIL "$(container_runtime_verdict "$_crt")"                                       # a dangling runc link counts
+    rm -f "$_crt/usr/bin/runc"; : > "$_crt/run/user/1000/podman/podman.sock"
+    check FAIL "$(container_runtime_verdict "$_crt")"                                       # a rootless podman socket
+    rm -f "$_crt/run/user/1000/podman/podman.sock"; : > "$_crt/run/containerd/containerd.sock"
+    check FAIL "$(container_runtime_verdict "$_crt")"                                       # containerd socket
+    rm -f "$_crt/run/containerd/containerd.sock"; : > "$_crt/usr/bin/runcon"
+    check PASS "$(container_runtime_verdict "$_crt")"                                       # runcon is not runc
+    rm -rf "$_crt"
     check FAIL "$(privileged_groups_verdict "$_pg/g2" "$_pg/p")"                    # Puppy's base: spot in disk
     printf 'root:x:0:0::/root:/bin/sh\neve:x:600:15::/home/eve:/bin/sh\n' > "$_pg/p2"
     check FAIL "$(privileged_groups_verdict "$_pg/g" "$_pg/p2")"                    # kmem as a primary group
@@ -4325,6 +4360,8 @@ case "$EP" in
     SKIP*) skip efi-pstore "${EP#SKIP }" ;;
     *)     fail efi-pstore "${EP#FAIL }" ;;
 esac
+CR=$(container_runtime_verdict /)
+case "$CR" in PASS*) pass no-container-runtime "${CR#PASS }" ;; *) fail no-container-runtime "${CR#FAIL }" ;; esac
 LP=$(lemonade_port_verdict "$(iptables -S INPUT 2> /dev/null)")
 case "$LP" in
     PASS*) pass lemonade-port "${LP#PASS }" ;;

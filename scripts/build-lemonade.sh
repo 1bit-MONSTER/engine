@@ -44,8 +44,27 @@ if [ "${LEMONADE_WEB_APP:-0}" = 1 ]; then web=ON; targets="$targets web-app"; fi
 # in the debug info.
 mapflags="-ffile-prefix-map=$src=lemonade -fdebug-prefix-map=$src=lemonade"
 mapflags="$mapflags -ffile-prefix-map=$prefix/build=build -fdebug-prefix-map=$prefix/build=build"
+# The version lemond reports (5 Dec). The pinned fork commit carries no release tag, so Lemonade's tools/version.py made
+# a dev string ("2026.51.0~1993.8457854c") for what is the v2026.50.5 release plus our commits. When the checkout IS the
+# pin in config/lemonade-pin.json, stamp the release it carries, with the fork as semver build metadata
+# ("2026.50.5+1bit.8457854c261e"), through version.py's own top-priority override, a .version file at the Lemonade root.
+# The file lives only for the configure step (version.py runs there); any other checkout keeps version.py's answer.
+lver=$(python3 -I - "$root/config/lemonade-pin.json" "$(git -C "$src" rev-parse HEAD 2> /dev/null || true)" <<'PYV' || true
+import json, re, sys
+pin = json.load(open(sys.argv[1]))
+rel, fork = pin.get("lemonade", ""), pin.get("fork", "")
+if fork and fork == sys.argv[2] and re.fullmatch(r"v\d{4}\.\d{1,2}\.\d+", rel):
+    print(rel[1:] + "+1bit." + fork[:12])
+PYV
+)
+vfile=''
+if [ -n "$lver" ] && [ ! -e "$src/.version" ]; then
+    vfile=$src/.version; printf '%s\n' "$lver" > "$vfile"; trap 'rm -f "$vfile"' EXIT
+    echo "build-lemonade: Lemonade version $lver (config/lemonade-pin.json)"
+fi
 cmake -S "$src" -B "$prefix/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_WEB_APP=$web \
     "-DCMAKE_CXX_FLAGS=$mapflags" "-DCMAKE_C_FLAGS=$mapflags"
+[ -z "$vfile" ] || { rm -f "$vfile"; trap - EXIT; }
 cmake --build "$prefix/build" --target $targets
 # count OCCURRENCES, not lines: a strings run glues paths to their neighbours (engine#1461 - one of lemonade's 13 did not start
 # its line, so an anchored grep reports 145 of 146), and this line exists to be able to fail

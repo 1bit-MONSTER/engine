@@ -172,6 +172,27 @@ is 2.26x worse than `Q4_K_M` at 15.66 GiB** (0.046782 against 0.020742), with a 
 speed advantage worth the trip (7.70 decode against 12.51). The quiet layers were not the problem; the
 4-bit format was. Stopped here, as the brief allowed.
 
+### The Loom card
+
+The family's Loom card is
+[1bit-MONSTER/Qwen3.8-27B-GGUF-loom](https://huggingface.co/1bit-MONSTER/Qwen3.8-27B-GGUF-loom) @ `4e402206`
+(engine#3730), a `loom-card/3` package whose `model.json.lock` pins `unsloth/Qwen3.8-27B-GGUF` @ `4af51b35`,
+`Qwen3.8-27B-UD-Q4_K_XL.gguf` (sha256 `2a5f3565f39c…`): the same model as this ladder, in another quant. It is
+what the publishing gate's Loom box points at for the 27B GGUFs, in place of the `no-loom-yet: qwen35`
+declaration they carried until 2026-12-05.
+
+- **Gates, measured on the device** (strixhalo, Strix Halo, 2026-12-05 00:51–01:06Z): loom-benchmark `gates.sh`
+  LEVEL=quick on the published package (programs sha256 `8c88fa5e…`, unchanged), loom-serve 0.3.0
+  (hrx-system `e2c41a7`), llama.cpp ROCm b1395 as the reference. `spec`, `golden`, `compare`,
+  `consistency`, `agent`, `agent_think_off`, `sampling`: **7/7 pass**. Context admission: 262,066 of
+  262,144 tokens admitted. The card's `info.json` carries them per gate (source `machine-2`).
+- **Speed** (the card's session, 2026-12-03, Loom vs llama.cpp on the same GGUF): decode 26.2 / 26.1 / 22.5
+  tok/s at short / 2k / 32k (llama.cpp 21.7 / 21.3 / 20.1), prefill 1k 519 / 8k 542 / 32k 460 (287 / 294 /
+  252), 4-stream 46.4 (39.5).
+- **The footer it changes:** `1bit-MONSTER/Qwen3.8-27B-Q4_K_M-MTP-Q6K-GGUF` @ `820e1b4a` names the card in its
+  gate line; `tools/hf_release_check.py` on that repo: licence, base_model, gguf, loom (nearest card
+  `Qwen3.8-27B-GGUF-loom`), measured, sweet_spot all **pass**.
+
 ## Ladder 2 — Inkling-2-Mini (MXFP8 experts, looped blocks)
 
 Same instrument, same reference-capture method, and the same 4,080 positions. Rungs differ only in

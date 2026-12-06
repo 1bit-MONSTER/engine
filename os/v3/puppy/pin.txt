@@ -36,6 +36,14 @@ mesfw_url_base=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-fi
 mesfw_mes_2_sha256=588c11015b4bfdd81ff814c96d059552d204942f1beb772aeb5d46d006e35945
 mesfw_mes1_sha256=02edbd9fe20ff73977046c5159a92187447dd5e9cb11b0a7be6343e2df40db20
 mesfw_license_sha256=572872598565dc3513470de971a32bf9db301f47afeef3636345eadae33b2eee
+# engine#3901: the licence notices for every firmware file the layers ship (os/v3/puppy/fw-licences.sh). WHENCE maps
+# each firmware path to the licence covering it; the layer carries the entries of the files it ships plus the LICENSES/
+# files those entries name (whichever LICENSES/ names a layer turns out to need are fetched by name from the same
+# commit, so their bytes are pinned by the commit id and not by a per-file hash here). Same linux-firmware commit as
+# the MES files above, so the image carries one firmware tree and one set of notices.
+fwlic_commit=7a4a30b05a998a54e98a6019b9741c7f7c0b8521
+fwlic_url_base=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain
+fwlic_whence_sha256=cfa94899eb2a7bd00dbb860557d2feb8d8ac844b6acae4f6e0da84856afb66f2
 # Node.js (engine#3310): the runtime `lemonade launch <agent>` needs for the npm-distributed agents (pi, claude, codex,
 # opencode). Official linux-x64 build of the v24 "Krypton" LTS line, the 2026-11-10 security release; v24 is the line
 # the owner ran `lemonade launch pi` on by hand (24.22.1). The sha256 is the one nodejs.org/dist/v24.22.3/SHASUMS256.txt

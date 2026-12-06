@@ -49,7 +49,9 @@ GZIP_MAGIC = b"\x1f\x8b"
 
 def pin_values(pin):
     v = {}
-    for line in open(pin, encoding="utf-8"):
+    with open(pin, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    for line in lines:
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, _, val = line.partition("=")
@@ -145,6 +147,11 @@ def split(initrd):
     return files, rest
 
 
+def read_file(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def sha256(b):
     return hashlib.sha256(b).hexdigest()
 
@@ -175,7 +182,7 @@ def write_atomic(path, data):
 def cmd_fetch(pin, out, local):
     v = pin_values(pin)
     if local:
-        data = open(local, "rb").read()
+        data = read_file(local)
     else:
         # git.kernel.org answers 403 to urllib's default User-Agent
         req = urllib.request.Request(v["amd_ucode_url"], headers={"User-Agent": "1bit-image-build"})
@@ -189,20 +196,20 @@ def cmd_fetch(pin, out, local):
 
 def cmd_prepend(pin, ucode, initrd, licence_file):
     v = pin_values(pin)
-    data = open(ucode, "rb").read()
+    data = read_file(ucode)
     check_ucode(data, v["amd_ucode_sha256"])
-    licence = open(licence_file or DEFAULT_LICENSE, "rb").read()
+    licence = read_file(licence_file or DEFAULT_LICENSE)
     if sha256(licence) != v["amd_ucode_license_sha256"]:
         raise SystemExit(f"amd-ucode: REFUSED: the licence file's sha256 {sha256(licence)} is not the pinned "
                          f"{v['amd_ucode_license_sha256']} (LICENSES/LICENSE.amd-ucode at the pinned commit)")
-    old, gz = split(open(initrd, "rb").read())
+    old, gz = split(read_file(initrd))
     write_atomic(initrd, early_cpio(data, licence) + gz)
     print(f"amd-ucode: {initrd}: early microcode cpio {'replaced' if old is not None else 'added'} "
           f"({len(data)} B, linux-firmware {v['amd_ucode_commit'][:12]})")
 
 
 def cmd_show(initrd):
-    files, _ = split(open(initrd, "rb").read())
+    files, _ = split(read_file(initrd))
     if files is None or UCODE_PATH not in files:
         print("amd-ucode: no early microcode in this initrd")
         return 1
@@ -282,12 +289,12 @@ def main(argv):
             cmd_prepend(opts["--pin"], opts["--ucode"], args[0], opts.get("--license"))
             return 0
         if cmd == "strip" and len(args) == 1:
-            sys.stdout.buffer.write(split(open(args[0], "rb").read())[1])
+            sys.stdout.buffer.write(split(read_file(args[0]))[1])
             return 0
         if cmd == "show" and len(args) == 1:
             return cmd_show(args[0])
         if cmd == "list" and len(args) == 1:
-            for p in patches(open(args[0], "rb").read()):
+            for p in patches(read_file(args[0])):
                 print(fmt(p))
             return 0
     except (ValueError, OSError) as e:

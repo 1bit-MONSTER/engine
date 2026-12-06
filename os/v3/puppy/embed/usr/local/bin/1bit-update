@@ -578,8 +578,22 @@ slot_params() {
                     set +f; return 1
                 fi
                 _sp_out="$_sp_out 1bit.data=$_sp_data"; _sp_d=1 ;;
-            pfix=*) case $_sp_t in *pfix=copy*) _sp_t=$(printf '%s' "$_sp_t" | sed 's|pfix=copy|pfix=nocopy|') ;; esac
-                    _sp_out="$_sp_out $_sp_t" ;;
+            pfix=*)
+                # pfix's own list is copy|nocopy|nox; anything else in it is dropped and said. `rdsh` is a woof-CE rescue
+                # shell, so pfix=copy,rdsh would open one on the installed machine's next boot (engine#3914 review).
+                _sp_val=${_sp_t#pfix=} _sp_keep= _sp_pdrop=
+                _sp_ifs=$IFS; IFS=,
+                set +f
+                for _sp_v in $_sp_val; do
+                    case $_sp_v in
+                        copy) _sp_keep="$_sp_keep${_sp_keep:+,}nocopy" ;;
+                        nocopy|nox) _sp_keep="$_sp_keep${_sp_keep:+,}$_sp_v" ;;
+                        *) _sp_pdrop="$_sp_pdrop,$_sp_v" ;;
+                    esac
+                done
+                IFS=$_sp_ifs; set -f
+                [ -z "$_sp_keep" ] || _sp_out="$_sp_out pfix=$_sp_keep"
+                [ -z "$_sp_pdrop" ] || printf '%s\n' "the release's boot line carries pfix values this updater does not pass on (pfix takes copy, nocopy, nox), dropped so they never reach the installed machine's default entry: ${_sp_pdrop#,}" >&2 ;;
             *)
                 if slot_param_known "${_sp_t%%=*}"; then _sp_out="$_sp_out $_sp_t"; else _sp_drop="$_sp_drop $_sp_t"; fi ;;
         esac
@@ -1059,9 +1073,10 @@ if [ -n "$tdev" ] && [ -s "$src/SHA256SUMS" ]; then
     say "$why"
 fi
 # engine#3914 review: the set's cmdline is what slot_params builds the INSTALLED machine's next default entry from, so
-# mkimage.sh lists it in SHA256SUMS and the signature above covers it. Check the hash when the set names it - a set cut
+# mkimage.sh lists it in SHA256SUMS and the signature above covers it. Checked on BOTH paths - the release stick in
+# --target-data and an image given to `1bit-update <image>` - because both run slot_params over this file. A set cut
 # before this carries no line for it (a v2026.50 stick), and stays updatable.
-if [ -n "$tdev" ] && [ -s "$src/cmdline" ] && [ -s "$src/SHA256SUMS" ]; then
+if [ -s "$src/cmdline" ] && [ -s "$src/SHA256SUMS" ]; then
     awk '{ n = $2; sub(/^\.\//, "", n); if (n == "cmdline") print }' "$src/SHA256SUMS" > "$WORK/cmdline.sum"
     if [ -s "$WORK/cmdline.sum" ]; then
         ( cd "$src" && sha256sum -c --quiet "$WORK/cmdline.sum" ) >> "$LOG" 2>&1 \

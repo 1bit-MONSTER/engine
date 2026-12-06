@@ -155,5 +155,16 @@ for k in pmedia=usbhd ttm.pages_limit=31457280 ttm.page_pool_size=31457280 amdgp
 done
 check $r "every key mkimage.sh's headless= writes is known: the image's own line drops nothing"
 
+# -- pfix carries a value LIST, so the key being known is not enough: `rdsh` in it is a woof-CE rescue shell --
+sp 'pmedia=usbhd pfix=rdsh psubdir=1bit console=tty0' "$run_line"; r=$?
+[ "$r" = 0 ] && ! grep -q "pfix=" "$t/sp.out" && grep -q "pfix takes copy, nocopy, nox" "$t/sp.err" &&
+    grep -q ": rdsh" "$t/sp.err" && grep -q "pmedia=usbhd" "$t/sp.out"
+check $? "pfix=rdsh (a woof-CE rescue shell): dropped and said, the rest of the line still written (rc $r)"
+
+sp 'pmedia=usbhd pfix=copy,rdsh psubdir=1bit console=tty0' "$run_line"; r=$?
+[ "$r" = 0 ] && grep -q "pfix=nocopy" "$t/sp.out" && ! grep -q "rdsh" "$t/sp.out" &&
+    grep -q ": rdsh" "$t/sp.err"
+check $? "pfix=copy,rdsh: copy becomes nocopy, rdsh is dropped and said (rc $r)"
+
 echo "update_stick_sig_test: $([ $bad = 0 ] && echo ok || echo "$bad FAIL")"
 [ $bad = 0 ]

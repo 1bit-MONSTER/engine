@@ -1795,7 +1795,7 @@ lemonade_port_verdict() {
             nr[chain] = nr[chain] + 1
             rules[chain, nr[chain]] = $0
             # (a quoted argument, the --comment text, is blanked first: its words are not options)
-            pe = $0; gsub(/"[^"]*"/, "\"\"", pe); npe = split(pe, ge, " ")
+            pe = $0; gsub(/"([^"\\]|\\.)*"/, "\"\"", pe); npe = split(pe, ge, " ")
             for (i = 3; i <= npe; i++) {
                 if (ge[i] == "--comment") { i++; continue }
                 if (ge[i] != "-j" && ge[i] != "--jump" && ge[i] != "-g" && ge[i] != "--goto") continue
@@ -1832,10 +1832,11 @@ lemonade_port_verdict() {
                 c = bfsq[ci]
                 for (r = 1; r <= nr[c]; r++) {
                     line = rules[c, r]
+                    # (the quoted string honours \" inside it: iptables -S prints --comment "x\" -p udp \"y" that way)
                     # engine#3913 review: a quoted argument (iptables -S quotes a --comment with spaces) is blanked before
                     # the options are read, and --comment skips its argument either way: comment text such as
                     # "-p udp" is not an option
-                    pl = line; gsub(/"[^"]*"/, "\"\"", pl)
+                    pl = line; gsub(/"([^"\\]|\\.)*"/, "\"\"", pl)
                     nf = split(pl, f, " ")
                     src = ""; neg = 0; ports = ""; ports_neg = 0; jump = ""; neg_i_t = 0; ct_ok_t = 1; ct_neg_t = 0; ct = ""; proto = ""; proto_neg = 0
                     for (i = 3; i <= nf; i++) {
@@ -2246,6 +2247,8 @@ check FAIL "$(lemonade_port_verdict '-P INPUT DROP
     # engine#3913 review: comment text is not an option, and a negated port match is every other port
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m comment --comment "allow -p udp only" -j ACCEPT')")"   # quoted comment naming -p udp
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m comment --comment -p -j ACCEPT')")"   # unquoted one-word comment
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m comment --comment "x\" -p udp \"y" -j ACCEPT')")"   # escaped quotes in the comment: every tcp port
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m tcp --dport 13305 -m comment --comment "a\" -p udp \"b" -j ACCEPT')")"   # the same, tcp/13305 from anywhere
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m tcp ! --dport 22 -j ACCEPT')")"      # every tcp port but 22
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m multiport ! --dports 22,80 -j ACCEPT')")"   # every port but 22,80
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m tcp --dport ! 22 -j ACCEPT')")"      # old spelling

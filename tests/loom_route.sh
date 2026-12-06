@@ -453,6 +453,31 @@ HF_HOME=$scratch/myhf FAKE_LOOM_FETCH_ENV_LOG=$scratch/fetch-env.log \
     >"$scratch/g-hfuser.log" 2>&1
 check "an HF_HOME the user set reaches loom-fetch unchanged" \
     '[ "$(cat "$scratch/fetch-env.log")" = "$scratch/myhf" ] && ! grep -q "not writable by this user" "$scratch/g-hfuser.log"'
+# The release tarball / distro package layout (scripts/stage-loom-tools.sh; owner 2026-12-06 "we should have all the
+# loom tools for it to work installed along side"): <prefix>/1bit with <prefix>/loom/loom-serve and loom/loom-fetch.
+# With no --loom-serve and no ONEBIT_LOOM_SERVE / ONEBIT_LOOM_FETCH, serve finds both beside itself, fetches the gated
+# card on first use with the package's loom-fetch and serves it on the package's loom-serve.
+pfx=$scratch/pkg; rm -rf "$pfx" "$scratch/pcards"; mkdir -p "$pfx/loom"
+cp "$bin" "$pfx/1bit"
+for t in serve fetch; do
+    printf '#!/bin/sh\necho "$0" >>"%s"\nexec python3 "%s" "$@"\n' "$scratch/pkg-tools.log" "$here/fake_loom_$t.py" >"$pfx/loom/loom-$t"
+    chmod +x "$pfx/loom/loom-$t"
+done
+saved_fetch=$ONEBIT_LOOM_FETCH saved_bin=$bin saved_serve=${ONEBIT_LOOM_SERVE-}
+unset ONEBIT_LOOM_FETCH ONEBIT_LOOM_SERVE
+bin=$pfx/1bit
+: >"$scratch/fetch.log"
+if start "$scratch/p-first.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" \
+        --loom-routes "$scratch/routes-gp.json" --llama-server "$here/fake_backend.py" --loom-cards "$scratch/pcards"; then
+    check "the package's own loom/loom-fetch installs the gated card on first use, with no ONEBIT_LOOM_* set" \
+        '[ "$(wc -l <"$scratch/fetch.log")" = 1 ] && grep -qx "$pfx/loom/loom-fetch" "$scratch/pkg-tools.log" && grep -q "fetching the card: $pfx/loom/loom-fetch huggingface:own/Community-loom" "$scratch/p-first.log"'
+    check "and the package's own loom/loom-serve serves it" \
+        'grep -q "community on loom ($pfx/loom/loom-serve)" "$scratch/p-first.log" && grep -qx "$pfx/loom/loom-serve" "$scratch/pkg-tools.log"'
+    stop
+fi
+bin=$saved_bin
+export ONEBIT_LOOM_FETCH=$saved_fetch
+[ -z "$saved_serve" ] || export ONEBIT_LOOM_SERVE=$saved_serve
 unset ONEBIT_LOOM_FETCH FAKE_LOOM_FETCH_LOG ONEBIT_LOOM_SHA_CACHE ONEBIT_LICENCE_STORE
 
 # --- readiness failure --------------------------------------------------------------------------------

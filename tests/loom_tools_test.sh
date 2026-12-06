@@ -1,0 +1,135 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# loom_tools_test.sh - scripts/stage-loom-tools.sh, the Loom tools every package ships as loom/ (owner 2026-12-06: "we
+# should have all the loom tools for it to work installed along side"), on miniature wheels: no network, no GPU.
+#   - the pinned wheels stage loom-serve + its libraries + loom-fetch + loom/python/ + every wheel's licence files
+#   - loom-fetch runs with an EMPTY environment and ignores PYTHONPATH and the user's site packages (-I -S)
+#   - an offline fetch smoke: the staged loom-fetch runs the wheel's fetcher with serve's argv and passes its rc through
+#   - a wheel that is not its pin, and a lock that does not pin config/loom.config's wheel, are refused (exit 2)
+set -u
+here=$(cd "$(dirname "$0")/.." && pwd)
+stage=$here/scripts/stage-loom-tools.sh
+command -v python3 > /dev/null || { echo "loom_tools_test: skip (no python3)"; exit 77; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || { echo "loom_tools_test: skip (python3 < 3.12)"; exit 77; }
+t=$(mktemp -d) || exit 1
+trap 'rm -rf "${t:?}"' EXIT
+bad=0
+check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=$((bad + 1)); fi; }
+
+# miniature wheels: hrx-loom (loom-serve, two libraries, the fetcher, a licence, a script that must stay out) and one
+# dependency per module the fetcher's --version imports
+mkdir -p "$t/w"
+python3 -I - "$t/w" << 'PY'
+import os, sys, zipfile
+d = sys.argv[1]
+def wheel(file, files):
+    z = zipfile.ZipFile(os.path.join(d, file), "w")
+    for n, body in files.items():
+        z.writestr(n, body)
+    z.close()
+fetch = '''import json, os, sys
+def main():
+    a = sys.argv[1:]
+    out = next(x.split("=", 1)[1] for x in a if x.startswith("--output="))
+    os.makedirs(out, exist_ok=True)
+    json.dump({"argv": a, "path0": sys.path[0], "poison": "poison" in sys.modules}, open(os.path.join(out, "model.json"), "w"))
+    return int(os.environ.get("FAKE_FETCH_RC", "0"))
+'''
+wheel("hrx_loom-9.9.9-py3-none-manylinux_2_39_x86_64.whl", {
+    "hrx_loom-9.9.9.data/scripts/loom-serve": "#!/bin/sh\necho 'loom-serve 9.9.9 (fake)'\n",
+    "hrx_loom-9.9.9.data/scripts/libiree.so": "iree", "hrx_loom-9.9.9.data/scripts/libloomc.so": "loomc",
+    "hrx_loom-9.9.9.data/scripts/loom-compile": "not shipped",
+    "hrx_loom-9.9.9.dist-info/METADATA": "Metadata-Version: 2.1\nName: hrx-loom\nVersion: 9.9.9\n",
+    "hrx_loom-9.9.9.dist-info/licenses/LICENSE": "Apache-2.0 WITH LLVM-exception\n",
+    "loom/__init__.py": "", "loom/model/__init__.py": "", "loom/model/fetch_hf.py": "",
+    "loom/model/fetch_main.py": fetch})
+wheel("huggingface_hub-1.0.0-py3-none-any.whl", {
+    "huggingface_hub/__init__.py": "", "huggingface_hub-1.0.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: huggingface_hub\nVersion: 1.0.0\n",
+    "huggingface_hub-1.0.0.dist-info/licenses/LICENSE": "Apache-2.0\n"})
+wheel("deps-1.0.0-py3-none-any.whl", {
+    "httpx2/__init__.py": "", "hf_xet/__init__.py": "", "yaml/__init__.py": "", "tqdm/__init__.py": "", "tqdm/auto.py": "",
+    "deps-1.0.0.dist-info/licenses/LICENCE": "MPL-2.0 AND MIT\n"})
+PY
+python3 -I -c 'import zipfile,hashlib,sys; print(hashlib.sha256(zipfile.ZipFile(sys.argv[1]).read("hrx_loom-9.9.9.data/scripts/loom-serve")).hexdigest())' \
+    "$t/w/hrx_loom-9.9.9-py3-none-manylinux_2_39_x86_64.whl" > "$t/ssha"
+H=hrx_loom-9.9.9-py3-none-manylinux_2_39_x86_64.whl
+printf 'version=9.9.9\nwheel=%s\nwheel_sha256=%s\nloom_serve_sha256=%s\n' "$H" "$(sha256sum "$t/w/$H" | cut -c1-64)" "$(cat "$t/ssha")" > "$t/loom.config"
+for f in "$t"/w/*.whl; do echo "wheel $(sha256sum "$f" | cut -c1-64) $(stat -c %s "$f") ${f##*/} MIT"; done > "$t/lock"
+export ONEBIT_LOOM_PIN="$t/loom.config" ONEBIT_LOOM_TOOLS_LOCK="$t/lock"
+
+L=$t/pkg/loom
+sh "$stage" "$L" --wheels "$t/w" 2> "$t/err"
+check $? "stage-loom-tools stages the pinned wheels (exit 0)"
+[ -x "$L/loom-serve" ] && [ -f "$L/libiree.so" ] && [ -f "$L/libloomc.so" ] && [ -x "$L/loom-fetch" ] && [ -f "$L/LICENSE" ] &&
+    [ -f "$L/python/loom/model/fetch_main.py" ] && [ ! -e "$L/loom-compile" ] && [ -z "$(find "$L" -name loom-compile)" ]
+check $? "loom/ holds loom-serve, its libraries, loom-fetch, the LICENSE and python/, and not the wheel's other scripts"
+[ -f "$L/licenses/hrx_loom/LICENSE" ] && [ -f "$L/licenses/huggingface_hub/LICENSE" ] && [ -f "$L/licenses/deps/LICENCE" ] &&
+    [ "$(wc -l < "$L/licenses/WHEELS")" = 3 ]
+check $? "every wheel's own licence files ship in loom/licenses/<name>/, the pinned set in licenses/WHEELS"
+[ -z "$(find "$L" -type l)" ] && [ -z "$(find "$L" \( -perm -0020 -o -perm -0002 \) ! -type l)" ]
+check $? "loom/ holds no link and nothing group/other-writable"
+v=$(env -i "$L/loom-serve" --version) && [ "$v" = "loom-serve 9.9.9 (fake)" ]
+check $? "env -i loom-serve --version ($v)"
+v=$(env -i PATH=/usr/bin:/bin "$L/loom-fetch" --version 2>&1)
+check $? "env -i loom-fetch --version imports the whole stack from loom/python/ ($v)"
+case $v in "loom-fetch (hrx-loom 9.9.9, huggingface_hub 1.0.0, Python "*) r=0 ;; *) r=1 ;; esac
+check $r "and reports the bundled versions"
+
+# no system Python package and no PYTHONPATH: a poisoned `loom` and `poison` module first on PYTHONPATH and in the user
+# site are never imported
+mkdir -p "$t/poison/loom/model" "$t/home/.local/lib/python3/site-packages"
+printf 'import sys; sys.exit("poisoned loom imported")\n' > "$t/poison/loom/__init__.py"
+: > "$t/poison/loom/model/__init__.py"; printf 'raise SystemExit(9)\n' > "$t/poison/loom/model/fetch_main.py"
+printf 'x = 1\n' > "$t/poison/poison.py"
+# offline fetch smoke: serve's own argv shape (loom::community_fetch_argv), relative to a symlinked launcher (/usr/bin)
+mkdir -p "$t/bin" && ln -s "$L/loom-fetch" "$t/bin/loom-fetch"
+env -i PATH=/usr/bin:/bin HOME="$t/home" PYTHONPATH="$t/poison" PYTHONSTARTUP="$t/poison/poison.py" HF_HUB_OFFLINE=1 \
+    "$t/bin/loom-fetch" huggingface:own/Card-loom:chat@abc --output="$t/card" --origin=checkpoint="$t/origin" \
+    --materialize=auto --no-input --quiet 2> "$t/err"
+check $? "the staged loom-fetch runs the wheel's fetcher from a symlink, with an empty environment"
+python3 -I - "$t/card/model.json" "$L/python" << 'PY'
+import json, os, sys
+m = json.load(open(sys.argv[1]))
+ok = (m["argv"] == ["huggingface:own/Card-loom:chat@abc", m["argv"][1], m["argv"][2], "--materialize=auto", "--no-input", "--quiet"]
+      and m["argv"][1].startswith("--output=") and m["argv"][2].startswith("--origin=checkpoint=")
+      and os.path.realpath(m["path0"]) == os.path.realpath(sys.argv[2]) and not m["poison"])
+sys.exit(0 if ok else 1)
+PY
+check $? "it got serve's argv unchanged, imported loom from loom/python/ and nothing from PYTHONPATH"
+FAKE_FETCH_RC=3 "$L/loom-fetch" huggingface:x --output="$t/card2" 2> /dev/null
+[ $? = 3 ]; check $? "the fetcher's exit code reaches serve (rc 3)"
+ONEBIT_LOOM_PYTHON=/nonexistent/python3 "$L/loom-fetch" --version > /dev/null 2>&1
+[ $? != 0 ]; check $? "ONEBIT_LOOM_PYTHON names the interpreter (a missing one fails)"
+
+# refusals
+printf 'x' >> "$t/w/deps-1.0.0-py3-none-any.whl"
+sh "$stage" "$t/p2/loom" --wheels "$t/w" 2> "$t/err"
+[ $? = 2 ] && grep -q "is not the pinned wheel deps-1.0.0-py3-none-any.whl" "$t/err"; check $? "a wheel that is not its pin is refused (exit 2)"
+grep -v hrx_loom "$t/lock" > "$t/lock2"
+ONEBIT_LOOM_TOOLS_LOCK=$t/lock2 sh "$stage" "$t/p3/loom" --wheels "$t/w" 2> "$t/err"
+[ $? = 2 ] && grep -q "does not pin $H" "$t/err"; check $? "a lock that does not pin config/loom.config's wheel is refused (exit 2)"
+
+# the real pins agree: config/loom-tools.lock pins config/loom.config's wheel, and every row has a licence
+unset ONEBIT_LOOM_PIN ONEBIT_LOOM_TOOLS_LOCK
+w=$(sed -n 's/^wheel=//p' "$here/config/loom.config"); s=$(sed -n 's/^wheel_sha256=//p' "$here/config/loom.config")
+grep -q "^wheel $s [0-9]* $w Apache-2.0 WITH LLVM-exception\$" "$here/config/loom-tools.lock"
+check $? "config/loom-tools.lock pins config/loom.config's hrx-loom wheel ($w)"
+[ -z "$(awk '$1 == "wheel" && (NF < 5 || length($2) != 64)' "$here/config/loom-tools.lock")" ]
+check $? "every pinned wheel has a sha256, a size and a licence"
+
+[ "$bad" = 0 ] && echo "loom_tools_test: all passed" || echo "loom_tools_test: $bad FAILED"
+exit $((bad > 0))

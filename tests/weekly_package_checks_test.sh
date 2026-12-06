@@ -68,6 +68,9 @@ run() {  # run <name>: package_checks on $w/<name>.tar, output in $w/<name>.out
 a=$w/A; mkdir -p "$a"; mkset "$a" 1024x3072x16x8; mkset "$a" 2560x9728x32x8
 printf 'a public message naming a public file (npu/foo_bar.h:Thing has no hook)\n' > "$a/1bit"
 mkdir -p "$a/python"; elf "$a/python/pyxrt.cpython-314-x86_64-linux-gnu.so" 62   # pyxrt for 1bit OS (docs/npu-iron-air.md)
+# the Loom tools (scripts/stage-loom-tools.sh): A carries both and they run with an empty environment; B has none
+mkdir -p "$a/loom"
+for lt in loom-serve loom-fetch; do printf '#!/bin/sh\necho "%s 0.0.0 (miniature)"\n' "$lt" > "$a/loom/$lt"; chmod +x "$a/loom/$lt"; done
 run A
 ! has "$w/A.out" "want the 0.6B" && has "$w/A.out" "ok   NPU kernel sets: 2 (1024x3072x16x8 2560x9728x32x8)" &&
     ok "two catalogue sets are what the row asks for (no '0.6B, 1.7B and 4B' demand)" || { no "set count row on A"; cat "$w/A.out"; }
@@ -117,6 +120,15 @@ has "$w/C.out" "FAIL WEEKLY_NPU_KERNELS=1 but C.tar carries no signed NPU kernel
     ok "a package with no set fails when the NPU kernels are on" || { no "a set-less package passed the set row"; cat "$w/C.out"; }
 has "$w/C.out" "FAIL 0 python/pyxrt.cpython-*.so in C.tar (want 1)" && ok "a release package without pyxrt fails the pyxrt row" ||
     { no "pyxrt row on C"; grep pyxrt "$w/C.out"; }
+
+has "$w/A.out" "ok   loom/loom-serve runs from the tarball with an empty environment: loom-serve 0.0.0 (miniature)" &&
+    has "$w/A.out" "ok   loom/loom-fetch runs from the tarball with an empty environment: loom-fetch 0.0.0 (miniature)" &&
+    ok "a package carrying loom/loom-serve and loom/loom-fetch that run passes the Loom tools rows" || { no "Loom tools rows on A"; grep loom/ "$w/A.out"; }
+has "$w/B.out" "FAIL no loom/loom-serve in B.tar" && has "$w/B.out" "FAIL no loom/loom-fetch in B.tar" &&
+    ok "a package without the Loom tools fails" || { no "Loom tools rows on B"; grep loom/ "$w/B.out"; }
+printf '#!/bin/sh\nexit 1\n' > "$a/loom/loom-fetch"; run A
+has "$w/A.out" "FAIL loom/loom-fetch --version from the tarball with an empty environment" &&
+    ok "a loom-fetch that does not run fails" || { no "a broken loom-fetch passed"; grep loom/ "$w/A.out"; }
 
 echo "weekly_package_checks_test: $pass passed, $failn failed"
 [ "$failn" = 0 ]

@@ -1,0 +1,47 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+#
+# The Loom tools every 1bit package ships under loom/ (owner 2026-12-06: "we should have all the loom tools for it to
+# work installed along side"), staged by scripts/stage-loom-tools.sh into the release tarball (and through it the
+# .deb/.rpm/pacman packages) and into the 1bit OS payload:
+#   loom/loom-serve, libiree.so, libloomc.so   from the hrx-loom wheel config/loom.config pins (wheel=, its sha256, and
+#                                              loom_serve_sha256 for the binary itself)
+#   loom/loom-fetch                            a launcher for hrx-loom's own fetcher (loom.model.fetch_main) on the
+#                                              system python3 (>= 3.12) with -I -S: NO system Python packages; it
+#                                              imports only loom/python/
+#   loom/python/                               hrx-loom's Python package + its `hf` extra, from the wheels below
+#   loom/licenses/<dist>/                      each wheel's own licence files; loom/licenses/WHEELS lists the set
+# Every wheel is pinned by sha256 and size (pip --require-hashes semantics: a wheel that is not exactly this file is
+# refused). The set is `pip download 'hrx-loom[hf]==0.3.0' --only-binary=:all: --python-version 3.14` (cp314, the
+# python the package's other python parts target: python/pyxrt.cpython-314), resolved 2026-12-06.
+#
+# wheel <sha256> <size> <filename> <licence (the wheel's own License-Expression)>
+wheel c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026 134521 anyio-4.16.0-py3-none-any.whl MIT
+wheel 8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 126163 click-8.5.1-py3-none-any.whl BSD-3-Clause
+wheel a03c1dac54ffe24bd0e8478b37aa19d8f89186a9ccc90e2acac88ad809deb3b3 245561 filelock-4.3.3-py3-none-any.whl MIT
+wheel 8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f 221738 fsspec-2026.9.0-py3-none-any.whl BSD-3-Clause
+wheel 63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86 37515 h11-0.16.0-py3-none-any.whl MIT
+wheel 29dab7c904cd1914a0439c6e1306c12c7497c8bd32290fbe563ebf51ca4b6d6d 4292483 hf_xet-1.8.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl Apache-2.0
+wheel 6252bb0df262351175bdb2c4aaca22ffa63d80d791659aa4d2fa5c92a0af426f 20547519 hrx_loom-0.3.0-py3-none-manylinux_2_39_x86_64.whl Apache-2.0 WITH LLVM-exception
+wheel 6e41b9eb2ab5ec4a295cdb5aafe829bc927870fea18c08b68a59e38401727486 87148 httpcore2-2.18.0-py3-none-any.whl BSD-3-Clause
+wheel 38208e71fc37da11d103abdcfa47811d3c18eb0f4d1bcab87c7734fc8857e9bf 99738 httpx2-2.18.0-py3-none-any.whl BSD-3-Clause
+wheel d3b9bd106a477dc45cff89c2dff8877ea5bb6938c0b8427dba02a8a7f6fcbe79 867114 huggingface_hub-2.6.0-py3-none-any.whl Apache-2.0
+wheel 387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7 69750 idna-3.21-py3-none-any.whl BSD-3-Clause
+wheel 81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 140049 packaging-26.4-py3-none-any.whl Apache-2.0 OR BSD-2-Clause
+wheel c604dc2613c417130479cdd6e55c2faa691b6365aa82b3dafddfcecc2eaf1ac7 819491 pyyaml-6.0.4-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl MIT
+wheel c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73 80199 tqdm-4.70.1-py3-none-any.whl MPL-2.0 AND MIT
+wheel 9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c 19017 truststore-0.10.5-py3-none-any.whl MIT
+wheel 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 45571 typing_extensions-4.16.0-py3-none-any.whl PSF-2.0

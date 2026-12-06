@@ -67,7 +67,11 @@ mkdir -p "$root/opt/1bit/engine" "$root/usr/share/doc/$pkg" "$root/usr/share/1bi
 # NOTICE-BINARY because LICENSE-BINARY section 2 ("every copy is accompanied by this license and
 # NOTICE-BINARY") covers the HRX/NPU binaries in this payload, and package-linux.sh ships both in the
 # bundle for the same reason.
-cp -a "$bundle/1bit" "$bundle/hrx" "$bundle/npu" "$bundle/lemonade-hrx" "$bundle/NOTICE" \
+# loom/ is the Loom tools (loom-serve, loom-fetch and its pinned Python stack; scripts/stage-loom-tools.sh): 1bit finds
+# them beside itself (/opt/1bit/engine/loom), so a packaged install serves the Loom routes with no ONEBIT_LOOM_* set.
+[ -x "$bundle/loom/loom-serve" ] && [ -x "$bundle/loom/loom-fetch" ] ||
+    { echo "$bundle has no loom/loom-serve + loom/loom-fetch (scripts/stage-loom-tools.sh)" >&2; exit 1; }
+cp -a "$bundle/1bit" "$bundle/hrx" "$bundle/npu" "$bundle/loom" "$bundle/lemonade-hrx" "$bundle/NOTICE" \
       "$bundle/NOTICE-BINARY" "$bundle/LICENSE" "$bundle/LICENSE-BINARY" "$bundle/README.txt" \
       "$root/opt/1bit/engine/"
 chmod 0755 "$root/opt/1bit/engine/1bit"
@@ -187,6 +191,7 @@ export PKG_MAINTAINER='bong-water-water-bong <bong-water-water-bong@1bit.gg>'
 # sqrtf@GLIBC_2.43, so on an older distribution the .deb would install and then refuse to load
 # (docs/install-any-distro.md, "Ubuntu 26.04"). The .rpm gets the same floor from rpm itself.
 export PKG_DEB_DEPENDS='libc6 (>= 2.43), libstdc++6, libgomp1, libssl3t64 | libssl3, zlib1g, libzstd1, libpcre2-8-0'
-export PKG_DEB_RECOMMENDS='lemonade-server'
+# python3 runs loom/loom-fetch (the Loom route's first-use card fetch); the rest of the package runs without it
+export PKG_DEB_RECOMMENDS='lemonade-server, python3 (>= 3.12)'
 
 for fmt in deb rpm arch tarball; do "$(cd "$(dirname "$0")" && pwd)/pack-distro.sh" "$fmt" "$root" "$out"; done

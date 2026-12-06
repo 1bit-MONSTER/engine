@@ -86,6 +86,22 @@ LLVM OpenMP runtime (libomp.so, packed beside the HRX llama.cpp libraries in hrx
   terms with respect to the Combined Software notwithstanding such conflict.
 
 -------------------------------------------------------------------------------------
+The Loom tools (loom/, beside 1bit; scripts/stage-loom-tools.sh)
+
+- loom-serve, libiree.so, libloomc.so and the Python package `loom` from the hrx-loom wheel
+  (AMD ROCm hrx-system, https://github.com/ROCm/hrx-system; https://pypi.org/project/hrx-loom/)
+  that config/loom.config pins. Apache-2.0 WITH LLVM-exception (loom/LICENSE).
+- loom-fetch's Python dependencies, the `hf` extra of that wheel, each the PyPI wheel
+  config/loom-tools.lock pins by sha256, unpacked unmodified into loom/python/:
+    anyio MIT, click BSD-3-Clause, filelock MIT, fsspec BSD-3-Clause, h11 MIT,
+    hf_xet Apache-2.0, httpcore2 BSD-3-Clause, httpx2 BSD-3-Clause, huggingface_hub Apache-2.0,
+    idna BSD-3-Clause, packaging Apache-2.0 OR BSD-2-Clause, PyYAML MIT, tqdm MPL-2.0 AND MIT,
+    truststore MIT, typing_extensions PSF-2.0.
+  Each wheel's own licence files are in loom/licenses/<name>/ and the pinned set in
+  loom/licenses/WHEELS. tqdm's MPL-2.0 source is the unmodified Python in loom/python/tqdm/
+  (and https://github.com/tqdm/tqdm at v4.70.1).
+
+-------------------------------------------------------------------------------------
 MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this

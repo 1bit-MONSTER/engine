@@ -1,0 +1,18 @@
+The Loom tools: loom-serve and loom-fetch, with loom-fetch's Python stack (hrx-loom's `hf` extra)
+Ship: yes - every engine release tarball and .deb/.rpm/pacman package as loom/ beside 1bit, and the 1bit OS payload as
+      /opt/1bit-package/loom (owner 2026-12-06: "we should have all the loom tools for it to work installed along side")
+Project: AMD ROCm hrx-system (Loom), https://github.com/ROCm/hrx-system ; the wheels are published on PyPI
+Release: hrx-loom = the wheel config/loom.config pins; its dependencies = the wheels config/loom-tools.lock pins, each by
+         sha256 and size, resolved with `pip download 'hrx-loom[hf]==0.3.0' --only-binary=:all: --python-version 3.14`
+License: hrx-loom Apache-2.0 WITH LLVM-exception; the dependencies MIT, BSD-3-Clause, Apache-2.0,
+         Apache-2.0 OR BSD-2-Clause, PSF-2.0, and tqdm MPL-2.0 AND MIT (the lock's last column = each wheel's own
+         License-Expression). Every wheel's own licence files ship unmodified in loom/licenses/<name>/.
+Packaged: not built here - scripts/stage-loom-tools.sh downloads each pinned wheel (or takes a local copy), refuses it
+          unless its sha256 and size match, unpacks its Python unmodified into loom/python/, takes loom-serve and its two
+          libraries from the hrx-loom wheel (checked against loom_serve_sha256), and writes loom/loom-fetch, a launcher
+          that runs hrx-loom's loom.model.fetch_main on the system python3 with -I -S (no system Python package, no
+          PYTHONPATH). Nothing is patched; nothing is downloaded at run time.
+Source: each wheel is its own source (pure Python), except hf_xet (Rust, https://github.com/huggingface/xet-core,
+        the hf_xet 1.8.0 release) and PyYAML's C extension (https://github.com/yaml/pyyaml at 6.0.4); hrx-loom's binaries at
+        https://github.com/ROCm/hrx-system tag v0.3.0. tqdm (MPL-2.0): https://github.com/tqdm/tqdm at v4.70.1, and the
+        unmodified files in loom/python/tqdm/.

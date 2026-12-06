@@ -38,6 +38,8 @@ url='https://1bit.gg/'
 # the 1bit Binary License beside them (/opt/1bit/engine/LICENSE-BINARY)
 license=('Apache-2.0' 'custom:1bit-Binary-License')
 depends=('glibc>=2.43' 'gcc-libs' 'openssl' 'zstd' 'pcre2')
+# loom/loom-fetch (the Loom route's first-use card fetch) runs on the system python with its own pinned packages
+optdepends=('python>=3.12: loom-fetch, the Loom route fetching a gated card on first use')
 # the payload is already stripped, so !strip keeps it byte-identical to the other two packages and
 # !debug stops makepkg from writing a debug package for binaries we do not ship symbols for
 options=('!strip' '!debug')

@@ -711,6 +711,10 @@ set_tests_properties(webapp_update_lan PROPERTIES SKIP_RETURN_CODE 77 RESOURCE_L
 set_tests_properties(webapp_proxy_hold_timeout PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME laya_fetch COMMAND sh ${CMAKE_SOURCE_DIR}/tests/laya_fetch_test.sh)
 add_test(NAME loom_payload COMMAND sh ${CMAKE_SOURCE_DIR}/tests/loom_payload_test.sh)
+# the Loom tools every package ships as loom/ (scripts/stage-loom-tools.sh): staging, the empty-environment runs, an
+# offline fetch smoke and the pin refusals, on miniature wheels
+add_test(NAME loom_tools COMMAND sh ${CMAKE_SOURCE_DIR}/tests/loom_tools_test.sh)
+set_tests_properties(loom_tools PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME loom_profile COMMAND sh ${CMAKE_SOURCE_DIR}/tests/loom_profile_test.sh)
 add_test(NAME shutdown_watch COMMAND sh ${CMAKE_SOURCE_DIR}/tests/shutdown_watch_test.sh)
 add_test(NAME update_shadow COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_shadow_test.sh)

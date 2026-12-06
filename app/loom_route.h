@@ -1030,8 +1030,11 @@ inline StreamShape loom_stream_shape(const std::string& bytes) {
 //   cards:  --loom-cards > ONEBIT_LOOM_CARDS > /data/loom-cards when it is a directory (the appliance's, assembled at
 //           boot by 1bit-loom-cards) > $XDG_CACHE_HOME/1bit/loom-cards > $HOME/.cache/1bit/loom-cards > "".
 //           /opt/1bit-package/loom-cards is NOT used: it is the read-only payload copy, without the parameter/ links.
-//   server: --loom-serve > ONEBIT_LOOM_SERVE > <dir of this binary>/../loom/loom-serve when it exists (the payload's
-//           layout: /opt/1bit-package/1bit/1bit and /opt/1bit-package/loom/loom-serve) > "loom-serve" (PATH).
+//   server: --loom-serve > ONEBIT_LOOM_SERVE > <dir of this binary>/loom/loom-serve when it exists (the release
+//           tarball and the distro packages: <prefix>/1bit and <prefix>/loom/loom-serve) > <dir of this
+//           binary>/../loom/loom-serve when it exists (the payload's layout: /opt/1bit-package/1bit/1bit and
+//           /opt/1bit-package/loom/loom-serve) > "loom-serve" (PATH). loom-fetch: ONEBIT_LOOM_FETCH > the one beside
+//           that loom-serve > "loom-fetch" (PATH).
 // engine#3743: GET /props on the Loom route. llama-server answers /props; loom-serve has no such route, so serve
 // answers from the card it launched loom-serve with: the preset's execution block, whose draft_depth is the drafter
 // depth loom-serve loads (it has no flag that overrides it; --preset picks the block). `speculative.n_max` mirrors

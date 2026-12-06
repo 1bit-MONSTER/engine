@@ -71,9 +71,12 @@ ancestor of the release.
 | Lemonade (our fork) | `8457854c` | `bbf8b7a7ef` (v2026.50.5) |
 
   Every hardware row for v2026.50 is measured on the image cut from main.
-- Known issues that ship with it: [KNOWN-ISSUES.md](../KNOWN-ISSUES.md), including engine#3773, #3755, #3875 and #3879. The distro packages fetch a gated community route's card on first use
-  ([#3897](https://github.com/1bit-MONSTER/engine/pull/3897), engine#3877), so the 10 new community routes work there too
-  (with network access on first use; `--no-fetch` or `HF_HUB_OFFLINE=1` keeps the llama.cpp route).
+- Known issues that ship with it: [KNOWN-ISSUES.md](../KNOWN-ISSUES.md), including engine#3773, #3755, #3875 and #3879.
+- **Loom routes on the packaged installs (tarball, .deb/.rpm/pacman) need hrx-loom installed by hand.** `1bit serve`
+  fetches a gated community route's card on first use ([#3897](https://github.com/1bit-MONSTER/engine/pull/3897),
+  engine#3877), but these packages ship neither `loom-serve` nor `loom-fetch`, so without them every Loom route takes
+  the llama.cpp route. The 1bit OS image is not affected: it ships `loom-serve` and all 19 route cards. Workaround, and
+  details: [KNOWN-ISSUES.md](../KNOWN-ISSUES.md#loom-routes-on-packaged-installs-need-hrx-loom-installed-by-hand).
 
 ## v2026.49-rc1 (24 Nov 2026) — a test build: Inkling-2-Mini on the Loom route
 

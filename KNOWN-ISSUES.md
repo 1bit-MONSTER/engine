@@ -17,6 +17,37 @@ limitations under the License.
 
 # Known issues
 
+## Loom routes on packaged installs need hrx-loom installed by hand
+
+**Status: OPEN, documented limit for v2026.50 (2026-12-06).** The tarball `1bit-v2026.50-linux-x86_64.tar.zst`,
+and the .deb/.rpm/pacman packages built from it, ship **no `loom/` directory**: neither `loom-serve`, which runs a
+Loom card, nor `loom-fetch`, which installs a gated community card on first use (engine#3877). Without them every
+route in `config/loom-routes.json` takes the llama.cpp route. The fallback is silent apart from the one line serve
+logs, so the 19 routes, the 10 new community routes among them, do not run on Loom there. This was measured on the
+release tarball from a clean cards directory (route smoke, 6 Dec). With the two tools supplied, the first-use path
+matched by sha256, fetched at the pinned revision, verified the card and served 3 routes on Loom.
+
+The **1bit OS image is not affected** for serving. It ships `loom-serve` (`/opt/1bit-package/loom/`) and all 19
+route cards (`os/v3/puppy/loom-cards.pin`), so nothing needs fetching. It ships no `loom-fetch` either.
+
+**Workaround:** install the pinned hrx-loom (`config/loom.config`: 0.3.0, Apache-2.0 WITH LLVM-exception) with
+its Hugging Face extra into a Python >= 3.12 virtual environment, and point serve at it:
+
+```sh
+python3 -m venv ~/.local/share/1bit/loom-venv
+~/.local/share/1bit/loom-venv/bin/pip install 'hrx-loom[hf]==0.3.0'
+export ONEBIT_LOOM_SERVE=~/.local/share/1bit/loom-venv/bin/loom-serve   # loom-fetch is found beside it
+# or name the fetcher explicitly:
+export ONEBIT_LOOM_FETCH=~/.local/share/1bit/loom-venv/bin/loom-fetch
+```
+
+If `~/.cache/huggingface` is not writable by your user (for example, it was created by a root process),
+`loom-fetch` stops with `PermissionError`. Set `HF_HOME` to a directory you own before `1bit serve`.
+
+**Fix:** ship `loom-serve` and `loom-fetch` under the package's `loom/` and fall back to a writable `HF_HOME`
+automatically. The work is to ship `loom-fetch` with its Python stack (huggingface_hub 2.x, httpx2, hf-xet) inside
+the package, and to extend the package checks to require both tools. Planned after v2026.50.
+
 ## engine#3875: a Loom request given up mid-prefill frees the GPU only when serve can see loom-serve is still on it
 
 **Status: mitigated, with a documented limit (2026-12-06).** `loom-serve` notices a client that hung up only when the

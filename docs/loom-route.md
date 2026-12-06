@@ -58,8 +58,9 @@ call and whole-card verification as the opt-in path, and labels it `"route": "ga
 No weights are downloaded: the checkpoint is the user's file, companions come with the user's own HF login. A failed
 fetch or verification is one line and the llama.cpp route; `--no-fetch` or `HF_HUB_OFFLINE=1` never fetches (the
 route is skipped with one line until the card is installed); a flagged licence is never installed without the opt-in.
-So the packages (.deb/.rpm/pacman/tar), which carry no cards, serve these routes too. To install a card where serve
-looks for it:
+The packages (.deb/.rpm/pacman/tar) carry no cards, and in v2026.50 they carry no `loom-serve` or `loom-fetch`
+either. Install hrx-loom yourself to use these routes there (KNOWN-ISSUES.md, "Loom routes on packaged installs need
+hrx-loom installed by hand"). To install a card where serve looks for it:
 
 ```sh
 loom-fetch huggingface:1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom:chat --materialize=copy \

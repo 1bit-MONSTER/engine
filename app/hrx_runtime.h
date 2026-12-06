@@ -85,11 +85,20 @@ inline std::string sha256_file(const std::string& path) {
 }
 
 // The one line serve prints when HRX first resolves its runtime. `sha256` empty means the file could
-// not be read, which is itself worth saying: HRX will still try to dlopen it.
-inline std::string hrx_runtime_line(const std::string& path, const std::string& sha256) {
+// not be read, which is itself worth saying: HRX will still try to dlopen it. `note` is
+// hrx_libhsa_note()'s "which copy, and why", empty when the user named the file (engine#3919: the line
+// and its note are joined here, once, so a test can assert both halves of what serve.log says).
+inline std::string hrx_runtime_line(const std::string& path, const std::string& sha256,
+                                    const std::string& note = std::string()) {
     if (sha256.empty())
-        return "HRX: HSA runtime " + path + " (unreadable: no sha256, HRX may fail to open it)";
-    return "HRX: HSA runtime " + path + " sha256 " + sha256;
+        return "HRX: HSA runtime " + path + " (unreadable: no sha256, HRX may fail to open it)" + note;
+    return "HRX: HSA runtime " + path + " sha256 " + sha256 + note;
+}
+
+// The line serve prints when nothing resolved: the same list pick_hrx_libhsa() tries, in the same order.
+inline std::string hrx_no_runtime_line(const std::string& pinned_dir, const std::string& therock_dir) {
+    return "HRX: no HSA runtime found (--hrx-libhsa, IREE_HAL_AMDGPU_LIBHSA_PATH, the build's pinned toolchain, " +
+           pinned_dir + ", " + therock_dir + "); HRX will not register a device (docs/hrx.md)";
 }
 
 // engine#3919: which copy of the runtime, in the order serve tries them. The appliance ships its own
@@ -119,6 +128,18 @@ inline const HrxLibhsaSource* choose_hrx_libhsa(const std::vector<HrxLibhsaSourc
     for (const auto& source : candidates)
         if (exists(source.path)) return &source;
     return nullptr;
+}
+
+// engine#3919: the log's "which copy, and why", next to the candidates so the two fixed directories are
+// named in one place. `scanned_under` is the directory a last-resort recursive scan found the file under
+// (empty for the two fixed directories), and the note says so: on an appliance that is a wrong turn worth
+// seeing, on a dev box it is the only runtime there is.
+inline std::string hrx_libhsa_note(const HrxLibhsaSource& source, const std::string& pinned_dir,
+                                   const std::string& scanned_under = std::string()) {
+    if (source.pinned) return " (the image's pinned runtime)";
+    std::string note = " (fallback: the pinned runtime under " + pinned_dir + " is missing)";
+    if (!scanned_under.empty()) note += ", and this is the first one under " + scanned_under;
+    return note;
 }
 
 }  // namespace onebit

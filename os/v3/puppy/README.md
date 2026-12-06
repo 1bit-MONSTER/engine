@@ -130,11 +130,13 @@ os/v3/puppy/build.sh resolute64 <kernel-out-dir> <puppy-out-dir> [woof-CE-dir]
 #    <puppy-out-dir> gets the ISO and the four SFS - the SFS files are the frugal install.
 #    LIBHSA_DIR=<dir> installs the WHOLE release-gated HSA runtime set at /opt/rocm-therock/lib
 #    (libhsa-runtime64.so.1 + the librocm_sysdeps_* set + librocprofiler-register.so.0) and points
-#    /opt/1bit/libhsa at it. The set, not one file: the engine resolves the runtime by scanning
-#    /opt/rocm-therock (ONEBIT_HRX_LIBHSA is a CMake definition, not a variable), and the pinned
-#    libhsa's RUNPATH is $ORIGIN, so it cannot load without its siblings - measured on the cycle-13
-#    board boot, which found no HRX device at all. The build refuses an incomplete set or one `ldd`
-#    cannot resolve. The release kit's own 1bit-llama directory holds a complete set.
+#    /opt/1bit/libhsa at it. The set, not one file: the engine tries /opt/1bit/libhsa first and
+#    /opt/rocm-therock/lib second, with a recursive scan of /opt/rocm-therock only as a last resort
+#    (engine#3919; ONEBIT_HRX_LIBHSA is a CMake definition, not a variable, and it is tried before
+#    both), and the pinned libhsa's RUNPATH is $ORIGIN, so it cannot load without its siblings -
+#    measured on the cycle-13 board boot, which found no HRX device at all. The build refuses an
+#    incomplete set or one `ldd` cannot resolve. The release kit's own 1bit-llama directory holds a
+#    complete set.
 #    PAYLOAD=<unpacked lemonade-onebit-<tag>> embeds the release package (U3/U4): copied to
 #    /opt/1bit-package with /etc/init.d/10lemonade starting it at boot, and the build refuses an image
 #    whose SFS set lacks the engine, the launcher, /usr/local/bin/1bit, the service, the owner's key or

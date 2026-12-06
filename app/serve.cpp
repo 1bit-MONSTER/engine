@@ -321,21 +321,42 @@ std::string user_libhsa() {
 
 // PM4-emulation probe, so HRX registers no device (docs/hrx.md). Use, in order:
 // --hrx-libhsa, a user-set IREE_HAL_AMDGPU_LIBHSA_PATH (docs/serve.md: serve keeps it, engine#3314),
-// the build's TheRock copy, or the first one under /opt/rocm-therock.
-std::string hrx_libhsa(const std::string& option) {
-    if (!option.empty()) return option;
-    if (std::string user = user_libhsa(); !user.empty()) return user;
+// the build's TheRock copy, then app/hrx_runtime.h's candidates - the image's pinned /opt/1bit/libhsa
+// first, /opt/rocm-therock as the fallback (engine#3919) - and a recursive scan of /opt/rocm-therock
+// last of all, for a box whose runtime sits deeper (a toolchain install, or an SDK tree).
+constexpr const char* kLibhsaPinnedDir = "/opt/1bit/libhsa";
+constexpr const char* kLibhsaTheRockDir = "/opt/rocm-therock";
+
+struct LibhsaPick {
+    std::string path;
+    std::string note;   // the log's "which one, and why", empty when the user named it
+};
+
+LibhsaPick pick_hrx_libhsa(const std::string& option) {
+    if (!option.empty()) return {option, ""};
+    if (std::string user = user_libhsa(); !user.empty()) return {user, ""};
 #ifdef ONEBIT_HRX_LIBHSA
-    if (fs::exists(ONEBIT_HRX_LIBHSA)) return ONEBIT_HRX_LIBHSA;
+    if (fs::exists(ONEBIT_HRX_LIBHSA)) return {ONEBIT_HRX_LIBHSA, ""};
 #endif
+    const auto candidates = hrx_libhsa_candidates(kLibhsaPinnedDir, kLibhsaTheRockDir);
+    const auto exists = [](const std::string& p) {
+        std::error_code ec;
+        return fs::is_regular_file(p, ec);
+    };
+    const std::string absent = std::string(" (fallback: the pinned runtime under ") + kLibhsaPinnedDir + " is missing)";
+    if (const HrxLibhsaSource* hit = choose_hrx_libhsa(candidates, exists))
+        return {hit->path, hit->pinned ? " (the image's pinned runtime)" : absent};
     std::error_code ec;
-    for (fs::recursive_directory_iterator it("/opt/rocm-therock", fs::directory_options::skip_permission_denied, ec), end;
+    for (fs::recursive_directory_iterator it(kLibhsaTheRockDir, fs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
         if (it.depth() > 6) { it.disable_recursion_pending(); continue; }
-        if (it->path().filename() == "libhsa-runtime64.so.1") return it->path().string();
+        if (it->path().filename() == "libhsa-runtime64.so.1")
+            return {it->path().string(), absent + ", and this is the first one under " + kLibhsaTheRockDir};
     }
-    return "";
+    return {};
 }
+
+std::string hrx_libhsa(const std::string& option) { return pick_hrx_libhsa(option).path; }
 
 // engine#315 candidate 1 (app/hrx_cwsr.h): the variables that put the CWSR save area in GTT, for
 // every HRX backend's environment. Decided once per serve, on the first HRX backend, with one log line.
@@ -368,14 +389,17 @@ void announce_hrx_runtime(const Options& o) {
     static bool announced = false;
     if (announced) return;
     announced = true;
-    const std::string path = hrx_libhsa(o.hrx_libhsa);
-    if (path.empty()) {
+    const LibhsaPick pick = pick_hrx_libhsa(o.hrx_libhsa);
+    if (pick.path.empty()) {
         std::fprintf(stderr,
                      "1bit serve: HRX: no HSA runtime found (--hrx-libhsa, IREE_HAL_AMDGPU_LIBHSA_PATH, the build's pinned toolchain, "
-                     "/opt/rocm-therock); HRX will not register a device (docs/hrx.md)\n");
+                     "/opt/1bit/libhsa, /opt/rocm-therock); HRX will not register a device (docs/hrx.md)\n");
         return;
     }
-    std::fprintf(stderr, "1bit serve: %s\n", hrx_runtime_line(path, sha256_file(path)).c_str());
+    // engine#3919: the choice, and which of the two copies it is, in one line - a save layer's runtime is then
+    // visible in the log and not only in the digest.
+    std::fprintf(stderr, "1bit serve: %s%s\n", hrx_runtime_line(pick.path, sha256_file(pick.path)).c_str(),
+                 pick.note.c_str());
 }
 
 // The decision line, printed at the first HRX backend that uses it. Deliberately NOT printed by hrx_cwsr_env(): that

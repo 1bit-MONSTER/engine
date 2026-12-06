@@ -128,8 +128,11 @@ for bad in "user/libhsa-runtime64.so.1" "$scratch/user/../user/libhsa-runtime64.
         'grep -q "IREE_HAL_AMDGPU_LIBHSA_PATH=$bad is not used" "$scratch/bad.json.log"'
     # ...and the backend does not get it either: inherited, it would beat serve's choice (merge_env) and the backend
     # would open a file the log says is not used. Which runtime serve falls back to depends on the build machine (the
-    # build's copy, the /opt/rocm-therock scan, or none), so the row asserts that the backend gets the one the log names.
-    named=$(sed -n 's/^1bit serve: HRX: HSA runtime \(.*\) \(sha256 [0-9a-f]*\|(unreadable.*\)$/\1/p' "$scratch/bad.json.log" | head -n 1)
+    # build's copy, the image's pinned /opt/1bit/libhsa, /opt/rocm-therock, or none), so the row asserts that the
+    # backend gets the one the log names. engine#3919 appends which of the two copies the line is, so the path is
+    # taken up to the digest, not to the end of the line.
+    named=$(sed -n 's/^1bit serve: HRX: HSA runtime \(.*\) sha256 [0-9a-f]\{64\}.*$/\1/p; s/^1bit serve: HRX: HSA runtime \(.*\) (unreadable.*$/\1/p' \
+        "$scratch/bad.json.log" | head -n 1)
     check "user env '$bad': the backend gets the runtime the log names, not the rejected value" \
         'env_is "$scratch/bad.json" "{\"libhsa\": \"$named\"}"'
 done

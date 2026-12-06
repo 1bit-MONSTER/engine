@@ -24,9 +24,9 @@
 # HSA runtime with IREE_HAL_AMDGPU_LIBHSA_PATH and otherwise resolves the *system* ROCr, which with HSA_USE_SVM=0 registers
 # no HRX0 at all -- `--list-devices` then prints "(none)" and every arm of a harness silently measures nothing (measured
 # 2026-11-03 on a clean pin build: 10 arms of `-dev HRX0` all died in 1 s, and engine#674's own reproducer needed the
-# export to run). serve resolves it for itself (--hrx-libhsa, then the baked ONEBIT_HRX_LIBHSA, then a scan of
-# /opt/rocm-therock) and pushes it to its children; a tool started from a shell gets it from here or not at all. A
-# caller that exports the variable keeps its own value, which is also the opt-out.
+# export to run). serve resolves it for itself (--hrx-libhsa, then the baked ONEBIT_HRX_LIBHSA, then the image's
+# pinned /opt/1bit/libhsa, then /opt/rocm-therock) and pushes it to its children; a tool started from a shell gets
+# it from here or not at all. A caller that exports the variable keeps its own value, which is also the opt-out.
 #
 #   source scripts/hrx-env.sh          # set what is not already set; a caller's value wins
 #   source scripts/hrx-env.sh --check  # ... and refuse to continue if a runtime that cannot work is named
@@ -44,10 +44,13 @@ else
     export HRX_ALLOW_NO_SVM=${HRX_ALLOW_NO_SVM:-1}
 fi
 
-# The runtime, same fallback serve uses, and only when the caller has not named one.
+# The runtime, same order as serve (engine#3919): the image's pinned copy first, /opt/rocm-therock as the
+# fallback, and a TheRock SDK tree last - a save layer can leave one of those behind, and taking it over the
+# appliance's pinned set is what the v2026.50 hardware run did. Only when the caller has not named one.
 if [ -z "${IREE_HAL_AMDGPU_LIBHSA_PATH:-}" ]; then
-    for _cand in /opt/rocm-therock/lib/python*/site-packages/_rocm_sdk_core/lib/libhsa-runtime64.so.1 \
-                 /opt/rocm-therock/lib/libhsa-runtime64.so.1; do
+    for _cand in /opt/1bit/libhsa/libhsa-runtime64.so.1 \
+                 /opt/rocm-therock/lib/libhsa-runtime64.so.1 \
+                 /opt/rocm-therock/lib/python*/site-packages/_rocm_sdk_core/lib/libhsa-runtime64.so.1; do
         if [ -e "$_cand" ]; then
             export IREE_HAL_AMDGPU_LIBHSA_PATH=$_cand
             break

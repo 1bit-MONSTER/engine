@@ -92,4 +92,33 @@ inline std::string hrx_runtime_line(const std::string& path, const std::string& 
     return "HRX: HSA runtime " + path + " sha256 " + sha256;
 }
 
+// engine#3919: which copy of the runtime, in the order serve tries them. The appliance ships its own
+// runtime - /opt/1bit/libhsa, the image's symlink to the 10-file set it pins (os/v3/puppy/container-build.sh)
+// - and that is the copy a release was tested with. /opt/rocm-therock is the fallback: a dev box's
+// TheRock install, or an older image with no pinned path. The two fixed directories come first and a
+// recursive scan only after them, because a scan cannot tell the appliance's flat set from a save
+// layer's SDK tree: a box that once had TheRock installed kept
+// /opt/rocm-therock/lib/python3.14/site-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1, the scan
+// found that one first, and the v2026.50 hardware run loaded it instead of the pinned copy (engine#3919).
+// `pinned` is which of the two this candidate is, so the log can say it.
+struct HrxLibhsaSource {
+    std::string path;
+    bool pinned = false;
+};
+
+inline std::vector<HrxLibhsaSource> hrx_libhsa_candidates(const std::string& pinned_dir,
+                                                          const std::string& therock_dir) {
+    return {HrxLibhsaSource{pinned_dir + "/libhsa-runtime64.so.1", true},
+            HrxLibhsaSource{therock_dir + "/lib/libhsa-runtime64.so.1", false}};
+}
+
+// The first candidate that exists, or nullptr. `exists` is the caller's (a real stat in serve, a fake
+// directory set in tests/hrx_runtime_test.cpp), and the pointer is into `candidates`.
+template <typename Exists>
+inline const HrxLibhsaSource* choose_hrx_libhsa(const std::vector<HrxLibhsaSource>& candidates, Exists exists) {
+    for (const auto& source : candidates)
+        if (exists(source.path)) return &source;
+    return nullptr;
+}
+
 }  // namespace onebit

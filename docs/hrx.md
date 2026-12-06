@@ -1774,7 +1774,8 @@ cmake --build build --target onebit
   gfx1151, so HRX then registers no device. CMake finds TheRock's
   `libhsa-runtime64.so.1` (`ONEBIT_HRX_LIBHSA`), and `1bit serve` passes it to
   llama-server as `IREE_HAL_AMDGPU_LIBHSA_PATH`, unless it is already set. Without a
-  build path it searches the pinned toolchain, then `/opt/rocm-therock`. To run
+  build path it takes the image's pinned `/opt/1bit/libhsa`, then `/opt/rocm-therock`'s flat
+  `lib/`, and only then a recursive scan of `/opt/rocm-therock` (a toolchain or SDK tree). To run
   llama-server or llama-bench by hand, export that variable yourself.
 - **The found path is build metadata, not a literal (engine#1453).** CMake records the
   toolchain's `libhsa-runtime64.so.1` in the cache so `os/mini/mkimage.sh` knows which
@@ -1785,7 +1786,8 @@ cmake --build build --target onebit
   a location the target does not have, since the appliance installs the runtime at
   `/opt/rocm-therock/lib` and the distro packages at `/opt/1bit/engine/hrx/llama/bin`. So
   `serve` resolves `--hrx-libhsa`, then a path baked on purpose with
-  `-DONEBIT_HRX_LIBHSA_BAKE=<path>`, then the scan.
+  `-DONEBIT_HRX_LIBHSA_BAKE=<path>`, then the two fixed directories (the image's pinned
+  `/opt/1bit/libhsa` first), then the scan.
 - **The runtime is named at init (engine#713).** Three `libhsa-runtime64.so.1` exist on a
   box (the release-shipped one, the pinned toolchain's, the distro's) and they are not
   interchangeable: the distro's ROCr is old enough to be missing an entry point the driver
@@ -1800,7 +1802,10 @@ cmake --build build --target onebit
   ([releases.md](releases.md), "Pins") — a run that fell back to another copy is visible
   there instead of passing silently. The line comes from `app/hrx_runtime.h`; `--hrx-libhsa
   <file>` overrides the path, and a file that cannot be read is still named, without a
-  digest.
+  digest. When the file was not named by the user, the line ends with which copy it is:
+  ` (the image's pinned runtime)`, or ` (fallback: the pinned runtime under /opt/1bit/libhsa is
+  missing)` — a save layer that left a TheRock install under `/opt/rocm-therock` can then be read
+  off the log (engine#3919).
 
 ### Private HIP kernels
 

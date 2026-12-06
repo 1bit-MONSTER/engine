@@ -48,6 +48,7 @@ The shipped table holds only models that passed the gate below (each entry's `ga
 | `ggml-org-smollm3-3b` | [loom-draft/ggml-org-SmolLM3-3B-loom](https://huggingface.co/loom-draft/ggml-org-SmolLM3-3B-loom) @ `8a8fe469` | engine#3840 batch 1 (community card) |
 | `unsloth-qwen3-vl-4b-instruct` | [loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom](https://huggingface.co/loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom) @ `a2515a25` | engine#3840 batch 1 (community card) |
 | `unsloth-qwen3.5-0.8b` | [loom-draft/unsloth-Qwen3.5-0.8B-loom](https://huggingface.co/loom-draft/unsloth-Qwen3.5-0.8B-loom) @ `cdf4d8f1` | engine#3840 batch 1 (community card) |
+| `loom-fun-qwen4-35b-a3b-ud-q4_k_xl` | [loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom](https://huggingface.co/loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom) @ `facdd82c` | engine#3840 (community card; agent/vision reference = the GGUF's own chat template; confident-token top-1 99.04 % vs F32) |
 
 An entry takes effect only where its card is installed (below) and `loom-serve` is available (hrx-loom; on PATH,
 or `--loom-serve PATH` / `ONEBIT_LOOM_SERVE`); without the card the entry is skipped, with one line naming why, and
@@ -83,6 +84,9 @@ loom-fetch huggingface:1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom:chat --m
 - `match`: every key given must hold. `model` compares with serve's model id (`--alias`) and the file
   name; `gguf_sha256` + `gguf_size` name the exact checkpoint the gate measured. The size is compared
   first, so a file of another size is never hashed; an empty table never reads the model.
+  `model` must list the names the checkpoint is really served under: the file's stem (a split GGUF is served by its
+  first shard, so `<name>-00001-of-0000N`) and Lemonade's catalogue name (passed as the alias). `loom_route_test`
+  runs every shipped entry through serve's matcher with those names and no `--alias` (engine#3881 review).
   A verified sha256 is cached (engine#3619), so a second load of the same unchanged file does not hash it
   again (a 17.66 GB GGUF took 124-170 s per load). The key is the file's device, inode, size, `mtime_ns` and
   `ctime_ns`, and any change to one of them means a new hash: a rewrite, a `touch`, a file renamed over it, a copy.

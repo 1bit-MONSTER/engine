@@ -68,3 +68,14 @@ model.json.lock pins its route's GGUF (= the registry entry's checkpoint), and 1
   loom-draft/ggml-org-SmolLM3-3B-loom @ 8a8fe4695204 (14 files)              - MIT (loom-draft; .LICENSE here)
   loom-draft/bartowski-Phi-3.5-mini-instruct-loom @ e539ce6aba7e (14 files)  - MIT (loom-draft; .LICENSE here)
 Not shipped: the weights and projectors their locks name (the 0.8B's and the VL-4B's mmproj files).
+
+Card (engine#3840, gated 5 Dec 2026 on strixhalo with gates.sh quick vs llama.cpp b1399, the GGUF's own chat template as
+the agent/vision reference, and an interleaved Loom/llama.cpp speed run; results
+https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7445589313; route in config/loom-routes.json via #3881):
+a loom-fun community card built for and served by hrx-loom 0.3.0. Every file pinned by sha256 and size in
+os/v3/puppy/loom-cards.pin (.gitattributes and parameter/ not carried), checked against the HF tree at the pinned
+revision (sizes, LFS sha256, git blob ids); its model.json.lock pins the route's GGUF, and 1bit-loom-cards assembles it
+(rehearsed against an empty Hugging Face cache: every parameter/ link lands at unsloth/Qwen4-35B-A3B-GGUF @ 0813a7b7).
+  loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom @ facdd82c1882 (163 files)       - Apache-2.0 (loom-fun; .LICENSE here)
+Not shipped: the weights, projector and MTP head its lock names (unsloth/Qwen4-35B-A3B-GGUF: both UD-Q4_K_XL shards,
+mmproj-BF16.gguf, MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf; Apache-2.0).

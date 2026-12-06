@@ -1909,7 +1909,7 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
             if (r.sha256.empty()) {
                 loom::LoomRoutes one;
                 one.routes = {r};
-                const std::vector<std::string> names = {o.alias, fs::path(o.model).stem().string(), fs::path(o.model).filename().string()};
+                const std::vector<std::string> names = loom::loom_route_names(o.alias, o.model);
                 if (loom::match_loom_route(one, o.model, names, [](const std::string&) { return std::string(); }, nullptr))
                     std::fprintf(stderr, "1bit serve: loom route %s matches %s, but its card is not usable (%s): serving on the "
                                          "llama.cpp route (docs/loom-route.md)\n", r.id.c_str(), o.model.c_str(), why.c_str());
@@ -1920,7 +1920,7 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
         }
         table.routes = std::move(usable);
     }
-    const std::vector<std::string> names = {o.alias, fs::path(o.model).stem().string(), fs::path(o.model).filename().string()};
+    const std::vector<std::string> names = loom::loom_route_names(o.alias, o.model);
     if (table.routes.empty()) return community_launch_for(o, child_port, names);
     std::string sha;
     const loom::LoomRoute* r = loom::match_loom_route(table, o.model, names, loom_sha_of, &sha);

@@ -304,3 +304,8 @@ ggml-org-SmolLM3-3B, bartowski-Phi-3.5-mini-instruct, each `-loom`), carried in 
 os/v3/puppy/loom-cards.pin; generated with the loom-skills kit
   License: MIT (each card's `license: mit`; os/licenses/loom-cards/<card>.LICENSE). The weights they name keep their
   own licenses and are downloaded, not shipped.
+
+loom-fun community Loom card loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom (https://huggingface.co/loom-fun), gated in
+engine#3840, carried in the 1bit OS payload and pinned in os/v3/puppy/loom-cards.pin; generated with the loom-skills workflow
+  License: Apache-2.0 (the card's `license: apache-2.0`; os/licenses/loom-cards/loom-fun-Qwen4-35B-A3B-UD-Q4_K_XL-loom.LICENSE).
+  The weights it names (unsloth/Qwen4-35B-A3B-GGUF, Apache-2.0) are downloaded, not shipped.

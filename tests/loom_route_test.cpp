@@ -733,6 +733,80 @@ int main() {
         }
         check("every shipped route to a community card names a gate-pass entry with its bytes and gate link" +
                   (bad.empty() ? std::string() : ":" + bad), community_ok);
+        // engine#3881 review: a shipped route must fire for the names its checkpoint is really served under, with no
+        // --alias the user has to know: `1bit serve -m <file>` (stem + file name of the file models/pins.json pins for
+        // the route's sha256; a split GGUF by its first shard) and Lemonade (its catalogue name as the alias,
+        // registry/lemonade-catalogue.json, for the same repo + file). Each name set is run through serve's own
+        // loom_route_names + match_loom_route against a sparse file of the pinned size.
+        {
+            json pins, cat;
+            std::ifstream pf(std::string(ONEBIT_SOURCE_DIR) + "/models/pins.json");
+            std::ifstream cf(std::string(ONEBIT_SOURCE_DIR) + "/registry/lemonade-catalogue.json");
+            bool read_ok = true;
+            try { pf >> pins; cf >> cat; } catch (const std::exception&) { read_ok = false; }
+            check("models/pins.json and registry/lemonade-catalogue.json read for the name match", read_ok);
+            const fs::path tmp = fs::temp_directory_path() / ("loom_route_names_" + std::to_string(::getpid()));
+            int cases = 0;
+            std::string miss, unpinned;
+            for (const loom::LoomRoute& r : shipped.routes) {
+                std::vector<std::pair<std::string, std::string>> files;   // (repo, path in repo) pinned with r's sha256
+                if (read_ok)
+                    for (const auto& [repo, p] : pins["pins"].items())
+                        for (const auto& [path, f] : p.value("files", json::object()).items())
+                            if (f.value("oid", "") == r.sha256) files.emplace_back(repo, path);
+                if (files.empty()) { unpinned += " " + r.id; continue; }
+                for (const auto& [repo, path] : files) {
+                    const fs::path dir = tmp / r.id;
+                    fs::create_directories(dir);
+                    const fs::path model = dir / fs::path(path).filename();
+                    { std::ofstream(model.string()); }
+                    fs::resize_file(model, r.size);   // sparse: only the size is read before the stubbed hash
+                    const auto sha_of = [&](const std::string& p) { return p == model.string() ? r.sha256 : std::string(); };
+                    std::vector<std::string> aliases = {""};   // plain `1bit serve -m <file>`
+                    for (const auto& [name, e] : cat.value("entries", json::object()).items()) {
+                        const std::string file = e.value("file", "");   // repo@rev:path
+                        const auto at = file.find('@'), colon = file.find(':');
+                        if (at != std::string::npos && colon != std::string::npos && file.substr(0, at) == repo &&
+                            file.substr(colon + 1) == path)
+                            aliases.push_back(name);
+                    }
+                    for (const std::string& alias : aliases) {
+                        cases++;
+                        const loom::LoomRoute* got =
+                            loom::match_loom_route(shipped, model.string(), loom::loom_route_names(alias, model.string()), sha_of);
+                        if (!got || got->id != r.id)
+                            miss += " " + r.id + "(" + (alias.empty() ? fs::path(path).filename().string() : "alias " + alias) + ")";
+                    }
+                }
+            }
+            std::error_code ec;
+            fs::remove_all(tmp, ec);
+            check("every shipped route's checkpoint is a pinned file" + (unpinned.empty() ? std::string() : ":" + unpinned),
+                  unpinned.empty());
+            check("every shipped route fires for its pinned file name and Lemonade's catalogue name, no --alias (" +
+                      std::to_string(cases) + " name sets)" + (miss.empty() ? std::string() : ":" + miss),
+                  miss.empty() && cases > 0);
+            // the split checkpoint case on its own: the first shard's stem, and Lemonade's name for it
+            const loom::LoomRoute* q4 = nullptr;
+            for (const loom::LoomRoute& r : shipped.routes) if (r.id == "loom-fun-qwen4-35b-a3b-ud-q4_k_xl") q4 = &r;
+            if (q4) {
+                const fs::path dir = tmp / "split";
+                fs::create_directories(dir);
+                const fs::path shard = dir / "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
+                { std::ofstream(shard.string()); }
+                fs::resize_file(shard, q4->size);
+                const auto sha_of = [&](const std::string&) { return q4->sha256; };
+                const auto hit = [&](const std::string& alias) {
+                    const loom::LoomRoute* g = loom::match_loom_route(shipped, shard.string(), loom::loom_route_names(alias, shard.string()), sha_of);
+                    return g && g->id == q4->id;
+                };
+                check("a split GGUF served by its first shard takes its route with no alias", hit(""));
+                check("...and under Lemonade's catalogue name (Qwen4-35B-A3B-GGUF)", hit("Qwen4-35B-A3B-GGUF"));
+                fs::resize_file(shard, q4->size - 1);
+                check("...but a file of another size never does", !hit("Qwen4-35B-A3B-GGUF"));
+                fs::remove_all(tmp, ec);
+            }
+        }
     }
 
     {   // engine#3562 review: the fix a person is told about for a missing companion origin

@@ -219,6 +219,23 @@ check "3909 review: the update records the default it leaves (/1bit-alt's SERIAL
 [ -z "$(recorded_index 1bit)" ]; check "3909 review: a record for another slot is not used (the slot rule applies)" $?
 mk_cfg 5 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit
 [ -z "$(recorded_index 1bit-alt)" ]; check "3909 review: a recorded entry that no longer boots that slot is not used" $?
+# a stale or edited record naming the install-to-a-disk (2) or stick-updater (3) entry - both carry psubdir=1bit - or the
+# desktop (1) is not restored: only the slot's headless or serial entry is
+{ echo "set default=0"
+  for e in "h|pfix=nocopy,nox" "d|pfix=nocopy" "i|pfix=nocopy,nox 1bit.installer=1" "u|pfix=copy,nox 1bit.updater=1" "s|pfix=nocopy,nox 1bit.serial=1"; do
+      echo "menuentry \"${e%%|*}\" {"; echo "    linux /1bit/vmlinuz psubdir=1bit ${e#*|}"; echo "}"; done
+  echo 'menuentry "ah" {'; echo "    linux /1bit-alt/vmlinuz psubdir=1bit-alt pfix=nocopy,nox"; echo "}"
+  echo 'menuentry "as" {'; echo "    linux /1bit-alt/vmlinuz psubdir=1bit-alt pfix=nocopy,nox 1bit.serial=1"; echo "}"; } > "$cfg"
+for r in 1 2 3; do
+    echo "1bit $r" > "$DATA/.1bit-update-prev-default"
+    [ -z "$(recorded_index 1bit 2> /dev/null)" ]; check "3909 review: a record of entry $r (desktop/installer/updater, psubdir=1bit) is not restored" $?
+done
+echo "1bit 4" > "$DATA/.1bit-update-prev-default"; [ "$(recorded_index 1bit)" = 4 ]; check "3909 review: a record of /1bit's serial entry (4) is restored" $?
+echo "1bit 0" > "$DATA/.1bit-update-prev-default"; [ "$(recorded_index 1bit)" = 0 ]; check "3909 review: a record of /1bit's headless entry (0) is restored" $?
+sed -i 's/^set default=.*/set default=2/' "$cfg"; active=1bit; record_default > /dev/null
+[ ! -e "$DATA/.1bit-update-prev-default" ]; check "3909 review: a default on the installer entry is not recorded" $?
+sed -i 's/^set default=.*/set default=6/' "$cfg"; active=1bit-alt; record_default > /dev/null
+[ "$(cat "$DATA/.1bit-update-prev-default")" = "1bit-alt 6" ]; check "3909 review: a default on /1bit-alt's serial entry (6) is recorded" $?
 
 # release order: a downgrade is refused unless forced, equal and newer pass (set_tag stubbed: no SFS here)
 set_tag() { case $1 in *new*) echo "$NEWTAG" ;; *) echo "$OLDTAG" ;; esac; }

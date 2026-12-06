@@ -177,7 +177,10 @@ umount "$w/d" "$w/e"
 [ "$(stick_sum)" = "$stick0" ]; check $? "the stick's own /data is untouched"
 
 # ── strixhalo's shape: a custom entry, default on /1bit-alt; the second update writes /1bit ────────────────────────
-mount "${inst}p1" "$w/e" && printf 'menuentry "custom (not 1bit)" {\n    chainloader /EFI/other/grubx64.efi\n}\n' >> "$w/e/EFI/BOOT/grub.cfg"; umount "$w/e"
+# ...and the install was left booting /1bit-alt's SERIAL entry (5), not its first headless one (4): the rollback below
+# must come back to 5, which the slot rule alone would not (it gives 4)
+mount "${inst}p1" "$w/e" && printf 'menuentry "custom (not 1bit)" {\n    chainloader /EFI/other/grubx64.efi\n}\n' >> "$w/e/EFI/BOOT/grub.cfg" &&
+    sed -i 's/^set default=.*/set default=5/' "$w/e/EFI/BOOT/grub.cfg"; umount "$w/e"
 out=$(printf 'update\n' | su_run "${stick}p2 ${inst}p2" --no-reboot 2>&1); rc=$?
 echo "$out" | grep -E "GRUB boots|left in place|REFUSED|FAILED" | sed 's/^/     /'
 [ "$rc" = 0 ] && printf '%s' "$out" | grep -q "GRUB boots /1bit-alt by default, so /1bit is written" &&
@@ -187,7 +190,7 @@ mount -o ro,noload "${inst}p2" "$w/d"; mount -o ro "${inst}p1" "$w/e"
 [ "$(sed -n 's/^set default=//p' "$w/e/EFI/BOOT/grub.cfg")" = 0 ] && grep -q 'custom (not 1bit)' "$w/e/EFI/BOOT/grub.cfg" &&
     [ "$(cat "$w/d/1bit/vmlinuz")" = "kernel of v2026.50" ] && [ -d "$w/d/1bit/upup64rsave" ] && [ ! -L "$w/d/1bit/upup64rsave" ]
 check $? "default now /1bit's entry 0, the custom entry kept, /1bit runs the new release, the layer still a real dir"
-[ "$(cat "$w/d/.1bit-update-prev-default")" = "1bit-alt 4" ]; check $? "the default it left is recorded (1bit-alt 4)"
+[ "$(cat "$w/d/.1bit-update-prev-default")" = "1bit-alt 5" ]; check $? "the default it left is recorded (1bit-alt 5, the serial entry)"
 umount "$w/d" "$w/e"
 
 # ── --rollback from the install itself (booted /1bit): the default goes back to the RECORDED index ───────────────
@@ -197,7 +200,17 @@ out=$(sh "$bin/1bit-update" --rollback 2>&1); rc=$?
 umount /proc/cmdline
 echo "$out" | tail -1 | sed 's/^/     /'
 mount -o ro "${inst}p1" "$w/e"
-[ "$rc" = 0 ] && [ "$(sed -n 's/^set default=//p' "$w/e/EFI/BOOT/grub.cfg")" = 4 ]; check $? "--rollback puts the default back on the recorded /1bit-alt index, 4 (rc $rc)"
+[ "$rc" = 0 ] && [ "$(sed -n 's/^set default=//p' "$w/e/EFI/BOOT/grub.cfg")" = 5 ]; check $? "--rollback puts the default back on the RECORDED /1bit-alt entry, 5 - not the slot rule's 4 (rc $rc)"
+umount "$w/e"
+# a stale or edited record naming the stick-updater/installer entry (psubdir=1bit too) is ignored: the slot rule applies
+umount /data; mount "${inst}p2" /data
+echo "1bit 2" > /data/.1bit-update-prev-default
+echo "BOOT_IMAGE=/1bit-alt/vmlinuz psubdir=1bit-alt" > "$w/cmdline" && mount --bind "$w/cmdline" /proc/cmdline
+out=$(sh "$bin/1bit-update" --rollback 2>&1); rc=$?
+umount /proc/cmdline
+mount -o ro "${inst}p1" "$w/e"
+[ "$rc" = 0 ] && [ "$(sed -n 's/^set default=//p' "$w/e/EFI/BOOT/grub.cfg")" = 0 ] && printf '%s' "$out" | grep -q "ignored"
+check $? "a record of entry 2 (install to a disk, psubdir=1bit) is ignored, said, and /1bit's headless 0 is used (rc $rc)"
 umount "$w/e"
 
 [ "$bad" = 0 ] && echo "stick_update_e2e_loop: ok" || echo "stick_update_e2e_loop: $bad FAILED"

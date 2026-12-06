@@ -655,11 +655,23 @@ PREV_DEFAULT=.1bit-update-prev-default
 record_default() {   # record $cfg's current default (it boots $active) before switching away from it
     _cur=$(sed -n 's/^set default=//p' "$cfg" | head -1)
     case $_cur in ''|*[!0-9]*) rm -f "$DATA/$PREV_DEFAULT"; return 0 ;; esac
+    # only a boot entry of the slot is worth restoring: its headless or serial entry, never the desktop, the
+    # install-to-a-disk or the stick-updater entry, which carry psubdir= too (#3910 review)
+    if ! slot_boot_entry "$_cur" "$active"; then
+        rm -f "$DATA/$PREV_DEFAULT"
+        say "   (the current default, entry $_cur, is not /$active's headless or serial entry: not recorded for --rollback)"
+        return 0
+    fi
     printf '%s %s\n' "$active" "$_cur" > "$DATA/$PREV_DEFAULT.new" && mv -f "$DATA/$PREV_DEFAULT.new" "$DATA/$PREV_DEFAULT"
 }
-entry_slot() {   # $1 index -> the psubdir of that menuentry's linux line, or empty
-    awk -v want="$1" 'BEGIN { n = 0; i = -1 } /^[[:space:]]*menuentry/ { i = n; n++; next }
-        /^[[:space:]]*linux / && i == want { if (match($0, /psubdir=[^[:space:]]+/)) print substr($0, RSTART + 8, RLENGTH - 8); exit }' "$cfg"
+# slot_boot_entry INDEX SLOT: 0 when entry INDEX is SLOT's headless (pfix=...nox, no other mode) or serial-shell entry
+slot_boot_entry() {
+    awk -v want="$1" -v slot="$2" 'BEGIN { n = 0; i = -1; r = 1 } /^[[:space:]]*menuentry/ { i = n; n++; next }
+        /^[[:space:]]*linux / && i == want {
+            if ($0 !~ ("psubdir=" slot "([[:space:]]|$)") || $0 ~ /1bit\.(installer|updater)=1/) exit
+            if ($0 ~ /1bit\.serial=1/ || $0 ~ /pfix=[^[:space:]]*nox/) r = 0
+            exit }
+        END { exit r }' "$cfg"
 }
 recorded_index() {   # $1 slot -> the recorded index when it was recorded for $1 and still boots $1, else empty
     [ -f "$DATA/$PREV_DEFAULT" ] || return 0
@@ -667,7 +679,8 @@ recorded_index() {   # $1 slot -> the recorded index when it was recorded for $1
     [ "$_rs" = "$1" ] || return 0
     case $_ri in ''|*[!0-9]*) return 0 ;; esac
     grep -Eq '^[[:space:]]*submenu([[:space:]]|$)' "$cfg" && return 0
-    [ "$(entry_slot "$_ri")" = "$1" ] && echo "$_ri"
+    if slot_boot_entry "$_ri" "$1"; then echo "$_ri"
+    else say "   (the recorded default, entry $_ri, is not /$1's headless or serial entry any more: ignored)" >&2; fi
     return 0
 }
 

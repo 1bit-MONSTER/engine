@@ -686,7 +686,7 @@ recorded_index() {   # $1 slot -> the recorded index when it was recorded for $1
 # with a submenu the two disagree, and the entry written or named is the wrong one - possibly the one that boots
 # (#3910 review B1). Refused, not re-counted: 1bit's own menus never carry one.
 grub_submenu_refusal() {
-    grep -Eq '^[[:space:]]*submenu([[:space:]]|$)' "$1" || return 1
+    grep -Eq '^[[:space:]]*submenu([[:space:]]|$)' "$1" 2> /dev/null || return 1
     echo "the install's grub.cfg has a submenu: GRUB counts a submenu as ONE entry and this updater counts every menuentry, so 'set default' cannot be mapped to a slot safely - nothing is written (move the submenu's entries to the top level, or update from inside the installed system)"
 }
 # the on-disk GRUB order is the index order: entry N is the Nth `menuentry` line, and `set default=N` picks it
@@ -1039,6 +1039,10 @@ freek=$(df -Pk "$DATA" | awk 'NR == 2 { print $4 }')
 mount_esp || fail "cannot mount the ESP $esp"
 espfree=$(df -Pk "$esp_mount" | awk 'NR == 2 { print $4 }')
 [ "${espfree:-0}" -gt 1024 ] || { unmount_esp; die "only ${espfree:-0} KiB free on the ESP $esp: refusing to write there"; }
+# and the cfg itself, for the same reason: a submenu puts GRUB's entry count and this updater's out of step, so the
+# entry it would write is not the one that boots. Refused HERE, with the rest of the preflight - the next step
+# overwrites the rollback slot, and a run that cannot default safely must not get that far (engine#3917 review)
+why=$(grub_submenu_refusal "$cfg") && { unmount_esp; die "$why"; }
 unmount_esp
 
 # a slot that already owns a save layer is another machine's state, not something to overwrite - unless it is the
@@ -1072,8 +1076,6 @@ say "   $(ls "$DATA/$target"/*.sfs | wc -l) SFS, kernel and initrd in /$target; 
 # ── GRUB: the other slot's entries carry the NEW release's boot parameters, and they become the default ───────
 mount_esp || fail "cannot mount the ESP $esp"
 [ -f "$cfg" ] || { unmount_esp; fail "no EFI/BOOT/grub.cfg on $esp"; }
-# before anything is written: a cfg whose entry count GRUB does not share cannot be rewritten or defaulted safely
-why=$(grub_submenu_refusal "$cfg") && { unmount_esp; die "$why"; }
 # (the ESP's free space is checked before the copy, next to the data partition's own check)
 cp -p "$cfg" "$cfg.pre-1bit-update" 2> /dev/null || { unmount_esp; fail "cannot back up $cfg"; }
 # the running slot's headless line: this machine's two keys come from it (the data partition's UUID pin and the slot)

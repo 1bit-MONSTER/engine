@@ -558,6 +558,11 @@ add_test(NAME release_check_selftest COMMAND bash ${CMAKE_SOURCE_DIR}/os/mini/re
 # offline, crafted files and pin; no build, no device, no download. Skips (77) on a host without zstd.
 add_test(NAME mesfw COMMAND sh ${CMAKE_SOURCE_DIR}/tests/mesfw_test.sh)
 set_tests_properties(mesfw PROPERTIES SKIP_RETURN_CODE 77)
+# engine#3901: every firmware file in a layer gets the WHENCE entry and the licence that covers it (os/v3/puppy/
+# fw-licences.sh), over a crafted layer tree with a fixture WHENCE and its LICENSES/ files: no build, no image, no
+# device, no download. It pins the two properties the cut relies on -- a blob from WHENCE is under a licence that
+# travels with it, and a blob WHENCE has no entry for is declared in WHENCE.uncovered and refused under --strict.
+add_test(NAME fw_licences COMMAND sh ${CMAKE_SOURCE_DIR}/tests/fw_licences_test.sh)
 # engine#1800: the 1bit OS base layer's mode normaliser and reporter (scripts/pack-elf.sh, engine#1474), run over a
 # crafted tree. Same shape as the row above: no build, no device, no target, so it adds nothing to the CI --target list.
 # It was in tests/ with nothing referencing it, so the property it pins (the normaliser only NARROWS modes: a 0600

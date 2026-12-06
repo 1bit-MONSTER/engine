@@ -27,19 +27,27 @@ The signed message is a fixed domain prefix plus the exact bytes of SHA256SUMS:
 The prefix keeps a release signature from ever being read as another document's (the NPU kernel manifests are signed
 with the same kind of key and start "npumanifest 2"), so reusing a key across the two cannot turn one into the other.
 
+A second document is signed with the same key and tool (engine#3914): the STICK's frugal set, `/1bit/SHA256SUMS` on the
+release image's data partition - the set `1bit-update --target-data` writes into an install. It uses its own prefix
+(`--domain stick-set`, b"1bit-os stick set v1\\n"), so a release signature can never be read as a set signature or the
+reverse even though both sign a file called SHA256SUMS.
+
 Python 3 standard library only, like tools/seal_manifest.py, whose RFC 8032 Ed25519 this uses: the box verifies with
 the python3 that 1bit OS ships and nothing else.
 
-  release_sign.py sign <SHA256SUMS> --key <seed> --key-id <id> [--out <SHA256SUMS.sig>]
+  release_sign.py sign <SHA256SUMS> --key <seed> --key-id <id> [--out <SHA256SUMS.sig>] [--domain <name>]
       Signs. <seed> is the 32-byte Ed25519 seed, raw (as kmanifest's npu.sec) or one line of hex (seal_manifest's
       keygen). It is read in place and never printed or written anywhere; only the public key and the signature are.
-  release_sign.py verify <SHA256SUMS> <SHA256SUMS.sig> --pub <pub>
+  release_sign.py verify <SHA256SUMS> <SHA256SUMS.sig> --pub <pub> [--domain <name>]
       Exit 0 when the signature is the release key's over these exact bytes; 1 otherwise (a refusal says why).
-  release_sign.py verify-image <image> <SHA256SUMS> <SHA256SUMS.sig> --pub <pub>
+  release_sign.py verify-image <image> <SHA256SUMS> <SHA256SUMS.sig> --pub <pub> [--domain <name>]
       verify, then the image's sha256 (streamed, 1 MiB at a time) must equal the SHA256SUMS line that names its file.
   release_sign.py pubkey <seed>
       The seed's public key in hex (tests and the one-time setup; the release public key is not secret).
   release_sign.py --self-test
+
+--domain <name> picks the signed document: `release` (the default, the release's own SHA256SUMS) or `stick-set`
+(the release stick's /1bit set). An unknown name is refused: a free-form domain could be made to collide.
 
 The .sig file is four lines of text: `1bit-release-sig 1`, `key <id>`, `pub <hex>`, `sig <hex>`. The `pub` line is
 informational: verify uses the key it is GIVEN, and refuses a file whose `pub` names another key, so a signature by
@@ -53,6 +61,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import seal_manifest as _ed  # noqa: E402  (RFC 8032 Ed25519, standard library only)
 
 DOMAIN = b"1bit-os release SHA256SUMS v1\n"
+STICK_SET_DOMAIN = b"1bit-os stick set v1\n"
+DOMAINS = {"release": DOMAIN, "stick-set": STICK_SET_DOMAIN}
 SIG_MAGIC = "1bit-release-sig 1"
 
 
@@ -93,12 +103,19 @@ def _read_sums(sums_path):
     return sums
 
 
-def _message(sums):
-    return DOMAIN + sums
+def _domain(name):
+    """The signed message's prefix, by the name the CLI and the tools use. Pinned names only."""
+    if name not in DOMAINS:
+        _die("--domain takes %s, not %r" % (" or ".join(sorted(DOMAINS)), name), 2)
+    return DOMAINS[name]
 
 
-def sign(sums_path, seed, key_id):
-    msg = _message(_read_sums(sums_path))
+def _message(sums, domain=DOMAIN):
+    return domain + sums
+
+
+def sign(sums_path, seed, key_id, domain=DOMAIN):
+    msg = _message(_read_sums(sums_path), domain)
     if not key_id or any(c.isspace() for c in key_id):
         _die("--key-id must be one word (it names the key in the .sig file)")
     pub = _ed.public_key(seed)
@@ -131,7 +148,7 @@ def _parse_sig(sig_path):
     return {"key": fields.get("key", "?"), "pub": pub, "sig": sig}, None
 
 
-def verify_bytes(sums, sums_path, sig_path, pub):
+def verify_bytes(sums, sums_path, sig_path, pub, domain=DOMAIN):
     """(True, key id) or (False, why), for the SHA256SUMS bytes the caller already holds (and will parse)."""
     s, why = _parse_sig(sig_path)
     if s is None:
@@ -139,15 +156,15 @@ def verify_bytes(sums, sums_path, sig_path, pub):
     if s["pub"] is not None and s["pub"] != pub:
         return False, "%s was signed by key %s (%s...), not by this release key (%s...)" % (
             sig_path, s["key"], s["pub"].hex()[:16], pub.hex()[:16])
-    if not _ed.verify(pub, _message(sums), s["sig"]):
+    if not _ed.verify(pub, _message(sums, domain), s["sig"]):
         return False, "the signature in %s does not match %s: the file was changed, or signed by another key" % (
             sig_path, sums_path)
     return True, s["key"]
 
 
-def verify(sums_path, sig_path, pub):
+def verify(sums_path, sig_path, pub, domain=DOMAIN):
     """(True, key id) or (False, why)."""
-    return verify_bytes(_read_sums(sums_path), sums_path, sig_path, pub)
+    return verify_bytes(_read_sums(sums_path), sums_path, sig_path, pub, domain)
 
 
 def _sums_entry(sums, name):
@@ -160,10 +177,10 @@ def _sums_entry(sums, name):
     return None
 
 
-def verify_image(image, sums_path, sig_path, pub):
+def verify_image(image, sums_path, sig_path, pub, domain=DOMAIN):
     # one read: the digest below comes from the very bytes the signature was checked over
     sums = _read_sums(sums_path)
-    ok, why = verify_bytes(sums, sums_path, sig_path, pub)
+    ok, why = verify_bytes(sums, sums_path, sig_path, pub, domain)
     if not ok:
         return False, why
     want = _sums_entry(sums, os.path.basename(image))
@@ -231,6 +248,20 @@ def self_test():
     want("a file that is not a release signature is refused", not verify(sums, forged, pub)[0])
     want("an image with no line in the signed SHA256SUMS is refused",
          not verify_image(os.path.join(d, "SHA256SUMS.sig"), sums, sig, pub)[0])
+    # engine#3914: the stick's set is its own document, so neither signature can be read as the other
+    stick = os.path.join(d, "stick.sig")
+    with open(stick, "w") as f:
+        f.write(sign(sums, seed, "test-v1", _domain("stick-set")))
+    want("a stick-set signature verifies as one", verify(sums, stick, pub, _domain("stick-set"))[0])
+    want("a stick-set signature is refused as a release signature", not verify(sums, stick, pub)[0])
+    want("a release signature is refused as a stick-set signature",
+         not verify(sums, sig, pub, _domain("stick-set"))[0])
+    try:
+        _domain("release " + "x")
+        unknown_refused = False
+    except SystemExit:
+        unknown_refused = True
+    want("an unknown --domain is refused, not hashed", unknown_refused)
     for p in os.listdir(d):
         os.unlink(os.path.join(d, p))
     os.rmdir(d)
@@ -258,9 +289,10 @@ def main(argv):
 
     if cmd == "sign":
         key, key_id, out = opt("--key"), opt("--key-id"), opt("--out")
+        dom = _domain(opt("--domain") or "release")
         if len(rest) != 1 or not key or not key_id:
-            _die("usage: sign <SHA256SUMS> --key <seed> --key-id <id> [--out <SHA256SUMS.sig>]", 2)
-        text = sign(rest[0], _read_key(key, "signing"), key_id)
+            _die("usage: sign <SHA256SUMS> --key <seed> --key-id <id> [--out <SHA256SUMS.sig>] [--domain release|stick-set]", 2)
+        text = sign(rest[0], _read_key(key, "signing"), key_id, dom)
         out = out or rest[0] + ".sig"
         tmp = out + ".tmp"
         with open(tmp, "w", encoding="ascii") as f:
@@ -270,12 +302,13 @@ def main(argv):
         return 0
     if cmd in ("verify", "verify-image"):
         pub = opt("--pub")
+        dom = _domain(opt("--domain") or "release")
         need = 2 if cmd == "verify" else 3
         if len(rest) != need or not pub:
-            _die("usage: %s %s --pub <pub>" % (cmd, "<SHA256SUMS> <SHA256SUMS.sig>" if cmd == "verify"
+            _die("usage: %s %s --pub <pub> [--domain release|stick-set]" % (cmd, "<SHA256SUMS> <SHA256SUMS.sig>" if cmd == "verify"
                                                else "<image> <SHA256SUMS> <SHA256SUMS.sig>"), 2)
         p = _read_key(pub, "release public")
-        ok, why = verify(*rest, p) if cmd == "verify" else verify_image(*rest, p)
+        ok, why = verify(*rest, p, dom) if cmd == "verify" else verify_image(*rest, p, dom)
         print(("release_sign: OK " + (why if cmd == "verify-image" else "signed by key " + why)) if ok
               else ("release_sign: REFUSED " + why), file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 1
@@ -285,7 +318,6 @@ def main(argv):
         print(_ed.public_key(_read_key(rest[0], "signing")).hex())
         return 0
     _die("unknown command %r (sign, verify, verify-image, pubkey, --self-test)" % cmd, 2)
-
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

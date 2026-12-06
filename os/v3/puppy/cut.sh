@@ -45,7 +45,11 @@
 #      ONEBIT_IMAGE_ARCHIVE=<archive root>, NO_ARCHIVE=1 (a dry cut: probe, no archive),
 #      RELEASE_PUB=<the release public key: 32 raw bytes or 64 hex> (BASE cut: baked as /etc/1bit/release-pub, the key
 #      the in-system updater verifies SHA256SUMS.sig with, tools/release_sign.py; without it the image carries no key
-#      and the updater refuses every download).
+#      and the updater refuses every download),
+#      RELEASE_KEY=<the release signing key seed> RELEASE_KEY_ID=<its id> (BASE cut: sign the stick's /1bit set with
+#      it there - /1bit/SHA256SUMS.sig, the signature an INSTALLED system checks before it writes the set, engine#3914.
+#      Without it the image still boots and installs, but it cannot update an install unless that system is given
+#      --allow-unsigned).
 # Needs passwordless sudo for the root steps (patch-sfs, base-modes, mkimage), as the release host has.
 # Nothing here writes a stick, tags, uploads or publishes.
 set -euo pipefail
@@ -427,8 +431,19 @@ for f in "$O"/*.sfs; do
 done
 [ "$mesfw_n" -gt 0 ] || die "no layer of the image carries gc_11_5_1_mes*.bin: amdgpu would not load on gfx1151 (engine#3773)"
 say "== mkimage"
-sudo -n env SHIM="$ESP/BOOTX64.EFI" GRUB="$ESP/grubx64.efi" MOK_MANAGER="$ESP/mmx64.efi" \
-    bash "$here/mkimage.sh" "$O" "$out/image" > "$logs/mkimage.log" 2>&1 || { tail -20 "$logs/mkimage.log"; die "mkimage failed"; }
+# engine#3914: the key is the passport of the set as well as of the image, so it is passed to mkimage, which signs
+# /1bit/SHA256SUMS there (domain stick-set). Both or neither: a .sig that does not say which key made it cannot be
+# checked against anything.
+if [ -n "${RELEASE_KEY:-}" ] && [ -z "${RELEASE_KEY_ID:-}" ]; then
+    die "RELEASE_KEY is set but RELEASE_KEY_ID is not: the set's SHA256SUMS.sig names the key it was made with"
+fi
+if [ -z "${RELEASE_KEY:-}" ] && [ -n "${RELEASE_PUB:-}" ]; then
+    say "  NOTE: no RELEASE_KEY: this image's /1bit set carries no SHA256SUMS.sig, so a stick written from it cannot"
+    say "        update an installed 1bit OS (1bit-update --target-data refuses that set unless --allow-unsigned)"
+fi
+mkenv=(SHIM="$ESP/BOOTX64.EFI" GRUB="$ESP/grubx64.efi" MOK_MANAGER="$ESP/mmx64.efi")
+if [ -n "${RELEASE_KEY:-}" ]; then mkenv+=(RELEASE_KEY="$RELEASE_KEY" RELEASE_KEY_ID="$RELEASE_KEY_ID"); fi
+sudo -n env "${mkenv[@]}" bash "$here/mkimage.sh" "$O" "$out/image" > "$logs/mkimage.log" 2>&1 || { tail -20 "$logs/mkimage.log"; die "mkimage failed"; }
 I=$out/image/1bit-os-puppy.img
 isha=$(sha256sum "$I" | cut -c1-64)
 say "  image $I $(stat -c %s "$I") B sha256 $isha"

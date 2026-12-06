@@ -40,6 +40,13 @@
 #                  the artifact carries only the NPU set, and U4's chat-hrx row has nothing that runs on the
 #                  8060S (measured on the 2 Nov board: /v1/models listed one entry and it was the NPU model).
 #
+# RELEASE_KEY=<seed file> RELEASE_KEY_ID=<id>
+#                  the release signing key: the set's SHA256SUMS is signed with it (tools/release_sign.py sign
+#                  --domain stick-set) and /1bit carries SHA256SUMS.sig beside SHA256SUMS. That signature is what an
+#                  INSTALLED system checks against its own pinned key before `1bit-update --target-data` writes this
+#                  set (engine#3914). Without it the image still boots and installs; updating an install from it is
+#                  refused unless that system is given --allow-unsigned.
+#
 # OWNER (2026-11-02 17:4x): headless by DEFAULT. pfix=nox is the whole mechanism - Puppy then never runs
 # xwin, /etc/inittab's tty1 entry (plogin -> getty -n -l /bin/autologin) gives a login prompt, and Lemonade,
 # the engine and sshd come up exactly as before. The X packages stay in the image; the desktop is entry 1.
@@ -279,6 +286,22 @@ printf '%s\n' "$headless" > "$d/1bit/cmdline" || {
 # it cannot disagree with them.
 ( cd "$d/1bit" && sha256sum vmlinuz initrd.gz ./*.sfs > SHA256SUMS ) || {
     echo "$prog: REFUSED: could not write $d/1bit/SHA256SUMS" >&2; exit 1; }
+# engine#3914: the set's SIGNATURE, beside the set, made with the release key. An installed system's
+# `1bit-update --target-data` checks it against the key baked into THAT system (etc/1bit/release-pub of the running
+# slot), not against anything the stick carries - a key travelling with the set would prove nothing, since whoever
+# rewrites the set rewrites the key too. The domain keeps a release signature (SHA256SUMS.sig of the image) from ever
+# being read as a set signature: both sign a file called SHA256SUMS.
+if [ -n "${RELEASE_KEY:-}" ]; then
+    [ -n "${RELEASE_KEY_ID:-}" ] || {
+        echo "$prog: REFUSED: RELEASE_KEY is set but RELEASE_KEY_ID is not: the .sig names the key it was made with" >&2; exit 1; }
+    [ -f "$RELEASE_KEY" ] || { echo "$prog: REFUSED: RELEASE_KEY=$RELEASE_KEY is not a file" >&2; exit 1; }
+    python3 -I "$(dirname "$0")/../../../tools/release_sign.py" sign "$d/1bit/SHA256SUMS" \
+        --key "$RELEASE_KEY" --key-id "$RELEASE_KEY_ID" --domain stick-set --out "$d/1bit/SHA256SUMS.sig" > /dev/null || {
+        echo "$prog: REFUSED: signing $d/1bit/SHA256SUMS failed: the set would not be installable into an install" >&2; exit 1; }
+    echo "== set signature: $d/1bit/SHA256SUMS.sig (key $RELEASE_KEY_ID, domain stick-set)"
+else
+    echo "$prog: NOTE: no RELEASE_KEY: $d/1bit carries no SHA256SUMS.sig, so this image cannot update an installed 1bit OS (1bit-update --target-data refuses its set unless --allow-unsigned)"
+fi
 if [ -n "${MODELS:-}" ]; then
     [ -d "$MODELS" ] || { echo "$prog: MODELS=$MODELS is not a directory" >&2; exit 1; }
     n=0

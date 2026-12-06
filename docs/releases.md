@@ -40,6 +40,39 @@ Releases are tagged `v<ISO year>.<ISO week>` (`v2026.40`), like Lemonade's `2026
 release in the same week gets `.1`. A test build is a GitHub **pre-release** tagged `v<year>.<week>-rc<N>` (`v2026.49-rc1`); it is never
 marked latest, and `1bit-update --check --channel test` finds it.
 
+## v2026.50 (6 Dec 2026) — cut from main, not from `release/v2026.50`
+
+v2026.50 is cut from a frozen **main** commit, like v2026.49 (tagged on main at `18f37c32bf`). It is **not** cut from the
+branch `release/v2026.50`: that branch holds the test-run cut `dd1167c74`, and it is a side branch of main, not an
+ancestor of the release.
+
+- **Branch point:** `5e3465217a` ([#3813](https://github.com/1bit-MONSTER/engine/pull/3813)). On 6 Dec main carries 41
+  commits the branch lacks; the branch carries 6 that main lacks.
+- **Nothing on the branch is lost.** Each of its 6 commits was re-applied to main as its own PR, under a different hash:
+
+| `release/v2026.50` | what it does | main |
+|---|---|---|
+| `b5b5402aa` | a hard lockup reboots the box (`kernel.panic = 10`) | `b6eced916` ([#3830](https://github.com/1bit-MONSTER/engine/pull/3830)) |
+| `d1a7264cc` | Lemonade's port to the private ranges only | `957b1be0c` ([#3834](https://github.com/1bit-MONSTER/engine/pull/3834)) |
+| `a2860a947` | Lemonade's port also from link-local 169.254/16 | `957b1be0c` ([#3834](https://github.com/1bit-MONSTER/engine/pull/3834)) |
+| `0d5bcf5ff` | mksquashfs on 4 processors with a 2 GB cache | `e361de8be` ([#3846](https://github.com/1bit-MONSTER/engine/pull/3846)) |
+| `dd1167c74` | release-check row `no-container-runtime`; lemond reports the Lemonade release it carries | `e361de8be` ([#3846](https://github.com/1bit-MONSTER/engine/pull/3846)) |
+| `33633bf75` | the release key is `release-v3` from v2026.50 | `d909935fd` ([#3827](https://github.com/1bit-MONSTER/engine/pull/3827)) |
+
+- **Never merge `release/v2026.50` into main:** all 6 would come back as conflicts with their own equivalents.
+- **Build the changelog from main only:** `git log v2026.49..v2026.50`. A range that runs through the branch, or a
+  `git describe` on it, misleads.
+- **Test-run results do not carry over.** Main moves all three native pins against `dd1167c74`:
+
+| pin | `dd1167c74` (test run) | v2026.50 (main) |
+|---|---|---|
+| llama.cpp (our fork) | `8128e5ce84` | `f745a860a3` |
+| hrx-system | `7f4236924a` | `74e4fa859e` (upstream ROCm main `5fbb30ba84` + our two ELF bounds checks) |
+| Lemonade (our fork) | `8457854c` | `bbf8b7a7ef` (v2026.50.5) |
+
+  Every hardware row for v2026.50 is measured on the image cut from main.
+- Known issues that ship with it: [KNOWN-ISSUES.md](../KNOWN-ISSUES.md), including engine#3773, #3755, #3877 and #3879.
+
 ## v2026.49-rc1 (24 Nov 2026) — a test build: Inkling-2-Mini on the Loom route
 
 [v2026.49-rc1](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.49-rc1) is a **GitHub pre-release**, not the

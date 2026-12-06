@@ -22,6 +22,13 @@ limitations under the License.
 **Status: OPEN as a documented limit (2026-12-05).** Not fixed at source; the firmware / CWSR A/B that would decide the
 driver side needs two attended reboots and is not scheduled.
 
+**v2026.50 (2026-12-06):** the release is cut from main, which moves all three native pins (llama.cpp `f745a860a3`,
+hrx-system `74e4fa859e`, Lemonade `bbf8b7a7ef`). 4 of the 13 (rows 3-4, 12-13) ran on hrx-system `5fbb30ba84`, the base
+of main's pin; their causes (two hung kernels in `test-hrx-ops`, the IQ4_NL decode fault guarded since fork
+#557/#561/#562) were dev-build test cases, not lemond serving. The release hardware run on main's stack also records
+every MODE2 reset and GPU page fault in `/data/logs/<boot>/dmesg.log`, and a reset there is a release blocker, not a
+known limit. The firmware A/B below stays a follow-up unless the owner schedules its reboot before the release run.
+
 **What happens:** a GPU queue whose waves cannot stop -- a page-faulted wave or a kernel that never finishes -- has to be
 removed by MES; on this box `REMOVE_QUEUE` times out and amdgpu falls back to a MODE2 whole-GPU reset. Every process with
 a queue loses it (`queues of N process(es) are no longer usable`), lemond's included. On 2026-12-04 a second fault seconds
@@ -53,6 +60,61 @@ without MODE2. Both firmware sets are staged at `/data/dev/cl-220/mesfw/{new-7a4
 **Process gaps the attribution found (separate fixes):** `box-hold.log` lives on tmpfs and is lost at every reboot (a copy
 under `/data/logs/<boot>/` would keep it); interactive `sudo` kernel tests ran without box-hold; some lane scripts
 `kill -9` every `/dev/kfd` holder before taking box-hold.
+
+## engine#3877 — with the distro packages, the 10 new community Loom routes need their card installed first
+
+**Status: OPEN (2026-12-06).** Affects the `.deb`, `.rpm`, pacman and `.tar.zst` packages only. The 1bit OS image pins
+and carries all 19 route cards (`os/v3/puppy/loom-cards.pin`), so every route works there from the first boot.
+
+**What happens:** a route in `config/loom-routes.json` takes effect only when its card is in the cards directory
+([docs/loom-route.md](docs/loom-route.md)). v2026.50 adds 10 routes to community cards: the 9 batch-1 cards
+([#3874](https://github.com/1bit-MONSTER/engine/pull/3874)) and Qwen4-35B-A3B UD-Q4_K_XL
+([#3881](https://github.com/1bit-MONSTER/engine/pull/3881)). The packages do not install those cards, so on a package
+install serve skips each of those routes with one line and the model runs on the llama.cpp route.
+
+**Workaround:** the 1bit OS image, or the llama.cpp route (the default when the card is missing). The fix (install-on-first-use for gate-pass community routes, same full-card verification as
+`--allow-untested`) is the issue's proposal.
+
+## engine#3755 — our published gemma-3-4b-it Loom card fails its own quick gates
+
+**Status: OPEN (2026-12-06).** Not routed and not in the 1bit OS image: it is a published Hugging Face card
+(`1bit-MONSTER/gemma-3-4b-it-loom`), so it affects only someone who fetches it by hand.
+
+**What fails:** `nightly_gates.sh 1bit-MONSTER/gemma-3-4b-it-loom LEVEL=quick` on the card as published (hrx-loom 0.3.0):
+consistency and golden pass; **compare** fails (9 of 24 prompts beyond the near-tie rule, max gap 3.8 nats) and
+**sampling** fails (first-token total variation 0.698 against a bound of 0.2; greedy and seeding agree).
+
+**Known so far:** the kit's kernel tests at the card's 4B shapes pass on the GPU (79/79), so each kernel is right in
+isolation and the error comes from how they compose (a buffer, stride, constant, layer-kind mapping or weight-layout
+reading between kernels). Two RoPE theories were checked and retracted on the issue. Next step: per-layer activation
+bisection against `llama_trace.py` on the same token ids.
+
+**Until it is fixed:** use the GGUF route for gemma-3-4b-it. The card should state the FAIL (`make_info.py gates`); that
+is a Hub write tracked on the issue.
+
+## engine#3879 — Gemma 4 agent gates: renderer fixed; re-gates fail on a harness mismatch, plus one card-side consistency split
+
+**Status: OPEN (2026-12-06).** The Gemma 4 Loom routes are **off**; nothing in v2026.50 serves a Gemma 4 Loom card by
+default.
+
+**Fixed (harness only, no card change):** the gate kit's chat simulator rendered Gemma 4 tool declarations as JSON, and
+the offline render used the template's thinking default (off) where llama.cpp's server uses thinking on. With loom-community's
+renderer v2 and each GGUF's own template, loom-serve's token counts equal the template's on every agent turn of both
+failed runs (Gemma-4-26B r3, Gemma-4-12B r2). Verified on the CPU.
+
+**Re-gates with renderer v2** (on engine#3741: Gemma-4-26B r4,
+[issuecomment-7447688468](https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7447688468); Gemma-4-12B r3b,
+[issuecomment-7448320354](https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7448320354)):
+- **compare and agent fail, and that is the harness, not the card.** Every agent turn now renders like the model's
+  template (`render_ok: true`), but compare diverges at token 0 on 24/24 prompts (max gap 17.8 nats on r3b; re-record
+  gaps of about 22-25 nats on r4). Renderer v2's prompts (thinking on) no longer match the recorded goldens, and the
+  kit's own llama.cpp re-record does not reproduce its golden either. loom-community's gemma-4-E2B re-gate shows the same
+  flip. A card change does not fix this; the golden recording has to move to renderer v2.
+- **A real card-side failure:** r3b (Gemma-4-12B) **consistency FAIL**. One prompt splits between alone and concurrent
+  at generated token 39 (`' by'` vs `','`, llama.cpp gap 3.603 nats), and the voided r3 showed the same split. It is a
+  concurrency difference in the card's batched path, not explained by the harness.
+
+The routes stay off until compare, agent and consistency pass.
 
 ## engine#3397 — `ssm_conv_prefill_recurrent.q6_K.gathered` intermittently wrong on the Loom route: not reproduced at the pin
 

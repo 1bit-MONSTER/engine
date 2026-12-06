@@ -441,6 +441,11 @@ if [ -z "${RELEASE_KEY:-}" ] && [ -n "${RELEASE_PUB:-}" ]; then
     say "  NOTE: no RELEASE_KEY: this image's /1bit set carries no SHA256SUMS.sig, so a stick written from it cannot"
     say "        update an installed 1bit OS (1bit-update --target-data refuses that set unless --allow-unsigned)"
 fi
+# the other direction, and it is the one that leaves a signature nobody can check: a signed set and no key baked into
+# the image, so the install has nothing to verify the set with (engine#3914 review)
+if [ -n "${RELEASE_KEY:-}" ] && [ -z "${RELEASE_PUB:-}" ]; then
+    die "RELEASE_KEY is set but RELEASE_PUB is not: the stick's set would be signed with a key no installed system carries, so its signature could never be checked"
+fi
 mkenv=(SHIM="$ESP/BOOTX64.EFI" GRUB="$ESP/grubx64.efi" MOK_MANAGER="$ESP/mmx64.efi")
 if [ -n "${RELEASE_KEY:-}" ]; then mkenv+=(RELEASE_KEY="$RELEASE_KEY" RELEASE_KEY_ID="$RELEASE_KEY_ID"); fi
 sudo -n env "${mkenv[@]}" bash "$here/mkimage.sh" "$O" "$out/image" > "$logs/mkimage.log" 2>&1 || { tail -20 "$logs/mkimage.log"; die "mkimage failed"; }

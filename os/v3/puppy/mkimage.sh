@@ -276,15 +276,16 @@ cp -L "$work/vmlinuz" "$work/initrd.gz" "$d/1bit/"
 for f in puppy zdrv fdrv bdrv; do cp -L "$src"/${f}_*.sfs "$d/1bit/"; done
 # engine#3374: the release's own headless boot line, beside the set an update copies (the same line as the image's
 # grub.cfg entry, from $headless above). /1bit/cmdline is what 1bit-update reads to build the other slot's entry; a
-# release directory made from this /1bit carries it too. Not in SHA256SUMS: the set's hashes name the bootable files an
-# update installs, and this is a line of text an update only reads.
+# release directory made from this /1bit carries it too. It IS in SHA256SUMS (engine#3914 review): the updater writes
+# these parameters into the installed machine's default entry, so a rewritten line is a rewritten boot - the set's
+# signature has to cover it, or the signature proves the kernel and not how it starts.
 printf '%s\n' "$headless" > "$d/1bit/cmdline" || {
     echo "$prog: REFUSED: could not write $d/1bit/cmdline (an update then keeps the installed boot parameters)" >&2; exit 1; }
 # The set's own hashes, ON the set (engine#1385 review): `1bit-update <image.img>` installs from the /1bit of the
 # image's data partition and verifies exactly these files, so an image that carries no SHA256SUMS could only ever be
 # updated with --no-verify - every weekly image would have needed it. Written here, out of the bytes just copied, so
 # it cannot disagree with them.
-( cd "$d/1bit" && sha256sum vmlinuz initrd.gz ./*.sfs > SHA256SUMS ) || {
+( cd "$d/1bit" && sha256sum vmlinuz initrd.gz ./*.sfs cmdline > SHA256SUMS ) || {
     echo "$prog: REFUSED: could not write $d/1bit/SHA256SUMS" >&2; exit 1; }
 # engine#3914: the set's SIGNATURE, beside the set, made with the release key. An installed system's
 # `1bit-update --target-data` checks it against the key baked into THAT system (etc/1bit/release-pub of the running

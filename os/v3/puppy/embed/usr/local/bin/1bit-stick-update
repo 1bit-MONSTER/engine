@@ -130,6 +130,10 @@ plan=$("$UPDATE" --target-data "$tdev" --dry-run ${force:+--force} "$SET" 2>&1);
 printf '%s\n' "$plan" | sed -n 's/^1bit-update: install on /  install on /p; s/^release: /  release: /p; s/^plan: /  /p; s/^hashes: /  verified: /p; s/^signature: /  /p'
 if [ "$rc" != 0 ]; then
     printf '%s\n' "$plan" | grep -E 'REFUSED|FAILED' | tail -3 >&2
+    # engine#3914 review: this route passes no flags, so a set with no signature (an image cut without the release key)
+    # cannot be taken here - say where it can, instead of leaving a dev stick with no way through
+    printf '%s\n' "$plan" | grep -q 'SHA256SUMS.sig' && \
+        say "  a stick cut without the release key can only be written with 1bit-update --target-data $tdev --allow-unsigned $SET, from the installed system's own console" >&2
     exit 2
 fi
 say "  the stick's own data is not touched"

@@ -27,6 +27,17 @@ When serve cannot tell, it does not restart. That happens with no inventory, an 
 arrived within the same few milliseconds. The GPU then stays busy until the abandoned prefill ends, which takes minutes
 on a 131k card. Requests queued behind the abandoned prompt get a 502 from the restart and can retry.
 
+## engine#3468 — v2026.50 ships two NPU kernel sets the catalogue cannot name, so `Qwen3-1.7B-NPU-1bit` is not offered
+
+**Status: waived for v2026.50, not fixed (2026-12-06, owner call).** The 1.7B and 4B Q4_K sets
+(`2048x6144x16x8-dx4k6`, `2560x9728x32x8-dx4k6`, npu-kernels#132, shipped since v2026.49 rc2, 3,529,245 +
+3,667,433 B ≈ 7 MB together) have no entry in `config/npu-catalogue-sets.json`, so `package_checks` failed on their
+presence and the catalogue filter cannot offer the model that would use them. Mapping a set means letting it load on the NPU and measuring it, which is NPU validation and
+not a release decision, so v2026.50 ships them **waived by name**: `scripts/weekly.sh` prints
+`ok   NPU kernel set <set> is not in …: waived (engine#3468)` for exactly those two and still fails any other unmapped
+set. The cost of the waiver is ~7 MB of packed sets that are never loaded, and missing coverage: the 1.7B NPU model is
+not offered in this release. Lifting it means mapping the two sets, which is #3468.
+
 ## engine#3773 — whole-GPU MODE2 resets on strixhalo: every one traced to development builds, none to the shipped stack
 
 **Status: MITIGATED (2026-12-06): the MES firmware is updated; one repro; the systems check is pending.** The image now

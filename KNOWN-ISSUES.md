@@ -36,7 +36,7 @@ presence and the catalogue filter cannot offer the model that would use them. Ma
 not a release decision, so v2026.50 ships them **waived by name**: `scripts/weekly.sh` prints
 `ok   NPU kernel set <set> is not in …: waived (engine#3468)` for exactly those two and still fails any other unmapped
 set. The cost of the waiver is ~7 MB of packed sets that are never loaded, and missing coverage: the 1.7B NPU model is
-not offered in this release (the 4B set shares the 1.7B's catalogue entry, so mapping them is one job — this issue). Lifting it means mapping the two sets, which is #3468.
+not offered in this release. Lifting it means mapping the two sets, which is #3468.
 
 ## engine#3773 — whole-GPU MODE2 resets on strixhalo: every one traced to development builds, none to the shipped stack
 

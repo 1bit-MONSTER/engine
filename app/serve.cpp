@@ -2045,7 +2045,17 @@ std::string ensure_community_card(const Options& o, const loom::CommunityEntry& 
         }
         const std::string tmp = dir + ".tmp-" + std::to_string(::getpid());
         fs::remove_all(tmp, ec);
-        const std::vector<std::string> argv = loom::community_fetch_argv(default_loom_fetch(o), e, tmp, origin.string());
+        std::vector<std::string> argv = loom::community_fetch_argv(default_loom_fetch(o), e, tmp, origin.string());
+        // a default HF cache this user cannot write to (root-owned ~/.cache/huggingface) would kill loom-fetch with
+        // PermissionError: give the child a writable HF_HOME under the cards directory instead (only when HF_HOME is unset)
+        if (const std::string hf = loom::community_hf_home(std::getenv("HF_HOME"), std::getenv("XDG_CACHE_HOME"),
+                                                           std::getenv("HOME"), loom_cards_dir(o));
+            !hf.empty()) {
+            fs::create_directories(hf, ec);
+            std::fprintf(stderr, "1bit serve: loom route %s: the default Hugging Face cache is not writable by this user: "
+                                 "loom-fetch uses HF_HOME=%s (set HF_HOME to choose another)\n", tag.c_str(), hf.c_str());
+            argv.insert(argv.begin(), {"env", "HF_HOME=" + hf});
+        }
         std::fprintf(stderr, "1bit serve: loom route %s: first use, fetching the card: %s\n", tag.c_str(), command_text(argv).c_str());
         if (const int rc = run_program(argv, false); rc != 0) {
             fs::remove_all(tmp, ec);

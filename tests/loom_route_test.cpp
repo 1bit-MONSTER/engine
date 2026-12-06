@@ -1040,6 +1040,29 @@ int main() {
                   links.size() == 1 && links[0].second == fs::absolute(model).string() &&
                       links[0].first == ((dir / "o") / g.entries[0].ck_file).lexically_normal().string());
         }
+        {   // a default HF cache this user cannot write to gets loom-fetch a writable HF_HOME under the cards dir
+            const fs::path h = dir / "hfhome";
+            const std::string cards = (dir / "cards").string(), fallback = cards + "/community/.hf-home";
+            fs::create_directories(h / ".cache" / "huggingface" / "hub");
+            check("a writable default cache: loom-fetch's environment is left alone",
+                  loom::community_hf_home(nullptr, nullptr, h.c_str(), cards).empty());
+            check("no cache yet, under a writable parent: left alone too",
+                  loom::community_hf_home(nullptr, (h / "fresh").c_str(), h.c_str(), cards).empty());
+            check("an HF_HOME the user set is always kept",
+                  loom::community_hf_home("/nowhere", nullptr, h.c_str(), cards).empty());
+            if (::geteuid() != 0) {  // root writes anywhere: the permission cases cannot be staged as root
+                fs::permissions(h / ".cache" / "huggingface" / "hub", fs::perms::owner_read | fs::perms::owner_exec);
+                check("a hub/ the user cannot write (left by a root run): HF_HOME under the cards dir",
+                      loom::community_hf_home(nullptr, nullptr, h.c_str(), cards) == fallback);
+                check("the same through XDG_CACHE_HOME",
+                      loom::community_hf_home("", (h / ".cache").c_str(), "/elsewhere", cards) == fallback);
+                fs::permissions(h / ".cache" / "huggingface" / "hub", fs::perms::owner_all);
+                fs::permissions(h / ".cache", fs::perms::owner_read | fs::perms::owner_exec);
+                check("no cache, under a parent the user cannot write: HF_HOME under the cards dir",
+                      loom::community_hf_home(nullptr, (h / ".cache" / "sub").c_str(), nullptr, cards) == fallback);
+                fs::permissions(h / ".cache", fs::perms::owner_all);
+            }
+        }
         loom::LoomCommunity bad;
         check("an entry without its lock is refused",
               !bad.parse(R"({"entries": [{"id": "a/b", "revision": "x", "preset": "chat", "gate": {}, "checkpoint": {"file": "f", "sha256": "0", "size": 1}, "lock": []}]})", err));

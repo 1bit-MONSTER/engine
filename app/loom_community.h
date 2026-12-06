@@ -44,6 +44,7 @@
 #include "loom_route.h"
 
 #include <set>
+#include <unistd.h>  // access
 #include <sstream>
 #include <tuple>
 
@@ -339,6 +340,33 @@ inline std::vector<std::string> community_fetch_argv(const std::string& loom_fet
             "--materialize=auto",
             "--no-input",
             "--quiet"};
+}
+
+// The HF_HOME loom-fetch gets, or "" to leave its environment alone. loom-fetch (huggingface_hub) caches under HF_HOME,
+// else $XDG_CACHE_HOME/huggingface, else ~/.cache/huggingface. A default cache the user cannot write to (a root-owned
+// ~/.cache/huggingface or its hub/, left by a sudo run) made a user-level loom-fetch die with PermissionError (route
+// smoke, 6 Dec). So when HF_HOME is unset and that default is not writable, the fetch uses <cards>/community/.hf-home,
+// which serve owns. An HF_HOME the user set is always kept.
+inline std::string community_hf_home(const char* hf_home, const char* xdg_cache, const char* home,
+                                     const std::string& cards_dir) {
+    namespace fs = std::filesystem;
+    if (hf_home && *hf_home) return "";
+    fs::path def;
+    if (xdg_cache && *xdg_cache) def = fs::path(xdg_cache) / "huggingface";
+    else if (home && *home) def = fs::path(home) / ".cache" / "huggingface";
+    else return cards_dir.empty() ? "" : cards_dir + "/community/.hf-home";
+    // writable = every level that exists, from the cache down to hub/, is a directory this user can write into, and
+    // the nearest existing parent of the first missing level is too
+    auto writable = [](const fs::path& p) { return ::access(p.c_str(), W_OK | X_OK) == 0; };
+    std::error_code ec;
+    bool ok = true;
+    fs::path probe = def;
+    while (!probe.empty() && !fs::exists(probe, ec)) probe = probe.parent_path();
+    if (probe.empty() || !fs::is_directory(probe, ec) || !writable(probe)) ok = false;
+    for (const fs::path& p : {def, def / "hub", def / "xet"})
+        if (ok && fs::exists(p, ec) && (!fs::is_directory(p, ec) || !writable(p))) ok = false;
+    if (ok || cards_dir.empty()) return "";
+    return cards_dir + "/community/.hf-home";
 }
 
 // sha256 of a JSON document in canonical form: sorted keys, no whitespace, UTF-8 (nlohmann's dump()). The importer

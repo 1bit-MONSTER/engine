@@ -58,6 +58,10 @@ call and whole-card verification as the opt-in path, and labels it `"route": "ga
 No weights are downloaded: the checkpoint is the user's file, companions come with the user's own HF login. A failed
 fetch or verification is one line and the llama.cpp route; `--no-fetch` or `HF_HUB_OFFLINE=1` never fetches (the
 route is skipped with one line until the card is installed); a flagged licence is never installed without the opt-in.
+loom-fetch caches under `HF_HOME`. When `HF_HOME` is unset and the default cache (`$XDG_CACHE_HOME/huggingface`, else
+`~/.cache/huggingface`, or its `hub/`) is not writable by the user, as with one left root-owned by a `sudo` run, serve
+says so in one line and gives loom-fetch `HF_HOME=<cards>/community/.hf-home` instead. An `HF_HOME` the user set is
+always kept.
 So the packages (.deb/.rpm/pacman/tar), which carry no cards, serve these routes too. To install a card where serve
 looks for it:
 

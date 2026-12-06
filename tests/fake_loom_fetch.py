@@ -23,6 +23,7 @@
 #   fake_loom_fetch.py --pins CKSHA CKSIZE   print the registry pins of this card (lock, card_files, card_json), from
 #                                            tools/loom_community.py, for a checkpoint of that sha256 + size
 #   FAKE_LOOM_FETCH_LOG=FILE     append argv (one line per call), so a test can count fetches and read the pins
+#   FAKE_LOOM_FETCH_ENV_LOG=FILE append the HF_HOME it was given ("-" when unset), one line per call
 #   FAKE_LOOM_FETCH_TAMPER=1     write a tokenizer the registry does not pin
 #   FAKE_LOOM_FETCH_FAIL=1       exit 3 without installing anything
 #   FAKE_LOOM_FETCH_CKPT=NAME    the checkpoint file name (default community.gguf)
@@ -84,6 +85,9 @@ if args[:1] == ["--pins"]:
 if os.environ.get("FAKE_LOOM_FETCH_LOG"):
     with open(os.environ["FAKE_LOOM_FETCH_LOG"], "a") as f:
         f.write(" ".join(args) + "\n")
+if os.environ.get("FAKE_LOOM_FETCH_ENV_LOG"):  # the HF_HOME loom-fetch was given ("-" = none)
+    with open(os.environ["FAKE_LOOM_FETCH_ENV_LOG"], "a") as f:
+        f.write(os.environ.get("HF_HOME", "-") + "\n")
 if os.environ.get("FAKE_LOOM_FETCH_FAIL"):
     print("loom-fetch: 401 Unauthorized (gated repository)", file=sys.stderr)
     sys.exit(3)

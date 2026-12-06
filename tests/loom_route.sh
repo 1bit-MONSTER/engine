@@ -416,6 +416,25 @@ rm -rf "$scratch/gcards"
     >"$scratch/g-flagged.log" 2>&1
 check "a flagged-licence entry is never auto-installed without the opt-in" \
     '[ ! -s "$scratch/fetch.log" ] && ! grep -q "on loom" "$scratch/g-flagged.log" && grep -q "loom route community-gated has the size of .*card path Community-loom is not a model.json inside the cards directory" "$scratch/g-flagged.log"'
+# the route smoke of 6 Dec: a root-owned ~/.cache/huggingface/hub killed a user-level loom-fetch with PermissionError.
+# With HF_HOME unset and that default not writable, loom-fetch gets a writable HF_HOME under the cards directory; an
+# HF_HOME the user set is kept. (As root every directory is writable, so the first case cannot be staged there.)
+if [ "$(id -u)" != 0 ]; then
+    rm -rf "$scratch/gcards"; : >"$scratch/fetch.log"; : >"$scratch/fetch-env.log"
+    mkdir -p "$scratch/rohome/.cache/huggingface/hub"; chmod 555 "$scratch/rohome/.cache/huggingface/hub"
+    HOME=$scratch/rohome FAKE_LOOM_FETCH_ENV_LOG=$scratch/fetch-env.log env -u HF_HOME -u XDG_CACHE_HOME \
+        "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" "${gcomm[@]}" --print-backend \
+        >"$scratch/g-hfhome.log" 2>&1
+    check "a default HF cache this user cannot write: loom-fetch gets HF_HOME under the cards dir, and the card installs" \
+        '[ "$(cat "$scratch/fetch-env.log")" = "$scratch/gcards/community/.hf-home" ] && grep -q "the default Hugging Face cache is not writable by this user: loom-fetch uses HF_HOME=$scratch/gcards/community/.hf-home" "$scratch/g-hfhome.log" && [ -d "$scratch/gcards/community/.hf-home" ] && [ -f "$scratch/gcards/community/own__Community-loom@0123456789ab/model.json" ]'
+    chmod 755 "$scratch/rohome/.cache/huggingface/hub"
+fi
+rm -rf "$scratch/gcards"; : >"$scratch/fetch-env.log"
+HF_HOME=$scratch/myhf FAKE_LOOM_FETCH_ENV_LOG=$scratch/fetch-env.log \
+    "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" "${gcomm[@]}" --print-backend \
+    >"$scratch/g-hfuser.log" 2>&1
+check "an HF_HOME the user set reaches loom-fetch unchanged" \
+    '[ "$(cat "$scratch/fetch-env.log")" = "$scratch/myhf" ] && ! grep -q "not writable by this user" "$scratch/g-hfuser.log"'
 unset ONEBIT_LOOM_FETCH FAKE_LOOM_FETCH_LOG ONEBIT_LOOM_SHA_CACHE ONEBIT_LICENCE_STORE
 
 # --- readiness failure --------------------------------------------------------------------------------

@@ -999,6 +999,47 @@ int main() {
         loom::LoomCommunity failed;
         failed.parse(reg("gate-fail", "apache-2.0", false, dsha), err);
         check("a gate-fail entry never matches", !loom::match_community(failed, model, sha_of));
+        {   // engine#3877: a shipped route resolves to the gated community entry recorded for it, and to no other
+            json gp = json::parse(reg("gate-pass", "apache-2.0", false, dsha));
+            gp["entries"][0]["gate"] = {{"status", "gate-pass"}, {"link", "https://example/g"}, {"route", "r1"}};
+            loom::LoomCommunity g;
+            g.parse(gp.dump(), err);
+            loom::LoomRoute rt;
+            rt.id = "r1";
+            rt.card = "M-loom";
+            rt.sha256 = msha;
+            rt.size = fs::file_size(model);
+            check("a route resolves to the gate-pass community entry recorded for it",
+                  loom::gated_community_for_route(g, rt) == &g.entries[0] && g.entries[0].gate_route == "r1");
+            loom::LoomRoute other = rt;
+            other.id = "r2";
+            check("not for another route id", !loom::gated_community_for_route(g, other));
+            other = rt;
+            other.card = "Other-loom";
+            check("not for another card name", !loom::gated_community_for_route(g, other));
+            other = rt;
+            other.size += 1;
+            check("not for other checkpoint bytes", !loom::gated_community_for_route(g, other));
+            json ut = gp;  // everything matches but the status, so only the gate-pass check can refuse it
+            ut["entries"][0]["gate"]["status"] = "untested";
+            loom::LoomCommunity u;
+            u.parse(ut.dump(), err);
+            check("not for an untested entry, even one recorded for this route",
+                  u.entries[0].gate_route == "r1" && !loom::gated_community_for_route(u, rt));
+            json fl = gp;
+            fl["entries"][0]["licence"]["flag"] = "weights licence x";
+            loom::LoomCommunity f;
+            f.parse(fl.dump(), err);
+            check("never for a flagged licence", !loom::gated_community_for_route(f, rt));
+            const json lab = loom::community_gated_route_json(g.entries[0], "https://example/g (t)");
+            check("labelled gated, with its community card and revision",
+                  lab["route"] == "gated" && lab["source"] == "community" && lab["card"] == "own/M-loom" &&
+                      lab["revision"] == std::string(40, 'a'));
+            const auto links = loom::community_origin_targets((dir / "o").string(), g.entries[0], model);
+            check("the served checkpoint links to the user's file",
+                  links.size() == 1 && links[0].second == fs::absolute(model).string() &&
+                      links[0].first == ((dir / "o") / g.entries[0].ck_file).lexically_normal().string());
+        }
         loom::LoomCommunity bad;
         check("an entry without its lock is refused",
               !bad.parse(R"({"entries": [{"id": "a/b", "revision": "x", "preset": "chat", "gate": {}, "checkpoint": {"file": "f", "sha256": "0", "size": 1}, "lock": []}]})", err));

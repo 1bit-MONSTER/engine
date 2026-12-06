@@ -50,7 +50,16 @@ The shipped table holds only models that passed the gate below (each entry's `ga
 
 An entry takes effect only where its card is installed (below) and `loom-serve` is available (hrx-loom; on PATH,
 or `--loom-serve PATH` / `ONEBIT_LOOM_SERVE`); without the card the entry is skipped, with one line naming why, and
-the model keeps the llama.cpp route. To install a card where serve looks for it:
+the model keeps the llama.cpp route. Exception (engine#3877): when the card is not installed under `<cards>/<card>`
+and it is a community package whose registry entry passed the gate for this route (`gate-pass`, `gate.route` = the
+route id, the route's checkpoint bytes, an unflagged licence; "Community packages" below), serve installs it on first
+use into `<cards>/community/<owner>__<name>@<rev12>`, at the entry's pinned (gated) commit, with the same loom-fetch
+call and whole-card verification as the opt-in path, and labels it `"route": "gated"` with `"source": "community"`.
+No weights are downloaded: the checkpoint is the user's file, companions come with the user's own HF login. A failed
+fetch or verification is one line and the llama.cpp route; `--no-fetch` or `HF_HUB_OFFLINE=1` never fetches (the
+route is skipped with one line until the card is installed); a flagged licence is never installed without the opt-in.
+So the packages (.deb/.rpm/pacman/tar), which carry no cards, serve these routes too. To install a card where serve
+looks for it:
 
 ```sh
 loom-fetch huggingface:1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom:chat --materialize=copy \

@@ -1993,6 +1993,12 @@ if(Python3_Interpreter_FOUND)
     # the row's own mutant: a fake fork and a fake gitlink in a scratch repo, so the content edit that made every
     # other row green is proved to make this one red, and the no-checkout case is proved to be 77 and not 0.
     add_test(NAME registry_content_fire COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/registry_content_test.py)
+    # engine#3817: the census reports a class as "unmapped" when no converter names it, and one such class on the pin
+    # (`K2HorizonForCausalLM`) is converted AND served and blocked only by a missing `MODEL_ARCH_NAMES` entry in
+    # gguf-py/gguf/constants.py -- whose KeyError `hf_to_gguf()` swallows with the vision projectors. This drives
+    # `unnamed_converters()` over a synthetic tree, so the report cannot quietly stop reporting, and so a pin that
+    # fixes the constant needs no edit here.
+    add_python_test(unnamed_converters ${CMAKE_SOURCE_DIR}/tests/unnamed_converter_test.py)
     # engine#3702: the CONTENT axis above asks whether the registry still matches the PIN. This asks whether the
     # pin still matches UPSTREAM: the accepted GGUF list against a committed snapshot of llama.cpp's LLM_ARCH_NAMES
     # (registry/upstream-architectures.json), both directions, with registry/arch-drift-ack.json as the reviewed

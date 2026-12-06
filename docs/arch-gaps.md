@@ -1848,3 +1848,129 @@ with no class at all, does not become an answer, so an unreachable or re-shaped 
 than being read as "upstream has nothing" — the arm engine#1922 exists for. `tests/census_watch_test.py` gains three
 arms beside the four existing ones: a modular `TEXT_MODEL_MAP` is read, another table in the same file is not, and a
 file needs no decorators to answer.
+
+## 2026-12-05: the census's top 30 unmapped classes, each with one verdict (engine census 2026-12-05)
+
+The 2026-12-05 census (`registry/census.json`, merged in #3817) carries **2,948 classes it does not map**, 19,320
+models between them. `coverage.top_unmapped` lists the first 25; the ranks below come from `raw.counts` over all
+2,948, so `Step1MoEForCausalLM` is rank 1 and `ErgoForCausalLM` rank 30. Every verdict below was read off the pinned
+sources rather than inferred from the class name:
+
+* the fork at **`101722c8fa681a056017d55a8575a5bcaf7feb39`** (the pin `registry/architectures.json` records): 322
+  `TEXT_MODEL_MAP` entries, 924 `@ModelBase.register` names;
+* upstream **`7258196bf3df9cd7d78e8a00111f5412cf8c55da`** (master, the same day): 341 entries;
+* `registry/arch-drift-ack.json` for what the pin-bump ledger already carries;
+* the live catalogue, for demand: 40,000 top-download `text-generation` repos walked through the HF API's `Link`
+  cursor (the `skip` parameter stops at 4,000), reading `config.architectures[0]`.
+
+A class name is not evidence. `K2HorizonForCausalLM` reads like a pin-behind because the tagline on every IFM repo
+says "K2-Horizon", and the fork *does* register it — but the mapping is dead for a different reason (below).
+Conversely `ErgoForCausalLM` reads like a normal arrival and is the one real pin-behind of the thirty; the 2026-12-04
+review two sections up had it wrong for a day, saying upstream maps it to a served arch. It maps to `ergo`, which
+this pin does not have — `arch-drift-ack.json` carries `ergo` as `needs-pin-bump` and the registry section above was
+corrected the same day.
+
+### (a) mappable now — a pinned converter already declares it, and this is a mapping bug
+
+**None of the thirty is mappable in the registry today**, but one is a live defect rather than a gap:
+`K2HorizonForCausalLM` is converted and served by this pin and blocked by a missing constant (below). The other
+declared one, `ErgoForCausalLM`, the pin simply does not carry yet.
+
+### (b) pin-behind and source-side — named by upstream or by the pin, blocked in the fork
+
+* **`ErgoForCausalLM`** — rank 30, **77,816 downloads over 26 repos**, top `Amazon-FMR/Ergo`. Upstream
+  `TEXT_MODEL_MAP` has `"ErgoForCausalLM": "ergo"`; `conversion/ergo.py` at upstream carries `ErgoModel` with
+  `model_arch = gguf.MODEL_ARCH.ERGO` and 13 tensor names. Our pin has **neither** the converter class nor
+  `ergo` in `registry/architectures.json`'s GGUF list. `arch-drift-ack.json` already records it as
+  `needs-pin-bump` (upstream #33485, "MoE text decoder with a leading dense block run, a shared expert and sigmoid
+  gating… 0 new tensors, 0 new KV keys"). A pin bump maps it and needs no review.
+* **`K2HorizonForCausalLM`** — rank 11, **69,537 downloads over 8 repos**, top `IFM/K2-Horizon-7B` (plus the
+  36B-A4B and 375B-A23B variants). **The pin converts it and the pin serves it; the converter cannot emit the file.**
+  `conversion/__init__.py:157` maps `"K2HorizonForCausalLM": "k2_horizon"`, `conversion/k2_horizon.py:16` registers it
+  with `model_arch = gguf.MODEL_ARCH.K2HORIZON`, and the runtime is complete: `src/llama-arch.cpp:182` names
+  `LLM_ARCH_K2_HORIZON` as `"k2-horizon"`, `src/llama-model.cpp:390` builds `llama_model_k2_horizon`, and
+  `k2-horizon` is already in `gguf_architectures.hrx` and in the tokenizer pre-rule table
+  (`conversion/base.py`, `k2-horizon`). What is missing is one line in `gguf-py/gguf/constants.py`:
+  **`MODEL_ARCH_NAMES` has 172 entries and no `K2HORIZON`**, while the `MODEL_ARCH` enum has it at
+  `constants.py:762` (and its tensors `ATTN_V_GATE`/`ATTN_V_EXP` at `:1126-1127`, named at `:2403-2404`).
+  `conversion/base.py:206` builds the writer with `arch=gguf.MODEL_ARCH_NAMES[self.model_arch]`, so converting any
+  K2-Horizon checkpoint raises `KeyError` before a byte is written. **Upstream already fixed this**: its
+  `MODEL_ARCH_NAMES` carries `MODEL_ARCH.K2HORIZON: "k2-horizon"` at `constants.py:1829`, with the tensor map at
+  `:7297`. Our pin declares the enum and the tensors but never entered the name, so the fix arrives with the next
+  pin bump — and the `registry_build.py` arm below is what stops the next missing entry from reading as a census gap
+  in the meantime. The consequence for this page: the class is
+  *unmapped for a converter defect, not for want of a graph*, and `tools/registry_build.py`'s `hf_to_gguf()` hides it
+  by dropping any converter class whose arch is not in `MODEL_ARCH_NAMES` (`if not arch or arch == "MMPROJ" or arch not
+  in names: continue`) — the same filter that keeps vision projectors out also swallows a missing-constant bug. This is
+  a **fix in the fork and a regression test in `registry_build.py`**, not a registry edit, and it is the one item in
+  this batch that changes behaviour today rather than after a pin bump.
+
+### (c) non-LLM — text is not the whole model, or not the modality at all
+
+* **`ParlerTTSForConditionalGeneration`** — rank 2, 1,573 models. Text-to-speech: `model_type: parler_tts`, a DAC
+  codec decoder plus a text encoder. The LLM side of a TTS stack is upstream's `mtmd` path, tracked by #3847's
+  speech child, not by a text architecture of its own. Out of scope for a decoder-only route.
+* **`LlavaLlamaForCausalLM`** (rank 4, 453 models, top `liuhaotian/LLaVA-Lightning-7B-delta-v1-1`) and
+  **`LlavaQwen2ForCausalLM`** (rank 18, 97 models, top `apple/FastVLM-0.5B`) — a **`llama` / `qwen2` text tower** with
+  a SigLIP vision tower and a projector. Both trunks are mapped and served here; what is unmapped is the multimodal
+  wrapper, which is the vision child of #3847 (#3864/#3865), not a new text graph. Recording the distinction matters:
+  the trunk would convert today with the text converter alone, and an alias to `llama`/`qwen2` would load a
+  text-only model and silently drop the projector.
+* **`LISAForCausalLM`** (rank 26, 74 models, `xinlai/LISA-7B-v1`, `model_type: llava`) — a llava-format
+  segmentation model: the trunk plus a SAM-style mask head. Same class of answer as the two above.
+* **`NMMaskMoELLaVAQwen3ForCausalLM`** (rank 27, 73 models) — a Qwen3 MoE trunk inside a LLaVA wrapper with a
+  masked-MoE router. Trunk path `qwen3`/`qwen3moe` is served; the wrapper is #3847.
+* **`BertLMHeadModel`** (rank 8, 211 models) and **`RobertaForCausalLM`** (rank 13, 139 models) — encoder-only graphs
+  with a **softmax over the vocabulary per position** (masked LM), not a KV-cached decoder. `bert` and
+  `jina-bert-v3` *are* served, for their embeddings, and `conversion/bert.py:87` drops `cls.predictions.*` on purpose
+  ("we are only using BERT for embeddings"). A causal alias would point an autoregressive route at a bidirectional
+  graph, which computes a different function.
+* **`BartForConditionalGeneration`** (rank 9, 178 models), **`BartForCausalLM`** (rank 17, 100),
+  **`MBartForConditionalGeneration`** (rank 16, 112), **`MarianForCausalLM`** (rank 24, 76) — encoder-decoder
+  seq2seq. There is a `t5`/`t5encoder` graph in the runtime and **no `bart`, `mbart` or `marian` architecture at all**,
+  and no decoder-only route that a seq2seq checkpoint could be bent onto. `MBartForConditionalGeneration` already has
+  a `registry/significant.json` row; the other three are the same answer and are recorded here rather than in the
+  registry, because none of them can become mapped by accident.
+* **`XGLMForCausalLM`** (rank 23, 78 models, 18,030 downloads, `KoboldAI/fairseq-dense-1.3B`) — a fairseq DENSE
+  checkpoint (learned absolute positions, tie_word_embeddings) in xglm's own layout. No converter in either tree, no
+  runtime arch, and its GGUF would be a new graph: this is the "unserved, but plausibly winnable" case in the whole
+  batch, and it is not a pin bump.
+* **`BioGptForCausalLM`** (rank 20, 86 models, 17,382 downloads, `microsoft/biogpt`) — a GPT-2-shaped decoder with its
+  own class. `gpt2` *is* served and the tokenizer pre-rule is GPT-2's, so this is the one candidate for a converter
+  registration in the fork — **not** a registry edit. Nothing upstream names it, so it is a converter line, not a
+  mapping line.
+
+### (d) remote code, custom, or toy — a documented won't-map
+
+* **`Step1MoEForCausalLM`** — rank 1, **2,882 models**. Not a Transformers architecture: every one of those repos
+  carries the class through `auto_map` to the uploader's own `modeling_*.py`. A registry entry would advertise a graph
+  that does not exist anywhere. (An HF search for the class name returns nothing at all, which is its own signal: the
+  census sees it in configs, the Hub's own search does not index it.)
+* **`OpensciForCausalLM`** — rank 15, 123 models; already a `significant.json` row as a **remote-code** class.
+* **`GrugMoeForCausalLM`** — rank 28, 72 models, already a `significant.json` row (marin-community research MoE).
+* **`ChessForCausalLM`** — rank 3, 970 models: a board-game toy output head, not a language model.
+* **`DynamicAlibiForCausalLM`** (rank 6, 245), **`DynamicForgettingForCausalLM`** (rank 7, 240),
+  **`DynamicSlidingWindowForCausalLM`** (rank 22, 79) — research variants that rewrite attention masks at runtime
+  from their own `modeling_*.py`; the representative config carries `auto_map` for both `AutoConfig` and
+  `AutoModelForCausalLM`. Their whole point is a mask the graph does not have.
+* **`OpenLMForCausalLM`** (rank 5, 266), **`MobileLLMForCausalLM`** (rank 10, 176), **`NanochatGPTForCausalLM`**
+  (rank 14, 126), **`NanoChatForCausalLM`** (rank 25, 75), **`MixFormerSequentialForCausalLM`** (rank 12, 155),
+  **`TransformerForCausalLM`** (rank 29, 68) — training-framework and nanogpt-style classes: single-uploader research
+  exports, none named by upstream's converter, none with a published GGUF. Same standing as the `HyperNix0x*` classes
+  in the 2026-12-04 section: the missing thing is a converter class in the fork, and nothing about the demand says it
+  is worth writing.
+* **`GPT2LMHeadCustomModel`** (rank 21, 84 models, 12,415 downloads, `bigcode/santacoder` and 69 others) — the
+  `gpt2` graph under a "custom" class name, which is exactly what `gpt2` (served) already covers. Upstream registers
+  only `GPT2LMHeadModel`/`GPT2Model`/`GPT2`, so the honest answer is a converter registration, not a graph.
+* **`RwkvForCausalLM`** (rank 19, 90 models, `RWKV/RWKV7-G1m-*`) — an **unversioned** RWKV class. The pin serves
+  `rwkv6`, `rwkv6qwen2`, `rwkv7` and `arwkv7`, and upstream registers the versioned names only
+  (`Rwkv7ForCausalLM`/`RWKV7ForCausalLM`). Which graph an unversioned `RwkvForCausalLM` checkpoint needs is a
+  question its own `config.json` answers per repo; a blanket alias would guess, and RWKV6 and RWKV7 are not the same
+  graph.
+
+**What this batch changes.** The registry still needs no hand edit — it is generated, and `k2-horizon` is already in
+it. Two follow-ups, both waiting on the same pin bump: the `MODEL_ARCH_NAMES` line for `K2HORIZON` (already upstream,
+see above) and `ergo`. In the engine, `tools/registry_build.py` gains `unnamed_converters()` with `tests/unnamed_converter_test.py`
+wired into ctest, so a converter whose arch gguf-py cannot name is reported by `--check` instead of being swallowed by
+the projector filter. The `(b)` list, ranked by downloads, is on #3866. The `(c)` and `(d)` classes get no `significant.json` row: a row is for classes
+that look like a supported family and must not be aliased, and none of these was ever close.

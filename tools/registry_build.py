@@ -160,6 +160,45 @@ def hf_to_gguf(tree):
     return out
 
 
+def unnamed_converters(tree):
+    """Converter classes whose registered HF name resolves to an arch gguf-py cannot name.
+
+    engine#3817's census asks why a class the converter clearly handles is not in the registry, and the answer was
+    a KeyError the registry could never show: `K2HorizonForCausalLM` is registered by
+    `conversion/k2_horizon.py`, `model_arch = gguf.MODEL_ARCH.K2HORIZON`, the runtime builds it (`k2-horizon` in
+    `LLM_ARCH_NAMES` and in `llama_model_mapping`) -- and `MODEL_ARCH_NAMES` in `gguf-py/gguf/constants.py` has no
+    `K2HORIZON` entry, while `conversion/base.py` builds the writer with `gguf.MODEL_ARCH_NAMES[self.model_arch]`.
+    Converting such a checkpoint raises KeyError, and `hf_to_gguf()` drops the class silently with the projectors.
+
+    Reported, not raised: this is a property of the upstream source, and a fork that carries it should still build.
+    `--check` prints the list, so a name the census sees as unmapped comes with the reason attached.
+    """
+    names = model_arch_names(tree)
+    out = []
+    for path in converter_files(tree):
+        with open(path) as fh:
+            mod = ast.parse(fh.read(), path)
+        for node in ast.walk(mod):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            arch = None
+            for st in node.body:
+                if (isinstance(st, (ast.Assign, ast.AnnAssign)) and isinstance(st.value, ast.Attribute)
+                        and isinstance(st.value.value, ast.Attribute) and st.value.value.attr == "MODEL_ARCH"):
+                    targets = st.targets if isinstance(st, ast.Assign) else [st.target]
+                    if any(isinstance(t, ast.Name) and t.id == "model_arch" for t in targets):
+                        arch = st.value.attr
+            if not arch or arch == "MMPROJ" or arch in names:
+                continue
+            hf = []
+            for d in node.decorator_list:
+                if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "register":
+                    hf += [a.value for a in d.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            if hf:
+                out.append((node.name, arch, sorted(hf), os.path.basename(path)))
+    return sorted(out)
+
+
 def runtime_archs(tree):
     """GGUF architecture names the runtime can build a model for: named in LLM_ARCH_NAMES and
     given a class in llama_model_mapping (a name alone, as upstream has for gptj, loads nothing)."""
@@ -420,6 +459,10 @@ def main():
             print(f"{HRX} is checked out at {head[:9]}, the pin is {pin(HRX)[:9] or 'unset'}: "
                   "run git submodule update --init before regenerating")
             return 1
+        for cname, arch, hf, fname in unnamed_converters(tree or os.path.join(ROOT, HRX)):
+            print(f"note: conversion/{fname} registers {', '.join(hf)} as gguf {arch}, which MODEL_ARCH_NAMES in "
+                  f"gguf-py/gguf/constants.py cannot name: the converter would raise KeyError, so the registry "
+                  f"leaves the class out (engine#3817)")
         old = open(a.out).read() if os.path.exists(a.out) else ""
         if old != text:
             print(f"{a.out} is stale: run tools/registry_build.py")

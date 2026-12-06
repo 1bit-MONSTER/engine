@@ -2045,7 +2045,23 @@ std::string ensure_community_card(const Options& o, const loom::CommunityEntry& 
         }
         const std::string tmp = dir + ".tmp-" + std::to_string(::getpid());
         fs::remove_all(tmp, ec);
-        const std::vector<std::string> argv = loom::community_fetch_argv(default_loom_fetch(o), e, tmp, origin.string());
+        std::vector<std::string> argv = loom::community_fetch_argv(default_loom_fetch(o), e, tmp, origin.string());
+        // a default HF cache this user cannot write to (root-owned ~/.cache/huggingface) would kill loom-fetch with
+        // PermissionError: give the child a writable HF_HOME under the cards directory instead (only when HF_HOME is unset)
+        // (and, when the user's login token sits in that default, HF_TOKEN_PATH pointing at it, so the fetch keeps it)
+        if (const auto env = loom::community_fetch_env(std::getenv("HF_HOME"), std::getenv("HF_HUB_CACHE"),
+                                                       std::getenv("HF_TOKEN_PATH"), std::getenv("XDG_CACHE_HOME"),
+                                                       std::getenv("HOME"), loom_cards_dir(o));
+            !env.empty()) {
+            const std::string hf = env[0].substr(std::string("HF_HOME=").size());
+            fs::create_directories(hf, ec);
+            fs::permissions(hf, fs::perms::owner_all, fs::perm_options::replace, ec);  // 0700: a cache of this user's
+            std::fprintf(stderr, "1bit serve: loom route %s: the default Hugging Face cache is not writable by this user: "
+                                 "loom-fetch uses HF_HOME=%s%s (set HF_HOME to choose another)\n", tag.c_str(), hf.c_str(),
+                         env.size() > 1 ? ", with the login token from the default cache (HF_TOKEN_PATH)" : "");
+            argv.insert(argv.begin(), "env");
+            argv.insert(argv.begin() + 1, env.begin(), env.end());
+        }
         std::fprintf(stderr, "1bit serve: loom route %s: first use, fetching the card: %s\n", tag.c_str(), command_text(argv).c_str());
         if (const int rc = run_program(argv, false); rc != 0) {
             fs::remove_all(tmp, ec);

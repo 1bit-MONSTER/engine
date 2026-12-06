@@ -1040,6 +1040,48 @@ int main() {
                   links.size() == 1 && links[0].second == fs::absolute(model).string() &&
                       links[0].first == ((dir / "o") / g.entries[0].ck_file).lexically_normal().string());
         }
+        {   // a default HF cache this user cannot write to gets loom-fetch a writable HF_HOME under the cards dir
+            const fs::path h = dir / "hfhome";
+            const std::string cards = (dir / "cards").string(), fallback = cards + "/community/.hf-home";
+            fs::create_directories(h / ".cache" / "huggingface" / "hub");
+            check("a writable default cache: loom-fetch's environment is left alone",
+                  loom::community_hf_home(nullptr, nullptr, h.c_str(), cards).empty());
+            check("no cache yet, under a writable parent: left alone too",
+                  loom::community_hf_home(nullptr, (h / "fresh").c_str(), h.c_str(), cards).empty());
+            check("an HF_HOME the user set is always kept",
+                  loom::community_hf_home("/nowhere", nullptr, h.c_str(), cards).empty());
+            if (::geteuid() != 0) {  // root writes anywhere: the permission cases cannot be staged as root
+                fs::permissions(h / ".cache" / "huggingface" / "hub", fs::perms::owner_read | fs::perms::owner_exec);
+                check("a hub/ the user cannot write (left by a root run): HF_HOME under the cards dir",
+                      loom::community_hf_home(nullptr, nullptr, h.c_str(), cards) == fallback);
+                check("the same through XDG_CACHE_HOME",
+                      loom::community_hf_home("", (h / ".cache").c_str(), "/elsewhere", cards) == fallback);
+                // engine#3903 review: these hold only while the default is NOT writable, so they can fail
+                check("an HF_HOME the user set is kept even when the default cache is not writable",
+                      loom::community_hf_home("/mine", nullptr, h.c_str(), cards).empty() &&
+                      loom::community_fetch_env("/mine", nullptr, nullptr, nullptr, h.c_str(), cards).empty());
+                check("an HF_HUB_CACHE the user set is kept the same way",
+                      loom::community_fetch_env(nullptr, "/mine/hub", nullptr, nullptr, h.c_str(), cards).empty());
+                const auto plain = loom::community_fetch_env(nullptr, nullptr, nullptr, nullptr, h.c_str(), cards);
+                check("no login token in the default: the fallback HF_HOME only",
+                      plain == std::vector<std::string>{"HF_HOME=" + fallback});
+                const std::string tok = (h / ".cache" / "huggingface" / "token").string();
+                std::ofstream(tok) << "hf_test\n";
+                const auto withtok = loom::community_fetch_env(nullptr, nullptr, nullptr, nullptr, h.c_str(), cards);
+                check("the user's login token in the default: HF_TOKEN_PATH points at it (nothing copied)",
+                      withtok == std::vector<std::string>{"HF_HOME=" + fallback, "HF_TOKEN_PATH=" + tok} &&
+                      !fs::exists(fs::path(fallback) / "token"));
+                check("an HF_TOKEN_PATH the user set is left to them",
+                      loom::community_fetch_env(nullptr, nullptr, "/my/token", nullptr, h.c_str(), cards) ==
+                          std::vector<std::string>{"HF_HOME=" + fallback});
+                fs::remove(tok);
+                fs::permissions(h / ".cache" / "huggingface" / "hub", fs::perms::owner_all);
+                fs::permissions(h / ".cache", fs::perms::owner_read | fs::perms::owner_exec);
+                check("no cache, under a parent the user cannot write: HF_HOME under the cards dir",
+                      loom::community_hf_home(nullptr, (h / ".cache" / "sub").c_str(), nullptr, cards) == fallback);
+                fs::permissions(h / ".cache", fs::perms::owner_all);
+            }
+        }
         loom::LoomCommunity bad;
         check("an entry without its lock is refused",
               !bad.parse(R"({"entries": [{"id": "a/b", "revision": "x", "preset": "chat", "gate": {}, "checkpoint": {"file": "f", "sha256": "0", "size": 1}, "lock": []}]})", err));

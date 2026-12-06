@@ -66,6 +66,13 @@ loom-fetch huggingface:1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom:chat --m
   --output ~/.cache/1bit/loom-cards/Qwen2.5-Coder-7B-Instruct-GGUF-loom
 ```
 
+loom-fetch caches under `HF_HOME`. When neither `HF_HOME` nor `HF_HUB_CACHE` is set and the default cache
+(`$XDG_CACHE_HOME/huggingface`, else `~/.cache/huggingface`, or its `hub/`) is not writable by the user, as with one left
+root-owned by a `sudo` run, serve says so in one line and gives loom-fetch `HF_HOME=<cards>/community/.hf-home`
+(mode 0700) instead. If the user's login token is in that default cache (`hf auth login`) and `HF_TOKEN_PATH` is unset,
+serve also passes `HF_TOKEN_PATH=<default cache>/token`, so the fetch keeps the login; the token is not copied. An
+`HF_HOME`, `HF_HUB_CACHE` or `HF_TOKEN_PATH` the user set is always kept.
+
 `tools/loom_cards.py --check` (CI) refuses an entry whose `gguf_sha256` + `gguf_size` is not a file
 `models/pins.json` pins, and `loom_route_test` checks the compiled-in table parses with every entry pinned and gated.
 

@@ -194,7 +194,7 @@
    "args": [
     "--pool_backing=fixed"
    ],
-   "gate": "https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7439938767 (loom-benchmark gates, LEVEL=quick, vs llama.cpp ROCm b12853: consistency, spec, golden, compare, vision 6/6, agent, agent_think_off, sampling all PASS; 262,066 of 262,144 context tokens admitted); card huggingface.co/1bit-MONSTER/qwen3.5-9b-loom @ 485a89df (with its mmproj F16 and DFlash drafter) for unsloth/Qwen3.5-9B-GGUF@3885219b"
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3158#issuecomment-7448524743 (hrx-loom 0.3.0: prompt ids MATCH thinking off + on; accuracy = fallback under the near-tie rule, 8/8 each, 0 counted; via serve prefill 150 -> 738 (short) / 1,143 -> 1,716 (2K), decode 35.8 -> 70.9 / 34.8 -> 67.6 tok/s (DFlash drafter)); card huggingface.co/1bit-MONSTER/qwen3.5-9b-loom @ 485a89df (with its mmproj F16 and DFlash drafter) for unsloth/Qwen3.5-9B-GGUF@3885219b (ours: loom-skills port, port gate engine#3741 issuecomment-7439938767)"
   },
   {
    "id": "bartowski-qwen2.5-0.5b-instruct",

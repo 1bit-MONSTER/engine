@@ -84,14 +84,29 @@ mkdir -p "$b/python"; elf "$b/python/pyxrt.cpython-314-x86_64-linux-gnu.so" 62; 
 run B
 has "$w/B.out" "FAIL NPU kernel set 4096x1x1x1 is not in config/npu-catalogue-sets.json" &&
     ok "a set no catalogue entry can load is refused" || { no "an unknown set geometry passed"; cat "$w/B.out"; }
-# engine#3905: the two dx4k6 sets the catalogue cannot map yet are WAIVED BY NAME (owner call for v2026.50); the
+# engine#3468: the two dx4k6 sets the catalogue cannot map yet are WAIVED BY NAME (owner call for v2026.50); the
 # waiver must be exact, must say which issue lifts it, and must not turn the summary line into a lie.
 ! has "$w/B.out" "waived (engine#3468)" && ok "B's other unmapped set is not waived: the list is exact" ||
     { no "4096x1x1x1 was waived - the waiver list is not exact"; grep waived "$w/B.out"; }
+# the contradiction the review caught: `n - waived` counted a FAILing set as named, so the summary read
+# "ok ... 2 the catalogue names and 0 waived by name" directly under a FAIL for the very set it counted.
+! has "$w/B.out" "ok   NPU kernel sets" && ok "no ok summary line on a package whose set FAILed (the contradiction)" ||
+    { no "the summary printed ok beside a FAIL: n - waived counts a failing set as named"; grep -A1 "FAIL NPU kernel set" "$w/B.out"; }
 grep -q "bin/stray.so is an ELF for machine 1" "$w/B.out" && ! grep -q "layer1.elf is an ELF for machine" "$w/B.out" &&
     ok "an AIE ELF outside a set still fails the host-ELF row, the set kernels do not" || { no "host-ELF row on B"; grep "ELF" "$w/B.out"; }
 has "$w/B.out" "FAIL the packed 1bit names a private source file (1 strings)" &&
     ok "a whole private file name (zq_secret.cpp) in the 1bit still fails" || { no "zq_secret.cpp was not caught"; grep -i "private" "$w/B.out"; }
+
+# C3: a waived set beside a set nobody waived - the run must fail AND stay silent about "ok"
+c3=$w/C3; mkdir -p "$c3"; mkset "$c3" 1024x3072x16x8; mkset "$c3" 2048x6144x16x8-dx4k6; mkset "$c3" 4096x1x1x1
+printf 'a public message\n' > "$c3/1bit"
+mkdir -p "$c3/python"; elf "$c3/python/pyxrt.cpython-314-x86_64-linux-gnu.so" 62
+run C3
+has "$w/C3.out" "ok   NPU kernel set 2048x6144x16x8-dx4k6 is not in config/npu-catalogue-sets.json: waived (engine#3468)" &&
+    has "$w/C3.out" "FAIL NPU kernel set 4096x1x1x1 is not in config/npu-catalogue-sets.json" &&
+    ! has "$w/C3.out" "ok   NPU kernel sets" &&
+    ok "a waived set does not excuse a stranger: the stranger FAILs and the summary stays silent" ||
+    { no "a mixed package either excused the stranger or printed ok over its FAIL"; grep "NPU kernel" "$w/C3.out"; }
 
 # C2: v2026.50's tarball - the two dx4k6 sets the catalogue cannot name yet, waived by name, beside a mapped set
 c2=$w/C2; mkdir -p "$c2"; mkset "$c2" 1024x3072x16x8; mkset "$c2" 2048x6144x16x8-dx4k6; mkset "$c2" 2560x9728x32x8-dx4k6

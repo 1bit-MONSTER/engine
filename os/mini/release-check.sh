@@ -1794,9 +1794,12 @@ lemonade_port_verdict() {
             chain = $2
             nr[chain] = nr[chain] + 1
             rules[chain, nr[chain]] = $0
-            for (i = 3; i <= NF; i++) {
-                if ($i != "-j" && $i != "--jump" && $i != "-g" && $i != "--goto") continue
-                tgt = $(i + 1)
+            # (a quoted argument, the --comment text, is blanked first: its words are not options)
+            pe = $0; gsub(/"[^"]*"/, "\"\"", pe); npe = split(pe, ge, " ")
+            for (i = 3; i <= npe; i++) {
+                if (ge[i] == "--comment") { i++; continue }
+                if (ge[i] != "-j" && ge[i] != "--jump" && ge[i] != "-g" && ge[i] != "--goto") continue
+                tgt = ge[i + 1]
                 if (tgt == "" || (tgt in terminal)) continue
                 if ((chain SUBSEP tgt) in seen) continue
                 seen[chain SUBSEP tgt] = 1
@@ -1829,14 +1832,20 @@ lemonade_port_verdict() {
                 c = bfsq[ci]
                 for (r = 1; r <= nr[c]; r++) {
                     line = rules[c, r]
-                    split(line, f, " ")
-                    src = ""; neg = 0; ports = ""; jump = ""; neg_i_t = 0; ct_ok_t = 1; ct_neg_t = 0; ct = ""; proto = ""; proto_neg = 0
-                    for (i = 3; i < length(f); i++) {
+                    # engine#3913 review: a quoted argument (iptables -S quotes a --comment with spaces) is blanked before
+                    # the options are read, and --comment skips its argument either way: comment text such as
+                    # "-p udp" is not an option
+                    pl = line; gsub(/"[^"]*"/, "\"\"", pl)
+                    nf = split(pl, f, " ")
+                    src = ""; neg = 0; ports = ""; ports_neg = 0; jump = ""; neg_i_t = 0; ct_ok_t = 1; ct_neg_t = 0; ct = ""; proto = ""; proto_neg = 0
+                    for (i = 3; i <= nf; i++) {
+                        if (f[i] == "--comment") { i++; continue }
                         if (f[i] == "!") {
                             if (f[i + 1] == "-s" || f[i + 1] == "--source") { neg = 1; i++ }
                             else if (f[i + 1] == "-i" || f[i + 1] == "--in-interface") { neg_i_t = 2; i++ }
                             else if (f[i + 1] == "--ctstate" || f[i + 1] == "--state") { ct_neg_t = 1; i++ }
                             else if (f[i + 1] == "-p" || f[i + 1] == "--protocol") { proto_neg = 1; proto = f[i + 2]; i = i + 2 }
+                            else if (f[i + 1] == "--dport" || f[i + 1] == "--dports" || f[i + 1] == "--destination-port") { ports_neg = 1; ports = f[i + 2]; i = i + 2 }
                             continue
                         }
                         if (f[i] == "-p" || f[i] == "--protocol") {
@@ -1851,7 +1860,10 @@ lemonade_port_verdict() {
                             i++; continue
                         }
                         if (f[i] == "-s" || f[i] == "--source") { if (f[i + 1] == "!") neg = 1; else src = f[i + 1]; i++; continue }
-                        if (f[i] == "--dport" || f[i] == "--dports" || f[i] == "--destination-port") { ports = f[i + 1]; i++; continue }
+                        if (f[i] == "--dport" || f[i] == "--dports" || f[i] == "--destination-port") {
+                            if (f[i + 1] == "!") { ports_neg = 1; ports = f[i + 2]; i = i + 2 } else { ports = f[i + 1]; i++ }
+                            continue
+                        }
                         if (f[i] == "-j" || f[i] == "--jump") { jump = f[i + 1]; i++; continue }
                     }
                     if (jump != "ACCEPT") continue
@@ -1868,6 +1880,9 @@ lemonade_port_verdict() {
                     ntok = split(ports, tok, ",")
                     hit = 0
                     for (k = 1; k <= ntok; k++) { if (covers(tok[k])) hit = 1 }
+                    # engine#3913 review: a negated port match (! --dport 22, -m multiport ! --dports 22,80) is every port
+                    # but those, so it covers 13305 unless 13305 is among them
+                    if (ports_neg) { hit = !hit; ports = "! " ports }
                     if (!hit) continue
                     found = found + 1
                     if (ports != "13305") {
@@ -2226,6 +2241,16 @@ check FAIL "$(lemonade_port_verdict '-P INPUT DROP
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT ! -p udp -j ACCEPT')")"                       # not-udp includes tcp
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p all -j ACCEPT')")"                         # -p all is no restriction
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p 6 -m tcp --dport 13305 -j ACCEPT')")"      # tcp by number, any source
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p ! udp -j ACCEPT')")"                       # old spelling of not-udp
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p ! tcp -j ACCEPT')")"                       # old spelling of not-tcp
+    # engine#3913 review: comment text is not an option, and a negated port match is every other port
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m comment --comment "allow -p udp only" -j ACCEPT')")"   # quoted comment naming -p udp
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m comment --comment -p -j ACCEPT')")"   # unquoted one-word comment
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m tcp ! --dport 22 -j ACCEPT')")"      # every tcp port but 22
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m multiport ! --dports 22,80 -j ACCEPT')")"   # every port but 22,80
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m tcp --dport ! 22 -j ACCEPT')")"      # old spelling
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m multiport ! --dports 13305,22 -j ACCEPT')")"   # 13305 is among the excluded
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp ! --dport 22 -j ACCEPT')")"   # every port but 22, private source
     # chained: INPUT jumps to a user chain that accepts everything
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-N allow_all' '-A INPUT -j allow_all' '-A allow_all -j ACCEPT')")"
     # engine#3836: a rule carries 13305 without naming it in --dport 13305. Each of these reported PASS before.

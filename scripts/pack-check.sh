@@ -76,16 +76,26 @@ gen_text() {
 build_path_strings() {  # build_path_strings <unpacked tree>  -> one FAIL line per offending file, rc 1
     local t=$1 f n pats rc=0 elfs=0 text=0
     [ -d "$t" ] || { printf 'FAIL no such tree: %s\n' "${t:-<empty>}"; return 1; }
-    pats=$(printf '%s\n' /home/ "${SRC:-/nonexistent-build-src}" "${W:-/nonexistent-build-w}" \
+    local wheel
+    # /tmp/tmp. is mktemp's default name: the staging trees package-linux.sh and stage-loom-tools.sh build in. (Not all of
+    # /tmp/: the runtime's own lock and log names, /tmp/1bit-npu-device.lock, /tmp/aql_profile_log.txt, live there.)
+    pats=$(printf '%s\n' /home/ /tmp/tmp. "${SRC:-/nonexistent-build-src}" "${W:-/nonexistent-build-w}" \
                          "${BUILD:-/nonexistent-build-build}")
+    # loom/python/ is the Loom tools' pinned PyPI wheels, unpacked byte for byte (scripts/stage-loom-tools.sh refuses a
+    # wheel that is not its sha256): hf_xet's Rust extension carries ITS builder's panic locations (/home/runner/work/...,
+    # 308 strings, GitHub's hosted runner, not this machine), which no packer may edit. There, and only there, the
+    # strings under /home/runner/ are allowed; every other pattern (another /home/, /tmp/tmp., this build's trees) fails.
+    unrunner() { if [ "$wheel" = 1 ]; then sed 's#/home/runner/##g'; else cat; fi; }
     while IFS= read -r -d '' f; do
+        wheel=0
+        case $f in */loom/python/*) wheel=1 ;; esac
         if pack_is_elf "$f"; then
             elfs=$((elfs + 1))
-            n=$(strings -a "$f" | grep -o -F -f <(printf '%s\n' "$pats") | wc -l || true)
+            n=$(strings -a "$f" | unrunner | grep -o -F -f <(printf '%s\n' "$pats") | wc -l || true)
         elif gen_text "$f"; then
             # text, so grep reads it directly: `strings` would add nothing and costs a pipe per file
             text=$((text + 1))
-            n=$(grep -o -F -f <(printf '%s\n' "$pats") "$f" 2> /dev/null | wc -l || true)
+            n=$(unrunner < "$f" | grep -o -F -f <(printf '%s\n' "$pats") 2> /dev/null | wc -l || true)
         else
             continue
         fi
@@ -93,15 +103,15 @@ build_path_strings() {  # build_path_strings <unpacked tree>  -> one FAIL line p
             # the sample shows the PATH for a text file and the matching run for a binary: on a .s the pattern match alone
             # reads "/home/ /home/", which names nothing and looks like a bug in the guard rather than in the artifact
             if pack_is_elf "$f"; then
-                sample=$(strings -a "$f" 2> /dev/null | grep -o -F -f <(printf '%s\n' "$pats") | head -2 | tr '\n' ' ')
+                sample=$(strings -a "$f" 2> /dev/null | unrunner | grep -o -F -f <(printf '%s\n' "$pats") | head -2 | tr '\n' ' ')
             else
-                sample=$(grep -m2 -F -f <(printf '%s\n' "$pats") "$f" 2> /dev/null | sed 's/^[[:space:]]*//' | cut -c1-110 | tr '\n' ' ')
+                sample=$(unrunner < "$f" | grep -m2 -F -f <(printf '%s\n' "$pats") 2> /dev/null | sed 's/^[[:space:]]*//' | cut -c1-110 | tr '\n' ' ')
             fi
             printf 'FAIL %s names a build-machine path (%s occurrences): %s\n' "$(basename "$f")" "$n" "$sample"
             rc=1
         }
     done < <(find "$t" -type f -print0)
-    [ "$rc" = 0 ] && echo "ok   no packed ELF or generated text file names a build-machine path (${elfs} ELF, ${text} generated text; /home/, the source tree, the workdir, the build tree)"
+    [ "$rc" = 0 ] && echo "ok   no packed ELF or generated text file names a build-machine path (${elfs} ELF, ${text} generated text; /home/, /tmp/tmp., the source tree, the workdir, the build tree)"
     return $rc
 }
 

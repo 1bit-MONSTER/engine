@@ -1755,13 +1755,17 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 // unchanged. A model whose file size matches no entry is never read (the size is compared before any hash).
 
 std::string default_loom_serve(const Options& o) {
-    // the payload's own loom-serve beside this binary (engine#3528): <exe dir>/../loom/loom-serve
+    // the package's own loom-serve beside this binary: <exe dir>/loom/loom-serve (the release tarball and the
+    // .deb/.rpm/pacman packages, scripts/stage-loom-tools.sh), else <exe dir>/../loom/loom-serve (the 1bit OS payload,
+    // engine#3528). default_loom_fetch takes the loom-fetch beside whichever is found.
     std::string beside;
     std::error_code ec;
     const fs::path self = fs::read_symlink("/proc/self/exe", ec);
     if (!ec && !self.empty()) {
-        const fs::path p = self.parent_path().parent_path() / "loom" / "loom-serve";
-        if (fs::is_regular_file(p, ec)) beside = p.string();
+        for (const fs::path& p : {self.parent_path() / "loom" / "loom-serve",
+                                  self.parent_path().parent_path() / "loom" / "loom-serve"}) {
+            if (fs::is_regular_file(p, ec)) { beside = p.string(); break; }
+        }
     }
     return loom::default_loom_serve_path(o.loom_serve, std::getenv("ONEBIT_LOOM_SERVE"), beside);
 }

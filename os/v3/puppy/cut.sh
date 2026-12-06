@@ -150,6 +150,14 @@ case "$plem" in *"${lpin:0:8}"*) ;; *) die "the payload's lemond is $plem, the t
 sh "$here/stage-loom.sh" "$P" ${LOOM_WHEEL:+--wheel "$LOOM_WHEEL"} ${LOOM_CARDS_FROM:+--cards-from "$LOOM_CARDS_FROM"} \
     2> "$logs/stage-loom.log" || { cat "$logs/stage-loom.log"; die "stage-loom.sh failed"; }
 say "  $(tail -1 "$logs/stage-loom.log")"
+# The engine package carries the whole Loom tool set as 1bit/loom (loom-serve, loom-fetch and its pinned Python stack,
+# scripts/stage-loom-tools.sh). The appliance keeps ONE copy, at loom/ beside loom-cards/ where 10lemonade and
+# 92onboard-loom point ONEBIT_LOOM_SERVE, so loom-fetch sits next to that loom-serve; both stagers read the same
+# config/loom.config pin, and the two loom-serve files must be the same bytes.
+[ -x "$P/1bit/loom/loom-fetch" ] || die "the engine package has no loom/loom-fetch (scripts/stage-loom-tools.sh)"
+cmp -s "$P/1bit/loom/loom-serve" "$P/loom/loom-serve" || die "the engine package's loom-serve is not the pinned one stage-loom.sh staged"
+rm -rf "$P/loom" && mv "$P/1bit/loom" "$P/loom" || die "cannot move the engine package's loom/ into the payload"
+say "  loom/: loom-serve + loom-fetch ($(du -sh "$P/loom" | cut -f1))"
 # The RUNPATH gate covers the WHOLE payload, so it runs after every step that adds binaries, the Loom ones included.
 # (#3377 staged them after this check: a future hrx-loom wheel or source build with a build-tree RUNPATH would ship.)
 bad=$(find "$P" -type f -exec sh -c 'readelf -d "$1" 2>/dev/null | grep -E "R(UN)?PATH" | grep -v "\[\$ORIGIN\]"' _ {} \; | wc -l)

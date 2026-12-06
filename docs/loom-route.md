@@ -48,8 +48,13 @@ The shipped table holds only models that passed the gate below (each entry's `ga
 | `unsloth-qwen3.5-0.8b` | [loom-draft/unsloth-Qwen3.5-0.8B-loom](https://huggingface.co/loom-draft/unsloth-Qwen3.5-0.8B-loom) @ `cdf4d8f1` | engine#3840 batch 1 (community card) |
 | `loom-fun-qwen4-35b-a3b-ud-q4_k_xl` | [loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom](https://huggingface.co/loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom) @ `facdd82c` | engine#3840 (community card; agent/vision reference = the GGUF's own chat template; confident-token top-1 99.04 % vs F32) |
 
-An entry takes effect only where its card is installed (below) and `loom-serve` is available (hrx-loom; on PATH,
-or `--loom-serve PATH` / `ONEBIT_LOOM_SERVE`); without the card the entry is skipped, with one line naming why, and
+An entry takes effect only where its card is installed (below) and `loom-serve` is available. Every engine package
+ships it: the release tarball and the .deb/.rpm/pacman packages carry `loom/` beside `1bit` (`loom-serve` with its two
+libraries, and `loom-fetch` with its pinned Python stack in `loom/python/`, run on the system `python3` >= 3.12 with
+no system Python package; `scripts/stage-loom-tools.sh`, pins in `config/loom.config` and `config/loom-tools.config`),
+and 1bit OS carries the same set at `/opt/1bit-package/loom`. serve takes `--loom-serve PATH` / `ONEBIT_LOOM_SERVE`,
+else `<dir of 1bit>/loom/loom-serve`, else `<dir of 1bit>/../loom/loom-serve`, else PATH, and the `loom-fetch`
+beside that `loom-serve` unless `ONEBIT_LOOM_FETCH` names one. Without the card the entry is skipped, with one line naming why, and
 the model keeps the llama.cpp route. Exception (engine#3877): when the card is not installed under `<cards>/<card>`
 and it is a community package whose registry entry passed the gate for this route (`gate-pass`, `gate.route` = the
 route id, the route's checkpoint bytes, an unflagged licence; "Community packages" below), serve installs it on first

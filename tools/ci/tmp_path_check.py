@@ -70,7 +70,9 @@ SELF = "tools/ci/tmp_path_check.py"
 # reason SELF is -- one line a reader can check, counted in the run so a second such file cannot appear
 # unnoticed. (engine#2667: the addition of that classifier failed this check on the tree-wide scan, which is
 # the check doing its job, not an obstacle.)
-RECOGNISERS = ("tools/check-installed-rpath.py",)
+# scripts/pack-check.sh is the same kind: build_path_strings refuses a packed file that names a mktemp staging tree
+# (/tmp/tmp.*), so the pattern is the check's input; it writes nothing under /tmp.
+RECOGNISERS = ("tools/check-installed-rpath.py", "scripts/pack-check.sh")
 
 # Test files are excluded: a test that writes to a temp dir it created is not the defect, and the fixtures would
 # otherwise have to be baselined too.

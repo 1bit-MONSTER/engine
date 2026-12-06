@@ -201,6 +201,18 @@ if [ -f "$stage/hrx/llama/bin/llama-server" ]; then
     echo "  hrx/llama/bin: + the HSA runtime set ($rt files: the runtime, its aqlprofile agent, the profiling shim and rocm_sysdeps; $n_origin RUNPATH(s) set to \$ORIGIN)"
 fi
 
+# The Loom tools beside 1bit (owner 2026-12-06: "we should have all the loom tools for it to work installed along side"):
+# loom/loom-serve (+ its two libraries) from the hrx-loom wheel config/loom.config pins, and loom/loom-fetch, hrx-loom's
+# fetcher on the system python3 with its `hf` extra from the wheels config/loom-tools.config pins (loom/python/, no system
+# Python package used). Without them every route in config/loom-routes.json took the llama.cpp route on a packaged
+# install (route smoke, 6 Dec). Staged after the ELF passes above: these are the wheels' files, byte for byte, as the
+# pins name them (loom-serve is checked against loom_serve_sha256), and stage-loom-tools.sh fails the package unless
+# `env -i loom-serve --version` and `env -i loom-fetch --version` run. ONEBIT_LOOM_WHEELS=<dir> supplies the wheels
+# without a download.
+sh "$src/scripts/stage-loom-tools.sh" "$stage/loom" || { echo "the Loom tools could not be staged (scripts/stage-loom-tools.sh)" >&2; exit 1; }
+for t in loom-serve loom-fetch; do [ -x "$stage/loom/$t" ] || { echo "no loom/$t in the package" >&2; exit 1; }; done
+echo "  loom: loom-serve + loom-fetch ($(find "$stage/loom" -type f | wc -l) files, $(du -sh "$stage/loom" | cut -f1))"
+
 cp "$src/LICENSE" "$src/NOTICE" "$src/LICENSE-BINARY" "$src/NOTICE-BINARY" "$stage/"
 # the Loom route table the binary compiles in (CMakeLists.txt reads the same file), so the release check can test every
 # route on the image: its card is there, and its model plans loom-serve (engine#3618)
@@ -215,7 +227,9 @@ fi
 cat > "$stage/README.txt" <<EOF
 1bit engine $ver for Linux x86_64 (Strix Halo / Ryzen AI): https://1bit.gg/
 
-  ./1bit serve -m model.gguf --port 8000      (--device auto: HRX0, else the CPU)
+  ./1bit serve -m model.gguf --port 8000      (--device auto: HRX0, else the CPU; a model with a Loom route
+                                               runs on loom/loom-serve, its card fetched on first use by
+                                               loom/loom-fetch, which needs python3 >= 3.12)
 $( [ -d "$stage/npu/kernels" ] && printf '  ./1bit serve -m <Qwen3 NPU model dir> --port 8000   (the 1bit NPU engine, XDNA 2 NPU)\n  ./1bit serve -m model.gguf --device npu --port 8000  (a GGUF repacked for the NPU: needs python3\n                                                       with numpy and gguf, and the Q4NX converter\n                                                       in ONEBIT_Q4NX_CONVERTER or ~/np-model-generic)\n' )
 
 Ubuntu 26.04 with the Lemonade PPA's lemond: sudo ./install-lemonade-ppa.sh

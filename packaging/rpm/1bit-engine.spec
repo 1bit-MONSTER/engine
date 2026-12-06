@@ -47,6 +47,8 @@ License:        Apache-2.0 AND LicenseRef-1bit-Binary-License
 URL:            https://1bit.gg/
 BuildArch:      x86_64
 Source0:        %{name}-%{version}.tar.gz
+# loom/loom-fetch (the Loom route's first-use card fetch) runs on the system python3 with its own pinned packages
+Recommends:     python3 >= 3.12
 
 %description
 The 1bit engine binary, its HRX llama.cpp build with the ggml-hrx backend and the HSA runtime library

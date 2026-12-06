@@ -73,7 +73,11 @@ ancestor of the release.
   Every hardware row for v2026.50 is measured on the image cut from main.
 - Known issues that ship with it: [KNOWN-ISSUES.md](../KNOWN-ISSUES.md), including engine#3773, #3755, #3875 and #3879. The distro packages fetch a gated community route's card on first use
   ([#3897](https://github.com/1bit-MONSTER/engine/pull/3897), engine#3877), so the 10 new community routes work there too
-  (with network access on first use; `--no-fetch` or `HF_HUB_OFFLINE=1` keeps the llama.cpp route).
+  (with network access on first use; `--no-fetch` or `HF_HUB_OFFLINE=1` keeps the llama.cpp route). Every package
+  ships the Loom tools for that as `loom/` beside `1bit`: `loom-serve` (hrx-loom 0.3.0, `config/loom.config`) and
+  `loom-fetch` with its pinned Python stack (`hrx-loom[hf]==0.3.0`, 16 wheels sha256-pinned in
+  `config/loom-tools.config`). `loom-fetch` needs the system `python3` >= 3.12 (1bit OS has 3.14; the distro packages
+  recommend it); without one, Loom routes whose card is not installed stay on the llama.cpp route.
 
 ## v2026.49-rc1 (24 Nov 2026) — a test build: Inkling-2-Mini on the Loom route
 
@@ -440,7 +444,7 @@ rehearsal at `v7.3` and linux-next `next-20261022` (`#525`).
 | `lemonade-onebit-<tag>-linux-x86_64.tar.zst` | Lemonade (`lemond`, `lemonade`, its web app) from our fork with the onebit recipe, and the engine in `1bit/`: `1bit` and every backend it ships: **HRX** (and the CPU, from the same llama-server) and the NPU engine's runtime. DwarfStar is out of the tree since 2026-11-02 (HIP kernels only, owner decision 2026-11-01); no Vulkan or ROCm llama.cpp since RFC #213 stage 3 |
 | `1bit-os-puppy.img.xz`, `SHA256SUMS` | **1bit OS image: [Hugging Face](https://huggingface.co/1bit-MONSTER/1bit-OS), not a GitHub release asset** — `1bit-os-puppy.img.xz` (about 2.2 GB compressed, 9,128,902,656 B written) with its `SHA256SUMS`, because a GitHub release asset is capped at 2 GiB. This GitHub release carries the notes, `changes.json` and the asset `SHA256SUMS`, and links there for the image; the Hugging Face repository is private until v2026.44 is published. 1bit OS is a Lemonade appliance with the engine inside as a bootable USB image ([os/README.md](../os/README.md)); the recipe builds a disk image containing an ESP plus the frugal-install files, so there is no standalone `.efi` for it. The `.efi`/`.img.zst` names belong to the earlier BusyBox `os/mini` candidates (c18-c20, see the gated-candidate table above), which is the CI/VM target now, not 1bit OS |
 | `changes.json`, `SHA256SUMS` | what moved upstream since the last release, as data; checksums |
-| `1bit-engine_<version>_amd64.deb` | **the engine on its own, as a native package**: `1bit`, its HRX llama.cpp build, the sealed NPU kernel sets, the HSA runtime it dlopens, and `lemonade-hrx`, the shim a stock Lemonade starts. Debian and Ubuntu (`apt-get install ./…deb`) |
+| `1bit-engine_<version>_amd64.deb` | **the engine on its own, as a native package**: `1bit`, its HRX llama.cpp build, the sealed NPU kernel sets, the HSA runtime it dlopens, the Loom tools in `loom/` (`loom-serve`, and `loom-fetch`, which runs on the system `python3` >= 3.12), and `lemonade-hrx`, the shim a stock Lemonade starts. Debian and Ubuntu (`apt-get install ./…deb`) |
 | `1bit-engine-<version>-1.x86_64.rpm` | the same payload for Fedora and openSUSE Tumbleweed (`dnf install ./…rpm`, `zypper install ./…rpm`) |
 | `1bit-engine-<version>-1-x86_64.pkg.tar.zst` | the same payload for Arch Linux (`pacman -U ./…pkg.tar.zst`), from `packaging/arch/PKGBUILD` |
 | `1bit-engine-<version>-linux-x86_64.tar.zst` | the same payload for every other distribution, unpacked at `/opt/1bit/engine` |

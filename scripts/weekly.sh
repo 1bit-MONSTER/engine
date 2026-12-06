@@ -366,7 +366,7 @@ package_checks() {  # package_checks <linux tarball>
             -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cu' -o -name '*.py' -o -name '*.cmake' \
             -o -name '*.mlir' -o -name '*.mlirbc' \) -not -path '*/scripts/repack_gguf.py' \
             -not -path '*/scripts/check_repack_config.py' -not -path '*/tools/gguf_to_q4nx.py' \
-            | tee >(cat >&2) | wc -l)
+            -not -path '*/loom/python/*' | tee >(cat >&2) | wc -l)
     [ "$n" = 0 ] || { echo "FAIL source files in the tarball"; bad=1; }
     # ... and a tarball that carries the NPU kernels must carry all three, or its GGUF-on-NPU path
     # dies at the first GGUF with "repack script not found" (the bug this list exists to prevent)
@@ -376,11 +376,29 @@ package_checks() {  # package_checks <linux tarball>
         done
         if [ $bad = 0 ]; then echo "ok   GGUF-on-NPU helpers packed (3 files): the three public scripts"; fi
     fi
+    # The Loom tools beside 1bit (scripts/stage-loom-tools.sh; owner 2026-12-06 "we should have all the loom tools for it
+    # to work installed along side"): loom/python/ is the pinned public wheels' own Python (hrx-loom's fetcher and its
+    # `hf` extra), the one place .py files ship. Both tools must RUN from the unpacked tarball with an empty
+    # environment - a missing or broken one sends every Loom route to the llama.cpp route on a packaged install.
+    local lt lv
+    for lt in loom-serve loom-fetch; do
+        f=$(find "$t" -mindepth 3 -maxdepth 3 -path "*/loom/$lt" -type f | head -1)
+        if [ -z "$f" ]; then echo "FAIL no loom/$lt in $(basename "$1")"; bad=1; continue; fi
+        if lv=$(env -i PATH=/usr/bin:/bin "$f" --version 2>&1); then echo "ok   loom/$lt runs from the tarball with an empty environment: ${lv%%$'\n'*}"
+        else echo "FAIL loom/$lt --version from the tarball with an empty environment: ${lv%%$'\n'*}"; bad=1; fi
+    done
+    # ... and leave no bytecode behind: the package ships the wheels' .py files only (the launcher runs -B), so a .pyc
+    # or __pycache__ under loom/ - shipped, or written by the run just above - fails
+    n=$(find "$t" -path '*/loom/*' \( -name '*.pyc' -o -name __pycache__ \) | tee >(cat >&2) | wc -l)
+    if [ "$n" = 0 ]; then echo "ok   no bytecode under loom/ (shipped or written by running the tools)"
+    else echo "FAIL $n .pyc/__pycache__ under loom/ in $(basename "$1")"; bad=1; fi
     names=$(private_tracked_names npu-runtime gpu-kernels npu-kernels)
     if [ -z "$names" ]; then
         echo "skip file names vs the private sources: no private pin checkout under $W, nothing to compare"
     else
-        n=$(find "$t" -type f -printf '%f\n' | LC_ALL=C sort -u | LC_ALL=C comm -12 - <(echo "$names") | tee >(cat >&2) | wc -l)
+        # (loom/python/ is the pinned public wheels, sha256-checked by stage-loom-tools.sh: their __init__.py and friends
+        # are no private source's names)
+        n=$(find "$t" -type f -not -path '*/loom/python/*' -printf '%f\n' | LC_ALL=C sort -u | LC_ALL=C comm -12 - <(echo "$names") | tee >(cat >&2) | wc -l)
         [ "$n" = 0 ] || { echo "FAIL files named like the private sources in the tarball"; bad=1; }
     fi
     [ $bad = 0 ] && echo "ok   no private source in $(basename "$1")"

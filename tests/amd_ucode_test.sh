@@ -54,7 +54,49 @@ printf 'AMD licence text\n' > "$w/LICENSE"
 
 # a gzip initrd with an /init, as Puppy packs it
 mkdir -p "$w/tree"; printf '#!/bin/sh\necho the initrd init\n' > "$w/tree/init"
-( cd "$w/tree" && find . | cpio -o -H newc --quiet | gzip -9n ) > "$w/initrd.gz"
+# The CI image has no cpio (engine CI: ubuntu:26.04 + its apt list), so the archives here are written and read by a small
+# newc reader/writer of this test's own -- independent of amd-ucode.py's -- and GNU cpio is an extra cross-check where
+# the host has it. Nothing below passes because a tool is missing: a check that needs one says SKIP and names it.
+newc() {  # pack <out> <file>... (names relative to cwd) | list <archive> | get <archive> <name> <out>
+    python3 -I - "$@" << 'EOF'
+import gzip, sys
+def entries(b):
+    off = 0
+    while True:
+        if b[off:off + 6] != b"070701":
+            raise SystemExit("not a newc archive at byte %d" % off)
+        f = [int(b[off + 6 + 8 * i: off + 14 + 8 * i], 16) for i in range(13)]
+        n = b[off + 110: off + 110 + f[11] - 1].decode()
+        off += 110 + f[11]; off += -off % 4
+        d = b[off: off + f[6]]; off += f[6] + (-f[6] % 4)
+        if n == "TRAILER!!!":
+            return
+        yield n, d
+op = sys.argv[1]
+if op == "pack":
+    out = b""
+    for ino, n in enumerate(sys.argv[3:] + ["TRAILER!!!"], 1):
+        d = b"" if n == "TRAILER!!!" else open(n, "rb").read()
+        nm = n.encode() + b"\0"
+        out += ("070701" + "".join("%08X" % x for x in (ino, 0o100755 if n == "init" else 0o100644, 0, 0, 1, 0, len(d),
+                                                          0, 0, 0, 0, len(nm), 0))).encode() + nm
+        out += b"\0" * (-len(out) % 4) + d + b"\0" * (-len(d) % 4)
+    open(sys.argv[2], "wb").write(gzip.compress(out, 9, mtime=0))
+elif op == "list":
+    for n, _ in entries(open(sys.argv[2], "rb").read()):
+        print(n)
+elif op == "get":
+    b = open(sys.argv[2], "rb").read()
+    if b[:2] == b"\x1f\x8b":
+        b = gzip.decompress(b)
+    for n, d in entries(b):
+        if n == sys.argv[3]:
+            open(sys.argv[4], "wb").write(d); break
+    else:
+        raise SystemExit("no %s in the archive" % sys.argv[3])
+EOF
+}
+( cd "$w/tree" && newc pack "$w/initrd.gz" init )
 cp "$w/initrd.gz" "$w/initrd.orig.gz"
 
 python3 -I "$tool" fetch --pin "$w/pin.txt" --out "$w/fetched.bin" --file "$w/ucode.bin" > "$w/fetch.log" 2>&1 &&
@@ -77,18 +119,25 @@ python3 -I "$tool" fetch --pin "$w/pin.txt" --out "$w/x.bin" --file "$w/fetched.
 python3 -I "$tool" prepend --pin "$w/pin.txt" --ucode "$w/ucode.bin" --license "$w/LICENSE" "$w/initrd.gz" > /dev/null &&
     ok "prepend" || bad "prepend"
 [ "$(head -c 6 "$w/initrd.gz")" = 070701 ] && ok "the initrd now starts with a newc cpio" || bad "no cpio in front"
-cpio -it --quiet < "$w/initrd.gz" > "$w/list" 2> /dev/null
+newc list "$w/initrd.gz" > "$w/list" 2>&1
 grep -qx 'kernel/x86/microcode/AuthenticAMD.bin' "$w/list" && grep -qx 'kernel/x86/microcode/LICENSE.amd-ucode' "$w/list" &&
-    ok "GNU cpio finds AuthenticAMD.bin and the licence in the first archive" || { cat "$w/list"; bad "cpio listing"; }
-( mkdir -p "$w/x" && cd "$w/x" && cpio -idm --quiet < "$w/initrd.gz" 2> /dev/null )
-cmp -s "$w/x/kernel/x86/microcode/AuthenticAMD.bin" "$w/ucode.bin" && ok "the microcode in the cpio is the pinned file" ||
-    bad "the microcode in the cpio differs"
+    ok "the first archive holds AuthenticAMD.bin and the licence at the kernel's path" || { cat "$w/list"; bad "cpio listing"; }
+newc get "$w/initrd.gz" kernel/x86/microcode/AuthenticAMD.bin "$w/got.bin" > /dev/null 2>&1
+cmp -s "$w/got.bin" "$w/ucode.bin" && ok "the microcode in the cpio is the pinned file" || bad "the microcode in the cpio differs"
+if command -v cpio > /dev/null; then
+    ( mkdir -p "$w/x" && cd "$w/x" && cpio -idm --quiet < "$w/initrd.gz" 2> /dev/null )
+    cmp -s "$w/x/kernel/x86/microcode/AuthenticAMD.bin" "$w/ucode.bin" &&
+        ok "GNU cpio reads the same microcode out of the first archive" || bad "GNU cpio reads a different microcode"
+else
+    echo "SKIP GNU cpio cross-check of the archive: needs cpio (the checks above read it without it)"
+fi
 python3 -I "$tool" show "$w/initrd.gz" | grep -q 'model 0x70 stepping 0: patch 0x0b700037' &&
     ok "show names the family 1Ah model 70h patch" || bad "show"
 python3 -I "$tool" strip "$w/initrd.gz" | cmp -s - "$w/initrd.orig.gz" && ok "strip gives back the gzip initrd byte for byte" ||
     bad "strip"
-( mkdir -p "$w/y" && cd "$w/y" && python3 -I "$tool" strip "$w/initrd.gz" | zcat | cpio -idm --quiet init 2> /dev/null )
-cmp -s "$w/y/init" "$w/tree/init" && ok "/init reads back through strip | zcat | cpio (usbgate.sh, mkimage.sh)" || bad "/init"
+python3 -I "$tool" strip "$w/initrd.gz" > "$w/stripped.gz"
+newc get "$w/stripped.gz" init "$w/init.back" > /dev/null 2>&1
+cmp -s "$w/init.back" "$w/tree/init" && ok "/init reads back out of the gzip initrd behind the early cpio" || bad "/init"
 cp "$w/initrd.gz" "$w/once.gz"
 python3 -I "$tool" prepend --pin "$w/pin.txt" --ucode "$w/ucode.bin" --license "$w/LICENSE" "$w/initrd.gz" > /dev/null
 cmp -s "$w/initrd.gz" "$w/once.gz" && ok "a second prepend replaces the cpio (same bytes), never stacks" || bad "stacked"
@@ -98,9 +147,15 @@ python3 -I "$tool" prepend --pin "$w/pin.txt" --ucode "$w/ucode.bin" --license "
 python3 -I "$tool" show "$w/initrd.orig.gz" > /dev/null && bad "show found microcode in a plain initrd" ||
     ok "show says a plain initrd has no early microcode"
 # patch-init.sh --verify reads past the cpio: this /init is not Puppy's, so it must fail on the guard, not "no /init"
-bash "$root/os/v3/puppy/patch-init.sh" --verify "$w/initrd.gz" > "$w/pi.log" 2>&1
-grep -q 'rescue guard' "$w/pi.log" && ! grep -q 'carries no /init' "$w/pi.log" &&
-    ok "patch-init.sh --verify finds /init behind the early cpio" || { cat "$w/pi.log"; bad "patch-init.sh --verify"; }
+# (patch-init.sh itself extracts with cpio: the hosts that run it have it -- container-build.sh refuses to build without
+# cpio, and mkimage.sh runs on the release host, where it fails closed with "carries no /init" if cpio were missing)
+if command -v cpio > /dev/null && command -v zcat > /dev/null; then
+    bash "$root/os/v3/puppy/patch-init.sh" --verify "$w/initrd.gz" > "$w/pi.log" 2>&1
+    grep -q 'rescue guard' "$w/pi.log" && ! grep -q 'carries no /init' "$w/pi.log" &&
+        ok "patch-init.sh --verify finds /init behind the early cpio" || { cat "$w/pi.log"; bad "patch-init.sh --verify"; }
+else
+    echo "SKIP patch-init.sh --verify behind the early cpio: needs cpio and zcat, which patch-init.sh itself runs"
+fi
 
 # the real pin: every key there, and the licence the release carries is the one it names
 pin=$root/os/v3/puppy/pin.txt

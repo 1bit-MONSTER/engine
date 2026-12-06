@@ -205,7 +205,11 @@ if command -v mksquashfs > /dev/null && command -v unsquashfs > /dev/null; then
         mkdir -p "$work/$t/usr/lib/firmware/amdgpu"
         : > "$work/$t/usr/lib/firmware/amdgpu/gc_11_5_1_mes1.bin"
     done
+    # a firmware path that is a symlink: the image listing cannot tell it from a file, so --apply has to count it too
+    ln -s amdgpu/gc_11_5_1_mes1.bin "$work/l4/usr/lib/firmware/alias.bin"
     rc_is 0 "apply the fixture layer for the image case" -- sh "$src" --apply "$work/stage" "$work/l4"
+    grep -qxF 'alias.bin	(no WHENCE entry)' "$work/l4/usr/share/licenses/linux-firmware/WHENCE.uncovered" &&
+        ok "apply declares a firmware symlink" || no "apply did not declare the firmware symlink"
     mksquashfs "$work/l4" "$work/l4.sfs" -noappend -quiet > /dev/null 2>&1 || no "mksquashfs of the applied layer failed"
     rc_is 0 "check accepts a packed layer that carries its notices" -- sh "$src" --check "$work/stage" "$work/l4.sfs"
     grep -q 'under a licence the layer carries' "$work/out" && ok "the image's check reports the covered count" ||

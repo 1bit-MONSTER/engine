@@ -99,13 +99,23 @@ firmware_list() {  # <layertree> -> one path per line, relative to the firmware 
     for root in usr/lib/firmware lib/firmware; do
         [ -d "$1/$root" ] || continue
         [ -L "$1/$root" ] && continue
-        ( cd "$1/$root" && find . -type f -print ) | sed 's|^\./||'
+        # Symlinks count: they are shipped firmware paths (fdrv carries 2,592 of them) and the image listing cannot
+        # tell them apart from files, so counting only regular files here made --apply's declaration and --check's
+        # reading of the same layer disagree -- a packed layer then failed on the links --apply never looked at.
+        ( cd "$1/$root" && find . \( -type f -o -type l \) -print ) | sed 's|^\./||'
     done | sort -u
 }
 
 # Files a layer carries from a .sfs listing (unsquashfs -lc, names without a leading slash), same relative form.
-sfs_list() {  # <listing>
-    grep -E '^(squashfs-root/)?(usr/)?lib/firmware/' "$1" |
+# -lc prints a directory without a trailing slash, so a long listing (unsquashfs -ll) is what tells them apart:
+# fdrv's usr/lib/firmware/amd-ucode is a directory, and counting it as a firmware file refused the whole layer.
+sfs_list() {  # <listing> [<long listing>]
+    if [ -n "${2:-}" ]; then
+        awk '$1 ~ /^d/ { print $NF }' "$2" | sort -u > "$rows.dirs"
+        grep -vxF -f "$rows.dirs" "$1"
+    else
+        cat "$1"
+    fi | grep -E '^(squashfs-root/)?(usr/)?lib/firmware/' |
         sed -E 's|^(squashfs-root/)?(usr/)?lib/firmware/||' | grep -v '/$' | grep -v '^$' | sort -u
 }
 
@@ -209,8 +219,8 @@ case ${1:-} in
     if [ "$mode" = --check ] && [ ! -d "$t" ]; then
         [ -f "$t" ] || die "$t is neither a layer tree nor a layer image"
         unsquashfs -lc "$t" > "$rows.ls" 2> /dev/null || die "could not list $t"
-        sfs_list "$rows.ls" > "$rows" || true
-        trap 'rm -f "$rows" "$rows.map" "$rows.unc" "$rows.cov" "$rows.decl" "$rows.ls"' EXIT INT TERM
+        unsquashfs -ll "$t" 2> /dev/null | sfs_list "$rows.ls" - > "$rows" || true
+        trap 'rm -f "$rows" "$rows.map" "$rows.unc" "$rows.cov" "$rows.decl" "$rows.ls" "$rows.dirs"' EXIT INT TERM
     else
         firmware_list "$t" > "$rows"
     fi

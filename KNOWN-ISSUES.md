@@ -71,20 +71,6 @@ without MODE2. Both firmware sets are staged at `/data/dev/cl-220/mesfw/{new-7a4
 under `/data/logs/<boot>/` would keep it); interactive `sudo` kernel tests ran without box-hold; some lane scripts
 `kill -9` every `/dev/kfd` holder before taking box-hold.
 
-## engine#3877 — with the distro packages, the 10 new community Loom routes need their card installed first
-
-**Status: OPEN (2026-12-06).** Affects the `.deb`, `.rpm`, pacman and `.tar.zst` packages only. The 1bit OS image pins
-and carries all 19 route cards (`os/v3/puppy/loom-cards.pin`), so every route works there from the first boot.
-
-**What happens:** a route in `config/loom-routes.json` takes effect only when its card is in the cards directory
-([docs/loom-route.md](docs/loom-route.md)). v2026.50 adds 10 routes to community cards: the 9 batch-1 cards
-([#3874](https://github.com/1bit-MONSTER/engine/pull/3874)) and Qwen4-35B-A3B UD-Q4_K_XL
-([#3881](https://github.com/1bit-MONSTER/engine/pull/3881)). The packages do not install those cards, so on a package
-install serve skips each of those routes with one line and the model runs on the llama.cpp route.
-
-**Workaround:** the 1bit OS image, or the llama.cpp route (the default when the card is missing). The fix (install-on-first-use for gate-pass community routes, same full-card verification as
-`--allow-untested`) is the issue's proposal.
-
 ## engine#3755 — our published gemma-3-4b-it Loom card fails its own quick gates
 
 **Status: OPEN (2026-12-06).** Not routed and not in the 1bit OS image: it is a published Hugging Face card

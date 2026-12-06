@@ -387,6 +387,8 @@ if [ -n "${PAYLOAD:-}" ]; then
     install -D -m 755 /recipe/embed/usr/local/bin/1bit-logs "$skeleton/usr/local/bin/1bit-logs"
     # engine#712: the installed machine's OS-level update (the other slot plus one GRUB default flip)
     install -D -m 755 /recipe/embed/usr/local/bin/1bit-update "$skeleton/usr/local/bin/1bit-update"
+    # engine#3909: the release stick's "update the installed 1bit OS" entry (1bit-update --target-data on another disk)
+    install -D -m 755 /recipe/embed/usr/local/bin/1bit-stick-update "$skeleton/usr/local/bin/1bit-stick-update"
     # engine#712: the persistent network identity (a static address on /data, applied at boot, one command to forget)
     install -D -m 755 /recipe/embed/usr/local/bin/1bit-network "$skeleton/usr/local/bin/1bit-network"
     # engine#1474: the BASE layer's keep-list ships so the board row can print what decided it. The normalisation itself
@@ -774,7 +776,7 @@ if [ -n "${PAYLOAD:-}" ]; then
              etc/init.d/20onboard-ssh etc/init.d/21serial-console etc/init.d/zz-onboard-ports \
              opt/1bit-llama opt/1bit-package/1bit/hrx/llama/bin/llama-server \
              usr/local/bin/lemonade usr/local/bin/1bit-release-check usr/local/bin/1bit-install \
-             usr/local/bin/1bit-selftest usr/local/bin/1bit-update \
+             usr/local/bin/1bit-selftest usr/local/bin/1bit-update usr/local/bin/1bit-stick-update \
              usr/local/bin/1bit-tty1 usr/local/bin/1bit-console usr/local/bin/1bit-console-install \
              usr/local/bin/1bit-console-menu \
              usr/sbin/1bit-board etc/init.d/26onboard-board \

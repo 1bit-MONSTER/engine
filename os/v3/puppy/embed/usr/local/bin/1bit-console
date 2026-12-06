@@ -31,6 +31,10 @@
 # The "Install 1bit OS to a disk" entry (owner, cycle 14): tty1 IS the installer there. It is done here
 # rather than by a service of its own so nothing else competes for the same terminal - a getty and the
 # installer both reading tty1 would eat each other's keystrokes.
+# engine#3909: the "update the installed 1bit OS on this machine" entry: tty1 is the stick updater's screen
+if grep -q '1bit.updater=1' /proc/cmdline 2> /dev/null; then
+    exec /usr/local/bin/1bit-console-install --update
+fi
 if grep -q '1bit.installer=1' /proc/cmdline 2> /dev/null; then
     exec /usr/local/bin/1bit-console-install
 fi

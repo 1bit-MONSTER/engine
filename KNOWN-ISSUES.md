@@ -23,8 +23,9 @@ limitations under the License.
 driver side needs two attended reboots and is not scheduled.
 
 **v2026.50 (2026-12-06):** the release is cut from main, which moves all three native pins (llama.cpp `f745a860a3`,
-hrx-system `74e4fa859e`, Lemonade `bbf8b7a7ef`). The 13 attributed resets ran before those pins existed, so the
-attribution says nothing about them. What v2026.50 rests on instead: the release hardware run on main's stack records
+hrx-system `74e4fa859e`, Lemonade `bbf8b7a7ef`). 4 of the 13 (rows 3-4, 12-13) ran on hrx-system `5fbb30ba84`, the base
+of main's pin; their causes (two hung kernels in `test-hrx-ops`, the IQ4_NL decode fault guarded since fork
+#557/#561/#562) were dev-build test cases, not lemond serving. The release hardware run on main's stack also records
 every MODE2 reset and GPU page fault in `/data/logs/<boot>/dmesg.log`, and a reset there is a release blocker, not a
 known limit. The firmware A/B below stays a follow-up unless the owner schedules its reboot before the release run.
 
@@ -91,7 +92,7 @@ bisection against `llama_trace.py` on the same token ids.
 **Until it is fixed:** use the GGUF route for gemma-3-4b-it. The card should state the FAIL (`make_info.py gates`); that
 is a Hub write tracked on the issue.
 
-## engine#3879 — Gemma 4 agent gates: the renderer is fixed, the re-gates still diverge at token 0
+## engine#3879 — Gemma 4 agent gates: renderer fixed; re-gates fail on a harness mismatch, plus one card-side consistency split
 
 **Status: OPEN (2026-12-06).** The Gemma 4 Loom routes are **off**; nothing in v2026.50 serves a Gemma 4 Loom card by
 default.
@@ -101,9 +102,19 @@ the offline render used the template's thinking default (off) where llama.cpp's 
 renderer v2 and each GGUF's own template, loom-serve's token counts equal the template's on every agent turn of both
 failed runs (Gemma-4-26B r3, Gemma-4-12B r2). Verified on the CPU.
 
-**Still failing:** the re-gates with the fixed renderer (r3b, r4) diverge from the reference at **token 0** (max gap
-17.8 nats), and the kit's own llama.cpp re-record does not match its golden. Not root-caused: the candidates are the
-prompt bytes, the thinking default, or BOS handling. The routes stay off until both re-gates pass.
+**Re-gates with renderer v2** (on engine#3741: Gemma-4-26B r4,
+[issuecomment-7447688468](https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7447688468); Gemma-4-12B r3b,
+[issuecomment-7448320354](https://github.com/1bit-MONSTER/engine/issues/3741#issuecomment-7448320354)):
+- **compare and agent fail, and that is the harness, not the card.** Every agent turn now renders like the model's
+  template (`render_ok: true`), but compare diverges at token 0 on 24/24 prompts (max gap 17.8 nats on r3b; re-record
+  gaps of about 22-25 nats on r4). Renderer v2's prompts (thinking on) no longer match the recorded goldens, and the
+  kit's own llama.cpp re-record does not reproduce its golden either. loom-community's gemma-4-E2B re-gate shows the same
+  flip. A card change does not fix this; the golden recording has to move to renderer v2.
+- **A real card-side failure:** r3b (Gemma-4-12B) **consistency FAIL**. One prompt splits between alone and concurrent
+  at generated token 39 (`' by'` vs `','`, llama.cpp gap 3.603 nats), and the voided r3 showed the same split. It is a
+  concurrency difference in the card's batched path, not explained by the harness.
+
+The routes stay off until compare, agent and consistency pass.
 
 ## engine#3397 — `ssm_conv_prefill_recurrent.q6_K.gathered` intermittently wrong on the Loom route: not reproduced at the pin
 

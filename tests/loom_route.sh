@@ -242,8 +242,8 @@ check "a fetched card that does not match the registry's lock is refused and not
     'grep -q "does not match the registry.s lock: tokenizer.json: .* is not 15 bytes" "$scratch/c-tamper.log" && [ -z "$(ls "$scratch/ccards/community" 2>/dev/null | grep -v "^\.origin$")" ]'
 FAKE_LOOM_FETCH_FAIL=1 "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg.json" --allow-untested "${comm[@]}" \
     --print-backend >"$scratch/c-fail.log" 2>&1
-check "a failed fetch names the user's own HF login, and falls back" \
-    'grep -q "loom-fetch failed (rc 3); a gated companion repository needs your own HF login" "$scratch/c-fail.log" && ! grep -q "on loom" "$scratch/c-fail.log"'
+check "a failed fetch (HF_HUB_OFFLINE unset) hints at the network, and falls back" \
+    'grep -q "loom-fetch failed (rc 3); no network? Hugging Face is needed once for the card: run with --no-fetch (or HF_HUB_OFFLINE=1) until you are online" "$scratch/c-fail.log" && ! grep -q "on loom" "$scratch/c-fail.log"'
 registry "$scratch/reg-gated.json" apache-2.0 false manual
 FAKE_LOOM_FETCH_FAIL=1 "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gated.json" --allow-untested "${comm[@]}" \
     --print-backend >"$scratch/c-gated.log" 2>&1
@@ -358,6 +358,64 @@ out=$("$bin" models list --json --loom-community "$scratch/reg-moved.json" 2>&1)
 check "and --json carries current.revision" '[[ "$out" == *"\"current\""*"ffffffffffffffffffffffffffffffffffffffff"* ]]'
 out=$("$bin" models accept-licence nope/nope --loom-community "$scratch/reg-nc.json" 2>&1); rc=$?
 check "accept-licence refuses a name no entry needs (rc $rc)" '[ "$rc" = 1 ]'
+
+# --- engine#3877: a shipped route whose card is a GATED community package installs it on first use -------------
+# The route table names the card by its repo name; nothing is installed under <cards>/Community-loom. The registry
+# entry is gate-pass for this route, pinned at its gated commit, so serve fetches it there (same loom-fetch call and
+# whole-card verification as the opt-in path), without --allow-untested, and labels it gated.
+gated_registry() {  # <from> <to>: the entry made gate-pass for route community-gated
+    python3 - "$1" "$2" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["entries"][0]["gate"] = {"status": "gate-pass", "link": "https://example/gate", "route": "community-gated"}
+json.dump(d, open(sys.argv[2], "w"))
+PY
+}
+gated_registry "$scratch/reg.json" "$scratch/reg-gp.json"
+gated_registry "$scratch/reg-nc.json" "$scratch/reg-gp-nc.json"
+cat >"$scratch/routes-gp.json" <<EOF
+{"routes": [{"id": "community-gated", "card": "Community-loom", "gate": "https://example/gate (test)", "preset": "chat",
+             "match": {"gguf_sha256": "$csha", "gguf_size": $csize}}]}
+EOF
+gcomm=(--loom-routes "$scratch/routes-gp.json" --loom-serve "$here/fake_loom_serve.py" --llama-server "$here/fake_backend.py"
+       --loom-cards "$scratch/gcards")
+: >"$scratch/fetch.log"
+"$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" --no-fetch "${gcomm[@]}" --print-backend \
+    >"$scratch/g-nofetch.log" 2>&1
+HF_HUB_OFFLINE=1 "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" "${gcomm[@]}" --print-backend \
+    >"$scratch/g-offline.log" 2>&1
+check "--no-fetch / HF_HUB_OFFLINE: the uninstalled gated card is skipped with one line, nothing fetched" \
+    '(for l in g-nofetch g-offline; do grep -q "loom route community-gated has the size of .*gated community card own/Community-loom@0123456789ab is not installed, and fetching is off" "$scratch/$l.log" || exit 1; ! grep -q "on loom" "$scratch/$l.log" || exit 1; done) && [ ! -s "$scratch/fetch.log" ]'
+if start "$scratch/g-first.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" "${gcomm[@]}"; then
+    check "a gated community route installs its card on first use and serves, without --allow-untested" \
+        'grep -q "community on loom" "$scratch/g-first.log" && [ "$(wc -l <"$scratch/fetch.log")" = 1 ] && grep -q "huggingface:own/Community-loom:chat@$rev --output=$scratch/gcards/community/own__Community-loom@0123456789ab.tmp-" "$scratch/fetch.log" && ! grep -q UNTESTED "$scratch/g-first.log"'
+    models=$(curl -s "$api/v1/models")
+    check "and it is labelled gated, with its community card and revision ($models)" \
+        'python3 -c "import json,sys; m=json.loads(sys.argv[1])[\"data\"][0][\"loom\"]; sys.exit(not (m[\"route\"]==\"gated\" and m[\"source\"]==\"community\" and m[\"card\"]==\"own/Community-loom\" and m[\"revision\"]==sys.argv[2]))" "$models" "$rev"'
+    check "and it answers" '[[ "$(chat "{\"messages\": [{\"role\": \"user\", \"content\": \"hi\"}]}")" == *Paris* ]]'
+    stop
+fi
+if start "$scratch/g-again.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" --no-fetch "${gcomm[@]}"; then
+    check "a second start re-verifies the installed card without fetching (even under --no-fetch)" \
+        'grep -q "community on loom" "$scratch/g-again.log" && [ "$(wc -l <"$scratch/fetch.log")" = 1 ]'
+    stop
+fi
+gcard=$scratch/gcards/community/own__Community-loom@0123456789ab
+printf 'tokenizer-bytes-edited' >"$gcard/tokenizer.json"
+: >"$scratch/fetch.log"
+"$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" "${gcomm[@]}" --print-backend \
+    >"$scratch/g-tamper.log" 2>&1
+rm -rf "$scratch/gcards"
+FAKE_LOOM_FETCH_TAMPER=1 "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" "${gcomm[@]}" \
+    --print-backend >"$scratch/g-tamper2.log" 2>&1
+check "a tampered card is refused, installed or fetched, and the llama.cpp route serves" \
+    'grep -q "community-gated (community card own/Community-loom@0123456789ab) matches .*the installed card at .* does not match the registry.s lock: tokenizer.json" "$scratch/g-tamper.log" && grep -q "the fetched card does not match the registry.s lock: tokenizer.json" "$scratch/g-tamper2.log" && ! grep -q "on loom" "$scratch/g-tamper.log" "$scratch/g-tamper2.log" && [ -z "$(ls "$scratch/gcards/community" 2>/dev/null | grep -v "^\.origin$")" ]'
+rm -rf "$scratch/gcards"
+: >"$scratch/fetch.log"
+"$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp-nc.json" "${gcomm[@]}" --print-backend \
+    >"$scratch/g-flagged.log" 2>&1
+check "a flagged-licence entry is never auto-installed without the opt-in" \
+    '[ ! -s "$scratch/fetch.log" ] && ! grep -q "on loom" "$scratch/g-flagged.log" && grep -q "loom route community-gated has the size of .*card path Community-loom is not a model.json inside the cards directory" "$scratch/g-flagged.log"'
 unset ONEBIT_LOOM_FETCH FAKE_LOOM_FETCH_LOG ONEBIT_LOOM_SHA_CACHE ONEBIT_LICENCE_STORE
 
 # --- readiness failure --------------------------------------------------------------------------------

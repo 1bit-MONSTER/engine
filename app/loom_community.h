@@ -32,6 +32,10 @@
 // parameter, by sha256 + size, with no file extra or missing. Every start verifies it again. A failure at any step is
 // one line and the llama.cpp route.
 //
+// engine#3877: a shipped route (config/loom-routes.json) whose card is a GATED community package (gate-pass for that
+// route, unflagged) and is not installed under <cards>/<card> takes the same install path without any opt-in, at the
+// entry's pinned (gated) commit, and is labelled gated (gated_community_for_route, community_gated_route_json).
+//
 // Pure functions of their inputs (plus the filesystem where named), so tests/loom_route_test.cpp checks them.
 
 #pragma once
@@ -61,6 +65,7 @@ struct CommunityEntry {
     // engine#3890: upstream's newer commit of a routed card, which is NOT gated ("routed at <revision>; current <this>
     // untested"); empty when the pinned commit is upstream's current one
     std::string current_revision;
+    std::string gate_route;  // gate.route: the config/loom-routes.json entry this gate-pass was recorded for
     // the checkpoint the card serves: the user's .gguf must be these bytes
     std::string ck_origin, ck_repo, ck_revision, ck_file, sha256;
     uint64_t size = 0;
@@ -112,6 +117,7 @@ struct LoomCommunity {
                 if (e.contains("current") && e["current"].is_object() && e["current"].contains("revision") &&
                     e["current"]["revision"].is_string())
                     c.current_revision = e["current"]["revision"].get<std::string>();
+                if (g.contains("route") && g["route"].is_string()) c.gate_route = g["route"].get<std::string>();
                 const json& ck = e.at("checkpoint");
                 c.ck_origin = ck.value("origin", "checkpoint");
                 c.ck_repo = ck.value("repo", "");
@@ -477,6 +483,58 @@ inline std::string verify_community_card(const std::string& card_dir, const Comm
     for (const auto& [rel, w] : want)
         if (w.required && !seen.count(rel)) return rel + ": " + (dir / rel).string() + " is missing";
     return "";
+}
+
+// engine#3877: the registry entry a shipped route's card IS, when that card is a gated community package and no copy
+// of it is installed under <cards>/<card>: gate-pass for THIS route (gate.route), the route's own checkpoint bytes
+// (sha256 + size), the route's card name = the package's repo name, and an unflagged licence (a flagged one is never
+// installed without the user's opt-in, owner rule 12-05). Serve then installs it like an untested card (fetch on first
+// use at the entry's pinned, i.e. gated, commit; whole-card verification on fetch and on every start), into
+// community_card_dir(). nullptr when the route has no such entry.
+inline const CommunityEntry* gated_community_for_route(const LoomCommunity& c, const LoomRoute& r) {
+    const std::string card = std::filesystem::path(r.card).lexically_normal().filename().string();
+    if (card.empty() || r.sha256.empty() || r.size == 0) return nullptr;
+    for (const auto& e : c.entries) {
+        const size_t slash = e.id.find('/');
+        if (e.gate != "gate-pass" || e.gate_route != r.id || e.licence_flag || slash == std::string::npos ||
+            e.id.substr(slash + 1) != card || e.sha256 != r.sha256 || e.size != r.size)
+            continue;
+        return &e;
+    }
+    return nullptr;
+}
+
+// The checkpoint links loom-fetch reads its origin from, as [link under origin_root, target]: the served file is the
+// user's .gguf; the other files of the same origin in the lock (a split GGUF's further shards) are the same names
+// beside it, where present. Empty when a registry name would leave origin_root (see community_origin_link).
+inline std::vector<std::pair<std::string, std::string>> community_origin_targets(const std::string& origin_root,
+                                                                                 const CommunityEntry& e,
+                                                                                 const std::string& model_path) {
+    namespace fs = std::filesystem;
+    std::vector<std::pair<std::string, std::string>> out;
+    const std::string served = community_origin_link(origin_root, e);
+    if (served.empty()) return out;
+    std::error_code ec;
+    out.push_back({served, fs::absolute(model_path, ec).string()});
+    const std::string prefix = "@" + e.ck_origin + "/";
+    for (const auto& l : e.lock) {
+        if (l.origin.rfind(prefix, 0) != 0) continue;
+        const std::string f = l.origin.substr(prefix.size());
+        if (f == e.ck_file || !safe_rel_path(f) || f.find('/') != std::string::npos) continue;
+        const fs::path beside = fs::absolute(model_path, ec).parent_path() / f;
+        if (fs::is_regular_file(beside, ec)) out.push_back({(fs::path(origin_root) / f).string(), beside.string()});
+    }
+    return out;
+}
+
+// The label a gated community route carries in /v1/models and /props (engine#3877): gated, like any shipped route.
+inline json community_gated_route_json(const CommunityEntry& e, const std::string& gate) {
+    return {{"route", "gated"},
+            {"gate", gate},
+            {"source", "community"},
+            {"card", e.id},
+            {"revision", e.revision},
+            {"licence", licence_json(e)}};
 }
 
 // The label a served model carries in /v1/models and /props.

@@ -260,6 +260,9 @@ struct Options {
     // from registry/loom-community.json (built in; --loom-community FILE replaces it). Never the default route.
     onebit::loom::UntestedOptIn allow_untested;
     std::string loom_community;
+    // engine#3877: a shipped route whose card is a gated community package fetches that card on first use; --no-fetch
+    // (or HF_HUB_OFFLINE=1) never fetches: such a route is skipped with one line, as when no card is installed
+    bool no_fetch = false;
     bool no_recipes = false;             // --no-recipes: the backend gets serve's own flags only
     // --template-pin FILE: expected chat-template sha256 per model (default: config/template-pins.json,
     // built in); --no-template-pin logs the sha without comparing it; --template-pin-strict (or
@@ -1882,6 +1885,16 @@ std::optional<Launch> loom_launch_from_route(const Options& o, int child_port, c
 }
 
 std::optional<Launch> community_launch_for(const Options& o, int child_port, const std::vector<std::string>& names);
+loom::LoomCommunity load_loom_community(const std::string& flag);
+std::string ensure_community_card(const Options& o, const loom::CommunityEntry& e, const std::string& dir,
+                                  const std::string& tag);
+
+// engine#3877: --no-fetch, or an offline machine (HF_HUB_OFFLINE=1): no Loom card is ever fetched
+bool loom_fetch_off(const Options& o) {
+    if (o.no_fetch) return true;
+    const char* off = std::getenv("HF_HUB_OFFLINE");
+    return off && *off && std::string(off) != "0" && std::string(off) != "false";
+}
 
 // The Loom launch for this model, or nothing (the llama.cpp route serves it). Only for the GPU route: --device auto
 // or hrx, a .gguf, no --no-loom / ONEBIT_NO_LOOM=1.
@@ -1891,6 +1904,10 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
     if (o.no_loom) return std::nullopt;
     if (const char* e = std::getenv("ONEBIT_NO_LOOM"); e && *e && std::string(e) != "0") return std::nullopt;
     loom::LoomRoutes table = load_loom_routes(o);
+    // engine#3877: a route whose card is a gated community package (registry gate-pass for this route, unflagged) and
+    // is not installed under <cards>/<card> resolves to that package's community directory, fetched on first use.
+    std::optional<loom::LoomCommunity> reg;
+    std::map<std::string, loom::CommunityEntry> community;  // route id -> its gated community entry
     // An entry whose card is not installed can only fall back, so it is dropped before matching: the sha256 of a
     // multi-GB file (3.3 s for a 1.1 GB GGUF on ryzen) is then paid only when the route could actually be taken.
     {
@@ -1903,6 +1920,31 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
             if (!c.empty() && !loom::loom_card_model_id(c, why).empty()) {
                 usable.push_back(r);
                 continue;
+            }
+            if (!reg) {
+                try {
+                    reg = load_loom_community(o.loom_community);
+                } catch (const std::exception& x) {
+                    std::fprintf(stderr, "1bit serve: community Loom registry not read (%s): routes to community cards "
+                                         "need their card installed\n", x.what());
+                    reg = loom::LoomCommunity{};
+                }
+            }
+            if (const loom::CommunityEntry* ce = loom::gated_community_for_route(*reg, r)) {
+                const std::string dir = loom::community_card_dir(".", *ce);  // ./community/<owner>__<name>@<rev12>
+                if (!dir.empty()) {
+                    std::error_code e2;
+                    const bool installed = fs::is_regular_file(fs::path(loom_cards_dir(o)) / dir / "model.json", e2);
+                    if (installed || !loom_fetch_off(o)) {
+                        loom::LoomRoute cr = r;
+                        cr.card = fs::path(dir).lexically_normal().string();
+                        community[r.id] = *ce;
+                        usable.push_back(cr);
+                        continue;
+                    }
+                    why = "its gated community card " + ce->id + "@" + ce->revision.substr(0, 12) +
+                          " is not installed, and fetching is off (--no-fetch or HF_HUB_OFFLINE)";
+                }
             }
             // the one line the skip owes the user (docs/loom-route.md), still without a hash: an entry with no sha256 is
             // matched for real (by name; the matcher hashes nothing for it), one with a sha256 is only said to share the size
@@ -1925,6 +1967,19 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
     std::string sha;
     const loom::LoomRoute* r = loom::match_loom_route(table, o.model, names, loom_sha_of, &sha);
     if (!r) return community_launch_for(o, child_port, names);
+    if (const auto ce = community.find(r->id); ce != community.end()) {
+        // engine#3877: the gated community card, installed on first use at its gated commit and verified every start
+        const loom::CommunityEntry& e = ce->second;
+        const std::string tag = r->id + " (community card " + e.id + "@" + e.revision.substr(0, 12) + ")";
+        if (const std::string b = loom_blocker(o); !b.empty()) return loom_launch_from_route(o, child_port, *r, sha, "");
+        const std::string dir = (fs::path(loom_cards_dir(o)) / r->card).string();
+        if (const std::string bad = ensure_community_card(o, e, dir, tag); !bad.empty()) {
+            std::fprintf(stderr, "1bit serve: loom route %s matches %s, but %s: serving on the llama.cpp route "
+                                 "(docs/loom-route.md \"Community packages\")\n", tag.c_str(), o.model.c_str(), bad.c_str());
+            return std::nullopt;
+        }
+        return loom_launch_from_route(o, child_port, *r, sha, loom::community_gated_route_json(e, r->gate).dump());
+    }
     return loom_launch_from_route(o, child_port, *r, sha, "");
 }
 
@@ -1965,6 +2020,58 @@ std::string default_loom_fetch(const Options& o) {
     return "loom-fetch";
 }
 
+// A community card at `dir` (community_card_dir), installed and verified: "" when it is ready to serve, else the reason
+// (one clause of the caller's line). First use fetches it at the entry's pinned commit (unless fetching is off); every
+// start verifies the whole installed directory against the registry (engine#3843, engine#3877).
+std::string ensure_community_card(const Options& o, const loom::CommunityEntry& e, const std::string& dir,
+                                  const std::string& tag) {
+    // the checkpoint origin is the user's own file, linked from a persistent origin directory; a registry file name
+    // that would put that link anywhere else ("..", an absolute path) is refused before anything is written
+    const fs::path origin = fs::path(loom_cards_dir(o)) / "community" / ".origin" / fs::path(dir).filename();
+    const auto links = loom::community_origin_targets(origin.string(), e, o.model);
+    if (links.empty()) return "its checkpoint file name '" + e.ck_file + "' is not a plain relative path";
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::path(dir) / "model.json", ec)) {
+        if (loom_fetch_off(o)) return "its card is not installed, and fetching is off (--no-fetch or HF_HUB_OFFLINE)";
+        // first use: fetch the card at its pinned commit; loom-fetch reads the checkpoint origin from the links, so it
+        // downloads only the card and its companions, with the user's HF login
+        for (const auto& [link_path, target] : links) {
+            const fs::path link(link_path);
+            fs::create_directories(link.parent_path(), ec);
+            fs::remove(link, ec);
+            fs::create_symlink(target, link, ec);
+            if (ec) return "cannot link the checkpoint for loom-fetch (" + ec.message() + ")";
+        }
+        const std::string tmp = dir + ".tmp-" + std::to_string(::getpid());
+        fs::remove_all(tmp, ec);
+        const std::vector<std::string> argv = loom::community_fetch_argv(default_loom_fetch(o), e, tmp, origin.string());
+        std::fprintf(stderr, "1bit serve: loom route %s: first use, fetching the card: %s\n", tag.c_str(), command_text(argv).c_str());
+        if (const int rc = run_program(argv, false); rc != 0) {
+            fs::remove_all(tmp, ec);
+            return "loom-fetch failed (rc " + std::to_string(rc) + ")" +
+                   (e.ck_gated ? std::string("; ") + e.ck_repo + " is gated on Hugging Face: log in with your own "
+                                 "account (`hf auth login`), 1bit never proxies or mirrors weights"
+                               : std::string("; no network? Hugging Face is needed once for the card: run with --no-fetch "
+                                             "(or HF_HUB_OFFLINE=1) until you are online"));
+        }
+        if (const std::string bad = loom::verify_community_card(tmp, e, loom_sha_of); !bad.empty()) {
+            fs::remove_all(tmp, ec);
+            return "the fetched card does not match the registry's lock: " + bad;
+        }
+        fs::create_directories(fs::path(dir).parent_path(), ec);
+        fs::rename(tmp, dir, ec);
+        if (ec && !fs::is_regular_file(fs::path(dir) / "model.json")) {  // another serve may have won the rename
+            fs::remove_all(tmp, ec);
+            return "cannot install the card at " + dir;
+        }
+        fs::remove_all(tmp, ec);
+    }
+    // every start: the installed card still matches the lock (hashes are cached by file identity, so this is cheap)
+    if (const std::string bad = loom::verify_community_card(dir, e, loom_sha_of); !bad.empty())
+        return "the installed card at " + dir + " does not match the registry's lock: " + bad;
+    return "";
+}
+
 // engine#3840: an UNTESTED community card for this .gguf, only when the user opted in. Never the default route: without
 // the opt-in this costs no hash and says one line when an entry has the file's size. Every refusal is one line and the
 // llama.cpp route.
@@ -2000,45 +2107,7 @@ std::optional<Launch> community_launch_for(const Options& o, int child_port, con
                       "run `1bit models accept-licence " + key + "` once");
     const std::string dir = loom::community_card_dir(loom_cards_dir(o), *e);
     if (dir.empty()) return refuse("no cards directory for it");
-    // the checkpoint origin is the user's own file, linked from a persistent origin directory; a registry file name
-    // that would put that link anywhere else ("..", an absolute path) is refused before anything is written
-    const fs::path origin = fs::path(loom_cards_dir(o)) / "community" / ".origin" / fs::path(dir).filename();
-    const std::string link_path = loom::community_origin_link(origin.string(), *e);
-    if (link_path.empty()) return refuse("its checkpoint file name '" + e->ck_file + "' is not a plain relative path");
-    std::error_code ec;
-    if (!fs::is_regular_file(fs::path(dir) / "model.json", ec)) {
-        // first use: fetch the card at its pinned commit; loom-fetch reads the checkpoint origin from the link, so it
-        // downloads only the card and its companions, with the user's HF login
-        const fs::path link(link_path);
-        fs::create_directories(link.parent_path(), ec);
-        fs::remove(link, ec);
-        fs::create_symlink(fs::absolute(o.model, ec), link, ec);
-        if (ec) return refuse("cannot link the checkpoint for loom-fetch (" + ec.message() + ")");
-        const std::string tmp = dir + ".tmp-" + std::to_string(::getpid());
-        fs::remove_all(tmp, ec);
-        const std::vector<std::string> argv = loom::community_fetch_argv(default_loom_fetch(o), *e, tmp, origin.string());
-        std::fprintf(stderr, "1bit serve: loom route %s: first use, fetching the card: %s\n", tag.c_str(), command_text(argv).c_str());
-        if (const int rc = run_program(argv, false); rc != 0) {
-            fs::remove_all(tmp, ec);
-            return refuse("loom-fetch failed (rc " + std::to_string(rc) + ")" +
-                          (e->ck_gated ? std::string("; ") + e->ck_repo + " is gated on Hugging Face: log in with your own "
-                                         "account (`hf auth login`), 1bit never proxies or mirrors weights"
-                                       : std::string("; a gated companion repository needs your own HF login (`hf auth login`)")));
-        }
-        if (const std::string bad = loom::verify_community_card(tmp, *e, loom_sha_of); !bad.empty()) {
-            fs::remove_all(tmp, ec);
-            return refuse("the fetched card does not match the registry's lock: " + bad);
-        }
-        fs::rename(tmp, dir, ec);
-        if (ec && !fs::is_regular_file(fs::path(dir) / "model.json")) {  // another serve may have won the rename
-            fs::remove_all(tmp, ec);
-            return refuse("cannot install the card at " + dir);
-        }
-        fs::remove_all(tmp, ec);
-    }
-    // every start: the installed card still matches the lock (hashes are cached by file identity, so this is cheap)
-    if (const std::string bad = loom::verify_community_card(dir, *e, loom_sha_of); !bad.empty())
-        return refuse("the installed card at " + dir + " does not match the registry's lock: " + bad);
+    if (const std::string bad = ensure_community_card(o, *e, dir, tag); !bad.empty()) return refuse(bad);
     loom::LoomRoute r;
     r.id = tag;
     r.card = dir;
@@ -4368,6 +4437,8 @@ void usage(FILE* out) {
                  "                  Loom card (registry/loom-community.json, built in) for this .gguf: every entry, or the\n"
                  "                  named ones (ONEBIT_LOOM_ALLOW_UNTESTED); fetched on first use and sha256-checked; a\n"
                  "                  non-permissive licence must be accepted once (`1bit models accept-licence`)\n"
+                 "                  [--no-fetch]   never fetch a Loom card (HF_HUB_OFFLINE=1 too): a route whose gated\n"
+                 "                  community card is not installed yet takes the llama.cpp route, with one line\n"
                  "                  [--template-pin FILE | --no-template-pin] [--template-pin-strict]   a GGUF's\n"
                  "                  tokenizer.chat_template is a program that runs on every request: the load logs\n"
                  "                  its sha256, and a pin (default: config/template-pins.json, built in) is compared\n"
@@ -4599,6 +4670,7 @@ int run_serve(int argc, char** argv) {
         else if (a == "--loom-serve") o.loom_serve = next();
         else if (a == "--loom-cards") o.loom_cards = next();
         else if (a == "--no-loom") o.no_loom = true;
+        else if (a == "--no-fetch") o.no_fetch = true;
         else if (a == "--allow-untested") o.allow_untested.add("");
         else if (a.rfind("--allow-untested=", 0) == 0) o.allow_untested.add(a.substr(17));
         else if (a == "--loom-community") o.loom_community = next();

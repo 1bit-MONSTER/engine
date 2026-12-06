@@ -366,9 +366,9 @@ rows = [
     # set, then /opt/rocm-therock/lib, and a recursive scan of /opt/rocm-therock only as a last resort
     # (engine#3919; the build's ONEBIT_HRX_LIBHSA, when set, is tried before all three). Even handed the file,
     # the pinned libhsa cannot load without its $ORIGIN siblings. This row asserts all three halves on the
-    # artifact: the set at /opt/rocm-therock/lib (what the pinned symlink resolves INTO and the fallback names),
-    # no unresolved dependency, and a dlopen by BARE soname inside the guest (what libggml-hrx does when the
-    # engine has not exported IREE_HAL_AMDGPU_LIBHSA_PATH).
+    # artifact: the set at the path the scan walks as a last resort (/opt/rocm-therock/lib, which the pinned
+    # symlink resolves INTO and the fallback names), no unresolved dependency, and a dlopen by BARE soname inside
+    # the guest (what libggml-hrx does when the engine has not exported IREE_HAL_AMDGPU_LIBHSA_PATH).
     ("U3 hsa runtime", "ls -l /opt/rocm-therock/lib/libhsa-runtime64.so.1; "
                      "echo not-found=$(LD_LIBRARY_PATH=/opt/rocm-therock/lib ldd "
                      "/opt/rocm-therock/lib/libhsa-runtime64.so.1 2>&1 | grep -c 'not found'); "

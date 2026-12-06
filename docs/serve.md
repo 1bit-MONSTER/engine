@@ -150,12 +150,13 @@ the worst case, where the context is all of it. serve now prices that: 512 MiB p
 attention (`-fa off`, or an architecture with no FA node such as Inkling-2), 2 x heads x ubatch x ctx x 4 B (3.25x
 for Inkling-2, whose bias and relative attention keep a third copy; 3.13x measured). Before this, Inkling-2-Mini at
 its own 1,048,576 tokens was judged at 33.27 GiB with a 0.50 GiB compute term, and llama.cpp then asked for a
-150.1 GiB buffer. And a model whose own context is above 262,144 tokens is served at **65,536 by default** (or the
-largest roomy context below it), roomy or not, said in one line:
+150.1 GiB buffer. And a model whose own context is above 262,144 tokens and whose graph has no flash attention is
+served at **65,536 by default** (or the largest roomy context below it), said in one line. A model with flash attention
+keeps the rule above: Qwen4-35B-A3B (1,048,576) on a 120 GiB box still gets 916,736.
 
 ```
-1bit serve: memory: no --ctx-size: the model's own ctx 1048576 (189.27 GiB) is above 262144, so serving ctx 65536
-  (28.02 GiB) by default - pass --ctx-size to choose
+1bit serve: memory: no --ctx-size: the model's own ctx 1048576 (189.27 GiB) is above 262144 with no flash attention,
+  so serving ctx 65536 (28.02 GiB) by default - pass --ctx-size to choose
 ```
 
 If a backend still dies at load because llama.cpp could not allocate, serve says so instead of only "did not become

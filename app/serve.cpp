@@ -3470,8 +3470,8 @@ int serve_child(const Options& given) {
                 backends[0].argv.push_back(std::to_string(c.ctx));
                 if (c.capped)
                     // engine#3905: a model whose own context is above kDefaultCtxHuge is capped by default, roomy or not
-                    std::fprintf(stderr, "1bit serve: memory: no --ctx-size: the model's own ctx %lld (%.2f GiB) is above %lld, so "
-                                 "serving ctx %lld (%.2f GiB) by default%s - pass --ctx-size to choose\n",
+                    std::fprintf(stderr, "1bit serve: memory: no --ctx-size: the model's own ctx %lld (%.2f GiB) is above %lld with no flash "
+                                 "attention, so serving ctx %lld (%.2f GiB) by default%s - pass --ctx-size to choose\n",
                                  c.model_ctx, double(c.need_model) / double(admit::kGiB), admit::kDefaultCtxHuge, c.ctx,
                                  double(c.need_ctx) / double(admit::kGiB),
                                  c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");

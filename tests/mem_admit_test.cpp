@@ -495,6 +495,37 @@ int main() {
             expect("inkling on a 32 GiB box: the largest roomy context below the ceiling, a multiple of 256",
                    cs.capped && cs.roomy && cs.ctx > admit::kDefaultCtxFloor && cs.ctx < admit::kDefaultCtxCeiling && cs.ctx % 256 == 0);
         }
+        // engine#3905 review: the cap is for a graph with no flash attention only. A model above kDefaultCtxHuge with flash
+        // attention keeps the engine#2986 rule: its own context when that is roomy, else the largest roomy one below it.
+        {
+            // fits at its own 524,288 with room: kept (ctx 0 = the command line is left alone), not capped
+            const std::string longfa = Gguf{}.s("general.architecture", "llama").u32("llama.block_count", 16)
+                .u32("llama.context_length", 524288).u32("llama.embedding_length", 2048).u32("llama.attention.head_count", 16)
+                .u32("llama.attention.head_count_kv", 2).write(d + "/longfa.gguf", 2ull << 30);
+            const admit::CtxChoice k = admit::default_ctx({"llama-server", "-m", longfa, "--device", "HRX0", "-ngl", "99"}, sh);
+            std::printf("     524288-ctx FA model, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld capped %d\n",
+                        k.model_ctx, gib(k.need_model), k.ctx, k.capped ? 1 : 0);
+            expect("a model above 262144 that fits at its own context with flash attention keeps it (not capped)",
+                   k.ctx == 0 && !k.capped);
+            // Qwen4-35B-A3B-Q4_K_M (ggml-org, strixhalo /data/dev/qwen4-rc, 36007915136 B; the header keys model_need reads)
+            // with the recipe's -ub 2048: main gave it 916,736 of its 1,048,576 (measured with the main package's 1bit
+            // --print-backend, 6 Dec); the cap must not take that to 65,536
+            const std::string q4 = Gguf{}.s("general.architecture", "qwen4exp").u32("qwen4exp.block_count", 40)
+                .u32("qwen4exp.context_length", 1048576).u32("qwen4exp.embedding_length", 2048)
+                .u32("qwen4exp.attention.head_count", 16).u32("qwen4exp.attention.head_count_kv", 2)
+                .u32("qwen4exp.attention.key_length", 256).u32("qwen4exp.attention.value_length", 256)
+                .u32("qwen4exp.full_attention_interval", 4).write(d + "/qwen4.gguf", 36007915136ull);
+            sysinfo::Memory sh6 = sh;   // the box as that run saw it: GTT 120.0 of 120.0 GiB free, MemAvailable 121.4 GiB
+            sh6.gtt_used = 0;
+            sh6.mem_available = uint64_t(121.4 * double(1ull << 30));
+            const admit::CtxChoice q = admit::default_ctx({"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99", "--jinja",
+                                                           "-ub", "2048"}, sh6);
+            std::printf("     Qwen4-35B-A3B, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld (%.2f GiB) capped %d\n",
+                        q.model_ctx, gib(q.need_model), q.ctx, gib(q.need_ctx), q.capped ? 1 : 0);
+            // (the exact step moves with the box's free bytes: 916,736 on the box, 916,992 at these rounded figures)
+            expect("Qwen4-35B-A3B keeps main's ~917k default context, not the 65536 cap",
+                   q.ctx > 900000 && q.ctx < 1048576 && !q.capped && q.roomy);
+        }
         // a plain architecture keeps the flat term unless -fa off is asked for (the default context of every other model
         // is unchanged)
         {

@@ -322,6 +322,7 @@ struct Need {
     bool gpu = false;                  // a backend on HRX: the GTT pool counts too
     long long n_ctx = 0;
     bool ctx_from_model = false;
+    bool fa_off = false;               // engine#3905: the main model's graph has no flash attention (scores scale with ctx)
 };
 
 // engine#3905: llama.cpp's compute buffer is NOT a constant. Without flash attention every attention layer
@@ -376,7 +377,9 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     const std::string ub = arg({"-ub", "--ubatch-size"}), b = arg({"-b", "--batch-size"});
     long long n_ubatch = ub.empty() ? 512 : std::atoll(ub.c_str());
     if (ub.empty() && !b.empty()) n_ubatch = std::min(n_ubatch, std::max(1LL, std::atoll(b.c_str())));
-    const uint64_t compute = compute_need(m, n_ubatch, flash_attn_off(arg({"-fa", "--flash-attn"}), m.arch));
+    const bool fa_off = flash_attn_off(arg({"-fa", "--flash-attn"}), m.arch);
+    const uint64_t compute = compute_need(m, n_ubatch, fa_off);
+    if (need.parts.empty()) need.fa_off = fa_off;
     if (need.n_ctx == 0) { need.n_ctx = m.n_ctx; need.ctx_from_model = m.ctx_from_model && n_ctx <= 0; }
     auto gib = [](uint64_t b) { char s[32]; std::snprintf(s, sizeof s, "%.2f", double(b) / double(kGiB)); return std::string(s); };
     const std::string name = std::filesystem::path(model).filename().string();
@@ -457,10 +460,11 @@ inline Verdict judge(const Need& need, const sysinfo::Memory& mem, uint64_t rese
 // even that does not fit, the normal refusal names it. ctx == 0 means "leave the command line alone": an explicit --ctx-size, a CPU backend,
 // a box that does not report its memory, or a model whose own context is roomy or not above the floor.
 constexpr long long kDefaultCtxFloor = 4096;
-// engine#3905: a model whose own context is beyond kDefaultCtxHuge (Inkling-2-Mini: 1,048,576) is not given it by
-// default even when the estimate says it fits: without flash attention its compute buffer alone grows by ~150 GiB
-// per million tokens, and no one asked for that context. It is served at kDefaultCtxCeiling (or the largest roomy
-// context below it); --ctx-size still gives it any context, checked as usual.
+// engine#3905: a model whose own context is beyond kDefaultCtxHuge (Inkling-2-Mini: 1,048,576) AND whose graph has
+// no flash attention is served at kDefaultCtxCeiling (or the largest roomy context below it): its compute buffer alone
+// grows by ~150 GiB per million tokens there, the term the estimate is least sure of. A model with flash attention is
+// left to the engine#2986 rule above, unchanged: its own context when that is roomy, else the largest roomy context
+// below it (Qwen4-35B-A3B on a 120 GiB box: 916,736 of its 1,048,576). --ctx-size still gives any model any context.
 constexpr long long kDefaultCtxHuge = 262144;
 constexpr long long kDefaultCtxCeiling = 65536;
 
@@ -469,7 +473,7 @@ struct CtxChoice {
     long long model_ctx = 0;          // the model's own
     uint64_t need_model = 0, need_ctx = 0;
     bool roomy = false;               // the chosen context keeps the program cache's room (false: the floor, which may not even fit)
-    bool capped = false;              // engine#3905: the model's own context is above kDefaultCtxHuge, so the default is capped
+    bool capped = false;              // engine#3905: the own context is above kDefaultCtxHuge with no flash attention: capped
 };
 
 inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo::Memory& mem,
@@ -492,7 +496,7 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
     if (whole.parts.empty() || whole.n_ctx <= floor) return c;
     c.model_ctx = whole.n_ctx;
     c.need_model = whole.total;
-    c.capped = whole.n_ctx > kDefaultCtxHuge;
+    c.capped = whole.n_ctx > kDefaultCtxHuge && whole.fa_off;
     if (!c.capped && judge(whole, mem).roomy) return c;
     // the largest k*256 in [floor, model ctx) - or [floor, kDefaultCtxCeiling] for a huge one - whose plan is roomy;
     // the plan grows with the context

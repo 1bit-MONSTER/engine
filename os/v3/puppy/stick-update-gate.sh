@@ -20,7 +20,8 @@
 # install-probe.sh run leaves (an OLDER release installed: v2026.49 for v2026.50), <installed-VARS.fd> that run's
 # firmware variables (its "1bit OS" entry for the disk), <stick.img> the new release's stick. Neither input is changed:
 # the gate works on copies in <work-dir>. The VM is install-probe's (q35, Secure Boot on); the stick is a USB disk at
-# bootindex 0 (so the firmware boots it while it is plugged in), the install a virtio disk at bootindex 1.
+# bootindex 0 (so the firmware boots it while it is plugged in), the install a second USB disk at bootindex 1 (the appliance initrd has no virtio_blk). BootNext from install-probe is
+# cleared first, and R0/R1 run on copies of the variables: with bootindex set OVMF prunes entries for absent disks.
 #
 #   R0  stick alone: 1bit-stick-update finds no install and refuses; nothing to write
 #   R1  stick + two copies of the install: refused, it does not pick one
@@ -46,11 +47,30 @@ mkdir -p "$4" || exit 2
 work=$(cd "$4" && pwd)
 cp --reflink=auto "$1" "$work/inst.img" && cp "$2" "$work/VARS.fd" && cp --reflink=auto "$3" "$work/stick.img" || exit 2
 chmod u+w "$work/inst.img" "$work/VARS.fd" "$work/stick.img"
+# install-probe's run leaves BootNext at the new "1bit OS" entry; it is cleared so the first B1 boot is the stick's (the
+# firmware's order is bootindex: stick first). virt-fw-vars is the tool sb-vars.sh builds the store with.
+command -v virt-fw-vars > /dev/null || { echo "$prog: virt-fw-vars is missing (the venv sb-vars.sh uses)" >&2; exit 2; }
+virt-fw-vars -i "$work/VARS.fd" -o "$work/VARS.fd.new" -d BootNext > /dev/null 2>&1 && mv "$work/VARS.fd.new" "$work/VARS.fd" || exit 2
 
 python3 - "$work" <<'PY'
 import os, re, socket, subprocess, sys, time
 work = sys.argv[1]
 inst, stick, varsf = (os.path.join(work, n) for n in ("inst.img", "stick.img", "VARS.fd"))
+import shutil, uuid
+def gpt_guids(img):
+    """the unique partition GUIDs of an image's first two GPT entries (read off the image, no loop device)"""
+    with open(img, "rb") as f:
+        f.seek(1024)
+        e = f.read(256)
+    return [str(uuid.UUID(bytes_le=e[i * 128 + 16:i * 128 + 32])) for i in (0, 1)]
+I_ESP, I_DATA = gpt_guids(inst)
+S_DATA = gpt_guids(stick)[1]
+# the guests address the disks by partition GUID: both are USB disks (the appliance's initrd carries no virtio_blk,
+# so an install on virtio cannot boot - install-probe attaches its target as usb-storage for the same reason), and
+# their sdX order is the kernel's, not the harness's
+ID = "$(blkid -t PARTUUID=%s -o device | head -1)" % I_DATA
+IE = "$(blkid -t PARTUUID=%s -o device | head -1)" % I_ESP
+SD = "$(blkid -t PARTUUID=%s -o device | head -1)" % S_DATA
 ok = True
 
 def say(kind, name, text):
@@ -61,7 +81,7 @@ def say(kind, name, text):
 
 class Vm:
     """one boot; drives = list of (file, kind, extra) with kind usb|virtio; downs = the GRUB entry to pick"""
-    def __init__(self, tag, drives, downs):
+    def __init__(self, tag, drives, downs, vars_file=None):
         self.tag, self.s, self.buf, self.menu = tag, None, b"", b""
         self.path = os.path.join(work, "ser-" + tag)
         for f in (self.path, self.path + ".log"):
@@ -69,7 +89,7 @@ class Vm:
         q = ["qemu-system-x86_64", "-m", "4096", "-smp", "4", "-machine", "q35,smm=on",
              "-global", "driver=cfi.pflash01,property=secure,value=on",
              "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd",
-             "-drive", "if=pflash,format=raw,file=" + varsf, "-device", "qemu-xhci",
+             "-drive", "if=pflash,format=raw,file=" + (vars_file or varsf), "-device", "qemu-xhci",
              "-display", "none", "-vga", "std", "-serial", "unix:" + self.path + ",server,nowait"]
         for i, (f, kind, extra) in enumerate(drives):
             q += ["-drive", "file=%s,format=raw,if=none,id=d%d%s" % (f, i, extra)]
@@ -97,6 +117,8 @@ class Vm:
         self.menu = m
         time.sleep(1.0)
         for attempt in (1, 2):
+            # up to the top first: GRUB highlights the DEFAULT entry, so downs count from entry 0 only after that
+            self.s.sendall(b"\x1b[A" * 12); time.sleep(0.5)
             self.s.sendall(b"\x1b[B" * downs); time.sleep(0.5)
             self.s.sendall(b"\r"); time.sleep(0.5); self.s.sendall(b"\r")
             for token in (b"21serial-console: root shell", b"root@1bit-os", b"bash-5.3#"):
@@ -166,7 +188,7 @@ class Vm:
 def lines(s):
     return s.replace("; ", "\n")
 
-STICK, INST = (stick, "usb", ""), (inst, "virtio", "")
+STICK, INST = (stick, "usb", ""), (inst, "usb", "")
 # entries: stick 0 headless 1 desktop 2 install 3 update 4 serial; the installed v2026.49 disk 0 headless 1 desktop
 # 2 install 3 serial, then the update's /1bit-alt 4 headless 5 serial, then the custom entry 6
 ST_SERIAL, I_SERIAL, ALT_SERIAL = 4, 3, 5
@@ -174,7 +196,7 @@ SUB = "tr ' ' '\\n' < /proc/cmdline | sed -n 's/^psubdir=//p'"
 PM = "sed -n 's/^PUPMODE=//p' /etc/rc.d/PUPSTATE | head -1"
 TAG = "sed -n 's/^payload=lemonade-onebit-//p' /etc/1bit/release-identity | head -1"
 MARK = "cat /root/pre-3909-marker 2>&1 | head -1"
-ESPCFG = "mkdir -p /tmp/e; mount /dev/vda1 /tmp/e && "
+ESPCFG = "mkdir -p /tmp/e; mount %s /tmp/e && " % IE
 def default_of(v):
     return v.val("DEF", ESPCFG + "sed -n 's/^set default=//p' /tmp/e/EFI/BOOT/grub.cfg; umount /tmp/e")
 
@@ -189,50 +211,62 @@ def installed_checks(v, row, slot, tag):
 # the tags the two disks carry, read off the images' own sets by the guests below
 try:
     # ---- R0: the stick alone
-    v = Vm("r0", [STICK], ST_SERIAL)
-    if v.s:
+    # R0/R1 run on throwaway copies of the firmware variables: with bootindex set, OVMF deletes the Boot#### entries
+    # whose disk is not attached, and R0 (no install) took the install's "1bit OS" entry with it in the first run
+    shutil.copy(varsf, varsf + ".r0"); shutil.copy(varsf, varsf + ".r1")
+    v = Vm("r0", [STICK], ST_SERIAL, varsf + ".r0") if not os.environ.get("GATE_FW_ONLY") else None
+    if v and v.s:
         newtag = v.val("TAG", TAG)
         r = v.val("R0", "1bit-stick-update --plan > /tmp/r0 2>&1; echo rc=$? $(tail -1 /tmp/r0)")
         say("PASS" if r.startswith("rc=2") and "no installed 1bit OS" in r else "FAIL", "r0-none", r)
-    v.close()
+    if v: v.close()
     # ---- R1: two installs (two read-only snapshots of the same disk)
-    v = Vm("r1", [STICK, (inst, "virtio", ",snapshot=on"), (inst, "virtio", ",snapshot=on")], ST_SERIAL)
-    if v.s:
+    v = Vm("r1", [STICK, (inst, "usb", ",snapshot=on"), (inst, "usb", ",snapshot=on")], ST_SERIAL, varsf + ".r1") \
+        if not os.environ.get("GATE_FW_ONLY") else None
+    if v and v.s:
         r = v.val("R1", "1bit-stick-update --plan > /tmp/r1 2>&1; echo rc=$? $(tail -1 /tmp/r1)")
         say("PASS" if r.startswith("rc=2") and "2 installed 1bit OS systems" in r else "FAIL", "r1-several", r)
-    v.close()
+    if v: v.close()
 
     # ---- B1: stick + install
     v = Vm("b1", [STICK, INST], ST_SERIAL)
     if not v.s:
         raise SystemExit
     newtag = v.val("TAG", TAG)
-    say("INFO", "b1", "the stick runs %s" % newtag)
-    w = v.val("W", "mkdir -p /tmp/t && mount /dev/vda2 /tmp/t && s=$(ls -d /tmp/t/1bit/*save* | head -1) && "
-                   "echo 3909-pre > $s/upper/root/pre-3909-marker && sync && umount /tmp/t && echo written")
+    idev, sdev = v.val("IDEV", "echo " + ID), v.val("SDEV", "echo " + SD)
+    say("INFO", "b1", "the stick runs %s; the install's data is %s, the stick's %s" % (newtag, idev, sdev))
+    w = v.val("W", "mkdir -p /tmp/t && mount %s /tmp/t" % ID + " && s=$(ls -d /tmp/t/1bit/*save* | head -1) && "
+                   "mkdir -p $s/upper/root && echo 3909-pre > $s/upper/root/pre-3909-marker && sync && umount /tmp/t && echo written")
     say("PASS" if w == "written" else "FAIL", "b1-marker", "the pre-update marker in the install's save layer: %s" % w)
-    oldtag = v.val("OLD", "mount -o ro /dev/vda2 /tmp/t && unsquashfs -q -cat $(ls /tmp/t/1bit/puppy_*.sfs | head -1) "
+    oldtag = v.val("OLD", "mount -o ro %s /tmp/t" % ID + " && unsquashfs -q -cat $(ls /tmp/t/1bit/puppy_*.sfs | head -1) "
                           "etc/1bit/release-identity | sed -n 's/^payload=lemonade-onebit-//p'; umount /tmp/t")
     say("INFO", "b1", "the install carries %s" % oldtag)
+    # the firmware as the stick sees it: the install's "1bit OS" entry and its ESP's partition GUID (BootNext needs both)
+    fw = v.val("FW", "grep -c efivarfs /proc/mounts; efibootmgr -v 2>&1 | grep -iE 'BootNext|1bit OS|EFI var'; "
+                     "for p in $(lsblk -lnpo NAME /dev/$(lsblk -no PKNAME %s) | tail -n +2)" % ID + "; do echo $p:$(blkid -o value -s LABEL $p):"
+                     "$(blkid -s PARTUUID -o value $p); done; command -v efibootmgr")
+    say("INFO", "b1-fw", fw)
+    if os.environ.get("GATE_FW_ONLY"):
+        v.close(); raise SystemExit
     r = v.val("OFFER", "printf 'q\\n' | 1bit-console-install 2>&1 | tr '\\n' '; '")
-    say("PASS" if "already installed on this machine (/dev/vda2)" in r and "u  update the existing install" in r
+    say("PASS" if "already installed on this machine (%s)" % idev in r and "u update the existing install" in " ".join(r.split())
         else "FAIL", "b1-offer", "the console installer offers the update: %s" % r[:300])
     # a target slot with a save layer of its own
-    r = v.val("OWN", "mount /dev/vda2 /tmp/t && mkdir -p /tmp/t/1bit-alt/upup64rsave && umount /tmp/t; "
+    r = v.val("OWN", "mount %s /tmp/t" % ID + " && mkdir -p /tmp/t/1bit-alt/upup64rsave && umount /tmp/t; "
                      "1bit-stick-update --plan > /tmp/o 2>&1; echo rc=$? $(grep REFUSED /tmp/o | tail -1); "
-                     "mount /dev/vda2 /tmp/t && rmdir /tmp/t/1bit-alt/upup64rsave /tmp/t/1bit-alt && umount /tmp/t")
+                     "mount %s /tmp/t" % ID + " && rmdir /tmp/t/1bit-alt/upup64rsave /tmp/t/1bit-alt && umount /tmp/t")
     say("PASS" if r.startswith("rc=2") and "already holds a save layer" in r else "FAIL", "b1-ownlayer", r)
     # the stick's own data partition, named directly
-    r = v.val("SELF", "1bit-update --target-data /dev/sda2 --dry-run /data/1bit > /tmp/s 2>&1; echo rc=$? $(tail -1 /tmp/s)")
+    r = v.val("SELF", "1bit-update --target-data %s --dry-run" % SD + " /data/1bit > /tmp/s 2>&1; echo rc=$? $(tail -1 /tmp/s)")
     say("PASS" if r.startswith("rc=2") and "the stick's own data is never updated" in r else "FAIL", "b1-self", r)
     # the plan, and an answer that is not "update"
     r = v.val("PLAN", "1bit-stick-update --plan 2>&1 | tr '\\n' '; '")
-    want = ["installed system: /dev/vda2", "GRUB boots /1bit by default, so /1bit-alt is written",
+    want = ["installed system: %s" % idev, "GRUB boots /1bit by default, so /1bit-alt is written",
             "release: %s over the installed %s" % (newtag, oldtag), "is kept", "stick's own data is not touched"]
     miss = [x for x in want if x not in r]
     say("PASS" if not miss else "FAIL", "b1-plan", ("missing %s: " % miss if miss else "") + r[:600])
     r = v.val("NO", "printf 'yes\\n' | 1bit-stick-update --no-reboot > /tmp/n 2>&1; echo rc=$? $(tail -1 /tmp/n); "
-                    "mount -o ro /dev/vda2 /tmp/t; ls /tmp/t/1bit-alt 2>&1 | head -1; umount /tmp/t")
+                    "mount -o ro %s /tmp/t" % ID + "; ls /tmp/t/1bit-alt 2>&1 | head -1; umount /tmp/t")
     say("PASS" if r.startswith("rc=1") and "cancelled: nothing written" in r and "No such file" in r else "FAIL", "b1-cancel", r)
     up = v.val("UP", "printf 'update\\n' | 1bit-stick-update --no-reboot 2>&1 | tr '\\n' '; '", timeout=2400)
     say("INFO", "b1-update", up[:1500])
@@ -245,8 +279,10 @@ try:
     # ---- B2: reboot with the stick still plugged in: BootNext must bring up the INSTALL
     if not v.reboot_into(ALT_SERIAL):
         raise SystemExit
-    say("PASS" if b"headless console, 1bit-alt" in v.menu else "FAIL", "b2-bootnext",
-        "the menu after the reboot is the install's (it carries the /1bit-alt entries), not the stick's")
+    # the firmware's own line says which entry it started: BootNext's "1bit OS" on the install's ESP, not the stick
+    fwline = re.findall(rb'BdsDxe: starting (Boot[0-9A-F]{4} "[^"]*")', v.menu)
+    say("PASS" if fwline and b'"1bit OS"' in fwline[-1] else "FAIL", "b2-bootnext",
+        "with the stick still in, the firmware started %s (BootNext at the install's entry)" % (fwline[-1].decode() if fwline else "?"))
     installed_checks(v, "b2", "1bit-alt", newtag)
     d = default_of(v)
     say("PASS" if d == "4" else "FAIL", "b2-default", "the install's GRUB default is the /1bit-alt headless entry (4): %s" % d)

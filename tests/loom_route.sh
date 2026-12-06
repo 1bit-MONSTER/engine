@@ -427,6 +427,24 @@ if [ "$(id -u)" != 0 ]; then
         >"$scratch/g-hfhome.log" 2>&1
     check "a default HF cache this user cannot write: loom-fetch gets HF_HOME under the cards dir, and the card installs" \
         '[ "$(cat "$scratch/fetch-env.log")" = "$scratch/gcards/community/.hf-home" ] && grep -q "the default Hugging Face cache is not writable by this user: loom-fetch uses HF_HOME=$scratch/gcards/community/.hf-home" "$scratch/g-hfhome.log" && [ -d "$scratch/gcards/community/.hf-home" ] && [ -f "$scratch/gcards/community/own__Community-loom@0123456789ab/model.json" ]'
+    check "the fallback HF_HOME is 0700" '[ "$(stat -c %a "$scratch/gcards/community/.hf-home")" = 700 ]'
+    # engine#3903 review: the user's login (default HF_TOKEN_PATH = $HF_HOME/token) survives the fallback
+    rm -rf "$scratch/gcards"; : >"$scratch/fetch-env.log"; : >"$scratch/fetch-token.log"
+    chmod 755 "$scratch/rohome/.cache/huggingface"; printf 'hf_test\n' >"$scratch/rohome/.cache/huggingface/token"
+    HOME=$scratch/rohome FAKE_LOOM_FETCH_ENV_LOG=$scratch/fetch-env.log FAKE_LOOM_FETCH_TOKEN_LOG=$scratch/fetch-token.log \
+        env -u HF_HOME -u XDG_CACHE_HOME -u HF_TOKEN_PATH -u HF_HUB_CACHE \
+        "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" "${gcomm[@]}" --print-backend \
+        >"$scratch/g-hftoken.log" 2>&1
+    check "with a login token in the default cache, loom-fetch gets HF_TOKEN_PATH pointing at it, and no copy" \
+        '[ "$(cat "$scratch/fetch-env.log")" = "$scratch/gcards/community/.hf-home" ] && [ "$(cat "$scratch/fetch-token.log")" = "$scratch/rohome/.cache/huggingface/token" ] && [ ! -e "$scratch/gcards/community/.hf-home/token" ] && ! grep -q hf_test "$scratch/g-hftoken.log"'
+    rm -f "$scratch/rohome/.cache/huggingface/token"
+    # an HF_HOME the user set is kept even while the default is NOT writable (the case where the guard matters)
+    rm -rf "$scratch/gcards"; : >"$scratch/fetch-env.log"
+    HOME=$scratch/rohome HF_HOME=$scratch/myhf FAKE_LOOM_FETCH_ENV_LOG=$scratch/fetch-env.log env -u XDG_CACHE_HOME -u HF_HUB_CACHE \
+        "$bin" serve -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" "${gcomm[@]}" --print-backend \
+        >"$scratch/g-hfuser-ro.log" 2>&1
+    check "an HF_HOME the user set is kept while the default cache is not writable" \
+        '[ "$(cat "$scratch/fetch-env.log")" = "$scratch/myhf" ] && ! grep -q "not writable by this user" "$scratch/g-hfuser-ro.log"'
     chmod 755 "$scratch/rohome/.cache/huggingface/hub"
 fi
 rm -rf "$scratch/gcards"; : >"$scratch/fetch-env.log"

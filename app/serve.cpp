@@ -4456,14 +4456,20 @@ int run_models(int argc, char** argv) {
             const bool ok = loom::licence_accepted(store, key);
             const std::string label = e.gate == "gate-pass" ? "gated" : e.gate == "untested" ? "UNTESTED" : "gate-fail";
             if (json_out) {
-                out.push_back({{"id", e.id}, {"revision", e.revision}, {"gate", label}, {"gate_link", e.gate_link},
-                               {"checkpoint", e.ck_repo + "/" + e.ck_file}, {"bytes", e.bytes},
-                               {"licence", loom::licence_json(e)}, {"licence_key", key}, {"licence_accepted", ok}});
+                json row = {{"id", e.id}, {"revision", e.revision}, {"gate", label}, {"gate_link", e.gate_link},
+                            {"checkpoint", e.ck_repo + "/" + e.ck_file}, {"bytes", e.bytes},
+                            {"licence", loom::licence_json(e)}, {"licence_key", key}, {"licence_accepted", ok}};
+                if (!e.current_revision.empty()) row["current"] = {{"revision", e.current_revision}, {"gate", "untested"}};
+                out.push_back(std::move(row));
                 continue;
             }
-            std::printf("%-9s %-60s %6.1f GB  licence: %s%s\n", label.c_str(), (e.id + "@" + e.revision.substr(0, 12)).c_str(),
+            // engine#3890: the gate label belongs to the pinned commit; upstream's newer commit is named, untested
+            const std::string moved = e.current_revision.empty() ? std::string()
+                : "  [" + label + " at " + e.revision.substr(0, 8) + "; current " + e.current_revision.substr(0, 8) + " untested]";
+            std::printf("%-9s %-60s %6.1f GB  licence: %s%s%s\n", label.c_str(), (e.id + "@" + e.revision.substr(0, 12)).c_str(),
                         double(e.bytes) / 1e9, loom::licence_label(e).c_str(),
-                        key.empty() ? "" : ok ? "  [accepted]" : ("  [not accepted: 1bit models accept-licence " + key + "]").c_str());
+                        key.empty() ? "" : ok ? "  [accepted]" : ("  [not accepted: 1bit models accept-licence " + key + "]").c_str(),
+                        moved.c_str());
         }
         if (json_out) std::printf("%s\n", out.dump(1).c_str());
         else std::printf("UNTESTED = not gated by 1bit: served only with `1bit serve --allow-untested`, never by default\n");

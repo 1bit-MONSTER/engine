@@ -58,6 +58,9 @@ struct CommunityEntry {
     std::string sdk;
     std::string gate = "untested";  // untested | gate-pass | gate-fail
     std::string gate_link;
+    // engine#3890: upstream's newer commit of a routed card, which is NOT gated ("routed at <revision>; current <this>
+    // untested"); empty when the pinned commit is upstream's current one
+    std::string current_revision;
     // the checkpoint the card serves: the user's .gguf must be these bytes
     std::string ck_origin, ck_repo, ck_revision, ck_file, sha256;
     uint64_t size = 0;
@@ -106,6 +109,9 @@ struct LoomCommunity {
                 const json& g = e.at("gate");
                 c.gate = g.value("status", "untested");
                 if (g.contains("link") && g["link"].is_string()) c.gate_link = g["link"].get<std::string>();
+                if (e.contains("current") && e["current"].is_object() && e["current"].contains("revision") &&
+                    e["current"]["revision"].is_string())
+                    c.current_revision = e["current"]["revision"].get<std::string>();
                 const json& ck = e.at("checkpoint");
                 c.ck_origin = ck.value("origin", "checkpoint");
                 c.ck_repo = ck.value("repo", "");

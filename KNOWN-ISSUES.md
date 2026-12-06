@@ -29,15 +29,24 @@ on a 131k card. Requests queued behind the abandoned prompt get a 502 from the r
 
 ## engine#3773 — whole-GPU MODE2 resets on strixhalo: every one traced to development builds, none to the shipped stack
 
-**Status: OPEN as a documented limit (2026-12-05).** Not fixed at source; the firmware / CWSR A/B that would decide the
-driver side needs two attended reboots and is not scheduled.
+**Status: MITIGATED (2026-12-06): the MES firmware is updated; one repro; the systems check is pending.** The image now
+ships linux-firmware `7a4a30b05a99` (2026-10-16) `gc_11_5_1_mes_2.bin.zst` and `gc_11_5_1_mes1.bin.zst` in place of the
+base's (`os/v3/puppy/stage-mesfw.sh`, pinned in `os/v3/puppy/pin.txt` as `mesfw_*`, replaced in every layer that carries
+them by `cut.sh`). On strixhalo the same files (a save-layer override, one attended reboot) moved MES `0x86` -> `0x96`
+and KIQ `0x6f` -> `0x75`, and the #3626 wild-read repro, run once, ended in `MES failed to respond to msg=REMOVE_QUEUE`
+followed by a **per-queue reset** (`reset compute queue (1:1:2)`, `Queues reset on process fault`) and **no MODE2**; the
+same repro on the old firmware (28 Nov) went to MODE2. The GPU and NPU known-answer checks passed after it
+(`~/briefs/FW-SWAP-3773.md`, issue comment 7455958198). Still open: MES still times out on `REMOVE_QUEUE` (amdgpu now
+recovers at queue level instead of escalating); one run is an anecdote; whether OTHER processes' queues survive a fault
+was not tested (nothing else was on the GPU), and the `cwsr_enable=1` arm was not run. `release-check.sh` prints the
+loaded MES version on an `info  mes-fw` line (older than `0x96` on Strix Halo is called out).
 
 **v2026.50 (2026-12-06):** the release is cut from main, which moves all three native pins (llama.cpp `f745a860a3`,
 hrx-system `74e4fa859e`, Lemonade `bbf8b7a7ef`). 4 of the 13 (rows 3-4, 12-13) ran on hrx-system `5fbb30ba84`, the base
 of main's pin; their causes (two hung kernels in `test-hrx-ops`, the IQ4_NL decode fault guarded since fork
 #557/#561/#562) were dev-build test cases, not lemond serving. The release hardware run on main's stack also records
 every MODE2 reset and GPU page fault in `/data/logs/<boot>/dmesg.log`, and a reset there is a release blocker, not a
-known limit. The firmware A/B below stays a follow-up unless the owner schedules its reboot before the release run.
+known limit. The firmware half of the A/B ran on 6 Dec (Status above); the image carries the new files.
 
 **What happens:** a GPU queue whose waves cannot stop -- a page-faulted wave or a kernel that never finishes -- has to be
 removed by MES; on this box `REMOVE_QUEUE` times out and amdgpu falls back to a MODE2 whole-GPU reset. Every process with
@@ -54,7 +63,7 @@ after a reset hung the machine (power-cycle needed).
 **Why a hang becomes a reset here (inference, not measured):** the boot line carries `amdgpu.cwsr_enable=0` (set for
 engine#315). Without compute-wave save/restore MES cannot preempt and unmap a queue whose waves are still resident, so a
 stuck queue cannot be removed gracefully. The MES firmware on the box (`gc_11_5_1_mes_2`, upstream 2026-02-25) is also
-older than linux-firmware's current one (2026-10-16).
+older than linux-firmware's current one (2026-10-16). (Fixed 2026-12-06: the image ships the 2026-10-16 files; see Status.)
 
 **In place:**
 - the IQ4_NL dense-decode path that faulted twice on 4 Dec is refused in product code on the owned-group SDK (fork #557,
@@ -63,9 +72,9 @@ older than linux-firmware's current one (2026-10-16).
   (fork #563, engine #3821) -- not a reset, but found on the same move;
 - box tickets that could fault the GPU are kept out of unattended windows (orchestrator rule, 4 Dec).
 
-**What would close it:** an attended A/B on strixhalo -- current MES firmware vs the box's, and `cwsr_enable=1` (with
-engine#315's GTT check) -- each followed by a known faulting kernel under box-hold, reading whether the queue is removed
-without MODE2. Both firmware sets are staged at `/data/dev/cl-220/mesfw/{new-7a4a30b0,box-feb}`.
+**What would close it:** the systems check on the new firmware -- the repro repeated, with a second process holding
+GPU queues during the fault (do its queues survive?) -- and the `cwsr_enable=1` arm (with engine#315's GTT check). The
+firmware half of the A/B is done (6 Dec, above). Both firmware sets are staged at `/data/dev/cl-220/mesfw/{new-7a4a30b0,box-feb}`.
 
 **Process gaps the attribution found (separate fixes):** `box-hold.log` lives on tmpfs and is lost at every reboot (a copy
 under `/data/logs/<boot>/` would keep it); interactive `sudo` kernel tests ran without box-hold; some lane scripts

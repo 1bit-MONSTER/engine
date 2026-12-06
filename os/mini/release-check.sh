@@ -996,6 +996,28 @@ kernel_cve_verdict() {
     esac
 }
 
+# engine#3773: the MES firmware amdgpu runs, from its fw_version sysfs (no root, no debugfs). linux-firmware 7a4a30b05a99
+# brings gfx1151 MES 0x96 / KIQ 0x75; with it a GPU page fault on strixhalo ended in a per-queue reset, not the whole-GPU
+# MODE2 reset the base's 0x86 / 0x6f gave (6 Dec, one repro). INFO, not a row: judged on Strix Halo (PCI 0x1586) only.
+MESFW_MIN=0x96
+mesfw_note() {  # <card> <pci device id> <mes_fw_version> <mes_kiq_fw_version> -> the line after "info  mes-fw : "
+    _mc=${1:-?}; _md=${2:-}; _mm=${3:-}; _mk=${4:-}
+    case "$_mm" in
+        0x[0-9a-fA-F]*) ;;
+        *) printf '%s: no MES firmware version in its fw_version sysfs' "$_mc"; return 0 ;;
+    esac
+    _mmn=$(printf '%d' "$_mm" 2> /dev/null) || { printf '%s: MES %s is not a version' "$_mc" "$_mm"; return 0; }
+    _mline=$(printf '%s: MES 0x%x, KIQ %s' "$_mc" "$_mmn" "$(printf '0x%x' "$_mk" 2> /dev/null || printf '?')")
+    case "$_md" in
+        0x1586) if [ "$_mmn" -ge "$(printf '%d' "$MESFW_MIN")" ]; then
+                    printf '%s: the engine#3773 firmware (linux-firmware 7a4a30b05a99) or newer' "$_mline"
+                else
+                    printf '%s: OLDER than the engine#3773 firmware (MES %s): a GPU page fault can end in a whole-GPU reset' "$_mline" "$MESFW_MIN"
+                fi ;;
+        *) printf '%s: not a Strix Halo GPU (%s), not judged' "$_mline" "${_md:-device unknown}" ;;
+    esac
+}
+
 payload_modes_noexec() {   # <payload dir> -> the binaries present but not executable, space-separated and payload-relative
     # engine#2422: the row prints the modes, and printing is not asserting. A 0644 `1bit/1bit` passes the writability rule and then
     # makes hrx-placement SKIP (`[ -x ]` cannot find a runnable engine), so the check was green over a payload that cannot run.
@@ -2735,6 +2757,13 @@ next')
     check PASS "$(kernel_cve_verdict CVE-2026-98432 6.6.159-rc1 yes)"          # the source predicate is the answer
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 6.6.159-rc1 no)"
     check PASS "$(kernel_cve_verdict CVE-2026-98432 7.4-rc4 absent)"           # control: an rc floor still decides on the rc
+    # engine#3773: the MES line. strixhalo 6 Dec: card1 0x1586, MES 0x86 / KIQ 0x6f before the swap, 0x96 / 0x75 after
+    check 'card1: MES 0x96, KIQ 0x75: the engine#3773 firmware' "$(mesfw_note card1 0x1586 0x00000096 0x00000075)"
+    check 'card1: MES 0x86, KIQ 0x6f: OLDER than the engine#3773 firmware (MES 0x96)' "$(mesfw_note card1 0x1586 0x00000086 0x0000006f)"
+    check 'card1: MES 0x97, KIQ 0x75: the engine#3773 firmware' "$(mesfw_note card1 0x1586 0x00000097 0x00000075)"
+    check 'card1: MES 0x89, KIQ 0x89: not a Strix Halo GPU (0x7550), not judged' "$(mesfw_note card1 0x7550 0x00000089 0x00000089)"
+    check 'card0: no MES firmware version' "$(mesfw_note card0 0x1586 '' '')"
+    check 'card0: MES 0x9g is not a version' "$(mesfw_note card0 0x1586 0x9g '')"
     # engine#3836: the five AMD rows must exist in the real table and must answer the shipped kernel (7.4.0-rc4-1bit)
     # with PASS on the version floor alone - the appliance has no kernel sources, so `absent` is the live case.
     # 97496 and 97422 are fixed in v7.2 itself (the CNA record's original_commit_for_fix), so they carry no rc floor:
@@ -4887,6 +4916,13 @@ say ""
 # The back-off leaves a trace: a run that only passed because the partition freed in time must say so, or the next
 # person reads a clean transcript and believes nothing was ever refused.
 NPU_WAITED=$(awk '{s += $1} END {print s + 0}' "$NPU_WAITFILE" 2>/dev/null)
+# engine#3773: the MES firmware each amdgpu GPU runs (fw_version sysfs). INFO, never a row.
+for _mf in /sys/class/drm/card[0-9]*/device/fw_version/mes_fw_version; do
+    [ -r "$_mf" ] || continue
+    _mdir=${_mf%/fw_version/mes_fw_version}; _mcard=${_mdir%/device}; _mcard=${_mcard##*/}
+    say "info  mes-fw : $(mesfw_note "$_mcard" "$(cat "$_mdir/device" 2> /dev/null)" "$(cat "$_mf" 2> /dev/null)" \
+        "$(cat "$_mdir/fw_version/mes_kiq_fw_version" 2> /dev/null)")"
+done
 [ "${NPU_WAITED:-0}" -gt 0 ] 2>/dev/null && say "info  npu-wait : $NPU_WAITED s spent backing off on code 102 (a client had just released the partition; the window is ~2 s)"
 RC_FOOTER=1
 # engine#3353: the footer states all three counts, and SUMMARY is the line a release note copies. v2026.48's footer said

@@ -551,6 +551,10 @@ add_test(NAME loom_cancel COMMAND ${CMAKE_SOURCE_DIR}/tests/loom_cancel.sh $<TAR
 # it is here because nothing else runs it: the rows had 128 assertions and no runner. It names no add_executable, so it
 # adds nothing to the set of test targets the CI --target list would have to build (the direction-B measurement, #1595).
 add_test(NAME release_check_selftest COMMAND bash ${CMAKE_SOURCE_DIR}/os/mini/release-check.sh --self-test)
+# engine#3773: the gfx1151 MES firmware the image ships in place of the base's (os/v3/puppy/stage-mesfw.sh, cut.sh):
+# offline, crafted files and pin; no build, no device, no download. Skips (77) on a host without zstd.
+add_test(NAME mesfw COMMAND sh ${CMAKE_SOURCE_DIR}/tests/mesfw_test.sh)
+set_tests_properties(mesfw PROPERTIES SKIP_RETURN_CODE 77)
 # engine#1800: the 1bit OS base layer's mode normaliser and reporter (scripts/pack-elf.sh, engine#1474), run over a
 # crafted tree. Same shape as the row above: no build, no device, no target, so it adds nothing to the CI --target list.
 # It was in tests/ with nothing referencing it, so the property it pins (the normaliser only NARROWS modes: a 0600

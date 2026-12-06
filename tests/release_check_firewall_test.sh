@@ -107,7 +107,7 @@ if grep -v '^[[:space:]]*#' "$zz" | grep -qE '/(usr/)?s?bin/(ip6?tables|xtables)
     echo "FAIL zz-onboard-ports runs iptables by absolute path: this test cannot keep it off the host"; exit 1
 fi
 ns=
-if unshare -rn true 2> /dev/null; then ns="unshare -rn"; fi
+if unshare -rn true 2> /dev/null; then ns="$(command -v unshare) -rn"; fi
 # Puppy's base rc.firewall (hand-written, see above)
 printf '%s\n' '-P INPUT DROP' '-P FORWARD DROP' '-P OUTPUT ACCEPT' '-N icmp_packets' \
     '-A INPUT -i lo -j ACCEPT' '-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT' \

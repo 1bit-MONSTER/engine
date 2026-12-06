@@ -29,9 +29,13 @@ OpenAI requests to it. The engine exposes nothing but that OpenAI-compatible API
 
 The GPU route is moving to Loom: AMD's Loom model programs on HRX, served by `loom-serve` behind
 `1bit serve`, one model at a time once each passes an A/B and accuracy gate
-([#3158](https://github.com/1bit-MONSTER/engine/issues/3158)). No model has moved yet. When one
-does, Lemonade still starts `1bit serve` or the backend it names, so the recipe and the API do not
-change; the HRX `llama-server` stays as the fallback ([hrx.md](hrx.md#direction-loom-on-the-gpu)).
+([#3158](https://github.com/1bit-MONSTER/engine/issues/3158)). 19 models have moved: `config/loom-routes.json`
+routes exactly those, each by its model name, checkpoint size and sha256 together, to its own Loom card (5 under
+`huggingface.co/1bit-MONSTER/`, 5 under `loom-fun/`, 9 under `loom-draft/`); every other model still runs on the
+HRX `llama-server`. A route is added only after that model passed its gate - engine#3158 for the models
+gated against the fallback, engine#3840 batch 1 for the community cards - and the card states the gate's
+result. Lemonade still starts `1bit serve` or the backend it names, so the recipe and the API do not change; the HRX `llama-server` stays as
+the fallback ([hrx.md](hrx.md#direction-loom-on-the-gpu)).
 
 Recovery stays Lemonade's: when a backend hangs, `1bit serve` answers `/health` with 503 and, once
 a request has had no progress for `--watchdog` seconds, kills its backend and exits non-zero

@@ -71,7 +71,9 @@ ancestor of the release.
 | Lemonade (our fork) | `8457854c` | `bbf8b7a7ef` (v2026.50.5) |
 
   Every hardware row for v2026.50 is measured on the image cut from main.
-- Known issues that ship with it: [KNOWN-ISSUES.md](../KNOWN-ISSUES.md), including engine#3773, #3755, #3877 and #3879.
+- Known issues that ship with it: [KNOWN-ISSUES.md](../KNOWN-ISSUES.md), including engine#3773, #3755, #3875 and #3879. The distro packages fetch a gated community route's card on first use
+  ([#3897](https://github.com/1bit-MONSTER/engine/pull/3897), engine#3877), so the 10 new community routes work there too
+  (with network access on first use; `--no-fetch` or `HF_HUB_OFFLINE=1` keeps the llama.cpp route).
 
 ## v2026.49-rc1 (24 Nov 2026) — a test build: Inkling-2-Mini on the Loom route
 

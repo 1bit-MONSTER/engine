@@ -12,15 +12,15 @@
   "models": 447382,
   "with_architecture": 349770,
   "architectures_seen": 3233,
-  "mapped_models": 330450,
-  "mapped_pct": 94.48,
+  "mapped_models": 330621,
+  "mapped_pct": 94.53,
   "checked_models": 221059,
   "checked_pct": 63.2,
   "per_backend": {
    "hrx": {
-    "mapped": 330450,
+    "mapped": 330621,
     "checked": 221059,
-    "mapped_pct": 94.48,
+    "mapped_pct": 94.53,
     "checked_pct": 63.2
    },
    "npu": {
@@ -70,10 +70,6 @@
    {
     "architecture": "MobileLLMForCausalLM",
     "models": 176
-   },
-   {
-    "architecture": "K2HorizonForCausalLM",
-    "models": 171
    },
    {
     "architecture": "MixFormerSequentialForCausalLM",
@@ -130,6 +126,10 @@
    {
     "architecture": "NMMaskMoELLaVAQwen3ForCausalLM",
     "models": 73
+   },
+   {
+    "architecture": "TransformerForCausalLM",
+    "models": 68
    }
   ]
  },

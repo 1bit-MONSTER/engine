@@ -492,6 +492,7 @@ a, b = ver(sys.argv[1]), ver(sys.argv[2])
 sys.exit(0 if a is not None and b is not None and a > b else 1)
 ' "$1" "$2"
 }
+update_ver_ok() { printf '%s\n' "$1" | grep -Eqx 'v[0-9]{4}\.[0-9]{1,2}(-rc[0-9]+)?'; }
 # update_identity_check <tag in the verified image> <tag asked for> <running tag> <channel>: prints why and returns 1
 # when the image must not be installed by --latest
 update_identity_check() {
@@ -575,6 +576,13 @@ slot_params() {
 # cannot be named and returns 1. Entry N is the Nth menuentry, counted from 0, as GRUB counts and slot_index writes.
 target_default_slot() {
     [ -f "$1" ] || { echo "the install's ESP has no EFI/BOOT/grub.cfg"; return 1; }
+    # GRUB's `set default=N` counts TOP-LEVEL entries (a whole submenu is one), while every index here counts menuentry
+    # lines: with a submenu the two disagree, and the slot named would be the wrong one - possibly the one that boots
+    # (#3910 review B1). Refused, not re-counted: 1bit's own menus never carry one.
+    if grep -Eq '^[[:space:]]*submenu([[:space:]]|$)' "$1"; then
+        echo "the install's grub.cfg has a submenu: GRUB counts a submenu as ONE entry and this updater counts every menuentry, so 'set default' cannot be mapped to a slot safely - nothing is written (move the submenu's entries to the top level, or update from inside the installed system)"
+        return 1
+    fi
     _d=$(sed -n 's/^set default=//p' "$1" | head -1)
     case $_d in ''|*[!0-9]*) echo "the install's grub.cfg has 'set default=${_d}', not an entry number: which slot it boots cannot be told, so nothing is written (set it to one of the 1bit entries, or update from inside the installed system)"; return 1 ;; esac
     # an entry with no linux line (a chainloader, a submenu) is "-": present, and not a 1bit slot
@@ -601,7 +609,13 @@ set_tag() {
 # Older than the installed release is refused without FORCE; equal is allowed (a re-write of the same release).
 target_version_check() {
     _new=$(set_tag "$1") _old=$(set_tag "$2")
-    if [ -n "$_new" ] && [ -n "$_old" ] && update_ver_gt "$_old" "$_new"; then
+    # a tag that is missing or not vYYYY.WW[-rcN] (an old rc-2026-10-30b identity) cannot be ordered: said, and refused
+    # unless --force, instead of passing as "not older" (#3910 review)
+    if ! update_ver_ok "$_new" || ! update_ver_ok "$_old"; then
+        [ -n "$3" ] || { echo "release order unknown: the stick carries '${_new:-<no identity>}', the install '${_old:-<no identity>}' - one of them is not a vYYYY.WW release tag, so a downgrade cannot be ruled out (pass --force to write it anyway)"; return 1; }
+        echo "release: ${_new:-<no identity>} over the installed ${_old:-<no identity>} - release order unknown, written because --force was given"; return 0
+    fi
+    if update_ver_gt "$_old" "$_new"; then
         [ -n "$3" ] || { echo "the stick carries $_new, OLDER than the installed $_old: refusing a downgrade (pass --force to do it on purpose; the installed slot stays as the rollback either way)"; return 1; }
         echo "release: $_new over the installed $_old - a DOWNGRADE, done because --force was given"; return 0
     fi
@@ -611,17 +625,19 @@ target_version_check() {
 # dir (work_done removes the work dir; a mount inside it must never be in its way) and sets DATA to it. It refuses a
 # partition on the disk this system booted from: the stick's own data is never the target.
 target_mount() {
+    # the disk this system booted from must be KNOWN before anything is mounted: an unknown one fails closed (#3910
+    # review B2), or a partition of the stick itself could be the target
+    _own=$(awk '$2 == "/initrd/mnt/dev_save" || $2 == "/data" { print $1; exit }' "${ONEBIT_PROC_MOUNTS:-/proc/mounts}" 2> /dev/null)
+    [ -n "$_own" ] || die "cannot tell which disk this system booted from (neither /data nor /initrd/mnt/dev_save is mounted), so the stick cannot be kept out of the update"
     [ -b "$1" ] || die "--target-data $1 is not a block device"
     [ "$(blkid -o value -s LABEL "$1" 2> /dev/null)" = 1BIT-DATA ] || die "$1 is not a 1BIT-DATA partition"
-    _own=$(awk '$2 == "/initrd/mnt/dev_save" || $2 == "/data" { print $1; exit }' /proc/mounts 2> /dev/null)
-    if [ -n "$_own" ]; then
-        _od=$(lsblk -no PKNAME "$_own" 2> /dev/null | head -1) _td=$(lsblk -no PKNAME "$1" 2> /dev/null | head -1)
-        [ -n "$_td" ] || die "cannot tell which disk $1 is on"
-        [ "$_od" != "$_td" ] || die "$1 is on $_td, the disk this system booted from: the stick's own data is never updated"
-    fi
+    _od=$(lsblk -no PKNAME "$_own" 2> /dev/null | head -1) _td=$(lsblk -no PKNAME "$1" 2> /dev/null | head -1)
+    [ -n "$_od" ] || die "cannot tell which disk $_own (this system's boot partition) is on"
+    [ -n "$_td" ] || die "cannot tell which disk $1 is on"
+    [ "$_od" != "$_td" ] || die "$1 is on $_td, the disk this system booted from: the stick's own data is never updated"
     grep -q "^$1 " /proc/mounts 2> /dev/null && die "$1 is already mounted: unmount it first, so nothing else writes it during the update"
     TMOUNT=$(mktemp -d "${TMPDIR:-/tmp}/1bit-update-target.XXXXXX") || die "cannot make a mount point for $1"
-    _mo=rw; [ -n "$dryrun" ] && _mo=ro
+    _mo=rw; [ -n "$dryrun" ] && _mo=ro,noload   # noload: a dirty journal is not replayed, so a --dry-run writes nothing
     mount -t ext4 -o "$_mo" "$1" "$TMOUNT" >> "$LOG" 2>&1 || { rmdir "$TMOUNT"; TMOUNT=; die "cannot mount $1"; }
     DATA=$TMOUNT
 }
@@ -630,6 +646,28 @@ target_umount() {
     sync
     if umount "$TMOUNT" 2> /dev/null; then rmdir "$TMOUNT" 2> /dev/null; TMOUNT=
     else echo "1bit-update: $TMOUNT is still mounted (left in place)" >&2; fi
+    return 0
+}
+
+# #3910 review: the default a switch LEAVES is recorded (<slot> <index>, on the data partition), so --rollback puts back
+# that exact entry - the serial one, a second headless one - and not just the slot's first headless entry.
+PREV_DEFAULT=.1bit-update-prev-default
+record_default() {   # record $cfg's current default (it boots $active) before switching away from it
+    _cur=$(sed -n 's/^set default=//p' "$cfg" | head -1)
+    case $_cur in ''|*[!0-9]*) rm -f "$DATA/$PREV_DEFAULT"; return 0 ;; esac
+    printf '%s %s\n' "$active" "$_cur" > "$DATA/$PREV_DEFAULT.new" && mv -f "$DATA/$PREV_DEFAULT.new" "$DATA/$PREV_DEFAULT"
+}
+entry_slot() {   # $1 index -> the psubdir of that menuentry's linux line, or empty
+    awk -v want="$1" 'BEGIN { n = 0; i = -1 } /^[[:space:]]*menuentry/ { i = n; n++; next }
+        /^[[:space:]]*linux / && i == want { if (match($0, /psubdir=[^[:space:]]+/)) print substr($0, RSTART + 8, RLENGTH - 8); exit }' "$cfg"
+}
+recorded_index() {   # $1 slot -> the recorded index when it was recorded for $1 and still boots $1, else empty
+    [ -f "$DATA/$PREV_DEFAULT" ] || return 0
+    read -r _rs _ri < "$DATA/$PREV_DEFAULT" || return 0
+    [ "$_rs" = "$1" ] || return 0
+    case $_ri in ''|*[!0-9]*) return 0 ;; esac
+    grep -Eq '^[[:space:]]*submenu([[:space:]]|$)' "$cfg" && return 0
+    [ "$(entry_slot "$_ri")" = "$1" ] && echo "$_ri"
     return 0
 }
 
@@ -818,7 +856,7 @@ esp_mounted() { grep -q " $(readlink -f "$esp_mount") " /proc/mounts 2> /dev/nul
 mount_esp() {
     mkdir -p "$esp_mount"
     esp_mounted && return 0
-    mount -t vfat "$esp" "$esp_mount" >> "$LOG" 2>&1 || { tail -n 2 "$LOG" >&2; return 1; }
+    mount -t vfat ${dryrun:+-o ro} "$esp" "$esp_mount" >> "$LOG" 2>&1 || { tail -n 2 "$LOG" >&2; return 1; }
 }
 unmount_esp() { esp_mounted && umount "$esp_mount" 2> /dev/null; return 0; }
 cfg=$esp_mount/EFI/BOOT/grub.cfg
@@ -867,12 +905,14 @@ fi
 
 if [ "$mode" = rollback ]; then
     mount_esp || fail "cannot mount the ESP $esp"
-    idx=$(slot_index "$target" headless)
+    idx=$(recorded_index "$target"); how="the entry it booted before the switch"
+    [ -n "$idx" ] || { idx=$(slot_index "$target" headless); how="its headless entry"; }
     [ -n "$idx" ] || { unmount_esp; die "slot $target has no GRUB entry to roll back to"; }
     [ -s "$DATA/$target/initrd.gz" ] || { unmount_esp; die "slot $target has no appliance in it: nothing to roll back to"; }
+    record_default || { unmount_esp; fail "cannot record the current default on $DATA"; }
     set_default "$idx" || { unmount_esp; fail "could not set default=$idx in $cfg"; }
     unmount_esp
-    say "rolled back: GRUB now boots /$target (entry $idx). Reboot to use it; the save layer is untouched."
+    say "rolled back: GRUB now boots /$target (entry $idx, $how). Reboot to use it; the save layer is untouched."
     exit 0
 fi
 
@@ -951,12 +991,6 @@ else
     [ -n "$novfy" ] || die "$src carries no SHA256SUMS: nothing proves the bytes are the release's own. Every 1bit OS image writes one beside the set (engine#1385: mkimage does), so this is a hand-made release directory - pass --no-verify only if you trust the copy"
 fi
 
-# engine#3909: a signed set (SHA256SUMS.sig beside it) must verify against the release key; a bad signature refuses
-if [ -s "$src/SHA256SUMS.sig" ]; then
-    python3 -I "$UPDATE_VERIFIER" verify "$src/SHA256SUMS" "$src/SHA256SUMS.sig" --pub "$UPDATE_PUB" >> "$LOG" 2>&1 \
-        || die "$src/SHA256SUMS.sig does not verify against the release key ($UPDATE_PUB): the set is not the release's own"
-    say "signature: $src/SHA256SUMS is signed by the release key"
-fi
 # engine#3909: an update of another disk's install says what it replaces, and does not go backwards unless asked
 if [ -n "$tdev" ]; then
     why=$(target_version_check "$src" "$DATA/$active" "$force") || die "$why"
@@ -1077,6 +1111,7 @@ else
 fi
 idx=$(slot_index "$target" headless)
 [ -n "$idx" ] || { unmount_esp; fail "the /$target headless entry is not in $cfg after writing it"; }
+record_default || { cp -p "$cfg.pre-1bit-update" "$cfg"; unmount_esp; fail "cannot record the current default on $DATA; $cfg restored"; }
 set_default "$idx" || { unmount_esp; fail "could not set default=$idx in $cfg"; }
 # read it back the way GRUB counts: the Nth menuentry must be the one carrying /$target's boot line, and it must carry
 # the parameters this run wrote - the boot after the update is the whole point of them (engine#3374)

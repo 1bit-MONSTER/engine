@@ -187,6 +187,39 @@ why=$(target_default_slot "$cfg"); [ $? != 0 ]; check "3909: a non-numeric defau
 printf 'set default=0\nmenuentry "x" {\n    linux /x/vmlinuz psubdir=other\n}\n' > "$cfg"
 why=$(target_default_slot "$cfg"); [ $? != 0 ]; check "3909: a psubdir that is neither slot is refused [$why]" $?
 why=$(target_default_slot "$t/nope.cfg"); [ $? != 0 ]; check "3909: no grub.cfg is refused" $?
+# #3910 review B1: a submenu makes GRUB's count and ours disagree (default=3 boots /1bit-alt, our count said /1bit): refused
+{ echo "set default=3"
+  echo 'menuentry "h" {'; echo "    linux /1bit/vmlinuz psubdir=1bit pfix=nocopy,nox"; echo "}"
+  echo 'menuentry "d" {'; echo "    linux /1bit/vmlinuz psubdir=1bit pfix=nocopy"; echo "}"
+  echo 'submenu "more" {'
+  echo '  menuentry "i" {'; echo "    linux /1bit/vmlinuz psubdir=1bit 1bit.installer=1"; echo "  }"
+  echo '  menuentry "s" {'; echo "    linux /1bit/vmlinuz psubdir=1bit 1bit.serial=1"; echo "  }"
+  echo "}"
+  echo 'menuentry "alt" {'; echo "    linux /1bit-alt/vmlinuz psubdir=1bit-alt pfix=nocopy,nox"; echo "}"; } > "$cfg"
+why=$(target_default_slot "$cfg"); rc=$?
+[ "$rc" != 0 ] && case $why in *submenu*) true ;; *) false ;; esac
+check "3909 review B1: a grub.cfg with a submenu is refused, not mis-counted [$why]" $?
+# #3910 review B2: --target-data with no known boot partition fails closed, before it looks at the target at all
+: > "$t/mounts"
+out=$( (ONEBIT_PROC_MOUNTS=$t/mounts LOG=/dev/null; target_mount /dev/null) 2>&1 ); rc=$?
+[ "$rc" = 2 ] && case $out in *"cannot tell which disk this system booted from"*) true ;; *) false ;; esac
+check "3909 review B2: no /data and no dev_save mounted -> refused before any mount [$out]" $?
+# #3910 review: tags that do not parse are refused unless --force (an old rc-2026-10-30b identity)
+set_tag() { case $1 in *new*) echo "$NEWTAG" ;; *) echo "$OLDTAG" ;; esac; }
+NEWTAG=v2026.50 OLDTAG=rc-2026-10-30b; why=$(target_version_check /new /old ''); rc=$?
+[ "$rc" != 0 ] && case $why in *"release order unknown"*) true ;; *) false ;; esac
+check "3909 review: an unparseable installed tag is refused loudly [$why]" $?
+why=$(target_version_check /new /old 1); check "3909 review: ...and written with --force [$why]" $?
+NEWTAG=v2026.50 OLDTAG=; why=$(target_version_check /new /old ''); [ $? != 0 ]; check "3909 review: no identity on the install is refused without --force" $?
+# #3910 review: the default an update/rollback leaves is recorded, and --rollback restores that exact entry
+fresh; mk_cfg 5 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial
+active=1bit-alt; record_default; [ "$(cat "$DATA/.1bit-update-prev-default")" = "1bit-alt 5" ]
+check "3909 review: the update records the default it leaves (/1bit-alt's SERIAL entry 5)" $?
+[ "$(recorded_index 1bit-alt)" = 5 ]; check "3909 review: --rollback to /1bit-alt restores entry 5 exactly, not the headless 4" $?
+[ -z "$(recorded_index 1bit)" ]; check "3909 review: a record for another slot is not used (the slot rule applies)" $?
+mk_cfg 5 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit
+[ -z "$(recorded_index 1bit-alt)" ]; check "3909 review: a recorded entry that no longer boots that slot is not used" $?
+
 # release order: a downgrade is refused unless forced, equal and newer pass (set_tag stubbed: no SFS here)
 set_tag() { case $1 in *new*) echo "$NEWTAG" ;; *) echo "$OLDTAG" ;; esac; }
 NEWTAG=v2026.50 OLDTAG=v2026.49; why=$(target_version_check /new /old ''); check "3909: v2026.50 over v2026.49 is allowed [$why]" $?

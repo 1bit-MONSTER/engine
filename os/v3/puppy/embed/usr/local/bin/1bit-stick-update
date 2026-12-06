@@ -26,11 +26,18 @@
 # It does not write anything itself. It finds the ONE installed system - a 1BIT-DATA partition that carries .installed,
 # on a disk other than the one this stick booted from - and hands the stick's own release set (/data/1bit, the set this
 # boot came from, with its SHA256SUMS) to `1bit-update --target-data`, the same code an installed machine updates itself
-# with: the same hash verification (and the release signature when the set carries one), the same refusals, the
-# save-layer link, the new release's boot parameters, and GRUB's `set default` switched to the written slot, so the
+# with: the same hash verification, the same refusals, the
+# save-layer link, the new release's boot parameters, and GRUB's `set default` switched to the written slot (the default
+# it leaves is recorded, so --rollback restores that exact entry), so the
 # slot that was running stays as the rollback (`1bit-update --rollback` on the installed system). Then it points the
 # firmware's BootNext at that disk's "1bit OS" entry and reboots, so the machine comes up on the updated install even
 # with the stick still plugged in; when no such entry is found it says to remove the stick and does not reboot.
+#
+# Trust model (v2026.50): hash-only, the same as a fresh 1bit-install from this stick. The set's own /1bit/SHA256SUMS
+# is checked and is mandatory: it catches corruption, not tampering. Authenticity comes from verifying the release
+# image's signature (SHA256SUMS.sig, the release key) BEFORE writing the stick, and from Secure Boot on the kernel. A
+# signature checked here would be checked with the stick's own key, which proves nothing (#3910 review); signing the
+# stick's set at the cut and verifying it against the INSTALLED system's key is the follow-up.
 #
 # Refused, with nothing written: no installed system on another disk, more than one, an install whose GRUB default is
 # not one of its two 1bit slots, a target slot holding a save layer of its own, a set that does not verify, and a
@@ -80,7 +87,9 @@ own_disk=$(lsblk -no PKNAME "$own_part" 2> /dev/null | head -1)
 
 # find_installs: one line per 1BIT-DATA partition with .installed on a disk other than the boot disk
 find_installs() {
-    for p in $(blkid -t LABEL=1BIT-DATA -o device 2> /dev/null); do
+    # ONEBIT_STICK_SCAN: the partitions to look at instead of every 1BIT-DATA one (the loop-disk test, which must not
+    # see the build host's own disks)
+    for p in ${ONEBIT_STICK_SCAN:-$(blkid -t LABEL=1BIT-DATA -o device 2> /dev/null)}; do
         d=$(lsblk -no PKNAME "$p" 2> /dev/null | head -1)
         [ -n "$d" ] && [ "$d" != "$own_disk" ] || continue
         if grep -q "^$p " /proc/mounts 2> /dev/null; then
@@ -89,7 +98,8 @@ find_installs() {
             continue
         fi
         t=$(mktemp -d "${TMPDIR:-/tmp}/1bit-stick-find.XXXXXX") || continue
-        if mount -t ext4 -o ro "$p" "$t" 2> /dev/null; then
+        # ro,noload: a dirty journal (a box that hard-reset) is not replayed, so looking writes nothing
+        if mount -t ext4 -o ro,noload "$p" "$t" 2> /dev/null; then
             [ -e "$t/.installed" ] && echo "$p"
             umount "$t" 2> /dev/null
         fi
@@ -121,6 +131,7 @@ if [ "$rc" != 0 ]; then
     exit 2
 fi
 say "  the stick's own data is not touched"
+say "  this stick's files are checked against its SHA256SUMS; verify the image's signature before writing the stick"
 [ "$mode" = plan ] && exit 0
 if [ -z "$yes" ]; then
     say ""

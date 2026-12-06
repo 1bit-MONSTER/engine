@@ -46,7 +46,7 @@ bin=$work/bin
 mkdir -p "$bin" "$work/data/logs"
 # Each stub records its own name; `menu` and `install` exit 0, the TUI exits with whatever $TUI_RC says.
 for s in install plogin menu; do
-    printf '#!/bin/sh\necho %s >> %s/ran\n' "$s" "$work" > "$bin/$s"
+    printf '#!/bin/sh\necho %s "$@" >> %s/ran\n' "$s" "$work" > "$bin/$s"
 done
 printf '#!/bin/sh\necho tui >> %s/ran\nexit "${TUI_RC:-0}"\n' "$work" > "$bin/tui"
 chmod +x "$bin"/*
@@ -76,6 +76,11 @@ run() {   # <cmdline> [TUI_RC]
 rc=$(run "BOOT_IMAGE=/vmlinuz pfix=copy,nox 1bit.installer=1")
 check "installer cmdline: exit" "$rc" "0"
 check "installer cmdline: who took over" "$(ran)" "install"
+
+# ---- 1b. engine#3909: the "update the installed 1bit OS" entry -> the stick updater owns tty1 -------------------------
+rc=$(run "BOOT_IMAGE=/vmlinuz pfix=copy,nox 1bit.updater=1")
+check "updater cmdline: exit" "$rc" "0"
+check "updater cmdline: who took over" "$(ran)" "install --update"
 
 # ---- 2. the desktop entry (no `nox`) --------------------------------------------------------------------------------
 rc=$(run "BOOT_IMAGE=/vmlinuz pfix=copy")

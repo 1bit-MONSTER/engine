@@ -127,7 +127,27 @@ case ${1:-} in
 esac
 
 # engine#3909: an existing install is offered as an update before the erasing install
-if [ -x "$STICK_UPDATE" ] && existing=$("$STICK_UPDATE" --find 2> /dev/null) && [ -n "$existing" ]; then
+found=
+[ -x "$STICK_UPDATE" ] && found=$("$STICK_UPDATE" --find 2>&1)
+frc=$?
+if [ -x "$STICK_UPDATE" ] && [ "$frc" != 0 ] && printf '%s\n' "$found" | grep -q 'installed 1bit OS systems on this machine'; then
+    # several installs: said plainly, and the erasing install is only reached by choosing it (#3910 review)
+    say ""
+    say "More than one installed 1bit OS was found on this machine:"
+    printf '%s\n' "$found" | sed -n 's/^  /  /p'
+    say "The stick will not pick one to update: update each from inside it (1bit-update), or remove the disk you"
+    say "do not mean and boot this entry again."
+    say ""
+    say "  i  install to a disk anyway (ERASES the disk you name)"
+    say "  q  quit"
+    say ""
+    say "Choose i or q:"
+    read -r choice || exit 1
+    case ${choice:-} in
+    i | I) ;;
+    *) say "cancelled: nothing written"; exit 1 ;;
+    esac
+elif [ -x "$STICK_UPDATE" ] && [ "$frc" = 0 ] && existing=$found && [ -n "$existing" ]; then
     say ""
     say "1bit OS is already installed on this machine ($existing)."
     say ""

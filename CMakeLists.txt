@@ -543,6 +543,9 @@ add_test(NAME loom_route_unit COMMAND loom_route_test)
 # built with onebit, so the configuration CI builds has it (tools/ci/ci_targets_check.py)
 add_dependencies(onebit loom_route_test)
 add_test(NAME loom_route COMMAND ${CMAKE_SOURCE_DIR}/tests/loom_route.sh $<TARGET_FILE:onebit>)
+# engine#3875: a client that hangs up mid-prefill frees loom-serve's slot within ONEBIT_LOOM_CANCEL_SECS (serve
+# restarts the child); fake loom-serve with a 300 s prefill, no GPU
+add_test(NAME loom_cancel COMMAND ${CMAKE_SOURCE_DIR}/tests/loom_cancel.sh $<TARGET_FILE:onebit>)
 # os/mini/release-check.sh --self-test: the shipped release gate's own verdict rows, asserted (engine#1596). It needs no
 # build and no device - the subject is the row functions - so it is the one test here that takes no $<TARGET_FILE>, and
 # it is here because nothing else runs it: the rows had 128 assertions and no runner. It names no add_executable, so it

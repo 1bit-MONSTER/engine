@@ -17,6 +17,16 @@ limitations under the License.
 
 # Known issues
 
+## engine#3875: a Loom request given up mid-prefill frees the GPU only when serve can see loom-serve is still on it
+
+**Status: mitigated, with a documented limit (2026-12-06).** `loom-serve` notices a client that hung up only when the
+running prefill chunk ends. `1bit serve` therefore restarts `loom-serve` after `ONEBIT_LOOM_CANCEL_SECS` (default
+10 s), but only when `loom-serve`'s own inventory (`GET /v1/requests`, hrx-loom 0.3.0) shows that it is serving the
+abandoned request and nothing else ([docs/loom-route.md](docs/loom-route.md), "A request the client gives up on").
+When serve cannot tell, it does not restart. That happens with no inventory, an unreadable page, or two requests that
+arrived within the same few milliseconds. The GPU then stays busy until the abandoned prefill ends, which takes minutes
+on a 131k card. Requests queued behind the abandoned prompt get a 502 from the restart and can retry.
+
 ## engine#3773 — whole-GPU MODE2 resets on strixhalo: every one traced to development builds, none to the shipped stack
 
 **Status: OPEN as a documented limit (2026-12-05).** Not fixed at source; the firmware / CWSR A/B that would decide the

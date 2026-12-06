@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -1131,6 +1132,94 @@ inline std::string default_loom_serve_path(const std::string& flag, const char* 
     if (env && *env) return env;
     if (!beside.empty()) return beside;
     return "loom-serve";
+}
+
+// engine#3875: loom-serve does not see a client that hung up until the prefill chunk or graph it is running
+// finishes, so an abandoned full-context prompt keeps the GPU slot for minutes (9 community cards, 6 of them default
+// routes, did not cancel within 60 s). Serve closes its own upstream connection, then gives loom-serve this many
+// seconds to show that its slot is free, by answering a one-token probe. Past that, serve kills the loom-serve child
+// and starts it again. ONEBIT_LOOM_CANCEL_SECS sets the deadline; 0 turns the restart off. The value must be a plain
+// number of seconds; anything else keeps the default.
+inline constexpr double kLoomCancelSecsDefault = 10.0;
+inline double loom_cancel_secs(const char* env) {
+    if (!env || !*env) return kLoomCancelSecsDefault;
+    char* end = nullptr;
+    const double v = std::strtod(env, &end);
+    if (end == env || *end != '\0' || !(v >= 0.0) || v > 3600.0) return kLoomCancelSecsDefault;
+    return v;
+}
+// The probe: the smallest request loom-serve answers (its strict field set; one token), for the card's model.
+inline nlohmann::json loom_cancel_probe(const std::string& loom_model) {
+    return {{"model", loom_model}, {"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
+            {"max_tokens", 1}, {"stream", false}};
+}
+
+// Review of #3895: serve restarts loom-serve only when loom-serve can be shown to still be on the given-up request X.
+// loom-serve (0.3.0) lists what it holds: GET /v1/requests with header X-Loom-Model answers
+//   {"object":"list", ..., "data":[{"id":7,"phase":"queued"|"active"|..., "age_seconds":12.3, ...}], "next_offset":null}
+// in arrival order. Serve cannot see loom-serve's ids, so X is found by its arrival: serve knows when X (and every other
+// request it sent, the probes included) started, and loom-serve stamps a request when its body has arrived, a few ms
+// later. Ages are seconds before the moment the page was read, on each side's own clock.
+enum class LoomHold {
+    kUnknown,   // cannot tell (no inventory, an unreadable page, a second page, or two requests that fit X): do not kill
+    kGone,      // loom-serve no longer holds X: it moved on, do not kill
+    kWait,      // X is queued, or another request is being served beside it: do not kill now, look again later
+    kOnIt,      // X is the one request loom-serve is serving: the restart frees the slot
+};
+struct LoomHoldVerdict {
+    LoomHold hold = LoomHold::kUnknown;
+    std::string why;
+};
+inline constexpr double kLoomArrivalEarlySecs = 0.2;   // loom-serve's stamp may read this much before serve's start
+inline constexpr double kLoomArrivalLateSecs = 1.0;    // ... or this much after it (body upload)
+inline LoomHoldVerdict loom_hold(const nlohmann::json& page, double x_age, const std::vector<double>& other_ages) {
+    LoomHoldVerdict v;
+    if (!page.is_object() || !page.contains("data") || !page["data"].is_array()) {
+        v.why = "loom-serve's /v1/requests page is not a request list";
+        return v;
+    }
+    const bool more = page.contains("next_offset") && !page["next_offset"].is_null();
+    const nlohmann::json* x = nullptr;
+    double best = 1e18;
+    for (const auto& e : page["data"]) {
+        if (!e.is_object() || !e.contains("age_seconds") || !e["age_seconds"].is_number()) continue;
+        const double a = e["age_seconds"].get<double>();
+        // later arrival = smaller age: X's entry has an age in [x_age - late, x_age + early]
+        if (a < x_age - kLoomArrivalLateSecs || a > x_age + kLoomArrivalEarlySecs) continue;
+        const double d = std::abs(a - x_age);
+        if (d < best) { best = d; x = &e; }
+    }
+    if (!x) {
+        if (more) { v.why = "loom-serve holds more requests than one page lists"; return v; }
+        v.hold = LoomHold::kGone;
+        v.why = "loom-serve no longer holds it";
+        return v;
+    }
+    const double xa = (*x)["age_seconds"].get<double>();
+    for (const double o : other_ages)
+        if (std::abs(xa - o) <= best) {
+            v.why = "another request serve sent arrived as close to it; which one loom-serve is on is not knowable";
+            return v;
+        }
+    const std::string phase = x->contains("phase") && (*x)["phase"].is_string() ? (*x)["phase"].get<std::string>() : "";
+    if (phase.empty()) { v.why = "loom-serve's entry for it has no phase"; return v; }
+    if (phase == "queued") {
+        v.hold = LoomHold::kWait;
+        v.why = "it is still queued in loom-serve behind other work";
+        return v;
+    }
+    int others_active = 0;
+    for (const auto& e : page["data"])
+        if (&e != x && e.is_object() && e.contains("phase") && e["phase"].is_string() && e["phase"] != "queued") ++others_active;
+    if (others_active > 0 || more) {
+        v.hold = LoomHold::kWait;
+        v.why = more ? "loom-serve holds more requests than one page lists"
+                     : std::to_string(others_active) + " other request(s) are being served beside it";
+        return v;
+    }
+    v.hold = LoomHold::kOnIt;
+    v.why = "loom-serve is serving it (phase " + phase + ") and nothing else";
+    return v;
 }
 
 }  // namespace onebit::loom

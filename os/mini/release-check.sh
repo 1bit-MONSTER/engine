@@ -2207,8 +2207,9 @@ check FAIL "$(lemonade_port_verdict '-P INPUT DROP
 -A INPUT -j GHOST')"  # a policy-only listing: nothing reaches 13305, not even a rule
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 133050 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # another port
     check SKIP "$(lemonade_port_verdict '')"                                               # unreadable
-    # engine#3912: the v2026.50 box's own ruleset (iptables -S). The icmp_packets accept is ICMP time-exceeded only, not a
-    # blanket ACCEPT; tcp/13305 is the private ranges only.
+    # engine#3912: a reconstruction of the v2026.50 box's ruleset (the hardware run saved no iptables -S): Puppy's base
+    # ICMP chain beside zz-onboard-ports' tcp/13305 rules. The icmp_packets accepts are ICMP only, not a blanket ACCEPT.
+    # tests/release_check_firewall_test.sh generates the 13305 half from the shipped zz-onboard-ports instead.
     _lp3912=$(printf '%s\n' '-P INPUT DROP' '-P FORWARD DROP' '-P OUTPUT ACCEPT' '-N icmp_packets' \
         '-A INPUT -i lo -j ACCEPT' '-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT' \
         '-A INPUT -p icmp -j icmp_packets' \

@@ -76,16 +76,24 @@ gen_text() {
 build_path_strings() {  # build_path_strings <unpacked tree>  -> one FAIL line per offending file, rc 1
     local t=$1 f n pats rc=0 elfs=0 text=0
     [ -d "$t" ] || { printf 'FAIL no such tree: %s\n' "${t:-<empty>}"; return 1; }
+    local mine wheelpats
     pats=$(printf '%s\n' /home/ "${SRC:-/nonexistent-build-src}" "${W:-/nonexistent-build-w}" \
                          "${BUILD:-/nonexistent-build-build}")
+    # loom/python/ is the Loom tools' pinned PyPI wheels, unpacked byte for byte (scripts/stage-loom-tools.sh refuses a
+    # wheel that is not its sha256): hf_xet's Rust extension carries ITS builder's panic locations (/home/runner/work/...,
+    # 308 strings, GitHub's runner, not this machine), which no packer may edit. There the guard keeps this build's own
+    # trees (source, workdir, build) and drops only the generic /home/.
+    wheelpats=$(printf '%s\n' "$pats" | grep -vx /home/)
     while IFS= read -r -d '' f; do
+        mine=$pats
+        case $f in */loom/python/*) mine=$wheelpats ;; esac
         if pack_is_elf "$f"; then
             elfs=$((elfs + 1))
-            n=$(strings -a "$f" | grep -o -F -f <(printf '%s\n' "$pats") | wc -l || true)
+            n=$(strings -a "$f" | grep -o -F -f <(printf '%s\n' "$mine") | wc -l || true)
         elif gen_text "$f"; then
             # text, so grep reads it directly: `strings` would add nothing and costs a pipe per file
             text=$((text + 1))
-            n=$(grep -o -F -f <(printf '%s\n' "$pats") "$f" 2> /dev/null | wc -l || true)
+            n=$(grep -o -F -f <(printf '%s\n' "$mine") "$f" 2> /dev/null | wc -l || true)
         else
             continue
         fi
@@ -93,9 +101,9 @@ build_path_strings() {  # build_path_strings <unpacked tree>  -> one FAIL line p
             # the sample shows the PATH for a text file and the matching run for a binary: on a .s the pattern match alone
             # reads "/home/ /home/", which names nothing and looks like a bug in the guard rather than in the artifact
             if pack_is_elf "$f"; then
-                sample=$(strings -a "$f" 2> /dev/null | grep -o -F -f <(printf '%s\n' "$pats") | head -2 | tr '\n' ' ')
+                sample=$(strings -a "$f" 2> /dev/null | grep -o -F -f <(printf '%s\n' "$mine") | head -2 | tr '\n' ' ')
             else
-                sample=$(grep -m2 -F -f <(printf '%s\n' "$pats") "$f" 2> /dev/null | sed 's/^[[:space:]]*//' | cut -c1-110 | tr '\n' ' ')
+                sample=$(grep -m2 -F -f <(printf '%s\n' "$mine") "$f" 2> /dev/null | sed 's/^[[:space:]]*//' | cut -c1-110 | tr '\n' ' ')
             fi
             printf 'FAIL %s names a build-machine path (%s occurrences): %s\n' "$(basename "$f")" "$n" "$sample"
             rc=1

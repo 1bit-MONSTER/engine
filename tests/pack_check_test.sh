@@ -107,6 +107,16 @@ cp -a "$w/clean" "$w/buildpath"
 printf 'const char *p = "/home/builder/wt/roll/src/app/serve.cpp";\nint g(void) { return p != 0; }\n' > "$w/bp.c"
 "$cc" -shared -fPIC -o "$w/buildpath/hrx/llama/bin/libbp.so.0" "$w/bp.c" || exit 2
 arm "#1461: a build-machine path in a packed ELF fails" fail "names a build-machine path" "$w/buildpath"
+# ... except a pinned wheel's own builder (/home/runner/work/... in hf_xet's Rust panic locations) under loom/python/,
+# the Loom tools' unpacked PyPI wheels (scripts/stage-loom-tools.sh); this build's own trees still fail there
+cp -a "$w/clean" "$w/wheel"; mkdir -p "$w/wheel/loom/python/hf_xet"
+printf 'const char *p = "/home/runner/work/xet-core/xet-core/hf_xet/src/lib.rs";\nint g(void) { return p != 0; }\n' > "$w/wh.c"
+"$cc" -shared -fPIC -o "$w/wheel/loom/python/hf_xet/hf_xet.abi3.so" "$w/wh.c" || exit 2
+arm "the Loom tools' pinned wheels may name their own CI builder's /home/" pass "" "$w/wheel"
+cp -a "$w/wheel" "$w/wheel-ours"
+printf 'const char *p = "%s/fakebuild/obj.o";\nint g(void) { return p != 0; }\n' "$w" > "$w/wo.c"
+"$cc" -shared -fPIC -o "$w/wheel-ours/loom/python/hf_xet/hf_xet.abi3.so" "$w/wo.c" || exit 2
+BUILD=$w/fakebuild arm "but not this build's own tree, even under loom/python/" fail "names a build-machine path" "$w/wheel-ours"
 
 # 6. engine #1543: the layout row. A build-machine path as a DIRECTORY NAME and as a SYMLINK TARGET - the
 #    two shapes the content rows cannot see, because they read file bytes and these are not bytes a grep

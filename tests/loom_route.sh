@@ -470,7 +470,7 @@ bin=$pfx/1bit
 if start "$scratch/p-first.log" -m "$scratch/community.gguf" --loom-community "$scratch/reg-gp.json" \
         --loom-routes "$scratch/routes-gp.json" --llama-server "$here/fake_backend.py" --loom-cards "$scratch/pcards"; then
     check "the package's own loom/loom-fetch installs the gated card on first use, with no ONEBIT_LOOM_* set" \
-        '[ "$(wc -l <"$scratch/fetch.log")" = 1 ] && grep -qx "$pfx/loom/loom-fetch" "$scratch/pkg-tools.log" && grep -q "fetching the card: $pfx/loom/loom-fetch huggingface:own/Community-loom" "$scratch/p-first.log"'
+        '[ "$(wc -l <"$scratch/fetch.log")" = 1 ] && grep -qx "$pfx/loom/loom-fetch" "$scratch/pkg-tools.log" && grep -qF "fetching the card: \"$pfx/loom/loom-fetch\" \"huggingface:own/Community-loom:chat@" "$scratch/p-first.log"'
     check "and the package's own loom/loom-serve serves it" \
         'grep -q "community on loom ($pfx/loom/loom-serve)" "$scratch/p-first.log" && grep -qx "$pfx/loom/loom-serve" "$scratch/pkg-tools.log"'
     stop

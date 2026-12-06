@@ -60,7 +60,9 @@ if [ -n "$loop" ]; then
 fi
 [ -s "$work/initrd.gz" ] || { echo "FAIL budget        cannot read /1bit/initrd.gz out of the image" >&2; exit 1; }
 tmp=$(mktemp -d)
-( cd "$tmp" && zcat "$work/initrd.gz" | cpio -idm --quiet init ) 2> /dev/null
+ucode_tool=$(cd "$(dirname "$0")" && pwd)/amd-ucode.py
+# engine#3831: the image's initrd starts with the early microcode cpio; the init is in the gzip initrd behind it
+( cd "$tmp" && python3 -I "$ucode_tool" strip "$work/initrd.gz" | zcat | cpio -idm --quiet init ) 2> /dev/null
 if [ ! -f "$tmp/init" ]; then
     echo "FAIL budget        the initrd carries no /init"; rm -rf "$tmp"; exit 1
 fi

@@ -43,3 +43,13 @@ mesfw_license_sha256=572872598565dc3513470de971a32bf9db301f47afeef3636345eadae33
 node_version=v24.22.3
 node_url=https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz
 node_sha256=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+# engine#3831 (owner 2026-12-06: "load it"): AMD CPU microcode, early-loaded from a cpio in front of the initrd
+# (amd-ucode.py, mkimage.sh). linux-firmware's amd-ucode/microcode_amd_fam1ah.bin (family 1Ah; Strix Halo is model 70h,
+# patch 0x0b700037 in this file) at the newest commit that changed amd-ucode/ (2026-09-23, "Update AMD cpu microcode";
+# the file is byte-identical at main f567178d on 2026-12-06). The sha256 is re-measured on the download.
+amd_ucode_commit=de45f8bef2ce208db2aad61accd258f7c053f2b5
+amd_ucode_url=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/amd-ucode/microcode_amd_fam1ah.bin?id=de45f8bef2ce208db2aad61accd258f7c053f2b5
+amd_ucode_sha256=a6b22566f5aac770bdeae5610d417ee35ffd4af13eeaa624a2995f57e2d5b274
+# AMD's licence for it (linux-firmware LICENSES/LICENSE.amd-ucode at the same commit), carried in the same cpio and
+# in os/licenses/amd-ucode/LICENSE: a redistribution must carry the notice with the file
+amd_ucode_license_sha256=2103bd999f77522c5ab5fd35df0579ed00e2a6b885f6f8ebd444e97ffa482991

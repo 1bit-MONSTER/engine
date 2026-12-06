@@ -40,6 +40,7 @@
 # 2 usage / the tree is not there.
 set -uo pipefail
 prog=$(basename "$0")
+here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "$prog: $*" >&2; exit 1; }
 
 # the strings the patch inserts and the gate greps for
@@ -129,7 +130,12 @@ verify_initrd() {
     # exactly like an archive with no /init (measured - it refused a good build)
     gz=$(cd "$(dirname "$gz")" && pwd)/$(basename "$gz")
     tmp=$(mktemp -d) || exit 2
-    ( cd "$tmp" && zcat "$gz" | cpio -idm --quiet init ) 2> /dev/null
+    if [ "$(head -c 6 "$gz")" = 070701 ]; then
+        # engine#3831: a released initrd starts with the early microcode cpio (amd-ucode.py); /init is behind it
+        ( cd "$tmp" && python3 -I "$here/amd-ucode.py" strip "$gz" | zcat | cpio -idm --quiet init ) 2> /dev/null
+    else
+        ( cd "$tmp" && zcat "$gz" | cpio -idm --quiet init ) 2> /dev/null
+    fi
     [ -f "$tmp/init" ] || { rm -rf "$tmp"; die "$gz carries no /init"; }
     n=$(grep -c 'one_rescue 1' "$tmp/init")
     if ! grep -q "$MARK" "$tmp/init" || ! grep -q "$FUNC_MARK" "$tmp/init" || ! grep -q "trap 'one_rescue" "$tmp/init"; then

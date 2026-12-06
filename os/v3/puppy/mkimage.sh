@@ -91,6 +91,11 @@ else
     cp -L "$src/initrd.gz" "$work/initrd.gz"
 fi
 [ -s "$work/initrd.gz" ] || { echo "$prog: the initrd is empty - the build had no cpio" >&2; exit 1; }
+# engine#3831: a base released with early microcode carries an uncompressed cpio in front of the gzip initrd. Take it
+# off first, so the checks below read the initrd itself and the pinned microcode is put back fresh (never stacked).
+python3 -I "$(dirname "$0")/amd-ucode.py" strip "$work/initrd.gz" > "$work/initrd.plain.gz" &&
+    mv "$work/initrd.plain.gz" "$work/initrd.gz" || {
+    echo "$prog: REFUSED: $work/initrd.gz is neither a gzip initrd nor one behind an early microcode cpio" >&2; exit 1; }
 # The initrd's /init must carry the 1bit rescue guard (patch-init.sh): on the 2 Nov board boot PID 1 exited
 # cleanly through init's `exec /bin/sh` failure path and the kernel panicked at 26.7 s. This is the artifact
 # that ships, so it is checked here as well as in build.sh - an image whose init can exit is not shippable.
@@ -107,6 +112,21 @@ ksig=$(sbverify --list "$work/vmlinuz" 2> /dev/null | sed -n 's/^ - //p' | head 
     echo "$prog: REFUSED: the kernel image is unsigned - Secure Boot's GRUB refuses it (sign-vmlinuz.sh)" >&2
     exit 1; }
 echo "   kernel $kver, signed by $ksig"
+# engine#3831 (owner 2026-12-06: "load it"): AMD's CPU microcode for family 1Ah (Strix Halo is model 70h), at the
+# linux-firmware commit and sha256 pin.txt names, as an early cpio in front of the initrd (amd-ucode.py). The kernel
+# applies it at boot only when it is newer than what the BIOS loaded; AMD signs the patch and the CPU checks it. The
+# boot chain is unchanged: grub's shim lock verifies vmlinuz (above), and the initrd was never signed.
+# AMD_UCODE_FILE=<local copy> builds offline; it must still match the pinned sha256.
+echo "== early microcode (linux-firmware amd-ucode, pin.txt)"
+python3 -I "$(dirname "$0")/amd-ucode.py" fetch --pin "$(dirname "$0")/pin.txt" --out "$work/amd-ucode.bin" \
+    ${AMD_UCODE_FILE:+--file "$AMD_UCODE_FILE"} | grep -E "model 0x70|linux-firmware" | sed 's/^/   /' || {
+    echo "$prog: REFUSED: the pinned AMD microcode could not be fetched or does not match pin.txt (AMD_UCODE_FILE=)" >&2
+    exit 1; }
+[ -s "$work/amd-ucode.bin" ] || { echo "$prog: REFUSED: no pinned AMD microcode" >&2; exit 1; }
+python3 -I "$(dirname "$0")/amd-ucode.py" prepend --pin "$(dirname "$0")/pin.txt" --ucode "$work/amd-ucode.bin" \
+    "$work/initrd.gz" | sed 's/^/   /'
+python3 -I "$(dirname "$0")/amd-ucode.py" show "$work/initrd.gz" > /dev/null || {
+    echo "$prog: REFUSED: the initrd carries no early microcode after prepending it" >&2; exit 1; }
 
 echo "== ESP ($esp_mb MB): shim + grub + grub.cfg"
 rm -f "$work/efi.part"

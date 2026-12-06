@@ -1830,12 +1830,17 @@ lemonade_port_verdict() {
                 for (r = 1; r <= nr[c]; r++) {
                     line = rules[c, r]
                     split(line, f, " ")
-                    src = ""; neg = 0; ports = ""; jump = ""; neg_i_t = 0; ct_ok_t = 1; ct_neg_t = 0; ct = ""
+                    src = ""; neg = 0; ports = ""; jump = ""; neg_i_t = 0; ct_ok_t = 1; ct_neg_t = 0; ct = ""; proto = ""; proto_neg = 0
                     for (i = 3; i < length(f); i++) {
                         if (f[i] == "!") {
                             if (f[i + 1] == "-s" || f[i + 1] == "--source") { neg = 1; i++ }
                             else if (f[i + 1] == "-i" || f[i + 1] == "--in-interface") { neg_i_t = 2; i++ }
                             else if (f[i + 1] == "--ctstate" || f[i + 1] == "--state") { ct_neg_t = 1; i++ }
+                            else if (f[i + 1] == "-p" || f[i + 1] == "--protocol") { proto_neg = 1; proto = f[i + 2]; i = i + 2 }
+                            continue
+                        }
+                        if (f[i] == "-p" || f[i] == "--protocol") {
+                            if (f[i + 1] == "!") { proto_neg = 1; proto = f[i + 2]; i = i + 2 } else { proto = f[i + 1]; i++ }
                             continue
                         }
                         if (f[i] == "-i" || f[i] == "--in-interface") { neg_i_t = (f[i + 1] == "lo") ? 1 : 2; i++; continue }
@@ -1850,6 +1855,13 @@ lemonade_port_verdict() {
                         if (f[i] == "-j" || f[i] == "--jump") { jump = f[i + 1]; i++; continue }
                     }
                     if (jump != "ACCEPT") continue
+                    # engine#3912: a rule restricted to a protocol that is not tcp cannot admit tcp/13305 (the v2026.50
+                    # box: -A icmp_packets -p icmp -m icmp --icmp-type 11 -j ACCEPT read as a blanket ACCEPT). No -p,
+                    # all/0, tcp/6, or a negated other protocol (! -p udp) still match tcp and are judged below.
+                    pt = (proto == "tcp" || proto == "6")
+                    pany = (proto == "" || proto == "all" || proto == "0")
+                    if (proto_neg) { if (pany || pt) continue }
+                    else if (!pany && !pt) continue
                     portno = portno + 1
                     baseline = (neg_i_t == 1) || (neg_i_t == 0 && ct != "" && ct_ok_t == 1 && ct_neg_t == 0)
                     if (ports == "") { if (!baseline) { printf "BAD a blanket ACCEPT (%s)\n", line; nb = nb + 1 } continue }
@@ -2195,6 +2207,26 @@ check FAIL "$(lemonade_port_verdict '-P INPUT DROP
 -A INPUT -j GHOST')"  # a policy-only listing: nothing reaches 13305, not even a rule
     check PASS "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 133050 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # another port
     check SKIP "$(lemonade_port_verdict '')"                                               # unreadable
+    # engine#3912: the v2026.50 box's own ruleset (iptables -S). The icmp_packets accept is ICMP time-exceeded only, not a
+    # blanket ACCEPT; tcp/13305 is the private ranges only.
+    _lp3912=$(printf '%s\n' '-P INPUT DROP' '-P FORWARD DROP' '-P OUTPUT ACCEPT' '-N icmp_packets' \
+        '-A INPUT -i lo -j ACCEPT' '-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT' \
+        '-A INPUT -p icmp -j icmp_packets' \
+        '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -s 172.16.0.0/12 -p tcp -m tcp --dport 13305 -j ACCEPT' \
+        '-A INPUT -s 192.168.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -s 169.254.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT' \
+        '-A icmp_packets -p icmp -m icmp --icmp-type 0 -j ACCEPT' '-A icmp_packets -p icmp -m icmp --icmp-type 3 -j ACCEPT' \
+        '-A icmp_packets -p icmp -m icmp --icmp-type 11 -j ACCEPT')
+    check PASS "$(lemonade_port_verdict "$_lp3912")"                                       # an ICMP-only accept is not blanket
+    check PASS "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p udp -m udp --dport 5353 -j ACCEPT' '-A INPUT -p 17 -j ACCEPT' '-A INPUT ! -p tcp -j ACCEPT')")"   # udp, numeric udp, not-tcp
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -j ACCEPT')")"                                # + a real blanket ACCEPT
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -m tcp --dport 13305 -j ACCEPT')")"    # + tcp/13305 from 0/0
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -s 0.0.0.0/0 -p tcp -m tcp --dport 13305 -j ACCEPT')")"   # + tcp/13305 from an explicit 0.0.0.0/0
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p tcp -j ACCEPT')")"                         # + every tcp port
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT ! -p udp -j ACCEPT')")"                       # not-udp includes tcp
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p all -j ACCEPT')")"                         # -p all is no restriction
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-A INPUT -p 6 -m tcp --dport 13305 -j ACCEPT')")"      # tcp by number, any source
+    # chained: INPUT jumps to a user chain that accepts everything
+    check FAIL "$(lemonade_port_verdict "$(printf '%s\n' "$_lp3912" '-N allow_all' '-A INPUT -j allow_all' '-A allow_all -j ACCEPT')")"
     # engine#3836: a rule carries 13305 without naming it in --dport 13305. Each of these reported PASS before.
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m multiport --dports 13305,1935 -j ACCEPT')")"   # multiport, any source
     check FAIL "$(lemonade_port_verdict "$(printf '%s\n' '-P INPUT DROP' '-A INPUT -p tcp -m tcp --dport 13000:13400 -j ACCEPT')")"   # port range, any source

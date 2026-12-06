@@ -79,6 +79,7 @@
 #include "hrx_cwsr.h"
 #include "hrx_runtime.h"
 #include "hrx_strict.h"
+#include "hrx_jit_cache.h"   // engine#3911: quarantine the HRX JIT cache, restart once cold
 #include "mem_admit.h"
 #include "pm.h"
 #include "laya_checkpoint.h"
@@ -4061,11 +4062,22 @@ int serve_child(const Options& given) {
     ::sigaction(SIGINT, &sa, nullptr);
 #endif
     for (size_t k = 0; k < backends.size(); ++k) port_taken.push_back(std::make_unique<std::atomic<bool>>(false));
+    // engine#3911: per backend, the child's own compute-code publication line and its one restart.
+    std::vector<std::unique_ptr<std::atomic<bool>>> jit_failed;
+    for (size_t k = 0; k < backends.size(); ++k) jit_failed.push_back(std::make_unique<std::atomic<bool>>(false));
+    std::vector<char> jit_recovered(backends.size(), 0);   // one recovery per backend, quarantined or plain
+    std::vector<std::string> jit_note(backends.size());    // guarded by wedged_mu
     // backend i's line callback: the shared one, plus backend i's own port-taken flag (engine#2537)
-    auto line_for = [&backend_line, &port_taken](size_t i) {
-        return [&backend_line, flag = port_taken[i].get()](const std::string& l) {
+    auto line_for = [&backend_line, &port_taken, &jit_failed, &jit_note, &wedged_mu](size_t i) {
+        return [&backend_line, &jit_note, &wedged_mu, idx = i, flag = port_taken[i].get(),
+                jit = jit_failed[i].get()](const std::string& l) {
             backend_line(l);
             if (port_in_use_line(l)) *flag = true;
+            if (jit_cache::publication_failure_line(l)) {   // engine#3911: at any time, ready or not
+                std::lock_guard<std::mutex> lock(wedged_mu);
+                if (idx < jit_note.size() && jit_note[idx].empty()) jit_note[idx] = l;
+                jit->store(true, std::memory_order_release);
+            }
         };
     };
     if (!laya) {
@@ -4082,6 +4094,49 @@ int serve_child(const Options& given) {
     }
     // Launch::device is "hrx", or "hrx reranking" for a role or RAG server: the device is the first word
     auto on_device = [](const Launch& b) { return b.device.substr(0, b.device.find(' ')); };
+    // engine#3911: ONE owner per child. children[i] belongs to the startup loop below until that loop has
+    // finished with index i - it sits inside children[i]->wait_ready() for up to 600 s and does not hold
+    // start_mu - so the loop ITSELF recovers a pre-ready publication failure (the real order: llama-server
+    // prints the code_queue lines during its load, 35-41 ms before it reports ready). The restarter thread is
+    // started only after the loop AND the warm-up requests, so it can never free a child in use.
+    //
+    // What a recovery does, in this order, and why:
+    //   1. decide whether the cache holds an entry of ours (quarantine() moves nothing otherwise);
+    //   2. only then stop the child, and ALWAYS start a new one - a plain restart when there was nothing to
+    //      move. Resetting first and returning on "nothing to move" left a null child behind: SIGSEGV, rc 139.
+    //      That path is the likely real-world one (an empty or cold cache that still hits the #3916 stall).
+    auto recover_publication_failure = [&](size_t i) -> bool {
+        if (i >= backends.size() || i >= children.size()) return false;
+        std::string why;
+        {
+            std::lock_guard<std::mutex> lock(wedged_mu);
+            why = i < jit_note.size() ? jit_note[i] : std::string();
+        }
+        jit_recovered[i] = 1;
+        std::fprintf(stderr, "1bit serve: backend %zu (%s) reported a compute-code publication failure\n", i,
+                     backends[i].device.c_str());
+        const std::string dir = jit_cache::cache_dir();
+        jit_cache::Quarantine q;
+        const bool cache_off = jit_cache::disabled();
+        if (!cache_off) q = jit_cache::quarantine(dir);   // decides, and moves, before anything is stopped
+        if (cache_off) {
+            std::fprintf(stderr, "1bit serve: the HRX JIT cache is off (GGML_HRX_JIT_CACHE=0), so nothing is "
+                                 "quarantined; restarting backend %zu once (engine#3911)\n", i);
+        } else if (q.moved == 0) {
+            std::fprintf(stderr, "1bit serve: %s\n", jit_cache::no_quarantine_message(i, dir).c_str());
+        } else {
+            std::fprintf(stderr, "1bit serve: %s\n", jit_cache::message(i, dir, q, why).c_str());
+        }
+        if (children[i]) children[i].reset();   // the caller owns this child; decide first, stop second
+        children[i] = start_child(backends[i], line_for(i));
+        if (!children[i]->wait_ready(std::chrono::seconds(600), g_stop)) {
+            std::fprintf(stderr, "1bit serve: %s\n", jit_cache::retry_failed_message(i).c_str());
+            return false;
+        }
+        std::fprintf(stderr, "1bit serve: backend %zu is up again%s (engine#3911)\n", i,
+                     q.moved > 0 ? " on a cold HRX JIT cache" : " after a plain restart");
+        return true;
+    };
     for (size_t i = 0; i < children.size(); i++) {
         // engine#2537: a backend that died because its port was taken is relaunched on a fresh one, twice at most. Only that
         // cause is retried: any other failure to start still fails serve, below.
@@ -4101,6 +4156,17 @@ int serve_child(const Options& given) {
         }
         if (!children[i]->wait_ready(std::chrono::seconds(600), g_stop)) {
             if (g_stop) return 0;
+            // engine#3911: the real order - the publication lines arrive during load, before ready, so they are
+            // waiting here. This loop owns the child, so it does the recovery. A failure after that recovery is
+            // named once, never once per request.
+            if (!laya && i < backends.size() && i < jit_note.size() && !jit_note[i].empty()) {
+                if (jit_recovered[i]) {
+                    std::fprintf(stderr, "1bit serve: backend %zu reported another compute-code publication failure "
+                                         "after its recovery; not retrying again (engine#3911)\n", i);
+                } else if (recover_publication_failure(i)) {
+                    continue;
+                }
+            }
             if (!laya && i < port_taken.size() && *port_taken[i] && !children[i]->alive()) {
                 std::fprintf(stderr, "1bit serve: backend %zu could not bind port %d: address already in use, after %d relaunches "
                                      "on fresh ports; giving up\n", i, children[i]->port(), kPortTakenRetries);
@@ -4129,6 +4195,37 @@ int serve_child(const Options& given) {
             warm_backend(children[i]->port(), on_device(backends[i]), backends[i].mtp);
         }
     }
+    // engine#3911: from here on the startup loop has finished with every child (and the warm-up has run), so the
+    // restarter owns them. It is JOINED on every return path (JitStopper): a detached thread reading these
+    // locals aborted serve with rc 134 when an early return destroyed them.
+    std::atomic<bool> jit_stop{false};
+    std::thread jit_restarter([&] {
+        for (;;) {
+            if (jit_stop.load(std::memory_order_acquire) || g_stop) break;
+            bool did = false;
+            for (size_t i = 0; i < jit_failed.size(); ++i) {
+                if (!jit_failed[i]->load(std::memory_order_acquire)) continue;
+                jit_failed[i]->store(false, std::memory_order_release);   // claim this failure
+                did = true;
+                if (jit_recovered[i]) {
+                    std::fprintf(stderr, "1bit serve: backend %zu reported another compute-code publication failure "
+                                         "after its recovery; not retrying again (engine#3911)\n", i);
+                    continue;
+                }
+                std::lock_guard<std::mutex> lock(start_mu);
+                recover_publication_failure(i);
+            }
+            if (!did) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+    });
+    struct JitStopper {
+        std::atomic<bool>& stop;
+        std::thread&       thread;
+        ~JitStopper() {
+            stop.store(true, std::memory_order_release);
+            if (thread.joinable()) thread.join();
+        }
+    } jit_stopper{jit_stop, jit_restarter};
     // engine #390: --strict-device. GGML_HRX_STRICT=1 makes the backend abort at load on the first
     // node off HRX, so a backend that reached ready while its report names off-HRX nodes ignored it.
     if (o.strict == StrictDevice::On || o.placement_report) {

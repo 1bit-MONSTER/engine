@@ -109,6 +109,19 @@ sfs_list() {  # <listing>
         sed -E 's|^(squashfs-root/)?(usr/)?lib/firmware/||' | grep -v '/$' | grep -v '^$' | sort -u
 }
 
+# Whether the layer carries a path, and a file's text. A layer *tree* answers from the filesystem; a LAYER.sfs cannot
+# be joined to a path, so it answers from the listing $rows.ls (unsquashfs -lc) and unsquashfs -cat. $t and $rows are
+# the caller's; without these, --check on a packed image fails every membership test and no cut can write one.
+layer_has() {  # <rel> - carried, and non-empty in a tree
+    if [ -d "$t" ]; then [ -s "$t/$1" ]; else grep -qxF -e "$1" -e "squashfs-root/$1" "$rows.ls"; fi
+}
+layer_has_file() {  # <rel> - carried, as a file
+    if [ -d "$t" ]; then [ -f "$t/$1" ]; else grep -qxF -e "$1" -e "squashfs-root/$1" "$rows.ls"; fi
+}
+layer_text() {  # <rel>
+    if [ -d "$t" ]; then cat "$t/$1"; else unsquashfs -cat "$t" "$1" 2> /dev/null; fi
+}
+
 # <map> <list> -> "<path>\t<licence>\t<WHENCE name>" per file on stdout, one REFUSED line per file that does not map on stderr; exits 1
 # when any file was refused. WHENCE names a file by the loader's path, so a layer's path is looked up as written, then
 # without the compression suffix, without an updates/ prefix and without a leading <kernel version>/ directory; a file
@@ -192,12 +205,12 @@ case ${1:-} in
     strict=0; [ "${ONEBIT_FWLIC_STRICT:-0}" = 1 ] && strict=1
     commit=$(pinval fwlic_commit); base=$(pinval fwlic_url_base)
     [ -s "$st/WHENCE.map" ] && [ -s "$st/WHENCE" ] || die "$st has no staged WHENCE (run --stage first)"
-    rows=$st/rows.$$; trap 'rm -f "$rows" "$rows.map" "$rows.unc" "$rows.cov"' EXIT INT TERM
+    rows=$st/rows.$$; trap 'rm -f "$rows" "$rows.map" "$rows.unc" "$rows.cov" "$rows.decl"' EXIT INT TERM
     if [ "$mode" = --check ] && [ ! -d "$t" ]; then
         [ -f "$t" ] || die "$t is neither a layer tree nor a layer image"
         unsquashfs -lc "$t" > "$rows.ls" 2> /dev/null || die "could not list $t"
         sfs_list "$rows.ls" > "$rows" || true
-        trap 'rm -f "$rows" "$rows.map" "$rows.unc" "$rows.cov" "$rows.ls"' EXIT INT TERM
+        trap 'rm -f "$rows" "$rows.map" "$rows.unc" "$rows.cov" "$rows.decl" "$rows.ls"' EXIT INT TERM
     else
         firmware_list "$t" > "$rows"
     fi
@@ -222,14 +235,15 @@ case ${1:-} in
     if [ "$mode" = --check ]; then
         bad=0
         for l in $needs; do
-            [ -s "$t/$LICDIR/LICENSES/$l" ] ||
+            layer_has "$LICDIR/LICENSES/$l" ||
                 { echo "$prog: REFUSED: $t carries no $LICDIR/LICENSES/$l, which its entries name" >&2; bad=1; }
         done
         for f in WHENCE WHENCE.map; do
-            [ -s "$t/$LICDIR/$f" ] || { echo "$prog: REFUSED: $t carries no $LICDIR/$f" >&2; bad=1; }
+            layer_has "$LICDIR/$f" || { echo "$prog: REFUSED: $t carries no $LICDIR/$f" >&2; bad=1; }
         done
-        decl=$t/$LICDIR/WHENCE.uncovered
-        if [ -f "$decl" ]; then
+        decl=$rows.decl; rm -f "$decl"
+        layer_has_file "$LICDIR/WHENCE.uncovered" && layer_text "$LICDIR/WHENCE.uncovered" > "$decl"
+        if [ -s "$decl" ]; then
             declared=$(sed -n 's/^# \([0-9][0-9]*\) files$/\1/p' "$decl")
             [ "$declared" = "$uncovered" ] || {
                 echo "$prog: REFUSED: $decl declares $declared uncovered files, the layer ships $uncovered" >&2
@@ -241,7 +255,7 @@ case ${1:-} in
         fi
         if [ "$uncovered" != 0 ]; then
             while IFS= read -r rel; do
-                [ -f "$decl" ] && cut -f1 "$decl" | grep -qxF "$rel" && continue
+                [ -s "$decl" ] && cut -f1 "$decl" | grep -qxF "$rel" && continue
                 echo "$prog: REFUSED: $t ships $rel, which WHENCE does not cover, and does not declare it" >&2
                 bad=1
             done < "$rows.unc"

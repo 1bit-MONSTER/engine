@@ -196,5 +196,27 @@ rc_is 2 "apply refuses a notice directory that goes through a symlink" -- sh "$s
 rc_is 0 "map a layer" -- sh "$src" --map "$work/stage" "$work/layer"
 grep -qxF 'brcm/BCM-0a5c-6410.hcd	LICENCE.cypress' "$work/out" && ok "map prints file and licence" || no "map did not print the row"
 
+# ---- 10. --check on a packed LAYER.sfs, which is what cut.sh's final gate sees. A tree answers from the filesystem;
+#          an image cannot be joined to a path, so the notices have to be found in the unsquashfs listing. Before this
+#          case existed the .sfs branch failed every membership test and every real fdrv/zdrv was refused.
+if command -v mksquashfs > /dev/null && command -v unsquashfs > /dev/null; then
+    rm -f "$work/l4.sfs" "$work/l5.sfs" && rm -rf "$work/l4" "$work/l5"
+    for t in l4 l5; do
+        mkdir -p "$work/$t/usr/lib/firmware/amdgpu"
+        : > "$work/$t/usr/lib/firmware/amdgpu/gc_11_5_1_mes1.bin"
+    done
+    rc_is 0 "apply the fixture layer for the image case" -- sh "$src" --apply "$work/stage" "$work/l4"
+    mksquashfs "$work/l4" "$work/l4.sfs" -noappend -quiet > /dev/null 2>&1 || no "mksquashfs of the applied layer failed"
+    rc_is 0 "check accepts a packed layer that carries its notices" -- sh "$src" --check "$work/stage" "$work/l4.sfs"
+    grep -q 'under a licence the layer carries' "$work/out" && ok "the image's check reports the covered count" ||
+        no "the image's check did not report a covered count"
+    mksquashfs "$work/l5" "$work/l5.sfs" -noappend -quiet > /dev/null 2>&1 || no "mksquashfs of the bare layer failed"
+    rc_is 2 "check refuses a packed layer with no notices" -- sh "$src" --check "$work/stage" "$work/l5.sfs"
+    grep -q "carries no .*LICENSES/" "$work/err" && ok "the refusal names the missing licence" ||
+        no "the refusal does not name the missing licence"
+else
+    printf 'skip the packed-layer case (no mksquashfs/unsquashfs)\n'
+fi
+
 if [ "$fails" != 0 ]; then printf '\n%d check(s) failed\n' "$fails" >&2; exit 1; fi
 printf '\nall checks passed\n'

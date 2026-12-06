@@ -192,6 +192,11 @@ sh "$here/stage-mesfw.sh" --stage "$mesfw" ${MESFW_FROM:+--from "$MESFW_FROM"} >
 # LICENSES/> builds offline.
 say "== firmware licence notices (engine#3901)"
 fwlic=$out/fwlic; rm -rf "$fwlic"
+# engine#3901: 1 refuses every firmware file WHENCE does not cover instead of declaring it in the layer's
+# WHENCE.uncovered (part 2 of the issue is what makes that reachable). The script reads it from the environment and
+# the layers are handled through `sudo -n`, which resets it, so every call below hands it over explicitly.
+fwlic_strict=${ONEBIT_FWLIC_STRICT:-0}
+fwlic_run() { sudo -n env ONEBIT_FWLIC_STRICT="$fwlic_strict" sh "$here/fw-licences.sh" "$@"; }
 sh "$here/fw-licences.sh" --stage "$fwlic" ${FWLIC_FROM:+--from "$FWLIC_FROM"} > "$logs/fwlic.log" 2>&1 ||
     { cat "$logs/fwlic.log" >&2; die "the pinned linux-firmware WHENCE could not be staged (fw-licences.sh)"; }
 if [ "$mode" = woof ]; then
@@ -355,9 +360,9 @@ PY
         sudo -n sh "$here/stage-mesfw.sh" --apply "$mesfw" "$t" | sed "s|^|$l: |" >> "$logs/mesfw.log" ||
             die "could not replace the MES firmware in $l"
         # engine#3901: every firmware file this layer ships gets the WHENCE entry and the LICENSES/ file that covers it
-        sudo -n sh "$here/fw-licences.sh" --apply "$fwlic" "$t" | sed "s|^|$l: |" >> "$logs/fwlic.log" ||
+        fwlic_run --apply "$fwlic" "$t" | sed "s|^|$l: |" >> "$logs/fwlic.log" ||
             die "could not install the firmware licence notices in $l"
-        sudo -n sh "$here/fw-licences.sh" --check "$fwlic" "$t" >> "$logs/fwlic.log" 2>&1 ||
+        fwlic_run --check "$fwlic" "$t" >> "$logs/fwlic.log" 2>&1 ||
             { cat "$logs/fwlic.log" >&2; die "$l ships firmware without the licence notice for it (fw-licences.sh --check)"; }
         # a layer that carries its own account files gets the main SFS's treatment too: the overlay reads the FIRST
         # lower layer that has a file, and bdrv sits ABOVE the main SFS (lowerdir=/pup_b:/pup_ro2:/pup_f:/pup_z) with
@@ -445,17 +450,17 @@ done
 # ONEBIT_FWLIC_STRICT=1 turns every such blob into a refusal (part 2 of the issue ships the package copyright files).
 fwlic_n=0
 for f in "$O"/*.sfs; do
-    sudo -n sh "$here/fw-licences.sh" --check "$fwlic" "$f" > "$logs/fwlic-check.log" 2>&1 && continue
+    fwlic_run --check "$fwlic" "$f" > "$logs/fwlic-check.log" 2>&1 && continue
     say "  $(basename "$f"): firmware without its licence notices, repairing"
     t=$out/layer-fwlic; sudo -n rm -rf "$t"; sudo -n unsquashfs -q -n -d "$t" "$f"
-    sudo -n sh "$here/fw-licences.sh" --apply "$fwlic" "$t" | sed "s|^|$(basename "$f"): |" >> "$logs/fwlic.log" ||
+    fwlic_run --apply "$fwlic" "$t" | sed "s|^|$(basename "$f"): |" >> "$logs/fwlic.log" ||
         die "could not install the firmware licence notices in $(basename "$f")"
     case $(basename "$f") in zdrv_*) opts="-comp xz -b 128K" ;; *) opts="-comp zstd -Xcompression-level 19 -b 256K" ;; esac
     # shellcheck disable=SC2086
     sudo -n mksquashfs "$t" "$f.fwlic" $opts -processors 4 -mem 2G -no-exports -no-xattrs -noappend -quiet > /dev/null &&
         sudo -n mv -f "$f.fwlic" "$f" && sudo -n chown "$(id -u):$(id -g)" "$f" || die "could not repack $(basename "$f")"
     sudo -n rm -rf "$t"
-    sudo -n sh "$here/fw-licences.sh" --check "$fwlic" "$f" > "$logs/fwlic-check.log" 2>&1 ||
+    fwlic_run --check "$fwlic" "$f" > "$logs/fwlic-check.log" 2>&1 ||
         { cat "$logs/fwlic-check.log" >&2
           die "$(basename "$f") ships firmware with no licence notice the image can carry (fw-licences.sh --check)"; }
     fwlic_n=$((fwlic_n + 1))

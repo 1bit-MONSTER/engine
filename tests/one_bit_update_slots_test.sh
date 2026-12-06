@@ -199,6 +199,17 @@ why=$(target_default_slot "$t/nope.cfg"); [ $? != 0 ]; check "3909: no grub.cfg 
 why=$(target_default_slot "$cfg"); rc=$?
 [ "$rc" != 0 ] && case $why in *submenu*) true ;; *) false ;; esac
 check "3909 review B1: a grub.cfg with a submenu is refused, not mis-counted [$why]" $?
+# normal mode counts the same menuentry lines, so the same cfg must be refused there rather than silently mis-indexed:
+# before this arm, slot_index answered 3 on it - the NESTED serial entry, where GRUB's entry 3 is the "alt" one
+[ -z "$(slot_index 1bit serial)" ] && [ -z "$(slot_index 1bit headless)" ]
+check "review B1, normal mode: slot_index names no entry on a cfg with a submenu (was: 3, the nested serial entry)" $?
+case $(grub_submenu_refusal "$cfg") in *submenu*) true ;; *) false ;; esac
+check "review B1, normal mode: and it is the reason the --target-data path gives, from the same helper" $?
+# and a cfg with no submenu still indexes exactly as GRUB counts (the helper must not refuse an ordinary install)
+mk_cfg 0 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial
+[ "$(slot_index 1bit headless)" = 0 ] && [ "$(slot_index 1bit serial)" = 3 ] && [ "$(slot_index 1bit-alt headless)" = 4 ]
+check "review B1, normal mode: a cfg without a submenu still indexes as GRUB counts (0 / 3 / 4)" $?
+[ -z "$(grub_submenu_refusal "$cfg")" ]; check "review B1, normal mode: ...and the refusal stays out of its way" $?
 # #3910 review B2: --target-data with no known boot partition fails closed, before it looks at the target at all
 : > "$t/mounts"
 out=$( (ONEBIT_PROC_MOUNTS=$t/mounts LOG=/dev/null; target_mount /dev/null) 2>&1 ); rc=$?

@@ -576,13 +576,7 @@ slot_params() {
 # cannot be named and returns 1. Entry N is the Nth menuentry, counted from 0, as GRUB counts and slot_index writes.
 target_default_slot() {
     [ -f "$1" ] || { echo "the install's ESP has no EFI/BOOT/grub.cfg"; return 1; }
-    # GRUB's `set default=N` counts TOP-LEVEL entries (a whole submenu is one), while every index here counts menuentry
-    # lines: with a submenu the two disagree, and the slot named would be the wrong one - possibly the one that boots
-    # (#3910 review B1). Refused, not re-counted: 1bit's own menus never carry one.
-    if grep -Eq '^[[:space:]]*submenu([[:space:]]|$)' "$1"; then
-        echo "the install's grub.cfg has a submenu: GRUB counts a submenu as ONE entry and this updater counts every menuentry, so 'set default' cannot be mapped to a slot safely - nothing is written (move the submenu's entries to the top level, or update from inside the installed system)"
-        return 1
-    fi
+    if _why=$(grub_submenu_refusal "$1"); then echo "$_why"; return 1; fi
     _d=$(sed -n 's/^set default=//p' "$1" | head -1)
     case $_d in ''|*[!0-9]*) echo "the install's grub.cfg has 'set default=${_d}', not an entry number: which slot it boots cannot be told, so nothing is written (set it to one of the 1bit entries, or update from inside the installed system)"; return 1 ;; esac
     # an entry with no linux line (a chainloader, a submenu) is "-": present, and not a 1bit slot
@@ -682,6 +676,37 @@ recorded_index() {   # $1 slot -> the recorded index when it was recorded for $1
     if slot_boot_entry "$_ri" "$1"; then echo "$_ri"
     else say "   (the recorded default, entry $_ri, is not /$1's headless or serial entry any more: ignored)" >&2; fi
     return 0
+}
+
+# ── GRUB: a slot's entry index, and the default ──────────────────────────────────────────────────────────────
+# Pure functions of $cfg (set below, once the ESP's mount point is known), so they live above the library return and
+# the slots test can run them over a fake grub.cfg.
+# grub_submenu_refusal FILE: prints why FILE cannot be indexed and returns 0, or returns 1 when it can. GRUB's
+# `set default=N` counts TOP-LEVEL entries (a whole submenu is ONE), while every index here counts menuentry lines:
+# with a submenu the two disagree, and the entry written or named is the wrong one - possibly the one that boots
+# (#3910 review B1). Refused, not re-counted: 1bit's own menus never carry one.
+grub_submenu_refusal() {
+    grep -Eq '^[[:space:]]*submenu([[:space:]]|$)' "$1" 2> /dev/null || return 1
+    echo "the install's grub.cfg has a submenu: GRUB counts a submenu as ONE entry and this updater counts every menuentry, so 'set default' cannot be mapped to a slot safely - nothing is written (move the submenu's entries to the top level, or update from inside the installed system)"
+}
+# the on-disk GRUB order is the index order: entry N is the Nth `menuentry` line, and `set default=N` picks it
+slot_index() {   # $1 slot, $2 headless|serial -> index, or empty
+    grub_submenu_refusal "$cfg" > /dev/null && return 0   # a cfg whose count GRUB does not share has no index to name
+    # BEGIN n = 0: an uninitialised awk number is the EMPTY STRING, so `i = n; n++` gave the FIRST entry an empty
+    # index - `set default=` with nothing after it, and a read-back that could never match index 0 (measured: the
+    # status line printed `1bit headless = ` and a rollback to /1bit would have written an empty default)
+    awk -v slot="$1" -v kind="$2" '
+        BEGIN { n = 0; i = 0 }
+        /^[[:space:]]*menuentry/ { i = n; n++ }
+        /^[[:space:]]*linux / {
+            sp = ($0 ~ ("psubdir=" slot "([[:space:]]|$)"))
+            ser = ($0 ~ /1bit\.serial=1/)
+            if (sp && ((kind == "serial" && ser) || (kind == "headless" && !ser))) { print i; exit }
+        }' "$cfg"
+}
+set_default() {   # $1 index
+    sed -i "s/^set default=.*/set default=$1/" "$cfg" || return 1
+    grep -qx "set default=$1" "$cfg"
 }
 
 # sourced by tests/one_bit_update_slots_test.sh with ONEBIT_UPDATE_LIB=1: the functions above, nothing below
@@ -872,25 +897,7 @@ mount_esp() {
     mount -t vfat ${dryrun:+-o ro} "$esp" "$esp_mount" >> "$LOG" 2>&1 || { tail -n 2 "$LOG" >&2; return 1; }
 }
 unmount_esp() { esp_mounted && umount "$esp_mount" 2> /dev/null; return 0; }
-cfg=$esp_mount/EFI/BOOT/grub.cfg
-# the on-disk GRUB order is the index order: entry N is the Nth `menuentry` line, and `set default=N` picks it
-slot_index() {   # $1 slot, $2 headless|serial -> index, or empty
-    # BEGIN n = 0: an uninitialised awk number is the EMPTY STRING, so `i = n; n++` gave the FIRST entry an empty
-    # index - `set default=` with nothing after it, and a read-back that could never match index 0 (measured: the
-    # status line printed `1bit headless = ` and a rollback to /1bit would have written an empty default)
-    awk -v slot="$1" -v kind="$2" '
-        BEGIN { n = 0; i = 0 }
-        /^[[:space:]]*menuentry/ { i = n; n++ }
-        /^[[:space:]]*linux / {
-            sp = ($0 ~ ("psubdir=" slot "([[:space:]]|$)"))
-            ser = ($0 ~ /1bit\.serial=1/)
-            if (sp && ((kind == "serial" && ser) || (kind == "headless" && !ser))) { print i; exit }
-        }' "$cfg"
-}
-set_default() {   # $1 index
-    sed -i "s/^set default=.*/set default=$1/" "$cfg" || return 1
-    grep -qx "set default=$1" "$cfg"
-}
+cfg=$esp_mount/EFI/BOOT/grub.cfg   # slot_index and set_default (above) read it: entry N is the Nth `menuentry` line
 
 if [ "$mode" = status ]; then
     say "1bit-update: active slot = $active (data partition on $bootdisk, ESP $esp)"
@@ -909,8 +916,11 @@ if [ "$mode" = status ]; then
         say "  release files the save layer shadows: $(shadow_scan "$upper" "$pats" | grep -c .) (1bit-update --shadowed lists them)"
     fi
     if mount_esp; then
-        say "  GRUB: default index $(sed -n 's/^set default=//p' "$cfg" | head -1) of $(grep -c '^[[:space:]]*menuentry' "$cfg") entries" \
-            "| $active headless = $(slot_index "$active" headless), $target headless = $(slot_index "$target" headless)"
+        if why=$(grub_submenu_refusal "$cfg"); then say "  GRUB: $why"
+        else
+            say "  GRUB: default index $(sed -n 's/^set default=//p' "$cfg" | head -1) of $(grep -c '^[[:space:]]*menuentry' "$cfg") entries" \
+                "| $active headless = $(slot_index "$active" headless), $target headless = $(slot_index "$target" headless)"
+        fi
         unmount_esp
     fi
     exit 0
@@ -918,6 +928,7 @@ fi
 
 if [ "$mode" = rollback ]; then
     mount_esp || fail "cannot mount the ESP $esp"
+    why=$(grub_submenu_refusal "$cfg") && { unmount_esp; die "$why"; }
     idx=$(recorded_index "$target"); how="the entry it booted before the switch"
     [ -n "$idx" ] || { idx=$(slot_index "$target" headless); how="its headless entry"; }
     [ -n "$idx" ] || { unmount_esp; die "slot $target has no GRUB entry to roll back to"; }
@@ -1028,6 +1039,10 @@ freek=$(df -Pk "$DATA" | awk 'NR == 2 { print $4 }')
 mount_esp || fail "cannot mount the ESP $esp"
 espfree=$(df -Pk "$esp_mount" | awk 'NR == 2 { print $4 }')
 [ "${espfree:-0}" -gt 1024 ] || { unmount_esp; die "only ${espfree:-0} KiB free on the ESP $esp: refusing to write there"; }
+# and the cfg itself, for the same reason: a submenu puts GRUB's entry count and this updater's out of step, so the
+# entry it would write is not the one that boots. Refused HERE, with the rest of the preflight - the next step
+# overwrites the rollback slot, and a run that cannot default safely must not get that far (engine#3917 review)
+why=$(grub_submenu_refusal "$cfg") && { unmount_esp; die "$why"; }
 unmount_esp
 
 # a slot that already owns a save layer is another machine's state, not something to overwrite - unless it is the

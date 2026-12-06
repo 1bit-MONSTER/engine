@@ -313,5 +313,58 @@ check $? "the /1bit desktop and installer entries still carry the installed line
 check $? "the existing entries were rewritten in place: still 6 menu entries, none duplicated"
 umount "$w/esp"
 
+# ── a grub.cfg with a submenu: refused in the ESP preflight, before the other slot is touched (engine#3917) ──────
+# GRUB counts a submenu as ONE entry and this updater counts every menuentry, so such a cfg cannot be defaulted safely.
+# The refusal has to arrive with the rest of the preflight: past that point the rollback slot is overwritten, and the
+# # the previous disk's /data must be gone: the update takes bootpart (and so the ESP) from /proc/mounts, and a second
+# mount stacked on /data would leave the OLD disk's partition as the first match - the ESP it reads would be the wrong one
+umount /data || exit 1
+disk submachine
+mount "${dev}p1" "$w/esp" || exit 1
+{ cat "$w/esp/EFI/BOOT/grub.cfg"
+  echo 'submenu "1bit OS - more modes" {'
+  echo 'menuentry "1bit OS (inside a submenu)" {'
+  echo '    linux /1bit/vmlinuz pmedia=atahd pupsfs=UUID=x 1bit.data=UUID=x psubdir=1bit pfix=nocopy,nox'
+  echo '    initrd /1bit/initrd.gz'
+  echo '}'
+  echo '}'
+} > "$w/submachine.grub.submenu"
+cp "$w/submachine.grub.submenu" "$w/esp/EFI/BOOT/grub.cfg"
+umount "$w/esp"
+run_update "$upd"; rc=$?
+sed 's/^/   | /' "$w/update.out"
+check $([ "$rc" = 2 ] && echo 0 || echo 1) "a submenu cfg is refused in normal mode with rc 2"
+grep -q "has a submenu" "$w/update.out"
+check $? "the refusal says why (GRUB counts a submenu as one entry, this updater every menuentry)"
+! grep -q "== install" "$w/update.out"
+check $? "and it comes BEFORE the copy: the install line was never printed"
+[ ! -e /data/1bit-alt/puppy_test.sfs ] && [ ! -e /data/1bit-alt/vmlinuz ] && [ ! -e /data/1bit-alt/initrd.gz ]
+check $? "nothing was written into the slot the update would have overwritten"
+[ -s /data/1bit/puppy_test.sfs ] && cmp -s /data/1bit/puppy_test.sfs "$w/old.sfs"
+check $? "and the running slot still holds the old set"
+mount "${dev}p1" "$w/esp" || exit 1
+cmp -s "$w/esp/EFI/BOOT/grub.cfg" "$w/submachine.grub.submenu"
+check $? "the ESP's grub.cfg is byte-for-byte what it was: no rewrite, no set default, no backup copy"
+[ ! -e "$w/esp/EFI/BOOT/grub.cfg.pre-1bit-update" ]
+check $? "and no grub.cfg.pre-1bit-update was left behind"
+umount "$w/esp"
+# --rollback asks the same question of the same cfg, so it must refuse there too - before record_default/set_default
+# (run_update passes a release path, which --rollback does not take, so its three lines are repeated here)
+echo "BOOT_IMAGE=/1bit/vmlinuz pmedia=atahd psubdir=1bit" > "$w/cmdline"; mount --bind "$w/cmdline" /proc/cmdline
+mkdir -p "$w/log"; mount -t tmpfs tmpfs /var/log
+sh "$upd" --rollback > "$w/update.out" 2>&1; rc=$?
+cp /var/log/1bit-update.log "$w/update.log" 2> /dev/null
+umount /var/log; umount /proc/cmdline
+sed 's/^/   | /' "$w/update.out"
+check $([ "$rc" = 2 ] && echo 0 || echo 1) "--rollback refuses a submenu cfg with rc 2"
+grep -q "has a submenu" "$w/update.out"
+check $? "with the same reason"
+mount "${dev}p1" "$w/esp" || exit 1
+cmp -s "$w/esp/EFI/BOOT/grub.cfg" "$w/submachine.grub.submenu"
+check $? "and the default it would have switched is untouched"
+[ ! -e /data/.1bit-update-prev-default ]
+check $? "no previous default was recorded for a later --rollback to find"
+umount "$w/esp"
+
 echo "update_e2e_loop: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

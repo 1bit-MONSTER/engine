@@ -596,6 +596,9 @@ add_test(NAME npu_window11_compare COMMAND ${CMAKE_SOURCE_DIR}/tests/npu_window1
 # the OS image's own release check: its lemonade row must prove the API key is enforced, not infer it
 # from an empty body (os/mini/release-check.sh --self-test; no device and no build needed)
 add_test(NAME release_check_row COMMAND ${CMAKE_SOURCE_DIR}/os/mini/release-check.sh --self-test)
+# engine#3831 ("load it"): the early AMD microcode cpio in front of the 1bit OS initrd (os/v3/puppy/amd-ucode.py, used
+# by mkimage.sh): offline, a crafted container and pin; no build, no device, no download.
+add_test(NAME amd_ucode COMMAND sh ${CMAKE_SOURCE_DIR}/tests/amd_ucode_test.sh)
 # engine #574: the signed manifest of a sealed NPU kernel set. tools/seal_manifest.py writes it (sha256
 # of the ciphertext, Ed25519 over the manifest) and checks it; the test is a throwaway set in a temp
 # dir, so no key, no device and no build: the four refusals are a set with no manifest, a file the

@@ -902,14 +902,13 @@ cve_floor_token() {
     esac
 }
 
-# Pure, so --self-test drives it: <cve> <kernel release> <source verdict: yes|no|absent>
 # engine#3831: AMD's CPU and platform fixes for the Ryzen AI Max 300 (AMD-SB-4018, -7073, -7055, -7033) reach a box only
 # through the board's BIOS: 1bit OS loads no CPU microcode of its own. AMD names StrixHalo PI-FP11 1.0.0.2d as the
 # fixed level for the newest of them (docs/security-mitigations.md). The firmware states its PI in SMBIOS type 40 as
 # "AGESA!V9 StrixHaloPI-FP11 1.0.0.2e" (strixhalo, BIOS 1.10) or "AGESA!V9 ComboAm5PI 1.3.0.1d" (an AM5 desktop).
 # This is an INFO line, not a row: the release check does not fail a box on its BIOS. It says where the box stands.
 BIOS_PI_MIN=1.0.0.2d
-pi_version_ge() {  # <a> <b> -> status 0 when PI version a >= b ("1.0.0.2e" >= "1.0.0.2d"; a field is digits then letters)
+pi_version_ge() {  # <a> <b> -> 0 when PI version a >= b ("1.0.0.2e" >= "1.0.0.2d"; digits then letters), 1 below, 2 unreadable
     awk -v a="${1:-}" -v b="${2:-}" 'function key(v,   n, f, i, k, num, let) {
             n = split(v, f, "."); k = ""
             for (i = 1; i <= 6; i++) {
@@ -919,12 +918,16 @@ pi_version_ge() {  # <a> <b> -> status 0 when PI version a >= b ("1.0.0.2e" >= "
             }
             return k
         }
-        BEGIN { if (a !~ /^[0-9]+(\.[0-9]+[a-z]*)*$/ || b !~ /^[0-9]+(\.[0-9]+[a-z]*)*$/) exit 2; exit !(key(a) >= key(b)) }'
+        BEGIN { if (a !~ /^[0-9]+(\.[0-9]+[a-z]*)*$/ || b !~ /^[0-9]+(\.[0-9]+[a-z]*)*$/) exit 2
+                # a field over 9 digits is not a PI version: busybox awk overflowed on it (review of #3898)
+                if (a ~ /[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/ || b ~ /[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/) exit 2
+                exit !(key(a) >= key(b)) }'
 }
 bios_pi_note() {  # <bios "vendor version (date)"> <SMBIOS type 40 AGESA string, or ""> -> the line after "info  bios-pi : "
     _bb=${1:-unknown BIOS}; _ba=${2:-}
     _bpi=${_ba#AGESA!V9 }; _bpi=${_bpi#AGESA!}
     case "$_bpi" in
+        UNREADABLE) printf 'BIOS %s; could not read SMBIOS type 40, where the firmware states its AGESA/PI (run as root): AMD'"'"'s fixes need StrixHalo PI-FP11 %s or later (engine#3831)' "$_bb" "$BIOS_PI_MIN" ;;
         "") printf 'BIOS %s; the firmware does not state its AGESA/PI (SMBIOS type 40), so the PI level is unknown: AMD'"'"'s fixes need StrixHalo PI-FP11 %s or later from the board vendor (engine#3831)' "$_bb" "$BIOS_PI_MIN" ;;
         StrixHaloPI-FP11\ *)
             _bv=${_bpi#StrixHaloPI-FP11 }
@@ -938,22 +941,49 @@ bios_pi_note() {  # <bios "vendor version (date)"> <SMBIOS type 40 AGESA string,
         *) printf 'BIOS %s; AGESA %s: not a Strix Halo PI, so the %s minimum (StrixHalo PI-FP11) does not apply; not judged' "$_bb" "$_bpi" "$BIOS_PI_MIN" ;;
     esac
 }
-bios_agesa_string() {  # -> the SMBIOS type 40 AGESA string, from dmidecode or else the kernel's DMI entries (root), or ""
+bios_agesa_string() {  # -> the SMBIOS type 40 AGESA string (dmidecode, else the kernel's DMI entries), UNREADABLE, or ""
     _bs=
     if command -v "${BIOS_DMIDECODE:-dmidecode}" > /dev/null 2>&1; then
         _bs=$("${BIOS_DMIDECODE:-dmidecode}" -t 40 2> /dev/null | sed -n 's/^[[:space:]]*String: \(AGESA!.*\)$/\1/p' | head -1)
     fi
     if [ -z "$_bs" ]; then
         # 1bit OS ships no dmidecode: the same strings, NUL-separated, in /sys/firmware/dmi/entries/40-*/raw (root only)
+        _bunread=
         for _bf in "${BIOS_DMI_DIR:-/sys/firmware/dmi/entries}"/40-*/raw; do
-            [ -r "$_bf" ] || continue
+            [ -e "$_bf" ] || continue
+            [ -r "$_bf" ] || { _bunread=1; continue; }
             _bs=$(tr '\000' '\n' < "$_bf" 2> /dev/null | LC_ALL=C grep -ao 'AGESA![ -~]*' | head -1)
             [ -n "$_bs" ] && break
         done
+        # entries that exist but this user cannot read (not root): say so, rather than "the firmware does not state"
+        [ -z "$_bs" ] && [ -n "$_bunread" ] && _bs=UNREADABLE
     fi
     printf '%s' "$_bs"
 }
 
+# engine#3831 (owner 2026-12-06: "load it"): 1bit OS early-loads AMD's OS microcode for family 1Ah from a cpio in front
+# of the initrd (os/v3/puppy/amd-ucode.py, pin.txt). The kernel applies it only when it is newer than what the BIOS
+# loaded, and says which at boot: "microcode: Current revision: 0x..." and, when it updated, "Updated early from: 0x...".
+# INFO, not a row: a box running the BIOS's own (newer) patch is the expected case on Strix Halo today.
+ucode_note() {  # <cpu family (dec)> <model (dec)> <stepping> <running revision> <the kernel's "microcode:" lines> -> the line after "info  microcode : "
+    _uf=${1:-}; _um=${2:-}; _us=${3:-}; _ur=${4:-}; _ul=${5:-}
+    case "$_uf$_um" in
+        *[!0-9]*|'') _ucpu='CPU family/model unknown' ;;
+        *) _ucpu=$(printf 'CPU family %Xh model %02Xh stepping %s' "$_uf" "$_um" "${_us:-?}") ;;
+    esac
+    [ -n "$_ur" ] || { printf '%s; the running microcode revision is not readable here' "$_ucpu"; return 0; }
+    _uearly=$(printf '%s\n' "$_ul" | sed -n 's/.*microcode: Updated early from: \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
+    _ucur=$(printf '%s\n' "$_ul" | sed -n 's/.*microcode: Current revision: \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
+    if [ -n "$_uearly" ]; then
+        printf '%s; running microcode %s, updated early at boot from the BIOS'"'"'s %s by the OS'"'"'s early microcode' "$_ucpu" "$_ur" "$_uearly"
+    elif [ -n "$_ucur" ]; then
+        printf '%s; running microcode %s, the BIOS'"'"'s own: the OS'"'"'s early microcode, if any, was not newer' "$_ucpu" "$_ur"
+    else
+        printf '%s; running microcode %s; the kernel log is not readable here, so whether it came from the BIOS or the OS is not known' "$_ucpu" "$_ur"
+    fi
+}
+
+# Pure, so --self-test drives it: <cve> <kernel release> <source verdict: yes|no|absent>
 kernel_cve_verdict() {
     _cve=${1:-} _v=${2:-} _src=${3-absent}    # ${3-default}, not ${3:-default}: an EMPTY verdict is unknown, not absent
     _row=$(kernel_cve_row "$_cve") || { printf 'FAIL %s is not in the pinned CVE table, so whether this kernel carries its fix is unknown' "${_cve:-no CVE}"; return 0; }
@@ -2952,7 +2982,33 @@ next')
     check 'AGESA!V9 StrixHaloPI-FP11 1.0.0.2e' "$(BIOS_DMIDECODE=$_bdmi/dmidecode BIOS_DMI_DIR=/nonexistent bios_agesa_string)"
     check 'BIOS unknown BIOS; the firmware does not state' \
         "$(bios_pi_note '' "$(BIOS_DMIDECODE=/nonexistent BIOS_DMI_DIR=/nonexistent bios_agesa_string)")"
+    # review of #3898: an entry this user cannot read is "run as root", not "the firmware does not state" (root reads
+    # a mode-000 file anyway, so this one is only meaningful as a user)
+    if [ "$(id -u)" != 0 ]; then
+        chmod 000 "$_bdmi/40-0/raw"
+        check "BIOS $_bios; could not read SMBIOS type 40, where the firmware states its AGESA/PI (run as root)" \
+            "$(bios_pi_note "$_bios" "$(BIOS_DMIDECODE=/nonexistent BIOS_DMI_DIR=$_bdmi bios_agesa_string)")"
+        chmod 644 "$_bdmi/40-0/raw"
+    fi
     rm -rf "$_bdmi"
+    # review of #3898: a field over 9 digits is not a PI version (busybox awk overflowed on it), never "at or above"
+    check "BIOS $_bios; StrixHalo PI-FP11 \"1.0.0.99999999999\" is not a version" \
+        "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.0.99999999999')"
+    check "BIOS $_bios; StrixHalo PI-FP11 1.0.0.999999999: at or above" \
+        "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.0.999999999')"
+    # engine#3831 "load it": the microcode line. strixhalo 2026-12-06 (FW-SWAP-3773): family 1Ah model 70h stepping 0,
+    # BIOS-loaded 0x0b70003e, newer than linux-firmware's 0x0b700037, so the kernel keeps the BIOS's patch.
+    check 'CPU family 1Ah model 70h stepping 0; running microcode 0xb70003e, the BIOS'"'"'s own' \
+        "$(ucode_note 26 112 0 0xb70003e '[    0.000000] microcode: Current revision: 0x0b70003e')"
+    check 'CPU family 1Ah model 70h stepping 0; running microcode 0xb70003e, updated early at boot from the BIOS'"'"'s 0x0b700030' \
+        "$(ucode_note 26 112 0 0xb70003e "$(printf '%s\n' '[    0.000000] microcode: Current revision: 0x0b70003e' \
+                                                     '[    0.000000] microcode: Updated early from: 0x0b700030')")"
+    check 'CPU family 1Ah model 70h stepping 0; running microcode 0xb70003e; the kernel log is not readable here' \
+        "$(ucode_note 26 112 0 0xb70003e '')"
+    check 'CPU family 1Ah model 70h stepping 0; the running microcode revision is not readable here' \
+        "$(ucode_note 26 112 0 '' '')"
+    check 'CPU family/model unknown; running microcode 0x1' "$(ucode_note '' '' '' 0x1 '')"
+    check 'CPU family 19h model 44h stepping 0; running microcode 0xa' "$(ucode_note 25 68 0 0xa '')"
     # A self-test is not a check run: without this the EXIT trap above appended "RESULT: FAIL (this check died
     # before its footer)" to every green self-test, which reads exactly like the death the trap exists to report.
     RC_FOOTER=1
@@ -4991,6 +5047,17 @@ kernel_cve_row_check CVE-2026-99591
 # engine#3831: the firmware side of the AMD rows. INFO, not a row (see bios_pi_note).
 _bios_id=$(cd /sys/class/dmi/id 2> /dev/null && printf '%s %s (%s)' "$(cat bios_vendor 2> /dev/null)" "$(cat bios_version 2> /dev/null)" "$(cat bios_date 2> /dev/null)")
 say "info  bios-pi : $(bios_pi_note "$_bios_id" "$(bios_agesa_string)")"
+# engine#3831: the CPU microcode the box runs, and whether 1bit OS's early microcode or the BIOS put it there. INFO.
+_ucpu=$(awk -F': *' '/^cpu family/ {f = $2} /^model[[:space:]]*:/ {m = $2} /^stepping/ {s = $2} /^microcode/ {u = $2}
+                     /^$/ {exit} END {printf "%s %s %s %s", f, m, s, u}' /proc/cpuinfo 2> /dev/null)
+read -r _uf _um _us _uu << EOF_UCPU
+$_ucpu
+EOF_UCPU
+_urev=$(cat /sys/devices/system/cpu/cpu0/microcode/version 2> /dev/null || printf '%s' "${_uu:-}")
+# the boot lines: the kernel ring buffer (the image boots with log_buf_len=32M), else this boot's journal on a host
+_ulog=$(dmesg 2> /dev/null | grep 'microcode: ' | head -5)
+[ -n "$_ulog" ] || _ulog=$(journalctl -k -b -q --no-pager 2> /dev/null | grep 'microcode: ' | head -5)
+say "info  microcode : $(ucode_note "${_uf:-}" "${_um:-}" "${_us:-}" "$_urev" "$_ulog")"
 say ""
 # The back-off leaves a trace: a run that only passed because the partition freed in time must say so, or the next
 # person reads a clean transcript and believes nothing was ever refused.

@@ -1,0 +1,11 @@
+AMD CPU microcode for family 1Ah (Strix Halo is model 70h): early-loaded by the kernel at boot (engine#3831)
+Ship: yes (1bit OS, os/v3/puppy; not os/mini)
+Project: linux-firmware, https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git (AMD's files)
+Release: amd-ucode/microcode_amd_fam1ah.bin at commit de45f8bef2ce208db2aad61accd258f7c053f2b5,
+          sha256 a6b22566f5aac770bdeae5610d417ee35ffd4af13eeaa624a2995f57e2d5b274 (os/v3/puppy/pin.txt, amd_ucode_*)
+License: AMD's redistributable binary licence, LICENSES/LICENSE.amd-ucode at the same commit, unmodified, in LICENSE here
+          (sha256 pinned as amd_ucode_license_sha256)
+Packaged: not built here - os/v3/puppy/amd-ucode.py downloads the file, refuses it unless the sha256 matches the pin, and
+          puts it at kernel/x86/microcode/AuthenticAMD.bin in an uncompressed cpio in front of /1bit/initrd.gz, with this
+          LICENSE beside it at kernel/x86/microcode/LICENSE.amd-ucode. The file is not changed.
+Source: none: AMD publishes microcode in binary form only

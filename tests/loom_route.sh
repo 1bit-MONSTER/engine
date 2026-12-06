@@ -483,6 +483,35 @@ if [ "$(uname)" = Linux ]; then
     unset FAKE_LOOM_PORT_TAKEN_ONCE
 fi
 
+# --- engine#3905: a renamed gated checkpoint, and a backend that cannot allocate ------------------------------------
+# Inkling-2-Mini's gated GGUF saved as mainline-UD-Q4_K_XL.gguf (hermes, strixhalo) missed its route in silence: the route
+# names its models, and neither the file's name nor an --alias was one of them. serve now names the route and the fix.
+cp "$scratch/plain.gguf" "$scratch/renamed.gguf"
+cat >"$scratch/named-sha.json" <<EOF
+{"routes": [{"id": "plain-named-sha", "card": "$scratch/cards/q", "gate": "test", "preset": "chat",
+             "match": {"gguf_sha256": "$sha", "gguf_size": $size, "model": ["plain"]}}]}
+EOF
+"$bin" serve -m "$scratch/renamed.gguf" --loom-routes "$scratch/named-sha.json" "${loom[@]}" --print-backend \
+    >"$scratch/renamed.log" 2>&1
+check "a renamed checkpoint with no --alias: serve names the route it missed and the --alias that takes it (engine#3905)" \
+    'grep -q "loom route plain-named-sha has the size of $scratch/renamed.gguf, but neither its file name nor --alias is one of the route.s model names (plain).*pass --alias plain" "$scratch/renamed.log" && ! grep -q fake_loom_serve "$scratch/renamed.log"'
+"$bin" serve -m "$scratch/renamed.gguf" --alias plain --loom-routes "$scratch/named-sha.json" "${loom[@]}" --print-backend \
+    >"$scratch/renamed-alias.log" 2>&1
+check "...and with --alias plain it takes the Loom route" \
+    'grep -q "loom route plain-named-sha: $scratch/renamed.gguf sha256 $sha -> loom-serve card" "$scratch/renamed-alias.log" && ! grep -q "has the size of" "$scratch/renamed-alias.log"'
+# llama.cpp dies at load because it cannot allocate its compute buffer: serve names memory, the context and the flag
+cat >"$scratch/oom-llama.sh" <<'EOF'
+#!/bin/sh
+echo "E ggml_gallocr_reserve_n_impl: failed to allocate HRX0_HOST buffer of size 161198686720" >&2
+echo "E graph_reserve: failed to allocate compute buffers" >&2
+exit 1
+EOF
+chmod +x "$scratch/oom-llama.sh"
+timeout 60 "$bin" serve -m "$scratch/plain.gguf" --device cpu --llama-server "$scratch/oom-llama.sh" --ctx-size 65536 --port 0 \
+    >"$scratch/oom.log" 2>&1; rc=$?
+check "a backend that cannot allocate at load: serve says out of memory, the ctx, llama.cpp's line and --ctx-size (rc $rc)" \
+    '[ "$rc" = 1 ] && grep -q "backend 0 did not become ready: out of memory loading the model at ctx 65536 (llama.cpp: E ggml_gallocr_reserve_n_impl: failed to allocate HRX0_HOST buffer of size 161198686720); try a smaller context, e.g. --ctx-size 16384" "$scratch/oom.log"'
+
 if [ $fail -ne 0 ]; then
     for f in "$scratch"/*.log; do echo "--- $f"; cat "$f"; done
     echo FAIL

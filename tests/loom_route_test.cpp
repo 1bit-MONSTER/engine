@@ -128,6 +128,24 @@ int main() {
         hashed = 0;
         r = loom::match_loom_route(t, file, {"named", "tiny", "tiny.gguf"}, sha);
         check("a model name selects its entry (first match wins)", r && r->id == "by-name" && hashed == 0);
+        // engine#3905: a gated checkpoint under another file name (no --alias) misses a route that names its models; serve
+        // names that route in one line rather than falling back in silence
+        {
+            loom::LoomRoutes named;
+            named.parse(R"({"routes":[{"id":"ink","card":"c","gate":"g","preset":"chat","match":{"gguf_sha256":")" + abc_sha +
+                            R"(","gguf_size":3,"model":["Inkling-2-Mini-UD-Q4_K_XL"]}}]})", err);
+            hashed = 0;
+            check("a renamed checkpoint misses a route that names its models, without being hashed",
+                  !loom::match_loom_route(named, file, {"", "tiny", "tiny.gguf"}, sha) && hashed == 0);
+            const loom::LoomRoute* sk = loom::name_skipped_loom_route(named, file, {"", "tiny", "tiny.gguf"});
+            check("...and name_skipped_loom_route names that route for serve's line", sk && sk->id == "ink");
+            check("...but not when the alias names it (the route matches then)",
+                  !loom::name_skipped_loom_route(named, file, {"Inkling-2-Mini-UD-Q4_K_XL", "tiny", "tiny.gguf"}));
+            loom::LoomRoutes other;
+            other.parse(R"({"routes":[{"id":"ink","card":"c","gate":"g","preset":"chat","match":{"gguf_sha256":")" + abc_sha +
+                            R"(","gguf_size":4,"model":["Inkling-2-Mini-UD-Q4_K_XL"]}}]})", err);
+            check("...and not for a file of another size", !loom::name_skipped_loom_route(other, file, {"", "tiny", "tiny.gguf"}));
+        }
         loom::LoomRoutes none;
         none.parse(R"({"routes":[{"id":"x","card":"c","gate":"g","preset":"chat","match":{"gguf_sha256":")" + std::string(64, 'b') +
                        R"(","gguf_size":3}}]})", err);

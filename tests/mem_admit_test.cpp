@@ -429,6 +429,131 @@ int main() {
                none.ctx == admit::kDefaultCtxFloor && !none.roomy);
     }
 
+    // engine#3905: Inkling-2-Mini (inkling2_loop, its own ctx 1,048,576, no flash-attention node). The estimate said
+    // 33.27 GiB with a flat 0.50 GiB compute term; llama.cpp asked for a 161198686720 B (150.1 GiB) host buffer and
+    // the backend died as "backend 0 did not become ready". The header below is the real file's (strixhalo,
+    // mainline-UD-Q4_K_XL.gguf, 17629760736 B).
+    {
+        const std::vector<int32_t> heads(24, 24), kv_heads(24, 8);
+        std::vector<bool> windowed;
+        for (int i = 0; i < 24; ++i) windowed.push_back(i % 6 != 5);
+        const std::string ink = Gguf{}.s("general.architecture", "inkling2_loop").u32("inkling2_loop.block_count", 24)
+            .u32("inkling2_loop.context_length", 1048576).u32("inkling2_loop.embedding_length", 2304)
+            .i32s("inkling2_loop.attention.head_count", heads).i32s("inkling2_loop.attention.head_count_kv", kv_heads)
+            .u32("inkling2_loop.attention.key_length", 128).u32("inkling2_loop.attention.value_length", 128)
+            .u32("inkling2_loop.attention.sliding_window", 1024)
+            .bools("inkling2_loop.attention.sliding_window_pattern", windowed).write(d + "/inkling.gguf", 17629760736ull);
+        sysinfo::Memory sh = box;   // strixhalo idle: 120 GiB of GTT, half a GiB in use, 120 GiB available
+        sh.gtt_total = 120ull << 30;
+        sh.gtt_used = 512ull << 20;
+        sh.mem_available = 120ull << 30;
+        auto gib = [](uint64_t b) { return double(b) / double(admit::kGiB); };
+        // what serve hands llama-server for it (app/fa_default.h adds -fa off for this architecture)
+        const std::vector<std::string> argv = {"llama-server", "-m", ink, "--device", "HRX0", "-ngl", "99", "--jinja", "-fa", "off"};
+        {
+            std::vector<std::string> a = argv;
+            a.insert(a.end(), {"-c", "1048576"});
+            admit::Need n;
+            admit::add_llama_server(n, a);
+            const admit::ModelNeed m = admit::model_need(ink, 1048576, 4);
+            const uint64_t compute = n.total - m.weights - m.kv - m.state;
+            std::printf("     inkling at ctx 1048576: need %.2f GiB, compute %.2f GiB (llama.cpp asked for 150.13)\n", gib(n.total),
+                        gib(compute));
+            expect("inkling at ctx 1048576: the compute term covers the 161198686720 B llama.cpp reserved", compute >= 161198686720ull);
+            expect("inkling at ctx 1048576 is refused on a 120 GiB box", !admit::judge(n, sh).fits);
+            // the no-FA-node architecture builds the non-FA graph whatever -fa says (app/fa_default.h)
+            std::vector<std::string> on = {"llama-server", "-m", ink, "--device", "HRX0", "-fa", "on", "-c", "1048576"};
+            admit::Need non;
+            admit::add_llama_server(non, on);
+            expect("inkling with -fa on is priced as the non-FA graph it builds", non.total == n.total);
+            // the scores scale with the ubatch
+            std::vector<std::string> ub = a;
+            ub.insert(ub.end(), {"-ub", "2048"});
+            admit::Need nub;
+            admit::add_llama_server(nub, ub);
+            expect("a 2048 ubatch quadruples the scores term", nub.total - m.weights - m.kv - m.state > 3 * compute);
+            // hermes's working run: -c 32768 started and answered
+            std::vector<std::string> small = argv;
+            small.insert(small.end(), {"-c", "32768"});
+            admit::Need ns;
+            admit::add_llama_server(ns, small);
+            expect("inkling at ctx 32768 (the run that worked) fits on the 120 GiB box", admit::judge(ns, sh).fits);
+        }
+        {
+            const admit::CtxChoice c = admit::default_ctx(argv, sh);
+            std::printf("     inkling, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld (%.2f GiB), capped %d roomy %d\n",
+                        c.model_ctx, gib(c.need_model), c.ctx, gib(c.need_ctx), c.capped ? 1 : 0, c.roomy ? 1 : 0);
+            expect("inkling with no --ctx-size is served at the 65536 default ceiling, not its own 1,048,576",
+                   c.capped && c.ctx == admit::kDefaultCtxCeiling && c.roomy && c.model_ctx == 1048576);
+            // a smaller box: the largest roomy context below the ceiling
+            sysinfo::Memory small = sh;
+            small.gtt_total = 32ull << 30;
+            small.mem_available = 32ull << 30;
+            const admit::CtxChoice cs = admit::default_ctx(argv, small);
+            std::printf("     inkling, no --ctx-size, 32 GiB box: -> ctx %lld (%.2f GiB) roomy %d\n", cs.ctx, gib(cs.need_ctx),
+                        cs.roomy ? 1 : 0);
+            expect("inkling on a 32 GiB box: the largest roomy context below the ceiling, a multiple of 256",
+                   cs.capped && cs.roomy && cs.ctx > admit::kDefaultCtxFloor && cs.ctx < admit::kDefaultCtxCeiling && cs.ctx % 256 == 0);
+        }
+        // engine#3905 review: the cap is for a graph with no flash attention only. A model above kDefaultCtxHuge with flash
+        // attention keeps the engine#2986 rule: its own context when that is roomy, else the largest roomy one below it.
+        {
+            // fits at its own 524,288 with room: kept (ctx 0 = the command line is left alone), not capped
+            const std::string longfa = Gguf{}.s("general.architecture", "llama").u32("llama.block_count", 16)
+                .u32("llama.context_length", 524288).u32("llama.embedding_length", 2048).u32("llama.attention.head_count", 16)
+                .u32("llama.attention.head_count_kv", 2).write(d + "/longfa.gguf", 2ull << 30);
+            const admit::CtxChoice k = admit::default_ctx({"llama-server", "-m", longfa, "--device", "HRX0", "-ngl", "99"}, sh);
+            std::printf("     524288-ctx FA model, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld capped %d\n",
+                        k.model_ctx, gib(k.need_model), k.ctx, k.capped ? 1 : 0);
+            expect("a model above 262144 that fits at its own context with flash attention keeps it (not capped)",
+                   k.ctx == 0 && !k.capped);
+            // Qwen4-35B-A3B-Q4_K_M (ggml-org, strixhalo /data/dev/qwen4-rc, 36007915136 B; the header keys model_need reads)
+            // with the recipe's -ub 2048: main gave it 916,736 of its 1,048,576 (measured with the main package's 1bit
+            // --print-backend, 6 Dec); the cap must not take that to 65,536
+            const std::string q4 = Gguf{}.s("general.architecture", "qwen4exp").u32("qwen4exp.block_count", 40)
+                .u32("qwen4exp.context_length", 1048576).u32("qwen4exp.embedding_length", 2048)
+                .u32("qwen4exp.attention.head_count", 16).u32("qwen4exp.attention.head_count_kv", 2)
+                .u32("qwen4exp.attention.key_length", 256).u32("qwen4exp.attention.value_length", 256)
+                .u32("qwen4exp.full_attention_interval", 4).write(d + "/qwen4.gguf", 36007915136ull);
+            sysinfo::Memory sh6 = sh;   // the box as that run saw it: GTT 120.0 of 120.0 GiB free, MemAvailable 121.4 GiB
+            sh6.gtt_used = 0;
+            sh6.mem_available = uint64_t(121.4 * double(1ull << 30));
+            const admit::CtxChoice q = admit::default_ctx({"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99", "--jinja",
+                                                           "-ub", "2048"}, sh6);
+            std::printf("     Qwen4-35B-A3B, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld (%.2f GiB) capped %d\n",
+                        q.model_ctx, gib(q.need_model), q.ctx, gib(q.need_ctx), q.capped ? 1 : 0);
+            // (the exact step moves with the box's free bytes: 916,736 on the box, 916,992 at these rounded figures)
+            expect("Qwen4-35B-A3B keeps main's ~917k default context, not the 65536 cap",
+                   q.ctx > 900000 && q.ctx < 1048576 && !q.capped && q.roomy);
+        }
+        // a plain architecture keeps the flat term unless -fa off is asked for (the default context of every other model
+        // is unchanged)
+        {
+            const std::string plain = Gguf{}.s("general.architecture", "llama").u32("llama.block_count", 32)
+                .u32("llama.context_length", 131072).u32("llama.embedding_length", 4096).u32("llama.attention.head_count", 32)
+                .u32("llama.attention.head_count_kv", 8).write(d + "/plain.gguf", 4ull << 30);
+            const admit::ModelNeed m = admit::model_need(plain, 131072, 4);
+            admit::Need fa_auto, fa_off;
+            admit::add_llama_server(fa_auto, {"llama-server", "-m", plain, "--device", "HRX0", "-c", "131072"});
+            admit::add_llama_server(fa_off, {"llama-server", "-m", plain, "--device", "HRX0", "-c", "131072", "-fa", "off"});
+            expect("a plain architecture with flash attention left on keeps the flat 512 MiB compute term",
+                   fa_auto.total == m.weights + m.kv + m.state + admit::kComputeBase);
+            expect("a plain architecture with -fa off pays 2 x heads x 512 x ctx x 4 B of scores",
+                   fa_off.total == fa_auto.total + uint64_t(2.0 * 32 * 512 * 131072.0 * 4));
+        }
+        // the not-ready message names memory, the context and the flag
+        const std::string child = "E ggml_gallocr_reserve_n_impl: failed to allocate HRX0_HOST buffer of size 161198686720";
+        expect("llama.cpp's allocation failure line is recognised", admit::alloc_failure_line(child) &&
+               admit::alloc_failure_line("E graph_reserve: failed to allocate compute buffers") &&
+               !admit::alloc_failure_line("I srv  load_model: loading model"));
+        const std::string msg = admit::start_failure_message(child, 1048576, 0);
+        std::printf("     %s\n", msg.c_str());
+        expect("the not-ready message names memory, the context, the child's reason and --ctx-size",
+               msg.find("out of memory") != std::string::npos && msg.find("ctx 1048576") != std::string::npos &&
+               msg.find("161198686720") != std::string::npos && msg.find("--ctx-size 262144") != std::string::npos);
+        expect("with no -c it suggests 32768", admit::start_failure_message(child, 0, 0).find("--ctx-size 32768") != std::string::npos);
+    }
+
     fs::remove_all(dir);
     if (failures) std::printf("%d FAILED\n", failures);
     else std::printf("PASS\n");

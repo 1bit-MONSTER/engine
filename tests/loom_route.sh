@@ -342,6 +342,20 @@ check "and listed as accepted" '[[ "$out" == *"[accepted]"* ]]'
 registry "$scratch/reg-unstated.json" "" false
 out=$("$bin" models list --loom-community "$scratch/reg-unstated.json" 2>&1)
 check "an unstated licence reads 'licence not stated by the publisher'" '[[ "$out" == *"licence: licence not stated by the publisher"* ]]'
+# engine#3890: a routed card upstream republished stays gated at its pinned commit; the new commit is named, untested
+python3 - "$scratch/reg.json" "$scratch/reg-moved.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+e = d["entries"][0]
+e["gate"] = {"status": "gate-pass", "link": "https://example/gate", "route": "r"}
+e["current"] = {"revision": "f" * 40, "gate": "untested", "note": "routed at 01234567; current ffffffff untested"}
+json.dump(d, open(sys.argv[2], "w"))
+PY
+out=$("$bin" models list --loom-community "$scratch/reg-moved.json" 2>&1)
+check "1bit models list labels the gated commit, and names upstream's newer one untested" \
+    '[[ "$out" == *"gated     own/Community-loom@0123456789ab"* && "$out" == *"[gated at 01234567; current ffffffff untested]"* ]]'
+out=$("$bin" models list --json --loom-community "$scratch/reg-moved.json" 2>&1)
+check "and --json carries current.revision" '[[ "$out" == *"\"current\""*"ffffffffffffffffffffffffffffffffffffffff"* ]]'
 out=$("$bin" models accept-licence nope/nope --loom-community "$scratch/reg-nc.json" 2>&1); rc=$?
 check "accept-licence refuses a name no entry needs (rc $rc)" '[ "$rc" = 1 ]'
 unset ONEBIT_LOOM_FETCH FAKE_LOOM_FETCH_LOG ONEBIT_LOOM_SHA_CACHE ONEBIT_LICENCE_STORE

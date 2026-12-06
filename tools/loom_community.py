@@ -33,10 +33,15 @@ tool turns that set into registry entries without hand-editing hundreds of rows:
 An entry is DATA, not a route. config/loom-routes.json still decides what `1bit serve` sends to loom-serve, and a
 community entry reaches it only through the gate in batches (engine#3741, the engine#3158 A/B). Gate status:
   untested    imported, never gated here (the default; also after the package moved to a new commit)
-  gate-pass   a config/loom-routes.json entry serves this card's checkpoint (sha256 + size) under this card's name,
-              or a batch recorded a pass for this exact repo commit (kept across rebuilds while the commit is unchanged)
+  gate-pass   a config/loom-routes.json entry serves this card's checkpoint (sha256 + size), and the card's repo AND
+              commit are the ones os/v3/puppy/loom-cards.pin pins for the route's card (the gated revision), or a batch
+              recorded a pass for this exact repo commit (kept across rebuilds while the commit is unchanged)
   gate-fail   a batch recorded a fail for this exact repo commit; `gate.link` says where
-A rebuild keeps `gate` from the previous file only while repo AND revision are unchanged.
+A rebuild keeps `gate` from the previous file only while repo AND revision are unchanged, the recorded measurements of
+a routed entry included (engine#3890). A route's card is gated at ONE revision, its pin: when upstream republishes it,
+the entry stays pinned at the gated revision (fetched and built from that commit), keeps its gate record, and names the
+new commit as `current` ("routed at <rev>; current <rev> untested"). The new commit is never gate-pass until it is
+gated and the pin moves to it. Same-named copies elsewhere (a staging mirror) are `also_routed_as`, never gate-pass.
 
 Loadable (`--build` keeps it) when all hold:
   - it is a Loom package (model.json + at least one program/*.loom + model.json.lock with a sha256 for every file);
@@ -57,9 +62,9 @@ opt-in (`1bit serve --allow-untested`), after the user accepts each distinct non
 non-commercial terms, and a missing weights licence is shown as "licence not stated by the publisher".
 
 Usage:
-  loom_community.py --fetch DIR [--owners a,b] [--tags loom-serve,hrx-loom]
-  loom_community.py --build DIR [-o registry/loom-community.json] [--summary]
-  loom_community.py --check [--registry registry/loom-community.json] [--routes config/loom-routes.json]
+  loom_community.py --fetch DIR [--owners a,b] [--tags loom-serve,hrx-loom] [--cards-pin os/v3/puppy/loom-cards.pin]
+  loom_community.py --build DIR [-o registry/loom-community.json] [--summary] [--cards-pin ...]
+  loom_community.py --check [--registry registry/loom-community.json] [--routes config/loom-routes.json] [--cards-pin ...]
   loom_community.py --self-test
 """
 import argparse
@@ -82,7 +87,6 @@ GATES = ("untested", "gate-pass", "gate-fail")
 OWNERS = ("loom-fun", "loom-fun-staging", "loom-draft", "1bit-MONSTER",
           "sawansri", "dhndhn", "ilintar", "jeremyfowers", "ramkrishna2910", "bconsolvo", "benvanik")
 TAGS = ("loom-serve", "hrx-loom")
-PRIORITY = ("ours", "loom-fun", "loom-fun-staging", "loom-draft")
 GROUPS = {"loom-fun": "loom-fun", "loom-fun-staging": "loom-fun-staging", "loom-draft": "loom-draft",
           "1bit-MONSTER": "ours"}
 # Licences a user may run and redistribute without terms beyond attribution. Anything else is flagged, not dropped.
@@ -95,6 +99,26 @@ LOADS = {"0.3.0": ("0.2.0", "0.3.0")}
 META_FILES = ("model.json", "model.json.lock", "llm_config.json", "info.json")
 API = "https://huggingface.co/api/models"
 UA = {"User-Agent": "1bit-engine-loom-community/1"}
+# The route cards' gated revisions: `card <directory name> <hf repo> <40-hex revision>` (what the image installs and
+# what a route's card is gated at, engine#3890).
+CARDS_PIN = os.path.join(ROOT, "os", "v3", "puppy", "loom-cards.pin")
+
+
+def read_cards_pin(path):
+    """{card directory name: (hf repo, revision)} from loom-cards.pin; {} when there is no file."""
+    out = {}
+    if not path or not os.path.exists(path):
+        return out
+    with open(path) as fh:
+        for line in fh:
+            f = line.split()
+            if len(f) == 4 and f[0] == "card" and SHA40.match(f[3]):
+                out[f[1]] = (f[2], f[3])
+    return out
+
+
+def moved_note(rev, cur):
+    return f"routed at {rev[:8]}; current {cur[:8]} untested"
 
 
 # ---------------------------------------------------------------- fetch (network, metadata only)
@@ -195,7 +219,7 @@ def gated_refresh(cks, want):
     return sorted(k for k in want if k not in cks or "gated" not in cks[k] or not cks[k].get("found"))
 
 
-def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6, previous=None):
+def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6, previous=None, pins=None):
     prev = {(e["id"], e["revision"]): {p: [h, n] for p, h, n in e.get("card_files") or []}
             for e in (previous or {}).get("entries") or []}
     listing = {}
@@ -213,16 +237,18 @@ def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6, previous=None):
     with open(os.path.join(outdir, "listing.json"), "w") as fh:
         json.dump(slim, fh, indent=0)
 
-    def one(m):
+    def one(m, at=None):
         if not is_package_files(m["siblings"]) or not m.get("sha"):
             return
-        path = os.path.join(outdir, "meta", m["id"].replace("/", "__") + ".json")
+        path = os.path.join(outdir, "meta", m["id"].replace("/", "__") + (f"@{m['sha']}" if at else "") + ".json")
         if os.path.exists(path):
             with open(path) as fh:
                 old = json.load(fh)
                 if old.get("_sha") == m["sha"] and old.get("_files") is not None:
                     return
         data = {"_sha": m["sha"]}
+        if at:
+            data["_listing"] = at  # the repo's tags, card data and file list at that commit
         for f in META_FILES:
             b = _get(f"https://huggingface.co/{m['id']}/resolve/{m['sha']}/{f}")
             try:
@@ -239,6 +265,24 @@ def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6, previous=None):
     with concurrent.futures.ThreadPoolExecutor(workers) as ex:
         list(ex.map(one, slim))
 
+    # engine#3890: a route card upstream republished is still served (and gated) at its pinned commit, so its entry is
+    # built from that commit: fetch the same metadata there, as meta/<owner>__<repo>@<rev>.json
+    by_id = {m["id"]: m for m in slim}
+    for repo, rev in sorted(set((pins or {}).values())):
+        m = by_id.get(repo)
+        if not m or m.get("sha") == rev:
+            continue
+        b = _get(f"{API}/{repo}/revision/{rev}")
+        try:
+            d = json.loads(b) if b else None
+        except ValueError:
+            d = None
+        if not d:
+            continue  # --build then leaves the route without a gate-pass entry, and --check says so
+        at = {k: d.get(k) for k in ("tags", "cardData", "private", "gated")}
+        at["siblings"] = [s["rfilename"] for s in d.get("siblings") or []]
+        one(dict(m, sha=rev, siblings=at["siblings"]), at)
+
     # The weights licence: the checkpoint repo's card at the commit the package pins (one small API call per repo@rev).
     ck_path = os.path.join(outdir, "checkpoints.json")
     cks = {}
@@ -246,8 +290,8 @@ def fetch(outdir, owners=OWNERS, tags=TAGS, workers=6, previous=None):
         with open(ck_path) as fh:
             cks = json.load(fh)
     want = set()
-    for m in slim:
-        mp = os.path.join(outdir, "meta", m["id"].replace("/", "__") + ".json")
+    for mp in [os.path.join(outdir, "meta", m["id"].replace("/", "__") + ".json") for m in slim] + \
+            [os.path.join(outdir, "meta", r.replace("/", "__") + f"@{v}.json") for r, v in set((pins or {}).values())]:
         if os.path.exists(mp):
             with open(mp) as fh:
                 meta = json.load(fh)
@@ -555,29 +599,53 @@ def first_link(text):
     return m.group(0).rstrip(")(,;") if m else (text or None)
 
 
-def build(listing, metas, sdk, routes_doc, previous, checkpoints=None):
-    prev = {e["id"]: e for e in (previous or {}).get("entries") or []}
+def build(listing, metas, sdk, routes_doc, previous, checkpoints=None, pins=None):
+    """`pins` = read_cards_pin(): {route card name: (repo, gated revision)}. A route makes an entry gate-pass only when
+    the entry IS that repo at that revision (engine#3890); a route card with no pin makes nothing gate-pass."""
+    prev = {(e["id"], e["revision"]): e for e in (previous or {}).get("entries") or []}
+    pins = pins or {}
+    pinned = {repo: rev for repo, rev in pins.values()}
     by_ck = routed(routes_doc)
-    entries, excluded, claimed = [], [], set()
-    for m in sorted(listing, key=lambda m: (PRIORITY.index(GROUPS.get(m["id"].split("/")[0], "x"))
-                                            if GROUPS.get(m["id"].split("/")[0]) in PRIORITY else len(PRIORITY), m["id"])):
+    entries, excluded = [], []
+    for m in sorted(listing, key=lambda m: m["id"]):
         e, why = classify(m, metas.get(m["id"]), sdk, checkpoints)
+        cur = m.get("sha") or ""
+        rev = pinned.get(m["id"])
+        if rev and rev != cur:
+            # upstream moved a route's card: the entry stays at the gated revision, built from that commit's metadata
+            at = metas.get(f"{m['id']}@{rev}")
+            if at:
+                pe, pwhy = classify(dict(m, **(at.get("_listing") or {}), id=m["id"], sha=rev), at, sdk, checkpoints)
+            else:
+                pe, pwhy = None, "metadata of the routed revision was not fetched"
+            if pe:
+                pe["current"] = {"revision": cur, "gate": "untested", "note": moved_note(rev, cur)}
+                if not e:
+                    pe["current"]["excluded"] = why
+                e, why = pe, None
+            elif e:
+                e["routed"] = {"revision": rev, "note": moved_note(rev, cur) + f" ({pwhy})"}
         if not e:
             if m["id"].split("/")[0] in OWNERS or why != "not a Loom package":
                 excluded.append([m["id"], why])
             continue
         ck = e["checkpoint"]
+        old = prev.get((e["id"], e["revision"]))
+        og = (old or {}).get("gate") or {}
         for rid, card, gate in by_ck.get((ck["sha256"], ck["size"]), []):
-            # Route cards are named, not owned: the first package of that name (PRIORITY order) is the gated one,
-            # a same-named copy elsewhere (a staging mirror) is only `also_routed_as`.
-            if card == e["id"].split("/")[1] and rid not in claimed:
-                claimed.add(rid)
-                e["gate"] = {"status": "gate-pass", "link": first_link(gate), "route": rid}
+            # Route cards are named, not owned, and are gated at ONE repo commit: the card's pin. Only the entry that is
+            # that repo at that commit is gate-pass, keeping the gate record (measurements, reference, notes) the
+            # previous file holds for it; a same-named copy elsewhere (a staging mirror), or the card at another
+            # commit, is only `also_routed_as`.
+            if card == e["id"].split("/")[1] and pins.get(card) == (e["id"], e["revision"]):
+                kept = {k: v for k, v in og.items() if k not in ("status", "link", "route")} if og.get("route") == rid else {}
+                e["gate"] = {"status": "gate-pass", "link": first_link(gate), "route": rid, **kept}
             else:
                 e.setdefault("also_routed_as", []).append(rid)
-        p = prev.get(e["id"])
-        if e["gate"]["status"] == "untested" and p and p.get("revision") == e["revision"]:
-            e["gate"] = p.get("gate") or e["gate"]
+        # a batch's own result (pass or fail) is kept while the commit is unchanged; a route's pass is not memory, it is
+        # re-derived above from the route and the pin each build
+        if e["gate"]["status"] == "untested" and og and not og.get("route"):
+            e["gate"] = og
         entries.append(e)
     entries.sort(key=lambda e: e["id"])
     excluded.sort()
@@ -637,7 +705,8 @@ def summary(doc):
 
 # ---------------------------------------------------------------- check (offline)
 
-def check(doc, routes_doc):
+def check(doc, routes_doc, pins=None):
+    """`pins` (read_cards_pin) given: a route's gate-pass entry must be the repo AND revision its card is pinned at."""
     errs = []
     if not isinstance(doc.get("sdk"), str):
         errs.append("sdk missing")
@@ -692,6 +761,10 @@ def check(doc, routes_doc):
             errs.append(w + f": licence {bad} not permissive and not flagged")
         if lic.get("flag") and g.get("status") == "gate-pass" and not lic.get("owner_ack"):
             errs.append(w + ": a flagged licence needs licence.owner_ack before it is gate-pass")
+        cur = e.get("current")
+        if cur is not None and (not isinstance(cur, dict) or not SHA40.match(str(cur.get("revision")))
+                                or cur.get("revision") == e.get("revision") or cur.get("gate") != "untested"):
+            errs.append(w + ": `current` must name upstream's newer 40-hex commit, untested")
     # A route whose card is a community package must point at THE entry that passed the gate for it (#3874 review): that
     # entry is gate-pass, names this route (gate.route), pins the checkpoint the route matches (sha256 + size), and the
     # route's gate text links the same record (its first URL == gate.link). An untested or gate-fail card, a borrowed
@@ -713,6 +786,14 @@ def check(doc, routes_doc):
             errs.append(f"route {rid}: its card is a community package with no gate-pass entry for this route ({states})")
             continue
         e = gated[0]
+        card = os.path.basename(str(r.get("card") or "").rstrip("/"))
+        if pins is not None:
+            pin = pins.get(card)
+            if not pin:
+                errs.append(f"route {rid}: card {card} has no revision pin in loom-cards.pin, so its gated revision is unknown")
+            elif (e["id"], e.get("revision")) != pin:
+                errs.append(f"route {rid}: {e['id']}@{str(e.get('revision'))[:8]} is gate-pass, but the card is gated at "
+                            f"{pin[0]}@{pin[1][:8]} (loom-cards.pin)")
         ck = e.get("checkpoint") or {}
         if (ck.get("sha256"), ck.get("size")) != (m.get("gguf_sha256"), m.get("gguf_size")):
             errs.append(f"route {rid}: match {m.get('gguf_sha256')}/{m.get('gguf_size')} is not the checkpoint "
@@ -768,7 +849,8 @@ def self_test():
     metas["loom-fun/x6-loom"]["info.json"]["sources"] = {"s": {"hrx_loom": {"hrx_loom": sdk}}}
     routes = {"routes": [{"id": "r1", "card": "x1-loom", "gate": "see https://example/1 (A/B)",
                           "match": {"gguf_sha256": ck_sha, "gguf_size": ck_size}}]}
-    doc = build(listing, metas, sdk, routes, None)
+    pins = {"x1-loom": ("loom-fun/x1-loom", "b" * 40)}  # the route card's gated repo + revision (loom-cards.pin)
+    doc = build(listing, metas, sdk, routes, None, pins=pins)
     ids = {e["id"]: e for e in doc["entries"]}
     why = dict(doc["excluded"])
     ok(set(ids) == {"loom-fun/x1-loom", "loom-fun/x5-loom", "loom-fun/x6-loom"}, "loadable set = pinned sdk + gfx1151 + full lock")
@@ -781,13 +863,13 @@ def self_test():
     ok(ids["loom-fun/x5-loom"]["licence"].get("flag", "").startswith("weights licence llama3.2"), "non-permissive flagged")
     ok(ids["loom-fun/x1-loom"]["evidence"]["decode_tok_s"] == 50.0, "card numbers recorded")
     ok(ids["loom-fun/x1-loom"]["checkpoint"]["sha256"] == ck_sha, "checkpoint pinned by sha256")
-    ok(check(doc, routes) == [], "built doc passes --check")
+    ok(check(doc, routes) == [] and check(doc, routes, pins) == [], "built doc passes --check")
     # a 0.2.0-built card loads on the 0.3.0 pin (LOADS); a staging copy of a routed card is not the gated one;
     # the weights licence falls back to the checkpoint repo's card
     m7, meta7 = pkg(7, pin="0.2.0", wlic=None)
     stg = dict(listing[0], id="loom-fun-staging/x1-loom")
     doc2 = build(listing + [m7, stg], dict(metas, **{m7["id"]: meta7, stg["id"]: metas["loom-fun/x1-loom"]}), sdk,
-                 routes, None, {"o/x7-GGUF@" + "c" * 40: {"licence": "apache-2.0"}})
+                 routes, None, {"o/x7-GGUF@" + "c" * 40: {"licence": "apache-2.0"}}, pins=pins)
     i2 = {e["id"]: e for e in doc2["entries"]}
     ok(i2.get("loom-fun/x7-loom", {}).get("sdk") == "0.2.0", "0.2.0 card admitted on the 0.3.0 pin")
     ok(i2["loom-fun-staging/x1-loom"]["gate"]["status"] == "untested"
@@ -815,11 +897,11 @@ def self_test():
     ok(any("drafter not pinned" in x for x in check(bad, routes)), "--check refuses an unpinned drafter")
     # gate memory: kept at the same revision, reset on a new one
     ids["loom-fun/x5-loom"]["gate"] = {"status": "gate-fail", "link": "https://example/2"}
-    again = build(listing, metas, sdk, routes, doc)
+    again = build(listing, metas, sdk, routes, doc, pins=pins)
     ok([e for e in again["entries"] if e["id"] == "loom-fun/x5-loom"][0]["gate"]["status"] == "gate-fail",
        "gate result kept at the same commit")
     listing2 = [dict(m, sha="e" * 40) if m["id"] == "loom-fun/x5-loom" else m for m in listing]
-    moved = build(listing2, metas, sdk, routes, doc)
+    moved = build(listing2, metas, sdk, routes, doc, pins=pins)
     ok([e for e in moved["entries"] if e["id"] == "loom-fun/x5-loom"][0]["gate"]["status"] == "untested",
        "new commit resets the gate to untested")
     bad = json.loads(json.dumps(doc))
@@ -926,6 +1008,58 @@ def self_test():
     bad = json.loads(json.dumps(doc))
     bad["entries"][0]["revision"] = "main"
     ok(any("40-hex" in x for x in check(bad, routes)), "unpinned revision refused")
+    # engine#3890: gate-pass follows the gated revision (the card's pin), not the card's name
+    measured = {"decode_tok_s": 87.7, "llamacpp_decode_tok_s": 44.8, "top1_pct": 91.201, "mean_kld": 0.047572}
+    gated = json.loads(json.dumps(doc))
+    [e for e in gated["entries"] if e["id"] == "loom-fun/x1-loom"][0]["gate"].update(measured=measured, note="re-gate")
+    same = {e["id"]: e for e in build(listing, metas, sdk, routes, gated, pins=pins)["entries"]}["loom-fun/x1-loom"]
+    ok(same["gate"] == {"status": "gate-pass", "link": "https://example/1", "route": "r1", "measured": measured,
+                        "note": "re-gate"} and "current" not in same,
+       "a routed entry keeps its measured block across a rebuild at the gated revision")
+    up = [dict(m, sha="e" * 40) if m["id"] == "loom-fun/x1-loom" else m for m in listing]
+    cur1 = json.loads(json.dumps(metas["loom-fun/x1-loom"]))
+    cur1["info.json"]["devices"]["strix-halo"]["performance"]["sessions"][0]["metrics"]["decode"]["loom"] = 99.0
+    cur1["_files"]["program/llm.loom"] = ["6" * 64, 11]
+    at_pin = dict(metas["loom-fun/x1-loom"], _listing={"tags": ["loom", "strix-halo"], "cardData": {"license": "mit"},
+                                                      "siblings": listing[0]["siblings"]})
+    m_up = dict(metas, **{"loom-fun/x1-loom": cur1, "loom-fun/x1-loom@" + "b" * 40: at_pin})
+    d6 = build(up, m_up, sdk, routes, gated, pins=pins)
+    e6 = {e["id"]: e for e in d6["entries"]}["loom-fun/x1-loom"]
+    ok(e6["revision"] == "b" * 40 and e6["gate"]["status"] == "gate-pass" and e6["gate"].get("measured") == measured
+       and e6["evidence"]["decode_tok_s"] == 50.0 and e6["card_files"][0] == ["program/llm.loom", "1" * 64, 10],
+       "upstream moved the card: the entry stays at the gated revision, its files, numbers and measured block")
+    ok(e6.get("current") == {"revision": "e" * 40, "gate": "untested", "note": "routed at bbbbbbbb; current eeeeeeee untested"},
+       "the new upstream commit is named as current, untested")
+    ok(check(d6, routes, pins) == [], "a moved card pinned at its gated revision passes --check")
+    d7 = build(up, dict(metas, **{"loom-fun/x1-loom": cur1}), sdk, routes, d6, pins=pins)
+    e7 = {e["id"]: e for e in d7["entries"]}["loom-fun/x1-loom"]
+    ok(e7["revision"] == "e" * 40 and e7["gate"]["status"] == "untested" and e7.get("also_routed_as") == ["r1"]
+       and e7["routed"]["note"].startswith("routed at bbbbbbbb; current eeeeeeee untested"),
+       "routed revision not fetched: the new commit is untested, never gate-pass")
+    ok(any("route r1" in x and "no gate-pass entry" in x for x in check(d7, routes, pins)),
+       "--check refuses the route until its gated revision is in the registry")
+    buggy = json.loads(json.dumps(d7))  # what the census wrote before engine#3890: the new commit labelled gate-pass
+    [e for e in buggy["entries"] if e["id"] == "loom-fun/x1-loom"][0]["gate"] = {"status": "gate-pass",
+                                                                                "link": "https://example/1", "route": "r1"}
+    ok(any("route r1" in x and "gated at loom-fun/x1-loom@bbbbbbbb" in x for x in check(buggy, routes, pins)),
+       "--check refuses a gate-pass entry at a revision other than the pin")
+    e8 = {e["id"]: e for e in build(up, dict(metas, **{"loom-fun/x1-loom": cur1}), sdk, routes, buggy,
+                                    pins=pins)["entries"]}["loom-fun/x1-loom"]
+    ok(e8["gate"]["status"] == "untested", "a route's gate-pass is not carried by memory to an ungated commit")
+    ok({e["id"]: e for e in build(listing, metas, sdk, routes, None,
+                                  pins={"x1-loom": ("loom-fun-staging/x1-loom", "b" * 40)})["entries"]}
+       ["loom-fun/x1-loom"]["gate"]["status"] == "untested", "a card pinned to another repo is not gate-pass here")
+    ok(any("no revision pin" in x for x in check(doc, routes, {})), "--check refuses a routed community card with no pin")
+    bad = json.loads(json.dumps(d6))
+    [e for e in bad["entries"] if e["id"] == "loom-fun/x1-loom"][0]["current"]["revision"] = "b" * 40
+    ok(any("`current`" in x for x in check(bad, routes, pins)), "--check refuses a `current` that is not a newer commit")
+    pinf = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"loom-community-pin-{os.getpid()}")
+    with open(pinf, "w") as fh:
+        fh.write("# c\ncard x1-loom loom-fun/x1-loom " + "b" * 40 + "\n" + "1" * 64 + " 10 model.json\ncard bad o/r main\n")
+    try:
+        ok(read_cards_pin(pinf) == pins and read_cards_pin(pinf + ".none") == {}, "loom-cards.pin read: card -> repo, revision")
+    finally:
+        os.remove(pinf)
     print("self-test:", "FAIL" if fails else "PASS")
     return 1 if fails else 0
 
@@ -943,16 +1077,19 @@ def main():
     ap.add_argument("--loom-config", default=os.path.join(ROOT, "config", "loom.config"))
     ap.add_argument("--routes", default=os.path.join(ROOT, "config", "loom-routes.json"))
     ap.add_argument("--registry", default=os.path.join(ROOT, "registry", "loom-community.json"))
+    ap.add_argument("--cards-pin", default=CARDS_PIN, help="the route cards' gated revisions (engine#3890)")
     ap.add_argument("-o", "--output", help="with --build: write here (default: --registry); '-' = stdout")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    pins = read_cards_pin(a.cards_pin)
     if a.fetch:
         prev = None
         if os.path.exists(a.registry):  # card files already hashed at an unchanged commit are not downloaded again
             with open(a.registry) as fh:
                 prev = json.load(fh)
-        n = fetch(a.fetch, [o for o in a.owners.split(",") if o], [t for t in a.tags.split(",") if t], previous=prev)
+        n = fetch(a.fetch, [o for o in a.owners.split(",") if o], [t for t in a.tags.split(",") if t], previous=prev,
+                  pins=pins)
         print(f"listed {n} repos into {a.fetch}")
         if not a.build:
             return 0
@@ -967,8 +1104,8 @@ def main():
         listing, metas, cks = load_dir(a.build)
         if not listing:
             raise SystemExit(f"{a.build}/listing.json is empty: refusing to write an empty registry")
-        doc = build(listing, metas, sdk, routes_doc, prev, cks)
-        errs = check(doc, routes_doc)
+        doc = build(listing, metas, sdk, routes_doc, prev, cks, pins=pins)
+        errs = check(doc, routes_doc, pins)
         out = a.output or a.registry
         text = dumps(doc)
         if out == "-":
@@ -984,7 +1121,7 @@ def main():
     if a.check:
         with open(a.registry) as fh:
             doc = json.load(fh)
-        errs = check(doc, routes_doc)
+        errs = check(doc, routes_doc, pins)
         sdk = a.sdk or pinned_sdk(a.loom_config)
         if doc.get("sdk") != sdk or doc.get("loads") != list(LOADS.get(sdk, (sdk,))):
             errs.append(f"registry sdk {doc.get('sdk')} != config/loom.config version {sdk}: rebuild after the pin bump")

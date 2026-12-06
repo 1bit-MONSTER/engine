@@ -977,6 +977,14 @@ int main() {
         };
         loom::LoomCommunity c;
         check("an entry parses", c.parse(reg("untested", "apache-2.0", false, dsha), err) && c.entries.size() == 1);
+        {   // engine#3890: a routed card upstream republished keeps its gated commit; the newer one is named, untested
+            json moved = json::parse(reg("gate-pass", "apache-2.0", false, dsha));
+            moved["entries"][0]["current"] = {{"revision", std::string(40, 'e')}, {"gate", "untested"}};
+            loom::LoomCommunity mc;
+            check("a moved entry keeps its pinned revision and names the current one",
+                  mc.parse(moved.dump(), err) && mc.entries[0].revision == std::string(40, 'a') &&
+                      mc.entries[0].current_revision == std::string(40, 'e') && c.entries[0].current_revision.empty());
+        }
         int hashed = 0;
         auto sha_of = [&](const std::string& p) { ++hashed; return loom::sha256_of_file(p); };
         const loom::CommunityEntry* e = loom::match_community(c, model, sha_of);

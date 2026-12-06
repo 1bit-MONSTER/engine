@@ -194,8 +194,12 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
   (`card_json`), and the card's recorded numbers (`evidence`, as the card states them, not
   measured here). Everything else is listed under `excluded` with its reason. The daily census workflow runs it.
 - **Gate status.** `untested` on import; `gate-pass` when a route in the table above serves the card's checkpoint
-  under the card's name, or a batch recorded a pass for that exact commit; `gate-fail` when a batch recorded a
-  fail. A flagged-licence package that passed stays `untested` with the batch `link` and a `note` ("passed the gate; flagged licence, opt-in only by owner rule"): servable only behind the opt-in below, never a default route. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
+  and the entry is the repo and commit `os/v3/puppy/loom-cards.pin` pins for the route's card (the gated revision),
+  or a batch recorded a pass for that exact commit; `gate-fail` when a batch recorded a
+  fail. When upstream republishes a routed card, the entry stays pinned at the gated commit (built from that commit's
+  metadata, with its gate record and measurements) and names the new commit as `current`: "routed at <rev>; current
+  <rev> untested" (engine#3890). The new commit is never `gate-pass` until it is gated and the pin moves; `--check`
+  refuses a route whose gate-pass entry is not the pinned repo and commit. A flagged-licence package that passed stays `untested` with the batch `link` and a `note` ("passed the gate; flagged licence, opt-in only by owner rule"): servable only behind the opt-in below, never a default route. A rebuild keeps a result only while the package commit is unchanged, so a republished card is `untested`
   again. Entries are gated in batches as engine#3741 does: one box-hold ticket per model, `gates.sh` against the
   llama.cpp reference, then one PR that adds the passing models to `config/loom-routes.json` (the route stays the
   only thing that changes serving) and writes each result into this file.

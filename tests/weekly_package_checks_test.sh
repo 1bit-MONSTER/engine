@@ -84,13 +84,34 @@ mkdir -p "$b/python"; elf "$b/python/pyxrt.cpython-314-x86_64-linux-gnu.so" 62; 
 run B
 has "$w/B.out" "FAIL NPU kernel set 4096x1x1x1 is not in config/npu-catalogue-sets.json" &&
     ok "a set no catalogue entry can load is refused" || { no "an unknown set geometry passed"; cat "$w/B.out"; }
+# engine#3905: the two dx4k6 sets the catalogue cannot map yet are WAIVED BY NAME (owner call for v2026.50); the
+# waiver must be exact, must say which issue lifts it, and must not turn the summary line into a lie.
+! has "$w/B.out" "waived (engine#3468)" && ok "B's other unmapped set is not waived: the list is exact" ||
+    { no "4096x1x1x1 was waived - the waiver list is not exact"; grep waived "$w/B.out"; }
 grep -q "bin/stray.so is an ELF for machine 1" "$w/B.out" && ! grep -q "layer1.elf is an ELF for machine" "$w/B.out" &&
     ok "an AIE ELF outside a set still fails the host-ELF row, the set kernels do not" || { no "host-ELF row on B"; grep "ELF" "$w/B.out"; }
 has "$w/B.out" "FAIL the packed 1bit names a private source file (1 strings)" &&
     ok "a whole private file name (zq_secret.cpp) in the 1bit still fails" || { no "zq_secret.cpp was not caught"; grep -i "private" "$w/B.out"; }
 
+# C2: v2026.50's tarball - the two dx4k6 sets the catalogue cannot name yet, waived by name, beside a mapped set
+c2=$w/C2; mkdir -p "$c2"; mkset "$c2" 1024x3072x16x8; mkset "$c2" 2048x6144x16x8-dx4k6; mkset "$c2" 2560x9728x32x8-dx4k6
+printf 'a public message\n' > "$c2/1bit"
+mkdir -p "$c2/python"; elf "$c2/python/pyxrt.cpython-314-x86_64-linux-gnu.so" 62
+run C2
+! has "$w/C2.out" "FAIL NPU kernel set" && ok "the two dx4k6 sets do not fail the row" ||
+    { no "a waived set still failed"; grep "FAIL NPU" "$w/C2.out"; }
+has "$w/C2.out" "ok   NPU kernel set 2048x6144x16x8-dx4k6 is not in config/npu-catalogue-sets.json: waived (engine#3468)" &&
+    has "$w/C2.out" "ok   NPU kernel set 2560x9728x32x8-dx4k6 is not in config/npu-catalogue-sets.json: waived (engine#3468)" &&
+    ok "each waived set is named with the issue that lifts the waiver" ||
+    { no "the waiver line does not name the set and #3468"; grep "NPU kernel" "$w/C2.out"; }
+has "$w/C2.out" "ok   NPU kernel sets: 3 (1024x3072x16x8 2048x6144x16x8-dx4k6 2560x9728x32x8-dx4k6), 1 the catalogue names and 2 waived by name" &&
+    ok "the summary counts what the catalogue can use and what is waived, so it cannot read ok beside a FAIL" ||
+    { no "the summary line does not separate named from waived"; grep "NPU kernel sets" "$w/C2.out"; }
+
 has "$w/A.out" "ok   pyxrt: pyxrt.cpython-314-x86_64-linux-gnu.so" && ok "the release package's one pyxrt passes the pyxrt row" ||
     { no "pyxrt row on A"; grep pyxrt "$w/A.out"; }
+has "$w/C2.out" "ok   pyxrt: pyxrt.cpython-314-x86_64-linux-gnu.so" && ok "C2's pyxrt row passes like A's (a waiver does not disturb it)" ||
+    { no "pyxrt row on C2"; grep pyxrt "$w/C2.out"; }
 has "$w/B.out" "FAIL 2 python/pyxrt.cpython-*.so in B.tar (want 1)" && ok "two pyxrt builds in one package fail the pyxrt row" ||
     { no "pyxrt row on B"; grep pyxrt "$w/B.out"; }
 

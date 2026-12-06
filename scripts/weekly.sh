@@ -418,18 +418,35 @@ package_checks() {  # package_checks <linux tarball>
         # whose set is packed, tools/npu_catalogue_filter.py). Here: at least one set, and none the catalogue cannot use.
         # This used to demand "the 0.6B, 1.7B and 4B sets" - stale since 1.7B stopped shipping, so every release package
         # failed the row, including the c35 payload that was tested on the board.
-        local sets set known
+        local sets set known waived=0
         sets=$(find "$t" \( -path '*/npu/kernels/*/manifest' -o -path '*/npu/kernels/*/manifest.json' \) -type f \
             -exec dirname {} \; | xargs -r -n1 basename | LC_ALL=C sort -u)
         n=$(printf '%s' "$sets" | grep -c . || true)
         [ "$n" -ge 1 ] || { echo "FAIL WEEKLY_NPU_KERNELS=1 but $(basename "$1") carries no signed NPU kernel set"; bad=1; }
         known=$(python3 -c 'import json,sys; print("\n".join(v for v in json.load(open(sys.argv[1]))["sets"].values() if v))' \
             "$SRC/config/npu-catalogue-sets.json" 2>/dev/null || true)
+        # engine#3905 (owner call, v2026.50): a set that ships but that the catalogue cannot name yet is WAIVED by
+        # being listed here BY NAME with its tracking issue - mapping it needs NPU validation, not a release decision.
+        # The list is exact: any other unmapped set still fails, and a waiver for a set the package does not carry is
+        # reported so a stale row cannot hide. Removing a row is part of closing its issue.
+        local waivers="2048x6144x16x8-dx4k6#3468 2560x9728x32x8-dx4k6#3468"
         for set in $sets; do
-            printf '%s\n' "$known" | grep -qxF "$set" ||
-                { echo "FAIL NPU kernel set $set is not in config/npu-catalogue-sets.json: no catalogue entry can load it"; bad=1; }
+            printf '%s\n' "$known" | grep -qxF "$set" && continue
+            w=$(for e in $waivers; do [ "${e%%\#*}" = "$set" ] && { echo "${e##*\#}"; break; }; done)
+            if [ -n "$w" ]; then
+                echo "ok   NPU kernel set $set is not in config/npu-catalogue-sets.json: waived (engine#$w) - shipped, no catalogue entry can load it"
+                waived=$((waived + 1))
+            else
+                echo "FAIL NPU kernel set $set is not in config/npu-catalogue-sets.json: no catalogue entry can load it"
+                bad=1
+            fi
         done
-        [ "$n" -ge 1 ] && echo "ok   NPU kernel sets: $n ($(echo $sets)), each one config/npu-catalogue-sets.json names"
+        for e in $waivers; do
+            printf '%s\n' "$sets" | grep -qxF "${e%%\#*}" ||
+                echo "note the waiver for ${e%%\#*} (engine#${e##*\#}) names a set this package does not carry: drop it"
+        done
+        # the ok line counts what the catalogue can actually use, so it can never read "ok" beside a FAIL above
+        [ "$n" -ge 1 ] && echo "ok   NPU kernel sets: $n ($(echo $sets)), $((n - waived)) the catalogue names and $waived waived by name"
     fi
     # The shipped npu tree is an exact allowlist: the set's signed manifest, its layout.json when the scheme has one,
     # and its kernels -- sealed 1BPKCRYP at <set>/layer1_*/layer1.elf, or plain ELFs at <set>/<id>/layer1.elf described

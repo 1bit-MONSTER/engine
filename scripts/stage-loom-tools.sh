@@ -25,7 +25,7 @@
 #                                         system python3 (>= 3.12) with -I -S, so NO system Python package is used:
 #                                         it imports only <loom dir>/python/
 #   python/                               hrx-loom's Python package and its `hf` extra, unpacked from the wheels
-#                                         config/loom-tools.lock pins (sha256 + size each; nothing else is installed)
+#                                         config/loom-tools.config pins (sha256 + size each; nothing else is installed)
 #   LICENSE                               hrx-loom's licence (Apache-2.0 WITH LLVM-exception)
 #   licenses/<dist>/...                   every bundled wheel's own licence files; licenses/WHEELS = the pinned set
 #
@@ -40,7 +40,7 @@ umask 022
 prog=$(basename "$0")
 here=$(cd "$(dirname "$0")" && pwd)
 pin=${ONEBIT_LOOM_PIN:-$here/../config/loom.config}
-lock=${ONEBIT_LOOM_TOOLS_LOCK:-$here/../config/loom-tools.lock}
+lock=${ONEBIT_LOOM_TOOLS_LOCK:-$here/../config/loom-tools.config}
 die() { echo "$prog: REFUSED: $*" >&2; exit 2; }
 [ -f "$pin" ] || die "no Loom pin file at $pin"
 [ -f "$lock" ] || die "no Loom tools lock at $lock"

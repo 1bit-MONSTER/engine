@@ -123,12 +123,12 @@ grep -v hrx_loom "$t/lock" > "$t/lock2"
 ONEBIT_LOOM_TOOLS_LOCK=$t/lock2 sh "$stage" "$t/p3/loom" --wheels "$t/w" 2> "$t/err"
 [ $? = 2 ] && grep -q "does not pin $H" "$t/err"; check $? "a lock that does not pin config/loom.config's wheel is refused (exit 2)"
 
-# the real pins agree: config/loom-tools.lock pins config/loom.config's wheel, and every row has a licence
+# the real pins agree: config/loom-tools.config pins config/loom.config's wheel, and every row has a licence
 unset ONEBIT_LOOM_PIN ONEBIT_LOOM_TOOLS_LOCK
 w=$(sed -n 's/^wheel=//p' "$here/config/loom.config"); s=$(sed -n 's/^wheel_sha256=//p' "$here/config/loom.config")
-grep -q "^wheel $s [0-9]* $w Apache-2.0 WITH LLVM-exception\$" "$here/config/loom-tools.lock"
-check $? "config/loom-tools.lock pins config/loom.config's hrx-loom wheel ($w)"
-[ -z "$(awk '$1 == "wheel" && (NF < 5 || length($2) != 64)' "$here/config/loom-tools.lock")" ]
+grep -q "^wheel $s [0-9]* $w Apache-2.0 WITH LLVM-exception\$" "$here/config/loom-tools.config"
+check $? "config/loom-tools.config pins config/loom.config's hrx-loom wheel ($w)"
+[ -z "$(awk '$1 == "wheel" && (NF < 5 || length($2) != 64)' "$here/config/loom-tools.config")" ]
 check $? "every pinned wheel has a sha256, a size and a licence"
 
 [ "$bad" = 0 ] && echo "loom_tools_test: all passed" || echo "loom_tools_test: $bad FAILED"

@@ -51,7 +51,7 @@ The shipped table holds only models that passed the gate below (each entry's `ga
 An entry takes effect only where its card is installed (below) and `loom-serve` is available. Every engine package
 ships it: the release tarball and the .deb/.rpm/pacman packages carry `loom/` beside `1bit` (`loom-serve` with its two
 libraries, and `loom-fetch` with its pinned Python stack in `loom/python/`, run on the system `python3` >= 3.12 with
-no system Python package; `scripts/stage-loom-tools.sh`, pins in `config/loom.config` and `config/loom-tools.lock`),
+no system Python package; `scripts/stage-loom-tools.sh`, pins in `config/loom.config` and `config/loom-tools.config`),
 and 1bit OS carries the same set at `/opt/1bit-package/loom`. serve takes `--loom-serve PATH` / `ONEBIT_LOOM_SERVE`,
 else `<dir of 1bit>/loom/loom-serve`, else `<dir of 1bit>/../loom/loom-serve`, else PATH, and the `loom-fetch`
 beside that `loom-serve` unless `ONEBIT_LOOM_FETCH` names one. Without the card the entry is skipped, with one line naming why, and

@@ -203,7 +203,7 @@ fi
 
 # The Loom tools beside 1bit (owner 2026-12-06: "we should have all the loom tools for it to work installed along side"):
 # loom/loom-serve (+ its two libraries) from the hrx-loom wheel config/loom.config pins, and loom/loom-fetch, hrx-loom's
-# fetcher on the system python3 with its `hf` extra from the wheels config/loom-tools.lock pins (loom/python/, no system
+# fetcher on the system python3 with its `hf` extra from the wheels config/loom-tools.config pins (loom/python/, no system
 # Python package used). Without them every route in config/loom-routes.json took the llama.cpp route on a packaged
 # install (route smoke, 6 Dec). Staged after the ELF passes above: these are the wheels' files, byte for byte, as the
 # pins name them (loom-serve is checked against loom_serve_sha256), and stage-loom-tools.sh fails the package unless

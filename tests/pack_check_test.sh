@@ -117,6 +117,14 @@ cp -a "$w/wheel" "$w/wheel-ours"
 printf 'const char *p = "%s/fakebuild/obj.o";\nint g(void) { return p != 0; }\n' "$w" > "$w/wo.c"
 "$cc" -shared -fPIC -o "$w/wheel-ours/loom/python/hf_xet/hf_xet.abi3.so" "$w/wo.c" || exit 2
 BUILD=$w/fakebuild arm "but not this build's own tree, even under loom/python/" fail "names a build-machine path" "$w/wheel-ours"
+cp -a "$w/wheel" "$w/wheel-home"
+printf 'const char *p = "/home/builder/src/lib.rs";\nint g(void) { return p != 0; }\n' > "$w/wb.c"
+"$cc" -shared -fPIC -o "$w/wheel-home/loom/python/hf_xet/hf_xet.abi3.so" "$w/wb.c" || exit 2
+arm "the wheel allowance is /home/runner/ only: another /home/ under loom/python/ fails" fail "names a build-machine path" "$w/wheel-home"
+cp -a "$w/clean" "$w/tmpstage"
+printf 'const char *p = "/tmp/tmp.AbC123/1bit-v0-linux-x86_64/x";\nint g(void) { return p != 0; }\n' > "$w/ts.c"
+"$cc" -shared -fPIC -o "$w/tmpstage/hrx/llama/bin/libts.so.0" "$w/ts.c" || exit 2
+arm "a packer's mktemp staging tree (/tmp/tmp.*) in a packed ELF fails" fail "names a build-machine path" "$w/tmpstage"
 
 # 6. engine #1543: the layout row. A build-machine path as a DIRECTORY NAME and as a SYMLINK TARGET - the
 #    two shapes the content rows cannot see, because they read file bytes and these are not bytes a grep

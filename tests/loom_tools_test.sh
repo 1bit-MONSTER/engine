@@ -46,7 +46,11 @@ def main():
     a = sys.argv[1:]
     out = next(x.split("=", 1)[1] for x in a if x.startswith("--output="))
     os.makedirs(out, exist_ok=True)
-    json.dump({"argv": a, "path0": sys.path[0], "poison": "poison" in sys.modules}, open(os.path.join(out, "model.json"), "w"))
+    f = sys.flags
+    json.dump({"argv": a, "path0": sys.path[0], "isolated": f.isolated, "no_site": f.no_site,
+               "no_bytecode": f.dont_write_bytecode, "site": "site" in sys.modules,
+               "poison": [m for m in ("usercustomize", "sitecustomize", "poisonmod") if m in sys.modules]},
+              open(os.path.join(out, "model.json"), "w"))
     return int(os.environ.get("FAKE_FETCH_RC", "0"))
 '''
 wheel("hrx_loom-9.9.9-py3-none-manylinux_2_39_x86_64.whl", {
@@ -89,15 +93,23 @@ check $? "env -i loom-fetch --version imports the whole stack from loom/python/ 
 case $v in "loom-fetch (hrx-loom 9.9.9, huggingface_hub 1.0.0, Python "*) r=0 ;; *) r=1 ;; esac
 check $r "and reports the bundled versions"
 
-# no system Python package and no PYTHONPATH: a poisoned `loom` and `poison` module first on PYTHONPATH and in the user
-# site are never imported
-mkdir -p "$t/poison/loom/model" "$t/home/.local/lib/python3/site-packages"
-printf 'import sys; sys.exit("poisoned loom imported")\n' > "$t/poison/loom/__init__.py"
-: > "$t/poison/loom/model/__init__.py"; printf 'raise SystemExit(9)\n' > "$t/poison/loom/model/fetch_main.py"
-printf 'x = 1\n' > "$t/poison/poison.py"
+# no system Python package and no PYTHONPATH: modules loom/python does NOT carry, planted where Python would run them
+# without -I -S - a usercustomize.py in the REAL user site of this interpreter ($HOME/.local/lib/python3.X/site-packages)
+# and a sitecustomize.py on PYTHONPATH - each leave a marker file if imported, and the fetcher reports its flags
+usite=$(env -i HOME="$t/home" python3 -c 'import site; print(site.getusersitepackages())')
+case $usite in "$t/home/"*) ;; *) echo "FAIL user site $usite is not under the test HOME"; bad=$((bad + 1)) ;; esac
+mkdir -p "$usite" "$t/poison"
+printf 'open("%s/marker-usercustomize", "w").close()\n' "$t" > "$usite/usercustomize.py"
+printf 'open("%s/marker-sitecustomize", "w").close()\n' "$t" > "$t/poison/sitecustomize.py"
+printf 'import poisonmod\n' > "$usite/poison.pth"; printf 'open("%s/marker-poisonmod", "w").close()\n' "$t" > "$usite/poisonmod.py"
+# the control: the same interpreter WITHOUT -I -S does run them (so the check below can fail)
+env -i HOME="$t/home" PYTHONPATH="$t/poison" python3 -c 'pass'
+[ -e "$t/marker-usercustomize" ] && [ -e "$t/marker-sitecustomize" ] && [ -e "$t/marker-poisonmod" ]
+check $? "control: plain python3 imports the planted usercustomize, sitecustomize and .pth module"
+rm -f "$t"/marker-*
 # offline fetch smoke: serve's own argv shape (loom::community_fetch_argv), relative to a symlinked launcher (/usr/bin)
 mkdir -p "$t/bin" && ln -s "$L/loom-fetch" "$t/bin/loom-fetch"
-env -i PATH=/usr/bin:/bin HOME="$t/home" PYTHONPATH="$t/poison" PYTHONSTARTUP="$t/poison/poison.py" HF_HUB_OFFLINE=1 \
+env -i PATH=/usr/bin:/bin HOME="$t/home" PYTHONPATH="$t/poison" HF_HUB_OFFLINE=1 \
     "$t/bin/loom-fetch" huggingface:own/Card-loom:chat@abc --output="$t/card" --origin=checkpoint="$t/origin" \
     --materialize=auto --no-input --quiet 2> "$t/err"
 check $? "the staged loom-fetch runs the wheel's fetcher from a symlink, with an empty environment"
@@ -106,14 +118,34 @@ import json, os, sys
 m = json.load(open(sys.argv[1]))
 ok = (m["argv"] == ["huggingface:own/Card-loom:chat@abc", m["argv"][1], m["argv"][2], "--materialize=auto", "--no-input", "--quiet"]
       and m["argv"][1].startswith("--output=") and m["argv"][2].startswith("--origin=checkpoint=")
-      and os.path.realpath(m["path0"]) == os.path.realpath(sys.argv[2]) and not m["poison"])
-sys.exit(0 if ok else 1)
+      and os.path.realpath(m["path0"]) == os.path.realpath(sys.argv[2]))
+iso = m["isolated"] == 1 and m["no_site"] == 1 and m["no_bytecode"] == 1 and not m["site"] and not m["poison"]
+print(f"     flags: isolated={m['isolated']} no_site={m['no_site']} dont_write_bytecode={m['no_bytecode']} site={m['site']} poison={m['poison']}")
+sys.exit(0 if ok and iso else 1)
 PY
-check $? "it got serve's argv unchanged, imported loom from loom/python/ and nothing from PYTHONPATH"
+check $? "it got serve's argv unchanged and ran isolated (-I -S -B): loom from loom/python/, no site, no planted module"
+[ -z "$(ls "$t"/marker-* 2> /dev/null)" ]; check $? "no planted usercustomize / sitecustomize / .pth module ran"
+[ -z "$(find "$L" \( -name '*.pyc' -o -name __pycache__ \) -print -quit)" ]
+check $? "no bytecode written into loom/ by staging, --version or a fetch"
 FAKE_FETCH_RC=3 "$L/loom-fetch" huggingface:x --output="$t/card2" 2> /dev/null
 [ $? = 3 ]; check $? "the fetcher's exit code reaches serve (rc 3)"
 ONEBIT_LOOM_PYTHON=/nonexistent/python3 "$L/loom-fetch" --version > /dev/null 2>&1
 [ $? != 0 ]; check $? "ONEBIT_LOOM_PYTHON names the interpreter (a missing one fails)"
+# the >= 3.12 floor: an interpreter that reports 3.11 (the real one, with sys.version_info set before the launcher's
+# code runs) is refused with the reason, before anything is imported
+cat > "$t/py311" << PYSH
+#!$(command -v python3) -I
+import sys
+a = sys.argv[1:]
+code = a[a.index("-c") + 1]; rest = a[a.index("-c") + 2:]
+sys.version_info = (3, 11, 9, "final", 0); sys.version = "3.11.9 (test)"
+sys.argv = ["-c"] + rest
+exec(compile(code, "<launcher>", "exec"), {"__name__": "__main__"})
+PYSH
+chmod +x "$t/py311"
+v=$(ONEBIT_LOOM_PYTHON=$t/py311 "$L/loom-fetch" --version 2>&1); rc=$?
+[ $rc != 0 ] && case $v in *"needs Python >= 3.12"*"3.11.9"*) true ;; *) false ;; esac
+check $? "a Python older than 3.12 is refused with the reason (rc $rc: $v)"
 
 # refusals
 printf 'x' >> "$t/w/deps-1.0.0-py3-none-any.whl"

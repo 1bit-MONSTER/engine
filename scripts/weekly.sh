@@ -387,6 +387,11 @@ package_checks() {  # package_checks <linux tarball>
         if lv=$(env -i PATH=/usr/bin:/bin "$f" --version 2>&1); then echo "ok   loom/$lt runs from the tarball with an empty environment: ${lv%%$'\n'*}"
         else echo "FAIL loom/$lt --version from the tarball with an empty environment: ${lv%%$'\n'*}"; bad=1; fi
     done
+    # ... and leave no bytecode behind: the package ships the wheels' .py files only (the launcher runs -B), so a .pyc
+    # or __pycache__ under loom/ - shipped, or written by the run just above - fails
+    n=$(find "$t" -path '*/loom/*' \( -name '*.pyc' -o -name __pycache__ \) | tee >(cat >&2) | wc -l)
+    if [ "$n" = 0 ]; then echo "ok   no bytecode under loom/ (shipped or written by running the tools)"
+    else echo "FAIL $n .pyc/__pycache__ under loom/ in $(basename "$1")"; bad=1; fi
     names=$(private_tracked_names npu-runtime gpu-kernels npu-kernels)
     if [ -z "$names" ]; then
         echo "skip file names vs the private sources: no private pin checkout under $W, nothing to compare"

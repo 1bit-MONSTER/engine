@@ -126,6 +126,10 @@ has "$w/A.out" "ok   loom/loom-serve runs from the tarball with an empty environ
     ok "a package carrying loom/loom-serve and loom/loom-fetch that run passes the Loom tools rows" || { no "Loom tools rows on A"; grep loom/ "$w/A.out"; }
 has "$w/B.out" "FAIL no loom/loom-serve in B.tar" && has "$w/B.out" "FAIL no loom/loom-fetch in B.tar" &&
     ok "a package without the Loom tools fails" || { no "Loom tools rows on B"; grep loom/ "$w/B.out"; }
+has "$w/A.out" "ok   no bytecode under loom/" && ok "no bytecode under loom/ passes the bytecode row" || { no "bytecode row on a clean A"; grep -i bytecode "$w/A.out"; }
+mkdir -p "$a/loom/python/__pycache__"; printf 'x' > "$a/loom/python/__pycache__/m.cpython-314.pyc"; run A
+has "$w/A.out" "FAIL 2 .pyc/__pycache__ under loom/ in A.tar" && ok "a .pyc under loom/ fails" || { no "a shipped .pyc passed"; grep -i pyc "$w/A.out"; }
+rm -rf "$a/loom/python"
 printf '#!/bin/sh\nexit 1\n' > "$a/loom/loom-fetch"; run A
 has "$w/A.out" "FAIL loom/loom-fetch --version from the tarball with an empty environment" &&
     ok "a loom-fetch that does not run fails" || { no "a broken loom-fetch passed"; grep loom/ "$w/A.out"; }

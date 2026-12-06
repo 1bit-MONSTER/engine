@@ -22,7 +22,8 @@
 #   loom-serve, libiree.so, libloomc.so   from the hrx-loom wheel config/loom.config pins (wheel=, wheel_sha256=), the
 #                                         binary checked against loom_serve_sha256= (what `1bit serve` launches)
 #   loom-fetch                            a launcher for hrx-loom's own fetcher (loom.model.fetch_main) that runs the
-#                                         system python3 (>= 3.12) with -I -S, so NO system Python package is used:
+#                                         system python3 (>= 3.12) with -I -S -B, so NO system Python package is used
+#                                         and no bytecode is written:
 #                                         it imports only <loom dir>/python/
 #   python/                               hrx-loom's Python package and its `hf` extra, unpacked from the wheels
 #                                         config/loom-tools.config pins (sha256 + size each; nothing else is installed)
@@ -133,7 +134,8 @@ cat > "$dest/loom-fetch" << 'SH'
 #!/bin/sh
 # loom-fetch, as 1bit ships it (scripts/stage-loom-tools.sh): hrx-loom's own fetcher (loom.model.fetch_main) from the
 # pinned wheels in python/ beside this file, on the system python3 (>= 3.12; ONEBIT_LOOM_PYTHON names another) with
-# -I -S, so no system Python package and no PYTHONPATH is used. `--version` checks that the whole stack imports.
+# -I -S -B: no system or user site package, no PYTHONPATH, and no __pycache__ written into the installed tree (-I
+# ignores PYTHONDONTWRITEBYTECODE, so -B says it). `--version` checks that the whole stack imports.
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 py=${ONEBIT_LOOM_PYTHON:-}
 if [ -z "$py" ]; then
@@ -142,7 +144,7 @@ if [ -z "$py" ]; then
     done
 fi
 [ -n "$py" ] || { echo "loom-fetch: needs python3 (>= 3.12) on this machine (or ONEBIT_LOOM_PYTHON)" >&2; exit 127; }
-exec "$py" -I -S -c '
+exec "$py" -I -S -B -c '
 import sys
 if sys.version_info < (3, 12):
     sys.exit("loom-fetch: needs Python >= 3.12, %s is %s" % (sys.executable, sys.version.split()[0]))
@@ -166,6 +168,9 @@ find "$dest/python" -type f -name '*.so' -exec chmod 755 {} +
 if [ "$smoke" = 1 ]; then
     v=$(env -i "$dest/loom-serve" --version 2>&1) || die "loom-serve does not run: $v"
     f=$(env -i PATH=/usr/bin:/bin "$dest/loom-fetch" --version 2>&1) || die "loom-fetch does not run: $f"
+    # the launcher runs -B, so the smoke writes no bytecode; any that appears anyway is removed, then refused
+    find "$dest" -name __pycache__ -type d -prune -exec rm -rf {} +
+    [ -z "$(find "$dest" \( -name '*.pyc' -o -name __pycache__ \) -print -quit)" ] || die "bytecode left in $dest"
     echo "$prog: $v; $f" >&2
 fi
 echo "$prog: loom-serve + loom-fetch ($(val version), ${wsha%"${wsha#????????????}"}, $got wheels) staged into $dest" >&2

@@ -44,13 +44,25 @@ die() { echo "$prog: REFUSED: $*" >&2; exit 2; }
 pinval() { v=$(sed -n "s/^$1=//p" "$pin" | head -1); [ -n "$v" ] || die "$pin has no $1"; printf '%s' "$v"; }
 want() { case $1 in gc_11_5_1_mes_2) pinval mesfw_mes_2_sha256 ;; gc_11_5_1_mes1) pinval mesfw_mes1_sha256 ;; esac; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
+# zstd: the zstd CLI, else Python's own (3.14+ compression.zstd); both write one frame with the content size and an XXH64
+# checksum, and every use below is checked on the DECOMPRESSED bytes, so either is the same file to the kernel's loader
+zc() {  # <in> <out>
+    if command -v zstd > /dev/null; then zstd -q -19 --check "$1" -o "$2"; else
+        python3 -I -c 'import sys; from compression import zstd as z
+open(sys.argv[2], "wb").write(z.compress(open(sys.argv[1], "rb").read(), options={z.CompressionParameter.compression_level: 19, z.CompressionParameter.checksum_flag: 1}))' "$1" "$2"; fi
+}
+zd() {  # <in> -> stdout
+    if command -v zstd > /dev/null; then zstd -dc "$1"; else
+        python3 -I -c 'import sys; from compression import zstd as z; sys.stdout.buffer.write(z.decompress(open(sys.argv[1], "rb").read()))' "$1"; fi
+}
 
 case ${1:-} in
 --stage)
     [ $# -eq 2 ] || [ $# -eq 4 ] && [ -n "${2:-}" ] || die "usage: $prog --stage OUTDIR [--from DIR]"
     out=$2; from=
     [ $# -eq 4 ] && { [ "$3" = --from ] || die "usage: $prog --stage OUTDIR [--from DIR]"; from=$4; }
-    command -v zstd > /dev/null || die "zstd is missing"
+    command -v zstd > /dev/null || python3 -I -c 'import compression.zstd' 2> /dev/null ||
+        die "zstd is missing (neither the zstd CLI nor Python's compression.zstd)"
     commit=$(pinval mesfw_commit); base=$(pinval mesfw_url_base)
     mkdir -p "$out"
     for n in $NAMES; do
@@ -62,8 +74,8 @@ case ${1:-} in
         fi
         [ "$(sha "$out/$n.bin")" = "$(want $n)" ] || die "$n.bin sha256 $(sha "$out/$n.bin") is not the pinned $(want $n)"
         rm -f "$out/$n.bin.zst"
-        zstd -q -19 --check "$out/$n.bin" -o "$out/$n.bin.zst" || die "zstd failed on $n.bin"
-        [ "$(zstd -dc "$out/$n.bin.zst" | sha256sum | cut -d' ' -f1)" = "$(want $n)" ] || die "$n.bin.zst does not round-trip"
+        zc "$out/$n.bin" "$out/$n.bin.zst" || die "zstd failed on $n.bin"
+        [ "$(zd "$out/$n.bin.zst" | sha256sum | cut -d' ' -f1)" = "$(want $n)" ] || die "$n.bin.zst does not round-trip"
         chmod 644 "$out/$n.bin" "$out/$n.bin.zst"
         echo "$prog: $n.bin linux-firmware $(printf '%.12s' "$commit") sha256 $(want $n | cut -c1-16)"
     done
@@ -118,7 +130,7 @@ case ${1:-} in
     ;;
 --check)
     [ $# -eq 2 ] && [ -f "$2" ] || die "usage: $prog --check FILE"
-    case $2 in *.zst) got=$(zstd -dc "$2" 2> /dev/null | sha256sum | cut -d' ' -f1) ;; *) got=$(sha "$2") ;; esac
+    case $2 in *.zst) got=$(zd "$2" 2> /dev/null | sha256sum | cut -d' ' -f1) ;; *) got=$(sha "$2") ;; esac
     [ "$(basename "$2")" = LICENSE.amdgpu ] && { [ "$got" = "$(pinval mesfw_license_sha256)" ]; exit $?; }
     for n in $NAMES; do case $(basename "$2") in "$n".bin|"$n".bin.zst) [ "$got" = "$(want $n)" ]; exit $? ;; esac; done
     die "$2 is not one of the MES files ($NAMES)"

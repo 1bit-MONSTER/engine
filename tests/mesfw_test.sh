@@ -21,7 +21,19 @@
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 tool=$root/os/v3/puppy/stage-mesfw.sh
-command -v zstd > /dev/null || { echo "mesfw: SKIP (no zstd)"; exit 77; }
+# The CI image has no zstd CLI; stage-mesfw.sh then uses Python's compression.zstd, and so does this test (zst/unzst
+# below), so the content checks run either way. Only a host with neither cannot run them, and says so.
+command -v zstd > /dev/null || python3 -I -c 'import compression.zstd' 2> /dev/null ||
+    { echo "mesfw: SKIP: needs the zstd CLI or Python 3.14's compression.zstd"; exit 77; }
+if python3 -I -c 'import compression.zstd' 2> /dev/null; then
+    zst() { python3 -I -c 'import sys; from compression import zstd as z; sys.stdout.buffer.write(z.compress(sys.stdin.buffer.read()))'; }
+    unzst() { python3 -I -c 'import sys; from compression import zstd as z; sys.stdout.buffer.write(z.decompress(open(sys.argv[1], "rb").read()))' "$1"; }
+else
+    zst() { zstd -q; }
+    unzst() { zstd -dc "$1"; }
+fi
+# the frame header's descriptor byte: bit 2 = content checksum (RFC 8878 3.1.1.1.1)
+has_checksum() { python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); sys.exit(0 if b[:4] == bytes.fromhex("28b52ffd") and b[4] & 4 else 1)' "$1"; }
 w=$(mktemp -d) || exit 2
 trap 'rm -rf "$w"' EXIT
 rc=0
@@ -47,9 +59,9 @@ export ONEBIT_MESFW_PIN="$w/pin.txt"
 sh "$tool" --stage "$w/st" --from "$w/src" > "$w/stage.log" 2>&1 && ok "--stage --from takes local copies that match the pin" ||
     { cat "$w/stage.log"; bad "--stage"; }
 for n in gc_11_5_1_mes_2 gc_11_5_1_mes1; do
-    zstd -dc "$w/st/$n.bin.zst" | cmp -s - "$w/src/$n.bin" && ok "$n.bin.zst decompresses to the pinned bytes" || bad "$n.bin.zst"
+    unzst "$w/st/$n.bin.zst" | cmp -s - "$w/src/$n.bin" && ok "$n.bin.zst decompresses to the pinned bytes" || bad "$n.bin.zst"
 done
-zstd -lv "$w/st/gc_11_5_1_mes_2.bin.zst" 2>&1 | grep -q 'Check: XXH64' && ok "the .zst carries a checksum, as the distribution's" ||
+has_checksum "$w/st/gc_11_5_1_mes_2.bin.zst" && has_checksum "$w/st/gc_11_5_1_mes1.bin.zst" && ok "the .zst carries a checksum, as the distribution's" ||
     bad "no checksum in the .zst"
 cp "$w/src/gc_11_5_1_mes1.bin" "$w/mes1.orig"; printf 'tampered\n' > "$w/src/gc_11_5_1_mes1.bin"
 sh "$tool" --stage "$w/st2" --from "$w/src" > /dev/null 2>&1 && bad "--stage accepted a file off the pin" ||
@@ -66,7 +78,7 @@ cp "$w/lic.orig" "$w/src/LICENSE.amdgpu"
 
 # fdrv-like: usr/lib/firmware/amdgpu with both .zst, plus a neighbour that must not change
 f=$w/fdrv/usr/lib/firmware/amdgpu; mkdir -p "$f"
-for n in gc_11_5_1_mes_2 gc_11_5_1_mes1; do printf 'old\n' | zstd -q > "$f/$n.bin.zst"; done
+for n in gc_11_5_1_mes_2 gc_11_5_1_mes1; do printf 'old\n' | zst > "$f/$n.bin.zst"; done
 printf 'other\n' > "$f/gc_11_5_1_mec.bin.zst"; ln -s usr/lib "$w/fdrv/lib"
 sh "$tool" --apply "$w/st" "$w/fdrv" > "$w/apply.log" 2>&1 || bad "--apply on fdrv"
 [ "$(grep -c 'amdgpu/' "$w/apply.log")" -eq 2 ] && ok "fdrv: the two files replaced once each (lib -> usr/lib not counted twice)" ||
@@ -97,7 +109,7 @@ sh "$tool" --apply "$w/st" "$w/sym1" > "$w/sym1.log" 2>&1 && bad "--apply follow
     { grep -q 'is a symlink' "$w/sym1.log" && [ "$(cat "$w/elsewhere/t")" = target ] &&
         ok "--apply refuses a firmware file that is a symlink and leaves its target alone" || { cat "$w/sym1.log"; bad "symlink refusal"; }; }
 s2=$w/sym2/usr/lib/firmware/amdgpu; mkdir -p "$s2" "$w/sym2/usr/share/licenses" "$w/elsewhere2"
-printf 'old\n' | zstd -q > "$s2/gc_11_5_1_mes1.bin.zst"; ln -s "$w/elsewhere2" "$w/sym2/usr/share/licenses/linux-firmware"
+printf 'old\n' | zst > "$s2/gc_11_5_1_mes1.bin.zst"; ln -s "$w/elsewhere2" "$w/sym2/usr/share/licenses/linux-firmware"
 sh "$tool" --apply "$w/st" "$w/sym2" > "$w/sym2.log" 2>&1 && bad "--apply wrote the notice through a symlinked directory" ||
     { grep -q 'through a symlink' "$w/sym2.log" && [ -z "$(ls "$w/elsewhere2")" ] &&
         ok "--apply refuses a licence directory that is a symlink and writes nothing through it" || { cat "$w/sym2.log"; bad "licence dir symlink"; }; }
@@ -105,7 +117,7 @@ sh "$tool" --apply "$w/st" "$w/sym2" > "$w/sym2.log" 2>&1 && bad "--apply wrote 
 mkdir -p "$w/bdrv/etc"
 sh "$tool" --apply "$w/st" "$w/bdrv" > "$w/applyb.log" 2>&1 && [ ! -s "$w/applyb.log" ] && [ ! -e "$w/bdrv/usr" ] &&
     ok "a layer without MES firmware is untouched" || bad "bdrv"
-printf 'old\n' | zstd -q > "$w/gc_11_5_1_mes1.bin.zst"
+printf 'old\n' | zst > "$w/gc_11_5_1_mes1.bin.zst"
 sh "$tool" --check "$w/gc_11_5_1_mes1.bin.zst" 2> /dev/null && bad "--check accepted old firmware" ||
     ok "--check refuses firmware that is not the pinned one"
 

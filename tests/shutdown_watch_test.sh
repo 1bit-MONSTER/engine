@@ -129,8 +129,27 @@ check $? "and it ends with rc.shutdown (the spin stops with it)"
 # the shell that runs this test) and the sleep it is waiting on
 cp6=$(sed -n 's/^1bit-shutdown-hb: watching rc.shutdown [0-9]* as \([0-9]*\) .*/\1/p' "$t/kmsg6")
 if [ -n "$cp6" ]; then pkill -KILL -P "$cp6" 2> /dev/null; kill -KILL "$cp6" 2> /dev/null; fi
-[ -f "$t/hbdir/hb" ] && grep -q "as $hbpid (parent 1" "$t/kmsg4"
-check $? "it runs from its tmpfs copy, as init's child (detached)"
+# "Detached" means the heartbeat was orphaned and adopted by whoever adopts this test's orphans: init (pid 1) on the
+# appliance, but the nearest child subreaper (PR_SET_CHILD_SUBREAPER) when one sits above this test, e.g. a systemd
+# --user manager under ctest or a desktop terminal. Measure that reaper with a probe orphan, read from /proc, and accept
+# pid 1 or it; the reaper must also be one of this shell's ancestors (the reaper chain), never this shell itself.
+ppid_of() { sed -n 's/^PPid:[[:space:]]*//p' "/proc/$1/status" 2> /dev/null; }
+chain=" " p=$$
+while [ -n "$p" ] && [ "$p" -gt 1 ] 2> /dev/null; do p=$(ppid_of "$p"); chain="$chain$p "; done
+in_chain() { case "$chain" in *" $1 "*) return 0 ;; esac; return 1; }
+( sleep 5 < /dev/null > /dev/null 2>&1 & echo $! > "$t/orphan" )
+reaper=
+for i in 1 2 3 4 5 6 7 8 9 10; do   # until the probe's subshell has exited and the probe is adopted
+    reaper=$(ppid_of "$(cat "$t/orphan" 2> /dev/null)")
+    [ -n "$reaper" ] && in_chain "$reaper" && break
+    sleep 0.2
+done
+kill "$(cat "$t/orphan")" 2> /dev/null
+hbparent=$(sed -n "s/^1bit-shutdown-hb: watching rc.shutdown [0-9]* as $hbpid (parent \([0-9]*\);.*/\1/p" "$t/kmsg4")
+echo "heartbeat $hbpid parent ${hbparent:-?}; orphans of this test go to ${reaper:-?}; reaper chain:$chain"
+[ -f "$t/hbdir/hb" ] && [ -n "$hbparent" ] && [ "$hbparent" != $$ ] &&
+    { [ "$hbparent" = 1 ] || { [ "$hbparent" = "$reaper" ] && in_chain "$reaper"; }; }
+check $? "it runs from its tmpfs copy, as init's child or the nearest subreaper's (detached)"
 
 printf '#!/bin/ash\nsync\n' > "$t/other"
 sh "$hook" "$t/other" 2> /dev/null; [ $? = 1 ]; check $? "an rc.shutdown without the banner is refused (exit 1)"

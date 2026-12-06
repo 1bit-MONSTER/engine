@@ -870,6 +870,17 @@ public:
 #endif
     // the backend's last stderr lines (empty where serve does not pass its stderr through)
     std::vector<std::string> last_lines(size_t n) const { return tail_->last(n); }
+    // engine#3911 follow-up: how the child's own process ended, when it never reached ready (-1 = still
+    // running, or nothing was ever started). This is what makes a silent exit attributable. It reaps first
+    // because the not-ready verdict usually reads it while the child is still an unreaped zombie, and it
+    // decodes the code: status_ holds the raw wait status (exit(3) would otherwise print as 768).
+    int exit_status() const {
+        if (!exited_ && pid_ > 0) reap(WNOHANG);
+        if (!exited_) return -1;
+        if (WIFEXITED(status_)) return WEXITSTATUS(status_);
+        if (WIFSIGNALED(status_)) return 128 + WTERMSIG(status_);
+        return -1;
+    }
     const std::string& ready_path() const { return ready_path_; }
     // A backend whose ready path answers 200 before its model is loaded (loom-serve: GET /v1/status lists the card
     // while it prepares) also says, in that body, whether the model is ready yet: `check` reads it and answers 1
@@ -4066,6 +4077,8 @@ int serve_child(const Options& given) {
     std::vector<std::unique_ptr<std::atomic<bool>>> jit_failed;
     for (size_t k = 0; k < backends.size(); ++k) jit_failed.push_back(std::make_unique<std::atomic<bool>>(false));
     std::vector<char> jit_recovered(backends.size(), 0);   // one recovery per backend, quarantined or plain
+    std::vector<char> jit_reported(backends.size(), 0);    // engine#3911: the 'not retrying again' line is
+                                                          // once per backend, not once per failing request
     std::vector<std::string> jit_note(backends.size());    // guarded by wedged_mu
     // backend i's line callback: the shared one, plus backend i's own port-taken flag (engine#2537)
     auto line_for = [&backend_line, &port_taken, &jit_failed, &jit_note, &wedged_mu](size_t i) {
@@ -4161,8 +4174,11 @@ int serve_child(const Options& given) {
             // named once, never once per request.
             if (!laya && i < backends.size() && i < jit_note.size() && !jit_note[i].empty()) {
                 if (jit_recovered[i]) {
-                    std::fprintf(stderr, "1bit serve: backend %zu reported another compute-code publication failure "
-                                         "after its recovery; not retrying again (engine#3911)\n", i);
+                    if (!jit_reported[i]) {   // once per backend, however many requests fail afterwards
+                        jit_reported[i] = 1;
+                        std::fprintf(stderr, "1bit serve: backend %zu reported another compute-code publication "
+                                             "failure after its recovery; not retrying again (engine#3911)\n", i);
+                    }
                 } else if (recover_publication_failure(i)) {
                     continue;
                 }
@@ -4181,8 +4197,23 @@ int serve_child(const Options& given) {
                 for (size_t k = 0; k + 1 < backends[i].argv.size(); ++k)
                     if (backends[i].argv[k] == "-c" || backends[i].argv[k] == "--ctx-size") ctx = std::atoll(backends[i].argv[k + 1].c_str());
                 std::fprintf(stderr, "1bit serve: %s\n", admit::start_failure_message(af, ctx, i).c_str());
-            } else
+            } else {
                 std::fprintf(stderr, "1bit serve: backend %zu did not become ready\n", i);
+                // engine#3911 follow-up: this verdict used to stand alone. A child that dies before its first
+                // line (a loom-serve that exits on a load error) then leaves the operator nothing to read, and
+                // the two branches that own `wedged`/`alloc_failure` do not cover 'it simply died'. Say what it
+                // printed, or say that it printed nothing and with what status it went away.
+                const std::vector<std::string> tail =
+                    (i < children.size() && children[i]) ? children[i]->last_lines(6) : std::vector<std::string>{};
+                const int st = (i < children.size() && children[i]) ? children[i]->exit_status() : -1;
+                if (tail.empty()) {
+                    std::fprintf(stderr, "1bit serve:   its child printed nothing that reached serve's log");
+                    if (st >= 0) std::fprintf(stderr, " (it exited with status %d)", st);
+                    std::fprintf(stderr, "; run that backend directly to see why\n");
+                } else {
+                    for (const auto& l : tail) std::fprintf(stderr, "1bit serve:   its child said: %s\n", l.c_str());
+                }
+            }
             return 1;
         }
         // engine#3130: a launch that passed `--port 0` learns the row's port from the child once it is ready.
@@ -4208,8 +4239,11 @@ int serve_child(const Options& given) {
                 jit_failed[i]->store(false, std::memory_order_release);   // claim this failure
                 did = true;
                 if (jit_recovered[i]) {
-                    std::fprintf(stderr, "1bit serve: backend %zu reported another compute-code publication failure "
-                                         "after its recovery; not retrying again (engine#3911)\n", i);
+                    if (!jit_reported[i]) {   // once per backend, however many requests fail afterwards
+                        jit_reported[i] = 1;
+                        std::fprintf(stderr, "1bit serve: backend %zu reported another compute-code publication "
+                                             "failure after its recovery; not retrying again (engine#3911)\n", i);
+                    }
                     continue;
                 }
                 std::lock_guard<std::mutex> lock(start_mu);

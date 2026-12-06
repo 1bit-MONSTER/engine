@@ -31,12 +31,30 @@ here=$(cd "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d)
 fails=0
 pids=
-cleanup() {
-    for p in $pids; do kill -9 "$p" 2>/dev/null; done
+# engine#3911 follow-up: the reviewer's ctest runs left 15 `1bit serve` + ~44 fake backends behind (ppid 1,
+# 49-112 min old), because a pid recorded inside `port=$(start_serve ...)` dies with that subshell and the
+# children of a killed serve outlive it. So: every serve is started with `setsid` (its own process group),
+# every start writes <log>.pid, and cleanup kills the GROUP on every exit path - trap, not the happy path.
+kill_serves() {
+    local f p
+    for f in "$scratch"/*.log.pid; do
+        [ -f "$f" ] || continue
+        p=$(cat "$f" 2>/dev/null) || continue
+        [ -n "${p:-}" ] || continue
+        kill -9 "-$p" 2>/dev/null
+        kill -9 "$p" 2>/dev/null
+    done
+    for p in $pids; do kill -9 "-$p" 2>/dev/null; kill -9 "$p" 2>/dev/null; done
+    pids=
+    # only the fakes THIS test starts: tests/fake_backend.py is shared with smoke_serve, and killing it
+    # under `ctest -j 8` takes the sibling test's live backend down with it (smoke_serve failed at 6.16 s).
+    for p in $(pgrep -f 'tests/fake_(ready_then_deadline|pre_ready)\.py' 2>/dev/null); do
+        kill -9 "$p" 2>/dev/null
+    done
     wait 2>/dev/null
-    rm -rf "$scratch"
 }
-trap cleanup EXIT
+cleanup() { kill_serves; rm -rf "$scratch"; }
+trap cleanup EXIT INT TERM
 
 check() {  # <description> <rc>
     if [ "${2:-1}" = 0 ]; then echo "ok   $1"; else echo "FAIL $1${2:+}"; fails=$((fails + 1)); fi
@@ -60,7 +78,7 @@ touch "$scratch/tiny.gguf"
 # start serve against the failing fake, return its port on stdout
 start_serve() {  # <logfile> <marker> [extra env assignments...]
     local log=$1 marker=$2; shift 2
-    env FAKE_PUBLISH_MARK="$marker" FAKE_TESTS_DIR="$here" "$@" \
+    setsid env FAKE_PUBLISH_MARK="$marker" FAKE_TESTS_DIR="$here" "$@" \
         "$bin" serve -m "$scratch/tiny.gguf" --device cpu --port 0 --alias jit-test \
         --llama-server "$here/fake_ready_then_deadline.py" >"$log" 2>&1 &
     local p=$!
@@ -134,7 +152,7 @@ n_q=$(ls -d "$cache".poisoned-* 2>/dev/null | wc -l)
 grep -q "removed .* older quarantine director" "$scratch/cap.log"; check "the cap says what it removed" "$?"
 [ ! -d "$cache.poisoned-1000" ] && [ -d "$cache.poisoned-4000" ]
 check "the oldest quarantine dir was removed and the newest kept" "$?"
-sleep 2; for p in $pids; do kill -9 "$p" 2>/dev/null; done; pids=; sleep 2
+kill_serves; sleep 2
 
 # ---- row: GGML_HRX_JIT_CACHE_DIR shaped like $HOME --------------------------------------------------------
 # the user's own directory: entries move, nothing else does, and the directory itself stays
@@ -150,7 +168,7 @@ poke "$port"; wait_for "$scratch/home.log" "moved 1 entry" 30
 [ -d "$shaped/subdir" ]; check "its subdirectories are left alone" "$?"
 [ -f "$shaped"/.bin ] 2>/dev/null; hq=$(ls -d "$shaped".poisoned-* 2>/dev/null | head -1)
 [ -n "${hq:-}" ] && [ -f "$hq/7ce8677dee86db6112345678abcdef01.bin" ]; check "its cache entry moved into the quarantine dir" "$?"
-sleep 2; for p in $pids; do kill -9 "$p" 2>/dev/null; done; pids=; sleep 2
+kill_serves; sleep 2
 unset GGML_HRX_JIT_CACHE_DIR
 
 # ---- rows: NOTHING TO MOVE, both timings ----------------------------------------------------------------
@@ -162,11 +180,12 @@ for when in post pre; do
     export FAKE_PUBLISH_MARK="$scratch/spawns-nm-$when"
     if [ "$when" = pre ]; then
         export FAKE_PRE_READY=1
-        GGML_HRX_JIT_CACHE_DIR="$nm" FAKE_PRE_READY=1 FAKE_PUBLISH_MARK="$scratch/spawns-nm-$when" \
+        setsid env GGML_HRX_JIT_CACHE_DIR="$nm" FAKE_PRE_READY=1 FAKE_PUBLISH_MARK="$scratch/spawns-nm-$when" \
             FAKE_TESTS_DIR="$here" "$bin" serve -m "$scratch/tiny.gguf" --device cpu --port 0 --alias nm-pre \
             --llama-server "$here/fake_pre_ready.py" >"$scratch/nm-$when.log" 2>&1 &
         npid=$!
         pids="$pids $npid"
+        echo "$npid" > "$scratch/nm-$when.log.pid"
         nmport=
         for _ in $(seq 1 60); do
             nmport=$(sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/nm-$when.log" 2>/dev/null | head -1)
@@ -191,7 +210,9 @@ for when in post pre; do
     done
     [ "$nmcode" = 200 ]; check "NO-MOVE ($when-ready): chat answers 200 after the plain restart (got $nmcode)" "$?"
     read -r nmpid < "$scratch/nm-$when.log.pid" 2>/dev/null || nmpid=
-    kill -0 "${nmpid:-0}" 2>/dev/null
+    # `kill -0 0` signals this test's own process group and always succeeds, so an empty pid used to make this
+    # assert unfailable; require a pid first, then that it is alive.
+    [ -n "${nmpid:-}" ] && kill -0 "$nmpid" 2>/dev/null
     check "NO-MOVE ($when-ready): serve is still alive and answering (no rc 139)" "$?"
     nmspawns=$(wc -l < "$scratch/spawns-nm-$when" 2>/dev/null || echo 0)
     [ "$nmspawns" = 2 ]; check "NO-MOVE ($when-ready): exactly one restart (2 spawns, got $nmspawns)" "$?"
@@ -200,7 +221,7 @@ for when in post pre; do
     grep -q "the HRX code queue was closed" "$scratch/nm-$when.log"; check "NO-MOVE ($when-ready): names the closed code queue" "$?"
     ls -d "$nm".poisoned-* >/dev/null 2>&1; check "NO-MOVE ($when-ready): no quarantine dir was invented" "$([ $? -ne 0 ] && echo 0 || echo 1)"
     [ -f "$nm/keep.txt" ]; check "NO-MOVE ($when-ready): the foreign file is untouched" "$?"
-    sleep 1; for p in $pids; do kill -9 "$p" 2>/dev/null; done; pids=; sleep 2
+    kill_serves; sleep 2
 done
 
 # ---- row: the cold retry also fails -----------------------------------------------------------------------
@@ -231,9 +252,11 @@ PY
 chmod +x "$always"
 cache3="$scratch/cache3"; mkdir -p "$cache3"; printf '1BJC\x01\x00\x00\x00x' > "$cache3/7ce8677dee86db6112345678abcdef01.bin"
 export FAKE_PUBLISH_MARK="$scratch/spawns-always"
-GGML_HRX_JIT_CACHE_DIR="$cache3" "$bin" serve -m "$scratch/tiny.gguf" --device cpu --port 0 --alias jit-bad \
+setsid env GGML_HRX_JIT_CACHE_DIR="$cache3" "$bin" serve -m "$scratch/tiny.gguf" --device cpu --port 0 --alias jit-bad \
     --llama-server "$always" >"$scratch/always.log" 2>&1 &
-pids="$pids $!"
+apid=$!
+pids="$pids $apid"
+echo "$apid" > "$scratch/always.log.pid"
 sleep 3
 aport=$(sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/always.log" 2>/dev/null | head -1)
 poke "$aport"; poke "$aport"; poke "$aport"
@@ -249,11 +272,12 @@ spawns=$(wc -l < "$scratch/spawns-always" 2>/dev/null || echo 0)
 export FAKE_PRE_READY=1
 export FAKE_PUBLISH_MARK="$scratch/spawns-pre"
 cache4="$scratch/cache-pre"; mkdir -p "$cache4"; printf '1BJC\x01\x00\x00\x00x' > "$cache4/7ce8677dee86db6112345678abcdef01.bin"
-GGML_HRX_JIT_CACHE_DIR="$cache4" FAKE_PRE_READY=1 FAKE_PUBLISH_MARK="$scratch/spawns-pre" FAKE_TESTS_DIR="$here" \
+setsid env GGML_HRX_JIT_CACHE_DIR="$cache4" FAKE_PRE_READY=1 FAKE_PUBLISH_MARK="$scratch/spawns-pre" FAKE_TESTS_DIR="$here" \
     "$bin" serve -m "$scratch/tiny.gguf" --device cpu --port 0 --alias jit-pre \
     --llama-server "$here/fake_pre_ready.py" >"$scratch/pre.log" 2>&1 &
 ppid_=$!
 pids="$pids $ppid_"
+echo "$ppid_" > "$scratch/pre.log.pid"
 preport=
 for _ in $(seq 1 60); do
     preport=$(sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/pre.log" 2>/dev/null | head -1)
@@ -278,7 +302,80 @@ pre_spawns=$(wc -l < "$scratch/spawns-pre" 2>/dev/null || echo 0)
 ls -d "$cache4".poisoned-* >/dev/null 2>&1; check "PRE-ready: the cache was quarantined" "$?"
 grep -q "is up again on a cold HRX JIT cache" "$scratch/pre.log"; check "PRE-ready: serve says the backend came back" "$?"
 unset FAKE_PRE_READY
-sleep 1; for p in $pids; do kill -9 "$p" 2>/dev/null; done; pids=; sleep 1
+kill_serves; sleep 1
+
+# ---- row: a backend that keeps failing after its recovery reports ONCE -----------------------------------
+# engine#3911 follow-up: every failing request re-set the per-backend flag, so the "not retrying again" line
+# printed once per request - four pokes, four lines. It must be one line per backend.
+stillbad="$scratch/stillbad.py"
+cat > "$stillbad" <<'PY'
+#!/usr/bin/env python3
+import os, sys, http.server
+with open(os.environ["FAKE_PUBLISH_MARK"], "a") as f: f.write("spawn\n")
+port = int(sys.argv[sys.argv.index("--port") + 1])
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _r(self, code, body=b'{}'):
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self): self._r(200, b'{"status":"ok"}')
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        sys.stderr.write("code_queue.c:350: DEADLINE_EXCEEDED; [wait for compute code publication]\n")
+        sys.stderr.flush(); self._r(500, b'{"error":{"code":500,"message":"Compute error."}}')
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+chmod +x "$stillbad"
+mkdir -p "$scratch/cache-still"
+printf '1BJC\x01\x00\x00\x00x' > "$scratch/cache-still/7ce8677dee86db6112345678abcdef01.bin"
+setsid env FAKE_PUBLISH_MARK="$scratch/spawns-still" GGML_HRX_JIT_CACHE_DIR="$scratch/cache-still" \
+    "$bin" serve -m "$scratch/tiny.gguf" --device cpu --port 0 --alias jit-still \
+    --llama-server "$stillbad" >"$scratch/still.log" 2>&1 &
+stpid=$!
+echo "$stpid" > "$scratch/still.log.pid"
+stport=
+for _ in $(seq 1 60); do
+    stport=$(sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/still.log" 2>/dev/null | head -1)
+    [ -n "$stport" ] && break
+    kill -0 "$stpid" 2>/dev/null || break
+    sleep 1
+done
+for _ in 1 2 3 4; do poke "$stport"; sleep 1; done
+wait_for "$scratch/still.log" "not retrying again" 30
+nrep=$(grep -c "after its recovery; not retrying again" "$scratch/still.log" 2>/dev/null || echo 0)
+[ "${nrep:-0}" = 1 ]; check "a backend that keeps failing reports 'not retrying again' once (got ${nrep:-0})" "$?"
+stspawns=$(wc -l < "$scratch/spawns-still" 2>/dev/null || echo 0)
+[ "$stspawns" = 2 ]; check "and still restarts only once (2 spawns, got $stspawns)" "$?"
+kill_serves; sleep 1
+
+# ---- row: a backend that dies before it binds is not silent ---------------------------------------------
+# engine#3911 follow-up: my loom-route failure printed `backend 0 did not become ready` and nothing else, because
+# the child died without a line. The verdict must say what the child said - or say plainly that it said nothing,
+# and with what status it went away.
+quiet="$scratch/quiet.py"
+printf '#!/usr/bin/env python3\nimport sys\nsys.exit(3)\n' > "$quiet"
+chmod +x "$quiet"
+mkdir -p "$scratch/cache-quiet"
+setsid env GGML_HRX_JIT_CACHE_DIR="$scratch/cache-quiet" "$bin" serve -m "$scratch/tiny.gguf" --device cpu \
+    --port 0 --alias jit-quiet --llama-server "$quiet" >"$scratch/quiet.log" 2>&1 &
+qpid=$!
+echo "$qpid" > "$scratch/quiet.log.pid"
+for _ in $(seq 1 60); do
+    grep -q "did not become ready" "$scratch/quiet.log" 2>/dev/null && break
+    kill -0 "$qpid" 2>/dev/null || break
+    sleep 1
+done
+grep -q "backend 0 did not become ready" "$scratch/quiet.log"; check "silent exit: the backend is named as not ready" "$?"
+grep -q "printed nothing that reached serve's log" "$scratch/quiet.log"; check "silent exit: serve says the child printed nothing" "$?"
+grep -q "exited with status 3" "$scratch/quiet.log"; check "silent exit: serve reports the child's own exit status" "$?"
+kill_serves; sleep 1
+
+# ---- the test must not leave anything running ----------------------------------------------------------
+kill_serves; sleep 2
+leak=$(pgrep -fc 'serve .*--alias (jit-test|jit-pre|nm-pre|jit-bad|jit-quiet)' 2>/dev/null || true)
+[ "${leak:-0}" = 0 ]; check "no serve of this test survives it (got ${leak:-0})" "$?"
+leakb=$(pgrep -fc 'tests/fake_(ready_then_deadline|pre_ready)\.py' 2>/dev/null || true)
+[ "${leakb:-0}" = 0 ]; check "no fake backend of this test survives it (got ${leakb:-0})" "$?"
 
 if [ "$fails" = 0 ]; then
     echo "PASS jit-cache-quarantine"

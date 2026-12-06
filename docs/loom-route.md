@@ -426,11 +426,16 @@ within 60 s, six of them default routes. Serve therefore enforces its own cancel
    it restarts, the route answers 503 with `Retry-After: 10`. A request queued behind the abandoned prompt gets a 502
    from the kill and can retry. Without the kill, it would have waited for the whole prefill. If the child does not
    become ready again, serve exits non-zero, the same as for a wedged backend, so Lemonade loads the model again.
+4. Serve never kills a request that started before the abandoned one. Such a request may be another client's
+   legitimate long prompt, which `loom-serve` serves ahead of it. Right before the kill, under the lock that starts
+   children, serve checks for such requests. If there are any, it waits until they end, then probes again with a new
+   deadline (it re-arms).
 
 `ONEBIT_LOOM_CANCEL_SECS=0` turns the restart off. A client that hangs up after the first byte is not covered: by then
 `loom-serve` writes each token and sees the closed connection. `tests/loom_cancel.sh` (ctest `loom_cancel`) proves
 the restart with a fake `loom-serve` that holds its one slot for 300 s. The next request is answered about 4 s after
-the hang-up. A slot that frees by itself is not restarted, and with the restart off the slot stays taken.
+the hang-up. A slot that frees by itself is not restarted. Another client's long prompt that started first gets its
+answer and is never restarted. With the restart off, the slot stays taken.
 
 ## Requests and replies
 

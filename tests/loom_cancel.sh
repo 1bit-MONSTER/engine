@@ -20,7 +20,9 @@
 # one slot for 300 s and does not look at its connection, as the 9 cards of #3875 did.
 #   - streamed and non-streamed: the client hangs up 2 s into a long prompt; the next request is answered well
 #     inside 60 s (the issue's bar), the old loom-serve pid is gone and serve says why it restarted it;
-#   - a slot that frees by itself (a 1 s prefill) is NOT restarted: the probe sees it free;
+#   - a slot that frees by itself (a 3 s prefill) is NOT restarted: the probe sees it free;
+#   - another client's request that was in flight before the hang-up (review of #3895) is never killed: the restart
+#     waits for it, then probes again;
 #   - the control: with ONEBIT_LOOM_CANCEL_SECS=0 the next request is still waiting 8 s later, so the restart above
 #     is what freed the slot.
 #
@@ -136,6 +138,30 @@ if ONEBIT_LOOM_CANCEL_SECS=8 start "$scratch/free.log"; then
     stop
 fi
 
+# --- review of #3895: another client's request, in flight BEFORE the hang-up, is never killed ------------------------
+# Client B sends a legitimate long prompt (a 12 s prefill) and waits; client A queues behind it and hangs up at 2 s.
+# On 8278e17d serve killed loom-serve 3 s later and B got a 502. Now the restart waits for B, then probes again: A's
+# short prompt is answered at once, so the slot is free and nothing restarts.
+: >"$scratch/pids"
+export FAKE_LOOM_PREFILL_SECS=12
+if ONEBIT_LOOM_CANCEL_SECS=3 start "$scratch/other.log"; then
+    ( curl -s --max-time 90 -o "$scratch/b.out" -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d "{\"model\": \"plain\", \"stream\": false, \"messages\": [{\"role\": \"user\", \"content\": \"$long\"}]}" >"$scratch/b.code" ) &
+    bpid=$!
+    sleep 1
+    curl -s --max-time 2 -o /dev/null "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d '{"model": "plain", "stream": true, "messages": [{"role": "user", "content": "hi"}]}'
+    wait $bpid
+    sleep 1
+    check "client B, which did not hang up, gets its answer ($(cat "$scratch/b.code"))" 'grep -q Paris "$scratch/b.out"'
+    check "serve held the restart while B was in flight" \
+        'grep -q "1 request(s) that started before it are still in flight: not restarting it" "$scratch/other.log"'
+    check "and, B done, found the slot free: loom-serve never restarted" \
+        '! grep -q "loom-serve restarted (pid" "$scratch/other.log" && grep -q "its slot is free" "$scratch/other.log" &&
+         [ "$(wc -l <"$scratch/pids")" = 1 ]'
+    stop
+fi
+
 # --- the control: restart off, the slot stays taken ------------------------------------------------------------------
 : >"$scratch/pids"
 export FAKE_LOOM_PREFILL_SECS=300
@@ -147,5 +173,5 @@ if ONEBIT_LOOM_CANCEL_SECS=0 start "$scratch/off.log"; then
     stop
 fi
 
-[ "$fail" = 0 ] && echo "loom_cancel: ok" || { echo "loom_cancel: FAIL"; for f in on free off; do echo "--- $f.log"; tail -30 "$scratch/$f.log" 2>/dev/null; done; }
+[ "$fail" = 0 ] && echo "loom_cancel: ok" || { echo "loom_cancel: FAIL"; for f in on free other off; do echo "--- $f.log"; tail -30 "$scratch/$f.log" 2>/dev/null; done; }
 exit "$fail"

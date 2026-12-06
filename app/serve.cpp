@@ -136,6 +136,7 @@
 #include <sstream>
 #include <unordered_map>
 #include <deque>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -3550,11 +3551,44 @@ int serve_child(const Options& given) {
     // probes loom-serve, and if it has not freed its slot within loom_cancel_secs it kills the child and starts it
     // again on the same port. While it restarts, the Loom route answers 503 with Retry-After.
     struct LoomCancel {
+        using tp = std::chrono::steady_clock::time_point;
         struct Event {
             size_t backend;
             std::string how;
-            std::chrono::steady_clock::time_point at;
+            tp at;      // when the request was given up
+            tp start;   // when the given-up request itself started (to tell it from the others in flight)
         };
+        // When each Loom request in flight started, per backend (review of #3895): a request that started before the
+        // given-up one may be a client's legitimate long prompt that loom-serve serves AHEAD of it, so the restart waits
+        // for it. One that started after is queued behind the abandoned prompt, and the restart is what frees it.
+        std::mutex fm;
+        std::vector<std::multiset<tp>> started;
+        struct Token {
+            LoomCancel* c;
+            size_t b;
+            tp t;
+            ~Token() {
+                std::lock_guard<std::mutex> g(c->fm);
+                auto it = c->started[b].find(t);
+                if (it != c->started[b].end()) c->started[b].erase(it);
+            }
+        };
+        std::unique_ptr<Token> enter(size_t b) {
+            const tp t = std::chrono::steady_clock::now();
+            std::lock_guard<std::mutex> g(fm);
+            started[b].insert(t);
+            return std::unique_ptr<Token>(new Token{this, b, t});
+        }
+        // requests in flight on backend b that started before `start` (the given-up request's own start; not itself)
+        int older_than(size_t b, tp start) {
+            std::lock_guard<std::mutex> g(fm);
+            int n = 0;
+            for (const tp t : started[b]) {
+                if (t >= start) break;
+                ++n;
+            }
+            return n;
+        }
         std::mutex m;
         std::condition_variable cv;
         std::deque<Event> q;
@@ -3562,13 +3596,14 @@ int serve_child(const Options& given) {
         std::atomic<long> restarts{0};
         double secs = loom::loom_cancel_secs(std::getenv("ONEBIT_LOOM_CANCEL_SECS"));
     } loom_cancel;
-    auto loom_abandoned = [&loom_cancel](size_t pick) {
-        return [&loom_cancel, pick](const std::string& how) {
+    loom_cancel.started.resize(backends.size());
+    auto loom_abandoned = [&loom_cancel](size_t pick, std::chrono::steady_clock::time_point start) {
+        return [&loom_cancel, pick, start](const std::string& how) {
             if (loom_cancel.secs <= 0) return;
             {
                 std::lock_guard<std::mutex> g(loom_cancel.m);
                 if (!loom_cancel.q.empty() || loom_cancel.restarting) return;   // one check at a time is enough
-                loom_cancel.q.push_back({pick, how, std::chrono::steady_clock::now()});
+                loom_cancel.q.push_back({pick, how, std::chrono::steady_clock::now(), start});
             }
             loom_cancel.cv.notify_all();
         };
@@ -3736,7 +3771,9 @@ int serve_child(const Options& given) {
                                                           "slot (engine#3875); retry shortly"}}}}.dump(), "application/json");
                 return;
             }
-            forward_loom(backends[pick].port, held, id, backends[pick].loom_model, q, r, &watch, loom_abandoned(pick));
+            const auto loom_token = loom_cancel.enter(pick);
+            forward_loom(backends[pick].port, held, id, backends[pick].loom_model, q, r, &watch,
+                         loom_abandoned(pick, loom_token->t));
             log_request_line(q.path, backends[pick], r, t_req, "loom", req_stream);
             return;
         }
@@ -4078,31 +4115,50 @@ int serve_child(const Options& given) {
                 }
                 const Launch& b = backends[ev.backend];
                 const int port = b.port;
-                const auto deadline = ev.at + std::chrono::milliseconds(int64_t(loom_cancel.secs * 1000));
-                bool answered = false;
-                while (!answered && clock::now() < deadline && !loom_cancel_quit && !g_stop) {
-                    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - clock::now());
-                    httplib::Client c("127.0.0.1", port);
-                    c.set_connection_timeout(std::chrono::milliseconds(std::clamp<int64_t>(left.count(), 100, 2000)));
-                    c.set_read_timeout(std::chrono::milliseconds(std::max<int64_t>(left.count(), 100)));
-                    if (auto r = c.Post("/v1/chat/completions", loom::loom_cancel_probe(b.loom_model).dump(), "application/json"))
-                        answered = true;   // any answer: loom-serve took the next request
-                    else
-                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                }
-                if (loom_cancel_quit || g_stop) return;
-                const double after = std::chrono::duration<double>(clock::now() - ev.at).count();
-                if (answered) {
-                    std::fprintf(stderr, "1bit serve: loom route: %s; loom-serve took the next request %.1f s later: "
-                                         "its slot is free\n", ev.how.c_str(), after);
-                    continue;
-                }
-                loom_cancel.restarting = true;
-                const auto t_kill = clock::now();
-                bool ok = false;
+                const auto limit = std::chrono::milliseconds(int64_t(loom_cancel.secs * 1000));
+                auto deadline = ev.at + limit;
+                bool answered = false, killed = false, ok = false, waited = false;
                 int old_pid = -1, new_pid = -1;
-                {
-                    std::lock_guard<std::mutex> lock(start_mu);
+                auto t_kill = clock::now();
+                for (;;) {
+                    answered = false;
+                    while (!answered && clock::now() < deadline && !loom_cancel_quit && !g_stop) {
+                        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - clock::now());
+                        httplib::Client c("127.0.0.1", port);
+                        c.set_connection_timeout(std::chrono::milliseconds(std::clamp<int64_t>(left.count(), 100, 2000)));
+                        c.set_read_timeout(std::chrono::milliseconds(std::max<int64_t>(left.count(), 100)));
+                        if (auto r = c.Post("/v1/chat/completions", loom::loom_cancel_probe(b.loom_model).dump(), "application/json"))
+                            answered = true;   // any answer: loom-serve took the next request
+                        else
+                            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    }
+                    if (loom_cancel_quit || g_stop) return;
+                    const double after = std::chrono::duration<double>(clock::now() - ev.at).count();
+                    if (answered) {
+                        std::fprintf(stderr, "1bit serve: loom route: %s; loom-serve took the next request %.1f s later: "
+                                             "its slot is free\n", ev.how.c_str(), after);
+                        break;
+                    }
+                    // Review of #3895: never kill a request another client started BEFORE the given-up one; it may
+                    // be legitimate work loom-serve serves ahead of the abandoned prompt. Checked under start_mu, right
+                    // before the kill; while such requests are in flight, wait for them and probe again (re-arm).
+                    std::unique_lock<std::mutex> lock(start_mu);
+                    if (const int older = loom_cancel.older_than(ev.backend, ev.start); older > 0) {
+                        lock.unlock();
+                        if (!waited)
+                            std::fprintf(stderr, "1bit serve: loom route: %s; loom-serve has not freed its slot %.0f s later, "
+                                                 "but %d request(s) that started before it are still in flight: not "
+                                                 "restarting it; checking again once they end\n",
+                                         ev.how.c_str(), after, older);
+                        waited = true;
+                        while (loom_cancel.older_than(ev.backend, ev.start) > 0 && !loom_cancel_quit && !g_stop)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                        deadline = clock::now() + limit;
+                        continue;
+                    }
+                    loom_cancel.restarting = true;
+                    killed = true;
+                    t_kill = clock::now();
                     for (size_t i = 0; i < children.size() && i < backends.size(); ++i) {
                         if (i != ev.backend) continue;
                         old_pid = children[i]->pid();
@@ -4110,7 +4166,7 @@ int serve_child(const Options& given) {
                         std::fprintf(stderr, "1bit serve: loom route: %s; loom-serve (pid %d) has not freed its slot "
                                              "%.0f s later (limit %.0f s): killing it and starting it again%s\n",
                                      ev.how.c_str(), old_pid, after, loom_cancel.secs,
-                                     others > 0 ? (" (" + std::to_string(others) + " request(s) waiting on it get an "
+                                     others > 0 ? (" (" + std::to_string(others) + " request(s) queued behind it get an "
                                                   "error and can retry)").c_str() : "");
                         if (!children[i]->kill_now(std::chrono::seconds(10)))
                             std::fprintf(stderr, "1bit serve: loom route: pid %d did not exit after SIGKILL\n", old_pid);
@@ -4120,7 +4176,9 @@ int serve_child(const Options& given) {
                         ok = children[i]->wait_ready(std::chrono::seconds(600), g_stop);
                         if (ok) warm_backend(children[i]->port(), on_device(backends[i]), backends[i].mtp);
                     }
+                    break;
                 }
+                if (!killed) continue;
                 loom_cancel.restarting = false;
                 loom_cancel.restarts++;
                 const double took = std::chrono::duration<double>(clock::now() - t_kill).count();

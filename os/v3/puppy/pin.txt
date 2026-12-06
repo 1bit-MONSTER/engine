@@ -29,11 +29,13 @@ vercmp_sha256=271fe14a033714ccdc48b186527b0ee78b2c5e4b775aebe7f9a9a1d1ecd24a9e
 # engine#3773: gfx1151 MES firmware (stage-mesfw.sh, cut.sh), replacing the base's in every layer that carries it.
 # linux-firmware 7a4a30b05a99 (2026-10-16, "amdgpu: update GC 11.5.1 firmware"): MES 0x96 / KIQ 0x75, measured on
 # strixhalo 2026-12-06 (the base's dea4e8a3 files are 0x86 / 0x6f). mes1 last changed in 385ed4e4 and is identical here.
-# Licence: LICENSE.amdgpu, the same file at this commit as at dea4e8a3 (sha256 57287259...), already shipped.
+# Licence: LICENSES/LICENSE.amdgpu at this commit (identical at dea4e8a3), shipped with the files at
+# /usr/share/licenses/linux-firmware/ (the base image carries no linux-firmware notice of its own).
 mesfw_commit=7a4a30b05a998a54e98a6019b9741c7f7c0b8521
 mesfw_url_base=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain
 mesfw_mes_2_sha256=588c11015b4bfdd81ff814c96d059552d204942f1beb772aeb5d46d006e35945
 mesfw_mes1_sha256=02edbd9fe20ff73977046c5159a92187447dd5e9cb11b0a7be6343e2df40db20
+mesfw_license_sha256=572872598565dc3513470de971a32bf9db301f47afeef3636345eadae33b2eee
 # Node.js (engine#3310): the runtime `lemonade launch <agent>` needs for the npm-distributed agents (pi, claude, codex,
 # opencode). Official linux-x64 build of the v24 "Krypton" LTS line, the 2026-11-10 security release; v24 is the line
 # the owner ran `lemonade launch pi` on by hand (24.22.1). The sha256 is the one nodejs.org/dist/v24.22.3/SHASUMS256.txt

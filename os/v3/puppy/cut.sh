@@ -40,7 +40,8 @@
 #      LEMONADE=<an already-built lemonade dir> (skip step 2; its lemond must report this tree's lemonade pin),
 #      NODE_TARBALL=<the pinned Node.js tarball> (BASE cut: use a local copy instead of downloading pin.txt's node_url),
 #      LOOM_WHEEL=<the pinned hrx-loom wheel>, LOOM_CARDS_FROM=<dir of the pinned cards> (local copies for stage-loom.sh),
-#      MESFW_FROM=<dir with gc_11_5_1_mes_2.bin and gc_11_5_1_mes1.bin> (local copies of pin.txt's mesfw_*, engine#3773),
+#      MESFW_FROM=<dir with gc_11_5_1_mes_2.bin, gc_11_5_1_mes1.bin, LICENSE.amdgpu and WHENCE> (local copies of
+#      pin.txt's mesfw_* at mesfw_commit, engine#3773),
 #      ONEBIT_IMAGE_ARCHIVE=<archive root>, NO_ARCHIVE=1 (a dry cut: probe, no archive),
 #      RELEASE_PUB=<the release public key: 32 raw bytes or 64 hex> (BASE cut: baked as /etc/1bit/release-pub, the key
 #      the in-system updater verifies SHA256SUMS.sig with, tools/release_sign.py; without it the image carries no key
@@ -375,22 +376,32 @@ PY
     done
     basedesc="patched from $BASE ($(sha256sum "$bsfs" | cut -c1-16) $sfsname; base layers not rebuilt)"
 fi
-# engine#3773: every layer that carries gc_11_5_1_mes{_2,1}.bin[.zst] must carry the pinned bytes, and at least one must
-# carry them: the overlay reads the first lower layer that has a file, so one stale copy above the new one would win.
-# A layer still on the old files (the woof path, or a layer the loop above did not repack) is repacked here.
-mesfw_paths() { sudo -n unsquashfs -lc -d '' "$1" 2> /dev/null | sed 's|^/||' | grep -E '^(usr/)?lib/firmware/amdgpu/gc_11_5_1_mes(_2|1)\.bin(\.zst)?$' || true; }
-mesfw_bad() {  # <sfs> -> the paths in it that are not the pinned bytes
-    for p in $(mesfw_paths "$1"); do
-        mkdir -p "$mesfw/check"
+# engine#3773: every layer that carries gc_11_5_1_mes{_2,1}.bin[.zst] must carry the pinned bytes AND AMD's notice for
+# them (usr/share/licenses/linux-firmware/LICENSE.amdgpu, pinned, + WHENCE's entries), and at least one layer must carry
+# them: the overlay reads the first lower layer that has a file, so one stale copy above the new one would win. Every
+# directory the kernel's loader searches counts: firmware/, firmware/updates/ and their <uname -r>/ subdirectories. A
+# layer still on the old files in firmware/amdgpu (the woof path, or a layer the loop above did not repack) is repacked
+# here; a stale copy in updates/ or a versioned directory is refused (it would shadow the shipped one at load time).
+mesfw_lic=usr/share/licenses/linux-firmware
+mesfw_paths() { sudo -n unsquashfs -lc -d '' "$1" 2> /dev/null | sed 's|^/||' |
+    grep -E '^(usr/)?lib/firmware/(updates/)?([^/]+/)?amdgpu/gc_11_5_1_mes(_2|1)\.bin(\.zst)?$' || true; }
+mesfw_bad() {  # <sfs> -> the firmware paths in it that are not the pinned bytes, and its missing or wrong notice
+    _ps=$(mesfw_paths "$1")
+    [ -n "$_ps" ] || return 0
+    mkdir -p "$mesfw/check"
+    for p in $_ps "$mesfw_lic/LICENSE.amdgpu"; do
+        rm -f "$mesfw/check/$(basename "$p")"
         sudo -n unsquashfs -q -cat "$1" "$p" > "$mesfw/check/$(basename "$p")" 2> /dev/null
         sh "$here/stage-mesfw.sh" --check "$mesfw/check/$(basename "$p")" > /dev/null 2>&1 || echo "$p"
         rm -f "$mesfw/check/$(basename "$p")"
     done
+    sudo -n unsquashfs -q -cat "$1" "$mesfw_lic/WHENCE.amdgpu-mes" 2> /dev/null | cmp -s - "$mesfw/WHENCE.amdgpu-mes" ||
+        echo "$mesfw_lic/WHENCE.amdgpu-mes"
 }
 mesfw_n=0
 for f in "$O"/*.sfs; do
     if [ -n "$(mesfw_bad "$f")" ]; then
-        say "  $(basename "$f"): old MES firmware, replacing it"
+        say "  $(basename "$f"): old MES firmware or no notice for it, replacing"
         t=$out/layer-mesfw; sudo -n rm -rf "$t"; sudo -n unsquashfs -q -n -d "$t" "$f"
         sudo -n sh "$here/stage-mesfw.sh" --apply "$mesfw" "$t" | sed "s|^|$(basename "$f"): |" >> "$logs/mesfw.log" ||
             die "could not replace the MES firmware in $(basename "$f")"
@@ -401,9 +412,10 @@ for f in "$O"/*.sfs; do
         sudo -n rm -rf "$t"
     fi
     bad=$(mesfw_bad "$f")
-    [ -z "$bad" ] || die "$(basename "$f") still carries MES firmware that is not the pinned one: $bad"
+    [ -z "$bad" ] || die "$(basename "$f") still carries MES firmware that is not the pinned one, or lacks its notice" \
+        "(a copy in firmware/updates/ or a versioned directory is not replaced; it would shadow the shipped one): $bad"
     n=$(mesfw_paths "$f" | wc -l); mesfw_n=$((mesfw_n + n))
-    [ "$n" -eq 0 ] || say "  $(basename "$f"): $n MES file(s), the pinned linux-firmware $(sed -n 's/^mesfw_commit=//p' "$here/pin.txt" | cut -c1-12)"
+    [ "$n" -eq 0 ] || say "  $(basename "$f"): $n MES file(s), the pinned linux-firmware $(sed -n 's/^mesfw_commit=//p' "$here/pin.txt" | cut -c1-12), with $mesfw_lic/LICENSE.amdgpu"
 done
 [ "$mesfw_n" -gt 0 ] || die "no layer of the image carries gc_11_5_1_mes*.bin: amdgpu would not load on gfx1151 (engine#3773)"
 say "== mkimage"

@@ -22,10 +22,14 @@
 #
 # stage-mesfw.sh --stage OUTDIR [--from DIR]   the pinned files (downloaded, or from DIR), sha256-checked against
 #                                              os/v3/puppy/pin.txt (mesfw_*), as OUTDIR/<name>.bin and <name>.bin.zst
-#                                              (zstd -19 with a checksum, as the distribution's own; round-trip checked)
+#                                              (zstd -19 with a checksum, as the distribution's own; round-trip checked),
+#                                              plus AMD's LICENSE.amdgpu (pinned) and WHENCE's entries for the two files
+#                                              (DIR then holds LICENSE.amdgpu and WHENCE too)
 # stage-mesfw.sh --apply STAGED LAYERTREE      replace each MES file a layer tree carries (usr/lib/firmware/amdgpu or
-#                                              lib/firmware/amdgpu, .bin.zst or .bin) with the staged one; prints one
-#                                              line per file replaced and exits 0 (a layer without them is untouched)
+#                                              lib/firmware/amdgpu, .bin.zst or .bin) with the staged one, and install
+#                                              the licence and WHENCE entries at usr/share/licenses/linux-firmware/ in
+#                                              that layer; prints one line per file written and exits 0 (a layer
+#                                              without them is untouched)
 # stage-mesfw.sh --check FILE.bin[.zst]        0 when FILE is one of the pinned MES files (decompressed if .zst)
 # Env: ONEBIT_MESFW_PIN=<pin.txt> (tests)
 set -eu
@@ -33,6 +37,9 @@ prog=$(basename "$0")
 here=$(cd "$(dirname "$0")" && pwd)
 pin=${ONEBIT_MESFW_PIN:-$here/pin.txt}
 NAMES="gc_11_5_1_mes_2 gc_11_5_1_mes1"
+# The firmware's licence travels with it (LICENSE.amdgpu: "you must reproduce the above copyright notice"): the base image
+# carries no linux-firmware notice at all (its doc dirs are stripped), so the files this script ships bring their own.
+LICDIR=usr/share/licenses/linux-firmware
 die() { echo "$prog: REFUSED: $*" >&2; exit 2; }
 pinval() { v=$(sed -n "s/^$1=//p" "$pin" | head -1); [ -n "$v" ] || die "$pin has no $1"; printf '%s' "$v"; }
 want() { case $1 in gc_11_5_1_mes_2) pinval mesfw_mes_2_sha256 ;; gc_11_5_1_mes1) pinval mesfw_mes1_sha256 ;; esac; }
@@ -60,11 +67,30 @@ case ${1:-} in
         chmod 644 "$out/$n.bin" "$out/$n.bin.zst"
         echo "$prog: $n.bin linux-firmware $(printf '%.12s' "$commit") sha256 $(want $n | cut -c1-16)"
     done
+    if [ -n "$from" ]; then
+        cp "$from/LICENSE.amdgpu" "$out/LICENSE.amdgpu" && cp "$from/WHENCE" "$out/WHENCE.full" || die "no $from/LICENSE.amdgpu or WHENCE"
+    else
+        curl -fsSL -A 1bit-image-build "$base/LICENSES/LICENSE.amdgpu?id=$commit" -o "$out/LICENSE.amdgpu" &&
+            curl -fsSL -A 1bit-image-build "$base/WHENCE?id=$commit" -o "$out/WHENCE.full" ||
+            die "could not download LICENSE.amdgpu / WHENCE at $commit"
+    fi
+    [ "$(sha "$out/LICENSE.amdgpu")" = "$(pinval mesfw_license_sha256)" ] ||
+        die "LICENSE.amdgpu sha256 $(sha "$out/LICENSE.amdgpu") is not the pinned $(pinval mesfw_license_sha256)"
+    # WHENCE's amdgpu block, cut to the files shipped here and the licence line that covers them
+    { echo "# linux-firmware WHENCE at $commit: the entries for the files 1bit OS ships from it (engine#3773)"
+      awk '/^Driver: amdgpu /{p=1; print; next} p && /^-----/{exit}
+           p && /^File: amdgpu\/gc_11_5_1_mes(_2|1)\.bin$/{print; f++} p && /^Licen[cs]e:/{l=$0} END{print l; exit (f == 2 && l != "") ? 0 : 1}' \
+          "$out/WHENCE.full"; } > "$out/WHENCE.amdgpu-mes" || die "WHENCE at $commit does not list both MES files with a licence"
+    grep -q 'LICENSE.amdgpu' "$out/WHENCE.amdgpu-mes" || die "WHENCE at $commit does not put the MES files under LICENSE.amdgpu"
+    rm -f "$out/WHENCE.full"; chmod 644 "$out/LICENSE.amdgpu" "$out/WHENCE.amdgpu-mes"
+    echo "$prog: LICENSE.amdgpu sha256 $(pinval mesfw_license_sha256 | cut -c1-16) and WHENCE's MES entries"
     ;;
 --apply)
     [ $# -eq 3 ] || die "usage: $prog --apply STAGED LAYERTREE"
     st=$2; t=$3
     for n in $NAMES; do [ -s "$st/$n.bin" ] && [ -s "$st/$n.bin.zst" ] || die "$st has no staged $n (run --stage first)"; done
+    [ -s "$st/LICENSE.amdgpu" ] && [ -s "$st/WHENCE.amdgpu-mes" ] || die "$st has no staged licence (run --stage first)"
+    wrote=0
     for d in usr/lib/firmware/amdgpu lib/firmware/amdgpu; do
         # lib -> usr/lib in a merged-/usr layer: the same directory, replaced once (through its real path)
         case $d in lib/*) [ -L "$t/lib" ] && continue ;; esac
@@ -76,14 +102,24 @@ case ${1:-} in
                 [ -L "$f" ] && die "$d/$n$ext is a symlink in $t (not a file this script replaces)"
                 cp "$st/$n$ext" "$f.mesfw.new" && chmod 644 "$f.mesfw.new" && mv -f "$f.mesfw.new" "$f" ||
                     die "could not replace $f"
-                echo "$d/$n$ext"
+                echo "$d/$n$ext"; wrote=1
             done
         done
     done
+    if [ "$wrote" = 1 ]; then
+        [ -L "$t/usr" ] || [ -L "$t/usr/share" ] || [ -L "$t/$LICDIR" ] && die "$LICDIR goes through a symlink in $t"
+        mkdir -p "$t/$LICDIR" || die "could not create $t/$LICDIR"
+        for l in LICENSE.amdgpu WHENCE.amdgpu-mes; do
+            [ -L "$t/$LICDIR/$l" ] && die "$LICDIR/$l is a symlink in $t"
+            cp "$st/$l" "$t/$LICDIR/$l" && chmod 644 "$t/$LICDIR/$l" || die "could not install $LICDIR/$l"
+            echo "$LICDIR/$l"
+        done
+    fi
     ;;
 --check)
     [ $# -eq 2 ] && [ -f "$2" ] || die "usage: $prog --check FILE"
     case $2 in *.zst) got=$(zstd -dc "$2" 2> /dev/null | sha256sum | cut -d' ' -f1) ;; *) got=$(sha "$2") ;; esac
+    [ "$(basename "$2")" = LICENSE.amdgpu ] && { [ "$got" = "$(pinval mesfw_license_sha256)" ]; exit $?; }
     for n in $NAMES; do case $(basename "$2") in "$n".bin|"$n".bin.zst) [ "$got" = "$(want $n)" ]; exit $? ;; esac; done
     die "$2 is not one of the MES files ($NAMES)"
     ;;

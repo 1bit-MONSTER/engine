@@ -727,6 +727,10 @@ add_test(NAME update_notice COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_notice_t
 # overlay and what the machine sees checked. Needs root + loop devices + getfattr/setfattr: returns 77 in CI.
 add_test(NAME update_e2e_loop COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_e2e_loop_test.sh)
 set_tests_properties(update_e2e_loop PROPERTIES SKIP_RETURN_CODE 77)
+# engine#3909 end to end: the real 1bit-stick-update / `1bit-update --target-data` from a loop "stick" onto a loop
+# "install" (refusals, a --plan that writes nothing, the update, strixhalo's custom-entry shape, the recorded rollback).
+add_test(NAME stick_update_e2e_loop COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stick_update_e2e_loop_test.sh)
+set_tests_properties(stick_update_e2e_loop PROPERTIES SKIP_RETURN_CODE 77)
 add_python_test(loom_arch_probe ${CMAKE_SOURCE_DIR}/tools/loom_arch_probe.py --self-test)  # engine#3221: arms only, no GGUF needed
 add_python_test(dupdef_check_self ${CMAKE_SOURCE_DIR}/tools/ci/dupdef_check.py --self-test)
 add_python_test(stale_expectations_self ${CMAKE_SOURCE_DIR}/tools/ci/stale_expectations_check.py --self-test)

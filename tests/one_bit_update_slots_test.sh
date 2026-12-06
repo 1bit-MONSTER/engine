@@ -157,5 +157,102 @@ got=$(slot_params 'pmedia=usbhd psubdir=1bit log_buf_len=64M console=tty0' "$run
 has "$got" pupsfs=UUID=disk && has "$got" 1bit.data=UUID=disk
 check "a release that drops the pin still gets this machine's (the installed disk boots by it) [$got]" $?
 
+# ── engine#3909: an install on another disk (the release stick's updater) ──────────────────────────────────
+# the slot the install boots is its GRUB default's; anything else is refused, not guessed
+cfg=$t/grub.cfg
+mk_cfg() {   # <default> <entries...>: one menuentry per arg, each arg the psubdir (or "custom" for a chainloader)
+    d=$1; shift
+    { echo "set timeout=8"; echo "set default=$d"
+      for e in "$@"; do
+          echo "menuentry \"$e\" {"
+          case $e in custom) echo "    chainloader /EFI/other/grubx64.efi" ;;
+                     *-serial) echo "    linux /${e%-serial}/vmlinuz pupsfs=UUID=x psubdir=${e%-serial} 1bit.serial=1" ;;
+                     *) echo "    linux /$e/vmlinuz pupsfs=UUID=x psubdir=$e pfix=nocopy,nox" ;; esac
+          echo "    initrd /x"; echo "}"
+      done; } > "$cfg"
+}
+mk_cfg 0 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial
+[ "$(target_default_slot "$cfg")" = 1bit ]; check "3909: default 0 on a fresh install -> /1bit is running" $?
+# strixhalo's ESP (the hardware proof): 7 entries, default=4 = /1bit-alt headless, one of them a custom entry
+mk_cfg 4 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial custom
+[ "$(target_default_slot "$cfg")" = 1bit-alt ]; check "3909: default=4 of 7 entries with a custom one -> /1bit-alt is running" $?
+mk_cfg 6 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial custom
+why=$(target_default_slot "$cfg"); rc=$?
+[ "$rc" != 0 ] && case $why in *"not one of the two 1bit slots"*) true ;; *) false ;; esac
+check "3909: a default on a custom (non-1bit) entry is refused, not guessed [$why]" $?
+mk_cfg 9 1bit 1bit-alt
+why=$(target_default_slot "$cfg"); [ $? != 0 ]; check "3909: a default past the last entry is refused [$why]" $?
+mk_cfg saved 1bit 1bit-alt
+why=$(target_default_slot "$cfg"); [ $? != 0 ]; check "3909: a non-numeric default (saved) is refused [$why]" $?
+printf 'set default=0\nmenuentry "x" {\n    linux /x/vmlinuz psubdir=other\n}\n' > "$cfg"
+why=$(target_default_slot "$cfg"); [ $? != 0 ]; check "3909: a psubdir that is neither slot is refused [$why]" $?
+why=$(target_default_slot "$t/nope.cfg"); [ $? != 0 ]; check "3909: no grub.cfg is refused" $?
+# #3910 review B1: a submenu makes GRUB's count and ours disagree (default=3 boots /1bit-alt, our count said /1bit): refused
+{ echo "set default=3"
+  echo 'menuentry "h" {'; echo "    linux /1bit/vmlinuz psubdir=1bit pfix=nocopy,nox"; echo "}"
+  echo 'menuentry "d" {'; echo "    linux /1bit/vmlinuz psubdir=1bit pfix=nocopy"; echo "}"
+  echo 'submenu "more" {'
+  echo '  menuentry "i" {'; echo "    linux /1bit/vmlinuz psubdir=1bit 1bit.installer=1"; echo "  }"
+  echo '  menuentry "s" {'; echo "    linux /1bit/vmlinuz psubdir=1bit 1bit.serial=1"; echo "  }"
+  echo "}"
+  echo 'menuentry "alt" {'; echo "    linux /1bit-alt/vmlinuz psubdir=1bit-alt pfix=nocopy,nox"; echo "}"; } > "$cfg"
+why=$(target_default_slot "$cfg"); rc=$?
+[ "$rc" != 0 ] && case $why in *submenu*) true ;; *) false ;; esac
+check "3909 review B1: a grub.cfg with a submenu is refused, not mis-counted [$why]" $?
+# #3910 review B2: --target-data with no known boot partition fails closed, before it looks at the target at all
+: > "$t/mounts"
+out=$( (ONEBIT_PROC_MOUNTS=$t/mounts LOG=/dev/null; target_mount /dev/null) 2>&1 ); rc=$?
+[ "$rc" = 2 ] && case $out in *"cannot tell which disk this system booted from"*) true ;; *) false ;; esac
+check "3909 review B2: no /data and no dev_save mounted -> refused before any mount [$out]" $?
+# #3910 review: tags that do not parse are refused unless --force (an old rc-2026-10-30b identity)
+set_tag() { case $1 in *new*) echo "$NEWTAG" ;; *) echo "$OLDTAG" ;; esac; }
+NEWTAG=v2026.50 OLDTAG=rc-2026-10-30b; why=$(target_version_check /new /old ''); rc=$?
+[ "$rc" != 0 ] && case $why in *"release order unknown"*) true ;; *) false ;; esac
+check "3909 review: an unparseable installed tag is refused loudly [$why]" $?
+why=$(target_version_check /new /old 1); check "3909 review: ...and written with --force [$why]" $?
+NEWTAG=v2026.50 OLDTAG=; why=$(target_version_check /new /old ''); [ $? != 0 ]; check "3909 review: no identity on the install is refused without --force" $?
+# #3910 review: the default an update/rollback leaves is recorded, and --rollback restores that exact entry
+fresh; mk_cfg 5 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial
+active=1bit-alt; record_default; [ "$(cat "$DATA/.1bit-update-prev-default")" = "1bit-alt 5" ]
+check "3909 review: the update records the default it leaves (/1bit-alt's SERIAL entry 5)" $?
+[ "$(recorded_index 1bit-alt)" = 5 ]; check "3909 review: --rollback to /1bit-alt restores entry 5 exactly, not the headless 4" $?
+[ -z "$(recorded_index 1bit)" ]; check "3909 review: a record for another slot is not used (the slot rule applies)" $?
+mk_cfg 5 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit
+[ -z "$(recorded_index 1bit-alt)" ]; check "3909 review: a recorded entry that no longer boots that slot is not used" $?
+# a stale or edited record naming the install-to-a-disk (2) or stick-updater (3) entry - both carry psubdir=1bit - or the
+# desktop (1) is not restored: only the slot's headless or serial entry is
+{ echo "set default=0"
+  for e in "h|pfix=nocopy,nox" "d|pfix=nocopy" "i|pfix=nocopy,nox 1bit.installer=1" "u|pfix=copy,nox 1bit.updater=1" "s|pfix=nocopy,nox 1bit.serial=1"; do
+      echo "menuentry \"${e%%|*}\" {"; echo "    linux /1bit/vmlinuz psubdir=1bit ${e#*|}"; echo "}"; done
+  echo 'menuentry "ah" {'; echo "    linux /1bit-alt/vmlinuz psubdir=1bit-alt pfix=nocopy,nox"; echo "}"
+  echo 'menuentry "as" {'; echo "    linux /1bit-alt/vmlinuz psubdir=1bit-alt pfix=nocopy,nox 1bit.serial=1"; echo "}"; } > "$cfg"
+for r in 1 2 3; do
+    echo "1bit $r" > "$DATA/.1bit-update-prev-default"
+    [ -z "$(recorded_index 1bit 2> /dev/null)" ]; check "3909 review: a record of entry $r (desktop/installer/updater, psubdir=1bit) is not restored" $?
+done
+echo "1bit 4" > "$DATA/.1bit-update-prev-default"; [ "$(recorded_index 1bit)" = 4 ]; check "3909 review: a record of /1bit's serial entry (4) is restored" $?
+echo "1bit 0" > "$DATA/.1bit-update-prev-default"; [ "$(recorded_index 1bit)" = 0 ]; check "3909 review: a record of /1bit's headless entry (0) is restored" $?
+sed -i 's/^set default=.*/set default=2/' "$cfg"; active=1bit; record_default > /dev/null
+[ ! -e "$DATA/.1bit-update-prev-default" ]; check "3909 review: a default on the installer entry is not recorded" $?
+sed -i 's/^set default=.*/set default=6/' "$cfg"; active=1bit-alt; record_default > /dev/null
+[ "$(cat "$DATA/.1bit-update-prev-default")" = "1bit-alt 6" ]; check "3909 review: a default on /1bit-alt's serial entry (6) is recorded" $?
+
+# release order: a downgrade is refused unless forced, equal and newer pass (set_tag stubbed: no SFS here)
+set_tag() { case $1 in *new*) echo "$NEWTAG" ;; *) echo "$OLDTAG" ;; esac; }
+NEWTAG=v2026.50 OLDTAG=v2026.49; why=$(target_version_check /new /old ''); check "3909: v2026.50 over v2026.49 is allowed [$why]" $?
+NEWTAG=v2026.49 OLDTAG=v2026.50; why=$(target_version_check /new /old ''); rc=$?
+[ "$rc" != 0 ] && case $why in *downgrade*) true ;; *) false ;; esac; check "3909: v2026.49 over v2026.50 is refused as a downgrade [$why]" $?
+why=$(target_version_check /new /old 1); check "3909: ...unless --force [$why]" $?
+NEWTAG=v2026.50 OLDTAG=v2026.50; target_version_check /new /old '' > /dev/null; check "3909: the same release again is allowed" $?
+NEWTAG=v2026.50-rc1 OLDTAG=v2026.50; why=$(target_version_check /new /old ''); [ $? != 0 ]; check "3909: an rc of the installed release is older: refused" $?
+# a --dry-run never removes a stale link in the target
+fresh; mkdir -p "$DATA/1bit-alt"; ln -s ../1bit/gone "$DATA/1bit-alt/upup64rsave"
+active=1bit; find_save_layer "$DATA" "$active"
+prepare_target_layer "$DATA" 1bit-alt check > /dev/null; [ -L "$DATA/1bit-alt/upup64rsave" ]; check "3909: the check form (--dry-run) leaves a stale link in place" $?
+# and the refusal of a target slot with its own save layer is the same in both forms
+fresh; mkdir -p "$DATA/1bit-alt/upup64rsave"
+active=1bit; find_save_layer "$DATA" "$active"
+why=$(prepare_target_layer "$DATA" 1bit-alt check); [ $? != 0 ]; check "3909: a target slot with its own save layer is refused by the check form too [$why]" $?
+
 [ $fail = 0 ] && echo "one_bit_update_slots: ok" || echo "one_bit_update_slots: FAILED"
 exit $fail

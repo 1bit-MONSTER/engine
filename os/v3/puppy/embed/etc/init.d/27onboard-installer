@@ -22,6 +22,17 @@
 #
 # It does NOT install by itself: 1bit-console-install lists the disks, refuses the disk this system booted
 # from, and requires the whole device name typed twice. 1bit-install is what writes.
+# engine#3909: the "update the installed 1bit OS" entry (1bit.updater=1) is the same shape: the stick updater
+# (1bit-console-install --update -> 1bit-stick-update) on ttyS0 when 1bit.serial=1, else tty1's 1bit-console runs it.
+if grep -q '1bit.updater=1' /proc/cmdline 2> /dev/null; then
+    if grep -q '1bit.serial=1' /proc/cmdline 2> /dev/null; then
+        echo "27onboard-installer: update entry: the stick updater is on /dev/ttyS0" >&2
+        ( /usr/local/bin/1bit-console-install --update < /dev/ttyS0 > /dev/ttyS0 2>&1 & )
+    else
+        echo "27onboard-installer: update entry: the stick updater is tty1's login (1bit-console)" >&2
+    fi
+    exit 0
+fi
 grep -q '1bit.installer=1' /proc/cmdline 2> /dev/null || exit 0
 # On the screen, tty1's inittab entry (1bit-console) already IS the installer, so only the serial case needs
 # starting here - two readers of one terminal would eat each other's keystrokes.

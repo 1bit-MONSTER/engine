@@ -902,9 +902,10 @@ cve_floor_token() {
     esac
 }
 
-# engine#3831: AMD's CPU and platform fixes for the Ryzen AI Max 300 (AMD-SB-4018, -7073, -7055, -7033) reach a box only
-# through the board's BIOS: 1bit OS loads no CPU microcode of its own. AMD names StrixHalo PI-FP11 1.0.0.2d as the
-# fixed level for the newest of them (docs/security-mitigations.md). The firmware states its PI in SMBIOS type 40 as
+# engine#3831: AMD's CPU and platform fixes for the Ryzen AI Max 300 (AMD-SB-4018, -7073, -7055, -7033) reach a box
+# through the board's BIOS; 1bit OS also early-loads AMD's OS microcode (amd-ucode.py, ucode_note below), which the
+# kernel applies only when it is newer than the BIOS's (on Strix Halo today it is not). AMD names StrixHalo PI-FP11
+# 1.0.0.2d as the fixed level for the newest of them (docs/security-mitigations.md). The firmware states its PI in SMBIOS type 40 as
 # "AGESA!V9 StrixHaloPI-FP11 1.0.0.2e" (strixhalo, BIOS 1.10) or "AGESA!V9 ComboAm5PI 1.3.0.1d" (an AM5 desktop).
 # This is an INFO line, not a row: the release check does not fail a box on its BIOS. It says where the box stands.
 BIOS_PI_MIN=1.0.0.2d

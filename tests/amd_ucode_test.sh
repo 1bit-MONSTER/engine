@@ -30,13 +30,20 @@ bad() { echo "FAIL $*"; rc=1; }
 
 python3 -I "$tool" --self-test > "$w/self.log" 2>&1 && ok "amd-ucode.py --self-test" || { cat "$w/self.log"; bad "amd-ucode.py --self-test"; }
 
-# a container with one family 1Ah model 70h patch (0x0b700037), the layout linux-firmware's file has
-python3 -I - "$w/ucode.bin" << 'EOF'
+# a container with one family 1Ah model 70h patch (0x0b700037), the layout linux-firmware's file has; and a second,
+# equally VALID container (patch 0x0b700038) that is not the pinned file: only the sha256 check can refuse that one
+mkcont() {
+    python3 -I - "$1" "$2" << 'EOF'
 import struct, sys
 eq = struct.pack("<IIIHH", 0x00B70F00, 0, 0, 0xB700, 0) + b"\0" * 16
-patch = struct.pack("<II", 0x20251019, 0x0B700037) + b"\0" * 16 + struct.pack("<H", 0xB700) + b"\0" * 6
+patch = struct.pack("<II", 0x20251019, int(sys.argv[2], 16)) + b"\0" * 16 + struct.pack("<H", 0xB700) + b"\0" * 6
 open(sys.argv[1], "wb").write(struct.pack("<III", 0x00414D44, 0, len(eq)) + eq + struct.pack("<II", 1, len(patch)) + patch)
 EOF
+}
+mkcont "$w/ucode.bin" 0x0b700037
+mkcont "$w/other.bin" 0x0b700038
+python3 -I "$tool" list "$w/other.bin" | grep -q 'patch 0x0b700038' && ok "the off-pin fixture is a valid container" ||
+    bad "the off-pin fixture does not parse (it must, or the sha256 check is not what refuses it)"
 printf 'AMD licence text\n' > "$w/LICENSE"
 {
     echo "amd_ucode_commit=0000000000000000000000000000000000000000"
@@ -53,6 +60,16 @@ cp "$w/initrd.gz" "$w/initrd.orig.gz"
 python3 -I "$tool" fetch --pin "$w/pin.txt" --out "$w/fetched.bin" --file "$w/ucode.bin" > "$w/fetch.log" 2>&1 &&
     cmp -s "$w/fetched.bin" "$w/ucode.bin" && ok "fetch --file takes a local copy that matches the pin" ||
     { cat "$w/fetch.log"; bad "fetch --file"; }
+python3 -I "$tool" fetch --pin "$w/pin.txt" --out "$w/x.bin" --file "$w/other.bin" > "$w/off.log" 2>&1 &&
+    bad "fetch accepted a valid container that is not the pinned file" ||
+    { grep -q 'is not the pinned' "$w/off.log" && [ ! -e "$w/x.bin" ] &&
+        ok "fetch refuses a valid container off the pin, by its sha256" || { cat "$w/off.log"; bad "fetch off-pin refusal"; }; }
+cp "$w/initrd.gz" "$w/pre-off.gz"
+python3 -I "$tool" prepend --pin "$w/pin.txt" --ucode "$w/other.bin" --license "$w/LICENSE" "$w/pre-off.gz" > "$w/off2.log" 2>&1 &&
+    bad "prepend accepted a valid container that is not the pinned file" ||
+    { grep -q 'is not the pinned' "$w/off2.log" && cmp -s "$w/pre-off.gz" "$w/initrd.gz" &&
+        ok "prepend refuses a valid container off the pin, by its sha256, and leaves the initrd alone" ||
+        { cat "$w/off2.log"; bad "prepend off-pin refusal"; }; }
 printf 'x' >> "$w/fetched.bin"
 python3 -I "$tool" fetch --pin "$w/pin.txt" --out "$w/x.bin" --file "$w/fetched.bin" > /dev/null 2>&1 &&
     bad "fetch accepted a file off the pin" || ok "fetch refuses a file whose sha256 is not the pinned one"

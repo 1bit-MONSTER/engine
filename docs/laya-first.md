@@ -23,7 +23,8 @@ completely hip kernels and our npu engine."
 GPU update (owner, 2026-11-21): the GPU route moves to Loom, per model, once a model passes the
 Loom gate ([#3158](https://github.com/1bit-MONSTER/engine/issues/3158),
 [hrx.md](hrx.md#direction-loom-on-the-gpu)); the NPU engine stays. The `hrx` device below still
-names the GPU, whichever route serves the model on it. No model has moved yet.
+names the GPU, whichever route serves the model on it. 19 models have moved so far
+([loom-route.md](loom-route.md) lists them with their gates).
 
 **Answer in one paragraph.** Our Lemonade fork already routes a request through a policy engine
 ([`collection.router`](https://github.com/1bit-MONSTER/lemonade/blob/main/docs/dev/router-policy.md)): ordered rules over conditions pick a candidate model, and the

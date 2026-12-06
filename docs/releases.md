@@ -100,8 +100,9 @@ and a queued non-streamed NPU chat case.
 > after an interleaved A/B and accuracy check against the current route
 > ([#3158](https://github.com/1bit-MONSTER/engine/issues/3158)); coverage is
 > [#3156](https://github.com/1bit-MONSTER/engine/issues/3156) and the hybrid KV handover
-> [#3157](https://github.com/1bit-MONSTER/engine/issues/3157). No model has moved yet, so a build today still
-> serves every GPU model on the llama.cpp fork with ggml-hrx and the private HIP kernels; that route stays as
+> [#3157](https://github.com/1bit-MONSTER/engine/issues/3157). 19 models had moved by 2026-12-05, each
+> through its own gate ([loom-route.md](loom-route.md)); every other GPU model still runs on the llama.cpp fork
+> with ggml-hrx and the private HIP kernels, and that route stays as
 > the fallback with no new kernel work ([#679](https://github.com/1bit-MONSTER/engine/issues/679) and
 > [#3103](https://github.com/1bit-MONSTER/engine/issues/3103) are parked). The NPU engine and the 1bit OS image
 > do not change. The records below describe the builds as they were made.

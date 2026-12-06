@@ -398,6 +398,25 @@ inline const LoomRoute* match_loom_route(const LoomRoutes& t, const std::string&
     return nullptr;
 }
 
+// engine#3905: the entry a model would have matched by its checkpoint (size equal; the sha256 is not read here) but
+// that names models none of `names` equals - a GGUF saved under another file name, served with no --alias. The
+// matcher skips it (every key given must hold, so a renamed file never pays a multi-GB hash), and serve says so in
+// one line instead of falling back in silence. nullptr when there is none.
+inline const LoomRoute* name_skipped_loom_route(const LoomRoutes& t, const std::string& model_path,
+                                                const std::vector<std::string>& names) {
+    std::error_code ec;
+    const uint64_t size = std::filesystem::file_size(model_path, ec);
+    if (ec) return nullptr;
+    for (const LoomRoute& r : t.routes) {
+        if (r.models.empty() || r.sha256.empty() || r.size != size) continue;
+        bool named = false;
+        for (const auto& m : r.models)
+            for (const auto& n : names) named = named || (!n.empty() && m == n);
+        if (!named) return &r;
+    }
+    return nullptr;
+}
+
 // The card file an entry names: absolute as written, else under `cards_dir`; a directory means its model.json.
 // The card path is checked before anything opens it (CodeQL cpp/path-injection: the cards directory
 // can come from ONEBIT_LOOM_CARDS): a relative card may not climb out of the cards directory with

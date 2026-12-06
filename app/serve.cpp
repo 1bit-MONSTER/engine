@@ -1967,7 +1967,19 @@ std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
     if (table.routes.empty()) return community_launch_for(o, child_port, names);
     std::string sha;
     const loom::LoomRoute* r = loom::match_loom_route(table, o.model, names, loom_sha_of, &sha);
-    if (!r) return community_launch_for(o, child_port, names);
+    if (!r) {
+        // engine#3905: a gated checkpoint saved under another file name, with no --alias, missed its route in silence
+        if (const loom::LoomRoute* skipped = loom::name_skipped_loom_route(table, o.model, names)) {
+            std::string want;
+            for (const auto& m : skipped->models) want += (want.empty() ? "" : ", ") + m;
+            std::fprintf(stderr, "1bit serve: loom route %s has the size of %s, but neither its file name nor --alias is one of "
+                                 "the route's model names (%s), so the checkpoint is not checked against it: serving on the "
+                                 "llama.cpp route; pass --alias %s (or keep the file's own name) to take the Loom route "
+                                 "(docs/loom-route.md)\n",
+                         skipped->id.c_str(), o.model.c_str(), want.c_str(), skipped->models.front().c_str());
+        }
+        return community_launch_for(o, child_port, names);
+    }
     if (const auto ce = community.find(r->id); ce != community.end()) {
         // engine#3877: the gated community card, installed on first use at its gated commit and verified every start
         const loom::CommunityEntry& e = ce->second;
@@ -3456,11 +3468,19 @@ int serve_child(const Options& given) {
             if (c.ctx > 0) {
                 backends[0].argv.push_back("-c");
                 backends[0].argv.push_back(std::to_string(c.ctx));
-                std::fprintf(stderr, "1bit serve: memory: no --ctx-size: the model's own ctx %lld needs %.2f GiB, more than this "
-                             "machine has room for; serving ctx %lld (%.2f GiB)%s - pass --ctx-size to choose\n",
-                             c.model_ctx, double(c.need_model) / double(admit::kGiB), c.ctx,
-                             double(c.need_ctx) / double(admit::kGiB),
-                             c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");
+                if (c.capped)
+                    // engine#3905: a model whose own context is above kDefaultCtxHuge is capped by default, roomy or not
+                    std::fprintf(stderr, "1bit serve: memory: no --ctx-size: the model's own ctx %lld (%.2f GiB) is above %lld, so "
+                                 "serving ctx %lld (%.2f GiB) by default%s - pass --ctx-size to choose\n",
+                                 c.model_ctx, double(c.need_model) / double(admit::kGiB), admit::kDefaultCtxHuge, c.ctx,
+                                 double(c.need_ctx) / double(admit::kGiB),
+                                 c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");
+                else
+                    std::fprintf(stderr, "1bit serve: memory: no --ctx-size: the model's own ctx %lld needs %.2f GiB, more than this "
+                                 "machine has room for; serving ctx %lld (%.2f GiB)%s - pass --ctx-size to choose\n",
+                                 c.model_ctx, double(c.need_model) / double(admit::kGiB), c.ctx,
+                                 double(c.need_ctx) / double(admit::kGiB),
+                                 c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");
             }
         }
         admit::Need need;
@@ -3519,8 +3539,14 @@ int serve_child(const Options& given) {
     // backend on a fresh port instead of reporting "did not become ready". One flag per backend: a single shared one said that
     // *some* backend printed EADDRINUSE, so a second backend's taken port could relaunch a first one that failed otherwise.
     std::vector<std::unique_ptr<std::atomic<bool>>> port_taken;
-    auto backend_line = [&metrics, &placement_worst, &wedged_mu, &wedged](const std::string& line) {
+    // engine#3905: the child's own line when it could not allocate its buffers at load, for the not-ready message
+    std::string alloc_failure;
+    auto backend_line = [&metrics, &placement_worst, &wedged_mu, &wedged, &alloc_failure](const std::string& line) {
         metrics.backend_line(line);
+        if (admit::alloc_failure_line(line)) {
+            std::lock_guard<std::mutex> lock(wedged_mu);
+            if (alloc_failure.empty()) alloc_failure = line;
+        }
         if (device_lost_line(line)) {
             std::lock_guard<std::mutex> lock(wedged_mu);
             if (wedged.empty()) wedged = "GPU reset: device lost - the backend lost its GPU: " + line.substr(0, 200);
@@ -4063,7 +4089,13 @@ int serve_child(const Options& given) {
             // a strict HRX backend (app/hrx_strict.h) that refused a node said which; serve says it again
             if (const std::string why = metrics.strict_refusal(); !why.empty())
                 std::fprintf(stderr, "1bit serve: %s\n", strict_refusal_message(why).c_str());
-            else
+            else if (std::string af = [&] { std::lock_guard<std::mutex> lock(wedged_mu); return alloc_failure; }();
+                     !af.empty() && i < backends.size()) {
+                long long ctx = 0;
+                for (size_t k = 0; k + 1 < backends[i].argv.size(); ++k)
+                    if (backends[i].argv[k] == "-c" || backends[i].argv[k] == "--ctx-size") ctx = std::atoll(backends[i].argv[k + 1].c_str());
+                std::fprintf(stderr, "1bit serve: %s\n", admit::start_failure_message(af, ctx, i).c_str());
+            } else
                 std::fprintf(stderr, "1bit serve: backend %zu did not become ready\n", i);
             return 1;
         }

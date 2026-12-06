@@ -94,6 +94,8 @@ loom-fetch huggingface:1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom:chat --m
   `model` must list the names the checkpoint is really served under: the file's stem (a split GGUF is served by its
   first shard, so `<name>-00001-of-0000N`) and Lemonade's catalogue name (passed as the alias). `loom_route_test`
   runs every shipped entry through serve's matcher with those names and no `--alias` (engine#3881 review).
+  A file of an entry's size served under another name with no `--alias` (a renamed download) misses that entry, and
+  serve says which entry and which `--alias` takes it, in one line, instead of falling back in silence (engine#3905).
   A verified sha256 is cached (engine#3619), so a second load of the same unchanged file does not hash it
   again (a 17.66 GB GGUF took 124-170 s per load). The key is the file's device, inode, size, `mtime_ns` and
   `ctime_ns`, and any change to one of them means a new hash: a rewrite, a `touch`, a file renamed over it, a copy.

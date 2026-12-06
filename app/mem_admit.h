@@ -37,6 +37,7 @@
 // engine #315's 95 GiB zone still only warn inside the ceiling: they grow after load.
 #pragma once
 
+#include "fa_default.h"
 #include "sysinfo.h"
 
 #include <algorithm>
@@ -230,6 +231,7 @@ struct ModelNeed {
     // BOUND (engine#1425). The comment below has said so for a while; a planner cannot see a comment, and
     // admitting on a floor is the #680 overrun class -- so the check's message says it too.
     bool kv_lower_bound = false;
+    long long n_head_max = 0;   // the most query heads any layer has (engine#3905: the non-FA attention buffer scales with it)
 };
 
 // One model's weights, KV and recurrent state for a context of n_ctx tokens (0: the model's own,
@@ -249,6 +251,9 @@ inline ModelNeed model_need(const std::string& path, long long n_ctx, int n_seq,
     const long long n_layer_all = std::max(0LL, h.get("block_count", 0));
     const long long n_layer = std::max(0LL, n_layer_all - std::max(0LL, h.get("nextn_predict_layers", 0)));
     const long long n_head = std::max(1LL, h.get("attention.head_count", 1));
+    m.n_head_max = n_head;
+    if (const auto* per_layer = h.array("attention.head_count"))
+        for (long long x : *per_layer) m.n_head_max = std::max(m.n_head_max, x);
     const long long n_embd = std::max(0LL, h.get("embedding_length", 0));
     const long long k_len = h.get("attention.key_length", n_embd / n_head);
     const long long v_len = h.get("attention.value_length", k_len);
@@ -319,9 +324,34 @@ struct Need {
     bool ctx_from_model = false;
 };
 
+// engine#3905: llama.cpp's compute buffer is NOT a constant. Without flash attention every attention layer
+// materialises its scores, n_head x n_ubatch x n_kv in f32, and the graph allocator reserves the worst case, where
+// n_kv is the whole context. With a 1,048,576-token context that is the buffer that sank Inkling-2-Mini: the estimate
+// said 33.27 GiB with a flat 0.50 GiB compute term, llama.cpp then asked for a 150.1 GiB host buffer
+// (161198686720 B: 3.13 x 24 heads x 512 x 1048576 x 4 B) and graph_reserve failed. So the compute term is
+// 512 MiB plus, when the graph has no flash attention, kNoFaScoreCopies[arch] x n_head x n_ubatch x n_ctx x 4 B:
+// 2 (the scores and the softmax over them) for a plain graph, 3.25 for Inkling-2 (its per-head kq_b bias and relative
+// attention keep a third copy alive; 3.13 measured). Flash attention (-fa on/auto on an architecture that has the
+// node) tiles the scores, and the flat term stands.
+constexpr uint64_t kComputeBase = 512 * kMiB;
+inline double no_fa_score_copies(const std::string& arch) {
+    return (arch == "inkling2" || arch == "inkling2_loop") ? 3.25 : 2.0;
+}
+// the graph has no flash attention: -fa off given, or an architecture with no FA node at all (app/fa_default.h: its
+// "on" and "auto" build the non-FA graph too)
+inline bool flash_attn_off(const std::string& fa_arg, const std::string& arch) {
+    if (default_flash_attn(arch) == "off") return true;
+    return fa_arg == "off" || fa_arg == "0" || fa_arg == "false";
+}
+inline uint64_t compute_need(const ModelNeed& m, long long n_ubatch, bool fa_off) {
+    if (!fa_off || m.n_ctx <= 0 || m.n_head_max <= 0) return kComputeBase;
+    const double scores = no_fa_score_copies(m.arch) * double(m.n_head_max) * double(std::max(1LL, n_ubatch)) * double(m.n_ctx) * 4.0;
+    return kComputeBase + uint64_t(scores);
+}
+
 // What one llama-server command line will hold, from its own arguments (after serve's flags and
 // the recipes): -m, -c, -np, -ctk/-ctv, -md (a draft model), --mmproj, --device HRX0.
-inline void add_llama_server(Need& need, const std::vector<std::string>& argv, uint64_t compute = 512 * kMiB) {
+inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     auto arg = [&](std::initializer_list<const char*> names) -> std::string {
         for (size_t i = 0; i + 1 < argv.size(); i++)
             for (const char* n : names)
@@ -342,6 +372,11 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv, u
     long long ctx = n_ctx;
     if (ctx <= 0 && !gpu) ctx = 4096;
     const ModelNeed m = model_need(model, ctx, n_seq, kb, vb);
+    // the ubatch the scores are built for: -ub, else llama.cpp's 512 (never above -b)
+    const std::string ub = arg({"-ub", "--ubatch-size"}), b = arg({"-b", "--batch-size"});
+    long long n_ubatch = ub.empty() ? 512 : std::atoll(ub.c_str());
+    if (ub.empty() && !b.empty()) n_ubatch = std::min(n_ubatch, std::max(1LL, std::atoll(b.c_str())));
+    const uint64_t compute = compute_need(m, n_ubatch, flash_attn_off(arg({"-fa", "--flash-attn"}), m.arch));
     if (need.n_ctx == 0) { need.n_ctx = m.n_ctx; need.ctx_from_model = m.ctx_from_model && n_ctx <= 0; }
     auto gib = [](uint64_t b) { char s[32]; std::snprintf(s, sizeof s, "%.2f", double(b) / double(kGiB)); return std::string(s); };
     const std::string name = std::filesystem::path(model).filename().string();
@@ -422,12 +457,19 @@ inline Verdict judge(const Need& need, const sysinfo::Memory& mem, uint64_t rese
 // even that does not fit, the normal refusal names it. ctx == 0 means "leave the command line alone": an explicit --ctx-size, a CPU backend,
 // a box that does not report its memory, or a model whose own context is roomy or not above the floor.
 constexpr long long kDefaultCtxFloor = 4096;
+// engine#3905: a model whose own context is beyond kDefaultCtxHuge (Inkling-2-Mini: 1,048,576) is not given it by
+// default even when the estimate says it fits: without flash attention its compute buffer alone grows by ~150 GiB
+// per million tokens, and no one asked for that context. It is served at kDefaultCtxCeiling (or the largest roomy
+// context below it); --ctx-size still gives it any context, checked as usual.
+constexpr long long kDefaultCtxHuge = 262144;
+constexpr long long kDefaultCtxCeiling = 65536;
 
 struct CtxChoice {
     long long ctx = 0;                // the context to pass, 0 = none
     long long model_ctx = 0;          // the model's own
     uint64_t need_model = 0, need_ctx = 0;
     bool roomy = false;               // the chosen context keeps the program cache's room (false: the floor, which may not even fit)
+    bool capped = false;              // engine#3905: the model's own context is above kDefaultCtxHuge, so the default is capped
 };
 
 inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo::Memory& mem,
@@ -450,9 +492,11 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
     if (whole.parts.empty() || whole.n_ctx <= floor) return c;
     c.model_ctx = whole.n_ctx;
     c.need_model = whole.total;
-    if (judge(whole, mem).roomy) return c;
-    // the largest k*256 in [floor, model ctx) whose plan is roomy; the plan grows with the context
-    long long lo = (floor + 255) / 256, hi = (whole.n_ctx - 1) / 256, ctx = 0;
+    c.capped = whole.n_ctx > kDefaultCtxHuge;
+    if (!c.capped && judge(whole, mem).roomy) return c;
+    // the largest k*256 in [floor, model ctx) - or [floor, kDefaultCtxCeiling] for a huge one - whose plan is roomy;
+    // the plan grows with the context
+    long long lo = (floor + 255) / 256, hi = c.capped ? kDefaultCtxCeiling / 256 : (whole.n_ctx - 1) / 256, ctx = 0;
     while (lo <= hi) {
         const long long mid = lo + (hi - lo) / 2;
         if (judge(plan(mid * 256), mem).roomy) { ctx = mid * 256; lo = mid + 1; } else hi = mid - 1;
@@ -462,6 +506,25 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
     c.ctx = ctx;
     c.need_ctx = plan(ctx).total;
     return c;
+}
+
+// engine#3905: a backend that dies at load because llama.cpp could not allocate its buffers said only "backend 0
+// did not become ready". alloc_failure_line picks the child's own line for it out of its log; start_failure_message
+// is the one line serve prints then: memory, the context it ran at, and the flag to change.
+inline bool alloc_failure_line(const std::string& l) {
+    return l.find("failed to allocate") != std::string::npos || l.find("graph_reserve: failed") != std::string::npos ||
+           l.find("failed to create context") != std::string::npos || l.find("failed to initialize the context") != std::string::npos ||
+           l.find("out of memory") != std::string::npos || l.find("ErrorOutOfDeviceMemory") != std::string::npos;
+}
+// <the child's first allocation-failure line> <the -c the backend ran with, 0 = none> <i>
+inline std::string start_failure_message(const std::string& child_line, long long ctx, size_t backend) {
+    std::string why = child_line;
+    while (!why.empty() && (why.back() == '\n' || why.back() == '\r' || why.back() == ' ')) why.pop_back();
+    if (why.size() > 200) why = why.substr(0, 200) + "...";
+    const std::string at = ctx > 0 ? "at ctx " + std::to_string(ctx) : "at the model's own context (no -c)";
+    const long long smaller = ctx > 0 ? std::max(kDefaultCtxFloor, (ctx / 4) / 256 * 256) : 32768;
+    return "backend " + std::to_string(backend) + " did not become ready: out of memory loading the model " + at +
+           " (llama.cpp: " + why + "); try a smaller context, e.g. --ctx-size " + std::to_string(smaller) + " (engine#3905)";
 }
 
 }  // namespace onebit::admit

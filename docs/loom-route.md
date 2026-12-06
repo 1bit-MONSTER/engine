@@ -426,16 +426,34 @@ within 60 s, six of them default routes. Serve therefore enforces its own cancel
    it restarts, the route answers 503 with `Retry-After: 10`. A request queued behind the abandoned prompt gets a 502
    from the kill and can retry. Without the kill, it would have waited for the whole prefill. If the child does not
    become ready again, serve exits non-zero, the same as for a wedged backend, so Lemonade loads the model again.
-4. Serve never kills a request that started before the abandoned one. Such a request may be another client's
-   legitimate long prompt, which `loom-serve` serves ahead of it. Right before the kill, under the lock that starts
-   children, serve checks for such requests. If there are any, it waits until they end, then probes again with a new
-   deadline (it re-arms).
+4. Serve kills only when `loom-serve` can be shown to still be on the abandoned request X. Right before the kill, under
+   the lock that starts children, serve reads `loom-serve`'s own inventory: `GET /v1/requests` with header
+   `X-Loom-Model`, which hrx-loom 0.3.0 serves. It lists each held request with its phase and age. Serve finds X by
+   its arrival: it knows when X and every other request it sent (the probes included) started. It restarts only when X
+   is the one request `loom-serve` is serving. If X is queued, or another request is served beside it, serve looks
+   again every second. If X is gone, `loom-serve` has moved on and nothing restarts. A request that started before
+   X (another client's long prompt, served ahead of it) also holds the restart until it ends.
+   A request that started after X and is being served is therefore never killed. Only requests queued behind X are
+   cut off, as in step 3.
 
 `ONEBIT_LOOM_CANCEL_SECS=0` turns the restart off. A client that hangs up after the first byte is not covered: by then
-`loom-serve` writes each token and sees the closed connection. `tests/loom_cancel.sh` (ctest `loom_cancel`) proves
-the restart with a fake `loom-serve` that holds its one slot for 300 s. The next request is answered about 4 s after
-the hang-up. A slot that frees by itself is not restarted. Another client's long prompt that started first gets its
-answer and is never restarted. With the restart off, the slot stays taken.
+`loom-serve` writes each token and sees the closed connection.
+
+**Known limit.** Sometimes serve cannot tell whether `loom-serve` is still on X. The inventory may be missing (a
+`loom-serve` older than 0.3.0), unreadable, or longer than one page. Another request serve sent may have arrived
+within the same few milliseconds. In each case serve does not restart. It logs `cannot tell whether it is still on
+that request (...): not restarting it (engine#3875 known limit)`, and the slot then frees only when `loom-serve` reaches
+the end of the abandoned prefill. The same applies when a client hangs up after X is merely queued and `loom-serve`
+later serves X beside other work.
+
+`tests/loom_cancel.sh` (ctest `loom_cancel`) proves this with a fake `loom-serve` that holds its one slot for 300 s
+and lists what it holds:
+- the next request is answered about 4 s after the hang-up;
+- a slot that frees by itself is not restarted;
+- another client's long prompt that started first gets its answer;
+- a long prompt that started after the hang-up and is being served gets its answer;
+- without the inventory nothing restarts;
+- with the restart off, the slot stays taken.
 
 ## Requests and replies
 

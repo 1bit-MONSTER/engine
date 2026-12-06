@@ -22,7 +22,10 @@
 #     inside 60 s (the issue's bar), the old loom-serve pid is gone and serve says why it restarted it;
 #   - a slot that frees by itself (a 3 s prefill) is NOT restarted: the probe sees it free;
 #   - another client's request that was in flight before the hang-up (review of #3895) is never killed: the restart
-#     waits for it, then probes again;
+#     waits for it;
+#   - a request that started after the hang-up and is being served is never killed either: serve restarts loom-serve
+#     only when loom-serve's own inventory (GET /v1/requests) shows it is serving the given-up request and nothing else;
+#   - a loom-serve without that inventory is not restarted (the known limit), and serve says so;
 #   - the control: with ONEBIT_LOOM_CANCEL_SECS=0 the next request is still waiting 8 s later, so the restart above
 #     is what freed the slot.
 #
@@ -141,7 +144,7 @@ fi
 # --- review of #3895: another client's request, in flight BEFORE the hang-up, is never killed ------------------------
 # Client B sends a legitimate long prompt (a 12 s prefill) and waits; client A queues behind it and hangs up at 2 s.
 # On 8278e17d serve killed loom-serve 3 s later and B got a 502. Now the restart waits for B, then probes again: A's
-# short prompt is answered at once, so the slot is free and nothing restarts.
+# short prompt is answered at once, so loom-serve has moved on and nothing restarts.
 : >"$scratch/pids"
 export FAKE_LOOM_PREFILL_SECS=12
 if ONEBIT_LOOM_CANCEL_SECS=3 start "$scratch/other.log"; then
@@ -156,9 +159,46 @@ if ONEBIT_LOOM_CANCEL_SECS=3 start "$scratch/other.log"; then
     check "client B, which did not hang up, gets its answer ($(cat "$scratch/b.code"))" 'grep -q Paris "$scratch/b.out"'
     check "serve held the restart while B was in flight" \
         'grep -q "1 request(s) that started before it are still in flight: not restarting it" "$scratch/other.log"'
-    check "and, B done, found the slot free: loom-serve never restarted" \
-        '! grep -q "loom-serve restarted (pid" "$scratch/other.log" && grep -q "its slot is free" "$scratch/other.log" &&
+    check "and, B done, found loom-serve had moved on: it never restarted" \
+        '! grep -q "loom-serve restarted (pid" "$scratch/other.log" && grep -q "loom-serve moved on, nothing to restart" "$scratch/other.log" &&
          [ "$(wc -l <"$scratch/pids")" = 1 ]'
+    stop
+fi
+
+# --- review of #3895, round 2: a request that started AFTER the given-up one and is being served is never killed ------
+# B: a long prompt (12 s); X: "hi" at 0.5 s, queued behind B, hangs up at 2.5 s; C: a long prompt at 3 s. On 29fa0f68
+# serve re-armed once B ended and killed loom-serve while it served C (C 502). Now serve asks loom-serve what it holds
+# (GET /v1/requests): X queued or gone means no restart, whatever C is doing.
+: >"$scratch/pids"
+export FAKE_LOOM_PREFILL_SECS=12
+if ONEBIT_LOOM_CANCEL_SECS=3 start "$scratch/later.log"; then
+    long_req() { curl -s --max-time 90 -o "$scratch/$1.out" -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d "{\"model\": \"plain\", \"stream\": false, \"messages\": [{\"role\": \"user\", \"content\": \"$long\"}]}" >"$scratch/$1.code"; }
+    long_req b & bpid=$!
+    sleep 0.5
+    curl -s --max-time 2 -o /dev/null "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d '{"model": "plain", "stream": true, "messages": [{"role": "user", "content": "hi"}]}'
+    sleep 0.5
+    long_req c & cpid=$!
+    wait $bpid $cpid
+    sleep 1
+    check "B gets its answer ($(cat "$scratch/b.code"))" 'grep -q Paris "$scratch/b.out"'
+    check "C, which started after X and was being served, gets its answer ($(cat "$scratch/c.code"))" 'grep -q Paris "$scratch/c.out"'
+    check "loom-serve never restarted, and serve says why" \
+        '! grep -q "loom-serve restarted (pid" "$scratch/later.log" && [ "$(wc -l <"$scratch/pids")" = 1 ] &&
+         grep -qE "loom-serve moved on, nothing to restart|not restarting it" "$scratch/later.log"'
+    stop
+fi
+
+# --- a loom-serve without the inventory: serve cannot tell, so it does not restart (the known limit) --------------
+: >"$scratch/pids"
+export FAKE_LOOM_PREFILL_SECS=300
+if FAKE_LOOM_NO_INSPECT=1 ONEBIT_LOOM_CANCEL_SECS=3 start "$scratch/noinv.log"; then
+    abandon true
+    sleep 5
+    check "no /v1/requests: serve says it cannot tell and does not restart" \
+        'grep -q "cannot tell whether it is still on that request (loom-serve answers /v1/requests with 404): not restarting it" "$scratch/noinv.log" &&
+         ! grep -q "loom-serve restarted (pid" "$scratch/noinv.log"'
     stop
 fi
 
@@ -173,5 +213,5 @@ if ONEBIT_LOOM_CANCEL_SECS=0 start "$scratch/off.log"; then
     stop
 fi
 
-[ "$fail" = 0 ] && echo "loom_cancel: ok" || { echo "loom_cancel: FAIL"; for f in on free other off; do echo "--- $f.log"; tail -30 "$scratch/$f.log" 2>/dev/null; done; }
+[ "$fail" = 0 ] && echo "loom_cancel: ok" || { echo "loom_cancel: FAIL"; for f in on free other later noinv off; do echo "--- $f.log"; tail -30 "$scratch/$f.log" 2>/dev/null; done; }
 exit "$fail"

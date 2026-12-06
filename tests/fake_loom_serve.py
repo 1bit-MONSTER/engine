@@ -34,6 +34,9 @@
 #   characters is a "full-context prefill": it holds the one slot for N s and does not look at its connection meanwhile,
 #   which is what the 9 cards of #3875 did. Every chat request waits for the slot, so a request that comes in after an
 #   abandoned prefill waits for it, unless this process is killed. FAKE_LOOM_PIDS=FILE: each launch appends its pid.
+#   GET /v1/requests (header X-Loom-Model) lists the chat requests held, as loom-serve 0.3.0 does: id, phase "queued"
+#   while waiting for the slot, "active" while holding it, age_seconds since arrival (review of #3895).
+#   FAKE_LOOM_NO_INSPECT=1: /v1/requests is 404, as from a loom-serve without the inventory.
 import json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -54,6 +57,9 @@ FIELDS = {"model", "messages", "stream", "tools", "max_tokens", "max_completion_
           "preserve_thinking", "chat_template_kwargs", "media_io_kwargs"}
 WORDS = ["The", " capital", " of", " France", " is", " Paris", "."]
 SLOT = threading.Lock()   # one request at a time, as loom-serve with one slot
+HELD = {}                 # id -> [arrival (monotonic), phase]
+HELD_LOCK = threading.Lock()
+SERIAL = [0]
 PREFILL_SECS = float(os.environ.get("FAKE_LOOM_PREFILL_SECS", "0") or 0)
 PREFILL_MIN = int(os.environ.get("FAKE_LOOM_PREFILL_MIN", "4096"))
 if os.environ.get("FAKE_LOOM_PIDS"):
@@ -102,6 +108,16 @@ class H(BaseHTTPRequestHandler):
             if row["loom"]["registration"] == "failed":
                 row["loom"]["error"] = {"code": 3, "message": "program/llm.loom:1:1: PARSE/003: unexpected token"}
             self._json(200, {"object": "list", "data": [row] if model_id else [], "server": {}})
+        elif self.path == "/v1/requests" and not os.environ.get("FAKE_LOOM_NO_INSPECT"):
+            if self.headers.get("X-Loom-Model") != model_id:
+                self._err(400 if not self.headers.get("X-Loom-Model") else 404, "inspection requires X-Loom-Model and no body")
+                return
+            now = time.monotonic()
+            with HELD_LOCK:
+                data = [{"id": i, "phase": ph, "session": None, "age_seconds": now - at, "counters": {"requests": 1}}
+                        for i, (at, ph) in sorted(HELD.items())]
+            self._json(200, {"object": "list", "model": model_id, "incarnation": 1, "offset": 0, "held_requests": 0,
+                             "tokenizer_requests": 0, "identity": None, "data": data, "next_offset": None})
         elif self.path == "/v1/models":
             data = [{"object": "model", "id": model_id}] if model_id and registration() == "ready" else []
             self._json(200, {"object": "list", "data": data})
@@ -126,11 +142,21 @@ class H(BaseHTTPRequestHandler):
         if "stream_options" in req and not req.get("stream"):
             self._err(400, "stream_options requires streaming")
             return
-        with SLOT:
-            try:
-                self._answer(req)
-            except (BrokenPipeError, ConnectionResetError):
-                self.close_connection = True   # the client went away while the slot was busy
+        with HELD_LOCK:
+            SERIAL[0] += 1
+            rid = SERIAL[0]
+            HELD[rid] = [time.monotonic(), "queued"]
+        try:
+            with SLOT:
+                with HELD_LOCK:
+                    HELD[rid][1] = "active"
+                try:
+                    self._answer(req)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True   # the client went away while the slot was busy
+        finally:
+            with HELD_LOCK:
+                HELD.pop(rid, None)
 
     def _answer(self, req):
         if PREFILL_SECS > 0 and sum(len(str(m.get("content", ""))) for m in req.get("messages", [])) >= PREFILL_MIN:

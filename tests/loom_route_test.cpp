@@ -1136,6 +1136,39 @@ int main() {
               p["model"] == "Org/M-Loom" && p["max_tokens"] == 1 && p["stream"] == false && fields_ok);
     }
 
+    // review of #3895: restart only when loom-serve is shown to be on the given-up request X (GET /v1/requests)
+    {
+        auto page = [](const std::string& data, const char* next = "null") {
+            return json::parse("{\"object\":\"list\",\"data\":" + data + ",\"next_offset\":" + next + "}");
+        };
+        // X started 30.00 s ago; loom-serve stamped it 0.01 s later (age 29.99)
+        check("X the one active request: kill",
+              loom::loom_hold(page(R"([{"id":3,"phase":"active","age_seconds":29.99}])"), 30.0, {}).hold == loom::LoomHold::kOnIt);
+        check("X active with lemond's follow-up queued behind it (2 s later): still kill (the 4.2 s recovery)",
+              loom::loom_hold(page(R"([{"id":3,"phase":"active","age_seconds":29.99},{"id":4,"phase":"queued","age_seconds":27.9}])"),
+                              30.0, {27.95}).hold == loom::LoomHold::kOnIt);
+        check("X queued behind B: wait",
+              loom::loom_hold(page(R"([{"id":2,"phase":"active","age_seconds":31},{"id":3,"phase":"queued","age_seconds":29.99}])"),
+                              30.0, {31.0}).hold == loom::LoomHold::kWait);
+        check("X active beside C (concurrent rows): wait, C is not killed",
+              loom::loom_hold(page(R"([{"id":3,"phase":"active","age_seconds":29.99},{"id":5,"phase":"active","age_seconds":27.5}])"),
+                              30.0, {27.5}).hold == loom::LoomHold::kWait);
+        check("X gone, C active (the reviewer's later-served case): no kill",
+              loom::loom_hold(page(R"([{"id":5,"phase":"active","age_seconds":27.5}])"), 30.0, {27.5}).hold == loom::LoomHold::kGone);
+        check("nothing held: gone", loom::loom_hold(page("[]"), 30.0, {}).hold == loom::LoomHold::kGone);
+        check("a stamp 2 s after X's start is not X",
+              loom::loom_hold(page(R"([{"id":5,"phase":"active","age_seconds":28.0}])"), 30.0, {}).hold == loom::LoomHold::kGone);
+        check("another request serve sent at nearly the same moment: unknown, no kill",
+              loom::loom_hold(page(R"([{"id":3,"phase":"active","age_seconds":29.95}])"), 30.0, {29.96}).hold == loom::LoomHold::kUnknown);
+        check("the probe sent 0.4 s after X takes its own entry; X is still found",
+              loom::loom_hold(page(R"([{"id":3,"phase":"active","age_seconds":29.99},{"id":4,"phase":"queued","age_seconds":29.59}])"),
+                              30.0, {29.6}).hold == loom::LoomHold::kOnIt);
+        check("not a list (an old loom-serve, a 404 body): unknown",
+              loom::loom_hold(json::parse(R"({"error":{"message":"unknown service endpoint"}})"), 30.0, {}).hold == loom::LoomHold::kUnknown);
+        check("X not on a page that has more: unknown",
+              loom::loom_hold(page("[]", "64"), 30.0, {}).hold == loom::LoomHold::kUnknown);
+    }
+
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

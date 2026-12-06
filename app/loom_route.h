@@ -1133,4 +1133,24 @@ inline std::string default_loom_serve_path(const std::string& flag, const char* 
     return "loom-serve";
 }
 
+// engine#3875: loom-serve does not see a client that hung up until the prefill chunk or graph it is running
+// finishes, so an abandoned full-context prompt keeps the GPU slot for minutes (9 community cards, 6 of them default
+// routes, did not cancel within 60 s). Serve closes its own upstream connection, then gives loom-serve this many
+// seconds to show that its slot is free, by answering a one-token probe. Past that, serve kills the loom-serve child
+// and starts it again. ONEBIT_LOOM_CANCEL_SECS sets the deadline; 0 turns the restart off. The value must be a plain
+// number of seconds; anything else keeps the default.
+inline constexpr double kLoomCancelSecsDefault = 10.0;
+inline double loom_cancel_secs(const char* env) {
+    if (!env || !*env) return kLoomCancelSecsDefault;
+    char* end = nullptr;
+    const double v = std::strtod(env, &end);
+    if (end == env || *end != '\0' || !(v >= 0.0) || v > 3600.0) return kLoomCancelSecsDefault;
+    return v;
+}
+// The probe: the smallest request loom-serve answers (its strict field set; one token), for the card's model.
+inline nlohmann::json loom_cancel_probe(const std::string& loom_model) {
+    return {{"model", loom_model}, {"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
+            {"max_tokens", 1}, {"stream", false}};
+}
+
 }  // namespace onebit::loom

@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# engine#3875: when a client hangs up on a Loom request before its first byte, `1bit serve` frees loom-serve's slot
+# within ONEBIT_LOOM_CANCEL_SECS (default 10 s), by killing the loom-serve child and starting it again. The test needs
+# no GPU. tests/fake_loom_serve.py stands in for loom-serve, with FAKE_LOOM_PREFILL_SECS=300: a long prompt holds the
+# one slot for 300 s and does not look at its connection, as the 9 cards of #3875 did.
+#   - streamed and non-streamed: the client hangs up 2 s into a long prompt; the next request is answered well
+#     inside 60 s (the issue's bar), the old loom-serve pid is gone and serve says why it restarted it;
+#   - a slot that frees by itself (a 1 s prefill) is NOT restarted: the probe sees it free;
+#   - the control: with ONEBIT_LOOM_CANCEL_SECS=0 the next request is still waiting 8 s later, so the restart above
+#     is what freed the slot.
+#
+# usage: tests/loom_cancel.sh path/to/1bit
+set -uo pipefail
+
+bin=${1:?usage: loom_cancel.sh path/to/1bit}
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/serve_port.sh"
+scratch=$(mktemp -d)
+pid=
+cleanup() {
+    [ -n "$pid" ] && { kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }
+    # fake children of a killed serve die by PDEATHSIG; any left over are ours by pid, never by name
+    [ -s "$scratch/pids" ] && while read -r p; do kill -9 "$p" 2>/dev/null; done <"$scratch/pids"
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+python3 - "$scratch" <<'PY'
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = [s("general.architecture") + struct.pack("<I", 8) + s("llama")]
+open(sys.argv[1] + "/plain.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv)) + b"".join(kv))
+PY
+mkdir -p "$scratch/cards/q"
+echo '{"schema_version": 1, "model": {"id": "Org/Plain-Loom"}, "presets": {"chat": {"service": "chat"}}}' >"$scratch/cards/q/model.json"
+cat >"$scratch/routes.json" <<EOF
+{"routes": [{"id": "plain-by-name", "card": "q", "gate": "test", "preset": "chat", "match": {"model": ["plain"]}}]}
+EOF
+long=$(python3 -c 'print("word " * 2000)')   # 10000 characters: over FAKE_LOOM_PREFILL_MIN (4096)
+export FAKE_LOOM_PIDS="$scratch/pids"
+
+start() {  # <log>: serve in the background on port 0; sets pid and api
+    local log=$1
+    "$bin" serve --port 0 -m "$scratch/plain.gguf" --loom-routes "$scratch/routes.json" --loom-serve "$here/fake_loom_serve.py" \
+        --llama-server "$here/fake_backend.py" --loom-cards "$scratch/cards" >"$log" 2>&1 &
+    pid=$!
+    local port
+    port=$(serve_port_wait "$log" "$pid" 120) || { echo "FAIL serve never became ready"; cat "$log"; fail=1; return 1; }
+    api="http://127.0.0.1:$port"
+}
+stop() { [ -n "$pid" ] && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }; pid=; }
+abandon() {  # <stream true|false>: send the long prompt and hang up after 2 s
+    curl -s --max-time 2 -o /dev/null "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d "{\"model\": \"plain\", \"stream\": $1, \"messages\": [{\"role\": \"user\", \"content\": \"$long\"}]}"
+    true
+}
+# seconds from now until a short chat is answered, retrying a 502/503 as a client would; "none" past <limit> s
+next_answer() {
+    python3 - "$api" "$1" <<'PY'
+import json, sys, time, urllib.request, urllib.error
+api, limit = sys.argv[1], float(sys.argv[2])
+t0 = time.time()
+body = json.dumps({"model": "plain", "messages": [{"role": "user", "content": "hi"}]}).encode()
+while time.time() - t0 < limit:
+    try:
+        left = max(0.5, limit - (time.time() - t0))
+        req = urllib.request.Request(api + "/v1/chat/completions", body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=left) as r:
+            if "Paris" in r.read().decode():
+                print(f"{time.time() - t0:.1f}")
+                sys.exit(0)
+    except urllib.error.HTTPError as e:
+        if e.code not in (502, 503):
+            print(f"HTTP{e.code}")
+            sys.exit(0)
+    except Exception:
+        pass
+    time.sleep(0.5)
+print("none")
+PY
+}
+under() { [ "$1" != none ] && [ "${1#HTTP}" = "$1" ] && python3 -c "import sys; sys.exit(not float(sys.argv[1]) < float(sys.argv[2]))" "$1" "$2"; }
+
+# --- the restart: streamed, then non-streamed ------------------------------------------------------------------------
+export FAKE_LOOM_PREFILL_SECS=300
+if ONEBIT_LOOM_CANCEL_SECS=3 start "$scratch/on.log"; then
+    check "serve says the cancel deadline it runs with" 'grep -q "gets 3 s to free loom-serve.s slot" "$scratch/on.log"'
+    first=$(head -1 "$scratch/pids")
+    abandon true
+    t=$(next_answer 60)
+    check "streamed: after the client hangs up mid-prefill, the next request is answered in under 60 s (${t} s)" 'under "$t" 60'
+    check "serve says it killed loom-serve and why" \
+        'grep -q "loom route: the client hung up before the first byte; loom-serve (pid $first) has not freed its slot" "$scratch/on.log"'
+    check "and that it is back (pid $first -> new)" 'grep -q "loom-serve restarted (pid $first -> [0-9]*)" "$scratch/on.log"'
+    check "the old loom-serve is gone" '! kill -0 "$first" 2>/dev/null'
+    check "/health is 200 after the restart" '[ "$(curl -s -o /dev/null -w "%{http_code}" "$api/health")" = 200 ]'
+    second=$(sed -n 2p "$scratch/pids")
+    abandon false
+    t=$(next_answer 60)
+    check "non-streamed: the same, in under 60 s (${t} s)" 'under "$t" 60'
+    check "serve says the client hung up before the reply, and restarted pid $second" \
+        'grep -q "the client hung up before the reply; loom-serve (pid $second) has not freed" "$scratch/on.log" &&
+         grep -q "loom-serve restarted (pid $second -> [0-9]*)" "$scratch/on.log"'
+    check "serve is still the same process" 'kill -0 "$pid" 2>/dev/null'
+    stop
+fi
+
+# --- a slot that frees by itself is left alone -----------------------------------------------------------------------
+: >"$scratch/pids"
+export FAKE_LOOM_PREFILL_SECS=3
+if ONEBIT_LOOM_CANCEL_SECS=8 start "$scratch/free.log"; then
+    abandon true
+    t=$(next_answer 30)
+    check "a 3 s prefill: the next request is answered (${t} s)" 'under "$t" 30'
+    sleep 1
+    check "serve saw the slot free and did not restart loom-serve" \
+        'grep -q "took the next request .* later: its slot is free" "$scratch/free.log" && ! grep -q "loom-serve restarted (pid" "$scratch/free.log" &&
+         [ "$(wc -l <"$scratch/pids")" = 1 ]'
+    stop
+fi
+
+# --- the control: restart off, the slot stays taken ------------------------------------------------------------------
+: >"$scratch/pids"
+export FAKE_LOOM_PREFILL_SECS=300
+if ONEBIT_LOOM_CANCEL_SECS=0 start "$scratch/off.log"; then
+    abandon true
+    t=$(next_answer 8)
+    check "the control (ONEBIT_LOOM_CANCEL_SECS=0): the next request is still waiting 8 s later ($t)" '[ "$t" = none ]'
+    check "and serve does not announce the restart" '! grep -q "gets .* s to free" "$scratch/off.log"'
+    stop
+fi
+
+[ "$fail" = 0 ] && echo "loom_cancel: ok" || { echo "loom_cancel: FAIL"; for f in on free off; do echo "--- $f.log"; tail -30 "$scratch/$f.log" 2>/dev/null; done; }
+exit "$fail"

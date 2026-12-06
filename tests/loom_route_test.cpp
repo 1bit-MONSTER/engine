@@ -1120,6 +1120,22 @@ int main() {
         fs::remove_all(dir);
     }
 
+    // engine#3875: the cancel deadline after a client hangs up, and the probe that tells a free slot from a busy one
+    check("no ONEBIT_LOOM_CANCEL_SECS: the 10 s default", loom::loom_cancel_secs(nullptr) == 10.0 && loom::loom_cancel_secs("") == 10.0);
+    check("a plain number is the deadline; 0 turns the restart off",
+          loom::loom_cancel_secs("2.5") == 2.5 && loom::loom_cancel_secs("0") == 0.0);
+    check("junk, a negative, a unit suffix or over an hour keeps the default",
+          loom::loom_cancel_secs("x") == 10.0 && loom::loom_cancel_secs("-1") == 10.0 &&
+              loom::loom_cancel_secs("5s") == 10.0 && loom::loom_cancel_secs("7200") == 10.0);
+    {
+        const json p = loom::loom_cancel_probe("Org/M-Loom");
+        bool fields_ok = true;
+        for (const auto& [k, v] : p.items())
+            fields_ok = fields_ok && (k == "model" || k == "messages" || k == "max_tokens" || k == "stream");
+        check("the probe names the card's model, asks one token, not streamed, and only loom-serve's own fields",
+              p["model"] == "Org/M-Loom" && p["max_tokens"] == 1 && p["stream"] == false && fields_ok);
+    }
+
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

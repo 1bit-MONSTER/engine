@@ -412,6 +412,26 @@ so serve reads `GET /v1/status` and waits for the card's registration to be `rea
 `failed` (the server keeps running) ends serve at once with `loom-serve`'s message. Once ready, serve's
 `/health` probes `loom-serve`'s `/readyz`.
 
+### A request the client gives up on (engine#3875)
+
+`loom-serve` notices that a client has hung up only when the prefill chunk or graph it is running ends. On a
+full-context prompt that can take minutes, and the GPU slot stays busy for nobody. Nine community cards did not cancel
+within 60 s, six of them default routes. Serve therefore enforces its own cancel:
+
+1. A Loom request can be given up before `loom-serve` sends its first byte. The client hangs up, or serve's own 60 s
+   first-byte bound on a stream runs out. Serve sees this within 100 ms and closes its connection to `loom-serve`.
+2. Serve then sends `loom-serve` a one-token probe (`max_tokens` 1). An answer within `ONEBIT_LOOM_CANCEL_SECS`
+   (default 10 s), counted from the moment the request was given up, means the slot is free, and serve logs that.
+3. With no answer by then, serve kills the `loom-serve` child (SIGKILL) and starts it again on the same port. While
+   it restarts, the route answers 503 with `Retry-After: 10`. A request queued behind the abandoned prompt gets a 502
+   from the kill and can retry. Without the kill, it would have waited for the whole prefill. If the child does not
+   become ready again, serve exits non-zero, the same as for a wedged backend, so Lemonade loads the model again.
+
+`ONEBIT_LOOM_CANCEL_SECS=0` turns the restart off. A client that hangs up after the first byte is not covered: by then
+`loom-serve` writes each token and sees the closed connection. `tests/loom_cancel.sh` (ctest `loom_cancel`) proves
+the restart with a fake `loom-serve` that holds its one slot for 300 s. The next request is answered about 4 s after
+the hang-up. A slot that frees by itself is not restarted, and with the restart off the slot stays taken.
+
 ## Requests and replies
 
 `loom-serve` serves `POST /v1/chat/completions`. hrx-loom 0.1.0 rejects any field outside its set

@@ -30,6 +30,10 @@
 #   - the body of the last chat request is written to $FAKE_LOOM_LAST, so a test can read what serve sent.
 # FAKE_LOOM_IMPOSTOR: a detached process answers the port instead (tests/fake_backend.py's impostor).
 # FAKE_LOOM_PORT_TAKEN_ONCE=MARKER: the first launch fails the way loom-serve does when its port is taken.
+# FAKE_LOOM_PREFILL_SECS=N (engine#3875): a chat request whose messages carry >= FAKE_LOOM_PREFILL_MIN (default 4096)
+#   characters is a "full-context prefill": it holds the one slot for N s and does not look at its connection meanwhile,
+#   which is what the 9 cards of #3875 did. Every chat request waits for the slot, so a request that comes in after an
+#   abandoned prefill waits for it, unless this process is killed. FAKE_LOOM_PIDS=FILE: each launch appends its pid.
 import json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -49,6 +53,12 @@ FIELDS = {"model", "messages", "stream", "tools", "max_tokens", "max_completion_
           "store", "tool_choice", "enable_thinking", "model_options", "top_p", "top_k", "seed", "reasoning_effort",
           "preserve_thinking", "chat_template_kwargs", "media_io_kwargs"}
 WORDS = ["The", " capital", " of", " France", " is", " Paris", "."]
+SLOT = threading.Lock()   # one request at a time, as loom-serve with one slot
+PREFILL_SECS = float(os.environ.get("FAKE_LOOM_PREFILL_SECS", "0") or 0)
+PREFILL_MIN = int(os.environ.get("FAKE_LOOM_PREFILL_MIN", "4096"))
+if os.environ.get("FAKE_LOOM_PIDS"):
+    with open(os.environ["FAKE_LOOM_PIDS"], "a") as f:
+        f.write(f"{os.getpid()}\n")
 
 
 def registration():
@@ -116,6 +126,15 @@ class H(BaseHTTPRequestHandler):
         if "stream_options" in req and not req.get("stream"):
             self._err(400, "stream_options requires streaming")
             return
+        with SLOT:
+            try:
+                self._answer(req)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True   # the client went away while the slot was busy
+
+    def _answer(self, req):
+        if PREFILL_SECS > 0 and sum(len(str(m.get("content", ""))) for m in req.get("messages", [])) >= PREFILL_MIN:
+            time.sleep(PREFILL_SECS)   # the prefill: it does not see a client that hung up until it ends
         usage = {"prompt_tokens": 12, "completion_tokens": len(WORDS) + 1, "total_tokens": 12 + len(WORDS) + 1,
                  "prompt_tokens_details": {"cached_tokens": 2}}
         if not req.get("stream"):

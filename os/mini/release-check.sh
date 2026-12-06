@@ -903,6 +903,57 @@ cve_floor_token() {
 }
 
 # Pure, so --self-test drives it: <cve> <kernel release> <source verdict: yes|no|absent>
+# engine#3831: AMD's CPU and platform fixes for the Ryzen AI Max 300 (AMD-SB-4018, -7073, -7055, -7033) reach a box only
+# through the board's BIOS: 1bit OS loads no CPU microcode of its own. AMD names StrixHalo PI-FP11 1.0.0.2d as the
+# fixed level for the newest of them (docs/security-mitigations.md). The firmware states its PI in SMBIOS type 40 as
+# "AGESA!V9 StrixHaloPI-FP11 1.0.0.2e" (strixhalo, BIOS 1.10) or "AGESA!V9 ComboAm5PI 1.3.0.1d" (an AM5 desktop).
+# This is an INFO line, not a row: the release check does not fail a box on its BIOS. It says where the box stands.
+BIOS_PI_MIN=1.0.0.2d
+pi_version_ge() {  # <a> <b> -> status 0 when PI version a >= b ("1.0.0.2e" >= "1.0.0.2d"; a field is digits then letters)
+    awk -v a="${1:-}" -v b="${2:-}" 'function key(v,   n, f, i, k, num, let) {
+            n = split(v, f, "."); k = ""
+            for (i = 1; i <= 6; i++) {
+                num = (i <= n) ? f[i] : "0"; let = num
+                sub(/[^0-9].*$/, "", num); sub(/^[0-9]*/, "", let)
+                k = k sprintf("%09d%-4s|", num + 0, let)
+            }
+            return k
+        }
+        BEGIN { if (a !~ /^[0-9]+(\.[0-9]+[a-z]*)*$/ || b !~ /^[0-9]+(\.[0-9]+[a-z]*)*$/) exit 2; exit !(key(a) >= key(b)) }'
+}
+bios_pi_note() {  # <bios "vendor version (date)"> <SMBIOS type 40 AGESA string, or ""> -> the line after "info  bios-pi : "
+    _bb=${1:-unknown BIOS}; _ba=${2:-}
+    _bpi=${_ba#AGESA!V9 }; _bpi=${_bpi#AGESA!}
+    case "$_bpi" in
+        "") printf 'BIOS %s; the firmware does not state its AGESA/PI (SMBIOS type 40), so the PI level is unknown: AMD'"'"'s fixes need StrixHalo PI-FP11 %s or later from the board vendor (engine#3831)' "$_bb" "$BIOS_PI_MIN" ;;
+        StrixHaloPI-FP11\ *)
+            _bv=${_bpi#StrixHaloPI-FP11 }
+            if pi_version_ge "$_bv" "$BIOS_PI_MIN"; then
+                printf 'BIOS %s; StrixHalo PI-FP11 %s: at or above %s, the level AMD names for AMD-SB-4018/-7073 (docs/security-mitigations.md)' "$_bb" "$_bv" "$BIOS_PI_MIN"
+            elif [ $? = 1 ]; then
+                printf 'BIOS %s; StrixHalo PI-FP11 %s: BELOW %s, the level AMD names for AMD-SB-4018/-7073: update the BIOS from the board vendor (docs/security-mitigations.md)' "$_bb" "$_bv" "$BIOS_PI_MIN"
+            else
+                printf 'BIOS %s; StrixHalo PI-FP11 "%s" is not a version this check can read: compare it with %s by hand (engine#3831)' "$_bb" "$_bv" "$BIOS_PI_MIN"
+            fi ;;
+        *) printf 'BIOS %s; AGESA %s: not a Strix Halo PI, so the %s minimum (StrixHalo PI-FP11) does not apply; not judged' "$_bb" "$_bpi" "$BIOS_PI_MIN" ;;
+    esac
+}
+bios_agesa_string() {  # -> the SMBIOS type 40 AGESA string, from dmidecode or else the kernel's DMI entries (root), or ""
+    _bs=
+    if command -v "${BIOS_DMIDECODE:-dmidecode}" > /dev/null 2>&1; then
+        _bs=$("${BIOS_DMIDECODE:-dmidecode}" -t 40 2> /dev/null | sed -n 's/^[[:space:]]*String: \(AGESA!.*\)$/\1/p' | head -1)
+    fi
+    if [ -z "$_bs" ]; then
+        # 1bit OS ships no dmidecode: the same strings, NUL-separated, in /sys/firmware/dmi/entries/40-*/raw (root only)
+        for _bf in "${BIOS_DMI_DIR:-/sys/firmware/dmi/entries}"/40-*/raw; do
+            [ -r "$_bf" ] || continue
+            _bs=$(tr '\000' '\n' < "$_bf" 2> /dev/null | LC_ALL=C grep -ao 'AGESA![ -~]*' | head -1)
+            [ -n "$_bs" ] && break
+        done
+    fi
+    printf '%s' "$_bs"
+}
+
 kernel_cve_verdict() {
     _cve=${1:-} _v=${2:-} _src=${3-absent}    # ${3-default}, not ${3:-default}: an EMPTY verdict is unknown, not absent
     _row=$(kernel_cve_row "$_cve") || { printf 'FAIL %s is not in the pinned CVE table, so whether this kernel carries its fix is unknown' "${_cve:-no CVE}"; return 0; }
@@ -2877,6 +2928,31 @@ next')
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.4-rc absent)"
     check FAIL "$(kernel_cve_verdict CVE-2026-98432 7.4.0-rc-1bit absent)"
     check PASS "$(kernel_cve_verdict CVE-2026-98432 7.4-rc4 absent)"   # the control for the four above
+    # engine#3831: the BIOS PI note, on the SMBIOS type 40 strings of real boards (strixhalo BIOS 1.10, an AM5 desktop)
+    _bios='American Megatrends International, LLC. 1.10 (11/04/2026)'
+    check 'BIOS American Megatrends International, LLC. 1.10 (11/04/2026); StrixHalo PI-FP11 1.0.0.2e: at or above 1.0.0.2d' \
+        "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.0.2e')"
+    check "BIOS $_bios; StrixHalo PI-FP11 1.0.0.2d: at or above" "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.0.2d')"
+    check "BIOS $_bios; StrixHalo PI-FP11 1.0.0.2a: BELOW 1.0.0.2d" "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.0.2a')"
+    check "BIOS $_bios; StrixHalo PI-FP11 1.0.0.1: BELOW 1.0.0.2d" "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.0.1')"
+    check "BIOS $_bios; StrixHalo PI-FP11 1.0.1.0: at or above" "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.1.0')"
+    check "BIOS $_bios; StrixHalo PI-FP11 1.0.0.10: at or above" "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.0.10')"
+    check "BIOS $_bios; StrixHalo PI-FP11 \"1.0.0.x2\" is not a version" "$(bios_pi_note "$_bios" 'AGESA!V9 StrixHaloPI-FP11 1.0.0.x2')"
+    check 'BIOS American Megatrends Inc. 1805 (09/18/2026); AGESA ComboAm5PI 1.3.0.1d: not a Strix Halo PI' \
+        "$(bios_pi_note 'American Megatrends Inc. 1805 (09/18/2026)' 'AGESA!V9 ComboAm5PI 1.3.0.1d')"
+    check "BIOS $_bios; the firmware does not state its AGESA/PI" "$(bios_pi_note "$_bios" '')"
+    check 'BIOS unknown BIOS; the firmware does not state' "$(bios_pi_note '' '')"
+    # the string as the kernel's DMI entry holds it (strixhalo's 40-0/raw, byte for byte), without dmidecode; and the
+    # same string from dmidecode's own output (a stub that prints strixhalo's type 40 record)
+    _bdmi=$(mktemp -d); mkdir -p "$_bdmi/40-0"
+    printf '(\016+\000\001\011\000\000\005\001\000\000\000\000AGESA!V9 StrixHaloPI-FP11 1.0.0.2e\000\000' > "$_bdmi/40-0/raw"
+    check 'AGESA!V9 StrixHaloPI-FP11 1.0.0.2e' "$(BIOS_DMIDECODE=/nonexistent BIOS_DMI_DIR=$_bdmi bios_agesa_string)"
+    printf '#!/bin/sh\nprintf "Handle 0x002B, DMI type 40, 14 bytes\\nAdditional Information 1\\n\\tReferenced Handle: 0x0000\\n\\tString: AGESA!V9 StrixHaloPI-FP11 1.0.0.2e\\n\\tValue: 0x00000000\\n"\n' > "$_bdmi/dmidecode"
+    chmod +x "$_bdmi/dmidecode"
+    check 'AGESA!V9 StrixHaloPI-FP11 1.0.0.2e' "$(BIOS_DMIDECODE=$_bdmi/dmidecode BIOS_DMI_DIR=/nonexistent bios_agesa_string)"
+    check 'BIOS unknown BIOS; the firmware does not state' \
+        "$(bios_pi_note '' "$(BIOS_DMIDECODE=/nonexistent BIOS_DMI_DIR=/nonexistent bios_agesa_string)")"
+    rm -rf "$_bdmi"
     # A self-test is not a check run: without this the EXIT trap above appended "RESULT: FAIL (this check died
     # before its footer)" to every green self-test, which reads exactly like the death the trap exists to report.
     RC_FOOTER=1
@@ -4912,6 +4988,9 @@ kernel_cve_row_check CVE-2026-97422
 kernel_cve_row_check CVE-2026-99867
 kernel_cve_row_check CVE-2026-99869
 kernel_cve_row_check CVE-2026-99591
+# engine#3831: the firmware side of the AMD rows. INFO, not a row (see bios_pi_note).
+_bios_id=$(cd /sys/class/dmi/id 2> /dev/null && printf '%s %s (%s)' "$(cat bios_vendor 2> /dev/null)" "$(cat bios_version 2> /dev/null)" "$(cat bios_date 2> /dev/null)")
+say "info  bios-pi : $(bios_pi_note "$_bios_id" "$(bios_agesa_string)")"
 say ""
 # The back-off leaves a trace: a run that only passed because the partition freed in time must say so, or the next
 # person reads a clean transcript and believes nothing was ever refused.

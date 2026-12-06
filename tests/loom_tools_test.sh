@@ -41,15 +41,22 @@ def wheel(file, files):
     for n, body in files.items():
         z.writestr(n, body)
     z.close()
-fetch = '''import json, os, sys
+fetch = '''import json, os, subprocess, sys
 def main():
     a = sys.argv[1:]
+    # a transfer worker started the way hrx-loom's fetch_transfer.py starts one: [sys.executable, "-m", ...] with this
+    # environment plus PYTHONPATH = this sys.path. It imports a module from loom/python (bytecode would be written)
+    child = {}
+    if os.environ.get("FAKE_FETCH_CHILD", "1") == "1":
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+        child = json.loads(subprocess.run([sys.executable, "-m", "loom.model.child"], env=env, check=True,
+                                          capture_output=True, text=True).stdout)
     out = next(x.split("=", 1)[1] for x in a if x.startswith("--output="))
     os.makedirs(out, exist_ok=True)
     f = sys.flags
     json.dump({"argv": a, "path0": sys.path[0], "isolated": f.isolated, "no_site": f.no_site,
                "no_bytecode": f.dont_write_bytecode, "site": "site" in sys.modules,
-               "poison": [m for m in ("usercustomize", "sitecustomize", "poisonmod") if m in sys.modules]},
+               "poison": [m for m in ("usercustomize", "sitecustomize", "poisonmod") if m in sys.modules], "child": child},
               open(os.path.join(out, "model.json"), "w"))
     return int(os.environ.get("FAKE_FETCH_RC", "0"))
 '''
@@ -60,7 +67,11 @@ wheel("hrx_loom-9.9.9-py3-none-manylinux_2_39_x86_64.whl", {
     "hrx_loom-9.9.9.dist-info/METADATA": "Metadata-Version: 2.1\nName: hrx-loom\nVersion: 9.9.9\n",
     "hrx_loom-9.9.9.dist-info/licenses/LICENSE": "Apache-2.0 WITH LLVM-exception\n",
     "loom/__init__.py": "", "loom/model/__init__.py": "", "loom/model/fetch_hf.py": "",
-    "loom/model/fetch_main.py": fetch})
+    "loom/model/fetch_main.py": fetch,
+    "loom/model/childdep.py": "X = 1\n",
+    "loom/model/child.py": "import json, site, sys\nimport loom.model.childdep\n"
+        "print(json.dumps({'no_bytecode': sys.flags.dont_write_bytecode, 'user_site': bool(site.ENABLE_USER_SITE),"
+        " 'poison': [m for m in ('usercustomize', 'poisonmod') if m in sys.modules]}))\n"})
 wheel("huggingface_hub-1.0.0-py3-none-any.whl", {
     "huggingface_hub/__init__.py": "", "huggingface_hub-1.0.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: huggingface_hub\nVersion: 1.0.0\n",
     "huggingface_hub-1.0.0.dist-info/licenses/LICENSE": "Apache-2.0\n"})
@@ -119,11 +130,13 @@ m = json.load(open(sys.argv[1]))
 ok = (m["argv"] == ["huggingface:own/Card-loom:chat@abc", m["argv"][1], m["argv"][2], "--materialize=auto", "--no-input", "--quiet"]
       and m["argv"][1].startswith("--output=") and m["argv"][2].startswith("--origin=checkpoint=")
       and os.path.realpath(m["path0"]) == os.path.realpath(sys.argv[2]))
-iso = m["isolated"] == 1 and m["no_site"] == 1 and m["no_bytecode"] == 1 and not m["site"] and not m["poison"]
-print(f"     flags: isolated={m['isolated']} no_site={m['no_site']} dont_write_bytecode={m['no_bytecode']} site={m['site']} poison={m['poison']}")
+c = m["child"]
+iso = (m["isolated"] == 1 and m["no_site"] == 1 and m["no_bytecode"] == 1 and not m["site"] and not m["poison"]
+       and c.get("no_bytecode") == 1 and c.get("user_site") is False and c.get("poison") == [])
+print(f"     flags: isolated={m['isolated']} no_site={m['no_site']} dont_write_bytecode={m['no_bytecode']} site={m['site']} poison={m['poison']}; transfer child: {c}")
 sys.exit(0 if ok and iso else 1)
 PY
-check $? "it got serve's argv unchanged and ran isolated (-I -S -B): loom from loom/python/, no site, no planted module"
+check $? "it got serve's argv unchanged and ran isolated (-I -S -B), and so did its transfer child (no bytecode, no user site, no planted module)"
 [ -z "$(ls "$t"/marker-* 2> /dev/null)" ]; check $? "no planted usercustomize / sitecustomize / .pth module ran"
 [ -z "$(find "$L" \( -name '*.pyc' -o -name __pycache__ \) -print -quit)" ]
 check $? "no bytecode written into loom/ by staging, --version or a fetch"

@@ -144,6 +144,13 @@ if [ -z "$py" ]; then
     done
 fi
 [ -n "$py" ] || { echo "loom-fetch: needs python3 (>= 3.12) on this machine (or ONEBIT_LOOM_PYTHON)" >&2; exit 127; }
+# -I -S -B cover this interpreter only. hrx-loom's transfer workers (loom/model/fetch_transfer.py) are children
+# started as [sys.executable, "-m", ...] with this environment plus its own PYTHONPATH (this sys.path), so the
+# environment must say the same: no bytecode, no user site, and none of the caller's interpreter settings
+# (engine#3906 review: one fetch without these wrote 189 .pyc into loom/ and ran a planted usercustomize).
+unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE PYTHONINSPECT
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE PYTHONNOUSERSITE
 exec "$py" -I -S -B -c '
 import sys
 if sys.version_info < (3, 12):

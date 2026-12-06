@@ -214,6 +214,10 @@ menuentry "1bit OS - install to a disk (1bit.installer=1)" {
     linux /1bit/vmlinuz $setcmd pfix=copy,nox console=ttyS0,115200 console=tty0 1bit.installer=1
     initrd /1bit/initrd.gz
 }
+menuentry "1bit OS - update the installed 1bit OS on this machine (keeps your data) (1bit.updater=1)" {
+    linux /1bit/vmlinuz $setcmd pfix=copy,nox console=ttyS0,115200 console=tty0 1bit.updater=1
+    initrd /1bit/initrd.gz
+}
 menuentry "1bit OS - serial root shell (1bit.serial=1)" {
     linux /1bit/vmlinuz $headless 1bit.serial=1
     initrd /1bit/initrd.gz
@@ -239,6 +243,10 @@ grep -q 'nvme.quirks=1e49:1081:dmapool_align_512' "$esp/EFI/BOOT/grub.cfg" || {
     echo "$prog: REFUSED: no nvme.quirks=1e49:1081:dmapool_align_512 in grub.cfg (the shipped YMTC PC41Q faults without it, engine#3088)" >&2; exit 1; }
 grep -q 'menuentry "1bit OS - install to a disk (1bit.installer=1)"' "$esp/EFI/BOOT/grub.cfg" || {
     echo "$prog: REFUSED: grub.cfg has no install-to-a-disk entry" >&2; exit 1; }
+# engine#3909 (owner, v2026.50 hardware run): the stick updates an existing install in place from its menu
+grep -q 'menuentry "1bit OS - update the installed 1bit OS on this machine (keeps your data) (1bit.updater=1)"' "$esp/EFI/BOOT/grub.cfg" &&
+    grep -q '^ *linux .* 1bit.updater=1$' "$esp/EFI/BOOT/grub.cfg" || {
+    echo "$prog: REFUSED: grub.cfg has no 'update the installed 1bit OS' entry (1bit.updater=1, engine#3909)" >&2; exit 1; }
 grep -q 'set default=0' "$esp/EFI/BOOT/grub.cfg" || {
     echo "$prog: REFUSED: the headless entry is no longer the default" >&2; exit 1; }
 # The screen has to be /dev/console: the last console= on the line wins, and every entry must put tty0 last or
@@ -249,7 +257,7 @@ m=$(grep -c '^ *linux ' "$esp/EFI/BOOT/grub.cfg")
 [ "$n" = "$m" ] || {
     echo "$prog: REFUSED: $n of $m grub entries put tty0 last (the screen would stay blank while the SFS copy runs)" >&2
     exit 1; }
-echo "   menu: headless (default), desktop, install to a disk, serial shell; ttm/amdgpu parameters on all," \
+echo "   menu: headless (default), desktop, install to a disk, update the installed system, serial shell; ttm/amdgpu parameters on all," \
      "console=ttyS0,115200 console=tty0 on all $m (the screen is /dev/console)"
 MTOOLS_SKIP_CHECK=1 mcopy -s -i "$work/efi.part" "$esp"/* ::/ || {
     echo "$prog: copying the ESP tree into the FAT failed" >&2; exit 1; }

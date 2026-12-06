@@ -1,0 +1,158 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# 1bit-stick-update [--yes] [--force] [--no-reboot]   update the installed 1bit OS on this machine from this release stick
+# 1bit-stick-update --find                           the installed 1BIT-DATA partition it would update (exit 2: none/several)
+# 1bit-stick-update --plan                           every check and the plan, nothing written
+#
+# engine#3909 (owner, v2026.50 hardware run): the release stick's boot menu had no way to update an install in place;
+# a person with 1bit OS on the machine's disk could only reinstall it, which replaces the disk and its data. The
+# "update the installed 1bit OS on this machine (keeps your data)" entry (1bit.updater=1) and the console installer's
+# "update the existing install" choice both run this.
+#
+# It does not write anything itself. It finds the ONE installed system - a 1BIT-DATA partition that carries .installed,
+# on a disk other than the one this stick booted from - and hands the stick's own release set (/data/1bit, the set this
+# boot came from, with its SHA256SUMS) to `1bit-update --target-data`, the same code an installed machine updates itself
+# with: the same hash verification (and the release signature when the set carries one), the same refusals, the
+# save-layer link, the new release's boot parameters, and GRUB's `set default` switched to the written slot, so the
+# slot that was running stays as the rollback (`1bit-update --rollback` on the installed system). Then it points the
+# firmware's BootNext at that disk's "1bit OS" entry and reboots, so the machine comes up on the updated install even
+# with the stick still plugged in; when no such entry is found it says to remove the stick and does not reboot.
+#
+# Refused, with nothing written: no installed system on another disk, more than one, an install whose GRUB default is
+# not one of its two 1bit slots, a target slot holding a save layer of its own, a set that does not verify, and a
+# release older than the installed one (unless --force). The stick's own data partition is never a target.
+#
+# Exit: 0 updated (and rebooting, unless --no-reboot), 1 usage/cancelled, 2 refused (nothing written), 3 the update failed.
+set -u
+
+UPDATE=${ONEBIT_UPDATE_BIN:-/usr/local/bin/1bit-update}
+SET=${ONEBIT_STICK_SET:-/data/1bit}
+say() { printf '%s\n' "$*"; }
+die() { say "1bit-stick-update: REFUSED: $*" >&2; exit 2; }
+
+yes= force= reboot=1 mode=update
+while [ $# -gt 0 ]; do
+    case $1 in
+        --yes) yes=1 ;;
+        --force) force=1 ;;
+        --no-reboot) reboot= ;;
+        --find) mode=find ;;
+        --plan) mode=plan ;;
+        -h|--help) sed -n '/^# 1bit-stick-update /,/^# Exit:/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) say "unknown argument '$1'" >&2; exit 1 ;;
+    esac
+    shift
+done
+[ "$(id -u)" = 0 ] || die "run as root (it mounts the installed disk and writes its other slot)"
+# one updater at a time: the entry can start one on tty1 and one on the serial port, and two writers of one slot would
+# interleave their copies. mkdir is atomic; the lock goes with the process (a stale one names its PID).
+LOCK=${TMPDIR:-/tmp}/1bit-stick-update.lock
+if ! mkdir "$LOCK" 2> /dev/null; then
+    op=$(cat "$LOCK/pid" 2> /dev/null)
+    if [ -n "$op" ] && kill -0 "$op" 2> /dev/null; then
+        die "another 1bit-stick-update (PID $op) is running on another console: finish it there"
+    fi
+    rm -rf "$LOCK"; mkdir "$LOCK" 2> /dev/null || die "cannot take the lock $LOCK"
+fi
+echo $$ > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
+
+# the disk this system booted from: the partition behind /data (or Puppy's dev_save), as 1bit-console-install reads it
+own_part=$(awk '$2 == "/initrd/mnt/dev_save" || $2 == "/data" { print $1; exit }' /proc/mounts 2> /dev/null)
+[ -n "$own_part" ] || die "cannot tell which disk this system booted from, so the stick cannot be kept out of the update"
+own_disk=$(lsblk -no PKNAME "$own_part" 2> /dev/null | head -1)
+[ -n "$own_disk" ] || die "cannot resolve the disk behind $own_part"
+[ -e /data/.installed ] && die "this system is itself an installed 1bit OS, not a release stick: update it with 1bit-update"
+
+# find_installs: one line per 1BIT-DATA partition with .installed on a disk other than the boot disk
+find_installs() {
+    for p in $(blkid -t LABEL=1BIT-DATA -o device 2> /dev/null); do
+        d=$(lsblk -no PKNAME "$p" 2> /dev/null | head -1)
+        [ -n "$d" ] && [ "$d" != "$own_disk" ] || continue
+        if grep -q "^$p " /proc/mounts 2> /dev/null; then
+            m=$(awk -v p="$p" '$1 == p { print $2; exit }' /proc/mounts)
+            [ -e "$m/.installed" ] && echo "$p"
+            continue
+        fi
+        t=$(mktemp -d "${TMPDIR:-/tmp}/1bit-stick-find.XXXXXX") || continue
+        if mount -t ext4 -o ro "$p" "$t" 2> /dev/null; then
+            [ -e "$t/.installed" ] && echo "$p"
+            umount "$t" 2> /dev/null
+        fi
+        rmdir "$t" 2> /dev/null
+    done
+}
+found=$(find_installs)
+n=$(printf '%s\n' "$found" | grep -c .)
+[ "$n" -ge 1 ] || die "no installed 1bit OS on this machine (no 1BIT-DATA partition with .installed on a disk other than this stick's): use \"install to a disk\" instead"
+if [ "$n" -gt 1 ]; then
+    say "installed systems found:" >&2
+    printf '  %s\n' $found >&2
+    die "$n installed 1bit OS systems on this machine: it will not pick one (update each from inside it with 1bit-update, or remove the disk you do not mean)"
+fi
+tdev=$found
+tdisk=/dev/$(lsblk -no PKNAME "$tdev" | head -1)
+if [ "$mode" = find ]; then say "$tdev"; exit 0; fi
+
+[ -s "$SET/SHA256SUMS" ] || die "$SET carries no SHA256SUMS: the stick's set cannot be verified, so it is not written anywhere"
+
+say ""
+say "1bit OS - update the installed 1bit OS on this machine (keeps your data)"
+say ""
+say "  installed system: $tdev on $tdisk ($(lsblk -dno SIZE,MODEL "$tdisk" 2> /dev/null | sed 's/  */ /g'))"
+plan=$("$UPDATE" --target-data "$tdev" --dry-run ${force:+--force} "$SET" 2>&1); rc=$?
+printf '%s\n' "$plan" | sed -n 's/^1bit-update: install on /  install on /p; s/^release: /  release: /p; s/^plan: /  /p; s/^hashes: /  verified: /p; s/^signature: /  /p'
+if [ "$rc" != 0 ]; then
+    printf '%s\n' "$plan" | grep -E 'REFUSED|FAILED' | tail -3 >&2
+    exit 2
+fi
+say "  the stick's own data is not touched"
+[ "$mode" = plan ] && exit 0
+if [ -z "$yes" ]; then
+    say ""
+    say "Type update to write the new release to the installed system, or q to quit:"
+    read -r a || exit 1
+    [ "$a" = update ] || { say "cancelled: nothing written"; exit 1; }
+fi
+say ""
+"$UPDATE" --target-data "$tdev" ${force:+--force} "$SET"; rc=$?
+[ "$rc" = 0 ] || { say "1bit-update exited $rc: see its lines above (/var/log/1bit-update.log)"; [ "$rc" = 2 ] && exit 2; exit 3; }
+
+# the next boot is the install's: BootNext at the firmware entry 1bit-install wrote for that disk (matched by its ESP's
+# partition GUID, as 1bit-install matches it), so the stick does not boot again
+esp=
+for p in $(lsblk -lnpo NAME "$tdisk" | tail -n +2); do
+    [ "$(blkid -o value -s LABEL "$p" 2> /dev/null)" = 1BIT-OS ] && { esp=$p; break; }
+done
+id=
+if [ -n "$esp" ] && command -v efibootmgr > /dev/null 2>&1; then
+    pu=$(blkid -s PARTUUID -o value "$esp" 2> /dev/null)
+    [ -n "$pu" ] && id=$(efibootmgr -v 2> /dev/null | grep -i "$pu" | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\* 1bit OS.*/\1/p' | head -1)
+fi
+if [ -n "$id" ] && efibootmgr -n "$id" > /dev/null 2>&1; then
+    say "firmware: BootNext = Boot$id (1bit OS on $tdisk)"
+else
+    say ""
+    say "No firmware entry for the install on $tdisk was found: REMOVE THE STICK, then reboot, so the machine boots the installed system."
+    exit 0
+fi
+if [ -n "$reboot" ]; then
+    say "rebooting into the updated system in 5 s (the previous release stays as the rollback: 1bit-update --rollback)"
+    sync; sleep 5
+    reboot
+fi
+exit 0

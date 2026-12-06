@@ -157,5 +157,52 @@ got=$(slot_params 'pmedia=usbhd psubdir=1bit log_buf_len=64M console=tty0' "$run
 has "$got" pupsfs=UUID=disk && has "$got" 1bit.data=UUID=disk
 check "a release that drops the pin still gets this machine's (the installed disk boots by it) [$got]" $?
 
+# ── engine#3909: an install on another disk (the release stick's updater) ──────────────────────────────────
+# the slot the install boots is its GRUB default's; anything else is refused, not guessed
+cfg=$t/grub.cfg
+mk_cfg() {   # <default> <entries...>: one menuentry per arg, each arg the psubdir (or "custom" for a chainloader)
+    d=$1; shift
+    { echo "set timeout=8"; echo "set default=$d"
+      for e in "$@"; do
+          echo "menuentry \"$e\" {"
+          case $e in custom) echo "    chainloader /EFI/other/grubx64.efi" ;;
+                     *-serial) echo "    linux /${e%-serial}/vmlinuz pupsfs=UUID=x psubdir=${e%-serial} 1bit.serial=1" ;;
+                     *) echo "    linux /$e/vmlinuz pupsfs=UUID=x psubdir=$e pfix=nocopy,nox" ;; esac
+          echo "    initrd /x"; echo "}"
+      done; } > "$cfg"
+}
+mk_cfg 0 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial
+[ "$(target_default_slot "$cfg")" = 1bit ]; check "3909: default 0 on a fresh install -> /1bit is running" $?
+# strixhalo's ESP (the hardware proof): 7 entries, default=4 = /1bit-alt headless, one of them a custom entry
+mk_cfg 4 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial custom
+[ "$(target_default_slot "$cfg")" = 1bit-alt ]; check "3909: default=4 of 7 entries with a custom one -> /1bit-alt is running" $?
+mk_cfg 6 1bit 1bit 1bit 1bit-serial 1bit-alt 1bit-alt-serial custom
+why=$(target_default_slot "$cfg"); rc=$?
+[ "$rc" != 0 ] && case $why in *"not one of the two 1bit slots"*) true ;; *) false ;; esac
+check "3909: a default on a custom (non-1bit) entry is refused, not guessed [$why]" $?
+mk_cfg 9 1bit 1bit-alt
+why=$(target_default_slot "$cfg"); [ $? != 0 ]; check "3909: a default past the last entry is refused [$why]" $?
+mk_cfg saved 1bit 1bit-alt
+why=$(target_default_slot "$cfg"); [ $? != 0 ]; check "3909: a non-numeric default (saved) is refused [$why]" $?
+printf 'set default=0\nmenuentry "x" {\n    linux /x/vmlinuz psubdir=other\n}\n' > "$cfg"
+why=$(target_default_slot "$cfg"); [ $? != 0 ]; check "3909: a psubdir that is neither slot is refused [$why]" $?
+why=$(target_default_slot "$t/nope.cfg"); [ $? != 0 ]; check "3909: no grub.cfg is refused" $?
+# release order: a downgrade is refused unless forced, equal and newer pass (set_tag stubbed: no SFS here)
+set_tag() { case $1 in *new*) echo "$NEWTAG" ;; *) echo "$OLDTAG" ;; esac; }
+NEWTAG=v2026.50 OLDTAG=v2026.49; why=$(target_version_check /new /old ''); check "3909: v2026.50 over v2026.49 is allowed [$why]" $?
+NEWTAG=v2026.49 OLDTAG=v2026.50; why=$(target_version_check /new /old ''); rc=$?
+[ "$rc" != 0 ] && case $why in *downgrade*) true ;; *) false ;; esac; check "3909: v2026.49 over v2026.50 is refused as a downgrade [$why]" $?
+why=$(target_version_check /new /old 1); check "3909: ...unless --force [$why]" $?
+NEWTAG=v2026.50 OLDTAG=v2026.50; target_version_check /new /old '' > /dev/null; check "3909: the same release again is allowed" $?
+NEWTAG=v2026.50-rc1 OLDTAG=v2026.50; why=$(target_version_check /new /old ''); [ $? != 0 ]; check "3909: an rc of the installed release is older: refused" $?
+# a --dry-run never removes a stale link in the target
+fresh; mkdir -p "$DATA/1bit-alt"; ln -s ../1bit/gone "$DATA/1bit-alt/upup64rsave"
+active=1bit; find_save_layer "$DATA" "$active"
+prepare_target_layer "$DATA" 1bit-alt check > /dev/null; [ -L "$DATA/1bit-alt/upup64rsave" ]; check "3909: the check form (--dry-run) leaves a stale link in place" $?
+# and the refusal of a target slot with its own save layer is the same in both forms
+fresh; mkdir -p "$DATA/1bit-alt/upup64rsave"
+active=1bit; find_save_layer "$DATA" "$active"
+why=$(prepare_target_layer "$DATA" 1bit-alt check); [ $? != 0 ]; check "3909: a target slot with its own save layer is refused by the check form too [$why]" $?
+
 [ $fail = 0 ] && echo "one_bit_update_slots: ok" || echo "one_bit_update_slots: FAILED"
 exit $fail

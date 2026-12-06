@@ -30,12 +30,19 @@
 #   1bit-console-install                    list, refuse the boot disk, type the device to confirm, install
 #   1bit-console-install --list             the candidates, one per line, boot disk marked (no prompt)
 #   1bit-console-install --check /dev/sdX   the guard only: exit 0 if it would be offered, 2 if refused
+#   1bit-console-install --update           straight to "update the existing install" (the 1bit.updater=1 entry)
+#
+# engine#3909: when this machine already has 1bit OS installed on another disk (1bit-stick-update --find), the screen
+# offers "update the existing install (keeps your data)" FIRST, and the erasing install second. The update is
+# 1bit-stick-update: it shows the disk, the installed and the new release and the slot it writes, and asks for the
+# word "update" before it writes anything.
 #
 # Exit: 0 installed (or --check allowed), 1 usage/cancelled, 2 refused (nothing written), 3 1bit-install failed.
 set -u
 
 say() { printf '%s\n' "$*"; }
 INSTALL=/usr/local/bin/1bit-install
+STICK_UPDATE=/usr/local/bin/1bit-stick-update
 
 # The device this system booted from: /data is mounted from the boot partition by /etc/init.d/05onboard-data,
 # and on a boot where it is not mounted yet the partition is still named. Both answers go through lsblk, so
@@ -105,6 +112,9 @@ case ${1:-} in
     refused "$2" && exit 0
     exit 2
     ;;
+--update)
+    exec "$STICK_UPDATE"
+    ;;
 -h | --help)
     sed -n '/^# 1bit-console-install/,/^# Exit:/p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
@@ -115,6 +125,24 @@ case ${1:-} in
     exit 1
     ;;
 esac
+
+# engine#3909: an existing install is offered as an update before the erasing install
+if [ -x "$STICK_UPDATE" ] && existing=$("$STICK_UPDATE" --find 2> /dev/null) && [ -n "$existing" ]; then
+    say ""
+    say "1bit OS is already installed on this machine ($existing)."
+    say ""
+    say "  u  update the existing install (keeps your data; the current release stays as the rollback)"
+    say "  i  install to a disk (ERASES the disk you name)"
+    say "  q  quit"
+    say ""
+    say "Choose u, i or q:"
+    read -r choice || exit 1
+    case ${choice:-} in
+    u | U) exec "$STICK_UPDATE" ;;
+    i | I) ;;
+    *) say "cancelled: nothing written"; exit 1 ;;
+    esac
+fi
 
 say ""
 say "1bit OS - install to a disk"

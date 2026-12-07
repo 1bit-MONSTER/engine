@@ -253,13 +253,16 @@ float fp8_e4m3_to_f32(uint8_t b) {
     const uint32_t sign = (b & 0x80u) ? 0x80000000u : 0u;
     const uint32_t e = (b >> 3) & 0x0fu;
     const uint32_t m = b & 0x07u;
+    if (e == 0) {
+        // Subnormal: (m/8) * 2^-6, and the encoding has NO implicit leading 1 -- building an f32
+        // with the exponent field set (as the normal path does) would give (1 + m/8) * 2^-6, which
+        // is 2x..9x too large and makes 0x07 equal 0x0f. m * 2^-9 is exact in f32 (m <= 7).
+        const float v = static_cast<float>(m) * 0x1p-9f;
+        return (b & 0x80u) ? -v : v;
+    }
     uint32_t u;
-    if (e == 0 && m == 0) {
-        u = sign;                                   // +-0
-    } else if (e == 0) {
-        u = sign | (static_cast<uint32_t>(127 - 6) << 23) | (m << 20);  // m/8 * 2^-6, normalised
-    } else if (e == 15 && m == 7) {
-        u = sign | 0x7fc00000u;                     // NaN
+    if (e == 15 && m == 7) {
+        u = sign | 0x7fc00000u;                     // the only NaN in E4M3 (there are no infinities)
     } else {
         u = sign | ((e + 127 - 7) << 23) | (m << 20);
     }
@@ -961,7 +964,9 @@ Result convert(const Options& opts) {
         } else {
             std::vector<char> out(static_cast<size_t>(n_elem) * out_elem);
             for (uint64_t k = 0; k < n_elem; ++k) {
-                const float in_f = dims.empty() ? 1 : static_cast<uint64_t>(dims[0]);
+                // uint64_t, not float: k/in_f is the row index, and a float quotient above 2^24
+                // elements rounds to the neighbouring row (one row of down_proj off by a constant).
+                const uint64_t in_f = dims.empty() ? 1 : static_cast<uint64_t>(dims[0]);
                 const float f = decode(k) * scale_of_row(in_f > 0 ? k / in_f : 0);
                 if (p.out_dtype == "F32") {
                     std::memcpy(out.data() + k * 4, &f, 4);

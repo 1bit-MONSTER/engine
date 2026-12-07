@@ -1973,6 +1973,16 @@ evictions: Qwen3-Coder-30B (2113-token prompt, partial alignment 256) went from 
   fault on a repeated request without MTP. The ratios are now formed in log space, as the main
   recurrence already did. Q8_0 `--mtp` now runs clean on prose and code (15.7 / 20.2 tok/s, balanced power
   mode, 85 W); UD-Q4_K_XL `--mtp` speed and output are unchanged (also measured in balanced mode).
+- **Vision and MTP together on `qwen4exp`
+  ([llama.cpp #576](https://github.com/1bit-MONSTER/llama.cpp/pull/576)).** Measured in engine#3904
+  on the ISTA-DASLab Qwen4-35B-A3B GSQ-RCO packs: with `--mmproj` and MTP on, every request aborted
+  502 with `qwen4exp.cpp:656: GGML_ASSERT(ubatch.token && "QWEN4EXP MTP requires token input")`
+  raised inside `mtmd_helper_decode_image_chunk`, and `--no-mtp` was the only way to serve vision.
+  An image chunk's batch carries embeddings, not tokens, and the MTP graph treated that as a
+  caller error. #576 makes an embedding-only batch legal in the MTP graph, so a vision request no
+  longer has to give up speculative decoding; the same issue's second finding stands (strict
+  placement refuses those packs by default, `--no-strict-device` keeps 10 of 5748 nodes on the
+  CPU) and is not what this pin fixes.
 - **`1bit serve --device hrx --parallel N`.** With one KV stream per slot, the K/V tensors are
   4-D and HRX's flash attention fell back to the CPU in every layer (Qwen3-4B, 4 slots: 39 tok/s
   aggregate, below one stream). serve now passes `-kvu` (one shared KV cache) and turns off AMD's

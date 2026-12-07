@@ -66,7 +66,9 @@ serve_npu() {
     # The comment must stay ABOVE this command: a `\` continuation followed by a comment line turns the command into
     # `env VAR=... # ...`, which drops every assignment, so each arm below ran a bare `1bit` with none of its env
     # (the markers were never written and this test failed on main from the day it landed).
-    ( cd "$cwd" && env REPACK_MARKER="$marker" ONEBIT_Q4NX_CACHE="$scratch/cache" "$@" \
+    # engine#3958: a released image refuses a GGUF on --device npu before any repack, by design. This test is
+    # about WHERE the repack script is found, so it asks for the development path explicitly.
+    ( cd "$cwd" && env REPACK_MARKER="$marker" ONEBIT_Q4NX_CACHE="$scratch/cache" ONEBIT_GGUF_NPU_REPACK=1 "$@" \
         timeout 60 "$dir/1bit" serve -m "$scratch/m.gguf" --device npu --port 0 > "$scratch/out.log" 2>&1 )
     echo $?
 }
@@ -76,7 +78,7 @@ install "$scratch/plain"
 # 0. the probe, with no script anywhere: classify the build before asserting anything about it
 rc=$(serve_npu "$scratch/plain" "$scratch/none.marker")
 cp "$scratch/out.log" "$scratch/probe.log"
-if grep -qE "cannot run a \.gguf|has no NPU lane" "$scratch/probe.log"; then
+if grep -qE "cannot run a \.gguf|has no NPU lane|GGUF has no NPU converter" "$scratch/probe.log"; then
     echo "skip: this build has no NPU lane, so it has no GGUF repack path: $(head -1 "$scratch/probe.log")"
     exit 77
 fi

@@ -41,9 +41,9 @@ skip() { echo "SKIP stick_update_e2e_loop: $*"; exit 77; }
 for t in losetup unshare mksquashfs unsquashfs sfdisk mkfs.vfat mkfs.ext4 blkid lsblk mount sha256sum python3; do
     command -v "$t" > /dev/null 2>&1 || skip "needs $t"
 done
-if [ -z "${ONEBIT_E2E_NS:-}" ]; then
-    ONEBIT_E2E_NS=1 exec unshare -m --propagation private sh "$0" "$@"
-fi
+# engine#3939: the guard reads the namespace this process is in, not an inherited ONEBIT_E2E_NS (tests/e2e_ns.sh).
+. "$here/tests/e2e_ns.sh"
+e2e_require_private_mntns "$@"
 
 w=$(mktemp -d "${ONEBIT_E2E_TMP:-/var/tmp}/stick-e2e.XXXXXX") || exit 1
 loops=

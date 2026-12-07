@@ -50,10 +50,11 @@ for t in losetup unshare mksquashfs unsquashfs sfdisk mkfs.vfat mkfs.ext4 blkid 
 done
 [ -f "$upd" ] || { echo "FAIL no 1bit-update at $upd"; exit 1; }
 
-# re-enter in a private mount namespace: every mount below is gone when it exits, whatever happens
-if [ -z "${ONEBIT_E2E_NS:-}" ]; then
-    ONEBIT_E2E_NS=1 exec unshare -m --propagation private sh "$0" "$@"
-fi
+# re-enter in a private mount namespace: every mount below is gone when it exits, whatever happens. The guard reads the
+# namespace this process is in, not an inherited ONEBIT_E2E_NS: a caller that already exports it must not be able to
+# disarm the guard (engine#3939, tests/e2e_ns.sh).
+. "$here/tests/e2e_ns.sh"
+e2e_require_private_mntns "$@"
 
 w=$(mktemp -d "${ONEBIT_E2E_TMP:-/var/tmp}/update-e2e.XXXXXX") || exit 1
 loops=

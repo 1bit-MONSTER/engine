@@ -756,6 +756,11 @@ set_tests_properties(update_e2e_loop PROPERTIES SKIP_RETURN_CODE 77)
 # "install" (refusals, a --plan that writes nothing, the update, strixhalo's custom-entry shape, the recorded rollback).
 add_test(NAME stick_update_e2e_loop COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stick_update_e2e_loop_test.sh)
 set_tests_properties(stick_update_e2e_loop PROPERTIES SKIP_RETURN_CODE 77)
+# engine#3939: the private-mount-namespace guard both loop tests re-enter through is decided by the namespace the
+# process is in, not by an inherited ONEBIT_E2E_NS. The two mount arms need root, like the tests they guard: in CI only
+# the `wired` arm runs and the row returns 77.
+add_test(NAME e2e_ns_guard COMMAND sh ${CMAKE_SOURCE_DIR}/tests/e2e_ns_guard_test.sh)
+set_tests_properties(e2e_ns_guard PROPERTIES SKIP_RETURN_CODE 77)
 add_python_test(loom_arch_probe ${CMAKE_SOURCE_DIR}/tools/loom_arch_probe.py --self-test)  # engine#3221: arms only, no GGUF needed
 add_python_test(dupdef_check_self ${CMAKE_SOURCE_DIR}/tools/ci/dupdef_check.py --self-test)
 add_python_test(stale_expectations_self ${CMAKE_SOURCE_DIR}/tools/ci/stale_expectations_check.py --self-test)

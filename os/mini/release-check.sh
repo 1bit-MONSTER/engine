@@ -3257,6 +3257,25 @@ hrxp_fetch() {
     say "info  fetch : pulled Qwen3-4B-Instruct-2507-1bit for hrx-placement in $(( $(date +%s) - _t0 )) s"
     return 0
 }
+# --fetch: pull the small prebuilt NPU pack the chat-npu rows need (engine#3959). About 0.4 GB, and it is the only
+# NPU entry the release ships a kernel set for, so a board run without it has no NPU chat row at all.
+npu_fetch() {
+    _lc=$(command -v lemonade 2> /dev/null); [ -n "$_lc" ] || _lc=/opt/1bit-package/bin/lemonade
+    [ -x "$_lc" ] || { NPU_FETCH_WHY="no lemonade CLI on this image"; return 1; }
+    _t0=$(date +%s)
+    if [ -n "$KEY" ]; then
+        LEMONADE_API_KEY=$KEY "$_lc" --port "$PORT" pull Qwen3-0.6B-NPU-1bit > /tmp/1bit-npu-pull.$$ 2>&1
+    else
+        "$_lc" --port "$PORT" pull Qwen3-0.6B-NPU-1bit > /tmp/1bit-npu-pull.$$ 2>&1
+    fi
+    _prc=$?
+    NPU_FETCH_WHY="lemonade pull exited $_prc: $(tail -n 1 /tmp/1bit-npu-pull.$$ 2> /dev/null)"
+    rm -f /tmp/1bit-npu-pull.$$
+    [ "$_prc" = 0 ] || return 1
+    say "info  fetch : pulled Qwen3-0.6B-NPU-1bit for the chat-npu rows in $(( $(date +%s) - _t0 )) s"
+    return 0
+}
+
 hrxp_tree() {  # <pid> -> it and every descendant, space-separated
     _t=" $1 " _grew=1
     while [ "$_grew" = 1 ]; do
@@ -3984,8 +4003,18 @@ if ls /dev/accel/accel* >/dev/null 2>&1 && [ -n "$NPU" ]; then
     else fail chat-npu "$NPU (onebit, NPU) did not answer ($ANSWER)"; fi
 elif ! ls /dev/accel/accel* >/dev/null 2>&1; then
     skip chat-npu "no /dev/accel/accel*: this machine has no NPU, so no NPU entry can run"
+elif [ "${FETCH:-0}" = 1 ] && npu_fetch; then
+    # engine#3959: --fetch pulls the small NPU pack, so a board run has a real NPU chat row instead of every
+    # chat-npu row skipping for want of a model.
+    NPU=Qwen3-0.6B-NPU-1bit
+    npu_note chat-npu
+    chat "$NPU"
+    if [ -n "$TPS" ]; then pass chat-npu "$NPU (onebit, NPU) answered \"$ANSWER\" at ${TPS} tok/s"
+    else fail chat-npu "$NPU (onebit, NPU) did not answer ($ANSWER)"; fi
+elif [ "${FETCH:-0}" = 1 ]; then
+    fail chat-npu "--fetch asked for Qwen3-0.6B-NPU-1bit and it could not be pulled: $NPU_FETCH_WHY"
 else
-    skip chat-npu "no onebit NPU entry is listed by Lemonade, so there is nothing to ask"
+    skip chat-npu "no onebit NPU entry is listed by Lemonade, so there is nothing to ask (--fetch pulls Qwen3-0.6B-NPU-1bit)"
 fi
 
 # ── NPU chat, twice: a 512-token turn, then a short prompt like the page's (engine #911) ────────
@@ -4308,7 +4337,10 @@ else
     # command runs exactly as a person's would on a keyless stick.
     unset LEMONADE_API_KEY
     [ -n "$KEY" ] && export LEMONADE_API_KEY="$KEY"
-    BL=$(timeout 900 "$BENCH" bench "$VMODEL" --scenarios chat-short --runs 1 --warmup 0 \
+    # engine#3959: without --backend, bench sweeps every backend the model's recipe can run on, and this row
+    # parsed only the HRX run -- so a failed NPU load went to /tmp/bench.err and the row still passed. The row
+    # measures the HRX path, so it asks for the HRX path; a backend that cannot load is the chat-npu rows' job.
+    BL=$(timeout 900 "$BENCH" bench "$VMODEL" --backend hrx --scenarios chat-short --runs 1 --warmup 0 \
             --json --output "$BLF" 2>/tmp/bench.err) || BL=
     BTT=$(printf '%s\n' "$BL" | sed -n 's/.*TTFT=\([0-9.]*\)ms.*/\1/p' | head -1)
     BPP=$(printf '%s\n' "$BL" | sed -n 's/.*PP=\([0-9.]*\)t\/s.*/\1/p' | head -1)

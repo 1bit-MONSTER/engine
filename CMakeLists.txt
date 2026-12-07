@@ -1100,6 +1100,10 @@ add_python_test(tool_selftest_qwen35_to_q4nx ${CMAKE_SOURCE_DIR}/tools/qwen35_to
 add_python_test(qwen35_to_q4nx ${CMAKE_SOURCE_DIR}/tests/qwen35_to_q4nx_test.py)
 # engine#1777: the release row's own arm, which merged unregistered -- this sweep is what found it (engine#1820).
 add_test(NAME release_check_hrx_init_reason COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_check_hrx_init_reason_test.sh ${CMAKE_SOURCE_DIR}/os/mini/release-check.sh)
+# engine#3959: --fetch pulls the small NPU pack, and the bench row pins --backend hrx so a swept failure cannot hide.
+add_test(NAME release_check_npu_fetch COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_check_npu_fetch_test.sh ${CMAKE_SOURCE_DIR}/os/mini/release-check.sh)
+# the stub records `--port <port>`, which the census reads as a route test: take the route lock like its siblings.
+set_tests_properties(release_check_npu_fetch PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME release_check_hold_cycle COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_check_hold_cycle_test.sh ${CMAKE_SOURCE_DIR}/os/mini/release-check.sh)
 # engine#3912: the lemonade-port row on the ruleset the shipped zz-onboard-ports writes (fake iptables), beside Puppy's
 # base ICMP chain

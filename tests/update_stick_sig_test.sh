@@ -42,7 +42,7 @@ key() {  # <name>: writes <t>/<name>.seed and <t>/<name>.pub (hex)
     python3 -I -c 'import os, sys; open(sys.argv[1], "w").write(os.urandom(32).hex() + "\n")' "$t/$1.seed"
     python3 -I "$rs" pubkey "$t/$1.seed" > "$t/$1.pub"
 }
-key release; key other; key dev
+key release; key other; key dev; key old   # old = the RETIRED npu-v2 key a v2026.49 install trusts
 
 # ── a frugal set on the stick, signed at the cut ───────────────────────────────────────────────────────────────
 sfs() {  # <slot dir> <extra file under etc/1bit, or empty>: a real that slot's puppy SFS carrying that file
@@ -64,6 +64,7 @@ sign_set() {  # <set> <seed> <key-id>
 sfs "$t/slot-good" "$t/release.pub"      # an install cut with the release key (v2026.50)
 sfs "$t/slot-old" ''                     # an install that predates it: no etc/1bit/release-pub
 sfs "$t/slot-other" "$t/dev.pub"         # an install trusting a DIFFERENT key
+sfs "$t/slot-v49" "$t/old.pub"           # a v2026.49 install: the retired npu-v2 key in etc/1bit/release-pub
 
 set_of "$t/unsigned" "$t/slot-good/puppy_test.sfs"                    # an image cut without RELEASE_KEY
 set_of "$t/signed" "$t/slot-good/puppy_test.sfs"; sign_set "$t/signed" "$t/release.seed" test-v1
@@ -124,6 +125,55 @@ mv -f "$t/signed/sums.copy.sig" "$t/signed/SHA256SUMS.sig"
 tsv "$t/signed" "$t/slot-good"; r=$?
 [ "$r" = 1 ] && grep -q "does not verify" "$t/why"
 check $? "a release-domain signature beside the set is NOT accepted as the set's (rc $r)"
+
+# ── engine#3935: a v2026.49 install and a release-v3 set, and the operator's one-time re-key ─────────────────────
+# The v49 machine trusts the retired npu-v2 key, so a v2026.50 set signed with release-v3 verifies against nothing it
+# has - and there is no way to re-key it in place. ONEBIT_UPDATE_PUB names the key to check THIS run against.
+# Its own set: the domain row above repointed $t/signed's .sig at a release-domain signature.
+set_of "$t/v3set" "$t/slot-good/puppy_test.sfs"; sign_set "$t/v3set" "$t/release.seed" release-v3
+
+tsv "$t/v3set" "$t/slot-v49"; r=$?
+[ "$r" = 1 ] && grep -q "does not verify with the installed system's release key" "$t/why"
+check $? "a v2026.49 install and a release-v3 set: refused without the override (rc $r)"
+
+tsv "$t/v3set" "$t/slot-v49" 1; r=$?
+[ "$r" = 1 ]; check $? "--allow-unsigned does NOT waive it either: the signature is there and wrong (rc $r)"
+
+( ONEBIT_UPDATE_LIB=1 LOG=/dev/null WORK="$t/work" ONEBIT_UPDATE_VERIFIER="$rs" ONEBIT_UPDATE_PUB="$t/release.pub"
+  . "$u"; target_set_verify "$t/v3set" "$t/slot-v49" ) > "$t/why" 2>&1; r=$?
+[ "$r" = 0 ] && grep -q '^signature: SHA256SUMS.sig verified with the key given in ONEBIT_UPDATE_PUB' "$t/why"
+check $? "ONEBIT_UPDATE_PUB: the v2026.49 install takes the release-v3 set (rc $r)"
+
+grep -q "1bit-update: OVERRIDE: checking this set against ONEBIT_UPDATE_PUB=$t/release.pub, NOT against the installed system's own key" "$t/why"
+check $? "  ...and the run says which key checked it, on stderr, loudly"
+
+# the override is not a shortcut past the signature: a set signed by another key, or changed after signing, stays out
+( ONEBIT_UPDATE_LIB=1 LOG=/dev/null WORK="$t/work" ONEBIT_UPDATE_VERIFIER="$rs" ONEBIT_UPDATE_PUB="$t/release.pub"
+  . "$u"; target_set_verify "$t/foreign" "$t/slot-v49" ) > "$t/why" 2>&1; r=$?
+[ "$r" = 1 ] && grep -q "does not verify with the key given in ONEBIT_UPDATE_PUB" "$t/why"
+check $? "a set signed by ANOTHER key is refused even with the override (rc $r)"
+
+( ONEBIT_UPDATE_LIB=1 LOG=/dev/null WORK="$t/work" ONEBIT_UPDATE_VERIFIER="$rs" ONEBIT_UPDATE_PUB="$t/release.pub"
+  . "$u"; target_set_verify "$t/rewritten" "$t/slot-v49" ) > "$t/why" 2>&1; r=$?
+[ "$r" = 1 ] && grep -q "does not verify with the key given in ONEBIT_UPDATE_PUB" "$t/why"
+check $? "a set changed after signing is refused even with the override (rc $r)"
+
+# and it fails closed on a bad override rather than falling back to the installed key
+( ONEBIT_UPDATE_LIB=1 LOG=/dev/null WORK="$t/work" ONEBIT_UPDATE_VERIFIER="$rs" ONEBIT_UPDATE_PUB="$t/missing.pub"
+  . "$u"; target_set_verify "$t/v3set" "$t/slot-v49" ) > "$t/why" 2>&1; r=$?
+[ "$r" = 1 ] && grep -q "ONEBIT_UPDATE_PUB=$t/missing.pub is not a readable public key" "$t/why"
+check $? "a ONEBIT_UPDATE_PUB that is not a file is refused, not ignored (rc $r)"
+
+printf 'not a key\n' > "$t/garbage.pub"
+( ONEBIT_UPDATE_LIB=1 LOG=/dev/null WORK="$t/work" ONEBIT_UPDATE_VERIFIER="$rs" ONEBIT_UPDATE_PUB="$t/garbage.pub"
+  . "$u"; target_set_verify "$t/v3set" "$t/slot-v49" ) > "$t/why" 2>&1; r=$?
+[ "$r" = 1 ] && grep -q "does not hold an ed25519 public key" "$t/why"
+check $? "a ONEBIT_UPDATE_PUB that is not a key is refused (rc $r)"
+
+# unset means the installed key: the same set against the same machine still goes by what the machine trusts
+tsv "$t/v3set" "$t/slot-good"; r=$?
+[ "$r" = 0 ] && ! grep -q 'OVERRIDE' "$t/why"
+check $? "with no override the installed key is still the one that decides, and nothing is said about a key it did not use (rc $r)"
 
 grep -q -- '--allow-unsigned' "$u" && grep -q "target_set_verify" "$u"; check $? "the script carries the flag and the check"
 

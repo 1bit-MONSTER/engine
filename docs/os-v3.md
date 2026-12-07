@@ -151,6 +151,23 @@ An installed machine can find and install the next release itself, signed:
    not signed, so an old signed image re-published under a newer name is refused (`--latest` never downgrades;
    `1bit-update <image>` and `--rollback` do that on purpose).
 
+**Upgrading a v2026.49 install: the one-time re-key.** v2026.49 ships the retired `npu-v2` key in
+`/etc/1bit/release-pub`; v2026.50 is signed with `release-v3`, so a v49 machine cannot verify a v2026.50 release or
+stick set against anything it trusts, and nothing on the box can re-key it in place. Both update paths take the same
+explicit operator override for that one run:
+
+```
+sudo ONEBIT_UPDATE_PUB=/path/to/release-v3.pub 1bit-update --latest     # or 1bit-update <image.img>
+```
+
+`ONEBIT_UPDATE_PUB` names the key to check the release or set against **instead of** the installed one
+(`update_verify` and `target_set_verify` in `os/v3/puppy/embed/usr/local/bin/1bit-update`). It is an operator's
+override, never automatic: unset means the installed key decides, and the run prints the key it used. On the stick path
+(the release stick's "update the installed 1bit OS" entry, `--target-data`) it is new in engine#3935 — before that it
+reached the image paths only. A set whose signature does **not** verify is still refused with the override in place, and
+`--allow-unsigned` still waives a *missing* signature only, never a failing one. After the first update the new slot
+carries `release-v3` in its own `etc/1bit/release-pub`, so the override is needed once.
+
 **What that order does not prove: freshness.** Every step starts from the release GitHub's list named: `update_pick`
 decides which release is the channel's newest and whether it is newer than the running one from that list
 (`os/v3/puppy/embed/usr/local/bin/1bit-update:257-302`), and the list is **not signed** — the first signature is

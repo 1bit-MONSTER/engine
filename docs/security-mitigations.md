@@ -59,7 +59,11 @@ To report a problem, see [SECURITY.md](../SECURITY.md): use private reporting, n
   `bios-pi` line and the running microcode revision on its `microcode` line.
 - Leave Secure Boot on.
 - Turn on the Lemonade API key (console, menu item 1) if your network isn't yours alone.
-- Update with `1bit-update --latest`. On v2026.49, first do the one-time re-key step in the v2026.50 release notes on the
-  [releases page](https://github.com/1bit-MONSTER/engine/releases).
+- Update with `1bit-update --latest`. A v2026.49 install carries the retired `npu-v2` key, so a v2026.50 release has to
+  be checked against `release-v3` once: `sudo ONEBIT_UPDATE_PUB=/path/to/release-v3.pub 1bit-update --latest` (the same
+  override works for `1bit-update <image.img>` and for the release stick's `--target-data` path; see
+  [os-v3.md](os-v3.md) and the v2026.50 release notes on the
+  [releases page](https://github.com/1bit-MONSTER/engine/releases)). After that first update the new slot carries the
+  new key and nothing more is needed.
 - Download models from sources you trust, and use `--template-pin-strict` where a model must be exactly the one that was
   validated.

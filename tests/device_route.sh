@@ -119,7 +119,15 @@ run "$scratch/domyn.json" domynedge
 check "Domyn Edge (domynedge, backported in llama.cpp 83d469e2) routes like a plain file: $where" '[ "$(after "$scratch/domyn.json" --device)" = "$expected" ]'
 check "  and is not answered as a near-miss of another architecture" '[ -s "$scratch/domyn.json.log" ] && ! grep -q "did you mean" "$scratch/domyn.json.log"'
 check "  and any architecture the registry does not list" 'refused "architecture \"not-an-arch\" is not one the pinned llama.cpp builds" madeup'
-check "  the refusal says how many it does accept" 'refused "(174 accepted, registry/architectures.json)" madeup'
+# The accepted count is not a constant of this test: CMakeLists.txt compiles kHrxGgufArchs (and so
+# serve's hrx_arch_count()) from registry/architectures.json's gguf_architectures.hrx. Derive it from that
+# same field, so a pin bump that adds a family cannot leave this row asserting the previous number
+# (engine#3938: the MiniCPM5 MoE pin bump took it from 174 to 175).
+src=$(cd "$(dirname "$0")/.." && pwd)
+n_accepted=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["gguf_architectures"]["hrx"]))' \
+    "$src/registry/architectures.json")
+check "  the refusal says how many it does accept ($n_accepted)" \
+    'refused "('"$n_accepted"' accepted, registry/architectures.json)" madeup'
 check "  and points at the drift guard and the coverage page" 'refused "tools/ci/arch_drift_check.py" madeup && refused "docs/model-coverage.md" madeup'
 check "  a renamed family is answered with the accepted spelling" 'refused "did you mean \"zaya\"?" renamed'
 check "an H32 file is refused by name" 'refused "H32 file" h32'

@@ -74,7 +74,7 @@
 # Exit: 0 done, 1 usage, 2 refused (nothing written), 3 failed while writing.
 set -u
 
-DATA=/data
+DATA=${ONEBIT_UPDATE_DATA:-/data}   # tests that drive the functions alone (no disk, no ESP) need their own tree
 ALT=1bit-alt
 LOG=/var/log/1bit-update.log
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
@@ -431,23 +431,39 @@ shadow_restore() {
 # shadow_restore_for SLOT: restores every shadow directory the update that installed SLOT's release wrote. The
 # directory is named for the release that update INSTALLED - which is the release this machine is running now, and
 # not the one it is rolling back to - so SLOT is the RUNNING slot ($active), not the target. Matched that way, a
-# rollback puts back exactly the files the update being undone moved. When the running release's identity cannot be
-# read, every directory is restored (each entry is verified against its own manifest, so a wrong pick cannot swap
-# bytes for different ones) and the choice is named.
+# rollback puts back exactly the files the update being undone moved.
+#
+# When the running release's identity cannot be read, only directories that can carry a manifest are restored - none
+# of the v2026.49-* ones can, nothing wrote a manifest before engine#3958 - plus the newest manifest-less release
+# directory, alone. engine#3958's first cut took every directory without a manifest, and the hardware run showed what
+# that costs (HWRUN-v2026.50-main.md): the v2026.49-* directories hold rc2-era copies (an old
+# 99-1bit-kfd-render.rules, DISTRO_SPECS, ensurepip *.py), and putting them back over the release being rolled back
+# to would leave a machine running stale rules that look restored. A manifest-backed entry is still verified byte for
+# byte; the newest manifest-less pick is the update this one is undoing and is the only guess this code makes.
 shadow_restore_for() {
     [ -n "$savename" ] && [ -d "$DATA/$save_slot/$savename/1bit-shadowed" ] || {
         echo "   no 1bit-shadowed directory in this machine's save layer: this update shadowed nothing"
         return 0; }
     sd="$DATA/$save_slot/$savename/1bit-shadowed"
-    tsf=$(ls "$DATA/$1"/puppy_*.sfs 2> /dev/null | head -1)
+    rslot=${RSLOT:-$1}   # which slot's release is being undone (tests drive both)
+    tsf=$(ls "$DATA/$rslot"/puppy_*.sfs 2> /dev/null | head -1)
     ttag=
     [ -n "$tsf" ] && ttag=$(unsquashfs -q -cat "$tsf" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
     if [ -n "$ttag" ]; then
         dirs=$(ls -d "$sd/$ttag"-* 2> /dev/null)
         echo "   restoring what the $ttag update shadowed (from $sd/$ttag-*)"
     else
-        dirs=$(ls -d "$sd"/* 2> /dev/null)
-        echo "   WARNING: /$1's release-identity cannot be read, so every shadow directory is restored (each entry is verified against its own manifest)"
+        # A shadow directory's name is <release-tag>-<UTC stamp>, so LC_ALL=C order puts a final release after its
+        # candidates and the last name last. Keep the manifest-backed ones (each entry then verified byte for byte) and
+        # the newest manifest-less one, which is the update being undone.
+        _all=$(ls -d "$sd"/* 2> /dev/null | LC_ALL=C sort -r)
+        _newest=$(printf '%s\n' "$_all" | sed -n '1p')
+        dirs=
+        for d in $_all; do
+            [ -f "$d/manifest.tsv" ] || [ "$d" = "$_newest" ] && dirs="$dirs $d"
+        done
+        dirs=${dirs# }
+        echo "   WARNING: /$1's release-identity cannot be read: restoring the manifest-backed directories and the newest manifest-less one. The v2026.49-* directories are SKIPPED - they hold copies from before a manifest was written (engine#3958) and putting them back over this release would restore stale files."
     fi
     [ -n "$dirs" ] || { echo "   no shadow directory for /$1's release: nothing to restore"; return 0; }
     srr=0

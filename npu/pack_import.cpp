@@ -50,6 +50,19 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
+// engine-ghas: the one form of the pack root this file reads through. Every path below is built as
+// pack_root + "/<fixed name>", so resolving the caller's spelling once -- relative, a "./" segment, a symlink --
+// keeps the reads and the messages that name the pack on one absolute path, instead of two spellings of the
+// same pack behaving like two packs. weakly_canonical resolves what exists and normalises the rest, so a pack
+// that is partly missing still gets a path back instead of an exception; an unusable spelling is returned as
+// given rather than failing an import that would otherwise proceed.
+std::string canonical_pack_root(const std::string& in) {
+    if (in.empty()) return in;
+    std::error_code ec;
+    const std::string out = fs::weakly_canonical(fs::path(in), ec).string();
+    return (ec || out.empty()) ? in : out;
+}
+
 // ── protobuf wire format, as much of it as ONNX needs ────────────────────────
 struct Field {
     uint32_t num = 0, wire = 0;
@@ -4747,11 +4760,11 @@ std::string qk_norm_refusal(bool declared, bool found) {
     return std::string();
 }
 
-Plan plan(const std::string& pack_dir) {
+Plan plan(const std::string& pack_dir_in) {
+    const std::string pack_dir = canonical_pack_root(pack_dir_in);
     Plan p;
     p.dir = pack_dir;
     p.pack = fs::path(pack_dir).lexically_normal().filename().string();
-
     // engine#1786 (item F1): the FastFlowLM NPU2 model sources are a safetensors container named model.q4nx with no
     // graph at all. Detect that genre before anything looks for a graph, report what the container holds, and say what
     // it still needs -- the alternative is the first byte failing with "cannot open <pack>/model.onnx", which describes
@@ -6174,7 +6187,11 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
     return r;
 }
 
-Report import_pack(const std::string& pack_dir, const std::string& out_dir, const Options& opt) {
+Report import_pack(const std::string& pack_dir_in, const std::string& out_dir, const Options& opt) {
+    // engine-ghas: the root this import reads through is the plan's -- one canonical form, so a pack given as
+    // "pack/./" or through a symlink is read (and named) as the same directory as the same pack given plainly.
+    const Plan plan_p = plan(pack_dir_in);
+    const std::string pack_dir = plan_p.dir;
     // engine#3936: stage the canonical .fconst copy beside the container this import writes, not in the temp directory.
     // plan() is what makes the copy, so this comes before it.
     ScratchPreferredScope scratch_scope(fs::path(out_dir).parent_path().string());

@@ -236,6 +236,27 @@ inline bool gguf_rocmfp4_scan(const std::string& path, RocmFp4Use& use) {
 }
 
 
+// Every tensor name in this file's directory, in file order. Header and directory only - no tensor
+// bytes are read. Empty when the file is not a readable GGUF.
+inline std::vector<std::string> gguf_tensor_names(const std::string& path) {
+    std::vector<std::string> names;
+    std::ifstream f;
+    uint64_t n_tensors = 0;
+    if (!gguf_skip_to_tensors(path, f, n_tensors)) return names;
+    for (uint64_t i = 0; i < n_tensors; ++i) {
+        uint64_t len = 0;
+        if (!f.read(reinterpret_cast<char*>(&len), 8) || len > (1u << 20)) return {};
+        std::string name(len, '\0');
+        if (!f.read(name.data(), static_cast<std::streamsize>(len))) return {};
+        uint32_t n_dims = 0;
+        if (!f.read(reinterpret_cast<char*>(&n_dims), 4) || n_dims > 8) return {};
+        f.ignore(static_cast<std::streamsize>(8 * n_dims + 4 + 8));
+        if (!f) return {};
+        names.push_back(std::move(name));
+    }
+    return names;
+}
+
 // The shards of a split GGUF, or the path alone when the name does not say it is one. A split is
 // written "<stem>-NNNNN-of-NNNNN.gguf"; the block's tensors can live in ANY shard (GLM-4.5-Air UD
 // puts every nextn tensor in shard 2), so a caller must not conclude "absent" from shard 1.

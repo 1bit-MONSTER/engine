@@ -231,6 +231,11 @@ struct Options {
     std::string moe_predict;  // --moe-predict off|router|block: what the prefetch predicts with (docs/moe-streaming.md)
     std::string moe_subst;  // --moe-subst R: a resident expert scoring at least R x a missing one takes its place
     std::string mmproj;  // a vision (or audio) projector: image parts in chat messages
+    // engine#3969: llama.cpp LoRA adapter GGUFs applied to this base model, in the order given. A path with its
+    // scale (--lora => 1.0, --lora-scaled => as given); llama.cpp's own loader validates each lora_a/lora_b pair
+    // against the base tensor, and check_lora_adapters() below refuses a mismatch before a child is spawned.
+    struct LoraFile { std::string path; float scale = 1.0f; };
+    std::vector<LoraFile> loras;
     int mtp_max = 0;
     std::string mtp_p_min;
     // engine#679: the KV cache type. serve passed none, so every HRX serve ran llama-server's f16 default and the one
@@ -1539,6 +1544,72 @@ static std::string npu_gguf_refusal(const std::string& model) {
            "    A development checkout with tools/gguf_to_q4nx.py can repack it with ONEBIT_GGUF_NPU_REPACK=1.";
 }
 
+// engine#3969: the adapter arguments llama.cpp takes, from the Options both GGUF routes build their vector from.
+// The helper-process route appends these to its child's argv; the in-process GGUF route (engine#3848 phase 1) reads
+// the same Options, so one place keeps --lora/--lora-scaled identical on both.
+std::vector<std::string> lora_argv(const Options& o) {
+    std::vector<std::string> a;
+    for (const auto& l : o.loras) {
+        if (l.scale == 1.0f) {
+            a.push_back("--lora");
+            a.push_back(l.path);
+        } else {
+            char scale[32];
+            std::snprintf(scale, sizeof scale, "%g", static_cast<double>(l.scale));
+            a.push_back("--lora-scaled");
+            a.push_back(l.path);
+            a.push_back(scale);
+        }
+    }
+    return a;
+}
+
+// engine#3969: refuse an adapter whose tensors are not in this base, by name, BEFORE a child is spawned. llama.cpp
+// says the same thing when it loads the adapter ("LoRA tensor '<name>' does not exist in base model (hint: maybe
+// wrong base model?)", src/llama-adapter.cpp) but by then serve's only report is a generic "did not become ready".
+// Reads both tensor directories' headers; never a tensor's bytes.
+void check_lora_adapters(const Options& o) {
+    if (o.loras.empty()) return;
+    if (std::filesystem::path(o.model).extension() != ".gguf")
+        throw std::runtime_error("--lora: an adapter applies to a GGUF base model, and this serve's model is " + o.model);
+    std::set<std::string> base;
+    for (const auto& shard : gguf_shards(o.model))
+        for (const auto& n : gguf_tensor_names(shard)) base.insert(n);
+    if (base.empty())
+        throw std::runtime_error("--lora: cannot read the tensor directory of " + o.model + " (is it a GGUF?)");
+    for (const auto& l : o.loras) {
+        const std::vector<std::string> names = gguf_tensor_names(l.path);
+        if (names.empty())
+            throw std::runtime_error("--lora " + l.path + ": not a readable GGUF adapter (no tensor directory)");
+        // llama.cpp refuses this itself ("expect general.type to be 'adapter'"), after the base has been loaded.
+        const std::string type = gguf_string_meta(l.path, "general.type");
+        if (type != "adapter")
+            throw std::runtime_error("--lora " + l.path + ": not a llama.cpp LoRA adapter GGUF (general.type is '" +
+                                     type + "', not 'adapter')");
+        std::set<std::string> targets;
+        std::vector<std::string> missing;
+        for (const auto& n : names) {
+            // llama.cpp pairs <base tensor name>.lora_a with .lora_b; another suffix is named by its loader.
+            if (n.size() <= 7 || (n.compare(n.size() - 7, 7, ".lora_a") != 0 && n.compare(n.size() - 7, 7, ".lora_b") != 0))
+                continue;
+            const std::string target = n.substr(0, n.size() - 7);
+            targets.insert(target);
+            if (!base.count(target) && missing.size() < 3) missing.push_back(target);
+        }
+        if (targets.empty())
+            throw std::runtime_error("--lora " + l.path + ": no .lora_a/.lora_b tensor pairs to apply");
+        if (!missing.empty()) {
+            std::string m = "--lora " + l.path + ": LoRA tensor '" + missing[0] +
+                            "' does not exist in base model (hint: maybe wrong base model?)";
+            if (targets.size() > missing.size())
+                m += "; " + std::to_string(missing.size()) + " of " + std::to_string(targets.size()) + " tensors mismatch";
+            throw std::runtime_error(m);
+        }
+        std::fprintf(stderr, "1bit serve: --lora %s: %zu tensor pair(s) match %s, scale %g\n",
+                     l.path.c_str(), targets.size(), o.model.c_str(), static_cast<double>(l.scale));
+    }
+}
+
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
     Launch l;
     l.device = device;
@@ -1554,6 +1625,10 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
     if (!o.ple.empty() && device != "hrx" && device != "cpu")
         throw std::runtime_error("--ple/--shard: only the hrx and cpu routes load llama-server; " + device +
                                  " takes its model from its own pack, so name the table inside the pack instead");
+    // engine#3969: an adapter is llama.cpp's, and only the hrx and cpu routes load llama-server.
+    if (!o.loras.empty() && device != "hrx" && device != "cpu")
+        throw std::runtime_error("--lora: only the hrx and cpu routes load llama-server; " + device +
+                                 " takes its weights from its own pack, which cannot carry a llama.cpp adapter");
     if (o.npu_streams < 1 || o.npu_streams > 16)  // 16 = the device's hwctx limit (app/npu_device_lock.h)
         throw std::runtime_error("--npu-streams takes 1..16 (the device's hwctx limit), not " + std::to_string(o.npu_streams));
     if (device == "hybrid") {
@@ -1561,8 +1636,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // without HRX, so the path runs anywhere), from a KV cache an external prefill provider computed
         // and serve restored into its one slot. The handoff is a sequence-state file in --slot-save-path.
         // Nothing else is handed over: no drafter, no images, no second slot.
-        if (!o.mtp.empty() || !o.dflash.empty() || !o.mmproj.empty() || !o.ple_sidecar.empty() || o.parallel > 1 || !o.role.empty() || o.moe_slots != 0)
-            throw std::runtime_error("--device hybrid takes no --mtp, --dflash, --mmproj, --ple-sidecar, --moe-slots, --parallel > 1 or a role: "
+        if (!o.mtp.empty() || !o.dflash.empty() || !o.mmproj.empty() || !o.ple_sidecar.empty() || o.parallel > 1 || !o.role.empty() || o.moe_slots != 0 || !o.loras.empty())
+            throw std::runtime_error("--device hybrid takes no --mtp, --dflash, --mmproj, --ple-sidecar, --lora, --moe-slots, --parallel > 1 or a role: "
                                      "one slot, decoding from the provider's KV (docs/hybrid.md)");
 #if defined(_WIN32)
         throw std::runtime_error("--device hybrid is a Linux route");
@@ -1790,6 +1865,13 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // Gemma 3) need all of it in one, and Qwen2.5-VL towers cap an image at 4096 tokens
         argv.insert(argv.end(), {"--mmproj", o.mmproj, "-b", "4096", "-ub", "4096"});
     }
+    if (!o.loras.empty()) {
+        // engine#3969: the adapter is checked against THIS base before the child spawns, so a wrong adapter is named
+        // ("LoRA tensor '...' does not exist in base model") instead of surfacing as "backend did not become ready".
+        check_lora_adapters(o);
+        const std::vector<std::string> la = lora_argv(o);
+        argv.insert(argv.end(), la.begin(), la.end());
+    }
     if (o.device == "hrx" || o.device == "cpu" || o.device == "auto") {
         // engine#3852: -m carries the weights, --ple the table beside them (app/ple_shards.h): what the
         // caller named, or one sibling the model's own metadata says it needs, and a refusal -- never a
@@ -1890,6 +1972,7 @@ std::string loom_blocker(const Options& o) {
     if (!o.ple_sidecar.empty()) return "--ple-sidecar";
     if (!o.dflash.empty()) return "--dflash";
     if (!o.mmproj.empty()) return "--mmproj";
+    if (!o.loras.empty()) return "--lora";   // engine#3969: the Loom route's pack cannot carry a llama.cpp adapter
     if (o.moe_slots != 0) return "--moe-slots";
     if (!o.role.empty()) return "--" + o.role;
     if (!o.embed.empty() || !o.rerank.empty()) return "--embed/--rerank";
@@ -4917,6 +5000,10 @@ void usage(FILE* out) {
                  "                                    router (cheap) or block (that layer's own mixer block; untested on\n"
                  "                                    device). Only with --moe-slots. Default off\n"
                  "                  [--mmproj MMPROJ.gguf]   images in chat messages (hrx, cpu)\n"
+"                  [--lora ADAPTER.gguf]   a llama.cpp LoRA adapter on this GGUF base, e.g. one Unsloth\n"
+"                                    Studio saved (hrx, cpu); repeatable. Its tensors are checked against\n"
+"                                    the base first, so a wrong adapter is refused by name\n"
+"                  [--lora-scaled ADAPTER.gguf SCALE]   the same at a scale other than 1 (docs/lora.md)\n"
                  "                  [--ple FILE,...] (alias --shard)   extra GGUF file(s) for the model: the PLE/engram\n"
                  "                                    table a Qwen4-class model ships as its own GGUF (PaoAI -PLE-*, unsloth\n"
                  "                                    engram/*). Unset, one sibling -PLE-*.gguf is attached when the model's\n"
@@ -5155,6 +5242,25 @@ int run_serve(int argc, char** argv) {
         }
         else if (a == "--moe-subst") o.moe_subst = next();
         else if (a == "--mmproj") o.mmproj = next();
+        // engine#3969: a llama.cpp LoRA adapter GGUF on this base GGUF (e.g. one Unsloth Studio saved).
+        // --lora FILE applies it at scale 1; --lora-scaled FILE SCALE takes llama.cpp's own two arguments.
+        else if (a == "--lora") {
+            const std::string f = next();
+            o.loras.push_back({f, 1.0f});
+        }
+        else if (a == "--lora-scaled") {
+            const std::string f = next();
+            const std::string s = next();
+            float scale = 1.0f;
+            try {
+                size_t used = 0;
+                scale = std::stof(s, &used);
+                if (used != s.size()) throw std::invalid_argument(s);
+            } catch (const std::exception&) {
+                throw std::runtime_error("--lora-scaled " + f + ": the scale must be a number, not '" + s + "'");
+            }
+            o.loras.push_back({f, scale});
+        }
         else if (a == "--ple" || a == "--shard") ple_split(next(), o.ple);   // repeatable, comma separated
         else if (a == "--ple-sidecar") o.ple_sidecar = next();
         else if (a == "--mtp-max") o.mtp_max = std::stoi(next());

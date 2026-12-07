@@ -138,6 +138,41 @@ records four things: the pin sha, whether the source tree was **clean** (`git st
 copy of the libraries actually loaded (with `sha256sum`), and the log line that names the device. Skipping the
 cleanliness check is how a table gets a row labelled with a pin it was never built from.
 
+## Serving an Unsloth Studio adapter (`1bit serve --lora`)
+
+Unsloth Studio (v0.1.929-beta, 4 Dec 2026) trains a LoRA on a downloaded GGUF and saves the adapter as a
+**llama.cpp LoRA GGUF** — not a model, a `lora_a`/`lora_b` pair per adapted tensor, named `<base tensor>.lora_a`
+and `<base tensor>.lora_b`, which is exactly what `llama_adapter_lora_init` reads. Until engine#3969 `1bit serve`
+had no flag for it, so base + adapter could only be served by calling llama-server yourself. It takes llama.cpp's
+own two flags now:
+
+```sh
+1bit serve -m base.gguf --lora adapter.gguf                        # applied at scale 1
+1bit serve -m base.gguf --lora-scaled adapter.gguf 0.5             # a scale other than 1
+1bit serve -m base.gguf --lora a.gguf --lora-scaled b.gguf 0.5     # repeatable, applied in this order
+```
+
+- **Where it goes.** `--lora`/`--lora-scaled` reach the llama-server child of the `hrx` and `cpu` routes
+  (`--print-backend` shows them in the argv, so a Lemonade backend recipe can carry them too). The `npu`, `hybrid`
+  and Loom routes refuse `--lora` **by name**: their weights come from their own pack or card, which cannot hold a
+  llama.cpp adapter.
+- **A wrong adapter is refused before anything loads.** Every `<tensor>.lora_a`/`.lora_b` pair in the adapter must
+  name a tensor the base has (split bases are read across their shards). A mismatch ends the start with
+  `--lora adapter.gguf: LoRA tensor 'blk.0.attn_q.weight' does not exist in base model (hint: maybe wrong base
+  model?)` — llama.cpp's own wording, said at the point where it names the adapter. Left to the loader, the same
+  failure arrives as serve's generic `backend did not become ready`.
+- **What it costs.** The adapter is read at load and copied into buffers of the base tensor's type, so it costs its
+  own file size (a rank-2 adapter on Qwen3-0.6B is a few MB) and nothing per request.
+- **Not the in-process GGUF route yet.** That backend is engine#3848 phase 1, which main carries as a failing-first
+  test row (`tests/serve_one_process_test.sh`) with no implementation behind it. The flag assembly lives in one
+  function (`lora_argv()` in `app/serve.cpp`) over the same `Options` an in-process backend would read, so that
+  route gets the identical flags when it lands; nothing else about it is claimed here.
+
+`tests/serve_lora_test.sh` (ctest `serve_lora`, registered with `-DONEBIT_SERVE_TEST_GGUF=<base>`
+`-DONEBIT_SERVE_TEST_LORA=<adapter>`) checks the three things that matter: the base answers the same text twice,
+base + adapter answers something **else**, and a file with no `lora_a`/`lora_b` pairs (the base itself) is refused
+by name with a non-zero exit. Without an adapter it skips (77).
+
 ## What is deliberately not here
 
 - **Per-sequence factor slots / co-serving updates inside `serve --parallel`.** Nothing in the engine needs it yet,

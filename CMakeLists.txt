@@ -1345,6 +1345,15 @@ if(ONEBIT_SERVE_TEST_GGUF AND ONEBIT_SERVE_TEST_INPROCESS)
              COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_one_process_test.sh $<TARGET_FILE:onebit> ${ONEBIT_SERVE_TEST_GGUF} ${ONEBIT_SERVE_TEST_LLAMA_SERVER})
     set_tests_properties(serve_one_process PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# engine#3969: `serve --lora` applies a llama.cpp LoRA adapter GGUF (e.g. one Unsloth Studio saved) to its base,
+# and refuses an adapter whose tensors are not in that base by name. Needs a base GGUF *and* an adapter for it, so
+# it is registered with the model option and skips (77) when ONEBIT_SERVE_TEST_LORA is unset:
+#   cmake ... -DONEBIT_SERVE_TEST_GGUF=<base.gguf> -DONEBIT_SERVE_TEST_LORA=<adapter.gguf>
+if(ONEBIT_SERVE_TEST_GGUF)
+    add_test(NAME serve_lora
+             COMMAND bash ${CMAKE_SOURCE_DIR}/tests/serve_lora_test.sh $<TARGET_FILE:onebit> ${ONEBIT_SERVE_TEST_GGUF} ${ONEBIT_SERVE_TEST_LORA} ${ONEBIT_SERVE_TEST_LLAMA_SERVER})
+    set_tests_properties(serve_lora PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 # The NPU route's <think> split into reasoning_content (app/think_split.h); header only, runs in CI.
 add_executable(think_split_test tests/think_split_test.cpp)
 target_include_directories(think_split_test PRIVATE app)

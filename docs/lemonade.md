@@ -91,6 +91,13 @@ two. NPU model directories, `--pm` and `--laya` still run through `1bit serve`
 (serve exits 5 for them), and `LEMONADE_ONEBIT_ONE_HOP=0` keeps serve in the path for every model
 ([serve.md, "One hop from Lemonade"](serve.md#one-hop-from-lemonade---print-backend)).
 
+**A LoRA adapter rides the same argv** (engine#3969). A recipe that starts serve with
+`--lora adapter.gguf` (or `--lora-scaled adapter.gguf SCALE`) gets it one hop too: `--print-backend`
+carries the flag into the llama-server it prints, so Lemonade's own `llamacpp` recipe args are the whole
+configuration — no serve-specific knob. The adapter is validated against the base before that line is
+printed, so a recipe pointing at the wrong adapter fails at plan time, not in the middle of a load
+([lora.md](lora.md#serving-an-unsloth-studio-adapter-1bit-serve---lora)).
+
 The recipe lives in our Lemonade fork,
 [1bit-MONSTER/lemonade](https://github.com/1bit-MONSTER/lemonade): upstream
 Lemonade plus the `onebit` backend (fork PR #1). Build `lemond` from the fork and

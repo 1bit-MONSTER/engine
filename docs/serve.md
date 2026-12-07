@@ -75,6 +75,14 @@ so it also works on its own with any OpenAI client.
 > model as GGUF on `--device hrx` or `cpu` (Qwen4-35B-A3B, Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have
 > one). A pack's `-PLE-*.gguf` is only its PLE table -- attach it with `--ple` beside the GGUF, it is not a model.
 > Only the first part of a split pack carries the header; that is what the magic check reads.
+>
+> **A libosmos pack (a folder holding `osmos.json`) is refused by structure** (engine#3855). libosmos is MIT, and
+> a pack's `model` -- the path `osmos.json` names -- is a stock GGUF that this engine does load. What makes it a
+> pack is the rest of the folder: `picks`, a `drafter`, `lsa`, an `overlay` the installer merged in, an external
+> Engram table, an `npu` kernel set. Those are read by libosmos' own runtime and not by this one, so serving the
+> folder would be the base model and not the pack. Serve the GGUF that `osmos.json` names on `--device hrx` or
+> `cpu`, and pass the pack's Engram table with `--ple`. A pack has no magic of its own and its GGUF member is an
+> ordinary GGUF, so the manifest is the only thing that names it.
 
 One model per process:
 

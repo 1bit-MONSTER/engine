@@ -665,6 +665,8 @@ add_test(NAME halogen_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/halogen_ref
 # engine#3854: a Strata pack (.strata, one part of a split pack, or any file carrying its STRATA\0\1 magic) is
 # refused before a reader opens it, with the same base model as GGUF named as the way out
 add_test(NAME strata_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/strata_refusal_test.sh $<TARGET_FILE:onebit>)
+# engine#3855: a libosmos pack is refused by STRUCTURE (a folder holding osmos.json), before any route decides
+add_test(NAME osmos_pack_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/osmos_pack_refusal_test.sh $<TARGET_FILE:onebit>)
 # engine#1594: every target ci.yml's `cmake --build --target …` list names must exist in the configuration ci.yml
 # creates. #1583 added one name for a target defined inside if(ONEBIT_NPU), which CI does not configure -- and ninja
 # rejects the whole command line before building anything, so `onebit` stopped being compiled for every PR. Reads the

@@ -41,6 +41,9 @@
 //                                                  GGUF or Loom packages; docs/serve.md)
 //   a .strata (a Strata pack, or one part of a split one) -> refused: no route here reads Strata's container;
 //                                                  serve the same base model as GGUF (engine#3854, docs/serve.md)
+//   a libosmos pack (a folder with osmos.json) -> refused by structure: the pack is a stock GGUF plus side
+//                                                  files libosmos' own runtime reads; serve that GGUF
+//                                                  (engine#3855, docs/serve.md)
 //   a .hgn / .hnpw (a halogen model file)       -> refused by name: the runtime that reads it is closed
 //                                                  and the format has no public description; the same
 //                                                  model is served as GGUF or Q4NX (docs/serve.md)
@@ -529,6 +532,17 @@ bool strata_file(const std::string& model) {
     std::ifstream f(model, std::ios::binary);
     char magic[8] = {};
     return f.read(magic, 8) && std::memcmp(magic, "STRATA\0\1", 8) == 0;
+}
+
+// A libosmos pack (osmos.json, MIT): a folder its installer writes. `model` is a stock GGUF shard; everything
+// else in the folder -- `picks`, a `drafter` (.bin, a `dspark/` dir, or the literal "inline"), `lsa`, an
+// `overlay` the installer merged in, an external Engram table, an `npu` kernel set -- is read by libosmos' own
+// runtime. None of it is read here, so serving a pack would be the base model and not the pack. The structure
+// is the folder's manifest; a path that does not exist is named the same way.
+bool osmos_pack(const std::string& model) {
+    std::error_code ec;
+    if (fs::is_directory(model, ec)) return fs::exists(fs::path(model) / "osmos.json", ec);
+    return fs::path(model).filename() == "osmos.json";
 }
 
 // A 1BP package (a retired model format: its first four bytes are "1BP\0"). Not to be confused with
@@ -5486,6 +5500,15 @@ int run_serve(int argc, char** argv) {
             "cannot be loaded. Serve the same base model as GGUF (--device hrx or cpu) -- Qwen4-35B-A3B, "
             "Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have one. The pack's -PLE-*.gguf beside it is only its "
             "PLE table -- attach it with --ple beside that GGUF, it is not a model (docs/serve.md)");
+    }
+    if (osmos_pack(o.model)) {
+        // engine#3855: a pack is a folder with a manifest, so it is refused by structure, before any route decides.
+        // Its GGUF does load here; the pack does not, because the side files that make it a pack are libosmos' own.
+        throw std::runtime_error(o.model + " is a libosmos pack (osmos.json): the pack is the stock GGUF that "
+            "\"model\" names plus the side files libosmos' own runtime reads -- picks, a drafter, lsa, an overlay, an "
+            "external Engram table, an npu kernel set -- and none of those are read here, so serving it would be the "
+            "base model and not the pack. Serve the GGUF that osmos.json names (--device hrx or cpu), and pass the "
+            "pack's Engram table with --ple (docs/serve.md)");
     }
     if (o.print_backend) {
         if (fs::is_directory(o.model)) return serve_only("an NPU model directory runs in serve's own process");

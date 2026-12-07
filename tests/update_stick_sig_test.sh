@@ -201,6 +201,16 @@ sp 'pmedia=usbhd init=/bin/sh module.sig_enforce=0 rd.break psubdir=1bit console
     grep -q "dropped so they never reach" "$t/sp.err"
 check $? "a release line carrying init=, module.sig_enforce=0 and rd.break: dropped and said, the known keys still written (rc $r)"
 
+# ...and the other direction: a key THIS MACHINE's line carries that the updater does not know must not be carried
+# either. The run_line above holds only known keys, so without this arm the running-line half of the filter could be
+# removed -- carrying an init= or an rd.break from the installed machine's own entry into its new one -- and every
+# arm above would still pass (measured: mutant M2 removing that branch kept the suite green).
+sp 'pmedia=usbhd psubdir=1bit console=tty0' 'pmedia=atahd init=/bin/sh rd.break psubdir=1bit console=tty0' ; r=$?
+[ "$r" = 0 ] && ! grep -qE "init=/bin/sh|rd.break" "$t/sp.out" &&
+    grep -q "pmedia=usbhd" "$t/sp.out" && grep -q "subdir=1bit-alt" "$t/sp.out" &&
+    grep -q "not carried into" "$t/sp.err"
+check $? "a machine's own line carrying init=/bin/sh and rd.break: not carried into the entry it gets (rc $r)"
+
 # mkimage.sh's headless= line, key for key: every one of them is known, so a release line carrying ONLY them loses
 # nothing - the helper may still say it kept the release's value for a key both lines name, which is not a loss
 r=0

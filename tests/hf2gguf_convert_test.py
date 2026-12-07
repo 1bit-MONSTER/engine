@@ -226,6 +226,25 @@ def main():
         same(types[V - 2], 3, "an <|...|> added token is CONTROL even when marked not special")
         same(fields.get("tokenizer.ggml.merges"), ["t0 t1", "t2 t3"], "merges travel")
 
+        # engine#3857 phase 2: the dense qwen2 family -- same tensors as qwen3 without the per-head q/k norms, and
+        # no q/k permute. Converted from its own checkpoint so a wrong map entry cannot hide behind qwen3's.
+        q2dir = os.path.join(tmp, "tiny-qwen2")
+        os.makedirs(q2dir)
+        checkpoint(q2dir, arch="Qwen2ForCausalLM")
+        q2out = os.path.join(tmp, "tiny-qwen2.gguf")
+        r2 = run(binary, [q2dir, "--out", q2out])
+        check(r2.returncode == 0, "a qwen2 checkpoint converts (rc 0)", r2.stderr.strip())
+        if r2.returncode == 0:
+            f2, t2 = read(q2out)
+            same(f2.get("general.architecture"), "qwen2", "general.architecture is qwen2")
+            same(f2.get("qwen2.attention.head_count"), HEADS, "qwen2.attention.head_count from config")
+            same(f2.get("tokenizer.ggml.pre"), "qwen2", "qwen2 pretokenizes as qwen2")
+            check("blk.0.attn_q.weight" in t2, "qwen2 names blk.0.attn_q.weight")
+            check("blk.0.attn_q_norm.weight" not in t2,
+                  "qwen2 writes no q/k norm (its checkpoint has none, and a map that invented one would show here)")
+        else:
+            check(False, "qwen2 conversion", "see the rc above")
+
         # names: the fork's map, not ours
         want_names = {
             "token_embd.weight", "output_norm.weight", "output.weight",

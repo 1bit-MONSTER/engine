@@ -52,6 +52,14 @@ int main() {
     same(arch_for("LlamaForCausalLM"), "llama", "LlamaForCausalLM is llama");
     same(arch_for("MistralForCausalLM"), "llama", "MistralForCausalLM shares the llama map");
     same(arch_for("GPT2LMHeadModel"), "", "an architecture with no map is answered with nothing");
+    // engine#3857 phase 2: the dense qwen2 family answers to both HF spellings, and shares qwen3's block layout
+    same(arch_for("Qwen2ForCausalLM"), "qwen2", "Qwen2ForCausalLM is qwen2");
+    same(arch_for("Qwen2Model"), "qwen2", "Qwen2Model is qwen2 too (the inner text model)");
+    same(gguf_name_for("qwen2", "model.layers.3.self_attn.q_proj.weight"), "blk.3.attn_q.weight",
+         "qwen2 q_proj passes the block index through");
+    // the per-head q/k norms are qwen3's tensors; a qwen2 checkpoint has none, so the map must not offer one
+    same(gguf_name_for("qwen2", "model.layers.3.self_attn.q_norm.weight"), "",
+         "qwen2 has no q_norm entry (the map follows the arch's tensor list, not every key it knows)");
 
     // qwen3: blocks, the shared output name, and the two per-head norms llama has no equivalent for
     same(gguf_name_for("qwen3", "model.embed_tokens.weight"), "token_embd.weight", "qwen3 embed_tokens -> token_embd");
@@ -81,8 +89,9 @@ int main() {
 
     // the help text names what is actually convertible
     const std::string known = onebit::hf2gguf::known_architectures();
-    check(known.find("qwen3") != std::string::npos && known.find("llama") != std::string::npos, "known_architectures names both",
-          known);
+    check(known.find("qwen3") != std::string::npos && known.find("llama") != std::string::npos &&
+              known.find("qwen2") != std::string::npos,
+          "known_architectures names all three", known);
     check(known.find("Qwen3ForCausalLM") != std::string::npos, "known_architectures names the HF spelling", known);
 
     if (failures != 0) {

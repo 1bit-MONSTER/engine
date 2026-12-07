@@ -39,6 +39,10 @@ ARCHES = {
     # arch string (general.architecture) -> (HF architectures[0] it answers to, permute q/k)
     "llama": (("LlamaForCausalLM", "MistralForCausalLM"), True),
     "qwen3": (("Qwen3ForCausalLM",), False),
+    # engine#3857 phase 2: the dense qwen2 family (Qwen2.5 and the Qwen2-derived cards). Same tensors as qwen3
+    # without the per-head q/k norms, and qwen2 never permutes q/k (conversion/qwen.py:58 Qwen2Model, no
+    # undo_permute), so it is a map entry and nothing else.
+    "qwen2": (("Qwen2ForCausalLM", "Qwen2Model"), False),
 }
 
 

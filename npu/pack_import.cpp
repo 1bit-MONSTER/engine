@@ -50,7 +50,7 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
-// engine-ghas: the one form of the pack root this file reads through. Every path below is built as
+// engine#3988: the one form of the pack root this file reads through. Every path below is built as
 // pack_root + "/<fixed name>", so resolving the caller's spelling once -- relative, a "./" segment, a symlink --
 // keeps the reads and the messages that name the pack on one absolute path, instead of two spellings of the
 // same pack behaving like two packs. weakly_canonical resolves what exists and normalises the rest, so a pack
@@ -60,7 +60,16 @@ std::string canonical_pack_root(const std::string& in) {
     if (in.empty()) return in;
     std::error_code ec;
     const std::string out = fs::weakly_canonical(fs::path(in), ec).string();
-    return (ec || out.empty()) ? in : out;
+    if (ec || out.empty()) {
+        // engine#3988 review nit: the fallback keeps the spelling as given, which is how one pack can be read as two by
+        // a caller comparing roots -- so it is never silent. "Whoever" here is the operator: nothing else can act on it.
+        std::fprintf(stderr,
+                     "1bit npu-pack: note: %s cannot be resolved to a canonical path (%s), so it is used as written -- "
+                     "the same pack given another way will not compare equal\n",
+                     in.c_str(), ec ? ec.message().c_str() : "empty result");
+        return in;
+    }
+    return out;
 }
 
 // ── protobuf wire format, as much of it as ONNX needs ────────────────────────
@@ -1101,7 +1110,7 @@ std::string canonical_token_fconst17(const std::string& path, const std::string&
         if (!src) {
             std::string why;
             // pack content: `location` is the pack's own text, so it is only honoured as a relative path
-            // that cannot leave the pack directory (engine-ghas, path_guard.h)
+            // that cannot leave the pack directory (engine#3988, path_guard.h)
             const std::optional<std::string> side = pack_file_path(pack_dir, t.location);
             if (!side)
                 throw std::runtime_error(path + ": layer-0 input_layernorm: external data location \"" + t.location +
@@ -6188,12 +6197,13 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
 }
 
 Report import_pack(const std::string& pack_dir_in, const std::string& out_dir, const Options& opt) {
-    // engine-ghas: the root this import reads through is the plan's -- one canonical form, so a pack given as
-    // "pack/./" or through a symlink is read (and named) as the same directory as the same pack given plainly.
-    const Plan plan_p = plan(pack_dir_in);
-    const std::string pack_dir = plan_p.dir;
+    // engine#3988: one canonical form of the root, so a pack given as "pack/./", "pack/x/.." or through a symlink is
+    // read (and named) as the same directory as the same pack given plainly. The string is resolved here rather than
+    // taken from a plan: plan() walks the graph and stages the .fconst copy, so a plan made only to read `.dir` would
+    // do that work twice, and the first time before the scratch scope below is installed (engine#3936).
+    const std::string pack_dir = canonical_pack_root(pack_dir_in);
     // engine#3936: stage the canonical .fconst copy beside the container this import writes, not in the temp directory.
-    // plan() is what makes the copy, so this comes before it.
+    // plan() is what makes the copy, so this comes before it -- and it is now the only plan() call on this path.
     ScratchPreferredScope scratch_scope(fs::path(out_dir).parent_path().string());
     const Plan p = plan(pack_dir);
     // engine#3943: the layout this import actually writes (a qwen3 pack defaults to the device form); eo is

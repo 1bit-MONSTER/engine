@@ -1,0 +1,62 @@
+// Copyright 2026 bong-water-water-bong
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// app/hf2gguf.h — a Hugging Face safetensors checkpoint written out as a GGUF.
+//
+// engine#3857: the GPU route has no loader for the format most models on Hugging
+// Face are published in (BF16/FP16 `model-*.safetensors` + `config.json`), and
+// the fork's `convert_hf_to_gguf.py` is Python that we do not ship. This is the
+// ahead-of-time converter built into `1bit convert-hf`: a native safetensors
+// reader, the pinned fork's own tensor-name map (generated at build time by
+// tools/hf2gguf/gen_tensor_map.py), and a GGUF v3 writer. Exact dtypes only --
+// converting to a quant is a separate step that needs the GGUF route anyway.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace onebit::hf2gguf {
+
+struct Options {
+    std::string dir;    // the checkpoint directory (config.json + *.safetensors)
+    std::string out;    // the GGUF to write
+    std::string dtype;  // "bf16" (default), "f16", "f32", or "same" for the checkpoint's own types
+    std::string name;   // general.name, default: the directory's basename
+};
+
+struct Result {
+    std::string arch;         // general.architecture that was written
+    size_t tensors = 0;       // tensors written
+    uint64_t data_bytes = 0;  // bytes of tensor data (before alignment)
+    size_t ignored = 0;       // checkpoint tensors skipped by name (rotary_emb.inv_freq etc.)
+};
+
+// Throws std::runtime_error with a plain reason (the caller prints it and exits 1):
+// unknown architecture, an unmapped tensor, a missing file, a shape that disagrees
+// with config.json.
+Result convert(const Options& opts);
+
+// The arch names this build's table answers to, one per line, for `--help` and for
+// the refusal to name what it does know.
+std::string known_architectures();
+
+// The arch a HF `architectures[0]` value maps to ("" if this build has no table for it), and
+// the GGUF tensor name a checkpoint tensor maps to ("" if the arch's map has no entry).
+// Both are what `convert()` itself consults; tests drive them directly.
+std::string arch_for(const std::string& hf_arch);
+std::string gguf_name_for(const std::string& arch, const std::string& hf_name);
+
+}  // namespace onebit::hf2gguf

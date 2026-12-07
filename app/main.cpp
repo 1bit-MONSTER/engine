@@ -42,6 +42,7 @@ int onebit_ort_info_main(int argc, char** argv);
 int onebit_ort_run_main(int argc, char** argv);
 #endif
 #ifdef ONEBIT_NPU_HOST
+#include "hf2gguf.h"       // 1bit convert-hf: a HF safetensors checkpoint -> GGUF (engine#3857)
 #include "q4nx_cache.h"
 #include "pack_import.h"  // 1bit npu-pack: an OGA NPU pack -> a Q4NX model directory
 #include "vision_pack.h"  // 1bit npu-pack vision: a pack's vision component (engine#1788)
@@ -103,6 +104,8 @@ void usage(FILE* out) {
                  "  npu-pack vision <pack dir>         read a pack's vision component (vision_weight.q4nx)\n"
 #endif
                  "  comfy <workflow.json>       run a ComfyUI workflow with ComfyUI.cpp (docs/comfyui.md)\n"
+                 "  convert-hf <dir>            a Hugging Face BF16/FP16 safetensors checkpoint -> GGUF\n"
+                 "                              (llama, qwen3; convert-hf --help)\n"
 #ifdef ONEBIT_LAYA
                  "  route [options]             pick a device for a request via the Laya scorer\n"
 #endif
@@ -328,6 +331,59 @@ int main(int argc, char** argv) {
         }
     }
     if (cmd == "models") return onebit::run_models(argc - 2, argv + 2);
+    if (cmd == "convert-hf") {
+        // engine#3857: ahead-of-time conversion, so the GPU route can serve the format most
+        // models on Hugging Face are published in. Pure CPU: no device is opened here.
+        try {
+            std::string dir, out, dtype = "bf16", name;
+            for (int i = 0; i < argc - 2; ++i) {
+                const std::string a = argv[i + 2];
+                auto next = [&]() -> std::string {
+                    if (i + 3 >= argc) throw std::runtime_error(a + " needs a value");
+                    const int at = i + 3;
+                    ++i;
+                    return argv[at];
+                };
+                if (a == "--out" || a == "-o") out = next();
+                else if (a == "--dtype") dtype = next();
+                else if (a == "--name") name = next();
+                else if (a == "--help" || a == "-h") {
+                    std::printf("usage: 1bit convert-hf <checkpoint dir> [--out FILE.gguf] [--dtype bf16|f16|f32|same]\n"
+                                "                         [--name NAME]\n"
+                                "\n"
+                                "  Writes <model>.gguf from a Hugging Face checkpoint directory (config.json +\n"
+                                "  *.safetensors). Exact dtypes only; quantize the GGUF afterwards.\n"
+                                "  architectures with a tensor-name map in this build: %s\n",
+                                onebit::hf2gguf::known_architectures().c_str());
+                    return 0;
+                } else if (dir.empty() && a.size() > 0 && a[0] != '-') {
+                    dir = a;
+                } else {
+                    throw std::runtime_error("unknown argument " + a);
+                }
+            }
+            if (dir.empty()) throw std::runtime_error("a checkpoint directory is needed (convert-hf --help)");
+            if (out.empty()) {
+                std::string base = dir;
+                while (!base.empty() && base.back() == '/') base.pop_back();
+                const size_t slash = base.find_last_of('/');
+                out = (slash == std::string::npos ? base : base.substr(slash + 1)) + ".gguf";
+            }
+            onebit::hf2gguf::Options opt;
+            opt.dir = dir;
+            opt.out = out;
+            opt.dtype = dtype;
+            opt.name = name;
+            const onebit::hf2gguf::Result r = onebit::hf2gguf::convert(opt);
+            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s)\n", opt.dir.c_str(), opt.out.c_str(),
+                        r.tensors, static_cast<double>(r.data_bytes) / (1024.0 * 1024.0), r.arch.c_str(),
+                        r.ignored ? ", some derived tensors dropped" : "");
+            return 0;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "1bit convert-hf: %s\n", e.what());
+            return 1;
+        }
+    }
     if (cmd == "q4nx-cache") {
         // engine#1788 / disk pressure: the sweep as a command, because a serve start is otherwise the only trigger and
         // nothing serves while the NPU is off. Deliberately outside every #ifdef -- host only, no device.

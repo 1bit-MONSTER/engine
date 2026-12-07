@@ -51,6 +51,8 @@ printf 'GGUF\x03\x00\x00\x00' > "$t/model.gguf"
 # controls: no magic, and no .strata extension
 printf 'not a strata pack and not named like one' > "$t/plain.bin"
 printf 'not a strata pack under a split-part name' > "$t/split.part-aa"
+# a directory named like a pack: an NPU model directory is a route, not a Strata pack
+mkdir "$t/dir.strata"
 
 # refused NAME FILE [ARGS...]: serve must exit non-zero, print nothing on stdout, and name the reason.
 refused() {
@@ -107,6 +109,7 @@ not_refused "a .bin file without the magic is not refused as Strata"    "$t/plai
 not_refused "a .part-aa without the magic is not refused as Strata"     "$t/split.part-aa"
 not_refused "a path that does not exist and is not .strata"             "$t/absent.bin"
 not_refused "a GGUF is not refused as Strata"                           "$t/model.gguf"
+not_refused "a directory named .strata is not refused as Strata"        "$t/dir.strata"
 
 echo "strata_refusal_test: $([ $fail -eq 0 ] && echo ok || echo FAIL)"
 [ $fail -eq 0 ]

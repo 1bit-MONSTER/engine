@@ -49,7 +49,9 @@
 #      RELEASE_KEY=<the release signing key seed> RELEASE_KEY_ID=<its id> (BASE cut: sign the stick's /1bit set with
 #      it there - /1bit/SHA256SUMS.sig, the signature an INSTALLED system checks before it writes the set, engine#3914.
 #      Without it the image still boots and installs, but it cannot update an install unless that system is given
-#      --allow-unsigned).
+#      --allow-unsigned),
+#      MODELS=<dir> [MODELS_PLAN=<file>] (the models staged onto the data partition, and the plan the console's
+#      model picker wrote there - every name in it must be staged and its MB must fit data-mb, engine#3868).
 # Needs passwordless sudo for the root steps (patch-sfs, base-modes, mkimage), as the release host has.
 # Nothing here writes a stick, tags, uploads or publishes.
 set -euo pipefail
@@ -488,6 +490,13 @@ if [ -n "${RELEASE_KEY:-}" ] && [ -z "${RELEASE_PUB:-}" ]; then
 fi
 mkenv=(SHIM="$ESP/BOOTX64.EFI" GRUB="$ESP/grubx64.efi" MOK_MANAGER="$ESP/mmx64.efi")
 if [ -n "${RELEASE_KEY:-}" ]; then mkenv+=(RELEASE_KEY="$RELEASE_KEY" RELEASE_KEY_ID="$RELEASE_KEY_ID"); fi
+# engine#3868: the models this stick carries and the plan that says which of them a person chose. Both are passed
+# on, and mkimage refuses a plan that names a model this build did not stage or one that does not fit data-mb.
+if [ -n "${MODELS:-}" ]; then mkenv+=(MODELS="$MODELS"); fi
+if [ -n "${MODELS_PLAN:-}" ] && [ -z "${MODELS:-}" ]; then
+    die "MODELS_PLAN is set but MODELS is not: a plan checked against no models would refuse every name it holds"
+fi
+if [ -n "${MODELS_PLAN:-}" ]; then mkenv+=(MODELS_PLAN="$MODELS_PLAN"); fi
 sudo -n env "${mkenv[@]}" bash "$here/mkimage.sh" "$O" "$out/image" > "$logs/mkimage.log" 2>&1 || { tail -20 "$logs/mkimage.log"; die "mkimage failed"; }
 I=$out/image/1bit-os-puppy.img
 isha=$(sha256sum "$I" | cut -c1-64)

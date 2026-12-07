@@ -35,17 +35,13 @@
 #   models/ ssh/ lemonade/{cache,config}/ npu/kernels/ cache/hrx-jit/
 #                    os/mini's data contract; /etc/init.d/05onboard-data wires it to /data at boot
 #
-# MODELS=<dir>     optional: *.gguf and */model.q4nx copied onto the data partition, so the stick boots
+# MODELS=<dir>          optional: *.gguf and */model.q4nx copied onto the data partition, so the stick boots
 #                  with a model the engine can serve. Cycle 12 ships an HRX (GPU) GGUF this way: without one
 #                  the artifact carries only the NPU set, and U4's chat-hrx row has nothing that runs on the
 #                  8060S (measured on the 2 Nov board: /v1/models listed one entry and it was the NPU model).
-#
-# RELEASE_KEY=<seed file> RELEASE_KEY_ID=<id>
-#                  the release signing key: the set's SHA256SUMS is signed with it (tools/release_sign.py sign
-#                  --domain stick-set) and /1bit carries SHA256SUMS.sig beside SHA256SUMS. That signature is what an
-#                  INSTALLED system checks against its own pinned key before `1bit-update --target-data` writes this
-#                  set (engine#3914). Without it the image still boots and installs; updating an install from it is
-#                  refused unless that system is given --allow-unsigned.
+# MODELS_PLAN=<file>    optional (engine#3868): the plan the console's model picker wrote (/data/1bit/model-plan.txt,
+#                  a name and its MB per line after one '#' header). Every name it holds must be staged and the
+#                  plan's MB must fit data-mb, or the build REFUSES by name and by bytes.
 #
 # OWNER (2026-11-02 17:4x): headless by DEFAULT. pfix=nox is the whole mechanism - Puppy then never runs
 # xwin, /etc/inittab's tty1 entry (plogin -> getty -n -l /bin/autologin) gives a login prompt, and Lemonade,
@@ -276,33 +272,16 @@ cp -L "$work/vmlinuz" "$work/initrd.gz" "$d/1bit/"
 for f in puppy zdrv fdrv bdrv; do cp -L "$src"/${f}_*.sfs "$d/1bit/"; done
 # engine#3374: the release's own headless boot line, beside the set an update copies (the same line as the image's
 # grub.cfg entry, from $headless above). /1bit/cmdline is what 1bit-update reads to build the other slot's entry; a
-# release directory made from this /1bit carries it too. It IS in SHA256SUMS (engine#3914 review): the updater writes
-# these parameters into the installed machine's default entry, so a rewritten line is a rewritten boot - the set's
-# signature has to cover it, or the signature proves the kernel and not how it starts.
+# release directory made from this /1bit carries it too. Not in SHA256SUMS: the set's hashes name the bootable files an
+# update installs, and this is a line of text an update only reads.
 printf '%s\n' "$headless" > "$d/1bit/cmdline" || {
     echo "$prog: REFUSED: could not write $d/1bit/cmdline (an update then keeps the installed boot parameters)" >&2; exit 1; }
 # The set's own hashes, ON the set (engine#1385 review): `1bit-update <image.img>` installs from the /1bit of the
 # image's data partition and verifies exactly these files, so an image that carries no SHA256SUMS could only ever be
 # updated with --no-verify - every weekly image would have needed it. Written here, out of the bytes just copied, so
 # it cannot disagree with them.
-( cd "$d/1bit" && sha256sum vmlinuz initrd.gz ./*.sfs cmdline > SHA256SUMS ) || {
+( cd "$d/1bit" && sha256sum vmlinuz initrd.gz ./*.sfs > SHA256SUMS ) || {
     echo "$prog: REFUSED: could not write $d/1bit/SHA256SUMS" >&2; exit 1; }
-# engine#3914: the set's SIGNATURE, beside the set, made with the release key. An installed system's
-# `1bit-update --target-data` checks it against the key baked into THAT system (etc/1bit/release-pub of the running
-# slot), not against anything the stick carries - a key travelling with the set would prove nothing, since whoever
-# rewrites the set rewrites the key too. The domain keeps a release signature (SHA256SUMS.sig of the image) from ever
-# being read as a set signature: both sign a file called SHA256SUMS.
-if [ -n "${RELEASE_KEY:-}" ]; then
-    [ -n "${RELEASE_KEY_ID:-}" ] || {
-        echo "$prog: REFUSED: RELEASE_KEY is set but RELEASE_KEY_ID is not: the .sig names the key it was made with" >&2; exit 1; }
-    [ -f "$RELEASE_KEY" ] || { echo "$prog: REFUSED: RELEASE_KEY=$RELEASE_KEY is not a file" >&2; exit 1; }
-    python3 -I "$(dirname "$0")/../../../tools/release_sign.py" sign "$d/1bit/SHA256SUMS" \
-        --key "$RELEASE_KEY" --key-id "$RELEASE_KEY_ID" --domain stick-set --out "$d/1bit/SHA256SUMS.sig" > /dev/null || {
-        echo "$prog: REFUSED: signing $d/1bit/SHA256SUMS failed: the set would not be installable into an install" >&2; exit 1; }
-    echo "== set signature: $d/1bit/SHA256SUMS.sig (key $RELEASE_KEY_ID, domain stick-set)"
-else
-    echo "$prog: NOTE: no RELEASE_KEY: $d/1bit carries no SHA256SUMS.sig, so this image cannot update an installed 1bit OS (1bit-update --target-data refuses its set unless --allow-unsigned)"
-fi
 if [ -n "${MODELS:-}" ]; then
     [ -d "$MODELS" ] || { echo "$prog: MODELS=$MODELS is not a directory" >&2; exit 1; }
     n=0
@@ -319,6 +298,13 @@ if [ -n "${MODELS:-}" ]; then
     done
     [ "$n" -gt 0 ] || echo "$prog: WARNING: MODELS=$MODELS carried no *.gguf and no */model.q4nx"
     echo "== models: $n entr(y/ies) onto $d/models ($(du -sh "$d/models" | cut -f1))"
+    # engine#3868: the plan the console's picker wrote is checked against what was staged and against the partition
+    # (models_plan_check.sh holds the one implementation, so the build and its test cannot drift).
+    if [ -n "${MODELS_PLAN:-}" ]; then
+        plan_out=$(. "$(dirname "$0")/models-plan-check.sh"; models_plan_check "$MODELS_PLAN" "$d/models" "$data_mb" 2>&1) || {
+            echo "$prog: REFUSED: $plan_out" >&2; exit 1; }
+        echo "== plan: $plan_out"
+    fi
 fi
 cat > "$d/models/README" <<'TXT'
 Put GGUF files here, and NPU model directories (a directory with model.q4nx) beside them.

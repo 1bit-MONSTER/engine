@@ -126,6 +126,65 @@ uint64_t tiles_of(const json& shape) {
     return n;
 }
 
+// The q4nx-2 -> q4nx-1 table rewrite. Shared by the cache conversion below and by the in-place form a
+// `npu-pack import --weight-layout device` writes on purpose (engine#3943), so the two cannot drift apart.
+struct Repacked {
+    json tensors;          // the same entries, every q4_1f one now a 5,120-byte device tile
+    std::vector<uint8_t> blob;
+    long long n = 0;       // q4_1f tensors repacked
+    long long tiles = 0;   // device tiles they became
+};
+
+Repacked repack_q4_1f(const json& table, const uint8_t* map, size_t size, uint64_t base,
+                      const std::string& path) {
+    Repacked out;
+    uint64_t off = 0;
+    for (const auto& [name, t] : table.items()) {
+        if (name == "__metadata__") continue;
+        if (!t.is_object() || !t.contains("data_offsets") || !t.contains("shape")) {
+            out.tensors[name] = t;  // not a tensor entry: carry it over untouched
+            continue;
+        }
+        const auto o = t.at("data_offsets").get<std::vector<uint64_t>>();
+        if (o.size() != 2 || o[1] < o[0] || o[1] > size - base)
+            throw std::runtime_error(path + ": bad data_offsets for " + name);
+        const uint64_t len = o[1] - o[0];
+        if (is_q4_1f(t)) {
+            const auto shape = t.at("shape").get<std::vector<int64_t>>();
+            const uint64_t n = tiles_of(t.at("shape"));
+            if (len != n * uint64_t(kTileBytesF32))
+                throw std::runtime_error(path + ": " + name + " declares " + std::to_string(len) +
+                                         " B for " + std::to_string(n) + " q4_1f tiles");
+            Tensor x;
+            x.dtype = "I8";
+            x.shape = shape;
+            x.data = map + base + o[0];
+            x.bytes = len;
+            x.avail = size - base - o[0];
+            const std::vector<uint8_t> conv = as_q4_1(x);
+            if (conv.size() != n * uint64_t(kTileBytes))
+                throw std::runtime_error(path + ": " + name + " repacked to " +
+                                         std::to_string(conv.size()) + " B");
+            out.blob.insert(out.blob.end(), conv.begin(), conv.end());
+            std::vector<int64_t> dev_shape = shape;
+            dev_shape.back() = int64_t(kTileBytes);
+            out.tensors[name] = {{"dtype", "I8"},
+                                 {"shape", dev_shape},
+                                 {"data_offsets", {off, off + uint64_t(conv.size())}}};
+            off += uint64_t(conv.size());
+            ++out.n;
+            out.tiles += static_cast<long long>(n);
+        } else {
+            out.blob.insert(out.blob.end(), map + base + o[0], map + base + o[1]);
+            out.tensors[name] = {{"dtype", t.value("dtype", std::string())},
+                                 {"shape", t.at("shape")},
+                                 {"data_offsets", {off, off + len}}};
+            off += len;
+        }
+    }
+    return out;
+}
+
 long long mtime_of(const std::string& path) {
     std::error_code ec;
     const auto t = fs::last_write_time(path, ec);
@@ -149,6 +208,59 @@ bool stamp_matches(const std::string& dir, const std::string& source, uint64_t b
 }
 
 }  // namespace
+
+// The device form written INTO the container (engine#3943): `npu-pack import --weight-layout device` writes a
+// directory that both routes read, the fast one without converting anything first. Same table rewrite as the
+// cache conversion above, to the file itself; the temp file beside it is renamed over it, so a reader either
+// sees the fp32 form or the device form and never a half-written file.
+long long device_form_in_place(const std::string& model_path) {
+    uint64_t base = 0;
+    const json table = read_table(model_path, base);
+    bool needed = false;
+    for (const auto& [name, t] : table.items())
+        if (name != "__metadata__" && is_q4_1f(t)) needed = true;
+    if (!needed) return 0;  // already the device's form: nothing to do
+
+    size_t size = 0;
+    std::string why;
+    const uint8_t* map = map_file(model_path, size, &why);
+    if (!map) throw std::runtime_error(why);
+    struct Unmap {
+        const uint8_t* p;
+        size_t n;
+        ~Unmap() { unmap_file(p, n); }
+    } unmap{map, size};
+
+    const Repacked rp = repack_q4_1f(table, map, size, base, model_path);
+    json meta = json::object();
+    if (const auto it = table.find("__metadata__"); it != table.end() && it->is_object())
+        meta = *it;
+    const std::string source_layout = meta.value("layout", std::string());
+    meta["layout"] = "q4nx-1";
+    meta["parameters"] = "bf16 scale/zero per 32-column group (the device form of an imported fp32 "
+                         "container: q4nx-2 repacked through q4nx::as_q4_1(), engine#1185)";
+    meta["device_form"] = {{"source_layout", source_layout},
+                           {"tile_bytes", int64_t(kTileBytes)},
+                           {"note", "the container itself (engine#3943); the fast route reads it as written"}};
+    json out_table = rp.tensors;
+    out_table["__metadata__"] = meta;
+#if !defined(_WIN32)
+    const std::string tmp = model_path + ".q4nx1." + std::to_string(::getpid());
+#else
+    const std::string tmp = model_path + ".q4nx1";
+#endif
+    write_table(tmp, out_table, rp.blob);
+    unmap_file(map, size);
+    unmap.p = nullptr;
+    std::error_code ec;
+    fs::rename(tmp, model_path, ec);
+    if (ec) {
+        std::error_code e2;
+        fs::remove(tmp, e2);
+        throw std::runtime_error("cannot replace " + model_path + " with its device form: " + ec.message());
+    }
+    return rp.n;
+}
 
 DeviceForm device_form(const std::string& model_path, const std::string& cache_dir) {
     const fs::path source_file(model_path);
@@ -227,7 +339,6 @@ DeviceForm device_form(const std::string& model_path, const std::string& cache_d
         ~Unmap() { unmap_file(p, n); }
     } unmap{map, size};
 
-    json out_table = json::object();
     json meta = json::object();
     if (const auto it = table.find("__metadata__"); it != table.end() && it->is_object())
         meta = *it;
@@ -238,55 +349,13 @@ DeviceForm device_form(const std::string& model_path, const std::string& cache_d
     meta["device_form"] = {{"source_layout", source_layout},
                            {"tile_bytes", int64_t(kTileBytes)},
                            {"note", "a cache artifact; the container on disk is unchanged"}};
-    out_table["__metadata__"] = meta;
 
-    std::vector<uint8_t> blob;
-    long long tensors = 0, tiles = 0;
-    uint64_t off = 0;
-    for (const auto& [name, t] : table.items()) {
-        if (name == "__metadata__") continue;
-        if (!t.is_object() || !t.contains("data_offsets") || !t.contains("shape")) {
-            out_table[name] = t;  // not a tensor entry: carry it over untouched
-            continue;
-        }
-        const auto o = t.at("data_offsets").get<std::vector<uint64_t>>();
-        if (o.size() != 2 || o[1] < o[0] || o[1] > size - base)
-            throw std::runtime_error(out.model + ": bad data_offsets for " + name);
-        const uint64_t len = o[1] - o[0];
-        if (is_q4_1f(t)) {
-            const auto shape = t.at("shape").get<std::vector<int64_t>>();
-            const uint64_t n = tiles_of(t.at("shape"));
-            if (len != n * uint64_t(kTileBytesF32))
-                throw std::runtime_error(out.model + ": " + name + " declares " +
-                                         std::to_string(len) + " B for " + std::to_string(n) +
-                                         " q4_1f tiles");
-            Tensor x;
-            x.dtype = "I8";
-            x.shape = shape;
-            x.data = map + base + o[0];
-            x.bytes = len;
-            x.avail = size - base - o[0];
-            const std::vector<uint8_t> conv = as_q4_1(x);
-            if (conv.size() != n * uint64_t(kTileBytes))
-                throw std::runtime_error(out.model + ": " + name + " repacked to " +
-                                         std::to_string(conv.size()) + " B");
-            blob.insert(blob.end(), conv.begin(), conv.end());
-            std::vector<int64_t> dev_shape = shape;
-            dev_shape.back() = int64_t(kTileBytes);
-            out_table[name] = {{"dtype", "I8"},
-                               {"shape", dev_shape},
-                               {"data_offsets", {off, off + uint64_t(conv.size())}}};
-            off += uint64_t(conv.size());
-            ++tensors;
-            tiles += static_cast<long long>(n);
-        } else {
-            blob.insert(blob.end(), map + base + o[0], map + base + o[1]);
-            out_table[name] = {{"dtype", t.value("dtype", std::string())},
-                               {"shape", t.at("shape")},
-                               {"data_offsets", {off, off + len}}};
-            off += len;
-        }
-    }
+    Repacked rp = repack_q4_1f(table, map, size, base, out.model);
+    json out_table = rp.tensors;
+    out_table["__metadata__"] = meta;
+    std::vector<uint8_t>& blob = rp.blob;
+    const long long tensors = rp.n;
+    const long long tiles = rp.tiles;
     unmap_file(map, size);
     unmap.p = nullptr;
 

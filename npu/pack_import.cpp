@@ -21,6 +21,7 @@
 #include "pack.h"
 #include "path_guard.h"
 #include "q4nx.h"
+#include "q4nx_device.h"
 
 #include <nlohmann/json.hpp>
 
@@ -5677,9 +5678,14 @@ TextArtifacts scan_text_artifacts(const std::string& pack_dir) {
     return t;
 }
 
+// Whether a `--weight-layout` value is one the container DECLARES in config.json (`q4nx_weight_layout`).
+// `rm` is the absence of the key and `device` is not a kernel-facing layout at all: it is the q4nx-1
+// device form written into model.q4nx itself (engine#3943), which no forward has to be told about.
+bool declares_layout(const std::string& want) { return !want.empty() && want != "rm" && want != "device"; }
+
 // Why a layout name cannot be declared by `--weight-layout`, or "" when it can.
 std::string weight_layout_refusal(const std::string& want) {
-    if (want.empty() || want == "rm" || want == "b8") return "";
+    if (want.empty() || want == "rm" || want == "b8" || want == "device") return "";
     if (want == "t2s")
         return "t2s also needs q4nx_weight_layout_version (5 or 6) and a directory of per-layer "
                "t2s images; import cannot invent either";
@@ -5687,7 +5693,29 @@ std::string weight_layout_refusal(const std::string& want) {
         return "pb16i also needs version 4 and a directory of per-layer pb16i images; import cannot "
                "invent either";
     return "unknown weight layout \"" + want + "\" (the containers the forward reads declare "
-           "\"b8\" or nothing at all, which is the row-major default)";
+           "\"b8\" or nothing at all, which is the row-major default; \"device\" asks for the q4nx-1 "
+           "device form of model.q4nx, engine#3943)";
+}
+
+// engine#3943: a qwen3 pack imports to the device form unless the caller named a layout or asked for a
+// kernel set to link, so `npu-pack import` + `serve --device npu` reaches the fast route with no flags.
+// Every other architecture keeps the behaviour it had.
+Options effective_options(const Options& opt, const std::string& model_type) {
+    Options o = opt;
+    if (o.weight_layout.empty() && o.kernels.empty() && model_type == "qwen3") o.weight_layout = "device";
+    return o;
+}
+
+// engine#3943: the device form, and the one place that says which route the container is for.
+void apply_device_form(const std::string& out_dir, const Options& opt) {
+    if (opt.weight_layout != "device") return;
+    const long long n = q4nx::device_form_in_place(out_dir + "/model.q4nx");
+    std::fprintf(stderr,
+                 "1bit npu-pack: %s is the q4nx-1 device form (%lld I8 tensor(s) repacked, 5,120-byte "
+                 "tiles): `1bit serve -m %s --device npu` serves it as it is, with no kernel set and no "
+                 "%s/npu directory%s\n",
+                 out_dir.c_str(), n, out_dir.c_str(), out_dir.c_str(),
+                 n == 0 ? " (nothing needed repacking)" : "");
 }
 
 std::string kernel_set_refusal(const std::vector<std::string>& file_names, const std::string& layout) {
@@ -6120,7 +6148,7 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
         }
     }
     c["q4nx_parameters"] = "fp32 scale/zero per 32-column group";
-    if (!opt.weight_layout.empty() && opt.weight_layout != "rm") c["q4nx_weight_layout"] = opt.weight_layout;
+    if (declares_layout(opt.weight_layout)) c["q4nx_weight_layout"] = opt.weight_layout;
     c["q4nx_source"] = {{"kind", "oga-npu-pack external data"}, {"pack", p.pack},
                         {"importer", "1bit npu-pack import"}, {"graph", graph},
                         {"note", "weights decoded from *.qweight.packed via decode_external_tile; the code ordering is "
@@ -6142,6 +6170,7 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
     std::fprintf(stderr, "npu-pack: external-data genre: %d text artifact(s) copied\n", copied);
     std::fprintf(stderr, "npu-pack: external-data genre: %d tensors (%lld tiles, %lld exact)\n", r.tensors,
                  (long long)r.tiles, (long long)aux);
+    apply_device_form(out_dir, opt);
     return r;
 }
 
@@ -6150,6 +6179,9 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
     // plan() is what makes the copy, so this comes before it.
     ScratchPreferredScope scratch_scope(fs::path(out_dir).parent_path().string());
     const Plan p = plan(pack_dir);
+    // engine#3943: the layout this import actually writes (a qwen3 pack defaults to the device form); eo is
+    // what both config.json and the device-form rewrite read, so the two cannot disagree.
+    const Options eo = effective_options(opt, p.dims.model_type);
     // Census yes, writer no (see the note where graph_weights is decided): this genre's weights are 1-D external-data
     // blocks, and until the repacker exists an import would write a container nothing can read. Refused here rather
     // than in plan(), because `info` must keep reporting the genre it can now see.
@@ -6187,7 +6219,7 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
     if (p.graph_packed_siblings > 0) {
         // The genre has a writer now (engine#1503): decode -> convert -> split by role -> the same I8 tile chunks,
         // with its own function because import_pack is built around the .fconst envelope.
-        return import_external(pack_dir, out_dir, opt);
+        return import_external(pack_dir, out_dir, eo);
     }
     if (false)
         throw std::runtime_error(
@@ -7560,7 +7592,8 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
         // The stop tokens: `load_geometry` already copied eos/bos/pad and `architectures` out of the pack's
         // genai_config.json (these packs ship NO generation_config.json -- I had assumed they did), and read_dims
         // parsed eos into p.dims. This line is the belt: whatever the plan resolved wins over the raw metadata.
-        if (!p.dims.eos.empty()) c["eos_token_id"] = p.dims.eos;
+        if (!p.dims.eos.empty())
+            c["eos_token_id"] = p.dims.eos.size() == 1 ? json(p.dims.eos[0]) : json(p.dims.eos);
         // ── the RoPE base, verified against the pack's own cache ──
         // These packs ship precomputed cos_cache/sin_cache, and their genai_config.json is not a trustworthy source
         // for theta (pi-inferzo measured 10000 declared where the model needs 1e6). Our forward COMPUTES RoPE from
@@ -7782,14 +7815,15 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
         // The device weight layout, when the caller declared one (`--weight-layout b8`): the container
         // then needs the `_b8` / `_b8_m16` kernel family and packB writes the blocked image host-side.
         // The key stays absent for the default layout, exactly as every earlier container has it.
-        if (!opt.weight_layout.empty() && opt.weight_layout != "rm")
-            c["q4nx_weight_layout"] = opt.weight_layout;
+        if (declares_layout(eo.weight_layout))
+            c["q4nx_weight_layout"] = eo.weight_layout;
         std::ofstream out(out_dir + "/config.json");
         out << c.dump(2) << "\n";
     }
     // engine#1751 follow-up: the same copier the external-data path uses, so the two genres cannot drift apart again.
     copy_text_artifacts(pack_dir, out_dir);
     for (const auto& [name, m] : ext) unmap_file(m, ext_size[name]);
+    apply_device_form(out_dir, eo);
     return r;
 }
 
@@ -7807,7 +7841,10 @@ int run(int argc, char** argv) {
         "              container's manifest instead of refusing\n"
         "  --weight-layout b8  declare the device weight layout the runtime will use, so the\n"
         "              container needs the _b8 / _b8_m16 kernel family (leaving the key out is\n"
-        "              the row-major default, which is what every earlier container has)\n"
+        "              the row-major default, which is what every earlier container has);\n"
+        "              `device` writes the container itself in the q4nx-1 device form instead\n"
+        "              (no config.json key, no npu/ directory, a kernel set is not needed, and a\n"
+        "              qwen3 pack does that by default when --kernels is not given)\n"
         "  --kernels <dir>     link a kernel set into the container as <out dir>/npu, which is where\n"
         "              `1bit serve -m <out dir> --device npu` looks for it, instead of doing that by\n"
         "              hand; the set's family is checked against --weight-layout before anything is\n"
@@ -7856,6 +7893,11 @@ int run(int argc, char** argv) {
     }
     if (cmd != "import") throw std::runtime_error("unknown subcommand " + cmd);
     if (out.empty()) throw std::runtime_error("import needs -o <out dir>");
+    // engine#3943: the device form is what makes a kernel set unnecessary, so asking for both is a
+    // contradiction -- refuse it before anything is written rather than link a set nothing reads.
+    if (layout == "device" && !kernels.empty())
+        throw std::runtime_error("--weight-layout device writes the q4nx-1 device form, which the per-op "
+                                 "forward serves as it is: it takes no --kernels (drop one of the two)");
 
     // Checked before the import runs: a set of the wrong family (or a directory that is not a set at
     // all) must refuse with nothing written, not leave a container behind that cannot be served.

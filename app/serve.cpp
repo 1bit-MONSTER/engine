@@ -1593,6 +1593,34 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // engine#3590: an explicit --device cpu keeps the HRX runtime from starting (it opened /dev/kfd with nothing
         // offloaded). Only when asked for by name: auto's CPU fallback is unchanged. A value the caller set wins.
         if (device == "cpu" && o.device == "cpu") env.push_back("GGML_HRX_DISABLE=1");
+        // engine#3851: a checkpoint that ships ROCmFP4 tensors (ggml types 100/101) has a dequantiser and no
+        // vec_dot, so the pinned loader refuses it by name unless it is told to materialise those tensors while
+        // loading. Before this, `1bit serve` on one of Lemonade's three rocmfpx rows (or a ROCmFP4 repo of that
+        // family) died in the child's load pointing at a flag serve had no way to pass. The types are lossy well
+        // below the bar this engine refuses silently, so they load and say how far below it they are (fork #581
+        // measured both; docs/serve.md "ROCmFP4"). The hybrid route reaches here too, through its recursion.
+        const auto fp4 = gguf_rocmfp4_use(o.model);
+        if (fp4.ok && (fp4.tensors100 || fp4.tensors101)) {
+            argv.insert(argv.end(), {"--dequant-rocmfp4", "f16"});
+            std::fprintf(stderr,
+                         "1bit serve: warning: %s carries ROCmFP4 tensors (ggml type 100 x%llu, 101 x%llu), which no "
+                         "backend can multiply: they are materialised as F16 while loading (--dequant-rocmfp4 f16), "
+                         "%.1f GiB more resident than the file, and the loader refuses a load that would not fit "
+                         "(engine#3851, docs/serve.md)\n",
+                         o.model.c_str(), static_cast<unsigned long long>(fp4.tensors100),
+                         static_cast<unsigned long long>(fp4.tensors101),
+                         static_cast<double>(fp4.extra_bytes()) / (1u << 30));
+            std::fprintf(stderr,
+                         "1bit serve: warning: those types are below this engine's 95 %% same-top-1 bar: 87.4 %% (type "
+                         "100) and 72.3 %% (type 101) of the Q8_0 top-1 tokens survive on qwen2.5-0.5b over 32,768 "
+                         "wikitext-2 positions, mean KLD 0.059 / 0.218, PPL 16.02 / 18.93 against 15.27 (fork #581); a "
+                         "Q4_0 or Q4_K_M file of the same model is the better choice\n");
+            // shortcut: the "Will it fit?" line prices the file, not the F16 weights, because that estimate
+            // (app/mem_admit.h) reads only the metadata and the file size. For these files it is therefore optimistic,
+            // and the authoritative refusal is the loader's own (it counts every tensor, a KV estimate and the memory
+            // cgroup). Price the materialisation in mem_admit if a ROCmFP4 checkpoint ever becomes something the
+            // catalogue serves; today it is three files nobody ships.
+        }
         if (o.ctx_size > 0) { argv.push_back("-c"); argv.push_back(std::to_string(o.ctx_size)); }
         if (!o.flash_attn.empty()) {
             argv.insert(argv.end(), {"-fa", o.flash_attn});

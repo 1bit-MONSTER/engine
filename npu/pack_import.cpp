@@ -1865,7 +1865,12 @@ json load_geometry(const std::string& pack_dir, std::string* source) {
     json cfg;
     if (readable_object(pack_dir + "/config.json", cfg)) {
         if (source) *source = "config.json";
-        // genai_config.json still carries rope values some 1.6 packs omit from config.json
+        // genai_config.json still carries rope values some 1.6 packs omit from config.json. `rope_scaling` is
+        // deliberately NOT lifted with them (engine#3931 nit): this reader also decides the #2634 inference, which is
+        // gated on `!cfg.contains("rope_scaling")`, so lifting the block here would switch that inference off for a pack
+        // that states its scaling only in genai_config.json -- a combination nobody has measured yet. Such a pack still
+        // gets the plain fit and, if a plain theta explains its cache, the #2634 inference; the stated block is then only
+        // seen when config.json carries it, which is what the Llama-3.2 packs do.
         json g;
         if (readable_object(pack_dir + "/genai_config.json", g)) {
             for (const char* k : {"rope_theta", "rms_norm_eps", "intermediate_size"})
@@ -5633,6 +5638,65 @@ static int copy_text_artifacts(const std::string& pack_dir, const std::string& o
 // least 10x worse). The original window is searched, not assumed: Llama-3.2-1B-Instruct-onnx-ryzenai-npu's cache is
 // factor 32 with original_max_position_embeddings 131072 (max error 0.009; plain 1.995; the 8192 the upstream config
 // states fits no better than plain), and running the pack as published means its own cache.
+// transformers' _compute_llama3_parameters on one inv_freq row: the columns whose wavelength is longer than the
+// original window are divided by `factor`, the ones inside the band are blended in, the rest are untouched. Shared by
+// the #2634 inference, the stated-scaling fit and the correlation below, so all three mean the same thing by "llama3".
+static std::vector<double> rope_inv_llama3(std::vector<double> inv, double factor, double low, double high, double orig) {
+    const double pi = 3.14159265358979323846;
+    if (!(factor > 0) || !(orig > 0) || !(high > low)) return inv;
+    const double low_wl = orig / low, high_wl = orig / high;
+    for (auto& f : inv) {
+        const double wl = 2 * pi / f;
+        if (wl < high_wl) continue;
+        if (wl > low_wl) { f = f / factor; continue; }
+        const double smooth = (orig / wl - low) / (high - low);
+        f = (1 - smooth) * f / factor + smooth * f;
+    }
+    return inv;
+}
+
+// engine#3931: one Pearson r of the cache against cos(p * inv_i) for a given inv_freq row, the same measure the
+// plain-theta fit uses (and invariant to the per-pack scaling of the cache, like it).
+static double rope_cache_corr_inv(const std::vector<float>& cache, int64_t rows, int64_t half,
+                                  const std::vector<double>& inv, int64_t pmax) {
+    double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+    int64_t used = 0;
+    for (int64_t i = 0; i < half && size_t(i) < inv.size(); ++i)
+        for (int64_t p = 0; p < pmax; ++p) {
+            const double y = cache[size_t(p) * size_t(half) + size_t(i)], x = std::cos(double(p) * inv[size_t(i)]);
+            sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+            ++used;
+        }
+    const double n = double(used);
+    if (used == 0 || !(n > 0)) return -2.0;
+    const double cx = sxx - sx * sx / n, cy = syy - sy * sy / n;
+    if (!(cx > 1e-12) || !(cy > 1e-12)) return -2.0;
+    const double r = (sxy - sx * sy / n) / std::sqrt(cx * cy);
+    return r == r ? r : -2.0;
+}
+
+double rope_cache_llama3_corr(const std::vector<float>& cache, int64_t rows, int64_t half, double theta,
+                              double factor, double low, double high, double orig) {
+    if (rows < 2 || half < 2 || !(theta > 0)) return -2.0;
+    const int64_t HD2 = 2 * half;
+    std::vector<double> base(static_cast<size_t>(half), 0.0);
+    for (int64_t i = 0; i < half; ++i) base[size_t(i)] = 1.0 / std::pow(theta, double(2 * i) / double(HD2));
+    // Over the WHOLE cache: the 4096-row window is exactly where llama3 scaling is invisible (a wrong factor 16 still
+    // correlates at 0.99975 there and at 0.85 here), so a windowed fit would report a wrong stated block as verified.
+    return rope_cache_corr_inv(cache, rows, half, rope_inv_llama3(base, factor, low, high, orig), rows);
+}
+
+RopeStated rope_cache_stated_verdict(bool stated, bool usable, double stated_corr, double best_corr, double stated_gate,
+                                     double plain_gate) {
+    if (!stated) return RopeStated::none;
+    // factor 0 (or high <= low) leaves rope_inv_llama3 untouched, so an unusable block fits exactly like plain RoPE;
+    // saying "the stated scaling does not explain" would blame the cache for a config the forward refuses at load.
+    if (!usable) return RopeStated::unusable;
+    if (stated_corr > stated_gate && stated_corr > best_corr) return RopeStated::explained;
+    if (best_corr > plain_gate) return RopeStated::disagrees;
+    return RopeStated::unexplained;
+}
+
 RopeLlama3Fit rope_cache_llama3(const std::vector<float>& cache, int64_t rows, int64_t half, double theta) {
     RopeLlama3Fit r;
     if (rows < 2 || half < 2 || !(theta > 0)) return r;
@@ -5654,15 +5718,7 @@ RopeLlama3Fit rope_cache_llama3(const std::vector<float>& cache, int64_t rows, i
     for (double fac : {8.0, 16.0, 32.0, 64.0})
         for (double orig : {8192.0, 16384.0, 32768.0, 65536.0, 131072.0}) cands.push_back(V{fac, 1, 4, orig});
     for (const V& v : cands) {
-        std::vector<double> inv(base);
-        const double low_wl = v.orig / v.low, high_wl = v.orig / v.high;
-        for (auto& f : inv) {   // transformers' _compute_llama3_parameters
-            const double wl = 2 * pi / f;
-            if (wl < high_wl) continue;
-            if (wl > low_wl) { f = f / v.factor; continue; }
-            const double smooth = (v.orig / wl - v.low) / (v.high - v.low);
-            f = (1 - smooth) * f / v.factor + smooth * f;
-        }
+        const std::vector<double> inv = rope_inv_llama3(base, v.factor, v.low, v.high, v.orig);
         const double e = max_err(inv);
         if (e < r.err) { r.err = e; r.factor = v.factor; r.low = v.low; r.high = v.high; r.orig = v.orig; }
     }
@@ -5678,20 +5734,12 @@ double rope_cache_best_theta(const std::vector<float>& cache, int64_t rows, int6
     if (best_theta) *best_theta = 0.0;
     const int64_t pmax = std::min<int64_t>(rows, 4096);
     const double d = double(half) * 2.0;
+    std::vector<double> inv(static_cast<size_t>(half), 0.0);
     for (const double th : cands) {
         if (!(th > 0)) continue;
-        double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, n = 0;
-        for (int64_t i = 0; i < half; ++i) {
-            const double inv = 1.0 / std::pow(th, 2.0 * double(i) / d);
-            for (int64_t p = 0; p < pmax; ++p) {
-                const double y = cache[size_t(p) * size_t(half) + size_t(i)], x = std::cos(double(p) * inv);
-                sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; n += 1;
-            }
-        }
-        const double cx = sxx - sx * sx / n, cy = syy - sy * sy / n;
-        if (cx <= 1e-12 || cy <= 1e-12) continue;
-        const double r = (sxy - sx * sy / n) / std::sqrt(cx * cy);
-        if (r == r && r > best) { best = r; if (best_theta) *best_theta = th; }
+        for (int64_t i = 0; i < half; ++i) inv[size_t(i)] = 1.0 / std::pow(th, 2.0 * double(i) / d);
+        const double r = rope_cache_corr_inv(cache, rows, half, inv, pmax);
+        if (r > best) { best = r; if (best_theta) *best_theta = th; }
     }
     return best;
 }
@@ -7465,36 +7513,67 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
                             alpha_base = double(p.dims.rope_theta) * std::pow(alpha, hd / (hd - 2.0));
                     }
                     if (alpha_base > 0.0) cands.insert(cands.begin(), alpha_base);
-                    double best_corr = -2.0, best_theta = p.dims.rope_theta;
-                    const int HD2 = int(half) * 2;          // head_dim implied by the cache
-                    const int64_t pmax = std::min<int64_t>(rows, 4096);
-                    std::vector<double> ang(pmax), cs(size_t(pmax));
-                    for (double th : cands) {
-                        if (!(th > 0)) continue;
-                        // ONE Pearson r over the whole cache matrix, not a mean of per-column r's. For a large
-                        // head_dim the last columns barely vary -- cos(p * inv) is nearly flat over the positions the
-                        // cache holds -- so their per-column r is noise, and averaging it in drags a CORRECT theta
-                        // below the 0.99 gate. Measured on Qwen3-1.7B-awq-quant-onnx-hybrid (head_dim 128): the mean
-                        // of the 57 usable columns gives 0.9826 at the right theta 1e6, while the flat r gives
-                        // 1.000000 and the declared 1e4 sits at 0.17 either way.
-                        double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
-                        int64_t used = 0;
-                        for (int64_t i = 0; i < half; ++i) {
-                            const double inv = 1.0 / std::pow(th, 2.0 * double(i) / double(HD2));
-                            for (int64_t pp = 0; pp < pmax; ++pp) {
-                                const double y = cache[size_t(pp) * size_t(half) + size_t(i)];
-                                const double x = std::cos(double(pp) * inv);
-                                sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
-                                ++used;
+                    // ONE Pearson r over the whole cache matrix, not a mean of per-column r's. For a large head_dim
+                    // the last columns barely vary -- cos(p * inv) is nearly flat over the positions the cache holds
+                    // -- so their per-column r is noise, and averaging it in drags a CORRECT theta below the 0.99
+                    // gate. Measured on Qwen3-1.7B-awq-quant-onnx-hybrid (head_dim 128): the mean of the 57 usable
+                    // columns gives 0.9826 at the right theta 1e6, while the flat r gives 1.000000 and the declared
+                    // 1e4 sits at 0.17 either way. The measure itself lives in rope_cache_corr_inv, so this fit, the
+                    // #2634 inference and the stated-scaling fit below all compute the same number.
+                    double best_theta = p.dims.rope_theta;
+                    double best_corr = rope_cache_best_theta(cache, rows, half, cands, &best_theta);
+                    // engine#3931: a stated `rope_scaling` is the pack's own description of its cache, and the plain
+                    // fit cannot see it -- llama3 scaling only slows the low-frequency columns, and over the first
+                    // 4096 positions the plain error is still small. A Llama-3.2-1B pack that states
+                    // {rope_type llama3, factor 32, low 1, high 4, original 8192, theta 5e5} fits its own cache at
+                    // corr 0.9999997 with that scaling and 0.5911 with plain theta, so the plain-only fit fell
+                    // through to "no plain theta explains the pack's cos_cache" about a pack that is entirely
+                    // correct. The stated scaling is fitted FIRST, and the warning below only fires when neither
+                    // explains the cache.
+                    double stated_corr = -2.0, st_theta = 0;
+                    double st_factor = 0, st_low = 1, st_high = 4, st_orig = 0;
+                    bool stated_llama3 = false, stated_missing = false;
+                    if (c.contains("rope_scaling") && c["rope_scaling"].is_object()) {
+                        const json& rs = c["rope_scaling"];
+                        std::string rtype;
+                        if (rs.contains("rope_type") && rs["rope_type"].is_string()) rtype = rs["rope_type"].get<std::string>();
+                        else if (rs.contains("type") && rs["type"].is_string()) rtype = rs["type"].get<std::string>();
+                        if (rtype == "llama3") {
+                            stated_llama3 = true;
+                            // The forward needs all four numbers and refuses a llama3 block that lacks one; this
+                            // importer defaults it (transformers' 1/4/8192) so the fit can still be made, and
+                            // `stated_missing` makes the note say which of the two a reader is looking at.
+                            const auto number_of = [&](const char* key, double dflt) {
+                                if (rs.contains(key) && rs[key].is_number()) return rs[key].get<double>();
+                                stated_missing = true;
+                                return dflt;
+                            };
+                            st_factor = number_of("factor", 0.0);
+                            st_low = number_of("low_freq_factor", 1.0);
+                            st_high = number_of("high_freq_factor", 4.0);
+                            st_orig = number_of("original_max_position_embeddings", 0.0);
+                            // the declared theta first, then the one the plain fit preferred: a pack can state the
+                            // scaling correctly and a theta that is off, and the cache decides which
+                            for (double th : {double(p.dims.rope_theta), best_theta}) {
+                                if (!(th > 0)) continue;
+                                const double r = rope_cache_llama3_corr(cache, rows, half, th, st_factor, st_low, st_high,
+                                                                        st_orig > 0 ? st_orig : 8192.0);
+                                if (r > stated_corr) { stated_corr = r; st_theta = th; }
                             }
                         }
-                        const double np = double(used);
-                        const double cx = sxx - sx * sx / np, cy = syy - sy * sy / np;
-                        if (used > 0 && cx > 1e-12 && cy > 1e-12) {
-                            const double corr = (sxy - sx * sy / np) / std::sqrt(cx * cy);
-                            if (corr == corr && corr > best_corr) { best_corr = corr; best_theta = th; }
-                        }
                     }
+                    // 0.999, not the plain fit's 0.99: a correlation cannot tell a stated factor 32 from a cache built
+                    // with 8 as sharply as it separates scaling from no scaling (measured 0.7716 for a stated factor 8
+                    // over the whole cache against 1.0000000 for the right one), so the stated branch is gated tighter.
+                    // The real cache is fp16 and reads 0.9999997, which leaves room for a rounding floor.
+                    constexpr double kStatedScalingCorr = 0.999;
+                    constexpr double kPlainScalingCorr = 0.99;
+                    // The forward refuses a llama3 block without all four numbers (it needs factor > 0 and high > low);
+                    // this importer defaults the missing ones, so it says when it did.
+                    const bool stated_usable = st_factor > 0 && st_orig > 0 && st_high > st_low;
+                    const RopeStated stated_verdict =
+                        rope_cache_stated_verdict(stated_llama3, stated_usable, stated_corr, best_corr,
+                                                  kStatedScalingCorr, kPlainScalingCorr);
                     if (best_corr > 0.99 && alpha_base > 0.0 && best_theta == alpha_base) {
                         std::fprintf(stderr,
                                      "note: RoPE base %.8g (rope_theta %.6g, rope_scaling alpha %.6g) verified against "
@@ -7519,13 +7598,44 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
                         std::fprintf(stderr, "note: rope_theta %.6g verified against the pack's cos_cache (corr %.4f)\n",
                                      (double)p.dims.rope_theta, best_corr);
                         c.erase("q4nx_rope_note");
+                    } else if (stated_verdict == RopeStated::explained) {
+                        // engine#3931: the pack's own scaling explains its cache, so there is nothing to warn about and
+                        // nothing to adopt -- the config already says what the forward must apply. Say which scaling
+                        // and how well, so the log line is evidence rather than reassurance. `best_corr` was measured
+                        // at `best_theta`, which is the theta the note must name.
+                        std::fprintf(stderr,
+                                     "note: rope_scaling llama3 (factor %g, low %g, high %g, original_max_position_"
+                                     "embeddings %.0f) stated by the pack's config.json and verified against its own "
+                                     "cos_cache over its whole length (corr %.4f; plain theta %.6g gives %.4f)%s\n",
+                                     st_factor, st_low, st_high, st_orig > 0 ? st_orig : 8192.0, stated_corr, best_theta,
+                                     best_corr,
+                                     stated_missing ? "; some numbers came from this importer's defaults, and the"
+                                                      " forward needs all four stated"
+                                                    : "");
+                        c.erase("q4nx_rope_note");
+                    } else if (stated_verdict == RopeStated::unusable) {
+                        std::fprintf(stderr,
+                                     "WARNING: this pack states rope_scaling llama3 with numbers the forward cannot "
+                                     "use (factor %g, low %g, high %g, original %g); it refuses such a config at load, "
+                                     "so this cache is left unexplained and nothing is adopted\n",
+                                     st_factor, st_low, st_high, st_orig);
                     } else {
                         std::fprintf(stderr,
-                                     "WARNING: this pack ships precomputed RoPE caches that no plain theta explains "
-                                     "(best %.4f at %.6g, declared %.6g); this forward computes RoPE from theta, so "
-                                     "attention may be wrong from the first token\n",
-                                     best_corr, best_theta, (double)p.dims.rope_theta);
+                                     "WARNING: this pack ships precomputed RoPE caches that neither a plain theta nor "
+                                     "the rope_scaling it states explains (best plain %.4f at %.6g, stated scaling "
+                                     "%.4f, declared %.6g); this forward computes RoPE from theta, so attention may be "
+                                     "wrong from the first token\n",
+                                     best_corr, best_theta, stated_corr, (double)p.dims.rope_theta);
                     }
+                    // A stated scaling that does NOT explain the cache while a plain theta does is a real disagreement
+                    // between the pack's two statements, and it is the config (not the cache) that the forward obeys.
+                    if (stated_verdict == RopeStated::disagrees)
+                        std::fprintf(stderr,
+                                     "WARNING: this pack states rope_scaling llama3 (factor %g) but its cos_cache is "
+                                     "plain RoPE at theta %.6g (corr %.4f against %.4f for the stated scaling); the "
+                                     "forward applies the stated scaling, so attention may be wrong from the first "
+                                     "token\n",
+                                     st_factor, best_theta, best_corr, stated_corr);
                     // engine#2634: a stated rope_scaling wins; otherwise the cache over its whole length decides llama3.
                     if (best_corr > 0.99 && !c.contains("rope_scaling") && c.contains("rope_theta") &&
                         c["rope_theta"].is_number()) {

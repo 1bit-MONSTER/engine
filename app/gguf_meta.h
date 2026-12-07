@@ -190,6 +190,52 @@ inline bool gguf_has_tensors(const std::string& path, const std::vector<std::str
     return true;
 }
 
+// Tensors of ggml types 100 and 101 in this GGUF: ROCmFP4 and its _FAST variant (32 weights in 16 bytes of 4-bit
+// codes plus a 2- or 1-byte E4M3 scale). They have a dequantiser and no vec_dot, so the pinned loader refuses such
+// a file by name unless it is asked to materialise the tensors while loading (--dequant-rocmfp4 f16, engine#3851).
+// Reads the header and the tensor directory only. `ok` is false when the directory could not be read to the end, so
+// a caller deciding whether a file HAS such tensors does not read a failed read as "it has none".
+struct RocmFp4Use {
+    uint64_t tensors100 = 0, tensors101 = 0;
+    uint64_t elements = 0;      // weights in those tensors
+    uint64_t packed_bytes = 0;  // what the file holds for them: 18 or 17 bytes per 32 weights
+    bool ok = false;            // every shard read, and its tensor directory was read to the end
+    // What --dequant-rocmfp4 f16 makes them hold: 2 bytes per weight instead of the packed codes.
+    uint64_t f16_bytes() const { return 2 * elements; }
+    uint64_t extra_bytes() const { return f16_bytes() > packed_bytes ? f16_bytes() - packed_bytes : 0; }
+};
+
+// One shard's tensor directory into `use`; false when it could not be walked (a caller must not read a failed walk
+// as "it has none": the cost of guessing wrong is a bare loader refusal naming a flag serve never passed).
+inline bool gguf_rocmfp4_scan(const std::string& path, RocmFp4Use& use) {
+    std::ifstream f;
+    uint64_t n_tensors = 0;
+    if (!gguf_skip_to_tensors(path, f, n_tensors)) return false;
+    auto rd = [&](void* p, size_t n) { return static_cast<bool>(f.read(static_cast<char*>(p), n)); };
+    for (uint64_t i = 0; i < n_tensors; ++i) {
+        // tensor_info: name, n_dims, dims[n_dims], type, offset
+        uint64_t len = 0, ne = 1;
+        uint32_t n_dims = 0, type = 0;
+        bool bad = !rd(&len, 8) || len > (1u << 20) || !f.ignore(static_cast<std::streamsize>(len)) ||
+                   !rd(&n_dims, 4) || n_dims > 8;
+        for (uint32_t d = 0; !bad && d < n_dims; ++d) {
+            uint64_t dim = 0;
+            bad = !rd(&dim, 8);
+            ne *= bad ? 0 : dim;
+        }
+        bad = bad || !rd(&type, 4) || !f.ignore(8);
+        if (bad) return false;
+        if (type == 100 || type == 101) {
+            ++(type == 100 ? use.tensors100 : use.tensors101);
+            use.elements += ne;
+            // 18 bytes per 32 weights for type 100, 17 for _FAST; ne is a multiple of 32 in practice
+            use.packed_bytes += ne / 32 * (type == 100 ? 18 : 17);
+        }
+    }
+    return true;
+}
+
+
 // The shards of a split GGUF, or the path alone when the name does not say it is one. A split is
 // written "<stem>-NNNNN-of-NNNNN.gguf"; the block's tensors can live in ANY shard (GLM-4.5-Air UD
 // puts every nextn tensor in shard 2), so a caller must not conclude "absent" from shard 1.
@@ -348,6 +394,21 @@ inline long long gguf_int(const std::string& path, const std::string& key) {
         if (!f) return -1;
     }
     return -1;
+}
+
+// Over every shard of a split, like gguf_mtp_block: a block's tensors can live in any shard, so reading the first one
+// would report "not ROCmFP4" for a file that is. A split whose shard names did not derive (only one was read, while the
+// metadata says there is more than one) is `ok = false`, for the same reason.
+inline RocmFp4Use gguf_rocmfp4_use(const std::string& path) {
+    RocmFp4Use use;
+    const auto shards = gguf_shards(path);
+    bool unknown = false;
+    for (const auto& shard : shards) {
+        if (!gguf_rocmfp4_scan(shard, use)) unknown = true;
+    }
+    if (shards.size() == 1 && gguf_int(path, "split.count") > 1) unknown = true;
+    use.ok = !unknown;
+    return use;
 }
 
 // What the FILE says about an MTP block, over every shard of a split (engine#3792 review: a split's

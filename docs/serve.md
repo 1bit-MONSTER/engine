@@ -1007,6 +1007,44 @@ sha256 and where it came from, `SHA256SUMS` covers it, and the pull path checks 
 served ([template-publishing.md](template-publishing.md)). `tests/template_pin.sh` covers all of the
 above without a GPU.
 
+## ROCmFP4 tensors (ggml types 100/101): loaded, and said to be worse
+
+ROCmFPX's ROCmFP4 format — Lemonade's three `rocmfpx` rows and the PaoAI / jcbtc repos built the
+same way — stores weights as ggml types **100** (`q4_0_rocmfp4`) and **101** (`q4_0_rocmfp4_fast`):
+32 weights in 16 bytes of 4-bit codes plus a 2- or 1-byte E4M3 scale. Those types have a
+dequantiser and no `vec_dot`, so llama.cpp cannot multiply them: the loader refuses such a file by
+name unless it is asked to materialise the tensors while loading.
+
+`serve` asks. When the GGUF's tensor directory holds either type, it passes
+`--dequant-rocmfp4 f16` to llama-server (`hrx`, `cpu`, and the `hybrid` route that reaches the same
+launch arm) and prints what that costs and what it is worth:
+
+```
+$ 1bit serve -m Qwen3.8-27B-Q4_0_ROCMFP4_STRIX.gguf --device hrx
+1bit serve: warning: … carries ROCmFP4 tensors (ggml type 100 x80, 101 x417), which no backend can multiply: they are materialised as F16 while loading (--dequant-rocmfp4 f16), 45.0 GiB more resident than the file, and the loader refuses a load that would not fit (engine#3851, docs/serve.md)
+1bit serve: warning: those types are below this engine's 95 % same-top-1 bar: 87.4 % (type 100) and 72.3 % (type 101) of the Q8_0 top-1 tokens survive on qwen2.5-0.5b over 32,768 wikitext-2 positions, mean KLD 0.059 / 0.218, PPL 16.02 / 18.93 against 15.27 (fork #581); a Q4_0 or Q4_K_M file of the same model is the better choice
+```
+
+Three things follow, and none of them is a guess:
+
+- **The cost is the file plus the materialisation.** A 4-bit weight becomes two bytes, so the
+  resident set is the file's size plus the difference between 2 bytes per weight and the 4.5 bits
+  the file stores — on a 35B-A3B checkpoint, 62.7 GiB of F16 against 17.7 GiB of codes. The loader counts
+  every tensor, a KV estimate and the memory cgroup, and refuses a model that would not fit rather
+  than overcommit. The `Will it fit?` line above prices the **file**, so for these files it is
+  optimistic; the loader's refusal, which names the number, is the one to trust.
+- **The quality bar is not met, and that is the format's fault, not the conversion's.** 87.4 %
+  (type 100) and 72.3 % (type 101) of the Q8_0 top-1 tokens survive on qwen2.5-0.5b over 32,768
+  wikitext-2 positions, mean KLD 0.059 / 0.218, PPL 16.02 / 18.93 against 15.27 (fork #581); a
+  ROCmFPX build of the same files gives 87.3 % / 72.2 %, and the dequantiser is bit-identical to the
+  reference on real tensors. A Q4_0 or Q4_K_M file of the same checkpoint keeps ~99 %.
+- **`--dequant-rocmfp4 f16` is the only value.** There is no Q8_0 materialisation (it would add
+  ~16.6 GiB over the codes rather than 1 GiB), and no backend multiplies these types directly, so
+  the flag is not a speed knob — it is the difference between a load and a refusal.
+
+`--lean` (Lemonade's ROCmFPX rows) is a separate thing: it names the format in Lemonade's own
+recipe table, not a lever `serve` pulls.
+
 ## MoE models larger than memory: not in this build
 
 `--moe-slots` is kept (the option, `--moe-subst`, `--moe-prefetch` and

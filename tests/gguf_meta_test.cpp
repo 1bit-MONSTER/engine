@@ -31,6 +31,7 @@ struct Gguf {
     std::string b;
     uint64_t n_kv = 0;
     std::vector<std::string> tensors;
+    std::vector<uint32_t> types;
     template <class T> void raw(T v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
     void str(const std::string& s) { raw<uint64_t>(s.size()); b += s; }
     void kv_u32(const std::string& k, uint32_t v) { str(k); raw<uint32_t>(4); raw(v); ++n_kv; }
@@ -45,7 +46,7 @@ struct Gguf {
         for (size_t i = 0; i < n; ++i) raw<float>(0.5f * i);
         ++n_kv;
     }
-    void tensor(const std::string& name) { tensors.push_back(name); }
+    void tensor(const std::string& name, uint32_t type = 0) { tensors.push_back(name); types.push_back(type); }
     std::string write(const std::string& path) const {
         std::ofstream f(path, std::ios::binary);
         const uint32_t magic = 0x46554747u, version = 3;
@@ -56,9 +57,10 @@ struct Gguf {
         f.write(reinterpret_cast<const char*>(&n_kv), 8);
         f << b;
         // tensor_info: name, n_dims, dims[n_dims], type (0 = F32), offset
-        for (const auto& t : tensors) {
+        for (size_t i = 0; i < tensors.size(); ++i) {
+            const auto& t = tensors[i];
             const uint64_t len = t.size();
-            const uint32_t n_dims = 1, type = 0;
+            const uint32_t n_dims = 1, type = types[i];
             const uint64_t dim = 1, off = 0;
             f.write(reinterpret_cast<const char*>(&len), 8);
             f.write(t.data(), static_cast<std::streamsize>(t.size()));
@@ -234,6 +236,31 @@ int main() {
     expect("  asked through shard 2 too", onebit::gguf_mtp_block(strad2_path) == MtpBlock::present);
     expect("  while shard 2 on its own does not carry eh_proj",
            !onebit::gguf_has_tensors(strad2_path, {"nextn.eh_proj"}));
+
+    // ROCmFP4 (engine#3851): the tensor directory records each tensor's ggml type, and serve decides whether to
+    // pass --dequant-rocmfp4 f16 on exactly this count. A directory that cannot be walked is "cannot confirm",
+    // never "none": the cost of guessing wrong is a bare loader refusal naming a flag serve never passed.
+    Gguf fp4;
+    fp4.kv_str("general.architecture", "qwen35");
+    fp4.tensor("blk.0.attn_q.weight");
+    fp4.tensor("blk.1.attn_q.weight", 101);
+    fp4.tensor("blk.2.attn_q.weight", 100);
+    fp4.tensor("blk.3.attn_k.weight", 101);
+    const std::string fp4_path = fp4.write(dir / "fp4.gguf");
+    const auto fp4_use = onebit::gguf_rocmfp4_use(fp4_path);
+    expect("ROCmFP4 type 100 tensors", fp4_use.tensors100 == 1);
+    expect("ROCmFP4 type 101 tensors", fp4_use.tensors101 == 2);
+    expect("  a walkable tensor directory is known", fp4_use.ok);
+    expect("  their weights are counted once", fp4_use.elements == 3);
+    expect("  and priced as two bytes each, not as the codes", fp4_use.extra_bytes() == 6);
+    const auto plain_use = onebit::gguf_rocmfp4_use(whole_path);
+    expect("a file with only F32 tensors has none",
+           plain_use.ok && plain_use.tensors100 == 0 && plain_use.tensors101 == 0);
+    expect("ROCmFP4 in a file that is not a GGUF is unknown", !onebit::gguf_rocmfp4_use((dir / "text.gguf").string()).ok);
+    expect("  and so is a missing file", !onebit::gguf_rocmfp4_use((dir / "missing.gguf").string()).ok);
+    std::string trunc_fp4 = fp4.write(dir / "truncfp4.gguf");
+    std::filesystem::resize_file(trunc_fp4, std::filesystem::file_size(trunc_fp4) - 12);
+    expect("  and a truncated tensor directory", !onebit::gguf_rocmfp4_use(trunc_fp4).ok);
 
     std::filesystem::remove_all(dir);
     return failures ? 1 : 0;

@@ -30,6 +30,8 @@
 #   - an hrx chat plan carries "warmups" (serve's warm-up requests, in order: the chat request, then a
 #     16-token /completion prompt (" a" x 16, n_predict 0)) and "warmup" (the first one, for an older lemond),
 #   - ONEBIT_WARMUP=long|short|none picks which warm-up request(s) the plan carries (engine#1539's bisect)
+#   - a GGUF whose tensors are ROCmFP4 (ggml types 100/101) plans --dequant-rocmfp4 f16 and warns how far below
+#     the 95 % same-top-1 bar the types are (engine#3851); a file without them gets neither,
 #   - an hrx chat plan carries "warmup" (serve's warm-up request, for Lemonade to send before the
 #     model counts as loaded); ONEBIT_NO_WARMUP=1, cpu and role servers have none.
 #
@@ -49,7 +51,7 @@ import os, struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 def u32(k, v): return s(k) + struct.pack("<I", 4) + struct.pack("<I", v)
 # tensor_info: name, n_dims, dims[n_dims], type (0 = F32), offset
-def tensor(name): return s(name) + struct.pack("<I", 1) + struct.pack("<Q", 1) + struct.pack("<I", 0) + struct.pack("<Q", 0)
+def tensor(name, ty=0): return s(name) + struct.pack("<I", 1) + struct.pack("<Q", 1) + struct.pack("<I", ty) + struct.pack("<Q", 0)
 kv = [s("general.architecture") + struct.pack("<I", 8) + s("qwen3"), u32("qwen3.block_count", 28),
       u32("qwen3.context_length", 40960), u32("qwen3.embedding_length", 1024), u32("qwen3.attention.head_count", 16),
       u32("qwen3.attention.head_count_kv", 8)]
@@ -58,7 +60,10 @@ kv = [s("general.architecture") + struct.pack("<I", 8) + s("qwen3"), u32("qwen3.
 block = [tensor("blk.28.nextn.eh_proj.weight"), tensor("blk.28.nextn.enorm.weight"), tensor("blk.28.nextn.hnorm.weight")]
 for name, size, extra, tens in (("huge", 4 << 40, [], []), ("small", 0, [], []),
                                 ("mtp", 0, [u32("qwen3.nextn_predict_layers", 1)], block),
-                                ("mtpclaim", 0, [u32("qwen3.nextn_predict_layers", 1)], [])):
+                                ("mtpclaim", 0, [u32("qwen3.nextn_predict_layers", 1)], []),
+                                # engine#3851: ROCmFP4 ships both of its types (100, and its _FAST 101), neither of
+                                # which any backend can multiply, so the loader has to materialise them at load
+                                ("fp4", 0, [], [tensor("blk.0.attn_q.weight", 101), tensor("blk.1.attn_q.weight", 100)])):
     p = f"{sys.argv[1]}/{name}.gguf"
     with open(p, "wb") as f:
         f.write(b"GGUF" + struct.pack("<IQQ", 3, len(tens), len(kv) + len(extra)) + b"".join(kv + extra) + b"".join(tens))
@@ -256,6 +261,21 @@ check "hrx plan without a drafter: ONEBIT_WARMUP=spec selects nothing (exit $rc)
     '[ "$rc" = 0 ] && [ "$(get "\"warmup\" in d or \"warmups\" in d")" = False ]'
 out=$(mplan small cpu); rc=$?
 check "cpu plan: no warmup (exit $rc)" '[ "$rc" = 0 ] && [ "$(get "\"warmup\" in d")" = False ]'
+
+# engine#3851: a GGUF whose tensors are ROCmFP4 (ggml types 100/101) cannot be multiplied by any backend, so the
+# pinned loader refuses it unless it is told to materialise them as F16 while loading (--dequant-rocmfp4 f16). The
+# flag reaches llama-server only if serve passes it, and the types are far enough below the quality bar that the
+# warning is part of the feature, not a nicety.
+out=$("$bin" serve -m "$scratch/fp4.gguf" --device cpu --llama-server "$here/fake_backend.py" --no-mem-check \
+      --port 43137 --print-backend 2>"$scratch/err"); rc=$?
+check "a ROCmFP4 file plans --dequant-rocmfp4 f16 (exit $rc)" \
+    '[ "$rc" = 0 ] && [ "$(get "d[\"argv\"][d[\"argv\"].index(\"--dequant-rocmfp4\")+1]")" = f16 ]'
+check "  and warns how far below the 95 % bar, naming both types once" \
+    '[ "$(grep -c "below this engine.s 95 % same-top-1 bar" "$scratch/err")" = 1 ] && grep -q "87.4 %" "$scratch/err" && grep -q "ggml type 100 x1, 101 x1" "$scratch/err"'
+out=$("$bin" serve -m "$scratch/small.gguf" --device cpu --llama-server "$here/fake_backend.py" --no-mem-check \
+      --port 43138 --print-backend 2>"$scratch/err"); rc=$?
+check "a file without ROCmFP4 tensors gets no flag and no warning (exit $rc)" \
+    '[ "$rc" = 0 ] && [ "$(get "\"--dequant-rocmfp4\" in d[\"argv\"]")" = False ] && ! grep -q ROCmFP4 "$scratch/err"'
 
 if [ -r /proc/meminfo ]; then
     "$bin" serve -m "$scratch/huge.gguf" --device cpu --port 43121 --llama-server "$here/fake_backend.py" \

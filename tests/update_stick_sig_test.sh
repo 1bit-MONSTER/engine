@@ -181,6 +181,9 @@ grep -q -- '--allow-unsigned' "$u" && grep -q "target_set_verify" "$u"; check $?
 # slot_params builds that entry from the set's /1bit/cmdline, so only keys this image's own generator writes pass
 # (slot_param_known); an `init=`, `module.sig_enforce=0` or `rd.break` in a release's line would be a root shell on
 # the installed machine's next boot.
+# "nothing dropped" below is asserted as "nothing DROPPED": the helper may SAY that a key both lines name takes
+# the release's value (engine#3940 review, _sp_rdiffer) - that is information, not a loss, and the two messages
+# are told apart by wording, so an arm still fails if the informational one ever replaces a real drop.
 sp() {  # <release line> <running line>: slot_params' parameters on stdout, what it says on $t/sp.err
     ( ONEBIT_UPDATE_LIB=1 LOG=/dev/null WORK="$t/work" . "$u"; slot_params "$1" "$2" 1bit-alt ) > "$t/sp.out" 2> "$t/sp.err"
 }
@@ -188,7 +191,8 @@ run_line='pmedia=atahd pupsfs=UUID=inst 1bit.data=UUID=inst psubdir=1bit log_buf
 
 sp 'pmedia=usbhd pupsfs=UUID=stick 1bit.data=UUID=stick psubdir=1bit ttm.pages_limit=31457280 pfix=copy,nox' "$run_line"; r=$?
 [ "$r" = 0 ] && grep -q "ttm.pages_limit=31457280" "$t/sp.out" && grep -q "psubdir=1bit-alt" "$t/sp.out" &&
-    grep -q "pupsfs=UUID=inst" "$t/sp.out" && grep -q "pfix=nocopy" "$t/sp.out" && [ ! -s "$t/sp.err" ]
+    grep -q "pupsfs=UUID=inst" "$t/sp.out" && grep -q "pfix=nocopy" "$t/sp.out" &&
+    ! grep -q "dropped so they never reach\|does not know and so does not carry\|not carried into" "$t/sp.err"
 check $? "a release line of the image's own keys: passed through, the machine's keys substituted, nothing dropped (rc $r)"
 
 sp 'pmedia=usbhd init=/bin/sh module.sig_enforce=0 rd.break psubdir=1bit console=tty0' "$run_line"; r=$?
@@ -197,9 +201,13 @@ sp 'pmedia=usbhd init=/bin/sh module.sig_enforce=0 rd.break psubdir=1bit console
     grep -q "dropped so they never reach" "$t/sp.err"
 check $? "a release line carrying init=, module.sig_enforce=0 and rd.break: dropped and said, the known keys still written (rc $r)"
 
+# mkimage.sh's headless= line, key for key: every one of them is known, so a release line carrying ONLY them loses
+# nothing - the helper may still say it kept the release's value for a key both lines name, which is not a loss
+# mkimage.sh's headless= line, key for key: every one of them is known, so a release line carrying ONLY them loses
+# nothing - the helper may still say it kept the release's value for a key both lines name, which is not a loss
 r=0
 sp 'pmedia=usbhd ttm.pages_limit=31457280 ttm.page_pool_size=31457280 amdgpu.cwsr_enable=0 log_buf_len=32M scsi_mod.scan=sync printk.always_kmsg_dump=1 nvme.quirks=1e49:1081:dmapool_align_512 pfix=copy,nox console=ttyS0,115200 console=tty0' "$run_line" || r=1
-[ -s "$t/sp.err" ] && r=1
+[ -s "$t/sp.err" ] && grep -q "dropped so they never reach\|does not know and so does not carry\|not carried into\|pfix takes" "$t/sp.err" && r=1
 for k in pmedia=usbhd ttm.pages_limit=31457280 ttm.page_pool_size=31457280 amdgpu.cwsr_enable=0 log_buf_len=32M scsi_mod.scan=sync printk.always_kmsg_dump=1 'nvme.quirks=1e49:1081:dmapool_align_512'; do
     grep -q "$k" "$t/sp.out" || r=1
 done

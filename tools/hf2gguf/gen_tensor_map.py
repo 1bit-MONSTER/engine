@@ -39,6 +39,12 @@ ARCHES = {
     # arch string (general.architecture) -> (HF architectures[0] it answers to, permute q/k)
     "llama": (("LlamaForCausalLM", "MistralForCausalLM"), True),
     "qwen3": (("Qwen3ForCausalLM",), False),
+    # engine#3857 phase 2: the dense qwen2 family (Qwen2.5 and the Qwen2-derived cards). Same tensors as qwen3
+    # without the per-head q/k norms, and qwen2 never permutes q/k (conversion/qwen.py:58 Qwen2Model, no
+    # undo_permute), so it is a map entry and nothing else.
+    # Qwen2Model is deliberately NOT accepted, as LlamaModel is not for llama: the inner text model ships without
+    # lm_head, and llama.cpp would silently tie output to token_embd and answer garbage instead of refusing.
+    "qwen2": (("Qwen2ForCausalLM",), False),
 }
 
 

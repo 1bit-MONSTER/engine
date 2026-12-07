@@ -484,7 +484,8 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     }
     // tokenizer.ggml.pre: qwen3 pretokenizes like qwen2; llama like llama-bpe when it is a Llama-3
     // vocab, else the plain llama splitter.
-    if (arch == "qwen3") tok.pre = "qwen2";
+    // qwen2 and qwen3 share the qwen2 splitter (conversion/qwen.py: Qwen3Model derives from Qwen2Model).
+    if (arch == "qwen3" || arch == "qwen2") tok.pre = "qwen2";
     else if (arch == "llama")
         tok.pre = std::find(tok.tokens.begin(), tok.tokens.end(), "<|begin_of_text|>") != tok.tokens.end() ? "llama-bpe"
                                                                                                           : "default";

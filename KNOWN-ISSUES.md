@@ -52,6 +52,15 @@ recovers at queue level instead of escalating); one run is an anecdote; whether 
 was not tested (nothing else was on the GPU), and the `cwsr_enable=1` arm was not run. `release-check.sh` prints the
 loaded MES version on an `info  mes-fw` line (older than `0x96` on Strix Halo is called out).
 
+**v2026.51 (2026-12-06):** the llama.cpp pin moves to `def9040acb`, the merge of fork #576, which makes an
+embedding-only batch legal in the `qwen4exp` MTP graph. That is the blocker engine#3904 measured on the
+ISTA-DASLab Qwen4-35B-A3B GSQ-RCO packs: `--mmproj` with MTP on aborted every vision request
+(`qwen4exp.cpp:656: GGML_ASSERT(ubatch.token && "QWEN4EXP MTP requires token input")`, status 502) and
+`--no-mtp` was the only way to serve them (docs/hrx.md, "Vision and MTP together"). Two limits of that
+issue are unchanged and are not pin claims: those packs still need `--no-strict-device` (10 of 5748 nodes
+stay on the CPU), and their top-1 against a Qwen4 reference is still unmeasured, so no card may claim the
+95 % confirmed-token line for them.
+
 **v2026.50 (2026-12-06):** the release is cut from main, which moves all three native pins (llama.cpp `f745a860a3`,
 hrx-system `74e4fa859e`, Lemonade `bbf8b7a7ef`). 4 of the 13 (rows 3-4, 12-13) ran on hrx-system `5fbb30ba84`, the base
 of main's pin; their causes (two hung kernels in `test-hrx-ops`, the IQ4_NL decode fault guarded since fork

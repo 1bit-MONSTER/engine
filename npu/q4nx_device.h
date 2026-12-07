@@ -51,4 +51,11 @@ struct DeviceForm {
 // as it is (converted = false) and nothing is written. Throws on I/O; logged once to stderr.
 DeviceForm device_form(const std::string& model_path, const std::string& cache_root);
 
+// Rewrite the container file `model_path` itself into the device form (engine#3943): the same
+// conversion as above, applied to the file in place (through a temp file renamed over it), so one
+// `npu-pack import --weight-layout device` produces a directory both routes read and nothing has to
+// be converted before a serve. Returns the number of tensors repacked (0 when the file already is
+// the device's form, in which case nothing is written). Throws on I/O.
+long long device_form_in_place(const std::string& model_path);
+
 }  // namespace onebit::npu::q4nx

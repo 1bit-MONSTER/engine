@@ -39,6 +39,7 @@
 #include "pack_import.h"
 #include "q4nx.h"
 #include "q4nx_device.h"
+#include "q4nx_device.h"
 
 #include <set>
 #include <nlohmann/json.hpp>
@@ -3837,6 +3838,102 @@ void test_q4_1f() {
 // pack and reads the container back through the engine's own loader: every per-group scale and zero
 // must equal the pack's, and every code must stay at its q4_1 index. The control is the issue's own
 // number: the 5,120-byte bf16 form loses these groups, which is why the fp32 form exists.
+// engine#3943: `--weight-layout device` writes the container itself in the q4nx-1 device form. The bytes are
+// checked against the per-op route's own cache conversion of the same pack (q4nx::device_form), so the two
+// forms cannot drift; and a qwen3 pack takes that form without being asked, while every other arch does not.
+void test_device_form_import(const std::string& root) {
+    using pi::Options;
+    const packfix::Fp32Pack pack = packfix::write_fp32_pack(root);
+    const std::string out =
+        (::onebit::test::tmp_root() / ("oga_pack_dev." + std::to_string(::getpid()))).string();
+    fs::remove_all(out);
+
+    auto read_file = [](const std::string& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    // model.q4nx = 8-byte header length, the JSON table, then the data; the table is what names the tiles.
+    auto read_table = [&](const std::string& p, uint64_t& base) {
+        const std::string bytes = read_file(p);
+        uint64_t hlen = 0;
+        std::memcpy(&hlen, bytes.data(), 8);
+        base = 8 + hlen;
+        return std::pair<nlohmann::json, std::string>(nlohmann::json::parse(bytes.substr(8, hlen)),
+                                                      bytes.substr(size_t(base)));
+    };
+    auto without_metadata = [](nlohmann::json t) {
+        t.erase("__metadata__");
+        return t;
+    };
+
+    const pi::Report r_fp32 = pi::import_pack(pack.dir, out + "/fp32", Options{});
+    check(r_fp32.refused.empty(), "device form: the fp32 import of the fixture is clean");
+    Options dev;
+    dev.weight_layout = "device";
+    const pi::Report r_dev = pi::import_pack(pack.dir, out + "/dev", dev);
+    check(r_dev.refused.empty(), "device form: the device-layout import of the fixture is clean");
+    if (!r_fp32.refused.empty() || !r_dev.refused.empty()) {
+        fs::remove_all(out);
+        return;
+    }
+
+    uint64_t b_fp32 = 0, b_dev = 0;
+    const auto [t_fp32, d_fp32] = read_table(out + "/fp32/model.q4nx", b_fp32);
+    const auto [t_dev, d_dev] = read_table(out + "/dev/model.q4nx", b_dev);
+    check(t_fp32.value("__metadata__", nlohmann::json::object()).value("layout", "") == "q4nx-2",
+          "device form: without the flag the container stays the q4nx-2 fp32 form (a qwen2 pack is unchanged)");
+    check(t_dev.value("__metadata__", nlohmann::json::object()).value("layout", "") == "q4nx-1",
+          "device form: --weight-layout device writes the q4nx-1 device form");
+
+    // the reference: the per-op route's own conversion of the very same fp32 container
+    const onebit::npu::q4nx::DeviceForm cache =
+        onebit::npu::q4nx::device_form(out + "/fp32/model.q4nx", out + "/cache");
+    check(cache.converted && !cache.model.empty(), "device form: the per-op route converts the fp32 container");
+    uint64_t b_cache = 0;
+    const auto [t_cache, d_cache] = read_table(cache.model, b_cache);
+    check(without_metadata(t_dev) == without_metadata(t_cache),
+          "device form: the tensor table is the per-op route's, entry for entry");
+    check(d_dev == d_cache, "device form: the tile bytes are the per-op route's, byte for byte (" +
+                                std::to_string(d_dev.size()) + " B)");
+    check(d_dev.size() == d_cache.size() && d_dev != d_fp32,
+          "device form: the tiles are the 5,120-byte device form, not the fp32 chunks they came from");
+
+    {   // config.json: no layout key (no forward is told about this form), and eos is a number when it is one id
+        std::ifstream f(out + "/dev/config.json");
+        const nlohmann::json c = nlohmann::json::parse(f);
+        check(!c.contains("q4nx_weight_layout"),
+              "device form: config.json carries no q4nx_weight_layout (the form is in model.q4nx)");
+        check(!c.contains("eos_token_id") || c["eos_token_id"].is_number(),
+              "device form: a single eos id is written as a number, not a one-element list");
+    }
+    check(!fs::exists(out + "/dev/npu"),
+          "device form: no npu/ directory is written (the container needs no kernel set)");
+
+    {   // the default: a qwen3 pack takes the device form; a qwen2 one keeps the fp32 form
+        const std::string q3 = out + "/pack-qwen3";
+        fs::create_directories(q3);
+        for (const auto& e : fs::directory_iterator(pack.dir)) fs::copy(e.path(), q3 + "/" + e.path().filename().string());
+        nlohmann::json cfg;
+        {
+            std::ifstream f(q3 + "/config.json");
+            f >> cfg;
+        }
+        cfg["model_type"] = "qwen3";
+        {
+            std::ofstream f(q3 + "/config.json", std::ios::trunc);
+            f << cfg.dump(2) << "\n";
+        }
+        const pi::Report r3 = pi::import_pack(q3, out + "/dev-qwen3", Options{});
+        check(r3.refused.empty(), "device form: the qwen3 fixture imports clean");
+        uint64_t b3 = 0;
+        const auto [t3, d3] = read_table(out + "/dev-qwen3/model.q4nx", b3);
+        check(t3.value("__metadata__", nlohmann::json::object()).value("layout", "") == "q4nx-1",
+              "device form: a qwen3 pack takes the device form with no flags (the fast route needs none)");
+        check(d3 == d_dev, "device form: ... and it is the same bytes the explicit flag writes");
+    }
+    fs::remove_all(out);
+}
+
 void test_import_fp32_params(const std::string& root) {
     const packfix::Fp32Pack pack = packfix::write_fp32_pack(root);
     const fs::path dir = pack.dir;
@@ -7677,6 +7774,7 @@ int main(int argc, char** argv) {
         test_fconst19_rule_table();
         test_fconst_scratch_order();
         test_fconst_scratch_pick();
+        test_device_form_import(golden_dir.empty() ? "." : golden_dir);
         test_fconst_block_headers();
         test_selfcheck_reads_bf16();
         if (const char* rc = std::getenv("NPU_EMBED_COMPONENT")) dump_real_component(rc);

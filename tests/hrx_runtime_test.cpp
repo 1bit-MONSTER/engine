@@ -18,7 +18,11 @@
 // FIPS 180-4 vectors, so the digest HRX prints can be checked against `sha256sum`. No GPU.
 #include "hrx_runtime.h"
 
+#include <sys/types.h>
+#include <unistd.h>
+
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -69,6 +73,75 @@ int main() {
     expect(unreadable ==
                "HRX: HSA runtime /gone/libhsa-runtime64.so.1 (unreadable: no sha256, HRX may fail to open it)",
            "hrx_runtime_line: an unreadable runtime says so (got \"" + unreadable + "\")");
+
+    // engine#3919: which copy serve tries first, over fake directories - no GPU, no runtime, no /opt.
+    // The image's pinned set wins whenever it is there, whatever a save layer left under /opt/rocm-therock.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("hrx_libhsa_order_test." + std::to_string(getpid()));
+    const fs::path pinned = root / "opt/1bit/libhsa";
+    const fs::path therock = root / "opt/rocm-therock";
+    const fs::path save_layer = therock / "lib/python3.14/site-packages/_rocm_sdk_devel/lib";
+    fs::create_directories(pinned);
+    fs::create_directories(save_layer);
+    const auto touch = [](const fs::path& p) {
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f << "not a real runtime";
+    };
+    touch(save_layer / "libhsa-runtime64.so.1");
+    const auto cands = hrx_libhsa_candidates(pinned.string(), therock.string());
+    const auto real = [](const std::string& p) {
+        std::error_code ec;
+        return fs::is_regular_file(p, ec);
+    };
+    expect(cands.size() == 2, "hrx_libhsa_candidates: the two fixed directories, a scan is serve's last resort");
+    bool deeper = false;
+    for (const auto& c : cands) deeper = deeper || c.path.find("site-packages") != std::string::npos;
+    expect(!deeper, "hrx_libhsa_candidates: no SDK tree is a candidate (that is the engine#3919 fall-through)");
+
+    // Only the save layer's SDK tree exists: neither fixed directory has one, so the candidates find nothing.
+    expect(choose_hrx_libhsa(cands, real) == nullptr,
+           "choose_hrx_libhsa: nothing when only a save layer's SDK tree has a runtime");
+
+    // The fallback: /opt/rocm-therock's flat set, no pinned copy.
+    fs::create_directories(therock / "lib");
+    touch(therock / "lib/libhsa-runtime64.so.1");
+    const HrxLibhsaSource* fallback = choose_hrx_libhsa(cands, real);
+    expect(fallback && !fallback->pinned && fallback->path == (therock / "lib/libhsa-runtime64.so.1").string(),
+           "choose_hrx_libhsa: /opt/rocm-therock when the pinned copy is missing");
+
+    // Both present - the v2026.50 hardware run's layout - and the pinned one wins.
+    touch(pinned / "libhsa-runtime64.so.1");
+    const HrxLibhsaSource* chosen = choose_hrx_libhsa(cands, real);
+    expect(chosen && chosen->pinned && chosen->path == (pinned / "libhsa-runtime64.so.1").string(),
+           "choose_hrx_libhsa: the image's pinned runtime, with a save layer's tree beside the fallback");
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+
+    // engine#3919: the note serve.log carries, asserted as strings - a swapped boolean or a dropped note must
+    // fail here, not only in a reviewer's harness. The note takes the directory, so the fake tree above does
+    // not have to be /opt/1bit.
+    const std::string pinned_dir = "/opt/1bit/libhsa", therock_dir = "/opt/rocm-therock";
+    expect(hrx_libhsa_note(cands[0], pinned_dir) == " (the image's pinned runtime)",
+           "hrx_libhsa_note: the pinned copy says which copy it is");
+    expect(hrx_libhsa_note(cands[1], pinned_dir) ==
+               " (fallback: the pinned runtime under /opt/1bit/libhsa is missing)",
+           "hrx_libhsa_note: the fallback says the pinned copy is missing");
+    expect(hrx_libhsa_note(HrxLibhsaSource{therock_dir + "/lib/python3.14/site-packages/x/libhsa-runtime64.so.1", false},
+                           pinned_dir, therock_dir) ==
+               " (fallback: the pinned runtime under /opt/1bit/libhsa is missing), and this is the first one under "
+               "/opt/rocm-therock",
+           "hrx_libhsa_note: a scanned copy says it was scanned, and where");
+    // ... and the join: serve prints hrx_runtime_line(path, sha256, note), so the note is part of the line.
+    expect(hrx_runtime_line("/p/libhsa-runtime64.so.1", "ab12", " (the image's pinned runtime)") ==
+               "HRX: HSA runtime /p/libhsa-runtime64.so.1 sha256 ab12 (the image's pinned runtime)",
+           "hrx_runtime_line: the note is appended to the runtime's identity");
+    expect(hrx_runtime_line("/p/libhsa-runtime64.so.1", "") ==
+               "HRX: HSA runtime /p/libhsa-runtime64.so.1 (unreadable: no sha256, HRX may fail to open it)",
+           "hrx_runtime_line: unreadable, and no note when the caller gave none");
+    // ... and what serve says when nothing resolved names the pinned directory before the fallback.
+    const std::string none = hrx_no_runtime_line(pinned_dir, therock_dir);
+    expect(none.find("/opt/1bit/libhsa, /opt/rocm-therock)") != std::string::npos,
+           "hrx_no_runtime_line: names the image's pinned directory, then the fallback");
 
     if (failures) return 1;
     std::printf("hrx_runtime: all checks passed\n");

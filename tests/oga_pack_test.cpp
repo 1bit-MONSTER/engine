@@ -36,6 +36,7 @@
 
 #include "oga_pack_fixture.h"   // packfix::write_fp32_pack
 #include "pack_import.h"        // import_pack, for the refusal case's own result
+#include "q4nx_cache_sweep.h"   // engine#3860: the bound an imported pack is subject to
 
 #include <unistd.h>
 
@@ -66,7 +67,24 @@ bool contains(const std::string& hay, const std::string& needle) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    // engine#3860: the shell row (tests/oga_pack_serve_test.sh) needs the same pack bytes this binary checks
+    // against, and nothing else writes them without a device. It dumps and exits; the checks below never see
+    // an argument.
+    if (argc == 3 && (std::string(argv[1]) == "--dump-pack" || std::string(argv[1]) == "--dump-broken-pack")) {
+        const std::string dir = argv[2];
+        fs::create_directories(dir);
+        const packfix::Fp32Pack dumped = packfix::write_fp32_pack(dir);
+        if (std::string(argv[1]) == "--dump-broken-pack") {
+            // One program truncated: the importer cannot walk its tiles, so it refuses this pack by name and
+            // writes nothing -- which is what the shell row asserts left no entry behind.
+            for (const auto& e : fs::directory_iterator(dumped.dir))
+                if (e.path().filename().string().rfind("dd_metastate_", 0) == 0)
+                    std::ofstream(e.path(), std::ios::binary | std::ios::trunc) << "not a .fconst";
+        }
+        std::printf("%s\n", dumped.dir.c_str());
+        return 0;
+    }
     const std::string root = (::onebit::test::tmp_root() / ("oga_pack_serve." + std::to_string(::getpid()))).string();
     fs::remove_all(root);
     fs::create_directories(root);
@@ -169,6 +187,41 @@ int main() {
         check(!fs::exists(fs::path(cache) / "oga-packs" / broken_hash),
               "and leaves no cache entry for a later start to pick up");
         check(onebit::oga::is_pack(broken), "the broken pack was still a pack to detect, not a silent skip");
+    }
+
+    // ── 7. the cache's bound sees one entry per pack ────────────────────────
+    {
+        // engine#3860, from the review: `<cache>/oga-packs` is inside the cache the sweep bounds
+        // (engine#1956/#2263). As ONE entry the sweep could only keep every imported pack or remove all of
+        // them, and each is a whole model container -- so each pack directory has to be a candidate of its
+        // own, aged by its own mtime, with the just-imported one protected.
+        const fs::path sroot = fs::path(root) / "sweep";
+        const fs::path packs = sroot / kQ4nxOgaPacksDir;
+        for (const char* e : {"aaaa", "bbbb", "cccc.tmp.999"}) {
+            fs::create_directories(packs / e);
+            std::ofstream(packs / e / "model.q4nx", std::ios::binary) << std::string(4096, 'x');
+        }
+        const auto now = fs::file_time_type::clock::now();
+        fs::last_write_time(packs / "aaaa", now - std::chrono::hours(3));  // least recently served
+        fs::last_write_time(packs / "bbbb", now - std::chrono::hours(2));
+        fs::last_write_time(packs / "cccc.tmp.999", now - std::chrono::hours(1));  // an abandoned import
+        // A bound of 1 byte makes every pack a candidate, which is what "one entry per pack" has to mean:
+        // with the bound met, the list stops, so a larger one would return only the packs it would remove.
+        const std::vector<Q4nxCacheCandidate> cands = q4nx_cache_candidates(sroot.string(), "", 1, 0);
+        check(cands.size() == 3, "each pack under oga-packs is its own cache candidate, not one for the directory");
+        check(!cands.empty() && cands[0].name == "oga-packs/aaaa",
+              "and the least recently served pack is the first to go: " + (cands.empty() ? std::string() : cands[0].name));
+        const std::vector<Q4nxCacheCandidate> kept =
+            q4nx_cache_candidates(sroot.string(), (packs / "aaaa").string(), 1, 0);
+        bool names_kept = false;
+        for (const auto& c : kept) names_kept = names_kept || c.name == "oga-packs/aaaa";
+        check(!names_kept && kept.size() == 2, "the pack just imported is never a candidate");
+        const Q4nxCacheSweep sw = q4nx_cache_evict(sroot.string(), (packs / "cccc.tmp.999").string(), 1, 0);
+        check(sw.removed == 2, "the sweep removes whole packs, one at a time, until the bound holds");
+        check(!fs::exists(packs / "aaaa") && !fs::exists(packs / "bbbb") &&
+                  fs::exists(packs / "cccc.tmp.999" / "model.q4nx"),
+              "and keeps the entry it was told to keep");
+        check(q4nx_dir_bytes(sroot.string()) <= 4096, "the cache is inside its bound afterwards");
     }
 
     // `OGA_PACK_KEEP_DIR=1` leaves the pack and its cache entry behind: `1bit serve -m <pack>` on a

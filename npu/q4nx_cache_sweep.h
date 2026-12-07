@@ -60,6 +60,13 @@ struct Q4nxCacheCandidate {
 // serve has loaded. The sweep treats each key ("headimg-<digest>", all its tiles) as an entry of its own, aged by its newest
 // file, instead of the directory as one entry it could only keep or remove whole.
 inline constexpr const char* kQ4nxHeadImagesDir = "head-images";
+
+// engine#3860: `<root>/oga-packs` holds the container `1bit serve -m <Ryzen AI pack>` imports, one directory
+// per pack content hash (`app/oga_pack.cpp`). Same treatment as the head images and for the same reason: as one
+// entry the sweep could only keep every imported pack or remove all of them, and each one is a whole model
+// container (a real 7B pack is several GB). The entries are aged by their own directory, which the import sets
+// on creation and a cache hit moves (q4nx_cache_touch).
+inline constexpr const char* kQ4nxOgaPacksDir = "oga-packs";
 std::vector<Q4nxCacheCandidate> q4nx_cache_candidates(const std::string& root, const std::string& keep, int64_t max_bytes,
                                                       int64_t min_age_seconds = 600);
 

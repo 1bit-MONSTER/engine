@@ -1652,7 +1652,7 @@ the same pack at the same moment can still show it.
 container, so the manual step is optional, not required:
 
     ./1bit serve -m ~/models/oga/Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K --device npu
-    1bit serve: importing the Ryzen AI pack Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K once (<tensors> tensors, <tiles> tiles, sha <12 hex>) -> ~/.cache/1bit/q4nx/oga-packs/<sha256>
+    1bit serve: importing the Ryzen AI pack Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K once (<tensors> tensors, sha <12 hex>) -> ~/.cache/1bit/q4nx/oga-packs/<sha256>
 
 A directory counts as a pack when it has `genai_config.json` and its compiled programs
 (`dd_metastate_*`), with `model.onnx[.data]` / `model.bin` beside them or one directory down (the 1.8
@@ -1666,6 +1666,13 @@ pack's own identity: every file's path, size and mtime, plus the bytes of its te
 start says so and serves it with no import:
 
     1bit serve: the Ryzen AI pack Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K is already imported (sha <12 hex>): serving ~/.cache/1bit/q4nx/oga-packs/<sha256>
+
+**That directory is inside the cache's bound**, so an imported pack is an entry like any other
+(engine#1956/#2263): each `oga-packs/<sha256>` is its own least-recently-served candidate, not one
+entry for the whole directory — as one entry the sweep could only keep every imported pack or remove
+all of them, and each is a whole model container. The import sweeps afterwards and keeps what it just
+wrote, a cache hit counts as a use, and `ONEBIT_Q4NX_CACHE_MAX_GIB` (default 60) bounds the total; the
+sweep prints one line when it removes a pack, and `1bit q4nx-cache --dry-run` lists what it would take.
 
 The import is strict, like `npu-pack import` without `--allow-incomplete`: a pack with a tensor this
 reader cannot represent is refused with the count and the reasons, and **no cache entry is written**,

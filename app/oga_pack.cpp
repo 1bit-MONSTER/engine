@@ -17,6 +17,7 @@
 
 #include "hrx_runtime.h"    // sha256_hex (FIPS 180-4, no OpenSSL)
 #include "pack_import.h"    // onebit::npu::pack_import: the import this wraps
+#include "q4nx_cache_sweep.h"   // the cache's bound (engine#1956/#2263): an imported pack is an entry like any other
 
 #include <nlohmann/json.hpp>
 
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>   // getenv: ONEBIT_Q4NX_CACHE_MAX_GIB, the bound the rest of the cache respects
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -126,12 +128,17 @@ std::string content_hash(const std::string& dir) {
 Cached import_once(const std::string& pack, const std::string& cache_root) {
     Cached c;
     c.hash = content_hash(pack);
-    const fs::path root = fs::path(cache_root) / "oga-packs";
+    const fs::path root = fs::path(cache_root) / kQ4nxOgaPacksDir;
     c.dir = (root / c.hash).string();
     std::error_code ec;
     fs::create_directories(root, ec);
     if (ec) throw std::runtime_error("cannot create the model cache " + root.string() + ": " + ec.message());
-    if (container_ready(c.dir)) return c;  // the second start: no import, no write
+    if (container_ready(c.dir)) {
+        // A reuse is a use: the sweep is LRU by this directory's mtime, so the pack served every day is not evicted
+        // ahead of yesterday's one-off (the same rule as a GGUF cache hit, app/serve.cpp).
+        q4nx_cache_touch(c.dir);
+        return c;  // the second start: no import, no write
+    }
 
     const fs::path tmp = root / (c.hash + ".tmp." + std::to_string(::getpid()));
     fs::remove_all(tmp, ec);
@@ -149,9 +156,11 @@ Cached import_once(const std::string& pack, const std::string& cache_root) {
         std::string why;
         for (size_t i = 0; i < r.refused.size() && i < 5; ++i) why += "\n  - " + r.refused[i];
         if (r.refused.size() > 5) why += "\n  - (and " + std::to_string(r.refused.size() - 5) + " more)";
-        throw std::runtime_error("the Ryzen AI pack " + pack + " has " + std::to_string(r.refused.size()) +
-                                 " tensors this importer cannot represent yet, so nothing was imported (1bit "
-                                 "npu-pack info <pack> names every one):" + why);
+        // "cannot import from this pack", not "cannot represent yet": the same Report carries a corrupt pack's own
+        // cause (a truncated .fconst reads "fewer than 6 RMSNorm epsilon headers"), and "yet" would misdescribe it.
+        throw std::runtime_error("cannot import from this pack: " + pack + ": " + std::to_string(r.refused.size()) +
+                                 " tensor(s) were refused, so nothing was imported (1bit npu-pack info <pack> names "
+                                 "every one):" + why);
     }
     // A half-written entry from an interrupted earlier run is the only thing that can stand in the way.
     fs::remove_all(c.dir, ec);
@@ -166,6 +175,10 @@ Cached import_once(const std::string& pack, const std::string& cache_root) {
     c.imported = true;
     c.tensors = r.tensors;
     c.tiles = r.tiles;
+    // engine#1956/#2263: the import wrote a whole model container into a cache whose bound every other entry
+    // respects, so it sweeps now -- keeping the entry just written and honouring the age window, so a serve already
+    // reading an older entry is not the one that goes. ONEBIT_Q4NX_CACHE_MAX_GIB=0 restores the unbounded behaviour.
+    q4nx_cache_evict(cache_root, c.dir, q4nx_cache_bound_bytes(std::getenv("ONEBIT_Q4NX_CACHE_MAX_GIB")));
     return c;
 }
 
@@ -198,8 +211,10 @@ std::string shape(const std::string& container) {
 }
 
 std::string imported_line(const std::string& pack_name, const Cached& c) {
+    // Deliberately no tile count: it is a property of the container's layout rather than of the pack, and this line is
+    // public text. Tensors and the content hash are what identify the pack the operator gave.
     return "1bit serve: importing the Ryzen AI pack " + pack_name + " once (" + std::to_string(c.tensors) +
-           " tensors, " + std::to_string(c.tiles) + " tiles, sha " + c.hash.substr(0, 12) + ") -> " + c.dir;
+           " tensors, sha " + c.hash.substr(0, 12) + ") -> " + c.dir;
 }
 
 std::string reused_line(const std::string& pack_name, const Cached& c) {

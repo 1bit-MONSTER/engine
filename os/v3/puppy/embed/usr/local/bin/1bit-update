@@ -457,17 +457,47 @@ shadow_restore_for() {
         dirs=$(ls -d "$sd/$ttag"-* 2> /dev/null)
         echo "   restoring what the $ttag update shadowed (from $sd/$ttag-*)"
     else
-        # A shadow directory's name is <release-tag>-<UTC stamp>, so LC_ALL=C order puts a final release after its
-        # candidates and the last name last. Keep the manifest-backed ones (each entry then verified byte for byte) and
-        # the newest manifest-less one, which is the update being undone.
+        # A shadow directory's name is <release-tag>-<UTC stamp>, and a manifest-writing update names its own directory
+        # after the release it installs, so a manifest-backed directory is evidence of what came AFTER the
+        # manifest-less ones. The newest manifest-less directory is "the update being undone" only if it sorts after
+        # every manifest-backed one - that, not the release number, is the test, and it needs no version in the code.
+        # engine#3958 review: "newest by name, whatever the release" coincided with the rule only while a
+        # v2026.50-* directory existed; on a v49 box that never ran a v50 update the only directories are the v49-era
+        # ones, v2026.49-rc2-* sorts first ('r' after the digit), and the walk restored exactly the stale copy this
+        # change exists to keep out, while the warning said those directories were skipped.
+        # With no manifest-backed sibling there is no evidence of which directory is newer, so nothing is restored and
+        # the log says so: the manual script's discipline (restore only what is known to belong to this update).
+        # `sort -r` puts the newest first, and the first entry that carries a manifest is the newest manifest-backed
+        # one; a manifest-less directory counts only if it sorts BEFORE that, i.e. it is newer than every directory a
+        # manifest-writer named - which is what "the update being undone" means. `case`/`;;` inside `&&` inside a loop
+        # mis-parsed under dash while I wrote this and silently never fired (the v49-only arm caught it), so this is
+        # plain if/awk-free test arithmetic.
         _all=$(ls -d "$sd"/* 2> /dev/null | LC_ALL=C sort -r)
-        _newest=$(printf '%s\n' "$_all" | sed -n '1p')
+        _newest_man=
+        for d in $_all; do
+            if [ -f "$d/manifest.tsv" ]; then _newest_man=$d; break; fi
+        done
+        _newest_of=
+        # walk down the sorted list: a manifest-less directory met BEFORE the newest manifest-backed one is newer
+        # than it, and the first such is the newest of them
+        for d in $_all; do
+            if [ -f "$d/manifest.tsv" ]; then break; fi
+            if [ -n "$_newest_man" ]; then _newest_of=$d; break; fi
+        done
         dirs=
         for d in $_all; do
-            [ -f "$d/manifest.tsv" ] || [ "$d" = "$_newest" ] && dirs="$dirs $d"
+            if [ -f "$d/manifest.tsv" ]; then dirs="$dirs $d"
+            elif [ "$d" = "$_newest_of" ]; then dirs="$dirs $d"
+            fi
         done
         dirs=${dirs# }
-        echo "   WARNING: /$1's release-identity cannot be read: restoring the manifest-backed directories and the newest manifest-less one. The v2026.49-* directories are SKIPPED - they hold copies from before a manifest was written (engine#3958) and putting them back over this release would restore stale files."
+        if [ -n "$_newest_of" ]; then
+            echo "   WARNING: /$1's release-identity cannot be read: restoring the manifest-backed directories and $_newest_of, the newest manifest-less one. A manifest-less directory older than a manifest-backed one is SKIPPED - the v2026.49-* ones hold copies from before a manifest was written (engine#3958) and putting them back over this release would restore stale files."
+        elif [ -n "$dirs" ]; then
+            echo "   WARNING: /$1's release-identity cannot be read: restoring only the manifest-backed directories. No manifest-less directory sorts after one of them, so none is known to belong to this update and none is restored: the rest are older, and a v2026.49-era copy would put stale files back over this release (engine#3958, HWRUN-v2026.50-main.md)."
+        else
+            echo "   cannot tell which shadow directory belongs to /$1: none carries a manifest and none can be shown newer than one, so nothing is restored - a v2026.49-era copy is not known to belong to this update (engine#3958)"
+        fi
     fi
     [ -n "$dirs" ] || { echo "   no shadow directory for /$1's release: nothing to restore"; return 0; }
     srr=0

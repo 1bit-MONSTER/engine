@@ -283,7 +283,7 @@ r6() { ( set -- a b
 r6
 [ -f "$U6/etc/rules-the-update-being-undone.conf" ] &&
     [ ! -e "$U6/etc/rules-rc2-era.conf" ] && [ ! -e "$U6/etc/rules-older-v50.conf" ] &&
-    grep -q "v2026.49-\* directories are SKIPPED" "$t/out6"
+    grep -q "A manifest-less directory older than a manifest-backed one is SKIPPED" "$t/out6"
 check $? "an unreadable release identity restores the newest manifest-less dir and the manifest-backed ones, never the v2026.49-* ones (rc $(cat "$t/rc6"))"
 
 r6
@@ -298,6 +298,32 @@ check $? "and running it again changes nothing: the newer directory never puts i
     RSLOT=ro2 shadow_restore_for ro2 ) > "$t/out6b" 2>&1
 grep -q "restoring what the v2026.50 update shadowed" "$t/out6b" && ! grep -q "SKIPPED" "$t/out6b"
 check $? "a readable release identity still restores exactly that release's directories"
+
+# engine#3958 review (pi-npuload): "newest by name" is only "the update being undone" when a manifest-backed dir
+# proves what came after it. On a v49 box that never ran a v50 update the only dirs are the v49-era ones, and
+# v2026.49-rc2-* sorts FIRST ('r' after the digit) - so the walk restored exactly the stale copy this change exists to
+# keep out while the warning said those directories were skipped.
+t7=$t/sr7; mkdir -p "$t7/data/1bit/layer"; U7=$t7/data/1bit/layer/upper; S7=$t7/data/1bit/layer/1bit-shadowed
+mkdir -p "$U7" "$S7/v2026.49-20261101T101010Z/etc" "$S7/v2026.49-rc2-20261120T090909Z/etc"
+printf 'stale-rc2-era\n' > "$S7/v2026.49-rc2-20261120T090909Z/etc/rules.conf"
+printf 'stale-v49\n' > "$S7/v2026.49-20261101T101010Z/etc/rules.conf"
+r7() { ( set -- a b
+  ONEBIT_UPDATE_LIB=1 LOG=/dev/null savename=layer save_slot=1bit ONEBIT_UPDATE_DATA="$t7/data"
+  export ONEBIT_UPDATE_LIB LOG savename save_slot ONEBIT_UPDATE_DATA
+  . "$script"; upper="$U7"; RSLOT=ro2 shadow_restore_for ro2 ) > "$t/out7" 2>&1; echo $? > "$t/rc7"; }
+r7
+[ ! -e "$U7/etc/rules.conf" ] && grep -q "cannot tell which shadow directory belongs to /ro2" "$t/out7" &&
+    ! grep -q "restored /etc/rules.conf" "$t/out7" && [ "$(cat "$t/rc7")" != 1 ]
+check $? "only v2026.49-era dirs, no manifest-backed one: nothing is restored (a stale copy is never put back), and the wording does not claim a skip it contradicts"
+
+# a manifest-backed dir proves what came after the manifest-less ones, so the newest manifest-less one is the update
+mkdir -p "$S7/v2026.50-20261207T111409Z/etc" "$S7/v2026.50-20261207T090000Z/etc"
+printf 'the-update-being-undone\n' > "$S7/v2026.50-20261207T111409Z/etc/keep.conf"
+printf 'file\t/etc/m.conf\t%s\n' "$(printf old | sha256sum | cut -d' ' -f1)" > "$S7/v2026.50-20261207T090000Z/manifest.tsv"
+printf 'old\n' > "$S7/v2026.50-20261207T090000Z/etc/m.conf"
+r7
+[ -f "$U7/etc/keep.conf" ] && [ ! -e "$U7/etc/rules.conf" ] && grep -q "and .*v2026.50-20261207T111409Z, the newest manifest-less one" "$t/out7"
+check $? "with a manifest-backed sibling, the newest manifest-less dir is restored and the v2026.49-era ones are still skipped"
 
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

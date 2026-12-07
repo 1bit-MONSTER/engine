@@ -433,13 +433,17 @@ shadow_restore() {
 # not the one it is rolling back to - so SLOT is the RUNNING slot ($active), not the target. Matched that way, a
 # rollback puts back exactly the files the update being undone moved.
 #
-# When the running release's identity cannot be read, only directories that can carry a manifest are restored - none
-# of the v2026.49-* ones can, nothing wrote a manifest before engine#3958 - plus the newest manifest-less release
-# directory, alone. engine#3958's first cut took every directory without a manifest, and the hardware run showed what
-# that costs (HWRUN-v2026.50-main.md): the v2026.49-* directories hold rc2-era copies (an old
-# 99-1bit-kfd-render.rules, DISTRO_SPECS, ensurepip *.py), and putting them back over the release being rolled back
-# to would leave a machine running stale rules that look restored. A manifest-backed entry is still verified byte for
-# byte; the newest manifest-less pick is the update this one is undoing and is the only guess this code makes.
+# When the running release's identity cannot be read, nothing is guessed at except the newest manifest-less
+# directory: every directory that carries a manifest is restored (each entry verified against its own manifest),
+# and the newest manifest-less one is the update being undone. engine#3958's first cut took EVERY directory without a
+# manifest, and the hardware run showed what that costs (HWRUN-v2026.50-main.md): the v2026.49-* directories hold
+# rc2-era copies (an old 99-1bit-kfd-render.rules, DISTRO_SPECS, ensurepip *.py), and putting them back over the
+# release being rolled back to would leave a machine running stale rules that look restored.
+# engine#3958 review, on the note that used to sit here: a wrong pick cannot swap bytes for different ones - true
+# while each entry was checked against its manifest, false once a walk could put back a file nothing verifies. What
+# holds now: the pick is named in the log, and a walk never overwrites an upper path holding different content (see
+# the KEPT line in shadow_restore_walk) - so a wrong pick can add nothing silent, whatever it holds, and the
+# choice is named in the log before it runs.
 shadow_restore_for() {
     [ -n "$savename" ] && [ -d "$DATA/$save_slot/$savename/1bit-shadowed" ] || {
         echo "   no 1bit-shadowed directory in this machine's save layer: this update shadowed nothing"

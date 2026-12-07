@@ -32,7 +32,7 @@ Every field comes from the registry, and nothing is derived that the registry do
 `--check` regenerates in memory and compares with the committed file, so the snapshot cannot drift from the registry
 that a release was cut from. `--selftest` covers the formatting rules without touching the repository.
 
-Usage: model_picker_tsv.py [--registry FILE] [--out FILE] [--check] [--selftest]
+Usage: model_picker_tsv.py [--registry FILE] [--out FILE] [--check] [--selftest|--self-test]
 """
 import argparse
 import json
@@ -139,7 +139,9 @@ def main():
     ap.add_argument("--registry", default=DEFAULT_REGISTRY)
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--check", action="store_true", help="compare with --out, write nothing")
-    ap.add_argument("--selftest", action="store_true")
+    # both spellings: this tool's own docs say --selftest, and every other tool in tools/ answers --self-test
+    # (add_python_test rows pass that one, which is how ctest row 92 found a parser that only knew the first)
+    ap.add_argument("--selftest", "--self-test", dest="selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         return selftest()

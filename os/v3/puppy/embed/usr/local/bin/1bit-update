@@ -342,7 +342,9 @@ shadow_move() {
 # the SAME relative paths, just with no manifest.tsv, so it is put back by walking it. shadow_restore_dir does that
 # and shadow_restore_walk is its loop; the manifest path above still runs first and unchanged.
 shadow_restore_walk() {
-    # <shadow dir> <upper>: every regular file and symlink under $1 goes back to its relative path in $2.
+    # <shadow dir> <upper>: every regular file and symlink under $1 goes back to its relative path in $2; anything else
+    # (a fifo, a device node, a socket) is skipped and named, so a directory this walk cannot vouch for reads as a
+    # failure rather than a clean restore.
     # A v2026.49 updater moved files only - its shadow_move() mv'd the path, rm'd a whiteout and cleared an opaque
     # directory in place, and kept the whiteout/opaque LISTS as files named 'whiteouts' and 'opaque', so no whiteout
     # or opaque entry is ever a member of such a directory. Both names are still excluded here: restoring a list as
@@ -381,9 +383,10 @@ shadow_restore_walk() {
             w_bad=$((w_bad + 1))
         fi
     done << EOF_WALK
-$(find "$1" -mindepth 1 \( -type f -o -type l \) | LC_ALL=C sort)
+$(find "$1" -mindepth 1 ! -type d | LC_ALL=C sort)
 EOF_WALK
     echo "   $w_n entr(ies) of $1 put back by walking it ($w_kept left alone, $w_bad skipped), no manifest was recorded"
+    [ "$w_bad" = 0 ] || w_rc=1   # an entry this walk cannot vouch for is not a clean restore
     return $w_rc
 }
 shadow_restore() {

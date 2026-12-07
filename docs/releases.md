@@ -42,6 +42,9 @@ marked latest, and `1bit-update --check --channel test` finds it.
 
 ## v2026.50 (6 Dec 2026) — cut from main, not from `release/v2026.50`
 
+**Published 7 Dec 2026**, tag `v2026.50` on `a4d4c5bba940`. What it loads, what changed, the security table, the known
+limits (with the manual restore for the v2026.49-updater rollback) and the hardware test: [release-v2026.50.md](release-v2026.50.md).
+
 v2026.50 is cut from a frozen **main** commit, like v2026.49 (tagged on main at `18f37c32bf`). It is **not** cut from the
 branch `release/v2026.50`: that branch holds the test-run cut `dd1167c74`, and it is a side branch of main, not an
 ancestor of the release.

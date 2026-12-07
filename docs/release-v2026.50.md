@@ -160,22 +160,24 @@ Everything else is in the [release notes](https://github.com/1bit-MONSTER/engine
   cleanly (measured: the three files back with the same hashes, kfd and accel `root:render 0660`, memlock unlimited).
   Fixed for v2026.51 ([engine#3960](https://github.com/1bit-MONSTER/engine/issues/3960)).
 
-  If you are on a rolled-back v2026.49 and need GPU and NPU access for your user back before v2026.51, this
-  restores it. Run it as root, then reboot:
 
-  ```sh
-  # v2026.49 after a rollback that printed "some shadowed files did NOT come back": put back, by hand, what a v49
-  # updater moved out of the save layer when it installed v2026.50 (its shadow dirs carry no manifest.tsv). Run as root,
-  # then reboot. It never overwrites a file the save layer already has.
-  U=$(readlink -f /initrd/pup_rw)                    # the overlay's upper dir = the save layer in use
-  S=$(dirname "$U")/1bit-shadowed                    # the shadow dirs live beside it
-  for d in $(ls -d "$S"/v2026.50-*/ 2>/dev/null | sort -r); do
-    [ -f "$d/manifest.tsv" ] && continue
-    ( cd "$d" && find . -mindepth 1 \( -type f -o -type l \) ! -name whiteouts ! -name opaque \
-        | while read -r p; do u="$U/${p#./}"; if [ -e "$u" ] || [ -L "$u" ]; then echo "kept $p"; continue; fi; \
-            mkdir -p "$(dirname "$u")" && cp -a "$p" "$u" && echo "restored $p"; done )
-  done
-  ```
+If you are on a rolled-back v2026.49 and need GPU and NPU access for your user back before v2026.51, this
+restores it. Run it as root, then reboot:
+
+```sh
+# v2026.49 after a rollback that printed "some shadowed files did NOT come back": put back, by hand, what a v49
+# updater moved out of the save layer when it installed v2026.50 (its shadow dirs carry no manifest.tsv). Run as root,
+# then reboot. It never overwrites a file the save layer already has.
+U=$(readlink -f /initrd/pup_rw)                    # the overlay's upper dir = the save layer in use
+S=$(dirname "$U")/1bit-shadowed                    # the shadow dirs live beside it
+for d in $(ls -d "$S"/v2026.50-*/ 2>/dev/null | sort -r); do
+  [ -f "$d/manifest.tsv" ] && continue
+  ( cd "$d" && find . -mindepth 1 \( -type f -o -type l \) ! -name whiteouts ! -name opaque \
+      | while read -r p; do u="$U/${p#./}"; if [ -e "$u" ] || [ -L "$u" ]; then echo "kept $p"; continue; fi; \
+          mkdir -p "$(dirname "$u")" && cp -a "$p" "$u" && echo "restored $p"; done )
+done
+```
+
 
 - **Secure Boot.** The live USB boots with Secure Boot on only on a machine whose firmware trusts our kernel signing
   key. That takes a one-time key enrolment, which `1bit-install` queues; the stick has no enrolment path of its own, so

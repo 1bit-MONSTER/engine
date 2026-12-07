@@ -99,7 +99,11 @@ CATALOGUE_PATH = "src/cpp/resources/server_models.json"
 
 # Recipes whose serving path hands a GGUF to llama.cpp. Everything else (whispercpp, sd-cpp, kokoro,
 # ryzenai-llm, vllm, ...) is a different loader and is reported non-text rather than guessed at.
-GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom", "gufo")  # gufo (another engine, v0.37+) serves plain GGUF checkpoints: Qwen4-35B-A3B-Gufo = unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL, the same file as Qwen4-35B-A3B-GGUF
+GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom", "gufo", "ds4")  # gufo (another engine, v0.37+) serves plain GGUF
+#   checkpoints: Qwen4-35B-A3B-Gufo = unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL, the same file as Qwen4-35B-A3B-GGUF.
+#   ds4 (engine#3849) is antirez's llama.cpp container: its ten rows name a GGUF trunk as `repo:file` or as
+#   {main, draft}, and both shapes already resolve here -- `main` is the text model and the DSpark head in
+#   `draft` is never read, which is right: it drafts for its trunk and cannot generate (engine#3850).
 
 STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
 

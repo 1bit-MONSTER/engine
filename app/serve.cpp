@@ -1556,9 +1556,10 @@ std::vector<std::string> lora_argv(const Options& o) {
         } else {
             char scale[32];
             std::snprintf(scale, sizeof scale, "%g", static_cast<double>(l.scale));
+            // llama.cpp's --lora-scaled takes ONE argument, FNAME:SCALE (its parser rejects a separate scale), so the
+            // two-argument form serve accepts is folded here rather than passed through.
             a.push_back("--lora-scaled");
-            a.push_back(l.path);
-            a.push_back(scale);
+            a.push_back(l.path + ":" + scale);
         }
     }
     return a;
@@ -1602,7 +1603,8 @@ void check_lora_adapters(const Options& o) {
             std::string m = "--lora " + l.path + ": LoRA tensor '" + missing[0] +
                             "' does not exist in base model (hint: maybe wrong base model?)";
             if (targets.size() > missing.size())
-                m += "; " + std::to_string(missing.size()) + " of " + std::to_string(targets.size()) + " tensors mismatch";
+                m += "; at least " + std::to_string(missing.size()) + " of " + std::to_string(targets.size()) +
+                     " tensors mismatch";
             throw std::runtime_error(m);
         }
         std::fprintf(stderr, "1bit serve: --lora %s: %zu tensor pair(s) match %s, scale %g\n",
@@ -5003,7 +5005,8 @@ void usage(FILE* out) {
 "                  [--lora ADAPTER.gguf]   a llama.cpp LoRA adapter on this GGUF base, e.g. one Unsloth\n"
 "                                    Studio saved (hrx, cpu); repeatable. Its tensors are checked against\n"
 "                                    the base first, so a wrong adapter is refused by name\n"
-"                  [--lora-scaled ADAPTER.gguf SCALE]   the same at a scale other than 1 (docs/lora.md)\n"
+"                  [--lora-scaled ADAPTER.gguf SCALE]   the same at a scale other than 1; SCALE or\n"
+                 "                                    ADAPTER.gguf:SCALE (docs/lora.md)\n"
                  "                  [--ple FILE,...] (alias --shard)   extra GGUF file(s) for the model: the PLE/engram\n"
                  "                                    table a Qwen4-class model ships as its own GGUF (PaoAI -PLE-*, unsloth\n"
                  "                                    engram/*). Unset, one sibling -PLE-*.gguf is attached when the model's\n"
@@ -5249,8 +5252,20 @@ int run_serve(int argc, char** argv) {
             o.loras.push_back({f, 1.0f});
         }
         else if (a == "--lora-scaled") {
-            const std::string f = next();
-            const std::string s = next();
+            // serve takes the two-argument form the issue names (--lora-scaled FILE SCALE); llama.cpp's own flag is
+            // ONE argument, FNAME:SCALE (its arg parser rejects two), so that form is accepted too and the child gets
+            // the single argument lora_argv() builds. A missing scale is serve's error, not llama.cpp's usage dump.
+            std::string f = next();
+            std::string s;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                s = next();
+            } else {
+                const size_t colon = f.rfind(':');
+                if (colon == std::string::npos || colon + 1 == f.size())
+                    throw std::runtime_error("--lora-scaled " + f + ": give a scale (--lora-scaled FILE SCALE, or FILE:SCALE)");
+                s = f.substr(colon + 1);
+                f = f.substr(0, colon);
+            }
             float scale = 1.0f;
             try {
                 size_t used = 0;
@@ -5364,6 +5379,12 @@ int run_serve(int argc, char** argv) {
     if (!o.ple_sidecar.empty() && o.device == "npu")
         throw std::runtime_error("--device npu takes no --ple-sidecar: the CIRUPLE1 table is read on the "
                                  "llama.cpp route (--device hrx or cpu)");
+    // engine#3969 review: an adapter is llama.cpp's (llama_adapter_lora_init), and the NPU lane has no loader for one.
+    // Ignored, serve would start the base and drop the user's LoRA silently -- the failure this flag exists to avoid,
+    // moved to a device. Named here, next to the PLE table, for the same reason.
+    if (!o.loras.empty() && o.device == "npu")
+        throw std::runtime_error("--device npu takes no --lora: a llama.cpp LoRA adapter is applied by llama.cpp's own "
+                                 "loader (--device hrx or cpu)");
     // A load names its GGUF's chat-template sha256 (and can refuse it): before every route below,
     // including --print-backend, which names what would load (docs/serve.md "Chat template").
     announce_template(o);

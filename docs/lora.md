@@ -148,7 +148,7 @@ own two flags now:
 
 ```sh
 1bit serve -m base.gguf --lora adapter.gguf                        # applied at scale 1
-1bit serve -m base.gguf --lora-scaled adapter.gguf 0.5             # a scale other than 1
+1bit serve -m base.gguf --lora-scaled adapter.gguf 0.5             # a scale other than 1 (llama.cpp's FILE:SCALE also works)
 1bit serve -m base.gguf --lora a.gguf --lora-scaled b.gguf 0.5     # repeatable, applied in this order
 ```
 
@@ -156,11 +156,14 @@ own two flags now:
   (`--print-backend` shows them in the argv, so a Lemonade backend recipe can carry them too). The `npu`, `hybrid`
   and Loom routes refuse `--lora` **by name**: their weights come from their own pack or card, which cannot hold a
   llama.cpp adapter.
-- **A wrong adapter is refused before anything loads.** Every `<tensor>.lora_a`/`.lora_b` pair in the adapter must
-  name a tensor the base has (split bases are read across their shards). A mismatch ends the start with
+- **What is checked before the load, and what is not.** Every `<tensor>.lora_a`/`.lora_b` pair in the adapter must
+  name a tensor the base has (split bases are read across their shards), and the file must declare
+  `general.type "adapter"` and `adapter.type "lora"`. A mismatch ends the start with
   `--lora adapter.gguf: LoRA tensor 'blk.0.attn_q.weight' does not exist in base model (hint: maybe wrong base
-  model?)` — llama.cpp's own wording, said at the point where it names the adapter. Left to the loader, the same
-  failure arrives as serve's generic `backend did not become ready`.
+  model?)` — llama.cpp's own wording, said at the point where it names the adapter, instead of serve's generic
+  `backend did not become ready`. What this check does **not** see is a *shape* mismatch: an adapter for a
+  differently sized tensor of the same name (another `n_embd`, another rank) passes here and is refused by
+  llama.cpp's loader at load (`tensor '…' has incorrect shape`), which serve surfaces from the child's own line.
 - **What it costs.** The adapter is read at load and copied into buffers of the base tensor's type, so it costs its
   own file size (a rank-2 adapter on Qwen3-0.6B is a few MB) and nothing per request.
 - **Not the in-process GGUF route yet.** That backend is engine#3848 phase 1, which main carries as a failing-first

@@ -102,11 +102,24 @@ serve_stop
 check "with --lora the adapter is reported as matching the base" 'grep -q -- "--lora $adapter: .* tensor pair(s) match" "$scratch/lora.log"'
 check "with --lora the answer changes ($(printf %s "$plain1" | tr -d "\n" | cut -c1-40) -> $(printf %s "$adapted" | tr -d "\n" | cut -c1-40))" '[ -n "$adapted" ] && [ "$adapted" != "$plain1" ]'
 
+# 2b. and the adapter is the ONLY variable: the same file at scale 0 must give the base's answer, so "it changed"
+# cannot be a different serve answering differently for some other reason.
+serve_start zero --lora-scaled "$adapter" 0.0
+zeroed=$(ask)
+serve_stop
+check "the same adapter at scale 0.0 answers what the base does" '[ -n "$zeroed" ] && [ "$zeroed" = "$plain1" ]'
+
 # 3. the base passed as an adapter is not an adapter GGUF: refused by name, before any child loads the model
 out=$("$bin" serve -m "$base" --device cpu --port "$(port)" --lora "$base" ${server:+--llama-server "$server"} 2>&1)
 rc=$?
 check "the base itself is refused as an adapter by name" 'printf %s "$out" | grep -q "not a llama.cpp LoRA adapter GGUF (general.type is"'
 check "...and serve exits non-zero without starting a backend (rc=$rc)" '[ "$rc" != "0" ]'
+
+# 4. and the lane that has no loader for it names it instead of serving the base without the adapter
+out=$("$bin" serve -m "$base" --device npu --port "$(port)" --lora "$adapter" 2>&1)
+rc=$?
+check "--device npu refuses --lora by name" 'printf %s "$out" | grep -q -- "--device npu takes no --lora"'
+check "...and exits non-zero (rc=$rc)" '[ "$rc" != "0" ]'
 
 if [ "$fail" != "0" ]; then
     echo "--- base.log (tail) ---"; tail -20 "$scratch/base.log"

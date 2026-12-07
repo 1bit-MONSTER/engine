@@ -336,14 +336,63 @@ shadow_move() {
 # entry; returns 0 only when every file came back byte for byte.
 #
 # A moved file is COPIED back, not moved back: the shadow directory stays the record of what the new release
-# replaced, which is the point of keeping it. `cp -p` keeps its mode and times. A directory without a manifest was
-# written by an older 1bit-update that recorded nothing, so what it holds cannot be put back BY NAME - that is said
-# plainly instead of guessing at paths.
+# replaced, which is the point of keeping it. `cp -p` keeps its mode and times.
+#
+# engine#3958: a directory written by a v2026.49 update (or any updater before the manifest) holds the SAME bytes at
+# the SAME relative paths, just with no manifest.tsv, so it is put back by walking it. shadow_restore_dir does that
+# and shadow_restore_walk is its loop; the manifest path above still runs first and unchanged.
+shadow_restore_walk() {
+    # <shadow dir> <upper>: every regular file and symlink under $1 goes back to its relative path in $2.
+    # A v2026.49 updater moved files only - its shadow_move() mv'd the path, rm'd a whiteout and cleared an opaque
+    # directory in place, and kept the whiteout/opaque LISTS as files named 'whiteouts' and 'opaque', so no whiteout
+    # or opaque entry is ever a member of such a directory. Both names are still excluded here: restoring a list as
+    # if it were a payload file would put a stray /whiteouts into the save layer.
+    w_rc=0 w_n=0 w_kept=0 w_bad=0
+    while IFS= read -r w_p; do
+        w_rel=${w_p#"$1"/}
+        case $w_rel in whiteouts|"$1"|"") continue ;; esac
+        w_src=$1/$w_rel w_dst=$2/$w_rel
+        if [ -L "$w_src" ]; then
+            mkdir -p "$2/$(dirname "$w_rel")" || { echo "   FAILED to make room for /$w_rel in the save layer"; w_rc=1; continue; }
+            if [ -e "$w_dst" ] || [ -L "$w_dst" ]; then
+                if [ -L "$w_dst" ] && [ "$(readlink "$w_dst")" = "$(readlink "$w_src")" ]; then
+                    echo "   /$w_rel: the save layer already holds that link, left as it is"
+                    w_kept=$((w_kept + 1)); continue
+                fi
+                echo "   KEPT /$w_rel in the save layer: it holds a different entry than the shadow copy -> $(readlink "$w_src") (not overwritten; compare the two)"
+                w_kept=$((w_kept + 1)); w_rc=1; continue
+            fi
+            ln -s "$(readlink "$w_src")" "$w_dst" && { echo "   restored the link /$w_rel -> $(readlink "$w_dst")"; w_n=$((w_n + 1)); } ||
+                { echo "   FAILED to put the link /$w_rel back"; w_rc=1; }
+        elif [ -f "$w_src" ]; then
+            mkdir -p "$2/$(dirname "$w_rel")" || { echo "   FAILED to make room for /$w_rel in the save layer"; w_rc=1; continue; }
+            if [ -e "$w_dst" ]; then
+                if cmp -s "$w_src" "$w_dst"; then
+                    echo "   /$w_rel: the save layer already holds these bytes, left as it is"
+                    w_kept=$((w_kept + 1)); continue
+                fi
+                echo "   KEPT /$w_rel in the save layer: it differs from the shadow copy - $(sha256sum "$w_src" | cut -d' ' -f1 | cut -c1-12) shadowed, $(sha256sum "$w_dst" | cut -d' ' -f1 | cut -c1-12) there now (not overwritten; compare the two)"
+                w_kept=$((w_kept + 1)); w_rc=1; continue
+            fi
+            cp -p "$w_src" "$w_dst" && { echo "   restored /$w_rel ($(wc -c < "$w_dst" | tr -d ' ') bytes, sha256 $(sha256sum "$w_dst" | cut -d' ' -f1), mode $(stat -c %a "$w_dst"), $(stat -c %U:%G "$w_dst")) from a shadow directory that recorded no manifest"; w_n=$((w_n + 1)); } ||
+                { echo "   FAILED to put /$w_rel back into the save layer"; w_rc=1; }
+        else
+            echo "   skipped $w_rel: neither a regular file nor a symlink (left in $1)"
+            w_bad=$((w_bad + 1))
+        fi
+    done << EOF_WALK
+$(find "$1" -mindepth 1 \( -type f -o -type l \) | LC_ALL=C sort)
+EOF_WALK
+    echo "   $w_n entr(ies) of $1 put back by walking it ($w_kept left alone, $w_bad skipped), no manifest was recorded"
+    return $w_rc
+}
 shadow_restore() {
     [ -d "$1" ] || { echo "   no such shadow directory: $1"; return 1; }
-    [ -f "$1/manifest.tsv" ] || {
-        echo "   $1 carries no manifest.tsv (it was written by a 1bit-update that recorded nothing): what it holds cannot be put back by name"
-        return 1; }
+    if [ ! -f "$1/manifest.tsv" ]; then
+        echo "   $1 carries no manifest.tsv (it was written by a 1bit-update that recorded nothing): walking it instead"
+        shadow_restore_walk "$1" "$2"
+        return $?
+    fi
     rrc=0 rn=0
     while IFS='	' read -r kind p digest; do
         [ -n "${kind:-}" ] || continue

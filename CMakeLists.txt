@@ -630,6 +630,11 @@ add_test(NAME save_opaque COMMAND sh ${CMAKE_SOURCE_DIR}/tests/save_opaque_test.
 add_test(NAME local_system_ids COMMAND sh ${CMAKE_SOURCE_DIR}/tests/local_system_ids_test.sh)
 add_test(NAME release_sign COMMAND sh ${CMAKE_SOURCE_DIR}/tests/release_sign_test.sh)
 set_tests_properties(release_sign PROPERTIES SKIP_RETURN_CODE 77)
+# engine#3914: mkimage signs the stick's set (/1bit/SHA256SUMS.sig, stick-set domain) and covers the boot line in
+# SHA256SUMS. #3922 added it, #3928 put the file back the way it was, both merged, and the next keyed cut shipped an
+# unsigned stick with nothing failing - so this row runs mkimage's own set lines with a throwaway key.
+add_test(NAME stick_set_signing COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stick_set_signing_test.sh)
+set_tests_properties(stick_set_signing PROPERTIES SKIP_RETURN_CODE 77)
 # engine#1564: which files the copyright gate looks at -- a staged file is seen, an untracked one is seen (that is why
 # running it before `git add` is useful), an ignored one is not. A throwaway repo in a temp dir: no build, no device.
 add_test(NAME copyright_gate COMMAND ${CMAKE_SOURCE_DIR}/tests/copyright_gate_test.sh)

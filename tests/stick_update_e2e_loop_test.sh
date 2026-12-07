@@ -237,9 +237,19 @@ check $? "default now /1bit's entry 0, the custom entry kept, /1bit runs the new
 [ "$(cat "$w/d/.1bit-update-prev-default")" = "1bit-alt 5" ]; check $? "the default it left is recorded (1bit-alt 5, the serial entry)"
 umount "$w/d" "$w/e"
 
+# engine#3939: the fixture's /proc/cmdline must really be mounted; outside the private namespace the bind lands on the
+# host's file and the updater would run against this machine's own /data. <slot>: what the fixture says it booted.
+cmdline_is() {
+    grep -q "^BOOT_IMAGE=$1/" /proc/cmdline 2>/dev/null && return 0
+    umount /proc/cmdline 2>/dev/null
+    echo "FAIL /proc/cmdline is not the fixture (BOOT_IMAGE=$1/): refusing to run the updater here" >&2
+    return 1
+}
+
 # ── --rollback from the install itself (booted /1bit): the default goes back to the RECORDED index ───────────────
 umount /data && mount "${inst}p2" /data || exit 1
 echo "BOOT_IMAGE=/1bit/vmlinuz psubdir=1bit" > "$w/cmdline" && mount --bind "$w/cmdline" /proc/cmdline
+cmdline_is /1bit || exit 1
 out=$(sh "$bin/1bit-update" --rollback 2>&1); rc=$?
 umount /proc/cmdline
 echo "$out" | tail -1 | sed 's/^/     /'
@@ -250,6 +260,7 @@ umount "$w/e"
 umount /data; mount "${inst}p2" /data
 echo "1bit 2" > /data/.1bit-update-prev-default
 echo "BOOT_IMAGE=/1bit-alt/vmlinuz psubdir=1bit-alt" > "$w/cmdline" && mount --bind "$w/cmdline" /proc/cmdline
+cmdline_is /1bit-alt || exit 1
 out=$(sh "$bin/1bit-update" --rollback 2>&1); rc=$?
 umount /proc/cmdline
 mount -o ro "${inst}p1" "$w/e"

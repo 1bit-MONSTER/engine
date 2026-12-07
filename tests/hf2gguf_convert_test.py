@@ -692,6 +692,45 @@ def main():
         cfg = json.loads(open(cfgp).read())
         cfg["num_experts"] = 3
         open(cfgp, "w").write(json.dumps(cfg))
+        agg = os.path.join(tmp, "moe-aggregated")
+        os.makedirs(agg)
+        mff = moe_ff
+        tens = []
+        def ag(name, shape, dt="F16"):
+            import numpy as np
+            a = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape).astype(np.float16)
+            tens.append((name, list(shape), dt, a.tobytes()))
+        for b in range(2):
+            p_ = f"model.layers.{b}."
+            ag(p_ + "input_layernorm.weight", [H]); ag(p_ + "post_attention_layernorm.weight", [H])
+            ag(p_ + "self_attn.q_proj.weight", [H, H]); ag(p_ + "self_attn.k_proj.weight", [H, H])
+            ag(p_ + "self_attn.v_proj.weight", [H, H]); ag(p_ + "self_attn.o_proj.weight", [H, H])
+            ag(p_ + "self_attn.q_norm.weight", [H]); ag(p_ + "self_attn.k_norm.weight", [H])
+            ag(p_ + "mlp.gate.weight", [2, H])
+            # the pre-stacked spelling: one tensor per projection, experts already the slowest axis
+            ag(p_ + "mlp.experts.gate_proj.weight", [mff, H]); ag(p_ + "mlp.experts.up_proj.weight", [mff, H])
+            ag(p_ + "mlp.experts.down_proj.weight", [H, mff])
+        ag("model.embed_tokens.weight", [V, H]); ag("lm_head.weight", [V, H]); ag("model.norm.weight", [H])
+        write_safetensors(os.path.join(agg, "model.safetensors"), tens)
+        vocab = {f"t{i}": i for i in range(V - 3)}
+        vocab.update({"<|endoftext|>": V - 3, "<|im_start|>": V - 2, "<|im_end|>": V - 1})
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": V - 3, "content": "<|endoftext|>", "special": True}]},
+                  open(os.path.join(agg, "tokenizer.json"), "w"))
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                   "add_bos_token": False, "chat_template": "{{ messages }}"},
+                  open(os.path.join(agg, "tokenizer_config.json"), "w"))
+        json.dump({"architectures": ["Qwen3MoeForCausalLM"], "hidden_size": H, "intermediate_size": FFN,
+                   "moe_intermediate_size": mff, "num_hidden_layers": 2, "num_attention_heads": HEADS,
+                   "num_key_value_heads": KV, "vocab_size": V, "rms_norm_eps": 1e-6,
+                   "rope_theta": 10000.0, "tie_word_embeddings": False, "max_position_embeddings": 128,
+                   "num_experts": 2, "num_experts_per_tok": 2},
+                  open(os.path.join(agg, "config.json"), "w"))
+        ra = run(binary, [agg, "--out", os.path.join(tmp, "moe-agg.gguf")])
+        same(ra.returncode, 0, "a pre-stacked checkpoint (mlp.experts.gate_proj) converts too")
+        if ra.returncode != 0:
+            print("    refusal:", (ra.stdout + ra.stderr).strip()[-200:])
+
         r = run(binary, [bad, "--out", os.path.join(tmp, "moe-bad.gguf")])
         same(r.returncode != 0, True, "a header claiming more experts than the disk has is refused")
         same("but config.json says 3" in (r.stdout + r.stderr), True, "and the refusal names both numbers")

@@ -29,7 +29,6 @@
 #include <map>
 #include <set>
 #include <stdexcept>
-#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -875,7 +874,7 @@ Result convert(const Options& opts) {
     };
     std::vector<Planned> planned;
     std::map<std::pair<int64_t, std::string>, std::vector<std::pair<int64_t, const TensorRef*>>> experts;
-    std::set<int64_t> router_blocks;
+    std::set<int64_t> router_blocks, map_exps_blocks;
     size_t ignored = 0;
     for (const auto& [name_, ref] : tensors) {
         if (consumed.count(name_)) {
@@ -907,6 +906,8 @@ Result convert(const Options& opts) {
         // appends the suffix itself (llama-model.cpp:4025 `create_tensor(tn(FFN_GATE_EXPS, "weight", bid), ...)`).
         if (!split.suffix.empty()) out_name += split.suffix;
         if (out_name.find("ffn_gate_inp") != std::string::npos) router_blocks.insert(split.block);
+        // a pre-stacked checkpoint (`mlp.experts.gate_proj`) reaches the map, not expert_tensor()
+        if (out_name.find("_exps") != std::string::npos) map_exps_blocks.insert(split.block);
         std::vector<uint64_t> dims_rev;
         for (auto it = ref.t->shape.rbegin(); it != ref.t->shape.rend(); ++it) dims_rev.push_back(static_cast<uint64_t>(*it));
         // The reference converter widens 1-D tensors (norms, biases) to F32 even for --outtype bf16/f16:
@@ -1054,6 +1055,7 @@ Result convert(const Options& opts) {
 
     if (c.n_expert > 0) {
         for (const int64_t b : router_blocks) {
+            if (map_exps_blocks.count(b) != 0) continue;  // came through the map already stacked
             if (experts.count({b, "gate"}) == 0 || experts.count({b, "up"}) == 0 || experts.count({b, "down"}) == 0)
                 throw std::runtime_error("blk." + std::to_string(b) +
                                          " has a router but no expert tensors; llama.cpp would refuse the file");

@@ -130,20 +130,20 @@
    "status": "supported"
   },
   "DeepSeek-V4-Flash-Hybrid-Q2Q4-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
-   "file_type": null,
+   "arch": "deepseek4",
+   "detail": "deepseek4 (DeepSeekV4, +1)",
+   "file": "antirez/deepseek-v4-gguf@f71f23d5:DeepSeek-V4-Flash-Layers37-42Q4KExperts-OtherExpertLayersIQ2XXSGateUp-Q2KDown-AProjQ8-SExpQ8-OutQ8-chat-v2-imatrix-fixed-0731.gguf",
+   "file_type": 19,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-IQ2XXS-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
-   "file_type": null,
+   "arch": "deepseek4",
+   "detail": "deepseek4 (DeepSeekV4, +1)",
+   "file": "antirez/deepseek-v4-gguf@f71f23d5:DeepSeek-V4-Flash-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8-chat-v2-imatrix-0731.gguf",
+   "file_type": 19,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-IQ2XXS-Gufo": {
    "arch": "deepseek4",
@@ -154,52 +154,67 @@
    "status": "supported"
   },
   "DeepSeek-V4-Flash-MXFP4-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
-   "file_type": null,
+   "arch": "deepseek4",
+   "detail": "deepseek4 (DeepSeekV4, +1)",
+   "file": "antirez/deepseek-v4-gguf@f71f23d5:DeepSeek-V4-Flash-MXFP4Experts-F16HC-F16Compressor-F16Indexer-Q8Attn-Q8Shared-Q8Out-chat-v2-mxfp4-0731.gguf",
+   "file_type": 19,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported",
+   "tensors": {
+    "0": 492,
+    "1": 359,
+    "26": 3,
+    "39": 129,
+    "8": 345
+   }
   },
   "DeepSeek-V4-Flash-Q4-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
-   "file_type": null,
+   "arch": "deepseek4",
+   "detail": "deepseek4 (DeepSeekV4, +1)",
+   "file": "antirez/deepseek-v4-gguf@f71f23d5:DeepSeek-V4-Flash-Q4KExperts-F16HC-F16Compressor-F16Indexer-Q8Attn-Q8Shared-Q8Out-chat-v2-imatrix-0731.gguf",
+   "file_type": 19,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-Vision-Hybrid-Q2Q4-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
-   "file_type": null,
+   "arch": "deepseek4",
+   "detail": "deepseek4 (DeepSeekV4, +1)",
+   "file": "antirez/deepseek-v4-gguf@f71f23d5:DeepSeek-V4-Flash-Vision-Exp-Layers37-42Q4KExperts-OtherExpertLayersIQ2XXSGateUp-Q2KDown-AProjQ8-SExpQ8-OutQ8.gguf",
+   "file_type": 19,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-Vision-IQ2XXS-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
-   "file_type": null,
+   "arch": "deepseek4",
+   "detail": "deepseek4 (DeepSeekV4, +1)",
+   "file": "antirez/deepseek-v4-gguf@f71f23d5:DeepSeek-V4-Flash-Vision-Exp-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8.gguf",
+   "file_type": 19,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-Vision-MXFP4-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
-   "file_type": null,
+   "arch": "deepseek4",
+   "detail": "deepseek4 (DeepSeekV4, +1)",
+   "file": "antirez/deepseek-v4-gguf@f71f23d5:DeepSeek-V4-Flash-Vision-Exp-MXFP4Experts-F16HC-F16Compressor-F16Indexer-Q8Attn-Q8Shared-Q8Out.gguf",
+   "file_type": 19,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4.1-Flash-Q2-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
+   "arch": "deepseek41",
+   "detail": "deepseek41 (DeepseekV41ForCausalLM)",
+   "file": "antirez/deepseek-v4.1-flash-gguf@9dcee516:DeepSeek-V4.1-Flash-Q2.gguf",
    "file_type": null,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported",
+   "tensors": {
+    "0": 493,
+    "1": 110,
+    "10": 40,
+    "16": 80,
+    "24": 2,
+    "8": 321
+   }
   },
   "Devstral-Small-2507-GGUF": {
    "arch": "llama",
@@ -290,20 +305,28 @@
    "status": "supported"
   },
   "GLM-5.3-Flash-Q2-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
+   "arch": "glm5-next",
+   "detail": "glm5-next (Glm5NextForConditionalGeneration)",
+   "file": "antirez/glm-5.3-flash-gguf@b2fa29d7:GLM-5.3-Flash-Q2.gguf",
    "file_type": null,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported",
+   "tensors": {
+    "0": 614,
+    "10": 43,
+    "12": 68,
+    "16": 86,
+    "30": 151,
+    "8": 450
+   }
   },
   "GLM-5.3-Flash-Q4_K-DS4": {
-   "arch": "",
-   "detail": "recipe ds4 does not serve a GGUF",
-   "file": "",
+   "arch": "glm5-next",
+   "detail": "glm5-next (Glm5NextForConditionalGeneration)",
+   "file": "antirez/glm-5.3-flash-gguf@b2fa29d7:GLM-5.3-Flash-Q4_K.gguf",
    "file_type": null,
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "Gemma-3-4b-it-GGUF": {
    "arch": "gemma3",
@@ -2140,7 +2163,7 @@
   "Qwen4-35B-A3B-GGUF": {
    "arch": "qwen4exp",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
-   "file": "unsloth/Qwen4-35B-A3B-GGUF@85a51187:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+   "file": "unsloth/Qwen4-35B-A3B-GGUF@252c8a4e:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "llamacpp",
    "status": "supported"
@@ -2148,7 +2171,7 @@
   "Qwen4-35B-A3B-Gufo": {
    "arch": "qwen4exp",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
-   "file": "unsloth/Qwen4-35B-A3B-GGUF@85a51187:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+   "file": "unsloth/Qwen4-35B-A3B-GGUF@252c8a4e:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "gufo",
    "status": "supported"
@@ -2612,7 +2635,7 @@
    "status": "supported"
   }
  },
- "fetched": "2026-12-07T03:58:56Z",
+ "fetched": "2026-12-07T21:41:45Z",
  "models": {
   "ACE-Step-Music": {
    "checkpoints": {

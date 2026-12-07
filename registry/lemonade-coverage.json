@@ -75,14 +75,14 @@
    "status": "supported"
   },
   "DeepSeek-V4-Flash-Hybrid-Q2Q4-DS4": {
-   "arch": "",
+   "arch": "deepseek4",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-IQ2XXS-DS4": {
-   "arch": "",
+   "arch": "deepseek4",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-IQ2XXS-Gufo": {
    "arch": "deepseek4",
@@ -90,34 +90,34 @@
    "status": "supported"
   },
   "DeepSeek-V4-Flash-MXFP4-DS4": {
-   "arch": "",
+   "arch": "deepseek4",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-Q4-DS4": {
-   "arch": "",
+   "arch": "deepseek4",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-Vision-Hybrid-Q2Q4-DS4": {
-   "arch": "",
+   "arch": "deepseek4",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-Vision-IQ2XXS-DS4": {
-   "arch": "",
+   "arch": "deepseek4",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4-Flash-Vision-MXFP4-DS4": {
-   "arch": "",
+   "arch": "deepseek4",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "DeepSeek-V4.1-Flash-Q2-DS4": {
-   "arch": "",
+   "arch": "deepseek41",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "Devstral-Small-2507-GGUF": {
    "arch": "llama",
@@ -175,14 +175,14 @@
    "status": "supported"
   },
   "GLM-5.3-Flash-Q2-DS4": {
-   "arch": "",
+   "arch": "glm5-next",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "GLM-5.3-Flash-Q4_K-DS4": {
-   "arch": "",
+   "arch": "glm5-next",
    "recipe": "ds4",
-   "status": "non-text"
+   "status": "supported"
   },
   "Gemma-3-4b-it-GGUF": {
    "arch": "gemma3",

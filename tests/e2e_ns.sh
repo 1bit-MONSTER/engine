@@ -27,6 +27,18 @@
 # `exec unshare -m` they are not - and that holds whether this script was started by a plain shell, by `unshare`, or by
 # a test above it that is itself already private. Nothing about the environment can answer it, which is the point.
 #
+# A container whose process lacks CAP_SYS_ADMIN, or a kernel with unprivileged namespaces off, cannot unshare at all -
+# the CI runner is one such box. Then the body below cannot be given its own namespace, so the only safe answer is to
+# skip: running it in the host's namespace is the very thing this guard exists to prevent. Ask the kernel with a
+# throwaway namespace rather than guessing from id(1) or /proc/sys.
+e2e_mntns_probe() {
+    if _e2e_probe=$(unshare -m --propagation private true 2>&1); then
+        return 0
+    fi
+    E2E_NS_WHY=${_e2e_probe:-unshare -m failed}
+    return 1
+}
+
 # usage:  . "$here/tests/e2e_ns.sh"
 #         e2e_require_private_mntns "$@"
 e2e_require_private_mntns() {
@@ -44,6 +56,13 @@ e2e_require_private_mntns() {
     # only matter here, where the kernel cannot be asked at all - and nothing below can mount either.
     if [ -z "$_e2e_self" ] && [ -n "${ONEBIT_E2E_NS:-}" ]; then
         return 0
+    fi
+    # Before re-entering, ask whether this environment can unshare at all. It cannot in a container without
+    # CAP_SYS_ADMIN (the CI runner), and then the body must not run here.
+    if ! e2e_mntns_probe; then
+        echo "SKIP $0: this environment cannot create a private mount namespace ($E2E_NS_WHY);" \
+             "the body needs one and must not run in the host's namespace"
+        exit 77
     fi
     # Set for the re-entered process only, so a child can tell it was re-entered; never read back as the guard.
     ONEBIT_E2E_NS=1 exec unshare -m --propagation private sh "$0" "$@"

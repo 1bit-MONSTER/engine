@@ -32,8 +32,9 @@
 #   wired       both loop tests source the shared guard and no longer branch on the variable themselves, so a future
 #               edit cannot reinstate the inherited-variable rule in one file and be caught by nothing.
 #
-# The mount arms need root (a private mount namespace, like the tests they guard); CI runs unprivileged and the `wired`
-# arm still runs there: only the mount arms return 77.
+# The mount arms need root AND a kernel that lets the process unshare (a container without CAP_SYS_ADMIN does not, which
+# is the CI runner). The `wired` arm runs everywhere; when the mount arms cannot run the row reports 77 (skip), and a
+# failure found by the `wired` arm is still a failure - it is reported as one, never as a skip.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 guard=$here/tests/e2e_ns.sh
@@ -41,6 +42,7 @@ bad=0
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=$((bad + 1)); fi; }
 
 [ -f "$guard" ] || { echo "FAIL no $guard"; exit 1; }
+. "$guard"
 
 # ── wired: the two loop tests go through the shared guard, and carry no inherited-variable rule of their own ──────────
 for t in update_e2e_loop stick_update_e2e_loop; do
@@ -70,6 +72,16 @@ fi
 for t in unshare mount readlink awk; do
     command -v "$t" > /dev/null 2>&1 || { echo "SKIP e2e_ns_guard: needs $t"; exit 77; }
 done
+# Root is not enough: a container without CAP_SYS_ADMIN cannot unshare, and that is the CI runner. The static arms
+# above have already run and been counted by then, so their coverage does not depend on the box's capabilities.
+if ! e2e_mntns_probe; then
+    if [ "$bad" != 0 ]; then
+        echo "FAIL e2e_ns_guard: $bad arm(s) failed (the mount arms were not run: $E2E_NS_WHY)"
+        exit 1
+    fi
+    echo "SKIP e2e_ns_guard: this environment cannot create a mount namespace ($E2E_NS_WHY); the 3 mount arms were not run"
+    exit 77
+fi
 
 w=$(mktemp -d "${ONEBIT_E2E_TMP:-/var/tmp}/e2e-ns-guard.XXXXXX") || exit 1
 cleanup() {

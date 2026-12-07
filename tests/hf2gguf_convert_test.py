@@ -148,6 +148,104 @@ def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16"):
     return tensors
 
 
+# engine#3858 slice 1: a quantised checkpoint. The FP8 codes are written as bytes, so the
+# expected decode does not depend on a float -> FP8 rounding this test did not implement.
+FP8_CODES = [0x38, 0x3C, 0xB8, 0x40, 0x30, 0x01, 0x7E, 0x00]  # 1.0, 1.5, -1.0, 2.0, 0.5, 2^-9, 448, 0
+FH, FL, FHEADS, FKV, FHD, FFFN, FV = 32, 1, 2, 2, 16, 64, 32
+
+
+def fp8_e4m3(b):
+    """The decode app/hf2gguf.cpp:fp8_e4m3_to_f32 implements (OCP E4M3, bias 7, no infinity)."""
+    e, m = (b >> 3) & 0xF, b & 0x7
+    if e == 0:
+        v = 0.0 if m == 0 else (m / 8.0) * 2.0 ** -6
+    elif e == 15 and m == 7:
+        v = float("nan")
+    else:
+        v = (1.0 + m / 8.0) * 2.0 ** (e - 7)
+    return -v if b & 0x80 else v
+
+
+def fp8_checkpoint(dirpath, extra=None, odd_row=False):
+    """A qwen3 shape whose 2-D weights are F8_E4M3 with a scale beside each one.
+
+    Every row is a multiple of 32 so Q8_0 has whole blocks; `odd_row` breaks that on one
+    tensor so the refusal can be checked. Returns {hf name: [scale per row]}.
+    """
+    tensors, scales = [], {}
+
+    def add(name, shape, dtype, data):
+        tensors.append((name, shape, dtype, data))
+
+    def add_f16(name, shape, fn):
+        n = 1
+        for d in shape:
+            n *= d
+        add(name, shape, "F16", b"".join(f16(fn(i)) for i in range(n)))
+
+    def add_fp8(name, shape, per_tensor=False, row_delta=0):
+        rows, cols = shape
+        add(name, shape, "F8_E4M3",
+            b"".join(bytes([FP8_CODES[(r * cols + c) % len(FP8_CODES)]]) for r in range(rows) for c in range(cols)))
+        if per_tensor:
+            add(name + "_scale", [1], "F32", struct.pack("<f", 0.75))
+            scales[name] = [0.75]
+        else:
+            s = [0.5 + 0.25 * r for r in range(rows)]
+            add(name + "_scale", [rows], "F32", b"".join(struct.pack("<f", x) for x in s))
+            scales[name] = s
+        # an activation scale: nothing a static weight decode needs, and it has no GGUF name
+        add(name[: -len(".weight")] + ".input_scale", [1], "F32", struct.pack("<f", 3.0))
+
+    add_fp8("model.embed_tokens.weight", [FV, FH], per_tensor=True)
+    for b in range(FL):
+        pre = f"model.layers.{b}."
+        add_f16(pre + "input_layernorm.weight", [FH], lambda i: 0.5 + i * 0.125)
+        add_f16(pre + "post_attention_layernorm.weight", [FH], lambda i: 0.25 + i * 0.125)
+        add_fp8(pre + "self_attn.q_proj.weight", [FHEADS * FHD, FH])
+        add_fp8(pre + "self_attn.k_proj.weight", [FKV * FHD, FH])
+        add_fp8(pre + "self_attn.v_proj.weight", [FKV * FHD, FH])
+        add_fp8(pre + "self_attn.o_proj.weight", [FH, FHEADS * FHD])
+        add_f16(pre + "self_attn.q_norm.weight", [FHD], lambda i: 1.0)
+        add_f16(pre + "self_attn.k_norm.weight", [FHD], lambda i: 1.0)
+        add_fp8(pre + "mlp.gate_proj.weight", [FFFN, FH])
+        add_fp8(pre + "mlp.up_proj.weight", [FFFN, FH])
+        add_fp8(pre + "mlp.down_proj.weight", [FH, FFFN - (16 if odd_row else 0)])   # 48-wide when odd_row
+    add_f16("model.norm.weight", [FH], lambda i: 0.75)
+    add_fp8("lm_head.weight", [FV, FH])
+    if extra:
+        add(*extra)
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(FV - 3)}
+    vocab.update({"<|endoftext|>": FV - 3, "<|im_start|>": FV - 2, "<|im_end|>": FV - 1})
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": FV - 3, "content": "<|endoftext|>", "special": True},
+                                    {"id": FV - 2, "content": "<|im_start|>", "special": False},
+                                    {"id": FV - 1, "content": "<|im_end|>", "special": False}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|im_end|>", "add_bos_token": False,
+                   "chat_template": "{{ messages }}"}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": FL, "hidden_size": FH,
+                   "num_attention_heads": FHEADS, "num_key_value_heads": FKV, "head_dim": FHD,
+                   "intermediate_size": FFFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                   "max_position_embeddings": 64, "vocab_size": FV,
+                   "quantization_config": {"quant_method": "quark", "format": "fp8_e4m3"}}, f)
+    return scales
+
+
+def dequantise_q8_0(raw, n):
+    """ggml Q8_0: blocks of 34 bytes -- f16 d, then 32 int8 -- as x = q * d."""
+    out = []
+    for blk in range(n // 32):
+        b = raw[blk * 34:(blk + 1) * 34]
+        d = struct.unpack("<e", b[:2])[0]
+        out.extend(q * d for q in struct.unpack("<32b", b[2:]))
+    return out
+
+
 def run(binary, args):
     return subprocess.run([binary, "convert-hf", *args], capture_output=True, text=True)
 
@@ -296,6 +394,89 @@ def main():
         if res.returncode == 0:
             _f, t32 = read(out32)
             same({t.tensor_type for t in t32.values()}, {gguf.GGMLQuantizationType.F32}, "every tensor is F32")
+
+        # engine#3858 slice 1: a quantised (Quark-style FP8 E4M3) checkpoint, decoded exactly on the
+        # way out. The scale is checked as well as the bytes: a decoder that dropped it, or applied
+        # the wrong row's, would still produce plausible Q8_0 and still be wrong by a constant.
+        fpdir = os.path.join(tmp, "tiny-qwen3-fp8")
+        os.makedirs(fpdir)
+        fp_scales = fp8_checkpoint(fpdir)
+        fpout = os.path.join(tmp, "tiny-fp8-q8.gguf")
+        res = run(binary, [fpdir, "--out", fpout, "--quant", "q8_0"])
+        check(res.returncode == 0, "an FP8 (Quark) checkpoint converts with --quant q8_0 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            fp_fields, fp_tensors = read(fpout)
+            same(fp_fields.get("general.file_type"), 7, "general.file_type is Q8_0")
+            same(fp_fields.get("general.architecture"), "qwen3", "the FP8 checkpoint keeps its architecture")
+            q8 = gguf.GGMLQuantizationType.Q8_0
+            n_fp8 = sum(1 for k in fp_tensors if fp_tensors[k].tensor_type == q8)
+            same(n_fp8, 9, "every 2-D weight is Q8_0 (9 of them)")
+            check("model.embed_tokens.weight" not in fp_tensors,
+                  "the scale tensors are folded in, not written as tensors of their own")
+            check(fp_tensors["blk.0.attn_norm.weight"].tensor_type == gguf.GGMLQuantizationType.F32,
+                  "a 1-D norm stays F32 in a Q8_0 file",
+                  str(fp_tensors["blk.0.attn_norm.weight"].tensor_type))
+
+            def fp8_reference(hf_name, rows, cols):
+                s_list = fp_scales[hf_name]
+                return [fp8_e4m3(FP8_CODES[(r * cols + c) % len(FP8_CODES)]) *
+                        (s_list[0] if len(s_list) == 1 else s_list[r]) for r in range(rows) for c in range(cols)]
+
+            # q_proj: [HEADS*HD, H] in HF order -> dims reversed in ggml, values row-major either way
+            for gguf_name, hf_name, rows, cols in (
+                    ("token_embd.weight", "model.embed_tokens.weight", FV, FH),
+                    ("blk.0.attn_q.weight", "model.layers.0.self_attn.q_proj.weight", FHEADS * FHD, FH),
+                    ("blk.0.ffn_gate.weight", "model.layers.0.mlp.gate_proj.weight", FFFN, FH),
+                    ("blk.0.ffn_down.weight", "model.layers.0.mlp.down_proj.weight", FH, FFFN),
+                    ("output.weight", "lm_head.weight", FV, FH)):
+                got = dequantise_q8_0(bytes(memoryview(fp_tensors[gguf_name].data)), rows * cols)
+                want = fp8_reference(hf_name, rows, cols)
+                amax = max(abs(v) for v in want)
+                bound = amax / 127.0 / 2.0 * 1.002 + 1e-6
+                err = max(abs(a - b) for a, b in zip(got, want))
+                check(err <= bound, f"{gguf_name}: Q8_0 dequantises to the FP8 x scale reference",
+                      f"max err {err:.6g} > bound {bound:.6g}")
+
+            # the same decode without --quant: exact dtype, so a scale bug cannot hide in Q8_0's rounding
+            fp_bf = os.path.join(tmp, "tiny-fp8-bf16.gguf")
+            res = run(binary, [fpdir, "--out", fp_bf, "--dtype", "bf16"])
+            check(res.returncode == 0, "the same checkpoint converts to BF16 with --quant none (rc 0)", res.stderr.strip())
+            if res.returncode == 0:
+                _f, bt = read(fp_bf)
+                same(_f.get("general.file_type"), 32, "an unquantised FP8 checkpoint is file_type bf16")
+                raw = bytes(memoryview(bt["blk.0.attn_v.weight"].data))
+                # the file is BF16, so each element is the top half of an f32 (not an f16 -- reading it as
+                # <e would produce a large error that looks like a missing scale)
+                got = [struct.unpack("<f", struct.pack("<I", struct.unpack("<H", raw[i:i + 2])[0] << 16))[0]
+                       for i in range(0, len(raw), 2)]
+                want = fp8_reference("model.layers.0.self_attn.v_proj.weight", FKV * FHD, FH)
+                err = max(abs(a - b) for a, b in zip(got, want))
+                check(err <= 0.004 * max(abs(v) for v in want) + 1e-6,
+                      "BF16 output is the FP8 value times its row's scale",
+                      f"max err {err:.6g} (bf16 relative 2^-9)")
+
+        # refusals, by name: the int4 families are their own slices (engine#3858)
+        odd = os.path.join(tmp, "fp8-oddrow")
+        os.makedirs(odd)
+        fp8_checkpoint(odd, odd_row=True)
+        res = run(binary, [odd, "--out", os.path.join(tmp, "odd.gguf"), "--quant", "q8_0"])
+        check(res.returncode == 1 and "32" in res.stderr and "down_proj" in res.stderr,
+              "a row that is not a multiple of 32 is refused, naming the tensor", res.stderr.strip())
+
+        zp = os.path.join(tmp, "fp8-zeropoint")
+        os.makedirs(zp)
+        fp8_checkpoint(zp, extra=("model.layers.0.self_attn.q_proj.weight_zero_point", [FHEADS * FHD], "U8",
+                                  b"\x00" * (FHEADS * FHD)))
+        res = run(binary, [zp, "--out", os.path.join(tmp, "zp.gguf")])
+        check(res.returncode == 1 and "AWQ" in res.stderr,
+              "a zero point is refused as the int4 family it belongs to", res.stderr.strip())
+
+        orphan = os.path.join(tmp, "fp8-orphan")
+        os.makedirs(orphan)
+        fp8_checkpoint(orphan, extra=("model.layers.0.mlp.nothing_scale", [1], "F32", struct.pack("<f", 1.0)))
+        res = run(binary, [orphan, "--out", os.path.join(tmp, "orphan.gguf")])
+        check(res.returncode == 1 and "nothing_scale" in res.stderr,
+              "a scale whose weight is missing is refused, not dropped", res.stderr.strip())
 
         # refusals: nothing written, and the reason names the thing
         bad_arch = os.path.join(tmp, "bad-arch")

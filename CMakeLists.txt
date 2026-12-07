@@ -730,6 +730,10 @@ add_test(NAME update_check COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_check_tes
 add_test(NAME update_latest COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_latest_test.sh)
 add_test(NAME update_workdir COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_workdir_test.sh)
 add_test(NAME update_identity COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_identity_test.sh)
+# engine#3914: a set being installed from a release stick is checked against the INSTALLED system's release key, not
+# against a key the stick carries. The functions over throwaway keys and fake slots: no root, no disk, no mount.
+add_test(NAME update_stick_sig COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_stick_sig_test.sh)
+set_tests_properties(update_stick_sig PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME update_notice COMMAND sh ${CMAKE_SOURCE_DIR}/tests/update_notice_test.sh)
 # engine#3342 end to end: the real `1bit-update` against a loop-mounted installed disk, then the new release booted as an
 # overlay and what the machine sees checked. Needs root + loop devices + getfattr/setfattr: returns 77 in CI.

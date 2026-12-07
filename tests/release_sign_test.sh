@@ -54,5 +54,16 @@ py verify "$t/SUMS2" "$t/SUMS2.sig" --pub "$t/pub.raw" > /dev/null 2>&1; [ $? = 
 printf '%064x\n' 1 > "$t/other.hex"
 py verify "$t/SHA256SUMS" "$t/SHA256SUMS.sig" --pub "$t/other.hex" > /dev/null 2>&1; [ $? = 1 ]; check $? "verify: exit 1 against another public key"
 py verify "$t/SHA256SUMS" "$t/missing.sig" --pub "$t/pub.raw" > /dev/null 2>&1; [ $? = 1 ]; check $? "verify: exit 1 when the .sig is missing"
+# engine#3914: the release stick's /1bit set is signed as its own document (--domain stick-set), so neither kind of
+# signature can be read as the other even though both sign a file called SHA256SUMS
+py sign "$t/SHA256SUMS" --key "$t/seed.raw" --key-id test-v1 --domain stick-set --out "$t/stick.sig" > /dev/null 2>&1
+check $? "sign --domain stick-set: the set's own signature"
+py verify "$t/SHA256SUMS" "$t/stick.sig" --pub "$t/pub.raw" --domain stick-set > /dev/null 2>&1; check $? "verify --domain stick-set: exit 0"
+py verify "$t/SHA256SUMS" "$t/stick.sig" --pub "$t/pub.raw" > /dev/null 2>&1; [ $? = 1 ]
+check $? "a stick-set signature is not a release signature (exit 1)"
+py verify "$t/SHA256SUMS" "$t/SHA256SUMS.sig" --pub "$t/pub.raw" --domain stick-set > /dev/null 2>&1; [ $? = 1 ]
+check $? "a release signature is not a stick-set signature (exit 1)"
+py sign "$t/SHA256SUMS" --key "$t/seed.raw" --key-id test-v1 --domain "stick set" > /dev/null 2>&1; [ $? = 2 ]
+check $? "an unknown --domain is refused (exit 2)"
 echo "release_sign_test: $([ $bad = 0 ] && echo ok || echo "$bad FAIL")"
 [ $bad = 0 ]

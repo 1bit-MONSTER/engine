@@ -17,12 +17,17 @@
 # 1bit-update <release-dir> | <image.img>   install the next appliance into the OTHER slot and boot it next
 # 1bit-update --no-verify <release>         the same, for a release that carries no SHA256SUMS
 # 1bit-update --rollback                    boot the other slot next (both sets stay on the disk)
-# 1bit-update --target-data <dev> [--force] <release-dir>   (engine#3909, the release stick's "update the installed
-#                                           1bit OS" entry, through 1bit-stick-update) the same install into the OTHER
-#                                           slot of an install on ANOTHER disk: <dev> is that install's 1BIT-DATA
-#                                           partition (with .installed). Its running slot is the one its GRUB boots by
-#                                           default; a default that is not one of the two 1bit slots is refused. An
-#                                           older release than the installed one is refused unless --force.
+# 1bit-update --target-data <dev> [--force] [--allow-unsigned] <release-dir>
+#                                           (engine#3909, the release stick's "update the installed 1bit OS" entry,
+#                                           through 1bit-stick-update) the same install into the OTHER slot of an
+#                                           install on ANOTHER disk: <dev> is that install's 1BIT-DATA partition (with
+#                                           .installed). Its running slot is the one its GRUB boots by default; a
+#                                           default that is not one of the two 1bit slots is refused. An older release
+#                                           than the installed one is refused unless --force. The set's signature
+#                                           (SHA256SUMS.sig, signed by the release key) is verified with the INSTALLED
+#                                           system's own key before anything is written (engine#3914); an unsigned set
+#                                           is refused unless --allow-unsigned (a dev stick, or an install older than
+#                                           the key).
 #                                           --dry-run: every check, the target mounted read-only, the plan printed,
 #                                           nothing written (exit 0 = it would update)
 # 1bit-update --status                      which slot is active, what each slot holds, which one GRUB boots
@@ -59,7 +64,8 @@
 #
 # Refusals are the point of this script: a half-written slot that GRUB then boots is worse than no update at all. It
 # refuses a source that does not carry the set the running image is made of, a source whose SHA256SUMS does not
-# verify, a target slot with too little space, a target slot holding a save layer of its own (that is two machines'
+# verify, a --target-data set whose signature is missing or was not made with the installed system's key (engine#3914),
+# a target slot with too little space, a target slot holding a save layer of its own (that is two machines'
 # state and not something a script may merge), and it re-reads the GRUB config after writing it.
 #
 # Exit: 0 done, 1 usage, 2 refused (nothing written), 3 failed while writing.
@@ -531,16 +537,31 @@ release_headless() {
     _rh=$(sed -n '/^[[:space:]]*#/d; /^[[:space:]]*$/d; {p;q;}' "$1" | tr -d '\r')
     printf '%s' "$_rh" | sed 's|^[[:space:]]*linux[[:space:]][[:space:]]*[^[:space:]][^[:space:]]*[[:space:]]*||'
 }
+# slot_param_known KEY: 0 when a release's boot line may put KEY= on the installed machine's entry, 1 when it may
+# not. The list is the keys mkimage.sh's headless= writes: pmedia (the boot media), pfix, psubdir/pupsfs/1bit.data
+# (the machine's own pin), and the kernel parameters this image is measured with.
+slot_param_known() {
+    case $1 in
+        pmedia|pfix|psubdir|pupsfs|1bit.data|ttm.pages_limit|ttm.page_pool_size|amdgpu.cwsr_enable|log_buf_len|nvme.quirks|scsi_mod.scan|printk.always_kmsg_dump|console) return 0 ;;
+    esac
+    return 1
+}
 # slot_params RELEASE RUNNING TARGET: the kernel parameters TARGET's headless entry gets. RELEASE is the new release's
 # own line (empty: the release carries none, so the RUNNING line's parameters are copied - the pre-#3374 behaviour, and
 # the caller says so in the log), RUNNING the running slot's headless line (the machine's keys), TARGET the slot name.
 # Prints the parameters; on a release that names a machine key the running machine cannot fill in it prints why and
 # returns 1 - an image's own UUID would point the new slot at the release stick's data partition.
+#
+# Only keys the image's own generator writes (os/v3/puppy/mkimage.sh's headless=) are passed through (engine#3914
+# review): these parameters become the INSTALLED machine's default entry, so `init=/bin/sh`, `module.sig_enforce=0` or
+# `rd.break` in a release's line would be a root shell on the next boot. A release that adds a kernel parameter adds
+# it to slot_param_known below, in the same commit as mkimage.sh's line - an unknown one is dropped and said, never
+# copied through.
 slot_params() {
     _sp_rel=${1:-} _sp_run=$2 _sp_tgt=$3
     [ -n "$_sp_rel" ] || _sp_rel=$_sp_run
     _sp_pin=$(boot_param "$_sp_run" pupsfs) _sp_data=$(boot_param "$_sp_run" '1bit\.data')
-    _sp_out= _sp_p= _sp_d= _sp_s=
+    _sp_out= _sp_p= _sp_d= _sp_s= _sp_drop=
     set -f   # the line is data: a `*` in a parameter is not a glob (this runs in a $(...) subshell, so the caller's own globbing stays)
     for _sp_t in $_sp_rel; do
         case $_sp_t in
@@ -557,12 +578,28 @@ slot_params() {
                     set +f; return 1
                 fi
                 _sp_out="$_sp_out 1bit.data=$_sp_data"; _sp_d=1 ;;
-            pfix=*) case $_sp_t in *pfix=copy*) _sp_t=$(printf '%s' "$_sp_t" | sed 's|pfix=copy|pfix=nocopy|') ;; esac
-                    _sp_out="$_sp_out $_sp_t" ;;
-            *) _sp_out="$_sp_out $_sp_t" ;;
+            pfix=*)
+                # pfix's own list is copy|nocopy|nox; anything else in it is dropped and said. `rdsh` is a woof-CE rescue
+                # shell, so pfix=copy,rdsh would open one on the installed machine's next boot (engine#3914 review).
+                _sp_val=${_sp_t#pfix=} _sp_keep= _sp_pdrop=
+                _sp_ifs=$IFS; IFS=,
+                set +f
+                for _sp_v in $_sp_val; do
+                    case $_sp_v in
+                        copy) _sp_keep="$_sp_keep${_sp_keep:+,}nocopy" ;;
+                        nocopy|nox) _sp_keep="$_sp_keep${_sp_keep:+,}$_sp_v" ;;
+                        *) _sp_pdrop="$_sp_pdrop,$_sp_v" ;;
+                    esac
+                done
+                IFS=$_sp_ifs; set -f
+                [ -z "$_sp_keep" ] || _sp_out="$_sp_out pfix=$_sp_keep"
+                [ -z "$_sp_pdrop" ] || printf '%s\n' "the release's boot line carries pfix values this updater does not pass on (pfix takes copy, nocopy, nox), dropped so they never reach the installed machine's default entry: ${_sp_pdrop#,}" >&2 ;;
+            *)
+                if slot_param_known "${_sp_t%%=*}"; then _sp_out="$_sp_out $_sp_t"; else _sp_drop="$_sp_drop $_sp_t"; fi ;;
         esac
     done
     set +f
+    [ -z "$_sp_drop" ] || printf '%s\n' "the release's boot line carries parameters this updater does not know, dropped so they never reach the installed machine's default entry:${_sp_drop}" >&2
     # the machine's keys are on the line exactly once, whatever the release's own line carries: a release that dropped
     # one does not get to drop the pin an installed disk boots by
     [ -n "$_sp_s" ] || _sp_out="$_sp_out psubdir=$_sp_tgt"
@@ -614,6 +651,39 @@ target_version_check() {
         echo "release: $_new over the installed $_old - a DOWNGRADE, done because --force was given"; return 0
     fi
     echo "release: ${_new:-<no identity>} over the installed ${_old:-<no identity>}"
+}
+# engine#3914: the key an INSTALLED system trusts, read from its running slot's puppy SFS the way set_tag reads its
+# identity. Empty on an install that predates the release key, which the caller says out loud.
+installed_pub() {   # SLOTDIR -> the hex public key, or empty
+    _f=$(ls "$1"/puppy_*.sfs 2> /dev/null | head -1)
+    [ -n "$_f" ] || return 0
+    unsquashfs -q -cat "$_f" etc/1bit/release-pub 2> /dev/null | tr -d '[:space:]' | sed -n 's/^\([0-9a-f]\{64\}\)$/\1/p' | head -1
+}
+# target_set_verify SETDIR INSTALLEDSET ALLOW_UNSIGNED: prints the line to say ("signature: ...") and returns 0, or why
+# the set must not be written and returns 1. The key is the INSTALLED system's: a key travelling with the set would
+# prove nothing, since whoever rewrites the set rewrites its key (#3910 review). --allow-unsigned waives a MISSING
+# signature (a dev stick, an install that predates the key), never an invalid one.
+target_set_verify() {
+    _pub=$(installed_pub "$2")
+    if [ -z "$_pub" ]; then
+        [ -n "${3:-}" ] && { echo "signature: unsigned - the installed system carries no etc/1bit/release-pub to check one with, written because --allow-unsigned was given"; return 0; }
+        echo "the installed system carries no release public key (etc/1bit/release-pub in its puppy SFS), so this set's signature cannot be checked against anything it trusts: an install that predates the release key, or a dev stick - pass --allow-unsigned to write the set anyway"
+        return 1
+    fi
+    if [ ! -s "$1/SHA256SUMS.sig" ]; then
+        [ -n "${3:-}" ] && { echo "signature: unsigned - the set carries no SHA256SUMS.sig, written because --allow-unsigned was given"; return 0; }
+        echo "the set carries no SHA256SUMS.sig: nothing proves these are the release's own bytes and not a rewritten set (an image cut without the release key, or a hand-made stick) - pass --allow-unsigned if you trust the copy"
+        return 1
+    fi
+    _v=$UPDATE_VERIFIER
+    [ -f "$_v" ] || { echo "no $_v on this system to check the set's signature with: the update cannot be verified (pass --allow-unsigned only if you trust the copy)"; return 1; }
+    printf '%s\n' "$_pub" > "$WORK/installed-release-pub" || { echo "cannot write $WORK/installed-release-pub"; return 1; }
+    _why=$(python3 -I "$_v" verify "$1/SHA256SUMS" "$1/SHA256SUMS.sig" --pub "$WORK/installed-release-pub" --domain stick-set 2>&1) || {
+        echo "the set's SHA256SUMS.sig does not verify with the installed system's release key: the set was rewritten after signing, or signed by another key - nothing is written ($(printf '%s\n' "$_why" | tail -1))"
+        return 1
+    }
+    _kid=$(printf '%s\n' "$_why" | sed -n 's/.*signed by key //p')
+    echo "signature: SHA256SUMS.sig verified with the installed system's release key (${_kid:-key id unreadable})"
 }
 # target_mount DEV: mounts the install's data partition read-write at a private mount point that is NOT inside the work
 # dir (work_done removes the work dir; a mount inside it must never be in its way) and sets DATA to it. It refuses a
@@ -718,6 +788,7 @@ tdev=
 force=
 dryrun=
 novfy=
+unsign=
 channel=
 dlonly=
 expect_tag= expect_ch= expect_run=   # only --latest sets these (never the environment)
@@ -740,6 +811,7 @@ while [ $# -gt 0 ]; do
                        case $tdev in /dev/*) ;; *) echo "1bit-update: --target-data takes the install's 1BIT-DATA partition (/dev/...)" >&2; exit 1 ;; esac
                        shift ;;
         --force) force=1 ;;
+        --allow-unsigned) unsign=1 ;;
         --dry-run) dryrun=1 ;;
         /*) src=$1 ;;
         *) usage >&2; exit 1 ;;
@@ -755,6 +827,7 @@ if [ "$mode" = check ]; then update_check "$channel"; exit 0; fi
 
 [ "$(id -u)" = 0 ] || die "run as root (it writes the other slot and the ESP)"
 [ -z "$dryrun" ] || [ -n "$tdev" ] || die "--dry-run works with --target-data"
+[ -z "$unsign" ] || [ -n "$tdev" ] || die "--allow-unsigned works with --target-data: the install's own key is what checks a stick's set, and an install from its own disk already verified the image"
 # OS updater U5b: the LAN update page's credential. The page exists only while one is set (owner decision, 27 Nov);
 # setting or removing it re-runs the port policy (tcp/8444, private ranges only) and restarts the page's proxy.
 if [ "$mode" = webpw ] || [ "$mode" = webpwoff ]; then
@@ -944,11 +1017,8 @@ fi
 [ -d "$src" ] || [ -f "$src" ] || die "no such release: $src"
 [ -n "$savename" ] || die "the running set has no save layer (/1bit or /$ALT with a real <prefix>save folder): this image predates engine#712's persistence, so there is no state to carry across - reinstall with 1bit-install"
 # the second slot is created on first use: the installer lays out one set and the update adds the other, so a disk
-# installed before this script existed can still be updated
-if [ ! -d "$DATA/$target" ] && [ -z "$dryrun" ]; then
-    mkdir -p "$DATA/$target" || fail "cannot create /$target on the data partition"
-    say "   created /$target (the second slot)"
-fi
+# installed before this script existed can still be updated. It is created AFTER every check that can refuse this run
+# (engine#3914 review): `mkdir` before the signature check left an empty /1bit-alt on a run that was refused.
 
 # the shape of the running set is what an update must deliver: same names, so the init finds them
 need='vmlinuz initrd.gz'
@@ -995,6 +1065,24 @@ fi
 for f in $need; do
     [ -s "$src/$f" ] || die "$src does not carry $f, which the running image is built from ($need)"
 done
+# engine#3914: the set's signature, checked with the key baked into the INSTALLED system before its digests are trusted
+# or a byte of it is written. Hash-only was enough to catch corruption (#3909); a signature the installed machine
+# trusts is what catches a rewritten stick.
+if [ -n "$tdev" ] && [ -s "$src/SHA256SUMS" ]; then
+    why=$(target_set_verify "$src" "$DATA/$active" "$unsign") || die "$why"
+    say "$why"
+fi
+# engine#3914 review: the set's cmdline is what slot_params builds the INSTALLED machine's next default entry from, so
+# mkimage.sh lists it in SHA256SUMS and the signature above covers it. Checked on BOTH paths - the release stick in
+# --target-data and an image given to `1bit-update <image>` - because both run slot_params over this file. A set cut
+# before this carries no line for it (a v2026.50 stick), and stays updatable.
+if [ -s "$src/cmdline" ] && [ -s "$src/SHA256SUMS" ]; then
+    awk '{ n = $2; sub(/^\.\//, "", n); if (n == "cmdline") print }' "$src/SHA256SUMS" > "$WORK/cmdline.sum"
+    if [ -s "$WORK/cmdline.sum" ]; then
+        ( cd "$src" && sha256sum -c --quiet "$WORK/cmdline.sum" ) >> "$LOG" 2>&1 \
+            || die "/1bit/cmdline does not match SHA256SUMS: the kernel parameters this update would write to the installed machine were changed after signing - nothing is written"
+    fi
+fi
 if [ -s "$src/SHA256SUMS" ]; then
     sums=$WORK/sums
     : > "$sums"
@@ -1061,14 +1149,27 @@ why=$(prepare_target_layer "$DATA" "$target") || die "$why"
 
 # ── write the other slot ─────────────────────────────────────────────────────────────────────────────────────
 say "== install $src into /$target (the running set is /$active and is not touched)"
+[ -d "$DATA/$target" ] || {
+    mkdir -p "$DATA/$target" || fail "cannot create /$target on the data partition"
+    say "   created /$target (the second slot)"
+}
 for f in $need; do
     cp -f "$src/$f" "$DATA/$target/$f" >> "$LOG" 2>&1 || fail "copying $f into /$target failed"
 done
 [ -s "$src/SHA256SUMS" ] && cp -f "$src/SHA256SUMS" "$DATA/$target/SHA256SUMS" 2> /dev/null
+# the set's own boot line travels with it: the slot an image is later written from carries the line that update's
+# entries were built from (engine#3374), and SHA256SUMS above names it
+[ -s "$src/cmdline" ] && cp -f "$src/cmdline" "$DATA/$target/cmdline" 2> /dev/null
+# the signature travels with the set: the next update from this slot compares against it, and an image written from
+# this slot's /1bit carries it too
+[ -s "$src/SHA256SUMS.sig" ] && cp -f "$src/SHA256SUMS.sig" "$DATA/$target/SHA256SUMS.sig" 2> /dev/null
 link_target_layer "$DATA" "$target" || fail "cannot link the save layer into /$target"
 for f in $need; do
     cmp -s "$src/$f" "$DATA/$target/$f" || fail "/$target/$f does not match the source after copying"
 done
+# the .sig included, so the copy that the next update checks is the one that was verified here (engine#3914 review)
+[ -s "$src/SHA256SUMS.sig" ] && { cmp -s "$src/SHA256SUMS.sig" "$DATA/$target/SHA256SUMS.sig" || fail "/$target/SHA256SUMS.sig does not match the source after copying"; }
+[ -s "$src/cmdline" ] && { cmp -s "$src/cmdline" "$DATA/$target/cmdline" || fail "/$target/cmdline does not match the source after copying"; }
 sync
 if [ "$target" = "$save_slot" ]; then layer_note="held here (both slots share it)"; else layer_note="-> $(readlink "$DATA/$target/$savename")"; fi
 say "   $(ls "$DATA/$target"/*.sfs | wc -l) SFS, kernel and initrd in /$target; save layer $layer_note"

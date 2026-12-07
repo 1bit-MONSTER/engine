@@ -33,11 +33,13 @@
 # firmware's BootNext at that disk's "1bit OS" entry and reboots, so the machine comes up on the updated install even
 # with the stick still plugged in; when no such entry is found it says to remove the stick and does not reboot.
 #
-# Trust model (v2026.50): hash-only, the same as a fresh 1bit-install from this stick. The set's own /1bit/SHA256SUMS
-# is checked and is mandatory: it catches corruption, not tampering. Authenticity comes from verifying the release
-# image's signature (SHA256SUMS.sig, the release key) BEFORE writing the stick, and from Secure Boot on the kernel. A
-# signature checked here would be checked with the stick's own key, which proves nothing (#3910 review); signing the
-# stick's set at the cut and verifying it against the INSTALLED system's key is the follow-up.
+# Trust (v2026.50, engine#3914): two checks, and neither key travels with the set. `1bit-update --target-data`
+# verifies the set's detached signature (SHA256SUMS.sig, made at the cut with the release key) against the key baked
+# into the INSTALLED system (etc/1bit/release-pub of the slot its GRUB boots), so a stick whose /data/1bit was rewritten
+# - which could carry any key it liked - is refused; the set's own SHA256SUMS is verified too, which catches damage.
+# An install that predates the release key has none to check with: the updater says so and takes the set only with
+# --allow-unsigned. Authenticity of the IMAGE still comes from verifying the release image's signature before writing
+# the stick, and from Secure Boot on the kernel.
 #
 # Refused, with nothing written: no installed system on another disk, more than one, an install whose GRUB default is
 # not one of its two 1bit slots, a target slot holding a save layer of its own, a set that does not verify, and a
@@ -128,10 +130,14 @@ plan=$("$UPDATE" --target-data "$tdev" --dry-run ${force:+--force} "$SET" 2>&1);
 printf '%s\n' "$plan" | sed -n 's/^1bit-update: install on /  install on /p; s/^release: /  release: /p; s/^plan: /  /p; s/^hashes: /  verified: /p; s/^signature: /  /p'
 if [ "$rc" != 0 ]; then
     printf '%s\n' "$plan" | grep -E 'REFUSED|FAILED' | tail -3 >&2
+    # engine#3914 review: this route passes no flags, so a set with no signature (an image cut without the release key)
+    # cannot be taken here - say where it can, instead of leaving a dev stick with no way through
+    printf '%s\n' "$plan" | grep -q 'SHA256SUMS.sig' && \
+        say "  a stick cut without the release key can only be written with 1bit-update --target-data $tdev --allow-unsigned $SET, from the installed system's own console" >&2
     exit 2
 fi
 say "  the stick's own data is not touched"
-say "  this stick's files are checked against its SHA256SUMS; verify the image's signature before writing the stick"
+say "  this stick's set is checked against its SHA256SUMS and the release key the installed system trusts"
 [ "$mode" = plan ] && exit 0
 if [ -z "$yes" ]; then
     say ""

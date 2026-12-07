@@ -310,12 +310,28 @@ uint32_t i32_at(const laya::Tensor* t, uint64_t i) {
 }
 
 uint32_t int4_weight(const laya::Tensor* qw, const std::string& family, uint64_t out, uint64_t i, uint64_t j) {
-    if (family == "awq") return (i32_at(qw, i * (out / 8) + (j >> 3)) >> (4 * (j & 7))) & 0x0fu;
+    if (family == "awq") {
+        // autoawq concatenates the EVEN and the ODD output channels of a group of eight before
+        // packing: nibbles 0..3 hold outputs (0,2,4,6) and nibbles 4..7 hold (1,3,5,7). So the nibble
+        // for output j is not j&7 but ((j&7)>>1) + 4*((j&7)&1). Decoding with j&7 reads the right
+        // count of wrong nibbles and produces an uncorrelated tensor, not a slightly lossy one.
+        const uint64_t slot = (j & 7);
+        const uint32_t nibble = static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1));
+        return (i32_at(qw, i * (out / 8) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
+    }
     return (i32_at(qw, (i >> 3) * out + j) >> (4 * (i & 7))) & 0x0fu;
 }
 
-uint32_t int4_zero(const laya::Tensor* qz, uint64_t out, uint64_t j, uint64_t group_row) {
-    return (i32_at(qz, group_row * (out / 8) + (j >> 3)) >> (4 * (j & 7))) & 0x0fu;
+uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t out, uint64_t j, uint64_t group_row) {
+    // autoawq packs the ZEROS with the same even/odd interleave it packs the weights with, so the
+    // nibble for output j is shared with int4_weight. AutoGPTQ's zeros are straight, and it
+    // subtracts one before packing (quantizer.py: zeros = zeros - 1), so its nibble is z-1: 7 on a
+    // symmetric int4 checkpoint is z = 8, not 7.
+    const uint64_t slot = j & 7;
+    const uint32_t nibble = family == "awq" ? static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1))
+                                            : static_cast<uint32_t>(slot);
+    const uint32_t raw = (i32_at(qz, group_row * (out / 8) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
+    return family == "gptq" ? raw + 1 : raw;
 }
 
 // ---------------------------------------------------------------- checkpoint side
@@ -1084,7 +1100,7 @@ Result convert(const Options& opts) {
                     for (uint64_t b = 0; b < in; b += kQ4_1Block) {
                         const uint64_t g = b / group;
                         const float sc = read_f32(q.scales, g * out_n + j);
-                        const uint32_t z = int4_zero(q.qzeros, out_n, j, g);
+                        const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
                         const uint16_t d16 = f32_to_f16(sc);
                         const float neg = -static_cast<float>(z) * sc;
                         const uint16_t m16 = f32_to_f16(neg);
@@ -1111,7 +1127,7 @@ Result convert(const Options& opts) {
                 const uint64_t g = i / group;
                 for (uint64_t j = 0; j < out_n; ++j) {
                     const uint32_t code = int4_weight(q.qweight, q.family, out_n, i, j);
-                    const uint32_t z = int4_zero(q.qzeros, out_n, j, g);
+                    const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
                     const float v = (static_cast<float>(code) - static_cast<float>(z)) *
                                     read_f32(q.scales, g * out_n + j);
                     const uint64_t k = j * in + i;   // row-major with `in` contiguous (ggml dims[0])

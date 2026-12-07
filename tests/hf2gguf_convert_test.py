@@ -304,21 +304,32 @@ def _codes(i, j):
 
 
 def _zeros(g, j):
-    return (g * 5 + j * 3) % 16
+    # 1..15, not 0..15: a GPTQ file stores (z - 1) in its nibble, so z = 0 has no representation
+    return 1 + (g * 5 + j * 3) % 15
 
 
 def _scale(g, j):
     return f16(0.01 * (1 + (g * 7 + j) % 5))
 
 
-def _pack_i4(values, rows, cols):
-    """rows x cols 4-bit values -> int32 bytes, eight consecutive cols per int32 (little endian)."""
+def _awq_slot(k):
+    """autoawq's packing order inside one int32: outputs (0,2,4,6) in nibbles 0..3, (1,3,5,7) in 4..7."""
+    return (k >> 1) + 4 * (k & 1)
+
+
+def _pack_i4(values, rows, cols, slot=None):
+    """rows x cols 4-bit values -> int32 bytes, eight cols per int32, in `slot(c)`'s nibble.
+
+    `slot` is how the test stops copying the reader: the fixture writes what the EXPORTER writes
+    (autoawq's even/odd interleave), and the reference stays the arithmetic (q - z) * s.
+    """
     out = []
     for r in range(rows):
         for c in range(0, cols, 8):
             word = 0
             for k in range(8):
-                word |= (values[r * cols + c + k] & 0xF) << (4 * k)
+                pos = k if slot is None else slot(k)
+                word |= (values[r * cols + c + k] & 0xF) << (4 * pos)
             out.append(struct.pack("<i", word - (1 << 32) if word >= (1 << 31) else word))
     return b"".join(out)
 
@@ -342,14 +353,17 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None):
         groups = in_n // group
         zeros = [_zeros(g, j) for g in range(groups) for j in range(out_n)]
         if family == "awq":
-            qw = _pack_i4(codes, in_n, out_n)                       # [in, out/8]
+            qw = _pack_i4(codes, in_n, out_n, slot=_awq_slot)       # [in, out/8], even/odd nibbles
             qw_shape = [in_n, out_n // 8]
         else:
-            qw = _pack_gptq(codes, in_n, out_n)                     # [in/8, out]
+            qw = _pack_gptq(codes, in_n, out_n)                     # [in/8, out], straight nibbles
             qw_shape = [in_n // 8, out_n]
+        # AutoGPTQ packs (z - 1); autoawq packs z. Both use the straight order for the zeros.
+        zeros_packed = zeros if family == "awq" else [z - 1 for z in zeros]
         add(name + ".qweight", qw_shape, "I32", qw)
         if drop != "qzeros":
-            add(name + ".qzeros", [groups, out_n // 8], "I32", _pack_i4(zeros, groups, out_n))
+            add(name + ".qzeros", [groups, out_n // 8], "I32",
+                _pack_i4(zeros_packed, groups, out_n, slot=_awq_slot if family == "awq" else None))
         if drop != "scales":
             add(name + ".scales", [groups, out_n], "F16",
                 b"".join(_scale(g, j) for g in range(groups) for j in range(out_n)))
@@ -472,6 +486,90 @@ def kv_types(path):
     convert_hf_to_gguf.py did not catch either -- the container is what failed to load.
     """
     return {key: [int(t) for t in f.types] for key, f in gguf.GGUFReader(path).fields.items()}
+
+
+# engine#3858 review: an oracle row that does not share the reader's assumptions at all. It decodes
+# two PUBLISHED checkpoints (AutoAWQ's and AutoGPTQ's own Qwen2.5-0.5B exports) and compares each
+# dequantised tensor with the model's fp16 parent by cosine -- a wrong nibble order or a wrong zero
+# point lands at 0.2-0.9, an honest int4 file at 0.98-0.99.
+#
+# It needs ~1.9 GB of checkpoints, so it runs only when they are there:
+#   HF2GGUF_ORACLE=/path/with/{awq,gptq,parent}/
+ORACLE_STRIDE = 37          # a correlation does not need every element; a wrong map shows on a sample
+ORACLE_FLOOR = 0.95
+
+
+def read_safetensors_tensor(path, name):
+    """One tensor out of a .safetensors file as f32 (F16/BF16/F32 only), by header offset."""
+    with open(path, "rb") as f:
+        n = struct.unpack("<Q", f.read(8))[0]
+        head = json.loads(f.read(n))
+        meta = head.get(name)
+        if meta is None:
+            return None
+        start, end = meta["data_offsets"]
+        f.seek(8 + n + start)
+        raw = f.read(end - start)
+    dt = meta["dtype"]
+    if dt == "F32":
+        return [struct.unpack("<f", raw[i:i + 4])[0] for i in range(0, len(raw), 4)]
+    if dt == "F16":
+        return [struct.unpack("<e", raw[i:i + 2])[0] for i in range(0, len(raw), 2)]
+    if dt == "BF16":
+        return [struct.unpack("<f", struct.pack("<I", struct.unpack("<H", raw[i:i + 2])[0] << 16))[0]
+                for i in range(0, len(raw), 2)]
+    return None
+
+
+def cosine(a, b):
+    dot = na = nb = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        na += x * x
+        nb += y * y
+    return dot / (na ** 0.5 * nb ** 0.5) if na > 0 and nb > 0 else 0.0
+
+
+def oracle_rows(binary, tmp):
+    root = os.environ.get("HF2GGUF_ORACLE")
+    if not root:
+        print("SKIP hf2gguf oracle: set HF2GGUF_ORACLE=<dir with awq/ gptq/ parent/> to decode the "
+              "published Qwen2.5-0.5B AWQ and GPTQ checkpoints against their fp16 parent")
+        return
+    parent_dir = os.path.join(root, "parent")
+    parent_file = os.path.join(parent_dir, "model.safetensors")
+    # The MLP and o_proj are the tensors an int4 file tracks faithfully (0.985-0.994 measured on both
+    # families). q/k/v sit lower (0.886-0.930 measured) because AWQ's smoothing factor is folded into
+    # the neighbouring op and never appears in the checkpoint's own weights, so a floor on them would
+    # be measuring the exporter's choice, not this reader. A packing bug lands at 0.2-0.5 on ALL of
+    # these, which is what the row is for.
+    probes = [("blk.0.ffn_down.weight", "model.layers.0.mlp.down_proj.weight"),
+              ("blk.0.ffn_gate.weight", "model.layers.0.mlp.gate_proj.weight"),
+              ("blk.0.attn_output.weight", "model.layers.0.self_attn.o_proj.weight")]
+    for family in ("awq", "gptq"):
+        src = os.path.join(root, family)
+        if not os.path.isdir(src):
+            print(f"SKIP hf2gguf oracle {family}: no {src}")
+            continue
+        out = os.path.join(tmp, f"oracle-{family}.gguf")
+        res = run(binary, [src, "--out", out, "--dtype", "f32"])
+        check(res.returncode == 0, f"oracle: the published {family} checkpoint converts (rc 0)", res.stderr.strip())
+        if res.returncode != 0:
+            continue
+        _f, tt = read(out)
+        for gname, hfname in probes:
+            if gname not in tt:
+                continue
+            got = [struct.unpack("<f", bytes(memoryview(tt[gname].data))[k * 4:k * 4 + 4])[0]
+                   for k in range(0, min(len(tt[gname].data) // 4, 4_000_000), ORACLE_STRIDE)]
+            want = read_safetensors_tensor(parent_file, hfname)
+            if want is None:
+                print(f"SKIP hf2gguf oracle {family}: {hfname} not in the parent")
+                continue
+            want = want[::ORACLE_STRIDE][:len(got)]
+            c = cosine(got, want)
+            check(c >= ORACLE_FLOOR,
+                  f"oracle: {family} {gname} tracks its fp16 parent (cosine >= {ORACLE_FLOOR})", f"cosine {c:.3f}")
 
 
 def main():
@@ -821,6 +919,8 @@ def main():
 
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "x.gguf"), "--dtype", "q4_k"])
         check(res.returncode == 1 and "q4_k" in res.stderr, "an unsupported dtype is refused by name", res.stderr.strip())
+
+        oracle_rows(binary, tmp)
 
     if failures:
         print(f"\nhf2gguf_convert: {len(failures)} FAIL")

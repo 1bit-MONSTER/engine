@@ -157,8 +157,14 @@ stick set against anything it trusts, and nothing on the box can re-key it in pl
 explicit operator override for that one run:
 
 ```
-sudo ONEBIT_UPDATE_PUB=/path/to/release-v3.pub 1bit-update --latest     # or 1bit-update <image.img>
+sudo env ONEBIT_UPDATE_PUB=/path/to/release-v3.pub 1bit-update --latest   # or 1bit-update <image.img>
 ```
+
+`sudo env …`, not `sudo VAR=…`: the image ships classic sudo, whose `etc/sudoers` has `Defaults env_reset` and no
+`SETENV` tag, so a bare `sudo ONEBIT_UPDATE_PUB=… 1bit-update …` is refused with "you are not allowed to set the
+following environment variables". `env` runs as root and sets the variable there, so it works under `env_reset` (and
+under sudo-rs, which a dev host may run instead). The stick path is started as root from the console and needs no
+`sudo` at all.
 
 `ONEBIT_UPDATE_PUB` names the key to check the release or set against **instead of** the installed one
 (`update_verify` and `target_set_verify` in `os/v3/puppy/embed/usr/local/bin/1bit-update`). It is an operator's

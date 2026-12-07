@@ -1865,7 +1865,12 @@ json load_geometry(const std::string& pack_dir, std::string* source) {
     json cfg;
     if (readable_object(pack_dir + "/config.json", cfg)) {
         if (source) *source = "config.json";
-        // genai_config.json still carries rope values some 1.6 packs omit from config.json
+        // genai_config.json still carries rope values some 1.6 packs omit from config.json. `rope_scaling` is
+        // deliberately NOT lifted with them (engine#3931 nit): this reader also decides the #2634 inference, which is
+        // gated on `!cfg.contains("rope_scaling")`, so lifting the block here would switch that inference off for a pack
+        // that states its scaling only in genai_config.json -- a combination nobody has measured yet. Such a pack still
+        // gets the plain fit and, if a plain theta explains its cache, the #2634 inference; the stated block is then only
+        // seen when config.json carries it, which is what the Llama-3.2 packs do.
         json g;
         if (readable_object(pack_dir + "/genai_config.json", g)) {
             for (const char* k : {"rope_theta", "rms_norm_eps", "intermediate_size"})
@@ -5676,8 +5681,20 @@ double rope_cache_llama3_corr(const std::vector<float>& cache, int64_t rows, int
     const int64_t HD2 = 2 * half;
     std::vector<double> base(static_cast<size_t>(half), 0.0);
     for (int64_t i = 0; i < half; ++i) base[size_t(i)] = 1.0 / std::pow(theta, double(2 * i) / double(HD2));
-    const int64_t pmax = std::min<int64_t>(rows, 4096);
-    return rope_cache_corr_inv(cache, rows, half, rope_inv_llama3(base, factor, low, high, orig), pmax);
+    // Over the WHOLE cache: the 4096-row window is exactly where llama3 scaling is invisible (a wrong factor 16 still
+    // correlates at 0.99975 there and at 0.85 here), so a windowed fit would report a wrong stated block as verified.
+    return rope_cache_corr_inv(cache, rows, half, rope_inv_llama3(base, factor, low, high, orig), rows);
+}
+
+RopeStated rope_cache_stated_verdict(bool stated, bool usable, double stated_corr, double best_corr, double stated_gate,
+                                     double plain_gate) {
+    if (!stated) return RopeStated::none;
+    // factor 0 (or high <= low) leaves rope_inv_llama3 untouched, so an unusable block fits exactly like plain RoPE;
+    // saying "the stated scaling does not explain" would blame the cache for a config the forward refuses at load.
+    if (!usable) return RopeStated::unusable;
+    if (stated_corr > stated_gate && stated_corr > best_corr) return RopeStated::explained;
+    if (best_corr > plain_gate) return RopeStated::disagrees;
+    return RopeStated::unexplained;
 }
 
 RopeLlama3Fit rope_cache_llama3(const std::vector<float>& cache, int64_t rows, int64_t half, double theta) {
@@ -7515,7 +7532,7 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
                     // explains the cache.
                     double stated_corr = -2.0, st_theta = 0;
                     double st_factor = 0, st_low = 1, st_high = 4, st_orig = 0;
-                    bool stated_llama3 = false;
+                    bool stated_llama3 = false, stated_missing = false;
                     if (c.contains("rope_scaling") && c["rope_scaling"].is_object()) {
                         const json& rs = c["rope_scaling"];
                         std::string rtype;
@@ -7523,14 +7540,18 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
                         else if (rs.contains("type") && rs["type"].is_string()) rtype = rs["type"].get<std::string>();
                         if (rtype == "llama3") {
                             stated_llama3 = true;
-                            if (rs.contains("factor") && rs["factor"].is_number()) st_factor = rs["factor"].get<double>();
-                            if (rs.contains("low_freq_factor") && rs["low_freq_factor"].is_number())
-                                st_low = rs["low_freq_factor"].get<double>();
-                            if (rs.contains("high_freq_factor") && rs["high_freq_factor"].is_number())
-                                st_high = rs["high_freq_factor"].get<double>();
-                            if (rs.contains("original_max_position_embeddings") &&
-                                rs["original_max_position_embeddings"].is_number())
-                                st_orig = rs["original_max_position_embeddings"].get<double>();
+                            // The forward needs all four numbers and refuses a llama3 block that lacks one; this
+                            // importer defaults it (transformers' 1/4/8192) so the fit can still be made, and
+                            // `stated_missing` makes the note say which of the two a reader is looking at.
+                            const auto number_of = [&](const char* key, double dflt) {
+                                if (rs.contains(key) && rs[key].is_number()) return rs[key].get<double>();
+                                stated_missing = true;
+                                return dflt;
+                            };
+                            st_factor = number_of("factor", 0.0);
+                            st_low = number_of("low_freq_factor", 1.0);
+                            st_high = number_of("high_freq_factor", 4.0);
+                            st_orig = number_of("original_max_position_embeddings", 0.0);
                             // the declared theta first, then the one the plain fit preferred: a pack can state the
                             // scaling correctly and a theta that is off, and the cache decides which
                             for (double th : {double(p.dims.rope_theta), best_theta}) {
@@ -7542,12 +7563,17 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
                         }
                     }
                     // 0.999, not the plain fit's 0.99: a correlation cannot tell a stated factor 32 from a cache built
-                    // with 8 as sharply as it separates scaling from no scaling (measured 0.9977 for the wrong factor
-                    // against 0.9999997 for the right one), so the stated branch is gated tighter. The real cache is
-                    // fp16 and reads 0.9999997, which leaves room for a rounding floor that the 0.99 plain gate does not.
+                    // with 8 as sharply as it separates scaling from no scaling (measured 0.7716 for a stated factor 8
+                    // over the whole cache against 1.0000000 for the right one), so the stated branch is gated tighter.
+                    // The real cache is fp16 and reads 0.9999997, which leaves room for a rounding floor.
                     constexpr double kStatedScalingCorr = 0.999;
-                    const bool explained_by_scaling =
-                        stated_llama3 && stated_corr > kStatedScalingCorr && stated_corr > best_corr;
+                    constexpr double kPlainScalingCorr = 0.99;
+                    // The forward refuses a llama3 block without all four numbers (it needs factor > 0 and high > low);
+                    // this importer defaults the missing ones, so it says when it did.
+                    const bool stated_usable = st_factor > 0 && st_orig > 0 && st_high > st_low;
+                    const RopeStated stated_verdict =
+                        rope_cache_stated_verdict(stated_llama3, stated_usable, stated_corr, best_corr,
+                                                  kStatedScalingCorr, kPlainScalingCorr);
                     if (best_corr > 0.99 && alpha_base > 0.0 && best_theta == alpha_base) {
                         std::fprintf(stderr,
                                      "note: RoPE base %.8g (rope_theta %.6g, rope_scaling alpha %.6g) verified against "
@@ -7572,17 +7598,27 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
                         std::fprintf(stderr, "note: rope_theta %.6g verified against the pack's cos_cache (corr %.4f)\n",
                                      (double)p.dims.rope_theta, best_corr);
                         c.erase("q4nx_rope_note");
-                    } else if (explained_by_scaling) {
+                    } else if (stated_verdict == RopeStated::explained) {
                         // engine#3931: the pack's own scaling explains its cache, so there is nothing to warn about and
                         // nothing to adopt -- the config already says what the forward must apply. Say which scaling
-                        // and how well, so the log line is evidence rather than reassurance.
+                        // and how well, so the log line is evidence rather than reassurance. `best_corr` was measured
+                        // at `best_theta`, which is the theta the note must name.
                         std::fprintf(stderr,
                                      "note: rope_scaling llama3 (factor %g, low %g, high %g, original_max_position_"
                                      "embeddings %.0f) stated by the pack's config.json and verified against its own "
-                                     "cos_cache (corr %.4f; plain theta %.6g gives %.4f)\n",
-                                     st_factor, st_low, st_high, st_orig > 0 ? st_orig : 8192.0, stated_corr, st_theta,
-                                     best_corr);
+                                     "cos_cache over its whole length (corr %.4f; plain theta %.6g gives %.4f)%s\n",
+                                     st_factor, st_low, st_high, st_orig > 0 ? st_orig : 8192.0, stated_corr, best_theta,
+                                     best_corr,
+                                     stated_missing ? "; some numbers came from this importer's defaults, and the"
+                                                      " forward needs all four stated"
+                                                    : "");
                         c.erase("q4nx_rope_note");
+                    } else if (stated_verdict == RopeStated::unusable) {
+                        std::fprintf(stderr,
+                                     "WARNING: this pack states rope_scaling llama3 with numbers the forward cannot "
+                                     "use (factor %g, low %g, high %g, original %g); it refuses such a config at load, "
+                                     "so this cache is left unexplained and nothing is adopted\n",
+                                     st_factor, st_low, st_high, st_orig);
                     } else {
                         std::fprintf(stderr,
                                      "WARNING: this pack ships precomputed RoPE caches that neither a plain theta nor "
@@ -7593,7 +7629,7 @@ Report import_pack(const std::string& pack_dir, const std::string& out_dir, cons
                     }
                     // A stated scaling that does NOT explain the cache while a plain theta does is a real disagreement
                     // between the pack's two statements, and it is the config (not the cache) that the forward obeys.
-                    if (stated_llama3 && best_corr > 0.99 && !(stated_corr > kStatedScalingCorr))
+                    if (stated_verdict == RopeStated::disagrees)
                         std::fprintf(stderr,
                                      "WARNING: this pack states rope_scaling llama3 (factor %g) but its cos_cache is "
                                      "plain RoPE at theta %.6g (corr %.4f against %.4f for the stated scaling); the "

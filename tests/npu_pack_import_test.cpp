@@ -411,11 +411,32 @@ void test_rope_cache_llama3_stated() {
     const double wrong_fac = pi::rope_cache_llama3_corr(l3, rows, half, theta, 8, 1, 4, 8192);
     check(wrong_fac < 0.999, "rope stated: a cache built with factor 32 does not match a stated factor 8 (corr " +
                                  std::to_string(wrong_fac) + ")");
+    // The window, not just the transform: over the first 4096 rows a stated factor 16 correlates at 0.99975 and would
+    // pass the 0.999 gate; over the whole cache it is 0.8525. This row fails if the fit goes back to a window.
+    const double wrong_fac16 = pi::rope_cache_llama3_corr(l3, rows, half, theta, 16, 1, 4, 8192);
+    check(wrong_fac16 < 0.999, "rope stated: nor a stated factor 16, which a 4096-row window would accept (corr " +
+                                   std::to_string(wrong_fac16) + ")");
     const double wrong_orig = pi::rope_cache_llama3_corr(l3, rows, half, theta, 32, 1, 4, 131072);
     check(wrong_orig < 0.999, "rope stated: nor one stated original window 131072 (corr " + std::to_string(wrong_orig) + ")");
     const std::vector<float> plain_cache = cache_of(0, 1, 4, 8192);
     const double on_plain = pi::rope_cache_llama3_corr(plain_cache, rows, half, theta, 32, 1, 4, 8192);
     check(on_plain < 0.999, "rope stated: a plain cache is not called llama3-scaled (corr " + std::to_string(on_plain) + ")");
+    // The decision itself, so reverting it cannot leave the suite green: stated/usable x corr, four answers.
+    const double gate = 0.999, plain_gate = 0.99;
+    check(pi::rope_cache_stated_verdict(false, true, 1.0, 0.2, gate, plain_gate) == pi::RopeStated::none,
+          "rope verdict: no stated block is none");
+    check(pi::rope_cache_stated_verdict(true, false, 1.0, 0.2, gate, plain_gate) == pi::RopeStated::unusable,
+          "rope verdict: an unusable block is unusable, not explained");
+    // Fixed numbers for the decision itself: the measured correlations above sit within 1e-7 of each other on a plain
+    // cache, which is a property of the data, not of the branch order this row is pinning.
+    check(pi::rope_cache_stated_verdict(true, true, 0.9999997, 0.591, gate, plain_gate) == pi::RopeStated::explained,
+          "rope verdict: the stated scaling explaining the cache is explained");
+    check(pi::rope_cache_stated_verdict(true, true, 0.40, 1.0, gate, plain_gate) == pi::RopeStated::disagrees,
+          "rope verdict: a plain cache under a stated scaling disagrees");
+    check(pi::rope_cache_stated_verdict(true, true, 0.999, 0.995, gate, plain_gate) == pi::RopeStated::disagrees,
+          "rope verdict: a stated scaling at the gate but below the plain fit disagrees, not explains");
+    check(pi::rope_cache_stated_verdict(true, true, 0.4, 0.5, gate, plain_gate) == pi::RopeStated::unexplained,
+          "rope verdict: neither fitting is unexplained");
 }
 
 // engine#2634: the 1.7 -onnx-ryzenai-npu Token .fconst -> its 1.8 form, byte for byte, on a synthetic geometry. The 1.8

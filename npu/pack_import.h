@@ -1030,6 +1030,14 @@ RopeLlama3Fit rope_cache_llama3(const std::vector<float>& cache, int64_t rows, i
 // scaling is invisible, which is why a correct llama3 pack used to warn that no plain theta explained it.
 double rope_cache_llama3_corr(const std::vector<float>& cache, int64_t rows, int64_t half, double theta,
                               double factor, double low, double high, double orig);
+// engine#3931: what a pack's stated rope_scaling says about its cache, as a decision a test can hold: no block stated
+// (`none`); a block the forward cannot use (`unusable` -- factor 0 or high <= low, which leaves the fit identical to
+// plain and must not be blamed on the cache); the stated scaling explains the cache at `stated_gate` and beats the
+// plain fit (`explained`); a plain theta fits at `plain_gate` and the stated scaling does not (`disagrees`); neither
+// (`unexplained`).
+enum class RopeStated { none, unusable, explained, disagrees, unexplained };
+RopeStated rope_cache_stated_verdict(bool stated, bool usable, double stated_corr, double best_corr, double stated_gate,
+                                     double plain_gate);
 // engine#1503: what the graph walker RECORDED, without exposing its model type. A three-input MatMulNBits (no qzeros,
 // weights spelled `<proj>.MatMul.weight_Q4`) used to be dropped entirely, which is why Qwen3-VL-4B imported one tensor.
 // Returns the matmul count; `without_zeros` counts those that carry no qzeros tensor (the implicit-zero-point case), and

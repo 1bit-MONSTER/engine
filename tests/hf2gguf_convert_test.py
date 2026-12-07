@@ -163,6 +163,17 @@ def read(path):
     return fields, tensors
 
 
+def kv_types(path):
+    """{key: [GGUFValueType]} for every metadata key in a file.
+
+    The type is the loader's business, not gguf-py's: llama.cpp refuses u64 hparams (`key qwen3.context_length
+    has wrong type u64 but expected type u32`) and a U32 token_type array (`invalid gguf type for
+    tokenizer.ggml.token_type`). Both were written that way once, and comparing tensor bytes against
+    convert_hf_to_gguf.py did not catch either -- the container is what failed to load.
+    """
+    return {key: [int(t) for t in f.types] for key, f in gguf.GGUFReader(path).fields.items()}
+
+
 def main():
     if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
         # tools/ci/tool_help_check.py asks every CLI for --help; a flag that lands in argv[1] must not
@@ -184,6 +195,15 @@ def main():
         if res.returncode != 0:
             return 1
         fields, tensors = read(out)
+
+        # types, not just values: the two defects a byte-for-byte tensor compare could not see
+        types = kv_types(out)
+        u32 = [int(gguf.GGUFValueType.UINT32)]
+        for key in ("block_count", "context_length", "embedding_length", "feed_forward_length", "vocab_size"):
+            same(types.get(f"qwen3.{key}"), u32, f"qwen3.{key} is u32 (u64 is refused by the loader)")
+        same(types.get("tokenizer.ggml.token_type"),
+             [int(gguf.GGUFValueType.ARRAY), int(gguf.GGUFValueType.INT32)],
+             "tokenizer.ggml.token_type is i32[] (u32[] is refused by the loader)")
 
         # metadata: the container, the shape and the tokenizer
         same(fields.get("general.architecture"), "qwen3", "general.architecture is qwen3")

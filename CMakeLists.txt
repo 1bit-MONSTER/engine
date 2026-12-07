@@ -3114,6 +3114,15 @@ add_test(NAME npu_private_route COMMAND npu_private_route_test)
 # so it belongs to a build without the device lane too (docs/npu.md, "OGA packs").
 target_link_libraries(onebit PRIVATE onebit_npu)
 target_compile_definitions(onebit PRIVATE ONEBIT_NPU_HOST)
+# engine#3860: `serve -m <pack dir>` imports a Ryzen AI OGA pack once and serves the container, so serve
+# needs the importer in the same binary (app/oga_pack.cpp).  Host-only, like npu-pack: it reads a pack
+# and writes a container, and runs no kernel.
+target_sources(onebit PRIVATE app/oga_pack.cpp)
+add_executable(oga_pack_test tests/oga_pack_test.cpp app/oga_pack.cpp)
+target_link_libraries(oga_pack_test PRIVATE onebit_npu)
+target_include_directories(oga_pack_test PRIVATE app)
+target_compile_definitions(oga_pack_test PRIVATE ONEBIT_NPU_HOST)
+add_test(NAME oga_pack COMMAND oga_pack_test)
 endif()  # ONEBIT_NPU_HOST
 
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither

@@ -105,6 +105,10 @@
 #include "unified.h"
 #endif
 
+#ifdef ONEBIT_NPU_HOST
+#include "oga_pack.h"  // engine#3860: a Ryzen AI OGA pack directory imports itself on `serve -m`
+#endif
+
 #include "embed_serve.h"  // the embedding role served in-process from a 1-bit container (engine#1311)
 #ifdef ONEBIT_LAYA
 #include "encoder.h"
@@ -4850,6 +4854,8 @@ void usage(FILE* out) {
                  "                  [--embed MODEL.gguf] [--rerank MODEL.gguf]   RAG: /v1/embeddings and /v1/rerank\n"
                  "                  [--embedding | --reranking]   serve the model itself as an embedding or reranking model\n"
                  "                  [--npu-opt KEY=VALUE ...]   an option for a private NPU route (docs/npu.md)\n"
+                 "                  [--kernels DIR]   with -m <Ryzen AI OGA pack dir>: the full-ELF designs built for the\n"
+                 "                  container the pack imports to (same setting as ONEBIT_NPU_KERNELS; docs/npu.md)\n"
                  "                  [--npu-streams N]   with --device npu: this serve is one of N sharing the NPU\n"
                  "                  (default 1, the device exclusive; docs/npu.md)\n"
                  "                  [--prefix-slots N] [--prefix-cache-mb N] [--prefix-min-gain N]   the prompt prefix cache\n"
@@ -5096,6 +5102,12 @@ int run_serve(int argc, char** argv) {
         else if (a == "--prefix-pin") o.prefix_pin = true;
         else if (a == "--flash") o.flash = true;
         else if (a == "--npu-target") o.npu_target = next();
+        else if (a == "--kernels") {
+            // The one variable both kernel-resolution sites read (the model-generic container below, and
+            // the forward serve spawns, which inherits it), so the flag needs no second plumb.
+            const std::string dir = next();
+            setenv("ONEBIT_NPU_KERNELS", dir.c_str(), 1);
+        }
         else if (a == "--prefill-provider") o.prefill_provider = next();
         else if (a == "--laya-model") o.laya_model = next();
         else if (a == "--laya") o.laya_auto = true;
@@ -5257,6 +5269,21 @@ int run_serve(int argc, char** argv) {
         if (!o.mmproj.empty()) throw std::runtime_error("--mmproj works on the llama.cpp devices (hrx, cpu)");
         if (o.device != "auto" && o.device != "npu")
             throw std::runtime_error("an NPU model directory runs on --device npu");
+        // engine#3860: a Ryzen AI OGA pack (`genai_config.json` + the compiled dd_metastate_* programs) is
+        // what `1bit npu-pack import` reads.  serve runs that step itself now, once: the container lands in
+        // the model cache under the pack's content hash, and every later start reuses it.  Set before the
+        // directory is classified below, because until then it is not a container at all.
+        [[maybe_unused]] std::string pack_name, pack_shape;
+#ifdef ONEBIT_NPU_HOST
+        if (oga::is_pack(o.model)) {
+            pack_name = fs::path(o.model).filename().string();
+            const oga::Cached cached = oga::import_once(o.model, q4nx_cache_root());
+            std::fprintf(stderr, "%s\n", (cached.imported ? oga::imported_line(pack_name, cached)
+                                                          : oga::reused_line(pack_name, cached)).c_str());
+            o.model = cached.dir;
+            pack_shape = oga::shape(o.model);
+        }
+#endif
 #ifdef ONEBIT_NPU
         npu::PrivateOptions opts;
         for (const auto& kv : o.npu_opts) npu::parse_private_option(kv, opts);
@@ -5329,6 +5356,10 @@ int run_serve(int argc, char** argv) {
                 for (auto& a : fargs) fav.push_back(a.data());
                 return run_forward_serve(int(fav.size()), fav.data());
             }
+            // An imported pack is a refusal about a shape, not about a missing directory: name the shape the
+            // pack asked for and the flag that supplies a set built for it.
+            if (model_generic && !pack_name.empty())
+                throw std::runtime_error(oga::no_kernel_line(pack_name, pack_shape, o.model));
             if (model_generic)
                 throw std::runtime_error(
                     o.model + " is a model-generic Q4NX container (model.q4nx + config.json + tokenizer.json), which the "

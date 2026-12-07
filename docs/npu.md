@@ -1646,6 +1646,46 @@ wrong layout reading with exit 0: `Qwen3-1.7B` reported 280 refused tensors, `qk
 24 runs of three imports 0.15 s apart, and 0 of 144 with the rename. A temporary file left by a killed run is removed by
 the 6-hour rule above. A binary older than this change still writes in place, so a box where old and new binaries import
 the same pack at the same moment can still show it.
+### Serving a pack directly (engine#3860)
+
+`1bit serve -m <pack dir> --device npu` runs the import itself when `-m` is a pack rather than a
+container, so the manual step is optional, not required:
+
+    ./1bit serve -m ~/models/oga/Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K --device npu
+    1bit serve: importing the Ryzen AI pack Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K once (<tensors> tensors, <tiles> tiles, sha <12 hex>) -> ~/.cache/1bit/q4nx/oga-packs/<sha256>
+
+A directory counts as a pack when it has `genai_config.json` and its compiled programs
+(`dd_metastate_*`), with `model.onnx[.data]` / `model.bin` beside them or one directory down (the 1.8
+packs keep everything but `genai_config.json` in `decoder/`). Nothing is read to decide this; a
+container, an empty directory, or a `genai_config.json` with nothing beside it are not packs and take
+the paths above unchanged.
+
+**The import happens once per pack content.** The container lands in the model cache
+(`$ONEBIT_Q4NX_CACHE`, else `~/.cache/1bit/q4nx`) under `oga-packs/<sha256>`, where the key is the
+pack's own identity: every file's path, size and mtime, plus the bytes of its text files. A second
+start says so and serves it with no import:
+
+    1bit serve: the Ryzen AI pack Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K is already imported (sha <12 hex>): serving ~/.cache/1bit/q4nx/oga-packs/<sha256>
+
+The import is strict, like `npu-pack import` without `--allow-incomplete`: a pack with a tensor this
+reader cannot represent is refused with the count and the reasons, and **no cache entry is written**,
+so a half-imported container is never something a later start picks up (`1bit npu-pack info <pack>`
+names every refused tensor). A pack with no tokenizer is still imported once — the importer copies what
+the pack has, and the entry is reused — and `serve` then refuses the container as "not an NPU model
+directory", as it always has.
+
+**No kernel set for the pack's shape** is a refusal that names the shape, not a failed dispatch:
+
+    1bit serve: the Ryzen AI pack Qwen3-1.7B_rai_1.8.0_npu_4K imports to a container for hidden 2048, 28 layers, 16 heads, 8 kv heads, head dim 128, intermediate 6144, and this build has no NPU kernel set for that shape: …
+      pass --kernels <dir> with a set built for that shape (or set ONEBIT_NPU_KERNELS; docs/npu.md) and start again.
+      the container is at ~/.cache/1bit/q4nx/oga-packs/<sha256>, and the next start reuses it instead of importing again.
+
+`--kernels DIR` is the flag form of `ONEBIT_NPU_KERNELS`: it sets the same variable, so serve's own
+container lookup and the forward it spawns find the same set. Both refusals — the importer's, and the
+missing kernel set — happen before the device is opened, so neither reads a Tensor or touches the NPU;
+on a build without the NPU lane the pack is still imported and the container still reused, and the
+build's own "no NPU lane" message is what follows.
+
 
 ### Linking the kernel set the container will be served with
 

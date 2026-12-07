@@ -70,12 +70,6 @@
    "commit": "9309bf1bc",
    "why": "403 lines and 30 new tensor types (depth-memory, hyper-connection passes); the largest port of the twelve"
   },
-  "minicpm5_moe": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-30",
-   "commit": "e18d1b215",
-   "why": "221-line MoE sibling of MiniCPM5 dense: 0 new tensors, 0 new KV keys, and the graph is qwen-like with a dense lead -- the cheapest of the twelve to port, but both HF checkpoints are 15B with no GGUF and the cap is 2 GiB, so a load cannot be shown"
-  },
   "mistral-large4": {
    "class": "needs-pin-bump",
    "since": "2026-10-29",

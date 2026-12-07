@@ -39,6 +39,11 @@
 #include <unistd.h>
 
 namespace onebit::npu::pack_import {
+// engine#3936 (defined with the scratch-directory list further down): which directory the current import may stage the
+// canonical .fconst copy in, and whether a candidate can hold it. Declared up here, before this file's anonymous
+// namespaces, because the copy is made while a pack is PLANNED.
+extern std::string fconst_scratch_preferred;
+bool fconst_scratch_usable(const std::string& dir, int64_t need_bytes, std::string* why);
 namespace {
 
 namespace fs = std::filesystem;
@@ -1187,16 +1192,21 @@ std::string materialise_token_fconst(const std::string& pack_dir, const Dims& di
     // reboot: three of them from one afternoon's imports were 11.4 GB of tmpfs (measured 2026-11-10). So the order is:
     // an explicit override, then the on-disk cache directory, and only then the temp directory this used to prefer.
     std::vector<fs::path> dirs;
-    for (const auto& d : fconst_scratch_dirs()) dirs.emplace_back(d);
+    for (const auto& d : fconst_scratch_dirs(fconst_scratch_preferred)) dirs.emplace_back(d);
     dirs.push_back(fs::current_path());
+    // engine#3936: does this candidate actually hold the copy? It is src_size bytes (the canonical form is the same
+    // .fconst, rewritten), so a directory with less free space than that is skipped with a reason instead of chosen and
+    // failed on three lines later. 64 MiB of slack for the directory's own metadata and a concurrent writer.
+    const int64_t need = src_ec ? 0 : int64_t(src_size) + (64 << 20);
+    std::vector<std::string> rejected;
     std::string work;
     for (const auto& d : dirs) {
-        if (!fconst_scratch_ready(d.string())) continue;
+        std::string why;
+        if (!fconst_scratch_usable(d.string(), need, &why)) {
+            rejected.push_back(d.string() + " (" + why + ")");
+            continue;
+        }
         const fs::path cand = d / name;
-        // Writable in fact, not just in theory: the copy is written immediately after this.
-        std::ofstream probe(cand, std::ios::binary | std::ios::app);
-        if (!probe) continue;
-        probe.close();
         work = cand.string();
         // This is the copy that will be written, so the copies of the same pack and geometry at other sizes/mtimes are
         // the ones nothing will reuse (engine#1770).
@@ -1219,16 +1229,38 @@ std::string materialise_token_fconst(const std::string& pack_dir, const Dims& di
         // Say where it went whenever that is not the ordinary place: the copy is a few hundred MB and it is scratch.
         std::error_code ec2;
         const fs::path tmpdir = [&] { try { return fs::temp_directory_path(); } catch (...) { return fs::path(); } }();
-        if (tmpdir.empty() || fs::weakly_canonical(cand.parent_path(), ec2) != fs::weakly_canonical(tmpdir, ec2))
+        const bool in_temp =
+            !tmpdir.empty() && fs::weakly_canonical(cand.parent_path(), ec2) == fs::weakly_canonical(tmpdir, ec2);
+        if (in_temp) {
+            // engine#3936: this case was silent, and it is the one that matters -- the note below only fired when the copy
+            // did NOT land in the temporary directory. On the box this was measured on /tmp was a RAM disk at 100 %, so the
+            // import died with a bare "short write"; a reader now sees where the copy went, how big it is, and why every
+            // better place was refused.
+            std::string why;
+            for (const auto& r : rejected) why += (why.empty() ? "" : "; ") + r;
+            std::fprintf(stderr,
+                         "1bit npu-pack: WARNING: the 1.9 pack's canonical copy (%lld bytes) is staged in %s, the "
+                         "temporary directory -- memory, not disk, where /tmp is a RAM disk, held until a later import "
+                         "sweeps it\n  skipped before it: %s\n  point ONEBIT_FCONST_SCRATCH at a directory with room to "
+                         "keep the copy off the RAM disk\n",
+                         (long long)(src_ec ? 0 : src_size), work.c_str(), why.empty() ? "nothing" : why.c_str());
+        } else {
             std::fprintf(stderr, "1bit npu-pack: note: the 1.9 pack's canonical copy is %s (remove it when done)\n",
                          work.c_str());
+        }
         break;
     }
-    if (work.empty())
+    // engine#3936: no candidate at all is a different failure from "the pack is unusable", and the answer has to name
+    // the copy's size and the reasons, because the old message listed three directories that had already been rejected.
+    if (work.empty()) {
+        std::string why;
+        for (const auto& r : rejected) why += (why.empty() ? "" : "; ") + r;
         throw std::runtime_error(pack_dir + ": this is a Ryzen AI 1.9 pack, whose Token .fconst has to be rewritten into "
-                                            "its 1.8 form before it can be read, and no writable directory is available "
-                                            "for that copy (tried the temporary directory, /tmp and the current "
-                                            "directory)");
+                                            "its 1.8 form before it can be read, and no directory can hold that copy (" +
+                                  std::to_string(src_ec ? std::uintmax_t(0) : src_size) + " bytes): " +
+                                  (why.empty() ? std::string("no candidate directory") : why) +
+                                  " -- point ONEBIT_FCONST_SCRATCH at a directory with room");
+    }
     // engine#2634: the 1.7 headerless form is rewritten first; a file not in that form comes back unchanged and goes on to
     // the 1.9 check exactly as before.
     const std::string f17 = canonical_token_fconst17(found, pack_dir, dims, work);
@@ -3012,13 +3044,75 @@ bool fconst_scratch_ready(const std::string& dir) {
     return fs::is_directory(dir, ec) && !ec;
 }
 
-std::vector<std::string> fconst_scratch_dirs() {
+// engine#3936: the import's own output directory's parent, for the length of that import (see fconst_scratch_dirs). RAII
+// because the test suite runs imports back to back in one process and the next one may have no output directory at all.
+std::string fconst_scratch_preferred;
+struct ScratchPreferredScope {
+    std::string prev;
+    explicit ScratchPreferredScope(std::string dir) : prev(std::move(fconst_scratch_preferred)) {
+        fconst_scratch_preferred = std::move(dir);
+    }
+    ~ScratchPreferredScope() { fconst_scratch_preferred = std::move(prev); }
+    ScratchPreferredScope(const ScratchPreferredScope&) = delete;
+    ScratchPreferredScope& operator=(const ScratchPreferredScope&) = delete;
+};
+
+bool fconst_scratch_usable(const std::string& dir, int64_t need_bytes, std::string* why) {
+        // engine#3936: "writable in fact". create_directories() on a directory that already exists succeeds without
+        // touching it, so a 0555 directory that is somebody else's reads as ready; the copy is written immediately after
+        // this, so the probe is the honest test. The probe has its own name and is removed again: a 0-byte file left at the
+        // final name is what the last failed import left behind in /tmp.
+        const fs::path probe = fs::path(dir) / (".1bit-fconst-probe-" + std::to_string(static_cast<long>(::getpid())));
+        {
+            std::ofstream p(probe, std::ios::binary | std::ios::trunc);
+            if (!p) {
+                if (why) *why = "not writable";
+                return false;
+            }
+        }
+        std::error_code prm;
+        fs::remove(probe, prm);
+        // The arm that would have caught the measured failure: three candidates were "ready" and one of them had 594 MB
+        // free for a 3.8 GB copy, so the import died with "short write" and named neither the space nor the way out.
+        if (need_bytes > 0) {
+            std::error_code sec;
+            const fs::space_info sp = fs::space(dir, sec);
+            if (!sec && sp.available < std::uintmax_t(need_bytes)) {
+                if (why)
+                    *why = std::to_string(sp.available) + " bytes free, the copy needs " + std::to_string(need_bytes);
+                return false;
+            }
+        }
+        return true;
+}
+
+std::string pick_fconst_scratch(const std::vector<std::string>& dirs, int64_t need_bytes,
+                                std::vector<std::string>* rejected) {
+    for (const auto& d : dirs) {
+        std::string why;
+        if (!fconst_scratch_usable(d, need_bytes, &why)) {
+            if (rejected) rejected->push_back(d + " (" + why + ")");
+            continue;
+        }
+        return d;
+    }
+    return std::string();
+}
+
+std::vector<std::string> fconst_scratch_dirs(const std::string& preferred) {
     // Where the canonical .fconst copy may live, in preference order. A function because the ORDER is the fix from engine#1801 and
     // the reviewer's ask was a test that pins it: on strixhalo /tmp is tmpfs, so the first choice has to be disk, and a version of
     // this that forgot to create the cache directory silently fell through to /tmp for every pack.
     std::vector<std::string> dirs;
     if (const char* scratch = std::getenv("ONEBIT_FCONST_SCRATCH"); scratch && *scratch)
         dirs.push_back(scratch);
+    // engine#3936: the directory the container is being written to, right after an explicit override. It is the one place
+    // guaranteed to be on the same filesystem as the multi-GB container this import writes, so it has room by construction
+    // -- which the on-disk cache cannot promise: when `~/.cache/1bit` belongs to somebody else (0755 root on strixhalo) the
+    // cache candidate is skipped, TMPDIR is unset on that lane, and every pack's .fconst copy fell through to tmpfs
+    // (measured there: /tmp 100 % full with 594 MB free and 30 leftover copies, one 3.8 GB). Staged beside its own
+    // container, the copy is swept by the next import into the same place and dies with the packs it was made for.
+    if (!preferred.empty()) dirs.push_back(preferred);
     if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
         dirs.push_back(std::string(xdg) + "/1bit/fconst19");
     else if (const char* home = std::getenv("HOME"); home && *home)
@@ -5745,6 +5839,9 @@ double rope_cache_best_theta(const std::vector<float>& cache, int64_t rows, int6
 }
 
 Report import_external(const std::string& pack_dir, const std::string& out_dir, const Options& opt) {
+    // engine#3936: stage the canonical .fconst copy beside the container this import writes, not in the temp directory.
+    // plan() is what makes the copy, so this comes before it.
+    ScratchPreferredScope scratch_scope(fs::path(out_dir).parent_path().string());
     const Plan p = plan(pack_dir);
     const std::string graph = graph_filename(pack_dir);
     const OnnxModel onnx = parse_onnx(pack_dir + "/" + graph);
@@ -6049,6 +6146,9 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
 }
 
 Report import_pack(const std::string& pack_dir, const std::string& out_dir, const Options& opt) {
+    // engine#3936: stage the canonical .fconst copy beside the container this import writes, not in the temp directory.
+    // plan() is what makes the copy, so this comes before it.
+    ScratchPreferredScope scratch_scope(fs::path(out_dir).parent_path().string());
     const Plan p = plan(pack_dir);
     // Census yes, writer no (see the note where graph_weights is decided): this genre's weights are 1-D external-data
     // blocks, and until the repacker exists an import would write a container nothing can read. Refused here rather
@@ -7964,7 +8064,16 @@ void write_canonical_copy(const std::string& work, const uint8_t* data, size_t l
             os.close();
             std::error_code rm;
             fs::remove(tmp, rm);
-            throw std::runtime_error(tmp + ": short write of the canonical copy of the 1.9 .fconst");
+            // engine#3936: "short write" alone sent people looking for a bug in the importer when the directory was full --
+            // the measured case was a RAM disk at 100 % with 594 MB free for a 3.8 GB copy. Name the bytes, the space and
+            // the way out; the directory in the path is the one to look at.
+            std::error_code sec;
+            const fs::space_info sp = fs::space(fs::path(tmp).parent_path(), sec);
+            throw std::runtime_error(
+                tmp + ": short write of the canonical copy of the 1.9 .fconst -- " + std::to_string(len) +
+                " bytes did not fit (" + (sec ? std::string("free space unknown") : std::to_string(sp.available) + " bytes free") +
+                " in " + fs::path(tmp).parent_path().string() +
+                "); point ONEBIT_FCONST_SCRATCH at a directory with room");
         }
     }
     std::error_code ec;

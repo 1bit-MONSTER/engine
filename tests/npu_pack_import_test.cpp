@@ -1547,11 +1547,12 @@ void test_sweep_is_wired(const std::string& root) {
         if (e.had) setenv(e.name.c_str(), e.value.c_str(), 1);
         else unsetenv(e.name.c_str());
     }
-    bool wrote_here = false;
-    for (const auto& e : fs::directory_iterator(scratch, ec))
-        if (e.path().filename().string().rfind("1bit-fconst19v", 0) == 0 && e.path().filename().string() != foreign_fresh)
-            wrote_here = true;
-    check(wrote_here, "sweep wiring: (premise) the import put its scratch copy in the override directory");
+    // engine#3936: this fixture's .fconst is not one the canonical rewrite touches (fconst19_detect does not find the
+    // per-head 00 00 7f ff headers in it), so no copy is ever written and the old code's premise here -- a 0-byte file
+    // that its writability PROBE left at the final name -- is gone with the probe, which now has its own name and is
+    // removed. What the import does prove is which directory it CHOSE, and the three checks below are that proof: the
+    // sweep ran in the override directory (its abandoned copy is gone) and nowhere else (the cache's copy is untouched).
+    // The choice itself is pinned directly by test_fconst_scratch_order and test_fconst_scratch_pick.
     check(!fs::exists(scratch / foreign_old), "sweep wiring: an abandoned copy of another pack is GONE after a real import");
     check(fs::exists(scratch / foreign_fresh), "sweep wiring: a fresh copy of another pack is still there");
     check(fs::exists(scratch / unrelated), "sweep wiring: a file that is not fconst19 scratch is still there");
@@ -4824,7 +4825,68 @@ void test_fconst_scratch_order() {
               "fconst scratch: with TMPDIR unset, /tmp appears exactly once (no duplicate from the resolver)");
         std::system(("rm -rf " + tdir).c_str());
     }
+    // 7. engine#3936: the container's own directory, which the import knows and the info path does not. It goes after an
+    //    explicit override (a lane's own scratch wins) and BEFORE the shared cache directory, because it is the one place
+    //    guaranteed to be on the same filesystem as the multi-GB container being written -- when ~/.cache/1bit is not ours
+    //    (0755 root on strixhalo) the cache candidate is skipped and every pack's .fconst copy landed in tmpfs.
+    {
+        unsetenv("ONEBIT_FCONST_SCRATCH");
+        setenv("HOME", "/home/x", 1);
+        unsetenv("XDG_CACHE_HOME");
+        const auto with_pref = pi::fconst_scratch_dirs("/data/dev/ross-npu19/ctr");
+        check(!with_pref.empty() && with_pref.front() == "/data/dev/ross-npu19/ctr",
+              "fconst scratch: the container's directory is chosen before the cache (engine#3936)");
+        size_t at_pref = with_pref.size(), at_cache = with_pref.size();
+        for (size_t i = 0; i < with_pref.size(); ++i) {
+            if (with_pref[i] == "/data/dev/ross-npu19/ctr") at_pref = i;
+            if (with_pref[i] == "/home/x/.cache/1bit/fconst19") at_cache = i;
+        }
+        check(at_pref < at_cache, "fconst scratch: and before HOME/.cache/1bit/fconst19, not after it");
+        check(pi::fconst_scratch_dirs().front() == "/home/x/.cache/1bit/fconst19",
+              "fconst scratch: with no container directory (npu-pack info) the order is unchanged");
+        setenv("ONEBIT_FCONST_SCRATCH", "/tmp/scratch-override", 1);
+        check(!pi::fconst_scratch_dirs("/data/dev/ross-npu19/ctr").empty() &&
+                  pi::fconst_scratch_dirs("/data/dev/ross-npu19/ctr").front() == "/tmp/scratch-override",
+              "fconst scratch: an explicit override still wins over the container's directory");
+        unsetenv("ONEBIT_FCONST_SCRATCH");
+    }
     std::printf("fconst scratch: order is override -> disk cache -> temp/cwd, pinned\n");
+}
+
+void test_fconst_scratch_pick() {
+    // engine#3936: the choice has to be a decision, because the failure it replaces named no space and no way out. A
+    // candidate is skipped when it cannot be a directory, when it is not writable in fact, or when it cannot hold the copy.
+    const std::string root = (::onebit::test::tmp_root() / ("1bit-scratch-pick-" + std::to_string(::getpid()))).string();
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root + "/good");
+    const std::string a_file = root + "/a-file";
+    { std::ofstream f(a_file); f << "x"; }
+    // 1. a candidate that cannot be a directory is skipped, with a reason, and the next one is used
+    std::vector<std::string> rejected;
+    check(pi::pick_fconst_scratch({a_file + "/sub", root + "/good"}, 1024, &rejected) == root + "/good" &&
+              rejected.size() == 1 && rejected[0].find(a_file) == 0,
+          "fconst scratch pick: a path under a regular file is skipped, with the path in the reason");
+    // 2. engine#3936's measured failure: a directory with less free space than the copy needs is not chosen
+    rejected.clear();
+    const int64_t huger = int64_t(1) << 60;
+    check(pi::pick_fconst_scratch({root + "/good"}, huger, &rejected).empty() && rejected.size() == 1 &&
+              rejected[0].find("bytes free") != std::string::npos,
+          "fconst scratch pick: a directory that cannot hold the copy is refused, and the reason names the free bytes");
+    // 3. the same call without a size limit takes it: the space check is the only thing that refused it
+    rejected.clear();
+    check(pi::pick_fconst_scratch({root + "/good"}, 0, &rejected) == root + "/good" && rejected.empty(),
+          "fconst scratch pick: an unknown size (0) skips the space test, not the candidate");
+    // 4. nothing usable says so instead of picking something
+    rejected.clear();
+    check(pi::pick_fconst_scratch({a_file + "/sub"}, 1024, &rejected).empty() && rejected.size() == 1,
+          "fconst scratch pick: no usable candidate answers empty with one reason, not a fallback");
+    check(pi::pick_fconst_scratch({}, 1024, nullptr).empty(), "fconst scratch pick: an empty list answers empty");
+    // 5. the probe file is not left behind in the directory that was chosen
+    size_t entries = 0;
+    for ([[maybe_unused]] const auto& e : std::filesystem::directory_iterator(root + "/good")) ++entries;
+    check(entries == 0, "fconst scratch pick: the writability probe is removed again (" + std::to_string(entries) + " entries left)");
+    std::filesystem::remove_all(root);
+    std::printf("fconst scratch pick: absent, unwritable and too-small candidates are refused with a reason\n");
 }
 
 void test_qwen3_attn_sections() {
@@ -7614,6 +7676,7 @@ int main(int argc, char** argv) {
         test_embedding_component(golden_dir.empty() ? "." : golden_dir);
         test_fconst19_rule_table();
         test_fconst_scratch_order();
+        test_fconst_scratch_pick();
         test_fconst_block_headers();
         test_selfcheck_reads_bf16();
         if (const char* rc = std::getenv("NPU_EMBED_COMPONENT")) dump_real_component(rc);

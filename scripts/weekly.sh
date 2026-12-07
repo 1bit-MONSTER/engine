@@ -153,7 +153,15 @@ build() {
     if [ "${WEEKLY_NPU_KERNELS:-1}" = 1 ]; then
         "$SRC/scripts/fetch-private.sh" "$SRC/config/npu-kernels.config" "$W/npu-kernels" > /dev/null 2>> "$LOGS/private.log" ||
             { cat "$LOGS/private.log"; return 1; }
-        guard "$W/npu-kernels/addons/release-kernels.sh" "$BUILD/npu/kernels" "${ONEBIT_NPU_KEY_DIR:-$HOME/.config/1bit-npu-key}" \
+        # The signing key must be the release key pinned in config/npu-release-key.config (release-v3 since 2026-12-06;
+        # npu-v2's secret is lost and it is retired): refuse a key dir whose public key is another, before anything is
+        # built or signed with it. Only the PUBLIC half is read here.
+        _kd=${ONEBIT_NPU_KEY_DIR:-$HOME/.config/1bit-npu-key}
+        _kid=$(sed -n 's/^key_id=//p' "$SRC/config/npu-release-key.config"); _kpub=$(sed -n 's/^pub=//p' "$SRC/config/npu-release-key.config")
+        _have=$(od -An -tx1 -v "$_kd/npu.pub" 2>/dev/null | tr -d ' \n')
+        [ "$_have" = "$_kpub" ] || { echo "FAIL $_kd/npu.pub is not the release key $_kid (${_kpub:0:16}...): refusing to sign NPU sets with it"; return 1; }
+        export ONEBIT_NPU_KEY_ID=${ONEBIT_NPU_KEY_ID:-$_kid}
+        guard "$W/npu-kernels/addons/release-kernels.sh" "$BUILD/npu/kernels" "$_kd" \
             > "$LOGS/npu-kernels.log" 2>&1 || { tail -n 5 "$LOGS/npu-kernels.log"; return 1; }
         extra+=(-DONEBIT_NPU_PRIVATE="$W/npu-kernels" -DONEBIT_NPU_RELEASE=ON)
         say "NPU kernels $(git -C "$W/npu-kernels" rev-parse --short HEAD): $(ls "$BUILD/npu/kernels" | wc -l) sealed sets"
@@ -523,8 +531,8 @@ package_checks() {  # package_checks <linux tarball>
                 fi
             else
                 # npumanifest 2: the signed manifest is `manifest` (its first line names the format) and the signature is
-                # over those bytes, verified by the engine at load; the digests the packager can check are checked here.
-                python3 "$SRC/tools/npu_set_scheme.py" check "$sd" || seal=$((seal + 1))
+                # over those bytes: checked here against the pinned release key, as the engine checks it at load.
+                python3 "$SRC/tools/npu_set_scheme.py" check "$sd" --release-key || seal=$((seal + 1))
             fi
         done < <(find "$t" \( -path '*/npu/kernels/*/manifest' -o -path '*/npu/kernels/*/manifest.json' \) -type f -print0)
     fi

@@ -63,5 +63,25 @@ check "check: the sealed set still verifies through the same tool" 'python3 "$to
 mkdir -p "$s/nothing"; printf 'x' > "$s/nothing/file"
 check "check: a directory that is not a set is cannot-tell, not a pass" '[ "$(python3 "$tool" check "$s/nothing" >/dev/null 2>&1; echo $?)" = 2 ]'
 
+# the release key (2026-12-06, release-v3; npu-v2 retired): the engine's loader verifies with OpenSSL, so the packaging
+# check must agree with OpenSSL's Ed25519 on the same bytes -- a set OpenSSL signs with a throwaway key verifies under
+# that key's public half, and is refused under another key and under the pinned release key.
+if openssl genpkey -algorithm ed25519 -out "$s/k.pem" 2>/dev/null; then
+    openssl pkey -in "$s/k.pem" -pubout -outform DER 2>/dev/null | tail -c 32 > "$s/k.pub"
+    openssl genpkey -algorithm ed25519 -out "$s/other.pem" 2>/dev/null
+    openssl pkey -in "$s/other.pem" -pubout -outform DER 2>/dev/null | tail -c 32 > "$s/other.pub"
+    r="$s/rk/1024x3072x16x8"; mkdir -p "$s/rk"; cp -a "$k" "$r"
+    sed -i 's/^key npu-v2$/key release-v3/' "$r/manifest"
+    openssl pkeyutl -sign -rawin -inkey "$s/k.pem" -in "$r/manifest" -out "$r/manifest.sig" 2>/dev/null
+    check "release key: an OpenSSL-signed set verifies under its key" 'python3 "$tool" check "$r" --pub "$s/k.pub" >/dev/null 2>&1'
+    check "release key: the same set is refused under another key (as an npu-v2 set is)" '! python3 "$tool" check "$r" --pub "$s/other.pub" >/dev/null 2>&1'
+    check "release key: the same set is refused under the pinned release-v3 key" '! python3 "$tool" check "$r" --release-key >/dev/null 2>&1'
+    f="$s/rkf/1024x3072x16x8"; mkdir -p "$s/rkf"; cp -a "$r" "$f"; sed -i 's/^set 1024x3072x16x8$/set 2048x6144x16x8/' "$f/manifest"
+    check "release key: a manifest forged after signing is refused" '! python3 "$tool" check "$f" --pub "$s/k.pub" >/dev/null 2>&1'
+    check "release key: the pin names release-v3" 'grep -qx "key_id=release-v3" "$root/config/npu-release-key.config"'
+else
+    echo "skip release-key OpenSSL cross-check: no openssl with Ed25519"
+fi
+
 [ "$fail" = 0 ] && echo "npu_set_scheme: all checks passed" || echo "npu_set_scheme: $fail check(s) failed"
 exit "$fail"

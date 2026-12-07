@@ -35,6 +35,7 @@
 #include "private_route.h"
 #include "npu_tool_grammar.h"  // engine#3193: the private-route tools refusal
 #include "npu_template.h"     // engine#3193: the container's own chat template (#963 option 2)
+#include "npu_stop_tokens.h"    // engine#3937: config.json's ids are a number OR a list, never a thrown type error
 #include "tokenizer.h"
 
 #include <httplib.h>
@@ -617,8 +618,13 @@ int run_unified(int argc, char** argv) {
     {
         int bos = -1, eos = -1;
         if (const auto cfg = npu::read_json_or_null(model_dir + "/config.json"); cfg.is_object()) {
-            bos = cfg.value("bos_token_id", -1);
-            eos = cfg.value("eos_token_id", -1);
+            // engine#3937: `json::value(key, -1)` throws `type must be number, but is array` on the list form, and the
+            // importer writes `eos_token_id` as a list for every container it writes (`[151645]`), so this is where a
+            // serve on an imported container died at load. A list answers -1, and the tokenizer_config.json fallback
+            // below then names the token the template renders (Llama-3.2's list is [128001, 128008, 128009] and the
+            // token it renders is the last one, <|eot_id|>, so taking the first element would be a wrong prompt).
+            bos = npu::token_id_scalar(cfg, "bos_token_id");
+            eos = npu::token_id_scalar(cfg, "eos_token_id");
         }
         const nlohmann::json tc = npu::read_json_or_null(model_dir + "/tokenizer_config.json");
         if (bos < 0 || eos < 0) {

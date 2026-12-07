@@ -171,6 +171,33 @@ int main() {
         check(onebit::npu::eos_token_text(med) == "<eos>", "eos_token_text is unchanged by the shared reader");
     }
 
+    // 8. the id the chat route's template renders, when config.json states it as a LIST (engine#3937): our importer
+    //    writes `eos_token_id` as a vector for every container it writes, so even one id becomes `[151645]`, and the
+    //    unified route read it with json::value(key, -1) -- which throws type_error.302 on an array, so `1bit serve`
+    //    on an imported container died at load before it reached the device.
+    {
+        using onebit::npu::token_id_scalar;
+        check(token_id_scalar(json::parse(R"({"eos_token_id": 151645})"), "eos_token_id") == 151645,
+              "a scalar id is still taken as before");
+        check(token_id_scalar(json::parse(R"({"eos_token_id": [151645]})"), "eos_token_id") == -1,
+              "the container's one-element list does not throw and leaves the choice to the tokenizer");
+        check(token_id_scalar(json::parse(R"({"eos_token_id": [128001, 128008, 128009]})"), "eos_token_id") == -1,
+              "a multi-element list does not answer its first element");
+        check(token_id_scalar(json::parse(R"({"bos_token_id": 151643})"), "bos_token_id") == 151643,
+              "bos is read the same way");
+        check(token_id_scalar(json::parse("{}"), "eos_token_id") == -1 &&
+                  token_id_scalar(json::parse(R"({"eos_token_id": null})"), "eos_token_id") == -1 &&
+                  token_id_scalar(json::parse(R"({"eos_token_id": "151645"})"), "eos_token_id") == -1 &&
+                  token_id_scalar(json::parse(R"({"eos_token_id": true})"), "eos_token_id") == -1 &&
+                  token_id_scalar(json(nullptr), "eos_token_id") == -1 && token_id_scalar(json::parse("[]"), "eos_token_id") == -1,
+              "absent, null, a string, a bool, a non-object and a non-config all say nothing");
+        // both containers on the machine this was found on name the token in tokenizer_config.json, which is what the
+        // -1 hands the decision to: the LIST's last element for Llama-3.2 (<|eot_id|>), not its first (<|end_of_text|>).
+        const json tc = json::parse(R"({"eos_token": "<|eot_id|>"})");
+        check(onebit::npu::eos_token_text(tc) == "<|eot_id|>" && onebit::npu::special_token_text(tc, "eos_token") == "<|eot_id|>",
+              "the tokenizer names <|eot_id|>, the id the list ends on");
+    }
+
     if (failures == 0) std::printf("all stop-token checks passed\n");
     return failures == 0 ? 0 : 1;
 }

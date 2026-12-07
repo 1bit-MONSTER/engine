@@ -784,6 +784,8 @@ set_tests_properties(stick_update_e2e_loop PROPERTIES SKIP_RETURN_CODE 77)
 # process is in, not by an inherited ONEBIT_E2E_NS. The two mount arms need root, like the tests they guard: in CI only
 # the `wired` arm runs and the row returns 77.
 add_test(NAME e2e_ns_guard COMMAND sh ${CMAKE_SOURCE_DIR}/tests/e2e_ns_guard_test.sh)
+# engine#3939 ask 3: both e2e loop tests prove their /proc/cmdline fixture landed before the real updater runs.
+add_test(NAME e2e_cmdline_override COMMAND bash ${CMAKE_SOURCE_DIR}/tests/e2e_cmdline_override_test.sh ${CMAKE_SOURCE_DIR})
 set_tests_properties(e2e_ns_guard PROPERTIES SKIP_RETURN_CODE 77)
 add_python_test(loom_arch_probe ${CMAKE_SOURCE_DIR}/tools/loom_arch_probe.py --self-test)  # engine#3221: arms only, no GGUF needed
 add_python_test(dupdef_check_self ${CMAKE_SOURCE_DIR}/tools/ci/dupdef_check.py --self-test)

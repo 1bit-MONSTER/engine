@@ -172,6 +172,17 @@ EOF
     cp "$U/etc/udev/rules.d/99-1bit-kfd-render.rules" "$w/keep-kfd" || exit 1
 }
 
+# engine#3939: the fixture's /proc/cmdline must really be mounted; outside the private namespace the bind lands on
+# the host's file and the updater would run against this machine's own /data. <slot>: what the fixture says it booted.
+# The trailing `/` is load-bearing: the fixture line is `BOOT_IMAGE=/1bit/vmlinuz`, so a pattern ending in a space
+# never matches, and every run_update call would refuse before the updater (review at e5505cad).
+cmdline_is() {
+    grep -q "^BOOT_IMAGE=$1/" /proc/cmdline 2>/dev/null && return 0
+    umount /proc/cmdline 2>/dev/null
+    echo "FAIL /proc/cmdline is not the fixture (BOOT_IMAGE=$1/): refusing to run the updater here" >&2
+    return 1
+}
+
 # boot the slot as Puppy would: <slot> -> $w/b is the merged view (that slot's SFS + the shared upper)
 boot() {
     umount "$w/b" 2> /dev/null; umount "$w/bl" 2> /dev/null
@@ -185,6 +196,9 @@ run_update() {  # <script> [slot] [release dir]: the real script, as a booted /1
     _slot=${2:-1bit}
     echo "BOOT_IMAGE=/$_slot/vmlinuz pmedia=atahd psubdir=$_slot" > "$w/cmdline"
     mount --bind "$w/cmdline" /proc/cmdline
+    # engine#3939: prove the override landed rather than trusting the mount call. Outside a private mount namespace
+    # this is the host's /proc/cmdline and the updater would resolve this machine's own /data and ESP below.
+    cmdline_is "$_slot" || return 2
     mkdir -p "$w/log"; mount -t tmpfs tmpfs /var/log
     sh "$1" "${3:-$w/release}" > "$w/update.out" 2>&1; rc=$?
     cp /var/log/1bit-update.log "$w/update.log" 2> /dev/null

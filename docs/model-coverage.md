@@ -43,20 +43,20 @@ base is `11924d4c` (2026-08-02) — against upstream `ggml-org/llama.cpp` at `94
 
 | measure | count |
 |---|---|
-| GGUF architectures `1bit serve` accepts (`gguf_architectures.hrx`) | **174** |
-| GGUF architecture names in upstream's `LLM_ARCH_NAMES` | **185** |
-| upstream architectures we do not accept | **18** (17 model families + `(unknown)`) |
+| GGUF architectures `1bit serve` accepts (`gguf_architectures.hrx`) | **176** |
+| GGUF architecture names in upstream's `LLM_ARCH_NAMES` | **186** |
+| upstream architectures we do not accept | **17** (16 model families + `(unknown)`) |
 | accepted architectures upstream no longer lists | **7** |
-| of the 18, text decoders that would run once the loader has them | **11** (12 counting `zaya1`) |
-| of the 18, non-text (vision/audio/TTS) | **5** (`clip`, `moshi`, `kokoro`, `zonos3`, `tiny-voca` — one more than the vision/audio/TTS four usually named, because upstream's own enum calls `tiny-voca` "audio generation") |
-| of the 18, the `(unknown)` placeholder | **1** |
-| backported into the pinned fork by hand (see below) | **1** (`domynedge`, llama.cpp `83d469e2`) |
+| of the 17, text decoders that would run once the loader has them | **10** (11 counting `zaya1`) |
+| of the 17, non-text (vision/audio/TTS) | **5** (`clip`, `moshi`, `kokoro`, `zonos3`, `tiny-voca` — one more than the vision/audio/TTS four usually named, because upstream's own enum calls `tiny-voca` "audio generation") |
+| of the 17, the `(unknown)` placeholder | **1** |
+| backported into the pinned fork by hand (see below) | **3** (`domynedge`, llama.cpp `83d469e2`; `minicpm5_moe`, `a6ff6c1243`; `raon1`, `53783308`) |
 | Lemonade catalogue entries | 315 total, 202 LLM recipes, **81 advertised on this stack** (`loom` 52 + `llamacpp-hrx` 29) |
 
 The 81 Lemonade rows are the concrete test: they are entries another project already advertises as
 running here. Architecture coverage is what decides how many of them the loader can even open.
 
-## The 18 upstream architectures we do not accept
+## The 17 upstream architectures we do not accept
 
 `class` is the reviewed resolution; the same record lives in
 [`registry/arch-drift-ack.json`](../registry/arch-drift-ack.json), which the guard requires before it will
@@ -66,13 +66,12 @@ pass.
 |---|---|---|---|
 | `clef-omni` | needs-pin-bump | `94be107`, 2026-12-01 | text LM with a vision tower; the fork has `clef`, not `clef-omni` |
 | `clover_moe` | needs-pin-bump | `e4b6c8ca6`, 2026-11-03 | text MoE decoder |
+| `ergo` | needs-pin-bump | `9b4a75c47`, 2026-12-02 | text MoE decoder (Amazon-FMR/Ergo), with a shared expert and sigmoid gating |
 | `hy_v4_flash` | needs-pin-bump | `c94333133`, 2026-11-25 | text decoder on the DSA iSWA cache |
 | `kimi-k31` | needs-pin-bump | `bcb015287`, 2026-11-06 | text decoder |
 | `limite` | needs-pin-bump | `abb76ab38`, 2026-10-29 | text decoder |
 | `metis16` | needs-pin-bump | `9309bf1bc`, 2026-11-03 | text decoder |
-| `minicpm5_moe` | needs-pin-bump | `e18d1b215`, 2026-11-30 | text MoE decoder |
 | `mistral-large4` | needs-pin-bump | `78feec062`, 2026-10-29 | text decoder |
-| `raon1` | needs-pin-bump | `5a09582d8`, 2026-11-26 | text decoder |
 | `ricursive` | needs-pin-bump | `fecdc81ee`, 2026-11-05 | text decoder |
 | `xing4_0` | needs-pin-bump | `45b6604b2`, 2026-11-06 | text decoder |
 | `zaya1` | needs-pin-bump | `98d67c8d5`, 2026-11-18 | text decoder, but **not an alias** of our `zaya`: upstream re-implemented the family with a disjoint tensor vocabulary (`res_scale_in`, `cca_temp`, `router_eda`/`router_fc1`/`router_fc2`/`router_out`, `attn_res_scale_hs`, `attn_resid_scale`, `ffn_res_scale_hs`, `ffn_resid_scale`, plus `router_hidden_size`), while our `zaya` reads `zaya_router_mlp2`/`mlp4`/`biases`, `res_scale_hs`/`res` and `input_hidden_states_scale`. Neither checkpoint loads the other's builder, so an alias would accept the string and fail on the first tensor |
@@ -83,8 +82,10 @@ pass.
 | `tiny-voca` | non-text | `3574df84b`, 2026-11-18 | audio generation / TTS vocoder, no KV cache |
 | `(unknown)` | placeholder | — | the table's placeholder entry, which names no model and has no `llama_model_mapping` case |
 
-**Why none of them arrives with a pin bump today.** Every one of the 18 real entries was added upstream
-between 2026-10-29 and 2026-12-01, while the pin's upstream merge base is 2026-08-02. The fork is 2697
+**Why the rest do not arrive with a pin bump.** Two did arrive that way, by backport rather than by merge:
+`minicpm5_moe` (fork #577, engine#3938) and `raon1` (fork #580, this pin). Each left this table when a real
+checkpoint of it loaded and generated. Every one of the 17 real entries left here was added upstream between
+2026-10-29 and 2026-12-02, while the pin's upstream merge base is 2026-08-02. The fork is 2697
 upstream commits behind; merging upstream head into the HRX line was measured at **1450 conflicted files**,
 including `src/llama-arch.cpp`, `src/llama-model.cpp`, `common/arg.cpp` and every parser, so it is a work
 item of its own, not a bump ([`docs/hrx.md`](hrx.md) describes the pinned pair and why the line moves by
@@ -104,6 +105,8 @@ refusal it replaced, so the evidence is part of the change:
 | architecture | ported from | evidence |
 |---|---|---|
 | `domynedge` | upstream `55d323507` (PR #32559, 2026-11-20) | `83d469e2` in the fork (`a918b34` is the port, plus the `test-llama-archs` fixture entry the port needed to load its own generated model); `prithivMLmods/Domyn-Edge-Teacher-IF-GGUF`, `Domyn-Edge-Teacher-IF.Q3_K_M.gguf` (arch `domynedge`, 36 layers, 2560 embd, 434 tensors) loads and generates on the CPU build. `tests/device_route.sh` pins the serve side (the arch routes like a plain file) and ctest `arch_drift_backported` pins that it stays in the registry |
+| `minicpm5_moe` | upstream `e18d1b215d` (ggml-org#32644, 2026-11-30) | `a6ff6c1243` in the fork (fork #577); `openbmb/MiniCPM5-15B-A2.5B-GGUF`, `MiniCPM5-15B-A2.5B-Q4_K_M.gguf` (8.49 GiB) loads and generates, and its greedy top-1 matches upstream at `e18d1b215d` for 32 of 32 steps |
+| `raon1` | upstream `5a09582d8` (ggml-org#32176, 2026-11-26) | `53783308` in the fork (fork #580); KRAFTON's `raon-1-mini-IQ4_XS.gguf` (15.1 GiB) loads with its 5 `ffn_effort_steer` tensors ignored and generates, and its top-1 matches upstream at `5a09582d8` for 95 of 96 teacher-forced steps with flash attention on |
 
 `zaya1` is the case this rule exists for. It looks like a rename and is not: upstream's `zaya1` builder and
 our `zaya` builder read different tensors for the same family, so the "cheap alias" would have been a string
@@ -119,12 +122,12 @@ nothing writes.
 
 The remaining text decoders are new graphs, not config variants: `clover_moe` (mamba2 layers interleaved with
 full attention) and `hy_v4_flash` (iHC + engram tables), `kimi-k31` (KDA + DSA indexer), `limite` (value
-embeddings, XSA, MUDD taps), `metis16` (30 new tensor types), `mistral-large4` (MLA + kv-source map), `raon1`
-(RDA mixed with MLA), `ricursive` (vres lambda + swiglu clamp), `xing4_0` (MLA + hyper-connections +
-sinkhorn router), `clef-omni` (text LM behind a deepstack vision tower). `minicpm5_moe` is the one that *is*
-a config variant -- 221 lines, no new tensors, no new KV keys, the MoE sibling of the dense family -- and it
-is left in the ledger for one reason: its checkpoints are 15B with no GGUF, so a load cannot be shown inside
-the 2 GiB budget this lane downloads in.
+embeddings, XSA, MUDD taps), `metis16` (30 new tensor types), `mistral-large4` (MLA + kv-source map),
+`ricursive` (vres lambda + swiglu clamp), `xing4_0` (MLA + hyper-connections +
+sinkhorn router), `clef-omni` (text LM behind a deepstack vision tower), `ergo` (shared expert behind a dense
+lead block). The two that *were* config variants left this table the same way: `minicpm5_moe` (221 lines, no
+new tensors, no new KV keys, the MoE sibling of the dense family) and `raon1` (RDA layers alternating with
+absorbed-MLA layers).
 
 ## The 7 we accept that upstream no longer lists
 

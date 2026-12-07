@@ -82,12 +82,6 @@
    "commit": "c622f623f",
    "why": "full-duplex audio (Kyutai Hibiki), mtmd"
   },
-  "raon1": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-26",
-   "commit": "5a09582d8",
-   "why": "484 lines: RDA (recurrent) layers mixed with MLA layers plus hyper-connections (SSM_RDA and latent-norm eps are new); a new graph"
-  },
   "ricursive": {
    "class": "needs-pin-bump",
    "since": "2026-11-05",

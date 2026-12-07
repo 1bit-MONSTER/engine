@@ -48,6 +48,10 @@ bool pack_payload_at(const fs::path& root) {
         std::error_code ec;
         if (!fs::is_directory(d, ec)) return false;
         for (fs::directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec)) {
+            // A directory that happens to be called model.onnx is not the weights: every consumer opens these
+            // as files, so counting it as payload made `is_pack` true and failed the import instead of detection.
+            std::error_code fec;
+            if (!it->is_regular_file(fec) || fec) continue;
             const std::string name = it->path().filename().string();
             if (has_prefix(name, "dd_metastate_") || name == "model.onnx" || name == "model.onnx.data" ||
                 name == "model.bin")

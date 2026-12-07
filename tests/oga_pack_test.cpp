@@ -103,6 +103,25 @@ int main(int argc, char** argv) {
         std::ofstream(bare + "/decoder/dd_metastate_Llm_Token_Token_x.fconst") << "x";
         check(onebit::oga::is_pack(bare), "a pack: the programs one directory down (the 1.8 layout)");
         check(!onebit::oga::is_pack(root + "/nothing-here"), "not a pack: a directory that does not exist");
+
+        // A payload-NAMED DIRECTORY is not payload: these names are opened as files by every consumer, so
+        // counting the name alone said "pack" and then failed inside the import instead of at detection.
+        const std::string decoy = root + "/decoy";
+        fs::create_directories(decoy + "/model.onnx");
+        std::ofstream(decoy + "/genai_config.json") << "{}";
+        check(!onebit::oga::is_pack(decoy), "not a pack: a directory called model.onnx is not the weights");
+        fs::create_directories(decoy + "/decoder");
+        std::ofstream(decoy + "/decoder/model.onnx.data") << "x";
+        check(onebit::oga::is_pack(decoy), "a pack: the same name as a file one directory down does count");
+    }
+    {
+        // Only the root and one level down are scanned (the 1.8 layout), never deeper -- its own directory,
+        // with nothing payload-shaped above it, so this check cannot be satisfied by a root-level file.
+        const std::string deep = root + "/deep";
+        fs::create_directories(deep + "/decoder/deeper");
+        std::ofstream(deep + "/genai_config.json") << "{}";
+        std::ofstream(deep + "/decoder/deeper/dd_metastate_Llm_Token_Token_x.fconst") << "x";
+        check(!onebit::oga::is_pack(deep), "not a pack: payload two directories down");
     }
 
     // ── 2. the cache key ───────────────────────────────────────────────────

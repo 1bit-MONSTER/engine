@@ -28,6 +28,7 @@
 #include <iterator>
 #include <map>
 #include <stdexcept>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -67,7 +68,11 @@ enum GgufType : uint32_t {
 };
 
 // ggml tensor types (ggml/include/ggml.h): the exact ones this writer emits.
-enum GgmlType : uint32_t { kGgmlF32 = 0, kGgmlF16 = 1, kGgmlBF16 = 30 };
+enum GgmlType : uint32_t { kGgmlF32 = 0, kGgmlF16 = 1, kGgmlQ8_0 = 8, kGgmlBF16 = 30 };
+// llama.cpp's general.file_type values (llama.h LLAMA_FTYPE_*), for a uniform file.
+constexpr uint32_t kFtypeF32 = 0, kFtypeF16 = 1, kFtypeQ8_0 = 7, kFtypeBF16 = 32;
+constexpr uint64_t kQ8_0Block = 32;      // ggml Q8_0: 32 values, one f16 scale, 32 int8
+constexpr uint64_t kQ8_0BlockBytes = 34;
 
 constexpr uint32_t kGgufVersion = 3;
 constexpr uint64_t kAlignment = 32;
@@ -150,13 +155,30 @@ struct GgufWriter {
 uint32_t element_size(const std::string& dtype) {
     if (dtype == "F32") return 4;
     if (dtype == "F16" || dtype == "BF16") return 2;
-    throw std::runtime_error("checkpoint dtype " + dtype + " is not supported (F32, F16 and BF16 are)");
+    // engine#3858: an FP8 checkpoint element is one byte. It is decoded (exactly) on the way
+    // out, so everything downstream still sees f32.
+    if (dtype == "F8_E4M3") return 1;
+    if (dtype == "F8_E5M2")
+        throw std::runtime_error("checkpoint dtype F8_E5M2 is not decoded yet (E4M3 is; engine#3858)");
+    throw std::runtime_error("checkpoint dtype " + dtype + " is not supported (F32, F16, BF16 and F8_E4M3 are)");
+}
+
+// Bytes one tensor of `type` occupies: quantised types carry a block, not a uniform element.
+uint64_t tensor_bytes(const std::string& type, uint64_t n_elem, uint64_t cols) {
+    if (type == "Q8_0") {
+        if (cols % kQ8_0Block != 0)
+            throw std::runtime_error("Q8_0 needs a row length that is a multiple of 32, this tensor has " +
+                                     std::to_string(cols));
+        return n_elem / kQ8_0Block * kQ8_0BlockBytes;
+    }
+    return n_elem * element_size(type);
 }
 
 uint32_t ggml_type_for(const std::string& dtype) {
     if (dtype == "F32") return kGgmlF32;
     if (dtype == "F16") return kGgmlF16;
     if (dtype == "BF16") return kGgmlBF16;
+    if (dtype == "Q8_0") return kGgmlQ8_0;
     throw std::runtime_error("output dtype " + dtype + " is not supported");
 }
 
@@ -222,6 +244,51 @@ float f16_to_f32(uint16_t h) {
     float f;
     std::memcpy(&f, &u, 4);
     return f;
+}
+
+// engine#3858: OCP FP8 E4M3 (Quark's and vLLM's FP8 storage type) -> f32, exactly.
+// bias 7, no infinities: e == 15 && m == 7 is the only NaN, everything else is finite, and
+// the subnormals are m/8 * 2^-6.
+float fp8_e4m3_to_f32(uint8_t b) {
+    const uint32_t sign = (b & 0x80u) ? 0x80000000u : 0u;
+    const uint32_t e = (b >> 3) & 0x0fu;
+    const uint32_t m = b & 0x07u;
+    if (e == 0) {
+        // Subnormal: (m/8) * 2^-6, and the encoding has NO implicit leading 1 -- building an f32
+        // with the exponent field set (as the normal path does) would give (1 + m/8) * 2^-6, which
+        // is 2x..9x too large and makes 0x07 equal 0x0f. m * 2^-9 is exact in f32 (m <= 7).
+        const float v = static_cast<float>(m) * 0x1p-9f;
+        return (b & 0x80u) ? -v : v;
+    }
+    uint32_t u;
+    if (e == 15 && m == 7) {
+        u = sign | 0x7fc00000u;                     // the only NaN in E4M3 (there are no infinities)
+    } else {
+        u = sign | ((e + 127 - 7) << 23) | (m << 20);
+    }
+    float f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+
+// One Q8_0 row: blocks of 32, each {f16 d, int8 q[32]}, x ~= q * d, d = amax / 127.
+// Same rule as llama.cpp's quantize_row_q8_0_ref: round half away from zero, clamp to +-127.
+void quantize_row_q8_0(const float* x, size_t n, char* out) {
+    for (size_t b = 0; b + kQ8_0Block <= n; b += kQ8_0Block) {
+        float amax = 0.0f;
+        for (size_t i = 0; i < kQ8_0Block; ++i) amax = std::max(amax, std::fabs(x[b + i]));
+        const float d = amax / 127.0f;
+        const float id = d != 0.0f ? 1.0f / d : 0.0f;
+        const uint16_t dh = f32_to_f16(d);
+        std::memcpy(out, &dh, 2);
+        int8_t* qs = reinterpret_cast<int8_t*>(out + 2);
+        for (size_t i = 0; i < kQ8_0Block; ++i) {
+            float q = std::round(x[b + i] * id);
+            q = std::min(127.0f, std::max(-127.0f, q));
+            qs[i] = static_cast<int8_t>(q);
+        }
+        out += kQ8_0BlockBytes;
+    }
 }
 
 // ---------------------------------------------------------------- checkpoint side
@@ -609,6 +676,68 @@ Result convert(const Options& opts) {
 
     const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
     const std::string dtype = opts.dtype.empty() ? "bf16" : opts.dtype;
+    const std::string quant = opts.quant.empty() ? "none" : opts.quant;
+    if (quant != "none" && quant != "q8_0")
+        throw std::runtime_error("--quant " + quant + " is not written yet (none and q8_0 are; engine#3858)");
+
+    // engine#3858: a quantised checkpoint stores a weight plus the tensors that decode it
+    // (`…weight_scale`, `…input_scale`, and for int4 a zero point). Those have no GGUF name of
+    // their own -- they are folded into the weight -- so they are collected here, before the
+    // map walk, and a scale whose weight is missing refuses by name instead of being dropped.
+    auto ends_with = [](const std::string& s, const char* t) {
+        const size_t n = std::strlen(t);
+        return s.size() > n && s.compare(s.size() - n, n, t) == 0;
+    };
+    // Per-activation quantisation: nothing a static weight decode needs; the reference
+    // converter drops these too.
+    std::set<std::string> consumed;
+    std::map<std::string, const laya::Tensor*> scale_of;
+    for (const auto& [n, ref] : tensors) {
+        if (ends_with(n, "_input_scale") || ends_with(n, "_input_zero_point") || ends_with(n, ".input_scale")) {
+            consumed.insert(n);
+            continue;
+        }
+        // The int4 families are their own slices; refusing here by name is the whole point of
+        // landing FP8 first (engine#3858).
+        if (ends_with(n, ".qweight") || ends_with(n, ".qzeros") || ends_with(n, ".g_idx")) {
+            throw std::runtime_error("checkpoint tensor " + n +
+                                     " is GPTQ-packed int4; this build decodes FP8 only (engine#3858 slice 1)");
+        }
+        if (ends_with(n, "_zero_point") || ends_with(n, ".scales")) {
+            throw std::runtime_error("checkpoint tensor " + n +
+                                     " carries an int4 quantisation (AWQ/GPTQ/compressed-tensors W4A16);"
+                                     " this build decodes FP8 only (engine#3858 slice 1)");
+        }
+        if (ends_with(n, "_scale")) {
+            const std::string base = n.substr(0, n.size() - 6);
+            const auto it = tensors.find(base);
+            if (it == tensors.end())
+                throw std::runtime_error("checkpoint tensor " + n + " is a scale whose weight " + base +
+                                         " is not in the checkpoint");
+            scale_of[base] = ref.t;
+            consumed.insert(n);
+        }
+    }
+    // Element read: the scale tensors are F16/F32 in every checkpoint seen, and a scale is
+    // read one value at a time, so one small helper covers both.
+    auto read_f32 = [](const laya::Tensor* t, uint64_t i) -> float {
+        if (t->dtype == "F32") {
+            float v;
+            std::memcpy(&v, t->data + i * 4, 4);
+            return v;
+        }
+        if (t->dtype == "F16") {
+            uint16_t h;
+            std::memcpy(&h, t->data + i * 2, 2);
+            return f16_to_f32(h);
+        }
+        if (t->dtype == "BF16") {
+            uint16_t h;
+            std::memcpy(&h, t->data + i * 2, 2);
+            return bf16_to_f32(h);
+        }
+        throw std::runtime_error("a scale tensor has dtype " + t->dtype + " (F16, BF16 and F32 decode)");
+    };
 
     // Plan every tensor before writing anything, so a refusal leaves no half file.
     struct Planned {
@@ -616,10 +745,16 @@ Result convert(const Options& opts) {
         std::vector<uint64_t> dims_rev;
         const laya::Tensor* t = nullptr;
         std::string in_dtype, out_dtype;
+        const laya::Tensor* scale = nullptr;  // null when the weight carries no scale
+        uint64_t scale_n = 0;                 // 1 per tensor, or one per row
     };
     std::vector<Planned> planned;
     size_t ignored = 0;
     for (const auto& [name_, ref] : tensors) {
+        if (consumed.count(name_)) {
+            ++ignored;  // folded into its weight, or an activation scale nothing static needs
+            continue;
+        }
         const SplitName split = split_name(name_);
         if (split.base == "model.rotary_emb.inv_freq" || split.base == "model.layers.{bid}.self_attn.rotary_emb.inv_freq") {
             ++ignored;  // derived from rope_theta at load, as the reference converter also drops it
@@ -640,40 +775,53 @@ Result convert(const Options& opts) {
         if (!split.suffix.empty()) out_name += split.suffix;
         std::vector<uint64_t> dims_rev;
         for (auto it = ref.t->shape.rbegin(); it != ref.t->shape.rend(); ++it) dims_rev.push_back(static_cast<uint64_t>(*it));
-        // The reference converter keeps 1-D tensors (norms) in F32 even for --outtype bf16/f16:
-        // narrowing a per-channel scale costs accuracy for no bytes anyone reads in bulk.
         // The reference converter widens 1-D tensors (norms, biases) to F32 even for --outtype bf16/f16:
         // a per-channel scale is where narrowing costs the most and saves the least.
         const bool narrowable = dims_rev.size() >= 2 && split.suffix != ".bias";
+        // dims_rev is ggml's order: dims[0] is the contiguous input feature (the block dim for a quant),
+        // dims[1] the output feature. A per-output-channel scale is one value per dims[1].
+        uint64_t in_features = dims_rev.empty() ? 1 : dims_rev[0];
+        uint64_t out_features = dims_rev.size() < 2 ? 1 : dims_rev[1];
+
+        const laya::Tensor* scale = nullptr;
+        uint64_t scale_n = 0;
+        const auto it = scale_of.find(name_);
+        if (it != scale_of.end()) {
+            scale = it->second;
+            uint64_t sn = 1;
+            for (int64_t d : scale->shape) sn *= static_cast<uint64_t>(d);
+            if (sn != 1 && sn != out_features)
+                throw std::runtime_error("the scale of " + name_ + " has " + std::to_string(sn) +
+                                         " values; per-tensor and per-output-channel are the shapes this decodes");
+            scale_n = sn;
+        }
+
         std::string out_dtype = dtype;
-        if (dtype == "same") out_dtype = ref.dtype;
-        else if (!narrowable) out_dtype = "F32";
-        if (out_dtype == "F16" || out_dtype == "BF16" || out_dtype == "F32") {
-            // already canonical
-        } else if (out_dtype == "f32") out_dtype = "F32";
+        if (quant == "q8_0" && narrowable) {
+            out_dtype = "Q8_0";
+        } else if (dtype == "same") {
+            out_dtype = ref.dtype == "F8_E4M3" ? "BF16" : ref.dtype;
+        } else if (!narrowable) {
+            out_dtype = "F32";
+        }
+        if (out_dtype == "f32") out_dtype = "F32";
         if (out_dtype == "f16") out_dtype = "F16";
         if (out_dtype == "bf16") out_dtype = "BF16";
-        planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype});
+        if (out_dtype != "F32" && out_dtype != "F16" && out_dtype != "BF16" && out_dtype != "Q8_0")
+            throw std::runtime_error("output dtype " + out_dtype + " is not supported");
+        if (out_dtype == "Q8_0" && in_features % kQ8_0Block != 0)
+            throw std::runtime_error("Q8_0 blocks are 32 wide and " + name_ + " has " +
+                                     std::to_string(in_features) + " input features; refusing rather than padding the weight");
+        planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n});
     }
     if (planned.empty()) throw std::runtime_error("the checkpoint has no tensors this map knows");
 
-    // general.file_type is one number, so it is the dtype every tensor shares; a mixed
-    // set ("same" over a checkpoint that mixes dtypes) is reported as F32.
     // general.file_type names the conversion the operator asked for (the reference writes the
     // --outtype there), not the F32 norms it keeps alongside it.
-    std::string uniform = dtype;
-    if (dtype == "same") {
-        for (const auto& p : planned) {
-            if (uniform == "same") uniform = p.out_dtype;
-            else if (uniform != p.out_dtype) {
-                uniform.clear();
-                break;
-            }
-        }
-    }
-    const uint32_t file_type = uniform == "F16" || uniform == "f16" ? 1u
-                               : (uniform == "BF16" || uniform == "bf16") ? 32u
-                                                                         : 0u;
+    uint32_t file_type = kFtypeF32;
+    if (quant == "q8_0") file_type = kFtypeQ8_0;
+    else if (dtype == "f16" || dtype == "F16") file_type = kFtypeF16;
+    else if (dtype == "bf16" || dtype == "BF16") file_type = kFtypeBF16;
 
     uint64_t kv_total = 0;
     std::ostringstream kvs;
@@ -730,10 +878,10 @@ Result convert(const Options& opts) {
         const Planned& p = planned[i];
         uint64_t n_elem = 1;
         for (uint64_t d : p.dims_rev) n_elem *= d;
-        const uint32_t elem = element_size(p.out_dtype);
+        const uint64_t block_dim = p.dims_rev.empty() ? 1 : p.dims_rev[0];
         offsets[i] = cursor;
         w.tensor_info(p.gguf_name, p.dims_rev, ggml_type_for(p.out_dtype), cursor);
-        cursor += n_elem * elem;
+        cursor += tensor_bytes(p.out_dtype, n_elem, block_dim);
         cursor = (cursor + kAlignment - 1) / kAlignment * kAlignment;
     }
     w.pad_to_alignment();
@@ -744,7 +892,8 @@ Result convert(const Options& opts) {
     for (size_t i = 0; i < planned.size(); ++i) {
         const Planned& p = planned[i];
         const uint32_t in_elem = element_size(p.in_dtype);
-        const uint32_t out_elem = element_size(p.out_dtype);
+        // Q8_0 carries blocks, not elements; tensor_bytes() is the only thing that may size it.
+        const uint32_t out_elem = p.out_dtype == "Q8_0" ? 0u : element_size(p.out_dtype);
         uint64_t n_elem = 1;
         std::vector<uint64_t> dims = p.dims_rev;  // reversed already
         for (uint64_t d : dims) n_elem *= d;
@@ -762,27 +911,63 @@ Result convert(const Options& opts) {
         }
         const void* src = permute ? static_cast<const void*>(data.data()) : static_cast<const void*>(p.t->data);
         const size_t src_bytes = permute ? data.size() : static_cast<size_t>(p.t->bytes);
+        const char* s = static_cast<const char*>(src);
 
-        if (p.in_dtype == p.out_dtype) {
+        // engine#3858: one element of the checkpoint's own type as f32. FP8 stays exact; the
+        // weight's scale is applied by the caller, per row.
+        auto decode = [&](uint64_t k) -> float {
+            if (p.in_dtype == "F32") {
+                float v;
+                std::memcpy(&v, s + k * 4, 4);
+                return v;
+            }
+            if (p.in_dtype == "F16") {
+                uint16_t h;
+                std::memcpy(&h, s + k * 2, 2);
+                return f16_to_f32(h);
+            }
+            if (p.in_dtype == "BF16") {
+                uint16_t h;
+                std::memcpy(&h, s + k * 2, 2);
+                return bf16_to_f32(h);
+            }
+            return fp8_e4m3_to_f32(static_cast<uint8_t>(s[k]));
+        };
+        auto scale_of_row = [&](uint64_t r) -> float {
+            return p.scale == nullptr ? 1.0f : read_f32(p.scale, p.scale_n == 1 ? 0 : r);
+        };
+
+        if (p.out_dtype == "Q8_0") {
+            // dims is ggml's order: dims[0] = in features (the contiguous one, and the block dim),
+            // dims[1] = out features (the scale's index). The checkpoint's memory is row-major with
+            // a row per out feature, so its row length is dims[0].
+            const uint64_t qcols = dims.empty() ? 1 : dims[0];
+            const uint64_t qrows = dims.size() < 2 ? 1 : dims[1];
+            std::vector<char> out(static_cast<size_t>(tensor_bytes("Q8_0", n_elem, qcols)));
+            std::vector<float> row(static_cast<size_t>(qcols));
+            const uint64_t block_bytes = qcols / kQ8_0Block * kQ8_0BlockBytes;
+            for (uint64_t r = 0; r < qrows; ++r) {
+                const float sc = scale_of_row(r);
+                for (uint64_t cc = 0; cc < qcols; ++cc) row[static_cast<size_t>(cc)] = decode(r * qcols + cc) * sc;
+                quantize_row_q8_0(row.data(), static_cast<size_t>(qcols),
+                                  out.data() + static_cast<size_t>(r) * block_bytes);
+            }
+            w.raw(out.data(), out.size());
+            result.data_bytes += out.size();
+            w.pad_to_alignment();
+            ++result.tensors;
+            continue;
+        }
+
+        if (p.in_dtype == p.out_dtype && p.scale == nullptr) {
             w.raw(src, src_bytes);
         } else {
             std::vector<char> out(static_cast<size_t>(n_elem) * out_elem);
-            const char* s = static_cast<const char*>(src);
             for (uint64_t k = 0; k < n_elem; ++k) {
-                float f;
-                if (p.in_dtype == "F32") {
-                    float v;
-                    std::memcpy(&v, s + k * 4, 4);
-                    f = v;
-                } else if (p.in_dtype == "F16") {
-                    uint16_t h;
-                    std::memcpy(&h, s + k * 2, 2);
-                    f = f16_to_f32(h);
-                } else {
-                    uint16_t h;
-                    std::memcpy(&h, s + k * 2, 2);
-                    f = bf16_to_f32(h);
-                }
+                // uint64_t, not float: k/in_f is the row index, and a float quotient above 2^24
+                // elements rounds to the neighbouring row (one row of down_proj off by a constant).
+                const uint64_t in_f = dims.empty() ? 1 : static_cast<uint64_t>(dims[0]);
+                const float f = decode(k) * scale_of_row(in_f > 0 ? k / in_f : 0);
                 if (p.out_dtype == "F32") {
                     std::memcpy(out.data() + k * 4, &f, 4);
                 } else if (p.out_dtype == "F16") {

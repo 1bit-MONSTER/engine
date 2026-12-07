@@ -35,6 +35,9 @@ struct Options {
     std::string out;    // the GGUF to write
     std::string dtype;  // "bf16" (default), "f16", "f32", or "same" for the checkpoint's own types
     std::string name;   // general.name, default: the directory's basename
+    // engine#3858: "none" (default) writes an exact-dtype GGUF and decodes any quantised
+    // weight on the way; "q8_0" keeps the 2-D weights quantised, blocking them at 32.
+    std::string quant;
 };
 
 struct Result {

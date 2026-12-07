@@ -335,7 +335,7 @@ int main(int argc, char** argv) {
         // engine#3857: ahead-of-time conversion, so the GPU route can serve the format most
         // models on Hugging Face are published in. Pure CPU: no device is opened here.
         try {
-            std::string dir, out, dtype = "bf16", name;
+            std::string dir, out, dtype = "bf16", name, quant = "none";
             for (int i = 0; i < argc - 2; ++i) {
                 const std::string a = argv[i + 2];
                 auto next = [&]() -> std::string {
@@ -347,12 +347,16 @@ int main(int argc, char** argv) {
                 if (a == "--out" || a == "-o") out = next();
                 else if (a == "--dtype") dtype = next();
                 else if (a == "--name") name = next();
+                else if (a == "--quant") quant = next();
                 else if (a == "--help" || a == "-h") {
                     std::printf("usage: 1bit convert-hf <checkpoint dir> [--out FILE.gguf] [--dtype bf16|f16|f32|same]\n"
-                                "                         [--name NAME]\n"
+                                "                         [--quant none|q8_0] [--name NAME]\n"
                                 "\n"
                                 "  Writes <model>.gguf from a Hugging Face checkpoint directory (config.json +\n"
-                                "  *.safetensors). Exact dtypes only; quantize the GGUF afterwards.\n"
+                                "  *.safetensors). --dtype is the exact dtype to write; --quant q8_0 keeps the 2-D\n"
+                                "  weights quantised at block 32 instead (engine#3858). A quantised checkpoint is\n"
+                                "  decoded exactly on the way: FP8 E4M3 (Quark / vLLM) with its weight_scale, per\n"
+                                "  tensor or per output channel.\n"
                                 "  architectures with a tensor-name map in this build: %s\n",
                                 onebit::hf2gguf::known_architectures().c_str());
                     return 0;
@@ -373,6 +377,7 @@ int main(int argc, char** argv) {
             opt.dir = dir;
             opt.out = out;
             opt.dtype = dtype;
+            opt.quant = quant;
             opt.name = name;
             const onebit::hf2gguf::Result r = onebit::hf2gguf::convert(opt);
             std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s)\n", opt.dir.c_str(), opt.out.c_str(),

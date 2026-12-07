@@ -212,49 +212,195 @@ shadow_scan() {
     done
     return 0
 }
-# shadow_kind BASE PATH UPPER: how the upper copy compares with the release - "differs", "identical" or "not in the
-# release". BASE is a directory (the release's tree, e.g. /initrd/pup_ro2) or a .sfs file (read with unsquashfs).
-shadow_kind() {
+# release_list BASE: what a release SHIPS, one line per path, "<path>	<file|link>	<target|->". BASE is a
+# release tree (walked) or a .sfs (listed with `unsquashfs -ll`). The LISTING decides membership, never
+# `unsquashfs -cat`: cat fails on a symlink, and an image ships plenty of release code as links (usr/local/bin/1bit,
+# the llama .so chain, node's bin/*) - deciding with cat called those "not in the release" and left stale save-layer
+# copies underneath them (engine#3925 review). One listing per release per run, cached below.
+release_list() {
+    if [ -n "${release_list_cache:-}" ] && [ "$release_list_base" = "$1" ] && [ -f "${release_list_cache:-/nonexistent}" ]; then
+        printf '%s\n' "$release_list_cache"
+        return 0
+    fi
+    _rl=$(mktemp) || return 1
     if [ -d "$1" ]; then
-        [ -e "$1/$2" ] || [ -L "$1/$2" ] || { echo "not in the release"; return; }
-        if [ -L "$3/$2" ] || [ -L "$1/$2" ]; then
-            [ "$(readlink "$3/$2")" = "$(readlink "$1/$2")" ] && echo identical || echo differs
-        else cmp -s "$3/$2" "$1/$2" && echo identical || echo differs; fi
-    elif [ -f "$1" ]; then
-        k=$(mktemp) || { echo unknown; return; }
-        if unsquashfs -q -cat "$1" "$2" > "$k" 2> /dev/null; then
-            cmp -s "$3/$2" "$k" && echo identical || echo differs
-        else echo "not in the release"; fi
-        rm -f "$k"
+        ( cd "$1" && { find . -type f -print | sed 's|^\./||' | while IFS= read -r _p; do printf '%s	file	-\n' "$_p"; done
+          find . -type l -print | sed 's|^\./||' | while IFS= read -r _p; do printf '%s	link	%s\n' "$_p" "$(readlink "$1/$_p")"; done; } ) | sort > "$_rl"
+    elif [ -f "$1" ] && command -v unsquashfs > /dev/null 2>&1; then
+        unsquashfs -ll "$1" 2> /dev/null | awk '
+            function strip(s) { sub(/^squashfs-root\//, "", s); sub(/^\/+/, "", s); return s }
+            {
+                path = ""
+                for (i = 1; i <= NF; i++) if (path == "" && $i ~ /^squashfs-root\//) path = $i
+                if (path == "") next
+                if (index($0, " -> ") > 0) {
+                    tgt = $0; sub(/.* -> /, "", tgt)
+                    printf "%s	link	%s\n", strip(path), tgt
+                } else if ($1 ~ /^-/) {
+                    printf "%s	file	-\n", strip(path)
+                }
+            }' | sort > "$_rl"
     else
-        echo "unknown"
+        rm -f "$_rl"
+        return 1
+    fi
+    release_list_cache=$_rl
+    release_list_base=$1
+    printf '%s\n' "$_rl"
+}
+
+# shadow_kind BASE PATH UPPER: how the upper copy compares with the release - "differs", "identical", "not in the
+# release" or "not in the save layer". BASE is a release tree (the lower Puppy mounted, e.g. /initrd/pup_ro2) or its
+# .sfs. A path the release ships as a LINK is release code: its upper copy is compared by target, and a plain file
+# sitting where the release has a link DIFFERS - the stale-copy case this guard exists for.
+shadow_kind() {
+    [ -e "$1" ] || { echo "unknown"; return; }
+    _l=$(release_list "$1" 2> /dev/null) || { echo "unknown"; return; }
+    _ent=$(awk -F'	' -v p="$2" '$1 == p { print $2 "	" $3; exit }' "$_l")
+    [ -n "$_ent" ] || { echo "not in the release"; return; }
+    _kind=${_ent%%	*}
+    _tgt=${_ent#*	}
+    if [ ! -e "$3/$2" ] && [ ! -L "$3/$2" ]; then echo "not in the save layer"; return; fi
+    if [ "$_kind" = link ]; then
+        if [ -L "$3/$2" ] && [ "$(readlink "$3/$2")" = "$_tgt" ]; then echo identical; else echo differs; fi
+    elif [ -L "$3/$2" ]; then
+        echo differs                                  # a link where the release has a regular file
+    elif [ -d "$1" ]; then
+        cmp -s "$3/$2" "$1/$2" && echo identical || echo differs
+    else
+        _k=$(mktemp) || { echo "unknown"; return; }
+        if unsquashfs -q -cat "$1" "$2" > "$_k" 2> /dev/null; then
+            cmp -s "$3/$2" "$_k" && echo identical || echo differs
+        else
+            echo differs                              # shipped (it is in the listing) but unreadable: call it different
+        fi
+        rm -f "$_k"
     fi
 }
-# shadow_move UPPER PATTERNS DEST: takes every release-owned upper entry OUT of the overlay, into DEST at the same
-# relative path (DEST is beside upper/ in the save folder, so nothing there is seen by the system: a moved init script
-# left in /etc/init.d would still be RUN at boot), and drops whiteouts (listed in DEST/whiteouts). Prints one line per
-# entry; returns 0 when every one moved.
+# shadow_move UPPER PATTERNS DEST [RELEASE]: takes every release-owned upper entry OUT of the overlay, into DEST at
+# the same relative path (DEST is beside upper/ in the save folder, so nothing there is seen by the system: a moved
+# init script left in /etc/init.d would still be RUN at boot), and drops whiteouts (listed in DEST/whiteouts). Prints
+# one line per entry; returns 0 when every one moved.
+#
+# RELEASE (a release tree or its .sfs), when given, is the one rule that keeps a machine's OWN files where they are:
+# release-owned lists PATTERNS (`etc/udev/rules.d/*-1bit-*`), so a glob can match a file the release does not ship -
+# a locally added rule is not release code, nothing shadows anything, and moving it aside would hide it for ever
+# (engine#3925: the machine's 99-1bit-kfd-render.rules went into 1bit-shadowed/ and /dev/kfd stayed root-only). An
+# entry whose path the release does not carry is LEFT IN PLACE and named.
+#
+# DEST/manifest.tsv is the record a --rollback needs: one line per moved entry, `kind<TAB>path<TAB>digest`, digest
+# the sha256 of a moved file or the target of a moved link. Without it the move cannot be undone by name, which is
+# what engine#3925 was: the files were kept but nothing said what they were.
 shadow_move() {
     rc=0 list=$(mktemp) || return 1
+    rel=${4:-}
     shadow_scan "$1" "$2" > "$list"
     while IFS='	' read -r kind p; do
         if [ "$kind" = unchecked ]; then
             echo "   could NOT check for opaque directories (no getfattr/setfattr): one under /$p would hide the release's files"
             rc=1
         elif [ "$kind" = opaque ]; then
-            mkdir -p "$3" && echo "$p" >> "$3/opaque" && shadow_clear_opaque "$1/$p" &&
+            mkdir -p "$3" && echo "$p" >> "$3/opaque" &&
+                printf 'opaque%s%s%s-\n' '	' "$p" '	' >> "$3/manifest.tsv" &&
+                shadow_clear_opaque "$1/$p" &&
                 echo "   made /$p transparent again (an opaque directory hid the release's)" ||
                 { echo "   FAILED to clear the opaque directory /$p: the release's /$p stays hidden"; rc=1; }
         elif [ "$kind" = whiteout ]; then
-            mkdir -p "$3" && echo "$p" >> "$3/whiteouts" && rm -f "$1/$p" && echo "   dropped the whiteout that hid /$p" ||
+            mkdir -p "$3" && echo "$p" >> "$3/whiteouts" &&
+                printf 'whiteout%s%s%s-\n' '	' "$p" '	' >> "$3/manifest.tsv" &&
+                rm -f "$1/$p" && echo "   dropped the whiteout that hid /$p" ||
                 { echo "   FAILED to drop the whiteout on /$p"; rc=1; }
         else
-            mkdir -p "$3/$(dirname "$p")" && mv "$1/$p" "$3/$p" && echo "   moved /$p ($kind) out of the save layer" ||
-                { echo "   FAILED to move /$p"; rc=1; }
+            if [ -n "$rel" ] && [ "$(shadow_kind "$rel" "$p" "$1")" = "not in the release" ]; then
+                echo "   left /$p in place: the new release does not ship that path, so this is a local addition, not release code"
+                continue
+            fi
+            mkdir -p "$3/$(dirname "$p")" && mv "$1/$p" "$3/$p" || { echo "   FAILED to move /$p"; rc=1; continue; }
+            if [ "$kind" = link ]; then
+                printf 'link%s%s%s%s\n' '	' "$p" '	' "$(readlink "$3/$p")" >> "$3/manifest.tsv"
+            else
+                printf 'file%s%s%s%s\n' '	' "$p" '	' "$(sha256sum "$3/$p" | cut -d' ' -f1)" >> "$3/manifest.tsv"
+            fi
+            echo "   moved /$p ($kind) out of the save layer"
         fi
     done < "$list"
     rm -f "$list"
     return $rc
+}
+
+# shadow_restore SHADOWDIR UPPER: puts back into the save layer's upper dir every entry the update that wrote
+# SHADOWDIR moved out of it, and verifies each against the manifest recorded at shadow time. Prints one line per
+# entry; returns 0 only when every file came back byte for byte.
+#
+# A moved file is COPIED back, not moved back: the shadow directory stays the record of what the new release
+# replaced, which is the point of keeping it. `cp -p` keeps its mode and times. A directory without a manifest was
+# written by an older 1bit-update that recorded nothing, so what it holds cannot be put back BY NAME - that is said
+# plainly instead of guessing at paths.
+shadow_restore() {
+    [ -d "$1" ] || { echo "   no such shadow directory: $1"; return 1; }
+    [ -f "$1/manifest.tsv" ] || {
+        echo "   $1 carries no manifest.tsv (it was written by a 1bit-update that recorded nothing): what it holds cannot be put back by name"
+        return 1; }
+    rrc=0 rn=0
+    while IFS='	' read -r kind p digest; do
+        [ -n "${kind:-}" ] || continue
+        case $kind in
+            file)
+                [ -f "$1/$p" ] || { echo "   NOT RESTORED /$p: it is not in $1"; rrc=1; continue; }
+                mkdir -p "$2/$(dirname "$p")" || { echo "   FAILED to make room for /$p in the save layer"; rrc=1; continue; }
+                cp -p "$1/$p" "$2/$p" || { echo "   FAILED to put /$p back into the save layer"; rrc=1; continue; }
+                now=$(sha256sum "$2/$p" 2> /dev/null | cut -d' ' -f1)
+                if [ "$now" = "$digest" ]; then
+                    echo "   restored /$p ($(wc -c < "$2/$p" | tr -d ' ') bytes, sha256 $digest)"
+                    rn=$((rn + 1))
+                else
+                    echo "   restored /$p but not byte for byte (now $now, recorded $digest)"
+                    rrc=1
+                fi ;;
+            link)
+                mkdir -p "$2/$(dirname "$p")" || { rrc=1; continue; }
+                ln -sfn "$digest" "$2/$p" && { echo "   restored the link /$p -> $digest"; rn=$((rn + 1)); } ||
+                    { echo "   FAILED to put the link /$p back"; rrc=1; } ;;
+            whiteout)
+                echo "   /$p: the whiteout is not put back - the previous release ships that file, and hiding it again would keep it gone" ;;
+            opaque)
+                echo "   /$p: left transparent - the previous release's directory shows through again" ;;
+            *)
+                echo "   unknown manifest entry '$kind' for /$p: skipped"; rrc=1 ;;
+        esac
+    done < "$1/manifest.tsv"
+    echo "   $rn entr(ies) of $1 put back into the save layer"
+    return $rrc
+}
+
+# shadow_restore_for SLOT: restores every shadow directory the update that installed SLOT's release wrote. The
+# directory is named for the release that update INSTALLED - which is the release this machine is running now, and
+# not the one it is rolling back to - so SLOT is the RUNNING slot ($active), not the target. Matched that way, a
+# rollback puts back exactly the files the update being undone moved. When the running release's identity cannot be
+# read, every directory is restored (each entry is verified against its own manifest, so a wrong pick cannot swap
+# bytes for different ones) and the choice is named.
+shadow_restore_for() {
+    [ -n "$savename" ] && [ -d "$DATA/$save_slot/$savename/1bit-shadowed" ] || {
+        echo "   no 1bit-shadowed directory in this machine's save layer: this update shadowed nothing"
+        return 0; }
+    sd="$DATA/$save_slot/$savename/1bit-shadowed"
+    tsf=$(ls "$DATA/$1"/puppy_*.sfs 2> /dev/null | head -1)
+    ttag=
+    [ -n "$tsf" ] && ttag=$(unsquashfs -q -cat "$tsf" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
+    if [ -n "$ttag" ]; then
+        dirs=$(ls -d "$sd/$ttag"-* 2> /dev/null)
+        echo "   restoring what the $ttag update shadowed (from $sd/$ttag-*)"
+    else
+        dirs=$(ls -d "$sd"/* 2> /dev/null)
+        echo "   WARNING: /$1's release-identity cannot be read, so every shadow directory is restored (each entry is verified against its own manifest)"
+    fi
+    [ -n "$dirs" ] || { echo "   no shadow directory for /$1's release: nothing to restore"; return 0; }
+    srr=0
+    for d in $dirs; do
+        echo "   $d:"
+        shadow_restore "$d" "$upper" || srr=1
+    done
+    return $srr
 }
 
 # ── --check (OS updater U1): what is published, against what is running ─────────────────────────────────────────
@@ -942,6 +1088,13 @@ shadow_report() {
             unchecked) k="getfattr/setfattr missing: opaque directories under it were NOT checked" ;;
             *) k=$(shadow_kind "$1" "$p" "$upper") ;;
         esac
+        # a path the release does not ship is the machine's own file: nothing shadows anything, and the next
+        # update leaves it where it is (engine#3925)
+        if [ "$k" = "not in the release" ]; then
+            nshadow=$((nshadow - 1))
+            echo "   /$p is not a path this release ships (a local addition): it is left in place"
+            continue
+        fi
         echo "   shadowed /$p ($kind; $k)"
     done < "$l"
     rm -f "$l"
@@ -1009,7 +1162,19 @@ if [ "$mode" = rollback ]; then
     record_default || { unmount_esp; fail "cannot record the current default on $DATA"; }
     set_default "$idx" || { unmount_esp; fail "could not set default=$idx in $cfg"; }
     unmount_esp
-    say "rolled back: GRUB now boots /$target (entry $idx, $how). Reboot to use it; the save layer is untouched."
+    # engine#3925: the update that installed /$target moved this machine's copies of the NEW release's files out of
+    # the save layer. Both slots share that layer, so rolling back without putting them back boots /$target without
+    # its own customisations - the udev rule that gives /dev/kfd to GROUP=render was lost exactly this way.
+    rrc=0
+    if [ -n "$upper" ] && [ -d "$upper" ]; then
+        rs_out=$(mktemp)
+        shadow_restore_for "$active" > "$rs_out" 2>&1; rrc=$?
+        tee -a "$LOG" < "$rs_out"; rm -f "$rs_out"
+    else
+        say "   save layer: no upper dir, nothing was shadowed"
+    fi
+    say "rolled back: GRUB now boots /$target (entry $idx, $how). Reboot to use it; the save layer has what the update shadowed put back."
+    [ "$rrc" = 0 ] || { say "1bit-update: WARNING: some shadowed files did NOT come back (above): /$target boots without them"; exit 1; }
     exit 0
 fi
 
@@ -1281,7 +1446,7 @@ else
         dest=$DATA/$save_slot/$savename/1bit-shadowed/${ntag:-new}-$(date -u +%Y%m%dT%H%M%SZ)
         say "   save layer: $n copy(ies) of release files would keep the OLD code over the new release; moving them to $dest"
         mv_out=$(mktemp)
-        shadow_move "$upper" "$pats" "$dest" > "$mv_out" 2>&1; mv_rc=$?
+        shadow_move "$upper" "$pats" "$dest" "$nsfs" > "$mv_out" 2>&1; mv_rc=$?
         tee -a "$LOG" < "$mv_out"; rm -f "$mv_out"
         if [ "$mv_rc" != 0 ]; then
             say "   WARNING: not every copy moved (above): the new release runs the old bytes of those paths until they are moved by hand"

@@ -88,6 +88,7 @@ release_tree() {  # <dir> <tag>
 # 1bit-heavy of $2"
     mk "$d/opt/1bit-package/1bit/npu/kernels.$2" "the NPU kernel set of $2"
     mk "$d/etc/passwd" "root:x:0:0:release default:/root:/bin/sh"
+    mk "$d/etc/udev/rules.d/90-1bit-npu-power.rules" "the NPU power rule of $2"
     mk "$d/etc/1bit/release-identity" "payload=lemonade-onebit-$2"
     mkdir -p "$d/etc/1bit" && cp "$owned" "$d/etc/1bit/release-owned"
     chmod 755 "$d/etc/init.d/05onboard-data" "$d/usr/local/bin/1bit-heavy"
@@ -162,7 +163,12 @@ EOF
     rm -rf "$w/m/opt/1bit-package/1bit/npu" && mkdir "$w/m/opt/1bit-package/1bit/npu" &&
         echo "a set copied by hand" > "$w/m/opt/1bit-package/1bit/npu/kernels.hand"   # -> an opaque dir in upper
     mkdir -p "$w/m/root" && echo "the user's file" > "$w/m/root/notes"
+    # engine#3925: a rule this machine added itself, at a path etc/udev/rules.d/*-1bit-* matches. The release ships
+    # 90-1bit-npu-power.rules, never this one: it is not release code and an update must leave it alone.
+    mkdir -p "$w/m/etc/udev/rules.d" &&
+        printf 'KERNEL=="kfd", GROUP="render", MODE="0660"\n' > "$w/m/etc/udev/rules.d/99-1bit-kfd-render.rules"
     umount "$w/m"; umount "$w/lo"
+    cp "$U/etc/udev/rules.d/99-1bit-kfd-render.rules" "$w/keep-kfd" || exit 1
 }
 
 # boot the slot as Puppy would: <slot> -> $w/b is the merged view (that slot's SFS + the shared upper)
@@ -250,6 +256,14 @@ check $? "the whiteout and the opaque directory are recorded there"
     [ -z "$(getfattr -h --only-values -n trusted.overlay.opaque "$U/opt/1bit-package/1bit/npu" 2> /dev/null)" ]
 check $? "nothing release-owned is left in the save layer: no copy, no whiteout, no opaque directory"
 
+# engine#3925: the machine's own rule at a release-shaped path was never release code, so it never moved
+[ -f "$U/etc/udev/rules.d/99-1bit-kfd-render.rules" ] && cmp -s "$U/etc/udev/rules.d/99-1bit-kfd-render.rules" "$w/keep-kfd"
+check $? "the local udev rule (/dev/kfd GROUP=render) is still in the save layer, byte for byte - never shadowed"
+grep -q "left /etc/udev/rules.d/99-1bit-kfd-render.rules in place" "$w/update.out"
+check $? "and the update says it left it, instead of moving it silently"
+[ -n "$S" ] && grep -qx "file	etc/init.d/05onboard-data	$(sha256sum "$S/etc/init.d/05onboard-data" | cut -d' ' -f1)" "$S/manifest.tsv"
+check $? "the shadow directory records what it moved, with the sha256 a rollback verifies against"
+
 # ── boot the new release ─────────────────────────────────────────────────────────────────────────────────────────
 boot 1bit-alt
 check $? "the new slot mounts as Puppy mounts it (its SFS under the shared upper)"
@@ -268,9 +282,29 @@ echo "BOOT_IMAGE=/1bit-alt/vmlinuz psubdir=1bit-alt" > "$w/cmdline"; mount --bin
 sh "$upd" --shadowed > "$w/shadowed.out" 2>&1; src=$?
 umount /proc/cmdline
 check $src "--shadowed on the updated machine finds nothing ($(tail -n 1 "$w/shadowed.out"))"
+# engine#3925: rolling back must put back what the update shadowed, or the old slot boots without its own
+# customisations. Run the real --rollback from /1bit-alt, then read the save layer.
+cp "$S/etc/init.d/05onboard-data" "$w/keep-hand-edit"
+echo "BOOT_IMAGE=/1bit-alt/vmlinuz psubdir=1bit-alt" > "$w/cmdline"; mount --bind "$w/cmdline" /proc/cmdline
+sh "$upd" --rollback > "$w/rollback.out" 2>&1; rrc=$?
+umount /proc/cmdline
+sed 's/^/   | /' "$w/rollback.out"
+check $rrc "--rollback exits 0"
+[ -f "$U/etc/init.d/05onboard-data" ] && cmp -s "$U/etc/init.d/05onboard-data" "$w/keep-hand-edit"
+check $? "the shadowed file is BACK in the save layer, byte for byte"
+grep -q "restored /etc/init.d/05onboard-data" "$w/rollback.out"
+check $? "and the rollback names each file it put back"
+[ -f "$U/etc/udev/rules.d/99-1bit-kfd-render.rules" ] && cmp -s "$U/etc/udev/rules.d/99-1bit-kfd-render.rules" "$w/keep-kfd"
+check $? "the local udev rule is still untouched after the rollback"
+
 boot 1bit
-[ "$(sed -n 2p "$w/b/etc/init.d/05onboard-data")" = "# 05onboard-data of c35" ]
-check $? "the rollback slot boots its own release's code (the hand edit is in 1bit-shadowed/, not on it)"
+# engine#3925 changed this row: the rollback used to boot c35's own file with the hand edit stranded in
+# 1bit-shadowed/ (which is the defect - the machine came back without its customisations). After the fix the edit is
+# restored, so the old slot boots the machine's own version.
+[ "$(sed -n 2p "$w/b/etc/init.d/05onboard-data")" = "# 05onboard-data of c35, hand-edited on the machine" ]
+check $? "the rollback slot boots the machine's own hand-edited script (restored, not stranded in 1bit-shadowed/)"
+[ "$(sed -n 2p "$S/etc/init.d/05onboard-data")" = "# 05onboard-data of c35, hand-edited on the machine" ]
+check $? "and the shadow directory still holds its copy of what the new release replaced"
 umount "$w/b" "$w/bl"
 
 # ── the SECOND update: the target slot's entries already exist, and a CHANGED parameter must still arrive ─────────

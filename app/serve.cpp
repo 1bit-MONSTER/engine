@@ -5498,8 +5498,8 @@ int run_serve(int argc, char** argv) {
         throw std::runtime_error(o.model + " is a Strata pack (strata-engine): its expert weights are in Strata's "
             "S_K codecs under a geometry Strata's engine compiles in, and no route here reads that container, so it "
             "cannot be loaded. Serve the same base model as GGUF (--device hrx or cpu) -- Qwen4-35B-A3B, "
-            "Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have one. The pack's -PLE-*.gguf beside it is only its "
-            "PLE table -- attach it with --ple beside that GGUF, it is not a model (docs/serve.md)");
+            "Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have one. Qwen4-35B-A3B's -PLE-*.gguf beside the pack "
+            "is only its PLE table -- attach it with --ple beside that GGUF, it is not a model (docs/serve.md)");
     }
     if (osmos_pack(o.model)) {
         // engine#3855: a pack is a folder with a manifest, so it is refused by structure, before any route decides.

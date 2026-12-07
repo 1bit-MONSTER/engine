@@ -73,7 +73,8 @@ so it also works on its own with any OpenAI client.
 > keeps its expert weights in Strata's S_K codecs and its geometry is compiled into Strata's own engine rather
 > than described in the file, so no route here reads the container. The message names the way out: the same base
 > model as GGUF on `--device hrx` or `cpu` (Qwen4-35B-A3B, Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have
-> one). A pack's `-PLE-*.gguf` is only its PLE table -- attach it with `--ple` beside the GGUF, it is not a model.
+> one). Qwen4-35B-A3B's `-PLE-*.gguf` beside the pack is only its PLE table -- attach it with `--ple` beside the
+> GGUF, it is not a model. Only Qwen4-35B-A3B-Strata ships one; the other three publishers ship no `.gguf` at all.
 > Only the first part of a split pack carries the header; that is what the magic check reads.
 >
 > **A libosmos pack (a folder holding `osmos.json`) is refused by structure** (engine#3855). libosmos is MIT, and

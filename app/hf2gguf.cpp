@@ -27,6 +27,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <set>
 #include <sstream>
@@ -659,9 +660,7 @@ std::string gguf_name_for(const std::string& arch, const std::string& hf_name) {
     for (size_t i = 0; i < a->map_len; ++i) {
         if (split.base == a->map[i].hf) {
             std::string out = expand(a->map[i].gguf, split.block);
-            const std::string tmpl(a->map[i].gguf);
-            const bool stacked = tmpl.size() >= 5 && tmpl.compare(tmpl.size() - 5, 5, "_exps") == 0;
-            if (!split.suffix.empty() && !stacked) out += split.suffix;
+            if (!split.suffix.empty()) out += split.suffix;
             return out;
         }
     }
@@ -684,6 +683,8 @@ ExpertTensor expert_tensor(const std::string& name) {
     const size_t bpos = lay + 8;  // ".layers."
     const size_t bdot = name.find('.', bpos);
     if (bdot == std::string::npos) return out;
+    for (const char ch : name.substr(bpos, bdot - bpos))
+        if (ch < '0' || ch > '9') return out;  // "<...>layers.x.<...>" is not a block index
     const size_t exp = name.find(".experts.", bdot);
     if (exp == std::string::npos) return out;
     const size_t epos = exp + 9;  // ".experts."
@@ -874,6 +875,7 @@ Result convert(const Options& opts) {
     };
     std::vector<Planned> planned;
     std::map<std::pair<int64_t, std::string>, std::vector<std::pair<int64_t, const TensorRef*>>> experts;
+    std::set<int64_t> router_blocks;
     size_t ignored = 0;
     for (const auto& [name_, ref] : tensors) {
         if (consumed.count(name_)) {
@@ -901,11 +903,10 @@ Result convert(const Options& opts) {
                                      " map); refusing rather than dropping weights");
         }
         std::string out_name = expand(gguf_tmpl, split.block);
-        // The stacked-expert tensors are named without a tensor suffix (llama-arch.cpp:548 "blk.%d.ffn_gate_exps"),
-        // so a checkpoint's ".weight" is not carried over for them.
-        const std::string tmpl_str(gguf_tmpl);
-        const bool stacked = tmpl_str.size() >= 5 && tmpl_str.compare(tmpl_str.size() - 5, 5, "_exps") == 0;
-        if (!split.suffix.empty() && !stacked) out_name += split.suffix;
+        // `*_exps` keeps the checkpoint's ".weight": the table's name is the loader's base name, and the loader
+        // appends the suffix itself (llama-model.cpp:4025 `create_tensor(tn(FFN_GATE_EXPS, "weight", bid), ...)`).
+        if (!split.suffix.empty()) out_name += split.suffix;
+        if (out_name.find("ffn_gate_inp") != std::string::npos) router_blocks.insert(split.block);
         std::vector<uint64_t> dims_rev;
         for (auto it = ref.t->shape.rbegin(); it != ref.t->shape.rend(); ++it) dims_rev.push_back(static_cast<uint64_t>(*it));
         // The reference converter widens 1-D tensors (norms, biases) to F32 even for --outtype bf16/f16:
@@ -1022,17 +1023,41 @@ Result convert(const Options& opts) {
                                          " are not numbered 0..n-1; stacking them would misroute tokens");
         }
         const TensorRef& first = *list.front().second;
+        if (c.n_expert > 0 && static_cast<int64_t>(list.size()) != c.n_expert)
+            throw std::runtime_error("blk." + std::to_string(key.first) + "." + key.second + " has " +
+                                     std::to_string(list.size()) + " experts on disk but config.json says " +
+                                     std::to_string(c.n_expert) + "; the header is what sizes the expert axis");
+        for (const auto& e : list) {
+            const laya::Tensor* t = e.second->t;
+            const std::string dt = canonical_dtype(e.second->dtype);
+            if (dt != canonical_dtype(first.dtype) || t->shape != first.t->shape)
+                throw std::runtime_error("the experts of blk." + std::to_string(key.first) + "." + key.second +
+                                         " disagree in dtype or shape; stacking them would mislead the loader");
+            uint64_t numel = 1;
+            for (const auto d : t->shape) numel *= d;
+            if (t->shape.size() == 2 && element_size(dt) > 0 && t->bytes != numel * element_size(dt))
+                throw std::runtime_error("an expert tensor of blk." + std::to_string(key.first) +
+                                         " has a shape its bytes do not fill (" + std::to_string(t->bytes) + " bytes)");
+        }
         std::vector<uint64_t> dims_rev(first.t->shape.rbegin(), first.t->shape.rend());
         if (dims_rev.size() != 2)
             throw std::runtime_error("an expert tensor of blk." + std::to_string(key.first) + " is not 2-D");
         dims_rev.push_back(static_cast<uint64_t>(list.size()));
         Planned p;
-        p.gguf_name = expand("blk.{bid}.ffn_" + key.second + "_exps", key.first);
+        p.gguf_name = expand("blk.{bid}.ffn_" + key.second + "_exps.weight", key.first);
         p.dims_rev = dims_rev;
         p.in_dtype = canonical_dtype(first.dtype);
         p.out_dtype = dtype == "same" ? p.in_dtype : canonical_dtype(dtype);
         for (const auto& e : list) p.owned.insert(p.owned.end(), e.second->t->data, e.second->t->data + e.second->t->bytes);
         planned.push_back(std::move(p));
+    }
+
+    if (c.n_expert > 0) {
+        for (const int64_t b : router_blocks) {
+            if (experts.count({b, "gate"}) == 0 || experts.count({b, "up"}) == 0 || experts.count({b, "down"}) == 0)
+                throw std::runtime_error("blk." + std::to_string(b) +
+                                         " has a router but no expert tensors; llama.cpp would refuse the file");
+        }
     }
 
     if (planned.empty()) throw std::runtime_error("the checkpoint has no tensors this map knows");

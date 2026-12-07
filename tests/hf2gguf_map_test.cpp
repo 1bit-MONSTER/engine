@@ -55,7 +55,7 @@ int main() {
     // engine#3857 phase 2: the dense qwen2 family answers to both HF spellings, and shares qwen3's block layout
     same(arch_for("Qwen2ForCausalLM"), "qwen2", "Qwen2ForCausalLM is qwen2");
     same(arch_for("Qwen3MoeForCausalLM"), "qwen3moe", "Qwen3MoeForCausalLM is qwen3moe");
-    same(gguf_name_for("qwen3moe", "model.layers.2.mlp.experts.gate_proj.weight"), "blk.2.ffn_gate_exps",
+    same(gguf_name_for("qwen3moe", "model.layers.2.mlp.experts.gate_proj.weight"), "blk.2.ffn_gate_exps.weight",
          "the aggregated spelling maps to the stacked tensor");
     same(arch_for("Qwen2Model"), "",
          "the bare inner text model is refused, as LlamaModel is: no lm_head, and llama.cpp would tie it silently");

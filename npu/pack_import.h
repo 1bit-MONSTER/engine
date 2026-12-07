@@ -1085,7 +1085,15 @@ const Fconst19Rule* fconst19_rules(int* count);
 // The preference order for the 1.9 canonical .fconst scratch copy (engine#1801): the explicit override, then the on-disk cache
 // directory, then the temp directory and the cwd. Exposed so a test can pin the order -- the bug that shipped once was a cache
 // directory that was never created, so every pack silently fell through to tmpfs.
-std::vector<std::string> fconst_scratch_dirs();
+std::vector<std::string> fconst_scratch_dirs(const std::string& preferred = std::string());
+
+// engine#3936: the first candidate that can actually hold `need_bytes`: it must be (or become) a directory, be writable in
+// fact -- a probe file is created and removed, because a directory can pass is_directory() and still refuse a write for
+// the running user -- and have the free space. "" when no candidate can, with one "dir (reason)" line per candidate
+// skipped in `rejected`. Public for the unit test: the free-space arm is what turned into a bare "short write of the
+// canonical copy" on a box whose /tmp was full, three lines after the choice was made.
+std::string pick_fconst_scratch(const std::vector<std::string>& dirs, int64_t need_bytes,
+                                std::vector<std::string>* rejected = nullptr);
 // True when `dir` is, or can be made into, a directory the scratch copy may be written to. Exposed with the order above because the
 // bug #1801 shipped once was exactly this: the cache directory existed only in the comment.
 bool fconst_scratch_ready(const std::string& dir);

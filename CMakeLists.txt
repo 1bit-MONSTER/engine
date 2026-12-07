@@ -622,6 +622,10 @@ add_test(NAME lock_root_password COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lock_root_
 add_test(NAME stage_radv COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stage_radv_test.sh)
 add_test(NAME stage_debs COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stage_debs_test.sh)
 add_test(NAME initd_lock_fds COMMAND sh ${CMAKE_SOURCE_DIR}/tests/initd_lock_fds_test.sh)
+# engine#3933: the image ships the udev rules that hand /dev/kfd, /dev/dri/renderD* and /dev/accel/accel* to the
+# `render` group, and etc/1bit/release-owned covers both paths (so a save layer's copy is moved out of the overlay
+# instead of shadowing the release's). Tree only: no image, no root, no device, no udev.
+add_test(NAME render_access COMMAND sh ${CMAKE_SOURCE_DIR}/tests/render_access_test.sh)
 add_test(NAME save_opaque COMMAND sh ${CMAKE_SOURCE_DIR}/tests/save_opaque_test.sh)
 add_test(NAME local_system_ids COMMAND sh ${CMAKE_SOURCE_DIR}/tests/local_system_ids_test.sh)
 add_test(NAME release_sign COMMAND sh ${CMAKE_SOURCE_DIR}/tests/release_sign_test.sh)

@@ -124,6 +124,11 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Fibo-2.0-Edit-Turbo-INT8": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
   "Flint-GGUF": {
    "arch": "flint",
    "recipe": "llamacpp",
@@ -250,6 +255,11 @@
    "status": "non-text"
   },
   "H3-Image-INT8": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "H3-Video-Turbo-INT8": {
    "arch": "",
    "recipe": "thenoise",
    "status": "non-text"
@@ -1444,6 +1454,11 @@
    "recipe": "sd-cpp",
    "status": "non-text"
   },
+  "Wan2.2-I2V-A14B-Turbo-INT8": {
+   "arch": "",
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
   "Wan2.2-T2V-A14B-TheNoise": {
    "arch": "",
    "recipe": "thenoise",
@@ -1600,5 +1615,5 @@
    "status": "supported"
   }
  },
- "pin": "ddd944da04fac6c82402907ec2fe3639d07100da"
+ "pin": "83a0f8c1222941635b2d77c96c3ff7a6b1e31ef1"
 }

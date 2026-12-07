@@ -610,6 +610,8 @@ struct Ctx {
     int64_t n_layer = 0, hidden = 0, n_head = 0, n_kv = 0, ffn = 0, head_dim = 0;
     double eps = 0.0, rope_theta = 0.0;
     int64_t ctx_len = 0;
+    // engine#3857: a MoE checkpoint. 0 experts means a dense checkpoint and none of these is written.
+    int64_t n_expert = 0, n_expert_used = 0, moe_ffn = 0;
 };
 
 std::vector<std::string> safetensors_files(const fs::path& dir) {
@@ -657,11 +659,56 @@ std::string gguf_name_for(const std::string& arch, const std::string& hf_name) {
     for (size_t i = 0; i < a->map_len; ++i) {
         if (split.base == a->map[i].hf) {
             std::string out = expand(a->map[i].gguf, split.block);
-            if (!split.suffix.empty()) out += split.suffix;
+            const std::string tmpl(a->map[i].gguf);
+            const bool stacked = tmpl.size() >= 5 && tmpl.compare(tmpl.size() - 5, 5, "_exps") == 0;
+            if (!split.suffix.empty() && !stacked) out += split.suffix;
             return out;
         }
     }
     return std::string();
+}
+
+// engine#3857: a MoE checkpoint ships one tensor per expert -- `...layers.<b>.<mid>.experts.<E>.<proj>.weight` --
+// while GGUF stores one 3-D tensor per projection, experts stacked in index order. The already-aggregated spelling
+// (`mlp.experts.gate_proj`) parses as no expert here and goes through the ordinary map, which names it ffn_*_exps.
+struct ExpertTensor {
+    int64_t block = -1;
+    int64_t index = -1;
+    std::string proj;  // "gate", "up" or "down"
+};
+
+ExpertTensor expert_tensor(const std::string& name) {
+    ExpertTensor out;
+    const size_t lay = name.find(".layers.");
+    if (lay == std::string::npos) return out;
+    const size_t bpos = lay + 8;  // ".layers."
+    const size_t bdot = name.find('.', bpos);
+    if (bdot == std::string::npos) return out;
+    const size_t exp = name.find(".experts.", bdot);
+    if (exp == std::string::npos) return out;
+    const size_t epos = exp + 9;  // ".experts."
+    const size_t edot = name.find('.', epos);
+    if (edot == std::string::npos || epos == edot) return out;
+    for (const char ch : name.substr(epos, edot - epos))
+        if (ch < '0' || ch > '9') return out;  // the aggregated spelling, not a per-expert one
+    const std::string rest = name.substr(edot + 1);
+    const char* proj = nullptr;
+    if (rest == "gate_proj.weight") proj = "gate";
+    else if (rest == "up_proj.weight") proj = "up";
+    else if (rest == "down_proj.weight") proj = "down";
+    if (proj == nullptr) return out;
+    out.block = std::strtoll(name.substr(bpos, bdot - bpos).c_str(), nullptr, 10);
+    out.index = std::strtoll(name.substr(epos, edot - epos).c_str(), nullptr, 10);
+    out.proj = proj;
+    return out;
+}
+
+std::string canonical_dtype(const std::string& in) {
+    if (in == "F16" || in == "F32" || in == "BF16") return in;
+    if (in == "f32") return "F32";
+    if (in == "f16") return "F16";
+    if (in == "bf16") return "BF16";
+    return in;
 }
 
 Result convert(const Options& opts) {
@@ -695,6 +742,9 @@ Result convert(const Options& opts) {
     c.rope_theta = json_num(cfg, "rope_theta", 10000.0);
     c.ctx_len = json_int(cfg, "max_position_embeddings", 0);
     c.head_dim = json_int(cfg, "head_dim", c.n_head > 0 ? c.hidden / c.n_head : 0);
+    c.n_expert = json_int(cfg, "num_experts", json_int(cfg, "num_local_experts", json_int(cfg, "n_routed_experts", 0)));
+    c.n_expert_used = json_int(cfg, "num_experts_per_tok", json_int(cfg, "moe_top_k", 0));
+    c.moe_ffn = json_int(cfg, "moe_intermediate_size", 0);
     if (c.n_layer <= 0 || c.hidden <= 0 || c.n_head <= 0 || c.ffn <= 0 || c.head_dim <= 0) {
         throw std::runtime_error("config.json is missing a shape this converter needs (num_hidden_layers, "
                                 "hidden_size, num_attention_heads, intermediate_size)");
@@ -820,8 +870,10 @@ Result convert(const Options& opts) {
         const laya::Tensor* scale = nullptr;  // null when the weight carries no scale
         uint64_t scale_n = 0;                 // 1 per tensor, or one per row
         const QuantRef* qr = nullptr;         // set for a packed-int4 weight (engine#3858 slice 2)
+        std::vector<char> owned;  // stacked expert bytes; when empty, `t` is the source
     };
     std::vector<Planned> planned;
+    std::map<std::pair<int64_t, std::string>, std::vector<std::pair<int64_t, const TensorRef*>>> experts;
     size_t ignored = 0;
     for (const auto& [name_, ref] : tensors) {
         if (consumed.count(name_)) {
@@ -831,6 +883,10 @@ Result convert(const Options& opts) {
         const SplitName split = split_name(name_);
         if (split.base == "model.rotary_emb.inv_freq" || split.base == "model.layers.{bid}.self_attn.rotary_emb.inv_freq") {
             ++ignored;  // derived from rope_theta at load, as the reference converter also drops it
+            continue;
+        }
+        if (const ExpertTensor et = expert_tensor(name_); et.block >= 0) {
+            experts[{et.block, et.proj}].push_back({et.index, &ref});
             continue;
         }
         const char* gguf_tmpl = nullptr;
@@ -845,7 +901,11 @@ Result convert(const Options& opts) {
                                      " map); refusing rather than dropping weights");
         }
         std::string out_name = expand(gguf_tmpl, split.block);
-        if (!split.suffix.empty()) out_name += split.suffix;
+        // The stacked-expert tensors are named without a tensor suffix (llama-arch.cpp:548 "blk.%d.ffn_gate_exps"),
+        // so a checkpoint's ".weight" is not carried over for them.
+        const std::string tmpl_str(gguf_tmpl);
+        const bool stacked = tmpl_str.size() >= 5 && tmpl_str.compare(tmpl_str.size() - 5, 5, "_exps") == 0;
+        if (!split.suffix.empty() && !stacked) out_name += split.suffix;
         std::vector<uint64_t> dims_rev;
         for (auto it = ref.t->shape.rbegin(); it != ref.t->shape.rend(); ++it) dims_rev.push_back(static_cast<uint64_t>(*it));
         // The reference converter widens 1-D tensors (norms, biases) to F32 even for --outtype bf16/f16:
@@ -953,6 +1013,28 @@ Result convert(const Options& opts) {
         std::vector<uint64_t> dims_rev{in, out_n};
         planned.push_back(Planned{out_name, dims_rev, q.qweight, "I32", out_dtype, nullptr, 0, &q});
     }
+    // one 3-D tensor per projection, experts in index order: {hidden, ff, n_expert} in ggml's order
+    for (auto& [key, list] : experts) {
+        std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (list[i].first != static_cast<int64_t>(i))
+                throw std::runtime_error("the experts of blk." + std::to_string(key.first) + "." + key.second +
+                                         " are not numbered 0..n-1; stacking them would misroute tokens");
+        }
+        const TensorRef& first = *list.front().second;
+        std::vector<uint64_t> dims_rev(first.t->shape.rbegin(), first.t->shape.rend());
+        if (dims_rev.size() != 2)
+            throw std::runtime_error("an expert tensor of blk." + std::to_string(key.first) + " is not 2-D");
+        dims_rev.push_back(static_cast<uint64_t>(list.size()));
+        Planned p;
+        p.gguf_name = expand("blk.{bid}.ffn_" + key.second + "_exps", key.first);
+        p.dims_rev = dims_rev;
+        p.in_dtype = canonical_dtype(first.dtype);
+        p.out_dtype = dtype == "same" ? p.in_dtype : canonical_dtype(dtype);
+        for (const auto& e : list) p.owned.insert(p.owned.end(), e.second->t->data, e.second->t->data + e.second->t->bytes);
+        planned.push_back(std::move(p));
+    }
+
     if (planned.empty()) throw std::runtime_error("the checkpoint has no tensors this map knows");
 
     // general.file_type names the conversion the operator asked for (the reference writes the
@@ -984,6 +1066,13 @@ Result convert(const Options& opts) {
         kw.kv_u32(a + ".attention.key_length", static_cast<uint32_t>(c.head_dim));
         kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(c.head_dim));
         kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
+        if (c.n_expert > 0) {
+            if (c.n_expert_used <= 0 || c.moe_ffn <= 0)
+                throw std::runtime_error("a MoE checkpoint must state num_experts_per_tok and moe_intermediate_size");
+            kw.kv_u32(a + ".expert_count", static_cast<uint32_t>(c.n_expert));
+            kw.kv_u32(a + ".expert_used_count", static_cast<uint32_t>(c.n_expert_used));
+            kw.kv_u32(a + ".expert_feed_forward_length", static_cast<uint32_t>(c.moe_ffn));
+        }
         kw.kv_u32(a + ".vocab_size", static_cast<uint32_t>(tok.tokens.size()));
         kw.kv_str("tokenizer.ggml.model", "gpt2");
         kw.kv_strs("tokenizer.ggml.tokens", tok.tokens);
@@ -1051,13 +1140,17 @@ Result convert(const Options& opts) {
             throw std::runtime_error(p.gguf_name + " is a packed int4 attention projection whose q/k rows "
                                      "llama's converter permutes; this build does not permute packed codes");
         const bool permute = p.qr == nullptr && arch->permute_qk && split_needs_permute(p.gguf_name);
+        const bool permute = arch->permute_qk && p.t != nullptr && split_needs_permute(p.gguf_name);
         if (permute) {
             data.assign(p.t->data, p.t->data + p.t->bytes);
             const int64_t heads = (p.gguf_name.find(".attn_k") != std::string::npos) ? c.n_kv : c.n_head;
             permute_heads(data, in_elem, rows, cols, heads);
         }
-        const void* src = permute ? static_cast<const void*>(data.data()) : static_cast<const void*>(p.t->data);
-        const size_t src_bytes = permute ? data.size() : static_cast<size_t>(p.t->bytes);
+        // a stacked expert tensor has no source file, only its own bytes
+        const void* src = permute         ? static_cast<const void*>(data.data())
+                          : p.t != nullptr ? static_cast<const void*>(p.t->data)
+                                           : static_cast<const void*>(p.owned.data());
+        const size_t src_bytes = permute ? data.size() : (p.t != nullptr ? static_cast<size_t>(p.t->bytes) : p.owned.size());
         const char* s = static_cast<const char*>(src);
 
         // engine#3858: one element of the checkpoint's own type as f32. FP8 stays exact; the

@@ -45,6 +45,9 @@ ARCHES = {
     # Qwen2Model is deliberately NOT accepted, as LlamaModel is not for llama: the inner text model ships without
     # lm_head, and llama.cpp would silently tie output to token_embd and answer garbage instead of refusing.
     "qwen2": (("Qwen2ForCausalLM",), False),
+    # qwen3moe: qwen3's block layout with the routed experts added. No permute (Qwen3MoeModel derives from
+    # Qwen2MoeModel, which has none), and per-expert tensors are stacked by the converter, not by this table.
+    "qwen3moe": (("Qwen3MoeForCausalLM",), False),
 }
 
 

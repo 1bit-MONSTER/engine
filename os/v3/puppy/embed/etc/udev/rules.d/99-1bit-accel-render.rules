@@ -1,0 +1,24 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# /etc/udev/rules.d/99-1bit-accel-render.rules - the NPU's accel nodes for the `render` group.
+#
+# Engine#3933: local state on one machine (strixhalo) until now, so no release carried it. Taken verbatim from that
+# machine (/etc/udev/rules.d/99-1bit-accel-render.rules, 246 B, md5 57b6e8cda43518a27436502dbdee9757): both comment
+# lines and the rule are unchanged. release-owned's `etc/udev/rules.d/*-1bit-*` covers it, as for the kfd rule above.
+#
+# Let the agents and the CI runner (bcloud, ghrunner: both in render) open the NPU without root.
+# NPU work still takes a box-hold npu ticket; this only removes the need for sudo.
+SUBSYSTEM=="accel", KERNEL=="accel*", GROUP="render", MODE="0660"

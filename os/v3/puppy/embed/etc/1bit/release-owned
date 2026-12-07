@@ -31,6 +31,7 @@ etc/init.d/zz-onboard-*
 etc/profile.d/[0-9][0-9]onboard-*
 etc/modprobe.d/1bit-*
 etc/modprobe.d/amdxdna.conf
+etc/security/limits.d/*-1bit-*
 etc/sysctl.d/*-1bit-*
 etc/udev/rules.d/*-1bit-*
 etc/xdg/autostart/1bit-*

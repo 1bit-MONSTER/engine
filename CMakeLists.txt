@@ -657,6 +657,8 @@ add_test(NAME serve_context_limit_classify COMMAND bash ${CMAKE_SOURCE_DIR}/test
 # engine#1785: `serve --flash` names two settings (--ctx-size 1024, --prefix-pin on --device npu) and refuses what
 # contradicts them. Every case ends in the option check, so the row needs no model, no device and no port.
 add_test(NAME serve_flash_refusals COMMAND bash ${CMAKE_SOURCE_DIR}/tests/serve_flash_test.sh $<TARGET_FILE:onebit>)
+# engine#3856: a halogen .hgn/.hnpw file is refused by name, before a reader opens it, with the way out (GGUF or Q4NX)
+add_test(NAME halogen_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/halogen_refusal_test.sh $<TARGET_FILE:onebit>)
 # engine#1594: every target ci.yml's `cmake --build --target …` list names must exist in the configuration ci.yml
 # creates. #1583 added one name for a target defined inside if(ONEBIT_NPU), which CI does not configure -- and ninja
 # rejects the whole command line before building anything, so `onebit` stopped being compiled for every PR. Reads the

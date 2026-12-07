@@ -1148,6 +1148,11 @@ void test_external_import_success(const std::string& root) {
         }
         check(embed_ok, tag + "the embedding is copied as BF16 [64, 256] with every value intact");
     }
+
+    // No arm on `q4nx_source.pack` itself: the record is the plan's basename, and a symlinked external-data pack is
+    // refused earlier for an unrelated reason (its geometry lives in the external data file, which does not resolve
+    // through a link), so an arm here could only skip. The four message arms above pin the same canonical `dir` the
+    // record is derived from.
     fs::remove_all(dir);
     std::printf("external success: crafted external-data pack imported; q/k/v split, weights, embedding and keys hold\n");
 }
@@ -7680,6 +7685,51 @@ static void test_container_role_slots() {
     }
 }
 
+// engine#3988: the pack root is canonicalised once -- plan() resolves the caller's spelling and import_pack reads
+// through the plan's dir -- so one pack given as "pack/./" or through a symlink is read, reported and recorded as the
+// same directory. A pack with geometry but no graph refuses at the graph and that refusal names the root: the surface
+// this pins. Both spellings are held to the same message, so the canonical form cannot drift back per call site.
+void test_pack_root_is_canonical() {
+    const fs::path tmp = ::onebit::test::tmp_root() / ("canon-" + std::to_string(::getpid()));
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    const fs::path pack = tmp / "pack";
+    fs::create_directories(pack);
+    std::ofstream(pack / "config.json")
+        << R"({"architectures":["Qwen3ForCausalLM"],"num_hidden_layers":1,"hidden_size":64,"num_attention_heads":1,
+"num_key_value_heads":1,"head_dim":64,"intermediate_size":64,"rms_norm_eps":1e-05,"rope_theta":10000.0,
+"max_position_embeddings":64,"vocab_size":64})";
+    fs::create_directories(pack / "child");   // so "<real>/child/.." normalises rather than failing
+    const std::string real = pack.string();
+    fs::create_directory_symlink(pack, tmp / "link", ec);
+    const std::string link = (tmp / "link").string();
+
+    const auto refusal = [&](const std::string& spelled) {
+        std::string msg;
+        try {
+            (void)pi::import_pack(spelled, (tmp / "out").string(), pi::Options{});
+        } catch (const std::exception& e) {
+            msg = e.what();
+        }
+        return msg;
+    };
+    const std::string m_plain = refusal(real);
+    const std::string m_dotted = refusal(real + "/./");
+    const std::string m_parented = refusal(real + "/child/..");
+    const std::string m_linked = refusal(link);
+
+    check(!m_dotted.empty(), "canonical root: geometry without a graph is refused, not accepted: " + m_dotted);
+    check(m_dotted.find("/./") == std::string::npos && m_dotted.find(real) != std::string::npos,
+          "canonical root: the refusal names the canonical root: " + m_dotted);
+    check(m_parented.find("/child/..") == std::string::npos && m_parented.find(real) != std::string::npos,
+          "canonical root: a '..' segment resolves before the message is built: " + m_parented);
+    check(m_linked.find(link) == std::string::npos && m_linked.find(real) != std::string::npos,
+          "canonical root: a symlinked root is named as the real directory: " + m_linked);
+    check(m_dotted == m_plain && m_parented == m_plain && m_linked == m_plain,
+          "canonical root: the four spellings of one pack give one message: " + m_plain);
+    fs::remove_all(tmp, ec);
+}
+
 int main(int argc, char** argv) {
     selfcheck_head_rule_arms();
     // engine#1907: every crafted 1.9 import writes a canonical copy into the scratch cache. Without this the suite left 0-byte
@@ -7713,6 +7763,7 @@ int main(int argc, char** argv) {
                     "these packs and not an OGA NPU pack this importer reads\n", pack.c_str());
     try {
         test_bounds();
+        test_pack_root_is_canonical();
         test_external_tile_decode();
     test_rope_cache_best_theta();
     test_rope_cache_llama3();

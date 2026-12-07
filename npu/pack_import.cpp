@@ -50,6 +50,28 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
+// engine#3988: the one form of the pack root this file reads through. Every path below is built as
+// pack_root + "/<fixed name>", so resolving the caller's spelling once -- relative, a "./" segment, a symlink --
+// keeps the reads and the messages that name the pack on one absolute path, instead of two spellings of the
+// same pack behaving like two packs. weakly_canonical resolves what exists and normalises the rest, so a pack
+// that is partly missing still gets a path back instead of an exception; an unusable spelling is returned as
+// given rather than failing an import that would otherwise proceed.
+std::string canonical_pack_root(const std::string& in) {
+    if (in.empty()) return in;
+    std::error_code ec;
+    const std::string out = fs::weakly_canonical(fs::path(in), ec).string();
+    if (ec || out.empty()) {
+        // engine#3988 review nit: the fallback keeps the spelling as given, which is how one pack can be read as two by
+        // a caller comparing roots -- so it is never silent. "Whoever" here is the operator: nothing else can act on it.
+        std::fprintf(stderr,
+                     "1bit npu-pack: note: %s cannot be resolved to a canonical path (%s), so it is used as written -- "
+                     "the same pack given another way will not compare equal\n",
+                     in.c_str(), ec ? ec.message().c_str() : "empty result");
+        return in;
+    }
+    return out;
+}
+
 // ── protobuf wire format, as much of it as ONNX needs ────────────────────────
 struct Field {
     uint32_t num = 0, wire = 0;
@@ -1088,7 +1110,7 @@ std::string canonical_token_fconst17(const std::string& path, const std::string&
         if (!src) {
             std::string why;
             // pack content: `location` is the pack's own text, so it is only honoured as a relative path
-            // that cannot leave the pack directory (engine-ghas, path_guard.h)
+            // that cannot leave the pack directory (engine#3988, path_guard.h)
             const std::optional<std::string> side = pack_file_path(pack_dir, t.location);
             if (!side)
                 throw std::runtime_error(path + ": layer-0 input_layernorm: external data location \"" + t.location +
@@ -4747,11 +4769,11 @@ std::string qk_norm_refusal(bool declared, bool found) {
     return std::string();
 }
 
-Plan plan(const std::string& pack_dir) {
+Plan plan(const std::string& pack_dir_in) {
+    const std::string pack_dir = canonical_pack_root(pack_dir_in);
     Plan p;
     p.dir = pack_dir;
     p.pack = fs::path(pack_dir).lexically_normal().filename().string();
-
     // engine#1786 (item F1): the FastFlowLM NPU2 model sources are a safetensors container named model.q4nx with no
     // graph at all. Detect that genre before anything looks for a graph, report what the container holds, and say what
     // it still needs -- the alternative is the first byte failing with "cannot open <pack>/model.onnx", which describes
@@ -6174,9 +6196,14 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
     return r;
 }
 
-Report import_pack(const std::string& pack_dir, const std::string& out_dir, const Options& opt) {
+Report import_pack(const std::string& pack_dir_in, const std::string& out_dir, const Options& opt) {
+    // engine#3988: one canonical form of the root, so a pack given as "pack/./", "pack/x/.." or through a symlink is
+    // read (and named) as the same directory as the same pack given plainly. The string is resolved here rather than
+    // taken from a plan: plan() walks the graph and stages the .fconst copy, so a plan made only to read `.dir` would
+    // do that work twice, and the first time before the scratch scope below is installed (engine#3936).
+    const std::string pack_dir = canonical_pack_root(pack_dir_in);
     // engine#3936: stage the canonical .fconst copy beside the container this import writes, not in the temp directory.
-    // plan() is what makes the copy, so this comes before it.
+    // plan() is what makes the copy, so this comes before it -- and it is now the only plan() call on this path.
     ScratchPreferredScope scratch_scope(fs::path(out_dir).parent_path().string());
     const Plan p = plan(pack_dir);
     // engine#3943: the layout this import actually writes (a qwen3 pack defaults to the device form); eo is

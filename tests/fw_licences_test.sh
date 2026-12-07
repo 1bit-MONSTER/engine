@@ -222,5 +222,24 @@ else
     printf 'skip the packed-layer case (no mksquashfs/unsquashfs)\n'
 fi
 
+# ---- 11. a layer whose firmware is ALL uncovered: the base's main SFS ships regulatory.db and one ALSA topology and
+#          nothing WHENCE has an entry for. entries_for then has no block to copy, and before engine#3920's follow-up
+#          that "nothing matched" was read as a failed write, so every BASE-mode cut stopped on the main SFS.
+rm -rf "$work/l6" && mkdir -p "$work/l6/usr/lib/firmware"
+: > "$work/l6/usr/lib/firmware/regulatory.db"
+: > "$work/l6/usr/lib/firmware/regulatory.db.p7s"
+: > "$work/l6/usr/lib/firmware/skl_hda_dsp_generic-tplg.bin"
+rc_is 0 "apply a layer whose firmware is all uncovered" -- sh "$src" --apply "$work/stage" "$work/l6"
+ld6=$work/l6/usr/share/licenses/linux-firmware
+have "$ld6/WHENCE" "apply wrote WHENCE for a layer with no covered firmware"
+[ "$(grep -c '^Driver: ' "$ld6/WHENCE")" = 0 ] && ok "that WHENCE is the header only, with no entry copied in" ||
+    no "the header-only WHENCE carries $(grep -c '^Driver: ' "$ld6/WHENCE") Driver: block(s)"
+grep -q 'linux-firmware WHENCE at fixture' "$ld6/WHENCE" && ok "the header names the WHENCE it came from" ||
+    no "the header does not name its WHENCE"
+[ "$(grep -c '(no WHENCE entry)' "$ld6/WHENCE.uncovered")" = 3 ] &&
+    grep -qxF '# 3 files' "$ld6/WHENCE.uncovered" && ok "all three files are declared and counted" ||
+    { no "WHENCE.uncovered does not declare the three files"; sed 's/^/       /' "$ld6/WHENCE.uncovered"; }
+rc_is 0 "check accepts a layer whose firmware is all uncovered and declared" -- sh "$src" --check "$work/stage" "$work/l6"
+
 if [ "$fails" != 0 ]; then printf '\n%d check(s) failed\n' "$fails" >&2; exit 1; fi
 printf '\nall checks passed\n'

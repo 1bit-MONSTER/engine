@@ -302,7 +302,9 @@ case ${1:-} in
         die "could not install $LICDIR/WHENCE.uncovered"
     echo "$LICDIR/WHENCE.uncovered"
     { printf '# linux-firmware WHENCE at %s: the entries for the files this layer ships (engine#3901)\n' "$commit"
-      entries_for "$st/WHENCE" "$rows.map"; } > "$t/$LICDIR/WHENCE" || die "could not write $LICDIR/WHENCE"
+      # a layer whose firmware is ALL uncovered (the main SFS: regulatory.db + one ALSA topology) has no entry to copy;
+      # entries_for's "nothing matched" is then the expected answer, not a failed write (engine#3920 follow-up)
+      entries_for "$st/WHENCE" "$rows.map" || [ ! -s "$rows.cov" ]; } > "$t/$LICDIR/WHENCE" || die "could not write $LICDIR/WHENCE"
     chmod 644 "$t/$LICDIR/WHENCE"
     echo "$LICDIR/WHENCE"
     for l in $needs; do

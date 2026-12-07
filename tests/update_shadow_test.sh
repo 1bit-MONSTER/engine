@@ -88,6 +88,59 @@ check $? "every machine-state file is still in upper/, byte for byte untouched"
 [ "$(cat "$U/etc/passwd")" = "machine state: etc/passwd" ]; check $? "accounts are not touched"
 shadow_move "$U" "$pats" "$D" > /dev/null; check $? "a second move finds nothing and succeeds"
 
+# ── engine#3925: a local addition at a path the release's PATTERN matches, and the manifest a rollback needs ─────
+# release-owned lists patterns (`etc/udev/rules.d/*-1bit-*`): the release ships 90-1bit-npu-power.rules, this machine
+# added 99-1bit-kfd-render.rules itself. A glob match is not release code - moving the local file aside is how /dev/kfd
+# lost GROUP=render. The move takes the release as a fourth argument and leaves anything the release does not ship.
+tab=$(printf '\t')
+U3=$t/save3/upper B3=$t/release3
+mk "$B3/etc/udev/rules.d/90-1bit-npu-power.rules" "the release's NPU power rule"
+mk "$B3/etc/init.d/05onboard-data" "new 05onboard-data of v2026.99"
+mkdir -p "$B3/etc/1bit" && cp "$owned" "$B3/etc/1bit/release-owned"
+mk "$U3/etc/udev/rules.d/90-1bit-npu-power.rules" "the release's rule, hand-edited on this machine"
+mk "$U3/etc/udev/rules.d/99-1bit-kfd-render.rules" 'KERNEL=="kfd", GROUP="render", MODE="0660"'
+mk "$U3/etc/init.d/05onboard-data" "c35 05onboard-data, hand-edited"
+cp "$U3/etc/init.d/05onboard-data" "$t/keep-onboard"
+sha_onboard=$(sha256sum "$U3/etc/init.d/05onboard-data" | cut -d' ' -f1)
+D3=$t/save3/1bit-shadowed/v2026.99-20261206T000000Z
+shadow_move "$U3" "$pats" "$D3" "$B3" > "$t/moved5"; rc=$?
+cat "$t/moved5"
+check $rc "shadow_move with the new release given returns 0"
+[ -f "$U3/etc/udev/rules.d/99-1bit-kfd-render.rules" ] &&
+    [ "$(cat "$U3/etc/udev/rules.d/99-1bit-kfd-render.rules")" = 'KERNEL=="kfd", GROUP="render", MODE="0660"' ]
+check $? "a local addition a release PATTERN matches but the release does not ship is NOT moved (engine#3925)"
+grep -q "left /etc/udev/rules.d/99-1bit-kfd-render.rules in place" "$t/moved5"
+check $? "and the move names it, so it is not silent either way"
+[ ! -e "$U3/etc/init.d/05onboard-data" ] && [ -f "$D3/etc/init.d/05onboard-data" ]
+check $? "a path the release DOES ship is still moved out of the save layer"
+grep -qx "file${tab}etc/init.d/05onboard-data${tab}$sha_onboard" "$D3/manifest.tsv"
+check $? "the manifest records the moved file and its sha256 (the rollback's record)"
+
+shadow_restore "$D3" "$U3" > "$t/restored"; rc=$?
+cat "$t/restored"
+check $rc "shadow_restore puts the recorded files back and verifies them"
+cmp -s "$U3/etc/init.d/05onboard-data" "$t/keep-onboard"
+check $? "the restored file is BYTE FOR BYTE the one the machine had (cmp against the pre-move copy)"
+grep -q "restored /etc/init.d/05onboard-data" "$t/restored"
+check $? "and each restored file is named"
+[ -f "$D3/etc/init.d/05onboard-data" ]
+check $? "the shadow directory keeps its own copy: the record of what the new release replaced stays"
+[ -f "$U3/etc/udev/rules.d/99-1bit-kfd-render.rules" ]
+check $? "the local addition is untouched by the restore too"
+
+# the verification is real: a shadow copy that does not match its manifest is reported, not called restored
+printf 'tampered\n' > "$D3/etc/init.d/05onboard-data"
+shadow_restore "$D3" "$U3" > "$t/restored2"; rc=$?
+[ $rc != 0 ] && grep -q "not byte for byte" "$t/restored2"
+check $? "a shadow copy that does not match its manifest is a failure that says so"
+
+# an older shadow directory carries no manifest: the files are there, but they cannot be put back BY NAME
+mkdir -p "$t/save4/1bit-shadowed/old-release"
+cp "$t/keep-onboard" "$t/save4/1bit-shadowed/old-release/x"
+shadow_restore "$t/save4/1bit-shadowed/old-release" "$U3" > "$t/restored3"; rc=$?
+[ $rc != 0 ] && grep -q "carries no manifest.tsv" "$t/restored3"
+check $? "a shadow dir from an update that recorded nothing is refused by name, not guessed at"
+
 # Opaque directories: an upper dir with trusted.overlay.opaque=y hides the release's WHOLE directory, so moving the files
 # out of it would leave it empty and still opaque. Only root can set trusted.* attributes, so the test stands in for
 # the two functions that read and clear the attribute, with a list of "opaque" dirs - the scan and the move are real.

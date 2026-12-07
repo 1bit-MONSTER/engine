@@ -39,6 +39,9 @@
 //                                                  ONEBIT_HYBRID_PREFILL; app/serve_hybrid.h, docs/hybrid.md)
 //   a .1bp (1BP v5 package)                     -> refused: 1BP was retired 29 Nov 2026 (models are
 //                                                  GGUF or Loom packages; docs/serve.md)
+//   a .hgn / .hnpw (a halogen model file)       -> refused by name: the runtime that reads it is closed
+//                                                  and the format has no public description; the same
+//                                                  model is served as GGUF or Q4NX (docs/serve.md)
 //   --laya with --device auto                   -> Laya classifies each conversation and the route
 //                                                  policy picks the device (RFC #186, docs/laya.md)
 //   --pm [--pm-experts FILE] [--pm-router model|laya] [--lemonade-url U] [--pm-spawn-url URL]
@@ -492,6 +495,14 @@ bool prism_hadamard(const std::string& model) {
 bool prism_ternary_types(const std::string& model) {
     const long long ft = gguf_int(model, "general.file_type");
     return ft == 128 || ft == 129 || ft == 141 || ft == 142 || ft == 143;
+}
+
+// A halogen model file (peonist-ai): .hgn runs on a GPU, .hnpw on an NPU, and the runtime that reads either is
+// closed -- the weights are Apache-2.0, the format has no public description. Serve names the file and points at
+// the same model in a form this engine reads, instead of failing somewhere inside llama.cpp (engine#3856).
+bool halogen_file(const std::string& model) {
+    const std::string ext = fs::path(model).extension().string();
+    return ext == ".hgn" || ext == ".hnpw";
 }
 
 // A 1BP package (a retired model format: its first four bytes are "1BP\0"). Not to be confused with
@@ -5268,6 +5279,16 @@ int run_serve(int argc, char** argv) {
         // from Lemonade's two spawn paths (the one hop and scripts/lemonade-hrx), the exact configuration
         // engine#715 is about: measured on the 2026-11-01b package, --print-backend-env printed GGML_HRX_STRICT and
         // the libhsa path and no trio. Printed, and a value the caller set still wins by the same filter.
+    }
+    if (halogen_file(o.model)) {
+        // engine#3856: refused by name, before any route or flag decides -- the runtime that reads a halogen file is
+        // closed and the format has no public description, so there is nothing to fall back to. The way out is the
+        // same base model in a form this engine reads (halogen models are Qwen3.8, Qwen3.5 and LFM3 checkpoints) and
+        // it is named here rather than in the generic "expected an NPU model directory or a .gguf file" line.
+        throw std::runtime_error(o.model + " is a halogen model file (.hgn on a GPU, .hnpw on an NPU): the runtime "
+            "that reads it is not this engine and the format has no public description, so it cannot be loaded here. "
+            "Serve the same base model as GGUF (--device hrx or cpu) or as a Q4NX model directory -- model.q4nx plus "
+            "npu/ -- on --device npu (docs/serve.md, docs/npu.md)");
     }
     if (o.print_backend) {
         if (fs::is_directory(o.model)) return serve_only("an NPU model directory runs in serve's own process");

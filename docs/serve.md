@@ -61,6 +61,12 @@ so it also works on its own with any OpenAI client.
 > **1BP was retired 29 Nov 2026; models are GGUF or Loom packages.** A `.1bp` file is refused by name, so
 > llama.cpp never sees its magic. `1BPKCRYP` is not that format: it is the magic of a sealed NPU kernel set
 > ([npu.md](npu.md)), and the engine's sealing and release checks still use it.
+>
+> **A halogen model file (`.hgn` on a GPU, `.hnpw` on an NPU) is refused by name too** (engine#3856).
+> peonist-ai publishes those weights under Apache-2.0, but the runtime that reads them is closed and the
+> format has no public description, so no route here can open one. The message names the same model in the
+> forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory (`model.q4nx`
+> plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 
 One model per process:
 

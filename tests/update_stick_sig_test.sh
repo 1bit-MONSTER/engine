@@ -234,5 +234,68 @@ sp 'pmedia=usbhd pfix=copy,rdsh psubdir=1bit console=tty0' "$run_line"; r=$?
     grep -q ": rdsh" "$t/sp.err"
 check $? "pfix=copy,rdsh: copy becomes nocopy, rdsh is dropped and said (rc $r)"
 
+# ── engine#3958: a shadow directory written by a v2026.49 updater (no manifest.tsv) is restored by walking it ───────
+# A v2026.49 -> v50 update done by the OLD updater moved this machine's copies of the new release's files into
+# upup64rsave/1bit-shadowed/<stamp>/ but wrote no manifest, so #3927's --rollback restored nothing and a rolled-back
+# v49 booted without /etc/udev/rules.d/99-1bit-accel.rules (group render on /dev/kfd) or the keep-files.
+sr() {  # <shadow dir> <upper>: shadow_restore, stdout on $t/sr.out, rc in $t/sr.rc
+    ( ONEBIT_UPDATE_LIB=1 LOG=/dev/null WORK="$t/work" . "$u"; shadow_restore "$1" "$2" ) > "$t/sr.out" 2>&1
+    echo $? > "$t/sr.rc"
+}
+sd="$t/shadowed/v2026.50-20261207T090621Z"; up="$t/upper"
+mkdir -p "$sd/etc/udev/rules.d" "$up/etc/udev/rules.d" "$sd/etc/1bit"
+mkdir -p "$sd/etc/security/limits.d"
+printf 'SUBSYSTEM=="accel", KERNEL=="accel0", MODE="0660", GROUP="render"\n' > "$sd/etc/udev/rules.d/99-1bit-accel.rules"
+printf 'KERNEL=="kfd", MODE="0660", GROUP="render"\n' > "$sd/etc/udev/rules.d/99-1bit-kfd.rules"
+printf '@bcloud - memlock unlimited\n' > "$sd/etc/security/limits.d/1bit-memlock.conf"
+ln -s ../1bit/release-identity "$sd/etc/1bit/identity-link"
+printf '/dev/kfd\n/dev/accel/accel0\n' > "$sd/whiteouts"   # the v49 shadow_move keeps its lists, it never restores them as files
+chmod 640 "$sd/etc/udev/rules.d/99-1bit-accel.rules"
+before=$(cd "$sd" && find . -type f | LC_ALL=C sort | xargs -r sha256sum)
+sr "$sd" "$up"
+r=$(cat "$t/sr.rc")
+[ "$r" = 0 ] && [ -f "$up/etc/udev/rules.d/99-1bit-accel.rules" ] && [ -f "$up/etc/udev/rules.d/99-1bit-kfd.rules" ] &&
+    [ -f "$up/etc/security/limits.d/1bit-memlock.conf" ] && [ -L "$up/etc/1bit/identity-link" ] &&
+    [ "$(readlink "$up/etc/1bit/identity-link")" = ../1bit/release-identity ] &&
+    cmp -s "$sd/etc/udev/rules.d/99-1bit-accel.rules" "$up/etc/udev/rules.d/99-1bit-accel.rules" &&
+    [ "$(stat -c %a "$up/etc/udev/rules.d/99-1bit-accel.rules")" = 640 ] &&
+    [ ! -e "$up/whiteouts" ] && grep -q "carries no manifest.tsv" "$t/sr.out" &&
+    grep -q "put back by walking it" "$t/sr.out"
+check $? "a shadow dir with no manifest: the 3 keep-files and a symlink come back to the save layer, mode kept, the whiteouts list is not restored as a file (rc $r)"
+[ "$before" = "$(cd "$sd" && find . -type f | LC_ALL=C sort | xargs -r sha256sum)" ]
+check $? "and the shadow directory is left exactly as it was (it is the record, not a scratch copy)"
+
+# a differing upper file is REPORTED, never clobbered
+sd2="$t/shadowed2"; up2="$t/upper2"
+mkdir -p "$sd2/etc" "$up2/etc"
+printf 'shadowed bytes\n' > "$sd2/etc/keep.conf"
+printf 'local, different bytes\n' > "$up2/etc/keep.conf"
+sr "$sd2" "$up2"
+r=$(cat "$t/sr.rc")
+[ "$(cat "$up2/etc/keep.conf")" = "local, different bytes" ] && grep -q "KEPT /etc/keep.conf in the save layer: it differs" "$t/sr.out" && [ "$r" != 0 ]
+check $? "an existing upper file with different content is kept and reported, not overwritten (rc $r)"
+
+printf 'same bytes\n' > "$sd2/etc/same.conf"; cp "$sd2/etc/same.conf" "$up2/etc/same.conf"
+sr "$sd2" "$up2"
+grep -q "/etc/same.conf: the save layer already holds these bytes" "$t/sr.out" &&
+    ! grep -q "restored /etc/same.conf" "$t/sr.out"
+check $? "an upper file that already holds the shadowed bytes is left alone and said, not counted as a restore"
+
+# the manifest path is unchanged: a dir WITH a manifest still goes through shadow_restore's verified loop
+sd3="$t/shadowed3"; up3="$t/upper3"
+mkdir -p "$sd3/etc" "$up3"
+printf 'manifested bytes\n' > "$sd3/etc/m.conf"
+printf 'file\t%s\t%s\n' "etc/m.conf" "$(sha256sum "$sd3/etc/m.conf" | cut -d' ' -f1)" > "$sd3/manifest.tsv"
+sr "$sd3" "$up3"
+r=$(cat "$t/sr.rc")
+[ "$r" = 0 ] && grep -q "restored /etc/m.conf (17 bytes, sha256" "$t/sr.out" &&
+    ! grep -q "walking it instead" "$t/sr.out" && cmp -s "$sd3/etc/m.conf" "$up3/etc/m.conf"
+check $? "a shadow dir WITH a manifest.tsv still uses the manifest (verified byte for byte), the walk is not reached (rc $r)"
+
+printf 'tampered\n' > "$sd3/etc/m.conf"
+sr "$sd3" "$up3"
+grep -q "not byte for byte" "$t/sr.out" && [ "$(cat "$t/sr.rc")" != 0 ]
+check $? "and a manifest entry whose bytes changed is still reported as not byte for byte"
+
 echo "update_stick_sig_test: $([ $bad = 0 ] && echo ok || echo "$bad FAIL")"
 [ $bad = 0 ]

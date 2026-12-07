@@ -134,12 +134,41 @@ shadow_restore "$D3" "$U3" > "$t/restored2"; rc=$?
 [ $rc != 0 ] && grep -q "not byte for byte" "$t/restored2"
 check $? "a shadow copy that does not match its manifest is a failure that says so"
 
-# an older shadow directory carries no manifest: the files are there, but they cannot be put back BY NAME
-mkdir -p "$t/save4/1bit-shadowed/old-release"
-cp "$t/keep-onboard" "$t/save4/1bit-shadowed/old-release/x"
-shadow_restore "$t/save4/1bit-shadowed/old-release" "$U3" > "$t/restored3"; rc=$?
-[ $rc != 0 ] && grep -q "carries no manifest.tsv" "$t/restored3"
-check $? "a shadow dir from an update that recorded nothing is refused by name, not guessed at"
+# an older shadow directory carries no manifest (#3958): the files are there at their own relative paths, so they are
+# put back by walking the dir. A v2026.49 updater moved only files and symlinks and kept its whiteout/opaque lists as
+# plain files named whiteouts/opaque, so those two names must never be restored as payload.
+O4=$t/save4/1bit-shadowed/old-release; U4=$t/upper4
+mkdir -p "$O4/etc/udev/rules.d" "$U4" "$O4/whiteouts-dir"
+cp "$t/keep-onboard" "$O4/etc/udev/rules.d/99-1bit-accel.rules"
+chmod 640 "$O4/etc/udev/rules.d/99-1bit-accel.rules"
+ln -s ../1bit/release-identity "$O4/etc/identity-link"
+printf '/dev/kfd\n' > "$O4/whiteouts"
+shadow_restore "$O4" "$U4" > "$t/restored3"; rc=$?
+[ $rc = 0 ] &&
+    [ -f "$U4/etc/udev/rules.d/99-1bit-accel.rules" ] &&
+    cmp -s "$O4/etc/udev/rules.d/99-1bit-accel.rules" "$U4/etc/udev/rules.d/99-1bit-accel.rules" &&
+    [ "$(stat -c %a "$U4/etc/udev/rules.d/99-1bit-accel.rules")" = 640 ] &&
+    [ "$(readlink "$U4/etc/identity-link")" = ../1bit/release-identity ] &&
+    [ ! -e "$U4/whiteouts" ] &&
+    grep -q "carries no manifest.tsv" "$t/restored3" &&
+    grep -q "restored /etc/udev/rules.d/99-1bit-accel.rules" "$t/restored3" &&
+    grep -q "put back by walking it" "$t/restored3"
+check $? "a shadow dir from an update that recorded nothing is put back by walking it, the whiteouts list is not restored as a file (rc $rc)"
+
+# ...and an existing upper file with DIFFERENT bytes is kept and reported, never clobbered (#3958)
+printf 'machine local\n' > "$U4/etc/udev/rules.d/99-1bit-kfd.rules"
+printf 'shadowed copy\n' > "$O4/etc/udev/rules.d/99-1bit-kfd.rules"
+shadow_restore "$O4" "$U4" > "$t/restored3b"; rc=$?
+[ "$(cat "$U4/etc/udev/rules.d/99-1bit-kfd.rules")" = "machine local" ] &&
+    grep -q "KEPT /etc/udev/rules.d/99-1bit-kfd.rules in the save layer: it differs" "$t/restored3b" && [ $rc != 0 ]
+check $? "and a differing upper file is kept and reported, not overwritten (rc $rc)"
+
+# a manifest-less dir holding anything other than files and symlinks is still refused by name (#3958)
+mkdir -p "$O4/fifo-dir" && mkfifo "$O4/fifo-dir/pipe"
+shadow_restore "$O4" "$U4" > "$t/restored3c"; rc=$?
+[ $rc != 0 ] && grep -q "neither a regular file nor a symlink" "$t/restored3c" && grep -q "1 skipped" "$t/restored3c"
+check $? "a manifest-less shadow dir holding something that is not a file or a symlink is refused by name, not guessed at (rc $rc)"
+rm -f "$O4/fifo-dir/pipe"; rmdir "$O4/fifo-dir" 2> /dev/null
 
 # Opaque directories: an upper dir with trusted.overlay.opaque=y hides the release's WHOLE directory, so moving the files
 # out of it would leave it empty and still opaque. Only root can set trusted.* attributes, so the test stands in for

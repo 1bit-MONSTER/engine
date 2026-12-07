@@ -202,5 +202,36 @@ for f in etc/passwd etc/shadow etc/group etc/sudoers etc/connman/main.conf etc/h
 done
 [ -z "$miss" ]; check $? "no machine-state path is on the list (owned:${miss:- none})"
 
+# ── engine#3925 review: membership from a LISTING, so a path the image ships as a SYMLINK is release code ────────
+# Production always hands shadow_* an .sfs (`nsfs=$(ls "$DATA/$target"/puppy_*.sfs)`), and every fixture above is a
+# release TREE. `unsquashfs -cat` fails on a symlink, which is how `usr/local/bin/1bit` - a link in the image - read as
+# "not in the release" and would have left a stale copy of the launcher in the save layer. This row builds a real
+# squashfs with both kinds of entry and pins the listing behaviour.
+if command -v mksquashfs > /dev/null 2>&1 && command -v unsquashfs > /dev/null 2>&1; then
+    reltree=$t/rel-sfs-tree
+    mkdir -p "$reltree/usr/local/bin" "$reltree/etc/init.d"
+    ln -s /opt/1bit-package/1bit/1bit "$reltree/usr/local/bin/1bit"
+    mk "$reltree/etc/init.d/05onboard-data" "release default of v2026.99"
+    mksquashfs "$reltree" "$t/rel.sfs" -noappend -no-progress -all-root > /dev/null 2>&1
+    pats5='usr/local/bin/* etc/init.d/*'
+    U5=$t/save5/upper
+    mk "$U5/usr/local/bin/1bit" "stale launcher: a plain file where the release has a link"
+    mk "$U5/etc/init.d/05onboard-data" "hand edit on the machine"
+    [ "$(shadow_kind "$t/rel.sfs" usr/local/bin/1bit "$U5")" = differs ]
+    check $? "a .sfs release: a stale FILE under a path the image ships as a LINK reads as 'differs', not 'not in the release'"
+    D5=$t/save5/1bit-shadowed/v2026.99-1
+    shadow_move "$U5" "$pats5" "$D5" "$t/rel.sfs" > "$t/moved6"
+    cat "$t/moved6"
+    [ ! -e "$U5/usr/local/bin/1bit" ] && [ -f "$D5/usr/local/bin/1bit" ]
+    check $? "so shadow_move moves it out of the save layer: a symlink path is release code (engine#3342)"
+    ! grep -q "left /usr/local/bin/1bit in place" "$t/moved6"
+    check $? "and nothing calls it a local addition"
+    shadow_restore "$D5" "$U5" > "$t/restored5"
+    grep -q "restored /usr/local/bin/1bit" "$t/restored5"
+    check $? "the rollback puts the launcher copy back"
+else
+    echo "SKIP mksquashfs/unsquashfs missing: the .sfs listing rows did not run"
+fi
+
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

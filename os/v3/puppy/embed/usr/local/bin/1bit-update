@@ -206,22 +206,69 @@ shadow_scan() {
     done
     return 0
 }
-# shadow_kind BASE PATH UPPER: how the upper copy compares with the release - "differs", "identical" or "not in the
-# release". BASE is a directory (the release's tree, e.g. /initrd/pup_ro2) or a .sfs file (read with unsquashfs).
-shadow_kind() {
+# release_list BASE: what a release SHIPS, one line per path, "<path>	<file|link>	<target|->". BASE is a
+# release tree (walked) or a .sfs (listed with `unsquashfs -ll`). The LISTING decides membership, never
+# `unsquashfs -cat`: cat fails on a symlink, and an image ships plenty of release code as links (usr/local/bin/1bit,
+# the llama .so chain, node's bin/*) - deciding with cat called those "not in the release" and left stale save-layer
+# copies underneath them (engine#3925 review). One listing per release per run, cached below.
+release_list() {
+    if [ -n "${release_list_cache:-}" ] && [ "$release_list_base" = "$1" ] && [ -f "${release_list_cache:-/nonexistent}" ]; then
+        printf '%s\n' "$release_list_cache"
+        return 0
+    fi
+    _rl=$(mktemp) || return 1
     if [ -d "$1" ]; then
-        [ -e "$1/$2" ] || [ -L "$1/$2" ] || { echo "not in the release"; return; }
-        if [ -L "$3/$2" ] || [ -L "$1/$2" ]; then
-            [ "$(readlink "$3/$2")" = "$(readlink "$1/$2")" ] && echo identical || echo differs
-        else cmp -s "$3/$2" "$1/$2" && echo identical || echo differs; fi
-    elif [ -f "$1" ]; then
-        k=$(mktemp) || { echo unknown; return; }
-        if unsquashfs -q -cat "$1" "$2" > "$k" 2> /dev/null; then
-            cmp -s "$3/$2" "$k" && echo identical || echo differs
-        else echo "not in the release"; fi
-        rm -f "$k"
+        ( cd "$1" && { find . -type f -print | sed 's|^\./||' | while IFS= read -r _p; do printf '%s	file	-\n' "$_p"; done
+          find . -type l -print | sed 's|^\./||' | while IFS= read -r _p; do printf '%s	link	%s\n' "$_p" "$(readlink "$1/$_p")"; done; } ) | sort > "$_rl"
+    elif [ -f "$1" ] && command -v unsquashfs > /dev/null 2>&1; then
+        unsquashfs -ll "$1" 2> /dev/null | awk '
+            function strip(s) { sub(/^squashfs-root\//, "", s); sub(/^\/+/, "", s); return s }
+            {
+                path = ""
+                for (i = 1; i <= NF; i++) if (path == "" && $i ~ /^squashfs-root\//) path = $i
+                if (path == "") next
+                if (index($0, " -> ") > 0) {
+                    tgt = $0; sub(/.* -> /, "", tgt)
+                    printf "%s	link	%s\n", strip(path), tgt
+                } else if ($1 ~ /^-/) {
+                    printf "%s	file	-\n", strip(path)
+                }
+            }' | sort > "$_rl"
     else
-        echo "unknown"
+        rm -f "$_rl"
+        return 1
+    fi
+    release_list_cache=$_rl
+    release_list_base=$1
+    printf '%s\n' "$_rl"
+}
+
+# shadow_kind BASE PATH UPPER: how the upper copy compares with the release - "differs", "identical", "not in the
+# release" or "not in the save layer". BASE is a release tree (the lower Puppy mounted, e.g. /initrd/pup_ro2) or its
+# .sfs. A path the release ships as a LINK is release code: its upper copy is compared by target, and a plain file
+# sitting where the release has a link DIFFERS - the stale-copy case this guard exists for.
+shadow_kind() {
+    [ -e "$1" ] || { echo "unknown"; return; }
+    _l=$(release_list "$1" 2> /dev/null) || { echo "unknown"; return; }
+    _ent=$(awk -F'	' -v p="$2" '$1 == p { print $2 "	" $3; exit }' "$_l")
+    [ -n "$_ent" ] || { echo "not in the release"; return; }
+    _kind=${_ent%%	*}
+    _tgt=${_ent#*	}
+    if [ ! -e "$3/$2" ] && [ ! -L "$3/$2" ]; then echo "not in the save layer"; return; fi
+    if [ "$_kind" = link ]; then
+        if [ -L "$3/$2" ] && [ "$(readlink "$3/$2")" = "$_tgt" ]; then echo identical; else echo differs; fi
+    elif [ -L "$3/$2" ]; then
+        echo differs                                  # a link where the release has a regular file
+    elif [ -d "$1" ]; then
+        cmp -s "$3/$2" "$1/$2" && echo identical || echo differs
+    else
+        _k=$(mktemp) || { echo "unknown"; return; }
+        if unsquashfs -q -cat "$1" "$2" > "$_k" 2> /dev/null; then
+            cmp -s "$3/$2" "$_k" && echo identical || echo differs
+        else
+            echo differs                              # shipped (it is in the listing) but unreadable: call it different
+        fi
+        rm -f "$_k"
     fi
 }
 # shadow_move UPPER PATTERNS DEST [RELEASE]: takes every release-owned upper entry OUT of the overlay, into DEST at

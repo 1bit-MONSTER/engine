@@ -209,6 +209,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Fibo-2.0-Edit-Turbo-INT8": {
+   "arch": "",
+   "detail": "recipe thenoise does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
   "Flint-GGUF": {
    "arch": "flint",
    "detail": "flint (FlintForCausalLM)",
@@ -417,6 +425,14 @@
    "recipe": "thenoise",
    "status": "non-text"
   },
+  "H3-Video-Turbo-INT8": {
+   "arch": "",
+   "detail": "recipe thenoise does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
   "HY-MT1.5-1.8B-NPU": {
    "arch": "",
    "detail": "recipe ryzenai-llm does not serve a GGUF",
@@ -547,7 +563,7 @@
   },
   "K2-Horizon-0.9B-GGUF": {
    "arch": "k2-horizon",
-   "detail": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
    "file": "IFM/K2-Horizon-0.9B-GGUF@8055ef2d:K2-Horizon-1B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -555,7 +571,7 @@
   },
   "K2-Horizon-3.7B-GGUF": {
    "arch": "k2-horizon",
-   "detail": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
    "file": "IFM/K2-Horizon-3.7B-GGUF@839b82cd:K2-Horizon-4B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -563,7 +579,7 @@
   },
   "K2-Horizon-32B-GGUF": {
    "arch": "k2-horizon",
-   "detail": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
    "file": "IFM/K2-Horizon-32B-GGUF@3b21146f:K2-Horizon-32B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -571,7 +587,7 @@
   },
   "K2-Horizon-7B-GGUF": {
    "arch": "k2-horizon",
-   "detail": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
    "file": "IFM/K2-Horizon-7B-GGUF@d263b697:K2-Horizon-7B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -579,7 +595,7 @@
   },
   "K2-Horizon-MoVA-36B-A4B-GGUF": {
    "arch": "k2-horizon",
-   "detail": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
    "file": "IFM/K2-Horizon-MoVA-36B-A4B-GGUF@ee39be74:K2-Horizon-MoVA-36B-A4B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -756,7 +772,7 @@
   "Laya-GGUF": {
    "arch": "modern-bert",
    "detail": "modern-bert (ModernBertDecisionModel, +3)",
-   "file": "ggml-org/Laya-GGUF@d9bc1258:Laya-Q8_0.gguf",
+   "file": "ggml-org/Laya-GGUF@83d83a17:Laya-Q8_0.gguf",
    "file_type": null,
    "recipe": "llamacpp",
    "status": "supported"
@@ -2329,6 +2345,14 @@
    "recipe": "sd-cpp",
    "status": "non-text"
   },
+  "Wan2.2-I2V-A14B-Turbo-INT8": {
+   "arch": "",
+   "detail": "recipe thenoise does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
   "Wan2.2-T2V-A14B-TheNoise": {
    "arch": "",
    "detail": "recipe thenoise does not serve a GGUF",
@@ -2588,7 +2612,7 @@
    "status": "supported"
   }
  },
- "fetched": "2026-12-05T01:10:44Z",
+ "fetched": "2026-12-07T03:58:56Z",
  "models": {
   "ACE-Step-Music": {
    "checkpoints": {
@@ -2872,6 +2896,26 @@
    ],
    "recipe": "llamacpp",
    "size": 14.3,
+   "suggested": true
+  },
+  "Fibo-2.0-Edit-Turbo-INT8": {
+   "checkpoints": {
+    "main": "Comfy-Org/Fibo-2.0:diffusion_models/fibo2_edit_turbo_int8_convrot.safetensors",
+    "text_encoder": "Comfy-Org/Fibo-2.0:text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+    "vae": "Comfy-Org/Fibo-2.0:vae/flux2-vae.safetensors"
+   },
+   "labels": [
+    "image",
+    "edit"
+   ],
+   "recipe": "thenoise",
+   "recipe_options": {
+    "cfg_scale": 1,
+    "height": 1024,
+    "steps": 4,
+    "width": 1024
+   },
+   "size": 12.67,
    "suggested": true
   },
   "Flint-GGUF": {
@@ -3239,6 +3283,31 @@
     "width": 2048
    },
    "size": 49.29,
+   "suggested": true
+  },
+  "H3-Video-Turbo-INT8": {
+   "checkpoints": {
+    "audio_vae": "Comfy-Org/MiniMax-H3:vae/minimax_h3_audio_vae_fp32.safetensors",
+    "main": "Kijai/MiniMax-H3_comfy:diffusion_models/minimax_h3_fl2va_turboh3_i2va_pruned_int8_convrot.safetensors",
+    "text_encoder": "Comfy-Org/MiniMax-H3:text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "vae": "Comfy-Org/MiniMax-H3:vae/minimax_h3_video_vae_fp16.safetensors"
+   },
+   "labels": [
+    "video",
+    "image-to-video"
+   ],
+   "recipe": "thenoise",
+   "recipe_options": {
+    "cfg_scale": 1.0,
+    "flow_shift": 12.0,
+    "fps": 24,
+    "height": 480,
+    "sampler": "euler",
+    "steps": 4,
+    "video_frames": 124,
+    "width": 832
+   },
+   "size": 50.22,
    "suggested": true
   },
   "HY-MT1.5-1.8B-NPU": {
@@ -6008,6 +6077,31 @@
    "size": 8.8,
    "suggested": true
   },
+  "Wan2.2-I2V-A14B-Turbo-INT8": {
+   "checkpoints": {
+    "dit_low": "thenoise-ai/diffusion-models:wan2.2_i2v_low_noise_14B_4step_int8_convrot.safetensors",
+    "main": "thenoise-ai/diffusion-models:wan2.2_i2v_high_noise_14B_4step_int8_convrot.safetensors",
+    "text_encoder": "thenoise-ai/diffusion-models:umt5_xxl_int8_convrot.safetensors",
+    "vae": "Comfy-Org/Wan-2.2:split_files/vae/wan_2.1_vae.safetensors"
+   },
+   "labels": [
+    "video",
+    "image-to-video"
+   ],
+   "recipe": "thenoise",
+   "recipe_options": {
+    "cfg_scale": 1.0,
+    "flow_shift": 5.0,
+    "fps": 16,
+    "height": 480,
+    "sampler": "euler",
+    "steps": 4,
+    "video_frames": 33,
+    "width": 832
+   },
+   "size": 33.59,
+   "suggested": true
+  },
   "Wan2.2-T2V-A14B-TheNoise": {
    "checkpoints": {
     "dit_low": "Comfy-Org/Wan-2.2:split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp16.safetensors",
@@ -6421,6 +6515,6 @@
    "suggested": true
   }
  },
- "pin": "ddd944da04fac6c82402907ec2fe3639d07100da",
+ "pin": "83a0f8c1222941635b2d77c96c3ff7a6b1e31ef1",
  "source": "lemonade-sdk/lemonade:src/cpp/resources/server_models.json"
 }

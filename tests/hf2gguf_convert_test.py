@@ -726,6 +726,18 @@ def main():
                    "rope_theta": 10000.0, "tie_word_embeddings": False, "max_position_embeddings": 128,
                    "num_experts": 2, "num_experts_per_tok": 2},
                   open(os.path.join(agg, "config.json"), "w"))
+        rap = os.path.join(tmp, "moe-aggregated-partial")
+        os.makedirs(rap)
+        import shutil
+        shutil.copy(os.path.join(agg, "config.json"), rap)
+        shutil.copy(os.path.join(agg, "tokenizer.json"), rap)
+        shutil.copy(os.path.join(agg, "tokenizer_config.json"), rap)
+        write_safetensors(os.path.join(rap, "model.safetensors"),
+                          [t for t in tens if not t[0].endswith("mlp.experts.up_proj.weight")])
+        rp = run(binary, [rap, "--out", os.path.join(tmp, "moe-partial.gguf")])
+        same(rp.returncode != 0, True, "a pre-stacked checkpoint missing one projection is refused")
+        same(("ffn_up_exps" in (rp.stdout + rp.stderr)), True, "and the refusal names the projection")
+
         ra = run(binary, [agg, "--out", os.path.join(tmp, "moe-agg.gguf")])
         same(ra.returncode, 0, "a pre-stacked checkpoint (mlp.experts.gate_proj) converts too")
         if ra.returncode != 0:

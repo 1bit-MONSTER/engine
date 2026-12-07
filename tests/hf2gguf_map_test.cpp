@@ -54,7 +54,8 @@ int main() {
     same(arch_for("GPT2LMHeadModel"), "", "an architecture with no map is answered with nothing");
     // engine#3857 phase 2: the dense qwen2 family answers to both HF spellings, and shares qwen3's block layout
     same(arch_for("Qwen2ForCausalLM"), "qwen2", "Qwen2ForCausalLM is qwen2");
-    same(arch_for("Qwen2Model"), "qwen2", "Qwen2Model is qwen2 too (the inner text model)");
+    same(arch_for("Qwen2Model"), "",
+         "the bare inner text model is refused, as LlamaModel is: no lm_head, and llama.cpp would tie it silently");
     same(gguf_name_for("qwen2", "model.layers.3.self_attn.q_proj.weight"), "blk.3.attn_q.weight",
          "qwen2 q_proj passes the block index through");
     // the per-head q/k norms are qwen3's tensors; a qwen2 checkpoint has none, so the map must not offer one

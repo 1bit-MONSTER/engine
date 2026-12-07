@@ -114,6 +114,9 @@ def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16"):
         add(p + "self_attn.k_proj.weight", [KV * HD, H], two_d_dtype)
         add(p + "self_attn.v_proj.weight", [KV * HD, H], two_d_dtype)
         add(p + "self_attn.o_proj.weight", [H, HEADS * HD], two_d_dtype)
+        if arch.startswith("Qwen2"):   # qwen2/qwen2.5 carry q/k/v attention biases; qwen3 and llama do not
+            for proj, rows in (("q_proj", HEADS * HD), ("k_proj", KV * HD), ("v_proj", KV * HD)):
+                add(p + f"self_attn.{proj}.bias", [rows])
         if arch.startswith("Qwen3"):   # qwen3 carries per-head q/k norms; llama does not
             add(p + "self_attn.q_norm.weight", [HD])
             add(p + "self_attn.k_norm.weight", [HD])
@@ -240,6 +243,8 @@ def main():
             same(f2.get("qwen2.attention.head_count"), HEADS, "qwen2.attention.head_count from config")
             same(f2.get("tokenizer.ggml.pre"), "qwen2", "qwen2 pretokenizes as qwen2")
             check("blk.0.attn_q.weight" in t2, "qwen2 names blk.0.attn_q.weight")
+            for b in ("q", "k", "v"):
+                check(f"blk.0.attn_{b}.bias" in t2, f"qwen2 carries its attention bias blk.0.attn_{b}.bias")
             check("blk.0.attn_q_norm.weight" not in t2,
                   "qwen2 writes no q/k norm (its checkpoint has none, and a map that invented one would show here)")
         else:

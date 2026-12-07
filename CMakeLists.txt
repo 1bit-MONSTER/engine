@@ -369,6 +369,13 @@ add_test(NAME lemonade_coverage COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/lemona
 # each caught, so the reader is red before a pack that would have loaded is called good.
 add_test(NAME ciru_ple_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_ple.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# The CIRU trunk is ggml types 45/46 (`c1_g16_k2048`/`c1_g16_k512`): a 4-bit code byte stream, one index byte per
+# 16 values, and two FP16 companion tensors (`<weight>.c1_rows`, `<weight>.c1_table`). `tools/ciru_c1.py` decodes
+# a row of it, and its self-test pins the row size against `ggml.c`'s `type_size`, the nibble order, the index
+# byte's role and the `LLAMA_C1_CENTERED` variant, so the decoder is red before a trunk that would have run is
+# called supported (engine#3853).
+add_test(NAME ciru_c1_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_c1.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
 # 2026-11-09 and 2026-11-13 with no change in this tree. Offline, reads the tree only.

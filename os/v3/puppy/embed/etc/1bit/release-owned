@@ -47,6 +47,10 @@ usr/local/sbin/1bit*
 usr/sbin/1bit-*
 bin/1bit-*
 usr/lib/1bit/*
+# engine#3868: the model list the console's picker reads (os/v3/puppy/embed/usr/share/1bit/model-picker.tsv). It is
+# generated from registry/loom-community.json at build time, so a save-layer copy would show a person models and
+# licences from an older release than the one running.
+usr/share/1bit/*
 opt/1bit-package/*
 opt/1bit/*
 usr/local/lib/nodejs/*

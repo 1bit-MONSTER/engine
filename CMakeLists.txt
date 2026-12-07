@@ -685,6 +685,10 @@ add_python_test(census_counters_self ${CMAKE_SOURCE_DIR}/tools/ci/census_counter
 add_python_test(npu_set_scheme_self ${CMAKE_SOURCE_DIR}/tools/npu_set_scheme.py --self-test)
 # OS-UPDATER item 3: the release signature tool's own arms (RFC 8032 key, tampered image/SUMS, foreign key)
 add_python_test(release_sign_self ${CMAKE_SOURCE_DIR}/tools/release_sign.py --self-test)
+# engine#3868: the picker's list is generated from the registry, never hand-edited; --check is what keeps the ESV
+# (the image's model-picker.tsv) in step with registry/loom-community.json.
+add_python_test(model_picker_tsv_self ${CMAKE_SOURCE_DIR}/tools/model_picker_tsv.py --self-test)
+add_test(NAME model_picker_tsv_check COMMAND python3 -I ${CMAKE_SOURCE_DIR}/tools/model_picker_tsv.py --check)
 # engine#3310: os/v3/puppy/stage-node.sh on a fake Node.js release (gzip, so it runs in the CI container; 77 = skip without gzip)
 add_test(NAME stage_node COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stage_node_test.sh)
 set_tests_properties(stage_node PROPERTIES SKIP_RETURN_CODE 77)
@@ -2840,6 +2844,9 @@ add_test(NAME build_static_provenance COMMAND ${CMAKE_SOURCE_DIR}/tests/build_st
 # prompt; nothing tested it. Same shape as the test above - the script is copied and its absolute paths rewritten into
 # a temp tree, so every branch (installer, desktop, TUI-then-menu, no-TUI) is reachable without root or a build.
 add_test(NAME console_chain COMMAND ${CMAKE_SOURCE_DIR}/tests/console_chain_test.sh)
+# engine#3868: the console's model picker against a fake model list and a fake free space, and the same plan checked
+# by the build's own models-plan-check.sh - size, licence, gate verdict, room, and the plan (or the refusal).
+add_test(NAME model_picker COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_picker_test.sh)
 add_test(NAME console_update COMMAND sh ${CMAKE_SOURCE_DIR}/tests/console_update_test.sh)
 # build_path_strings must see compiler output, not only ELFs: a shipped devicetable-offsets.s with 449 build-tree paths
 # passed the row that exists to stop that (engine#1487). No root, no fixture beyond two text files.

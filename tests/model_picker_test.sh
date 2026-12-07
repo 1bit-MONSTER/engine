@@ -1,0 +1,154 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# engine#3868: the console's model picker, on a CPU with a fake model list and a fake free space. No model, no
+# partition, no dialog and no network - what is measured is the arithmetic a person's choice goes through: what a
+# size reads like, what the licence says, what has passed the gate, what fits in the room left, and what the plan
+# file holds when the choice is accepted (and that nothing is written when it is not).
+#
+# The menu is a POSIX sh script; --run 4 is its non-interactive Models screen, and every path it reads is an
+# environment override, so a fake list costs nothing but a temporary directory.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+menu="$here/../os/v3/puppy/embed/usr/local/bin/1bit-console-menu"
+[ -f "$menu" ] || { echo "model_picker_test: FAIL: no $menu"; exit 1; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/1bit-model-picker.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+fails=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+check() {   # what, got, want
+    if [ "$2" = "$3" ]; then ok "$1"; else bad "$1"; printf '       got:  %s\n       want: %s\n' "$2" "$3"; fi
+}
+has() {     # what, haystack, needle
+    case $2 in *"$3"*) ok "$1" ;; *) bad "$1"; printf '       missing: %s\n' "$3" ;; esac
+}
+lacks() {
+    case $2 in *"$3"*) bad "$1"; printf '       present: %s\n' "$3" ;; *) ok "$1" ;; esac
+}
+
+# The list the picker writes at build time, with the three shapes that matter: a card that passed the gate, an
+# untested community card, and an entry whose publisher states no licence at all.
+cat > "$work/list.tsv" <<'TSV'
+# id	name	bytes	licence	link	gate
+a-big-loom	a-big-loom	21474836480	card mit / weights apache-2.0	https://example.invalid/a-big	gate-pass
+b-small-loom	b-small-loom	1073741824	card mit	-	untested
+c-nolic-loom	c-nolic-loom	52428800	not stated by the publisher	https://example.invalid/c-nolic	gate-pass
+TSV
+mkdir -p "$work/models"
+
+m() {   # run the Models screen non-interactively, with this list, this room and this plan path
+    ONEBIT_MODEL_PICKER="${picker:-$work/list.tsv}" ONEBIT_MODELS_DIR="$work/models" ONEBIT_MODEL_PLAN="$work/plan.txt" \
+        ONEBIT_PICK_AVAIL_MB="${avail:-4000}" sh "$menu" --run 4 "$@" 2>&1
+}
+
+# --- what a person reads -------------------------------------------------------------------------------------------
+out=$(m)
+has "a size reads in GB" "$out" "a-big-loom"
+case $out in *"20.0 GB"*) ok "20 GiB is written 20.0 GB, in the same unit as the plan's MB" ;; *) bad "20 GiB is written 20.0 GB" ;; esac
+case $out in *"50 MB"*) ok "50 MiB is written 50 MB" ;; *) bad "50 MiB is written 50 MB" ;; esac
+has "a licence with both terms is shown" "$out" "card mit / weights apache-2.0"
+has "an entry whose publisher states no licence says so" "$out" "not stated by the publisher"
+case $out in *"a-big-loom  "*) : ;; esac
+has "the gate's verdict travels with the row" "$out" "untested"
+has "the room left is measured against the models directory" "$out" "room: 4000 MB free on $work/models, reserving 512 MB"
+has "the Models screen still reports what it listed" "$out" "models-listed"
+
+# --- a selection that fits -----------------------------------------------------------------------------------------
+avail=4000
+m > /dev/null   # through m() without a selection first: the default must not write
+[ ! -e "$work/plan.txt" ] && ok "the default plan is not written without being chosen" || bad "the default plan is not written without being chosen"
+out=$(ONEBIT_PICK_SELECT="b-small-loom c-nolic-loom" m)
+has "a selection that fits says so" "$out" "selection: fits"
+has "the total counts the models and the ones without a passing gate" "$out" "total: 2 model(s), 1074 MB, 1 without a passing gate"
+[ ! -e "$work/plan.txt" ] && ok "reading a selection writes no plan" || bad "reading a selection writes no plan"
+
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="b-small-loom c-nolic-loom" m)
+has "a written plan says where it went" "$out" "wrote: $work/plan.txt"
+check "the plan holds one header and one line per model" "$(cat "$work/plan.txt")" \
+    "# models chosen on this machine: one line per model, name and MB separated by a TAB
+b-small-loom	1024
+c-nolic-loom	50"
+rm -f "$work/plan.txt"
+
+# --- a selection that does not fit ---------------------------------------------------------------------------------
+avail=2000
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="a-big-loom" m)
+has "a selection bigger than the room says so" "$out" "selection: does not fit"
+has "and says by how much" "$out" "does not fit: short by 18992 MB"
+[ ! -e "$work/plan.txt" ] && ok "a refused selection writes nothing" || bad "a refused selection writes nothing"
+
+avail=4000
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="a-big-loom nope-not-a-model" m)
+has "an unknown name is named as unknown" "$out" "nope-not-a-model  (not in this release's model list)"
+has "and is not counted as a model" "$out" "total: 1 model(s), 20480 MB, 0 without a passing gate"
+has "nor written into a plan" "$out" "selection: does not fit"
+[ ! -e "$work/plan.txt" ] && ok "an unknown name writes nothing" || bad "an unknown name writes nothing"
+
+# --- the default plan: gated entries only, and only what fits ------------------------------------------------------
+avail=4000
+out=$(m)
+has "the default names the gated entries that fit" "$out" "default (gated entries that fit): c-nolic-loom"
+case $out in *"default (gated entries that fit)"*b-small-loom*) bad "an untested card is not a default" ;; *) ok "an untested card is not a default" ;; esac
+avail=100
+out=$(m)
+has "when nothing gated fits, the default says so" "$out" "default (gated entries that fit): none fits in the room left"
+
+# --- no list at all ------------------------------------------------------------------------------------------------
+out=$(picker="$work/absent.tsv" m)
+has "a release with no model list says so instead of inventing one" "$out" "available in this release: no model list"
+has "and names the file it looked for" "$out" "absent.tsv is missing"
+has "and the screen still ends where it began" "$out" "models-listed"
+
+# --- the same plan, checked by the build ----------------------------------------------------------------------------
+# mkimage refuses a plan it cannot honour before it packs anything; the check lives in models-plan-check.sh, which
+# this test sources, so the row below and the refusal a build prints are the same code.
+. "$here/../os/v3/puppy/models-plan-check.sh"
+staged=$work/staged; mkdir -p "$staged/b-small-loom" "$staged/c-nolic-loom"
+: > "$staged/plain.gguf"
+plan=$work/plan2.txt
+printf 'b-small-loom\t1024\nc-nolic-loom\t50\n' > "$plan"
+check "a plan the build can honour is accepted" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "2 model(s), 1074 MB of 8192 MB"
+printf 'b-small-loom\t1024\nplain\t7\n' > "$plan"
+check "a .gguf model is matched by its name" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "2 model(s), 1031 MB of 8192 MB"
+printf 'b-small-loom\t1024\na-big-loom\t20480\n' > "$plan"
+check "a plan naming a model the build did not stage is refused by name" \
+    "$(models_plan_check "$plan" "$staged" 8192 2>&1)" \
+    "the model plan names a-big-loom, which MODELS did not carry"
+printf 'b-small-loom\t4096\nc-nolic-loom\t8192\n' > "$plan"
+check "a plan bigger than the partition is refused by bytes" \
+    "$(models_plan_check "$plan" "$staged" 8192 2>&1)" \
+    "the model plan needs 12288 MB and the data partition is 8192 MB (short by 4096 MB; raise data-mb)"
+printf 'b-small-loom\t4097\nc-nolic-loom\t4096\n' > "$plan"
+case $(models_plan_check "$plan" "$staged" 8192 2>&1) in
+    *"short by 1 MB"*) ok "a plan that overflows the partition names the shortfall" ;;
+    *) bad "a plan that overflows the partition names the shortfall" ;;
+esac
+printf 'b-small-loom\t1024\n' > "$plan"
+[ "$(models_plan_check "$plan" "$staged" 8192 2>&1)" = "1 model(s), 1024 MB of 8192 MB" ] && ok "the boundary (exactly the partition) is accepted" || bad "the boundary (exactly the partition) is accepted"
+printf '# header only\n' > "$plan"
+check "a plan naming no model is refused" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "the model plan names no model"
+printf 'b-small-loom\t\n' > "$plan"
+check "a plan line with no MB is refused" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "the model plan's line for b-small-loom carries no MB"
+rm -f "$plan"
+check "a missing plan is refused" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "MODELS_PLAN=$plan is missing or empty"
+# and the one this test's picker wrote a moment ago is one the build accepts
+printf 'b-small-loom\t1024\nc-nolic-loom\t50\n' > "$work/plan.txt"
+check "the plan the picker writes is one the build accepts" "$(models_plan_check "$work/plan.txt" "$staged" 8192 2>&1)" "2 model(s), 1074 MB of 8192 MB"
+
+if [ "$fails" = 0 ]; then echo "model_picker_test: ok"; exit 0; fi
+echo "model_picker_test: $fails FAILED"
+exit 1

@@ -39,6 +39,8 @@
 //                                                  ONEBIT_HYBRID_PREFILL; app/serve_hybrid.h, docs/hybrid.md)
 //   a .1bp (1BP v5 package)                     -> refused: 1BP was retired 29 Nov 2026 (models are
 //                                                  GGUF or Loom packages; docs/serve.md)
+//   a .strata (a Strata pack, or one part of a split one) -> refused: no route here reads Strata's container;
+//                                                  serve the same base model as GGUF (engine#3854, docs/serve.md)
 //   a .hgn / .hnpw (a halogen model file)       -> refused by name: the runtime that reads it is closed
 //                                                  and the format has no public description; the same
 //                                                  model is served as GGUF or Q4NX (docs/serve.md)
@@ -508,6 +510,25 @@ bool prism_ternary_types(const std::string& model) {
 bool halogen_file(const std::string& model) {
     const std::string ext = fs::path(model).extension().string();
     return ext == ".hgn" || ext == ".hnpw";
+}
+
+// A Strata pack (strata-engine): a container whose reader is Strata's own. Expert weights sit in Strata's S_K
+// codecs with the precision chosen per expert, and a pack's geometry (q4_lite for the Qwen4 packs) is compiled
+// into Strata's engine rather than described in the file, so no route here opens one. Two names decide without a
+// read: `.strata`, and one part of a split pack (`<pack>.strata.part-aa` -- Ling-3.2-Air-SQ-96 ships that way).
+// Any other name is decided by the magic: the first eight bytes are "STRATA\0\1" in all seven packs probed on
+// 2026-12-07, over the four publishers and the Qwen4/Inkling/Hy4/Ling families, and a split pack's header is in
+// its first part.
+bool strata_file(const std::string& model) {
+    const fs::path p(model);
+    const std::string name = p.filename().string();
+    if (p.extension() == ".strata" || name.find(".strata.part-") != std::string::npos)
+        return !fs::is_directory(model);
+    std::error_code ec;
+    if (!fs::is_regular_file(model, ec)) return false;  // unreadable, absent or a directory: the name decides
+    std::ifstream f(model, std::ios::binary);
+    char magic[8] = {};
+    return f.read(magic, 8) && std::memcmp(magic, "STRATA\0\1", 8) == 0;
 }
 
 // A 1BP package (a retired model format: its first four bytes are "1BP\0"). Not to be confused with
@@ -5455,6 +5476,16 @@ int run_serve(int argc, char** argv) {
             "that reads it is not this engine and the format has no public description, so it cannot be loaded here. "
             "Serve the same base model as GGUF (--device hrx or cpu) or as a Q4NX model directory -- model.q4nx plus "
             "npu/ -- on --device npu (docs/serve.md, docs/npu.md)");
+    }
+    if (strata_file(o.model)) {
+        // engine#3854: refused by name and by magic, before any route or flag decides. A Strata pack is a container
+        // with its own reader (the S_K codecs and the pack's compiled geometry), and the way out is the same base
+        // model as GGUF -- each of the four bases ships one -- named here rather than in the generic line below.
+        throw std::runtime_error(o.model + " is a Strata pack (strata-engine): its expert weights are in Strata's "
+            "S_K codecs under a geometry Strata's engine compiles in, and no route here reads that container, so it "
+            "cannot be loaded. Serve the same base model as GGUF (--device hrx or cpu) -- Qwen4-35B-A3B, "
+            "Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have one. The pack's -PLE-*.gguf beside it is only its "
+            "PLE table -- attach it with --ple beside that GGUF, it is not a model (docs/serve.md)");
     }
     if (o.print_backend) {
         if (fs::is_directory(o.model)) return serve_only("an NPU model directory runs in serve's own process");

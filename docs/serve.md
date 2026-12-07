@@ -67,6 +67,14 @@ so it also works on its own with any OpenAI client.
 > format has no public description, so no route here can open one. The message names the same model in the
 > forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory (`model.q4nx`
 > plus `npu/`) on `--device npu` ([npu.md](npu.md)).
+>
+> **A Strata pack (`.strata`, or one part of a split pack, `<pack>.strata.part-aa`) is refused by name, and a
+> pack under any other name by its `STRATA\0\1` magic** (engine#3854). strata-engine's packs are MIT, but a pack
+> keeps its expert weights in Strata's S_K codecs and its geometry is compiled into Strata's own engine rather
+> than described in the file, so no route here reads the container. The message names the way out: the same base
+> model as GGUF on `--device hrx` or `cpu` (Qwen4-35B-A3B, Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have
+> one). A pack's `-PLE-*.gguf` is only its PLE table -- attach it with `--ple` beside the GGUF, it is not a model.
+> Only the first part of a split pack carries the header; that is what the magic check reads.
 
 One model per process:
 

@@ -373,6 +373,51 @@ void test_rope_cache_llama3() {
                                               std::to_string(c.plain_err) + ")");
 }
 
+// engine#3931: a pack whose config.json STATES rope_scaling llama3 is fitted against that scaling, not only against
+// plain theta. The plain fit looks at the cache's first 4096 positions, where llama3 scaling barely moves a cosine, so
+// a correct Llama-3.2 pack used to fall through to "no plain theta explains the pack's cos_cache": measured on the
+// real pack (131072 x 32 cache, factor 32, low 1, high 4, original 8192, theta 5e5) plain theta gives corr 0.5911 over
+// the whole cache and 0.853 over the first 4096, while the stated scaling gives 0.9999997.
+void test_rope_cache_llama3_stated() {
+    const int64_t rows = 131072, half = 32;
+    const double theta = 500000.0, pi_ = 3.14159265358979323846;
+    const auto cache_of = [&](double fac, double lo, double hi, double orig) {
+        std::vector<float> c(size_t(rows) * size_t(half));
+        for (int64_t i = 0; i < half; ++i) {
+            double f = 1.0 / std::pow(theta, double(2 * i) / double(2 * half));
+            const double wl = 2 * pi_ / f;
+            if (fac > 0 && orig > 0) {
+                if (wl > orig / lo) f /= fac;
+                else if (wl >= orig / hi) {
+                    const double sm = (orig / wl - lo) / (hi - lo);
+                    f = (1 - sm) * f / fac + sm * f;
+                }
+            }
+            for (int64_t p = 0; p < rows; ++p) c[size_t(p) * size_t(half) + size_t(i)] = float(std::cos(double(p) * f));
+        }
+        return c;
+    };
+    const std::vector<float> l3 = cache_of(32, 1, 4, 8192);
+    const double scaled = pi::rope_cache_llama3_corr(l3, rows, half, theta, 32, 1, 4, 8192);
+    check(scaled > 0.999, "rope stated: a llama3 cache matches the scaling its config states (corr " +
+                              std::to_string(scaled) + ")");
+    double th = 0.0;
+    const double plain = pi::rope_cache_best_theta(l3, rows, half, {theta}, &th);
+    check(plain < 0.99, "rope stated: the same cache does NOT match plain theta (corr " + std::to_string(plain) + ")");
+    // A stated scaling that is not what the cache was built with must not be accepted: this is the check that keeps
+    // the new fit from turning every cache into "explained".
+    // 0.999 is the branch's own threshold: a wrong factor still correlates at ~0.998, so a 0.99 gate would call a
+    // factor-8 statement "explained" by a factor-32 cache.
+    const double wrong_fac = pi::rope_cache_llama3_corr(l3, rows, half, theta, 8, 1, 4, 8192);
+    check(wrong_fac < 0.999, "rope stated: a cache built with factor 32 does not match a stated factor 8 (corr " +
+                                 std::to_string(wrong_fac) + ")");
+    const double wrong_orig = pi::rope_cache_llama3_corr(l3, rows, half, theta, 32, 1, 4, 131072);
+    check(wrong_orig < 0.999, "rope stated: nor one stated original window 131072 (corr " + std::to_string(wrong_orig) + ")");
+    const std::vector<float> plain_cache = cache_of(0, 1, 4, 8192);
+    const double on_plain = pi::rope_cache_llama3_corr(plain_cache, rows, half, theta, 32, 1, 4, 8192);
+    check(on_plain < 0.999, "rope stated: a plain cache is not called llama3-scaled (corr " + std::to_string(on_plain) + ")");
+}
+
 // engine#2634: the 1.7 -onnx-ryzenai-npu Token .fconst -> its 1.8 form, byte for byte, on a synthetic geometry. The 1.8
 // stream is built first with every field its own bytes; the 1.7 stream is derived from it with the measured map (q first,
 // no headers, no MLP separator, each block ending with the next layer's input gain, layer 0's input gain only in the
@@ -7695,6 +7740,7 @@ int main(int argc, char** argv) {
         test_external_tile_decode();
     test_rope_cache_best_theta();
     test_rope_cache_llama3();
+    test_rope_cache_llama3_stated();
     test_fconst17_rewrite();
     test_fconst17_known_geometry();
     test_external_to_container();

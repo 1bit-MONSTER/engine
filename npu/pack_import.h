@@ -1024,6 +1024,12 @@ float graph_eps_decision(bool config_stated, float current, int nodes, bool conf
 // engine#2634: whether a cos_cache is llama3-scaled RoPE, searched over factor and original window (see the .cpp).
 struct RopeLlama3Fit { bool found = false; double factor = 0, low = 0, high = 0, orig = 0, err = 1e9, plain_err = 1e9; };
 RopeLlama3Fit rope_cache_llama3(const std::vector<float>& cache, int64_t rows, int64_t half, double theta);
+// engine#3931: how well a cos_cache matches llama3-scaled RoPE with the parameters a pack's config.json states (Pearson
+// r over the cache, the same measure the plain-theta fit uses). A stated scaling is the pack's own description of its
+// cache, so it is fitted before any warning; the plain fit only looks at the first 4096 positions, where llama3
+// scaling is invisible, which is why a correct llama3 pack used to warn that no plain theta explained it.
+double rope_cache_llama3_corr(const std::vector<float>& cache, int64_t rows, int64_t half, double theta,
+                              double factor, double low, double high, double orig);
 // engine#1503: what the graph walker RECORDED, without exposing its model type. A three-input MatMulNBits (no qzeros,
 // weights spelled `<proj>.MatMul.weight_Q4`) used to be dropped entirely, which is why Qwen3-VL-4B imported one tensor.
 // Returns the matmul count; `without_zeros` counts those that carry no qzeros tensor (the implicit-zero-point case), and

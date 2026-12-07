@@ -203,11 +203,11 @@ check $? "a release line carrying init=, module.sig_enforce=0 and rd.break: drop
 
 # mkimage.sh's headless= line, key for key: every one of them is known, so a release line carrying ONLY them loses
 # nothing - the helper may still say it kept the release's value for a key both lines name, which is not a loss
-# mkimage.sh's headless= line, key for key: every one of them is known, so a release line carrying ONLY them loses
-# nothing - the helper may still say it kept the release's value for a key both lines name, which is not a loss
 r=0
 sp 'pmedia=usbhd ttm.pages_limit=31457280 ttm.page_pool_size=31457280 amdgpu.cwsr_enable=0 log_buf_len=32M scsi_mod.scan=sync printk.always_kmsg_dump=1 nvme.quirks=1e49:1081:dmapool_align_512 pfix=copy,nox console=ttyS0,115200 console=tty0' "$run_line" || r=1
-[ -s "$t/sp.err" ] && grep -q "dropped so they never reach\|does not know and so does not carry\|not carried into\|pfix takes" "$t/sp.err" && r=1
+if [ -s "$t/sp.err" ]; then
+    grep -q "dropped so they never reach\|does not know and so does not carry\|not carried into\|pfix takes" "$t/sp.err" && r=1
+fi
 for k in pmedia=usbhd ttm.pages_limit=31457280 ttm.page_pool_size=31457280 amdgpu.cwsr_enable=0 log_buf_len=32M scsi_mod.scan=sync printk.always_kmsg_dump=1 'nvme.quirks=1e49:1081:dmapool_align_512'; do
     grep -q "$k" "$t/sp.out" || r=1
 done

@@ -32,6 +32,8 @@
 // Shapes that cannot be read as ids are ignored rather than fatal: this is the container's own
 // config.json, written by our importer, and a serve that refuses to load over one malformed entry
 // is worse than one that stops on the ids it could read.  A missing key yields an empty list.
+//
+// `token_id_scalar` below is the other half of the same reading: the string a template renders for one id.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -54,6 +56,23 @@ inline std::vector<int> eos_token_ids(const nlohmann::json& cfg) {
             if (v.is_number_integer()) ids.push_back(v.get<int>());
     }
     return ids;
+}
+
+/// config.json's `key` as one id, or -1 when it is absent, null, or a LIST.
+///
+/// `json::value(key, -1)` throws `type_error.302 type must be number, but is array` on the list form, which is the
+/// form our own importer writes (`npu/pack_import.cpp`: `c["eos_token_id"] = p.dims.eos`, a vector, so even one id
+/// becomes `[151645]`); on an imported container that killed `1bit serve` at load (engine#3937).
+///
+/// A list answers -1 on purpose, which hands the decision to the caller's tokenizer_config.json fallback: that names
+/// the token the template must render. Llama-3.2 lists [128001, 128008, 128009] and renders <|eot_id|>, its LAST
+/// element, so answering the first one would be a wrong prompt. Where stopping is wanted instead of rendering, the
+/// caller takes the whole list (`eos_token_ids` above).
+inline int token_id_scalar(const nlohmann::json& cfg, const char* key) {
+    if (!key || !cfg.is_object()) return -1;
+    const auto it = cfg.find(key);
+    if (it == cfg.end() || !it->is_number_integer()) return -1;
+    return it->get<int>();
 }
 
 /// tokenizer_config.json's `eos_token` as text: a plain string, or the AddedToken object form

@@ -64,10 +64,20 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Cogito-v2-llama-109B-MoE-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Cogito-v2-llama-109B-MoE-GGUF": {
    "arch": "llama4",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "DeepSeek-Qwen3-8B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "DeepSeek-Qwen3-8B-GGUF": {
    "arch": "qwen3",
@@ -119,15 +129,15 @@
    "recipe": "ds4",
    "status": "supported"
   },
+  "Devstral-Small-2507-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Devstral-Small-2507-GGUF": {
    "arch": "llama",
    "recipe": "llamacpp",
    "status": "supported"
-  },
-  "Fibo-2.0-Edit-Turbo-INT8": {
-   "arch": "",
-   "recipe": "thenoise",
-   "status": "non-text"
   },
   "Flint-GGUF": {
    "arch": "flint",
@@ -159,10 +169,20 @@
    "recipe": "thenoise",
    "status": "non-text"
   },
+  "GLM-4.5-Air-UD-Q4K-XL-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "GLM-4.5-Air-UD-Q4K-XL-GGUF": {
    "arch": "glm4moe",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "GLM-4.7-Flash-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "GLM-4.7-Flash-FP16-vLLM": {
    "arch": "",
@@ -183,6 +203,11 @@
    "arch": "glm5-next",
    "recipe": "ds4",
    "status": "supported"
+  },
+  "Gemma-3-4b-it-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Gemma-3-4b-it-GGUF": {
    "arch": "gemma3",
@@ -259,11 +284,6 @@
    "recipe": "thenoise",
    "status": "non-text"
   },
-  "H3-Video-Turbo-INT8": {
-   "arch": "",
-   "recipe": "thenoise",
-   "status": "non-text"
-  },
   "HY-MT1.5-1.8B-NPU": {
    "arch": "",
    "recipe": "ryzenai-llm",
@@ -309,6 +329,11 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "Inkling-2-Mini-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Inkling-2-Mini-GGUF": {
    "arch": "inkling2_loop",
    "recipe": "llamacpp",
@@ -344,25 +369,50 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "K2-Horizon-0.9B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "K2-Horizon-0.9B-GGUF": {
    "arch": "k2-horizon",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "K2-Horizon-3.7B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "K2-Horizon-3.7B-GGUF": {
    "arch": "k2-horizon",
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "K2-Horizon-32B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "K2-Horizon-32B-GGUF": {
    "arch": "k2-horizon",
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "K2-Horizon-7B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "K2-Horizon-7B-GGUF": {
    "arch": "k2-horizon",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "K2-Horizon-MoVA-36B-A4B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "K2-Horizon-MoVA-36B-A4B-GGUF": {
    "arch": "k2-horizon",
@@ -372,6 +422,11 @@
   "Krea-2-Turbo": {
    "arch": "",
    "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "LFM2-1.2B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
    "status": "non-text"
   },
   "LFM2-1.2B-GGUF": {
@@ -384,10 +439,20 @@
    "recipe": "llamacpp-hrx",
    "status": "supported"
   },
+  "LFM2-24B-A2B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "LFM2-24B-A2B-GGUF": {
    "arch": "lfm2moe",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "LFM2-8B-A1B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "LFM2-8B-A1B-GGUF": {
    "arch": "lfm2moe",
@@ -419,6 +484,11 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "LFM2.5-8B-A1B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "LFM2.5-Encoder-350M-Prompt-Router-ONNX": {
    "arch": "",
    "recipe": "onnxruntime",
@@ -438,6 +508,11 @@
    "arch": "lfm3",
    "recipe": "loom",
    "status": "supported"
+  },
+  "LFM3-VL-2B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "LFM3-VL-2B-GGUF": {
    "arch": "lfm3",
@@ -529,6 +604,11 @@
    "recipe": "ryzenai-llm",
    "status": "non-text"
   },
+  "Llama-4-Scout-17B-16E-Instruct-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Llama-4-Scout-17B-16E-Instruct-GGUF": {
    "arch": "llama4",
    "recipe": "llamacpp",
@@ -579,15 +659,30 @@
    "recipe": "ryzenai-llm",
    "status": "non-text"
   },
+  "MiniCPM-V-4-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "MiniCPM-V-4-GGUF": {
    "arch": "llama",
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "MiniCPM-V-4.5-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "MiniCPM-V-4.5-GGUF": {
    "arch": "qwen3",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "MiniCPM-V-4.6-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "MiniCPM-V-4.6-GGUF": {
    "arch": "qwen35",
@@ -634,15 +729,30 @@
    "recipe": "llamacpp-hrx",
    "status": "supported"
   },
+  "MiniCPM4-8B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "MiniCPM4-8B-GGUF": {
    "arch": "minicpm",
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "MiniCPM4.1-8B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "MiniCPM4.1-8B-GGUF": {
    "arch": "minicpm",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "MiniCPM5-1B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "MiniCPM5-1B-GGUF": {
    "arch": "llama",
@@ -714,6 +824,11 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF": {
    "arch": "nemotron_h_moe",
    "recipe": "llamacpp",
@@ -723,6 +838,11 @@
    "arch": "llama",
    "recipe": "loom",
    "status": "supported"
+  },
+  "Nemotron-3-Nano-30B-A3B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Nemotron-3-Nano-30B-A3B-GGUF": {
    "arch": "nemotron_h_moe",
@@ -802,6 +922,11 @@
   "Phishing-Email-Detection-ONNX": {
    "arch": "",
    "recipe": "onnxruntime",
+   "status": "non-text"
+  },
+  "Playable1-1bit": {
+   "arch": "",
+   "recipe": "onebit",
    "status": "non-text"
   },
   "Playable1-GGUF": {
@@ -884,15 +1009,30 @@
    "recipe": "ryzenai-llm",
    "status": "non-text"
   },
+  "Qwen2.5-Coder-1.5B-Instruct-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen2.5-Coder-1.5B-Instruct-NPU": {
    "arch": "",
    "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen2.5-Coder-32B-Instruct-1bit": {
+   "arch": "",
+   "recipe": "onebit",
    "status": "non-text"
   },
   "Qwen2.5-Coder-32B-Instruct-GGUF": {
    "arch": "qwen2",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "Qwen2.5-Coder-7B-Instruct-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Qwen2.5-Coder-7B-Instruct-NPU": {
    "arch": "",
@@ -909,6 +1049,11 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen2.5-VL-3B-Instruct-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen2.5-VL-3B-Instruct-GGUF": {
    "arch": "qwen2vl",
    "recipe": "llamacpp",
@@ -924,6 +1069,11 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "Qwen3-0.6B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen3-0.6B-GGUF": {
    "arch": "qwen3",
    "recipe": "llamacpp",
@@ -938,6 +1088,16 @@
    "arch": "qwen3",
    "recipe": "loom",
    "status": "supported"
+  },
+  "Qwen3-0.6B-NPU-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Qwen3-1.7B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Qwen3-1.7B-GGUF": {
    "arch": "qwen3",
@@ -957,6 +1117,11 @@
   "Qwen3-1.7B-NPU": {
    "arch": "",
    "recipe": "ryzenai-llm",
+   "status": "non-text"
+  },
+  "Qwen3-1.7B-NPU-1bit": {
+   "arch": "",
+   "recipe": "onebit",
    "status": "non-text"
   },
   "Qwen3-14B-GGUF": {
@@ -989,6 +1154,11 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "Qwen3-4B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen3-4B-GGUF": {
    "arch": "qwen3",
    "recipe": "llamacpp",
@@ -998,6 +1168,11 @@
    "arch": "qwen3",
    "recipe": "llamacpp-hrx",
    "status": "supported"
+  },
+  "Qwen3-4B-Instruct-2507-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Qwen3-4B-Instruct-2507-GGUF": {
    "arch": "qwen3",
@@ -1029,6 +1204,16 @@
    "recipe": "ryzenai-llm",
    "status": "non-text"
   },
+  "Qwen3-4B-NPU-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Qwen3-8B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen3-8B-GGUF": {
    "arch": "qwen3",
    "recipe": "llamacpp",
@@ -1044,6 +1229,11 @@
    "recipe": "ryzenai-llm",
    "status": "non-text"
   },
+  "Qwen3-Coder-30B-A3B-Instruct-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen3-Coder-30B-A3B-Instruct-GGUF": {
    "arch": "qwen3moe",
    "recipe": "llamacpp",
@@ -1054,10 +1244,20 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "Qwen3-Coder-Next-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen3-Coder-Next-GGUF": {
    "arch": "qwen3next",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "Qwen3-Embedding-0.6B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Qwen3-Embedding-0.6B-GGUF": {
    "arch": "qwen3",
@@ -1074,10 +1274,20 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen3-Next-80B-A3B-Instruct-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen3-Next-80B-A3B-Instruct-GGUF": {
    "arch": "qwen3next",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "Qwen3-Reranker-0.6B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Qwen3-VL-4B-Instruct-GGUF": {
    "arch": "qwen3vl",
@@ -1124,6 +1334,11 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "Qwen3.5-122B-A10B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen3.5-122B-A10B-GGUF": {
    "arch": "qwen35moe",
    "recipe": "llamacpp",
@@ -1133,6 +1348,11 @@
    "arch": "qwen35moe",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "Qwen3.5-27B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Qwen3.5-27B-GGUF": {
    "arch": "qwen35",
@@ -1173,6 +1393,11 @@
    "arch": "qwen35moe",
    "recipe": "loom",
    "status": "supported"
+  },
+  "Qwen3.5-4B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "Qwen3.5-4B-FP16-vLLM": {
    "arch": "",
@@ -1279,9 +1504,19 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen3.6-35B-A3B-NPU-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Qwen3.6-35B-A3B-ROCmFP4-MTP": {
    "arch": "",
    "recipe": "rocmfpx",
+   "status": "non-text"
+  },
+  "Qwen3.8-27B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
    "status": "non-text"
   },
   "Qwen3.8-27B-GGUF": {
@@ -1454,11 +1689,6 @@
    "recipe": "sd-cpp",
    "status": "non-text"
   },
-  "Wan2.2-I2V-A14B-Turbo-INT8": {
-   "arch": "",
-   "recipe": "thenoise",
-   "status": "non-text"
-  },
   "Wan2.2-T2V-A14B-TheNoise": {
    "arch": "",
    "recipe": "thenoise",
@@ -1519,10 +1749,30 @@
    "recipe": "thenoise",
    "status": "non-text"
   },
+  "ZAYA1-8B-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "ZAYA1-8B-PM-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "bge-reranker-v2-m3-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "bge-reranker-v2-m3-GGUF": {
    "arch": "bert",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "flint-40b-a2.5b": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "gemma-3-1b-it-Loom": {
    "arch": "gemma3",
@@ -1569,6 +1819,11 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "gpt-oss-120b-mxfp4-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "gpt-oss-20b-GGUF": {
    "arch": "gpt-oss",
    "recipe": "llamacpp",
@@ -1584,15 +1839,30 @@
    "recipe": "ryzenai-llm",
    "status": "non-text"
   },
+  "gpt-oss-20b-mxfp4-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "gpt-oss-20b-mxfp4-GGUF": {
    "arch": "gpt-oss",
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "granite-4.0-h-tiny-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "granite-4.0-h-tiny-GGUF": {
    "arch": "granitehybrid",
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "jina-reranker-v1-tiny-en-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
   },
   "jina-reranker-v1-tiny-en-GGUF": {
    "arch": "jina-bert-v2",
@@ -1609,11 +1879,16 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "nomic-embed-text-v2-moe-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "nomic-embed-text-v2-moe-GGUF": {
    "arch": "nomic-bert-moe",
    "recipe": "llamacpp",
    "status": "supported"
   }
  },
- "pin": "83a0f8c1222941635b2d77c96c3ff7a6b1e31ef1"
+ "pin": "de978b09fad964d13b6b4e4091a71611c77e16e5"
 }

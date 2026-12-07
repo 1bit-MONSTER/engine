@@ -60,6 +60,13 @@
 #include <vector>
 #include "tmp_root.h"   // engine#2029: scratch goes on disk, not in tmpfs
 
+// The crafted ONNX writer and the fp32 pack are shared with tests/oga_pack_test.cpp, which serves the same
+// pack through `1bit serve -m <pack>` (engine#3860), so they live in one header.
+#include "oga_pack_fixture.h"
+
+namespace pb = packfix::pb;
+using packfix::put_file;
+
 namespace {
 
 using json = nlohmann::json;
@@ -102,118 +109,7 @@ void test_bounds() {
 // ── crafted model.onnx files the importer must refuse ───────────────────────
 // The lengths this reader takes come from the file's own metadata, so the only way to prove the wiring is a
 // file that overstates what it carries. Same pattern as moe_gguf_index_test: build the bytes at run time.
-namespace pb {
-void varint(std::string& o, uint64_t v) {
-    while (v >= 0x80) {
-        o.push_back(char((v & 0x7F) | 0x80));
-        v >>= 7;
-    }
-    o.push_back(char(v));
-}
-void tag(std::string& o, int field, int wire) { varint(o, (uint64_t(field) << 3) | uint64_t(wire)); }
-void ints(std::string& o, int field, int64_t v) {
-    tag(o, field, 0);
-    varint(o, uint64_t(v));
-}
-void str(std::string& o, int field, const std::string& v) {
-    tag(o, field, 2);
-    varint(o, v.size());
-    o += v;
-}
-std::string kv(const std::string& k, const std::string& v) {
-    std::string o;
-    str(o, 1, k);
-    str(o, 2, v);
-    return o;
-}
-// a tensor whose values live in an external file, optionally with dims that overstate it
-std::string tensor(const std::string& name, const std::vector<int64_t>& dims, const std::string& location,
-                   uint64_t offset, uint64_t length, int64_t type = 1) {
-    std::string t;
-    for (auto d : dims) ints(t, 1, d);                 // dims
-    ints(t, 2, type);   // data_type: FLOAT unless the caller says otherwise (a quantised table is UINT8)
-    str(t, 8, name);
-    for (const auto& [k, v] : {std::pair<std::string, std::string>{"location", location},
-                               {"offset", std::to_string(offset)}, {"length", std::to_string(length)}}) {
-        tag(t, 13, 2);
-        const auto e = kv(k, v);
-        varint(t, e.size());
-        t += e;
-    }
-    ints(t, 14, 1);                                    // data_location = EXTERNAL
-    return t;
-}
-// An initializer with a name and nothing else: the `*.qweight.empty` placeholders a 1.9 external-data pack puts in
-// the node's input slot while the bytes live in a `*.qweight.packed` sibling (engine#1503).
-std::string placeholder(const std::string& name) {
-    std::string t;
-    ints(t, 2, 1);      // data_type FLOAT
-    str(t, 8, name);
-    return t;
-}
-std::string matmulnbits(const std::string& name, const std::vector<std::string>& ins, int64_t K, int64_t N,
-                        int64_t bits, int64_t block, const std::string& op = "MatMulNBits") {
-    std::string n;
-    for (const auto& i : ins) str(n, 1, i);
-    str(n, 4, op);
-    for (const auto& [k, v] : {std::pair<std::string, int64_t>{"K", K}, {"N", N}, {"bits", bits},
-                               {"block_size", block}}) {
-        std::string a;
-        str(a, 1, k);
-        ints(a, 3, v);
-        tag(n, 5, 2);
-        varint(n, a.size());
-        n += a;
-    }
-    return n;
-}
-std::string if_node(const std::string& name, const std::string& in, const std::string& out,
-                     const std::string& branch, const std::string& graph) {
-    std::string n;
-    str(n, 1, in);
-    str(n, 2, out);
-    str(n, 4, "If");
-    std::string a;
-    str(a, 1, branch);
-    tag(a, 6, 2);                                      // AttributeProto.graph = the branch GraphProto
-    varint(a, graph.size());
-    a += graph;
-    tag(n, 5, 2);
-    varint(n, a.size());
-    n += a;
-    return n;
-}
-// A bare GraphProto -- what an `If` branch attribute carries (ModelProto wraps one, a branch is one).
-std::string graph(const std::vector<std::string>& tensors, const std::vector<std::string>& nodes) {
-    std::string g;
-    for (const auto& n : nodes) {
-        tag(g, 1, 2);
-        varint(g, n.size());
-        g += n;
-    }
-    str(g, 2, "crafted");
-    for (const auto& t : tensors) {
-        tag(g, 5, 2);
-        varint(g, t.size());
-        g += t;
-    }
-    return g;
-}
-std::string model(const std::vector<std::string>& tensors, const std::vector<std::string>& nodes) {
-    const std::string g = graph(tensors, nodes);
-    std::string m;
-    ints(m, 1, 8);                                     // ir_version
-    tag(m, 7, 2);                                      // graph
-    varint(m, g.size());
-    m += g;
-    return m;
-}
-}  // namespace pb
 
-void put_file(const std::string& path, const std::string& bytes) {
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    f.write(bytes.data(), std::streamsize(bytes.size()));
-}
 
 // A model.q4nx tensor table, as npu/model.cpp reads it (8-byte header length, JSON, then data).
 json container_table(const std::string& path) {
@@ -3875,9 +3771,15 @@ void test_q4_1f() {
 // must equal the pack's, and every code must stay at its q4_1 index. The control is the issue's own
 // number: the 5,120-byte bf16 form loses these groups, which is why the fp32 form exists.
 void test_import_fp32_params(const std::string& root) {
-    const fs::path dir = fs::path(root) / "fp32-params";
-    fs::remove_all(dir);
-    fs::create_directories(dir / "cache");
+    const packfix::Fp32Pack pack = packfix::write_fp32_pack(root);
+    const fs::path dir = pack.dir;
+    // The sources the container is checked against below, written by the same builder that wrote the pack.
+    const std::vector<pi::TileW>& q_proj0 = pack.q_proj0;
+    const std::vector<pi::TileW>& down0 = pack.down0;
+    const std::vector<uint8_t>& qw = pack.qw;
+    const std::vector<float>& scales = pack.scales;
+    const std::vector<uint8_t>& qz = pack.qz;
+    const int block = pack.block;
     const int H = 896, L = 3, heads = 14, kv_heads = 2, hd = 64, inter = 256, V = 64;
     const int n_kv = (kv_heads * hd) / 64, n_q = (heads * hd) / 64;
     const int64_t tile = pi::attn_tile_bytes(H);              // 34,816 B, the 64-row tile
@@ -3889,112 +3791,6 @@ void test_import_fp32_params(const std::string& root) {
     const int64_t stride = mlp_off + gu_units * gu_unit + 64 + down_units * down_group;
     check(second == 1115968, "fp32 import: the crafted .fconst has the 0.5B pack's second header (" +
                                  std::to_string(second) + ")");
-
-    // Scales are bf16-storable f32 values and codes/zero points are in 0..7, so no tile byte pair
-    // can look like the 86 35 + ten-zero epsilon header: the locator must see exactly the headers
-    // this test writes, nothing else.
-    auto scale_of = [](int i) {
-        static const float v[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f};
-        return v[i & 7];
-    };
-    auto make_tile = [&](int rows, int k, int seed) {
-        pi::TileW t;
-        t.k = k;
-        t.rows = rows;
-        t.code.assign(size_t(rows) * size_t(k), 0);
-        t.scale.assign(size_t(rows) * size_t(k / 128), 0.0f);
-        t.zp.assign(size_t(rows) * size_t(k / 128), 0);
-        t.bias.assign(rows, 0);
-        for (int r = 0; r < rows; ++r) {
-            for (int c = 0; c < k; ++c) t.code[size_t(r) * k + c] = uint8_t((r * 3 + c * 5 + seed) % 8);
-            for (int b = 0; b < k / 128; ++b) {
-                t.scale[size_t(r) * (k / 128) + b] = scale_of(r + b + seed);
-                t.zp[size_t(r) * (k / 128) + b] = uint8_t((r + b + seed) % 8);
-            }
-        }
-        return pi::encode_tile(t);
-    };
-    std::string fc(size_t(int64_t(L) * stride + 64 + H * 2), '\0');
-    auto put16 = [&](int64_t off, uint16_t v) {
-        fc[size_t(off)] = char(v & 0xFF);
-        fc[size_t(off) + 1] = char(v >> 8);
-    };
-    auto put_bytes = [&](int64_t off, const std::vector<uint8_t>& b) {
-        std::memcpy(&fc[size_t(off)], b.data(), b.size());
-    };
-    std::vector<pi::TileW> q_proj0, down0;
-    for (int l = 0; l < L; ++l) {
-        const int64_t base = int64_t(l) * stride;
-        put16(base, 0x3586);
-        put16(base + second, 0x3586);
-        for (int i = 0; i < H; ++i) {
-            put16(base + 64 + 2 * i, pi::bf16_bits_of(float(i + 1)));
-            put16(base + second + 64 + 2 * i, pi::bf16_bits_of(float(i + 1)));
-        }
-        // k, q, v, o share the one payload at K = hidden on a 2-header block
-        for (int i = 0; i < 2 * n_kv + 2 * n_q; ++i) {
-            const std::vector<uint8_t> b = make_tile(64, H, 40 + i);
-            put_bytes(base + attn_off + int64_t(i) * tile, b);
-            if (l == 0 && i >= n_kv && i < n_kv + n_q) q_proj0.push_back(pi::decode_tile(b.data(), H));
-        }
-        for (int u = 0; u < int(gu_units); ++u)
-            put_bytes(base + mlp_off + int64_t(u) * gu_unit, make_tile(128, H, 200 + u));
-        for (int u = 0; u < int(down_units); ++u) {
-            const std::vector<uint8_t> b = make_tile(64, inter, 300 + u);
-            put_bytes(base + mlp_off + gu_units * gu_unit + 64 + int64_t(u) * down_group, b);
-            if (l == 0) down0.push_back(pi::decode_tile(b.data(), inter));
-        }
-    }
-    const int64_t tail = int64_t(L) * stride;
-    put16(tail, 0x3586);
-    for (int i = 0; i < H; ++i) put16(tail + 64 + 2 * i, pi::bf16_bits_of(float(i + 1)));
-    put_file((dir / "dd_metastate_Llm_Token_Token_crafted.fconst").string(), fc);
-
-    // The head the importer reads from model.onnx: MatMulNBits, block 128, f32 scales (the other
-    // half of what the container has to keep; these are deliberately not bf16-representable).
-    const int block = 128, kblocks = H / block;
-    std::vector<uint8_t> qw(size_t(V) * size_t(kblocks) * size_t(block / 2), 0);
-    std::vector<float> scales(size_t(V) * size_t(kblocks), 0.0f);
-    std::vector<uint8_t> qz(size_t(V) * size_t((kblocks + 1) / 2), 0);
-    for (int n = 0; n < V; ++n)
-        for (int b = 0; b < kblocks; ++b) {
-            scales[size_t(n) * kblocks + b] = 0.017f * float(b + 1) + 0.0003f * float(n);
-            const uint8_t z = uint8_t((n + 2 * b) % 8);
-            qz[size_t(n) * ((kblocks + 1) / 2) + b / 2] |= uint8_t((b & 1) ? (z << 4) : (z & 0x0F));
-            for (int i = 0; i < block / 2; ++i) {
-                const int k = b * block + 2 * i;
-                const uint8_t lo = uint8_t((n * 3 + k * 5 + 1) % 8);
-                const uint8_t hi = uint8_t((n * 5 + k * 3 + 2) % 8);
-                qw[(size_t(n) * kblocks + b) * (block / 2) + i] = uint8_t(lo | (hi << 4));
-            }
-        }
-    std::string data;
-    auto append = [&](const void* p, size_t n) {
-        data.append(static_cast<const char*>(p), n);
-        return int64_t(data.size() - n);
-    };
-    std::vector<float> embed(size_t(V) * size_t(H));
-    for (size_t i = 0; i < embed.size(); ++i) embed[i] = 0.01f * float(i % 97) - 0.5f;
-    const int64_t embed_off = append(embed.data(), embed.size() * sizeof(float));
-    const int64_t qw_off = append(qw.data(), qw.size());
-    const int64_t sc_off = append(scales.data(), scales.size() * sizeof(float));
-    const int64_t qz_off = append(qz.data(), qz.size());
-    put_file((dir / "model.onnx.data").string(), data);
-    put_file((dir / "config.json").string(),
-             R"({"model_type":"qwen2","hidden_size":896,"intermediate_size":256,"num_hidden_layers":3,)"
-             R"("num_attention_heads":14,"num_key_value_heads":2,"head_dim":64,"vocab_size":64,)"
-             R"("rope_theta":10000.0,"tie_word_embeddings":false,"rms_norm_eps":1e-06})");
-    put_file((dir / "model.onnx").string(),
-             pb::model({pb::tensor("model.embed_tokens.weight", {V, H}, "model.onnx.data",
-                                   uint64_t(embed_off), uint64_t(V) * H * 4),
-                        pb::tensor("lm_head_qweight", {}, "model.onnx.data", uint64_t(qw_off),
-                                   uint64_t(qw.size())),
-                        pb::tensor("lm_head_scales", {}, "model.onnx.data", uint64_t(sc_off),
-                                   uint64_t(scales.size()) * 4),
-                        pb::tensor("lm_head_zeros", {}, "model.onnx.data", uint64_t(qz_off),
-                                   uint64_t(qz.size()))},
-                       {pb::matmulnbits("lm_head", {"x", "lm_head_qweight", "lm_head_scales", "lm_head_zeros"},
-                                        H, V, 4, block)}));
 
     const std::string out = (::onebit::test::tmp_root() /
                              ("oga_pack_import_fp32." + std::to_string(::getpid()))).string();

@@ -119,6 +119,26 @@ std::vector<Q4nxCacheCandidate> q4nx_cache_candidates(const std::string& root, c
             for (auto& g : head_image_groups(it->path())) all.push_back({g.path, g.bytes, g.mtime, std::move(g.files)});
             continue;
         }
+        if (it->path().filename() == kQ4nxOgaPacksDir) {
+            // engine#3860: one entry per imported pack container, not one for the directory. Each is a whole model
+            // (several GB for a 7B pack), so as one entry the sweep would keep every pack or remove all of them. A
+            // half-written `<hash>.tmp.<pid>` is a directory here too, so an abandoned import is still evictable --
+            // and it is inside the age window while the import that owns it is running.
+            std::error_code iec;
+            for (auto c = fs::directory_iterator(it->path(), fs::directory_options::skip_permission_denied, iec);
+                 !iec && c != fs::directory_iterator(); c.increment(iec)) {
+                std::error_code cec;
+                if (!c->is_directory(cec)) continue;
+                Ent p;
+                p.path = c->path().string();
+                if (!keep.empty() && (p.path == keep || c->path().filename() == fs::path(keep).filename())) continue;
+                p.mtime = fs::last_write_time(c->path(), cec);
+                if (cec) continue;
+                p.bytes = q4nx_dir_bytes(p.path);
+                all.push_back(std::move(p));
+            }
+            continue;
+        }
         e.bytes = q4nx_dir_bytes(e.path);
         if (!keep.empty() && (e.path == keep || fs::path(e.path).filename() == fs::path(keep).filename())) continue;
         e.mtime = fs::last_write_time(it->path(), tec);

@@ -3121,6 +3121,24 @@ add_test(NAME npu_private_route COMMAND npu_private_route_test)
 # so it belongs to a build without the device lane too (docs/npu.md, "OGA packs").
 target_link_libraries(onebit PRIVATE onebit_npu)
 target_compile_definitions(onebit PRIVATE ONEBIT_NPU_HOST)
+# engine#3860: `serve -m <pack dir>` imports a Ryzen AI OGA pack once and serves the container, so serve
+# needs the importer in the same binary (app/oga_pack.cpp).  Host-only, like npu-pack: it reads a pack
+# and writes a container, and runs no kernel.
+target_sources(onebit PRIVATE app/oga_pack.cpp)
+add_executable(oga_pack_test tests/oga_pack_test.cpp app/oga_pack.cpp)
+target_link_libraries(oga_pack_test PRIVATE onebit_npu)
+target_include_directories(oga_pack_test PRIVATE app)
+target_compile_definitions(oga_pack_test PRIVATE ONEBIT_NPU_HOST)
+add_test(NAME oga_pack COMMAND oga_pack_test)
+# ci.yml builds a fixed target list, and a test whose binary was never built reports "Not Run" instead of
+# running (tools/ci/ci_targets_check.py fails on exactly that). Making the test a dependency of `onebit`
+# keeps this row in the configuration CI creates without a workflow edit; the same route
+# `add_dependencies(onebit onebit_npu_forward_syntax)` above takes.
+add_dependencies(onebit oga_pack_test)
+# The wiring, not the header: `1bit serve -m <pack>` twice against a scratch cache. Needs only the built
+# binary, so it runs in CI (where onebit has no NPU lane) and asserts the import/reuse lines and the cache.
+add_test(NAME oga_pack_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/oga_pack_serve_test.sh
+         $<TARGET_FILE:onebit> $<TARGET_FILE:oga_pack_test>)
 endif()  # ONEBIT_NPU_HOST
 
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither

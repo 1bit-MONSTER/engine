@@ -1529,6 +1529,16 @@ void apply_shared_kv(std::vector<std::string>& argv, std::vector<std::string>& e
 
 std::string auto_gguf_device(const Options& o);
 
+// engine#3958: one wording for a GGUF asked for the NPU, used by the NPU build's guard and by the
+// llama.cpp argv builder that a build without -DONEBIT_NPU falls through to. The row asserts this text in
+// both builds, so the refusal cannot differ by configuration.
+static std::string npu_gguf_refusal(const std::string& model) {
+    return std::string("GGUF has no NPU converter: ") + model + " is a GGUF, and --device npu serves Q4NX packs.\n"
+           "    Run `1bit models list --device npu` to see the NPU entries this image can serve, or pass\n"
+           "    --device hrx to run the GGUF on the GPU (docs/npu.md says what the NPU path takes).\n"
+           "    A development checkout with tools/gguf_to_q4nx.py can repack it with ONEBIT_GGUF_NPU_REPACK=1.";
+}
+
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
     Launch l;
     l.device = device;
@@ -1693,6 +1703,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         }
     } else {
         refuse_removed_device(device);
+        if (device == "npu") throw std::runtime_error(npu_gguf_refusal(o.model));
         throw std::runtime_error("--device " + device + " cannot run a .gguf (hrx or cpu)");
     }
     if (o.parallel == 1) {
@@ -5444,6 +5455,13 @@ int run_serve(int argc, char** argv) {
     }
 #ifdef ONEBIT_NPU
     if (fs::path(o.model).extension() == ".gguf" && o.device == "npu") {
+        // engine#3958: a release ships no GGUF->Q4NX converter, so this pairing could only end in a repack
+        // failure, a retry storm and a driver hint that is not the problem. Refuse before ANY pack below --
+        // the fused-lane and dx paths pack first and would print "repacking ..." before the refusal otherwise.
+        // The development path (a checkout with tools/gguf_to_q4nx.py) stays available behind an explicit opt-in.
+        if (!std::getenv("ONEBIT_GGUF_NPU_REPACK")) {
+            throw std::runtime_error(npu_gguf_refusal(o.model));
+        }
         // Fused-lane first (opt-in via ONEBIT_NPU_LANE_DIR): pack the GGUF in the
         // lane's Q4NX layout and serve it through the fast lane (one launch per
         // layer, npu/lane.cpp) instead of the per-op forward (~100+ launches per

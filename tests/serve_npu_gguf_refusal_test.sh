@@ -1,0 +1,61 @@
+#!/bin/bash
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+#
+#
+# engine#3958: `1bit serve --device npu` on a GGUF entry must refuse by name, at once, with no repack attempt
+# and no driver hint. Uses the built binary when there is one (CI and a release checkout); otherwise checks the
+# guard is in the source, so the test still fails if somebody deletes it.
+set -u
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+bin=${ONEBIT_BIN:-}
+for c in "$here/../build/1bit" "$here/../build/bin/1bit" "$(command -v 1bit 2>/dev/null)"; do
+    [ -n "$bin" ] && break
+    [ -x "$c" ] && bin=$c
+done
+fails=0
+check() { # what got want
+    if [ "$2" = "$3" ]; then printf 'ok      %s\n' "$1"; else printf 'FAIL    %s: got %s, want %s\n' "$1" "$2" "$3"; fails=$((fails+1)); fi
+}
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+head -c 4096 /dev/zero > "$work/model.gguf"
+
+if [ -z "$bin" ]; then
+    echo "skip    no built 1bit binary; checking the guard in the source"
+    check "the refusal is in serve.cpp" \
+          "$(grep -c 'GGUF has no NPU converter' "$here/../app/serve.cpp")" 1
+    check "the development path is behind the opt-in" \
+          "$(grep -c 'ONEBIT_GGUF_NPU_REPACK' "$here/../app/serve.cpp")" 2
+    [ "$fails" = 0 ] && { echo "all checks passed"; exit 0; }
+    echo "$fails failed"; exit 1
+fi
+
+start=$(date +%s%N)
+out=$("$bin" serve -m "$work/model.gguf" --device npu --port 0 2>&1)
+rc=$?
+ms=$(( ( $(date +%s%N) - start ) / 1000000 ))
+
+check "the load is refused"   "$rc" 1
+check "the refusal is by name" "$(grep -c 'GGUF has no NPU converter' <<<"$out")" 1
+# count occurrences, not lines: the message names --device hrx and models list on different lines
+check "it names the models command" "$(grep -o -- 'models list --device npu' <<<"$out" | wc -l)" 1
+check "it names --device hrx" "$(grep -o -- '--device hrx' <<<"$out" | wc -l)" 1
+check "no driver hint"         "$(grep -c 'modprobe' <<<"$out")" 0
+check "no repack attempt"      "$(grep -c 'repacking' <<<"$out")" 0
+[ "$fails" = 0 ] || echo "        it said: $(head -3 <<<"$out" | tr '\n' ' ')"
+if [ "$ms" -lt 2000 ]; then printf 'ok      refused in %s ms (no retry loop)\n' "$ms"; else printf 'FAIL    refused in %s ms\n' "$ms"; fails=$((fails+1)); fi
+[ "$fails" = 0 ] && { echo "all checks passed"; exit 0; }
+echo "$fails failed"; exit 1

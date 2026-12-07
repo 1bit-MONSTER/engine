@@ -84,6 +84,14 @@ so it also works on its own with any OpenAI client.
 > folder would be the base model and not the pack. Serve the GGUF that `osmos.json` names on `--device hrx` or
 > `cpu`, and pass the pack's Engram table with `--ple`. A pack has no magic of its own and its GGUF member is an
 > ordinary GGUF, so the manifest is the only thing that names it.
+>
+> **A DSpark draft head (`general.architecture = deepseek4-dspark`) is refused as a drafter** (engine#3850).
+> `antirez/deepseek-v4-gguf` ships `DeepSeek-V4-Flash-DSpark-support-0731.gguf` beside its DeepSeek-V4-Flash
+> trunks: 81 tensors, all `mtp.0|1|2.*`, `dspark.block_size 5`, `dspark.markov_rank 256`,
+> `dspark.stage_count 3`, `dspark.target_layer_ids 40-42`. It drafts for its trunk and cannot generate on its own,
+> and no flag here takes this kind of drafter yet -- `--mtp` is the trunk's own MTP head, `--dflash` a DFlash
+> draft model. Serve the trunk (`deepseek4`, GGUF): it runs without drafting. The header is the only thing that
+> says this, so a file name or a GGUF magic alone is not enough.
 
 One model per process:
 

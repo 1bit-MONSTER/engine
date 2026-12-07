@@ -41,6 +41,9 @@
 //                                                  GGUF or Loom packages; docs/serve.md)
 //   a .strata (a Strata pack, or one part of a split one) -> refused: no route here reads Strata's container;
 //                                                  serve the same base model as GGUF (engine#3854, docs/serve.md)
+//   a DSpark draft head (general.architecture      -> refused: an mtp.* drafter for a DeepSeek-V4-Flash
+//     = "deepseek4-dspark")                           trunk, not a model; the trunk serves without drafting
+//                                                  (engine#3850, docs/serve.md)
 //   a libosmos pack (a folder with osmos.json) -> refused by structure: the pack is a stock GGUF plus side
 //                                                  files libosmos' own runtime reads; serve that GGUF
 //                                                  (engine#3855, docs/serve.md)
@@ -543,6 +546,14 @@ bool osmos_pack(const std::string& model) {
     std::error_code ec;
     if (fs::is_directory(model, ec)) return fs::exists(fs::path(model) / "osmos.json", ec);
     return fs::path(model).filename() == "osmos.json";
+}
+
+// A DSpark draft head (antirez/deepseek-v4-gguf, general.architecture = "deepseek4-dspark"): an mtp.* block of
+// three stages that taps a DeepSeek-V4-Flash trunk and drafts for it, so it cannot generate on its own. Judged by
+// the header, which is the only thing that says what it is -- the container is an ordinary GGUF and the name is its
+// publisher's, so neither the magic nor the file name would decide.
+bool dspark_head(const std::string& model) {
+    return gguf_architecture(model) == "deepseek4-dspark";
 }
 
 // A 1BP package (a retired model format: its first four bytes are "1BP\0"). Not to be confused with
@@ -5509,6 +5520,15 @@ int run_serve(int argc, char** argv) {
             "external Engram table, an npu kernel set -- and none of those are read here, so serving it would be the "
             "base model and not the pack. Serve the GGUF that osmos.json names (--device hrx or cpu), and pass the "
             "pack's Engram table with --ple (docs/serve.md)");
+    }
+    if (dspark_head(o.model)) {
+        // engine#3850: the head is a drafter, not a model. Naming the kind is the whole point -- handed to the
+        // generic line below, this file reads as a model that failed to load.
+        throw std::runtime_error(o.model + " is a DSpark draft head (general.architecture = deepseek4-dspark): "
+            "an mtp.* block of three stages that taps a DeepSeek-V4-Flash trunk and drafts for it, so it cannot "
+            "generate on its own. No flag here takes this kind of drafter yet -- --mtp is the trunk's own MTP head "
+            "and --dflash a DFlash draft model -- so serve the trunk (deepseek4, GGUF): it runs without drafting "
+            "(engine#3850, docs/serve.md)");
     }
     if (o.print_backend) {
         if (fs::is_directory(o.model)) return serve_only("an NPU model directory runs in serve's own process");

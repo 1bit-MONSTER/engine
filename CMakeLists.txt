@@ -159,7 +159,8 @@ add_library(onebit_q4nx_cache STATIC npu/q4nx_cache_sweep.cpp)
 target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
-                     app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp)
+                     app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
+                     app/hf2gguf.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -686,6 +687,24 @@ endfunction()
 # --check and an eight-arm --self-test that ran nowhere). The checker now requires the marker on the same line as the
 # name; these are the rows that make that rule true instead of merely strict. `registry_build_self` is not among them
 # because #3212/#3217 already wired it above.
+# engine#3857: `1bit convert-hf` needs the HF -> GGUF tensor-name table, and that table is the pinned llama.cpp
+# fork's own TensorMap (gguf-py/gguf/tensor_mapping.py). Generate the C++ table here, at configure time, so the
+# binary carries the map the submodule under it carries -- and so a pin bump that renames a tensor fails the
+# configure instead of producing a wrong GGUF at run time.
+if(Python3_Interpreter_FOUND)
+    set(ONEBIT_HF2GGUF_MAP ${CMAKE_BINARY_DIR}/generated/hf2gguf_map.inc)
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/hf2gguf/gen_tensor_map.py
+                --gguf-py ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py --out ${ONEBIT_HF2GGUF_MAP}
+        RESULT_VARIABLE _hf2gguf_rc OUTPUT_VARIABLE _hf2gguf_out ERROR_VARIABLE _hf2gguf_err)
+    if(NOT _hf2gguf_rc EQUAL 0)
+        message(FATAL_ERROR "engine#3857: cannot generate the HF->GGUF tensor map: ${_hf2gguf_out}${_hf2gguf_err}")
+    endif()
+    message(STATUS "${_hf2gguf_out}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 ${CMAKE_SOURCE_DIR}/tools/hf2gguf/gen_tensor_map.py
+                 ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py/gguf/tensor_mapping.py)
+endif()
 add_python_test(census_counters_self ${CMAKE_SOURCE_DIR}/tools/ci/census_counters_check.py --self-test)
 # engine#3237: the release ships signed-manifest NPU kernel sets, and `tools/npu_set_scheme.py` decides which set
 # an image carries -- it was the one release-path tool with no arms at all (`--self-test` was not a verb, and the
@@ -698,6 +717,11 @@ add_python_test(release_sign_self ${CMAKE_SOURCE_DIR}/tools/release_sign.py --se
 # (the image's model-picker.tsv) in step with registry/loom-community.json.
 add_python_test(model_picker_tsv_self ${CMAKE_SOURCE_DIR}/tools/model_picker_tsv.py --self-test)
 add_test(NAME model_picker_tsv_check COMMAND python3 -I ${CMAKE_SOURCE_DIR}/tools/model_picker_tsv.py --check)
+# engine#3857: `1bit convert-hf` against a checkpoint the test writes itself (two small tensors, BF16 and FP16),
+# read back with the fork's GGUF parser. The binary is passed in, so the row runs the build under test.
+add_test(NAME hf2gguf_convert COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/hf2gguf_convert_test.py
+         $<TARGET_FILE:onebit>)
+set_tests_properties(hf2gguf_convert PROPERTIES SKIP_RETURN_CODE 77)
 # engine#3310: os/v3/puppy/stage-node.sh on a fake Node.js release (gzip, so it runs in the CI container; 77 = skip without gzip)
 add_test(NAME stage_node COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stage_node_test.sh)
 set_tests_properties(stage_node PROPERTIES SKIP_RETURN_CODE 77)
@@ -1483,6 +1507,15 @@ add_test(NAME fa_default COMMAND fa_default_test)
 # the PLE/engram table a Qwen4-class model ships beside itself (app/ple_shards.h, engine#3852): which
 # file serve hands llama-server as --ple, worked out as data; runs in CI, no model needed.
 add_executable(ple_shards_test tests/ple_shards_test.cpp app/ple_shards.cpp)
+# engine#3857: the HF -> GGUF name table, split_name()'s block-index templates and the dtype conversions, all
+# against the generated table -- no checkpoint, no device, no Python.
+add_executable(hf2gguf_map_test tests/hf2gguf_map_test.cpp app/hf2gguf.cpp)
+target_include_directories(hf2gguf_map_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(hf2gguf_map_test PRIVATE onebit_laya nlohmann_json::nlohmann_json)
+# CI builds `onebit` and nothing else from here, so the table test rides along with it (ci_targets_check's
+# "make it a build dependency" route, the same as oga_pack_test).
+add_dependencies(onebit hf2gguf_map_test)
+add_test(NAME hf2gguf_map COMMAND hf2gguf_map_test)
 target_include_directories(ple_shards_test PRIVATE ${CMAKE_SOURCE_DIR}/app)
 add_test(NAME ple_shards COMMAND ple_shards_test)
 add_dependencies(onebit ple_shards_test)

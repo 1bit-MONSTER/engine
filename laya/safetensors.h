@@ -47,6 +47,16 @@ public:
     bool open(const std::string& path);
 
     bool has(const std::string& name) const { return tensors_.count(name) != 0; }
+    // Every tensor name in the file, sorted (the converter walks checkpoints by name).
+    std::vector<std::string> names() const {
+        std::vector<std::string> out;
+        out.reserve(tensors_.size());
+        for (const auto& kv : tensors_) out.push_back(kv.first);
+        return out;
+    }
+    // Raw view of one tensor: the file's own dtype and bytes, no conversion. The pointer
+    // is into this reader's mapping and lives as long as the reader does.
+    const Tensor* raw(const std::string& name) const { return find(name); }
     // Decode one tensor into f32. Returns false if absent or dtype unsupported.
     bool get_f32(const std::string& name, std::vector<float>& out) const;
 

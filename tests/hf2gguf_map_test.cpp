@@ -1,0 +1,94 @@
+// Copyright 2026 bong-water-water-bong
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// tests/hf2gguf_map_test.cpp — the HF -> GGUF name table the converter uses is the pinned
+// fork's (tools/hf2gguf/gen_tensor_map.py over gguf-py), and these are the names a wrong
+// table would get wrong silently: a block substitution, a shared name (lm_head), a qwen3
+// tensor llama does not have (q_norm), and the refusal of anything unmapped.
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "hf2gguf.h"
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const std::string& what, const std::string& detail = "") {
+    if (ok) {
+        std::printf("ok   %s\n", what.c_str());
+        return;
+    }
+    std::printf("FAIL %s%s%s\n", what.c_str(), detail.empty() ? "" : ": ", detail.c_str());
+    ++failures;
+}
+
+void same(const std::string& got, const std::string& want, const std::string& what) {
+    check(got == want, what, "got '" + got + "', want '" + want + "'");
+}
+
+}  // namespace
+
+int main() {
+    using onebit::hf2gguf::arch_for;
+    using onebit::hf2gguf::gguf_name_for;
+
+    // HF architecture name -> the arch this build converts
+    same(arch_for("Qwen3ForCausalLM"), "qwen3", "Qwen3ForCausalLM is qwen3");
+    same(arch_for("LlamaForCausalLM"), "llama", "LlamaForCausalLM is llama");
+    same(arch_for("MistralForCausalLM"), "llama", "MistralForCausalLM shares the llama map");
+    same(arch_for("GPT2LMHeadModel"), "", "an architecture with no map is answered with nothing");
+
+    // qwen3: blocks, the shared output name, and the two per-head norms llama has no equivalent for
+    same(gguf_name_for("qwen3", "model.embed_tokens.weight"), "token_embd.weight", "qwen3 embed_tokens -> token_embd");
+    same(gguf_name_for("qwen3", "model.layers.7.self_attn.q_proj.weight"), "blk.7.attn_q.weight",
+         "qwen3 q_proj passes the block index through");
+    same(gguf_name_for("qwen3", "model.layers.7.self_attn.k_proj.bias"), "blk.7.attn_k.bias",
+         "qwen3 k_proj keeps its .bias suffix");
+    same(gguf_name_for("qwen3", "model.layers.7.self_attn.q_norm.weight"), "blk.7.attn_q_norm.weight",
+         "qwen3 q_norm is not a q_proj");
+    same(gguf_name_for("qwen3", "model.layers.7.mlp.down_proj.weight"), "blk.7.ffn_down.weight",
+         "qwen3 down_proj -> ffn_down");
+    same(gguf_name_for("qwen3", "model.norm.weight"), "output_norm.weight", "qwen3 final norm -> output_norm");
+    same(gguf_name_for("qwen3", "lm_head.weight"), "output.weight", "qwen3 lm_head -> output");
+
+    // llama: the same block layout, and the BitNet-style no-perm tensor sharing attn_q's name
+    same(gguf_name_for("llama", "model.layers.3.self_attn.v_proj.weight"), "blk.3.attn_v.weight",
+         "llama v_proj -> attn_v");
+    same(gguf_name_for("llama", "model.layers.3.self_attn.q_proj_no_perm.weight"), "blk.3.attn_q.weight",
+         "llama q_proj_no_perm shares attn_q's name");
+    same(gguf_name_for("llama", "model.layers.0.input_layernorm.weight"), "blk.0.attn_norm.weight",
+         "llama input_layernorm -> attn_norm");
+
+    // refusals: no map for the arch, no entry for the tensor -- the converter must not guess
+    same(gguf_name_for("qwen3", "model.layers.7.mystery.weight"), "", "an unmapped tensor maps to nothing");
+    same(gguf_name_for("gpt2", "model.embed_tokens.weight"), "", "an arch with no table maps nothing");
+    same(gguf_name_for("qwen3", "blk.0.attn_q.weight"), "", "a GGUF-style name is not a checkpoint name");
+
+    // the help text names what is actually convertible
+    const std::string known = onebit::hf2gguf::known_architectures();
+    check(known.find("qwen3") != std::string::npos && known.find("llama") != std::string::npos, "known_architectures names both",
+          known);
+    check(known.find("Qwen3ForCausalLM") != std::string::npos, "known_architectures names the HF spelling", known);
+
+    if (failures != 0) {
+        std::printf("\nhf2gguf_map: %d FAIL\n", failures);
+        return 1;
+    }
+    std::printf("\nhf2gguf_map: ok\n");
+    return 0;
+}

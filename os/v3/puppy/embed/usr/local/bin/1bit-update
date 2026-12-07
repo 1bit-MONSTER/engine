@@ -710,7 +710,7 @@ slot_params() {
     _sp_rel=${1:-} _sp_run=$2 _sp_tgt=$3
     [ -n "$_sp_rel" ] || _sp_rel=$_sp_run
     _sp_pin=$(boot_param "$_sp_run" pupsfs) _sp_data=$(boot_param "$_sp_run" '1bit\.data')
-    _sp_out= _sp_p= _sp_d= _sp_s= _sp_drop=
+    _sp_out= _sp_p= _sp_d= _sp_s= _sp_drop= _sp_rundrop= _sp_rdiffer=
     set -f   # the line is data: a `*` in a parameter is not a glob (this runs in a $(...) subshell, so the caller's own globbing stays)
     for _sp_t in $_sp_rel; do
         case $_sp_t in
@@ -747,7 +747,46 @@ slot_params() {
                 if slot_param_known "${_sp_t%%=*}"; then _sp_out="$_sp_out $_sp_t"; else _sp_drop="$_sp_drop $_sp_t"; fi ;;
         esac
     done
+    # engine#3940: the machine's OWN tuning comes along. The release defines the appliance's defaults, not this box's:
+    # a key the release never names keeps the value the running entry boots with (ttm.pages_limit, amdgpu.cwsr_enable=0,
+    # nvme.quirks=...). A key the release DOES name keeps the release's value and position above (a release that drops
+    # a parameter of its own line still drops it, engine#3374), and pfix is already resolved in the release's favour.
+    if [ -n "${1:-}" ]; then
+        for _sp_t in $_sp_run; do
+            case $_sp_t in
+                # this machine's keys: set above from the running line (psubdir is the slot being written, not the running one).
+                # pfix is this machine's too: the release's own pfix= case above rewrites copy->nocopy for an installed disk
+                # (and drops values it does not pass on, engine#3914 review), so the running stick's pfix=copy must not be
+                # copied in behind its back. Not an exercise of the release-wins check: no mkimage.sh line omits psubdir=.
+                psubdir=*|pupsfs=*|1bit.data=*|pfix=*) continue ;;
+                *=*)
+                    _sp_k=${_sp_t%%=*}
+                    case " $_sp_out " in *" $_sp_k="*)
+                        # the release names it and wins. Said only when the two lines disagree, so a repeatable key the
+                        # release also carries (console=, nvme.quirks=) does not vanish without a word.
+                        _sp_rv=
+                        for _sp_r in $_sp_rel; do case $_sp_r in "$_sp_k"=*) _sp_rv=${_sp_r#*=}; break ;; esac; done
+                        if [ -n "$_sp_rv" ]; then
+                            [ "$_sp_rv" = "$_sp_t" ] || _sp_rdiffer="$_sp_rdiffer $_sp_t"
+                        else
+                            # the key is already on the line this machine has - the release does not name it at all (a
+                            # repeat ON the machine line, engine#3952 review): one occurrence, and the repeat is said
+                            # under its own words rather than as "the release names it differently"
+                            _sp_rdiffer="$_sp_rdiffer $_sp_t"
+                        fi
+                        continue ;; esac   # the release names it (or the line already has it): the release wins
+                    # a parameter this updater does not know is not carried (that is the filter), but a key it DOES know is
+                    # this machine's tuning and comes along - an inherited ONEBIT_E2E_NS-style gate is not the only way to
+                    # be silent, and dropping a known key without saying so is the bug #3940 was filed about.
+                    if slot_param_known "$_sp_k"; then _sp_out="$_sp_out $_sp_t"; else _sp_rundrop="$_sp_rundrop $_sp_t"; fi ;;
+                *) case " $_sp_out " in *" $_sp_t "*|*" $_sp_t") continue ;; esac
+                   _sp_rundrop="$_sp_rundrop $_sp_t" ;;   # a bare flag (quiet, ro): never guessed into an installed entry
+            esac
+        done
+    fi
     set +f
+    [ -z "$_sp_rdiffer" ] || printf '%s\n' "these parameters are named more than once across the release's boot line and this machine's, and one occurrence is what the installed machine gets:${_sp_rdiffer}" >&2
+    [ -z "$_sp_rundrop" ] || printf '%s\n' "this machine's boot line carries parameters that are not carried into the installed machine's default entry (the updater does not know the first kind, and a bare flag is never guessed):${_sp_rundrop}" >&2
     [ -z "$_sp_drop" ] || printf '%s\n' "the release's boot line carries parameters this updater does not know, dropped so they never reach the installed machine's default entry:${_sp_drop}" >&2
     # the machine's keys are on the line exactly once, whatever the release's own line carries: a release that dropped
     # one does not get to drop the pin an installed disk boots by

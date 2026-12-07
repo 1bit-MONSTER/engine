@@ -114,7 +114,7 @@ find_save_layer "$DATA" "$active"
 # The running entry is what 1bit-install wrote for the INSTALLED release: no printk.always_kmsg_dump=1, no pfix=, and
 # this disk's UUID pin. The release carries the image's own line, whose UUIDs name the release stick's partition.
 has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
-run='pmedia=usbhd pupsfs=UUID=disk 1bit.data=UUID=disk psubdir=1bit ttm.pages_limit=31457280 nvme.quirks=1e49:1081:dmapool_align_512 pfix=nocopy,nox console=ttyS0,115200 console=tty0'
+run='pmedia=usbhd pupsfs=UUID=disk 1bit.data=UUID=disk psubdir=1bit ttm.pages_limit=31457280 nvme.quirks=1e49:1081:dmapool_align_512 pfix=copy,nox console=ttyS0,115200 console=tty0'
 rel='pmedia=usbhd pupsfs=UUID=stick 1bit.data=UUID=stick psubdir=1bit ttm.pages_limit=31457280 nvme.quirks=1e49:1081:dmapool_align_512 printk.always_kmsg_dump=1 pfix=copy,nox console=ttyS0,115200 console=tty0'
 got=$(slot_params "$rel" "$run" 1bit-alt); rc=$?
 [ "$rc" = 0 ] && has "$got" printk.always_kmsg_dump=1
@@ -128,10 +128,96 @@ check "and pfix=copy (the live stick's) becomes pfix=nocopy, as 1bit-install wri
 has "$got" console=ttyS0,115200 && has "$got" console=tty0
 check "the release's console order is taken as it is (the LAST console= is /dev/console)" $?
 
-# a parameter a release DROPS must go: the running line still has ttm.pages_limit=31457280, the release's line does not
-got=$(slot_params 'pmedia=usbhd psubdir=1bit nvme.quirks=1e49:1081:dmapool_align_512 pfix=copy,nox console=tty0' "$run" 1bit-alt)
+# engine#3940: a release that does not NAME a machine key keeps this machine's value for it. ttm.pages_limit is on the
+# running line because a person added it; the release's line never mentions it, and it used to vanish on every update.
+got=$(slot_params 'pmedia=usbhd psubdir=1bit pfix=nocopy,nox console=tty0' "$run" 1bit-alt)
+has "$got" ttm.pages_limit=31457280 && has "$got" nvme.quirks=1e49:1081:dmapool_align_512
+check "a machine-only parameter survives the update (ttm.pages_limit, nvme.quirks) [$got]" $?
+has "$got" pupsfs=UUID=disk && has "$got" psubdir=1bit-alt
+check "and it does not disturb this machine's keys" $?
+[ "$(printf '%s' "$got" | tr ' ' '\n' | grep -c '^psubdir=')" = 1 ]
+check "and the slot is named once" $?
+
+# a key BOTH lines carry keeps the release's value and position (a release that changes a parameter of its own still
+# arrives), and a key only the release has is appended where the release puts it
+got=$(slot_params 'pmedia=usbhd psubdir=1bit ttm.pages_limit=41943040 log_buf_len=64M console=tty0' "$run" 1bit-alt)
+has "$got" ttm.pages_limit=41943040 && ! has "$got" ttm.pages_limit=31457280
+check "a key both lines set takes the release's value [$got]" $?
+has "$got" log_buf_len=64M
+check "and a release-only key arrives" $?
+
+# a key the running line has but the updater does not know is NOT carried (it was never passed through, and an
+# installed machine's default entry must not gain an unknown parameter): it is said instead. Under `sh` (dash) there is
+# no $'\n': a bare `rd.break=premount` right after $_sp_run would then be glued into one token on the machine line and the
+# filter would never see a whole-token match to drop - so the probe line ends at the machine line and rd.break is a
+# token of its own. err goes under the test's own $t, not a fixed path in the shared /tmp.
+got=$(slot_params 'pmedia=usbhd psubdir=1bit console=tty0' "$run"' rd.break=premount' 1bit-alt 2>"$t/3940-err.txt")
+! has "$got" rd.break=premount
+check "an unknown machine parameter is not carried into the default entry [$got]" $?
+grep -q 'rd.break=premount' "$t/3940-err.txt"
+check "and it is said, by name" $?
+
+
+
+
+# and the arm bites: with the filter bypassed (a copy of the updater whose slot_param_known always says yes) the key IS
+# carried, so the assertion above is not vacuous. A copy because the updater defines slot_param_known itself - a mutant
+# injected before sourcing is overwritten, which is exactly what an earlier version of this arm silently measured.
+m4="$t/mutant-filter.sh"
+sed 's/^        pmedia|pfix|psubdir|pupsfs|1bit.data|/        *|&/' "$script" > "$m4" || exit 1
+[ "$(sh -c 'ONEBIT_UPDATE_LIB=1 . "$1"; slot_param_known rd.break; echo $?' sh "$m4")" = 0 ] || { echo "FAIL the mutant copy does not bypass the filter"; bad=$((bad + 1)); }
+sh -c 'ONEBIT_UPDATE_LIB=1 . "$1"; slot_params "$2" "$2 rd.break=premount" 1bit-alt' sh "$m4" 'pmedia=usbhd psubdir=1bit console=tty0' >/dev/null 2>&1
+carried=$(sh -c 'ONEBIT_UPDATE_LIB=1 . "$1"; slot_params "$2" "$2 rd.break=premount" 1bit-alt' sh "$m4" 'pmedia=usbhd psubdir=1bit console=tty0' 2> /dev/null)
+has "$carried" rd.break=premount
+check "the probe above can fail: with the filter bypassed rd.break=premount reaches the entry [$carried]" $?
+
+# pfix from the running line is never carried: the release's own pfix= case is the only writer of that key (it rewrites
+# copy->nocopy for an installed disk), so a release without pfix must not inherit the running stick's pfix=copy
+# the match is on the WHOLE token ($run carries `pfix=copy,nox`, so `has "$got" pfix=copy` is false either way), and a
+# mutant copy of the updater with the pfix= skip removed proves it bites (review at 2eae6af7: it did not, M3).
+got=$(slot_params 'pmedia=usbhd psubdir=1bit console=tty0' "$run" 1bit-alt)
+! has "$got" pfix=copy,nox && ! has "$got" pfix=copy
+check "a machine's pfix=copy,nox is not carried into the installed entry [$got]" $?
+m5="$t/mutant-pfix.sh"
+sed 's/^                psubdir=\*|pupsfs=\*|1bit.data=\*|pfix=\*) continue ;;$/                psubdir=*|pupsfs=*|1bit.data=*) continue ;;/' "$script" > "$m5" || exit 1
+# the mutant must carry it and the real updater must not, from the SAME input: the release names no pfix and the running
+# stick's is pfix=copy,nox (never pfix=nocopy, which the release-less path would legitimately produce)
+m_rel='pmedia=usbhd psubdir=1bit console=tty0'
+m_run='pmedia=usbhd pupsfs=UUID=disk 1bit.data=UUID=disk psubdir=1bit pfix=copy,nox ttm.pages_limit=31457280 console=tty0'
+mut_pfix=$(sh -c 'ONEBIT_UPDATE_LIB=1 . "$1"; slot_params "$2" "$3" 1bit-alt' sh "$m5" "$m_rel" "$m_run" 2> /dev/null)
+real_pfix=$(slot_params "$m_rel" "$m_run" 1bit-alt 2> /dev/null)
+has "$mut_pfix" pfix=copy,nox && ! has "$real_pfix" pfix=copy,nox
+check "and the arm above can fail: without the pfix= skip the running stick's pfix=copy,nox reaches the entry [${mut_pfix##*console=tty0 }]" $?
+[ "$([ -n "$mut_pfix" ] && printf carried)" = carried ] && [ -n "$mut_pfix" ] || { echo "FAIL the pfix mutant produced nothing"; bad=$((bad + 1)); }
+
+# a bare flag on the machine line is not carried into an installed entry, and is said
+bl_odd="pmedia=usbhd pupsfs=UUID=disk psubdir=1bit pfix=nocopy,nox console=tty0 quiet ro"
+got=$(slot_params 'pmedia=usbhd psubdir=1bit console=tty0' "$bl_odd" 1bit-alt 2>"$t/3940-flag.txt")
+! has "$got" quiet && ! has "$got" ro
+check "a bare flag is not carried [$got]" $?
+grep -q 'quiet' "$t/3940-flag.txt"
+check "and it is said" $?
+
+# a repeatable key both lines carry keeps the release's value, and the machine's differing one is said
+rep_odd='pmedia=usbhd pupsfs=UUID=disk psubdir=1bit pfix=nocopy,nox console=ttyS0,115200'
+got=$(slot_params 'pmedia=usbhd psubdir=1bit console=tty0' "$rep_odd" 1bit-alt 2>"$t/3940-rep.txt")
+has "$got" console=tty0 && ! has "$got" console=ttyS0,115200
+check "the release's console= wins [$got]" $?
+grep -q 'console=ttyS0,115200' "$t/3940-rep.txt"
+check "and the value it displaced is said" $?
+
+# duplicates ON the machine line do not reach the entry twice
+dup_odd='pmedia=usbhd pupsfs=UUID=disk 1bit.data=UUID=disk psubdir=1bit pfix=nocopy,nox nvme.quirks=A nvme.quirks=B'
+got=$(slot_params 'pmedia=usbhd psubdir=1bit console=tty0' "$dup_odd" 1bit-alt)
+[ "$(printf '%s' "$got" | tr ' ' '\n' | grep -c '^nvme.quirks=')" = 1 ]
+check "a key repeated on the machine line reaches the entry once [$got]" $?
+
+# a release that names a parameter of its own line with a value that is gone from a later release: not our business to
+# resurrect it from the running line if the running line never had it either
+run_no_ttm='pmedia=usbhd pupsfs=UUID=disk psubdir=1bit pfix=nocopy,nox console=tty0'
+got=$(slot_params 'pmedia=usbhd psubdir=1bit console=tty0' "$run_no_ttm" 1bit-alt)
 ! has "$got" ttm.pages_limit
-check "a parameter the release DROPS does not survive from the running entry (no ttm.pages_limit) [$got]" $?
+check "nothing is invented for a key neither line carries [$got]" $?
 
 # the release's line may be the whole grub line, which is what a person copies out of an image's grub.cfg
 printf 'linux /1bit/vmlinuz pmedia=usbhd psubdir=1bit log_buf_len=64M\r\n' > "$t/cmdline-full"

@@ -27,7 +27,10 @@
 #                                           (SHA256SUMS.sig, signed by the release key) is verified with the INSTALLED
 #                                           system's own key before anything is written (engine#3914); an unsigned set
 #                                           is refused unless --allow-unsigned (a dev stick, or an install older than
-#                                           the key).
+#                                           the key). ONEBIT_UPDATE_PUB=<release.pub> checks the set against THAT key
+#                                           instead, said in full on stderr (engine#3935: a v2026.49 install carries
+#                                           the retired npu-v2 key and needs this once to take a v2026.50 set); it is
+#                                           an operator's explicit override and never automatic.
 #                                           --dry-run: every check, the target mounted read-only, the plan printed,
 #                                           nothing written (exit 0 = it would update)
 # 1bit-update --status                      which slot is active, what each slot holds, which one GRUB boots
@@ -811,9 +814,29 @@ installed_pub() {   # SLOTDIR -> the hex public key, or empty
 # signature (a dev stick, an install that predates the key), never an invalid one.
 target_set_verify() {
     _pub=$(installed_pub "$2")
+    _who="the installed system's release key"
+    # engine#3935: the operator's one-time re-key. An install cut before the release key carries the RETIRED npu-v2
+    # key in etc/1bit/release-pub (v2026.49 does), so a v2026.50 stick set signed with release-v3 verifies against
+    # nothing it trusts and there is no way to re-key it in place. ONEBIT_UPDATE_PUB names the key to check THIS run
+    # against - the same variable verify-image already takes - and the run says so in full, on stderr, before it
+    # writes anything. It is never automatic (unset means the installed key) and it never weakens --allow-unsigned,
+    # which still waives a MISSING signature only: a set signed by another key is refused either way.
+    _override=${ONEBIT_UPDATE_PUB:-}
+    if [ -n "$_override" ]; then
+        [ -s "$_override" ] || {
+            echo "ONEBIT_UPDATE_PUB=$_override is not a readable public key, so it cannot be the key this set is checked with (the installed system's own key is not being used because ONEBIT_UPDATE_PUB is set: unset it, or point it at the release key's .pub)"
+            return 1; }
+        _opub=$(tr -d '[:space:]' < "$_override" | sed -n 's/^\([0-9a-f]\{64\}\)$/\1/p' | head -1)
+        [ -n "$_opub" ] || {
+            echo "ONEBIT_UPDATE_PUB=$_override does not hold an ed25519 public key (64 hex characters), so it cannot be the key this set is checked with"
+            return 1; }
+        printf '%s\n' "1bit-update: OVERRIDE: checking this set against ONEBIT_UPDATE_PUB=$_override, NOT against the installed system's own key - an operator's one-time re-key, this run only" >&2
+        _pub=$_opub
+        _who="the key given in ONEBIT_UPDATE_PUB ($_override)"
+    fi
     if [ -z "$_pub" ]; then
         [ -n "${3:-}" ] && { echo "signature: unsigned - the installed system carries no etc/1bit/release-pub to check one with, written because --allow-unsigned was given"; return 0; }
-        echo "the installed system carries no release public key (etc/1bit/release-pub in its puppy SFS), so this set's signature cannot be checked against anything it trusts: an install that predates the release key, or a dev stick - pass --allow-unsigned to write the set anyway"
+        echo "the installed system carries no release public key (etc/1bit/release-pub in its puppy SFS), so this set's signature cannot be checked against anything it trusts: an install that predates the release key, or a dev stick - pass --allow-unsigned to write the set anyway, or name the key to check it with in ONEBIT_UPDATE_PUB (an install cut before the release key: a v2026.49 machine taking a v2026.50 stick set)"
         return 1
     fi
     if [ ! -s "$1/SHA256SUMS.sig" ]; then
@@ -825,11 +848,11 @@ target_set_verify() {
     [ -f "$_v" ] || { echo "no $_v on this system to check the set's signature with: the update cannot be verified (pass --allow-unsigned only if you trust the copy)"; return 1; }
     printf '%s\n' "$_pub" > "$WORK/installed-release-pub" || { echo "cannot write $WORK/installed-release-pub"; return 1; }
     _why=$(python3 -I "$_v" verify "$1/SHA256SUMS" "$1/SHA256SUMS.sig" --pub "$WORK/installed-release-pub" --domain stick-set 2>&1) || {
-        echo "the set's SHA256SUMS.sig does not verify with the installed system's release key: the set was rewritten after signing, or signed by another key - nothing is written ($(printf '%s\n' "$_why" | tail -1))"
+        echo "the set's SHA256SUMS.sig does not verify with $_who: the set was rewritten after signing, or signed by another key - nothing is written ($(printf '%s\n' "$_why" | tail -1))"
         return 1
     }
     _kid=$(printf '%s\n' "$_why" | sed -n 's/.*signed by key //p')
-    echo "signature: SHA256SUMS.sig verified with the installed system's release key (${_kid:-key id unreadable})"
+    echo "signature: SHA256SUMS.sig verified with $_who (${_kid:-key id unreadable})"
 }
 # target_mount DEV: mounts the install's data partition read-write at a private mount point that is NOT inside the work
 # dir (work_done removes the work dir; a mount inside it must never be in its way) and sets DATA to it. It refuses a

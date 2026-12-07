@@ -164,6 +164,12 @@ def read(path):
 
 
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
+        # tools/ci/tool_help_check.py asks every CLI for --help; a flag that lands in argv[1] must not
+        # become a filename (that is exactly the FileNotFoundError: '--help' it exists to catch).
+        print("usage: hf2gguf_convert_test.py <path to 1bit>")
+        print("  converts a tiny checkpoint with `1bit convert-hf` and compares the result with gguf-py")
+        return 0
     if len(sys.argv) != 2:
         print(f"usage: {sys.argv[0]} <path to 1bit>", file=sys.stderr)
         return 2

@@ -1297,6 +1297,14 @@ if(ONEBIT_SERVE_TEST_GGUF)
              COMMAND ${CMAKE_SOURCE_DIR}/tests/hybrid_e2e.sh $<TARGET_FILE:onebit> ${ONEBIT_SERVE_TEST_GGUF} ${ONEBIT_SERVE_TEST_LLAMA_SERVER})
     set_tests_properties(hybrid_e2e PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# engine#3848 phase 1: one process, not two. With the GGUF backend served in-process, `1bit serve` must run no
+# llama-server child; this row is red until that lands, which is why it exists first. Registered under the same
+# model option as hybrid_e2e, so a tree without a GGUF does not grow a row that can only skip.
+if(ONEBIT_SERVE_TEST_GGUF)
+    add_test(NAME serve_one_process
+             COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_one_process_test.sh $<TARGET_FILE:onebit> ${ONEBIT_SERVE_TEST_GGUF} ${ONEBIT_SERVE_TEST_LLAMA_SERVER})
+    set_tests_properties(serve_one_process PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 # The NPU route's <think> split into reasoning_content (app/think_split.h); header only, runs in CI.
 add_executable(think_split_test tests/think_split_test.cpp)
 target_include_directories(think_split_test PRIVATE app)

@@ -363,6 +363,12 @@ add_test(NAME lemonade_coverage_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/too
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME lemonade_coverage COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/lemonade_coverage_test.py
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# A CIRU `ple/` sidecar is a paged n-gram embedding table (4096-byte pages, 29 rows of 128 int8 + scales, a
+# SHA-256 per page in the trailer). `tools/ciru_ple.py` reads that layout; its self-test builds pages in the
+# documented shape and checks that a flipped byte, a wrong page index, non-zero padding and a foreign magic are
+# each caught, so the reader is red before a pack that would have loaded is called good.
+add_test(NAME ciru_ple_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_ple.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
 # 2026-11-09 and 2026-11-13 with no change in this tree. Offline, reads the tree only.

@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Read a CIRU `ple/` sidecar: the paged n-gram embedding table a `*-CIRU-STRIX-IU4` pack ships beside its trunk.
+
+The publisher's `ple/ple.manifest.json` documents the page layout, and this tool checks the bytes against it and
+decodes a page:
+
+  page   4096 bytes: a 4000-byte row region, then a 96-byte trailer
+  row    136 bytes: four ggml Q8_0 blocks of 32 (fp16 scale + 32 int8), so 128 int8 values per row
+  page   29 rows = 3944 bytes; the remaining 56 bytes of the region are zero
+  tail   `<8sIIQHHI32s32s` = magic "CIRUPLE1", version 1, flags 0, page index, rows used, row bytes,
+         bytes used, SHA-256 over the whole 4000-byte region, 32 reserved bytes (zero in every page seen)
+
+A page is self-verifying: the trailer's SHA-256 covers the row region including its padding, so a flipped byte
+anywhere in the page is caught. There is no chain between pages (`--self-test` pins that reading too).
+
+    tools/ciru_ple.py verify ple/            # every page, or --pages N for the first N
+    tools/ciru_ple.py rows ple/ --page 0     # decode one page's rows (scales and int8 values)
+    tools/ciru_ple.py --self-test
+
+What this does NOT do: the trunk those rows belong to is ggml types 45/46 (`C1_G16_K2048`/`C1_G16_K512`, 120
+tensors in `Qwen4-35B-A3B-CIRU-STRIX-IU4-v1.0.gguf`), which this fork has no block struct or dequant for, so no
+CIRU pack loads yet (engine#3853). This is the sidecar half: the part whose format can be verified today.
+"""
+import argparse
+import hashlib
+import json
+import os
+import struct
+import sys
+
+MAGIC = b"CIRUPLE1"
+VERSION = 1
+PAGE = 4096
+ROW = 136          # 4 x (2-byte fp16 scale + 32 int8) = ggml Q8_0 for 128 values
+ROWS = 29
+REGION = 4000
+TRAILER = 96
+TRAILER_FMT = "<8sIIQHHI32s32s"
+TRAILER_NAMES = ("magic", "version", "flags", "page", "rows_used", "row_bytes", "region_used", "sha256", "reserved")
+PAYLOAD = "ple.payload.bin"
+
+
+class Bad(Exception):
+    pass
+
+
+def parse_page(buf):
+    """{name: value} for one page's trailer, plus the row region and the padding the layout implies."""
+    if len(buf) != PAGE:
+        raise Bad(f"page is {len(buf)} bytes, the layout says {PAGE}")
+    vals = struct.unpack(TRAILER_FMT, buf[REGION:])
+    page = dict(zip(TRAILER_NAMES, vals))
+    page["rows"] = buf[:REGION]
+    page["padding"] = buf[page["rows_used"] * page["row_bytes"]:REGION]
+    return page
+
+
+def page_problems(index, page):
+    """Every way this page disagrees with the documented layout. Empty means the page is what it claims."""
+    bad = []
+    if page["magic"] != MAGIC:
+        bad.append(f"magic {page['magic']!r} is not {MAGIC!r}")
+    if page["version"] != VERSION:
+        bad.append(f"version {page['version']} is not {VERSION}")
+    if page["flags"] != 0:
+        bad.append(f"flags {page['flags']} are not 0")
+    if page["page"] != index:
+        bad.append(f"page index {page['page']} is not its position {index}")
+    if not 1 <= page["rows_used"] <= ROWS:
+        bad.append(f"{page['rows_used']} rows used, the layout allows 1..{ROWS}")
+    if page["row_bytes"] != ROW:
+        bad.append(f"row is {page['row_bytes']} bytes, the layout says {ROW}")
+    want = page["rows_used"] * ROW
+    if page["region_used"] != want:
+        bad.append(f"region_used {page['region_used']} is not rows_used x row_bytes = {want}")
+    got = hashlib.sha256(page["rows"]).digest()
+    if got != page["sha256"]:
+        bad.append(f"sha256 {got.hex()[:16]} does not match the trailer's {page['sha256'].hex()[:16]}")
+    if any(page["padding"]):
+        bad.append("the padding after the last row is not zero")
+    if any(page["reserved"]):
+        bad.append("the reserved trailer bytes are not zero")
+    return bad
+
+
+def payload_path(path):
+    """A sidecar directory, or the payload file itself."""
+    if os.path.isdir(path):
+        path = os.path.join(path, PAYLOAD)
+    if not os.path.isfile(path):
+        raise Bad(f"{path}: no such file")
+    return path
+
+
+def iter_pages(path, first=0, count=None):
+    with open(payload_path(path), "rb") as f:
+        f.seek(first * PAGE)
+        index = first
+        while count is None or index < first + count:
+            buf = f.read(PAGE)
+            if not buf:
+                return
+            yield index, buf
+            index += 1
+
+
+def cmd_verify(args):
+    bad = 0
+    pages = 0
+    for index, buf in iter_pages(args.path, args.page, args.pages):
+        pages += 1
+        problems = page_problems(index, parse_page(buf))
+        if problems:
+            bad += 1
+            for p in problems:
+                print(f"page {index}: {p}")
+            if args.limit and bad >= args.limit:
+                print(f"stopping after {bad} bad page(s)")
+                break
+    if pages == 0:
+        print("no pages read: the payload is empty or --page is past its end", file=sys.stderr)
+        return 2
+    print(f"{pages} page(s) read, {bad} bad")
+    return 1 if bad else 0
+
+
+def cmd_rows(args):
+    index, buf = next(iter_pages(args.path, args.page, 1))
+    page = parse_page(buf)
+    problems = page_problems(index, page)
+    if problems and not args.force:
+        for p in problems:
+            print(f"page {index}: {p}", file=sys.stderr)
+        print("refusing to decode a page that fails verification (--force to see it anyway)", file=sys.stderr)
+        return 1
+    out = []
+    for r in range(page["rows_used"]):
+        raw = page["rows"][r * ROW:(r + 1) * ROW]
+        blocks = [struct.unpack("<e", raw[b * 34:b * 34 + 2])[0] for b in range(4)]
+        values = [struct.unpack("<32b", raw[b * 34 + 2:b * 34 + 34]) for b in range(4)]
+        out.append({"row": r, "scales": blocks, "q": [v for block in values for v in block]})
+    if args.json:
+        print(json.dumps({"page": index, "rows": out}, indent=1))
+    else:
+        for row in out:
+            q = row["q"]
+            print(f"row {row['row']}: scales {['%.6g' % s for s in row['scales']]} "
+                  f"q[0:8] {q[:8]} min {min(q)} max {max(q)}")
+    return 0
+
+
+def make_page(index, rows_used=ROWS, fill=0x11, reserved=b"\0" * 32):
+    """One page in the documented layout, for the self-test."""
+    region = bytearray(REGION)
+    region[:rows_used * ROW] = bytes([fill]) * (rows_used * ROW)
+    return bytes(region) + struct.pack(TRAILER_FMT, MAGIC, VERSION, 0, index, rows_used, ROW,
+                                       rows_used * ROW, hashlib.sha256(region).digest(), reserved)
+
+
+def self_test():
+    checks, fails = [], []
+
+    def check_that(cond, what):
+        checks.append(what)
+        if not cond:
+            fails.append(what)
+
+    good = parse_page(make_page(3))
+    check_that(page_problems(3, good) == [], "a page in the documented layout passes")
+
+    check_that(page_problems(4, good) != [], "a page whose trailer index disagrees with its position is caught")
+
+    flipped = bytearray(make_page(0))
+    flipped[100] ^= 0xFF
+    check_that(any("sha256" in p for p in page_problems(0, parse_page(bytes(flipped)))),
+               "a flipped byte inside the row region fails the region hash")
+
+    pad = bytearray(make_page(0, rows_used=28))
+    pad[28 * ROW] = 1                      # the first byte of what should be zero padding
+    check_that(any("padding" in p for p in page_problems(0, parse_page(bytes(pad)))),
+               "a non-zero padding byte is caught")
+
+    magic = bytearray(make_page(0))
+    magic[REGION:REGION + 8] = b"CIRUPLE2"
+    check_that(any("magic" in p for p in page_problems(0, parse_page(bytes(magic)))),
+               "a foreign magic is caught")
+
+    tail = make_page(0, rows_used=1)
+    check_that(page_problems(0, parse_page(tail)) == [], "a final page with one valid row passes")
+
+    res = bytearray(make_page(0))
+    res[REGION + 64] = 1                   # first of the 32 reserved bytes
+    check_that(any("reserved" in p for p in page_problems(0, parse_page(bytes(res)))),
+               "a non-zero reserved trailer byte is caught")
+
+    try:
+        parse_page(b"\0" * 100)
+        ok = False
+    except Bad:
+        ok = True
+    check_that(ok, "a page of the wrong length is refused")
+
+    # a one-page payload on disk, so `verify` itself is driven the way a reviewer drives it
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, PAYLOAD)
+        with open(p, "wb") as f:
+            f.write(make_page(0))
+        check_that(main(["verify", d]) == 0, "verify: a good payload is rc 0")
+        with open(p, "r+b") as f:
+            f.seek(0)
+            f.write(b"\x00")
+        check_that(main(["verify", p]) == 1, "verify: a flipped byte is rc 1")
+        check_that(main(["verify", os.path.join(d, "nope")]) == 2, "verify: a missing payload is rc 2, not a pass")
+
+    for c in checks:
+        print(("ok   " if c not in fails else "FAIL ") + c)
+    print(f"ciru_ple: {len(checks) - len(fails)}/{len(checks)} passed")
+    return 1 if fails else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
+    ap.add_argument("--self-test", action="store_true")
+    sub = ap.add_subparsers(dest="cmd")
+    v = sub.add_parser("verify", help="check every page against the documented layout")
+    v.add_argument("path")
+    v.add_argument("--page", type=int, default=0, help="first page index")
+    v.add_argument("--pages", type=int, default=None, help="read only this many pages")
+    v.add_argument("--limit", type=int, default=0, help="stop after this many bad pages (0: report all)")
+    r = sub.add_parser("rows", help="decode one page's rows")
+    r.add_argument("path")
+    r.add_argument("--page", type=int, default=0)
+    r.add_argument("--json", action="store_true")
+    r.add_argument("--force", action="store_true", help="decode even if the page fails verification")
+    args = ap.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    try:
+        if args.cmd == "verify":
+            return cmd_verify(args)
+        if args.cmd == "rows":
+            return cmd_rows(args)
+    except Bad as e:
+        print(f"ciru_ple: {e}", file=sys.stderr)
+        return 2
+    ap.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

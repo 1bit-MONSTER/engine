@@ -94,15 +94,22 @@ if [ -d "$build/npu/kernels" ]; then
     command -v python3 >/dev/null 2>&1 || { echo "no python3: the sealed sets' manifests cannot be verified (tools/seal_manifest.py)"; exit 1; }
     # The staged copy is what the tarball carries, so that is what is checked. A sealed set is verified through
     # tools/seal_manifest.py (signature included, when the release public key is here); a npumanifest 2 set is checked
-    # for its digests here, because its signature is over the manifest and the engine verifies it at load.
+    # for its digests AND its signature against the pinned release key (config/npu-release-key.config).
     for set in "$stage"/npu/kernels/*/; do
         scheme=$(python3 "$src/tools/npu_set_scheme.py" detect "$set")
         if [ "$scheme" = sealed1 ] && [ -n "${ONEBIT_SEAL_PUB:-}" ]; then
             python3 "$src/tools/seal_manifest.py" verify "$set" --pub "$ONEBIT_SEAL_PUB" || exit 1
         elif [ "$scheme" = sealed1 ]; then
             python3 "$src/tools/seal_manifest.py" check "$set" || exit 1
-        else
+        elif [ "${ONEBIT_NPU_SETS_ANY_KEY:-0}" = 1 ]; then
+            # a dev package with locally built or old-key sets: digests only, and it says so
+            echo "  WARNING: ONEBIT_NPU_SETS_ANY_KEY=1 - $(basename "$set") is NOT checked against the release key (not a release)"
             python3 "$src/tools/npu_set_scheme.py" check "$set" || exit 1
+        else
+            # the release key pinned in config/npu-release-key.config (release-v3 since 2026-12-06; npu-v2 is retired):
+            # the signature the engine verifies at load is verified here, so a set signed by any other key fails the
+            # package rather than a user's first load
+            python3 "$src/tools/npu_set_scheme.py" check "$set" --release-key || exit 1
         fi
     done
     echo "  npu/kernels: $(ls "$stage/npu/kernels" | wc -l) sets, $(find "$stage/npu/kernels" -name layer1.elf | wc -l) kernels, $(find "$stage/npu/kernels" -name manifest.json -o -name manifest -type f | wc -l) signed manifests"

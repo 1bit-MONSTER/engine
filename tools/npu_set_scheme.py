@@ -33,12 +33,15 @@ This tool owns the difference, so both callers ask one question instead of two d
 
     npu_set_scheme.py detect <set>             sealed1 | kmanifest2 | unknown
     npu_set_scheme.py stage  <src> <dst>       copy exactly the files that scheme ships
-    npu_set_scheme.py check  <dir> [--pub K]   verify the staged set (exit 0 ok, 1 bad, 2 cannot tell)
+    npu_set_scheme.py check  <dir> [--pub K | --release-key]
+                                               verify the staged set (exit 0 ok, 1 bad, 2 cannot tell)
 
-`check` verifies **digests**, not authenticity, for the npumanifest 2 scheme: the signature is Ed25519 over the
-manifest and the engine verifies it at load time with the release public key compiled in. Digest verification is exact
-and needs no crypto library, which is the half the packager can do on a machine that has only the tarball — and a check
-that cannot verify a signature must not report "signed".
+`check` verifies **digests** for the npumanifest 2 scheme, and with `--pub K` (32 raw bytes, 64 hex, or a file of
+either) or `--release-key` (the key pinned in config/npu-release-key.config) also the **signature**: Ed25519 over the
+manifest's exact bytes, the same check the engine makes at load time with the release public key compiled in, so a
+set signed by any other key (the retired npu-v2, or a forger's) is refused at packaging instead of at a user's first
+load. `--release-key` also requires the manifest's `key` line to name the pinned key id. Without either flag the
+check stays digests-only and says so: a check that cannot verify a signature must not report "signed".
 
 Python 3 standard library only, like tools/seal_manifest.py: the release machine is the OS image's busybox plus the
 package, and a check that needs a module the image does not carry is a check nobody runs.
@@ -50,6 +53,13 @@ import os
 import shutil
 import sys
 from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import seal_manifest as _ed  # noqa: E402  (RFC 8032 Ed25519, standard library only)
+
+# The release key the NPU kernel sets are signed with (owner 2026-12-06: release-v3 replaces npu-v2, whose secret was
+# lost). One key, never a list: see config/npu-release-key.config.
+RELEASE_KEY_CONFIG = Path(__file__).resolve().parent.parent / "config" / "npu-release-key.config"
 
 SEALED_MAGIC = b"1BPKCRYP"
 KMANIFEST_MAGIC = "npumanifest 2"
@@ -116,6 +126,41 @@ def _kmanifest_files(set_dir: Path) -> tuple[list[tuple[str, int, str]], list[st
     return entries, header
 
 
+def release_key(config: Path = RELEASE_KEY_CONFIG) -> tuple[str, bytes]:
+    """(key id, 32-byte public key) from config/npu-release-key.config (`key_id=` and `pub=` lines)."""
+    fields = {}
+    for line in config.read_text(encoding="ascii").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            fields[k.strip()] = v.strip()
+    pub = bytes.fromhex(fields.get("pub", ""))
+    if len(pub) != 32 or not fields.get("key_id"):
+        raise ValueError(f"{config}: want key_id= and a 64-hex pub= line")
+    return fields["key_id"], pub
+
+
+def read_pub(arg: str) -> bytes:
+    """A public key given as 64 hex characters, or a file holding 32 raw bytes or one line of 64 hex."""
+    text = arg.strip()
+    if len(text) == 64 and all(c in "0123456789abcdefABCDEF" for c in text):
+        return bytes.fromhex(text)
+    data = Path(arg).read_bytes()
+    if len(data) == 32:
+        return data
+    data = data.strip()
+    if len(data) == 64:
+        return bytes.fromhex(data.decode("ascii"))
+    raise ValueError(f"{arg}: not a 32-byte public key (raw or 64 hex)")
+
+
+def _manifest_key_id(set_dir: Path) -> str | None:
+    for line in (set_dir / "manifest").read_bytes().split(b"\n")[:8]:
+        if line.startswith(b"key "):
+            return line[4:].decode("ascii", "replace").strip()
+    return None
+
+
 def stage(src: Path, dst: Path) -> int:
     scheme = detect(src)
     if scheme == "unknown":
@@ -153,7 +198,7 @@ def stage(src: Path, dst: Path) -> int:
     return 0
 
 
-def check(set_dir: Path, pub: str | None = None) -> int:
+def check(set_dir: Path, pub: str | bytes | None = None, key_id: str | None = None) -> int:
     scheme = detect(set_dir)
     if scheme == "unknown":
         print(f"npu_set_scheme: {set_dir}: cannot tell the scheme (no layout.json plus a manifest)", file=sys.stderr)
@@ -223,6 +268,19 @@ def check(set_dir: Path, pub: str | None = None) -> int:
             problems.append(f"no {SIG}: the manifest is not signed")
         elif sig.stat().st_size != SIG_BYTES:
             problems.append(f"{SIG} is {sig.stat().st_size} B, not an Ed25519 signature ({SIG_BYTES} B)")
+        elif pub is not None:
+            # the engine's load-time check, made here: Ed25519 over the manifest's exact bytes with the one release key
+            try:
+                pub_bytes = pub if isinstance(pub, bytes) else read_pub(pub)
+            except (OSError, ValueError) as exc:
+                print(f"npu_set_scheme: {set_dir.name}: {exc}", file=sys.stderr)
+                return 2
+            if not _ed.verify(pub_bytes, (set_dir / "manifest").read_bytes(), sig.read_bytes()):
+                problems.append(f"the manifest signature does not verify with the release key {pub_bytes.hex()[:16]}… "
+                                "(signed by another key, or changed after signing)")
+            named = _manifest_key_id(set_dir)
+            if key_id is not None and named != key_id:
+                problems.append(f"the manifest names key {named!r}, the release key is {key_id!r}")
         # Per-kernel manifests: each kernel directory that carries one must carry its signature too, and the kernel it
         # names must be the file beside it (the set manifest covers the set; these cover a single kernel).
         for kern in sorted(p for p in set_dir.iterdir() if p.is_dir() and _is_hex(p.name)):
@@ -265,8 +323,13 @@ def check(set_dir: Path, pub: str | None = None) -> int:
         return 1
     n = len(_kmanifest_files(set_dir)[0]) if scheme == "kmanifest2" else "?"
     extra = "" if scheme == "kmanifest2" else ""
-    print(f"npu_set_scheme: {set_dir.name}: {scheme} set, {n} kernel(s), digests match"
-          f"{', signed manifest present (the engine verifies the signature at load)' if scheme != 'sealed1' else ''}")
+    if scheme == "sealed1":
+        how = ""
+    elif pub is not None:
+        how = ", manifest signature verified" + (f" with {key_id}" if key_id else "")
+    else:
+        how = ", signed manifest present (signature NOT checked here: no --pub/--release-key)"
+    print(f"npu_set_scheme: {set_dir.name}: {scheme} set, {n} kernel(s), digests match{how}")
     return 0
 
 
@@ -329,6 +392,12 @@ def self_test() -> int:
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 rc = check(d)
+            return rc, err.getvalue()
+
+        def problems_of_with(d, pub, key_id=None):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = check(d, pub, key_id)
             return rc, err.getvalue()
 
         # the manifest lists a kernel and the set carries no kernel at all: the allowlist cannot fire, so "missing" is
@@ -416,6 +485,41 @@ def self_test() -> int:
         arm("the writer's `file <sha> <size> <path>` form parses", 1, len(_kmanifest_files(prefixed)[0]))
         arm("…and that set checks clean", 0, check(prefixed))
 
+        # the release key (2026-12-06): a set signed by the pinned key's seed verifies; one signed by another key (the
+        # retired npu-v2 stands for any other) and one forged after signing are refused, and so is a wrong key id.
+        # Throwaway RFC 8032 seeds: no release secret is used or needed.
+        def signed_set(root: pathlib.Path, seed: bytes, key_line: str = "key release-v3"):
+            root = kset(root)
+            text = (root / "manifest").read_text(encoding="utf-8").replace("\n", "\n" + key_line + "\n", 1)
+            (root / "manifest").write_text(text, encoding="utf-8")
+            (root / SIG).write_bytes(_ed.sign(seed, (root / "manifest").read_bytes()))
+            return root
+
+        seed_new, seed_old = bytes(range(32)), bytes(range(32, 64))
+        pub_new = _ed.public_key(seed_new)
+        arm("a set signed with the release key verifies", 0, check(signed_set(base / "rk-good", seed_new), pub_new,
+                                                                     "release-v3"))
+        arm("…and with the key given as hex", 0, check(base / "rk-good", pub_new.hex()))
+        rc, err = problems_of_with(signed_set(base / "rk-oldkey", seed_old, "key npu-v2"), pub_new, "release-v3")
+        arm("a set signed with another key (npu-v2) is refused", 1, rc)
+        arm("…and the message names the signature and the key id", True,
+            "does not verify" in err and "'npu-v2'" in err)
+        forged = signed_set(base / "rk-forged", seed_new)
+        (forged / "manifest").write_bytes((forged / "manifest").read_bytes().replace(b"set 1024x3072x16x8",
+                                                                                    b"set 2048x6144x16x8"))
+        rc, err = problems_of_with(forged, pub_new, "release-v3")
+        arm("a manifest changed after signing is refused", 1, rc)
+        arm("…by its signature, not by a digest", True, "does not verify" in err and "digest" not in err)
+        rc, err = problems_of_with(kset(base / "rk-zero"), pub_new, "release-v3")
+        arm("a zero signature is refused when a key is given", 1, rc)
+        rc, err = problems_of_with(signed_set(base / "rk-wrongid", seed_new, "key npu-v2"), pub_new, "release-v3")
+        arm("a right signature under the wrong key id is refused", 1, rc)
+        kid, rpub = release_key()
+        arm("the pinned release key is release-v3", ("release-v3",
+             "47258f67b0b850cf6efe331957a6cdbac32a1212f04e290c95dfbaba69fb582b"), (kid, rpub.hex()))
+        arm("a set signed with a throwaway key is refused under the pinned release key", 1,
+            problems_of_with(signed_set(base / "rk-pinned", seed_new), rpub, kid)[0])
+
     print(f"npu_set_scheme self-test: {ok} ok, {fail} failed")
     return 0 if fail == 0 else 1
 
@@ -436,13 +540,20 @@ def main(argv=None) -> int:
     s.add_argument("dst")
     c = sub.add_parser("check")
     c.add_argument("dir")
-    c.add_argument("--pub", default=None, help="release public key (sealed scheme: verify with tools/seal_manifest.py)")
+    k = c.add_mutually_exclusive_group()
+    k.add_argument("--pub", default=None, help="a public key (64 hex, or a file of 32 raw bytes / 64 hex) to verify the "
+                                               "npumanifest 2 signature with (sealed scheme: tools/seal_manifest.py)")
+    k.add_argument("--release-key", action="store_true",
+                   help="verify with the release key pinned in config/npu-release-key.config, and require its key id")
     a = ap.parse_args(argv)
     if a.cmd == "detect":
         print(detect(Path(a.set)))
         return 0
     if a.cmd == "stage":
         return stage(Path(a.src), Path(a.dst))
+    if a.release_key:
+        kid, pub = release_key()
+        return check(Path(a.dir), pub, kid)
     return check(Path(a.dir), a.pub)
 
 

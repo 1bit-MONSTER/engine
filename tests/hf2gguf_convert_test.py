@@ -47,6 +47,11 @@ except ImportError as e:  # pragma: no cover - the submodule is always there in 
 
 H, L, HEADS, KV, HD, FFN, V, CTX = 8, 2, 4, 2, 2, 16, 12, 64
 
+try:                                 # only for the Q4_1 cross-check against gguf-py's own dequantiser
+    import numpy as np               # noqa: F401
+except ImportError:                  # pragma: no cover - CI has no numpy; the check then skips
+    np = None
+
 failures = []
 
 
@@ -292,6 +297,160 @@ def fp8_wide_checkpoint(dirpath):
     _write_min_checkpoint(dirpath, tensors, WIDE_H, WIDE_V)
 
 
+# engine#3858 slice 2: AWQ and GPTQ store a Linear as a packed int4 `qweight` plus `scales` and
+# `qzeros` instead of a `weight`. The two differ only in the packing axis (AWQ packs eight output
+# channels per int32 at one input index, GPTQ eight input indices at one output channel), so one
+# builder covers both and the test can tell a wrong orientation from a wrong dequantise.
+I4H, I4FFN, I4HEADS, I4KV, I4HD, I4V = 128, 128, 2, 1, 64, 128
+
+
+def _codes(i, j):
+    return (i * 7 + j * 3) % 16
+
+
+def _zeros(g, j):
+    # 1..15, not 0..15: a GPTQ file stores (z - 1) in its nibble, so z = 0 has no representation
+    return 1 + (g * 5 + j * 3) % 15
+
+
+def _scale(g, j):
+    return f16(0.01 * (1 + (g * 7 + j) % 5))
+
+
+def _awq_slot(k):
+    """autoawq's packing order inside one int32: outputs (0,2,4,6) in nibbles 0..3, (1,3,5,7) in 4..7."""
+    return (k >> 1) + 4 * (k & 1)
+
+
+def _pack_i4(values, rows, cols, slot=None):
+    """rows x cols 4-bit values -> int32 bytes, eight cols per int32, in `slot(c)`'s nibble.
+
+    `slot` is how the test stops copying the reader: the fixture writes what the EXPORTER writes
+    (autoawq's even/odd interleave), and the reference stays the arithmetic (q - z) * s.
+    """
+    out = []
+    for r in range(rows):
+        for c in range(0, cols, 8):
+            word = 0
+            for k in range(8):
+                pos = k if slot is None else slot(k)
+                word |= (values[r * cols + c + k] & 0xF) << (4 * pos)
+            out.append(struct.pack("<i", word - (1 << 32) if word >= (1 << 31) else word))
+    return b"".join(out)
+
+
+def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None):
+    """A qwen3 shape whose 2-D weights are packed int4, AWQ or GPTQ (and the matching config)."""
+    tensors = []
+
+    def add(name, shape, dtype, data):
+        tensors.append((name, shape, dtype, data))
+
+    def add_f16(name, shape, fn):
+        n = 1
+        for d in shape:
+            n *= d
+        add(name, shape, "F16", b"".join(f16(fn(i)) for i in range(n)))
+
+    def add_packed(name, rows, cols):
+        in_n, out_n = rows, cols            # HF order is [out, in]; this fixture takes [in, out]
+        codes = [_codes(i, j) for i in range(in_n) for j in range(out_n)]
+        groups = in_n // group
+        zeros = [_zeros(g, j) for g in range(groups) for j in range(out_n)]
+        if family == "awq":
+            qw = _pack_i4(codes, in_n, out_n, slot=_awq_slot)       # [in, out/8], even/odd nibbles
+            qw_shape = [in_n, out_n // 8]
+        else:
+            qw = _pack_gptq(codes, in_n, out_n)                     # [in/8, out], straight nibbles
+            qw_shape = [in_n // 8, out_n]
+        # AutoGPTQ packs (z - 1); autoawq packs z. Both use the straight order for the zeros.
+        zeros_packed = zeros if family == "awq" else [z - 1 for z in zeros]
+        add(name + ".qweight", qw_shape, "I32", qw)
+        if drop != "qzeros":
+            add(name + ".qzeros", [groups, out_n // 8], "I32",
+                _pack_i4(zeros_packed, groups, out_n, slot=_awq_slot if family == "awq" else None))
+        if drop != "scales":
+            add(name + ".scales", [groups, out_n], "F16",
+                b"".join(_scale(g, j) for g in range(groups) for j in range(out_n)))
+        if g_idx is not None:
+            add(name + ".g_idx", [in_n], "I32", b"".join(struct.pack("<i", g_idx(i, group)) for i in range(in_n)))
+
+    add_f16("model.embed_tokens.weight", [I4V, I4H], lambda i: 0.5)
+    for b in range(1):
+        pre = f"model.layers.{b}."
+        add_f16(pre + "input_layernorm.weight", [I4H], lambda i: 0.25)
+        add_f16(pre + "post_attention_layernorm.weight", [I4H], lambda i: 0.5)
+        add_packed(pre + "self_attn.q_proj.weight", I4H, I4HEADS * I4HD)
+        add_packed(pre + "self_attn.k_proj.weight", I4H, I4KV * I4HD)
+        add_packed(pre + "self_attn.v_proj.weight", I4H, I4KV * I4HD)
+        add_packed(pre + "self_attn.o_proj.weight", I4HEADS * I4HD, I4H)
+        add_f16(pre + "self_attn.q_norm.weight", [I4HD], lambda i: 1.0)
+        add_f16(pre + "self_attn.k_norm.weight", [I4HD], lambda i: 1.0)
+        add_packed(pre + "mlp.gate_proj.weight", I4H, I4FFN)
+        add_packed(pre + "mlp.up_proj.weight", I4H, I4FFN)
+        add_packed(pre + "mlp.down_proj.weight", I4FFN, I4H)
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(8)}
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": 0, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                   "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": I4H,
+                   "num_attention_heads": I4HEADS, "num_key_value_heads": I4KV, "head_dim": I4HD,
+                   "intermediate_size": I4FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                   "max_position_embeddings": 64, "vocab_size": I4V,
+                   "quantization_config": {"quant_method": family, "bits": 4, "group_size": group,
+                                           "zero_point": True}}, f)
+
+
+def _pack_gptq(codes, in_n, out_n):
+    """GPTQ packs eight consecutive INPUT indices into one int32 at a fixed output channel, and the
+    tensor is [in/8, out] row-major -- so the int32 index is (i/8)*out + j, i-groups outermost."""
+    out = []
+    for i in range(0, in_n, 8):
+        for j in range(out_n):
+            word = 0
+            for k in range(8):
+                word |= (codes[(i + k) * out_n + j] & 0xF) << (4 * k)
+            out.append(struct.pack("<i", word - (1 << 32) if word >= (1 << 31) else word))
+    return b"".join(out)
+
+
+def dequantise_q4_1(raw, rows, cols):
+    """ggml Q4_1: blocks of 20 bytes -- f16 d, f16 m, 16 bytes of nibbles -- as x = q*d + m.
+
+    The nibble map is ggml's, not the writer's: element t is the LOW nibble of byte t and element
+    t + 16 is the HIGH one (dequantize_row_q4_1). Emitting them as consecutive elements would make
+    this helper agree with a writer that has the layout wrong, which is exactly what happened once.
+    """
+    out = []
+    blocks = rows * cols // 32
+    for b in range(blocks):
+        blk = raw[b * 20:(b + 1) * 20]
+        d = struct.unpack("<e", blk[0:2])[0]
+        m = struct.unpack("<e", blk[2:4])[0]
+        out.extend((blk[4 + t] & 0xF) * d + m for t in range(16))
+        out.extend(((blk[4 + t] >> 4) & 0xF) * d + m for t in range(16))
+    return out
+
+
+def int4_reference(family, in_n, out_n, group):
+    """(q - z) * s in HF row-major order with `in` contiguous, which is the ggml layout too."""
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            g = i // group
+            q = _codes(i, j)
+            z = _zeros(g, j)
+            s = struct.unpack("<e", _scale(g, j))[0]
+            vals.append((q - z) * s)
+    return vals
+
+
 def bf16_value(raw, index):
     u = struct.unpack("<H", raw[index * 2:index * 2 + 2])[0] << 16
     return struct.unpack("<f", struct.pack("<I", u))[0]
@@ -334,6 +493,93 @@ def kv_types(path):
     convert_hf_to_gguf.py did not catch either -- the container is what failed to load.
     """
     return {key: [int(t) for t in f.types] for key, f in gguf.GGUFReader(path).fields.items()}
+
+
+# engine#3858 review: an oracle row that does not share the reader's assumptions at all. It decodes
+# two PUBLISHED checkpoints (AutoAWQ's and AutoGPTQ's own Qwen2.5-0.5B exports) and compares each
+# dequantised tensor with the model's fp16 parent by cosine -- a wrong nibble order or a wrong zero
+# point lands at 0.2-0.9, an honest int4 file at 0.98-0.99.
+#
+# It needs ~1.9 GB of checkpoints, so it runs only when they are there:
+#   HF2GGUF_ORACLE=/path/with/{awq,gptq,parent}/
+ORACLE_STRIDE = 37          # a correlation does not need every element; a wrong map shows on a sample
+ORACLE_FLOOR = 0.95
+
+
+def read_safetensors_tensor(path, name):
+    """One tensor out of a .safetensors file as f32 (F16/BF16/F32 only), by header offset."""
+    with open(path, "rb") as f:
+        n = struct.unpack("<Q", f.read(8))[0]
+        head = json.loads(f.read(n))
+        meta = head.get(name)
+        if meta is None:
+            return None
+        start, end = meta["data_offsets"]
+        f.seek(8 + n + start)
+        raw = f.read(end - start)
+    dt = meta["dtype"]
+    if dt == "F32":
+        return [struct.unpack("<f", raw[i:i + 4])[0] for i in range(0, len(raw), 4)]
+    if dt == "F16":
+        return [struct.unpack("<e", raw[i:i + 2])[0] for i in range(0, len(raw), 2)]
+    if dt == "BF16":
+        return [struct.unpack("<f", struct.pack("<I", struct.unpack("<H", raw[i:i + 2])[0] << 16))[0]
+                for i in range(0, len(raw), 2)]
+    return None
+
+
+def cosine(a, b):
+    dot = na = nb = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        na += x * x
+        nb += y * y
+    return dot / (na ** 0.5 * nb ** 0.5) if na > 0 and nb > 0 else 0.0
+
+
+def oracle_rows(binary, tmp):
+    root = os.environ.get("HF2GGUF_ORACLE")
+    if not root:
+        print("SKIP hf2gguf oracle: set HF2GGUF_ORACLE=<dir with awq/ gptq/ parent/> to decode the "
+              "published Qwen2.5-0.5B AWQ and GPTQ checkpoints against their fp16 parent")
+        return
+    parent_dir = os.path.join(root, "parent")
+    parent_file = os.path.join(parent_dir, "model.safetensors")
+    # The MLP and o_proj are the tensors an int4 file tracks faithfully (0.985-0.994 measured on both
+    # families). q/k/v sit lower (0.886-0.930 measured) because AWQ's smoothing factor is folded into
+    # the neighbouring op and never appears in the checkpoint's own weights, so a floor on them would
+    # be measuring the exporter's choice, not this reader. A packing bug lands at 0.2-0.5 on ALL of
+    # these, which is what the row is for.
+    probes = [("blk.0.ffn_down.weight", "model.layers.0.mlp.down_proj.weight"),
+              ("blk.0.ffn_gate.weight", "model.layers.0.mlp.gate_proj.weight"),
+              ("blk.0.attn_output.weight", "model.layers.0.self_attn.o_proj.weight")]
+    for family in ("awq", "gptq"):
+        src = os.path.join(root, family)
+        if not os.path.isdir(src):
+            print(f"SKIP hf2gguf oracle {family}: no {src}")
+            continue
+        out = os.path.join(tmp, f"oracle-{family}.gguf")
+        res = run(binary, [src, "--out", out, "--dtype", "f32"])
+        check(res.returncode == 0, f"oracle: the published {family} checkpoint converts (rc 0)", res.stderr.strip())
+        if res.returncode != 0:
+            continue
+        _f, tt = read(out)
+        for gname, hfname in probes:
+            if gname not in tt:
+                continue
+            got = [struct.unpack("<f", bytes(memoryview(tt[gname].data))[k * 4:k * 4 + 4])[0]
+                   for k in range(0, min(len(tt[gname].data) // 4, 4_000_000), ORACLE_STRIDE)]
+            want = read_safetensors_tensor(parent_file, hfname)
+            if want is None:
+                print(f"SKIP hf2gguf oracle {family}: {hfname} not in the parent")
+                continue
+            want = want[::ORACLE_STRIDE][:len(got)]
+            c = cosine(got, want)
+            # print the number whether it passes or not: a green line alone cannot show whether the row
+            # is measuring the packing or agreeing with the reader.
+            print(f"     {family} {gname:24s} cosine {c:.4f} against the fp16 parent")
+            check(c >= ORACLE_FLOOR,
+                  f"oracle: {family} {gname} tracks its fp16 parent (cosine >= {ORACLE_FLOOR})", f"cosine {c:.3f}")
 
 
 def main():
@@ -562,7 +808,93 @@ def main():
             check(any(k > 2 ** 24 for k in probes),
                   "the probe set really is past 2^24 elements (the float bug needs that size)")
 
-        # refusals, by name: the int4 families are their own slices (engine#3858)
+        # engine#3858 slice 2: a packed int4 checkpoint (AWQ, then GPTQ) kept as Q4_1, and the same
+        # checkpoint dequantised to f32 -- the second is what proves the packing AXIS, because a
+        # reader that has the two orientations swapped still produces a plausible Q4_1 file.
+        for family in ("awq", "gptq"):
+            idir = os.path.join(tmp, "int4-" + family)
+            os.makedirs(idir)
+            int4_checkpoint(idir, family=family, group=64)
+            iout = os.path.join(tmp, f"int4-{family}.gguf")
+            res = run(binary, [idir, "--out", iout, "--quant", "q4_1"])
+            check(res.returncode == 0, f"a {family} int4 checkpoint converts with --quant q4_1 (rc 0)",
+                  res.stderr.strip())
+            if res.returncode == 0:
+                ifields, itens = read(iout)
+                same(ifields.get("general.file_type"), 3, f"{family}: general.file_type is Q4_1")
+                same(sum(1 for k in itens if itens[k].tensor_type == gguf.GGMLQuantizationType.Q4_1), 7,
+                     f"{family}: all seven 2-D Linears are Q4_1")
+                for gname, in_n, out_n in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                           ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                    raw = bytes(memoryview(itens[gname].data))
+                    got = dequantise_q4_1(raw, out_n, in_n)
+                    want = int4_reference(family, in_n, out_n, 64)
+                    bound = max(abs(w) for w in want) * 2 ** -10 + 1e-9
+                    err = max(abs(a - b) for a, b in zip(got, want))
+                    check(err <= bound, f"{family}: {gname} Q4_1 dequantises to (q - z) * s",
+                          f"max err {err:.6g} > {bound:.6g}")
+                    # independent layout check: gguf-py's dequantiser implements ggml's nibble map,
+                    # so it disagrees with a writer that packs two consecutive elements per byte.
+                    if np is not None:
+                        import gguf.quants as _q
+                        theirs = _q.dequantize(np.frombuffer(raw, dtype=np.uint8),
+                                               gguf.GGMLQuantizationType.Q4_1)
+                        check(len(theirs) == len(got) and
+                              max(abs(float(a) - float(b)) for a, b in zip(theirs, got)) <= 1e-6,
+                              f"{family}: {gname} matches gguf-py's own Q4_1 dequantiser",
+                              "the block layout disagrees with ggml's")
+
+            fout = os.path.join(tmp, f"int4-{family}-f32.gguf")
+            res = run(binary, [idir, "--out", fout, "--dtype", "f32"])
+            check(res.returncode == 0, f"{family}: the same int4 checkpoint dequantises to f32 (rc 0)",
+                  res.stderr.strip())
+            if res.returncode == 0:
+                _df, dt = read(fout)
+                for gname, in_n, out_n in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                           ("blk.0.attn_v.weight", I4H, I4KV * I4HD),
+                                           ("blk.0.ffn_gate.weight", I4H, I4FFN),
+                                           ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                    raw = bytes(memoryview(dt[gname].data))
+                    got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(in_n * out_n)]
+                    want = int4_reference(family, in_n, out_n, 64)
+                    check(got == want, f"{family}: {gname} is exactly (q - z) * s",
+                          f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        # refusals, by name
+        act = os.path.join(tmp, "int4-actorder")
+        os.makedirs(act)
+        int4_checkpoint(act, group=64, g_idx=lambda i, g: i // g + 1)
+        res = run(binary, [act, "--out", os.path.join(tmp, "act.gguf"), "--quant", "q4_1"])
+        check(res.returncode == 1 and "act-order" in res.stderr,
+              "act-order (a non-identity g_idx) is refused, naming the reason", res.stderr.strip())
+
+        narrow = os.path.join(tmp, "int4-group16")
+        os.makedirs(narrow)
+        int4_checkpoint(narrow, group=16)
+        res = run(binary, [narrow, "--out", os.path.join(tmp, "g16.gguf"), "--quant", "q4_1"])
+        check(res.returncode == 1 and "multiples of 32" in res.stderr,
+              "a group smaller than a Q4_1 block is refused", res.stderr.strip())
+
+        noscales = os.path.join(tmp, "int4-noscales")
+        os.makedirs(noscales)
+        int4_checkpoint(noscales, drop="scales")
+        res = run(binary, [noscales, "--out", os.path.join(tmp, "ns.gguf"), "--quant", "q4_1"])
+        check(res.returncode == 1 and ".scales" in res.stderr,
+              "a packed weight with no scales is refused, naming the missing tensor", res.stderr.strip())
+
+        ct = os.path.join(tmp, "int4-ct")
+        os.makedirs(ct)
+        int4_checkpoint(ct, family="compressed-tensors")
+        res = run(binary, [ct, "--out", os.path.join(tmp, "ct.gguf"), "--quant", "q4_1"])
+        check(res.returncode == 1 and "compressed-tensors" in res.stderr and "awq and gptq" in res.stderr,
+              "an unimplemented int4 family is refused by name", res.stderr.strip())
+
+        res = run(binary, [ckpt, "--out", os.path.join(tmp, "dense-q4.gguf"), "--quant", "q4_1"])
+        check(res.returncode == 1 and "not AWQ or GPTQ" in res.stderr,
+              "--quant q4_1 on a checkpoint with no packed weight is refused", res.stderr.strip())
+
+        # refusals of the earlier slices still hold
+
         odd = os.path.join(tmp, "fp8-oddrow")
         os.makedirs(odd)
         fp8_checkpoint(odd, odd_row=True)
@@ -607,6 +939,8 @@ def main():
 
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "x.gguf"), "--dtype", "q4_k"])
         check(res.returncode == 1 and "q4_k" in res.stderr, "an unsupported dtype is refused by name", res.stderr.strip())
+
+        oracle_rows(binary, tmp)
 
     if failures:
         print(f"\nhf2gguf_convert: {len(failures)} FAIL")

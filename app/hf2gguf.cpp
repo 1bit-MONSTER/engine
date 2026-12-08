@@ -68,11 +68,13 @@ enum GgufType : uint32_t {
 };
 
 // ggml tensor types (ggml/include/ggml.h): the exact ones this writer emits.
-enum GgmlType : uint32_t { kGgmlF32 = 0, kGgmlF16 = 1, kGgmlQ8_0 = 8, kGgmlBF16 = 30 };
+enum GgmlType : uint32_t { kGgmlF32 = 0, kGgmlF16 = 1, kGgmlQ4_1 = 3, kGgmlQ8_0 = 8, kGgmlBF16 = 30 };
 // llama.cpp's general.file_type values (llama.h LLAMA_FTYPE_*), for a uniform file.
-constexpr uint32_t kFtypeF32 = 0, kFtypeF16 = 1, kFtypeQ8_0 = 7, kFtypeBF16 = 32;
+constexpr uint32_t kFtypeF32 = 0, kFtypeF16 = 1, kFtypeQ4_1 = 3, kFtypeQ8_0 = 7, kFtypeBF16 = 32;
 constexpr uint64_t kQ8_0Block = 32;      // ggml Q8_0: 32 values, one f16 scale, 32 int8
 constexpr uint64_t kQ8_0BlockBytes = 34;
+constexpr uint64_t kQ4_1Block = 32;      // ggml Q4_1: 32 values, f16 d, f16 m, 16 packed nibbles
+constexpr uint64_t kQ4_1BlockBytes = 20;
 
 constexpr uint32_t kGgufVersion = 3;
 constexpr uint64_t kAlignment = 32;
@@ -171,6 +173,12 @@ uint64_t tensor_bytes(const std::string& type, uint64_t n_elem, uint64_t cols) {
                                      std::to_string(cols));
         return n_elem / kQ8_0Block * kQ8_0BlockBytes;
     }
+    if (type == "Q4_1") {
+        if (cols % kQ4_1Block != 0)
+            throw std::runtime_error("Q4_1 needs a row length that is a multiple of 32, this tensor has " +
+                                     std::to_string(cols));
+        return n_elem / kQ4_1Block * kQ4_1BlockBytes;
+    }
     return n_elem * element_size(type);
 }
 
@@ -179,6 +187,7 @@ uint32_t ggml_type_for(const std::string& dtype) {
     if (dtype == "F16") return kGgmlF16;
     if (dtype == "BF16") return kGgmlBF16;
     if (dtype == "Q8_0") return kGgmlQ8_0;
+    if (dtype == "Q4_1") return kGgmlQ4_1;
     throw std::runtime_error("output dtype " + dtype + " is not supported");
 }
 
@@ -289,6 +298,40 @@ void quantize_row_q8_0(const float* x, size_t n, char* out) {
         }
         out += kQ8_0BlockBytes;
     }
+}
+
+// engine#3858 slice 2: the two packed-int4 layouts. AWQ packs eight consecutive OUTPUT channels
+// into one int32 at a fixed input index; GPTQ packs eight consecutive INPUT indices into one int32
+// at a fixed output channel. The zero points are packed AWQ-style in both.
+uint32_t i32_at(const laya::Tensor* t, uint64_t i) {
+    int32_t v;
+    std::memcpy(&v, t->data + i * 4, 4);
+    return static_cast<uint32_t>(v);
+}
+
+uint32_t int4_weight(const laya::Tensor* qw, const std::string& family, uint64_t out, uint64_t i, uint64_t j) {
+    if (family == "awq") {
+        // autoawq concatenates the EVEN and the ODD output channels of a group of eight before
+        // packing: nibbles 0..3 hold outputs (0,2,4,6) and nibbles 4..7 hold (1,3,5,7). So the nibble
+        // for output j is not j&7 but ((j&7)>>1) + 4*((j&7)&1). Decoding with j&7 reads the right
+        // count of wrong nibbles and produces an uncorrelated tensor, not a slightly lossy one.
+        const uint64_t slot = (j & 7);
+        const uint32_t nibble = static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1));
+        return (i32_at(qw, i * (out / 8) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
+    }
+    return (i32_at(qw, (i >> 3) * out + j) >> (4 * (i & 7))) & 0x0fu;
+}
+
+uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t out, uint64_t j, uint64_t group_row) {
+    // autoawq packs the ZEROS with the same even/odd interleave it packs the weights with, so the
+    // nibble for output j is shared with int4_weight. AutoGPTQ's zeros are straight, and it
+    // subtracts one before packing (quantizer.py: zeros = zeros - 1), so its nibble is z-1: 7 on a
+    // symmetric int4 checkpoint is z = 8, not 7.
+    const uint64_t slot = j & 7;
+    const uint32_t nibble = family == "awq" ? static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1))
+                                            : static_cast<uint32_t>(slot);
+    const uint32_t raw = (i32_at(qz, group_row * (out / 8) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
+    return family == "gptq" ? raw + 1 : raw;
 }
 
 // ---------------------------------------------------------------- checkpoint side
@@ -677,8 +720,8 @@ Result convert(const Options& opts) {
     const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
     const std::string dtype = opts.dtype.empty() ? "bf16" : opts.dtype;
     const std::string quant = opts.quant.empty() ? "none" : opts.quant;
-    if (quant != "none" && quant != "q8_0")
-        throw std::runtime_error("--quant " + quant + " is not written yet (none and q8_0 are; engine#3858)");
+    if (quant != "none" && quant != "q8_0" && quant != "q4_1")
+        throw std::runtime_error("--quant " + quant + " is not written yet (none, q8_0 and q4_1 are; engine#3858)");
 
     // engine#3858: a quantised checkpoint stores a weight plus the tensors that decode it
     // (`…weight_scale`, `…input_scale`, and for int4 a zero point). Those have no GGUF name of
@@ -692,21 +735,50 @@ Result convert(const Options& opts) {
     // converter drops these too.
     std::set<std::string> consumed;
     std::map<std::string, const laya::Tensor*> scale_of;
+
+    // engine#3858 slice 2: the packed-int4 record per Linear, and the family the checkpoint declares.
+    struct QuantRef {
+        const laya::Tensor* qweight = nullptr;
+        const laya::Tensor* qzeros = nullptr;
+        const laya::Tensor* scales = nullptr;
+        const laya::Tensor* g_idx = nullptr;
+        std::string family;
+    };
+    std::map<std::string, QuantRef> quant_of;
+    std::string quant_method;
+    if (cfg.contains("quantization_config") && cfg["quantization_config"].is_object()) {
+        const auto& qc = cfg["quantization_config"];
+        if (qc.contains("quant_method") && qc["quant_method"].is_string())
+            quant_method = qc["quant_method"].get<std::string>();
+    }
     for (const auto& [n, ref] : tensors) {
         if (ends_with(n, "_input_scale") || ends_with(n, "_input_zero_point") || ends_with(n, ".input_scale")) {
             consumed.insert(n);
             continue;
         }
-        // The int4 families are their own slices; refusing here by name is the whole point of
-        // landing FP8 first (engine#3858).
-        if (ends_with(n, ".qweight") || ends_with(n, ".qzeros") || ends_with(n, ".g_idx")) {
-            throw std::runtime_error("checkpoint tensor " + n +
-                                     " is GPTQ-packed int4; this build decodes FP8 only (engine#3858 slice 1)");
+        // engine#3858 slice 2: a 4-bit weight-only Linear (AWQ, GPTQ) is stored as a packed
+        // `qweight` beside `scales` and `qzeros` instead of a `weight`. The GGUF name belongs to
+        // the dequantised weight, so the record is keyed by that weight's name.
+        if (ends_with(n, ".qweight") || ends_with(n, ".qzeros") || ends_with(n, ".scales") ||
+            ends_with(n, ".g_idx")) {
+            const char* suffix = ends_with(n, ".qweight") ? ".qweight"
+                                 : ends_with(n, ".qzeros") ? ".qzeros"
+                                 : ends_with(n, ".scales") ? ".scales" : ".g_idx";
+            std::string base = n.substr(0, n.size() - std::strlen(suffix));
+            if (!ends_with(base, ".weight")) base += ".weight";   // "x.qweight" -> "x.weight", not "x.weight.weight"
+            QuantRef& q = quant_of[base];
+            q.family = quant_method;
+            if (std::strcmp(suffix, ".qweight") == 0) q.qweight = ref.t;
+            else if (std::strcmp(suffix, ".qzeros") == 0) q.qzeros = ref.t;
+            else if (std::strcmp(suffix, ".scales") == 0) q.scales = ref.t;
+            else q.g_idx = ref.t;
+            consumed.insert(n);
+            continue;
         }
-        if (ends_with(n, "_zero_point") || ends_with(n, ".scales")) {
+        if (ends_with(n, "_zero_point")) {
             throw std::runtime_error("checkpoint tensor " + n +
-                                     " carries an int4 quantisation (AWQ/GPTQ/compressed-tensors W4A16);"
-                                     " this build decodes FP8 only (engine#3858 slice 1)");
+                                     " is a compressed-tensors W4A16 zero point; this build decodes AWQ/GPTQ"
+                                     " int4 only (engine#3858 slice 2, W4A16 is slice 3)");
         }
         if (ends_with(n, "_scale")) {
             const std::string base = n.substr(0, n.size() - 6);
@@ -747,6 +819,7 @@ Result convert(const Options& opts) {
         std::string in_dtype, out_dtype;
         const laya::Tensor* scale = nullptr;  // null when the weight carries no scale
         uint64_t scale_n = 0;                 // 1 per tensor, or one per row
+        const QuantRef* qr = nullptr;         // set for a packed-int4 weight (engine#3858 slice 2)
     };
     std::vector<Planned> planned;
     size_t ignored = 0;
@@ -812,7 +885,73 @@ Result convert(const Options& opts) {
         if (out_dtype == "Q8_0" && in_features % kQ8_0Block != 0)
             throw std::runtime_error("Q8_0 blocks are 32 wide and " + name_ + " has " +
                                      std::to_string(in_features) + " input features; refusing rather than padding the weight");
-        planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n});
+        planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n, nullptr});
+    }
+    if (quant == "q4_1" && quant_of.empty())
+        throw std::runtime_error("--quant q4_1 keeps a packed int4 checkpoint's own codes, and this "
+                                 "checkpoint has no qweight/scales: it is not AWQ or GPTQ (engine#3858)");
+    // engine#3858 slice 2: plan each packed-int4 Linear, validating the packing before writing.
+    for (const auto& [wname, q] : quant_of) {
+        const SplitName split = split_name(wname);
+        const char* gguf_tmpl = nullptr;
+        for (size_t i = 0; i < arch->map_len; ++i) {
+            if (split.base == arch->map[i].hf) {
+                gguf_tmpl = arch->map[i].gguf;
+                break;
+            }
+        }
+        if (gguf_tmpl == nullptr)
+            throw std::runtime_error("no GGUF name for checkpoint tensor " + wname + " (" + arch->arch + " map)");
+        if (q.family.empty())
+            throw std::runtime_error("checkpoint has " + wname + " but config.json declares no "
+                                     "quantization_config.quant_method, so the packing cannot be known");
+        if (q.family != "awq" && q.family != "gptq")
+            throw std::runtime_error("quantization_config.quant_method is \"" + q.family +
+                                     "\"; this build decodes awq and gptq (engine#3858 slice 2)");
+        if (q.qweight == nullptr || q.qzeros == nullptr || q.scales == nullptr)
+            throw std::runtime_error("the packed weight " + wname + " is missing its " +
+                                     (q.qweight ? (q.qzeros ? ".scales" : ".qzeros") : ".qweight") +
+                                     "; refusing rather than writing wrong numbers");
+        if (q.qweight->shape.size() != 2 || q.scales->shape.size() != 2 || q.qzeros->shape.size() != 2)
+            throw std::runtime_error(wname + ": qweight, qzeros and scales must be 2-D");
+        const uint64_t qw0 = static_cast<uint64_t>(q.qweight->shape[0]);
+        const uint64_t qw1 = static_cast<uint64_t>(q.qweight->shape[1]);
+        const uint64_t in = q.family == "awq" ? qw0 : qw0 * 8;
+        const uint64_t out_n = q.family == "awq" ? qw1 * 8 : qw1;
+        const uint64_t groups = static_cast<uint64_t>(q.scales->shape[0]);
+        if (groups == 0 || in % groups != 0)
+            throw std::runtime_error(wname + ": " + std::to_string(in) + " inputs over " +
+                                     std::to_string(groups) + " scale rows is not a whole group");
+        const uint64_t group = in / groups;
+        if (static_cast<uint64_t>(q.scales->shape[1]) != out_n)
+            throw std::runtime_error(wname + ": scales are " + std::to_string(q.scales->shape[1]) +
+                                     " wide but the weight has " + std::to_string(out_n) + " outputs");
+        if (static_cast<uint64_t>(q.qzeros->shape[0]) != groups || static_cast<uint64_t>(q.qzeros->shape[1]) != out_n / 8)
+            throw std::runtime_error(wname + ": qzeros is not " + std::to_string(groups) + " x " +
+                                     std::to_string(out_n / 8));
+        if (in % kQ4_1Block != 0 || group % kQ4_1Block != 0)
+            throw std::runtime_error(wname + ": group_size " + std::to_string(group) + " and " +
+                                     std::to_string(in) + " inputs must both be multiples of 32 for Q4_1");
+        if (q.g_idx != nullptr) {
+            // act-order: an index's group is g_idx[i], which makes a 32-block span two groups and
+            // Q4_1 has one (d, m) per block. Refused unless the permutation is the identity.
+            for (uint64_t i = 0; i < in; ++i) {
+                if (static_cast<uint64_t>(i32_at(q.g_idx, i)) != i / group)
+                    throw std::runtime_error(wname + ": act-order (g_idx is not the identity) reorders the "
+                                             "groups inside a 32-wide Q4_1 block; refusing rather than "
+                                             "writing a block with one d/m for two groups");
+            }
+        }
+        std::string out_name = expand(gguf_tmpl, split.block);
+        if (!split.suffix.empty()) out_name += split.suffix;
+        std::string out_dtype = dtype == "same" ? std::string("BF16") : dtype;
+        if (quant == "q4_1") out_dtype = "Q4_1";
+        else if (quant == "q8_0") out_dtype = "Q8_0";
+        if (out_dtype == "bf16") out_dtype = "BF16";
+        if (out_dtype == "f16") out_dtype = "F16";
+        if (out_dtype == "f32") out_dtype = "F32";
+        std::vector<uint64_t> dims_rev{in, out_n};
+        planned.push_back(Planned{out_name, dims_rev, q.qweight, "I32", out_dtype, nullptr, 0, &q});
     }
     if (planned.empty()) throw std::runtime_error("the checkpoint has no tensors this map knows");
 
@@ -820,6 +959,7 @@ Result convert(const Options& opts) {
     // --outtype there), not the F32 norms it keeps alongside it.
     uint32_t file_type = kFtypeF32;
     if (quant == "q8_0") file_type = kFtypeQ8_0;
+    else if (quant == "q4_1") file_type = kFtypeQ4_1;
     else if (dtype == "f16" || dtype == "F16") file_type = kFtypeF16;
     else if (dtype == "bf16" || dtype == "BF16") file_type = kFtypeBF16;
 
@@ -891,9 +1031,11 @@ Result convert(const Options& opts) {
     result.ignored = ignored;
     for (size_t i = 0; i < planned.size(); ++i) {
         const Planned& p = planned[i];
-        const uint32_t in_elem = element_size(p.in_dtype);
-        // Q8_0 carries blocks, not elements; tensor_bytes() is the only thing that may size it.
-        const uint32_t out_elem = p.out_dtype == "Q8_0" ? 0u : element_size(p.out_dtype);
+        // A quantised and a packed-int4 tensor carry blocks, not uniform elements; tensor_bytes()
+        // is the only thing that may size them.
+        const uint32_t in_elem = p.qr != nullptr ? 0u : element_size(p.in_dtype);
+        const uint32_t out_elem = (p.out_dtype == "Q8_0" || p.out_dtype == "Q4_1") ? 0u
+                                                                                   : element_size(p.out_dtype);
         uint64_t n_elem = 1;
         std::vector<uint64_t> dims = p.dims_rev;  // reversed already
         for (uint64_t d : dims) n_elem *= d;
@@ -903,7 +1045,12 @@ Result convert(const Options& opts) {
         std::vector<char> data;
         // q/k permutation first, in the checkpoint's own dtype, then the cast: both are
         // layout-only, so the order does not change the numbers.
-        const bool permute = arch->permute_qk && split_needs_permute(p.gguf_name);
+        // A packed int4 q/k would need its CODES permuted, not its floats; refuse rather than
+        // permute garbage. (The qwen families do not permute at all.)
+        if (p.qr != nullptr && arch->permute_qk && split_needs_permute(p.gguf_name))
+            throw std::runtime_error(p.gguf_name + " is a packed int4 attention projection whose q/k rows "
+                                     "llama's converter permutes; this build does not permute packed codes");
+        const bool permute = p.qr == nullptr && arch->permute_qk && split_needs_permute(p.gguf_name);
         if (permute) {
             data.assign(p.t->data, p.t->data + p.t->bytes);
             const int64_t heads = (p.gguf_name.find(".attn_k") != std::string::npos) ? c.n_kv : c.n_head;
@@ -936,6 +1083,75 @@ Result convert(const Options& opts) {
         auto scale_of_row = [&](uint64_t r) -> float {
             return p.scale == nullptr ? 1.0f : read_f32(p.scale, p.scale_n == 1 ? 0 : r);
         };
+
+        if (p.qr != nullptr) {
+            // engine#3858 slice 2: a packed-int4 weight. Q4_1 keeps the checkpoint's own codes and
+            // carries the group's zero point in its m (x = q*s + (-z*s) = (q - z)*s), so the only
+            // rounding is the f16 storage of s and -z*s -- nothing is re-quantised.
+            const QuantRef& q = *p.qr;
+            const uint64_t in = dims.empty() ? 1 : dims[0];
+            const uint64_t out_n = dims.size() < 2 ? 1 : dims[1];
+            const uint64_t groups = static_cast<uint64_t>(q.scales->shape[0]);
+            const uint64_t group = in / groups;
+            if (p.out_dtype == "Q4_1") {
+                std::vector<char> out(static_cast<size_t>(tensor_bytes("Q4_1", in * out_n, in)));
+                char* dst = out.data();   // not `w`: that is the GgufWriter in this scope
+                for (uint64_t j = 0; j < out_n; ++j) {
+                    for (uint64_t b = 0; b < in; b += kQ4_1Block) {
+                        const uint64_t g = b / group;
+                        const float sc = read_f32(q.scales, g * out_n + j);
+                        const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
+                        const uint16_t d16 = f32_to_f16(sc);
+                        const float neg = -static_cast<float>(z) * sc;
+                        const uint16_t m16 = f32_to_f16(neg);
+                        std::memcpy(dst, &d16, 2);
+                        std::memcpy(dst + 2, &m16, 2);
+                        uint8_t* qs = reinterpret_cast<uint8_t*>(dst + 4);
+                        // ggml Q4_1 packs element t in the LOW nibble of qs[t] and element
+                        // t + 16 in the HIGH one (dequantize_row_q4_1: y[j] = qs[j] & 0xF,
+                        // y[j + qk/2] = qs[j] >> 4). Two consecutive elements per byte is the
+                        // Q4_0/Q5_0 layout, not this one -- that mistake reads as 0.06 cosine.
+                        for (uint64_t t = 0; t < kQ4_1Block / 2; ++t) {
+                            const uint32_t lo = int4_weight(q.qweight, q.family, out_n, b + t, j);
+                            const uint32_t hi = int4_weight(q.qweight, q.family, out_n, b + t + kQ4_1Block / 2, j);
+                            qs[t] = static_cast<uint8_t>(lo | (hi << 4));
+                        }
+                        dst += kQ4_1BlockBytes;
+                    }
+                }
+                w.raw(out.data(), out.size());
+                result.data_bytes += out.size();
+                w.pad_to_alignment();
+                ++result.tensors;
+                continue;
+            }
+            // --dtype none/q8_0-style targets: dequantise honestly, (q - z) * s, through f32.
+            std::vector<char> out(static_cast<size_t>(in * out_n) * out_elem);
+            for (uint64_t i = 0; i < in; ++i) {
+                const uint64_t g = i / group;
+                for (uint64_t j = 0; j < out_n; ++j) {
+                    const uint32_t code = int4_weight(q.qweight, q.family, out_n, i, j);
+                    const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
+                    const float v = (static_cast<float>(code) - static_cast<float>(z)) *
+                                    read_f32(q.scales, g * out_n + j);
+                    const uint64_t k = j * in + i;   // row-major with `in` contiguous (ggml dims[0])
+                    if (p.out_dtype == "F32") {
+                        std::memcpy(out.data() + k * 4, &v, 4);
+                    } else if (p.out_dtype == "F16") {
+                        const uint16_t h = f32_to_f16(v);
+                        std::memcpy(out.data() + k * 2, &h, 2);
+                    } else {
+                        const uint16_t h = f32_to_bf16(v);
+                        std::memcpy(out.data() + k * 2, &h, 2);
+                    }
+                }
+            }
+            w.raw(out.data(), out.size());
+            w.pad_to_alignment();
+            ++result.tensors;
+            result.data_bytes += static_cast<uint64_t>(in * out_n) * out_elem;
+            continue;
+        }
 
         if (p.out_dtype == "Q8_0") {
             // dims is ggml's order: dims[0] = in features (the contiguous one, and the block dim),

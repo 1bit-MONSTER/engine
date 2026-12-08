@@ -31,6 +31,15 @@ and read as f16 are 1.513, -1.760, 1.000, 1.346, which is the artefact that once
 The byte copy is identical either way; only the type tag was wrong, and a reader that believes it would
 render every one of the 353 code-0 tensors as a different number.
 
+A container written by halogen's own GGUF path holds a fourth bit-exact case, and it is not one of the
+engine's checkpoint codes.  `flash_serve --repack IN.gguf --out OUT.hgn` (0.17.4 has no `convert` verb) rewrites
+a Q8_0 tensor one row at a time: the row's 32-byte code runs, then the row's f16 scales, then padding to 16 B.
+The payload is therefore the same ggml blocks permuted, and the inverse re-interleaves them into
+`[f16 scale][32 int8 codes]` per block.  Measured on a repack of a real unsloth Q8_0 tensor (1,740,800 B,
+1,638,400 elements): `--convert` reproduces the GGUF payload byte for byte.  Such a tensor is dtype 11 at
+1.0625 B/element, which is how it is told apart from the engine's own 8-bit code at 8.25 B/element; a payload
+that is neither arrangement stays refused, and `--audit` names the row-planar one.
+
 The other five have no bit-exact twin.  Their *geometry* is no longer a guess: the container's own validator
 (`halogen-tools verify`) names the field it rejected, so a synthetic container built at the model's geometry
 and patched one field at a time turns that closed checker into an oracle.  Measured against it, and then
@@ -82,6 +91,50 @@ GGML_TYPE_BF16 = 30                                              # ggml.h: bfloa
 
 EXACT = {0: GGML_TYPE_BF16, 2: GGML_TYPE_F16, 4: GGML_TYPE_I64}
 WIDTH = {0: 2, 2: 2, 4: 8}                                       # bytes per element, per exact code
+GGML_TYPE_Q8_0 = 8
+
+# A container written by halogen's own GGUF path is not byte-identical to the GGUF it came from.  That writer
+# (`flash_serve --repack IN.gguf --out OUT.hgn`; there is no `convert` verb in 0.17.4) rewrites a Q8_0 tensor
+# one row at a time: every 32-byte code run of the row first, the row's f16 scales after them, then padding to
+# 16 B.  No value is requantised -- the inverse is a permutation of the same bytes -- so such a tensor does
+# convert bit-exactly, and this is the whole of that path's arithmetic:
+#
+#     row -> codes[K] ++ f16[K/32] ++ pad to 16      (measured on a repack of a real Q8_0 tensor)
+Q8_BLOCK, Q8_BLOCK_BYTES = 32, 34
+
+
+def q8_planar_bytes(dims):
+    """The payload one row-planar Q8 tensor occupies: codes, one f16 per 32, padded to 16 B per row."""
+    row, rows = dims[-1], 1
+    for d in dims[:-1]:
+        rows *= d
+    if row % Q8_BLOCK:
+        return None
+    return rows * ((row + row // 16 + 15) // 16 * 16)
+
+
+def is_planar(row):
+    """dtype 11 is 8.25 B/element in halogen's own checkpoints and 1.0625 B/element row-planar here -- the
+    two sizes differ by far more than a row's padding, so the payload itself says which container it is in."""
+    return row["dtype"] == 11 and row["bytes"] == q8_planar_bytes(row["dims"])
+
+
+def q8_blocks(payload, dims):
+    """Re-interleave a row-planar Q8 tensor into ggml blocks, `[f16 scale][32 int8 codes]` per block."""
+    row, nb = dims[-1], dims[-1] // Q8_BLOCK
+    stride = (row + row // 16 + 15) // 16 * 16
+    out = bytearray()
+    for y in range(len(payload) // stride):
+        base, scales = y * stride, y * stride + nb * Q8_BLOCK
+        for i in range(nb):
+            out += payload[scales + 2 * i:scales + 2 * i + 2]
+            out += payload[base + Q8_BLOCK * i:base + Q8_BLOCK * (i + 1)]
+    return bytes(out)
+
+
+def out_bytes(row):
+    """The bytes a row occupies in the GGUF: a row-planar Q8 tensor is re-interleaved, so it shrinks."""
+    return row["elements"] // Q8_BLOCK * Q8_BLOCK_BYTES if is_planar(row) else row["bytes"]
 
 # One payload model per dtype code: (elements per block, bytes per block, inline fields as (offset, what),
 # rows padded to a 16-byte boundary, the line --audit prints).  Every formula reproduces every declared
@@ -122,6 +175,9 @@ REFUSALS = {
         "the rotation is not described, so a decode would be an invention",
     24: "q6g64: the row layout is pinned (nibbles, 2-bit crumbs, then (d, m) pairs), but this tool has no "
         "decoder yet",
+    11: "8-bit in an arrangement this tool has not seen: halogen's checkpoints use 1056 B per 128 (8.25 "
+        "B/element) and its GGUF repack uses the row-planar Q8_0 layout (1.0625 B/element), which converts; "
+        "a payload that is neither is a third arrangement",
 }
 
 
@@ -145,7 +201,10 @@ def payload_bytes(code, dims):
     return size(rows, row)
 
 
-def ggml_type(code):
+def ggml_type(row):
+    code = row["dtype"]
+    if is_planar(row):
+        return GGML_TYPE_Q8_0
     if code not in EXACT:
         raise H.BadContainer(f"dtype {code}: no bit-exact ggml twin ({REFUSALS.get(code, 'unknown code')})")
     return EXACT[code]
@@ -173,16 +232,16 @@ def write_gguf(out, header, rows, payload):
         ne = list(reversed(row["dims"])) if len(row["dims"]) > 1 else list(row["dims"])
         infos += _s(row["name"]) + struct.pack("<I", len(ne))
         infos += b"".join(struct.pack("<Q", d) for d in ne)
-        infos += struct.pack("<I", ggml_type(row["dtype"])) + struct.pack("<Q", cursor)
+        infos += struct.pack("<I", ggml_type(row)) + struct.pack("<Q", cursor)
         offsets.append((cursor, row))
-        cursor += (row["bytes"] + ALIGN - 1) // ALIGN * ALIGN
+        cursor += (out_bytes(row) + ALIGN - 1) // ALIGN * ALIGN
 
     head = GGUF_MAGIC + struct.pack("<IQQ", GGUF_VERSION, len(names), len(kv)) + metas + infos
     head += bytes((-len(head)) % ALIGN)
     out.write(head)
     for offset, row in offsets:
         out.write(payload(row))
-        out.write(bytes((-row["bytes"]) % ALIGN))
+        out.write(bytes((-out_bytes(row)) % ALIGN))
     return len(names)
 
 
@@ -198,10 +257,11 @@ def _check_width(row):
 
 def convert(source, out_path, use_range=False, allow_partial=False):
     header, rows = _container(source, use_range)
-    exact = [r for r in rows if r["dtype"] in EXACT]
+    exact = [r for r in rows if r["dtype"] in EXACT or is_planar(r)]
     for row in exact:
-        _check_width(row)
-    refused = [r for r in rows if r["dtype"] not in EXACT]
+        if not is_planar(row):
+            _check_width(row)
+    refused = [r for r in rows if r["dtype"] not in EXACT and not is_planar(r)]
     refused_bytes = sum(r["bytes"] for r in refused)
     for code in sorted({r["dtype"] for r in refused}):
         group = [r for r in refused if r["dtype"] == code]
@@ -215,7 +275,8 @@ def convert(source, out_path, use_range=False, allow_partial=False):
         return 3
 
     def payload(row):
-        return _region(source, row["offset"], row["bytes"], use_range=use_range)
+        data = _region(source, row["offset"], row["bytes"], use_range=use_range)
+        return q8_blocks(data, row["dims"]) if is_planar(row) else data
 
     with open(out_path, "wb") as out:
         written = write_gguf(out, header, exact, payload)
@@ -234,26 +295,28 @@ def verify(source, use_range=False):
     """
     header, rows = _container(source, use_range)
     bad = 0
-    for code in sorted(EXACT):
-        group = [r for r in rows if r["dtype"] == code]
+    for code in sorted(EXACT) + [11]:
+        group = [r for r in rows if r["dtype"] == code and (code != 11 or is_planar(r))]
         if not group:
             continue
         row = group[0]
-        _check_width(row)
+        if not is_planar(row):
+            _check_width(row)
         before = _region(source, row["offset"], row["bytes"], use_range=use_range)
+        want = q8_blocks(before, row["dims"]) if is_planar(row) else before
         with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
             path = f.name
         try:
             with open(path, "wb") as out:
-                write_gguf(out, header, [row], lambda r: before)
+                write_gguf(out, header, [row], lambda r: want)
             infos, data, data_at = read_gguf(path)
             at = data_at + infos[0][3]
-            written = data[at:at + row["bytes"]]
-            ok = (infos[0][0] == row["name"] and infos[0][2] == EXACT[code]
-                  and list(infos[0][1]) == list(reversed(row["dims"])) and written == before)
+            written = data[at:at + out_bytes(row)]
+            ok = (infos[0][0] == row["name"] and infos[0][2] == ggml_type(row)
+                  and list(infos[0][1]) == list(reversed(row["dims"])) and written == want)
         finally:
             os.unlink(path)
-        print(f"dtype {code} -> ggml {EXACT[code]}  {row['name']}  {row['bytes']} bytes  "
+        print(f"dtype {code} -> ggml {ggml_type(row)}  {row['name']}  {out_bytes(row)} bytes  "
               f"{'bit-exact' if ok else 'DIFFERS'}")
         bad += not ok
     return 1 if bad else 0
@@ -269,20 +332,25 @@ def audit(source):
     header, rows = _container(source, True)
     per = {}
     for row in rows:
-        c = per.setdefault(row["dtype"], {"tensors": 0, "elements": 0, "bytes": 0, "bad": []})
+        c = per.setdefault(row["dtype"], {"tensors": 0, "elements": 0, "bytes": 0, "bad": [],
+                                          "planar": 0})
         c["tensors"] += 1
         c["elements"] += row["elements"]
         c["bytes"] += row["bytes"]
-        want = payload_bytes(row["dtype"], row["dims"])
+        c["planar"] += is_planar(row)
+        want = row["bytes"] if is_planar(row) else payload_bytes(row["dtype"], row["dims"])
         if want != row["bytes"]:
             c["bad"].append((row["name"], row["bytes"], want))
-    exact = sum(c["bytes"] for code, c in per.items() if code in EXACT)
+    exact = sum(c["bytes"] for code, c in per.items() if code in EXACT or c["planar"] == c["tensors"])
     total = sum(c["bytes"] for c in per.values())
     print(f"{header['tag']}: {len(rows)} tensors, {total} payload bytes in a {header['file_bytes']}-byte file")
     print(f"{'code':>4} {'tensors':>8} {'elements':>14} {'bytes':>13} {'bpw':>7}  geometry")
     for code in sorted(per):
         c = per[code]
-        line = LAYOUTS[code][2] if code in LAYOUTS else "no geometry"
+        if c["planar"] and c["planar"] == c["tensors"]:
+            line = "GGUF-repacked Q8_0: codes then f16 scales per row, padded to 16 B (converts bit-exactly)"
+        else:
+            line = LAYOUTS[code][2] if code in LAYOUTS else "no geometry"
         print(f"{code:>4} {c['tensors']:>8} {c['elements']:>14} {c['bytes']:>13} "
               f"{8.0 * c['bytes'] / c['elements']:>7.4f}  {line}")
         for name, got, want in c["bad"][:5]:
@@ -399,7 +467,7 @@ def self_test():
         assert [i[2] for i in infos] == [GGML_TYPE_BF16, GGML_TYPE_I64, GGML_TYPE_F16], infos
         assert infos[0][1] == (4, 8), infos[0][1]          # ggml dims are fastest-varying first
         h, rows = H.read_container(path)
-        exact_rows = [r for r in rows if r["dtype"] in EXACT]
+        exact_rows = [r for r in rows if r["dtype"] in EXACT or is_planar(r)]
         assert len(exact_rows) == len(infos), (len(exact_rows), len(infos))
         for (name, _, _, offset), row in zip(infos, exact_rows):
             got = data[data_at + offset:data_at + offset + row["bytes"]]
@@ -431,6 +499,32 @@ def self_test():
         infos, data, data_at = read_gguf(out)
         assert infos[0][2] == GGML_TYPE_BF16, infos[0][2]
         assert data[data_at + infos[0][3]:data_at + infos[0][3] + 8] == words, "the payload must be copied"
+
+    def planar_q8_reinterleaves_into_ggml_q8_blocks():
+        """halogen's GGUF path writes a Q8 row as codes-then-scales; the inverse is the ggml block order."""
+        codes = [bytes(range(32)), bytes(range(32, 64))]
+        scales = [struct.pack("<e", 0.5), struct.pack("<e", 0.25)]
+        row = codes[0] + codes[1] + scales[0] + scales[1] + bytes(12)    # 64 elements, 80-byte row stride
+        assert q8_planar_bytes((64,)) == 80 and q8_planar_bytes((2560, 640)) == 2560 * 688
+        assert q8_blocks(row, (64,)) == scales[0] + codes[0] + scales[1] + codes[1]
+        # the container's own 8.25 B/element q8 is a different arrangement and must not be read as this one
+        assert not is_planar({"dtype": 11, "dims": (128,), "bytes": 1056})
+
+    def planar_q8_converts_to_one_ggml_q8_tensor():
+        plan = synth([("a.weight", 11, (64,), 80, 0)])
+        payload = bytes(range(32)) + bytes(range(32, 64)) + struct.pack("<ee", 0.5, 0.25) + bytes(12)
+        _, rows = H.read_container(plan)
+        with open(plan, "r+b") as f:
+            f.seek(rows[0]["offset"])
+            f.write(payload)
+        assert is_planar(rows[0]) and out_bytes(rows[0]) == 68, (is_planar(rows[0]), out_bytes(rows[0]))
+        out = plan + ".gguf"
+        tmp.append(out)
+        assert convert(plan, out) == 0
+        infos, data, data_at = read_gguf(out)
+        assert len(infos) == 1 and infos[0][2] == GGML_TYPE_Q8_0 and infos[0][1] == (64,), infos
+        got = data[data_at + infos[0][3]:data_at + infos[0][3] + 68]
+        assert got == q8_blocks(payload, (64,)), "the GGUF must carry the re-interleaved ggml blocks"
 
     def geometry_reproduces_every_dtype():
         """The sizes the real container declares, one payload per code, all eight through `payload_bytes`."""
@@ -473,6 +567,8 @@ def self_test():
 
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
+             ("a row-planar Q8 tensor is the same bytes in ggml block order", planar_q8_reinterleaves_into_ggml_q8_blocks, False),
+             ("a row-planar Q8 tensor converts bit-exactly to one ggml Q8_0 tensor", planar_q8_converts_to_one_ggml_q8_tensor, False),
              ("the geometry reproduces every dtype code's declared payload size", geometry_reproduces_every_dtype, False),
              ("--audit names a payload the geometry does not fit", audit_names_a_payload_the_geometry_does_not_fit, False),
              ("code 0 converts as bf16, whose reading of the same words is the zero-centred one", code_0_is_bf16_not_f16, False),

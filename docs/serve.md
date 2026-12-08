@@ -75,7 +75,11 @@ so it also works on its own with any OpenAI client.
 > says so. That inventory is what a decoder would have to be
 > written against. `tools/hgn_to_gguf.py` converts the three codes whose ggml twin stores the same bytes --
 > f16 to `GGML_TYPE_F16` and i64 to `GGML_TYPE_I64` -- without altering a payload, which is 0.204 GB of the
-> 66.7 GB trunk; the other five codes (0.3 GB of 4-bit side tensors, and 62.3 GB of 4-bit experts, 93.4% of
+> 66.7 GB trunk. A container halogen wrote from a GGUF (`flash_serve --repack`, since 0.17.4 has no `convert`
+> verb) is a fourth case with no dtype code of its own: it keeps a Q8_0 tensor's blocks but lays each row out
+> as the row's codes then its f16 scales, so the tool re-interleaves them and `--convert` reproduces that
+> tensor's GGUF payload byte for byte (measured on 1,740,800 B of a real Q8_0 tensor). The other five codes
+> (0.3 GB of 4-bit side tensors, and 62.3 GB of 4-bit experts, 93.4% of
 > the file) it refuses by name with what it would need: the field order inside a block for codes 5, 7 and 23,
 > the rule that combines code 16's nibbles with its `.suh`/`.svh` siblings, and how code 24 picks a width per
 > column. `--convert` exits 3 rather than write a GGUF that looks whole. The refusal message names the same

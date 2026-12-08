@@ -417,12 +417,12 @@
    "status": "supported"
   },
   "Gemma-4-26B-A4B-it-ROCmFP4": {
-   "arch": "",
-   "detail": "recipe rocmfpx does not serve a GGUF",
-   "file": "",
+   "arch": "gemma4",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "file": "kingjones777/Gemma-4-26B-A4B-it-ROCmFP4-GGUF@48f2f3b2:gemma-4-26B-A4B-it-Q4_0_ROCMFP4_FAST_COHERENT.gguf",
    "file_type": null,
    "recipe": "rocmfpx",
-   "status": "non-text"
+   "status": "supported"
   },
   "Gemma-4-31B-it-GGUF": {
    "arch": "gemma4",
@@ -2457,12 +2457,12 @@
    "status": "non-text"
   },
   "Qwen3.6-35B-A3B-ROCmFP4-MTP": {
-   "arch": "",
-   "detail": "recipe rocmfpx does not serve a GGUF",
-   "file": "",
+   "arch": "qwen35moe",
+   "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
+   "file": "plunderstruck/Qwen3.6-35B-A3B-MTP-ROCmFP4-GGUF@fe537448:Qwen3.6-35B-A3B-MTP-ROCmFP4-STRIX-embF16-headQ6.gguf",
    "file_type": null,
    "recipe": "rocmfpx",
-   "status": "non-text"
+   "status": "supported"
   },
   "Qwen3.8-27B-1bit": {
    "arch": "",
@@ -2505,12 +2505,12 @@
    "status": "supported"
   },
   "Qwen3.8-27B-ROCmFP4-STRIX-MTP": {
-   "arch": "",
-   "detail": "recipe rocmfpx does not serve a GGUF",
-   "file": "",
+   "arch": "qwen35",
+   "detail": "qwen35 (H2OLightningModel, +15)",
+   "file": "kingjones777/Qwen3.8-27B-ROCmFP4-STRIX-MTP-GGUF@dcba5906:Qwen3.8-27B-Q4_0_ROCMFP4_STRIX.gguf",
    "file_type": null,
    "recipe": "rocmfpx",
-   "status": "non-text"
+   "status": "supported"
   },
   "Qwen3.8-Flash-Next-Gufo": {
    "arch": "qwen4exp",

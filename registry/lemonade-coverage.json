@@ -240,9 +240,9 @@
    "status": "supported"
   },
   "Gemma-4-26B-A4B-it-ROCmFP4": {
-   "arch": "",
+   "arch": "gemma4",
    "recipe": "rocmfpx",
-   "status": "non-text"
+   "status": "supported"
   },
   "Gemma-4-31B-it-GGUF": {
    "arch": "gemma4",
@@ -1510,9 +1510,9 @@
    "status": "non-text"
   },
   "Qwen3.6-35B-A3B-ROCmFP4-MTP": {
-   "arch": "",
+   "arch": "qwen35moe",
    "recipe": "rocmfpx",
-   "status": "non-text"
+   "status": "supported"
   },
   "Qwen3.8-27B-1bit": {
    "arch": "",
@@ -1540,9 +1540,9 @@
    "status": "supported"
   },
   "Qwen3.8-27B-ROCmFP4-STRIX-MTP": {
-   "arch": "",
+   "arch": "qwen35",
    "recipe": "rocmfpx",
-   "status": "non-text"
+   "status": "supported"
   },
   "Qwen3.8-Flash-Next-Gufo": {
    "arch": "qwen4exp",

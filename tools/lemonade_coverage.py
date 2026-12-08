@@ -100,11 +100,16 @@ CATALOGUE_PATH = "src/cpp/resources/server_models.json"
 
 # Recipes whose serving path hands a GGUF to llama.cpp. Everything else (whispercpp, sd-cpp, kokoro,
 # ryzenai-llm, vllm, ...) is a different loader and is reported non-text rather than guessed at.
-GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom", "gufo", "ds4")  # gufo (another engine, v0.37+) serves plain GGUF
+GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom", "gufo", "ds4", "rocmfpx")  # gufo (another engine, v0.37+) serves plain GGUF
 #   checkpoints: Qwen4-35B-A3B-Gufo = unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL, the same file as Qwen4-35B-A3B-GGUF.
 #   ds4 (engine#3849) is antirez's llama.cpp container: its ten rows name a GGUF trunk as `repo:file` or as
 #   {main, draft}, and both shapes already resolve here -- `main` is the text model and the DSpark head in
 #   `draft` is never read, which is right: it drafts for its trunk and cannot generate (engine#3850).
+#   rocmfpx (engine#3849) is a llama.cpp fork for 4-bit-float Strix Halo weights: its GGUFs carry ggml types 100/101
+#   (Q4_0_ROCMFP4 / _FAST, 32 weights per block, unsigned E4M3 scales). `1bit serve` detects those tensors in the
+#   header and passes --dequant-rocmfp4 f16, materialising them as F16 while loading, so the arch is an ordinary one
+#   (gemma4, qwen35, qwen35moe) and the file loads -- with a warning, because the types are well below its own quality
+#   bar (87.4 % / 72.3 % same-top-1; docs/serve.md "ROCmFP4", engine#3851).
 
 # A recipe that serves files of its own, where "does not serve a GGUF" would be false: what the file is, and the
 # GGUF a user can serve instead (engine#3849). Recipes not named here keep the plain sentence.
@@ -1133,6 +1138,14 @@ def self_test():
         eq(e["status"], "non-text", "an unlisted recipe stays non-text")
         eq(e["detail"], "recipe kokoro does not serve a GGUF", "an unlisted recipe keeps the plain sentence")
 
+    def arm_supported_rows_are_resolvable():
+        # the committed snapshot is what the report claims: a row cannot stand as `supported` through a recipe the
+        # resolver refuses by name (rocmfpx sat there until it was measured and added, engine#3849)
+        snap = load_json(SNAPSHOT)[0] or {}
+        rows = (snap.get("entries") or {}).values()
+        supported = {e.get("recipe") for e in rows if e.get("status") == "supported"}
+        eq(sorted(supported - set(GGUF_RECIPES)), [], "a supported row's recipe is one the tool resolves")
+
     def arm_accepted_self_expiring():
         f1 = "nvidia/N@1db54d5b:n-Q4_K_M.gguf"
         base = {"entries": {"N": {"status": "supported", "arch": "nemotron", "recipe": "loom"}},
@@ -1185,7 +1198,8 @@ def self_test():
         raise AssertionError("a cache miss offline must say so")
 
     arm_scratch = [arm_arch, arm_truncated, arm_not_gguf, arm_pick, arm_split, arm_classify,
-                   arm_loom_model_json, arm_non_text_note, arm_diff, arm_accepted_self_expiring, arm_cache_roundtrip]
+                   arm_loom_model_json, arm_non_text_note, arm_supported_rows_are_resolvable, arm_diff,
+                   arm_accepted_self_expiring, arm_cache_roundtrip]
     for fn in arm_scratch:
         arm(fn.__name__.replace("arm_", ""), fn)
     print(f"lemonade_coverage self-test: {n - fails}/{n} arms passed")

@@ -306,6 +306,115 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         }
     }
 
+    // engine#3997: a control token typed as text must not become one. The prompt is rendered by the
+    // backend's own template and tokenized with parse_special on (tokenize() above), so "<|im_end|>"
+    // inside a user message closes that message's turn and the rest of the text arrives as a forged
+    // one -- and "<|im_start|>assistant" opens a turn the user typed. The tokenizer is the only
+    // authority on which strings are control tokens: the same text tokenizes to different ids with
+    // specials on and off exactly when it contains one. ExLlamaV3 fixed the same hole by emitting the
+    // protocol markers as ids and tokenizing content with specials off (exllamav3#669); emitting ids
+    // here would need the segment boundaries in the rendered prompt, which /apply-template does not
+    // report, so this refuses the request and says why instead of silently promoting the marker.
+    // Every string a JSON value contributes -- at any depth, lists and lists-of-lists included. A tool call's
+    // arguments are an arbitrary tree and a content part's `text` may be a list; the template stringifies
+    // whatever it is handed, so a marker two levels down reaches the prompt as surely as a top-level one.
+    // This walks a whole message rather than named fields: field-by-field patching kept missing shapes (a part
+    // without `type`, then a part whose `text` is a list), so the rule is "every string in the message".
+    // The one exception is the value of `role` itself: a known role is a literal the template pastes between its
+    // markers, not client text (an unknown role is checked like any other string, below).
+    static bool known_role(const std::string& r) {
+        return r == "system" || r == "user" || r == "assistant" || r == "tool" || r == "function" || r == "developer";
+    }
+
+    // A payload key's value is never rendered as text: the template pastes an image, an audio or a video buffer
+    // into the prompt (or a placeholder for it), so the payload is not a string the model can read a marker out
+    // of -- and tokenizing it hands the guard a /tokenize body the size of the file (review of #4005). Decided by
+    // the key, not by the parent's `type`: a part typed `text`, or typed nothing, can still carry one of these
+    // (the type does not decide what a part contains), and a part's own `text` is not a payload key, so its text
+    // is still walked.
+    static bool payload_key(const std::string& k) {
+        return k == "image_url" || k == "video_url" || k == "audio_url" || k == "input_image" ||
+               k == "input_audio" || k == "file" || k == "input_file" || k == "file_data";
+    }
+
+    template <typename Add>
+    static void walk_json_strings(const json& v, const std::string& role, Add& add) {
+        if (v.is_string()) {
+            add(role, v.get<std::string>());
+        } else if (v.is_array()) {
+            for (const auto& item : v) walk_json_strings(item, role, add);
+        } else if (v.is_object()) {
+            for (const auto& [key, value] : v.items()) {
+                if (payload_key(key)) continue;
+                add(role, key);
+                walk_json_strings(value, role, add);
+            }
+        }
+    }
+
+    static bool chat_content_has_control(int port, const json& body, std::string* why) {
+        if (!body.contains("messages") || !body["messages"].is_array()) return false;
+        // Every string a message contributes to the rendered prompt, not just `content`: the templates push
+        // `reasoning_content` and a tool call's `name`/`arguments` between the same markers, and an agent's
+        // untrusted text lands in `arguments` more often than in `content` (review of #4005).
+        std::vector<std::pair<std::string, std::string>> parts;  // (role, text)
+        const auto add = [&parts](const std::string& role, const std::string& text) {
+            if (!text.empty()) parts.emplace_back(role, text);
+        };
+        for (const auto& m : body["messages"]) {
+            if (!m.is_object()) continue;
+            const std::string role = m.contains("role") && m["role"].is_string() ? m["role"].get<std::string>() : "unknown";
+            if (!known_role(role) && m.contains("role") && m["role"].is_string())
+                add(role, m["role"].get<std::string>());
+            for (const auto& [key, value] : m.items()) {
+                if (key == "role") continue;  // a known role is a literal; an unknown one was added above
+                add(role, key);
+                walk_json_strings(value, role, add);
+            }
+        }
+        if (parts.empty()) return false;
+        // One joined string for the common case: two /tokenize calls per request whatever its history, and a
+        // marker split across two parts cannot hide from the comparison the way per-part calls would let it.
+        // Only a request that disagrees pays for the per-part pass that names the message to blame.
+        std::string joined;
+        for (const auto& [role, text] : parts) {
+            joined += text;
+            joined += '\n';
+        }
+        httplib::Client c("127.0.0.1", port);
+        c.set_read_timeout(60);
+        const auto ids_of = [&c](const std::string& text, bool specials, std::vector<int32_t>* out) {
+            const json req = {{"content", text}, {"add_special", false}, {"parse_special", specials}};
+            auto r = c.Post("/tokenize", req.dump(), "application/json");
+            if (!r || r->status != 200) return false;
+            try {
+                *out = json::parse(r->body).at("tokens").get<std::vector<int32_t>>();
+            } catch (const std::exception&) {
+                return false;
+            }
+            return true;
+        };
+        std::vector<int32_t> plain, specials;
+        // a tokenizer that cannot answer leaves the request as it was: this guard must not be a new way for
+        // serve to fail a request it used to serve
+        if (!ids_of(joined, false, &plain) || !ids_of(joined, true, &specials)) return false;
+        if (plain == specials) return false;
+        for (const auto& [role, text] : parts) {
+            std::vector<int32_t> p1, s1;
+            if (!ids_of(text, false, &p1) || !ids_of(text, true, &s1)) continue;
+            if (p1 == s1) continue;
+            *why = "the " + role + " message has a control token in its text (in any string field the template renders), "
+                   "and a control token typed as text must not become one: split the marker, or escape it, so this "
+                   "message cannot end its own turn (engine#3997)";
+            return true;
+        }
+        // the joined string disagrees but no single part does: the tokenizer read a marker across the newline we
+        // inserted. Refuse anyway -- a request whose parts we cannot clear is not one we can vouch for.
+        *why = "a control token spans two parts of a message (in the string fields the template renders), and a control "
+               "token typed as text must not become one: split the marker, or escape it (engine#3997)";
+        return true;
+    }
+
     // The whole handoff for one request. On success body carries id_slot 0 and cache_prompt true.
     Outcome prepare(int port, const std::string& path, json& body) {
         Outcome o;

@@ -31,6 +31,24 @@ WORDS = ["The", " capital", " of", " France", " is", " Paris", "."]
 WEDGED = threading.Event()
 
 
+def _text_of(value):
+    """A template stringifies whatever it is handed; the fake keeps the bytes (a list or object as its JSON)
+    because what the request-level arms need to see is whether the marker reached the prompt at all."""
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _content_text(content):
+    """What the chat template makes of one message's content: a string as-is, or the `text` of every part
+    that carries it (the template's part loop keys on `text`, not on `type`), the way llama-server's
+    /apply-template renders ChatML content parts. A part's `text` may itself be a list (minja stringifies it)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(_text_of(part["text"]) for part in content
+                       if isinstance(part, dict) and "text" in part)
+    return _text_of(content)
+
+
 def _record_slot_action(action, body):
     """Write the slot action's request body where a test can read it (FAKE_SLOT_MARKER): the handoff's own
     contract is what tests/hybrid_route.sh and tests/hybrid_kvshare_route.sh assert, and it is not visible in
@@ -80,10 +98,35 @@ class H(BaseHTTPRequestHandler):
         # templated prompt, its ids (one per character here), and a slot restore that counts the
         # ids in the provider's state file (which the fake provider writes as one id per line)
         if self.path == "/apply-template":
-            self._json(200, {"prompt": "".join(m.get("content", "") for m in req.get("messages", []))})
+            self._json(200, {"prompt": "".join(_content_text(m.get("content")) for m in req.get("messages", []))})
             return
         if self.path == "/tokenize":
-            self._json(200, {"tokens": [ord(c) for c in req.get("content", "")]})
+            content = req.get("content", "")
+            # FAKE_TOKENIZE_LOG: one line per /tokenize call with the body's length. The guard in
+            # app/serve_hybrid.h must tokenize the strings a template renders, not a base64 payload, and a length
+            # is what shows the difference (tests/hybrid_route.sh).
+            toklog = os.environ.get("FAKE_TOKENIZE_LOG")
+            if toklog:
+                with open(toklog, "a") as f:
+                    f.write("%d\n" % len(content))
+            if req.get("parse_special"):
+                # engine#3997: a marker spelled out in the text is ONE id when specials are parsed and one
+                # id per character when they are not, which is what serve's guard compares. The ids are
+                # Qwen2/ChatML's (151644 <|im_start|>, 151645 <|im_end|>).
+                # the sentinel itself is escaped first, or a message carrying the literal bytes of an encoded
+                # marker would read as one with specials off too and the double would report "no difference"
+                content = content.replace("\x00", "\x01")
+                for marker, cid in (("<|im_start|>", 151644), ("<|im_end|>", 151645)):
+                    content = content.replace(marker, "\x00%d\x00" % cid)
+                tokens = []
+                for part in content.split("\x00"):
+                    if part.isdigit():
+                        tokens.append(int(part))
+                    else:
+                        tokens.extend(ord(c) for c in part)
+                self._json(200, {"tokens": tokens})
+                return
+            self._json(200, {"tokens": [ord(c) for c in content]})
             return
         if self.path.startswith("/slots/"):
             slot, _, action = self.path[len("/slots/"):].partition("?action=")

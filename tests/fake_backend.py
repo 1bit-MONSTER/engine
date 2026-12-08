@@ -31,16 +31,22 @@ WORDS = ["The", " capital", " of", " France", " is", " Paris", "."]
 WEDGED = threading.Event()
 
 
+def _text_of(value):
+    """A template stringifies whatever it is handed; the fake keeps the bytes (a list or object as its JSON)
+    because what the request-level arms need to see is whether the marker reached the prompt at all."""
+    return value if isinstance(value, str) else json.dumps(value)
+
+
 def _content_text(content):
     """What the chat template makes of one message's content: a string as-is, or the `text` of every part
     that carries it (the template's part loop keys on `text`, not on `type`), the way llama-server's
-    /apply-template renders ChatML content parts."""
+    /apply-template renders ChatML content parts. A part's `text` may itself be a list (minja stringifies it)."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(part["text"] for part in content
-                       if isinstance(part, dict) and isinstance(part.get("text"), str))
-    return ""
+        return "".join(_text_of(part["text"]) for part in content
+                       if isinstance(part, dict) and "text" in part)
+    return _text_of(content)
 
 
 def _record_slot_action(action, body):

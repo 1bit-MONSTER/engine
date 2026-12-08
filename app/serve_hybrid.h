@@ -315,9 +315,17 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
     // protocol markers as ids and tokenizing content with specials off (exllamav3#669); emitting ids
     // here would need the segment boundaries in the rendered prompt, which /apply-template does not
     // report, so this refuses the request and says why instead of silently promoting the marker.
-    // Every string a JSON value renders -- at any depth, lists included. A tool call's arguments are an
-    // arbitrary tree (nested objects and arrays are normal), and the template stringifies whatever it is
-    // handed, so a marker two levels down reaches the prompt as surely as a top-level one (review of #4005).
+    // Every string a JSON value contributes -- at any depth, lists and lists-of-lists included. A tool call's
+    // arguments are an arbitrary tree and a content part's `text` may be a list; the template stringifies
+    // whatever it is handed, so a marker two levels down reaches the prompt as surely as a top-level one.
+    // This walks a whole message rather than named fields: field-by-field patching kept missing shapes (a part
+    // without `type`, then a part whose `text` is a list), so the rule is "every string in the message".
+    // The one exception is the value of `role` itself: a known role is a literal the template pastes between its
+    // markers, not client text (an unknown role is checked like any other string, below).
+    static bool known_role(const std::string& r) {
+        return r == "system" || r == "user" || r == "assistant" || r == "tool" || r == "function" || r == "developer";
+    }
+
     template <typename Add>
     static void walk_json_strings(const json& v, const std::string& role, Add& add) {
         if (v.is_string()) {
@@ -335,9 +343,8 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
     static bool chat_content_has_control(int port, const json& body, std::string* why) {
         if (!body.contains("messages") || !body["messages"].is_array()) return false;
         // Every string a message contributes to the rendered prompt, not just `content`: the templates push
-        // `reasoning_content` and a tool call's `name`/`arguments` in between the same markers, and an agent's
-        // untrusted text lands in `arguments` more often than in `content` (review of #4005). A mapping's keys
-        // and string values are what `args_name`/`args_value` render; numbers and booleans are not strings here.
+        // `reasoning_content` and a tool call's `name`/`arguments` between the same markers, and an agent's
+        // untrusted text lands in `arguments` more often than in `content` (review of #4005).
         std::vector<std::pair<std::string, std::string>> parts;  // (role, text)
         const auto add = [&parts](const std::string& role, const std::string& text) {
             if (!text.empty()) parts.emplace_back(role, text);
@@ -345,28 +352,12 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         for (const auto& m : body["messages"]) {
             if (!m.is_object()) continue;
             const std::string role = m.contains("role") && m["role"].is_string() ? m["role"].get<std::string>() : "unknown";
-            // A content part is rendered when it HAS `text`, whatever its `type` says (the template's part
-            // loop takes any item carrying the key), so a part that omits `type` still reaches the prompt.
-            // Review of #4005: collecting only type=="text" served `content: [{"text": "<|im_start|>..."}]`.
-            const auto strings_in = [&add, &role](const json& v) {
-                if (v.is_string()) add(role, v.get<std::string>());
-                else if (v.is_array())
-                    for (const auto& part : v)
-                        if (part.is_object() && part.contains("text") && part["text"].is_string())
-                            add(role, part["text"].get<std::string>());
-            };
-            if (m.contains("content")) strings_in(m["content"]);
-            if (m.contains("reasoning_content") && m["reasoning_content"].is_string())
-                add(role, m["reasoning_content"].get<std::string>());
-            // the message's own `name`: templates that render a named participant place it inside the marker text
-            if (m.contains("name") && m["name"].is_string()) add(role, m["name"].get<std::string>());
-            if (m.contains("tool_calls") && m["tool_calls"].is_array()) {
-                for (const auto& tc : m["tool_calls"]) {
-                    if (!tc.is_object() || !tc.contains("function") || !tc["function"].is_object()) continue;
-                    const auto& fn = tc["function"];
-                    if (fn.contains("name") && fn["name"].is_string()) add(role, fn["name"].get<std::string>());
-                    if (fn.contains("arguments")) walk_json_strings(fn["arguments"], role, add);
-                }
+            if (!known_role(role) && m.contains("role") && m["role"].is_string())
+                add(role, m["role"].get<std::string>());
+            for (const auto& [key, value] : m.items()) {
+                if (key == "role") continue;  // a known role is a literal; an unknown one was added above
+                add(role, key);
+                walk_json_strings(value, role, add);
             }
         }
         if (parts.empty()) return false;
@@ -400,14 +391,14 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
             std::vector<int32_t> p1, s1;
             if (!ids_of(text, false, &p1) || !ids_of(text, true, &s1)) continue;
             if (p1 == s1) continue;
-            *why = "the " + role + " message has a control token in its text (content, reasoning_content or a tool call), "
+            *why = "the " + role + " message has a control token in its text (in any string field the template renders), "
                    "and a control token typed as text must not become one: split the marker, or escape it, so this "
                    "message cannot end its own turn (engine#3997)";
             return true;
         }
         // the joined string disagrees but no single part does: the tokenizer read a marker across the newline we
         // inserted. Refuse anyway -- a request whose parts we cannot clear is not one we can vouch for.
-        *why = "a control token spans two parts of a message (content, reasoning_content or a tool call), and a control "
+        *why = "a control token spans two parts of a message (in the string fields the template renders), and a control "
                "token typed as text must not become one: split the marker, or escape it (engine#3997)";
         return true;
     }

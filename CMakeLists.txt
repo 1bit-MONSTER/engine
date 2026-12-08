@@ -387,6 +387,15 @@ add_test(NAME ciru_c1_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_c1
 # is red before a table that would have parsed is called good.
 add_test(NAME hgn_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn_inventory.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# Three of the eight dtype codes the inventory maps have a ggml type that stores the same bytes (0 and 2 are
+# f16 -> GGML_TYPE_F16, 4 is i64 -> GGML_TYPE_I64), and `tools/hgn_to_gguf.py` writes those tensors out as a GGUF
+# without touching a byte of them: 0.204 GB of the 66.7 GB trunk. The other five (5, 7, 16, 23, 24 -- 66.48 GB, and
+# 93.4% of it code 23) have no published decoder, so the tool refuses them by name and says what it would need, and
+# `--convert` exits 3 rather than write a GGUF that looks whole. Its self-test converts a container built in the
+# measured shape, reads the GGUF back, compares every payload with the container byte for byte, and checks that a
+# tensor with no twin stops the write (engine#3856, step 3).
+add_test(NAME hgn_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn_to_gguf.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
 # 2026-11-09 and 2026-11-13 with no change in this tree. Offline, reads the tree only.

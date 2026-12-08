@@ -1152,6 +1152,11 @@ def main():
                                        ("blk.0.ffn_gate.weight", MX_H, MX_FFN)):
                 raw = bytes(memoryview(mtens[gname].data))
                 want = mxfp4_expected_bytes(in_n, out_n)
+                # the DECLARED shape, not just the bytes: the weights are non-square both ways, so a
+                # transposed dims vector writes a well-formed file whose data still matches and would
+                # otherwise pass every row here (engine#3858 review, the residual after the approve).
+                same([int(x) for x in mtens[gname].shape], [in_n, out_n],
+                     f"{gname}: MXFP4 is declared [in, out], not transposed")
                 # BYTES, not decoded values: the halves of a block differ in every block here, so a
                 # copy-through, a half swap or a high-nibble-first read all change this comparison.
                 check(raw == want, f"{gname}: MXFP4 blocks are the Quark codes repacked, byte for byte",
@@ -1169,6 +1174,8 @@ def main():
                                        ("blk.0.ffn_down.weight", MX_FFN, MX_H)):
                 raw = bytes(memoryview(mt2[gname].data))
                 want = f32_bytes(mxfp4_reference(in_n, out_n))
+                same([int(x) for x in mt2[gname].shape], [in_n, out_n],
+                     f"{gname}: the f32 file is still declared [in, out]")
                 # float BYTES again: Python says -0.0 == 0.0, so a decode that loses the sign of code 8
                 # would pass a value comparison and must not pass this one. The fixture's block 0 carries
                 # e = 0 and e = 0xFF, so the 2^-128 and 2^127 arms are exercised here too.

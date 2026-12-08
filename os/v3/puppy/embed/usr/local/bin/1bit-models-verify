@@ -37,10 +37,13 @@ A model the manifest names but the stick does not carry is NOT an error and is n
 release's catalogue, and a stick carries the part of it somebody chose (the cut's MODELS= list, the console's plan).
 The summary line counts what is here.
 
-What this cannot tell yet: whether a model was shipped on this stick or fetched onto it afterwards at the same
-digest. Both read `verified`, which is the honest answer - the bytes are the release's either way - and the
-distinction needs the per-stick record (`/data/models/models.json`), which is not written yet; when it is absent
-that is said once, and nothing here guesses.
+What a digest cannot say: whether a model was shipped on this stick or fetched onto it afterwards at the same
+digest. Both read `verified`, which is the honest answer - the bytes are the release's either way. The per-stick
+record (`/data/models/models.json`) is what says which one: `1bit-model-get` writes a line for every model it installs,
+with the repository and revision the bytes came from, and this tool adds `recorded: hub <repo>@<rev>` to a `verified`
+or `not from the release` line when it finds one. The record is not signed and cannot be (an appliance holds no release
+seed), so it is provenance only: it never changes a state, and where it is absent that is said once rather than
+guessed.
 
 Exit: 0 every model that is here is verified (models not from the release do not fail: they are reported),
       1 anything else: changed, missing, unverified, stray or ambiguous,
@@ -48,8 +51,33 @@ Exit: 0 every model that is here is verified (models not from the release do not
 """
 import importlib.machinery
 import importlib.util
+import json
 import os
 import sys
+
+
+def record(root):
+    """{model name: file entries} from the per-stick record, or {} when there is none: `1bit-model-get`'s own note of
+    what it installed and where from, so a stick can tell a model its image shipped from one fetched onto it later."""
+    try:
+        with open(os.path.join(root, "models.json")) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    models = doc.get("models") if isinstance(doc, dict) else None
+    return models if isinstance(models, dict) else {}
+
+
+def origin(files):
+    """Where the record says these bytes came from, in one phrase: a repository and revision, or the release alone."""
+    repos = sorted({f"{f['repo']}@{str(f['revision'])[:12]}" for f in files if f.get("repo") and f.get("revision")})
+    revs = sorted({str(f["revision"])[:12] for f in files if not f.get("repo") and f.get("revision")})
+    if repos:
+        return "hub " + ", ".join(repos)
+    if revs:
+        return "release@" + ", ".join(revs)
+    return "no origin recorded"
+
 
 GET = os.environ.get("ONEBIT_MODEL_GET", os.path.join(os.path.dirname(os.path.realpath(__file__)),
                                                      "1bit-model-get"))
@@ -141,6 +169,7 @@ def main(argv):
     for ident, meta in models.items():
         by_name.setdefault(meta.get("name") or ident.split("/")[-1], []).append(ident)
     root = get.MODELS_DIR
+    rec = record(root)
     here = sorted(d for d in os.listdir(root)) if os.path.isdir(root) else []
     counts = {"verified": 0, "changed": 0, "missing": 0, "unverified": 0, "stray": 0, "ambiguous": 0,
               "not from the release": 0}
@@ -152,7 +181,9 @@ def main(argv):
         idents = by_name.get(name)
         if not idents:
             counts["not from the release"] += 1
-            print(f"not from the release  {name}: {files_here(out)} file(s); the signed manifest does not name it")
+            origin_says = f"; recorded: {origin(rec[name])}" if isinstance(rec.get(name), list) else ""
+            print(f"not from the release  {name}: {files_here(out)} file(s); the signed manifest does not name it"
+                  f"{origin_says}")
             continue
         if len(idents) > 1:
             counts["ambiguous"] += 1
@@ -164,15 +195,22 @@ def main(argv):
         counts[state] += 1
         if state != "verified":
             failed += 1
-        print(f"{state:<21} {name}: {detail}")
+        # `verified` is where the record earns its keep: the same bytes whether the image shipped them or the user
+        # fetched them, so only a record can say which - and only as provenance, since it carries no signature.
+        origin_says = f"; recorded: {origin(rec[name])}" if state == "verified" and isinstance(rec.get(name), list) else ""
+        print(f"{state:<21} {name}: {detail}{origin_says}")
     total = sum(counts.values())
     print(f"{total} model(s) on this stick: {counts['verified']} verified, {counts['changed']} changed, "
           f"{counts['missing']} missing, {counts['unverified']} unverified, {counts['stray']} with files the manifest "
           f"does not name, {counts['ambiguous']} ambiguous, {counts['not from the release']} not from the release")
-    if not os.path.exists(os.path.join(root, "models.json")):
-        print("NOTE no per-stick record is written yet, so a model fetched after the cut at the release's own digest "
-              "reads `verified`, the same as one that shipped here: both are the release's bytes, and only a record "
-              "can tell them apart.")
+    if rec:
+        print(f"NOTE {os.path.join(root, 'models.json')} records what `1bit-model-get` installed and where from; it is "
+              f"not signed, so it tells a model the image shipped from one fetched onto it after the cut, and does not "
+              f"vouch for the bytes above - the signed manifest does that.")
+    else:
+        print("NOTE no per-stick record is here, so a model fetched after the cut at the release's own digest reads "
+              "`verified`, the same as one that shipped here: both are the release's bytes, and only a record can "
+              "tell them apart.")
     return 1 if failed else 0
 
 

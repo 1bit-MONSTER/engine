@@ -208,6 +208,14 @@ check "a verified download exits 0" "$rc" 0
 [ -e "$md/good/parameter/renamed.gguf.part" ] && bad "no .part left behind" || ok "no .part left behind"
 has "it says the files were verified" "$out" "every file verified"
 
+# ── 1b. the per-stick record (engine#3868 item 2): what was installed, and the repository and revision it came from
+[ -f "$md/models.json" ] && ok "a model that installs is written to the per-stick record" ||
+    bad "a model that installs is written to the per-stick record"
+has "the record names the model" "$(cat "$md/models.json")" '"good"'
+has "and the repository its checkpoint came from" "$(cat "$md/models.json")" '"repo": "up/ckpt"'
+has "and the revision" "$(cat "$md/models.json")" '"revision": "rc"'
+check "the record is the only new thing in the models dir" "$(ls "$md" | grep -vc '^good$')" 1
+
 # ── 2. a corrupted download is refused, named, and leaves nothing behind
 md=$work/md-bad
 run "$work/models.json" "$md" o/bad
@@ -350,6 +358,15 @@ has "it is called verified" "$out" "verified"
 has "with the files it matched" "$out" "good: 5 of 5 file(s) match"
 has "and the summary counts only what is here" "$out" "1 model(s) on this stick: 1 verified, 0 changed, 0 missing, 0 unverified"
 check "verify fetched nothing" "$(grep -c 'GET ' "$work/server.log" 2> /dev/null || true)" "$requests"
+has "it says where the record says the model came from" "$out" "recorded: hub up/card@r1, up/ckpt@rc, up/vision@rv"
+has "and says the record is not signed" "$out" "it is not signed, so it tells a model the image shipped from one"
+# a record nobody can read is not obeyed and not fatal: the states above stand on the signed manifest alone
+printf 'not json at all\n' > "$mdv/models.json"
+runv "$work/models.json" "$mdv"
+check "an unreadable record does not fail the verify" "$rc" 0
+has "and the signed manifest still decides" "$out" "good: 5 of 5 file(s) match"
+has "and it says there is no record rather than guessing" "$out" "no per-stick record is here"
+cp -a "$work/md-good/models.json" "$mdv/models.json"      # arm 2 moved $md on: take the record from the install arm
 # the bytes are not the release's: `changed`, the file named, exit 1
 # same length as the pinned file, so the digest is what decides and not the size
 printf 'WEIGHTS-9999999999\n' > "$mdv/good/parameter/renamed.gguf"

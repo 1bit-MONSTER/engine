@@ -1107,9 +1107,13 @@ Result convert(const Options& opts) {
                         std::memcpy(dst, &d16, 2);
                         std::memcpy(dst + 2, &m16, 2);
                         uint8_t* qs = reinterpret_cast<uint8_t*>(dst + 4);
+                        // ggml Q4_1 packs element t in the LOW nibble of qs[t] and element
+                        // t + 16 in the HIGH one (dequantize_row_q4_1: y[j] = qs[j] & 0xF,
+                        // y[j + qk/2] = qs[j] >> 4). Two consecutive elements per byte is the
+                        // Q4_0/Q5_0 layout, not this one -- that mistake reads as 0.06 cosine.
                         for (uint64_t t = 0; t < kQ4_1Block / 2; ++t) {
-                            const uint32_t lo = int4_weight(q.qweight, q.family, out_n, b + 2 * t, j);
-                            const uint32_t hi = int4_weight(q.qweight, q.family, out_n, b + 2 * t + 1, j);
+                            const uint32_t lo = int4_weight(q.qweight, q.family, out_n, b + t, j);
+                            const uint32_t hi = int4_weight(q.qweight, q.family, out_n, b + t + kQ4_1Block / 2, j);
                             qs[t] = static_cast<uint8_t>(lo | (hi << 4));
                         }
                         dst += kQ4_1BlockBytes;

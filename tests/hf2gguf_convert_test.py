@@ -47,6 +47,11 @@ except ImportError as e:  # pragma: no cover - the submodule is always there in 
 
 H, L, HEADS, KV, HD, FFN, V, CTX = 8, 2, 4, 2, 2, 16, 12, 64
 
+try:                                 # only for the Q4_1 cross-check against gguf-py's own dequantiser
+    import numpy as np               # noqa: F401
+except ImportError:                  # pragma: no cover - CI has no numpy; the check then skips
+    np = None
+
 failures = []
 
 
@@ -416,18 +421,20 @@ def _pack_gptq(codes, in_n, out_n):
 
 
 def dequantise_q4_1(raw, rows, cols):
-    """ggml Q4_1: blocks of 20 bytes -- f16 d, f16 m, 16 bytes of nibbles -- as x = q*d + m."""
+    """ggml Q4_1: blocks of 20 bytes -- f16 d, f16 m, 16 bytes of nibbles -- as x = q*d + m.
+
+    The nibble map is ggml's, not the writer's: element t is the LOW nibble of byte t and element
+    t + 16 is the HIGH one (dequantize_row_q4_1). Emitting them as consecutive elements would make
+    this helper agree with a writer that has the layout wrong, which is exactly what happened once.
+    """
     out = []
-    per_row = cols
-    blocks = rows * per_row // 32
+    blocks = rows * cols // 32
     for b in range(blocks):
         blk = raw[b * 20:(b + 1) * 20]
         d = struct.unpack("<e", blk[0:2])[0]
         m = struct.unpack("<e", blk[2:4])[0]
-        for t in range(16):
-            byte = blk[4 + t]
-            out.append((byte & 0xF) * d + m)
-            out.append(((byte >> 4) & 0xF) * d + m)
+        out.extend((blk[4 + t] & 0xF) * d + m for t in range(16))
+        out.extend(((blk[4 + t] >> 4) & 0xF) * d + m for t in range(16))
     return out
 
 
@@ -826,6 +833,16 @@ def main():
                     err = max(abs(a - b) for a, b in zip(got, want))
                     check(err <= bound, f"{family}: {gname} Q4_1 dequantises to (q - z) * s",
                           f"max err {err:.6g} > {bound:.6g}")
+                    # independent layout check: gguf-py's dequantiser implements ggml's nibble map,
+                    # so it disagrees with a writer that packs two consecutive elements per byte.
+                    if np is not None:
+                        import gguf.quants as _q
+                        theirs = _q.dequantize(np.frombuffer(raw, dtype=np.uint8),
+                                               gguf.GGMLQuantizationType.Q4_1)
+                        check(len(theirs) == len(got) and
+                              max(abs(float(a) - float(b)) for a, b in zip(theirs, got)) <= 1e-6,
+                              f"{family}: {gname} matches gguf-py's own Q4_1 dequantiser",
+                              "the block layout disagrees with ggml's")
 
             fout = os.path.join(tmp, f"int4-{family}-f32.gguf")
             res = run(binary, [idir, "--out", fout, "--dtype", "f32"])

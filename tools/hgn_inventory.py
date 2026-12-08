@@ -55,12 +55,14 @@ unquantised tensors (codes 0 and 2, 16.000 bpw), four quantised weight families 
 `--json` gives the whole table.
 
 Usage:
-  hgn_inventory.py MODEL.hgn                 # local file
+  hgn_inventory.py MODEL.hgn                 # local file, whole container present
   hgn_inventory.py URL --range               # header only, over HTTP(S)
+  hgn_inventory.py HEAD.hgn --range          # header only, a partial local copy
   hgn_inventory.py MODEL.hgn --json
 """
 
 import json
+import os
 import struct
 import sys
 
@@ -112,6 +114,14 @@ def parse_entries(table, header):
         dims = struct.unpack_from("<4Q", raw, NAME_BYTES + 8)[:ndim]
         off, nbytes = struct.unpack_from("<QQ", raw, 136)
         xor32, codec_param = struct.unpack_from("<II", raw, 152)
+        if any(d == 0 for d in dims):
+            raise BadContainer(f"{name}: a dim is 0 {list(dims)}")
+        if nbytes == 0:
+            raise BadContainer(f"{name}: payload is 0 bytes")
+        if off < header["header_bytes"]:
+            raise BadContainer(f"{name}: payload at {off} is inside the {header['header_bytes']}-byte header")
+        if off + nbytes > header["file_bytes"]:
+            raise BadContainer(f"{name}: payload {off}+{nbytes} runs past the {header['file_bytes']}-byte file")
         elems = 1
         for d in dims:
             elems *= d
@@ -168,6 +178,9 @@ def fetch(url, nbytes):
 
 
 def read_container(path, use_range=False, limit=0):
+    """`use_range` reads only the header region -- from a URL by range request, from a local file by a
+    partial read -- and therefore does not require the payloads to be on disk, which is what makes a
+    header-only copy of a 66 GB file checkable."""
     if path.startswith(("http://", "https://")) and use_range:
         head = fetch(path, HEAD_BYTES + 4096)      # enough for the container fields
         header = parse_header(head)
@@ -182,6 +195,13 @@ def read_container(path, use_range=False, limit=0):
         need = header["table_at"] + header["tensors"] * ENTRY_BYTES
         f.seek(0)
         table = f.read(need)[header["table_at"]:]
+    if not use_range:
+        size = os.path.getsize(path)
+        if size < header["file_bytes"]:
+            raise BadContainer(f"the header says {header['file_bytes']} bytes, the file is {size}: truncated")
+        if size > header["file_bytes"]:
+            raise BadContainer(f"the header says {header['file_bytes']} bytes, the file is {size}: "
+                               f"{size - header['file_bytes']} bytes past the last payload")
     return header, parse_entries(table, header)
 
 
@@ -263,6 +283,46 @@ def self_test():
         h, r, _ = parsed(synth([("a.weight", 5, (4, 8), 20, 0)]))
         check_chain(dict(h, header_bytes=h["header_bytes"] + 32), r)
 
+    def patched(tensors, muts):
+        path = synth(tensors)
+        data = bytearray(open(path, "rb").read())
+        for off, fmt, val in muts:
+            struct.pack_into(fmt, data, off, val)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def one_tensor():
+        return [("a.weight", 5, (4, 8), 40, 0)]
+
+    def truncated_file():
+        read_container(patched(one_tensor(), [(32, "<Q", 1 << 20)]))     # header claims 1 MiB, file is small
+
+    def file_past_last_payload():
+        read_container(patched(one_tensor(), [(32, "<Q", 4096)]))        # file larger than the last payload
+
+    def short_header():
+        f = tempfile.NamedTemporaryFile(suffix=".hgn", delete=False)
+        f.write(MAGIC + bytes(60))
+        f.close()
+        tmp.append(f.name)
+        parse_header(open(f.name, "rb").read())
+
+    def payload_past_file():
+        read_container(patched(one_tensor(), [(HEAD_BYTES + 144, "<Q", 1 << 20)]))
+
+    def zero_dim():
+        parse_entries(open(patched(one_tensor(), [(HEAD_BYTES + 104, "<Q", 0)]), "rb").read()[HEAD_BYTES:],
+                      {"tensors": 1, "table_at": HEAD_BYTES, "header_bytes": HEAD_BYTES,
+                       "file_bytes": 1 << 20})
+
+    def empty_payload():
+        read_container(patched(one_tensor(), [(HEAD_BYTES + 144, "<Q", 0)]))
+
+    def head_only_copy():
+        h, r = read_container(patched(one_tensor(), [(32, "<Q", 1 << 20)]), use_range=True)
+        return h["tensors"] == 1 and len(r) == 1
+
     def json_dump():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -288,6 +348,13 @@ def self_test():
         ("a version this tool does not read is caught", bad_version, True),
         ("a table that overruns the header is caught", bad_table, True),
         ("an entry with no name is caught", bad_entry, True),
+        ("a truncated file is caught", truncated_file, True),
+        ("a file larger than the last payload is caught", file_past_last_payload, True),
+        ("a file shorter than the header is caught", short_header, True),
+        ("a payload that runs past the file is caught", payload_past_file, True),
+        ("a dim of 0 is caught", zero_dim, True),
+        ("a 0-byte payload is caught", empty_payload, True),
+        ("--range reads a header-only copy without demanding the payloads", head_only_copy, False),
         ("a JSON dump carries the container, codec table and every tensor", json_dump, False),
     ]
     bad = 0
@@ -308,7 +375,7 @@ def self_test():
             try:
                 os.unlink(path)
             except OSError:
-                pass
+                pass                # the assertion is the point; a leftover temp file must not fail the test
     print(f"hgn_inventory self-test: {len(cases) - bad}/{len(cases)} passed")
     return 0 if bad == 0 else 1
 

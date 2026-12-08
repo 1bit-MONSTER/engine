@@ -77,8 +77,20 @@ manifest nothing can verify, and the image would refuse every fetch while its up
   avoids signing on the appliance: the record's digests are the release manifest's digests, so
   `1bit models verify` compares the stick's files against the *signed* manifest and reports, per model, `verified`
   (bytes match the release), `changed` (present, not the release's bytes) or `not from the release`.
-- **A repository named by the user** (`1bit-model-get <huggingface-repo-id>`): nothing in the release signs those bytes,
-  so they cannot be `verified` — the report has to say `downloaded, not from the release`, not tick them.
+- **A repository named by the user** — `1bit-model-get <owner>/<name>[@rev]`, the third source, and the only one whose
+  bytes nothing of ours signs. What it does now: the release manifest is consulted *first*, so an id the signed
+  manifest carries can never be redirected to a repository; otherwise the revision is resolved to a commit
+  (`/api/models/<repo>/revision/<rev>`), the tree at that commit is listed, and a `.gguf` is accepted only if the Hub
+  states a digest for it (`lfs.oid`, `lfs.size`) — verified against exactly that and nothing else. It prints
+  `stated by the Hub`, then `NOTE <name> is not in this release's manifest`, because these are not bytes the release
+  key signed. A repository holding more than one GGUF needs `--file <path>`: which quant to run is not the downloader's
+  call. The bytes land in `<models>/<repository name>`, a bucket named the same way a release model's is, so a fetch
+  into a bucket that already holds a file this fetch is not installing is **refused** (exit 4): without that, a
+  repository called `one` would overwrite release model `one`'s signed bytes, report success, and leave the per-stick
+  check blaming the release for a change this tool made. What it still cannot do: a stick's record cannot call such a
+  fetch `verified`, only `downloaded, not from the release` (the per-stick record above is what tells those apart), and
+  nothing records the fetch — `1bit models` does
+  not yet know the model exists.
 - **A woof-CE rebuild** (`WOOF=<clone>`, `os/v3/puppy/build.sh`): the release seed deliberately never enters the build
   container, so that path ships an unsigned manifest and `1bit-model-get` refuses unless given `--allow-unsigned`.
   Release images are BASE cuts; a woof image is a build to look at, not to fetch models on.
@@ -91,7 +103,13 @@ manifest nothing can verify, and the image would refuse every fetch while its up
 *nothing fetched* (the fixture server's request count does not move); `--allow-unsigned` installs and prints its note;
 a manifest edited after signing exits 4 with both digests printed, and the flag does not help; another key, and a
 `stick-set` signature over the same digest, both exit 4; a signed document naming the manifest twice exits 4 as
-ambiguous; a missing release key and a verifier that cannot be imported both exit 4 naming what they looked for.
+ambiguous; a missing release key and a verifier that cannot be imported both exit 4 naming what they looked for. A
+repository the user names: one GGUF with a stated digest installs and says the digest is the Hub's and not the
+release's; two GGUFs without `--file` exit 4 listing them, and `--file` installs only the one named; a `.gguf` with no
+stated digest exits 5 with nothing created; bytes that are not the stated digest exit 3 with no file left behind; a
+repository the Hub does not have exits 5 naming the request it made; and a repository whose name is a release model's
+name exits 4, with that model's signed bytes still on disk — the arm fails before that check existed, which is how it
+was found (review of #4051) — while the same repository fetched twice is not a collision and reports `have`.
 `release_sign_test` covers the domain from the CLI, both directions. The `U2 model get` row (`os/v3/puppy/vm-check.sh`)
 serves a signed fixture, the tree's verifier and that fixture's public key to the guest, so the VM arm `f` proves the
 refusal on a booted image.

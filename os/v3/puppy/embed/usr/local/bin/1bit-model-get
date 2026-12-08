@@ -43,6 +43,9 @@ signature that does not hold.
 
 Usage: 1bit-model-get [--allow-unsigned] --list          the ids and names this release can fetch
        1bit-model-get [--allow-unsigned] <id|name> [...] fetch each card into $ONEBIT_MODELS_DIR/<name>
+       1bit-model-get [--allow-unsigned] <owner>/<repo>[@rev] [--file <path.gguf>]
+                                                        a repository the user names, verified against the digest
+                                                        the Hub states for the commit it resolves to
 Env:   ONEBIT_MODELS_JSON   default /usr/share/1bit/models.json
        ONEBIT_MODELS_SUMS   default $ONEBIT_MODELS_JSON + .sha256        (the signed digest line)
        ONEBIT_MODELS_SIG    default $ONEBIT_MODELS_JSON + .sha256.sig
@@ -53,10 +56,18 @@ Env:   ONEBIT_MODELS_JSON   default /usr/share/1bit/models.json
        ONEBIT_MODEL_TOKEN   optional Hugging Face token, for a gated repository
 Exit: 0 every file verified and installed, 2 a transfer failed (a .part is left to resume), 3 a file did not verify
       (nothing was installed for it), 4 usage, an unsigned/unverifiable manifest, or a bad path,
-      5 a model is not in this release's manifest
+      5 a model is not in this release's manifest (and is not a repository id either)
+
+A repository id (`owner/name`, optionally `@rev`) is the one source whose bytes nothing of ours signs: it is fetched
+only when the id is NOT in the manifest, and its files are verified against the sha256 and size the HUB states for the
+commit it resolves to, never against a digest of our own. That is a weaker claim than the release's, and the install
+says so on stdout: it is a model the user asked for, not one the release vouches for. A repository with more than one
+GGUF needs `--file <path>`, because choosing between quants is not this tool's call.
 """
 import json
 import os
+import re
+import tempfile
 import subprocess
 import sys
 import hashlib
@@ -70,6 +81,7 @@ MODELS_DIR = os.environ.get("ONEBIT_MODELS_DIR", "/data/models")
 BASE = os.environ.get("ONEBIT_MODEL_BASE", "https://huggingface.co").rstrip("/")
 TOKEN = os.environ.get("ONEBIT_MODEL_TOKEN", "")
 prog = "1bit-model-get"
+HF_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$")
 
 
 def say(msg):
@@ -259,6 +271,97 @@ def repos_from_card(model_dir, kind):
     return None
 
 
+def hf_json(url):
+    """(doc, why): one API reply from the Hub. Nothing is installed here, and the token travels only if the image has
+    one."""
+    fd, tmp = tempfile.mkstemp(prefix="1bit-hub.", suffix=".json")
+    os.close(fd)
+    try:
+        if fetch(url, tmp) != 0:
+            return None, (f"the Hub did not answer {url} (a gated repository needs ONEBIT_MODEL_TOKEN; a 404 is no "
+                          f"such repository or revision)")
+        try:
+            with open(tmp, "rb") as fh:
+                return json.load(fh), None
+        except (OSError, ValueError) as e:
+            return None, f"{url} did not answer JSON ({e})"
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def hf_one(spec, want_file):
+    """A GGUF out of a repository the user names. Nothing of ours signs those bytes: the file is verified against the
+    sha256 and size the HUB states for the commit the revision resolves to, and the install says out loud that this is
+    not a digest the release key signed."""
+    repo, _, rev = spec.partition("@")
+    rev = rev or "main"
+    doc, why = hf_json(f"{BASE}/api/models/{repo}/revision/{rev}")
+    if not isinstance(doc, dict):
+        say(f"REFUSED {repo}: {why or 'the Hub named no revision'}")
+        return 5
+    commit = str(doc.get("sha") or "")
+    if len(commit) != 40:
+        say(f"REFUSED {repo}: the Hub named no commit for {rev} (got {commit!r}), so there is no fixed revision to "
+            f"verify a file against")
+        return 5
+    tree, why = hf_json(f"{BASE}/api/models/{repo}/tree/{commit}?recursive=true")
+    if not isinstance(tree, list):
+        say(f"REFUSED {repo}@{commit[:12]}: {why or 'the tree is not a list of files'}")
+        return 5
+    ggufs = [e for e in tree if isinstance(e, dict) and str(e.get("path", "")).lower().endswith(".gguf")]
+    cands = [e for e in ggufs if (e.get("lfs") or {}).get("oid")]
+    if not cands:
+        say(f"REFUSED {repo}@{commit[:12]}: no GGUF here carries a digest the Hub states"
+            + (f" ({len(ggufs)} without one: {', '.join(str(e.get('path')) for e in ggufs)})" if ggufs
+               else " (no .gguf at all)")
+            + "; nothing here can be verified, so nothing is installed")
+        return 5
+    if want_file:
+        pick = [e for e in cands if e.get("path") == want_file]
+        if not pick:
+            say(f"REFUSED {repo}@{commit[:12]}: --file {want_file} is not a GGUF with a digest here; it has:")
+            for e in cands:
+                say(f"   {e['path']}  {(e.get('lfs') or {}).get('size', e.get('size', 0))} bytes")
+            return 4
+    elif len(cands) > 1:
+        say(f"REFUSED {repo}@{commit[:12]}: {len(cands)} GGUF file(s) and no --file; pass one of:")
+        for e in cands:
+            say(f"   {e['path']}  {(e.get('lfs') or {}).get('size', e.get('size', 0))} bytes")
+        return 4
+    else:
+        pick = cands
+    path = pick[0]["path"]
+    lfs = pick[0].get("lfs") or {}
+    oid, size = str(lfs.get("oid") or ""), int(lfs.get("size") or pick[0].get("size") or 0)
+    base = os.path.basename(path)
+    if sum(1 for e in cands if os.path.basename(e["path"]) == base) > 1:
+        say(f"REFUSED {repo}@{commit[:12]}: two of its GGUFs are named {base}; one name cannot be both")
+        return 4
+    name = repo.split("/")[-1]
+    # A repository's bucket is named after the repository, and so is a release model's, so the two namespaces collide:
+    # this must not write into a bucket that already holds something else, or it would replace a release's signed bytes
+    # with the Hub's, report success, and leave the per-stick check blaming the release for the change (review of #4051).
+    bucket = os.path.join(MODELS_DIR, name)
+    mine = os.path.join(bucket, base)
+    for dirpath, _, fnames in os.walk(bucket):
+        for fn in fnames:
+            have = os.path.join(dirpath, fn)
+            if have == mine and sha256_of(have) == oid:
+                continue            # these bytes are already here: a re-fetch, not an overwrite
+            say(f"REFUSED {repo}@{commit[:12]}: {have} is not this fetch's, and {mine} is where it would go; a "
+                f"repository fetch does not write into a bucket that holds something else (point ONEBIT_MODELS_DIR "
+                f"elsewhere, or remove that bucket first)")
+            return 4
+    say(f"{repo}@{commit[:12]}: {path}, {size} bytes, sha256 {oid[:12]}... stated by the Hub")
+    rc = one(name, {"name": name, "bytes": size, "files": [
+        {"name": base, "sha256": oid, "size": size, "repo": repo, "revision": commit, "path": path}]})
+    if rc == 0:
+        say(f"NOTE {name} is not in this release's manifest: its bytes are the ones the Hub stated for "
+            f"{repo}@{commit[:12]}, not a digest the release key signed")
+    return rc
+
+
 def one(ident, meta):
     name = meta.get("name") or ident.split("/")[-1]
     out = os.path.join(MODELS_DIR, name)
@@ -321,6 +424,13 @@ def one(ident, meta):
 def main(argv):
     allow_unsigned = "--allow-unsigned" in argv
     argv = [a for a in argv if a != "--allow-unsigned"]
+    want_file = None
+    while "--file" in argv:
+        i = argv.index("--file")
+        if i + 1 >= len(argv):
+            say("REFUSED --file needs a path inside the repository")
+            return 4
+        want_file, argv = argv[i + 1], argv[:i] + argv[i + 2:]
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv else 4
@@ -331,7 +441,17 @@ def main(argv):
         return 0
     rc = 0
     for want in argv:
+        # a release id first, so nothing the signed manifest names can be redirected to a repository; then a repository
+        # the user names, whose digest is the Hub's word rather than the release key's
+        if want not in models and HF_ID.match(want):
+            rc = rc or hf_one(want, want_file)
+            continue
         ident = resolve(models, want)
+        if ident and want_file:
+            say(f"REFUSED {want}: --file picks a file inside a repository; a model this release's manifest names is "
+                f"installed whole, by the digests the release signed")
+            rc = rc or 4
+            continue
         if not ident:
             rc = rc or 5
             continue

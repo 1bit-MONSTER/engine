@@ -84,7 +84,9 @@ so it also works on its own with any OpenAI client.
 > source's own error and are half the size of bf16, so the block quantisation adds no error the source did not
 > already have. Payloads are fetched by range request and written as they are decoded -- one 128-row band at a
 > time for the rotated codes -- so a 66.7 GB container converts with no copy of itself on disk and a few
-> hundred MB resident. `--plan` answers "will this fit" from the header alone: 1510 tensors in, 1197 out,
+> hundred MB resident. `--resume` finishes a file a killed run left behind: the head is written before the
+> first payload, so it still says where every tensor goes, and a 136 GB conversion killed at 133 GB (this
+> host's oomd kills a scope when swap runs out) continues instead of re-reading 66 GB. `--plan` answers "will this fit" from the header alone: 1510 tensors in, 1197 out,
 > 66,682,288,312 bytes in, 136,466,099,896 out. Every decoder reproduces the format's own golden vectors:
 > whole-tensor sha256s for q4c, q8g64 and q6g64 (`--decode-check`) and their f32 words (`--self-test`), the
 > published slab hash and sum for i4r (`--i4r-check`), and for ht the payload, both rotation vectors, the stored

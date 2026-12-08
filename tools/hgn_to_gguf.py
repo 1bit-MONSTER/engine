@@ -99,6 +99,7 @@ head-only copy of the container answers it too.
     hgn_to_gguf.py --self-test
 """
 import os
+import pathlib
 import struct
 import sys
 import tempfile
@@ -410,12 +411,41 @@ def write_gguf(out, header, rows, payload):
     return len(rows)
 
 
-def write_gguf_streamed(out, header, rows, write_payload):
+def resume_plan(path, head, offsets):
+    """How many of the planned tensors a partly written file already holds, and the byte it stops at.
+
+    A 136 GB conversion can be killed from outside -- this host's systemd-oomd kills a scope when swap runs
+    out, which is what a 137 was -- and every offset is known before the first payload is, so the header
+    written at the start says exactly which tensors are complete.  The header is compared byte for byte: a
+    file that does not match the plan is a different conversion and is not resumed.
+    """
+    size = os.path.getsize(path)
+    if size < len(head):
+        return 0, 0
+    with open(path, "rb") as f:
+        if f.read(len(head)) != head:
+            raise H.BadContainer(f"{path} was written from a different plan, so it is not resumed")
+    done, at = 0, len(head)
+    for _, row in offsets:
+        want = tensor_bytes(row)
+        want += (-want) % ALIGN
+        if at + want > size:
+            break
+        at += want
+        done += 1
+    return done, at
+
+
+def write_gguf_streamed(out, header, rows, write_payload, start=0, at=None):
     """The same file as `write_gguf`, one tensor at a time: the i4r payloads are 62 GB in and out, so nothing
-    bigger than one chunk of one tensor is ever held."""
+    bigger than one chunk of one tensor is ever held.  `start`/`at` continue a file that already holds the
+    head and `start` payloads (`resume_plan` says where that is)."""
     head, offsets = _gguf_head(header, rows)
-    out.write(head)
-    for offset, row in offsets:
+    if start:
+        out.seek(at)
+    else:
+        out.write(head)
+    for offset, row in offsets[start:]:
         at = len(head) + offset
         if out.tell() != at:
             raise H.BadContainer(f"{row['name']}: writing at {out.tell()}, the layout says {at}")
@@ -424,7 +454,7 @@ def write_gguf_streamed(out, header, rows, write_payload):
         if out.tell() != at + want:
             raise H.BadContainer(f"{row['name']}: wrote {out.tell() - at} bytes, the layout says {want}")
         out.write(bytes((-want) % ALIGN))
-    return len(rows)
+    return len(rows) - start
 
 
 def _refusal(row):
@@ -458,7 +488,7 @@ def _check_width(row):
                              f"{row['elements']} elements, so {want}; the dims and the payload disagree")
 
 
-def convert(source, out_path, use_range=False, allow_partial=False, chunk_experts=None):
+def convert(source, out_path, use_range=False, allow_partial=False, chunk_experts=None, resume=False):
     """Write the container as a GGUF: exact codes are copied, decoded codes become Q8_0, and the sign planes an
     i4r tensor folded into itself are dropped (its values are un-rotated, so they no longer apply).
 
@@ -513,8 +543,15 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         raw = _region(source, row["offset"], row["bytes"], use_range=use_range)
         out.write(quantise_q8_0(decode_values(row, raw)) if row["dtype"] in DECODES else raw)
 
-    with open(out_path, "wb") as out:
-        n = write_gguf_streamed(out, header, written, payload)
+    start, at = 0, 0
+    if resume and os.path.exists(out_path):
+        head, offsets = _gguf_head(header, written)
+        start, at = resume_plan(out_path, head, offsets)
+        print(f"resuming at tensor {start} of {len(written)}, {at} bytes on disk", file=sys.stderr)
+    with open(out_path, "r+b" if start else "wb") as out:
+        if start:
+            out.truncate(at)
+        n = write_gguf_streamed(out, header, written, payload, start=start, at=at)
     print(f"wrote {n} tensors to {out_path} ({os.path.getsize(out_path)} bytes)")
     return 0 if not refused else 3
 
@@ -926,6 +963,34 @@ def self_test():
         got = data[data_at + infos[0][3]:data_at + infos[0][3] + 68]
         assert got == q8_blocks(payload, (64,)), "the GGUF must carry the re-interleaved ggml blocks"
 
+    def resume_finishes_a_killed_conversion():
+        """A conversion killed from outside (this host's oomd kills a scope when swap runs out) leaves a file
+        whose header was written first, so every tensor's offset is still known: resuming has to produce the
+        bytes one uninterrupted run would, and must refuse a file that came from another plan."""
+        rows = [("a.weight", 11, (64,), 80, 0), ("b.weight", 11, (64,), 80, 0),
+                ("c.weight", 11, (64,), 80, 0)]
+        plan = synth(rows)
+        _, table = H.read_container(plan)
+        full = plan + ".full.gguf"
+        tmp.append(full)
+        assert convert(plan, full) == 0
+        want = pathlib.Path(full).read_bytes()
+        infos, _, data_at = read_gguf(full)
+        cut = data_at + infos[1][3]                      # the first tensor ends where the second begins
+        part = plan + ".part.gguf"
+        tmp.append(part)
+        pathlib.Path(part).write_bytes(want[:cut])
+        assert convert(plan, part, resume=True) == 0
+        assert pathlib.Path(part).read_bytes() == want, "a resumed conversion must equal a whole one"
+        other = synth([("d.weight", 11, (64,), 80, 0)])
+        tmp.append(other)
+        try:
+            convert(other, part, resume=True)
+        except H.BadContainer:
+            pass
+        else:
+            raise AssertionError("a file written from another plan must not be resumed")
+
     def geometry_reproduces_every_dtype():
         """The sizes the real container declares, one payload per code, all eight through `payload_bytes`."""
         want = [(0, (8, 4), 64), (2, (2,), 4), (4, (2,), 16), (5, (1, 2560), 64 + 1440),
@@ -1130,6 +1195,7 @@ def self_test():
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
              ("the linear-attention head orders are each other's inverse", head_orders_invert, False),
+             ("a killed conversion resumes into the same bytes", resume_finishes_a_killed_conversion, False),
              ("the Sylvester Hadamard H128 is orthonormal, natural order", hadamard_is_orthonormal, False),
              ("an i4r block is un-rotated on both 128 axes with its sign planes", i4r_block_unrotates_both_axes, False)]
     for why, fn, want_raise in cases:
@@ -1475,7 +1541,7 @@ def main(argv):
     if not args:
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         print("usage: hgn_to_gguf.py FILE|URL (--convert=OUT.gguf | --verify | --audit | --plan | --decode-check) "
-              "[--range] [--allow-partial] [--name=PATTERN] [--jobs=N]",
+              "[--range] [--allow-partial] [--name=PATTERN] [--jobs=N] [--resume]",
               file=sys.stderr)
         return 2
     use_range = "--range" in flags or "--decode-check" in flags or "--plan" in flags
@@ -1516,7 +1582,8 @@ def main(argv):
     if out is None:
         print("hgn_to_gguf: --convert=OUT.gguf is required", file=sys.stderr)
         return 2
-    return convert(args[0], out, use_range=use_range, allow_partial="--allow-partial" in flags)
+    return convert(args[0], out, use_range=use_range, allow_partial="--allow-partial" in flags,
+                   resume="--resume" in flags)
 
 
 if __name__ == "__main__":

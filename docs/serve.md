@@ -128,6 +128,12 @@ One model per process:
 | `GET /slots`, `POST /slots/<id>?action=…`, `GET /props` | llama-server devices; slot save and restore answer 501 (llama-server runs without `--slot-save-path`). On the Loom route, `/slots` answers 501 and `/props` answers from the card loom-serve was started with: `loom.{card,preset,model,execution,draft_depth}` and `speculative.n_max` (the preset's `draft_depth`, 0 when it does not draft), engine#3743 |
 | `GET /metrics` | Prometheus text: the engine's own series (GTT, Tctl, CPU fallbacks, program-cache flushes, starts, watchdog kills) on every child-process device, then the backend's own ([below](#metrics)) |
 
+Skipping a payload key's value is decided by the key, not by the part: `payload_key` in `app/serve_hybrid.h`
+lists the eight keys, and the walk does not descend into their value, so a marker typed into a payload value is
+never tokenized. That is safe only because such a value does not reach the prompt as text — the templates this
+engine tokenizes with paste the buffer, or a placeholder for it, instead of printing it — so a custom template
+that printed `image_url.url` would put the payload back, marker and all (engine#3997).
+
 "llama-server devices" means `hrx` and `cpu`. These routes go to the llama-server
 behind the model, which is how Lemonade's llamacpp backend reaches them (the `onebit` recipe
 inherits it). On `npu` they answer 501.

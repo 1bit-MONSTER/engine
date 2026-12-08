@@ -303,7 +303,8 @@ def self_test():
 
     def patched(tensors, muts):
         path = synth(tensors)
-        data = bytearray(open(path, "rb").read())
+        with open(path, "rb") as h:
+            data = bytearray(h.read())
         for off, fmt, val in muts:
             struct.pack_into(fmt, data, off, val)
         with open(path, "wb") as f:
@@ -349,7 +350,7 @@ def self_test():
         return h2["file_bytes"] == len(data) and check_chain(h2, r2)["trailing"] == 32
 
     def huge_tail_is_refused():
-        read_container(patched(one_tensor(), [(32, "<Q", 4096)]))
+        read_container(patched(one_tensor(), [(32, "<Q", 64 << 20)]))
 
     def empty_payload():
         read_container(patched(one_tensor(), [(HEAD_BYTES + 144, "<Q", 0)]))
@@ -427,6 +428,7 @@ def self_test():
         ("a table that overruns the header is caught", bad_table, True),
         ("an entry with no name is caught", bad_entry, True),
         ("32 zero bytes after the last payload are padding", zero_tail_is_padding, False),
+        ("a tail too large to be padding is refused, not read as data", huge_tail_is_refused, True),
         ("a truncated file is caught", truncated_file, True),
         ("a file larger than the last payload is caught", file_past_last_payload, True),
         ("a file shorter than the header is caught", short_header, True),

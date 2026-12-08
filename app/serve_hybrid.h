@@ -315,6 +315,23 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
     // protocol markers as ids and tokenizing content with specials off (exllamav3#669); emitting ids
     // here would need the segment boundaries in the rendered prompt, which /apply-template does not
     // report, so this refuses the request and says why instead of silently promoting the marker.
+    // Every string a JSON value renders -- at any depth, lists included. A tool call's arguments are an
+    // arbitrary tree (nested objects and arrays are normal), and the template stringifies whatever it is
+    // handed, so a marker two levels down reaches the prompt as surely as a top-level one (review of #4005).
+    template <typename Add>
+    static void walk_json_strings(const json& v, const std::string& role, Add& add) {
+        if (v.is_string()) {
+            add(role, v.get<std::string>());
+        } else if (v.is_array()) {
+            for (const auto& item : v) walk_json_strings(item, role, add);
+        } else if (v.is_object()) {
+            for (const auto& [key, value] : v.items()) {
+                add(role, key);
+                walk_json_strings(value, role, add);
+            }
+        }
+    }
+
     static bool chat_content_has_control(int port, const json& body, std::string* why) {
         if (!body.contains("messages") || !body["messages"].is_array()) return false;
         // Every string a message contributes to the rendered prompt, not just `content`: the templates push
@@ -344,14 +361,7 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
                     if (!tc.is_object() || !tc.contains("function") || !tc["function"].is_object()) continue;
                     const auto& fn = tc["function"];
                     if (fn.contains("name") && fn["name"].is_string()) add(role, fn["name"].get<std::string>());
-                    if (!fn.contains("arguments")) continue;
-                    const auto& args = fn["arguments"];
-                    if (args.is_string()) add(role, args.get<std::string>());
-                    else if (args.is_object())
-                        for (const auto& [key, value] : args.items()) {
-                            add(role, key);
-                            if (value.is_string()) add(role, value.get<std::string>());
-                        }
+                    if (fn.contains("arguments")) walk_json_strings(fn["arguments"], role, add);
                 }
             }
         }

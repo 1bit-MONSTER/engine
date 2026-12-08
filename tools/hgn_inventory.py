@@ -49,12 +49,13 @@ therefore `header_bytes`.  The last payload does *not* always end at `file bytes
 leave 0, 32 or 60 bytes of zero padding after it, so the tool reports that remainder and refuses it only
 when it is larger than any padding seen (more than 63 bytes).
 
-Nothing here decodes a weight: the dtype codes are reported as measured bitrates (bytes x 8 / elements)
-and deliberately not named, because the codecs behind them are unpublished and a guessed name would be
-a claim this tool cannot check.  What the bitrates do say is checkable: the container mixes 16-bit
-unquantised tensors (codes 0 and 2, 16.000 bpw), four quantised weight families (4.000, 4.125, 4.527 and
-6.649 bpw) that each carry f16 `.suh`/`.svh` sibling tensors, and 8.000 bpw f64 scalars (code 4).
-`--json` gives the whole table.
+Nothing here decodes a weight: the dtype codes are reported as measured bitrates (bytes x 8 / elements) and
+by the names the format itself gives them, which its specification states (NOTICE credits the format).  What
+this tool can check without a decoder: the container mixes 16-bit unquantised tensors (codes 0 and 2), five
+quantised weight families -- q8g64 at 8.500, q6g64 at 6.649, q4c at 4.527, i4r at 4.125 and ht at 4.000
+bpw -- and 8.000 bpw i64 scalars (code 4).  Codes 5, 7, 24 and 23 are planar rather than fixed blocks, so
+their bitrate is all this tool reports; 5, 7 and 24 have a twin in ggml once decoded, 16 and 23 do not (see
+`REFUSALS`).  `--json` gives the whole table.
 
 Usage:
   hgn_inventory.py MODEL.hgn                 # local file, whole container present
@@ -234,18 +235,20 @@ DTYPES = {
     4: ("i64", "elementwise, 8 B; ngram_heads_offsets reads 0, 20000003, 40000026... -- one 24-byte "
         "layer_multipliers tensor reads as neither i64 nor any float width and is left unexplained",
         "no ggml type (an i64 type would be needed)"),
-    5: ("q4_codebook_per_tensor", "9 B per 16 elements with a 64-byte f32 codebook in front of the "
-        "tensor: 16 ascending levels, which `halogen-tools verify` checks entry by entry; a row pads to 16 B",
-        "GGML_TYPE_Q4_0 is also 0.5625 B per element but keeps a scale inline and has no codebook"),
-    7: ("q8_64_block", "64 int8 codes then two f16 per 64-element block -- the validator names +64 and +66 "
-        "when either is NaN", "GGML_TYPE_Q8_0 is also 8.5 bpw but puts its scale first in a 32-element block"),
-    16: ("nibbles_with_side_scales", "1 byte per 2 elements and no inline scale: all 313 tensors carry a "
-         "`.suh` (one f16 per column, exactly +-1) and a `.svh` (one f16 per row) sibling",
-         "GGML_TYPE_Q4_0 keeps its scale inline"),
-    23: ("q4_128_block", "128 int4 codes then one f16 per 128 elements; the largest family, 93% of the "
-         "container", "no ggml type (Q4_K is 2.25 B per element)"),
-    24: ("q6_64_block", "52 B per 64 elements: 6-bit codes with two f16 at +48 and +50; a 320-wide row "
-         "pads to 16 B and a 10240-wide one already is", "refused"),
+    5: ("q4c", "9 B per 16 elements: a 64-byte f32[16] codebook in front of the tensor, then 4-bit codes and one "
+        "f16 scale per 32 elements (w = scale x level); the code plane and the scale plane are per tensor, "
+        "not per block", "GGML_TYPE_Q4_0 is also 0.5625 B per element but keeps its scale inside a "
+        "32-element block and has no codebook"),
+    7: ("q8g64", "8.5 bpw: per row K unsigned 8-bit codes, then K/64 (scale, min) f16 pairs (w = q x scale + "
+        "min)", "GGML_TYPE_Q8_0 is also 8.5 bpw but keeps its scale and its 32 codes inside one block"),
+    16: ("ht", "4-bit codes, 1 byte per 2 elements, no scale in the payload: the tensors carry a `.suh` (one "
+         "f16 per column, exactly +-1) and a `.svh` (one f16 per row) sibling, with a Hadamard rotation on "
+         "top", "GGML_TYPE_Q4_0 keeps its scale inline"),
+    23: ("i4r", "4.125 bpw: a 4-bit code plane, then one f16 scale per 128 elements; the largest family, 93% "
+         "of the container, and its values are in a rotated basis", "no ggml type (Q4_K is 2.25 B per "
+         "element)"),
+    24: ("q6g64", "6.649 bpw: 6-bit codes split into a low-nibble plane and a 2-bit plane, then K/64 "
+         "(scale, min) f16 pairs (w = q x scale + min)", "no ggml type"),
 }
 
 
@@ -512,7 +515,7 @@ def self_test():
     def table_names_the_measured_codes():
         h, r, _ = parsed(synth([("a.weight", 16, (640,), 320, 0)]))
         d = dtype_table(h, r)[0]
-        return d["known"][0] == "nibbles_with_side_scales" and d["bpw"] == 4.0
+        return d["known"][0] == "ht" and d["bpw"] == 4.0
 
     def json_dump():
         buf = io.StringIO()

@@ -324,7 +324,7 @@ and classifies it against `registry/architectures.json`:
 | `supported` | the declared architecture is in `gguf_architectures.hrx` |
 | `arch-not-accepted` | it is not, and the arch is named -- `1bit serve` refuses these with that arch in the message |
 | `no-gguf` | the repo holds no file the entry can use; the report names what it does hold |
-| `non-text` | the recipe does not serve a GGUF at all (`whispercpp`, `sd-cpp`, `ryzenai-llm`, ...) |
+| `non-text` | the recipe does not serve a GGUF this engine can open (`whispercpp`, `sd-cpp`, `ryzenai-llm`, ...); the row says which, and for a recipe that serves a file of its own (`halogen`'s `.hgn` packs) which GGUF of the same model to serve instead |
 | `fetch-failed` | the listing or the header could not be read; the HTTP code is named |
 
 A `loom` entry names a **card**, and a card carries no GGUF: its `model.json` names

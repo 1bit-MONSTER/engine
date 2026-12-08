@@ -73,17 +73,39 @@ so it also works on its own with any OpenAI client.
 > exactly +-1) and `.svh` (one f16 per row) as siblings; one code prints two ratios instead of one because its
 > bit width varies with the column group. Sizes cannot show a block size, so the tool names the fraction and
 > says so. That inventory is what a decoder would have to be
-> written against. `tools/hgn_to_gguf.py` converts the three codes whose ggml twin stores the same bytes --
-> f16 to `GGML_TYPE_F16` and i64 to `GGML_TYPE_I64` -- without altering a payload, which is 0.204 GB of the
-> 66.7 GB trunk. A container halogen wrote from a GGUF (`flash_serve --repack`, since 0.17.4 has no `convert`
-> verb) is a fourth case with no dtype code of its own: it keeps a Q8_0 tensor's blocks but lays each row out
-> as the row's codes then its f16 scales, so the tool re-interleaves them and `--convert` reproduces that
-> tensor's GGUF payload byte for byte (measured on 1,740,800 B of a real Q8_0 tensor). The other five codes
-> (0.3 GB of 4-bit side tensors, and 62.3 GB of 4-bit experts, 93.4% of
-> the file) it refuses by name with what it would need: the field order inside a block for codes 5, 7 and 23,
-> the rule that combines code 16's nibbles with its `.suh`/`.svh` siblings, and how code 24 picks a width per
-> column. `--convert` exits 3 rather than write a GGUF that looks whole. The refusal message names the same
-> model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
+> written against. `tools/hgn_to_gguf.py` converts the whole container. The three codes whose ggml twin stores
+> the same bytes (bf16 to `GGML_TYPE_BF16`, f16 to `GGML_TYPE_F16`, i64 to `GGML_TYPE_I64`) are copied without
+> touching a payload. A container halogen wrote from a GGUF (`flash_serve --repack`, since 0.17.4 has no
+> `convert` verb) is a case with no dtype code of its own: it keeps a Q8_0 tensor's blocks but lays each row
+> out as the row's codes then its f16 scales, so the tool re-interleaves them and reproduces that tensor's
+> GGUF payload byte for byte (measured on 1,740,800 B of a real Q8_0 tensor). Every code that has to be
+> turned into values -- q4c, q8g64, q6g64, i4r and ht -- is
+> un-rotated out of its basis and written as `GGML_TYPE_Q8_0`, because 8-bit blocks sit far below a 4-bit
+> source's own error and are half the size of bf16, so the block quantisation adds no error the source did not
+> already have. Payloads are fetched by range request and written as they are decoded -- one 128-row band at a
+> time for the rotated codes -- so a 66.7 GB container converts with no copy of itself on disk and a few
+> hundred MB resident. `--resume` finishes a file a killed run left behind: the head is written before the
+> first payload, so it still says where every tensor goes, and a 136 GB conversion killed at 133 GB (this
+> host's oomd kills a scope when swap runs out) continues instead of re-reading 66 GB. `--plan` answers "will this fit" from the header alone: 1510 tensors in, 1197 out,
+> 66,682,288,312 bytes in, 136,466,099,896 out. Every decoder reproduces the format's own golden vectors:
+> whole-tensor sha256s for q4c, q8g64 and q6g64 (`--decode-check`) and their f32 words (`--self-test`), the
+> published slab hash and sum for i4r (`--i4r-check`), and for ht the payload, both rotation vectors, the stored
+> matrix's sha256 and `W[0, 0:32]` bit for bit (`--ht-golden`). Converting i4r and ht is a streaming job -- 127
+> GiB out -- not a refusal. `--convert` still exits 3 rather than write a GGUF that looks whole when a code is
+> neither copied nor decoded, and `--plan` names each such code with the reason it cannot be read.
+>
+> **Head order.** The tool writes halogen's order, which is HF order. llama.cpp's converter lays the 48
+> linear-attention value heads out as `16v + k` where HF uses `3k + v`, so a file built by that converter is
+> permuted relative to this one; `linear_attn_head_order()` in `tools/hgn_to_gguf.py` returns the map and its
+> inverse. Measured against unsloth's BF16 GGUF block by block: `out_proj` columns and `in_proj_z` rows match
+> under the permutation at corr 0.993-0.997 -- the 4-bit source's own error -- and at about 0.00 without it,
+> `in_proj_qkv` is the same for its last 48 of 80 blocks (q and k are 16 heads each and are untouched, v is the
+> 48 that move), and the 48-long side tensors agree too (`in_proj_a`/`in_proj_b` at 0.996 under the inverse,
+> `dt_bias` exactly). Two of that family need more than a reorder before they line up with a llama.cpp-converted
+> file: llama.cpp stores `A_log` as `-exp(A_log)` (verified to 8e-6) and lays `conv1d` out in its own order, so
+> this tool leaves the whole family in HF order rather than half-reorder it.
+> The refusal message names
+> the same model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 >
 > **A Strata pack (`.strata`, or one part of a split pack, `<pack>.strata.part-aa`) is refused by name, and a

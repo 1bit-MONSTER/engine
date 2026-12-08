@@ -319,15 +319,16 @@ def read_container(path, use_range=False, limit=0):
 def build_container(tensors, tag=b"synthetic"):
     """A container laid out the way the real one is, for the self-test.
 
-    `tensors` is (name, dtype, dims, nbytes, offset_skew); `offset_skew` moves that payload off the
-    64-byte boundary it would otherwise get, to exercise the chain check.
+    `tensors` is (name, dtype, dims, nbytes, offset_skew[, codec_param]); `offset_skew` moves that payload off
+    the 64-byte boundary it would otherwise get, to exercise the chain check, and `codec_param` defaults to 0.
     """
     count = len(tensors)
     table_end = HEAD_BYTES + count * ENTRY_BYTES
     header_bytes = (table_end + 63) // 64 * 64
     at = header_bytes
     offsets = []
-    for name, dtype, dims, nbytes, skew in tensors:
+    for tensor in tensors:
+        name, dtype, dims, nbytes, skew = tensor[:5]
         offsets.append(at + skew)
         at = (at + skew + nbytes + 63) // 64 * 64
     file_bytes = offsets[-1] + tensors[-1][3]
@@ -336,13 +337,15 @@ def build_container(tensors, tag=b"synthetic"):
     struct.pack_into("<I", buf, 4, 2)
     struct.pack_into("<4Q", buf, 8, count, HEAD_BYTES, header_bytes, file_bytes)
     buf[40:104] = tag.ljust(64, b"\0")
-    for i, (name, dtype, dims, nbytes, _) in enumerate(tensors):
+    for i, tensor in enumerate(tensors):
+        name, dtype, dims, nbytes = tensor[:4]
+        param = tensor[5] if len(tensor) > 5 else 0
         b = HEAD_BYTES + i * ENTRY_BYTES
         nm = name.encode()[:NAME_BYTES - 1]
         buf[b:b + len(nm)] = nm
         struct.pack_into("<II", buf, b + NAME_BYTES, dtype, len(dims))
         struct.pack_into("<4Q", buf, b + NAME_BYTES + 8, *(list(dims) + [0] * (4 - len(dims))))
-        struct.pack_into("<QQII", buf, b + 136, offsets[i], nbytes, 0, 0)
+        struct.pack_into("<QQII", buf, b + 136, offsets[i], nbytes, 0, param)   # xor32, then codec_param
         buf[offsets[i]:offsets[i] + nbytes] = b"\x5a" * nbytes
     return bytes(buf)
 

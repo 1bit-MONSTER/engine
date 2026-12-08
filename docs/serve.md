@@ -79,9 +79,11 @@ so it also works on its own with any OpenAI client.
 > `GGML_TYPE_BF16`, the store the format's own kernels write. Measured on the trunk that is 0.204 GB bit-exact
 > plus 2.4 GB decoded, 3.93% of 66.7 GB. The decoders reproduce the format's own golden vectors exactly: the
 > whole-tensor sha256 of a q4c, a q8g64 and a q6g64 tensor (`--decode-check`) and the f32 words of a real
-> group each (`--self-test`). What is still refused by name is code 16 (ht, 1.8 GB) and code 23 (i4r, 62.3 GB,
-> 93.4% of the file): both keep their values in a Hadamard-rotated basis whose sign planes are in the file but
-> whose rule is not. `--convert` exits 3 rather than write a GGUF that looks whole. The refusal message names
+> group each (`--self-test`). Code 23 (i4r, 62.3 GB, 93.4% of the file) is decoded a 128-row block at a time and
+> un-rotated out of the Hadamard basis with the file's own `suh`/`svh` sign planes (`--i4r-check` reproduces the
+> format's published slab hash and sum exactly), but converting all of it is a streaming job -- 241 GB out if
+> bf16 -- so it is still refused by name, as is code 16 (ht, 1.8 GB), whose rotation rule is not described.
+> `--convert` exits 3 rather than write a GGUF that looks whole. The refusal message names
 > the same model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 >

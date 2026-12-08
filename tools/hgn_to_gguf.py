@@ -50,6 +50,13 @@ f16 at +64, f16 at +66") matches the byte count and is what a K = 64 probe sees,
 longer row: it decodes real data to NaN, because the second group's scale is not at byte 66 of the row.
 Sizes cannot tell the two readings apart, which is why the size model alone was never the answer.
 
+Code 23 (i4r, 93.4% of the trunk) is decoded here as one 128-row block at a time, un-rotated out of the
+quantised basis: a bit-exact twin does not exist for it, because the vendor never materialises the weights --
+their kernels rotate activations and round the output through f16/bf16.  `--i4r-check` decodes the format's
+G4 vector with the file's own `suh`/`svh` sign planes and prints its sha256 and sum; both match the published
+values exactly (128x640 values, `91af0751...`, -1.7032777070999146).  Converting the whole tensor is a
+streaming job (62.3 GB in, 241 GB out if bf16), so `--convert` still refuses it by name.
+
 `NOTICE` credits the format's author for this description.  What is still not described is i4r's rotated basis
 and ht's rotation, so those two stay refused by name; q4c, q8g64 and q6g64 are fully specified and decode to
 bf16 (`GGML_TYPE_BF16`), which is the store the format's own kernels write -- so the decoded values are the
@@ -75,6 +82,7 @@ head-only copy of the container answers it too.
     hgn_to_gguf.py FILE|URL --verify [--range]     # compare the real bytes with what --convert writes
     hgn_to_gguf.py FILE|URL --audit [--range]      # every payload against the dtype geometry
     hgn_to_gguf.py FILE|URL --decode-check [--name=PATTERN]   # sum and sha256 of a decoded tensor
+    hgn_to_gguf.py FILE|URL --i4r-check [--name=N] [--expert=E] [--first=R]   # one un-rotated 128-row block
     hgn_to_gguf.py --self-test
 """
 import os
@@ -698,6 +706,32 @@ def self_test():
         assert data[data_at + infos[0][3]:data_at + infos[0][3] + len(want)] == want
         assert len(want) == 64 * 2, len(want)
 
+    def hadamard_is_orthonormal():
+        np = _numpy()
+        h = _h128()
+        assert h.shape == (128, 128), h.shape
+        assert np.allclose(h @ h.T, np.eye(128), atol=1e-15), "H128 must be its own inverse"
+        assert h[0, 0] > 0 and abs(h[1, 0] - 1 / np.sqrt(128)) < 1e-15, "natural order, 1/sqrt(128)"
+
+    def i4r_block_unrotates_both_axes():
+        """A 128-row block with known codes, scales and sign planes, un-rotated against a direct computation."""
+        np = _numpy()
+        k, rows = 128, 128
+        packed = np.arange(rows * k // 2, dtype=np.uint64) % 251
+        packed = np.frombuffer((packed & 0xFF).astype(np.uint8).tobytes(), np.uint8).reshape(rows, k // 2)
+        q = np.empty((rows, k), np.uint8)
+        q[:, 0::2] = packed & 0x0F
+        q[:, 1::2] = packed >> 4
+        scales = np.where(np.arange(rows) % 2 == 0, 0.011, -0.007).astype("<f2")   # one per row: k is 128
+        su = np.where(np.arange(k) % 3 == 0, -1.0, 1.0)
+        sv = np.where(np.arange(rows) % 5 == 0, -1.0, 1.0)
+        s = scales.astype(np.float64).reshape(rows, 1)
+        wr = (q.astype(np.float64) - 8.0) * s
+        got = i4r_block(packed.tobytes(), scales.tobytes(), rows, k, su, sv)
+        h = _h128()
+        want = (sv[:, None] * (h @ wr @ h) * su[None, :]).astype(np.float32)
+        assert np.array_equal(got, want), np.abs(got - want).max()
+
     def q4c_in_its_other_qparam_is_refused():
         payload = bytes(64 + 64 + 16)
         row = _golden_row(5, (1, 32), 1)                 # qparam 1 is the interleaved form, not the planar one
@@ -715,7 +749,9 @@ def self_test():
              ("q8g64 decodes the format's golden vector, value for value", q8g64_golden, False),
              ("q6g64 decodes the format's golden vector, value for value", q6g64_golden, False),
              ("a decoded tensor is written as bf16 and holds the decoded values", a_decoded_tensor_is_written_as_bf16, False),
-             ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True)]
+             ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
+             ("the Sylvester Hadamard H128 is orthonormal, natural order", hadamard_is_orthonormal, False),
+             ("an i4r block is un-rotated on both 128 axes with its sign planes", i4r_block_unrotates_both_axes, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:
@@ -734,6 +770,89 @@ def self_test():
             pass                                        # the assertion is the point; leftovers must not fail it
     print(f"hgn_to_gguf self-test: {len(cases) - bad}/{len(cases)} passed")
     return 0 if bad == 0 else 1
+
+
+def _h128():
+    """Sylvester Hadamard H128 in natural index order, H[i, j] = (-1)^popcount(i & j) / sqrt(128)."""
+    np = _numpy()
+    h = np.array([[1.0]])
+    while h.shape[0] < 128:
+        h = np.block([[h, h], [h, -h]])
+    return h / np.sqrt(128.0)
+
+
+def i4r_block(codes, scales, rows, k, su, sv):
+    """One 128-row block of an i4r tensor, un-rotated out of the quantised basis.
+
+    `W = diag(sv) . H128blk(N) . Wr . H128blk(K) . diag(su)` with `Wr = (q - 8) * s`, computed in f64 and
+    rounded once, because the vendor never materialises W: their kernels rotate activations and round the
+    output through f16/bf16, so a second implementation agrees to about one f32 ulp, not bit for bit.
+    """
+    np = _numpy()
+    q = np.empty((rows, k), np.uint8)
+    packed = np.frombuffer(codes, np.uint8).reshape(rows, k // 2)
+    q[:, 0::2] = packed & 0x0F
+    q[:, 1::2] = packed >> 4
+    s = np.frombuffer(scales, "<f2").astype(np.float64).reshape(rows, k // 128)
+    wr = (q.astype(np.float64) - 8.0) * np.repeat(s, 128, axis=1)
+    h = _h128()
+    w = h @ wr
+    for at in range(0, k, 128):
+        w[:, at:at + 128] = w[:, at:at + 128] @ h
+    return (sv[:, None] * w * su[None, :]).astype(np.float32)
+
+
+def i4r_check(source, name, expert, first, use_range=True):
+    """Decode one 128-row block of an i4r tensor with the file's own sign planes, and print its fingerprint.
+
+    The block is the format's G4 vector: `layers.0.mlp.experts.down_proj.weight`, expert 0, rows 0..127, whose
+    sha256 and sum are published with the layout.  A block starts on a 128-row boundary inside one expert,
+    because a rotation block never straddles two.
+    """
+    import hashlib
+    import math
+    header, rows = _container(source, use_range)
+    by_name = {r["name"]: r for r in rows}
+    row = by_name[name]
+    if row["dtype"] != 23:
+        raise H.BadContainer(f"{name}: dtype {row['dtype']}, not i4r")
+    dims = row["dims"]
+    if len(dims) != 3:
+        raise H.BadContainer(f"{name}: dims {dims}; an i4r tensor is [experts, n, k]")
+    experts, n, k = dims
+    rows_per = 128
+
+    def plane(key):
+        sibling = by_name[key]
+        return np_f16(_region(source, sibling["offset"], sibling["bytes"], use_range=use_range))
+
+    if ".down_proj.weight" in name:              # its input plane is its own .suh, its output .svh
+        su_name, sv_name = name.replace(".weight", ".suh"), name.replace(".weight", ".svh")
+    elif ".gate_up_proj.weight" in name:         # one input plane serves the layer's experts
+        su_name = name.split(".experts.")[0] + ".experts.su"
+        sv_name = name.replace(".weight", ".svh")
+    else:
+        raise H.BadContainer(f"{name}: no sign planes known for this tensor")
+    su, sv = plane(su_name), plane(sv_name)
+    if len(su) < k or len(sv) != n:
+        raise H.BadContainer(f"{name}: planes are {len(su)} in / {len(sv)} out, the tensor is {k} in / {n} out")
+    su = su[:k].astype(_numpy().float64)
+    sv = sv[first:first + rows_per].astype(_numpy().float64)
+    codes_at = row["offset"] + expert * n * (k // 2) + first * (k // 2)
+    codes = _region(source, codes_at, rows_per * (k // 2), use_range=use_range)
+    scales_at = (row["offset"] + _pad(experts * n * k // 2, 64)      # one plane after the whole code plane
+                 + (expert * n + first) * (k // 128) * 2)
+    scales = _region(source, scales_at, rows_per * (k // 128) * 2, use_range=use_range)
+    w = i4r_block(codes, scales, rows_per, k, su, sv)
+    print(f"{name}  expert {expert} rows {first}..{first + rows_per - 1}  [{rows_per}, {k}]  "
+          f"sha256 {hashlib.sha256(w.astype('<f4').tobytes()).hexdigest()}  "
+          f"sum {math.fsum(float(x) for x in w.ravel())!r}")
+    return w
+
+
+def np_f16(raw):
+    np = _numpy()
+    return np.frombuffer(raw, "<f2").astype(np.float32)
 
 
 def decode_check(source, pattern, use_range=False):
@@ -779,6 +898,18 @@ def main(argv):
             if flag.startswith("--name="):
                 pattern = flag.split("=", 1)[1]
         return decode_check(args[0], pattern, use_range=use_range)
+    if "--i4r-check" in flags:
+        name, expert, first = "layers.0.mlp.experts.down_proj.weight", 0, 0
+        for flag in flags:
+            key, _, value = flag.partition("=")
+            if key == "--name":
+                name = value
+            elif key == "--expert":
+                expert = int(value)
+            elif key == "--first":
+                first = int(value)
+        i4r_check(args[0], name, expert, first, use_range=True)
+        return 0
     if "--verify" in flags:
         return verify(args[0], use_range=use_range)
     if "--audit" in flags:

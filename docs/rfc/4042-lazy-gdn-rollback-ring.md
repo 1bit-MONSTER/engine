@@ -14,6 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
+
 # RFC: lazy GDN state rollback (slot ring instead of whole-plane snapshots)
 
 - Issue: [engine#4042](https://github.com/1bit-MONSTER/engine/issues/4042)
@@ -21,101 +22,139 @@ limitations under the License.
 - Scope: the recurrent-state rollback used by speculative decoding on the GDN hybrid caches
   (`qwen4exp`, `qwen35`/Qwen3.8, `bailingmoe3`). KV rollback is not in scope: the attention cache
   already keeps every token's K/V and rewinds by moving `n_used`.
+- Code references: engine base `efb48e432`, whose `third_party/llama.cpp` pin is
+  `1bit-MONSTER/llama.cpp` **`dd8c4f88d4`**. Every `src/…`, `common/…` and `tools/server/…` path
+  below is relative to that pin, and these numbers will rot on the next bump.
+
+## What the engine does today: checkpoints, not the ring
+
+The engine does not rewind GDN state through `n_rs_seq`, and it does not disable speculation for
+these models. It takes a **checkpoint of the target context's state before every draft and restores
+it on a partial accept**:
+
+- `common_context_can_seq_rm()` (`common/common.cpp:1598-1641`) classifies the target. With
+  `n_rs_seq = 0` it decodes two zero-state tokens and tries `llama_memory_seq_rm(mem, 0, 1, -1)`;
+  a GDN hybrid hits the `rollback <= n_rs_seq` guard in `seq_rm`
+  (`src/llama-memory-recurrent.cpp:211-229`) and returns false, so the type is
+  `COMMON_CONTEXT_SEQ_RM_TYPE_FULL`.
+- `tools/server/server-context.cpp:1521-1528` then logs "speculative decoding will use checkpoints",
+  and `:4049` turns that into `use_ckpt_tgt`.
+- Per draft round `slot.spec_ckpt.update_tgt(ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY)`
+  (`:4134-4146`) writes the slot's state payload out; on a partial accept `ckpt.load_tgt(...)`
+  (`:5174`) reads it back, removes the rejected cells and re-processes the accepted tokens
+  (`slot.spec_is_replay = true`, `:5169`). The draft context takes the same treatment when it is
+  `FULL` (`:4113-4128`), and `common_speculative` builds the draft context with `cparams.n_rs_seq = 0`
+  (`common/speculative.cpp:2835`).
+- The cheaper shape already exists: `create_inplace_checkpoint()` (`:2845-2870`, "no data") is
+  bookkeeping only, used where the cells were handed off rather than copied. It refuses
+  sliding-window models by design (`llama_model_n_swa() > 0`) and is a different mechanism from the
+  speculative one, but it shows the server can checkpoint without a payload copy when the
+  bookkeeping is enough — worth knowing whether MTP on a GDN model could take that route instead of
+  a state copy per cycle.
+
+The cost is one state-payload write per verify cycle plus a read and a re-prefill whenever drafts are
+rejected. `PARTIAL_ONLY` slices the KV range but a GDN state has no per-position slice, so the
+recurrent part of that payload is the whole plane. The size is logged — `SLT_DBG` prints
+`created speculative checkpoint (… size = %.3f MiB …)` (`:4142-4146`), and the timer around the copy
+is even left commented out at `:4139-4140` — so the figure below is checkable at run time before any
+profiler.
 
 ## Problem
 
-Speculative decoding needs to rewind recurrent state when drafted tokens are rejected. The delta
-net state is not per-token, so rewinding it means going back to a stored earlier state.
+Speculative decoding needs to rewind recurrent state when drafted tokens are rejected. The delta net
+state is not per-token, so rewinding it means going back to a stored earlier state. There are three
+ways to do that, and the numbers decide:
 
-Today that is the experimental `n_rs_seq` snapshot ring. Its shape is the problem, not its presence:
+| arm | per verify cycle (`S+1 = 4`) | per token at 2.6 accepted | memory per sequence |
+|---|---|---|---|
+| **checkpoint (today)** | 63.09 MiB write + 63.09 MiB read on a partial accept, plus re-prefill of the accepted tokens | ~48 MiB + re-prefill | 1 plane-set = 63.09 MiB |
+| **`n_rs_seq` plane ring, `K = 25`** | `(S+1) × 63.09` ≈ 251 MiB of writes | ~97 MiB | 25 plane-sets = 1.54 GiB |
+| **slot ring (this RFC)** | `(S+1) × 0.94` ≈ 3.8 MiB of rows | ~3.6 MiB | 24 slots ≈ 23 MiB |
 
-- **Allocation.** `src/llama-memory-recurrent.cpp:103-105` allocates
-  `n_rows = mem_size * (1 + n_rs_seq)` rows in the *same tensor* as the live plane, so the ring is
-  `1 + n_rs_seq` full copies of every recurrent layer's state, per sequence (the PLE history gets its
-  own extra row at `:111-113`).
-- **Writes.** With the ring on, the delta-net op itself emits `K = n_rs_seq + 1` states
-  (`src/models/delta-net-base.cpp:560-564`) and a single `ggml_cpy` (`:580-594`, `n_written =
-  min(n_seq_tokens, K)` at `:580`) writes that many **whole state planes** into the ring, every
-  verify cycle. The conv tail is snapshotted per slot too (`src/models/qwen4exp.cpp:1536-1580`, the
-  `n_slots` loop at `:1569`; `src/models/bailingmoe3.cpp:194-195`), which is cheap; the `s` plane is
-  not.
-- **Cost is charged on proposals, not on accepts.** A verify cycle of `S` drafts plus one bonus
-  token pays for all `S + 1` snapshots, however many of them survive. Accept one of four and you
-  still wrote four planes.
+Qwen4-35B-A3B, 30 of 40 layers recurrent, f32 state (`mamba_ssm_dtype: float32`). Qwen3.8-27B, 48 of
+64 layers: 149.63 MiB per plane-set, ~299 MiB per cycle checkpointing, ~599 MiB for the plane ring
+at `K = 25`, ~8.1 MiB per token for the slot ring, ~45 MiB of slots.
 
-The `s` plane for the two models this matters for, f32 (`mamba_ssm_dtype: float32`), one sequence:
+Two consequences, both worth saying plainly:
 
-| | recurrent layers | `s` plane | conv tails | plane-set | verify cycle, `S+1 = 4` | ring at `K = 25` |
-|---|---|---|---|---|---|---|
-| Qwen4-35B-A3B | 30 of 40 | 60.00 MiB | 3.09 MiB | **63.09 MiB** (measured) | **≈ 251 MiB** | **1.54 GiB** |
-| Qwen3.8-27B | 48 of 64 | 144.00 MiB | 5.63 MiB | 149.63 MiB (derived) | ≈ 599 MiB | 3.65 GiB |
+- **The existing plane ring, as shaped today, is not the thing to turn on.** At `S+1 = 4` it writes
+  251 MiB per cycle where the checkpoint path writes 63 and reads 63: it is a regression in bytes
+  against what the engine already does, and it costs 1.54 GiB to hold. It only breaks even with the
+  checkpoint path when a cycle proposes a single token (63.09 against 63.09, or 126 if the accept is
+  always partial) — i.e. never, for a draft width worth having.
+- **What the ring buys is the re-prefill, not the copy.** The checkpoint path re-runs the accepted
+  tokens' forward pass; the slot ring replays only the recurrent layers. On a 3B-active MoE the
+  re-prefill of ~2.6 tokens is a full model forward of those tokens, and that — not the state copy —
+  is the term a trace should be expected to show.
 
-Derivation and its check. Per recurrent layer `s = linear_value_head_dim² × linear_num_value_heads`
-and `conv = (linear_conv_kernel_dim - 1) × (2 × key_heads × key_head_dim + value_heads ×
-value_head_dim)`; Qwen4 additionally carries the PLE conv tail (`src/llama-hparams.cpp`,
-`ple_conv_state()`). For Qwen4-35B-A3B that is `30 × (524 288 + 24 576) × 4 B` = 65 863 680 B plus
-`73 728 × 4 B` = 294 912 B → 66 158 592 B = **63.09 MiB**, which is exactly the
-`llama_memory_recurrent: CPU RS buffer size = 63.09 MiB` the CPU loader prints at `n_rs_seq = 0`,
-`n_seq_max = 1`. Qwen3.8-27B is derived from its `config.json` with the same formula and has not
-been loaded here.
+Where the plane figures come from. Per recurrent layer `s = linear_value_head_dim² ×
+linear_num_value_heads` and `conv = (linear_conv_kernel_dim - 1) × (2 × key_heads × key_head_dim +
+value_heads × value_head_dim)`; Qwen4 additionally carries a PLE conv row (`src/llama-hparams.cpp`,
+`ple_conv_state()`). `30 × (524288 + 24576) × 4 B` plus `73 728 × 4 B` is 66 158 592 B = **63.09 MiB**,
+which is exactly the `llama_memory_recurrent: CPU RS buffer size = 63.09 MiB` the CPU loader prints
+for that file at `n_rs_seq = 0`, `n_seq_max = 1` — so the arithmetic is anchored, not estimated.
+Qwen3.8-27B is derived from its `config.json` with the same formula and has not been loaded here.
 
-For scale: one token of draft costs about 60 MiB (Qwen4) or 144 MiB (Qwen3.8) of state writes, where
-the same token writes ~10 KiB of q8 KV in the ten full-attention layers. The ring is the only
-structure in a verify cycle whose traffic scales with *state size* rather than with tokens.
+And the slot ring's per-token rows: `q, k` at 16 heads × 128, `v` at 32 heads × 128, `g` and `b` one
+per value head — `30 × (2048 + 2048 + 4096 + 32 + 32) × 4 B` = 990 720 B = **0.94 MiB per token**
+(Qwen3.8: `48 × (2048 + 2048 + 6144 + 48 + 48) × 4 B` = 1.89 MiB), plus the amortised commit below.
 
-How big is that in wall clock? The issue's row is 51.74 → 122.00 tok/s. At 122 tok/s and ~2.6
-accepted per cycle a cycle is ~21 ms, so 251 MiB/cycle is ~12 GB/s — roughly 5 % of Strix Halo's
-~256 GB/s and ~16 % of a realistic ~76 GB/s streaming rate. Real, not dominant: which is exactly why
-the issue gates on a profiler trace before any code.
-
-**The ring is also not wired up.** `n_rs_seq` defaults to 0 (`include/llama.h:391`,
-`common/common.cpp:1278`), has no CLI flag, is clamped to 0 unless
-`llm_arch_supports_rs_rollback()` (`src/llama-context.cpp:199-203`), and the engine tree contains no
-`rs_seq` reference at all. So the engine currently pays neither the allocation nor the writes — it
-must be getting rewind some other way, and that cost is unmeasured. Establishing that is part of the
-measurement gate below, and it decides whether this RFC replaces something or adds something.
+**The plane ring is also not wired up.** `n_rs_seq` defaults to 0 (`include/llama.h:391`,
+`common/common.cpp:1278`), has no CLI flag, is clamped to 0 unless `llm_arch_supports_rs_rollback()`
+(`src/llama-context.cpp:199-203`), the draft context is pinned to 0 (`common/speculative.cpp:2835`),
+and the engine tree has no `rs_seq` reference at all. Its shape, for the record, is the allocation
+`mem_size * (1 + n_rs_seq)` rows inside the same tensor as the live plane
+(`src/llama-memory-recurrent.cpp:103-105`, PLE row at `:112-116`), with the delta-net op emitting
+`K = n_rs_seq + 1` states (`src/models/delta-net-base.cpp:559-600`, `n_written =
+min(n_seq_tokens, K)`) that one `ggml_cpy` writes back whole; the conv tail is snapshotted per slot
+too (`src/models/qwen4exp.cpp:1570-1578`, `src/models/bailingmoe3.cpp:194-195`), which is cheap.
 
 ## Design
 
-Replace whole-plane snapshots with a ring of slots, mirroring the Loom route
-(`src/models/qwen38_flash_next/kernels/rocm/kernels.hpp:40-50`: `kGdnChainSlots = 24`, `rows = 16`;
-replay in `kernels.hip.cpp:2155`).
+Replace the payload copy with a ring of slots, keeping the checkpoint's bookkeeping shape. The slot
+geometry (`24` slots, `16` rows per slot) is taken from the Loom route's GDN chain as quoted in
+engine#4042 (`src/models/qwen38_flash_next/kernels/rocm/kernels.hpp`, `kGdnChainSlots = 24`,
+`rows = 16`, replay at `kernels.hip.cpp:2155`) — that tree is in neither this repo nor the pinned
+fork and is not on this host, so **the choice of 24 is borrowed, not verified here**; the profile in
+"How it will be checked" should show whether 24 is the right depth for a 2.6-accept ratio.
 
 1. **The op stops emitting snapshots.** `ggml_gated_delta_net` keeps its current `K = 1` behaviour
-   (`src/models/delta-net-base.cpp:399`, `n_rs_seq = 0`): it writes the committed plane and nothing
-   else. No new op, no changed op signature — the ring lives beside the cache as it does now.
+   (`src/models/delta-net-base.cpp:398-400`): it writes the committed plane and nothing else. No new
+   op, no changed op signature.
 2. **A slot ring records inputs, not state.** 24 slots, each `(slot, rows, first_row)` holding the
-   rows of `q, k, v, g, b` the GDN recurrence consumed: ~0.97 MiB per token (Qwen4) and ~1.89 MiB
-   (Qwen3.8) across all recurrent layers, against 60 / 144 MiB for a plane.
+   rows of `q, k, v, g, b` the recurrence consumed: 0.94 MiB per token (Qwen4) and 1.89 MiB
+   (Qwen3.8) across all recurrent layers, against 60.00 / 144.00 MiB of `s` plane.
 3. **Commit when the ring fills.** Replaying the oldest slot's rows into the live plane frees it, so
-   the O(state) write happens once per 24 slots instead of once per cycle.
-4. **Rewind stays a view.** `llama_memory_recurrent_context::s_copy()`
-   (`src/llama-memory-recurrent.cpp:1489-1515`) and the `rs_idx` bookkeeping in `seq_rm`
-   (`:211-229`) already express "this sequence continues from a saved point". Point them at slot
-   boundaries; on a partial accept, replay the accepted prefix from the last committed plane.
-5. **Batching.** `llama-memory-hybrid.cpp:86` already keeps the trailing `1 + n_rs_seq` tokens of a
-   sequence in one ubatch (same constraint in `src/llama-memory-recurrent.cpp:561`), which is the
+   the O(state) write happens once per 24 slots: `63.09 / 24 ≈ 2.6 MiB` per token of amortised
+   commit, which is why the arm above reads 3.6 MiB/token and not 0.94. Steady-state win over the
+   checkpoint path is ~13× in bytes, over the plane ring ~27×.
+4. **Rewind needs two graphs, not a view.** `s_copy()` (`src/llama-memory-recurrent.cpp:1489`) and
+   the `rs_idx` bookkeeping in `seq_rm` (`:211-229`) already express "this sequence continues from a
+   saved point", but a partial accept still needs (a) a graph that re-runs `ggml_gated_delta_net`
+   with `K = 1` over the accepted rows against the committed plane — an extra dispatch per verify
+   cycle — and (b) a commit graph every 24 slots. Both need an entry point in the recurrent memory
+   module next to `s_copy`. "No new op" is true; "no new graph" is not, and this is the bulk of the
+   work the effort estimate should cover.
+5. **Batching.** `src/llama-memory-hybrid.cpp:86` already keeps the trailing `1 + n_rs_seq` tokens of
+   a sequence in one ubatch (same constraint in `src/llama-memory-recurrent.cpp:561`), which is the
    granularity a slot needs; the constraint carries over with rows per slot instead of planes per
    token.
 
-What the cost becomes: writes drop to ~1 MiB/token (Qwen4) instead of ~60 MiB per cycle, and the
-ring's allocation drops from `1 + n_rs_seq` planes to 24 slots of rows. What it does not remove is
-the replay read: recomputing a slot's rows still reads the pre-state, and 60-144 MiB does not fit in
-L2. That is the honest limit of this design on the engine's graph-per-op path: the Loom kernels keep
-the state resident in registers and LDS inside one persistent whole-model program, and the engine
-cannot. The win is therefore bounded by the write share plus the allocation, not by "O(tokens)
-instead of O(state)". Replay arithmetic itself is small: ~15.7 M MAC/token across Qwen4's recurrent
-layers, ~0.5 % of a 3B-active forward.
-
-Alternatives that shrink the same cost with less machinery are listed below and should be weighed
-against it once the profile is in hand.
+What it does not remove is the replay read: recomputing a slot's rows still reads the pre-state, and
+60-144 MiB does not fit in L2. That is the honest limit on the engine's graph-per-op path: the Loom
+kernels keep the state resident in registers and LDS inside one persistent whole-model program, and
+the engine cannot. Replay arithmetic itself is small — ~15.7 M MAC/token across Qwen4's recurrent
+layers, ~0.5 % of a 3B-active forward — so if the trace says the replay read dominates, the design
+collapses toward "keep the checkpoint, shrink the re-prefill", which is a different RFC.
 
 ## Alternatives
 
-- **Do nothing.** Keep the ring out of the hot path — which is the state today — and settle the
-  separate question of how the engine rewinds GDN state at all.
-- **Narrow the ring.** `n_rs_seq = 2` costs 3 × 63.09 ≈ 189 MiB of allocation (Qwen4) and bounds the
-  rewind distance; the per-cycle write cost is unchanged, so this is a memory fix, not a bandwidth one.
+- **Keep the checkpoint path and attack the re-prefill** (`TAG_SPEC_AVOID_DRAFT_REEVAL`, `:4113`).
+  No new memory mechanism, and the accepted tokens' forward pass is the term that remains after the
+  copy is removed — plausibly the larger win for less code, which is why the trace must separate them.
+- **Narrow the plane ring.** `n_rs_seq = 2` costs 3 × 63.09 ≈ 189 MiB of allocation (Qwen4) and
+  bounds the rewind distance; the per-cycle write cost is unchanged, so this is a memory fix, not a
+  bandwidth one.
 - **Geometric / every-Nth snapshot.** Snapshot every `N` tokens and replay up to `N` to recover.
   Bounds the worst case, keeps most cycles cheap, needs no ring at all; the rewind distance becomes
   a batch-size constraint.
@@ -126,18 +165,26 @@ against it once the profile is in hand.
 
 ## How it will be checked
 
-The gate comes first and is the issue's own: a `rocprofv3` trace of a decode step with speculation
-enabled on Strix Halo, `Qwen4-35B-A3B-UD-Q4_K_XL`, reporting the snapshot/restore share of the step.
-If that share is under a few percent, this RFC is shelved rather than implemented. Before the trace,
-confirm what the engine does today for a rejected draft on a GDN model (see open questions).
+Two measurements before any code, in this order:
+
+1. **Read the existing log.** `SLT_DBG` already prints `created speculative checkpoint (… size = X
+   MiB …)` per cycle and a commented-out timer sits around the copy (`:4139-4140`). Enable the
+   timer and run Qwen4-35B-A3B-UD-Q4_K_XL on Strix Halo: `X` should be ≈ 63.09 MiB plus the KV
+   range, and the copy time per cycle is the baseline the ring must beat. This can be done on the
+   CPU build, no profiler needed.
+2. **Trace the step** with `rocprofv3`, speculation on, and split the cycle into: checkpoint write,
+   checkpoint restore (on partial accept), re-prefill of the accepted tokens, and the rest. If the
+   copy is under a few percent of the step — the issue's own gate — this RFC is shelved; if the copy
+   is small but the re-prefill is large, the first alternative is the one to write.
 
 If it goes ahead:
 
 - an arm in the recurrent-state tests in the shape of `tests/llama-context/cases-rs.cpp` (`n_rs_seq`
-  arms, 8 slots) for the slot ring, including the ring-full commit path;
+  arms, 8 slots) for the slot ring, including the ring-full commit path and the replay graph;
 - an equivalence test: logits and recurrent state after a partial accept must match a no-rollback
   reference run that prefill-evaluates only the accepted tokens, over 200 random accept patterns;
-- the `serve` route must show no tok/s regression on a non-speculative run, where the ring is idle.
+- a serve arm comparing the checkpoint path and the ring on the same trace, and a non-speculative
+  run to show the ring costs nothing when idle.
 
 Hardware: Strix Halo for the trace (it holds the LPDDR5x bandwidth the claim is about); CI's CPU
 runners for the equivalence tests.
@@ -149,14 +196,16 @@ permissions.
 
 ## Open questions
 
-1. How does the engine rewind GDN state today, given that `n_rs_seq` is 0 everywhere? Full re-prefill
-   of the accepted prefix, speculation disabled for these architectures, or something else. This
-   changes whether the RFC replaces a mechanism or introduces one.
-2. Where is the snapshot/restore share really spent — the `s` plane write, the per-slot conv copies,
-   or the commit? The trace should split the three, not report one number.
+1. **Reuse `n_rs_seq`, add a parameter, or fix the slot count?** Reusing it changes its meaning from
+   "snapshots per sequence" to "slots", and `common_context_can_seq_rm()` keys `RS` support off
+   `llama_n_rs_seq(ctx) > 0` (`common/common.cpp:1604`), so the semantic change is observable to the
+   server. Fixing the count as a constant instead means `can_seq_rm` needs a different probe.
+2. Can MTP on a GDN model take the `create_inplace_checkpoint()` route (`:2845`) — bookkeeping with
+   no payload — instead of a state copy per cycle? If yes, the checkpoint path gets cheaper and the
+   case for the ring weakens further.
 3. Is f32 state required for the ring (`mamba_ssm_dtype: float32` suggests yes), and does replay
    accumulated error differently from a restored plane?
-4. Does replay need the pre-state resident to be worth it? If the engine must re-read 60-144 MiB per
-   rewind, the gain is the write share only — measure that before building the ring.
-5. `rows = 16` in the Loom kernels: does the engine's `1 + n_rs_seq` ubatch map onto the same
-   granularity, or does the ring need a different slot size per architecture?
+4. Does the replay read fit anywhere useful? 60-144 MiB per rewind will miss L2; the trace should
+   say whether it is bounded by write bandwidth or by the read.
+5. `rows = 16` per slot: does the engine's `1 + n_rs_seq` ubatch map onto that granularity, or does
+   the ring need a different slot size per architecture?

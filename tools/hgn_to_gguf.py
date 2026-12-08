@@ -958,7 +958,26 @@ def self_test():
         assert _head_width(HT_HEADS * HEAD_ORDER_BLOCK) == HEAD_ORDER_BLOCK
         assert _head_width(HT_HEADS) == 1, _head_width(HT_HEADS)
         assert _head_width(10240) == HEAD_ORDER_BLOCK, _head_width(10240)   # qkv: heads at block 32 of 80
+        assert _head_width(2560) is None, _head_width(2560)                # the input side carries no heads
+        assert _head_width(256) is None, _head_width(256)                  # two blocks of 128 are not 48 heads
         assert _head_width(100) is None, _head_width(100)
+
+    def head_order_verdict_is_the_window_not_the_identity():
+        """One case per direction: a permuted container passes, a container that does not permute fails.
+
+        The identity count is what the old gate rewarded -- 48 blocks matching themselves scored 0 -- so the two
+        cases are also the regression test for that: an un-permuted container has to fail even though every
+        block maps to itself.
+        """
+        np = _numpy()
+        perm, inv = linear_attn_head_order()
+        rng = np.random.default_rng(11)
+        ours = rng.standard_normal((HT_HEADS * HEAD_ORDER_BLOCK, 16))
+        theirs = np.concatenate([ours[j * HEAD_ORDER_BLOCK:(j + 1) * HEAD_ORDER_BLOCK] for j in inv])
+        best, _ = _block_match(_head_blocks(ours, 0), _head_blocks(theirs, 0))
+        assert head_order_fails(best, perm) == 0, list(best)[:8]
+        same, _ = _block_match(_head_blocks(ours, 0), _head_blocks(ours, 0))
+        assert head_order_fails(same, perm) == 1, list(same)[:8]
 
     def a_shard_with_tokenizer_arrays_is_read_as_a_metadata_only_table():
         """A split set's first shard carries the tokenizer's string arrays; the table has to survive them.
@@ -1324,6 +1343,8 @@ def self_test():
               head_blocks_are_recovered_from_values, False),
              ("a head axis is 48 heads of 128 rows, or one row for in_proj_a/b",
               head_width_is_one_row_for_the_per_head_vectors, False),
+             ("the head order passes on the permutation and fails without it",
+              head_order_verdict_is_the_window_not_the_identity, False),
              ("a metadata shard with tokenizer string arrays is read as an empty table",
               a_shard_with_tokenizer_arrays_is_read_as_a_metadata_only_table, False),
              ("the Sylvester Hadamard H128 is orthonormal, natural order", hadamard_is_orthonormal, False),
@@ -1742,15 +1763,16 @@ def _gguf_matrix(url, data_at, info):
 
 
 def _head_width(rows):
-    """How many rows one value head owns along an axis, or None when no block width divides the axis.
+    """How many rows one value head owns along an axis, or None when the axis carries no heads.
 
     48 heads of 128 rows for the big linears, and one row per head for in_proj_a/in_proj_b, which are 48 rows of
-    2560.  in_proj_qkv is 10240 = 32 q/k rows + 48*128 v rows + 256 gate rows, so 48 does not divide it: its
-    heads are 128-row blocks and the head map starts at block 32 of 80, which is what the check then measures.
+    2560.  in_proj_qkv is 10240 = 32 q/k rows + 48*128 v rows + 256 gate rows, so 48 does not divide it: it falls
+    back to 128 only because 80 blocks of 128 can hold 48 heads (at block 32 of 80), which is not true of the
+    2560-wide input side (20 blocks) or of any multiple of 128 too small to hold the heads.
     """
     if rows % HT_HEADS == 0 and rows // HT_HEADS <= HEAD_ORDER_BLOCK:
         return rows // HT_HEADS
-    if rows % HEAD_ORDER_BLOCK == 0:
+    if rows % HEAD_ORDER_BLOCK == 0 and rows // HEAD_ORDER_BLOCK >= HT_HEADS:
         return HEAD_ORDER_BLOCK
     return None
 
@@ -1780,6 +1802,18 @@ def _block_match(a_blocks, b_blocks):
     b = b / (np.linalg.norm(b, axis=1, keepdims=True) + 1e-12)
     corr = a @ b.T
     return corr.argmax(axis=1), corr
+
+
+def head_order_fails(best, perm):
+    """Whether a tensor's block map is the container's head map: the full 48 heads must appear as a window.
+
+    Gated on the window, not on how many blocks map to themselves.  A container that does not permute its value
+    heads gives an identity block map, which the identity count rewards and this check exists to catch; the map
+    the reference converter writes is a real permutation, so "blocks 0..47 of theirs are heads 0..47 of ours, in
+    order" is the whole contract, and a window shorter than 48 heads is not it.
+    """
+    window = head_map_window([int(v) for v in best], perm)
+    return 0 if window and window[1] == len(perm) else 1
 
 
 def head_order_check(source, gguf_url, layer=0, use_range=True):
@@ -1832,16 +1866,18 @@ def head_order_check(source, gguf_url, layer=0, use_range=True):
             print(f"  ..    {hname}: {values.shape} against {theirs.shape}, so no pair")
             continue
         print(f"  {hname} {row['dims']} <-> {matches[0][0]} {want}")
+        head_axes = 0
         for axis, label in ((0, "rows"), (1, "cols")):
             width = _head_width(values.shape[axis])
             if width is None:
-                print(f"      {label}: {values.shape[axis]} is not 48 heads of at most {HEAD_ORDER_BLOCK}, so no "
-                      f"head axis here")
+                print(f"      {label}: {values.shape[axis]} is not 48 heads of at most {HEAD_ORDER_BLOCK} rows, "
+                      f"so it carries no heads")
                 continue
             a = _head_blocks(values, axis, width=width)
             b = _head_blocks(theirs, axis, width=width)
             if a is None or b is None or a.shape[0] != b.shape[0]:
                 continue
+            head_axes += 1
             best, corr = _block_match(a, b)
             identity = int((best == np.arange(len(best))).sum())
             window = head_map_window([int(v) for v in best], perm)
@@ -1849,7 +1885,10 @@ def head_order_check(source, gguf_url, layer=0, use_range=True):
                       if window and window[1] > len(perm) // 2 else "no head map window")
             print(f"      {label}: {len(best)} blocks of {width}; its own block {identity}/{len(best)}; "
                   f"{mapped}; best corr {float(corr.max(axis=1).mean()):.4f}")
-            worst = max(worst, 0 if identity == len(best) else 1)
+            worst = max(worst, head_order_fails(best, perm))
+        if not head_axes:                      # a tensor with no head axis at all is not the tensor asked for
+            print(f"  ??    {hname} has no axis that holds 48 heads, so nothing was measured")
+            worst = max(worst, 1)
     return worst
 
 

@@ -28,6 +28,7 @@ avoids them.
 | `run_onnx_image.py` | runs one pack's `*.onnx` on the CPU EP with the repo's own preprocessing; prints load/infer, shapes and the box's load average |
 | `run_whisper_onnx.py` | runs a Whisper pack's ONNX encoder+decoder pair, greedy decode, transcript, `RTF(compute)` vs `RTF(incl load)` |
 | `sweep_family.py` | per-repo loop: free-space floor → minimal download (with `.onnx.data` sidecars) → run → write the `result:<repo>` row → delete |
+| `sweep_oga_packs.py` | the OGA NPU (LLM) half: classify every pack from its **file list** (which file holds the weights), then `1bit npu-pack info`/`import` one downloaded pack at a time and record what the importer says |
 
 ## What AMD's packs contain (measured, 2026-11-08)
 
@@ -65,6 +66,41 @@ exact transcripts on whisper.cpp's `jfk.wav` (dec 0.16 / 0.16 / 0.28 / 0.37 s pe
 And one about the *box*: a timing without the load average beside it is not evidence. The same 128² graph
 timed 0.5 s, 1.6 s and 4.3 s at `load_avg` 81 on 32 cores, and one Whisper load took 236 s at `load_avg` ≈60.
 Both runners print `load_avg` and mark a contended result.
+
+## The OGA NPU (LLM) packs — the genre decides the row, and the file list decides the genre
+
+`1bit npu-pack` reads an ONNX graph and the external data it points at. Which file holds the weights therefore decides
+whether a pack is even a candidate, and the split is visible in the repo's file list, so most of the coverage question
+costs no download at all (`--pattern`):
+
+| genre | file list | what the importer does |
+|---|---|---|
+| `graph` | some `.onnx` + some `.onnx.data` | the genre measured to import |
+| `graph-embedded` | `.onnx` with no external data | weights inside the graph, so there is nothing to fetch beside it |
+| `bin-only` | no `.onnx`; `model.bin` / `<name>.pb.bin` | refused before a weight is read — "this importer does not read `model.bin`" (engine#1503) |
+| `no-graph` | neither | not an LLM pack by this reader |
+
+Two traps, both measured:
+
+1. **A partial download is a false negative, at two levels.** Without the external data the planner refuses with "these
+   weights are genuinely absent from the pack's external data"; without the pack's own `dd_metastate_*` files — its
+   weights and programs, several GB for the 1.9 genre — the refusal is the *same* `lm_head.MatMulNBits.qweight.empty`,
+   which then reads like a missing engine feature (the full pack imports fine: measured on
+   `amd/Qwen3-1.7B_rai_1.9.0_npu`, `info` and `import` both rc=0). `--run` therefore downloads the whole repo and deletes
+   it as soon as the row is read; `--pattern` never claims a verdict.
+2. **The external data is not always `model.onnx.data`.** `model.onnx` beside `full.onnx.data` (1.7.1) and
+   `eager-mm.onnx` beside `eager-mm.onnx.data` (1.9 phi-4) both occur, and ORT resolves the pair from the graph's own
+   `location`, so the unit is "some `.onnx.data` exists", never "`model.onnx.data` exists". A `model.bin` beside the graph
+   is the compiled program set, not evidence about the graph's weights either way.
+
+```sh
+# what every pack of a fleet is, from file lists only (no weights downloaded)
+tools/amd-rai-sweep/sweep_oga_packs.py --pattern 'amd/*_rai_1.9.0_npu' --rows ~/.cache/oga/rows.tsv
+
+# one pack, for real: info + an import into a scratch dir from the whole pack (~/.cache/oga-packs, then deleted)
+tools/amd-rai-sweep/sweep_oga_packs.py --binary build/1bit \
+    --run amd/Qwen3-1.7B_rai_1.9.0_npu --rows ~/.cache/oga/rows.tsv
+```
 
 ## Usage
 

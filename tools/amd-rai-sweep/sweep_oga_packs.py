@@ -69,6 +69,7 @@ def model_info(api, repo, **kw):
                 raise
             m = re.search(r"after (\d+) seconds", str(exc))
             time.sleep(int(m.group(1)) + 1 if m else 15 * (attempt + 1))
+    raise RuntimeError("unreached: the third attempt returns or re-raises")
 
 
 def classify(api, repo):

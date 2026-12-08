@@ -117,7 +117,10 @@ GGUF_TYPE_F32 = 0
 GGML_TYPE_BF16 = 30
 HEAD_ORDER_BLOCK = 128                       # an ht tile and an i4r block are both 128 wide
 HEAD_ORDER_TENSORS = ("in_proj_qkv", "in_proj_z", "out_proj", "in_proj_a", "in_proj_b")
-HEAD_ORDER_SUFFIX = {"in_proj_a": "ssm_alpha", "in_proj_b": "ssm_beta"}   # one dims pair, two tensors
+# The reference name of each head-carrying projection, because a shape alone does not name a tensor: ssm_alpha
+# and ssm_beta are one dims pair, and layer 1 carries `blk.1.ple_key.weight` at in_proj_qkv's exact shape.
+HEAD_ORDER_SUFFIX = {"in_proj_qkv": "attn_qkv", "in_proj_z": "attn_gate", "out_proj": "ssm_out",
+                     "in_proj_a": "ssm_alpha", "in_proj_b": "ssm_beta"}
 
 
 def head_map_window(best, perm):
@@ -963,11 +966,12 @@ def self_test():
         assert _head_width(100) is None, _head_width(100)
 
     def head_order_verdict_is_the_window_not_the_identity():
-        """One case per direction: a permuted container passes, a container that does not permute fails.
+        """One case per direction: the container's own permutation passes, and two others fail.
 
-        The identity count is what the old gate rewarded -- 48 blocks matching themselves scored 0 -- so the two
-        cases are also the regression test for that: an un-permuted container has to fail even though every
-        block maps to itself.
+        The identity count is what the old gate rewarded -- 48 blocks matching themselves scored 0 -- so the
+        un-permuted case is also the regression test for that.  The third case is the one the gate was still
+        missing: a *different* 48-long permutation is 48 heads in some order and would pass a length check, so
+        the map has to be `perm` itself.
         """
         np = _numpy()
         perm, inv = linear_attn_head_order()
@@ -978,6 +982,63 @@ def self_test():
         assert head_order_fails(best, perm) == 0, list(best)[:8]
         same, _ = _block_match(_head_blocks(ours, 0), _head_blocks(ours, 0))
         assert head_order_fails(same, perm) == 1, list(same)[:8]
+        rotated = np.concatenate([ours[j * HEAD_ORDER_BLOCK:(j + 1) * HEAD_ORDER_BLOCK]
+                                  for j in list(inv)[1:] + list(inv)[:1]])
+        other, _ = _block_match(_head_blocks(ours, 0), _head_blocks(rotated, 0))
+        assert head_order_fails(other, perm) == 1, list(other)[:8]
+
+        # A window that does not start at block 0: in_proj_qkv is 32 blocks of q and k followed by the 48 value
+        # heads, so its map is `32 + perm` in block terms.  Comparing the raw block indices against `perm` moved
+        # every entry 32 out and failed a correct container -- the check has to move the map back to its window.
+        tall_ours = np.concatenate([rng.standard_normal((32 * HEAD_ORDER_BLOCK, 16)), ours])
+        tall_theirs = np.concatenate([tall_ours[:32 * HEAD_ORDER_BLOCK],
+                                      np.concatenate([tall_ours[(32 + j) * HEAD_ORDER_BLOCK:(32 + j + 1) * HEAD_ORDER_BLOCK]
+                                                      for j in inv])])
+        offset, _ = _block_match(_head_blocks(tall_ours, 0), _head_blocks(tall_theirs, 0))
+        assert head_map_window([int(v) for v in offset], perm)[0] == 32, list(offset)[30:36]
+        assert head_order_fails(offset, perm) == 0, list(offset)[30:36]
+
+    def a_layer_is_paired_wherever_its_shard_is():
+        """Pairing across shards: the shape matches in every shard, the layer decides, and the name splits ties.
+
+        Two layers with the same shape live in one shard, so a shape match alone is two candidates -- and ssm_alpha
+        has the same shape as ssm_beta, so even within the right layer the name has to break the tie.
+        """
+        shard1 = ("file:///a.gguf", 1000, [("blk.0.ssm_alpha.weight", (2560, 48), 0, 0),
+                                           ("blk.0.ssm_beta.weight", (2560, 48), 0, 48 * 2560),
+                                           ("blk.0.attn_qkv.weight", (2560, 10240), 0, 0)])
+        shard2 = ("file:///b.gguf", 2000, [("blk.7.ssm_alpha.weight", (2560, 48), 0, 0),
+                                           ("blk.7.ssm_beta.weight", (2560, 48), 0, 48 * 2560)])
+        both = [shard1, shard2]
+        assert [h[2][0] for h in _pair_across(both, 0, (2560, 48), "ssm_alpha")] == ["blk.0.ssm_alpha.weight"]
+        assert [h[2][0] for h in _pair_across(both, 7, (2560, 48), "ssm_beta")] == ["blk.7.ssm_beta.weight"]
+        assert [h[0] for h in _pair_across(both, 7, (2560, 48))] == ["file:///b.gguf"] * 2
+        assert _pair_across(both, 3, (2560, 48), "ssm_alpha") == []
+        assert [h[2][0] for h in _pair_across([shard1], 0, (2560, 10240))] == ["blk.0.attn_qkv.weight"]
+
+        # Layer 1 carries the PLE key projection at in_proj_qkv's exact shape, so the name has to break that tie
+        # too -- shape alone paired both and the sweep measured nothing for that one tensor.
+        ple = ("file:///a.gguf", 1000, [("blk.1.attn_qkv.weight", (2560, 10240), 0, 0),
+                                        ("blk.1.ple_key.weight", (2560, 10240), 0, 10240 * 2560)])
+        assert [h[2][0] for h in _pair_across([ple], 1, (2560, 10240), HEAD_ORDER_SUFFIX["in_proj_qkv"])] \
+            == ["blk.1.attn_qkv.weight"]
+        assert len(_pair_across([ple], 1, (2560, 10240))) == 2      # unnamed, the tie is reported, not guessed
+
+    def a_sweep_finds_the_layers_and_counts_them_honestly():
+        """Layer discovery off the container's names, and a tally that credits only layers it actually measured.
+
+        The tally is the whole report of a 48-layer sweep, so an empty result has to read as unmeasured rather
+        than as a pass -- which is the shape of the bug the identity count was.
+        """
+        names = ["layers.0.linear_attn.in_proj_z.weight", "layers.0.linear_attn.norm.weight",
+                 "layers.3.mlp.experts.down_proj.weight", "layers.10.linear_attn.in_proj_qkv.weight",
+                 "per_layer_token_embd.weight"]
+        assert _linear_attn_layers(names) == [0, 10], _linear_attn_layers(names)
+        perm, _ = linear_attn_head_order()
+        good, other = tuple(int(v) for v in perm), tuple(int(v) for v in perm[1:] + perm[:1])
+        line = head_order_tally({0: [good, good], 1: [], 2: [good, other]})
+        assert "3 linear_attn layers: 1 hold the head map, 2 do not" in line, line
+        assert "(layers 1, 2)" in line, line
 
     def a_shard_with_tokenizer_arrays_is_read_as_a_metadata_only_table():
         """A split set's first shard carries the tokenizer's string arrays; the table has to survive them.
@@ -997,6 +1058,30 @@ def self_test():
         infos, data_at = _gguf_table("file://" + path)
         assert infos == [], infos
         assert data_at == len(head), (data_at, len(head))
+
+    def a_table_budget_grows_until_the_metadata_closes():
+        """A tokenizer array that runs past the first fetch is fetched again, not reported as a broken file.
+
+        Found on a real Q8_0 shard: a 262k-piece tokenizer put the tensor table past the default megabyte, and the
+        walk died with `struct.error` instead of asking for more.  The budget doubles until the metadata closes.
+        """
+        import tempfile
+        tokens = struct.pack("<Q", 64) + b"".join(_s("piece%d" % i) for i in range(64))
+        kv = (_s("tokenizer.ggml.tokens") + struct.pack("<I", 9) + struct.pack("<I", GGUF_STRING) + tokens)
+        head = GGUF_MAGIC + struct.pack("<IQQ", GGUF_VERSION, 0, 1) + kv
+        head += bytes((-len(head)) % ALIGN)
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+            f.write(head)
+            path = f.name
+        url = "file://" + path
+        try:
+            _gguf_table_once(url, 48)          # the budget stops inside the string array
+        except _ShortRead:
+            pass
+        else:
+            raise AssertionError("a 48-byte budget closed a 700-byte metadata walk")
+        infos, data_at = _gguf_table(url, want=64)     # so the caller grows it and reads the table
+        assert infos == [] and data_at == len(head), (infos, data_at, len(head))
 
     def ht_golden_vector():
         np = _numpy()
@@ -1345,6 +1430,12 @@ def self_test():
               head_width_is_one_row_for_the_per_head_vectors, False),
              ("the head order passes on the permutation and fails without it",
               head_order_verdict_is_the_window_not_the_identity, False),
+             ("a sweep finds every linear_attn layer and counts them honestly",
+              a_sweep_finds_the_layers_and_counts_them_honestly, False),
+             ("a layer is paired in whichever shard holds it",
+              a_layer_is_paired_wherever_its_shard_is, False),
+             ("the table budget grows until the metadata closes",
+              a_table_budget_grows_until_the_metadata_closes, False),
              ("a metadata shard with tokenizer string arrays is read as an empty table",
               a_shard_with_tokenizer_arrays_is_read_as_a_metadata_only_table, False),
              ("the Sylvester Hadamard H128 is orthonormal, natural order", hadamard_is_orthonormal, False),
@@ -1684,7 +1775,27 @@ def ht_golden(source, use_range=True):
     return 0 if ok else 1
 
 
-def _gguf_table(url, want=1 << 20):
+class _ShortRead(Exception):
+    """The fetched prefix ended inside the metadata, so the table needs a larger budget -- not a broken file."""
+
+
+def _gguf_table(url, want=1 << 20, max_want=256 << 20):
+    """`_gguf_table_once`, refetching with a larger budget while the metadata runs past the prefix.
+
+    A split set's first shard can carry a tokenizer of tens of megabytes, and where its arrays end is not in the
+    header, so the budget is grown instead of guessed: the caller asks for a table, not for a byte count.
+    """
+    while True:
+        try:
+            return _gguf_table_once(url, want)
+        except _ShortRead:
+            if want >= max_want:
+                raise H.BadContainer(f"{url}: the first {want >> 20} MB do not close the metadata -- a tokenizer "
+                                     f"that large, or a file this tool cannot walk")
+            want *= 4
+
+
+def _gguf_table_once(url, want):
     """A GGUF file's tensor table, over one range read: [(name, dims, type, offset)], and where the data starts.
 
     `read_gguf` needs the whole file because it is a check of a file this tool wrote; a 48 GB reference GGUF is
@@ -1697,29 +1808,37 @@ def _gguf_table(url, want=1 << 20):
     if token:
         headers["Authorization"] = f"Bearer {token}"
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
-        data = r.read()
+        data = r.read(want)                   # the budget is enforced here, not only by the Range header
+    def take(fmt, at):
+        size = struct.calcsize(fmt)
+        if at + size > len(data):
+            raise _ShortRead()
+        return struct.unpack_from(fmt, data, at)[0]
+
     if data[:4] != GGUF_MAGIC:
         raise H.BadContainer(f"{url} is not a GGUF file")
+    if len(data) < 24:
+        raise _ShortRead()
     version, n_tensors, n_kv = struct.unpack_from("<IQQ", data, 4)
     if version != GGUF_VERSION:
         raise H.BadContainer(f"{url}: GGUF version {version}, this tool writes {GGUF_VERSION}")
     pos = 24
     kinds = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 9: 8, 10: 8, 11: 8, 12: 8}
     for _ in range(n_kv):
-        n = struct.unpack_from("<Q", data, pos)[0]
+        n = take("<Q", pos)
         pos += 8 + n
-        kind = struct.unpack_from("<I", data, pos)[0]
+        kind = take("<I", pos)
         pos += 4
         if kind == GGUF_STRING:
-            n = struct.unpack_from("<Q", data, pos)[0]
+            n = take("<Q", pos)
             pos += 8 + n
         elif kind == 9:                      # an array: not skipped by size alone, its elements are typed
-            element = struct.unpack_from("<I", data, pos)[0]
-            n = struct.unpack_from("<Q", data, pos + 4)[0]
+            element = take("<I", pos)
+            n = take("<Q", pos + 4)
             pos += 12
             if element == GGUF_STRING:
                 for _ in range(n):           # a tokenizer's pieces and merges are string arrays
-                    m = struct.unpack_from("<Q", data, pos)[0]
+                    m = take("<Q", pos)
                     pos += 8 + m
             elif element in kinds:
                 pos += n * kinds[element]
@@ -1805,19 +1924,69 @@ def _block_match(a_blocks, b_blocks):
 
 
 def head_order_fails(best, perm):
-    """Whether a tensor's block map is the container's head map: the full 48 heads must appear as a window.
+    """Whether a tensor's block map is the container's head map: the container's exact permutation, in place.
 
-    Gated on the window, not on how many blocks map to themselves.  A container that does not permute its value
-    heads gives an identity block map, which the identity count rewards and this check exists to catch; the map
-    the reference converter writes is a real permutation, so "blocks 0..47 of theirs are heads 0..47 of ours, in
-    order" is the whole contract, and a window shorter than 48 heads is not it.
+    Gated on the map, not on how many blocks map to themselves.  A container that does not permute its value
+    heads gives an identity block map, which the identity count rewards and this check exists to catch; and a
+    container that permutes *differently* -- a per-layer order, say -- is not this container's order either, so
+    the window has to be `perm` itself and not merely 48 blocks long.
     """
     window = head_map_window([int(v) for v in best], perm)
-    return 0 if window and window[1] == len(perm) else 1
+    if not window or window[1] != len(perm):
+        return 1
+    start = window[0]
+    # The window's map is `start + perm[k]` in block terms -- in_proj_qkv puts its value heads at block 32 --
+    # so the comparison is the map moved back to the window's own first block, not the raw block indices.
+    return 0 if [int(v) - start for v in best[start:start + len(perm)]] == [int(v) for v in perm] else 1
 
 
-def head_order_check(source, gguf_url, layer=0, use_range=True):
-    """Every linear_attn linear of one layer, halogen's value-head order against a reference BF16 GGUF's.
+def _linear_attn_layers(by_name):
+    """The layer indices that carry a linear_attn block, in order -- the layers a head-order sweep can run on."""
+    found = set()
+    for name in by_name:
+        parts = name.split(".")
+        if len(parts) > 3 and parts[0] == "layers" and parts[1].isdigit() and parts[2] == "linear_attn":
+            found.add(int(parts[1]))
+    return sorted(found)
+
+
+def head_order_tally(results):
+    """One line for a whole sweep: how many layers were measured, how many hold the container's head order.
+
+    `results` maps a layer to the maps measured in it, one per tensor and axis, each already cut to the window.
+    A layer counts as holding the order when every map it produced is the container's permutation -- a layer
+    measured on one axis only still counts, so a thin sweep cannot claim more than it measured.
+    """
+    perm, _ = linear_attn_head_order()
+    want = tuple(int(v) for v in perm)
+    good = [n for n, maps in sorted(results.items()) if maps and all(m == want for m in maps)]
+    bad = [n for n, maps in sorted(results.items()) if not (maps and all(m == want for m in maps))]
+    line = f"{len(results)} linear_attn layers: {len(good)} hold the head map, {len(bad)} do not"
+    if bad:
+        line += f" (layers {', '.join(str(n) for n in bad[:12])}{', ...' if len(bad) > 12 else ''})"
+    return line
+
+
+def _pair_across(shards, layer, want, suffix=None):
+    """The one reference tensor of a layer with ggml dims `want`, as (url, data offset, info) triples.
+
+    A split set keeps a layer's tensors in whichever shard it reached, so a layer is paired against every shard
+    given and not against one: `want` is the transposed shape, and the shape alone pairs two layers' worth of
+    tensors when the shard holds two layers, which is why a tail that shares its shape (ssm_alpha against
+    ssm_beta) is narrowed by name afterwards.
+    """
+    hits = [(url, data_at, info)
+            for url, data_at, infos in shards
+            for info in infos
+            if tuple(info[1]) == want and info[0].startswith(f"blk.{layer}.")]
+    if suffix is not None and len(hits) > 1:
+        narrowed = [h for h in hits if h[2][0].startswith(f"blk.{layer}.{suffix}")]
+        hits = narrowed or hits
+    return hits
+
+
+def _head_order_layer(source, by_name, shards, perm, layer, use_range=True, verbose=True):
+    """One layer's linear_attn linears against the reference GGUF, returning (worst, maps per tensor and axis).
 
     The point of the check: this tool writes halogen's order, and the reference converter writes another.  Which
     block of 128 values in the container is which block in the GGUF is measured here, per tensor, from the
@@ -1825,32 +1994,26 @@ def head_order_check(source, gguf_url, layer=0, use_range=True):
     loads with its heads shuffled.
     """
     np = _numpy()
-    header, rows = _container(source, use_range)
-    by_name = {r["name"]: r for r in rows}
-    infos, data_at = _gguf_table(gguf_url)
-    if not infos:
-        raise H.BadContainer(f"{gguf_url} holds no tensors -- a metadata-only shard of a split set; pass the "
-                             f"shard that holds layer {layer}")
-    perm, inv = linear_attn_head_order()
-    worst = 0
+    worst, maps = 0, []
     for tail in HEAD_ORDER_TENSORS:
         hname = f"layers.{layer}.linear_attn.{tail}.weight"
         if hname not in by_name:
-            print(f"  ..    {hname} is not in this container")
+            if verbose:
+                print(f"  ..    {hname} is not in this container")
             continue
         row = by_name[hname]
         if row["dtype"] not in DECODES and row["dtype"] != 16:
-            print(f"  ..    {hname} is dtype {row['dtype']}, neither ht nor a decoded code")
+            if verbose:
+                print(f"  ..    {hname} is dtype {row['dtype']}, neither ht nor a decoded code")
             continue
         want = tuple(reversed(row["dims"]))           # ggml stores ne0 first, halogen stores (out, in)
         # Same layer and the transposed shape: the shard holds two layers, so the shape alone is not unique,
         # and the pairing is left to the values -- if the tail that pairs is not the right one, the correlation
         # below says so instead of the name quietly standing in for the measurement.
-        matches = [i for i in infos if tuple(i[1]) == want and i[0].startswith(f"blk.{layer}.")]
-        if len(matches) > 1 and tail in HEAD_ORDER_SUFFIX:     # ssm_alpha and ssm_beta are the same shape
-            matches = [i for i in matches if i[0].startswith(f"blk.{layer}.{HEAD_ORDER_SUFFIX[tail]}")]
+        matches = _pair_across(shards, layer, want, HEAD_ORDER_SUFFIX.get(tail))
         if len(matches) != 1:
-            print(f"  ..    {hname} {row['dims']}: {[i[0] for i in matches]} pair with dims {want}, so no pair")
+            if verbose:
+                print(f"  ..    {hname} {row['dims']}: {[m[2][0] for m in matches]} pair with dims {want}, so no pair")
             continue
         if row["dtype"] == 16:
             values = np.concatenate(list(ht_chunks(source, row, by_name, use_range=use_range)))
@@ -1858,20 +2021,24 @@ def head_order_check(source, gguf_url, layer=0, use_range=True):
             flat = decode_values(row, _region(source, row["offset"], row["bytes"], use_range=use_range))
             stored = np.asarray(flat, dtype=np.float32)
             if stored.size != row["elements"]:
-                print(f"  ..    {hname} decodes to {stored.size} values, the entry says {row['elements']}")
+                if verbose:
+                    print(f"  ..    {hname} decodes to {stored.size} values, the entry says {row['elements']}")
                 continue
             values = stored.reshape(tuple(row["dims"])).reshape(row["dims"][0], -1)
-        theirs = _gguf_matrix(gguf_url, data_at, matches[0])
+        theirs = _gguf_matrix(matches[0][0], matches[0][1], matches[0][2])
         if values.shape != theirs.shape:
-            print(f"  ..    {hname}: {values.shape} against {theirs.shape}, so no pair")
+            if verbose:
+                print(f"  ..    {hname}: {values.shape} against {theirs.shape}, so no pair")
             continue
-        print(f"  {hname} {row['dims']} <-> {matches[0][0]} {want}")
+        if verbose:
+            print(f"  {hname} {row['dims']} <-> {matches[0][2][0]} {want}")
         head_axes = 0
         for axis, label in ((0, "rows"), (1, "cols")):
             width = _head_width(values.shape[axis])
             if width is None:
-                print(f"      {label}: {values.shape[axis]} is not 48 heads of at most {HEAD_ORDER_BLOCK} rows, "
-                      f"so it carries no heads")
+                if verbose:
+                    print(f"      {label}: {values.shape[axis]} is not 48 heads of at most {HEAD_ORDER_BLOCK} "
+                          f"rows, so it carries no heads")
                 continue
             a = _head_blocks(values, axis, width=width)
             b = _head_blocks(theirs, axis, width=width)
@@ -1881,14 +2048,61 @@ def head_order_check(source, gguf_url, layer=0, use_range=True):
             best, corr = _block_match(a, b)
             identity = int((best == np.arange(len(best))).sum())
             window = head_map_window([int(v) for v in best], perm)
-            mapped = (f"the head map at block {window[0]}: {window[1]}/{len(perm)}"
-                      if window and window[1] > len(perm) // 2 else "no head map window")
-            print(f"      {label}: {len(best)} blocks of {width}; its own block {identity}/{len(best)}; "
-                  f"{mapped}; best corr {float(corr.max(axis=1).mean()):.4f}")
+            if window:
+                start, _ = window
+                maps.append((tail, label, start, tuple(int(v) - start for v in best[start:start + len(perm)])))
+            if verbose:
+                mapped = (f"the head map at block {window[0]}: {window[1]}/{len(perm)}"
+                          if window and window[1] > len(perm) // 2 else "no head map window")
+                print(f"      {label}: {len(best)} blocks of {width}; its own block {identity}/{len(best)}; "
+                      f"{mapped}; best corr {float(corr.max(axis=1).mean()):.4f}")
             worst = max(worst, head_order_fails(best, perm))
         if not head_axes:                      # a tensor with no head axis at all is not the tensor asked for
-            print(f"  ??    {hname} has no axis that holds 48 heads, so nothing was measured")
+            if verbose:
+                print(f"  ??    {hname} has no axis that holds 48 heads, so nothing was measured")
             worst = max(worst, 1)
+    return worst, maps
+
+
+def head_order_check(source, gguf_urls, layer=None, use_range=True):
+    """The value-head order of every linear_attn layer, or of the one named, against a reference GGUF.
+
+    `layer=None` sweeps every layer the container has.  A sweep is the shape of the question a single layer
+    cannot answer: the map is written once and applied to all of them, so one layer proving the order does not
+    prove the other thirty-five, and a per-layer order would pass a one-layer check and shuffle the rest.
+
+    `gguf_urls` is one URL or several: a split set keeps consecutive layers in whichever shard it reached, so a
+    sweep is given the shards and pairs every layer wherever it lives.
+    """
+    urls = [gguf_urls] if isinstance(gguf_urls, str) else list(gguf_urls)
+    header, rows = _container(source, use_range)
+    by_name = {r["name"]: r for r in rows}
+    shards = []
+    for url in urls:
+        infos, data_at = _gguf_table(url)
+        if infos:
+            shards.append((url, data_at, infos))
+    if not shards:
+        raise H.BadContainer(f"none of {len(urls)} reference files holds tensors -- a metadata-only shard of a "
+                             f"split set holds no layers; pass the shards that do")
+    perm, _ = linear_attn_head_order()
+    layers = (list(layer) if isinstance(layer, (list, tuple)) else [layer]) if layer is not None \
+        else _linear_attn_layers(by_name)
+    if not layers:
+        raise H.BadContainer("this container has no linear_attn layers to check")
+    verbose = isinstance(layer, int) or (isinstance(layer, (list, tuple)) and len(layer) == 1)
+    worst, results = 0, {}
+    for number in layers:
+        failed, maps = _head_order_layer(source, by_name, shards, perm, number, use_range, verbose)
+        failed = max(failed, 0 if maps else 1)     # a layer that measured nothing is a gap, not a pass
+        worst = max(worst, failed)
+        results[number] = [m[3] for m in maps]
+        if not verbose:
+            found = " ".join(f"{m[0].replace('in_proj_', '')}@{m[2]}" for m in maps)
+            print(f"  layer {number}: {found or 'nothing measured'}  "
+                  f"{'ok' if not failed else 'FAIL'}")
+    if not verbose:
+        print("  " + head_order_tally(results))
     return worst
 
 
@@ -1901,7 +2115,7 @@ def main(argv):
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         print("usage: hgn_to_gguf.py FILE|URL (--convert=OUT.gguf | --verify | --audit | --plan | --decode-check) "
               "[--range] [--allow-partial] [--name=PATTERN] [--jobs=N] [--resume] "
-              "[--head-order-check=GGUF_URL [--layer=N]]",
+              "[--head-order-check=GGUF_URL[,URL...] [--layer=N|all]]",
               file=sys.stderr)
         return 2
     use_range = "--range" in flags or "--decode-check" in flags or "--plan" in flags
@@ -1923,11 +2137,14 @@ def main(argv):
             if flag.startswith("--head-order-check="):
                 url = flag.split("=", 1)[1]
             elif flag.startswith("--layer="):
-                layer = int(flag.split("=", 1)[1])
-        if not url:
-            print("--head-order-check needs the reference GGUF's URL: --head-order-check=URL", file=sys.stderr)
+                value = flag.split("=", 1)[1]
+                layer = None if value == "all" else [int(v) for v in value.split(",") if v.strip()]
+                layer = layer[0] if isinstance(layer, list) and len(layer) == 1 else layer
+        urls = [u for u in url.split(",") if u]
+        if not urls:
+            print("--head-order-check needs the reference GGUF's URL: --head-order-check=URL[,URL...]", file=sys.stderr)
             return 2
-        return head_order_check(args[0], url, layer, use_range=True)
+        return head_order_check(args[0], urls, layer, use_range=True)
     if "--i4r-check" in flags:
         name, expert, first = "layers.0.mlp.experts.down_proj.weight", 0, 0
         for flag in flags:

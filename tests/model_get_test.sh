@@ -135,10 +135,12 @@ while [ $i -lt 50 ]; do
 done
 [ $i -lt 50 ] || { echo "model_get_test: FAIL: the fixture server never answered"; exit 1; }
 
-run() {   # run <models.json> <models dir> <args...>; $sig overrides the signature path (<json>.sha256.sig by default)
+run() {   # run <models.json> <models dir> <args...>; $sig overrides the signature path (<json>.sha256.sig by default),
+          # $pub and $ver the public key and the verifier (the fixture's own by default)
     json=$1; md=$2; shift 2
     out=$(ONEBIT_MODELS_JSON="$json" ONEBIT_MODELS_SIG="${sig:-$json.sha256.sig}" ONEBIT_MODELS_DIR="$md" \
-        ONEBIT_MODEL_BASE="http://127.0.0.1:$port" ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+        ONEBIT_MODEL_BASE="http://127.0.0.1:$port" ONEBIT_MODELS_VERIFIER="${ver:-$py}" \
+        ONEBIT_MODELS_PUB="${pub:-$work/pub.hex}" \
         python3 "$get" "$@" 2>&1)
     rc=$?
 }
@@ -261,6 +263,28 @@ check "a stick-set signature over the same digest exits 4" "$rc" 4
 run "$work/models.json" "$work/md-stick" --allow-unsigned o/good
 nz "$rc" "and --allow-unsigned does not waive it either"
 sig=
+# ── 12. the two paths a hand-built or woof image takes: no baked key, and a verifier that is not there. Both refuse
+# before anything is fetched, and they name what they looked for.
+pub=$work/no-pub.hex
+run "$work/models.json" "$work/md-nopub" o/good
+check "no release public key exits 4" "$rc" 4
+has "it names the key it looked for" "$out" "no release public key at"
+pub=
+ver=$work/no-verifier.py
+run "$work/models.json" "$work/md-nover" o/good
+check "a verifier that cannot be imported exits 4" "$rc" 4
+has "it says nothing is installed unverified" "$out" "nothing is installed unverified"
+ver=
+# ── 13. a signed document that names the manifest twice says nothing about which line is it: refused as ambiguous,
+# not resolved to the first one
+mkdir -p "$work/two"
+cp "$work/models.json" "$work/two/models.json"
+{ printf '%064d  os/models.json\n' 0; cat "$work/models.json.sha256"; } > "$work/two/models.json.sha256"
+python3 -I "$py" sign "$work/two/models.json.sha256" --key "$work/seed" --key-id test-v1 --domain models \
+    --out "$work/two/models.json.sha256.sig" > /dev/null 2>&1
+run "$work/two/models.json" "$work/md-two" o/good
+check "a signed document naming the manifest twice exits 4" "$rc" 4
+has "it says it is ambiguous rather than tampered" "$out" "a signed document names each file once"
 after=$(grep -c 'GET /up/' "$work/server.log" 2> /dev/null || true)
 check "no file was fetched for any unverified manifest" "$after" "$before"
 echo

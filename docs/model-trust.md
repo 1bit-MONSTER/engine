@@ -53,6 +53,9 @@ call:
 - **signature present but not this release's** → refuse, and the waiver does not apply. That covers another key, a
   manifest edited after signing (the digest is compared to the signed line), and a signature over the same digest made
   for a different document (`--domain`).
+- **a signed document that names the manifest twice** → refuse as ambiguous: the line that decides is the one whose
+  basename matches (`release_sign._sums_entry`, one home for the rule), and first-match-wins would let a second line
+  make a legitimately signed manifest look tampered with. One file, one line.
 - **verified** → parse and fetch as before.
 
 The verifier is imported, not shelled out to: `check_manifest` verifies and `load()` parses the *same buffer*
@@ -61,7 +64,10 @@ release key comes from `/etc/1bit/release-pub`, which `cut.sh` already bakes for
 
 At the cut the trio is produced where the release key is, and installed beside the manifest (`cut.sh`, after
 `RELEASE_PUB`): the BASE path signs `embed/usr/share/1bit/models.json`'s digest and adds two rows to the SFS manifest.
-`RELEASE_KEY` unset prints the same NOTE the other signing steps print; the seed never leaves the cut host.
+`RELEASE_KEY` unset prints the same NOTE the other signing steps print; the seed never leaves the cut host. When the key
+*is* set the cut checks that `RELEASE_PUB` names the same key (`release_sign.py pubkey "$RELEASE_KEY"` against the
+`/etc/1bit/release-pub` it just baked) and dies otherwise: a manifest signed by a key the image does not carry is a
+manifest nothing can verify, and the image would refuse every fetch while its update signature said the cut was fine.
 
 ## What this does not cover yet
 
@@ -84,9 +90,11 @@ At the cut the trio is produced where the release key is, and installed beside t
 `model_get_test` (no GPU, no network): the signed fixture installs; no signature exits 4 with nothing written and
 *nothing fetched* (the fixture server's request count does not move); `--allow-unsigned` installs and prints its note;
 a manifest edited after signing exits 4 with both digests printed, and the flag does not help; another key, and a
-`stick-set` signature over the same digest, both exit 4. `release_sign_test` covers the domain from the CLI, both
-directions. The `U2 model get` row (`os/v3/puppy/vm-check.sh`) serves a signed fixture, the tree's verifier and that
-fixture's public key to the guest, so the VM arm `f` proves the refusal on a booted image.
+`stick-set` signature over the same digest, both exit 4; a signed document naming the manifest twice exits 4 as
+ambiguous; a missing release key and a verifier that cannot be imported both exit 4 naming what they looked for.
+`release_sign_test` covers the domain from the CLI, both directions. The `U2 model get` row (`os/v3/puppy/vm-check.sh`)
+serves a signed fixture, the tree's verifier and that fixture's public key to the guest, so the VM arm `f` proves the
+refusal on a booted image.
 
 ## Open questions for the owner
 

@@ -106,23 +106,15 @@ def release_pub():
     return key, None
 
 
-def signed_digest(sums, name):
-    """The digest the signed line records for `name` (its basename), or None."""
-    for line in sums.decode("utf-8", "replace").splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2 and len(parts[0]) == 64 and parts[1].lstrip("*").strip().rsplit("/", 1)[-1] == name:
-            return parts[0].lower()
-    return None
-
-
 def check_manifest(raw, allow_unsigned):
     """(True, note) when these bytes are the release's - the note is the waiver said out loud - or (False, why).
     A signature that is PRESENT has to hold whatever the flag says: --allow-unsigned waives absence only."""
-    if not (os.path.exists(SUMS) and os.path.exists(SIG)):
+    absent = [os.path.basename(p) for p in (SUMS, SIG) if not os.path.exists(p)]
+    if absent:
         if allow_unsigned:
-            return True, (f"NOTE {MANIFEST} is not signed (no {os.path.basename(SIG)}): --allow-unsigned, trusting it "
+            return True, (f"NOTE {MANIFEST} is not signed (no {' or '.join(absent)}): --allow-unsigned, trusting it "
                           f"as it is, so the digests in it are the file's word and not a release key's")
-        return False, (f"{MANIFEST} is not signed: {os.path.basename(SUMS)} and {os.path.basename(SIG)} are missing, "
+        return False, (f"{MANIFEST} is not signed: no {' or '.join(absent)}, "
                        f"and only a release-signed manifest's digests are installed (--allow-unsigned waives a "
                        f"missing signature, never an invalid one)")
     ver = verifier()
@@ -139,9 +131,9 @@ def check_manifest(raw, allow_unsigned):
     ok, who = ver.verify_bytes(sums, SUMS, SIG, pub, ver.MODELS_DOMAIN)
     if not ok:
         return False, who
-    want = signed_digest(sums, os.path.basename(MANIFEST))
+    want, why = ver._sums_entry(sums, os.path.basename(MANIFEST))
     if want is None:
-        return False, f"the signed {SUMS} has no line for {os.path.basename(MANIFEST)}"
+        return False, f"the signed {SUMS} {why}"
     got = hashlib.sha256(raw).hexdigest()
     if got != want:
         return False, (f"{MANIFEST} has sha256 {got[:16]}..., the signed {os.path.basename(SUMS)} says "

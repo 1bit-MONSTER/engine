@@ -102,6 +102,13 @@ class H(BaseHTTPRequestHandler):
             return
         if self.path == "/tokenize":
             content = req.get("content", "")
+            # FAKE_TOKENIZE_LOG: one line per /tokenize call with the body's length. The guard in
+            # app/serve_hybrid.h must tokenize the strings a template renders, not a base64 payload, and a length
+            # is what shows the difference (tests/hybrid_route.sh).
+            toklog = os.environ.get("FAKE_TOKENIZE_LOG")
+            if toklog:
+                with open(toklog, "a") as f:
+                    f.write("%d\n" % len(content))
             if req.get("parse_special"):
                 # engine#3997: a marker spelled out in the text is ONE id when specials are parsed and one
                 # id per character when they are not, which is what serve's guard compares. The ids are

@@ -326,6 +326,19 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         return r == "system" || r == "user" || r == "assistant" || r == "tool" || r == "function" || r == "developer";
     }
 
+    // A part whose `type` names a binary payload: the template pastes an image or an audio buffer into the
+    // prompt (or a placeholder for it), never the payload as text, so the payload is not a string the model can
+    // read a marker out of -- and tokenizing it costs a /tokenize body the size of the file (review of #4005).
+    // Its `text`, if it carries one, is still walked: a part's type does not decide what its own text field means.
+    static bool binary_part(const json& v) {
+        static const char* const kinds[] = {"image_url", "input_image", "input_audio", "file", "input_file"};
+        if (!v.is_object() || !v.contains("type") || !v["type"].is_string()) return false;
+        const std::string kind = v["type"].get<std::string>();
+        for (const char* k : kinds)
+            if (kind == k) return true;
+        return false;
+    }
+
     template <typename Add>
     static void walk_json_strings(const json& v, const std::string& role, Add& add) {
         if (v.is_string()) {
@@ -333,7 +346,9 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         } else if (v.is_array()) {
             for (const auto& item : v) walk_json_strings(item, role, add);
         } else if (v.is_object()) {
+            const bool binary = binary_part(v);
             for (const auto& [key, value] : v.items()) {
+                if (binary && key != "text") continue;  // the payload is skipped; the part's own text is not
                 add(role, key);
                 walk_json_strings(value, role, add);
             }

@@ -2979,6 +2979,10 @@ add_test(NAME model_picker COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_picker_tes
 # discipline (part -> sha256 -> rename, and a refusal that leaves neither a file nor a .part) is measured with no
 # model, no GPU and no network.
 add_test(NAME model_get COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_get_test.sh)
+# RESOURCE_LOCK route_ports: tests/model_get_test.sh binds 127.0.0.1:0 for its fixture CDN, and the census
+# (tests/route_port_lock_test.py) requires the lock on every test that does - ctest -j would otherwise hand the
+# same port to another route test between the close and the child's bind (engine#1070, seen on engine#4031).
+set_tests_properties(model_get PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME console_update COMMAND sh ${CMAKE_SOURCE_DIR}/tests/console_update_test.sh)
 # build_path_strings must see compiler output, not only ELFs: a shipped devicetable-offsets.s with 449 build-tree paths
 # passed the row that exists to stop that (engine#1487). No root, no fixture beyond two text files.

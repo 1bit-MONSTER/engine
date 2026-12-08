@@ -152,6 +152,15 @@ def dest_for(name, kind_table):
     return f"parameter/{rest}" if name.startswith("@") and rest else name
 
 
+def inside(root, dest):
+    """A card's `path` is joined to that model's own directory, and a card is downloaded, not trusted: `../../x`
+    or an absolute path must not write outside it (review of #4031: `../../escaped.gguf` wrote one directory up
+    and `/tmp/…/ABSOLUTE.gguf` wrote an absolute path, both reporting success)."""
+    base = os.path.realpath(root)
+    real = os.path.realpath(dest)
+    return real == base or real.startswith(base + os.sep)
+
+
 def repos_from_card(model_dir, kind):
     """model.json `origins.<kind>` = {repository, revision}: the card's statement of where a `@<kind>/` file lives."""
     o = (card_doc(model_dir).get("origins") or {}).get(kind) or {}
@@ -182,7 +191,12 @@ def one(ident, meta):
                 rc = 5
                 continue
             repo, rev = src
-        dest = os.path.join(out, dest_for(fname, origins_of(out)))
+        rel = dest_for(fname, origins_of(out))
+        dest = os.path.join(out, rel)
+        if not inside(out, dest):
+            say(f"   REFUSED {fname}: its path {rel} leaves {out}; not installed")
+            rc = rc or 4
+            continue
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         part = dest + ".part"
         if os.path.exists(dest) and want_sha and sha256_of(dest) == want_sha:

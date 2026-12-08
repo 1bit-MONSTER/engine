@@ -42,7 +42,8 @@ nz() { if [ "$1" -ne 0 ]; then ok "$2"; else bad "$2"; fi; }
 # mirror or a truncated upload hands you)
 serve=$work/serve
 mkdir -p "$serve/up/card/resolve/r1/program" "$serve/up/card2/resolve/r1/program" "$serve/up/ckpt/resolve/rc" \
-    "$serve/up/ckptbad/resolve/rc" "$serve/up/vision/resolve/rv"
+    "$serve/up/ckptbad/resolve/rc" "$serve/up/vision/resolve/rv" \
+    "$serve/up/esc1/resolve/r1" "$serve/up/esc2/resolve/r1"
 printf 'tok\n' > "$serve/up/card/resolve/r1/tokenizer.json"
 printf 'tok\n' > "$serve/up/card2/resolve/r1/tokenizer.json"
 printf 'program\n' > "$serve/up/card/resolve/r1/program/p.loom"
@@ -60,7 +61,17 @@ variants = {"variants": {"v": {"services": {"s": {"parameters": {
 # card A names its origins; card B (the nosource case) does not
 a = dict(variants, origins={"checkpoint": {"kind": "hf", "repository": "up/ckpt", "revision": "rc"},
                             "vision": {"kind": "hf", "repository": "up/vision", "revision": "rv"}})
-for repo, doc in (("up/card", a), ("up/card2", variants)):
+def card(doc, path=None):
+    """`variants` with one file re-pointed at `path` - the shape a hostile or broken card uses to name a
+    destination (review of #4031: `../../escaped.gguf` and an absolute path both wrote where they asked)."""
+    if path is None:
+        return doc
+    return dict(doc, variants={"v": {"services": {"s": {"parameters": {"model": {"files": [
+        {"path": path, "origin": "@checkpoint/w.gguf"}]}}}}}})
+esc = {"checkpoint": {"kind": "hf", "repository": "up/ckpt", "revision": "rc"}}
+for repo, doc in (("up/card", a), ("up/card2", variants),
+                  ("up/esc1", card(dict(variants, origins=esc), "../../escaped.gguf")),
+                  ("up/esc2", card(dict(variants, origins=esc), os.path.join(work, "outside", "ABSOLUTE.gguf")))):
     open(os.path.join(serve, repo, "resolve/r1/model.json"), "w").write(json.dumps(doc))
 # name -> (served path, repo, revision, path inside the repo)
 files = {   # served path (absolute), repo, revision, path inside the repo
@@ -95,6 +106,9 @@ models = {
     "o/missing": {"name": "missing", "revision": "r1", "bytes": 19, "files": [
         {"name": "@checkpoint/w.gguf", "path": "w.gguf", "repo": "up/nothere", "revision": "rc",
          "sha256": sha(os.path.join(serve, "up/ckpt/resolve/rc/w.gguf")), "size": 19}]},
+    # a card that names a destination outside its own directory, relative and absolute
+    "o/esc-rel": entry("esc-rel", card="up/esc1", keep=("model.json", "@checkpoint/w.gguf")),
+    "o/esc-abs": entry("esc-abs", card="up/esc2", keep=("model.json", "@checkpoint/w.gguf")),
     "loom-draft/x": entry("dup"),
     "loom-fun/x": entry("dup"),
 }
@@ -172,7 +186,19 @@ has "it names the second id" "$out" "loom-fun/x"
 run "$work/models.json" "$md" loom-fun/x
 check "the id itself still works" "$rc" 0
 
-# ── 7. a model this release does not carry
+# ── 7. a card cannot write outside the model's own directory (review of #4031: both of these wrote, rc 0)
+md=$work/md-esc-rel
+run "$work/models.json" "$md" o/esc-rel
+check "a card that climbs out of its directory exits 4" "$rc" 4
+has "it says the path leaves the model directory" "$out" "leaves"
+[ -e "$md/escaped.gguf" ] && bad "nothing is written one directory up" || ok "nothing is written one directory up"
+md=$work/md-esc-abs
+run "$work/models.json" "$md" o/esc-abs
+check "a card that names an absolute path exits 4" "$rc" 4
+[ -e "$work/outside/ABSOLUTE.gguf" ] && bad "nothing is written to an absolute path" ||
+    ok "nothing is written to an absolute path"
+
+# ── 8. a model this release does not carry
 run "$work/models.json" "$work/md-none" nope
 has "an unknown model is refused" "$out" "not in this release's manifest"
 

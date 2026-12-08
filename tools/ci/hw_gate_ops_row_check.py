@@ -175,7 +175,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", help="check the shipped row (the default)")
     ap.add_argument("--selftest", action="store_true", help="alias for --check")
-    args = ap.parse_args()
+    ap.parse_args()   # --check / --selftest are the same run; the flags exist for the two row names
 
     why = diagnose()
     if why:

@@ -22,6 +22,8 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 get="$here/../os/v3/puppy/embed/usr/local/bin/1bit-model-get"
 [ -f "$get" ] || { echo "model_get_test: FAIL: no $get"; exit 1; }
+verify="$here/../os/v3/puppy/embed/usr/local/bin/1bit-models-verify"
+[ -f "$verify" ] || { echo "model_get_test: FAIL: no $verify"; exit 1; }
 command -v python3 > /dev/null || { echo "model_get_test: SKIP: no python3"; exit 0; }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/1bit-model-get.XXXXXX") || exit 1
@@ -182,6 +184,13 @@ run() {   # run <models.json> <models dir> <args...>; $sig overrides the signatu
     rc=$?
 }
 
+runv() {   # runv <models.json> <models dir>: the read side, against the same manifest a fetch would use
+    out=$(ONEBIT_MODELS_JSON="$1" ONEBIT_MODELS_SIG="$1.sha256.sig" ONEBIT_MODELS_DIR="$2" \
+        ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+        ONEBIT_MODEL_BASE="http://127.0.0.1:$port" python3 "$verify" 2>&1)
+    rc=$?
+}
+
 # ── 1. a good download installs, and the card's own rename is honoured
 md=$work/md-good
 run "$work/models.json" "$md" o/good
@@ -324,6 +333,45 @@ check "a signed document naming the manifest twice exits 4" "$rc" 4
 has "it says it is ambiguous rather than tampered" "$out" "a signed document names each file once"
 after=$(grep -c 'GET /up/' "$work/server.log" 2> /dev/null || true)
 check "no file was fetched for any unverified manifest" "$after" "$before"
+# ── 20. the read side: what a stick holds, against the same manifest and the same paths the download wrote. Read-only,
+# so the fixture server's request count does not move and nothing on the stick is repaired.
+mdv=$work/md-verify
+cp -a "$work/md-good" "$mdv"
+requests=$(grep -c 'GET ' "$work/server.log" 2> /dev/null || true)
+runv "$work/models.json" "$mdv"
+check "a complete model verifies" "$rc" 0
+has "it is called verified" "$out" "verified"
+has "with the files it matched" "$out" "good: 5 of 5 file(s) match"
+has "and the summary counts only what is here" "$out" "1 model(s) on this stick: 1 verified, 0 changed, 0 missing"
+check "verify fetched nothing" "$(grep -c 'GET ' "$work/server.log" 2> /dev/null || true)" "$requests"
+# the bytes are not the release's: `changed`, the file named, exit 1
+# same length as the pinned file, so the digest is what decides and not the size
+printf 'WEIGHTS-9999999999\n' > "$mdv/good/parameter/renamed.gguf"
+runv "$work/models.json" "$mdv"
+check "a file that is not the release's exits 1" "$rc" 1
+has "it is called changed" "$out" "changed"
+has "and the file is named" "$out" "@checkpoint/w.gguf (its sha256 is not the manifest's"
+# a pinned file that is gone: `missing`, not `changed`, and named
+rm -f "$mdv/good/parameter/renamed.gguf" "$mdv/good/tokenizer.json"
+runv "$work/models.json" "$mdv"
+check "an incomplete model exits 1" "$rc" 1
+has "it is called missing" "$out" "missing"
+has "and the absent file is named" "$out" "absent: tokenizer.json"
+# a bucket the manifest does not name is REPORTED, and does not fail: a repository the user fetched is not a fault
+mkdir -p "$work/md-notmine/stranger"
+printf 'gguf\n' > "$work/md-notmine/stranger/w.gguf"
+runv "$work/models.json" "$work/md-notmine"
+check "a model not from the release does not fail" "$rc" 0
+has "it is named as such" "$out" "not from the release  stranger: 1 file(s)"
+has "and counted" "$out" "0 verified, 0 changed, 0 missing, 1 not from the release"
+check "a catalogue model the stick does not carry is not listed" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 3
+# the manifest still decides: an untrusted one stops the verify with 4, before any file is hashed
+mkdir -p "$work/unsigned"
+cp "$work/models.json" "$work/unsigned/models.json"
+runv "$work/unsigned/models.json" "$mdv"
+check "an unsigned manifest is refused before anything is checked" "$rc" 4
+has "naming what is missing" "$out" "is not signed"
+
 echo
 # ── 14. a repository the user names: the one source nothing of ours signs. Its bytes are verified against the digest
 # the HUB states for the commit the revision resolves to - and the install says which claim it rests on.

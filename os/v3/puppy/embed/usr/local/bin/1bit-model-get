@@ -254,6 +254,14 @@ def dest_for(name, kind_table):
     return f"parameter/{rest}" if name.startswith("@") and rest else name
 
 
+def place(root, name):
+    """(dest, rel): where the manifest's file `name` lives inside `root` - the same join `one()` writes to, so a
+    verify cannot check a path the download never wrote. `dest` is None when `rel` leaves `root` (refused there too)."""
+    rel = dest_for(name, origins_of(root))
+    dest = os.path.join(root, rel)
+    return (dest if inside(root, dest) else None), rel
+
+
 def inside(root, dest):
     """A card's `path` is joined to that model's own directory, and a card is downloaded, not trusted: `../../x`
     or an absolute path must not write outside it (review of #4031: `../../escaped.gguf` wrote one directory up
@@ -384,9 +392,8 @@ def one(ident, meta):
                 rc = 5
                 continue
             repo, rev = src
-        rel = dest_for(fname, origins_of(out))
-        dest = os.path.join(out, rel)
-        if not inside(out, dest):
+        dest, rel = place(out, fname)
+        if dest is None:
             say(f"   REFUSED {fname}: its path {rel} leaves {out}; not installed")
             rc = rc or 4
             continue

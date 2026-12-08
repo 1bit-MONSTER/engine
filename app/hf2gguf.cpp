@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -68,13 +69,18 @@ enum GgufType : uint32_t {
 };
 
 // ggml tensor types (ggml/include/ggml.h): the exact ones this writer emits.
-enum GgmlType : uint32_t { kGgmlF32 = 0, kGgmlF16 = 1, kGgmlQ4_1 = 3, kGgmlQ8_0 = 8, kGgmlBF16 = 30 };
+enum GgmlType : uint32_t { kGgmlF32 = 0, kGgmlF16 = 1, kGgmlQ4_1 = 3, kGgmlQ8_0 = 8, kGgmlBF16 = 30, kGgmlMXFP4 = 39 };
 // llama.cpp's general.file_type values (llama.h LLAMA_FTYPE_*), for a uniform file.
 constexpr uint32_t kFtypeF32 = 0, kFtypeF16 = 1, kFtypeQ4_1 = 3, kFtypeQ8_0 = 7, kFtypeBF16 = 32;
+// The only MXFP4 file type llama.h defines is MOSTLY_MXFP4_MOE (38); a dense MXFP4 file has no
+// number of its own, and the converter upstream writes 38 for it too.
+constexpr uint32_t kFtypeMxfp4 = 38;
 constexpr uint64_t kQ8_0Block = 32;      // ggml Q8_0: 32 values, one f16 scale, 32 int8
 constexpr uint64_t kQ8_0BlockBytes = 34;
 constexpr uint64_t kQ4_1Block = 32;      // ggml Q4_1: 32 values, f16 d, f16 m, 16 packed nibbles
 constexpr uint64_t kQ4_1BlockBytes = 20;
+constexpr uint64_t kMxfp4Block = 32;     // ggml MXFP4: 32 values, one E8M0 byte, 16 packed E2M1
+constexpr uint64_t kMxfp4BlockBytes = 17;
 
 constexpr uint32_t kGgufVersion = 3;
 constexpr uint64_t kAlignment = 32;
@@ -173,6 +179,12 @@ uint64_t tensor_bytes(const std::string& type, uint64_t n_elem, uint64_t cols) {
                                      std::to_string(cols));
         return n_elem / kQ8_0Block * kQ8_0BlockBytes;
     }
+    if (type == "MXFP4") {
+        if (cols % kMxfp4Block != 0)
+            throw std::runtime_error("MXFP4 needs a row length that is a multiple of 32, this tensor has " +
+                                     std::to_string(cols));
+        return n_elem / kMxfp4Block * kMxfp4BlockBytes;
+    }
     if (type == "Q4_1") {
         if (cols % kQ4_1Block != 0)
             throw std::runtime_error("Q4_1 needs a row length that is a multiple of 32, this tensor has " +
@@ -188,6 +200,7 @@ uint32_t ggml_type_for(const std::string& dtype) {
     if (dtype == "BF16") return kGgmlBF16;
     if (dtype == "Q8_0") return kGgmlQ8_0;
     if (dtype == "Q4_1") return kGgmlQ4_1;
+    if (dtype == "MXFP4") return kGgmlMXFP4;
     throw std::runtime_error("output dtype " + dtype + " is not supported");
 }
 
@@ -770,8 +783,8 @@ Result convert(const Options& opts) {
     const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
     const std::string dtype = opts.dtype.empty() ? "bf16" : opts.dtype;
     const std::string quant = opts.quant.empty() ? "none" : opts.quant;
-    if (quant != "none" && quant != "q8_0" && quant != "q4_1")
-        throw std::runtime_error("--quant " + quant + " is not written yet (none, q8_0 and q4_1 are; engine#3858)");
+    if (quant != "none" && quant != "q8_0" && quant != "q4_1" && quant != "mxfp4")
+        throw std::runtime_error("--quant " + quant + " is not written yet (none, q8_0, q4_1 and mxfp4 are; engine#3858)");
 
     // engine#3858: a quantised checkpoint stores a weight plus the tensors that decode it
     // (`…weight_scale`, `…input_scale`, and for int4 a zero point). Those have no GGUF name of
@@ -795,11 +808,33 @@ Result convert(const Options& opts) {
         std::string family;
     };
     std::map<std::string, QuantRef> quant_of;
+    // engine#3858 slice 4: MXFP4 weight name -> its E8M0 scale tensor.
+    std::map<std::string, const laya::Tensor*> mxfp4_of;
     std::string quant_method;
+    // engine#3858 slice 4 review: an MXFP4 weight is detected by SHAPE -- a U8 weight beside a U8 scale of
+    // [out, in/32] -- and a packed int4 with the same block width has exactly that shape, so the shape alone
+    // cannot tell them apart. A Quark export declares what it quantised to (quantization_config
+    // .global_quant_config.weight.dtype, "fp4", and .group_size, 32), which is the evidence the shape
+    // detection is missing: hold the detection to it rather than repacking an int4 as E2M1 in silence.
+    std::string declared_w_dtype;
+    long long declared_w_group = -1;
     if (cfg.contains("quantization_config") && cfg["quantization_config"].is_object()) {
         const auto& qc = cfg["quantization_config"];
         if (qc.contains("quant_method") && qc["quant_method"].is_string())
             quant_method = qc["quant_method"].get<std::string>();
+        if (qc.contains("global_quant_config") && qc["global_quant_config"].is_object()) {
+            const auto& gq = qc["global_quant_config"];
+            if (gq.contains("weight") && gq["weight"].is_object()) {
+                const auto& wq = gq["weight"];
+                if (wq.contains("dtype") && wq["dtype"].is_string()) {
+                    declared_w_dtype = wq["dtype"].get<std::string>();
+                    for (char& ch : declared_w_dtype)
+                        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                }
+                if (wq.contains("group_size") && wq["group_size"].is_number_integer())
+                    declared_w_group = wq["group_size"].get<long long>();
+            }
+        }
     }
     for (const auto& [n, ref] : tensors) {
         if (ends_with(n, "_input_scale") || ends_with(n, "_input_zero_point") || ends_with(n, ".input_scale")) {
@@ -831,7 +866,16 @@ Result convert(const Options& opts) {
                                      " int4 only (engine#3858 slice 2, W4A16 is slice 3)");
         }
         if (ends_with(n, "_scale")) {
+            // engine#3858 slice 4: Quark's MXFP4 stores the weight itself as U8 (two E2M1 codes per
+            // byte along the input) with a U8 E8M0 weight_scale per 32 inputs. A U8 weight pair is
+            // that format and nothing else this converter knows, so the dtype decides, not the name.
             const std::string base = n.substr(0, n.size() - 6);
+            const auto bit = tensors.find(base);
+            if (bit != tensors.end() && bit->second.t->dtype == "U8" && ref.t->dtype == "U8") {
+                mxfp4_of[base] = ref.t;
+                consumed.insert(n);
+                continue;
+            }
             const auto it = tensors.find(base);
             if (it == tensors.end())
                 throw std::runtime_error("checkpoint tensor " + n + " is a scale whose weight " + base +
@@ -927,6 +971,42 @@ Result convert(const Options& opts) {
 
         const laya::Tensor* scale = nullptr;
         uint64_t scale_n = 0;
+        // engine#3858 slice 4: a Quark MXFP4 weight. Two codes per byte along the input, one E8M0
+        // scale per 32 inputs -- the same block shape ggml MXFP4 uses, so --quant mxfp4 is a repack.
+        const auto mit = mxfp4_of.find(name_);
+        if (mit != mxfp4_of.end()) {
+            const laya::Tensor* sc = mit->second;
+            // The declaration, when the checkpoint carries one, is checked before the shape: an int4 packed
+            // at the same block width is shape-identical to MXFP4, and repacking it as E2M1 would be a silent
+            // mis-decode of every value.
+            if (!declared_w_dtype.empty() && declared_w_dtype != "fp4" && declared_w_dtype != "mxfp4")
+                throw std::runtime_error(name_ + ": the weights are U8 with a U8 scale of [out, in/32] -- MXFP4's "
+                                         "shape -- but quantization_config declares weight dtype \"" + declared_w_dtype +
+                                         "\"; refusing rather than repacking it as MXFP4 (engine#3858)");
+            if (declared_w_group > 0 && declared_w_group != static_cast<long long>(kMxfp4Block))
+                throw std::runtime_error(name_ + ": quantization_config declares weight group_size " +
+                                         std::to_string(declared_w_group) + " but the file has one E8M0 scale per " +
+                                         std::to_string(kMxfp4Block) + " inputs; refusing");
+            if (dims_rev.size() != 2 || sc->shape.size() != 2)
+                throw std::runtime_error(name_ + ": an MXFP4 weight and its scale must both be 2-D");
+            const uint64_t out_n = dims_rev[1];
+            const uint64_t in_n = dims_rev[0] * 2;          // two codes per byte
+            if (static_cast<uint64_t>(sc->shape[0]) != out_n || static_cast<uint64_t>(sc->shape[1]) != in_n / kMxfp4Block)
+                throw std::runtime_error(name_ + ": the weight is " + std::to_string(out_n) + "x" +
+                                         std::to_string(in_n) + " (packed) but its scale is not " +
+                                         std::to_string(out_n) + "x" + std::to_string(in_n / kMxfp4Block));
+            if (in_n % kMxfp4Block != 0)
+                throw std::runtime_error(name_ + ": " + std::to_string(in_n) +
+                                         " inputs is not a whole number of MXFP4 blocks");
+            std::vector<uint64_t> dims_mx{in_n, out_n};
+            const std::string mx_dtype = quant == "mxfp4" ? "MXFP4" : (dtype == "same" ? "BF16" : dtype);
+            std::string canon = mx_dtype;
+            if (canon == "bf16") canon = "BF16";
+            if (canon == "f16") canon = "F16";
+            if (canon == "f32") canon = "F32";
+            planned.push_back(Planned{out_name, dims_mx, ref.t, "U8", canon, sc, 0, nullptr});
+            continue;
+        }
         const auto it = scale_of.find(name_);
         if (it != scale_of.end()) {
             scale = it->second;
@@ -956,6 +1036,9 @@ Result convert(const Options& opts) {
                                      std::to_string(in_features) + " input features; refusing rather than padding the weight");
         planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n, nullptr});
     }
+    if (quant == "mxfp4" && mxfp4_of.empty())
+        throw std::runtime_error("--quant mxfp4 keeps a Quark MXFP4 checkpoint's own codes, and this checkpoint has "
+                                 "no U8 weight beside a U8 weight_scale: it is not MXFP4 (engine#3858)");
     if (quant == "q4_1" && quant_of.empty())
         throw std::runtime_error("--quant q4_1 keeps a packed int4 checkpoint's own codes, and this "
                                  "checkpoint has no qweight/scales: it is not AWQ or GPTQ (engine#3858)");
@@ -1085,6 +1168,7 @@ Result convert(const Options& opts) {
     uint32_t file_type = kFtypeF32;
     if (quant == "q8_0") file_type = kFtypeQ8_0;
     else if (quant == "q4_1") file_type = kFtypeQ4_1;
+    else if (quant == "mxfp4") file_type = kFtypeMxfp4;
     else if (dtype == "f16" || dtype == "F16") file_type = kFtypeF16;
     else if (dtype == "bf16" || dtype == "BF16") file_type = kFtypeBF16;
 
@@ -1165,9 +1249,10 @@ Result convert(const Options& opts) {
         const Planned& p = planned[i];
         // A quantised and a packed-int4 tensor carry blocks, not uniform elements; tensor_bytes()
         // is the only thing that may size them.
-        const uint32_t in_elem = p.qr != nullptr ? 0u : element_size(p.in_dtype);
-        const uint32_t out_elem = (p.out_dtype == "Q8_0" || p.out_dtype == "Q4_1") ? 0u
-                                                                                   : element_size(p.out_dtype);
+        const uint32_t in_elem = (p.qr != nullptr || p.in_dtype == "U8") ? 0u : element_size(p.in_dtype);
+        const uint32_t out_elem = (p.out_dtype == "Q8_0" || p.out_dtype == "Q4_1" || p.out_dtype == "MXFP4")
+                                      ? 0u
+                                      : element_size(p.out_dtype);
         uint64_t n_elem = 1;
         std::vector<uint64_t> dims = p.dims_rev;  // reversed already
         for (uint64_t d : dims) n_elem *= d;
@@ -1285,6 +1370,91 @@ Result convert(const Options& opts) {
             w.pad_to_alignment();
             ++result.tensors;
             result.data_bytes += static_cast<uint64_t>(in * out_n) * out_elem;
+            continue;
+        }
+
+        if (p.in_dtype == "U8" && p.scale != nullptr) {
+            // engine#3858 slice 4: Quark's MXFP4. Byte k of a row holds elements (2k low, 2k+1 high);
+            // ggml's block byte t holds element t (low) and element t+16 (high). So the repack mixes
+            // two of Quark's bytes into one and the E8M0 scale copies through unchanged -- the block
+            // shape is the same 32, which is what makes --quant mxfp4 lossless.
+            const uint64_t out_n = dims.size() < 2 ? 1 : dims[1];
+            const uint64_t in_n = dims.empty() ? 1 : dims[0];
+            const uint8_t* w8 = p.t->data;
+            const uint8_t* s8 = p.scale->data;
+            const uint64_t half_in = in_n / 2;
+            const uint64_t blocks = in_n / kMxfp4Block;
+            auto nibble = [](uint8_t byte, uint64_t which) -> uint8_t {
+                return static_cast<uint8_t>(which ? ((byte >> 4) & 0x0fu) : (byte & 0x0fu));
+            };
+            if (p.out_dtype == "MXFP4") {
+                std::vector<char> out(static_cast<size_t>(tensor_bytes("MXFP4", in_n * out_n, in_n)));
+                char* dst = out.data();
+                for (uint64_t j = 0; j < out_n; ++j) {
+                    const uint8_t* qrow = w8 + j * half_in;
+                    const uint8_t* srow = s8 + j * blocks;
+                    for (uint64_t b = 0; b < blocks; ++b) {
+                        const uint8_t* q = qrow + b * (kMxfp4Block / 2);
+                        dst[0] = static_cast<char>(srow[b]);
+                        uint8_t* o = reinterpret_cast<uint8_t*>(dst + 1);
+                        for (uint64_t t = 0; t < kMxfp4Block / 2; ++t) {
+                            const uint8_t lo = nibble(q[t / 2], t & 1);
+                            const uint8_t hi = nibble(q[t / 2 + kMxfp4Block / 4], t & 1);
+                            o[t] = static_cast<uint8_t>(lo | (hi << 4));
+                        }
+                        dst += kMxfp4BlockBytes;
+                    }
+                }
+                w.raw(out.data(), out.size());
+                result.data_bytes += out.size();
+                w.pad_to_alignment();
+                ++result.tensors;
+                continue;
+            }
+            // Dequantise with ggml's own arithmetic, so an --dtype f32 file holds exactly what llama.cpp
+            // would decode from an MXFP4 file: kvalues_mxfp4 is the OCP table doubled and
+            // GGML_E8M0_TO_FP32_HALF halves the scale (ggml/src/ggml-impl.h: ggml_e8m0_to_fp32_half).
+            // That matters at the two ends: e = 0 is the denormal 2^-128, not zero, and e = 0xFF is
+            // 2^127, not NaN -- ggml does not special-case either, so neither do we here.
+            static const float kE2M1Doubled[16] = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f, 12.0f,
+                                                   -0.0f, -1.0f, -2.0f, -3.0f, -4.0f, -6.0f, -8.0f, -12.0f};
+            auto e8m0_half = [](uint8_t e) -> float {
+                uint32_t bits;
+                if (e < 2) {
+                    bits = 0x00200000u << e;              // 2^-128, 2^-127
+                } else {
+                    bits = static_cast<uint32_t>(e - 1) << 23;   // 0.5 * 2^(e-127)
+                }
+                float f;
+                std::memcpy(&f, &bits, sizeof(float));
+                return f;
+            };
+            std::vector<char> out(static_cast<size_t>(in_n * out_n) * out_elem);
+            for (uint64_t j = 0; j < out_n; ++j) {
+                const uint8_t* qrow = w8 + j * half_in;
+                const uint8_t* srow = s8 + j * blocks;
+                for (uint64_t b = 0; b < blocks; ++b) {
+                    const float d = e8m0_half(srow[b]);
+                    for (uint64_t t = 0; t < kMxfp4Block; ++t) {
+                        const uint8_t byte = qrow[b * (kMxfp4Block / 2) + t / 2];
+                        const float v = kE2M1Doubled[nibble(byte, t & 1)] * d;
+                        const uint64_t k = j * in_n + b * kMxfp4Block + t;
+                        if (p.out_dtype == "F32") {
+                            std::memcpy(out.data() + k * 4, &v, 4);
+                        } else if (p.out_dtype == "F16") {
+                            const uint16_t h = f32_to_f16(v);
+                            std::memcpy(out.data() + k * 2, &h, 2);
+                        } else {
+                            const uint16_t h = f32_to_bf16(v);
+                            std::memcpy(out.data() + k * 2, &h, 2);
+                        }
+                    }
+                }
+            }
+            w.raw(out.data(), out.size());
+            w.pad_to_alignment();
+            ++result.tensors;
+            result.data_bytes += static_cast<uint64_t>(in_n * out_n) * out_elem;
             continue;
         }
 

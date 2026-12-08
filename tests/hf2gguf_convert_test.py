@@ -26,6 +26,7 @@ idea of them. CPU only.
 """
 
 import json
+import math
 import os
 import struct
 import subprocess
@@ -461,6 +462,161 @@ def int4_reference(family, in_n, out_n, group):
             s = struct.unpack("<e", _scale(g, j))[0]
             vals.append((q - z) * s)
     return vals
+
+
+# engine#3858 slice 4: Quark's MXFP4. The weight is U8 with two E2M1 codes per byte along the input
+# (byte k = element 2k in the low nibble, 2k+1 in the high) and a U8 E8M0 scale per 32 inputs. ggml's
+# block is the same 32 values, but its bytes pair element t with element t+16 -- so the conversion is
+# a repack, and a reader that copies bytes through is wrong on every value after the first 16.
+MX_H, MX_FFN, MX_HEADS, MX_KV, MX_HD, MX_V = 128, 96, 2, 1, 64, 128
+E2M1 = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0]
+
+
+def _mx_code(i, j):
+    # The term (i // 16) * 7 is what makes element t and element t+16 inside a block carry DIFFERENT
+    # codes: with plain (i * 5 + j * 7) % 16 the period 16 in i (5 * 16 = 80 == 0 mod 16) makes both
+    # halves of every block identical, and a reader that swaps the halves -- or swaps which Quark byte
+    # feeds the low nibble -- then produces the same bytes and the test cannot see it.
+    return (i * 5 + (i // 16) * 7 + j * 7) % 16
+
+
+def _mx_e(j, b):
+    # Block 0 of every row takes the two ends of E8M0, which the decoder special-cases in ggml: e = 0 is
+    # the denormal 2^-128 and e = 0xFF is 2^127 (ggml_e8m0_to_fp32_half, no NaN arm). The rest are
+    # 119..122 -> 2^-8 .. 2^-5, small enough that a decoded value stays exact in f32.
+    if b == 0:
+        return 0 if j % 2 == 0 else 255
+    return 119 + ((j + b) % 4)
+
+
+def mxfp4_checkpoint(dirpath, hidden=None, ffn=None, bad_scale=None, declare=None):
+    """A qwen3 shape whose 2-D weights are Quark MXFP4 (U8 codes + U8 E8M0 scales).
+
+    hidden/ffn let a caller build a shape whose input width is not a whole number of MXFP4 blocks;
+    varying the OUTPUT width would only exercise a different row count. bad_scale=<weight suffix>
+    gives that one tensor a scale one block column too wide, so the shape refusal can be driven.
+    declare=<quantization_config> writes the declaration a real Quark export carries, so the
+    detection-ambiguity refusals can be driven too.
+    """
+    H = hidden or MX_H
+    F = ffn or MX_FFN
+    tensors = []
+
+    def add(name, shape, dtype, data):
+        tensors.append((name, shape, dtype, data))
+
+    def add_f16(name, shape, fn):
+        n = 1
+        for d in shape:
+            n *= d
+        add(name, shape, "F16", b"".join(f16(fn(i)) for i in range(n)))
+
+    def add_mx(name, in_n, out_n):
+        codes = [_mx_code(i, j) for j in range(out_n) for i in range(in_n)]      # [out][in]
+        packed = bytearray()
+        for j in range(out_n):
+            for i in range(0, in_n, 2):
+                packed.append((codes[j * in_n + i] & 0xF) | ((codes[j * in_n + i + 1] & 0xF) << 4))
+        add(name, [out_n, in_n // 2], "U8", bytes(packed))
+        blocks = in_n // 32
+        # engine#3858 slice 4 review: the refusal for "the weight is XxY (packed) but its scale is not
+        # XxZ" is a real guard, and a guard with no case that trips it is an untested branch. One extra
+        # block column is the smallest shape error it has to name.
+        if bad_scale and name.endswith(bad_scale):
+            blocks += 1
+        scales = bytes(_mx_e(j, b) for j in range(out_n) for b in range(blocks))
+        add(name + "_scale", [out_n, blocks], "U8", scales)
+
+    add_f16("model.embed_tokens.weight", [MX_V, MX_H], lambda i: 0.5)
+    pre = "model.layers.0."
+    add_f16(pre + "input_layernorm.weight", [H], lambda i: 0.25)
+    add_f16(pre + "post_attention_layernorm.weight", [H], lambda i: 0.5)
+    add_mx(pre + "self_attn.q_proj.weight", H, H)
+    add_mx(pre + "self_attn.k_proj.weight", H, H)
+    add_mx(pre + "self_attn.v_proj.weight", H, H)
+    add_mx(pre + "self_attn.o_proj.weight", H, H)
+    add_f16(pre + "self_attn.q_norm.weight", [H], lambda i: 1.0)
+    add_f16(pre + "self_attn.k_norm.weight", [H], lambda i: 1.0)
+    add_mx(pre + "mlp.gate_proj.weight", H, F)
+    add_mx(pre + "mlp.up_proj.weight", H, F)
+    add_mx(pre + "mlp.down_proj.weight", F, H)
+    add_f16("model.norm.weight", [H], lambda i: 0.75)
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(8)}
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": 0, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                   "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        conf = {"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": H,
+                "num_attention_heads": 1, "num_key_value_heads": 1, "head_dim": H,
+                "intermediate_size": F, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                "max_position_embeddings": 64, "vocab_size": MX_V}
+        if declare is not None:
+            # engine#3858 slice 4 review: the declaration a Quark export carries about its weight tensors.
+            # MXFP4 is detected by shape, and a packed int4 at the same block width has the same shape, so
+            # this is the only evidence that separates them.
+            conf["quantization_config"] = declare
+        json.dump(conf, f)
+
+
+E2M1_DOUBLED = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0,
+                -0.0, -1.0, -2.0, -3.0, -4.0, -6.0, -8.0, -12.0]
+
+
+def e8m0_half(e):
+    """ggml_e8m0_to_fp32_half, bit for bit (ggml/src/ggml-impl.h)."""
+    bits = (0x00200000 << e) if e < 2 else ((e - 1) << 23)
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+
+def mxfp4_expected_bytes(in_n, out_n):
+    """The GGUF tensor bytes, built straight from the Quark layout without decoding anything.
+
+    Block: one E8M0 byte, then 16 bytes where byte t carries element t in its low nibble and element
+    t+16 in its high nibble. This is the assertion that can fail: a reader that copies Quark's bytes
+    through, or swaps the halves, or takes the high nibble first, produces different bytes here.
+    """
+    out = bytearray()
+    for j in range(out_n):
+        for b in range(in_n // 32):
+            out.append(_mx_e(j, b))
+            for t in range(16):
+                lo = _mx_code(b * 32 + t, j) & 0xF
+                hi = _mx_code(b * 32 + t + 16, j) & 0xF
+                out.append(lo | (hi << 4))
+    return bytes(out)
+
+
+def mxfp4_reference(in_n, out_n):
+    """Decoded values in ggml order ([out][in]): doubled E2M1 code times the halved E8M0 scale.
+
+    Doubled/halved is ggml's own convention, which is why -0.0 and 0.0 are distinct bit patterns and
+    why e = 0 / e = 0xFF decode to 2^-128 / 2^127 rather than 0 / NaN.
+    """
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            vals.append(E2M1_DOUBLED[_mx_code(i, j)] * e8m0_half(_mx_e(j, i // 32)))
+    return vals
+
+
+def f32_bytes(values):
+    """Pack with float32 semantics, including overflow to inf.
+
+    The fixture's block 0 carries E8M0 = 0xFF (2^127), so a doubled code of 6 or 12 overflows f32:
+    C++ produces inf there, and Python would raise OverflowError instead of producing the same bytes.
+    """
+    out = bytearray()
+    for v in values:
+        try:
+            out += struct.pack("<f", v)
+        except OverflowError:
+            out += struct.pack("<f", math.inf if v > 0 else -math.inf)
+    return bytes(out)
 
 
 def bf16_value(raw, index):
@@ -974,6 +1130,143 @@ def main():
                     want = int4_reference(family, in_n, out_n, 64)
                     check(got == want, f"{family}: {gname} is exactly (q - z) * s",
                           f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        # engine#3858 slice 4: Quark MXFP4 -> ggml MXFP4. The block shape is the same 32, so with
+        # --quant mxfp4 the conversion is a repack and must be EXACT -- not "within E2M1 resolution",
+        # which would also accept a reader that reordered the nibbles and changed nothing else.
+        mxdir = os.path.join(tmp, "mxfp4")
+        os.makedirs(mxdir)
+        mxfp4_checkpoint(mxdir)
+        mxout = os.path.join(tmp, "mxfp4.gguf")
+        res = run(binary, [mxdir, "--out", mxout, "--quant", "mxfp4"])
+        check(res.returncode == 0, "a Quark MXFP4 checkpoint converts with --quant mxfp4 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            mfields, mtens = read(mxout)
+            same(mfields.get("general.file_type"), 38, "general.file_type is MXFP4 (the only one llama.h defines)")
+            same(sum(1 for k in mtens if mtens[k].tensor_type == gguf.GGMLQuantizationType.MXFP4), 7,
+                 "all seven 2-D Linears are MXFP4")
+            check(mtens["blk.0.attn_norm.weight"].tensor_type == gguf.GGMLQuantizationType.F32,
+                  "a 1-D norm stays F32 in an MXFP4 file")
+            for gname, in_n, out_n in (("blk.0.attn_q.weight", MX_H, MX_H),
+                                       ("blk.0.ffn_down.weight", MX_FFN, MX_H),
+                                       ("blk.0.ffn_gate.weight", MX_H, MX_FFN)):
+                raw = bytes(memoryview(mtens[gname].data))
+                want = mxfp4_expected_bytes(in_n, out_n)
+                # the DECLARED shape, not just the bytes: the weights are non-square both ways, so a
+                # transposed dims vector writes a well-formed file whose data still matches and would
+                # otherwise pass every row here (engine#3858 review, the residual after the approve).
+                same([int(x) for x in mtens[gname].shape], [in_n, out_n],
+                     f"{gname}: MXFP4 is declared [in, out], not transposed")
+                # BYTES, not decoded values: the halves of a block differ in every block here, so a
+                # copy-through, a half swap or a high-nibble-first read all change this comparison.
+                check(raw == want, f"{gname}: MXFP4 blocks are the Quark codes repacked, byte for byte",
+                      f"len {len(raw)} vs {len(want)}, first diff "
+                      f"{next((i for i, (a, b) in enumerate(zip(raw, want)) if a != b), None)}")
+
+        # the dequantise path, which is what an oracle can compare against a parent
+        mx32 = os.path.join(tmp, "mxfp4-f32.gguf")
+        res = run(binary, [mxdir, "--out", mx32, "--dtype", "f32"])
+        check(res.returncode == 0, "the same MXFP4 checkpoint dequantises to f32 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _mf, mt2 = read(mx32)
+            for gname, in_n, out_n in (("blk.0.attn_v.weight", MX_H, MX_H),
+                                       ("blk.0.ffn_up.weight", MX_H, MX_FFN),
+                                       ("blk.0.ffn_down.weight", MX_FFN, MX_H)):
+                raw = bytes(memoryview(mt2[gname].data))
+                want = f32_bytes(mxfp4_reference(in_n, out_n))
+                same([int(x) for x in mt2[gname].shape], [in_n, out_n],
+                     f"{gname}: the f32 file is still declared [in, out]")
+                # float BYTES again: Python says -0.0 == 0.0, so a decode that loses the sign of code 8
+                # would pass a value comparison and must not pass this one. The fixture's block 0 carries
+                # e = 0 and e = 0xFF, so the 2^-128 and 2^127 arms are exercised here too.
+                check(raw == want, f"{gname}: f32 is exactly ggml's E2M1-doubled x E8M0-half decode",
+                      f"len {len(raw)} vs {len(want)}, first diff "
+                      f"{next((i for i, (a, b) in enumerate(zip(raw, want)) if a != b), None)}")
+
+        # refusals
+        badmx = os.path.join(tmp, "mxfp4-badin")
+        os.makedirs(badmx)
+        mxfp4_checkpoint(badmx, hidden=112)
+        res = run(binary, [badmx, "--out", os.path.join(tmp, "badmx.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 1 and "block" in res.stderr,
+              "an input that is not a whole number of MXFP4 blocks is refused", res.stderr.strip())
+
+        badsc = os.path.join(tmp, "mxfp4-badscale")
+        os.makedirs(badsc)
+        mxfp4_checkpoint(badsc, bad_scale="self_attn.q_proj.weight")
+        res = run(binary, [badsc, "--out", os.path.join(tmp, "badsc.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 1 and "but its scale is not" in res.stderr,
+              "an MXFP4 scale whose width is not out x in/32 is refused, naming both shapes",
+              res.stderr.strip())
+
+        # engine#3858 slice 4 review: the shape is not the whole story. A packed int4 at the same block width
+        # is shape-identical, so a checkpoint that DECLARES what its weights are must be held to it.
+        decl = os.path.join(tmp, "mxfp4-int4decl")
+        os.makedirs(decl)
+        mxfp4_checkpoint(decl, declare={"quant_method": "quark",
+                                        "global_quant_config": {"weight": {"dtype": "int4", "group_size": 32}}})
+        res = run(binary, [decl, "--out", os.path.join(tmp, "int4decl.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 1 and "declares weight dtype" in res.stderr,
+              "MXFP4's shape with a config that declares int4 weights is refused, not repacked as E2M1",
+              res.stderr.strip())
+
+        grp = os.path.join(tmp, "mxfp4-group16")
+        os.makedirs(grp)
+        mxfp4_checkpoint(grp, declare={"quant_method": "quark",
+                                       "global_quant_config": {"weight": {"dtype": "fp4", "group_size": 16}}})
+        res = run(binary, [grp, "--out", os.path.join(tmp, "group16.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 1 and "group_size 16" in res.stderr,
+              "a declared group_size other than the file's 32 is refused, naming both", res.stderr.strip())
+
+        # ... and a declaration that agrees still converts: the guard must not block a real Quark export.
+        fp4decl = os.path.join(tmp, "mxfp4-fp4decl")
+        os.makedirs(fp4decl)
+        mxfp4_checkpoint(fp4decl, declare={"quant_method": "quark",
+                                           "global_quant_config": {"weight": {"dtype": "fp4", "group_size": 32}}})
+        res = run(binary, [fp4decl, "--out", os.path.join(tmp, "fp4decl.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 0,
+              "a checkpoint that declares fp4 / group 32 still converts (the guard is not a wall)",
+              res.stderr.strip())
+
+        res = run(binary, [ckpt, "--out", os.path.join(tmp, "dense-mxfp4.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 1 and "not MXFP4" in res.stderr,
+              "--quant mxfp4 on a checkpoint with no U8 weight pair is refused", res.stderr.strip())
+
+        # engine#3858 review pattern: an oracle against the model's own fp16 parent, opt-in because the
+        # pair is ~2 GB. HF2GGUF_MXFP4_ORACLE=<dir with mxfp4/ parent/>
+        mxroot = os.environ.get("HF2GGUF_MXFP4_ORACLE")
+        if not mxroot:
+            print("SKIP hf2gguf mxfp4 oracle: set HF2GGUF_MXFP4_ORACLE=<dir with mxfp4/ parent/> to decode "
+                  "amd-quark/internal-testing-qwen3_0.6b-mxfp4-hadamard against Qwen/Qwen3-0.6B")
+        else:
+            # the parent is sharded (Qwen3-1.7B is 2 files), so resolve the tensor's shard from the index
+            mxparent_dir = os.path.join(mxroot, "parent")
+            mx_index = os.path.join(mxparent_dir, "model.safetensors.index.json")
+            mxsrc = os.path.join(mxroot, "mxfp4")
+            oout = os.path.join(tmp, "oracle-mxfp4.gguf")
+            res = run(binary, [mxsrc, "--out", oout, "--dtype", "f32"])
+            check(res.returncode == 0, "oracle: the published Quark MXFP4 checkpoint converts (rc 0)",
+                  res.stderr.strip())
+            if res.returncode == 0:
+                _of, ot = read(oout)
+                for gname, hfname in (("blk.0.ffn_down.weight", "model.layers.0.mlp.down_proj.weight"),
+                                      ("blk.0.ffn_gate.weight", "model.layers.0.mlp.gate_proj.weight"),
+                                      ("blk.0.attn_output.weight", "model.layers.0.self_attn.o_proj.weight")):
+                    if gname not in ot:
+                        continue
+                    raw = bytes(memoryview(ot[gname].data))
+                    got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0]
+                           for k in range(0, len(raw) // 4, ORACLE_STRIDE)]
+                    if os.path.exists(mx_index):
+                        with open(mx_index) as mxf:
+                            shard = json.load(mxf)["weight_map"][hfname]
+                        want = read_safetensors_tensor(os.path.join(mxparent_dir, shard), hfname)
+                    else:
+                        want = read_safetensors_tensor(os.path.join(mxparent_dir, "model.safetensors"), hfname)
+                    want = want[::ORACLE_STRIDE][:len(got)]
+                    c = cosine(got, want)
+                    print(f"     mxfp4 {gname:28s} cosine {c:.4f} against the fp16 parent")
+                    check(c >= ORACLE_FLOOR, f"oracle: mxfp4 {gname} tracks its fp16 parent", f"cosine {c:.3f}")
 
         # refusals, by name
         act = os.path.join(tmp, "int4-actorder")

@@ -376,6 +376,14 @@ add_test(NAME ciru_ple_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_p
 # called supported (engine#3853).
 add_test(NAME ciru_c1_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_c1.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# A halogen `.hgn` container is refused by name (engine#3856), but its *tensor table* needs no reverse
+# engineering: `HGN1` version 2 keeps 160-byte entries (name, dtype code, dims, offset, bytes) at the front of the
+# file, so the whole inventory is one small range request. `tools/hgn_inventory.py` reads that table and checks the
+# payload chain (64-byte alignment, last payload ending at the file size); its self-test builds containers in the
+# measured shape and breaks the magic, the version, the header end, the alignment and the final extent, so the reader
+# is red before a table that would have parsed is called good.
+add_test(NAME hgn_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn_inventory.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
 # 2026-11-09 and 2026-11-13 with no change in this tree. Offline, reads the tree only.

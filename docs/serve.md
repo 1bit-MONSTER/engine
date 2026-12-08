@@ -64,9 +64,13 @@ so it also works on its own with any OpenAI client.
 >
 > **A halogen model file (`.hgn` on a GPU, `.hnpw` on an NPU) is refused by name too** (engine#3856).
 > peonist-ai publishes those weights under Apache-2.0, but the runtime that reads them is closed and the
-> format has no public description, so no route here can open one. The message names the same model in the
-> forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory (`model.q4nx`
-> plus `npu/`) on `--device npu` ([npu.md](npu.md)).
+> *payload* codecs (`docs/QUANT.md`: "The per-tensor quantization map is not published") have no
+> description, so no route here can open one. The container itself is readable — an `HGN1` version 2 file
+> keeps a 160-byte entry per tensor (name, dtype code, dims, offset, bytes) at the front, which is what
+> `tools/hgn_inventory.py` prints (`--range` reads the table over HTTP without the 66 GB payload) — and
+> that inventory is what a decoder would have to be written against. The refusal message names the same
+> model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
+> (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 >
 > **A Strata pack (`.strata`, or one part of a split pack, `<pack>.strata.part-aa`) is refused by name, and a
 > pack under any other name by its `STRATA\0\1` magic** (engine#3854). strata-engine's packs are MIT, but a pack

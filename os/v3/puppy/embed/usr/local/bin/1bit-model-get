@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""1bit-model-get - fetch the cards the console's model picker chose, sha256-checked (engine#3868 part 2).
+
+The Models screen (1bit-console-menu item 4) writes the choice as `name<TAB>MB` lines; this fetches them. Every file
+lands at `<file>.part`, and is renamed into `<file>` ONLY once its sha256 (and, when the manifest records one, its
+size) matches `/usr/share/1bit/models.json` - the snapshot the release shipped, written by tools/model_picker_tsv.py
+from the same registry the image was cut from. A file whose bytes do not match is deleted, named, and not installed:
+a download that cannot be verified is not a model this machine carries.
+
+The `.part` is kept when the TRANSFER fails (curl -C - resumes it next time) and deleted when the bytes arrive but do
+not verify (a resumed resume of a bad file would be a bad file again, verified).
+
+What a file's source is: the manifest says repo+revision+path for every file whose repo the registry records. A lock
+name whose kind the registry does not name (`@mxfp8/…`, `@vision/…`) travels as `repo: null` and is resolved from the
+card's OWN model.json `origins` block, after model.json itself has been verified against the manifest - the card is
+the authority on its origins, and nothing here guesses a repository.
+
+Where a file goes: the card's model.json names the path each origin is linked to (`parameter/<file>`), so a name the
+card renames is installed under the card's name for it; a `@kind/` file the card does not mention goes to
+`parameter/<rest>`, and a plain name keeps its path.
+
+Usage: 1bit-model-get --list                    the ids and names this release can fetch
+       1bit-model-get <id|name> [...]          fetch each card into $ONEBIT_MODELS_DIR/<name>
+Env:   ONEBIT_MODELS_JSON   default /usr/share/1bit/models.json
+       ONEBIT_MODELS_DIR    default /data/models   (the data partition; the USB stick's own copy)
+       ONEBIT_MODEL_BASE    default https://huggingface.co   (a fixture server for the VM row)
+       ONEBIT_MODEL_TOKEN   optional Hugging Face token, for a gated repository
+Exit: 0 every file verified and installed, 2 a transfer failed (a .part is left to resume), 3 a file did not verify
+      (nothing was installed for it), 4 usage or manifest, 5 a model is not in this release's manifest
+"""
+import json
+import os
+import subprocess
+import sys
+import hashlib
+
+MANIFEST = os.environ.get("ONEBIT_MODELS_JSON", "/usr/share/1bit/models.json")
+MODELS_DIR = os.environ.get("ONEBIT_MODELS_DIR", "/data/models")
+BASE = os.environ.get("ONEBIT_MODEL_BASE", "https://huggingface.co").rstrip("/")
+TOKEN = os.environ.get("ONEBIT_MODEL_TOKEN", "")
+prog = "1bit-model-get"
+
+
+def say(msg):
+    print(f"{prog}: {msg}", flush=True)
+
+
+def load():
+    try:
+        with open(MANIFEST) as fh:
+            doc = json.load(fh)
+    except OSError as e:
+        say(f"cannot read the model manifest {MANIFEST}: {e.strerror}")
+        sys.exit(4)
+    except ValueError as e:
+        say(f"{MANIFEST} is not valid JSON: {e}")
+        sys.exit(4)
+    models = doc.get("models") or {}
+    if not models:
+        say(f"{MANIFEST} lists no model")
+        sys.exit(4)
+    return models
+
+
+def resolve(models, want):
+    """An id, or a name that exactly one id carries. A name two orgs carry is refused, with both ids named: the
+    picker's plan is written by name, and choosing which org's copy to install is not this tool's call."""
+    if want in models:
+        return want
+    hits = sorted(k for k, v in models.items() if v.get("name") == want)
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        say(f"REFUSED {want}: {len(hits)} entries have that name; pass the id instead:")
+        for h in hits:
+            say(f"   {h}")
+        return None
+    say(f"REFUSED {want}: not in this release's manifest ({MANIFEST})")
+    return None
+
+
+def url_of(repo, revision, path):
+    return f"{BASE}/{repo}/resolve/{revision}/{path}"
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch(url, part):
+    """The transfer alone: curl resumes a .part it finds. https is pinned when the URL is https, so a redirect
+    cannot downgrade it; a local fixture (the VM row's server) is plain http and is left alone."""
+    cmd = ["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20", "-C", "-", "-o", part]
+    if url.startswith("https:"):
+        cmd[1:1] = ["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]
+    if TOKEN:
+        cmd[1:1] = ["-H", f"Authorization: Bearer {TOKEN}"]
+    return subprocess.run(cmd + [url]).returncode
+
+
+def card_doc(model_dir):
+    """The card's own model.json, parsed once (it is the authority on origins and on where a file is linked)."""
+    try:
+        with open(os.path.join(model_dir, "model.json")) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def origins_of(model_dir):
+    """Every {path, origin} pair the card's model.json holds, by origin: the path the card links an origin to."""
+    pairs = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("path"), str) and isinstance(o.get("origin"), str):
+                pairs.append((o["origin"], o["path"]))
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(card_doc(model_dir))
+    return {origin: path for origin, path in sorted(pairs)}
+
+
+def dest_for(name, kind_table):
+    """Where the card wants a file: the path its model.json links that origin to; a `@kind/` file it does not
+    mention goes to `parameter/<rest>`; a plain name keeps its own path."""
+    if name in kind_table:
+        return kind_table[name]
+    kind, _, rest = name[1:].partition("/")
+    return f"parameter/{rest}" if name.startswith("@") and rest else name
+
+
+def repos_from_card(model_dir, kind):
+    """model.json `origins.<kind>` = {repository, revision}: the card's statement of where a `@<kind>/` file lives."""
+    o = (card_doc(model_dir).get("origins") or {}).get(kind) or {}
+    if o.get("repository"):
+        return o["repository"], o.get("revision") or ""
+    return None
+
+
+def one(ident, meta):
+    name = meta.get("name") or ident.split("/")[-1]
+    out = os.path.join(MODELS_DIR, name)
+    os.makedirs(out, exist_ok=True)
+    files = meta.get("files") or []
+    if not files:
+        say(f"REFUSED {name}: the manifest lists no file for it")
+        return 3
+    order = sorted(files, key=lambda f: 0 if f.get("name") in ("model.json", "model.json.lock") else 1)
+    say(f"{name}: {len(files)} file(s), {meta.get('bytes', 0)} bytes, {out}")
+    rc = 0
+    for f in order:
+        fname, want_sha, size = f["name"], f.get("sha256") or "", f.get("size")
+        repo, rev, path = f.get("repo"), f.get("revision") or "", f.get("path") or fname
+        if not repo:
+            src = repos_from_card(out, fname[1:].partition("/")[0])
+            if not src:
+                say(f"   NO SOURCE {fname}: this release's manifest records no repository for it, and the card's "
+                    f"model.json names none either ({name} cannot be fetched whole)")
+                rc = 5
+                continue
+            repo, rev = src
+        dest = os.path.join(out, dest_for(fname, origins_of(out)))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        part = dest + ".part"
+        if os.path.exists(dest) and want_sha and sha256_of(dest) == want_sha:
+            say(f"   have {fname}")
+            continue
+        url = url_of(repo, rev, path)
+        say(f"   get {fname} <- {url}")
+        if fetch(url, part) != 0:
+            kept = f"; {part} kept to resume" if os.path.exists(part) else ""
+            say(f"   FAILED {fname}: transfer failed{kept}")
+            rc = rc or 2
+            continue
+        if size and os.path.getsize(part) != int(size):
+            got_size = os.path.getsize(part)
+            os.unlink(part)
+            say(f"   REFUSED {fname}: the download is {got_size} bytes, not {size}; not installed")
+            rc = 3
+            continue
+        got = sha256_of(part)
+        if want_sha and got != want_sha:
+            os.unlink(part)
+            say(f"   REFUSED {fname}: sha256 {got} is not {want_sha}; not installed")
+            rc = 3
+            continue
+        os.replace(part, dest)
+        say(f"   ok  {fname} ({got[:12]}…)")
+    if rc == 0:
+        say(f"{name}: installed, every file verified")
+    return rc
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 4
+    models = load()
+    if argv[0] == "--list":
+        for ident in sorted(models):
+            print(f"{ident}  {models[ident].get('name')}  {models[ident].get('bytes', 0)} bytes")
+        return 0
+    rc = 0
+    for want in argv:
+        ident = resolve(models, want)
+        if not ident:
+            rc = rc or 5
+            continue
+        rc = rc or one(ident, models[ident])
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -211,6 +211,10 @@ models_line() {
 PICKER=${ONEBIT_MODEL_PICKER:-/usr/share/1bit/model-picker.tsv}
 MODELS_DIR=${ONEBIT_MODELS_DIR:-/data/models}
 MODEL_PLAN=${ONEBIT_MODEL_PLAN:-/data/1bit/model-plan.txt}
+# engine#3868 part 2: the fetch the plan is for. It verifies every file against the shipped manifest before renaming
+# it into place, so this screen never installs bytes nobody can vouch for - and the plan, not a second question, is
+# what gets fetched.
+MODEL_GET=${ONEBIT_MODEL_GET:-/usr/local/bin/1bit-model-get}
 PICK_RESERVE_MB=${ONEBIT_PICK_RESERVE_MB:-512}
 
 pick_catalogue() {   # name<TAB>bytes<TAB>licence<TAB>gate<TAB>link, in registry order (id order)
@@ -632,6 +636,30 @@ pick_choose() {   # the checklist, and the plan it writes; returns 0 when a plan
 written: $MODEL_PLAN"
     return 0
 }
+pick_fetch() {   # pick_fetch: install what the plan holds, each file checked. Returns 0 when every model came in
+    if [ ! -r "$MODEL_PLAN" ]; then
+        say_text "Models" "no plan at $MODEL_PLAN - choose models first (Choose models)"
+        return 1
+    fi
+    _names=$(awk -F'\t' '!/^#/ && NF { print $1 }' "$MODEL_PLAN")
+    if [ -z "$_names" ]; then
+        say_text "Models" "the plan holds no model: $MODEL_PLAN"
+        return 1
+    fi
+    if [ ! -x "$MODEL_GET" ]; then
+        say_text "Models" "this release carries no $MODEL_GET, so nothing can be fetched"
+        return 1
+    fi
+    # shellcheck disable=SC2086  # the names ARE words: one argument per model, as the plan wrote them
+    ( ui --title " Models " --infobox "fetching $(printf '%s\n' $_names | wc -l | tr -d ' ') model(s) - every file is \
+checked before it is installed" 7 70
+      timeout 14400 "$MODEL_GET" $_names > /tmp/1bit-model-get.log 2>&1 )
+    _rc=$?
+    say_text "Models" "$(tail -12 /tmp/1bit-model-get.log 2>/dev/null)
+$([ "$_rc" = 0 ] && echo "installed: every file verified" || echo "not installed: see above (a refused file is named)")"
+    [ "$_rc" = 0 ]
+}
+
 item_models() {
     k=$(api_key); export LEMONADE_API_KEY="$k" LEMONADE_PORT=13305
     ids=$(api_get "$API/v1/models" -s -m 5 2>/dev/null |
@@ -665,7 +693,7 @@ item_models() {
         c=$(ui --title " Models " --menu "downloaded:
 $(printf '%s\n' "${ids:-<none>}" | head -12)" 22 76 3 \
             1 "List downloaded models" 2 "Pull a model by Hugging Face id" 3 "Delete a downloaded model" \
-            4 "Choose models (size, licence, test status)" 5 "Back") || c=5
+            4 "Choose models (size, licence, test status)" 5 "Fetch the chosen models (checked)" 6 "Back") || c=6
         case $c in
         1) say_text "Models" "${ids:-no model downloaded}" ;;
         2) h=$(ui --title " Pull " --inputbox "Hugging Face id (e.g. Qwen/Qwen3-0.6B-GGUF)" 10 76 "") || h=""
@@ -682,6 +710,7 @@ $(printf '%s\n' "${ids:-<none>}" | head -12)" 22 76 3 \
            lemonade delete "$m" > /tmp/1bit-delete.log 2>&1
            say_text "Delete" "$(tail -5 /tmp/1bit-delete.log 2>/dev/null)" ;;
         4) pick_choose ;;
+        5) pick_fetch ;;
         *) return 0 ;;
         esac
         ids=$(api_get "$API/v1/models" -s -m 5 2>/dev/null |

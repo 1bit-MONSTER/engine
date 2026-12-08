@@ -2975,6 +2975,10 @@ add_test(NAME console_chain COMMAND ${CMAKE_SOURCE_DIR}/tests/console_chain_test
 # engine#3868: the console's model picker against a fake model list and a fake free space, and the same plan checked
 # by the build's own models-plan-check.sh - size, licence, gate verdict, room, and the plan (or the refusal).
 add_test(NAME model_picker COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_picker_test.sh)
+# engine#3868 part 2: the fetch that plan is for. A local http server stands in for huggingface.co, so the write
+# discipline (part -> sha256 -> rename, and a refusal that leaves neither a file nor a .part) is measured with no
+# model, no GPU and no network.
+add_test(NAME model_get COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_get_test.sh)
 add_test(NAME console_update COMMAND sh ${CMAKE_SOURCE_DIR}/tests/console_update_test.sh)
 # build_path_strings must see compiler output, not only ELFs: a shipped devicetable-offsets.s with 449 build-tree paths
 # passed the row that exists to stop that (engine#1487). No root, no fixture beyond two text files.

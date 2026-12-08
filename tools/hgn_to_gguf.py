@@ -30,7 +30,7 @@ sign are not even in the payload -- they are two sibling tensors whose combinati
 `REFUSALS` carries the decode this tool would need to be given for each.
 
 So `--convert` writes a GGUF containing only the exact tensors and exits 3 with the byte count it refused.
-`--allow-partial` writes that GGUF anyway and exits 0: the result is a correct record of 0.3% of a
+`--allow-partial` writes that GGUF anyway and still exits 3: the result is a correct record of 0.3% of a
 66.7 GB container, not a model, and it does not load -- which is the point of reporting rather than guessing.
 
     hgn_to_gguf.py FILE|URL --convert OUT.gguf [--range] [--allow-partial]
@@ -40,6 +40,7 @@ So `--convert` writes a GGUF containing only the exact tensors and exits 3 with 
 import os
 import struct
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hgn_inventory as H                                        # the container parser, one copy
@@ -51,6 +52,7 @@ ALIGN = 32
 GGML_TYPE_F16, GGML_TYPE_I64 = 1, 27                             # ggml.h: I32 = 26, I64 = 27
 
 EXACT = {0: GGML_TYPE_F16, 2: GGML_TYPE_F16, 4: GGML_TYPE_I64}
+WIDTH = {0: 2, 2: 2, 4: 8}                                       # bytes per element, per exact code
 
 REFUSALS = {
     5: "4-bit with two inline f16 fields at 0.5625 B/element: needs the field order (scale/min/offset) and "
@@ -106,9 +108,21 @@ def write_gguf(out, header, rows, payload):
     return len(names)
 
 
+def _check_width(row):
+    """A payload must be exactly `elements x width` bytes, or the GGUF would declare `ne` that the data does not
+    fill and a reader would take the alignment padding after it as values.  1174 of 1174 exact rows in the real
+    container hold this, so a row that does not is a container that lies, not a tensor to convert."""
+    want = row["elements"] * WIDTH[row["dtype"]]
+    if row["bytes"] != want:
+        raise H.BadContainer(f"{row['name']}: dtype {row['dtype']} payload is {row['bytes']} bytes for "
+                             f"{row['elements']} elements, so {want}; the dims and the payload disagree")
+
+
 def convert(source, out_path, use_range=False, allow_partial=False):
     header, rows = _container(source, use_range)
     exact = [r for r in rows if r["dtype"] in EXACT]
+    for row in exact:
+        _check_width(row)
     refused = [r for r in rows if r["dtype"] not in EXACT]
     refused_bytes = sum(r["bytes"] for r in refused)
     for code in sorted({r["dtype"] for r in refused}):
@@ -132,7 +146,14 @@ def convert(source, out_path, use_range=False, allow_partial=False):
 
 
 def verify(source, use_range=False):
-    """Read one tensor of each exact code and compare it with what the converter would write, byte for byte."""
+    """Convert one tensor per exact code through the writer, read the GGUF back, and compare the bytes that
+    landed in the file with the container's.
+
+    This is a check of the conversion, not of the reader: `_region` raises unless it returned the declared
+    length, so comparing a read with itself would be true by construction -- the comparison has to be against
+    what was written.  A reader that misreads is `hgn_inventory`'s suite, and a sabotaged read would fool both
+    sides of this check equally.
+    """
     header, rows = _container(source, use_range)
     bad = 0
     for code in sorted(EXACT):
@@ -140,11 +161,23 @@ def verify(source, use_range=False):
         if not group:
             continue
         row = group[0]
-        got = _region(source, row["offset"], row["bytes"], use_range=use_range)
-        same = len(got) == row["bytes"]               # the converter copies these bytes; the check is identity
+        _check_width(row)
+        before = _region(source, row["offset"], row["bytes"], use_range=use_range)
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+            path = f.name
+        try:
+            with open(path, "wb") as out:
+                write_gguf(out, header, [row], lambda r: before)
+            infos, data, data_at = read_gguf(path)
+            at = data_at + infos[0][3]
+            written = data[at:at + row["bytes"]]
+            ok = (infos[0][0] == row["name"] and infos[0][2] == EXACT[code]
+                  and list(infos[0][1]) == list(reversed(row["dims"])) and written == before)
+        finally:
+            os.unlink(path)
         print(f"dtype {code} -> ggml {EXACT[code]}  {row['name']}  {row['bytes']} bytes  "
-              f"{'bit-exact' if same else 'DIFFERS'}")
-        bad += not same
+              f"{'bit-exact' if ok else 'DIFFERS'}")
+        bad += not ok
     return 1 if bad else 0
 
 
@@ -197,52 +230,52 @@ def _region(source, offset, nbytes, use_range=False):
     return data
 
 
+def read_gguf(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    assert data[:4] == GGUF_MAGIC, "magic"
+    version, n_tensors, n_kv = struct.unpack_from("<IQQ", data, 4)
+    assert version == GGUF_VERSION and n_tensors and n_kv, (version, n_tensors, n_kv)
+    pos = 24
+    for _ in range(n_kv):
+        n = struct.unpack_from("<Q", data, pos)[0]
+        pos += 8 + n
+        kind = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        if kind == GGUF_STRING:
+            n = struct.unpack_from("<Q", data, pos)[0]
+            pos += 8 + n
+        else:
+            pos += 4
+    infos = []
+    for _ in range(n_tensors):
+        n = struct.unpack_from("<Q", data, pos)[0]
+        name = data[pos + 8:pos + 8 + n].decode()
+        pos += 8 + n
+        ndim = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        dims = struct.unpack_from(f"<{ndim}Q", data, pos)
+        pos += 8 * ndim
+        gtype, offset = struct.unpack_from("<IQ", data, pos)
+        pos += 12
+        infos.append((name, dims, gtype, offset))
+    data_at = pos + (-pos % ALIGN)
+    return infos, data, data_at
+
+
 def self_test():
     cases, bad, tmp = [], 0, []
 
     def synth(tensors, tag=b"gguf-test"):
-        import tempfile
         with tempfile.NamedTemporaryFile(suffix=".hgn", delete=False) as f:
             f.write(H.build_container(tensors, tag))
             path = f.name
         tmp.append(path)
         return path
 
-    def read_gguf(path):
-        with open(path, "rb") as f:
-            data = f.read()
-        assert data[:4] == GGUF_MAGIC, "magic"
-        version, n_tensors, n_kv = struct.unpack_from("<IQQ", data, 4)
-        assert version == GGUF_VERSION and n_tensors and n_kv, (version, n_tensors, n_kv)
-        pos = 24
-        for _ in range(n_kv):
-            n = struct.unpack_from("<Q", data, pos)[0]
-            pos += 8 + n
-            kind = struct.unpack_from("<I", data, pos)[0]
-            pos += 4
-            if kind == GGUF_STRING:
-                n = struct.unpack_from("<Q", data, pos)[0]
-                pos += 8 + n
-            else:
-                pos += 4
-        infos = []
-        for _ in range(n_tensors):
-            n = struct.unpack_from("<Q", data, pos)[0]
-            name = data[pos + 8:pos + 8 + n].decode()
-            pos += 8 + n
-            ndim = struct.unpack_from("<I", data, pos)[0]
-            pos += 4
-            dims = struct.unpack_from(f"<{ndim}Q", data, pos)
-            pos += 8 * ndim
-            gtype, offset = struct.unpack_from("<IQ", data, pos)
-            pos += 12
-            infos.append((name, dims, gtype, offset))
-        data_at = pos + (-pos % ALIGN)
-        return infos, data, data_at
-
     def round_trip():
         path = synth([("a.weight", 0, (8, 4), 64, 0), ("b.weight", 4, (3,), 24, 0),
-                      ("c.weight", 2, (10,), 40, 0), ("d.weight", 23, (64,), 33, 0)])
+                      ("c.weight", 2, (20,), 40, 0), ("d.weight", 23, (64,), 33, 0)])
         out = path + ".gguf"
         tmp.append(out)
         rc = convert(path, out, allow_partial=True)
@@ -270,9 +303,33 @@ def self_test():
         path = synth([("a.weight", 0, (16,), 32, 0), ("b.weight", 4, (2,), 16, 0)])
         assert verify(path) == 0
 
+    def verify_catches_a_mangled_write():
+        """The writer is the thing --verify has to see: zero the payloads it copies and the report must flip."""
+        path = synth([("a.weight", 0, (16,), 32, 0)])
+        real = write_gguf
+
+        def zeroed(out, header, rows, payload):
+            return real(out, header, rows, lambda r: bytes(r["bytes"]))
+
+        globals()["write_gguf"] = zeroed
+        try:
+            assert verify(path) == 1, "a mangled write must not read as bit-exact"
+        finally:
+            globals()["write_gguf"] = real
+
+    def a_payload_that_disagrees_with_its_dims_is_refused():
+        # 32 elements of f16 are 64 bytes; a container that declares 40 must not convert silently
+        path = synth([("a.weight", 0, (8, 4), 40, 0)])
+        out = path + ".gguf"
+        tmp.append(out)
+        convert(path, out, allow_partial=True)
+        assert not os.path.exists(out), "a container that lies about a payload length must not produce a file"
+
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
-             ("--verify reports identity for the exact codes", verify_identity_on_a_local_file, False)]
+             ("--verify reports identity for the exact codes", verify_identity_on_a_local_file, False),
+             ("--verify reports a difference when the writer mangles a payload", verify_catches_a_mangled_write, False),
+             ("a payload that disagrees with its dims stops the conversion", a_payload_that_disagrees_with_its_dims_is_refused, True)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:

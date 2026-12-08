@@ -84,8 +84,12 @@ manifest nothing can verify, and the image would refuse every fetch while its up
   states a digest for it (`lfs.oid`, `lfs.size`) — verified against exactly that and nothing else. It prints
   `stated by the Hub`, then `NOTE <name> is not in this release's manifest`, because these are not bytes the release
   key signed. A repository holding more than one GGUF needs `--file <path>`: which quant to run is not the downloader's
-  call. What it still cannot do: a stick's record cannot call such a fetch `verified`, only `downloaded, not from the
-  release` (the per-stick record above is what tells those apart), and nothing records the fetch — `1bit models` does
+  call. The bytes land in `<models>/<repository name>`, a bucket named the same way a release model's is, so a fetch
+  into a bucket that already holds a file this fetch is not installing is **refused** (exit 4): without that, a
+  repository called `one` would overwrite release model `one`'s signed bytes, report success, and leave the per-stick
+  check blaming the release for a change this tool made. What it still cannot do: a stick's record cannot call such a
+  fetch `verified`, only `downloaded, not from the release` (the per-stick record above is what tells those apart), and
+  nothing records the fetch — `1bit models` does
   not yet know the model exists.
 - **A woof-CE rebuild** (`WOOF=<clone>`, `os/v3/puppy/build.sh`): the release seed deliberately never enters the build
   container, so that path ships an unsigned manifest and `1bit-model-get` refuses unless given `--allow-unsigned`.
@@ -103,7 +107,9 @@ ambiguous; a missing release key and a verifier that cannot be imported both exi
 repository the user names: one GGUF with a stated digest installs and says the digest is the Hub's and not the
 release's; two GGUFs without `--file` exit 4 listing them, and `--file` installs only the one named; a `.gguf` with no
 stated digest exits 5 with nothing created; bytes that are not the stated digest exit 3 with no file left behind; a
-repository the Hub does not have exits 5 naming the request it made.
+repository the Hub does not have exits 5 naming the request it made; and a repository whose name is a release model's
+name exits 4, with that model's signed bytes still on disk — the arm fails before that check existed, which is how it
+was found (review of #4051) — while the same repository fetched twice is not a collision and reports `have`.
 `release_sign_test` covers the domain from the CLI, both directions. The `U2 model get` row (`os/v3/puppy/vm-check.sh`)
 serves a signed fixture, the tree's verifier and that fixture's public key to the guest, so the VM arm `f` proves the
 refusal on a booted image.

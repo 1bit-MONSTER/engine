@@ -339,6 +339,20 @@ def hf_one(spec, want_file):
         say(f"REFUSED {repo}@{commit[:12]}: two of its GGUFs are named {base}; one name cannot be both")
         return 4
     name = repo.split("/")[-1]
+    # A repository's bucket is named after the repository, and so is a release model's, so the two namespaces collide:
+    # this must not write into a bucket that already holds something else, or it would replace a release's signed bytes
+    # with the Hub's, report success, and leave the per-stick check blaming the release for the change (review of #4051).
+    bucket = os.path.join(MODELS_DIR, name)
+    mine = os.path.join(bucket, base)
+    for dirpath, _, fnames in os.walk(bucket):
+        for fn in fnames:
+            have = os.path.join(dirpath, fn)
+            if have == mine and sha256_of(have) == oid:
+                continue            # these bytes are already here: a re-fetch, not an overwrite
+            say(f"REFUSED {repo}@{commit[:12]}: {have} is not this fetch's, and {mine} is where it would go; a "
+                f"repository fetch does not write into a bucket that holds something else (point ONEBIT_MODELS_DIR "
+                f"elsewhere, or remove that bucket first)")
+            return 4
     say(f"{repo}@{commit[:12]}: {path}, {size} bytes, sha256 {oid[:12]}... stated by the Hub")
     rc = one(name, {"name": name, "bytes": size, "files": [
         {"name": base, "sha256": oid, "size": size, "repo": repo, "revision": commit, "path": path}]})

@@ -53,7 +53,7 @@ Nothing here decodes a weight: the dtype codes are reported as measured bitrates
 and deliberately not named, because the codecs behind them are unpublished and a guessed name would be
 a claim this tool cannot check.  What the bitrates do say is checkable: the container mixes 16-bit
 unquantised tensors (codes 0 and 2, 16.000 bpw), four quantised weight families (4.000, 4.125, 4.527 and
-6.649 bpw) that each carry bf16 `.suh`/`.svh` sibling tensors, and 8.000 bpw f64 scalars (code 4).
+6.649 bpw) that each carry f16 `.suh`/`.svh` sibling tensors, and 8.000 bpw f64 scalars (code 4).
 `--json` gives the whole table.
 
 Usage:
@@ -225,8 +225,10 @@ def fit_geometry(rows):
 # code here uses a different block size or a different set of inline fields, and the 4-bit trunk keeps
 # its scale and sign outside the payload entirely.
 DTYPES = {
-    0: ("f16", "elementwise, 2 B; reads as f16 (a norm weight 1.0-1.5, A_log 2.0-2.3; as bf16 the same "
-        "bytes give 0.1 and 4.1)", "GGML_TYPE_F16"),
+    0: ("bf16", "elementwise, 2 B; the reader names it bf16 and the values agree: hc_norm reads "
+        "0.139, -0.539, 0.008 (zero-centred norm weights, as a (1 + w) RMSNorm uses) and A_log 0.85..4.34. "
+        "Read as f16 the same bytes give 1.5 and -1.8, which is the magnitude range that once made f16 "
+        "look plausible here -- it is the wrong width, not a different scale", "GGML_TYPE_BF16"),
     2: ("f16", "elementwise, 2 B; the side tensors: suh is exactly +-1, svh is the per-row scale",
         "GGML_TYPE_F16"),
     4: ("i64", "elementwise, 8 B; ngram_heads_offsets reads 0, 20000003, 40000026... -- one 24-byte "

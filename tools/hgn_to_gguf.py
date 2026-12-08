@@ -18,11 +18,18 @@
 A conversion is only a conversion if the numbers survive it.  Of the eight dtype codes `hgn_inventory.py`
 maps, three have a ggml type that stores exactly the same bytes:
 
-| code | reading | ggml          | why it is bit-exact                          |
-| ---- | ------- | ------------- | -------------------------------------------- |
-| 0    | f16     | GGML_TYPE_F16 | both are IEEE binary16, 2 bytes per element  |
-| 2    | f16     | GGML_TYPE_F16 | the `suh`/`svh` side tensors, same as above  |
-| 4    | i64     | GGML_TYPE_I64 | both are little-endian int64, 8 bytes each   |
+| code | reading | ggml           | why it is bit-exact                         |
+| ---- | ------- | -------------- | ------------------------------------------- |
+| 0    | bf16    | GGML_TYPE_BF16 | both are bfloat16, 2 bytes per element      |
+| 2    | f16     | GGML_TYPE_F16  | the `suh`/`svh` side tensors, IEEE binary16 |
+| 4    | i64     | GGML_TYPE_I64  | both are little-endian int64, 8 bytes each  |
+
+Code 0 is bf16, not f16 -- the reader's own `inspect` names it `bf16` and the values say so: the first four
+words of `layers.0.attn_hyper_connection.hc_norm.weight` are 0e3e 0abf 023c 633d, which read as bf16 are
+0.1387, -0.5391, 0.00793, 0.0554 -- zero-centred norm weights, as the (1 + w) RMSNorm of this family uses --
+and read as f16 are 1.513, -1.760, 1.000, 1.346, which is the artefact that once made f16 look plausible.
+The byte copy is identical either way; only the type tag was wrong, and a reader that believes it would
+render every one of the 353 code-0 tensors as a different number.
 
 The other five are refused by name, because a decoder for them would be an invention: the container says how
 many bytes each element costs and nothing about the field order inside a block, and for code 16 the scale and
@@ -50,8 +57,9 @@ GGUF_VERSION = 3
 GGUF_UINT32, GGUF_STRING, GGUF_UINT64 = 4, 8, 10
 ALIGN = 32
 GGML_TYPE_F16, GGML_TYPE_I64 = 1, 27                             # ggml.h: I32 = 26, I64 = 27
+GGML_TYPE_BF16 = 30                                              # ggml.h: bfloat16
 
-EXACT = {0: GGML_TYPE_F16, 2: GGML_TYPE_F16, 4: GGML_TYPE_I64}
+EXACT = {0: GGML_TYPE_BF16, 2: GGML_TYPE_F16, 4: GGML_TYPE_I64}
 WIDTH = {0: 2, 2: 2, 4: 8}                                       # bytes per element, per exact code
 
 REFUSALS = {
@@ -282,7 +290,7 @@ def self_test():
         infos, data, data_at = read_gguf(out)
         assert rc == 3, rc                        # the refused code is reported, the exact ones are written
         assert [i[0] for i in infos] == ["a.weight", "b.weight", "c.weight"], infos
-        assert [i[2] for i in infos] == [GGML_TYPE_F16, GGML_TYPE_I64, GGML_TYPE_F16], infos
+        assert [i[2] for i in infos] == [GGML_TYPE_BF16, GGML_TYPE_I64, GGML_TYPE_F16], infos
         assert infos[0][1] == (4, 8), infos[0][1]          # ggml dims are fastest-varying first
         h, rows = H.read_container(path)
         exact_rows = [r for r in rows if r["dtype"] in EXACT]
@@ -298,6 +306,25 @@ def self_test():
         tmp.append(out)
         rc = convert(path, out)
         assert rc == 3 and not os.path.exists(out), (rc, os.path.exists(out))
+
+    def code_0_is_bf16_not_f16():
+        """The tag, and the reason: the real hc_norm words are zero-centred norm weights as bf16, and ~1.5 as f16."""
+        words = bytes.fromhex("0e3e0abf023c633d")            # the first 4 words of hc_norm.weight in v2
+        as_bf16 = [struct.unpack("<f", b"\0\0" + words[2 * i:2 * i + 2])[0] for i in range(4)]
+        as_f16 = [struct.unpack("<e", words[2 * i:2 * i + 2])[0] for i in range(4)]
+        assert [round(v, 4) for v in as_bf16] == [0.1387, -0.5391, 0.0079, 0.0554], as_bf16
+        assert [round(v, 2) for v in as_f16] == [1.51, -1.76, 1.0, 1.35], as_f16
+        path = synth([("layers.0.attn_hyper_connection.hc_norm.weight", 0, (10240,), 20480, 0)])
+        _, rows = H.read_container(path)
+        with open(path, "r+b") as f:
+            f.seek(rows[0]["offset"])
+            f.write(words)
+        out = path + ".gguf"
+        tmp.append(out)
+        assert convert(path, out) == 0
+        infos, data, data_at = read_gguf(out)
+        assert infos[0][2] == GGML_TYPE_BF16, infos[0][2]
+        assert data[data_at + infos[0][3]:data_at + infos[0][3] + 8] == words, "the payload must be copied"
 
     def verify_identity_on_a_local_file():
         path = synth([("a.weight", 0, (16,), 32, 0), ("b.weight", 4, (2,), 16, 0)])
@@ -327,6 +354,7 @@ def self_test():
 
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
+             ("code 0 converts as bf16, whose reading of the same words is the zero-centred one", code_0_is_bf16_not_f16, False),
              ("--verify reports identity for the exact codes", verify_identity_on_a_local_file, False),
              ("--verify reports a difference when the writer mangles a payload", verify_catches_a_mangled_write, False),
              ("a payload that disagrees with its dims stops the conversion", a_payload_that_disagrees_with_its_dims_is_refused, True)]

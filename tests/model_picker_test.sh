@@ -41,12 +41,13 @@ lacks() {
 }
 
 # The list the picker writes at build time, with the three shapes that matter: a card that passed the gate, an
-# untested community card, and an entry whose publisher states no licence at all.
+# untested community card, and an entry whose publisher states no licence at all. Every id is `org/name` and its name
+# is only the last part, which is the point of engine#3868 part 2: the plan holds the id, never the file name.
 cat > "$work/list.tsv" <<'TSV'
 # id	name	bytes	licence	link	gate
-a-big-loom	a-big-loom	21474836480	card mit / weights apache-2.0	https://example.invalid/a-big	gate-pass
-b-small-loom	b-small-loom	1073741824	card mit	-	untested
-c-nolic-loom	c-nolic-loom	52428800	not stated by the publisher	https://example.invalid/c-nolic	gate-pass
+1bit-MONSTER/a-big-loom	a-big-loom	21474836480	card mit / weights apache-2.0	https://example.invalid/a-big	gate-pass
+loom-fun/b-small-loom	b-small-loom	1073741824	card mit	-	untested
+1bit-MONSTER/c-nolic-loom	c-nolic-loom	52428800	not stated by the publisher	https://example.invalid/c-nolic	gate-pass
 TSV
 mkdir -p "$work/models"
 
@@ -57,7 +58,8 @@ m() {   # run the Models screen non-interactively, with this list, this room and
 
 # --- what a person reads -------------------------------------------------------------------------------------------
 out=$(m)
-has "a size reads in GB" "$out" "a-big-loom"
+has "a size reads in GB" "$out" "1bit-MONSTER/a-big-loom"
+has "the row is the registry id, not the file name" "$(printf '%s\n' "$out" | grep '20.0 GB')" "1bit-MONSTER/a-big-loom"
 case $out in *"20.0 GB"*) ok "20 GiB is written 20.0 GB, in the same unit as the plan's MB" ;; *) bad "20 GiB is written 20.0 GB" ;; esac
 case $out in *"50 MB"*) ok "50 MiB is written 50 MB" ;; *) bad "50 MiB is written 50 MB" ;; esac
 has "a licence with both terms is shown" "$out" "card mit / weights apache-2.0"
@@ -71,37 +73,49 @@ has "the Models screen still reports what it listed" "$out" "models-listed"
 avail=4000
 m > /dev/null   # through m() without a selection first: the default must not write
 [ ! -e "$work/plan.txt" ] && ok "the default plan is not written without being chosen" || bad "the default plan is not written without being chosen"
-out=$(ONEBIT_PICK_SELECT="b-small-loom c-nolic-loom" m)
+out=$(ONEBIT_PICK_SELECT="loom-fun/b-small-loom 1bit-MONSTER/c-nolic-loom" m)
 has "a selection that fits says so" "$out" "selection: fits"
 has "the total counts the models and the ones without a passing gate" "$out" "total: 2 model(s), 1074 MB, 1 without a passing gate"
 [ ! -e "$work/plan.txt" ] && ok "reading a selection writes no plan" || bad "reading a selection writes no plan"
 
-out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="b-small-loom c-nolic-loom" m)
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="loom-fun/b-small-loom 1bit-MONSTER/c-nolic-loom" m)
 has "a written plan says where it went" "$out" "wrote: $work/plan.txt"
-check "the plan holds one header and one line per model" "$(cat "$work/plan.txt")" \
-    "# models chosen on this machine: one line per model, name and MB separated by a TAB
-b-small-loom	1024
-c-nolic-loom	50"
+check "the plan holds one header and one line per model, keyed by registry id" "$(cat "$work/plan.txt")" \
+    "# models chosen on this machine: one line per model, registry id and MB separated by a TAB
+loom-fun/b-small-loom	1024
+1bit-MONSTER/c-nolic-loom	50"
 rm -f "$work/plan.txt"
 
 # --- a selection that does not fit ---------------------------------------------------------------------------------
 avail=2000
-out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="a-big-loom" m)
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="1bit-MONSTER/a-big-loom" m)
 has "a selection bigger than the room says so" "$out" "selection: does not fit"
 has "and says by how much" "$out" "does not fit: short by 18992 MB"
 [ ! -e "$work/plan.txt" ] && ok "a refused selection writes nothing" || bad "a refused selection writes nothing"
 
 avail=4000
-out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="a-big-loom nope-not-a-model" m)
-has "an unknown name is named as unknown" "$out" "nope-not-a-model  (not in this release's model list)"
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="1bit-MONSTER/a-big-loom nope-not-a-model" m)
+has "an unknown id is named as unknown" "$out" "nope-not-a-model  (not in this release's model list)"
 has "and is not counted as a model" "$out" "total: 1 model(s), 20480 MB, 0 without a passing gate"
 has "nor written into a plan" "$out" "selection: does not fit"
-[ ! -e "$work/plan.txt" ] && ok "an unknown name writes nothing" || bad "an unknown name writes nothing"
+[ ! -e "$work/plan.txt" ] && ok "an unknown id writes nothing" || bad "an unknown id writes nothing"
+
+# a name is not an identity (engine#3868 part 2): `b-small-loom` is a name in the list above, and choosing by it must
+# install nothing rather than whichever entry happens to carry that name. It is named as unknown, counted as no model,
+# and the plan it leaves behind holds the header only - which the build then refuses (see models_plan_check below).
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="b-small-loom" m)
+has "a file name is not an id: the row it is not" "$out" "b-small-loom  (not in this release's model list)"
+has "and it is counted as no model at all" "$out" "total: 0 model(s), 0 MB"
+check "the plan a name alone writes holds no model" "$(grep -vc '^#' "$work/plan.txt")" "0"
+check "which models_plan_check refuses" \
+    "$(. "$here/../os/v3/puppy/models-plan-check.sh"; models_plan_check "$work/plan.txt" "$work/models" 8192 2>&1)" \
+    "the model plan names no model"
+rm -f "$work/plan.txt"
 
 # --- the default plan: gated entries only, and only what fits ------------------------------------------------------
 avail=4000
 out=$(m)
-has "the default names the gated entries that fit" "$out" "default (gated entries that fit): c-nolic-loom"
+has "the default names the gated entries that fit" "$out" "default (gated entries that fit): 1bit-MONSTER/c-nolic-loom"
 case $out in *"default (gated entries that fit)"*b-small-loom*) bad "an untested card is not a default" ;; *) ok "an untested card is not a default" ;; esac
 avail=100
 out=$(m)
@@ -120,33 +134,35 @@ has "and the screen still ends where it began" "$out" "models-listed"
 staged=$work/staged; mkdir -p "$staged/b-small-loom" "$staged/c-nolic-loom"
 : > "$staged/plain.gguf"
 plan=$work/plan2.txt
-printf 'b-small-loom\t1024\nc-nolic-loom\t50\n' > "$plan"
-check "a plan the build can honour is accepted" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "2 model(s), 1074 MB of 8192 MB"
-printf 'b-small-loom\t1024\nplain\t7\n' > "$plan"
-check "a .gguf model is matched by its name" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "2 model(s), 1031 MB of 8192 MB"
-printf 'b-small-loom\t1024\na-big-loom\t20480\n' > "$plan"
-check "a plan naming a model the build did not stage is refused by name" \
+printf 'loom-fun/b-small-loom\t1024\n1bit-MONSTER/c-nolic-loom\t50\n' > "$plan"
+check "a plan keyed by registry id is accepted against a tree staged by name" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "2 model(s), 1074 MB of 8192 MB"
+printf 'loom-fun/b-small-loom\t1024\n1bit-NOBODY/plain\t7\n' > "$plan"
+check "an id is matched by its last component, a .gguf included" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "2 model(s), 1031 MB of 8192 MB"
+printf '1bit-MONSTER/a-big-loom\t1024\nloom-fun/b-small-loom\t1024\n' > "$plan"
+check "a plan naming a model the build did not stage is refused by id" \
     "$(models_plan_check "$plan" "$staged" 8192 2>&1)" \
-    "the model plan names a-big-loom, which MODELS did not carry"
-printf 'b-small-loom\t4096\nc-nolic-loom\t8192\n' > "$plan"
+    "the model plan names 1bit-MONSTER/a-big-loom, which MODELS did not carry"
+printf 'loom-fun/b-small-loom\t4096\n1bit-MONSTER/c-nolic-loom\t8192\n' > "$plan"
 check "a plan bigger than the partition is refused by bytes" \
     "$(models_plan_check "$plan" "$staged" 8192 2>&1)" \
     "the model plan needs 12288 MB and the data partition is 8192 MB (short by 4096 MB; raise data-mb)"
-printf 'b-small-loom\t4097\nc-nolic-loom\t4096\n' > "$plan"
+printf 'loom-fun/b-small-loom\t4097\n1bit-MONSTER/c-nolic-loom\t4096\n' > "$plan"
 case $(models_plan_check "$plan" "$staged" 8192 2>&1) in
     *"short by 1 MB"*) ok "a plan that overflows the partition names the shortfall" ;;
     *) bad "a plan that overflows the partition names the shortfall" ;;
 esac
-printf 'b-small-loom\t1024\n' > "$plan"
+printf 'loom-fun/b-small-loom\t1024\n' > "$plan"
 [ "$(models_plan_check "$plan" "$staged" 8192 2>&1)" = "1 model(s), 1024 MB of 8192 MB" ] && ok "the boundary (exactly the partition) is accepted" || bad "the boundary (exactly the partition) is accepted"
 printf '# header only\n' > "$plan"
 check "a plan naming no model is refused" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "the model plan names no model"
-printf 'b-small-loom\t\n' > "$plan"
-check "a plan line with no MB is refused" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "the model plan's line for b-small-loom carries no MB"
+printf 'loom-fun/b-small-loom\t\n' > "$plan"
+check "a plan line with no MB is refused" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "the model plan's line for loom-fun/b-small-loom carries no MB"
 rm -f "$plan"
 check "a missing plan is refused" "$(models_plan_check "$plan" "$staged" 8192 2>&1)" "MODELS_PLAN=$plan is missing or empty"
-# and the one this test's picker wrote a moment ago is one the build accepts
-printf 'b-small-loom\t1024\nc-nolic-loom\t50\n' > "$work/plan.txt"
+# and the plan the picker itself writes, id-keyed, is one the build accepts
+avail=4000
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="loom-fun/b-small-loom 1bit-MONSTER/c-nolic-loom" m)
+has "the picker wrote its plan" "$out" "wrote: $work/plan.txt"
 check "the plan the picker writes is one the build accepts" "$(models_plan_check "$work/plan.txt" "$staged" 8192 2>&1)" "2 model(s), 1074 MB of 8192 MB"
 
 if [ "$fails" = 0 ]; then echo "model_picker_test: ok"; exit 0; fi

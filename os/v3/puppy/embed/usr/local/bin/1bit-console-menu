@@ -208,6 +208,12 @@ models_line() {
 #
 # Nothing here invents a licence. A row whose publisher stated none says "licence not stated by the publisher",
 # which is the registry's own sentence; a card that has not passed the gate says UNTESTED and is not a default.
+#
+# engine#3868 part 2: the list's first column is the REGISTRY ID (`1bit-MONSTER/Flint-v1.1-GGUF-loom`), and that id
+# is what this screen lists, what the plan holds and what `1bit-model-get` fetches. A name is not an identity: 146 of
+# the registry's entries share a name with another entry, so a plan keyed by filename could install the wrong model.
+# `/usr/share/1bit/models.json` is keyed by exactly these ids, and the fetch resolves an id through it to the files
+# that model is made of and the sha256 each must have.
 PICKER=${ONEBIT_MODEL_PICKER:-/usr/share/1bit/model-picker.tsv}
 MODELS_DIR=${ONEBIT_MODELS_DIR:-/data/models}
 MODEL_PLAN=${ONEBIT_MODEL_PLAN:-/data/1bit/model-plan.txt}
@@ -217,11 +223,11 @@ MODEL_PLAN=${ONEBIT_MODEL_PLAN:-/data/1bit/model-plan.txt}
 MODEL_GET=${ONEBIT_MODEL_GET:-/usr/local/bin/1bit-model-get}
 PICK_RESERVE_MB=${ONEBIT_PICK_RESERVE_MB:-512}
 
-pick_catalogue() {   # name<TAB>bytes<TAB>licence<TAB>gate<TAB>link, in registry order (id order)
+pick_catalogue() {   # id<TAB>name<TAB>bytes<TAB>licence<TAB>gate, in registry order (id order)
     [ -r "$PICKER" ] || return 1
-    awk -F'\t' '!/^#/ && NF >= 6 { print $2 "\t" $3 "\t" $4 "\t" $6 "\t" $5 }' "$PICKER"
+    awk -F'\t' '!/^#/ && NF >= 6 { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $6 }' "$PICKER"
 }
-pick_row() {   # pick_row <name> -> the catalogue line for it, empty when the snapshot does not carry it
+pick_row() {   # pick_row <id> -> the catalogue line for it, empty when the snapshot does not carry it
     pick_catalogue | awk -F'\t' -v n="$1" '$1 == n { print; exit }'
 }
 pick_size() {   # pick_size <bytes>: what a person compares, in the unit that fits on the row
@@ -236,14 +242,14 @@ pick_avail_mb() {   # free MB on this machine's data partition; ONEBIT_PICK_AVAI
     if [ -n "${ONEBIT_PICK_AVAIL_MB:-}" ]; then printf '%s\n' "$ONEBIT_PICK_AVAIL_MB"; return 0; fi
     df -m "${MODELS_DIR%/models}" 2> /dev/null | awk 'NR == 2 { print $4; exit }'
 }
-pick_label() {   # pick_label <name>: one line for a screen, from the row (never a second source for any field)
+pick_label() {   # pick_label <id>: one line for a screen, from the row (never a second source for any field)
     _r=$(pick_row "$1") || return 1
     [ -n "$_r" ] || return 1
-    _b=$(printf '%s\n' "$_r" | cut -f2); _l=$(printf '%s\n' "$_r" | cut -f3); _g=$(printf '%s\n' "$_r" | cut -f4)
+    _b=$(printf '%s\n' "$_r" | cut -f3); _l=$(printf '%s\n' "$_r" | cut -f4); _g=$(printf '%s\n' "$_r" | cut -f5)
     [ "$_g" = gate-pass ] || _g=$(printf '%s' "$_g" | tr 'a-z-' 'A-Z_ ')
     printf '%s\t%s\t%s\t%s\n' "$1" "$(pick_size "$_b")" "$_l" "$_g"
 }
-pick_verdict() {   # pick_verdict <name...>: the rows, the total, the room, and whether it fits (0) or not (1)
+pick_verdict() {   # pick_verdict <id...>: the rows, the total, the room, and whether it fits (0) or not (1)
     _want_mb=0; _rows=""; _untested=0; _known=0
     for _n in "$@"; do
         _l=$(pick_label "$_n") || {
@@ -253,9 +259,9 @@ $_n  (not in this release's model list)"
         _rows="$_rows
 $(printf '%s' "$_l" | tr '\t' '|')"
         _known=$((_known + 1))
-        _mb=$(pick_row "$_n" | cut -f2 | awk '{ printf "%d", ($1 + 1048575) / 1048576; exit }')
+        _mb=$(pick_row "$_n" | cut -f3 | awk '{ printf "%d", ($1 + 1048575) / 1048576; exit }')
         _want_mb=$((_want_mb + _mb))
-        case $(pick_row "$_n" | cut -f4) in gate-pass|gate) ;; *) _untested=$((_untested + 1)) ;; esac
+        case $(pick_row "$_n" | cut -f5) in gate-pass|gate) ;; *) _untested=$((_untested + 1)) ;; esac
     done
     _avail=$(pick_avail_mb); _avail=${_avail:-0}
     _room=$((_avail - PICK_RESERVE_MB)); [ "$_room" -lt 0 ] && _room=0
@@ -272,17 +278,17 @@ $(printf '%s' "$_l" | tr '\t' '|')"
 pick_default() {   # the gated entries that fit, in registry order - what Enter gets (issue #3868)
     _room=$(( $(pick_avail_mb) - PICK_RESERVE_MB )); [ "$_room" -lt 0 ] && _room=0
     _sel=""; _mb=0
-    pick_catalogue | awk -F'\t' '$4 == "gate-pass" { print $1 "\t" $2 }' | while read -r _n _b; do
+    pick_catalogue | awk -F'\t' '$5 == "gate-pass" { print $1 "\t" $3 }' | while read -r _n _b; do
         _m=$(( (_b + 1048575) / 1048576 ))
         [ $((_mb + _m)) -le "$_room" ] || continue
         _mb=$((_mb + _m)); printf '%s\n' "$_n"
     done
 }
-pick_write() {   # pick_write <name...>: the plan, and only once it fits (a plan that cannot fit is not a plan)
+pick_write() {   # pick_write <id...>: the plan, and only once it fits (a plan that cannot fit is not a plan)
     if ! pick_verdict "$@" > /dev/null 2>&1; then return 1; fi
     mkdir -p "$(dirname "$MODEL_PLAN")" || return 1
-    { say "# models chosen on this machine: one line per model, name and MB separated by a TAB"; for _n in "$@"; do
-        pick_row "$_n" | awk -F'\t' -v n="$_n" '{ printf "%s\t%d\n", n, ($2 + 1048575) / 1048576 }'
+    { say "# models chosen on this machine: one line per model, registry id and MB separated by a TAB"; for _n in "$@"; do
+        pick_row "$_n" | awk -F'\t' -v n="$_n" '{ printf "%s\t%d\n", n, ($3 + 1048575) / 1048576 }'
       done; } > "$MODEL_PLAN" || return 1
     say "plan: $(wc -l < "$MODEL_PLAN" | awk '{print $1}') line(s) (one header) -> $MODEL_PLAN"
 }
@@ -591,8 +597,8 @@ This lives until reboot unless the save layer keeps it."
 # size, the licence and the gate's verdict in front of the person choosing. The four verbs are the release CLI's own,
 # with the appliance's key when it has one, so the menu cannot drift from what `lemonade` does from a shell.
 pick_list_text() {   # the catalogue as a person reads it; the read half that --run 4 and the text fallback share
-    pick_catalogue | while IFS=$(printf '\t') read -r _n _b _l _g _link; do
-        printf '  %-44s %8s  %-46s %s\n' "$_n" "$(pick_size "$_b")" "$_l" "$_g"
+    pick_catalogue | while IFS=$(printf '\t') read -r _i _n _b _l _g; do
+        printf '  %-44s %8s  %-46s %s\n' "$_i" "$(pick_size "$_b")" "$_l" "$_g"
     done
 }
 pick_choose() {   # the checklist, and the plan it writes; returns 0 when a plan was written
@@ -601,29 +607,30 @@ pick_choose() {   # the checklist, and the plan it writes; returns 0 when a plan
         return 1
     fi
     _pairs=$(mktemp) || return 1
-    pick_catalogue | while IFS=$(printf '\t') read -r _n _b _l _g _link; do
+    pick_catalogue | while IFS=$(printf '\t') read -r _i _n _b _l _g; do
         # dialog's --file wants tag, quoted item, status; a gated card is offered ON, an untested one OFF (issue #3868:
-        # untested community cards are opt-in, never a default)
+        # untested community cards are opt-in, never a default). The tag is the registry id - the name is what the
+        # person reads, the id is what gets written and fetched.
         case $_g in gate-pass|gate) _on=on ;; *) _on=off ;; esac
-        printf '%s "%s %s %s" %s\n' "$_n" "$(pick_size "$_b")" "$_l" "$_g" "$_on" >> "$_pairs"
+        printf '%s "%s %s %s" %s\n' "$_i" "$_n $(pick_size "$_b")" "$_l" "$_g" "$_on" >> "$_pairs"
     done
     _hint="choose what goes on this machine. size, licence, gate. free: $(pick_avail_mb) MB, reserving ${PICK_RESERVE_MB} MB"
     if dialog_ok; then
         _sel=$(ui --title " Models " --checklist "$_hint" 24 78 14 --file "$_pairs") || _sel=""
         _sel=$(printf '%s' "$_sel" | tr -d '"')
     else
-        # no dialog: the same list, and names typed on one line (the console never goes dead, and it never grows a
+        # no dialog: the same list, and ids typed on one line (the console never goes dead, and it never grows a
         # second opinion about what is on the machine)
         pick_list_text >&2
         printf '%s\n' "$_hint" >&2
-        printf 'names (space separated): ' >&2
+        printf 'ids (space separated): ' >&2
         read -r _sel || _sel=""
     fi
     rm -f "$_pairs"
     [ -n "$_sel" ] || { say_text "Models" "nothing chosen, nothing written"; return 1; }
     _untested=""
     for _n in $_sel; do
-        case $(pick_row "$_n" | cut -f4) in gate-pass|gate) ;; *) _untested="$_untested $_n" ;; esac
+        case $(pick_row "$_n" | cut -f5) in gate-pass|gate) ;; *) _untested="$_untested $_n" ;; esac
     done
     if [ -n "$_untested" ]; then
         yesno "$(printf '%s\n' "$_untested" | wc -w | awk '{print $1}') chosen entries have not passed the gate (UNTESTED):$_untested. Include them anyway?" || return 1
@@ -641,8 +648,8 @@ pick_fetch() {   # pick_fetch: install what the plan holds, each file checked. R
         say_text "Models" "no plan at $MODEL_PLAN - choose models first (Choose models)"
         return 1
     fi
-    _names=$(awk -F'\t' '!/^#/ && NF { print $1 }' "$MODEL_PLAN")
-    if [ -z "$_names" ]; then
+    _ids=$(awk -F'\t' '!/^#/ && NF { print $1 }' "$MODEL_PLAN")
+    if [ -z "$_ids" ]; then
         say_text "Models" "the plan holds no model: $MODEL_PLAN"
         return 1
     fi
@@ -650,10 +657,10 @@ pick_fetch() {   # pick_fetch: install what the plan holds, each file checked. R
         say_text "Models" "this release carries no $MODEL_GET, so nothing can be fetched"
         return 1
     fi
-    # shellcheck disable=SC2086  # the names ARE words: one argument per model, as the plan wrote them
-    ( ui --title " Models " --infobox "fetching $(printf '%s\n' $_names | wc -l | tr -d ' ') model(s) - every file is \
+    # shellcheck disable=SC2086  # the ids ARE words: one argument per model, as the plan wrote them
+    ( ui --title " Models " --infobox "fetching $(printf '%s\n' $_ids | wc -l | tr -d ' ') model(s) - every file is \
 checked before it is installed" 7 70
-      timeout 14400 "$MODEL_GET" $_names > /tmp/1bit-model-get.log 2>&1 )
+      timeout 14400 "$MODEL_GET" $_ids > /tmp/1bit-model-get.log 2>&1 )
     _rc=$?
     say_text "Models" "$(tail -12 /tmp/1bit-model-get.log 2>/dev/null)
 $([ "$_rc" = 0 ] && echo "installed: every file verified" || echo "not installed: see above (a refused file is named)")"

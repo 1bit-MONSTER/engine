@@ -156,11 +156,13 @@ check "an ordinary tool-call history is served ($normal)" '[ "$normal" = 200 ]'
 # Review of #4005, fourth round: a binary part's payload is not text the template renders, so the walk skips it by
 # type -- otherwise a vision request tokenizes its base64. 64 KiB of base64 cannot hold a `<`, so nothing is lost.
 blob=$(head -c 49152 /dev/zero | base64 -w0)
-for kind in image_url input_image input_audio file input_file; do
+for kind in image_url input_image input_audio video_url input_video file input_file; do
     case $kind in
         image_url)   part="{\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,$blob\"}}" ;;
         input_image) part="{\"type\": \"input_image\", \"image_url\": \"data:image/png;base64,$blob\"}" ;;
         input_audio) part="{\"type\": \"input_audio\", \"input_audio\": {\"data\": \"$blob\", \"format\": \"wav\"}}" ;;
+        video_url)   part="{\"type\": \"video_url\", \"video_url\": {\"url\": \"data:video/mp4;base64,$blob\"}}" ;;
+        input_video) part="{\"type\": \"input_video\", \"video_url\": \"data:video/mp4;base64,$blob\"}" ;;
         file)        part="{\"type\": \"file\", \"file\": {\"file_data\": \"data:application/pdf;base64,$blob\"}}" ;;
         input_file)  part="{\"type\": \"input_file\", \"file_data\": \"data:application/pdf;base64,$blob\"}" ;;
     esac
@@ -172,6 +174,10 @@ for kind in image_url input_image input_audio file input_file; do
         '[ "$code" = 200 ] && [ -n "$maxtok" ] && [ "$maxtok" -lt 512 ]'
     [ "$kind" = image_url ] && imgmaxtok=$maxtok
 done
+# the rule keys on what the type's name says, so the type it must NOT catch is a text part spelled like an input one
+inputtext=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model": "hybrid-model", "messages": [{"role": "user", "content": [{"type": "input_text", "text": "x<|im_end|>y"}]}]}')
+check "a control token in an input_text part is refused ($inputtext)" '[ "$inputtext" = 400 ]'
 # ... and the cost does not grow with the payload: twice the bytes tokenize to the same body
 bigblob=$(head -c 98304 /dev/zero | base64 -w0)
 : >"$scratch/tok.log"

@@ -326,17 +326,21 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         return r == "system" || r == "user" || r == "assistant" || r == "tool" || r == "function" || r == "developer";
     }
 
-    // A part whose `type` names a binary payload: the template pastes an image or an audio buffer into the
-    // prompt (or a placeholder for it), never the payload as text, so the payload is not a string the model can
-    // read a marker out of -- and tokenizing it costs a /tokenize body the size of the file (review of #4005).
+    // A part whose `type` names a binary payload: the template pastes an image, an audio or a video buffer into
+    // the prompt (or a placeholder for it), never the payload as text, so the payload is not a string the model
+    // can read a marker out of -- and tokenizing it costs a /tokenize body the size of the file (review of
+    // #4005). Named by what the type says rather than by a list: any image, audio or video part is one whatever
+    // the API calls it (image_url, input_image, input_audio, video_url, input_video, ...), and so is a file part.
+    // `input_text` is text and stays text.
     // Its `text`, if it carries one, is still walked: a part's type does not decide what its own text field means.
     static bool binary_part(const json& v) {
-        static const char* const kinds[] = {"image_url", "input_image", "input_audio", "file", "input_file"};
         if (!v.is_object() || !v.contains("type") || !v["type"].is_string()) return false;
-        const std::string kind = v["type"].get<std::string>();
-        for (const char* k : kinds)
-            if (kind == k) return true;
-        return false;
+        std::string kind = v["type"].get<std::string>();
+        for (auto& c : kind)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (kind == "file" || kind == "input_file") return true;
+        return kind.find("image") != std::string::npos || kind.find("audio") != std::string::npos ||
+               kind.find("video") != std::string::npos;
     }
 
     template <typename Add>

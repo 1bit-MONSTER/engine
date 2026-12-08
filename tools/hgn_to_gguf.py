@@ -51,18 +51,30 @@ longer row: it decodes real data to NaN, because the second group's scale is not
 Sizes cannot tell the two readings apart, which is why the size model alone was never the answer.
 
 `NOTICE` credits the format's author for this description.  What is still not described is i4r's rotated basis
-and ht's rotation, so those two stay refused by name; q4c, q8g64 and q6g64 are fully specified.
+and ht's rotation, so those two stay refused by name; q4c, q8g64 and q6g64 are fully specified and decode to
+bf16 (`GGML_TYPE_BF16`), which is the store the format's own kernels write -- so the decoded values are the
+ones the model's GPU would hold, not a re-quantisation.
 
-So `--convert` writes a GGUF containing only the exact tensors and exits 3 with the byte count it refused.
-`--allow-partial` writes that GGUF anyway and still exits 3: the result is a correct record of 0.3% (measured:
-0.3063%) of a 66.7 GB container, not a model, and it does not load -- which is the point of reporting rather
-than guessing.  `--audit` is the report on the other 99.7%: per dtype, the geometry it fits, and every
-payload that disagrees with it.  It needs only the header and the tensor table, so a head-only copy of the
-container answers it too.
+The decoders are checked against the format's golden vectors: the expected f32 words of a real group of
+`layers.0.mlp.shared_expert_gate.weight` (q4c), `mtp.layers.0.attn_hyper_connection.block_inject_weight` (q8g64)
+and `layers.0.attn_hyper_connection.block_inject_weight` (q6g64) sit in `--self-test` as bit patterns, and
+`--decode-check FILE` prints the sum and sha256 of a whole decoded tensor for the whole-tensor vectors.
 
-    hgn_to_gguf.py FILE|URL --convert OUT.gguf [--range] [--allow-partial]
+`--convert` therefore writes every tensor whose values it can reproduce: codes 0, 2 and 4 byte for byte, and
+codes 5, 7 and 24 decoded to bf16.  Measured on qwen38-flash-next-v2.hgn that is 3.93% of the payload
+(0.3063% bit-exact, 3.6215% decoded); the other 96.07% is ht and i4r, and a container missing those is not a
+model.  So `--convert` writes the part it can and exits 3 with the byte count it refused; `--allow-partial`
+writes that partial GGUF anyway and still exits 3 -- a correct record of 3.93%, which will not load.  The
+point is to report the missing 96% by name, not to guess it.
+
+`--audit` is the same split per dtype: the geometry each code fits, whether any payload disagrees with it, and
+how many bytes are exact, decodable and refused.  It needs only the header and the tensor table, so a
+head-only copy of the container answers it too.
+
+    hgn_to_gguf.py FILE|URL --convert=OUT.gguf [--range] [--allow-partial]
     hgn_to_gguf.py FILE|URL --verify [--range]     # compare the real bytes with what --convert writes
     hgn_to_gguf.py FILE|URL --audit [--range]      # every payload against the dtype geometry
+    hgn_to_gguf.py FILE|URL --decode-check [--name=PATTERN]   # sum and sha256 of a decoded tensor
     hgn_to_gguf.py --self-test
 """
 import os
@@ -78,7 +90,7 @@ GGUF_VERSION = 3
 GGUF_UINT32, GGUF_STRING, GGUF_UINT64 = 4, 8, 10
 ALIGN = 32
 GGML_TYPE_F16, GGML_TYPE_I64 = 1, 27                             # ggml.h: I32 = 26, I64 = 27
-GGML_TYPE_BF16 = 30                                              # ggml.h: bfloat16
+GGML_TYPE_BF16 = 30                                              # ggml.h: the decoded codes land here
 
 EXACT = {0: GGML_TYPE_BF16, 2: GGML_TYPE_F16, 4: GGML_TYPE_I64}
 WIDTH = {0: 2, 2: 2, 4: 8}                                       # bytes per element, per exact code
@@ -112,16 +124,13 @@ LAYOUTS = {
 }
 
 REFUSALS = {
-    5: "q4c: the codebook, the code plane and the f16 scale per 32 elements are pinned, but this tool has no "
-       "decoder for the code plane yet",
-    7: "q8g64: the row layout is pinned (codes then (d, m) pairs), but this tool has no decoder yet",
     16: "ht: the payload is 4-bit codes; the .suh/.svh scales and the Hadamard rotation on top are not "
         "described, so its values cannot be recovered from the file",
-    23: "i4r (93% of the container): the planes are pinned, but the values live in a rotated basis -- "
-        "(q - 8) * s has the same spread as the same weight stored as q4c and no correlation with it -- and "
-        "the rotation is not described, so a decode would be an invention",
-    24: "q6g64: the row layout is pinned (nibbles, 2-bit crumbs, then (d, m) pairs), but this tool has no "
-        "decoder yet",
+    23: "i4r (93% of the container): the planes are pinned, but the values live in a rotated basis and the "
+        "rotation is not described, so a decode would be an invention",
+    11: "q8s32: 8-bit in an arrangement this tool has not seen: halogen's checkpoints use 1056 B per 128 (8.25 "
+        "B/element) and its GGUF repack uses the row-planar Q8_0 layout (1.0625 B/element), which converts; "
+        "a payload that is neither is a third arrangement",
 }
 
 
@@ -145,10 +154,121 @@ def payload_bytes(code, dims):
     return size(rows, row)
 
 
-def ggml_type(code):
-    if code not in EXACT:
-        raise H.BadContainer(f"dtype {code}: no bit-exact ggml twin ({REFUSALS.get(code, 'unknown code')})")
-    return EXACT[code]
+DECODES = {5, 7, 24}                        # the codes whose decode is written here
+
+
+def _numpy():
+    try:
+        import numpy
+    except ImportError:
+        raise H.BadContainer("decoding a quantised payload needs numpy: the fields come apart elementwise, "
+                             "and a pure-Python loop over 14.7e9 elements is not a decoder")
+    return numpy
+
+
+def _rows_k(dims):
+    rows = 1
+    for d in dims[:-1]:
+        rows *= d
+    return rows, dims[-1]
+
+
+def _bf16(values):
+    """f32 -> bf16 (ggml type 30), round to nearest even on the high half: the store the format's kernels use."""
+    np = _numpy()
+    u = np.ascontiguousarray(values, dtype=np.float32).view(np.uint32).astype(np.uint64)
+    u = (u + 0x7FFF + ((u >> 16) & 1)) >> 16
+    return u.astype("<u2").tobytes()
+
+
+def _q4c(rows, k, payload):
+    """64-byte f32 codebook, a 4-bit code plane (row stride k/2, 64-aligned), then one f16 per 32 elements."""
+    np = _numpy()
+    cb = np.frombuffer(payload, "<f4", count=16)
+    codes = np.frombuffer(payload, np.uint8, count=rows * k // 2, offset=64).reshape(rows, k // 2)
+    q = np.empty((rows, k), np.uint8)
+    q[:, 0::2] = codes & 0x0F
+    q[:, 1::2] = codes >> 4
+    stride = _pad(k // 16, 16)                       # bytes per row: k/32 f16, padded to 16 B
+    at = 64 + _pad(rows * k // 2, 64)
+    d = np.frombuffer(payload, "<f2", count=rows * stride // 2, offset=at)
+    d = d.reshape(rows, stride // 2)[:, :k // 32]
+    return cb[q] * np.repeat(d.astype(np.float32), 32, axis=1)
+
+
+def _q8g64(rows, k, payload):
+    """Per row k unsigned 8-bit codes, then k/64 (d, m) f16 pairs: w = q*d + m, one multiply-add."""
+    np = _numpy()
+    stride = k + k // 16
+    base = np.frombuffer(payload, np.uint8, count=rows * stride).reshape(rows, stride)
+    q = base[:, :k].astype(np.float64)
+    dm = np.ascontiguousarray(base[:, k:]).view("<f2").astype(np.float64).reshape(rows, k // 64, 2)
+    w = q.reshape(rows, k // 64, 64) * dm[:, :, 0:1] + dm[:, :, 1:2]
+    return w.astype(np.float32).reshape(rows, k)
+
+
+def _q6g64(rows, k, payload):
+    """Per row k/2 low-nibble bytes, k/4 high-2-bit bytes, then k/64 (d, m) f16 pairs; q = lo | hi << 4."""
+    np = _numpy()
+    stride = _pad(k * 13 // 16, 16)
+    base = np.frombuffer(payload, np.uint8, count=rows * stride).reshape(rows, stride)
+    lo, hi = base[:, :k // 2], base[:, k // 2:3 * k // 4]
+    q = np.empty((rows, k), np.uint8)
+    q[:, 0::2] = lo & 0x0F
+    q[:, 1::2] = lo >> 4
+    for i in range(4):
+        q[:, i::4] |= ((hi >> (2 * i)) & 0x03) << 4
+    wide = base[:, 3 * k // 4:3 * k // 4 + k // 16]   # k/32 f16 per row; rows are stride apart, not packed
+    dm = np.ascontiguousarray(wide).view("<f2").astype(np.float64).reshape(rows, k // 64, 2)
+    w = q.astype(np.float64).reshape(rows, k // 64, 64) * dm[:, :, 0:1] + dm[:, :, 1:2]
+    return w.astype(np.float32).reshape(rows, k)
+
+
+DECODER = {5: _q4c, 7: _q8g64, 24: _q6g64}
+
+
+def decode_values(row, payload):
+    """One payload as f32, element for element, row-major -- the tensor's values, not its bits.
+
+    Each code is decoded the way the format's own kernel does it: q4c multiplies the f32 codebook level by the
+    f16 scale in f32; q8g64 and q6g64 evaluate `q*d + m` (the product and sum are exact in f64, so the result
+    equals the fused one).  A row whose qparam names the other form of the same code is refused rather than
+    decoded with the wrong layout.
+    """
+    code = row["dtype"]
+    if code not in DECODER:
+        raise H.BadContainer(f"{row['name']}: dtype {code} has no decoder here "
+                             f"({REFUSALS.get(code, 'unknown code')})")
+    want = {5: 2, 7: 0, 24: 64}[code]
+    if row["codec_param"] != want:
+        raise H.BadContainer(f"{row['name']}: dtype {code} with qparam {row['codec_param']}; the layout "
+                             f"decoded here is the qparam {want} one")
+    rows, k = _rows_k(row["dims"])
+    if len(payload) != payload_bytes(code, row["dims"]):
+        raise H.BadContainer(f"{row['name']}: {len(payload)} bytes of payload for a {row['bytes']}-byte tensor")
+    return DECODER[code](rows, k, payload)
+
+
+def decode_bytes(row, payload):
+    """One payload as bf16 LE, what `--convert` writes for a code that has to be decoded."""
+    return _bf16(decode_values(row, payload))
+
+
+def tensor_type(row):
+    """The ggml type the GGUF declares: the bit-exact twin where ggml has one, bf16 where the payload has to be
+    decoded (the store the format's own kernels write), and a refusal otherwise."""
+    if row["dtype"] in DECODES:
+        return GGML_TYPE_BF16
+    if row["dtype"] not in EXACT:
+        raise H.BadContainer(f"dtype {row['dtype']}: no bit-exact ggml twin and no decoder "
+                             f"({REFUSALS.get(row['dtype'], 'unknown code')})")
+    return EXACT[row["dtype"]]
+
+
+def tensor_bytes(row):
+    """The bytes the GGUF will hold for this row: the payload itself for an exact code, two per element for a
+    decoded one."""
+    return row["elements"] * 2 if row["dtype"] in DECODES else row["bytes"]
 
 
 def _s(text):
@@ -157,7 +277,8 @@ def _s(text):
 
 
 def write_gguf(out, header, rows, payload):
-    """`payload(row)` returns exactly `row['bytes']` of tensor data; GGUF v3, one data section, 32 B aligned."""
+    """`payload(row)` returns exactly `tensor_bytes(row)` of tensor data; GGUF v3, one data section, 32 B
+    aligned."""
     names = [r for r in rows]
     kv = [("general.architecture", "hgn"), ("general.name", header["tag"]),
           ("hgn.container.version", header["version"])]
@@ -173,16 +294,16 @@ def write_gguf(out, header, rows, payload):
         ne = list(reversed(row["dims"])) if len(row["dims"]) > 1 else list(row["dims"])
         infos += _s(row["name"]) + struct.pack("<I", len(ne))
         infos += b"".join(struct.pack("<Q", d) for d in ne)
-        infos += struct.pack("<I", ggml_type(row["dtype"])) + struct.pack("<Q", cursor)
+        infos += struct.pack("<I", tensor_type(row)) + struct.pack("<Q", cursor)
         offsets.append((cursor, row))
-        cursor += (row["bytes"] + ALIGN - 1) // ALIGN * ALIGN
+        cursor += (tensor_bytes(row) + ALIGN - 1) // ALIGN * ALIGN
 
     head = GGUF_MAGIC + struct.pack("<IQQ", GGUF_VERSION, len(names), len(kv)) + metas + infos
     head += bytes((-len(head)) % ALIGN)
     out.write(head)
     for offset, row in offsets:
         out.write(payload(row))
-        out.write(bytes((-row["bytes"]) % ALIGN))
+        out.write(bytes((-tensor_bytes(row)) % ALIGN))
     return len(names)
 
 
@@ -198,28 +319,33 @@ def _check_width(row):
 
 def convert(source, out_path, use_range=False, allow_partial=False):
     header, rows = _container(source, use_range)
-    exact = [r for r in rows if r["dtype"] in EXACT]
-    for row in exact:
-        _check_width(row)
-    refused = [r for r in rows if r["dtype"] not in EXACT]
+    written = [r for r in rows if r["dtype"] in EXACT or r["dtype"] in DECODES]
+    for row in written:
+        _check_width(row)                       # the container's payload must be the size its dims say
+    refused = [r for r in rows if r["dtype"] not in EXACT and r["dtype"] not in DECODES]
     refused_bytes = sum(r["bytes"] for r in refused)
     for code in sorted({r["dtype"] for r in refused}):
         group = [r for r in refused if r["dtype"] == code]
         print(f"refused dtype {code}: {len(group)} tensors, {sum(r['bytes'] for r in group)} bytes -- "
               f"{REFUSALS.get(code, 'unknown code')}", file=sys.stderr)
-    print(f"exact: {len(exact)} tensors, {sum(r['bytes'] for r in exact)} bytes; "
+    exact = [r for r in written if r["dtype"] in EXACT]
+    decoded = [r for r in written if r["dtype"] in DECODES]
+    print(f"bit-exact: {len(exact)} tensors, {sum(r['bytes'] for r in exact)} bytes; "
+          f"decoded to bf16: {len(decoded)} tensors, {sum(r['bytes'] for r in decoded)} bytes in, "
+          f"{sum(r['elements'] * 2 for r in decoded)} out; "
           f"refused: {len(refused)} tensors, {refused_bytes} bytes", file=sys.stderr)
     if refused and not allow_partial:
         print(f"hgn_to_gguf: refusing to write a GGUF missing {refused_bytes} bytes; "
-              f"--allow-partial writes the exact tensors only", file=sys.stderr)
+              f"--allow-partial writes everything else", file=sys.stderr)
         return 3
 
     def payload(row):
-        return _region(source, row["offset"], row["bytes"], use_range=use_range)
+        raw = _region(source, row["offset"], row["bytes"], use_range=use_range)
+        return decode_bytes(row, raw) if row["dtype"] in DECODES else raw
 
     with open(out_path, "wb") as out:
-        written = write_gguf(out, header, exact, payload)
-    print(f"wrote {written} tensors to {out_path} ({os.path.getsize(out_path)} bytes)")
+        n = write_gguf(out, header, written, payload)
+    print(f"wrote {n} tensors to {out_path} ({os.path.getsize(out_path)} bytes)")
     return 0 if not refused else 3
 
 
@@ -234,27 +360,29 @@ def verify(source, use_range=False):
     """
     header, rows = _container(source, use_range)
     bad = 0
-    for code in sorted(EXACT):
+    for code in sorted(set(EXACT) | DECODES):
         group = [r for r in rows if r["dtype"] == code]
         if not group:
             continue
         row = group[0]
         _check_width(row)
         before = _region(source, row["offset"], row["bytes"], use_range=use_range)
+        want = decode_bytes(row, before) if code in DECODES else before
         with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
             path = f.name
         try:
             with open(path, "wb") as out:
-                write_gguf(out, header, [row], lambda r: before)
+                write_gguf(out, header, [row], lambda r: want)
             infos, data, data_at = read_gguf(path)
             at = data_at + infos[0][3]
-            written = data[at:at + row["bytes"]]
-            ok = (infos[0][0] == row["name"] and infos[0][2] == EXACT[code]
-                  and list(infos[0][1]) == list(reversed(row["dims"])) and written == before)
+            written = data[at:at + len(want)]
+            ok = (infos[0][0] == row["name"] and infos[0][2] == tensor_type(row)
+                  and list(infos[0][1]) == list(reversed(row["dims"])) and written == want)
         finally:
             os.unlink(path)
-        print(f"dtype {code} -> ggml {EXACT[code]}  {row['name']}  {row['bytes']} bytes  "
-              f"{'bit-exact' if ok else 'DIFFERS'}")
+        how = "decoded" if code in DECODES else "bit-exact"
+        print(f"dtype {code} -> ggml {tensor_type(row)}  {row['name']}  {len(want)} bytes  {how}"
+              f"{'' if ok else '  DIFFERS'}")
         bad += not ok
     return 1 if bad else 0
 
@@ -277,6 +405,7 @@ def audit(source):
         if want != row["bytes"]:
             c["bad"].append((row["name"], row["bytes"], want))
     exact = sum(c["bytes"] for code, c in per.items() if code in EXACT)
+    decoded = sum(c["bytes"] for code, c in per.items() if code in DECODES)
     total = sum(c["bytes"] for c in per.values())
     print(f"{header['tag']}: {len(rows)} tensors, {total} payload bytes in a {header['file_bytes']}-byte file")
     print(f"{'code':>4} {'tensors':>8} {'elements':>14} {'bytes':>13} {'bpw':>7}  geometry")
@@ -287,8 +416,9 @@ def audit(source):
               f"{8.0 * c['bytes'] / c['elements']:>7.4f}  {line}")
         for name, got, want in c["bad"][:5]:
             print(f"     {name}: {got} bytes, the geometry says {want}")
-    print(f"bit-exact: {exact} bytes ({100.0 * exact / total:.4f}%); decode not written: "
-          f"{total - exact} bytes ({100.0 * (total - exact) / total:.4f}%)")
+    refused = total - exact - decoded
+    print(f"bit-exact: {exact} bytes ({100.0 * exact / total:.4f}%); decoded to bf16: {decoded} bytes "
+          f"({100.0 * decoded / total:.4f}%); refused: {refused} bytes ({100.0 * refused / total:.4f}%)")
     bad = sum(len(c["bad"]) for c in per.values())
     if bad:
         print(f"{bad} payloads disagree with the geometry", file=sys.stderr)
@@ -376,6 +506,48 @@ def read_gguf(path):
     data_at = pos + (-pos % ALIGN)
     return infos, data, data_at
 
+
+# The format's own test vectors: one group of a real tensor, as the codebook / codes / scales it reads and the
+# f32 words it must decode to.  Group 0 of `layers.0.mlp.shared_expert_gate.weight` (q4c, [1, 2560]):
+GOLD_Q4C_CODEBOOK = "9e197ebfc2fa2abf6f2eeabe01c09ebe108553bef2c603bea4aa94bd8baabebc44afbb3c3bdc9b3ddffb0a3e69245e3e4901a33ed6fae63e1c10283f0000803f"
+GOLD_Q4C_NIBBLES = "b9a2288da68a547754732c89f8b8b286"
+GOLD_Q4C_SCALE = "f023"                       # f16 0.0155029296875, file order (LE)
+GOLD_Q4C_WORDS = [0x3a9aa483, 0x3b5c6820, 0xbbe85a12, 0x3b09e5e7, 0x39ba37e5, 0xbbe85a12, 0x3be52ce0,
+                  0x39ba37e5, 0xba93814f, 0x3b09e5e7, 0x3b09e5e7, 0x39ba37e5, 0xbb51de06, 0xbb02bf64,
+                  0xb9bd2d36, 0xb9bd2d36, 0xbb51de06, 0xbb02bf64, 0xbb9d8281, 0xb9bd2d36, 0x3ba1bb46,
+                  0xbbe85a12, 0x3a9aa483, 0x39ba37e5, 0x39ba37e5, 0x3c7e0000, 0x39ba37e5, 0x3b5c6820,
+                  0xbbe85a12, 0x3b5c6820, 0xba93814f, 0x39ba37e5]
+GOLD_Q4C_BF16 = ["3a9b", "3b5c", "bbe8", "3b0a", "39ba", "bbe8", "3be5", "39ba", "ba94", "3b0a", "3b0a",
+                 "39ba", "bb52", "bb03", "b9bd", "b9bd", "bb52", "bb03", "bb9e", "b9bd", "3ba2", "bbe8",
+                 "3a9b", "39ba", "39ba", "3c7e", "39ba", "3b5c", "bbe8", "3b5c", "ba94", "39ba"]
+# Row 0, group 0 of `mtp.layers.0.attn_hyper_connection.block_inject_weight` (q8g64, [4, 10240]):
+GOLD_Q8_CODES = ("08475a645e3d4d355126835b00591838483f3565367846ad4f565c48ae7643537b47164f5a656453"
+                 "533b32574963ff3c3d614f7147119b7325632c3e43184947")
+GOLD_Q8_DM = "eb1438ae"                       # f16 d 0.001200676, f16 m -0.09716797
+GOLD_Q8_WORDS = [0xbdb35400, 0xbc434c00, 0x3c327800, 0x3cbb9800, 0x3c809400, 0xbcc40200, 0xbb9a8800,
+                 0xbd095900, 0x38b60000, 0xbd531e00, 0x3d764100, 0x3c462400, 0xbdc70000, 0x3c1ecc00,
+                 0xbd8bfc00, 0xbcf53000, 0xbc2fa000, 0xbcb05600, 0xbd095900, 0x3cc56e00, 0xbd046e00,
+                 0x3d402800, 0xbc56f800, 0x3de26780, 0xbb17b000, 0x3bc79000, 0x3c59d000, 0xbc2fa000,
+                 0x3de4dd00, 0x3d365200, 0xbc88fe00, 0x3b231000, 0x3d4ee900, 0xbc434c00, 0xbd90e700,
+                 0xbb17b000, 0x3c327800, 0x3cc56e00, 0x3cbb9800, 0x3b231000, 0x3b231000, 0xbcd7ae00,
+                 0xbd181a00, 0x3beee800, 0xbc1bf400, 0x3cb1c200, 0x3e560540, 0xbccdd800, 0xbcc40200,
+                 0x3c9e1600, 0xbb17b000, 0x3d1dbb00, 0xbc434c00, 0xbd9d3280, 0x3db62480, 0x3d279100,
+                 0xbd580900, 0x3cb1c200, 0xbd359c00, 0xbcba2c00, 0xbc88fe00, 0xbd8bfc00, 0xbc1bf400,
+                 0xbc434c00]
+# Row 0, group 0 of `layers.0.attn_hyper_connection.block_inject_weight` (q6g64, [4, 10240]):
+GOLD_Q6_LO = "f3cf8c5b55014f70ce6c3bc9734a1dfc169f51e7cfc0051123f56448682ad5a8"
+GOLD_Q6_HI = "5659aaa9d5699e59555a65a1d9655a6a"
+GOLD_Q6_DM = "c715a8a9"                       # f16 d 0.001410484, f16 m -0.04418945
+GOLD_Q6_WORDS = [0x3ba9a800, 0xb9f38000, 0xb9f38000, 0xbb99e000, 0xbb99e000, 0x3c486000, 0xbbc81800,
+                 0xbc6eb400, 0x3c030c00, 0x3c030c00, 0x3b1a7000, 0x3a780000, 0xb9f38000, 0x3bd7e000,
+                 0x3a780000, 0x3c314400, 0xbaf5c000, 0xbb99e000, 0xbb99e000, 0x3d02fa00, 0xbbc81800,
+                 0x3ba9a800, 0x3c5f7c00, 0xbb99e000, 0x3ba9a800, 0x3d08c100, 0xbbf65000, 0x3bd7e000,
+                 0xbb575000, 0x3b1a7000, 0xbb99e000, 0xb9f38000, 0xbc579800, 0xbca59200, 0xb9f38000,
+                 0xbc124400, 0x3b1a7000, 0x3c030c00, 0xbc407c00, 0xbaf5c000, 0xb9f38000, 0xbb99e000,
+                 0x3a780000, 0xbb99e000, 0xbc6eb400, 0xbd350000, 0x3b1a7000, 0x3b1a7000, 0xbc8e7600,
+                 0x3b76e000, 0xbc6eb400, 0x3d36f900, 0xbc82e800, 0xbc579800, 0x3c486000, 0xbc82e800,
+                 0x3c486000, 0x3c1a2800, 0xbbf65000, 0xbc9a0400, 0x3c030c00, 0x3c9df600, 0x3c486000,
+                 0xbbf65000]
 
 def self_test():
     cases, bad, tmp = [], 0, []
@@ -471,6 +643,66 @@ def self_test():
         convert(path, out, allow_partial=True)
         assert not os.path.exists(out), "a container that lies about a payload length must not produce a file"
 
+    def _golden_row(dtype, dims, param):
+        elements = 1
+        for d in dims:
+            elements *= d
+        return {"name": "g.weight", "dtype": dtype, "dims": list(dims), "elements": elements,
+                "bytes": payload_bytes(dtype, list(dims)), "codec_param": param}
+
+    def q4c_golden():
+        np = _numpy()
+        row = _golden_row(5, (1, 32), 2)
+        payload = bytearray(row["bytes"])
+        payload[0:64] = bytes.fromhex(GOLD_Q4C_CODEBOOK)
+        payload[64:80] = bytes.fromhex(GOLD_Q4C_NIBBLES)
+        at = 64 + _pad(1 * 32 // 2, 64)
+        payload[at:at + 2] = bytes.fromhex(GOLD_Q4C_SCALE)
+        vals = decode_values(row, bytes(payload))
+        assert vals.ravel().view(np.uint32).tolist() == GOLD_Q4C_WORDS, vals.ravel().view(np.uint32).tolist()[:4]
+        bf = np.frombuffer(decode_bytes(row, bytes(payload)), "<u2").tolist()
+        assert bf == [int(w, 16) for w in GOLD_Q4C_BF16], "the bf16 store differs"
+
+    def q8g64_golden():
+        np = _numpy()
+        row = _golden_row(7, (1, 64), 0)
+        payload = bytes.fromhex(GOLD_Q8_CODES) + bytes.fromhex(GOLD_Q8_DM)
+        assert len(payload) == row["bytes"], (len(payload), row["bytes"])
+        vals = decode_values(row, payload)
+        assert vals.ravel().view(np.uint32).tolist() == GOLD_Q8_WORDS, vals.ravel().view(np.uint32).tolist()[:4]
+
+    def q6g64_golden():
+        np = _numpy()
+        row = _golden_row(24, (1, 64), 64)
+        payload = bytes.fromhex(GOLD_Q6_LO) + bytes.fromhex(GOLD_Q6_HI) + bytes.fromhex(GOLD_Q6_DM)
+        payload += bytes(row["bytes"] - len(payload))     # a 64-wide row pads 52 bytes of fields to 16 B
+        vals = decode_values(row, payload)
+        assert vals.ravel().view(np.uint32).tolist() == GOLD_Q6_WORDS, vals.ravel().view(np.uint32).tolist()[:4]
+
+    def a_decoded_tensor_is_written_as_bf16():
+        """One q6g64 tensor through the whole writer: type 30, elements x 2 bytes, and the decoded values."""
+        np = _numpy()
+        payload = bytes.fromhex(GOLD_Q6_LO) + bytes.fromhex(GOLD_Q6_HI) + bytes.fromhex(GOLD_Q6_DM)
+        payload += bytes(64 - len(payload))
+        path = synth([("q6.weight", 24, (1, 64), 64, 0, 64)])
+        with open(path, "r+b") as f:                    # the fixture pads payloads; put the vector in place
+            header, rows = H.read_container(path)
+            f.seek(rows[0]["offset"])
+            f.write(payload)
+        out = path + ".gguf"
+        tmp.append(out)
+        assert convert(path, out) == 0, "a decodable code must not be refused"
+        infos, data, data_at = read_gguf(out)
+        want = decode_bytes(H.read_container(path)[1][0], payload)
+        assert infos[0][2] == GGML_TYPE_BF16, infos[0][2]
+        assert data[data_at + infos[0][3]:data_at + infos[0][3] + len(want)] == want
+        assert len(want) == 64 * 2, len(want)
+
+    def q4c_in_its_other_qparam_is_refused():
+        payload = bytes(64 + 64 + 16)
+        row = _golden_row(5, (1, 32), 1)                 # qparam 1 is the interleaved form, not the planar one
+        decode_values(row, payload)
+
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
              ("the geometry reproduces every dtype code's declared payload size", geometry_reproduces_every_dtype, False),
@@ -478,7 +710,12 @@ def self_test():
              ("code 0 converts as bf16, whose reading of the same words is the zero-centred one", code_0_is_bf16_not_f16, False),
              ("--verify reports identity for the exact codes", verify_identity_on_a_local_file, False),
              ("--verify reports a difference when the writer mangles a payload", verify_catches_a_mangled_write, False),
-             ("a payload that disagrees with its dims stops the conversion", a_payload_that_disagrees_with_its_dims_is_refused, True)]
+             ("a payload that disagrees with its dims stops the conversion", a_payload_that_disagrees_with_its_dims_is_refused, True),
+             ("q4c decodes the format's golden vector, value for value and in bf16", q4c_golden, False),
+             ("q8g64 decodes the format's golden vector, value for value", q8g64_golden, False),
+             ("q6g64 decodes the format's golden vector, value for value", q6g64_golden, False),
+             ("a decoded tensor is written as bf16 and holds the decoded values", a_decoded_tensor_is_written_as_bf16, False),
+             ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:
@@ -499,6 +736,31 @@ def self_test():
     return 0 if bad == 0 else 1
 
 
+def decode_check(source, pattern, use_range=False):
+    """Sum and sha256 of a decoded tensor's f32 values -- the shape the whole-tensor golden vectors are in.
+
+    A group's words (the self-test) pin the arithmetic; a whole tensor's hash also pins the plane offsets, the
+    row stride and the padding at the scale of the real file, which is where a layout mistake shows up.
+    """
+    import hashlib
+    import math
+    header, rows = _container(source, use_range)
+    done = 0
+    for row in rows:
+        if row["dtype"] not in DECODES or (pattern and pattern not in row["name"]):
+            continue
+        raw = _region(source, row["offset"], row["bytes"], use_range=use_range)
+        vals = decode_values(row, raw).astype("<f4")
+        total = math.fsum(float(x) for x in vals.ravel())
+        print(f"{row['name']}  dtype {row['dtype']}  dims {tuple(row['dims'])}  {vals.size} values  "
+              f"sum {total!r}  sha256 {hashlib.sha256(vals.tobytes()).hexdigest()}")
+        done += 1
+    if not done:
+        print(f"hgn_to_gguf: no decodable tensor matches {pattern!r}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags = [a for a in argv[1:] if a.startswith("--")]
@@ -506,10 +768,17 @@ def main(argv):
         return self_test()
     if not args:
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
-        print("usage: hgn_to_gguf.py FILE|URL (--convert OUT.gguf | --verify | --audit) [--range] [--allow-partial]",
+        print("usage: hgn_to_gguf.py FILE|URL (--convert=OUT.gguf | --verify | --audit | --decode-check) "
+              "[--range] [--allow-partial] [--name=PATTERN]",
               file=sys.stderr)
         return 2
-    use_range = "--range" in flags
+    use_range = "--range" in flags or "--decode-check" in flags
+    if "--decode-check" in flags:
+        pattern = ""
+        for flag in flags:
+            if flag.startswith("--name="):
+                pattern = flag.split("=", 1)[1]
+        return decode_check(args[0], pattern, use_range=use_range)
     if "--verify" in flags:
         return verify(args[0], use_range=use_range)
     if "--audit" in flags:

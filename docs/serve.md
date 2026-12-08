@@ -73,13 +73,16 @@ so it also works on its own with any OpenAI client.
 > exactly +-1) and `.svh` (one f16 per row) as siblings; one code prints two ratios instead of one because its
 > bit width varies with the column group. Sizes cannot show a block size, so the tool names the fraction and
 > says so. That inventory is what a decoder would have to be
-> written against. `tools/hgn_to_gguf.py` converts the three codes whose ggml twin stores the same bytes --
-> f16 to `GGML_TYPE_F16` and i64 to `GGML_TYPE_I64` -- without altering a payload, which is 0.204 GB of the
-> 66.7 GB trunk; the other five codes (0.3 GB of 4-bit side tensors, and 62.3 GB of 4-bit experts, 93.4% of
-> the file) it refuses by name with what it would need: the field order inside a block for codes 5, 7 and 23,
-> the rule that combines code 16's nibbles with its `.suh`/`.svh` siblings, and how code 24 picks a width per
-> column. `--convert` exits 3 rather than write a GGUF that looks whole. The refusal message names the same
-> model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
+> written against. `tools/hgn_to_gguf.py` converts what it can reproduce: the three codes whose ggml twin
+> stores the same bytes (bf16 to `GGML_TYPE_BF16`, f16 to `GGML_TYPE_F16`, i64 to `GGML_TYPE_I64`) without
+> altering a payload, and the three codes whose layout is described -- q4c, q8g64 and q6g64 -- decoded to
+> `GGML_TYPE_BF16`, the store the format's own kernels write. Measured on the trunk that is 0.204 GB bit-exact
+> plus 2.4 GB decoded, 3.93% of 66.7 GB. The decoders reproduce the format's own golden vectors exactly: the
+> whole-tensor sha256 of a q4c, a q8g64 and a q6g64 tensor (`--decode-check`) and the f32 words of a real
+> group each (`--self-test`). What is still refused by name is code 16 (ht, 1.8 GB) and code 23 (i4r, 62.3 GB,
+> 93.4% of the file): both keep their values in a Hadamard-rotated basis whose sign planes are in the file but
+> whose rule is not. `--convert` exits 3 rather than write a GGUF that looks whole. The refusal message names
+> the same model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 >
 > **A Strata pack (`.strata`, or one part of a split pack, `<pack>.strata.part-aa`) is refused by name, and a

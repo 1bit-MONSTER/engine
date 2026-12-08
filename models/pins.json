@@ -1741,15 +1741,15 @@
    }
   },
   "unsloth/Qwen4-35B-A3B-GGUF": {
-   "commit": "85a51187d937d87d799be9a10fa30732ee31432c",
-   "pinned": "2026-12-05",
+   "commit": "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c",
+   "pinned": "2026-12-08",
    "used_for": [
-    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom (engine#3840)",
-    "upstream moved to 252c8a4e on 12-07 and two of the four files were re-uploaded with new content at identical sizes: MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (397b01d27efe -> 09ee7bbed8eb, the \"Official Qwen4 MTP update\") and UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf (c70ce391c1a6 -> df7f699db92f); the second shard and mmproj-BF16.gguf are unchanged, so only the MTP head and one main shard moved. This pin stays at 85a51187 because the route serves these bytes and the community card was gated on them (its model.json.lock pins revision + sha256, docs/loom-route.md:184): a checkpoint pin does not move ahead of the route that serves it, the rule engine#3890 applies to a card that republishes under a routed route. The bump lands with the re-gate that moves the route, engine#4018."
+    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card, which the route reaches through 1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom (engine#3840, engine#4018)",
+    "bumped from 85a51187 with the re-gate that moved the route: unsloth re-uploaded two of the four files at 252c8a4e with new content at identical sizes -- MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (397b01d27efe -> 09ee7bbed8eb, the retrained head, +15.2 points of draft acceptance in engine#3998) and UD-Q4_K_XL/...-00001-of-00002.gguf (c70ce391c1a6 -> df7f699db92f) -- and left part 2 (419b9385) and mmproj (db3ccef7) alone. The GGUF's chat template is unchanged (50383841, read back from the gate's own renderer). The loom-fun card at facdd82c and the gate evidence recorded against it stay on the older bytes, which is why this pin moves only now."
    ],
    "files": {
     "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": {
-     "oid": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+     "oid": "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
      "size": 24719106144,
      "lfs": true,
      "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
@@ -1767,7 +1767,7 @@
      "template_sha256": null
     },
     "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": {
-     "oid": "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89",
+     "oid": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6",
      "size": 2006805984,
      "lfs": true,
      "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"

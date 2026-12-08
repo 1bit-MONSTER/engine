@@ -568,6 +568,9 @@ def oracle_rows(binary, tmp):
                 continue
             want = want[::ORACLE_STRIDE][:len(got)]
             c = cosine(got, want)
+            # print the number whether it passes or not: a green line alone cannot show whether the row
+            # is measuring the packing or agreeing with the reader.
+            print(f"     {family} {gname:24s} cosine {c:.4f} against the fp16 parent")
             check(c >= ORACLE_FLOOR,
                   f"oracle: {family} {gname} tracks its fp16 parent (cosine >= {ORACLE_FLOOR})", f"cosine {c:.3f}")
 

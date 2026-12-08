@@ -26,6 +26,7 @@ idea of them. CPU only.
 """
 
 import json
+import math
 import os
 import struct
 import subprocess
@@ -467,21 +468,25 @@ def int4_reference(family, in_n, out_n, group):
 # (byte k = element 2k in the low nibble, 2k+1 in the high) and a U8 E8M0 scale per 32 inputs. ggml's
 # block is the same 32 values, but its bytes pair element t with element t+16 -- so the conversion is
 # a repack, and a reader that copies bytes through is wrong on every value after the first 16.
-MX_H, MX_FFN, MX_HEADS, MX_KV, MX_HD, MX_V = 128, 128, 2, 1, 64, 128
+MX_H, MX_FFN, MX_HEADS, MX_KV, MX_HD, MX_V = 128, 96, 2, 1, 64, 128
 E2M1 = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0]
 
 
 def _mx_code(i, j):
-    return (i * 5 + j * 7) % 16
+    # The term (i // 16) * 7 is what makes element t and element t+16 inside a block carry DIFFERENT
+    # codes: with plain (i * 5 + j * 7) % 16 the period 16 in i (5 * 16 = 80 == 0 mod 16) makes both
+    # halves of every block identical, and a reader that swaps the halves -- or swaps which Quark byte
+    # feeds the low nibble -- then produces the same bytes and the test cannot see it.
+    return (i * 5 + (i // 16) * 7 + j * 7) % 16
 
 
 def _mx_e(j, b):
-    # 119..122 -> 2^-8 .. 2^-5, a small range so the reference stays exact in f32
+    # Block 0 of every row takes the two ends of E8M0, which the decoder special-cases in ggml: e = 0 is
+    # the denormal 2^-128 and e = 0xFF is 2^127 (ggml_e8m0_to_fp32_half, no NaN arm). The rest are
+    # 119..122 -> 2^-8 .. 2^-5, small enough that a decoded value stays exact in f32.
+    if b == 0:
+        return 0 if j % 2 == 0 else 255
     return 119 + ((j + b) % 4)
-
-
-def mx_scale(j, b):
-    return 2.0 ** (_mx_e(j, b) - 127)
 
 
 def mxfp4_checkpoint(dirpath, hidden=None, ffn=None):
@@ -544,26 +549,60 @@ def mxfp4_checkpoint(dirpath, hidden=None, ffn=None):
                    "max_position_embeddings": 64, "vocab_size": MX_V}, f)
 
 
+E2M1_DOUBLED = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0,
+                -0.0, -1.0, -2.0, -3.0, -4.0, -6.0, -8.0, -12.0]
+
+
+def e8m0_half(e):
+    """ggml_e8m0_to_fp32_half, bit for bit (ggml/src/ggml-impl.h)."""
+    bits = (0x00200000 << e) if e < 2 else ((e - 1) << 23)
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+
+def mxfp4_expected_bytes(in_n, out_n):
+    """The GGUF tensor bytes, built straight from the Quark layout without decoding anything.
+
+    Block: one E8M0 byte, then 16 bytes where byte t carries element t in its low nibble and element
+    t+16 in its high nibble. This is the assertion that can fail: a reader that copies Quark's bytes
+    through, or swaps the halves, or takes the high nibble first, produces different bytes here.
+    """
+    out = bytearray()
+    for j in range(out_n):
+        for b in range(in_n // 32):
+            out.append(_mx_e(j, b))
+            for t in range(16):
+                lo = _mx_code(b * 32 + t, j) & 0xF
+                hi = _mx_code(b * 32 + t + 16, j) & 0xF
+                out.append(lo | (hi << 4))
+    return bytes(out)
+
+
 def mxfp4_reference(in_n, out_n):
-    """E2M1 code times its block's E8M0 scale, in ggml order ([out][in], in contiguous)."""
+    """Decoded values in ggml order ([out][in]): doubled E2M1 code times the halved E8M0 scale.
+
+    Doubled/halved is ggml's own convention, which is why -0.0 and 0.0 are distinct bit patterns and
+    why e = 0 / e = 0xFF decode to 2^-128 / 2^127 rather than 0 / NaN.
+    """
     vals = []
     for j in range(out_n):
         for i in range(in_n):
-            vals.append(E2M1[_mx_code(i, j)] * mx_scale(j, i // 32))
+            vals.append(E2M1_DOUBLED[_mx_code(i, j)] * e8m0_half(_mx_e(j, i // 32)))
     return vals
 
 
-def dequantise_mxfp4(raw, rows, cols):
-    """ggml MXFP4: 17-byte blocks -- E8M0 byte, 16 bytes with element t low and element t+16 high."""
-    out = []
-    for b in range(rows * cols // 32):
-        blk = raw[b * 17:(b + 1) * 17]
-        d = 2.0 ** (blk[0] - 127) if blk[0] not in (0, 0xFF) else 0.0
-        lows = [E2M1[blk[1 + t] & 0xF] for t in range(16)]
-        highs = [E2M1[(blk[1 + t] >> 4) & 0xF] for t in range(16)]
-        out.extend(v * d for v in lows)
-        out.extend(v * d for v in highs)
-    return out
+def f32_bytes(values):
+    """Pack with float32 semantics, including overflow to inf.
+
+    The fixture's block 0 carries E8M0 = 0xFF (2^127), so a doubled code of 6 or 12 overflows f32:
+    C++ produces inf there, and Python would raise OverflowError instead of producing the same bytes.
+    """
+    out = bytearray()
+    for v in values:
+        try:
+            out += struct.pack("<f", v)
+        except OverflowError:
+            out += struct.pack("<f", math.inf if v > 0 else -math.inf)
+    return bytes(out)
 
 
 def bf16_value(raw, index):
@@ -1094,14 +1133,16 @@ def main():
                  "all seven 2-D Linears are MXFP4")
             check(mtens["blk.0.attn_norm.weight"].tensor_type == gguf.GGMLQuantizationType.F32,
                   "a 1-D norm stays F32 in an MXFP4 file")
-            for gname, in_n, out_n in (("blk.0.attn_q.weight", MX_H, MX_HEADS * MX_HD),
+            for gname, in_n, out_n in (("blk.0.attn_q.weight", MX_H, MX_H),
                                        ("blk.0.ffn_down.weight", MX_FFN, MX_H),
                                        ("blk.0.ffn_gate.weight", MX_H, MX_FFN)):
                 raw = bytes(memoryview(mtens[gname].data))
-                got = dequantise_mxfp4(raw, out_n, in_n)
-                want = mxfp4_reference(in_n, out_n)
-                check(got == want, f"{gname}: MXFP4 is the checkpoint's codes and scales, bit for bit",
-                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+                want = mxfp4_expected_bytes(in_n, out_n)
+                # BYTES, not decoded values: the halves of a block differ in every block here, so a
+                # copy-through, a half swap or a high-nibble-first read all change this comparison.
+                check(raw == want, f"{gname}: MXFP4 blocks are the Quark codes repacked, byte for byte",
+                      f"len {len(raw)} vs {len(want)}, first diff "
+                      f"{next((i for i, (a, b) in enumerate(zip(raw, want)) if a != b), None)}")
 
         # the dequantise path, which is what an oracle can compare against a parent
         mx32 = os.path.join(tmp, "mxfp4-f32.gguf")
@@ -1109,12 +1150,17 @@ def main():
         check(res.returncode == 0, "the same MXFP4 checkpoint dequantises to f32 (rc 0)", res.stderr.strip())
         if res.returncode == 0:
             _mf, mt2 = read(mx32)
-            for gname, in_n, out_n in (("blk.0.attn_v.weight", MX_H, MX_KV * MX_HD),
-                                       ("blk.0.ffn_up.weight", MX_H, MX_FFN)):
+            for gname, in_n, out_n in (("blk.0.attn_v.weight", MX_H, MX_H),
+                                       ("blk.0.ffn_up.weight", MX_H, MX_FFN),
+                                       ("blk.0.ffn_down.weight", MX_FFN, MX_H)):
                 raw = bytes(memoryview(mt2[gname].data))
-                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(in_n * out_n)]
-                check(got == mxfp4_reference(in_n, out_n), f"{gname}: f32 is exactly E2M1 x 2^(e-127)",
-                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, mxfp4_reference(in_n, out_n))) if a != b), None)}")
+                want = f32_bytes(mxfp4_reference(in_n, out_n))
+                # float BYTES again: Python says -0.0 == 0.0, so a decode that loses the sign of code 8
+                # would pass a value comparison and must not pass this one. The fixture's block 0 carries
+                # e = 0 and e = 0xFF, so the 2^-128 and 2^127 arms are exercised here too.
+                check(raw == want, f"{gname}: f32 is exactly ggml's E2M1-doubled x E8M0-half decode",
+                      f"len {len(raw)} vs {len(want)}, first diff "
+                      f"{next((i for i, (a, b) in enumerate(zip(raw, want)) if a != b), None)}")
 
         # refusals
         badmx = os.path.join(tmp, "mxfp4-badin")

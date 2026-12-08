@@ -1380,23 +1380,33 @@ Result convert(const Options& opts) {
                 ++result.tensors;
                 continue;
             }
-            // Dequantise: E2M1 code times the E8M0 scale (2^(e-127); 0 is zero, 0xFF is NaN).
-            static const float kE2M1[16] = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f,
-                                            -0.0f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f, -4.0f, -6.0f};
-            auto e8m0 = [](uint8_t e) -> float {
-                if (e == 0) return 0.0f;
-                if (e == 0xff) return std::numeric_limits<float>::quiet_NaN();
-                return std::ldexp(1.0f, static_cast<int>(e) - 127);
+            // Dequantise with ggml's own arithmetic, so an --dtype f32 file holds exactly what llama.cpp
+            // would decode from an MXFP4 file: kvalues_mxfp4 is the OCP table doubled and
+            // GGML_E8M0_TO_FP32_HALF halves the scale (ggml/src/ggml-impl.h: ggml_e8m0_to_fp32_half).
+            // That matters at the two ends: e = 0 is the denormal 2^-128, not zero, and e = 0xFF is
+            // 2^127, not NaN -- ggml does not special-case either, so neither do we here.
+            static const float kE2M1Doubled[16] = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f, 12.0f,
+                                                   -0.0f, -1.0f, -2.0f, -3.0f, -4.0f, -6.0f, -8.0f, -12.0f};
+            auto e8m0_half = [](uint8_t e) -> float {
+                uint32_t bits;
+                if (e < 2) {
+                    bits = 0x00200000u << e;              // 2^-128, 2^-127
+                } else {
+                    bits = static_cast<uint32_t>(e - 1) << 23;   // 0.5 * 2^(e-127)
+                }
+                float f;
+                std::memcpy(&f, &bits, sizeof(float));
+                return f;
             };
             std::vector<char> out(static_cast<size_t>(in_n * out_n) * out_elem);
             for (uint64_t j = 0; j < out_n; ++j) {
                 const uint8_t* qrow = w8 + j * half_in;
                 const uint8_t* srow = s8 + j * blocks;
                 for (uint64_t b = 0; b < blocks; ++b) {
-                    const float d = e8m0(srow[b]);
+                    const float d = e8m0_half(srow[b]);
                     for (uint64_t t = 0; t < kMxfp4Block; ++t) {
                         const uint8_t byte = qrow[b * (kMxfp4Block / 2) + t / 2];
-                        const float v = kE2M1[nibble(byte, t & 1)] * d;
+                        const float v = kE2M1Doubled[nibble(byte, t & 1)] * d;
                         const uint64_t k = j * in_n + b * kMxfp4Block + t;
                         if (p.out_dtype == "F32") {
                             std::memcpy(out.data() + k * 4, &v, 4);

@@ -36,18 +36,22 @@ The other five have no bit-exact twin.  Their *geometry* is no longer a guess: t
 and patched one field at a time turns that closed checker into an oracle.  Measured against it, and then
 closed over all 2,015 tensors of qwen38-flash-next-v2.hgn (`--audit` reports 0 payloads that disagree):
 
-| code | payload                                              | bpw    |
-| ---- | ---------------------------------------------------- | ------ |
-| 5    | 64-byte f32 codebook (16 ascending levels), then 9 B per 16 elements, rows padded to 16 B | 4.527 |
-| 7    | 64 int8 codes, f16 at +64, f16 at +66, per 64 elements | 8.500 |
-| 16   | 1 byte per 2 elements (int4); scale and sign are the `.suh`/`.svh` siblings | 4.000 |
-| 23   | 128 int4 codes, f16 at +64, per 128 elements          | 4.125  |
-| 24   | 52 B per 64 elements (6-bit codes, f16 at +48 and +50), rows padded to 16 B | 6.649 |
+| code | name  | payload                                                                        | bpw   |
+| ---- | ----- | ------------------------------------------------------------------------------ | ----- |
+| 5    | q4c   | 64-byte f32 codebook (16 ascending levels), then a 4-bit code plane (row stride K/2, 64-aligned), then one f16 per 32 elements | 4.527 |
+| 7    | q8g64 | per row: K unsigned 8-bit codes, then K/64 (d, m) f16 pairs                     | 8.500 |
+| 16   | ht    | 1 byte per 2 elements (int4); the scales are the `.suh`/`.svh` siblings and a Hadamard rotation sits on top | 4.000 |
+| 23   | i4r   | a 4-bit code plane (row stride K/2, 64-aligned), then one f16 per 128 elements   | 4.125 |
+| 24   | q6g64 | per row: K/2 low-nibble bytes, K/4 high-2-bit bytes, then K/64 (d, m) f16 pairs | 6.649 |
 
-What is still missing is the arithmetic, not the layout: which f16 of a block is the scale, what the second
-one is (a min, a zero point, or the second of two sub-blocks), the nibble order inside a byte, and for code 16
-the rotation the `k_ht_rot_*` kernels apply to the columns.  A decoder written from the geometry alone would
-be an invention, so those bytes stay refused and `REFUSALS` says what each one needs.
+Note the shape of these: codes 5, 7 and 24 are **planar**, not fixed blocks -- a row holds all its codes, then
+all its fields -- and 5 and 23 are plane-wise over the whole tensor.  A block reading of code 7 ("64 codes,
+f16 at +64, f16 at +66") matches the byte count and is what a K = 64 probe sees, but it is wrong for any
+longer row: it decodes real data to NaN, because the second group's scale is not at byte 66 of the row.
+Sizes cannot tell the two readings apart, which is why the size model alone was never the answer.
+
+`NOTICE` credits the format's author for this description.  What is still not described is i4r's rotated basis
+and ht's rotation, so those two stay refused by name; q4c, q8g64 and q6g64 are fully specified.
 
 So `--convert` writes a GGUF containing only the exact tensors and exits 3 with the byte count it refused.
 `--allow-partial` writes that GGUF anyway and still exits 3: the result is a correct record of 0.3% (measured:
@@ -83,57 +87,62 @@ WIDTH = {0: 2, 2: 2, 4: 8}                                       # bytes per ele
 # rows padded to a 16-byte boundary, the line --audit prints).  Every formula reproduces every declared
 # payload size in the real container, all 2,015 tensors and 8 codes of it; the field offsets and roles were
 # measured by patching one field at a time in a synthetic container and reading what the validator named.
-GEOMETRY = {
-    0: (1, 2, (), False, "f16"),
-    2: (1, 2, (), False, "f16"),
-    4: (1, 8, (), False, "i64"),
-    5: (16, 9, ((0, "f32[16] codebook"),), True,
-        "f32[16] codebook (64 B per tensor) then 4-bit codes + 1 byte per 16"),
-    7: (64, 68, ((0, "int8[64]"), (64, "f16"), (66, "f16")), False,
-        "8-bit codes + two f16 per 64"),
-    16: (2, 1, ((0, "int4"),), False, "4-bit codes; scale and sign in the .suh/.svh siblings"),
-    23: (128, 66, ((0, "int4[128]"), (64, "f16")), False, "4-bit codes + one f16 per 128"),
-    24: (64, 52, ((0, "6-bit[64]"), (48, "f16"), (50, "f16")), True, "6-bit codes + two f16 per 64"),
+def _pad(x, a):
+    return (x + a - 1) // a * a
+
+
+# One payload model per dtype code: (block along the row, size as a function of (rows, K), what --audit
+# prints).  Every formula reproduces every declared payload size in the real container -- all 2,015 tensors and
+# 8 codes of it -- and each is the layout itself rather than a bitrate: codes 5, 7 and 24 keep a row's codes
+# apart from the row's fields, and 5 and 23 keep a tensor-wide code plane as well.
+LAYOUTS = {
+    0: (1, lambda n, k: n * k * 2, "bf16, 2 B per element"),
+    2: (1, lambda n, k: n * k * 2, "f16, 2 B per element (the .suh/.svh side tensors)"),
+    4: (1, lambda n, k: n * k * 8, "i64, 8 B per element"),
+    5: (32, lambda n, k: 64 + _pad(n * k // 2, 64) + n * _pad(k // 16, 16),
+        "q4c: f32[16] codebook, 4-bit code plane (64-aligned), one f16 per 32 elements"),
+    7: (64, lambda n, k: n * (k + k // 16),
+        "q8g64: per row K u8 codes then K/64 (d, m) f16 pairs"),
+    16: (2, lambda n, k: n * k // 2,
+         "ht: 4-bit codes; the scales are .suh/.svh siblings, and a Hadamard rotation is on top"),
+    23: (128, lambda n, k: _pad(n * k // 2, 64) + n * (k // 128) * 2,
+         "i4r: 4-bit code plane (64-aligned) then one f16 per 128 elements; values in a rotated basis"),
+    24: (64, lambda n, k: n * _pad(k * 13 // 16, 16),
+         "q6g64: per row K/2 low nibbles, K/4 high 2-bit crumbs, then K/64 (d, m) f16 pairs"),
 }
-CODEBOOK_BYTES = 64                                              # code 5: one f32 table per tensor
 
 REFUSALS = {
-    5: "4-bit at 0.5625 B/element: the 64-byte f32 codebook is read and checked, so what is missing is the "
-       "nibble order and whether the per-16 byte multiplies the level, offsets the block, or is a second "
-       "scale at 8 elements",
-    7: "8-bit at 1.0625 B/element: 64 int8 codes then two f16 -- needs which f16 is the scale and what the "
-       "other one is (a min, a zero point, or the second of two 32-element sub-blocks)",
-    16: "4-bit nibbles at 0.5 B/element with the scale and sign outside the payload: needs the rule that "
-        "combines the payload with `.suh` (one f16 per column, exactly +-1) and `.svh` (one f16 per row), and "
-        "the column rotation the k_ht_rot_* kernels apply on top",
-    23: "4-bit at 0.515625 B/element (93% of the container): 128 int4 codes then one f16 -- needs the nibble "
-        "order and whether that f16 is a scale or a zero point",
-    24: "6-bit at 0.8125 B/element: 6-bit codes then two f16 -- needs the field roles and the 6-bit packing "
-        "order (four values in three bytes)",
+    5: "q4c: the codebook, the code plane and the f16 scale per 32 elements are pinned, but this tool has no "
+       "decoder for the code plane yet",
+    7: "q8g64: the row layout is pinned (codes then (d, m) pairs), but this tool has no decoder yet",
+    16: "ht: the payload is 4-bit codes; the .suh/.svh scales and the Hadamard rotation on top are not "
+        "described, so its values cannot be recovered from the file",
+    23: "i4r (93% of the container): the planes are pinned, but the values live in a rotated basis -- "
+        "(q - 8) * s has the same spread as the same weight stored as q4c and no correlation with it -- and "
+        "the rotation is not described, so a decode would be an invention",
+    24: "q6g64: the row layout is pinned (nibbles, 2-bit crumbs, then (d, m) pairs), but this tool has no "
+        "decoder yet",
 }
 
 
 def payload_bytes(code, dims):
     """The bytes one tensor of `code` occupies, from its dims alone.
 
-    A row is the last dim; every code's block runs along it.  Code 5 puts one 64-byte codebook in front of the
-    tensor, and codes 5 and 24 pad a row to a 16-byte boundary (both measured: the expert `down_proj` carries
-    exactly 8 B more per 640-wide row, the 320-wide 6-bit rows 12 B).  A dims/geometry disagreement raises: it
-    is a container that lies, not a tensor to guess at.
+    K is the last dim (the contiguous axis) and N the product of the rest; a 3-D expert tensor [E, R, K] is
+    E*R rows.  A block that does not divide the row is a container that lies, not a tensor to guess at: the
+    size would otherwise come out as a rounded number and pass.
     """
-    if code not in GEOMETRY:
+    if code not in LAYOUTS:
         raise H.BadContainer(f"dtype {code}: no geometry")
-    block, size, _, pad, _ = GEOMETRY[code]
+    block, size, _ = LAYOUTS[code]
     row = dims[-1]
+    if row % block:
+        raise H.BadContainer(f"dtype {code}: a {row}-element row is not a whole number of {block}-element "
+                             f"groups")
     rows = 1
     for d in dims[:-1]:
         rows *= d
-    if row % block:
-        raise H.BadContainer(f"dtype {code}: a {row}-element row is not whole {block}-element blocks")
-    per_row = row // block * size
-    if pad:
-        per_row = (per_row + 15) // 16 * 16
-    return rows * per_row + (CODEBOOK_BYTES if code == 5 else 0)
+    return size(rows, row)
 
 
 def ggml_type(code):
@@ -273,7 +282,7 @@ def audit(source):
     print(f"{'code':>4} {'tensors':>8} {'elements':>14} {'bytes':>13} {'bpw':>7}  geometry")
     for code in sorted(per):
         c = per[code]
-        line = GEOMETRY[code][4] if code in GEOMETRY else "no geometry"
+        line = LAYOUTS[code][2] if code in LAYOUTS else "no geometry"
         print(f"{code:>4} {c['tensors']:>8} {c['elements']:>14} {c['bytes']:>13} "
               f"{8.0 * c['bytes'] / c['elements']:>7.4f}  {line}")
         for name, got, want in c["bad"][:5]:

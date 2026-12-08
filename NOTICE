@@ -309,3 +309,19 @@ loom-fun community Loom card loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom (https://hug
 engine#3840, carried in the 1bit OS payload and pinned in os/v3/puppy/loom-cards.pin; generated with the loom-skills workflow
   License: Apache-2.0 (the card's `license: apache-2.0`; os/licenses/loom-cards/loom-fun-Qwen4-35B-A3B-UD-Q4_K_XL-loom.LICENSE).
   The weights it names (unsloth/Qwen4-35B-A3B-GGUF, Apache-2.0) are downloaded, not shipped.
+
+-------------------------------------------------------------------------------
+Interoperable formats specified by other projects (nothing redistributed)
+-------------------------------------------------------------------------------
+
+halogen `.hgn` model containers (halogen, Peonist; https://github.com/peonist-ai, https://huggingface.co/peonist-ai)
+  The model container this engine reads in tools/hgn_inventory.py and tools/hgn_to_gguf.py, and the codec layouts
+  it names (q4c, q8g64, q6g64, i4r, ht).  The header and tensor table were measured from containers, and the codec
+  layouts are implemented from a written description of the format, for interoperability, under the format
+  owner's terms for reverse engineering for interoperability (EULA v0.1 section 3, which asks that derived source
+  and kernels are not redistributed as our own).
+  No halogen source code, object code, kernel text or weights are copied, linked or redistributed here, and no
+  `.hgn` file is shipped: the user converts a container they downloaded.  Nothing in this repository is derived
+  from halogen's code; the layouts are reimplementations of a file format, written independently.
+  License: none asserted by this repository over the format, which remains the format owner's; this entry credits
+  the format and its author, who do not endorse this implementation.

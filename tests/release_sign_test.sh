@@ -65,5 +65,16 @@ py verify "$t/SHA256SUMS" "$t/SHA256SUMS.sig" --pub "$t/pub.raw" --domain stick-
 check $? "a release signature is not a stick-set signature (exit 1)"
 py sign "$t/SHA256SUMS" --key "$t/seed.raw" --key-id test-v1 --domain "stick set" > /dev/null 2>&1; [ $? = 2 ]
 check $? "an unknown --domain is refused (exit 2)"
+# engine#3868 part 2 step 3: the model manifest's digest (models.json.sha256) is a third document, so 1bit-model-get's
+# check cannot be satisfied by a release or stick-set signature that happens to sign the same digest
+printf '%s  models.json\n' "$(sha256sum "$t/SHA256SUMS" | cut -c1-64)" > "$t/models.json.sha256"
+py sign "$t/models.json.sha256" --key "$t/seed.raw" --key-id test-v1 --domain models > /dev/null 2>&1
+check $? "sign --domain models: the model manifest's own signature"
+py verify "$t/models.json.sha256" "$t/models.json.sha256.sig" --pub "$t/pub.raw" --domain models > /dev/null 2>&1
+check $? "verify --domain models: exit 0"
+py verify "$t/models.json.sha256" "$t/models.json.sha256.sig" --pub "$t/pub.raw" > /dev/null 2>&1; [ $? = 1 ]
+check $? "a models signature is not a release signature (exit 1)"
+py verify "$t/SHA256SUMS" "$t/SHA256SUMS.sig" --pub "$t/pub.raw" --domain models > /dev/null 2>&1; [ $? = 1 ]
+check $? "a release signature is not a models signature (exit 1)"
 echo "release_sign_test: $([ $bad = 0 ] && echo ok || echo "$bad FAIL")"
 [ $bad = 0 ]

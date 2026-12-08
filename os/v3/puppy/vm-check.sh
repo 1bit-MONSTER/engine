@@ -148,6 +148,16 @@ python3 -m http.server "$fixtureport" --bind 127.0.0.1 --directory "$vmserve" > 
 servepid=$!
 getsha=$(sha256sum "$getbin" | cut -d' ' -f1)
 mensha=$(sha256sum "$dir/embed/usr/local/bin/1bit-console-menu" | cut -d' ' -f1)
+# engine#3868 part 2 step 3: the fixture manifest is signed the way a release signs one (a throwaway key - the image's
+# /etc/1bit/release-pub is the release's key and cannot sign a fixture), and the guest is handed the tree's own verifier
+# and that public key, so the row runs the check the downloader will run on a cut image rather than a stand-in.
+# seal_manifest.py is release_sign.py's Ed25519, so it is served beside it.
+cp "$dir/../../../tools/release_sign.py" "$dir/../../../tools/seal_manifest.py" "$vmserve/"
+python3 -c 'import os, sys; open(sys.argv[1], "wb").write(os.urandom(32))' "$work/vm-seed"   # not in the served tree
+printf '%s  models.json\n' "$(sha256sum "$vmserve/models.json" | cut -c1-64)" > "$vmserve/models.json.sha256"
+python3 -I "$vmserve/release_sign.py" sign "$vmserve/models.json.sha256" --key "$work/vm-seed" --key-id vmcheck-v1 \
+    --domain models > /dev/null || { echo "$prog: cannot sign the fixture model manifest" >&2; exit 2; }
+python3 -I "$vmserve/release_sign.py" pubkey "$work/vm-seed" > "$vmserve/pub.hex" || exit 2
 case $iso in
 *.img)
     # Cycle 17 (pi-release, 3 Nov 10:4x): the artifact that gets handed off must NOT be the file this harness
@@ -635,25 +645,37 @@ rows = [
     # of quietly testing something else. It then fetches twice off a fixture manifest served the same way: the good
     # card must install, and at the path the CARD links it to (`parameter/renamed.gguf`) rather than the origin's
     # name; the corrupted one must be refused by name, exit non-zero, and leave neither a destination file nor a
-    # `.part`. A refusal that leaves either behind fails arm `d` - that is the whole point of the write.
+    # `.part`. A refusal that leaves either behind fails arm `d` - that is the whole point of the write. Arm `f` is
+    # step 3: the fixture manifest's digest is signed with a throwaway key the row serves beside the tree's verifier,
+    # so a manifest whose signature is missing is refused before anything is fetched - the same check a cut image runs.
     ("U2 model get", "p=" + os.environ.get("VMCHECK_FIXTURE", "0") + "; s=" + os.environ.get("VMCHECK_GETSHA", "0")
                      + "; f=http://10.0.2.2:$p; ok=; "
                      "for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -m 5 $f/1bit-model-get -o /tmp/mg 2>/dev/null "
                      "&& break; sleep 1; done; "
                      "g=$(sha256sum /tmp/mg 2>/dev/null | cut -d' ' -f1); echo \"script=$g\"; "
                      "[ \"$g\" = \"$s\" ] && ok=${ok}a; "
-                     "curl -fsS -m 5 $f/models.json -o /tmp/mg.json && ok=${ok}b; "
+                     "rm -rf /tmp/rel; mkdir -p /tmp/rel; "
+                     "for x in release_sign.py seal_manifest.py pub.hex models.json models.json.sha256 "
+                     "models.json.sha256.sig; do curl -fsS -m 5 $f/$x -o /tmp/rel/$x 2>/dev/null || break; done; "
+                     "[ -s /tmp/rel/models.json ] && [ -s /tmp/rel/pub.hex ] && ok=${ok}b; "
+                     "j=/tmp/rel/models.json; v=/tmp/rel/release_sign.py; "
+                     "e=\"ONEBIT_MODELS_VERIFIER=$v ONEBIT_MODELS_PUB=/tmp/rel/pub.hex\"; "
                      "rm -rf /tmp/mg-md; "
-                     "ONEBIT_MODELS_JSON=/tmp/mg.json ONEBIT_MODELS_DIR=/tmp/mg-md ONEBIT_MODEL_BASE=$f/serve "
+                     "env $e ONEBIT_MODELS_JSON=$j ONEBIT_MODELS_DIR=/tmp/mg-md ONEBIT_MODEL_BASE=$f/serve "
                      "python3 /tmp/mg o/good > /tmp/mg-good.txt 2>&1 "
                      "&& [ -f /tmp/mg-md/good/tokenizer.json ] && [ -f /tmp/mg-md/good/parameter/renamed.gguf ] "
                      "&& [ ! -e /tmp/mg-md/good/parameter/w.gguf ] && ok=${ok}c; "
-                     "ONEBIT_MODELS_JSON=/tmp/mg.json ONEBIT_MODELS_DIR=/tmp/mg-md ONEBIT_MODEL_BASE=$f/serve "
+                     "env $e ONEBIT_MODELS_JSON=$j ONEBIT_MODELS_DIR=/tmp/mg-md ONEBIT_MODEL_BASE=$f/serve "
                      "python3 /tmp/mg o/bad > /tmp/mg-bad.txt 2>&1; rb=$?; "
                      "grep -q \"REFUSED @checkpoint/w.gguf\" /tmp/mg-bad.txt && [ $rb -ne 0 ] "
                      "&& [ ! -e /tmp/mg-md/bad/parameter/renamed.gguf ] "
                      "&& [ ! -e /tmp/mg-md/bad/parameter/renamed.gguf.part ] && ok=${ok}d; "
-                     "m=model-get-verified; echo arms=$ok; [ \"$ok\" = abcd ] && echo \"$m-refused\"",
+                     "env $e ONEBIT_MODELS_SIG=/tmp/nothing.sig ONEBIT_MODELS_JSON=$j "
+                     "ONEBIT_MODELS_DIR=/tmp/mg-unsigned ONEBIT_MODEL_BASE=$f/serve "
+                     "python3 /tmp/mg o/good > /tmp/mg-unsigned.txt 2>&1; ru=$?; "
+                     "grep -q 'is not signed' /tmp/mg-unsigned.txt && [ $ru -eq 4 ] "
+                     "&& [ ! -e /tmp/mg-unsigned/good ] && ok=${ok}f; "
+                     "m=model-get-verified; echo arms=$ok; [ \"$ok\" = abcdf ] && echo \"$m-refused\"",
                      "model-get-verified-refused"),
     # Cycle 17 item 4: the menu's probes run with Lemonade's environment, and no line is cut in the middle of a
     # word (the c16 board showed "firmware prese"). Both are read off the shipped script and its own status

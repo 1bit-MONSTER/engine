@@ -251,6 +251,28 @@ PY
     else
         say "  NOTE: no RELEASE_PUB: this image carries no release public key, so its updater refuses every download"
     fi
+    # engine#3868 part 2 step 3: the model manifest's own signature, in the image BESIDE the manifest. The manifest says
+    # which bytes each card is; whoever may rewrite it may say any card is anything, so its digest is signed with the
+    # release key and 1bit-model-get verifies that BEFORE it trusts a sha256 from it. The signed document is the
+    # one-line models.json.sha256 (tools/release_sign.py refuses a SHA256SUMS-shaped file over 1 MiB, and the manifest
+    # is 3 MB), so verify_image's shape applies here too: the digest line is signed, the manifest is hashed against it.
+    # --domain models, so this signature can never be read as a release SHA256SUMS or as a stick set.
+    if [ -n "${RELEASE_KEY:-}" ]; then
+        [ -n "${RELEASE_KEY_ID:-}" ] || die "RELEASE_KEY is set but RELEASE_KEY_ID is not: the model manifest's signature names its key"
+        [ -f "$RELEASE_KEY" ] || die "RELEASE_KEY=$RELEASE_KEY is not a file"
+        mm=$here/embed/usr/share/1bit/models.json
+        [ -f "$mm" ] || die "no model manifest at $mm (tools/model_picker_tsv.py writes it)"
+        printf '%s  models.json\n' "$(sha256sum "$mm" | cut -c1-64)" > "$out/models.json.sha256"
+        python3 -I "$T/tools/release_sign.py" sign "$out/models.json.sha256" --key "$RELEASE_KEY" \
+            --key-id "$RELEASE_KEY_ID" --domain models --out "$out/models.json.sha256.sig" > /dev/null ||
+            die "signing $out/models.json.sha256 failed: 1bit-model-get would refuse every fetch on this image"
+        printf 'usr/share/1bit/models.json.sha256\t%s\n' "$out/models.json.sha256" >> "$M.os"
+        printf 'usr/share/1bit/models.json.sha256.sig\t%s\n' "$out/models.json.sha256.sig" >> "$M.os"
+        say "  model manifest signed: sha256 $(cut -c1-16 "$out/models.json.sha256") (key $RELEASE_KEY_ID, domain models)"
+    else
+        say "  NOTE: no RELEASE_KEY: the image's model manifest carries no signature, so 1bit-model-get refuses every" \
+            "fetch on it unless given --allow-unsigned"
+    fi
     # the base's rc.shutdown with the 1bit-shutdown-watch hook, as container-build.sh does (engine#3287)
     sudo -n unsquashfs -q -cat "$bsfs" etc/rc.d/rc.shutdown > "$out/rc.shutdown" || die "the base SFS has no etc/rc.d/rc.shutdown"
     sh "$here/hook-rc-shutdown.sh" "$out/rc.shutdown" || die "could not hook 1bit-shutdown-watch into rc.shutdown"

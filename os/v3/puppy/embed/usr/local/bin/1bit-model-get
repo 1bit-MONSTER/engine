@@ -33,14 +33,27 @@ Where a file goes: the card's model.json names the path each origin is linked to
 card renames is installed under the card's name for it; a `@kind/` file the card does not mention goes to
 `parameter/<rest>`, and a plain name keeps its path.
 
-Usage: 1bit-model-get --list                    the ids and names this release can fetch
-       1bit-model-get <id|name> [...]          fetch each card into $ONEBIT_MODELS_DIR/<name>
+Who says what a card is (engine#3868 part 2, step 3): every sha256 this tool trusts comes out of the manifest, so the
+manifest is checked BEFORE it is read - `/usr/share/1bit/models.json.sha256` names its digest and that line is signed
+with the release key (`tools/release_sign.py --domain models`, baked in the image as `/etc/1bit/release-pub`). A
+manifest nobody signed, or one whose bytes are not the ones the signature names, is refused with nothing fetched: a
+manifest that names a digest is a statement about what this machine should install, and the release key is what makes
+that statement ours. `--allow-unsigned` waives a MISSING signature (a hand-built image, a test fixture) and never a
+signature that does not hold.
+
+Usage: 1bit-model-get [--allow-unsigned] --list          the ids and names this release can fetch
+       1bit-model-get [--allow-unsigned] <id|name> [...] fetch each card into $ONEBIT_MODELS_DIR/<name>
 Env:   ONEBIT_MODELS_JSON   default /usr/share/1bit/models.json
+       ONEBIT_MODELS_SUMS   default $ONEBIT_MODELS_JSON + .sha256        (the signed digest line)
+       ONEBIT_MODELS_SIG    default $ONEBIT_MODELS_JSON + .sha256.sig
+       ONEBIT_MODELS_VERIFIER  default /usr/lib/1bit/release_sign.py
+       ONEBIT_MODELS_PUB    default /etc/1bit/release-pub   (the release key, baked at the cut)
        ONEBIT_MODELS_DIR    default /data/models   (the data partition; the USB stick's own copy)
        ONEBIT_MODEL_BASE    default https://huggingface.co   (a fixture server for the VM row)
        ONEBIT_MODEL_TOKEN   optional Hugging Face token, for a gated repository
 Exit: 0 every file verified and installed, 2 a transfer failed (a .part is left to resume), 3 a file did not verify
-      (nothing was installed for it), 4 usage or manifest, 5 a model is not in this release's manifest
+      (nothing was installed for it), 4 usage, an unsigned/unverifiable manifest, or a bad path,
+      5 a model is not in this release's manifest
 """
 import json
 import os
@@ -49,6 +62,10 @@ import sys
 import hashlib
 
 MANIFEST = os.environ.get("ONEBIT_MODELS_JSON", "/usr/share/1bit/models.json")
+SUMS = os.environ.get("ONEBIT_MODELS_SUMS", MANIFEST + ".sha256")
+SIG = os.environ.get("ONEBIT_MODELS_SIG", MANIFEST + ".sha256.sig")
+VERIFIER = os.environ.get("ONEBIT_MODELS_VERIFIER", "/usr/lib/1bit/release_sign.py")
+PUB = os.environ.get("ONEBIT_MODELS_PUB", "/etc/1bit/release-pub")
 MODELS_DIR = os.environ.get("ONEBIT_MODELS_DIR", "/data/models")
 BASE = os.environ.get("ONEBIT_MODEL_BASE", "https://huggingface.co").rstrip("/")
 TOKEN = os.environ.get("ONEBIT_MODEL_TOKEN", "")
@@ -59,13 +76,94 @@ def say(msg):
     print(f"{prog}: {msg}", flush=True)
 
 
-def load():
+def verifier():
+    """The release verifier the image ships, imported rather than run: the manifest's bytes are checked and parsed
+    ONCE, from the same buffer, so a file swapped between two reads cannot be the one that gets used."""
     try:
-        with open(MANIFEST) as fh:
-            doc = json.load(fh)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(VERIFIER)))
+        import release_sign
+        return release_sign
+    except Exception as e:  # missing, or a python3 that cannot import it
+        say(f"cannot load the release verifier {VERIFIER}: {e}")
+        return None
+
+
+def release_pub():
+    """The baked release public key: 32 raw bytes or one line of hex (what cut.sh writes), or (None, why)."""
+    try:
+        with open(PUB, "rb") as fh:
+            data = fh.read(200)
+    except OSError as e:
+        return None, f"no release public key at {PUB} ({e.strerror}), so nothing here can be verified"
+    if len(data) == 32:
+        return data, None
+    try:
+        key = bytes.fromhex(data.decode("ascii").strip())
+    except (ValueError, UnicodeDecodeError):
+        return None, f"{PUB} is neither 32 raw bytes nor one line of hex"
+    if len(key) != 32:
+        return None, f"{PUB} is not a 32-byte Ed25519 public key"
+    return key, None
+
+
+def signed_digest(sums, name):
+    """The digest the signed line records for `name` (its basename), or None."""
+    for line in sums.decode("utf-8", "replace").splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and len(parts[0]) == 64 and parts[1].lstrip("*").strip().rsplit("/", 1)[-1] == name:
+            return parts[0].lower()
+    return None
+
+
+def check_manifest(raw, allow_unsigned):
+    """(True, note) when these bytes are the release's - the note is the waiver said out loud - or (False, why).
+    A signature that is PRESENT has to hold whatever the flag says: --allow-unsigned waives absence only."""
+    if not (os.path.exists(SUMS) and os.path.exists(SIG)):
+        if allow_unsigned:
+            return True, (f"NOTE {MANIFEST} is not signed (no {os.path.basename(SIG)}): --allow-unsigned, trusting it "
+                          f"as it is, so the digests in it are the file's word and not a release key's")
+        return False, (f"{MANIFEST} is not signed: {os.path.basename(SUMS)} and {os.path.basename(SIG)} are missing, "
+                       f"and only a release-signed manifest's digests are installed (--allow-unsigned waives a "
+                       f"missing signature, never an invalid one)")
+    ver = verifier()
+    if ver is None:
+        return False, f"{VERIFIER} is not there, so {MANIFEST} cannot be verified: nothing is installed unverified"
+    pub, why = release_pub()
+    if pub is None:
+        return False, why
+    try:
+        with open(SUMS, "rb") as fh:
+            sums = fh.read()
+    except OSError as e:
+        return False, f"cannot read {SUMS}: {e.strerror}"
+    ok, who = ver.verify_bytes(sums, SUMS, SIG, pub, ver.MODELS_DOMAIN)
+    if not ok:
+        return False, who
+    want = signed_digest(sums, os.path.basename(MANIFEST))
+    if want is None:
+        return False, f"the signed {SUMS} has no line for {os.path.basename(MANIFEST)}"
+    got = hashlib.sha256(raw).hexdigest()
+    if got != want:
+        return False, (f"{MANIFEST} has sha256 {got[:16]}..., the signed {os.path.basename(SUMS)} says "
+                       f"{want[:16]}...: not the manifest this release key signed (key {who})")
+    return True, None
+
+
+def load(allow_unsigned):
+    try:
+        with open(MANIFEST, "rb") as fh:
+            raw = fh.read()
     except OSError as e:
         say(f"cannot read the model manifest {MANIFEST}: {e.strerror}")
         sys.exit(4)
+    ok, why = check_manifest(raw, allow_unsigned)
+    if not ok:
+        say(f"REFUSED {why}")
+        sys.exit(4)
+    if why:
+        say(why)
+    try:
+        doc = json.loads(raw)
     except ValueError as e:
         say(f"{MANIFEST} is not valid JSON: {e}")
         sys.exit(4)
@@ -229,10 +327,12 @@ def one(ident, meta):
 
 
 def main(argv):
+    allow_unsigned = "--allow-unsigned" in argv
+    argv = [a for a in argv if a != "--allow-unsigned"]
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv else 4
-    models = load()
+    models = load(allow_unsigned)
     if argv[0] == "--list":
         for ident in sorted(models):
             print(f"{ident}  {models[ident].get('name')}  {models[ident].get('bytes', 0)} bytes")

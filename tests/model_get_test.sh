@@ -115,6 +115,16 @@ models = {
 json.dump({"format": 1, "models": models}, open(os.path.join(work, "models.json"), "w"), indent=1)
 PY
 
+# engine#3868 part 2 step 3: the manifest every digest comes from is signed, so the fixture carries the release shape -
+# models.json.sha256 (one line) whose signature (--domain models) names the fixture key. A throwaway key, as in
+# release_sign_test.sh; the runs below point the downloader at the tree's own verifier and at that public key.
+py=$here/../tools/release_sign.py
+python3 -c 'import os, sys; open(sys.argv[1], "wb").write(os.urandom(32))' "$work/seed" || exit 1
+printf '%s  models.json\n' "$(sha256sum "$work/models.json" | cut -c1-64)" > "$work/models.json.sha256"
+python3 -I "$py" sign "$work/models.json.sha256" --key "$work/seed" --key-id test-v1 --domain models \
+    > /dev/null 2>&1 || { echo "model_get_test: FAIL: cannot sign the fixture manifest ($py)"; exit 1; }
+python3 -I "$py" pubkey "$work/seed" > "$work/pub.hex" || exit 1
+
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$serve" > "$work/server.log" 2>&1 &
 srv=$!
@@ -125,9 +135,10 @@ while [ $i -lt 50 ]; do
 done
 [ $i -lt 50 ] || { echo "model_get_test: FAIL: the fixture server never answered"; exit 1; }
 
-run() {   # run <models.json> <models dir> <args...> -> sets rc, out
+run() {   # run <models.json> <models dir> <args...>; $sig overrides the signature path (<json>.sha256.sig by default)
     json=$1; md=$2; shift 2
-    out=$(ONEBIT_MODELS_JSON="$json" ONEBIT_MODELS_DIR="$md" ONEBIT_MODEL_BASE="http://127.0.0.1:$port" \
+    out=$(ONEBIT_MODELS_JSON="$json" ONEBIT_MODELS_SIG="${sig:-$json.sha256.sig}" ONEBIT_MODELS_DIR="$md" \
+        ONEBIT_MODEL_BASE="http://127.0.0.1:$port" ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
         python3 "$get" "$@" 2>&1)
     rc=$?
 }
@@ -202,6 +213,56 @@ check "a card that names an absolute path exits 4" "$rc" 4
 run "$work/models.json" "$work/md-none" nope
 has "an unknown model is refused" "$out" "not in this release's manifest"
 
+# ── 9. a manifest nobody signed is not read: nothing is fetched, and --allow-unsigned is how a hand-built image says so
+# out loud. The count of what the fixture server handed out must not move across the refusals below - refusing after
+# the transfer would be a different (and worse) thing than refusing before it.
+before=$(grep -c 'GET /up/' "$work/server.log" 2> /dev/null || true)
+cp "$work/models.json" "$work/unsigned.json"
+md=$work/md-unsigned
+run "$work/unsigned.json" "$md" o/good
+check "a manifest with no signature exits 4" "$rc" 4
+has "it says the manifest is not signed" "$out" "is not signed"
+[ -d "$md/good" ] && bad "nothing is installed from an unsigned manifest" || ok "nothing is installed from an unsigned manifest"
+moved=$(grep -c 'GET /up/' "$work/server.log" 2> /dev/null || true)
+check "no file is fetched for an unsigned manifest" "$moved" "$before"
+run "$work/unsigned.json" "$md" --allow-unsigned o/good
+check "--allow-unsigned waives a missing signature" "$rc" 0
+has "and says so rather than looking verified" "$out" "NOTE"
+[ -f "$md/good/tokenizer.json" ] && ok "--allow-unsigned installs the model" || bad "--allow-unsigned installs the model"
+
+# ── 10. a manifest changed after it was signed: refused, digest against digest, and the flag does not help. The trio
+# lives in its own directory so the signed line still names it (models.json), as a real one does.
+mkdir -p "$work/edited"
+cp "$work/models.json" "$work/edited/models.json"
+cp "$work/models.json.sha256" "$work/edited/models.json.sha256"
+cp "$work/models.json.sha256.sig" "$work/edited/models.json.sha256.sig"
+printf ' ' >> "$work/edited/models.json"
+before=$(grep -c 'GET /up/' "$work/server.log" 2> /dev/null || true)
+run "$work/edited/models.json" "$work/md-edited" o/good
+check "a manifest changed after signing exits 4" "$rc" 4
+has "it prints the digest it got against the signed one" "$out" "not the manifest this release key signed"
+run "$work/edited/models.json" "$work/md-edited" --allow-unsigned o/good
+nz "$rc" "--allow-unsigned does NOT waive a signature that does not hold"
+
+# ── 11. a signature that is not this release's: another key, and a signature over the same digest made for another
+# document (--domain), which is exactly what a re-used signing step would produce
+python3 -c 'import os, sys; open(sys.argv[1], "wb").write(os.urandom(32))' "$work/other"
+python3 -I "$py" sign "$work/models.json.sha256" --key "$work/other" --key-id other-v1 --domain models \
+    --out "$work/other.sig" > /dev/null 2>&1
+sig=$work/other.sig
+run "$work/models.json" "$work/md-other" o/good
+check "a signature from another key exits 4" "$rc" 4
+has "it names the key that signed it instead" "$out" "not by this release key"
+python3 -I "$py" sign "$work/models.json.sha256" --key "$work/seed" --key-id test-v1 --domain stick-set \
+    --out "$work/stick.sig" > /dev/null 2>&1
+sig=$work/stick.sig
+run "$work/models.json" "$work/md-stick" o/good
+check "a stick-set signature over the same digest exits 4" "$rc" 4
+run "$work/models.json" "$work/md-stick" --allow-unsigned o/good
+nz "$rc" "and --allow-unsigned does not waive it either"
+sig=
+after=$(grep -c 'GET /up/' "$work/server.log" 2> /dev/null || true)
+check "no file was fetched for any unverified manifest" "$after" "$before"
 echo
 if [ "$fails" -eq 0 ]; then echo "model_get_test: PASS"; else echo "model_get_test: $fails FAILED"; fi
 [ "$fails" -eq 0 ] || exit 1

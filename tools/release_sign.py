@@ -32,6 +32,12 @@ release image's data partition - the set `1bit-update --target-data` writes into
 (`--domain stick-set`, b"1bit-os stick set v1\\n"), so a release signature can never be read as a set signature or the
 reverse even though both sign a file called SHA256SUMS.
 
+A third (engine#3868 part 2): the MODEL MANIFEST's digest, `/usr/share/1bit/models.json.sha256` - the one-line sha256 of
+the manifest `1bit-model-get` trusts for every download. Its prefix is its own (`--domain models`,
+b"1bit-os models manifest v1\\n"). The manifest itself is not signed: it is 3 MB of JSON, and this tool signs
+SHA256SUMS-shaped documents (it refuses anything over 1 MiB), so the digest is signed and `verify-image` hashes the
+manifest against the signed line - the same shape as a release image, one level down.
+
 Python 3 standard library only, like tools/seal_manifest.py, whose RFC 8032 Ed25519 this uses: the box verifies with
 the python3 that 1bit OS ships and nothing else.
 
@@ -46,8 +52,9 @@ the python3 that 1bit OS ships and nothing else.
       The seed's public key in hex (tests and the one-time setup; the release public key is not secret).
   release_sign.py --self-test
 
---domain <name> picks the signed document: `release` (the default, the release's own SHA256SUMS) or `stick-set`
-(the release stick's /1bit set). An unknown name is refused: a free-form domain could be made to collide.
+--domain <name> picks the signed document: `release` (the default, the release's own SHA256SUMS), `stick-set`
+(the release stick's /1bit set) or `models` (the model manifest's digest, models.json.sha256). An unknown name is
+refused: a free-form domain could be made to collide.
 
 The .sig file is four lines of text: `1bit-release-sig 1`, `key <id>`, `pub <hex>`, `sig <hex>`. The `pub` line is
 informational: verify uses the key it is GIVEN, and refuses a file whose `pub` names another key, so a signature by
@@ -62,7 +69,8 @@ import seal_manifest as _ed  # noqa: E402  (RFC 8032 Ed25519, standard library o
 
 DOMAIN = b"1bit-os release SHA256SUMS v1\n"
 STICK_SET_DOMAIN = b"1bit-os stick set v1\n"
-DOMAINS = {"release": DOMAIN, "stick-set": STICK_SET_DOMAIN}
+MODELS_DOMAIN = b"1bit-os models manifest v1\n"
+DOMAINS = {"release": DOMAIN, "stick-set": STICK_SET_DOMAIN, "models": MODELS_DOMAIN}
 SIG_MAGIC = "1bit-release-sig 1"
 
 
@@ -256,6 +264,19 @@ def self_test():
     want("a stick-set signature is refused as a release signature", not verify(sums, stick, pub)[0])
     want("a release signature is refused as a stick-set signature",
          not verify(sums, sig, pub, _domain("stick-set"))[0])
+    # engine#3868 part 2: the model manifest's digest is a document of its own (1bit-model-get verifies it before it
+    # trusts a single sha256 in the manifest), so neither it nor the other two can be read as each other
+    msums = os.path.join(d, "models.json.sha256")
+    with open(msums, "w") as f:
+        f.write("%s  models.json\n" % digest)
+    msig = os.path.join(d, "models.json.sha256.sig")
+    with open(msig, "w") as f:
+        f.write(sign(msums, seed, "test-v1", _domain("models")))
+    want("a models signature verifies as one", verify(msums, msig, pub, _domain("models"))[0])
+    want("a models signature is refused as a release signature", not verify(msums, msig, pub)[0])
+    want("a models signature is refused as a stick-set signature",
+         not verify(msums, msig, pub, _domain("stick-set"))[0])
+    want("a release signature is refused as a models signature", not verify(msums, sig, pub, _domain("models"))[0])
     try:
         _domain("release " + "x")
         unknown_refused = False
@@ -291,7 +312,8 @@ def main(argv):
         key, key_id, out = opt("--key"), opt("--key-id"), opt("--out")
         dom = _domain(opt("--domain") or "release")
         if len(rest) != 1 or not key or not key_id:
-            _die("usage: sign <SHA256SUMS> --key <seed> --key-id <id> [--out <SHA256SUMS.sig>] [--domain release|stick-set]", 2)
+            _die("usage: sign <SHA256SUMS> --key <seed> --key-id <id> [--out <SHA256SUMS.sig>] "
+                 "[--domain release|stick-set|models]", 2)
         text = sign(rest[0], _read_key(key, "signing"), key_id, dom)
         out = out or rest[0] + ".sig"
         tmp = out + ".tmp"
@@ -305,7 +327,7 @@ def main(argv):
         dom = _domain(opt("--domain") or "release")
         need = 2 if cmd == "verify" else 3
         if len(rest) != need or not pub:
-            _die("usage: %s %s --pub <pub> [--domain release|stick-set]" % (cmd, "<SHA256SUMS> <SHA256SUMS.sig>" if cmd == "verify"
+            _die("usage: %s %s --pub <pub> [--domain release|stick-set|models]" % (cmd, "<SHA256SUMS> <SHA256SUMS.sig>" if cmd == "verify"
                                                else "<image> <SHA256SUMS> <SHA256SUMS.sig>"), 2)
         p = _read_key(pub, "release public")
         ok, why = verify(*rest, p, dom) if cmd == "verify" else verify_image(*rest, p, dom)

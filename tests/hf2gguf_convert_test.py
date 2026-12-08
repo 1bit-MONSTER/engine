@@ -689,9 +689,11 @@ def main():
         os.makedirs(bad)
         checkpoint(bad, arch="Qwen3MoeForCausalLM", experts=2, moe_ffn=moe_ff)
         cfgp = os.path.join(bad, "config.json")
-        cfg = json.loads(open(cfgp).read())
+        with open(cfgp) as f:
+            cfg = json.load(f)
         cfg["num_experts"] = 3
-        open(cfgp, "w").write(json.dumps(cfg))
+        with open(cfgp, "w") as f:
+            json.dump(cfg, f)
         agg = os.path.join(tmp, "moe-aggregated")
         os.makedirs(agg)
         mff = moe_ff
@@ -714,18 +716,18 @@ def main():
         write_safetensors(os.path.join(agg, "model.safetensors"), tens)
         vocab = {f"t{i}": i for i in range(V - 3)}
         vocab.update({"<|endoftext|>": V - 3, "<|im_start|>": V - 2, "<|im_end|>": V - 1})
-        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
-                   "added_tokens": [{"id": V - 3, "content": "<|endoftext|>", "special": True}]},
-                  open(os.path.join(agg, "tokenizer.json"), "w"))
-        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
-                   "add_bos_token": False, "chat_template": "{{ messages }}"},
-                  open(os.path.join(agg, "tokenizer_config.json"), "w"))
-        json.dump({"architectures": ["Qwen3MoeForCausalLM"], "hidden_size": H, "intermediate_size": FFN,
-                   "moe_intermediate_size": mff, "num_hidden_layers": 2, "num_attention_heads": HEADS,
-                   "num_key_value_heads": KV, "vocab_size": V, "rms_norm_eps": 1e-6,
-                   "rope_theta": 10000.0, "tie_word_embeddings": False, "max_position_embeddings": 128,
-                   "num_experts": 2, "num_experts_per_tok": 2},
-                  open(os.path.join(agg, "config.json"), "w"))
+        with open(os.path.join(agg, "tokenizer.json"), "w") as f:
+            json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                       "added_tokens": [{"id": V - 3, "content": "<|endoftext|>", "special": True}]}, f)
+        with open(os.path.join(agg, "tokenizer_config.json"), "w") as f:
+            json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                       "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+        with open(os.path.join(agg, "config.json"), "w") as f:
+            json.dump({"architectures": ["Qwen3MoeForCausalLM"], "hidden_size": H, "intermediate_size": FFN,
+                       "moe_intermediate_size": mff, "num_hidden_layers": 2, "num_attention_heads": HEADS,
+                       "num_key_value_heads": KV, "vocab_size": V, "rms_norm_eps": 1e-6,
+                       "rope_theta": 10000.0, "tie_word_embeddings": False, "max_position_embeddings": 128,
+                       "num_experts": 2, "num_experts_per_tok": 2}, f)
         rap = os.path.join(tmp, "moe-aggregated-partial")
         os.makedirs(rap)
         import shutil

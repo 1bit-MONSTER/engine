@@ -1183,7 +1183,6 @@ Result convert(const Options& opts) {
             throw std::runtime_error(p.gguf_name + " is a packed int4 attention projection whose q/k rows "
                                      "llama's converter permutes; this build does not permute packed codes");
         const bool permute = p.qr == nullptr && arch->permute_qk && split_needs_permute(p.gguf_name);
-        const bool permute = arch->permute_qk && p.t != nullptr && split_needs_permute(p.gguf_name);
         if (permute) {
             data.assign(p.t->data, p.t->data + p.t->bytes);
             const int64_t heads = (p.gguf_name.find(".attn_k") != std::string::npos) ? c.n_kv : c.n_head;

@@ -1741,15 +1741,15 @@
    }
   },
   "unsloth/Qwen4-35B-A3B-GGUF": {
-   "commit": "85a51187d937d87d799be9a10fa30732ee31432c",
-   "pinned": "2026-12-05",
+   "commit": "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c",
+   "pinned": "2026-12-08",
    "used_for": [
-    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom (engine#3840)",
-    "upstream moved to 252c8a4e on 12-07 and two of the four files were re-uploaded with new content at identical sizes: MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (397b01d27efe -> 09ee7bbed8eb, the \"Official Qwen4 MTP update\") and UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf (c70ce391c1a6 -> df7f699db92f); the second shard and mmproj-BF16.gguf are unchanged, so only the MTP head and one main shard moved. This pin stays at 85a51187 because the route serves these bytes and the community card was gated on them (its model.json.lock pins revision + sha256, docs/loom-route.md:184): a checkpoint pin does not move ahead of the route that serves it, the rule engine#3890 applies to a card that republishes under a routed route. The bump lands with the re-gate that moves the route, engine#4018."
+    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card 1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom@5ce8a50f (a re-host of loom-fun's card with the checkpoint re-pointed: model.json + model.json.lock differ from facdd82c, 160 of the card's 163 pinned files are byte-identical (README.md, model.json and model.json.lock are the three that differ)), gated at that revision by engine#4018",
+    "252c8a4e is the 12-07 \"Update MTP weights (1207)\" head: two of the four files were re-uploaded with new content at identical sizes, MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (397b01d27efe -> 09ee7bbed8eb) and UD-Q4_K_XL/\u2026-00001-of-00002.gguf (c70ce391c1a6 -> df7f699db92f); the second shard and mmproj-BF16.gguf are unchanged. The retrained drafter is worth +13.1 points of draft acceptance at equal precision on the CPU trunk (0.4532 -> 0.5839, tokens/pass 2.274 -> 2.634, main-model output identical: engine#3998), which is why the route moved with it."
    ],
    "files": {
     "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": {
-     "oid": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+     "oid": "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
      "size": 24719106144,
      "lfs": true,
      "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
@@ -1767,7 +1767,7 @@
      "template_sha256": null
     },
     "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": {
-     "oid": "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89",
+     "oid": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6",
      "size": 2006805984,
      "lfs": true,
      "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"

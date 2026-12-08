@@ -3075,7 +3075,7 @@
    "status": "supported"
   }
  },
- "fetched": "2026-12-07T22:58:10Z",
+ "fetched": "2026-12-08T00:22:34Z",
  "models": {
   "ACE-Step-Music": {
    "checkpoints": {
@@ -7525,6 +7525,6 @@
    "suggested": true
   }
  },
- "pin": "de978b09fad964d13b6b4e4091a71611c77e16e5",
+ "pin": "9cbe73a5f7e10015409d0551482f2ee5e68c8be1",
  "source": "lemonade-sdk/lemonade:src/cpp/resources/server_models.json"
 }

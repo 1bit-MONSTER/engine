@@ -31,17 +31,34 @@ and read as f16 are 1.513, -1.760, 1.000, 1.346, which is the artefact that once
 The byte copy is identical either way; only the type tag was wrong, and a reader that believes it would
 render every one of the 353 code-0 tensors as a different number.
 
-The other five are refused by name, because a decoder for them would be an invention: the container says how
-many bytes each element costs and nothing about the field order inside a block, and for code 16 the scale and
-sign are not even in the payload -- they are two sibling tensors whose combination rule is not in the file.
-`REFUSALS` carries the decode this tool would need to be given for each.
+The other five have no bit-exact twin.  Their *geometry* is no longer a guess: the container's own validator
+(`halogen-tools verify`) names the field it rejected, so a synthetic container built at the model's geometry
+and patched one field at a time turns that closed checker into an oracle.  Measured against it, and then
+closed over all 2,015 tensors of qwen38-flash-next-v2.hgn (`--audit` reports 0 payloads that disagree):
+
+| code | payload                                              | bpw    |
+| ---- | ---------------------------------------------------- | ------ |
+| 5    | 64-byte f32 codebook (16 ascending levels), then 9 B per 16 elements, rows padded to 16 B | 4.527 |
+| 7    | 64 int8 codes, f16 at +64, f16 at +66, per 64 elements | 8.500 |
+| 16   | 1 byte per 2 elements (int4); scale and sign are the `.suh`/`.svh` siblings | 4.000 |
+| 23   | 128 int4 codes, f16 at +64, per 128 elements          | 4.125  |
+| 24   | 52 B per 64 elements (6-bit codes, f16 at +48 and +50), rows padded to 16 B | 6.649 |
+
+What is still missing is the arithmetic, not the layout: which f16 of a block is the scale, what the second
+one is (a min, a zero point, or the second of two sub-blocks), the nibble order inside a byte, and for code 16
+the rotation the `k_ht_rot_*` kernels apply to the columns.  A decoder written from the geometry alone would
+be an invention, so those bytes stay refused and `REFUSALS` says what each one needs.
 
 So `--convert` writes a GGUF containing only the exact tensors and exits 3 with the byte count it refused.
-`--allow-partial` writes that GGUF anyway and still exits 3: the result is a correct record of 0.3% of a
-66.7 GB container, not a model, and it does not load -- which is the point of reporting rather than guessing.
+`--allow-partial` writes that GGUF anyway and still exits 3: the result is a correct record of 0.3% (measured:
+0.3063%) of a 66.7 GB container, not a model, and it does not load -- which is the point of reporting rather
+than guessing.  `--audit` is the report on the other 99.7%: per dtype, the geometry it fits, and every
+payload that disagrees with it.  It needs only the header and the tensor table, so a head-only copy of the
+container answers it too.
 
     hgn_to_gguf.py FILE|URL --convert OUT.gguf [--range] [--allow-partial]
     hgn_to_gguf.py FILE|URL --verify [--range]     # compare the real bytes with what --convert writes
+    hgn_to_gguf.py FILE|URL --audit [--range]      # every payload against the dtype geometry
     hgn_to_gguf.py --self-test
 """
 import os
@@ -62,17 +79,61 @@ GGML_TYPE_BF16 = 30                                              # ggml.h: bfloa
 EXACT = {0: GGML_TYPE_BF16, 2: GGML_TYPE_F16, 4: GGML_TYPE_I64}
 WIDTH = {0: 2, 2: 2, 4: 8}                                       # bytes per element, per exact code
 
-REFUSALS = {
-    5: "4-bit with two inline f16 fields at 0.5625 B/element: needs the field order (scale/min/offset) and "
-       "the nibble order inside a block",
-    7: "8-bit with two inline f16 fields at 1.0625 B/element: needs the same field order",
-    16: "4-bit nibbles at 0.5 B/element with the scale and sign outside the payload: needs the rule that "
-        "combines the payload with `.suh` (one f16 per column, exactly +-1) and `.svh` (one f16 per row)",
-    23: "4-bit at 0.515625 B/element (93% of the container): needs the field order and whether the single "
-        "f16 per 128 elements is a scale, a scale and a min, or a scale and a zero point",
-    24: "6/8-bit mixed per column at 0.8125 or 0.85 B/element: needs how a column is chosen for the wider "
-        "width, which the sizes only show as a function of the row length",
+# One payload model per dtype code: (elements per block, bytes per block, inline fields as (offset, what),
+# rows padded to a 16-byte boundary, the line --audit prints).  Every formula reproduces every declared
+# payload size in the real container, all 2,015 tensors and 8 codes of it; the field offsets and roles were
+# measured by patching one field at a time in a synthetic container and reading what the validator named.
+GEOMETRY = {
+    0: (1, 2, (), False, "f16"),
+    2: (1, 2, (), False, "f16"),
+    4: (1, 8, (), False, "i64"),
+    5: (16, 9, ((0, "f32[16] codebook"),), True,
+        "f32[16] codebook (64 B per tensor) then 4-bit codes + 1 byte per 16"),
+    7: (64, 68, ((0, "int8[64]"), (64, "f16"), (66, "f16")), False,
+        "8-bit codes + two f16 per 64"),
+    16: (2, 1, ((0, "int4"),), False, "4-bit codes; scale and sign in the .suh/.svh siblings"),
+    23: (128, 66, ((0, "int4[128]"), (64, "f16")), False, "4-bit codes + one f16 per 128"),
+    24: (64, 52, ((0, "6-bit[64]"), (48, "f16"), (50, "f16")), True, "6-bit codes + two f16 per 64"),
 }
+CODEBOOK_BYTES = 64                                              # code 5: one f32 table per tensor
+
+REFUSALS = {
+    5: "4-bit at 0.5625 B/element: the 64-byte f32 codebook is read and checked, so what is missing is the "
+       "nibble order and whether the per-16 byte multiplies the level, offsets the block, or is a second "
+       "scale at 8 elements",
+    7: "8-bit at 1.0625 B/element: 64 int8 codes then two f16 -- needs which f16 is the scale and what the "
+       "other one is (a min, a zero point, or the second of two 32-element sub-blocks)",
+    16: "4-bit nibbles at 0.5 B/element with the scale and sign outside the payload: needs the rule that "
+        "combines the payload with `.suh` (one f16 per column, exactly +-1) and `.svh` (one f16 per row), and "
+        "the column rotation the k_ht_rot_* kernels apply on top",
+    23: "4-bit at 0.515625 B/element (93% of the container): 128 int4 codes then one f16 -- needs the nibble "
+        "order and whether that f16 is a scale or a zero point",
+    24: "6-bit at 0.8125 B/element: 6-bit codes then two f16 -- needs the field roles and the 6-bit packing "
+        "order (four values in three bytes)",
+}
+
+
+def payload_bytes(code, dims):
+    """The bytes one tensor of `code` occupies, from its dims alone.
+
+    A row is the last dim; every code's block runs along it.  Code 5 puts one 64-byte codebook in front of the
+    tensor, and codes 5 and 24 pad a row to a 16-byte boundary (both measured: the expert `down_proj` carries
+    exactly 8 B more per 640-wide row, the 320-wide 6-bit rows 12 B).  A dims/geometry disagreement raises: it
+    is a container that lies, not a tensor to guess at.
+    """
+    if code not in GEOMETRY:
+        raise H.BadContainer(f"dtype {code}: no geometry")
+    block, size, _, pad, _ = GEOMETRY[code]
+    row = dims[-1]
+    rows = 1
+    for d in dims[:-1]:
+        rows *= d
+    if row % block:
+        raise H.BadContainer(f"dtype {code}: a {row}-element row is not whole {block}-element blocks")
+    per_row = row // block * size
+    if pad:
+        per_row = (per_row + 15) // 16 * 16
+    return rows * per_row + (CODEBOOK_BYTES if code == 5 else 0)
 
 
 def ggml_type(code):
@@ -117,10 +178,10 @@ def write_gguf(out, header, rows, payload):
 
 
 def _check_width(row):
-    """A payload must be exactly `elements x width` bytes, or the GGUF would declare `ne` that the data does not
-    fill and a reader would take the alignment padding after it as values.  1174 of 1174 exact rows in the real
-    container hold this, so a row that does not is a container that lies, not a tensor to convert."""
-    want = row["elements"] * WIDTH[row["dtype"]]
+    """A payload must be exactly `payload_bytes` for its dims, or the GGUF would declare `ne` that the data
+    does not fill and a reader would take the alignment padding after it as values.  Every exact row in the
+    real container holds this, so a row that does not is a container that lies, not a tensor to convert."""
+    want = payload_bytes(row["dtype"], row["dims"])
     if row["bytes"] != want:
         raise H.BadContainer(f"{row['name']}: dtype {row['dtype']} payload is {row['bytes']} bytes for "
                              f"{row['elements']} elements, so {want}; the dims and the payload disagree")
@@ -186,6 +247,42 @@ def verify(source, use_range=False):
         print(f"dtype {code} -> ggml {EXACT[code]}  {row['name']}  {row['bytes']} bytes  "
               f"{'bit-exact' if ok else 'DIFFERS'}")
         bad += not ok
+    return 1 if bad else 0
+
+
+def audit(source):
+    """Every payload against its dtype geometry: what is bit-exact, what needs a decode, and what fits neither.
+
+    Metadata only -- the header and the tensor table, which is why a head-only copy of a 66 GB container and a
+    range request over HTTP both answer it.  Per dtype the geometry line is the model `payload_bytes` applies;
+    a payload that disagrees is printed by name and counted, and the exit status says whether any did.
+    """
+    header, rows = _container(source, True)
+    per = {}
+    for row in rows:
+        c = per.setdefault(row["dtype"], {"tensors": 0, "elements": 0, "bytes": 0, "bad": []})
+        c["tensors"] += 1
+        c["elements"] += row["elements"]
+        c["bytes"] += row["bytes"]
+        want = payload_bytes(row["dtype"], row["dims"])
+        if want != row["bytes"]:
+            c["bad"].append((row["name"], row["bytes"], want))
+    exact = sum(c["bytes"] for code, c in per.items() if code in EXACT)
+    total = sum(c["bytes"] for c in per.values())
+    print(f"{header['tag']}: {len(rows)} tensors, {total} payload bytes in a {header['file_bytes']}-byte file")
+    print(f"{'code':>4} {'tensors':>8} {'elements':>14} {'bytes':>13} {'bpw':>7}  geometry")
+    for code in sorted(per):
+        c = per[code]
+        line = GEOMETRY[code][4] if code in GEOMETRY else "no geometry"
+        print(f"{code:>4} {c['tensors']:>8} {c['elements']:>14} {c['bytes']:>13} "
+              f"{8.0 * c['bytes'] / c['elements']:>7.4f}  {line}")
+        for name, got, want in c["bad"][:5]:
+            print(f"     {name}: {got} bytes, the geometry says {want}")
+    print(f"bit-exact: {exact} bytes ({100.0 * exact / total:.4f}%); decode not written: "
+          f"{total - exact} bytes ({100.0 * (total - exact) / total:.4f}%)")
+    bad = sum(len(c["bad"]) for c in per.values())
+    if bad:
+        print(f"{bad} payloads disagree with the geometry", file=sys.stderr)
     return 1 if bad else 0
 
 
@@ -326,6 +423,19 @@ def self_test():
         assert infos[0][2] == GGML_TYPE_BF16, infos[0][2]
         assert data[data_at + infos[0][3]:data_at + infos[0][3] + 8] == words, "the payload must be copied"
 
+    def geometry_reproduces_every_dtype():
+        """The sizes the real container declares, one payload per code, all eight through `payload_bytes`."""
+        want = [(0, (8, 4), 64), (2, (2,), 4), (4, (2,), 16), (5, (1, 2560), 64 + 1440),
+                (7, (64, 64), 4352), (16, (8, 64), 256), (23, (128,), 66), (24, (10240, 320), 10240 * 272)]
+        path = synth([(f"t{c}.weight", c, dims, nbytes, 0) for c, dims, nbytes in want])
+        for code, dims, nbytes in want:
+            assert payload_bytes(code, list(dims)) == nbytes, (code, dims, nbytes)
+        assert audit(path) == 0, "the geometry must reproduce every payload it is given"
+
+    def audit_names_a_payload_the_geometry_does_not_fit():
+        path = synth([("a.weight", 7, (64, 64), 4352, 0), ("b.weight", 7, (64, 64), 4351, 0)])
+        assert audit(path) == 1, "one byte short is a payload the geometry does not fit"
+
     def verify_identity_on_a_local_file():
         path = synth([("a.weight", 0, (16,), 32, 0), ("b.weight", 4, (2,), 16, 0)])
         assert verify(path) == 0
@@ -354,6 +464,8 @@ def self_test():
 
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
+             ("the geometry reproduces every dtype code's declared payload size", geometry_reproduces_every_dtype, False),
+             ("--audit names a payload the geometry does not fit", audit_names_a_payload_the_geometry_does_not_fit, False),
              ("code 0 converts as bf16, whose reading of the same words is the zero-centred one", code_0_is_bf16_not_f16, False),
              ("--verify reports identity for the exact codes", verify_identity_on_a_local_file, False),
              ("--verify reports a difference when the writer mangles a payload", verify_catches_a_mangled_write, False),
@@ -385,12 +497,14 @@ def main(argv):
         return self_test()
     if not args:
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
-        print("usage: hgn_to_gguf.py FILE|URL (--convert OUT.gguf | --verify) [--range] [--allow-partial]",
+        print("usage: hgn_to_gguf.py FILE|URL (--convert OUT.gguf | --verify | --audit) [--range] [--allow-partial]",
               file=sys.stderr)
         return 2
     use_range = "--range" in flags
     if "--verify" in flags:
         return verify(args[0], use_range=use_range)
+    if "--audit" in flags:
+        return audit(args[0])
     out = None
     for flag in flags:
         if flag.startswith("--convert="):

@@ -234,18 +234,18 @@ DTYPES = {
     4: ("i64", "elementwise, 8 B; ngram_heads_offsets reads 0, 20000003, 40000026... -- one 24-byte "
         "layer_multipliers tensor reads as neither i64 nor any float width and is left unexplained",
         "no ggml type (an i64 type would be needed)"),
-    5: ("q4_1_like", "4-bit data with two inline f16 fields; the one tensor without the per-tensor "
-        "constant carries 10 MiB more, which is a pad no candidate constant explains",
-        "GGML_TYPE_Q4_1 is 0.625 B per element (5.0 bpw)"),
-    7: ("q8_1_like", "8-bit data and two inline f16 fields, at a denominator ggml's Q8_1 does not use",
-        "GGML_TYPE_Q8_1 is 1.125 B per element over a 32-element block"),
-    16: ("nibbles_with_side_scales", "no inline scale: all 313 tensors carry a "
+    5: ("q4_codebook_per_tensor", "9 B per 16 elements with a 64-byte f32 codebook in front of the "
+        "tensor: 16 ascending levels, which `halogen-tools verify` checks entry by entry; a row pads to 16 B",
+        "GGML_TYPE_Q4_0 is also 0.5625 B per element but keeps a scale inline and has no codebook"),
+    7: ("q8_64_block", "64 int8 codes then two f16 per 64-element block -- the validator names +64 and +66 "
+        "when either is NaN", "GGML_TYPE_Q8_0 is also 8.5 bpw but puts its scale first in a 32-element block"),
+    16: ("nibbles_with_side_scales", "1 byte per 2 elements and no inline scale: all 313 tensors carry a "
          "`.suh` (one f16 per column, exactly +-1) and a `.svh` (one f16 per row) sibling",
          "GGML_TYPE_Q4_0 keeps its scale inline"),
-    23: ("q4_scale_at_128", "4-bit data plus one f16 scale per 128 elements -- the 64 denominator the "
-         "sizes show is consistent with that and nothing smaller", "no ggml type (Q4_K is 2.25 B per element)"),
-    24: ("mixed_6_8_per_column", "0.8125 B/element on a 10240-wide row, 0.85 on a 320-wide row for the "
-         "same element count -- the bit width varies with the column group", "refused"),
+    23: ("q4_128_block", "128 int4 codes then one f16 per 128 elements; the largest family, 93% of the "
+         "container", "no ggml type (Q4_K is 2.25 B per element)"),
+    24: ("q6_64_block", "52 B per 64 elements: 6-bit codes with two f16 at +48 and +50; a 320-wide row "
+         "pads to 16 B and a 10240-wide one already is", "refused"),
 }
 
 

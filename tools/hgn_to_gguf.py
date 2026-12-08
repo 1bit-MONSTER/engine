@@ -98,6 +98,7 @@ head-only copy of the container answers it too.
     hgn_to_gguf.py FILE|URL --i4r-check [--name=N] [--expert=E] [--first=R]   # one un-rotated 128-row block
     hgn_to_gguf.py --self-test
 """
+import hashlib
 import os
 import pathlib
 import struct
@@ -375,17 +376,39 @@ def _s(text):
     return struct.pack("<Q", len(data)) + data
 
 
+def container_meta_sha256(header, rows):
+    """A digest over everything the container says about itself: tag, version, byte length and every entry.
+
+    Two containers can carry the same tag (`general.name`) and still be different models, and `--resume` splices
+    two files together when their heads are equal, so the head has to say more than the tag.  This covers a
+    container that was rebuilt -- different dims, a different codec parameter, a different length -- while its
+    tag stayed the same; a container rebuilt with byte-identical metadata is not distinguishable before a payload
+    is read, and catching that would cost a second full read of the source."""
+    h = hashlib.sha256()
+    h.update(f"{header['tag']}|{header['version']}|{header['file_bytes']}|{header['tensors']}".encode())
+    for row in rows:
+        h.update(f"{row['name']}|{','.join(map(str, row['dims']))}|{row['dtype']}|{row['offset']}|"
+                 f"{row['bytes']}|{row['xor32']}|{row['codec_param']}".encode())
+    return h.hexdigest()
+
+
 def _gguf_head(header, rows):
     """The header and tensor infos, and where each tensor's data goes.  Offsets follow from the types alone, so
-    the data section can be streamed afterwards without holding it."""
+    the data section can be streamed afterwards without holding it.  The head also carries the container's byte
+    length and metadata digest, so `resume_plan`'s byte comparison refuses a file from another container even
+    when that container's tag matches."""
     kv = [("general.architecture", "hgn"), ("general.name", header["tag"]),
-          ("hgn.container.version", header["version"])]
+          ("hgn.container.version", header["version"]),
+          ("hgn.container.bytes", header["file_bytes"]),
+          ("hgn.container.meta_sha256", container_meta_sha256(header, rows))]
     metas = b""
     for key, value in kv:
         if isinstance(value, str):
             metas += _s(key) + struct.pack("<I", GGUF_STRING) + _s(value)
-        else:
+        elif value < 1 << 32:
             metas += _s(key) + struct.pack("<I", GGUF_UINT32) + struct.pack("<I", value)
+        else:
+            metas += _s(key) + struct.pack("<I", GGUF_UINT64) + struct.pack("<Q", value)
 
     infos, offsets, cursor = b"", [], 0
     for row in rows:
@@ -991,6 +1014,30 @@ def self_test():
         else:
             raise AssertionError("a file written from another plan must not be resumed")
 
+    def head_identifies_the_container_not_just_its_tag():
+        """`--resume` compares the head byte for byte, so the head has to name the container: two containers can
+        share a tag, and the byte length plus the metadata digest are what tell them apart."""
+        a = synth([("a.weight", 11, (64,), 80, 0)])
+        header_a, rows_a = H.read_container(a)
+        same = synth([("a.weight", 11, (64,), 80, 0)])
+        header_b, rows_b = H.read_container(same)
+        assert container_meta_sha256(header_a, rows_a) == container_meta_sha256(header_b, rows_b), \
+            "two containers built the same way must digest the same"
+        rows_moved = [dict(r) for r in rows_a]
+        rows_moved[0]["codec_param"] = rows_a[0]["codec_param"] + 1
+        assert container_meta_sha256(header_a, rows_moved) != container_meta_sha256(header_a, rows_a), \
+            "a changed codec parameter must change the digest"
+        rows_bigger = [dict(r) for r in rows_a]
+        rows_bigger[0]["dims"] = [128]
+        assert container_meta_sha256(header_a, rows_bigger) != container_meta_sha256(header_a, rows_a), \
+            "a changed dim must change the digest"
+        head, _ = _gguf_head(header_a, rows_a)
+        fb = header_a["file_bytes"]
+        assert b"hgn.container.bytes" in head, "the head must carry the byte length"
+        assert struct.pack("<Q", fb) in head or struct.pack("<I", fb) in head, "with its value"
+        digest = container_meta_sha256(header_a, rows_a).encode()
+        assert b"hgn.container.meta_sha256" in head and digest in head, "the head must carry the digest"
+
     def geometry_reproduces_every_dtype():
         """The sizes the real container declares, one payload per code, all eight through `payload_bytes`."""
         want = [(0, (8, 4), 64), (2, (2,), 4), (4, (2,), 16), (5, (1, 2560), 64 + 1440),
@@ -1196,6 +1243,7 @@ def self_test():
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
              ("the linear-attention head orders are each other's inverse", head_orders_invert, False),
              ("a killed conversion resumes into the same bytes", resume_finishes_a_killed_conversion, False),
+             ("the head names the container, not just its tag", head_identifies_the_container_not_just_its_tag, False),
              ("the Sylvester Hadamard H128 is orthonormal, natural order", hadamard_is_orthonormal, False),
              ("an i4r block is un-rotated on both 128 axes with its sign planes", i4r_block_unrotates_both_axes, False)]
     for why, fn, want_raise in cases:

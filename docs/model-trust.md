@@ -79,17 +79,24 @@ from the ones the download wrote.
 One line per bucket in `$ONEBIT_MODELS_DIR`, then a summary:
 
 - **verified** — every file the manifest pins for that model is present at the path the download would place it, at the
-  pinned size and digest. This is the release's bytes, whoever put them there.
+  pinned size and digest, **and nothing else is in its directory**. This is the release's bytes, whoever put them there.
 - **changed** — present, but not the release's bytes; the file is named with what it should have been.
 - **missing** — a pinned file is absent; the absent file is named.
+- **unverified** — a pinned file is present but the manifest states no digest for it, so nobody compared its bytes. Not
+  `changed` (that would claim a comparison nobody made) and not `verified` (that would claim one that never happened);
+  a release entry without a digest is a manifest bug, and this is what it looks like from the stick.
+- **stray** — every pinned file matches, but the directory holds files the manifest does not name (a stray shard, a
+  superseded quant, a leftover `.part`); they are named and counted. This is the directory llama.cpp is pointed at, so
+  an extra `w.gguf` or `*-00002-of-00003.gguf` is neither invisible nor harmless.
 - **not from the release** — a bucket the manifest does not name: a repository the user fetched, or a file dropped in by
   hand. Reported, not an error.
 - **ambiguous** — two manifest entries share the bucket's name, so the manifest cannot say which digests apply.
 
-Exit 0 when everything present verifies (unknown buckets do not fail), 1 when anything is `changed`, `missing` or
-`ambiguous`, 4 when the manifest cannot be trusted (the same refusals, and the same `--allow-unsigned` waiver, as the
-fetch). A model the manifest names but the stick does not carry is **not** an error and is not listed: the manifest is
-the release's catalogue, a stick carries the models someone chose to put on it.
+Exit 0 only when everything present is `verified` (buckets not from the release do not fail: they are reported), 1 for
+`changed`, `missing`, `unverified`, `stray` or `ambiguous`, 4 when the manifest cannot be trusted (the same refusals,
+and the same `--allow-unsigned` waiver, as the fetch). The summary counts each state separately. A model the manifest
+names but the stick does not carry is **not** an error and is not listed: the manifest is the release's catalogue, a
+stick carries the models someone chose to put on it.
 
 It is read-only. It never fetches and never repairs; the test proves the fixture server's request count does not move.
 
@@ -138,7 +145,9 @@ was found (review of #4051) — while the same repository fetched twice is not a
 The read side is measured in the same file: a complete model verifies with its file count and the summary, with the
 fixture server's request count unchanged; a same-length tamper is `changed` with the file named and exit 1; a deleted
 pinned file is `missing` with the file named; a bucket the manifest does not name is reported and exits 0, and the
-catalogue's other entries are not listed; an unsigned manifest exits 4 before any file is hashed.
+catalogue's other entries are not listed; a stray file inside a verified bucket is `stray`, named, and exits 1; a pinned
+file the manifest states no digest for is `unverified`, not `changed`; an unsigned manifest exits 4 before any file is
+hashed.
 `release_sign_test` covers the domain from the CLI, both directions. The `U2 model get` row (`os/v3/puppy/vm-check.sh`)
 serves a signed fixture, the tree's verifier and that fixture's public key to the guest, so the VM arm `f` proves the
 refusal on a booted image.

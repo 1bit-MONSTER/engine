@@ -342,7 +342,7 @@ runv "$work/models.json" "$mdv"
 check "a complete model verifies" "$rc" 0
 has "it is called verified" "$out" "verified"
 has "with the files it matched" "$out" "good: 5 of 5 file(s) match"
-has "and the summary counts only what is here" "$out" "1 model(s) on this stick: 1 verified, 0 changed, 0 missing"
+has "and the summary counts only what is here" "$out" "1 model(s) on this stick: 1 verified, 0 changed, 0 missing, 0 unverified"
 check "verify fetched nothing" "$(grep -c 'GET ' "$work/server.log" 2> /dev/null || true)" "$requests"
 # the bytes are not the release's: `changed`, the file named, exit 1
 # same length as the pinned file, so the digest is what decides and not the size
@@ -363,7 +363,8 @@ printf 'gguf\n' > "$work/md-notmine/stranger/w.gguf"
 runv "$work/models.json" "$work/md-notmine"
 check "a model not from the release does not fail" "$rc" 0
 has "it is named as such" "$out" "not from the release  stranger: 1 file(s)"
-has "and counted" "$out" "0 verified, 0 changed, 0 missing, 1 not from the release"
+has "and counted" "$out" "1 model(s) on this stick: 0 verified, 0 changed, 0 missing, 0 unverified"
+has "with the other bucket in its own count" "$out" "0 ambiguous, 1 not from the release"
 check "a catalogue model the stick does not carry is not listed" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 3
 # the manifest still decides: an untrusted one stops the verify with 4, before any file is hashed
 mkdir -p "$work/unsigned"
@@ -371,6 +372,34 @@ cp "$work/models.json" "$work/unsigned/models.json"
 runv "$work/unsigned/models.json" "$mdv"
 check "an unsigned manifest is refused before anything is checked" "$rc" 4
 has "naming what is missing" "$out" "is not signed"
+# a file inside a manifest-named bucket that the manifest does not pin is neither invisible nor harmless: it is the
+# directory llama.cpp reads, so it is named, counted, and fails the run (review of #4055)
+mde=$work/md-extra
+cp -a "$work/md-good" "$mde"
+printf 'stray shard\n' > "$mde/good/parameter/renamed-00002-of-00003.gguf"
+runv "$work/models.json" "$mde"
+check "a stray file in a verified bucket exits 1" "$rc" 1
+has "it is called stray" "$out" "stray                 good: 5 of 5 file(s) match"
+has "and the file is named" "$out" "1 file(s) the manifest does not name here: parameter/renamed-00002-of-00003.gguf"
+has "and counted as its own state" "$out" "0 changed, 0 missing, 0 unverified, 1 with files the manifest does not name"
+# a pinned file the manifest states no digest for cannot be called the release's bytes, and is not `changed` either
+mdu=$work/md-undig
+cp -a "$work/md-good" "$mdu"
+python3 - "$work" << 'PY_VERIFY'
+import json, sys
+work = sys.argv[1]
+doc = json.load(open(f"{work}/models.json"))
+doc["models"]["o/good"]["files"] = [dict(f, sha256="") if f["name"] == "tokenizer.json" else f
+                                    for f in doc["models"]["o/good"]["files"]]
+json.dump(doc, open(f"{work}/nodigest.json", "w"), indent=1)
+PY_VERIFY
+printf '%s  nodigest.json\n' "$(sha256sum "$work/nodigest.json" | cut -c1-64)" > "$work/nodigest.json.sha256"
+python3 -I "$py" sign "$work/nodigest.json.sha256" --key "$work/seed" --key-id test-v1 --domain models \
+    > /dev/null 2>&1 || { echo "model_get_test: FAIL: cannot sign the nodigest fixture manifest"; exit 1; }
+runv "$work/nodigest.json" "$mdu"
+check "a pinned file with no digest exits 1" "$rc" 1
+has "it is called unverified, not changed" "$out" "unverified            good: 4 of 5 file(s) match"
+has "and says nobody compared its bytes" "$out" "no digest in the manifest, so unverified: tokenizer.json"
 
 echo
 # ── 14. a repository the user names: the one source nothing of ours signs. Its bytes are verified against the digest

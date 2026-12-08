@@ -22,9 +22,15 @@ Env:   the same five as 1bit-model-get (ONEBIT_MODELS_JSON, _SUMS, _SIG, _VERIFI
 Read-only: nothing is fetched, moved or repaired, and no file is opened for writing. One line per model on the data
 partition, and for each one the state a person can act on:
 
-  verified              every file the manifest pins for it is present with the sha256 and size the release pinned
+  verified              every file the manifest pins for it is present with the sha256 and size the release pinned,
+                        and nothing else is in its directory
   changed               it is here, but at least one pinned file is not the release's bytes (the files are named)
   missing               it is here and incomplete: a pinned file is absent (the files are named)
+  unverified            a pinned file is here, but the manifest states no digest for it, so nobody compared its bytes
+  stray                 every pinned file matches, but its directory holds files the manifest does not name (a stray
+                        shard, a superseded quant, a leftover .part) - named and counted, because this is the
+                        directory llama.cpp is pointed at
+  ambiguous             two manifest entries carry this name, so the manifest cannot say which digests apply
   not from the release  a model the signed manifest does not name - a repository the user fetched, or an older stick
 
 A model the manifest names but the stick does not carry is NOT an error and is not listed: the manifest is the
@@ -37,7 +43,8 @@ distinction needs the per-stick record (`/data/models/models.json`), which is no
 that is said once, and nothing here guesses.
 
 Exit: 0 every model that is here is verified (models not from the release do not fail: they are reported),
-      1 something is changed or incomplete, 4 the manifest cannot be trusted (then nothing is checked against it)
+      1 anything else: changed, missing, unverified, stray or ambiguous,
+      4 the manifest cannot be trusted (then nothing is checked against it)
 """
 import importlib.machinery
 import importlib.util
@@ -70,13 +77,14 @@ def files_here(root):
 
 def check(get, out, name, meta):
     """(state, detail): what the stick holds of this model, file by file, at the same paths `one()` writes."""
-    good, differing, absent, unpinned = 0, [], [], []
+    good, differing, absent, unpinned, pinned = 0, [], [], [], set()
     for f in meta.get("files") or []:
         fname, want, size = f["name"], f.get("sha256") or "", f.get("size")
         dest, rel = get.place(out, fname)
         if dest is None:
             absent.append(f"{fname} (its path {rel} leaves {name}: the download would refuse it too)")
             continue
+        pinned.add(os.path.normpath(dest))
         if not os.path.exists(dest):
             absent.append(fname)
             continue
@@ -90,6 +98,14 @@ def check(get, out, name, meta):
             differing.append(f"{fname} (its sha256 is not the manifest's {want[:16]}...)")
             continue
         good += 1
+    # what else is in the directory: this is the directory llama.cpp is pointed at, so a stray shard, a superseded
+    # quant or a leftover .part is neither invisible nor harmless (review of #4055)
+    stray = []
+    for dirpath, _, names in os.walk(out):
+        for fn in names:
+            p = os.path.normpath(os.path.join(dirpath, fn))
+            if p not in pinned:
+                stray.append(os.path.relpath(p, out))
     total = len(meta.get("files") or [])
     detail = f"{good} of {total} file(s) match"
     if differing:
@@ -98,10 +114,16 @@ def check(get, out, name, meta):
         detail += "; absent: " + ", ".join(absent)
     if unpinned:
         detail += "; no digest in the manifest, so unverified: " + ", ".join(unpinned)
-    if differing or unpinned:
+    if stray:
+        detail += f"; {len(stray)} file(s) the manifest does not name here: " + ", ".join(sorted(stray))
+    if differing:
         return "changed", detail
     if absent:
         return "missing", detail
+    if unpinned:
+        return "unverified", detail
+    if stray:
+        return "stray", detail
     return "verified", detail
 
 
@@ -120,7 +142,8 @@ def main(argv):
         by_name.setdefault(meta.get("name") or ident.split("/")[-1], []).append(ident)
     root = get.MODELS_DIR
     here = sorted(d for d in os.listdir(root)) if os.path.isdir(root) else []
-    counts = {"verified": 0, "changed": 0, "missing": 0, "not from the release": 0}
+    counts = {"verified": 0, "changed": 0, "missing": 0, "unverified": 0, "stray": 0, "ambiguous": 0,
+              "not from the release": 0}
     failed = 0
     for name in here:
         out = os.path.join(root, name)
@@ -132,7 +155,7 @@ def main(argv):
             print(f"not from the release  {name}: {files_here(out)} file(s); the signed manifest does not name it")
             continue
         if len(idents) > 1:
-            counts["changed"] += 1
+            counts["ambiguous"] += 1
             failed += 1
             print(f"ambiguous             {name}: {len(idents)} entries in the manifest carry that name "
                   f"({', '.join(sorted(idents))}); which one is here cannot be told")
@@ -144,7 +167,8 @@ def main(argv):
         print(f"{state:<21} {name}: {detail}")
     total = sum(counts.values())
     print(f"{total} model(s) on this stick: {counts['verified']} verified, {counts['changed']} changed, "
-          f"{counts['missing']} missing, {counts['not from the release']} not from the release")
+          f"{counts['missing']} missing, {counts['unverified']} unverified, {counts['stray']} with files the manifest "
+          f"does not name, {counts['ambiguous']} ambiguous, {counts['not from the release']} not from the release")
     if not os.path.exists(os.path.join(root, "models.json")):
         print("NOTE no per-stick record is written yet, so a model fetched after the cut at the release's own digest "
               "reads `verified`, the same as one that shipped here: both are the release's bytes, and only a record "

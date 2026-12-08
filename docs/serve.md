@@ -142,7 +142,6 @@ One model per process:
 | `GET /health`, `GET /v1/health` | 503 while the model loads, then 200 while every backend is up and answers its own health route; 503 again if one has exited, does not answer within 1.5 s, or the watchdog found it hung ([below](#when-a-backend-hangs)) |
 | `GET /v1/models` | the one model (`--alias`, else the file or directory name) |
 | `POST /v1/chat/completions` | streamed (SSE) or not; a thinking model's `<think>` block comes back as `reasoning_content` (`"reasoning_format": "none"` keeps it in `content`) |
-| | on a non-Loom backend, a control token (any string the model's tokenizer turns into one, `<|im_end|>` for ChatML) inside the text of a message is refused with 400 naming the message's role: every string key and string value in the message is checked, at any depth — `content` and its parts, `reasoning_content`, `name`, a tool call's `name` and its whole `arguments` tree — except the value of a known `role` and the value of a payload key (`image_url`, `video_url`, `audio_url`, `input_image`, `input_audio`, `file`, `input_file`, `file_data`) — decided by the key, whatever the part's `type` says — while a part's own `text` is still checked. The prompt is tokenized with the template's markers, so a marker typed as text would otherwise close its own turn and forge another (engine#3997). The Loom route renders and tokenizes the chat in loom-serve, so it has no prompt of ours to inspect and is not covered |
 | `POST /v1/completions` | |
 | `POST /v1/embeddings` | with `--embed` (RAG) |
 | `POST /v1/rerank` | with `--rerank` (RAG) |
@@ -152,15 +151,28 @@ One model per process:
 | `GET /slots`, `POST /slots/<id>?action=…`, `GET /props` | llama-server devices; slot save and restore answer 501 (llama-server runs without `--slot-save-path`). On the Loom route, `/slots` answers 501 and `/props` answers from the card loom-serve was started with: `loom.{card,preset,model,execution,draft_depth}` and `speculative.n_max` (the preset's `draft_depth`, 0 when it does not draft), engine#3743 |
 | `GET /metrics` | Prometheus text: the engine's own series (GTT, Tctl, CPU fallbacks, program-cache flushes, starts, watchdog kills) on every child-process device, then the backend's own ([below](#metrics)) |
 
-Skipping a payload key's value is decided by the key, not by the part: `payload_key` in `app/serve_hybrid.h`
-lists the eight keys, and the walk does not descend into their value, so a marker typed into a payload value is
-never tokenized. That is safe only because such a value does not reach the prompt as text — the templates this
-engine tokenizes with paste the buffer, or a placeholder for it, instead of printing it — so a custom template
-that printed `image_url.url` would put the payload back, marker and all (engine#3997).
-
 "llama-server devices" means `hrx` and `cpu`. These routes go to the llama-server
 behind the model, which is how Lemonade's llamacpp backend reaches them (the `onebit` recipe
 inherits it). On `npu` they answer 501.
+
+The chat route refuses a control token typed into a message, on a non-Loom backend (engine#3997). A control
+token is any string the model's tokenizer turns into one, `<|im_end|>` for ChatML: one inside the text of a
+message is refused with 400 naming the message's role. Every string key and string value in the message is
+checked, at any depth — `content` and its parts, `reasoning_content`, `name`, a tool call's `name` and its whole
+`arguments` tree — except the value of a known `role` and the payload keys below, which are decided by the key
+whatever the part's `type` says, while a part's own `text` is still checked. The prompt is tokenized with the
+template's markers, so a marker typed as text would otherwise close its own turn and forge another.
+
+Which keys those are, and what skipping one means: `payload_key` in `app/serve_hybrid.h` names the eight —
+`image_url`, `video_url`, `audio_url`, `input_image`, `input_audio`, `file`, `input_file`, `file_data` — and
+the walk skips the key together with everything under it, so nothing below them is ever tokenized, whether the
+value is a string or a nested object — for `file` and `input_file` that is the whole subtree. That is safe only
+because such a value does not reach the prompt as text — the templates this engine tokenizes with paste the
+buffer, or a placeholder for it, instead of printing it — so a custom template that printed `image_url.url`
+would put the payload back, marker and all (engine#3997).
+
+The Loom route renders and tokenizes the chat in loom-serve, so it has no prompt of ours to inspect and is not
+covered.
 
 `1bit serve` has no authentication (SECURITY.md), so it refuses two kinds of request a web
 page could make with 403: on a loopback `--host`, any whose `Host` header is not a loopback

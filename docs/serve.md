@@ -106,6 +106,14 @@ so it also works on its own with any OpenAI client.
 > `dt_bias` exactly). Two of that family need more than a reorder before they line up with a llama.cpp-converted
 > file: llama.cpp stores `A_log` as `-exp(A_log)` (verified to 8e-6) and lays `conv1d` out in its own order, so
 > this tool leaves the whole family in HF order rather than half-reorder it.
+>
+> Reproduce that with `--head-order-check=GGUF_URL [--layer=N]`: it reads one layer's three ht projections out of
+> the container and the shape-matched tensors out of the reference GGUF by range request, then prints, per tensor
+> and per axis, how many of the 128-wide blocks match themselves and where the 48-head map sits. Layer 0 of the
+> real container gives `in_proj_z` rows and `out_proj` columns at block 0 of 48 (48/48, corr 0.996) and
+> `in_proj_qkv` at block 32 of 80 (48/48), with q and k never moving. A sharded GGUF carries one table per shard
+> and its first shard can hold metadata and no tensors, so pass the shard that holds the layer; the pairing
+> itself is left to the values, so a wrong pairing shows up as a low correlation rather than as a name.
 > The refusal message names
 > the same model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).

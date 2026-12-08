@@ -113,7 +113,27 @@ GGUF_VERSION = 3
 GGUF_UINT32, GGUF_STRING, GGUF_UINT64 = 4, 8, 10
 ALIGN = 32
 GGML_TYPE_F16, GGML_TYPE_I64 = 1, 27                             # ggml.h: I32 = 26, I64 = 27
-GGML_TYPE_BF16 = 30                                              # ggml.h: the decoded codes land here
+GGUF_TYPE_F32 = 0
+GGML_TYPE_BF16 = 30
+HEAD_ORDER_BLOCK = 128                       # an ht tile and an i4r block are both 128 wide
+HEAD_ORDER_TENSORS = ("in_proj_qkv", "in_proj_z", "out_proj")
+
+
+def head_map_window(best, perm):
+    """Where the 48-value-head map sits inside a block map, and how many of its 48 blocks follow it.
+
+    A linear-attention projection is one flat matrix, but its output is not: in_proj_qkv is 4096 rows of q and k
+    (16 heads of 128 each, in the container's order) followed by 6144 rows of v (48 value heads, permuted), so
+    the map applies to a window of the blocks and not to the tensor.  Measuring that window is the whole point
+    -- assuming it starts at block 0 would silently mis-map 4096 rows of q and k.
+    """
+    span = len(perm)
+    if len(best) < span:
+        return None
+    counts = [sum(1 for t in range(span) if best[off + t] == off + perm[t])
+              for off in range(len(best) - span + 1)]
+    off = max(range(len(counts)), key=lambda i: counts[i])
+    return off, counts[off]                                              # ggml.h: the decoded codes land here
 GGML_TYPE_Q8_0 = 8                                              # ggml.h: block 32, 34 B (f16 d, int8 qs[32])
 Q8_0 = 32                                                       # elements per Q8_0 block
 Q8_0_BYTES = 34                                                 # f16 d + 32 int8
@@ -903,6 +923,30 @@ def self_test():
         assert [inv[j] for j in perm] == list(range(HT_HEADS))
         assert len(set(perm)) == HT_HEADS
 
+    def head_blocks_are_recovered_from_values():
+        """The check that the head map is measured and not assumed: given a tensor and the same values in the
+        reference converter's order, matching blocks must recover that order exactly."""
+        np = _numpy()
+        perm, inv = linear_attn_head_order()
+        rng = np.random.default_rng(7)
+        ours = rng.standard_normal((HT_HEADS * HEAD_ORDER_BLOCK, 16))
+        # the reference GGUF holds value head k where the container holds head inv[k], so block j of theirs is
+        # block perm[j] of ours -- the convention the container and unsloth's converter turned out to use
+        theirs = np.concatenate([ours[j * HEAD_ORDER_BLOCK:(j + 1) * HEAD_ORDER_BLOCK] for j in inv])
+        best, corr = _block_match(_head_blocks(ours, 0), _head_blocks(theirs, 0))
+        assert list(best) == perm, (list(best)[:8], perm[:8])
+        assert float(corr.max(axis=1).min()) > 0.999, float(corr.max(axis=1).min())
+        same, _ = _block_match(_head_blocks(ours, 0), _head_blocks(ours, 0))
+        assert list(same) == list(range(HT_HEADS))
+        assert head_map_window(list(same), perm)[1] < HT_HEADS // 2   # an identity map is not the head map
+        # q and k first, then v: the map has to be found at block 32 of an 80-block tensor, not at block 0
+        qk = rng.standard_normal((32 * HEAD_ORDER_BLOCK, 16))
+        best, _ = _block_match(_head_blocks(np.concatenate([qk, ours]), 0),
+                               _head_blocks(np.concatenate([qk, theirs]), 0))
+        window = head_map_window([int(v) for v in best], perm)
+        assert window == (32, HT_HEADS), window
+        assert int((best[:32] == np.arange(32)).sum()) == 32
+
     def ht_golden_vector():
         np = _numpy()
         want = np.array([bits for _, bits in GOLD_HT_STATES], np.uint16)
@@ -1244,6 +1288,8 @@ def self_test():
              ("the linear-attention head orders are each other's inverse", head_orders_invert, False),
              ("a killed conversion resumes into the same bytes", resume_finishes_a_killed_conversion, False),
              ("the head names the container, not just its tag", head_identifies_the_container_not_just_its_tag, False),
+             ("a reference GGUF's head blocks are recovered from the values alone",
+              head_blocks_are_recovered_from_values, False),
              ("the Sylvester Hadamard H128 is orthonormal, natural order", hadamard_is_orthonormal, False),
              ("an i4r block is un-rotated on both 128 axes with its sign planes", i4r_block_unrotates_both_axes, False)]
     for why, fn, want_raise in cases:
@@ -1581,6 +1627,159 @@ def ht_golden(source, use_range=True):
     return 0 if ok else 1
 
 
+def _gguf_table(url, want=1 << 20):
+    """A GGUF file's tensor table, over one range read: [(name, dims, type, offset)], and where the data starts.
+
+    `read_gguf` needs the whole file because it is a check of a file this tool wrote; a 48 GB reference GGUF is
+    read here by range, so only the header is fetched.  A sharded set carries a table per shard, and the first
+    shard of one can hold metadata and no tensors at all -- that is reported, not guessed around.
+    """
+    import urllib.request
+    headers = {"Range": f"bytes=0-{want - 1}"}
+    token = _token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
+        data = r.read()
+    if data[:4] != GGUF_MAGIC:
+        raise H.BadContainer(f"{url} is not a GGUF file")
+    version, n_tensors, n_kv = struct.unpack_from("<IQQ", data, 4)
+    if version != GGUF_VERSION:
+        raise H.BadContainer(f"{url}: GGUF version {version}, this tool writes {GGUF_VERSION}")
+    pos = 24
+    kinds = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 9: 8, 10: 8, 11: 8, 12: 8}
+    for _ in range(n_kv):
+        n = struct.unpack_from("<Q", data, pos)[0]
+        pos += 8 + n
+        kind = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        if kind == GGUF_STRING:
+            n = struct.unpack_from("<Q", data, pos)[0]
+            pos += 8 + n
+        elif kind == 9:                      # an array: not skipped by size alone, its elements are typed
+            element = struct.unpack_from("<I", data, pos)[0]
+            n = struct.unpack_from("<Q", data, pos + 4)[0]
+            pos += 12 + n * kinds.get(element, 8)
+        else:
+            pos += kinds[kind]
+    infos = []
+    for _ in range(n_tensors):
+        n = struct.unpack_from("<Q", data, pos)[0]
+        name = data[pos + 8:pos + 8 + n].decode()
+        pos += 8 + n
+        ndim = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        dims = struct.unpack_from(f"<{ndim}Q", data, pos)
+        pos += 8 * ndim
+        gtype, offset = struct.unpack_from("<IQ", data, pos)
+        pos += 12
+        infos.append((name, dims, gtype, offset))
+    return infos, pos + (-pos % ALIGN)
+
+
+def _gguf_matrix(url, data_at, info):
+    """One GGUF tensor as float32 in ggml's own order -- [ne1][ne0] with ne0 contiguous, which is the same
+    (out, in) shape a halogen row carries -- so the two can be compared without a transpose decision."""
+    np = _numpy()
+    name, dims, gtype, offset = info
+    count = 1
+    for d in dims:
+        count *= d
+    if gtype == GGUF_TYPE_F32:
+        raw = _region(url, data_at + offset, count * 4, use_range=True)
+        values = np.frombuffer(raw, np.float32).astype(np.float32)
+    elif gtype == GGML_TYPE_BF16:
+        raw = _region(url, data_at + offset, count * 2, use_range=True)
+        values = (np.frombuffer(raw, np.uint16).astype(np.uint32) << 16).view(np.float32)
+    else:
+        raise H.BadContainer(f"{name}: ggml type {gtype} is not read here (bf16 or f32 only)")
+    return values.reshape(dims[1], dims[0]) if len(dims) == 2 else values.reshape(dims[0], -1)
+
+
+def _head_blocks(matrix, axis, width=HEAD_ORDER_BLOCK, columns=4096):
+    """`matrix` cut into `width`-wide blocks along `axis`, flattened, with at most `columns` columns kept.
+
+    Sampled, not whole: the question is which block is which, and 4096 evenly spaced columns answer it at a
+    fortieth of the work -- the full-block correlation is a check of the answer, not of the question.
+    """
+    np = _numpy()
+    m = matrix if axis == 0 else matrix.T
+    if m.shape[0] % width:
+        return None
+    blocks = m.reshape(m.shape[0] // width, width * m.shape[1])
+    if blocks.shape[1] > columns:
+        step = max(1, blocks.shape[1] // columns)
+        blocks = blocks[:, ::step][:, :columns]
+    return blocks[:, :columns]
+
+
+def _block_match(a_blocks, b_blocks):
+    """For every block of `a`, the index of the block of `b` it correlates with best, and both correlations."""
+    np = _numpy()
+    a = a_blocks - a_blocks.mean(axis=1, keepdims=True)
+    b = b_blocks - b_blocks.mean(axis=1, keepdims=True)
+    a = a / (np.linalg.norm(a, axis=1, keepdims=True) + 1e-12)
+    b = b / (np.linalg.norm(b, axis=1, keepdims=True) + 1e-12)
+    corr = a @ b.T
+    return corr.argmax(axis=1), corr
+
+
+def head_order_check(source, gguf_url, layer=0, use_range=True):
+    """Every linear_attn linear of one layer, halogen's value-head order against a reference BF16 GGUF's.
+
+    The point of the check: this tool writes halogen's order, and the reference converter writes another.  Which
+    block of 128 values in the container is which block in the GGUF is measured here, per tensor, from the
+    values alone -- a mapping that is asserted from documentation and not measured is how a model quietly
+    loads with its heads shuffled.
+    """
+    np = _numpy()
+    header, rows = _container(source, use_range)
+    by_name = {r["name"]: r for r in rows}
+    infos, data_at = _gguf_table(gguf_url)
+    if not infos:
+        raise H.BadContainer(f"{gguf_url} holds no tensors -- a metadata-only shard of a split set; pass the "
+                             f"shard that holds layer {layer}")
+    perm, inv = linear_attn_head_order()
+    worst = 0
+    for tail in HEAD_ORDER_TENSORS:
+        hname = f"layers.{layer}.linear_attn.{tail}.weight"
+        if hname not in by_name:
+            print(f"  ..    {hname} is not in this container")
+            continue
+        row = by_name[hname]
+        if row["dtype"] != 16:
+            print(f"  ..    {hname} is dtype {row['dtype']}, not ht")
+            continue
+        want = tuple(reversed(row["dims"]))           # ggml stores ne0 first, halogen stores (out, in)
+        # Same layer and the transposed shape: the shard holds two layers, so the shape alone is not unique,
+        # and the pairing is left to the values -- if the tail that pairs is not the right one, the correlation
+        # below says so instead of the name quietly standing in for the measurement.
+        matches = [i for i in infos if tuple(i[1]) == want and i[0].startswith(f"blk.{layer}.")]
+        if len(matches) != 1:
+            print(f"  ..    {hname} {row['dims']}: {[i[0] for i in matches]} pair with dims {want}, so no pair")
+            continue
+        values = np.concatenate(list(ht_chunks(source, row, by_name, use_range=use_range)))
+        theirs = _gguf_matrix(gguf_url, data_at, matches[0])
+        if values.shape != theirs.shape:
+            print(f"  ..    {hname}: {values.shape} against {theirs.shape}, so no pair")
+            continue
+        print(f"  {hname} {row['dims']} <-> {matches[0][0]} {want}")
+        for axis, label in ((0, "rows"), (1, "cols")):
+            a = _head_blocks(values, axis)
+            b = _head_blocks(theirs, axis)
+            if a is None or b is None or a.shape[0] != b.shape[0]:
+                continue
+            best, corr = _block_match(a, b)
+            identity = int((best == np.arange(len(best))).sum())
+            window = head_map_window([int(v) for v in best], perm)
+            mapped = (f"the head map at block {window[0]}: {window[1]}/{len(perm)}"
+                      if window and window[1] > len(perm) // 2 else "no head map window")
+            print(f"      {label}: {len(best)} blocks of {HEAD_ORDER_BLOCK}; its own block {identity}/{len(best)}; "
+                  f"{mapped}; best corr {float(corr.max(axis=1).mean()):.4f}")
+            worst = max(worst, 0 if identity == len(best) else 1)
+    return worst
+
+
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags = [a for a in argv[1:] if a.startswith("--")]
@@ -1589,7 +1788,8 @@ def main(argv):
     if not args:
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         print("usage: hgn_to_gguf.py FILE|URL (--convert=OUT.gguf | --verify | --audit | --plan | --decode-check) "
-              "[--range] [--allow-partial] [--name=PATTERN] [--jobs=N] [--resume]",
+              "[--range] [--allow-partial] [--name=PATTERN] [--jobs=N] [--resume] "
+              "[--head-order-check=GGUF_URL [--layer=N]]",
               file=sys.stderr)
         return 2
     use_range = "--range" in flags or "--decode-check" in flags or "--plan" in flags
@@ -1605,6 +1805,17 @@ def main(argv):
         return decode_check(args[0], pattern, use_range=use_range)
     if "--ht-golden" in flags:
         return ht_golden(args[0], use_range=True)
+    if "--head-order-check" in flags or any(f.startswith("--head-order-check=") for f in flags):
+        url, layer = "", 0
+        for flag in flags:
+            if flag.startswith("--head-order-check="):
+                url = flag.split("=", 1)[1]
+            elif flag.startswith("--layer="):
+                layer = int(flag.split("=", 1)[1])
+        if not url:
+            print("--head-order-check needs the reference GGUF's URL: --head-order-check=URL", file=sys.stderr)
+            return 2
+        return head_order_check(args[0], url, layer, use_range=True)
     if "--i4r-check" in flags:
         name, expert, first = "layers.0.mlp.experts.down_proj.weight", 0, 0
         for flag in flags:

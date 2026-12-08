@@ -49,6 +49,7 @@ below says why. The table's order is the runner's order: cheapest and most commo
 | `python3 tools/ci/tests_referenced_check.py` | a test, tool self-test or python test exists that nothing runs |
 | `python3 tools/ci/ci_targets_check.py --check` | a CI row names a target or path that does not exist |
 | `python3 tools/ci/tmp_path_check.py --check` | a new `/tmp` or `/dev/shm` path, where builds and dumps belong under `~/wt` or `~/.cache/scratch-*` |
+| `python3 tools/ci/hw_gate_ops_row_check.py --check` | the `ops` row in `scripts/hw-gate.sh` disagrees with its synthetic logs -- a failed case must outrank a skipped op (the known-gap branch once returned PASS without looking at the failure in the same log, and that window opens the moment the pin passes fork `946fd513ca`), a run that executed no case must be an infra SKIP, and an op that ran no case must be a named known gap or a fail |
 | `python3 tools/ci/conflict_marker_check.py --check` | a merge-conflict marker committed at the start of a line -- #2625 shipped `<<<<<<< HEAD` inside a ```bash block and the page stopped rendering, and nothing read it back |
 | `python3 tools/ci/submodule_pin_check.py --check` | a submodule's checkout is not the commit the tree pins |
 | `python3 tools/ci/lemonade_pin_check.py --check` | `config/lemonade-pin.json` (the README's "Lemonade embedded" badge) does not name the fork commit `third_party/lemonade` pins -- a Lemonade bump that forgot the file |

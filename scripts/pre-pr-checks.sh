@@ -156,10 +156,10 @@ if [ "${1:-}" = "--self-test" ]; then
     tree=$(bash "$0" --list --tree-only 2>/dev/null | sed 's|^python3 ||')
     nfull=$(printf '%s\n' "$full" | grep -c .)
     ntree=$(printf '%s\n' "$tree" | grep -c .)
-    if [ "$nfull" = 24 ] && [ "$ntree" = 22 ]; then
+    if [ "$nfull" = 25 ] && [ "$ntree" = 23 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 24 / 22)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 25 / 23)"
         fails=$((fails + 1))
     fi
     if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 2 ] &&
@@ -253,6 +253,11 @@ checks=(
     "tools/ci/tests_referenced_check.py"
     "tools/ci/ci_targets_check.py --check"
     "tools/ci/tmp_path_check.py --check"
+# engine#4057 review: the ops row in scripts/hw-gate.sh decides PASS/FAIL from a test-backend-ops log, and its
+# branch ORDER is the contract - the known-gap branch once returned PASS without looking at the failing case in the
+# same log, and that window opens the moment the pin passes fork 946fd513ca. This drives the shipped function with
+# four synthetic logs (clean, known-gap skip, failing case + known-gap skip, zero cases ran).
+    "tools/ci/hw_gate_ops_row_check.py --check"
     "tools/ci/conflict_marker_check.py --check"
     "tools/ci/submodule_pin_check.py --check"
     # config/lemonade-pin.json (the README's "Lemonade embedded" badge) names the fork commit third_party/lemonade pins;

@@ -891,6 +891,75 @@ if has ops || has kat || has needle || has kld || has placement; then
   fi
 fi
 
+# ---- ops row verdict -----------------------------------------------------------------------------------------
+# Decide one test-backend-ops log for the ops row. Sets ops_st (PASS/FAIL/SKIP), ops_detail, ops_infra=1 when the run
+# tested nothing (engine#2522), ops_passed (the "N/M tests passed" line) and ops_retry (the failing cases, when every
+# failing case is one KNOWN-ISSUES.md lists as intermittent - engine#370 - for the caller to re-run).
+#
+# A function rather than inline branches so tools/ci/hw_gate_ops_row_check.py can drive the shipped text with
+# synthetic logs. The branch order is the contract:
+#   1. a clean run is a pass;
+#   2. the memory pre-check refusing the job is a fail;
+#   3. a run that executed no case is an infra SKIP (engine#2522) - before branch 5, so an empty run can never be
+#      mistaken for an op that was declined;
+#   4. a failed case outranks a skipped op: PASS is reachable only when no case failed. (#4057 review: the known-gap
+#      branch went first and returned PASS without looking at the failing case that was sitting in the same log.)
+#   5. an op that ran no case (fork #587) is a named known gap, or a fail when it is not one.
+ops_verdict() {
+  local log=$1 rc=$2 fails skipped unknown_skips listed _sk
+  ops_st=FAIL ops_detail="" ops_infra=0 ops_passed="" ops_retry=""
+  fails=$(grep -E '^ +[A-Z_]+\(.*FAIL' "$log" | sed -E 's/^ +//; s/\): .*/)/' | sort -u)
+  ops_passed=$(grep -oE '[0-9]+/[0-9]+ tests passed' "$log" | tail -n 1)
+  # fork #587: an op the caller asked for that ran no case on the backend is reported (and exits 1) instead of
+  # being counted in "backends passed". This report is the only place that distinguishes it from a clean run.
+  skipped=$(grep -E '^ +[A-Za-z0-9_]+ on [^:]+: ' "$log" | sed -E 's/^ +//; s/: .*$//' | sort -u)
+
+  if [ "$rc" = 0 ] && grep -q "Backend HRX0: OK" "$log"; then
+    ops_st=PASS ops_detail="${ops_passed} ($OPS; step ${LAST_HOLD}s)"
+  elif [ "$rc" = 76 ]; then
+    ops_st=FAIL ops_detail="could not run: the memory pre-check refused it (rc 76)"
+  elif [ -z "$fails" ] && grep -q "refusing to report a pass" "$log"; then
+    # The pin's zero-cases guard (tests/test-backend-ops.cpp, fork engine#657): a run that executed no case exits 1
+    # and says "error: no test case ran (check -b/-o/-p and --test-file): refusing to report a pass". That is a
+    # *filter* problem, not a kernel result, and it must never read as a pass: report SKIP with the selection that
+    # produced it, plus infra=1, because nothing was tested (engine#2522's rule).
+    ops_st=SKIP ops_infra=1
+    ops_detail="no case matched -b HRX0 -o \"$OPS\": the zero-cases guard refused to report a pass (fork engine#657) - fix the filter or the build"
+  elif [ -n "$fails" ]; then
+    # A failed case outranks a skipped one: the skip does not explain the failure away, so both are printed.
+    ops_detail="${ops_passed:-rc=$rc}: $(printf '%s' "$fails" | head -n 3 | tr '\n' ' ')"
+    if [ -n "$skipped" ]; then
+      listed=$(printf '%s' "$skipped" | tr '\n' ';')
+      ops_detail="$ops_detail (also ran no case: $(printf '%s' "${listed%;}" | sed 's/;/; /g'))"
+    fi
+    # every failing case is one KNOWN-ISSUES.md lists as intermittent (engine#370): the caller re-runs those
+    if [ "$(printf '%s\n' "$fails" | grep -v -F "$FLAKY_CASES" | grep -c . || true)" = 0 ]; then
+      ops_retry=$fails
+    fi
+  elif [ -n "$skipped" ]; then
+    # A requested op ran no case on at least one run of this row. Either the case selection voided it (filter,
+    # renamed op) or the backend declines it - neither used to be visible. An op named in OPS_DECLINED_KNOWN is a
+    # known gap (engine#4053) and stays a PASS that says so; anything else fails the row, because the gate must not
+    # claim coverage it did not get (the same rule as engine#2522's infra SKIPs).
+    unknown_skips=""
+    while IFS= read -r _sk; do
+      [ -n "$_sk" ] || continue
+      printf '%s\n' "$OPS_DECLINED_KNOWN" | grep -qxF "$_sk" || unknown_skips="$unknown_skips$_sk; "
+    done <<< "$skipped"
+    listed=$(printf '%s' "$skipped" | tr '\n' ';')
+    listed=$(printf '%s' "${listed%;}" | sed 's/;/; /g')
+    if [ -z "$unknown_skips" ]; then
+      ops_st=PASS
+      ops_detail="${ops_passed:-no case count} ($OPS; ran no case as a known gap, engine#4053: $listed)"
+    else
+      ops_st=FAIL
+      ops_detail="${ops_passed:-rc=$rc}: requested op(s) ran no case (fork #587): ${unknown_skips%; }"
+    fi
+  else
+    ops_detail="${ops_passed:-rc=$rc}"
+  fi
+}
+
 # ---- ops -----------------------------------------------------------------------------------
 # One test-backend-ops run for all the ops: one step instead of one per op (on a shared box
 # every acquisition can wait minutes), with -j workers for the CPU reference.
@@ -905,65 +974,28 @@ if has ops; then
   # being counted in "backends passed". Parse the report here - it is the only place that distinguishes this from a
   # clean run, and the entries are what decide PASS/FAIL below.
   skipped=$(grep -E '^ +[A-Za-z0-9_]+ on [^:]+: ' "$log" | sed -E 's/^ +//; s/: .*$//' | sort -u)
-  held=$LAST_HOLD
-  if [ $rc = 0 ] && grep -q "Backend HRX0: OK" "$log"; then
-    result ops PASS $(( $(date +%s) - t0 )) "${passed} ($OPS; step ${held}s)"
-  elif [ $rc = 76 ]; then
-    result ops FAIL $(( $(date +%s) - t0 )) "could not run: the memory pre-check refused it (rc 76)"
-  elif [ -n "$skipped" ]; then
-    # A requested op ran no case on at least one run of this row. Either the case selection voided it (filter,
-    # renamed op) or the backend declines it - neither used to be visible. An op named in OPS_DECLINED_KNOWN is a
-    # known gap (engine#4053) and stays a PASS that says so; anything else fails the row, because the gate must not
-    # claim coverage it did not get (the same rule as engine#2522's infra SKIPs).
-    unknown_skips=""
-    while IFS= read -r _sk; do
-      [ -n "$_sk" ] || continue
-      printf '%s\n' "$OPS_DECLINED_KNOWN" | grep -qxF "$_sk" || unknown_skips="$unknown_skips$_sk; "
-    done <<< "$skipped"
-    unset _sk
-    listed=$(printf '%s' "$skipped" | tr '\n' ';')
-    listed=$(printf '%s' "${listed%;}" | sed 's/;/; /g')
-    if [ -z "$unknown_skips" ]; then
-      result ops PASS $(( $(date +%s) - t0 )) "${passed:-no case count} ($OPS; ran no case as a known gap, engine#4053: $listed)"
-    else
-      result ops FAIL $(( $(date +%s) - t0 )) "${passed:-rc=$rc}: requested op(s) ran no case (fork #587): ${unknown_skips%; }"
+  ops_verdict "$log" "$rc"
+  st=$ops_st detail=$ops_detail
+  [ "$ops_infra" = 1 ] && infra=1
+  if [ -n "$ops_retry" ]; then
+    # KNOWN-ISSUES.md engine#370: re-run only the intermittent case(s), three times
+    note "ops: only the known-intermittent case failed; running it alone three times"
+    ok=1
+    while read -r c; do
+      [ -n "$c" ] || continue
+      for _ in 1 2 3; do
+        op=${c%%(*}; params=${c#*(}; params=${params%)}
+        re=$(python3 -c 'import re,sys; print("^" + re.escape(sys.argv[1]) + "$")' "$params")
+        gpu "$BIN/test-backend-ops" test -b HRX0 -o "$op" -p "$re" > "$log.retry" 2>&1 || ok=0
+        sed -i 's/\x1b\[[0-9;]*m//g' "$log.retry"
+        grep -q "Backend HRX0: OK" "$log.retry" || ok=0
+      done
+    done <<< "$ops_retry"
+    if [ $ok = 1 ]; then
+      st=PASS detail="${ops_passed}; the known intermittent case (engine#370) failed once and passed 3/3 alone"
     fi
-  elif [ -z "$fails" ] && grep -q "refusing to report a pass" "$log"; then
-    # The pin's zero-cases guard (tests/test-backend-ops.cpp, fork engine#657): a run that executed no case
-    # exits 1 and says "error: no test case ran (check -b/-o/-p and --test-file): refusing to report a
-    # pass". That is a *filter* problem, not a kernel result - and it must never read as a pass either.
-    # Report it as SKIP with the selection that produced it, so neither an empty run nor a broken filter
-    # can be mistaken for a measured one.
-    # infra=1: nothing was tested, so this is "could not run", not a measured SKIP. Without the flag a filter
-    # that matches no case leaves the gate reporting PASS (engine#2522 set it on the absent-input SKIPs for the
-    # same reason; the zero-cases SKIP was the one that was missed).
-    infra=1
-    result ops SKIP $(( $(date +%s) - t0 )) "no case matched -b HRX0 -o \"$OPS\": the zero-cases guard refused to report a pass (fork engine#657) - fix the filter or the build"
-    # engine#2522's rule, applied to this row: a SKIP means the run did not test what it claims to test, so the run
-    # as a whole is infra-incomplete and must not read as PASS. The verdict block now consults infra, so setting it
-    # here is what turns "the ops phase had nothing to run" into a non-green gate instead of a quiet row.
-    infra=1
-  else
-    unknown=$(printf '%s\n' "$fails" | grep -v -F "$FLAKY_CASES" | grep -c . || true)
-    st=FAIL detail="${passed:-rc=$rc}: $(printf '%s' "$fails" | head -n 3 | tr '\n' ' ')"
-    if [ -n "$fails" ] && [ "$unknown" = 0 ]; then
-      # KNOWN-ISSUES.md engine#370: re-run only the intermittent case(s), three times
-      note "ops: only the known-intermittent case failed; running it alone three times"
-      ok=1
-      while read -r c; do
-        [ -n "$c" ] || continue
-        for _ in 1 2 3; do
-          op=${c%%(*}; params=${c#*(}; params=${params%)}
-          re=$(python3 -c 'import re,sys; print("^" + re.escape(sys.argv[1]) + "$")' "$params")
-          gpu "$BIN/test-backend-ops" test -b HRX0 -o "$op" -p "$re" > "$log.retry" 2>&1 || ok=0
-          sed -i 's/\x1b\[[0-9;]*m//g' "$log.retry"
-          grep -q "Backend HRX0: OK" "$log.retry" || ok=0
-        done
-      done <<< "$fails"
-      [ $ok = 1 ] && st=PASS detail="${passed}; the known intermittent case (engine#370) failed once and passed 3/3 alone"
-    fi
-    result ops $st $(( $(date +%s) - t0 )) "$detail"
   fi
+  result ops $st $(( $(date +%s) - t0 )) "$detail"
   # The q8_0 KV decode kernel (fa_decode_q8_d128) against its double-precision reference, with V f16
   # (-ctk q8_0 alone, v_f16 = 1) and V q8_0, on Qwen3-0.6B's heads (16 query, 8 KV) and a 4:1 GQA,
   # at KV lengths with one partial chunk and with several. test-backend-ops has no FLASH_ATTN_EXT

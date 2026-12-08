@@ -562,6 +562,14 @@ target_compile_definitions(loom_route_test PRIVATE ONEBIT_SOURCE_DIR="${CMAKE_SO
 add_test(NAME loom_route_unit COMMAND loom_route_test)
 # built with onebit, so the configuration CI builds has it (tools/ci/ci_targets_check.py)
 add_dependencies(onebit loom_route_test)
+# engine#3868 part 2: what goes on the stick and whether it fits, as pure functions (app/models_plan.h) - the
+# reserve, the room, the default set and every refusal, then `1bit models plan` on top of them.
+add_executable(models_plan_test tests/models_plan_test.cpp)
+target_include_directories(models_plan_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(models_plan_test PRIVATE nlohmann_json::nlohmann_json)
+add_test(NAME models_plan_unit COMMAND models_plan_test)
+# built with onebit, so the configuration CI builds has it (tools/ci/ci_targets_check.py)
+add_dependencies(onebit models_plan_test)
 add_test(NAME loom_route COMMAND ${CMAKE_SOURCE_DIR}/tests/loom_route.sh $<TARGET_FILE:onebit>)
 # engine#3875: a client that hangs up mid-prefill frees loom-serve's slot within ONEBIT_LOOM_CANCEL_SECS (serve
 # restarts the child); fake loom-serve with a 300 s prefill, no GPU

@@ -267,10 +267,25 @@ inline json read_licence_store(const std::string& path) {
     return json{{"accepted", json::object()}};
 }
 
+// The accepted keys, read once: a caller that checks many entries (a plan over 577 of them) must not open the store
+// per entry. An empty key means "nothing to accept" and is the caller's business, not this set's.
+inline std::set<std::string> licence_accepted_keys(const std::string& store) {
+    std::set<std::string> keys;
+    if (store.empty()) return keys;
+    // Named, not inlined into the loop: `items()` keeps a reference into the object, and the object a temporary
+    // `read_licence_store(store)` returns is destroyed at the end of the init statement - an empty set, silently.
+    const json j = read_licence_store(store);
+    for (const auto& [k, v] : j["accepted"].items()) {
+        (void)v;
+        keys.insert(k);
+    }
+    return keys;
+}
+
 inline bool licence_accepted(const std::string& store, const std::string& key) {
     if (key.empty()) return true;
     if (store.empty()) return false;
-    return read_licence_store(store)["accepted"].contains(key);
+    return licence_accepted_keys(store).count(key) > 0;
 }
 
 // Records `key` as accepted (atomic write). false + why on failure.

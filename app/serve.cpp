@@ -95,7 +95,9 @@
 #include "pm.h"
 #include "laya_checkpoint.h"
 #include "loom_route.h"
+#include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
 #include "loom_community.h"  // untested community Loom cards behind --allow-untested (engine#3840)
+#include "models_plan.h"     // what goes on the stick and whether it fits (engine#3868, part 2)
 #include "loom_community_default.h"  // generated from registry/loom-community.json
 #include "loom_routes_default.h"  // generated from config/loom-routes.json
 #include "ple_shards.h"
@@ -5136,13 +5138,47 @@ void usage(FILE* out) {
 // (engine#3840). `list` shows each entry's gate label and weights licence; `accept-licence` records one licence once.
 int run_models(int argc, char** argv) {
     std::vector<std::string> args(argv, argv + argc);
-    std::string file;
-    bool json_out = false, all = false;
-    std::vector<std::string> rest;
+    std::string file, models_dir = "/data/models";
+    bool json_out = false, all = false, allow_untested = false, room_only = false;
+    uint64_t data_mb = 0, used_mb = 0;
+    bool data_given = false, used_given = false;  // 0 is a legal --used-mb: an empty stick
+    std::vector<std::string> select, rest;
+    const auto parse_mb = loom::plan_parse_mb;  // digits only: empty, signed or trailing text is a usage error
+    if (const char* d = std::getenv("ONEBIT_MODELS_DIR"); d && *d) models_dir = d;
     for (size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--loom-community" && i + 1 < args.size()) file = args[++i];
         else if (args[i] == "--json") json_out = true;
         else if (args[i] == "--all") all = true;
+        // engine#3868 part 2: the plan's inputs. --data-mb/--used-mb exist for tests and for an image build, where the
+        // partition is a number mkimage.sh is about to create; otherwise both are measured on --models-dir.
+        else if (args[i] == "--models-dir" && i + 1 < args.size()) models_dir = args[++i];
+        else if (args[i] == "--data-mb" && i + 1 < args.size()) {
+            // digits only: strtoull alone turns "-5" into 1.8e19 MB (everything fits) and "204800x" into 204800
+            if (!parse_mb(args[++i], data_mb)) {
+                std::fprintf(stderr, "1bit models plan: --data-mb wants a count of MiB, got %s\n", args[i].c_str());
+                return 2;
+            }
+            data_given = true;
+        }
+        else if (args[i] == "--used-mb" && i + 1 < args.size()) {
+            if (!parse_mb(args[++i], used_mb)) {
+                std::fprintf(stderr, "1bit models plan: --used-mb wants a count of MiB, got %s\n", args[i].c_str());
+                return 2;
+            }
+            used_given = true;
+        }
+        else if (args[i] == "--select" && i + 1 < args.size()) {
+            std::string list = args[++i];
+            size_t at = 0;
+            while (at <= list.size()) {
+                const size_t comma = list.find(',', at);
+                const std::string one = list.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+                if (!one.empty()) select.push_back(one);
+                if (comma == std::string::npos) break;
+                at = comma + 1;
+            }
+        } else if (args[i] == "--allow-untested") allow_untested = true;
+        else if (args[i] == "--room-mb") room_only = true;
         else rest.push_back(args[i]);
     }
     const std::string sub = rest.empty() ? "" : rest[0];
@@ -5154,7 +5190,15 @@ int run_models(int argc, char** argv) {
                      "       1bit models accept-licence <licence | OWNER/REPO>   accept a weights licence once, on this machine,\n"
                      "         so `1bit serve --allow-untested` may serve cards under it (stored in ONEBIT_LICENCE_STORE,\n"
                      "         default ~/.config/1bit/accepted-licences.json)\n"
-                     "       1bit models licences   the licences accepted here\n");
+                     "       1bit models licences   the licences accepted here\n"
+                     "       1bit models plan [--select id[,id]] [--allow-untested] [--json] [--models-dir DIR]\n"
+                     "                        [--data-mb N] [--used-mb N] [--room-mb]\n"
+                     "         what would go on this machine and whether it fits: size, licence and gate per model, the\n"
+                     "         reserve kept for KV/cache/logs (16 GiB or a quarter of the partition, whichever is larger),\n"
+                     "         the default set (gated entries that fit), and why nothing fits when nothing does\n"
+                     "         (--models-dir: where the partition is measured, default ONEBIT_MODELS_DIR or /data/models;\n"
+                     "          --data-mb/--used-mb: numbers instead of a measurement; --room-mb: print the room and exit\n"
+                     "          without consulting refusals, for the console's sh)\n");
         return 2;
     };
     const std::string store = licence_store_path();
@@ -5197,6 +5241,85 @@ int run_models(int argc, char** argv) {
         }
         if (json_out) std::printf("%s\n", out.dump(1).c_str());
         else std::printf("UNTESTED = not gated by 1bit: served only with `1bit serve --allow-untested`, never by default\n");
+        return 0;
+    }
+    if (sub == "plan") {
+        // The partition is measured, not assumed (engine#3868 acceptance 1: "the plan is computed against real free
+        // space"). A caller that knows better - an image build about to create the partition - passes the numbers.
+        if (!data_given || !used_given) {
+            struct statvfs st = {};
+            const std::string probe = models_dir.empty() ? "/" : models_dir;
+            if (::statvfs(probe.c_str(), &st) != 0) {
+                // the models dir may not exist yet on a fresh stick: measure its parent instead of refusing
+                std::string parent = probe;
+                while (parent.size() > 1 && parent.back() != '/') parent.pop_back();
+                if (!parent.empty() && parent != probe && ::statvfs(parent.c_str(), &st) == 0) {
+                    // fall through with the parent's numbers
+                } else {
+                    std::fprintf(stderr, "1bit models plan: cannot measure %s; pass --data-mb and --used-mb\n", probe.c_str());
+                    return 1;
+                }
+            }
+            const uint64_t unit = uint64_t(st.f_frsize ? st.f_frsize : st.f_bsize);
+            const uint64_t total_mb = unit ? (uint64_t(st.f_blocks) * unit) / loom::kMiB : 0;
+            const uint64_t avail_mb = unit ? (uint64_t(st.f_bavail) * unit) / loom::kMiB : 0;
+            if (!data_given) data_mb = total_mb;
+            if (!used_given) used_mb = total_mb > avail_mb ? total_mb - avail_mb : 0;
+        }
+        const loom::ModelPlan plan =
+            loom::plan_models(reg, loom::licence_accepted_keys(store), select, allow_untested, data_mb, used_mb);
+        if (room_only) {
+            std::printf("%llu\n", (unsigned long long)plan.room_mb);
+            return 0;
+        }
+        if (json_out) {
+            std::printf("%s\n", plan.to_json().dump(1).c_str());
+            return plan.fits ? 0 : 1;
+        }
+        std::printf("data:    %llu MB on %s\n", (unsigned long long)data_mb, models_dir.c_str());
+        std::printf("used:    %llu MB already there\n", (unsigned long long)used_mb);
+        std::printf("reserve: %llu MB for KV/cache/logs (16 GiB floor, or a quarter of the partition)\n",
+                    (unsigned long long)plan.reserve_mb);
+        std::printf("room:    %llu MB for models\n", (unsigned long long)plan.room_mb);
+        size_t not_selected = 0;
+        for (const auto& r : plan.rows) {
+            const double gb = double(r.bytes) / 1e9;
+            if (!r.refused.empty()) {
+                std::printf("  %-8s %-44s %6.1f GB  licence: %s\n    refused: %s\n", "-", r.id.c_str(), gb,
+                            r.licence.c_str(), r.refused.c_str());
+                continue;
+            }
+            if (!r.selected) {
+                // the registry is long (577 entries): the default set and the refusals are what a person reads
+                ++not_selected;
+                continue;
+            }
+            std::printf("  %-8s %-44s %6.1f GB  licence: %s\n", r.by_default ? "default" : "select", r.id.c_str(), gb,
+                        r.licence.c_str());
+        }
+        if (not_selected)
+            std::printf("  (%zu entry(s) not selected: size, licence or gate - `1bit models list` shows them)\n",
+                        not_selected);
+        std::printf("total:   %zu model(s), %llu MB\n", plan.selected(), (unsigned long long)plan.selected_mb);
+        if (!plan.fits) {
+            if (plan.refused() > 0)
+                std::printf("does not fit: %zu model(s) could not go on the stick (the refusals above)\n",
+                            plan.refused());
+            else if (plan.min_default_mb == 0)
+                std::printf("does not fit: the registry carries no gated entry, so there is nothing to put on the stick\n"
+                            "            (`1bit models list --all` shows every entry and its gate)\n");
+            else if (plan.room_mb == 0)
+                std::printf("does not fit: the reserve alone is %llu MB of a %llu MB partition: grow the data partition\n"
+                            "            (the picker on the stick may grow data-mb as far as the medium allows)\n",
+                            (unsigned long long)plan.reserve_mb, (unsigned long long)plan.data_mb);
+            else
+                std::printf("does not fit: no default model fits in the %llu MB that is left (the smallest is %llu MB;\n"
+                            "            name one with --select to see its own refusal)\n",
+                            (unsigned long long)plan.room_mb, (unsigned long long)plan.min_default_mb);
+            return 1;
+        }
+        std::printf("fits:    %llu MB used, %llu MB left\n", (unsigned long long)plan.selected_mb,
+                    (unsigned long long)(plan.room_mb - plan.selected_mb));
         return 0;
     }
     if (sub == "accept-licence" && rest.size() == 2) {

@@ -115,4 +115,8 @@ tools/amd-rai-sweep/sweep_family.py image amd/sesr-m7-512x512-tiles-amdnpu --src
 ```
 
 Requires `onnxruntime` (CPU), `numpy`, `pillow` and, for Whisper, `transformers` (its feature extractor and
-tokenizer only — no torch). One download at a time; the driver refuses to start below 150 GB free.
+tokenizer only — no torch), plus `huggingface_hub` for `sweep_oga_packs.py` (it reads file lists and downloads the
+packs). One download at a time; the driver refuses to start below 150 GB free.
+
+A `--run` row records the pack's `rev`: the commit is resolved and pinned before the download, because a row that
+cannot name its revision stops meaning anything when the pack is re-uploaded under the same name.

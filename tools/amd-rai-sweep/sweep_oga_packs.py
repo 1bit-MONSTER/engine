@@ -38,10 +38,12 @@ Rules this driver enforces, each learned from a real false result:
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from huggingface_hub import HfApi, snapshot_download
 
@@ -56,9 +58,22 @@ def free_gb(path="/"):
     return st.f_bavail * st.f_frsize / 1e9
 
 
+def model_info(api, repo, **kw):
+    """`model_info` with backoff: a fleet sweep is one request per repo, and the Hub allows 1000 per 5 minutes."""
+    for attempt in range(3):
+        try:
+            return api.model_info(repo, **kw)
+        except Exception as exc:
+            rate_limited = "429" in str(exc) or "Too Many Requests" in str(exc)
+            if not rate_limited or attempt == 2:
+                raise
+            m = re.search(r"after (\d+) seconds", str(exc))
+            time.sleep(int(m.group(1)) + 1 if m else 15 * (attempt + 1))
+
+
 def classify(api, repo):
     """Genre from the file list alone: the importer's first decision is which file holds the weights."""
-    info = api.model_info(repo, files_metadata=True)
+    info = model_info(api, repo, files_metadata=True)
     names = {f.rfilename: (f.size or 0) for f in info.siblings}
     graphs = sorted(n for n in names if n.endswith(".onnx"))
     # The external data is NOT always named after its graph: `model.onnx` beside `full.onnx.data` (1.7.1) and
@@ -86,7 +101,7 @@ def classify(api, repo):
     }
 
 
-def run_pack(binary, repo, cache, floor_gb):
+def run_pack(api, binary, repo, cache, floor_gb):
     os.makedirs(cache, exist_ok=True)
     if free_gb(cache) < floor_gb:
         return {"repo": repo, "note": f"skipped: {free_gb(cache):.0f} GB free < {floor_gb:.0f} GB floor"}
@@ -97,11 +112,18 @@ def run_pack(binary, repo, cache, floor_gb):
         # the planner says "these weights are genuinely absent"; without the pack's own `dd_metastate_*` files (its
         # weights and programs, several GB) the refusal is the same, and it reads like a missing feature instead of a
         # missing download. A pack is only a pack in full, and the row is deleted as soon as it is read.
-        path = snapshot_download(repo, local_dir=dst)
+        # The commit is resolved first and pinned, so a row names the revision it was read at: AMD re-uploads packs
+        # under the same name, and the checkout is deleted before anyone could look at it again.
+        commit = model_info(api, repo, revision="main").sha or ""
+        row["rev"] = commit[:12]
+        path = snapshot_download(repo, revision=commit or "main", local_dir=dst)
         info = subprocess.run([binary, "npu-pack", "info", path], capture_output=True, text=True)
         row["info_rc"] = info.returncode
-        if info.returncode == 0:
-            j = json.loads(info.stdout[info.stdout.find("{"):])
+        started = info.stdout.find("{")
+        if info.returncode == 0 and started < 0:
+            row["note"] = f"info exited 0 without a JSON object: {first_line(info.stdout)}"
+        elif info.returncode == 0:
+            j = json.loads(info.stdout[started:])
             d = j.get("dims", {})
             row.update(layers=d.get("num_hidden_layers", ""), hidden=d.get("hidden_size", ""),
                        intermediate=d.get("intermediate_size", ""), heads=d.get("num_attention_heads", ""),
@@ -162,7 +184,7 @@ def main(argv):
             rows.append(classify(api, repo))
     for repo in a.run:
         print(f"run {repo}", file=sys.stderr)
-        rows.append(run_pack(a.binary, repo, a.cache, a.floor_gb))
+        rows.append(run_pack(api, a.binary, repo, a.cache, a.floor_gb))
     for r in rows:
         print("\t".join(str(r.get(c, "")) for c in COLS))
     if a.rows:

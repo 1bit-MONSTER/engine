@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -58,11 +59,13 @@ onebit::loom::CommunityEntry entry(const std::string& id, const std::string& gat
 int main() {
     using onebit::loom::bytes_to_mb;
     using onebit::loom::ModelPlan;
+    using onebit::loom::licence_accepted_keys;
     using onebit::loom::plan_models;
+    using onebit::loom::plan_parse_mb;
     using onebit::loom::plan_refusal;
     using onebit::loom::plan_reserve_mb;
 
-    const std::string no_store = "/nonexistent/1bit-test/accepted-licences.json";
+    const std::set<std::string> no_store;  // no accepted licences
 
     {  // the reserve is a floor plus a proportion (owner's call on #3868, decision 3), never a flat percentage
         check("an 8 GiB partition keeps the 16 GiB floor, not 2 GiB", plan_reserve_mb(8 * 1024) == 16 * 1024);
@@ -105,7 +108,16 @@ int main() {
               !p.find("1bit-MONSTER/huge-loom")->selected &&
                   p.find("1bit-MONSTER/huge-loom")->why_not == "does not fit");
         check("the default plan fits and counts one model", p.fits && p.selected() == 1 && p.selected_mb == 1024);
-        check("nothing was refused: the caller asked for nothing", p.refused() == 0 && p.shortfall_mb == 0);
+        check("nothing was refused: the caller asked for nothing", p.refused() == 0);
+    }
+    {  // a MiB count off the command line: digits only
+        uint64_t mb = 7;
+        check("a plain count is accepted", plan_parse_mb("204800", mb) && mb == 204800);
+        check("zero is a legal count (an empty stick)", plan_parse_mb("0", mb) && mb == 0);
+        check("an empty string is a usage error", !plan_parse_mb("", mb));
+        check("a negative count is a usage error, not 1.8e19 MB", !plan_parse_mb("-5", mb));
+        check("trailing text is a usage error, not a truncated number", !plan_parse_mb("204800x", mb));
+        check("overflow is a usage error", !plan_parse_mb("99999999999999999999999", mb));
     }
     {  // on a big partition the reserve is a quarter, not the floor (200 GiB keeps 50 GiB)
         ModelPlan p = plan_models(reg, no_store, {}, false, /*data*/ 200 * 1024, /*used*/ 0);
@@ -118,11 +130,13 @@ int main() {
         ModelPlan p = plan_models(reg, no_store, {}, false, /*data*/ 8 * 1024, /*used*/ 0);
         check("room is 0, not negative, when the reserve eats the partition", p.room_mb == 0);
         check("no default fits, so no default is selected", p.selected() == 0);
+        check("...and an empty plan is NOT a fit: nothing on the stick is not a plan", !p.fits && p.refused() == 0);
+        check("...the smallest gated card is what to quote at the caller", p.min_default_mb == 1024);
         check("used more than data still gives room 0", plan_models(reg, no_store, {}, false, 100, 500).room_mb == 0);
-        check("an empty registry is an empty, fitting plan", [&] {
+        check("an empty registry is an empty plan, and not a fit", [&] {
             onebit::loom::LoomCommunity empty;
             const ModelPlan e = plan_models(empty, no_store, {}, false, 40 * 1024, 0);
-            return e.rows.empty() && e.fits && e.selected() == 0;
+            return e.rows.empty() && !e.fits && e.selected() == 0 && e.min_default_mb == 0;
         }());
     }
 
@@ -154,19 +168,21 @@ int main() {
         check("an entry that does not fit is refused with the numbers",
               big.find("1bit-MONSTER/huge-loom")->refused.find("does not fit: needs 102400 MB, room is 24576 MB") !=
                   std::string::npos);
-        check("...and the shortfall is the difference, not the whole size", big.shortfall_mb == 0 || !big.fits);
+        check("...and a refused select means the plan is not produced", !big.fits && big.refused() == 1);
     }
     {  // the accepted-licence store is what flips a licence refusal, and it is the same store `list` reads
         const std::string store = "models_plan_test_store.json";  // cwd is the build dir
         std::remove(store.c_str());
         check("with an empty store the licence needs accepting",
-              plan_refusal(reg.entries[3], store, false).find("licence not accepted") != std::string::npos);
+              plan_refusal(reg.entries[3], licence_accepted_keys(store), false).find("licence not accepted") !=
+                  std::string::npos);
         {
             std::ofstream out(store);
             out << R"({"accepted":{"gemma":{"at":"2026-12-07T00:00:00Z","label":"gemma"}}})";
         }
-        check("once accepted, the same entry is selectable", plan_refusal(reg.entries[3], store, false).empty());
-        ModelPlan p = plan_models(reg, store, {"1bit-MONSTER/licensed-loom"}, false, 40 * 1024, 0);
+        check("once accepted, the same entry is selectable",
+              plan_refusal(reg.entries[3], licence_accepted_keys(store), false).empty());
+        ModelPlan p = plan_models(reg, licence_accepted_keys(store), {"1bit-MONSTER/licensed-loom"}, false, 40 * 1024, 0);
         check("...and the default set now includes it", p.fits && p.selected() == 1);
         std::remove(store.c_str());
     }
@@ -174,7 +190,8 @@ int main() {
         ModelPlan p = plan_models(reg, no_store, {"1bit-MONSTER/small-loom"}, false, 40 * 1024, 1024);
         const nlohmann::json j = p.to_json();
         check("json carries the arithmetic", j.contains("data_mb") && j.contains("reserve_mb") && j.contains("room_mb") &&
-                                                 j.contains("selected_mb") && j.contains("fits"));
+                                                 j.contains("selected_mb") && j.contains("fits") &&
+                                                 j.contains("min_default_mb") && !j.contains("shortfall_mb"));
         check("json carries one row per entry asked for", j["rows"].size() == 1);
         check("json rows say selected and licence", j["rows"][0]["selected"] == true &&
                                                         j["rows"][0]["licence"].get<std::string>().find("mit") == 0);

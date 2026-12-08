@@ -266,16 +266,22 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
   `1bit models list [--json]` shows every entry's label (`gated`, `UNTESTED`), size and weights licence, and whether
   it is accepted here; `1bit models licences` lists the accepted ones.
 
-  `1bit models plan [--select id[,id]] [--allow-untested] [--json] [--data-mb N] [--used-mb N]` is the same facts as
-  a decision (engine#3868, part 2: `app/models_plan.h`): it keeps a reserve for KV/cache/logs - the larger of 16 GiB
-  and a quarter of the data partition (owner's call on #3868, 2026-12-05) - computes the room as data minus what is
-  already on the machine minus that reserve, and selects the default set: the `gate-pass` entries whose licence is
-  accepted, in registry order, while they fit. Anything it does not select says why (`does not fit`, `UNTESTED: opt in
-  with --allow-untested`, `licence not accepted: 1bit models accept-licence X`, `not in this release's model list`),
-  and a plan that cannot be produced exits 1 instead of printing a shorter one. The partition is measured on
-  `--models-dir` (`ONEBIT_MODELS_DIR`, default `/data/models`) unless `--data-mb`/`--used-mb` pass the numbers an image
-  build is about to create; `--room-mb` prints just the room, for a shell that has no JSON parser. `models_plan_unit`
-  covers the arithmetic and every refusal without a machine.
+  `1bit models plan [--select id[,id]] [--allow-untested] [--json] [--models-dir DIR] [--data-mb N] [--used-mb N]
+  [--room-mb]` is the same facts as a decision (engine#3868, part 2: `app/models_plan.h`): it keeps a reserve for
+  KV/cache/logs - the larger of 16 GiB and a quarter of the data partition (owner's call on #3868, 2026-12-05) -
+  computes the room as data minus what is already on the machine minus that reserve, and selects the default set: the
+  `gate-pass` entries whose licence is accepted, in registry order, while they fit. Anything it does not select says
+  why (`does not fit`, `UNTESTED: opt in with --allow-untested`, `licence not accepted: 1bit models accept-licence X`,
+  `not in this release's model list`), and a plan that cannot be produced exits 1 instead of printing a shorter one.
+  `fits` means the plan puts something on the stick: a partition the reserve swallows whole selects nothing and exits
+  1 with `the reserve alone is N MB of a M MB partition`, and so does a registry with no gated entry. The partition is
+  measured with `statvfs` on `--models-dir` (`ONEBIT_MODELS_DIR`, default `/data/models`, its parent when the directory
+  does not exist yet) unless `--data-mb`/`--used-mb` pass the numbers an image build is about to create - both must be
+  digits only, anything else is a usage error (exit 2), and `--used-mb 0` is the empty-stick override: a *measured*
+  `used` counts the filesystem's root-reserved blocks, so a fresh ext4 partition reports about 5 % before anything is
+  written. Row sizes print decimal GB (`bytes/1e9`); every number the plan adds up is MiB. `--room-mb` prints just the
+  room and exits 0 without consulting refusals, for a shell that has no JSON parser. `models_plan_unit` covers the
+  arithmetic, the argument guard and every refusal without a machine.
 - **Fallback.** Nothing here changes a model without a route: any `.gguf`, from any repository, still loads
   through the llama.cpp/HRX route exactly as before.
 

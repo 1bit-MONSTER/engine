@@ -272,7 +272,10 @@ inline json read_licence_store(const std::string& path) {
 inline std::set<std::string> licence_accepted_keys(const std::string& store) {
     std::set<std::string> keys;
     if (store.empty()) return keys;
-    for (const auto& [k, v] : read_licence_store(store)["accepted"].items()) {
+    // Named, not inlined into the loop: `items()` keeps a reference into the object, and the object a temporary
+    // `read_licence_store(store)` returns is destroyed at the end of the init statement - an empty set, silently.
+    const json j = read_licence_store(store);
+    for (const auto& [k, v] : j["accepted"].items()) {
         (void)v;
         keys.insert(k);
     }

@@ -99,7 +99,7 @@ def write_safetensors(path, tensors):
             f.write(b)
 
 
-def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16"):
+def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16", experts=0, moe_ffn=None):
     tensors = []
 
     def add(name, shape, dtype="F16"):
@@ -125,9 +125,18 @@ def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16"):
         if arch.startswith("Qwen3"):   # qwen3 carries per-head q/k norms; llama does not
             add(p + "self_attn.q_norm.weight", [HD])
             add(p + "self_attn.k_norm.weight", [HD])
-        add(p + "mlp.gate_proj.weight", [FFN, H], two_d_dtype)
-        add(p + "mlp.up_proj.weight", [FFN, H], two_d_dtype)
-        add(p + "mlp.down_proj.weight", [H, FFN], two_d_dtype)
+        if experts:   # a MoE layer: one router, then one tensor per expert (what GGUF stacks)
+            add(p + "mlp.gate.weight", [experts, H], two_d_dtype)
+            mff = moe_ffn or FFN
+            for e in range(experts):
+                ep = p + f"mlp.experts.{e}."
+                add(ep + "gate_proj.weight", [mff, H], two_d_dtype)
+                add(ep + "up_proj.weight", [mff, H], two_d_dtype)
+                add(ep + "down_proj.weight", [H, mff], two_d_dtype)
+        else:
+            add(p + "mlp.gate_proj.weight", [FFN, H], two_d_dtype)
+            add(p + "mlp.up_proj.weight", [FFN, H], two_d_dtype)
+            add(p + "mlp.down_proj.weight", [H, FFN], two_d_dtype)
     add("model.norm.weight", [H])
     add("lm_head.weight", [V, H], two_d_dtype)
     if extra:
@@ -145,11 +154,14 @@ def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16"):
     with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
         json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|im_end|>",
                    "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    config = {"architectures": [arch], "num_hidden_layers": L, "hidden_size": H,
+              "num_attention_heads": HEADS, "num_key_value_heads": KV, "head_dim": HD,
+              "intermediate_size": FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+              "max_position_embeddings": CTX, "vocab_size": V}
+    if experts:
+        config.update({"num_experts": experts, "num_experts_per_tok": 2, "moe_intermediate_size": moe_ffn or FFN})
     with open(os.path.join(dirpath, "config.json"), "w") as f:
-        json.dump({"architectures": [arch], "num_hidden_layers": L, "hidden_size": H,
-                   "num_attention_heads": HEADS, "num_key_value_heads": KV, "head_dim": HD,
-                   "intermediate_size": FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
-                   "max_position_embeddings": CTX, "vocab_size": V}, f)
+        json.dump(config, f)
     return tensors
 
 
@@ -633,6 +645,109 @@ def main():
         same(types[V - 3], 3, "a special added token is CONTROL")
         same(types[V - 2], 3, "an <|...|> added token is CONTROL even when marked not special")
         same(fields.get("tokenizer.ggml.merges"), ["t0 t1", "t2 t3"], "merges travel")
+
+        # engine#3857 phase 3: a MoE checkpoint ships one tensor per expert; the converter stacks them into the one
+        # 3-D tensor per projection GGUF stores, and writes the three expert hparams.
+        mo = os.path.join(tmp, "tiny-qwen3moe")
+        os.makedirs(mo)
+        moe_ff = FFN * 2   # deliberately != intermediate_size, so ff and moe_ff cannot be confused
+        written_moe = checkpoint(mo, arch="Qwen3MoeForCausalLM", experts=2, moe_ffn=moe_ff)
+        moout = os.path.join(tmp, "tiny-moe.gguf")
+        rm = run(binary, [mo, "--out", moout])
+        check(rm.returncode == 0, "a qwen3moe checkpoint converts (rc 0)", rm.stderr.strip())
+        if rm.returncode == 0:
+            fm, tm = read(moout)
+            same(fm.get("general.architecture"), "qwen3moe", "general.architecture is qwen3moe")
+            same(fm.get("qwen3moe.expert_count"), 2, "qwen3moe.expert_count is the checkpoint's 2")
+            same(fm.get("qwen3moe.expert_used_count"), 2, "qwen3moe.expert_used_count travels")
+            same(fm.get("qwen3moe.expert_feed_forward_length"), moe_ff, "qwen3moe.expert_feed_forward_length travels")
+            check("blk.0.ffn_gate_exps.weight" in tm, "the experts are stacked into blk.0.ffn_gate_exps (the name the fork's table uses)")
+            same(tuple(int(x) for x in tm["blk.0.ffn_down_exps.weight"].shape), (moe_ff, H, 2),
+                 "ffn_down_exps is (ff, hidden, n_expert) in ggml's order")
+            check("blk.0.ffn_gate_inp.weight" in tm, "the router keeps its own name")
+            same(len([n for n in tm if "experts." in n]), 0, "no per-expert name survives into the GGUF")
+            # order, not just shape: the first expert's bytes come first and the last expert's last
+            src_moe = dict(((n, d) for n, _s, _d, d in written_moe))
+            import numpy as np
+            # experts are the slowest axis, so plane `e` of the stacked payload is expert e
+            stack = np.asarray(tm["blk.0.ffn_down_exps.weight"].data)
+            if stack.dtype == np.uint8:   # bf16 arrives as raw bytes
+                vals = (np.frombuffer(stack.tobytes(), dtype=np.uint16).astype(np.uint32) << 16).view(np.float32)
+            else:
+                vals = np.frombuffer(stack.tobytes(), dtype=np.float16).astype(np.float32)
+            vals = vals.reshape(2, moe_ff, H)
+            for e in (0, 1):
+                want = np.frombuffer(src_moe[f"model.layers.0.mlp.experts.{e}.down_proj.weight"],
+                                     dtype=np.float16).astype(np.float32).reshape(moe_ff, H)
+                same((np.array_equal(vals[e], want)), True,
+                     f"expert {e}'s values are in plane {e} of the stacked tensor, in ggml's order")
+        else:
+            check(False, "qwen3moe conversion", "see the rc above")
+
+        # a header that disagrees with the disk is refused, not written
+        bad = os.path.join(tmp, "moe-bad")
+        os.makedirs(bad)
+        checkpoint(bad, arch="Qwen3MoeForCausalLM", experts=2, moe_ffn=moe_ff)
+        cfgp = os.path.join(bad, "config.json")
+        with open(cfgp) as f:
+            cfg = json.load(f)
+        cfg["num_experts"] = 3
+        with open(cfgp, "w") as f:
+            json.dump(cfg, f)
+        agg = os.path.join(tmp, "moe-aggregated")
+        os.makedirs(agg)
+        mff = moe_ff
+        tens = []
+        def ag(name, shape, dt="F16"):
+            import numpy as np
+            a = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape).astype(np.float16)
+            tens.append((name, list(shape), dt, a.tobytes()))
+        for b in range(2):
+            p_ = f"model.layers.{b}."
+            ag(p_ + "input_layernorm.weight", [H]); ag(p_ + "post_attention_layernorm.weight", [H])
+            ag(p_ + "self_attn.q_proj.weight", [H, H]); ag(p_ + "self_attn.k_proj.weight", [H, H])
+            ag(p_ + "self_attn.v_proj.weight", [H, H]); ag(p_ + "self_attn.o_proj.weight", [H, H])
+            ag(p_ + "self_attn.q_norm.weight", [H]); ag(p_ + "self_attn.k_norm.weight", [H])
+            ag(p_ + "mlp.gate.weight", [2, H])
+            # the pre-stacked spelling: one tensor per projection, experts already the slowest axis
+            ag(p_ + "mlp.experts.gate_proj.weight", [mff, H]); ag(p_ + "mlp.experts.up_proj.weight", [mff, H])
+            ag(p_ + "mlp.experts.down_proj.weight", [H, mff])
+        ag("model.embed_tokens.weight", [V, H]); ag("lm_head.weight", [V, H]); ag("model.norm.weight", [H])
+        write_safetensors(os.path.join(agg, "model.safetensors"), tens)
+        vocab = {f"t{i}": i for i in range(V - 3)}
+        vocab.update({"<|endoftext|>": V - 3, "<|im_start|>": V - 2, "<|im_end|>": V - 1})
+        with open(os.path.join(agg, "tokenizer.json"), "w") as f:
+            json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                       "added_tokens": [{"id": V - 3, "content": "<|endoftext|>", "special": True}]}, f)
+        with open(os.path.join(agg, "tokenizer_config.json"), "w") as f:
+            json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                       "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+        with open(os.path.join(agg, "config.json"), "w") as f:
+            json.dump({"architectures": ["Qwen3MoeForCausalLM"], "hidden_size": H, "intermediate_size": FFN,
+                       "moe_intermediate_size": mff, "num_hidden_layers": 2, "num_attention_heads": HEADS,
+                       "num_key_value_heads": KV, "vocab_size": V, "rms_norm_eps": 1e-6,
+                       "rope_theta": 10000.0, "tie_word_embeddings": False, "max_position_embeddings": 128,
+                       "num_experts": 2, "num_experts_per_tok": 2}, f)
+        rap = os.path.join(tmp, "moe-aggregated-partial")
+        os.makedirs(rap)
+        import shutil
+        shutil.copy(os.path.join(agg, "config.json"), rap)
+        shutil.copy(os.path.join(agg, "tokenizer.json"), rap)
+        shutil.copy(os.path.join(agg, "tokenizer_config.json"), rap)
+        write_safetensors(os.path.join(rap, "model.safetensors"),
+                          [t for t in tens if not t[0].endswith("mlp.experts.up_proj.weight")])
+        rp = run(binary, [rap, "--out", os.path.join(tmp, "moe-partial.gguf")])
+        same(rp.returncode != 0, True, "a pre-stacked checkpoint missing one projection is refused")
+        same(("ffn_up_exps" in (rp.stdout + rp.stderr)), True, "and the refusal names the projection")
+
+        ra = run(binary, [agg, "--out", os.path.join(tmp, "moe-agg.gguf")])
+        same(ra.returncode, 0, "a pre-stacked checkpoint (mlp.experts.gate_proj) converts too")
+        if ra.returncode != 0:
+            print("    refusal:", (ra.stdout + ra.stderr).strip()[-200:])
+
+        r = run(binary, [bad, "--out", os.path.join(tmp, "moe-bad.gguf")])
+        same(r.returncode != 0, True, "a header claiming more experts than the disk has is refused")
+        same("but config.json says 3" in (r.stdout + r.stderr), True, "and the refusal names both numbers")
 
         # engine#3857 phase 2: the dense qwen2 family -- same tensors as qwen3 without the per-head q/k norms, and
         # no q/k permute. Converted from its own checkpoint so a wrong map entry cannot hide behind qwen3's.

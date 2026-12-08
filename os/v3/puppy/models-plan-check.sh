@@ -14,10 +14,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # models_plan_check <plan> <staged models dir> <data_mb>
-# engine#3868: the model plan the console's picker writes (/data/1bit/model-plan.txt - one '# ' header, then a name
-# and its MB per line) is the choice a person made on the machine the stick is for. This checks it against what the
-# build ACTUALLY staged and against the data partition, before anything is packed: a plan naming a model this build
-# does not carry, or one that does not fit, is refused by name and by bytes rather than quietly producing a stick
+# engine#3868: the model plan the console's picker writes (/data/1bit/model-plan.txt - one '# ' header, then a
+# registry id and its MB per line) is the choice a person made on the machine the stick is for. This checks it against
+# what the build ACTUALLY staged and against the data partition, before anything is packed: a plan naming a model this
+# build does not carry, or one that does not fit, is refused by name and by bytes rather than quietly producing a stick
 # that cannot honour the choice. On success prints "<n> model(s), <mb> MB of <data_mb> MB" on stdout.
 # Sourced by mkimage.sh and by tests/model_picker_test.sh, so there is exactly one implementation of the check.
 models_plan_check() {
@@ -26,7 +26,12 @@ models_plan_check() {
     _mpc_mb=0 _mpc_n=0
     while IFS=$(printf '\t') read -r _mpc_name _mpc_size; do
         case $_mpc_name in ''|'#'*) continue ;; esac
-        [ -e "$_mpc_dir/$_mpc_name" ] || [ -e "$_mpc_dir/$_mpc_name.gguf" ] || {
+        # engine#3868 part 2: a plan line is a registry id (`org/name`), and a build stages what its operator put in
+        # MODELS - a flat name.gguf or a directory. The whole id or its last component has to be there, so a plan the
+        # console wrote still checks out against a tree staged by name.
+        _mpc_tail=${_mpc_name##*/}
+        [ -e "$_mpc_dir/$_mpc_name" ] || [ -e "$_mpc_dir/$_mpc_name.gguf" ] ||
+            [ -e "$_mpc_dir/$_mpc_tail" ] || [ -e "$_mpc_dir/$_mpc_tail.gguf" ] || {
             echo "the model plan names $_mpc_name, which MODELS did not carry" >&2; return 1; }
         case $_mpc_size in ''|*[!0-9]*) echo "the model plan's line for $_mpc_name carries no MB" >&2; return 1 ;; esac
         _mpc_mb=$((_mpc_mb + _mpc_size)); _mpc_n=$((_mpc_n + 1))

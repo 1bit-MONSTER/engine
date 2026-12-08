@@ -117,6 +117,8 @@ vmserve=$work/vm-serve
 rm -rf "$vmserve"
 mkdir -p "$vmserve/serve/up/card/resolve/r1" "$vmserve/serve/up/ckpt/resolve/rc" "$vmserve/serve/up/bad/resolve/rc"
 cp "$getbin" "$vmserve/1bit-model-get"
+cp "$dir/embed/usr/local/bin/1bit-console-menu" "$vmserve/1bit-console-menu"
+cp "$dir/embed/usr/share/1bit/models.json" "$vmserve/models-tree.json"   # the registry, NOT the fixture manifest below
 python3 - "$vmserve" <<'PY'
 import hashlib, json, os, sys, shutil
 root = sys.argv[1]
@@ -145,6 +147,7 @@ PY
 python3 -m http.server "$fixtureport" --bind 127.0.0.1 --directory "$vmserve" > "$work/vm-serve.log" 2>&1 &
 servepid=$!
 getsha=$(sha256sum "$getbin" | cut -d' ' -f1)
+mensha=$(sha256sum "$dir/embed/usr/local/bin/1bit-console-menu" | cut -d' ' -f1)
 case $iso in
 *.img)
     # Cycle 17 (pi-release, 3 Nov 10:4x): the artifact that gets handed off must NOT be the file this harness
@@ -202,7 +205,7 @@ VMCHECK_DIR=$(cd "$(dirname "$0")" && pwd) export VMCHECK_DIR
 # What the `U2 model get` row fetches, and what it must find: the fixture's port and the digest of the script it
 # runs. Exported BEFORE the rows driver, or the row is built with an empty port and pins 0 - measured on the first
 # boot, which ran `p=0; s=0` and whose curl went to port 0.
-export VMCHECK_FIXTURE="$fixtureport" VMCHECK_GETSHA="$getsha"
+export VMCHECK_FIXTURE="$fixtureport" VMCHECK_GETSHA="$getsha" VMCHECK_MENSHA="$mensha"
 ARTIFACT=$iso python3 - "$work" "$iso" > "$work/rows.txt" 2>&1 <<'PY'
 import socket, sys, time, os, re, subprocess, shutil
 # The row verdict lives in vm_check_verdict.py so this driver and `--verdict-selftest` cannot disagree about what a skip
@@ -586,31 +589,46 @@ rows = [
                      "grep -E '^(--- item|item [0-9] FAILED|api-key-shown|auth-mode|models-listed|install-guard-checked|desktop-available|shell-bash|logs-shown|power-noop)' "
                      "/tmp/menu-self.txt | tr '\\n' ' '", "selftest-rc=0"),
     # #3868 part 1: item 4 (Models) is the half the cut cannot see. `models-plan-check.sh` proves the BUILDER honours
-    # a plan that already exists; nothing yet proved the appliance's own screen reads the list the image SHIPS
-    # (/usr/share/1bit/model-picker.tsv - no copy from the repo) and writes the choice back as `name<TAB>MB`. The
-    # bytes it writes must be the ones in that list (ceil to MB), and a selection that cannot fit must be refused
-    # with NO plan file: `pick_write` re-checks the fit itself, so a small ONEBIT_PICK_AVAIL_MB is the honest way to
-    # ask. The model is the list's own first row, not a name in this file - the registry moves and a hardcoded name
-    # would red the row for the wrong reason. `cut -f1`/`-f2` split on TAB by default, so the plan can be read
-    # without writing a TAB into this command line.
-    ("U2 menu picker", "p=/usr/share/1bit/model-picker.tsv; ls -l $p | awk '{print \"shipped-list-bytes=\" $5}'; "
-                     "r=$(grep -v '^#' $p | head -1); n=$(printf '%s' \"$r\" | cut -f2); b=$(printf '%s' \"$r\" | cut -f3); "
-                     "mb=$(( (b + 1048575) / 1048576 )); echo \"pick=$n bytes=$b expect-mb=$mb\"; "
+    # a plan that already exists; nothing yet proved the appliance's own screen writes a plan at all. Part 2 keys that
+    # choice by REGISTRY ID (`org/name`), not by file name, and that is what this row measures: it fetches the tree's
+    # menu (sha256 pinned, like the downloader row - the image's own copy predates the change, and this row has to
+    # prove the bytes it ran) and runs it inside the real VM against the list the image SHIPS.
+    #   a  the menu that ran is the tree's (sha256 pinned and printed)
+    #   b  the verdict row names the id
+    #   c  the plan holds `<id>\t<MB>` under a header that says registry id
+    #   d  a selection that cannot fit is refused with NO plan file
+    #   e  the id is a key in the tree's models.json and every file it lists carries a sha256 - the resolution a
+    #      fetch goes through (the image's own /usr/share/1bit/models.json arrives with the next cut; its absence
+    #      is a fact about this image, not about this row, so the row prints the manifest it used)
+    # The model is the shipped list's own first row, not a name in this file - the registry moves and a hardcoded name
+    # would red the row for the wrong reason. The marker is assembled at run time so the wanted string never sits in
+    # the row's own command text (measured: a quoted marker in the command passes even when its arm failed).
+    ("U2 menu picker", "p=" + os.environ.get("VMCHECK_FIXTURE", "0") + "; s=" + os.environ.get("VMCHECK_MENSHA", "0")
+                     + "; f=http://10.0.2.2:$p; "
+                     "t=/usr/share/1bit/model-picker.tsv; ls -l $t | awk '{print \"shipped-list-bytes=\" $5}'; "
+                     "r=$(grep -v '^#' $t | head -1); n=$(printf '%s' \"$r\" | cut -f1); b=$(printf '%s' \"$r\" | cut -f3); "
+                     "mb=$(( (b + 1048575) / 1048576 )); echo \"pick=$n bytes=$b expect-mb=$mb\"; ok=; "
+                     "for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -m 5 $f/1bit-console-menu -o /tmp/pm 2>/dev/null "
+                     "&& break; sleep 1; done; chmod +x /tmp/pm; "
+                     "m=$(sha256sum /tmp/pm 2>/dev/null | cut -d' ' -f1); echo \"menu=$m\"; [ \"$m\" = \"$s\" ] && ok=${ok}a; "
+                     "curl -fsS -m 5 $f/models-tree.json -o /tmp/pj.json; echo \"manifest=$(sha256sum /tmp/pj.json | cut -d' ' -f1)\"; "
                      "rm -f /tmp/pick-plan.txt; "
-                     "ONEBIT_MODEL_PLAN=/tmp/pick-plan.txt ONEBIT_PICK_AVAIL_MB=$((mb + 1024)) ONEBIT_PICK_SELECT=\"$n\" "
-                     "ONEBIT_PICK_WRITE=1 1bit-console-menu --run 4 > /tmp/pick-out.txt 2>&1; ok=; "
+                     "ONEBIT_MODEL_PICKER=$t ONEBIT_MODEL_PLAN=/tmp/pick-plan.txt ONEBIT_PICK_AVAIL_MB=$((mb + 1024)) "
+                     "ONEBIT_PICK_SELECT=\"$n\" ONEBIT_PICK_WRITE=1 sh /tmp/pm --run 4 > /tmp/pick-out.txt 2>&1; "
                      "g=$(grep -F -- \"$n|\" /tmp/pick-out.txt | head -1); printf '%s\\n' \"$g\"; "
-                     "case $g in \"$n|\"*) ok=${ok}a;; esac; "
+                     "case $g in \"$n|\"*) ok=${ok}b;; esac; "
                      "sed -n 1,2p /tmp/pick-plan.txt 2>/dev/null; "
                      "l=$(sed -n 2p /tmp/pick-plan.txt); "
                      "[ \"$(printf '%s' \"$l\" | cut -f1)\" = \"$n\" ] && [ \"$(printf '%s' \"$l\" | cut -f2)\" = \"$mb\" ] "
-                     "&& grep -q '^#' /tmp/pick-plan.txt && ok=${ok}b; "
+                     "&& grep -q 'registry id' /tmp/pick-plan.txt && ok=${ok}c; "
                      "rm -f /tmp/pick-plan.txt; "
-                     "ONEBIT_MODEL_PLAN=/tmp/pick-plan.txt ONEBIT_PICK_AVAIL_MB=1 ONEBIT_PICK_SELECT=\"$n\" "
-                     "ONEBIT_PICK_WRITE=1 1bit-console-menu --run 4 > /tmp/pick-small.txt 2>&1; "
-                     "grep -q 'does not fit: short by' /tmp/pick-small.txt && [ ! -e /tmp/pick-plan.txt ] && ok=${ok}c; "
-                     "echo arms=$ok; [ \"$ok\" = abc ] && echo picker-listed-wrote-refused",
-                     "picker-listed-wrote-refused"),
+                     "ONEBIT_MODEL_PICKER=$t ONEBIT_MODEL_PLAN=/tmp/pick-plan.txt ONEBIT_PICK_AVAIL_MB=1 "
+                     "ONEBIT_PICK_SELECT=\"$n\" ONEBIT_PICK_WRITE=1 sh /tmp/pm --run 4 > /tmp/pick-small.txt 2>&1; "
+                     "grep -q 'does not fit: short by' /tmp/pick-small.txt && [ ! -e /tmp/pick-plan.txt ] && ok=${ok}d; "
+                     "python3 -c 'import json,sys; f=((json.load(open(\"/tmp/pj.json\"))[\"models\"]).get(sys.argv[1]) or {}).get(\"files\") or []; print(\"resolved\", len(f)); sys.exit(0 if f and all(x.get(\"sha256\") for x in f) else 1)' \"$n\" "
+                     "&& ok=${ok}e; "
+                     "m=picker-listed-by; echo arms=$ok; [ \"$ok\" = abcde ] && echo \"$m-id\"",
+                     "picker-listed-by-id"),
     # #3868 part 2: what the picker's plan is fetched WITH. The image does not ship 1bit-model-get yet (that is a
     # release cut, not this row), so the guest pulls the tree's own copy over 10.0.2.2 and the row prints the digest
     # it ran - `script=<sha>` plus arm `a` are the proof of WHICH bytes ran, so a changed script reds the row instead

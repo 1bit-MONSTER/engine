@@ -40,8 +40,8 @@
 #                  the artifact carries only the NPU set, and U4's chat-hrx row has nothing that runs on the
 #                  8060S (measured on the 2 Nov board: /v1/models listed one entry and it was the NPU model).
 # MODELS_PLAN=<file>    optional (engine#3868): the plan the console's model picker wrote (/data/1bit/model-plan.txt,
-#                  a name and its MB per line after one '#' header). Every name it holds must be staged and the
-#                  plan's MB must fit data-mb, or the build REFUSES by name and by bytes.
+#                  a registry id and its MB per line after one '#' header). Every model it names must be staged and
+#                  the plan's MB must fit data-mb, or the build REFUSES by name and by bytes.
 #
 # RELEASE_KEY=<seed file> RELEASE_KEY_ID=<id>
 #                  the release signing key: the set's SHA256SUMS is signed with it (tools/release_sign.py sign

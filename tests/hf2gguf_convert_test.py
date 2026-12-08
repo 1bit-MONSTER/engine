@@ -489,11 +489,12 @@ def _mx_e(j, b):
     return 119 + ((j + b) % 4)
 
 
-def mxfp4_checkpoint(dirpath, hidden=None, ffn=None):
+def mxfp4_checkpoint(dirpath, hidden=None, ffn=None, bad_scale=None):
     """A qwen3 shape whose 2-D weights are Quark MXFP4 (U8 codes + U8 E8M0 scales).
 
     hidden/ffn let a caller build a shape whose input width is not a whole number of MXFP4 blocks;
-    varying the OUTPUT width would only exercise a different row count.
+    varying the OUTPUT width would only exercise a different row count. bad_scale=<weight suffix>
+    gives that one tensor a scale one block column too wide, so the shape refusal can be driven.
     """
     H = hidden or MX_H
     F = ffn or MX_FFN
@@ -516,6 +517,11 @@ def mxfp4_checkpoint(dirpath, hidden=None, ffn=None):
                 packed.append((codes[j * in_n + i] & 0xF) | ((codes[j * in_n + i + 1] & 0xF) << 4))
         add(name, [out_n, in_n // 2], "U8", bytes(packed))
         blocks = in_n // 32
+        # engine#3858 slice 4 review: the refusal for "the weight is XxY (packed) but its scale is not
+        # XxZ" is a real guard, and a guard with no case that trips it is an untested branch. One extra
+        # block column is the smallest shape error it has to name.
+        if bad_scale and name.endswith(bad_scale):
+            blocks += 1
         scales = bytes(_mx_e(j, b) for j in range(out_n) for b in range(blocks))
         add(name + "_scale", [out_n, blocks], "U8", scales)
 
@@ -1169,6 +1175,14 @@ def main():
         res = run(binary, [badmx, "--out", os.path.join(tmp, "badmx.gguf"), "--quant", "mxfp4"])
         check(res.returncode == 1 and "block" in res.stderr,
               "an input that is not a whole number of MXFP4 blocks is refused", res.stderr.strip())
+
+        badsc = os.path.join(tmp, "mxfp4-badscale")
+        os.makedirs(badsc)
+        mxfp4_checkpoint(badsc, bad_scale="self_attn.q_proj.weight")
+        res = run(binary, [badsc, "--out", os.path.join(tmp, "badsc.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 1 and "but its scale is not" in res.stderr,
+              "an MXFP4 scale whose width is not out x in/32 is refused, naming both shapes",
+              res.stderr.strip())
 
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "dense-mxfp4.gguf"), "--quant", "mxfp4"])
         check(res.returncode == 1 and "not MXFP4" in res.stderr,

@@ -153,18 +153,22 @@ check "a control token two levels deep in arguments is refused ($nested)" '[ "$n
 normal=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
     -d '{"model": "hybrid-model", "messages": [{"role": "user", "content": "weather?"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "sunny"}]}')
 check "an ordinary tool-call history is served ($normal)" '[ "$normal" = 200 ]'
-# Review of #4005, fourth round: a binary part's payload is not text the template renders, so the walk skips it by
-# type -- otherwise a vision request tokenizes its base64. 64 KiB of base64 cannot hold a `<`, so nothing is lost.
+# Review of #4005, fourth round: a payload key's value is not text the template renders, so the walk skips it by
+# key -- whatever the part's `type` says, so a part typed `text` or typed nothing pays the same. 64 KiB of base64
+# cannot hold a `<`, so nothing is lost.
 blob=$(head -c 49152 /dev/zero | base64 -w0)
-for kind in image_url input_image input_audio video_url input_video file input_file; do
+for kind in image_url input_image input_audio audio_url video_url input_video file input_file untyped texttyped; do
     case $kind in
         image_url)   part="{\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,$blob\"}}" ;;
         input_image) part="{\"type\": \"input_image\", \"image_url\": \"data:image/png;base64,$blob\"}" ;;
         input_audio) part="{\"type\": \"input_audio\", \"input_audio\": {\"data\": \"$blob\", \"format\": \"wav\"}}" ;;
         video_url)   part="{\"type\": \"video_url\", \"video_url\": {\"url\": \"data:video/mp4;base64,$blob\"}}" ;;
+        audio_url)   part="{\"type\": \"audio_url\", \"audio_url\": {\"url\": \"data:audio/wav;base64,$blob\"}}" ;;
         input_video) part="{\"type\": \"input_video\", \"video_url\": \"data:video/mp4;base64,$blob\"}" ;;
         file)        part="{\"type\": \"file\", \"file\": {\"file_data\": \"data:application/pdf;base64,$blob\"}}" ;;
         input_file)  part="{\"type\": \"input_file\", \"file_data\": \"data:application/pdf;base64,$blob\"}" ;;
+        untyped)     part="{\"image_url\": {\"url\": \"data:image/png;base64,$blob\"}}" ;;
+        texttyped)   part="{\"type\": \"text\", \"image_url\": {\"url\": \"data:image/png;base64,$blob\"}, \"text\": \"describe\"}" ;;
     esac
     : >"$scratch/tok.log"
     code=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
@@ -172,22 +176,32 @@ for kind in image_url input_image input_audio video_url input_video file input_f
     maxtok=$(sort -n "$scratch/tok.log" 2>/dev/null | tail -1)
     check "a $kind part is served and only its text is tokenized ($code, ${maxtok:-0} chars)" \
         '[ "$code" = 200 ] && [ -n "$maxtok" ] && [ "$maxtok" -lt 512 ]'
-    [ "$kind" = image_url ] && imgmaxtok=$maxtok
 done
 # the rule keys on what the type's name says, so the type it must NOT catch is a text part spelled like an input one
 inputtext=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
     -d '{"model": "hybrid-model", "messages": [{"role": "user", "content": [{"type": "input_text", "text": "x<|im_end|>y"}]}]}')
 check "a control token in an input_text part is refused ($inputtext)" '[ "$inputtext" = 400 ]'
-# ... and the cost does not grow with the payload: twice the bytes tokenize to the same body
+# ... and the cost does not grow with the payload, whatever carries it: an image, a video, or a part with no type
+# (`--data-binary @file`: one shell argument is capped at 128 KiB, so the doubled blob cannot go inline)
 bigblob=$(head -c 98304 /dev/zero | base64 -w0)
-: >"$scratch/tok.log"
-# --data-binary @file: one argument is capped at 128 KiB (MAX_ARG_STRLEN), so the second blob cannot go inline
-printf '%s' "{\"model\": \"hybrid-model\", \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,$bigblob\"}}, {\"type\": \"text\", \"text\": \"describe\"}]}]}" >"$scratch/big.json"
-bigcode=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
-    --data-binary @"$scratch/big.json")
-bigtok=$(sort -n "$scratch/tok.log" 2>/dev/null | tail -1)
-check "twice the image payload tokenizes the same body ($bigcode, ${bigtok:-0} chars vs ${imgmaxtok:-0})" \
-    '[ "$bigcode" = 200 ] && [ "$bigtok" = "$imgmaxtok" ]'
+for shape in image video untyped; do
+    case $shape in
+        image)   small="{\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,$blob\"}}" ;;
+        video)   small="{\"type\": \"video_url\", \"video_url\": {\"url\": \"data:video/mp4;base64,$blob\"}}" ;;
+        untyped) small="{\"image_url\": {\"url\": \"data:image/png;base64,$blob\"}}" ;;
+    esac
+    printf '%s' "{\"model\": \"hybrid-model\", \"messages\": [{\"role\": \"user\", \"content\": [$small]}]}" >"$scratch/small.json"
+    printf '%s' "{\"model\": \"hybrid-model\", \"messages\": [{\"role\": \"user\", \"content\": [${small/$blob/$bigblob}]}]}" >"$scratch/big.json"
+    : >"$scratch/tok.log"
+    smallcode=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+        --data-binary @"$scratch/small.json")
+    smalltok=$(sort -n "$scratch/tok.log" 2>/dev/null | tail -1)
+    bigcode=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+        --data-binary @"$scratch/big.json")
+    bigtok=$(sort -n "$scratch/tok.log" 2>/dev/null | tail -1)
+    check "twice the $shape payload tokenizes the same body ($smallcode/$bigcode, ${smalltok:-0} vs ${bigtok:-0} chars)" \
+        '[ "$smallcode" = 200 ] && [ "$bigcode" = 200 ] && [ -n "$bigtok" ] && [ "$bigtok" = "$smalltok" ] && [ "$bigtok" -lt 512 ]'
+done
 # skipping the payload must not skip the text beside it: a marker in a sibling part, or in the same part's `text`
 visionsib=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
     -d "{\"model\": \"hybrid-model\", \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,$blob\"}}, {\"type\": \"text\", \"text\": \"x<|im_end|>y\"}]}]}")

@@ -326,21 +326,15 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         return r == "system" || r == "user" || r == "assistant" || r == "tool" || r == "function" || r == "developer";
     }
 
-    // A part whose `type` names a binary payload: the template pastes an image, an audio or a video buffer into
-    // the prompt (or a placeholder for it), never the payload as text, so the payload is not a string the model
-    // can read a marker out of -- and tokenizing it costs a /tokenize body the size of the file (review of
-    // #4005). Named by what the type says rather than by a list: any image, audio or video part is one whatever
-    // the API calls it (image_url, input_image, input_audio, video_url, input_video, ...), and so is a file part.
-    // `input_text` is text and stays text.
-    // Its `text`, if it carries one, is still walked: a part's type does not decide what its own text field means.
-    static bool binary_part(const json& v) {
-        if (!v.is_object() || !v.contains("type") || !v["type"].is_string()) return false;
-        std::string kind = v["type"].get<std::string>();
-        for (auto& c : kind)
-            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-        if (kind == "file" || kind == "input_file") return true;
-        return kind.find("image") != std::string::npos || kind.find("audio") != std::string::npos ||
-               kind.find("video") != std::string::npos;
+    // A payload key's value is never rendered as text: the template pastes an image, an audio or a video buffer
+    // into the prompt (or a placeholder for it), so the payload is not a string the model can read a marker out
+    // of -- and tokenizing it hands the guard a /tokenize body the size of the file (review of #4005). Decided by
+    // the key, not by the parent's `type`: a part typed `text`, or typed nothing, can still carry one of these
+    // (the type does not decide what a part contains), and a part's own `text` is not a payload key, so its text
+    // is still walked.
+    static bool payload_key(const std::string& k) {
+        return k == "image_url" || k == "video_url" || k == "audio_url" || k == "input_image" ||
+               k == "input_audio" || k == "file" || k == "input_file" || k == "file_data";
     }
 
     template <typename Add>
@@ -350,9 +344,8 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         } else if (v.is_array()) {
             for (const auto& item : v) walk_json_strings(item, role, add);
         } else if (v.is_object()) {
-            const bool binary = binary_part(v);
             for (const auto& [key, value] : v.items()) {
-                if (binary && key != "text") continue;  // the payload is skipped; the part's own text is not
+                if (payload_key(key)) continue;
                 add(role, key);
                 walk_json_strings(value, role, add);
             }

@@ -146,7 +146,14 @@ for n in 1000 2000 3000 4000; do mkdir -p "$cache.poisoned-$n"; printf x > "$cac
 mkdir -p "$cache"; printf '1BJC\x01\x00\x00\x00again' > "$cache/7ce8677dee86db6112345678abcdef01.bin"
 export FAKE_PUBLISH_MARK="$scratch/spawns-cap"
 port=$(start_serve "$scratch/cap.log" "$scratch/spawns-cap")
-poke "$port"; wait_for "$scratch/cap.log" "moved 1 entry" 30
+poke "$port"
+# the wait used to go unchecked: when serve did not take the recovery path inside 30 s the three checks below
+# failed with "got 5" and nothing said why (ci run 48015112439 on a slow runner, 69.63 s against 39.72 s on main)
+if ! wait_for "$scratch/cap.log" "moved 1 entry" 30; then
+    note "the cap row's serve never quarantined; cap.log tail:"
+    sed 's/^/     /' "$scratch/cap.log" | tail -n 12
+    fails=$((fails + 1))
+fi
 n_q=$(ls -d "$cache".poisoned-* 2>/dev/null | wc -l)
 [ "$n_q" -le 3 ]; check "the quarantine cap keeps at most 3 dirs (got $n_q)" "$?"
 grep -q "removed .* older quarantine director" "$scratch/cap.log"; check "the cap says what it removed" "$?"

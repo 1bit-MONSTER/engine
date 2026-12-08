@@ -8,7 +8,7 @@
 1bit-MONSTER/lfm3-1.7b-loom	lfm3-1.7b-loom	1107979954	card mit / weights other:lfm1.0	https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/README.md	untested
 1bit-MONSTER/lfm3-vl-2b-loom	lfm3-vl-2b-loom	1107979954	card mit / weights other:lfm1.0	https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF/blob/1add221a5ea6c047fcf1eaaf2d247939d7cf8849/README.md	untested
 1bit-MONSTER/minicpm-o-2.6-vision-loom	minicpm-o-2.6-vision-loom	4686477842	card mit / weights apache-2.0	https://huggingface.co/OpenBMB/MiniCPM-o-2_6-gguf/blob/4659f57732eddf7996cdafbd1a646c1db5ff1084/README.md	untested
-1bit-MONSTER/minicpm-o-4.5-vision-loom	minicpm-o-4.5-vision-loom	5032694874	card mit / weights apache-2.0	https://huggingface.co/OpenBMB/MiniCPM-o-4_5-gguf/blob/47eeee5b877167846601d816a192f9a2ee62fc25/README.md	untested
+1bit-MONSTER/minicpm-o-4.5-vision-loom	minicpm-o-4.5-vision-loom	5032694874	card mit / weights apache-2.0	https://huggingface.co/OpenBMB/MiniCPM-o-4_5-gguf/blob/47eeee5b877167846601d816a192f9a2ee62fc25/README.md	gate-pass
 1bit-MONSTER/minicpm-v-4-loom	minicpm-v-4-loom	2192480823	card mit / weights apache-2.0	https://huggingface.co/OpenBMB/MiniCPM-V-4-gguf/blob/60090eeca29c7e58492db014eebf02e9c39a96cf/README.md	untested
 1bit-MONSTER/minicpm-v-4.5-loom	minicpm-v-4.5-loom	5032694934	card mit / weights licence not stated by the publisher	https://huggingface.co/OpenBMB/MiniCPM-V-4_5-gguf/blob/6c477db4ba2566ce10614792e91aa0cb45b061f3/README.md	untested
 1bit-MONSTER/minicpm4-8b-loom	minicpm4-8b-loom	4968656517	card mit / weights apache-2.0	https://huggingface.co/OpenBMB/MiniCPM4-8B-GGUF/blob/5e4751f57b110a0318cee65ec82109bad89c12b8/README.md	untested
@@ -26,7 +26,7 @@
 1bit-MONSTER/qwen3-vl-8b-instruct-loom	qwen3-vl-8b-instruct-loom	6192027241	card mit / weights apache-2.0	https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/blob/f982a07559d4a2f6c8744d840bf6fccab30eea96/README.md	gate-pass
 1bit-MONSTER/qwen3.5-27b-loom	qwen3.5-27b-loom	18888200554	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.5-27B-GGUF/blob/3221f178a6b842d04f1fb42f1c413534adcc0a6a/README.md	untested
 1bit-MONSTER/qwen3.5-35b-a3b-loom	qwen3.5-35b-a3b-loom	22487475274	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF/blob/bc014a17be43adabd7066b7a86075ff935c6a4e2/README.md	untested
-1bit-MONSTER/qwen3.5-35b-a3b-mtp-loom	qwen3.5-35b-a3b-mtp-loom	22863495466	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.5-35B-A3B-MTP-GGUF/blob/63af8373893a7a73c6dfcb84cb63d815981da5e0/README.md	untested
+1bit-MONSTER/qwen3.5-35b-a3b-mtp-loom	qwen3.5-35b-a3b-mtp-loom	22863495466	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.5-35B-A3B-MTP-GGUF/blob/63af8373893a7a73c6dfcb84cb63d815981da5e0/README.md	gate-pass
 1bit-MONSTER/Qwen3.5-4B-GGUF-loom	Qwen3.5-4B-GGUF-loom	4279500106	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/e87f176479d0855a907a41277aca2f8ee7a09523/README.md	gate-pass
 1bit-MONSTER/qwen3.5-4b-loom	qwen3.5-4b-loom	4279500106	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/e87f176479d0855a907a41277aca2f8ee7a09523/README.md	gate-pass
 1bit-MONSTER/qwen3.5-4b-mtp-loom	qwen3.5-4b-mtp-loom	3672920074	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF/blob/86835bf9949e4d14d6860f7910b1340ad4f271a9/README.md	untested

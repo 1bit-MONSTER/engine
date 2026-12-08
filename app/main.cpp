@@ -350,14 +350,15 @@ int main(int argc, char** argv) {
                 else if (a == "--quant") quant = next();
                 else if (a == "--help" || a == "-h") {
                     std::printf("usage: 1bit convert-hf <checkpoint dir> [--out FILE.gguf] [--dtype bf16|f16|f32|same]\n"
-                                "                         [--quant none|q8_0|q4_1] [--name NAME]\n"
+                                "                         [--quant none|q8_0|q4_1|mxfp4] [--name NAME]\n"
                                 "\n"
                                 "  Writes <model>.gguf from a Hugging Face checkpoint directory (config.json +\n"
                                 "  *.safetensors). --dtype is the exact dtype to write; --quant q8_0 keeps the 2-D\n"
-                                "  weights quantised at block 32 instead, and --quant q4_1 keeps a 4-bit weight-only\n"
+                                "  weights quantised at block 32 instead, --quant q4_1 keeps a 4-bit weight-only\n"
                                 "  checkpoint (AWQ / GPTQ) in its own codes (engine#3858). Quantised checkpoints are\n"
                                 "  decoded exactly on the way: FP8 E4M3 with its weight_scale, AWQ/GPTQ int4 with its\n"
-                                "  scales and zero points -- refusing by name the packings it cannot express.\n"
+                                "  scales and zero points, and Quark MXFP4 (E2M1 + E8M0 at block 32, --quant mxfp4 keeps it\n"
+                                "  bit-exact) -- refusing by name the packings it cannot express.\n"
                                 "  architectures with a tensor-name map in this build: %s\n",
                                 onebit::hf2gguf::known_architectures().c_str());
                     return 0;

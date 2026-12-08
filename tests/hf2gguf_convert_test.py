@@ -489,12 +489,14 @@ def _mx_e(j, b):
     return 119 + ((j + b) % 4)
 
 
-def mxfp4_checkpoint(dirpath, hidden=None, ffn=None, bad_scale=None):
+def mxfp4_checkpoint(dirpath, hidden=None, ffn=None, bad_scale=None, declare=None):
     """A qwen3 shape whose 2-D weights are Quark MXFP4 (U8 codes + U8 E8M0 scales).
 
     hidden/ffn let a caller build a shape whose input width is not a whole number of MXFP4 blocks;
     varying the OUTPUT width would only exercise a different row count. bad_scale=<weight suffix>
     gives that one tensor a scale one block column too wide, so the shape refusal can be driven.
+    declare=<quantization_config> writes the declaration a real Quark export carries, so the
+    detection-ambiguity refusals can be driven too.
     """
     H = hidden or MX_H
     F = ffn or MX_FFN
@@ -549,10 +551,16 @@ def mxfp4_checkpoint(dirpath, hidden=None, ffn=None, bad_scale=None):
         json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
                    "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
     with open(os.path.join(dirpath, "config.json"), "w") as f:
-        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": H,
-                   "num_attention_heads": 1, "num_key_value_heads": 1, "head_dim": H,
-                   "intermediate_size": F, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
-                   "max_position_embeddings": 64, "vocab_size": MX_V}, f)
+        conf = {"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": H,
+                "num_attention_heads": 1, "num_key_value_heads": 1, "head_dim": H,
+                "intermediate_size": F, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                "max_position_embeddings": 64, "vocab_size": MX_V}
+        if declare is not None:
+            # engine#3858 slice 4 review: the declaration a Quark export carries about its weight tensors.
+            # MXFP4 is detected by shape, and a packed int4 at the same block width has the same shape, so
+            # this is the only evidence that separates them.
+            conf["quantization_config"] = declare
+        json.dump(conf, f)
 
 
 E2M1_DOUBLED = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0,
@@ -1184,6 +1192,35 @@ def main():
               "an MXFP4 scale whose width is not out x in/32 is refused, naming both shapes",
               res.stderr.strip())
 
+        # engine#3858 slice 4 review: the shape is not the whole story. A packed int4 at the same block width
+        # is shape-identical, so a checkpoint that DECLARES what its weights are must be held to it.
+        decl = os.path.join(tmp, "mxfp4-int4decl")
+        os.makedirs(decl)
+        mxfp4_checkpoint(decl, declare={"quant_method": "quark",
+                                        "global_quant_config": {"weight": {"dtype": "int4", "group_size": 32}}})
+        res = run(binary, [decl, "--out", os.path.join(tmp, "int4decl.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 1 and "declares weight dtype" in res.stderr,
+              "MXFP4's shape with a config that declares int4 weights is refused, not repacked as E2M1",
+              res.stderr.strip())
+
+        grp = os.path.join(tmp, "mxfp4-group16")
+        os.makedirs(grp)
+        mxfp4_checkpoint(grp, declare={"quant_method": "quark",
+                                       "global_quant_config": {"weight": {"dtype": "fp4", "group_size": 16}}})
+        res = run(binary, [grp, "--out", os.path.join(tmp, "group16.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 1 and "group_size 16" in res.stderr,
+              "a declared group_size other than the file's 32 is refused, naming both", res.stderr.strip())
+
+        # ... and a declaration that agrees still converts: the guard must not block a real Quark export.
+        fp4decl = os.path.join(tmp, "mxfp4-fp4decl")
+        os.makedirs(fp4decl)
+        mxfp4_checkpoint(fp4decl, declare={"quant_method": "quark",
+                                           "global_quant_config": {"weight": {"dtype": "fp4", "group_size": 32}}})
+        res = run(binary, [fp4decl, "--out", os.path.join(tmp, "fp4decl.gguf"), "--quant", "mxfp4"])
+        check(res.returncode == 0,
+              "a checkpoint that declares fp4 / group 32 still converts (the guard is not a wall)",
+              res.stderr.strip())
+
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "dense-mxfp4.gguf"), "--quant", "mxfp4"])
         check(res.returncode == 1 and "not MXFP4" in res.stderr,
               "--quant mxfp4 on a checkpoint with no U8 weight pair is refused", res.stderr.strip())
@@ -1211,11 +1248,11 @@ def main():
                     if gname not in ot:
                         continue
                     raw = bytes(memoryview(ot[gname].data))
-                    ne0 = ot[gname].shape[0]
                     got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0]
                            for k in range(0, len(raw) // 4, ORACLE_STRIDE)]
                     if os.path.exists(mx_index):
-                        shard = json.load(open(mx_index))["weight_map"][hfname]
+                        with open(mx_index) as mxf:
+                            shard = json.load(mxf)["weight_map"][hfname]
                         want = read_safetensors_tensor(os.path.join(mxparent_dir, shard), hfname)
                     else:
                         want = read_safetensors_tensor(os.path.join(mxparent_dir, "model.safetensors"), hfname)

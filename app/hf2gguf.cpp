@@ -811,10 +811,30 @@ Result convert(const Options& opts) {
     // engine#3858 slice 4: MXFP4 weight name -> its E8M0 scale tensor.
     std::map<std::string, const laya::Tensor*> mxfp4_of;
     std::string quant_method;
+    // engine#3858 slice 4 review: an MXFP4 weight is detected by SHAPE -- a U8 weight beside a U8 scale of
+    // [out, in/32] -- and a packed int4 with the same block width has exactly that shape, so the shape alone
+    // cannot tell them apart. A Quark export declares what it quantised to (quantization_config
+    // .global_quant_config.weight.dtype, "fp4", and .group_size, 32), which is the evidence the shape
+    // detection is missing: hold the detection to it rather than repacking an int4 as E2M1 in silence.
+    std::string declared_w_dtype;
+    long long declared_w_group = -1;
     if (cfg.contains("quantization_config") && cfg["quantization_config"].is_object()) {
         const auto& qc = cfg["quantization_config"];
         if (qc.contains("quant_method") && qc["quant_method"].is_string())
             quant_method = qc["quant_method"].get<std::string>();
+        if (qc.contains("global_quant_config") && qc["global_quant_config"].is_object()) {
+            const auto& gq = qc["global_quant_config"];
+            if (gq.contains("weight") && gq["weight"].is_object()) {
+                const auto& wq = gq["weight"];
+                if (wq.contains("dtype") && wq["dtype"].is_string()) {
+                    declared_w_dtype = wq["dtype"].get<std::string>();
+                    for (char& ch : declared_w_dtype)
+                        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                }
+                if (wq.contains("group_size") && wq["group_size"].is_number_integer())
+                    declared_w_group = wq["group_size"].get<long long>();
+            }
+        }
     }
     for (const auto& [n, ref] : tensors) {
         if (ends_with(n, "_input_scale") || ends_with(n, "_input_zero_point") || ends_with(n, ".input_scale")) {
@@ -956,6 +976,17 @@ Result convert(const Options& opts) {
         const auto mit = mxfp4_of.find(name_);
         if (mit != mxfp4_of.end()) {
             const laya::Tensor* sc = mit->second;
+            // The declaration, when the checkpoint carries one, is checked before the shape: an int4 packed
+            // at the same block width is shape-identical to MXFP4, and repacking it as E2M1 would be a silent
+            // mis-decode of every value.
+            if (!declared_w_dtype.empty() && declared_w_dtype != "fp4" && declared_w_dtype != "mxfp4")
+                throw std::runtime_error(name_ + ": the weights are U8 with a U8 scale of [out, in/32] -- MXFP4's "
+                                         "shape -- but quantization_config declares weight dtype \"" + declared_w_dtype +
+                                         "\"; refusing rather than repacking it as MXFP4 (engine#3858)");
+            if (declared_w_group > 0 && declared_w_group != static_cast<long long>(kMxfp4Block))
+                throw std::runtime_error(name_ + ": quantization_config declares weight group_size " +
+                                         std::to_string(declared_w_group) + " but the file has one E8M0 scale per " +
+                                         std::to_string(kMxfp4Block) + " inputs; refusing");
             if (dims_rev.size() != 2 || sc->shape.size() != 2)
                 throw std::runtime_error(name_ + ": an MXFP4 weight and its scale must both be 2-D");
             const uint64_t out_n = dims_rev[1];

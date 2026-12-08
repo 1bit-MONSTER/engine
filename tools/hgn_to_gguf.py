@@ -116,7 +116,8 @@ GGML_TYPE_F16, GGML_TYPE_I64 = 1, 27                             # ggml.h: I32 =
 GGUF_TYPE_F32 = 0
 GGML_TYPE_BF16 = 30
 HEAD_ORDER_BLOCK = 128                       # an ht tile and an i4r block are both 128 wide
-HEAD_ORDER_TENSORS = ("in_proj_qkv", "in_proj_z", "out_proj")
+HEAD_ORDER_TENSORS = ("in_proj_qkv", "in_proj_z", "out_proj", "in_proj_a", "in_proj_b")
+HEAD_ORDER_SUFFIX = {"in_proj_a": "ssm_alpha", "in_proj_b": "ssm_beta"}   # one dims pair, two tensors
 
 
 def head_map_window(best, perm):
@@ -947,6 +948,37 @@ def self_test():
         assert window == (32, HT_HEADS), window
         assert int((best[:32] == np.arange(32)).sum()) == 32
 
+    def head_width_is_one_row_for_the_per_head_vectors():
+        """A head axis is 48 heads of equal width: 128 rows for the big linears, one row for in_proj_a/b.
+
+        in_proj_a and in_proj_b are (48, 2560) -- one 2560-long vector per value head -- while in_proj_z is
+        (6144, 2560) and out_proj (2560, 6144), i.e. 48 heads of 128.  The 10240-row in_proj_qkv holds 32 q/k
+        rows and 256 gate rows around its 48 v heads, so it falls back to 128-row blocks.
+        """
+        assert _head_width(HT_HEADS * HEAD_ORDER_BLOCK) == HEAD_ORDER_BLOCK
+        assert _head_width(HT_HEADS) == 1, _head_width(HT_HEADS)
+        assert _head_width(10240) == HEAD_ORDER_BLOCK, _head_width(10240)   # qkv: heads at block 32 of 80
+        assert _head_width(100) is None, _head_width(100)
+
+    def a_shard_with_tokenizer_arrays_is_read_as_a_metadata_only_table():
+        """A split set's first shard carries the tokenizer's string arrays; the table has to survive them.
+
+        Stepping over an array by element count alone walked off the end of a real shard's metadata and raised
+        a KeyError on a nonsense type, so a string array is walked element by element.  A `file://` URL goes
+        through the same reader the `--head-order-check` path uses.
+        """
+        import tempfile
+        kv = (_s("tokenizer.ggml.tokens") + struct.pack("<I", 9) + struct.pack("<I", GGUF_STRING)
+              + struct.pack("<Q", 2) + _s("hi") + _s("there"))
+        head = GGUF_MAGIC + struct.pack("<IQQ", GGUF_VERSION, 0, 1) + kv
+        head += bytes((-len(head)) % ALIGN)
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+            f.write(head)
+            path = f.name
+        infos, data_at = _gguf_table("file://" + path)
+        assert infos == [], infos
+        assert data_at == len(head), (data_at, len(head))
+
     def ht_golden_vector():
         np = _numpy()
         want = np.array([bits for _, bits in GOLD_HT_STATES], np.uint16)
@@ -1290,6 +1322,10 @@ def self_test():
              ("the head names the container, not just its tag", head_identifies_the_container_not_just_its_tag, False),
              ("a reference GGUF's head blocks are recovered from the values alone",
               head_blocks_are_recovered_from_values, False),
+             ("a head axis is 48 heads of 128 rows, or one row for in_proj_a/b",
+              head_width_is_one_row_for_the_per_head_vectors, False),
+             ("a metadata shard with tokenizer string arrays is read as an empty table",
+              a_shard_with_tokenizer_arrays_is_read_as_a_metadata_only_table, False),
              ("the Sylvester Hadamard H128 is orthonormal, natural order", hadamard_is_orthonormal, False),
              ("an i4r block is un-rotated on both 128 axes with its sign planes", i4r_block_unrotates_both_axes, False)]
     for why, fn, want_raise in cases:
@@ -1659,7 +1695,16 @@ def _gguf_table(url, want=1 << 20):
         elif kind == 9:                      # an array: not skipped by size alone, its elements are typed
             element = struct.unpack_from("<I", data, pos)[0]
             n = struct.unpack_from("<Q", data, pos + 4)[0]
-            pos += 12 + n * kinds.get(element, 8)
+            pos += 12
+            if element == GGUF_STRING:
+                for _ in range(n):           # a tokenizer's pieces and merges are string arrays
+                    m = struct.unpack_from("<Q", data, pos)[0]
+                    pos += 8 + m
+            elif element in kinds:
+                pos += n * kinds[element]
+            else:
+                raise H.BadContainer(f"{url}: metadata array of type {element}, which is not a GGUF type -- "
+                                     f"the metadata could not be walked")
         else:
             pos += kinds[kind]
     infos = []
@@ -1694,6 +1739,20 @@ def _gguf_matrix(url, data_at, info):
     else:
         raise H.BadContainer(f"{name}: ggml type {gtype} is not read here (bf16 or f32 only)")
     return values.reshape(dims[1], dims[0]) if len(dims) == 2 else values.reshape(dims[0], -1)
+
+
+def _head_width(rows):
+    """How many rows one value head owns along an axis, or None when no block width divides the axis.
+
+    48 heads of 128 rows for the big linears, and one row per head for in_proj_a/in_proj_b, which are 48 rows of
+    2560.  in_proj_qkv is 10240 = 32 q/k rows + 48*128 v rows + 256 gate rows, so 48 does not divide it: its
+    heads are 128-row blocks and the head map starts at block 32 of 80, which is what the check then measures.
+    """
+    if rows % HT_HEADS == 0 and rows // HT_HEADS <= HEAD_ORDER_BLOCK:
+        return rows // HT_HEADS
+    if rows % HEAD_ORDER_BLOCK == 0:
+        return HEAD_ORDER_BLOCK
+    return None
 
 
 def _head_blocks(matrix, axis, width=HEAD_ORDER_BLOCK, columns=4096):
@@ -1746,26 +1805,41 @@ def head_order_check(source, gguf_url, layer=0, use_range=True):
             print(f"  ..    {hname} is not in this container")
             continue
         row = by_name[hname]
-        if row["dtype"] != 16:
-            print(f"  ..    {hname} is dtype {row['dtype']}, not ht")
+        if row["dtype"] not in DECODES and row["dtype"] != 16:
+            print(f"  ..    {hname} is dtype {row['dtype']}, neither ht nor a decoded code")
             continue
         want = tuple(reversed(row["dims"]))           # ggml stores ne0 first, halogen stores (out, in)
         # Same layer and the transposed shape: the shard holds two layers, so the shape alone is not unique,
         # and the pairing is left to the values -- if the tail that pairs is not the right one, the correlation
         # below says so instead of the name quietly standing in for the measurement.
         matches = [i for i in infos if tuple(i[1]) == want and i[0].startswith(f"blk.{layer}.")]
+        if len(matches) > 1 and tail in HEAD_ORDER_SUFFIX:     # ssm_alpha and ssm_beta are the same shape
+            matches = [i for i in matches if i[0].startswith(f"blk.{layer}.{HEAD_ORDER_SUFFIX[tail]}")]
         if len(matches) != 1:
             print(f"  ..    {hname} {row['dims']}: {[i[0] for i in matches]} pair with dims {want}, so no pair")
             continue
-        values = np.concatenate(list(ht_chunks(source, row, by_name, use_range=use_range)))
+        if row["dtype"] == 16:
+            values = np.concatenate(list(ht_chunks(source, row, by_name, use_range=use_range)))
+        else:
+            flat = decode_values(row, _region(source, row["offset"], row["bytes"], use_range=use_range))
+            stored = np.asarray(flat, dtype=np.float32)
+            if stored.size != row["elements"]:
+                print(f"  ..    {hname} decodes to {stored.size} values, the entry says {row['elements']}")
+                continue
+            values = stored.reshape(tuple(row["dims"])).reshape(row["dims"][0], -1)
         theirs = _gguf_matrix(gguf_url, data_at, matches[0])
         if values.shape != theirs.shape:
             print(f"  ..    {hname}: {values.shape} against {theirs.shape}, so no pair")
             continue
         print(f"  {hname} {row['dims']} <-> {matches[0][0]} {want}")
         for axis, label in ((0, "rows"), (1, "cols")):
-            a = _head_blocks(values, axis)
-            b = _head_blocks(theirs, axis)
+            width = _head_width(values.shape[axis])
+            if width is None:
+                print(f"      {label}: {values.shape[axis]} is not 48 heads of at most {HEAD_ORDER_BLOCK}, so no "
+                      f"head axis here")
+                continue
+            a = _head_blocks(values, axis, width=width)
+            b = _head_blocks(theirs, axis, width=width)
             if a is None or b is None or a.shape[0] != b.shape[0]:
                 continue
             best, corr = _block_match(a, b)
@@ -1773,7 +1847,7 @@ def head_order_check(source, gguf_url, layer=0, use_range=True):
             window = head_map_window([int(v) for v in best], perm)
             mapped = (f"the head map at block {window[0]}: {window[1]}/{len(perm)}"
                       if window and window[1] > len(perm) // 2 else "no head map window")
-            print(f"      {label}: {len(best)} blocks of {HEAD_ORDER_BLOCK}; its own block {identity}/{len(best)}; "
+            print(f"      {label}: {len(best)} blocks of {width}; its own block {identity}/{len(best)}; "
                   f"{mapped}; best corr {float(corr.max(axis=1).mean()):.4f}")
             worst = max(worst, 0 if identity == len(best) else 1)
     return worst

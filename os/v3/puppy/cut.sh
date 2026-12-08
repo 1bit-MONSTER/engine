@@ -260,6 +260,13 @@ PY
     if [ -n "${RELEASE_KEY:-}" ]; then
         [ -n "${RELEASE_KEY_ID:-}" ] || die "RELEASE_KEY is set but RELEASE_KEY_ID is not: the model manifest's signature names its key"
         [ -f "$RELEASE_KEY" ] || die "RELEASE_KEY=$RELEASE_KEY is not a file"
+        # The two variables have to name the same key: a manifest signed by a key the image does not carry is a manifest
+        # nothing can verify, so 1bit-model-get would refuse every fetch on the image while the update signature, read
+        # against a stale RELEASE_PUB, says the cut was fine.
+        [ -f "$out/release-pub" ] || die "RELEASE_KEY is set but RELEASE_PUB is not: the image would carry a model manifest signed by a key it does not have, so every fetch on it would be refused"
+        kk=$(python3 -I "$T/tools/release_sign.py" pubkey "$RELEASE_KEY") || die "RELEASE_KEY=$RELEASE_KEY is not a usable Ed25519 signing seed"
+        [ "$(cut -c1-64 "$out/release-pub")" = "$kk" ] ||
+            die "RELEASE_KEY and RELEASE_PUB name different keys (seed pubkey $kk..., baked $(cut -c1-16 "$out/release-pub")...): check both came from the same rotation"
         mm=$here/embed/usr/share/1bit/models.json
         [ -f "$mm" ] || die "no model manifest at $mm (tools/model_picker_tsv.py writes it)"
         printf '%s  models.json\n' "$(sha256sum "$mm" | cut -c1-64)" > "$out/models.json.sha256"

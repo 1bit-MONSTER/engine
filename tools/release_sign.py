@@ -176,13 +176,21 @@ def verify(sums_path, sig_path, pub, domain=DOMAIN):
 
 
 def _sums_entry(sums, name):
+    """(digest, why) for the one line that records `name`, or (None, why) when there is no line for it or more than
+    one: a signed document that names a file twice says nothing about which line is the file."""
+    found = []
     for ln in sums.decode("utf-8", "replace").splitlines():
         parts = ln.strip().split(None, 1)
         if len(parts) == 2:
             digest, f = parts[0].lower(), parts[1].lstrip("*").strip()
             if os.path.basename(f) == name and len(digest) == 64:
-                return digest
-    return None
+                found.append(digest)
+    if len(found) == 1:
+        return found[0], None
+    if not found:
+        return None, "has no line for %s" % name
+    return None, "has %d lines for %s: a signed document names each file once (the first says %s...)" % (
+        len(found), name, found[0][:16])
 
 
 def verify_image(image, sums_path, sig_path, pub, domain=DOMAIN):
@@ -191,9 +199,9 @@ def verify_image(image, sums_path, sig_path, pub, domain=DOMAIN):
     ok, why = verify_bytes(sums, sums_path, sig_path, pub, domain)
     if not ok:
         return False, why
-    want = _sums_entry(sums, os.path.basename(image))
+    want, why = _sums_entry(sums, os.path.basename(image))
     if want is None:
-        return False, "the signed %s has no line for %s" % (sums_path, os.path.basename(image))
+        return False, "the signed %s %s" % (sums_path, why)
     h = hashlib.sha256()
     try:
         with open(image, "rb") as f:

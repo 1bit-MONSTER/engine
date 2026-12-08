@@ -265,6 +265,17 @@ members' own repos, and any repo tagged `loom-serve` or `hrx-loom`.
 
   `1bit models list [--json]` shows every entry's label (`gated`, `UNTESTED`), size and weights licence, and whether
   it is accepted here; `1bit models licences` lists the accepted ones.
+
+  `1bit models plan [--select id[,id]] [--allow-untested] [--json] [--data-mb N] [--used-mb N]` is the same facts as
+  a decision (engine#3868, part 2: `app/models_plan.h`): it keeps a reserve for KV/cache/logs - the larger of 16 GiB
+  and a quarter of the data partition (owner's call on #3868, 2026-12-05) - computes the room as data minus what is
+  already on the machine minus that reserve, and selects the default set: the `gate-pass` entries whose licence is
+  accepted, in registry order, while they fit. Anything it does not select says why (`does not fit`, `UNTESTED: opt in
+  with --allow-untested`, `licence not accepted: 1bit models accept-licence X`, `not in this release's model list`),
+  and a plan that cannot be produced exits 1 instead of printing a shorter one. The partition is measured on
+  `--models-dir` (`ONEBIT_MODELS_DIR`, default `/data/models`) unless `--data-mb`/`--used-mb` pass the numbers an image
+  build is about to create; `--room-mb` prints just the room, for a shell that has no JSON parser. `models_plan_unit`
+  covers the arithmetic and every refusal without a machine.
 - **Fallback.** Nothing here changes a model without a route: any `.gguf`, from any repository, still loads
   through the llama.cpp/HRX route exactly as before.
 

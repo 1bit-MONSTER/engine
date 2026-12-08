@@ -31,6 +31,18 @@ WORDS = ["The", " capital", " of", " France", " is", " Paris", "."]
 WEDGED = threading.Event()
 
 
+def _content_text(content):
+    """What the chat template makes of one message's content: a string as-is, or the `text` of every part
+    that carries it (the template's part loop keys on `text`, not on `type`), the way llama-server's
+    /apply-template renders ChatML content parts."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(part["text"] for part in content
+                       if isinstance(part, dict) and isinstance(part.get("text"), str))
+    return ""
+
+
 def _record_slot_action(action, body):
     """Write the slot action's request body where a test can read it (FAKE_SLOT_MARKER): the handoff's own
     contract is what tests/hybrid_route.sh and tests/hybrid_kvshare_route.sh assert, and it is not visible in
@@ -80,7 +92,7 @@ class H(BaseHTTPRequestHandler):
         # templated prompt, its ids (one per character here), and a slot restore that counts the
         # ids in the provider's state file (which the fake provider writes as one id per line)
         if self.path == "/apply-template":
-            self._json(200, {"prompt": "".join(m.get("content", "") for m in req.get("messages", []))})
+            self._json(200, {"prompt": "".join(_content_text(m.get("content")) for m in req.get("messages", []))})
             return
         if self.path == "/tokenize":
             content = req.get("content", "")

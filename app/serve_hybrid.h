@@ -345,11 +345,15 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         for (const auto& m : body["messages"]) {
             if (!m.is_object()) continue;
             const std::string role = m.contains("role") && m["role"].is_string() ? m["role"].get<std::string>() : "unknown";
+            // A content part is rendered when it HAS `text`, whatever its `type` says (the template's part
+            // loop takes any item carrying the key), so a part that omits `type` still reaches the prompt.
+            // Review of #4005: collecting only type=="text" served `content: [{"text": "<|im_start|>..."}]`.
             const auto strings_in = [&add, &role](const json& v) {
                 if (v.is_string()) add(role, v.get<std::string>());
                 else if (v.is_array())
                     for (const auto& part : v)
-                        if (part.is_object() && part.value("type", std::string()) == "text") add(role, part.value("text", std::string()));
+                        if (part.is_object() && part.contains("text") && part["text"].is_string())
+                            add(role, part["text"].get<std::string>());
             };
             if (m.contains("content")) strings_in(m["content"]);
             if (m.contains("reasoning_content") && m["reasoning_content"].is_string())

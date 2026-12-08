@@ -1702,7 +1702,6 @@ def _head_blocks(matrix, axis, width=HEAD_ORDER_BLOCK, columns=4096):
     Sampled, not whole: the question is which block is which, and 4096 evenly spaced columns answer it at a
     fortieth of the work -- the full-block correlation is a check of the answer, not of the question.
     """
-    np = _numpy()
     m = matrix if axis == 0 else matrix.T
     if m.shape[0] % width:
         return None

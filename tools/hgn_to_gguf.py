@@ -117,7 +117,10 @@ GGUF_TYPE_F32 = 0
 GGML_TYPE_BF16 = 30
 HEAD_ORDER_BLOCK = 128                       # an ht tile and an i4r block are both 128 wide
 HEAD_ORDER_TENSORS = ("in_proj_qkv", "in_proj_z", "out_proj", "in_proj_a", "in_proj_b")
-HEAD_ORDER_SUFFIX = {"in_proj_a": "ssm_alpha", "in_proj_b": "ssm_beta"}   # one dims pair, two tensors
+# The reference name of each head-carrying projection, because a shape alone does not name a tensor: ssm_alpha
+# and ssm_beta are one dims pair, and layer 1 carries `blk.1.ple_key.weight` at in_proj_qkv's exact shape.
+HEAD_ORDER_SUFFIX = {"in_proj_qkv": "attn_qkv", "in_proj_z": "attn_gate", "out_proj": "ssm_out",
+                     "in_proj_a": "ssm_alpha", "in_proj_b": "ssm_beta"}
 
 
 def head_map_window(best, perm):
@@ -1012,6 +1015,14 @@ def self_test():
         assert [h[0] for h in _pair_across(both, 7, (2560, 48))] == ["file:///b.gguf"] * 2
         assert _pair_across(both, 3, (2560, 48), "ssm_alpha") == []
         assert [h[2][0] for h in _pair_across([shard1], 0, (2560, 10240))] == ["blk.0.attn_qkv.weight"]
+
+        # Layer 1 carries the PLE key projection at in_proj_qkv's exact shape, so the name has to break that tie
+        # too -- shape alone paired both and the sweep measured nothing for that one tensor.
+        ple = ("file:///a.gguf", 1000, [("blk.1.attn_qkv.weight", (2560, 10240), 0, 0),
+                                        ("blk.1.ple_key.weight", (2560, 10240), 0, 10240 * 2560)])
+        assert [h[2][0] for h in _pair_across([ple], 1, (2560, 10240), HEAD_ORDER_SUFFIX["in_proj_qkv"])] \
+            == ["blk.1.attn_qkv.weight"]
+        assert len(_pair_across([ple], 1, (2560, 10240))) == 2      # unnamed, the tie is reported, not guessed
 
     def a_sweep_finds_the_layers_and_counts_them_honestly():
         """Layer discovery off the container's names, and a tally that credits only layers it actually measured.
@@ -2083,6 +2094,7 @@ def head_order_check(source, gguf_urls, layer=None, use_range=True):
     worst, results = 0, {}
     for number in layers:
         failed, maps = _head_order_layer(source, by_name, shards, perm, number, use_range, verbose)
+        failed = max(failed, 0 if maps else 1)     # a layer that measured nothing is a gap, not a pass
         worst = max(worst, failed)
         results[number] = [m[3] for m in maps]
         if not verbose:

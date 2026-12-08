@@ -115,9 +115,12 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   states a digest for it (`lfs.oid`, `lfs.size`) — verified against exactly that and nothing else. It prints
   `stated by the Hub`, then `NOTE <name> is not in this release's manifest`, because these are not bytes the release
   key signed. A repository holding more than one GGUF needs `--file <path>`: which quant to run is not the downloader's
-  call. The bytes land in `<models>/<repository name>`, a bucket named the same way a release model's is, so a fetch
-  into a bucket that already holds a file this fetch is not installing is **refused** (exit 4): without that, a
-  repository called `one` would overwrite release model `one`'s signed bytes, report success, and leave the per-stick
+  call. A sharded model is not one file: a GGUF named `<stem>-0000N-of-0000M.gguf` is a fragment llama.cpp cannot
+  load on its own, so naming one shard installs the shard set it belongs to (or, when a shard of the set is absent from
+  the repository, refuses and names the missing shard) — the tool never installs a fragment and then says a model
+  verified. A set that is complete and is all the repository holds needs no `--file` at all. The bytes land in
+  `<models>/<repository name>`, a bucket named the same way a release model's is, so a fetch into a bucket that already
+  holds a file this fetch is not installing is **refused** (exit 4): without that, a repository called `one` would overwrite release model `one`'s signed bytes, report success, and leave the per-stick
   check blaming the release for a change this tool made. What it still cannot do: a stick's record cannot call such a
   fetch `verified`, only `downloaded, not from the release` (the per-stick record above is what tells those apart), and
   nothing records the fetch — `1bit models` does not yet know the model exists.
@@ -141,7 +144,11 @@ release's; two GGUFs without `--file` exit 4 listing them, and `--file` installs
 stated digest exits 5 with nothing created; bytes that are not the stated digest exit 3 with no file left behind; a
 repository the Hub does not have exits 5 naming the request it made; and a repository whose name is a release model's
 name exits 4, with that model's signed bytes still on disk — the arm fails before that check existed, which is how it
-was found (review of #4051) — while the same repository fetched twice is not a collision and reports `have`.
+was found (review of #4051) — while the same repository fetched twice is not a collision and reports `have`. A sharded
+repository (`w-00001-of-00002.gguf` twice): `--file` on the first shard installs both and says it took a set, the same
+repository with no `--file` installs both, and a repository holding only the first shard of a two-shard set exits 4
+naming `w-00002-of-00002.gguf` with nothing installed — those nine arms fail on the code before the set was understood
+(engine#4058).
 The read side is measured in the same file: a complete model verifies with its file count and the summary, with the
 fixture server's request count unchanged; a same-length tamper is `changed` with the file named and exit 1; a deleted
 pinned file is `missing` with the file named; a bucket the manifest does not name is reported and exits 0, and the

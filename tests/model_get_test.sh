@@ -113,6 +113,35 @@ models = {
     "loom-fun/x": entry("dup"),
 }
 json.dump({"format": 1, "models": models}, open(os.path.join(work, "models.json"), "w"), indent=1)
+
+# the Hub's own API, for a repository the user names (engine#3868 part 2: the one source nothing of ours signs).
+# python3 -m http.server drops the query string, so a static file stands in for ?recursive=true: what is exercised is
+# the two requests and the digests they name, not the Hub's own paging.
+commit = "f" * 40
+def hub(repo, entries):
+    d = os.path.join(serve, "api/models", repo)
+    for sub in ("revision", "tree"):
+        os.makedirs(os.path.join(d, sub), exist_ok=True)
+    open(os.path.join(d, "revision/main"), "w").write(json.dumps({"sha": commit}))
+    open(os.path.join(d, "tree", commit), "w").write(json.dumps(entries))
+def served(repo, path, body):
+    p = os.path.join(serve, repo, "resolve", commit, path)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "wb").write(body)
+    return p
+def stated(path, size, oid):
+    return {"type": "file", "path": path, "size": size, "oid": oid,
+            "lfs": {"oid": oid, "size": size, "pointerSize": 134}}
+w1 = served("hf/one", "w.gguf", b"HF-ONE-1234567890\n")           # one GGUF, digest stated
+hub("hf/one", [{"type": "file", "path": "README.md", "size": 3, "oid": "0" * 40},
+               stated("w.gguf", os.path.getsize(w1), sha(w1))])
+wa = served("hf/two", "a.gguf", b"A" * 19)                          # two GGUFs: which quant is not our call
+wb = served("hf/two", "b.gguf", b"B" * 19)
+hub("hf/two", [stated("a.gguf", 19, sha(wa)), stated("b.gguf", 19, sha(wb))])
+wn = served("hf/nodigest", "w.gguf", b"NODIGEST\n")                 # a non-LFS file: no digest stated at all
+hub("hf/nodigest", [{"type": "file", "path": "w.gguf", "size": os.path.getsize(wn), "oid": sha(wn)}])
+wbad = served("hf/bad", "w.gguf", b"HF-BAD-1234567890\n")          # stated digest, other bytes
+hub("hf/bad", [stated("w.gguf", os.path.getsize(wbad), "b" * 64)])
 PY
 
 # engine#3868 part 2 step 3: the manifest every digest comes from is signed, so the fixture carries the release shape -
@@ -287,6 +316,46 @@ check "a signed document naming the manifest twice exits 4" "$rc" 4
 has "it says it is ambiguous rather than tampered" "$out" "a signed document names each file once"
 after=$(grep -c 'GET /up/' "$work/server.log" 2> /dev/null || true)
 check "no file was fetched for any unverified manifest" "$after" "$before"
+echo
+# ── 14. a repository the user names: the one source nothing of ours signs. Its bytes are verified against the digest
+# the HUB states for the commit the revision resolves to - and the install says which claim it rests on.
+md=$work/md-hf
+run "$work/models.json" "$md" hf/one
+check "a repository id installs" "$rc" 0
+check "into a bucket named after the repository" "$(cat "$md/one/w.gguf" 2> /dev/null)" "HF-ONE-1234567890"
+has "it says the digest is the Hub's" "$out" "stated by the Hub"
+has "and that it is not the release's digest" "$out" "not in this release's manifest"
+# ── 15. nothing to verify against: a GGUF the Hub states no digest for is refused, and nothing is created
+run "$work/models.json" "$work/md-hfnod" hf/nodigest
+check "a GGUF with no stated digest exits 5" "$rc" 5
+has "it says there is nothing to verify against" "$out" "no GGUF here carries a digest the Hub states"
+check "and installs nothing" "$(ls "$work/md-hfnod" 2> /dev/null | wc -l | tr -d ' ')" 0
+# ── 16. two GGUFs and no --file: refused and listed, because choosing a quant is not this tool's call
+run "$work/models.json" "$work/md-hftwo" hf/two
+check "two GGUFs and no --file exits 4" "$rc" 4
+has "it lists what it could have taken" "$out" "b.gguf"
+run "$work/models.json" "$work/md-hftwo" hf/two --file b.gguf
+check "--file installs the one named" "$rc" 0
+check "and only that one" "$(ls "$work/md-hftwo/two")" "b.gguf"
+run "$work/models.json" "$work/md-hftwo2" hf/two --file c.gguf
+check "a --file the repository does not have exits 4" "$rc" 4
+# ── 17. the digest the Hub states and the bytes that arrive disagree: refused, .part deleted, nothing installed
+run "$work/models.json" "$work/md-hfbad" hf/bad
+check "bytes that are not the stated digest exit 3" "$rc" 3
+has "it names the pair" "$out" "is not"
+check "nothing was installed" "$(ls "$work/md-hfbad/bad" 2> /dev/null | wc -l | tr -d ' ')" 0
+# ── 18. a repository the Hub does not have: refused with the request it made, not with a traceback
+run "$work/models.json" "$work/md-hfnone" hf/nothere
+check "a repository the Hub does not have exits 5" "$rc" 5
+has "naming the request it made" "$out" "the Hub did not answer"
+
+# ── 19. --file on a model the release names is a no-op the user would not notice, so it is refused: the release's
+# digests install every file it lists, and picking one is a repository question
+run "$work/models.json" "$work/md-hffile" o/good --file w.gguf
+check "--file on a manifest model exits 4" "$rc" 4
+has "it says why" "$out" "is installed whole"
+check "and nothing was fetched" "$(ls "$work/md-hffile" 2> /dev/null | wc -l | tr -d ' ')" 0
+
 echo
 if [ "$fails" -eq 0 ]; then echo "model_get_test: PASS"; else echo "model_get_test: $fails FAILED"; fi
 [ "$fails" -eq 0 ] || exit 1

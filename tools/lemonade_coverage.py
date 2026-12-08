@@ -47,7 +47,8 @@ Classification (one of five, never a guess):
   supported           general.architecture is in registry/architectures.json gguf_architectures.hrx
   arch-not-accepted   it is not -- the arch is named
   no-gguf             the repo contains no file the entry can use; the report says what it DOES hold
-  non-text            the recipe does not serve a GGUF at all (whispercpp, sd-cpp, kokoro, ...)
+  non-text            the recipe does not serve a GGUF at all (whispercpp, sd-cpp, kokoro, ...), or serves one
+                      this engine cannot open -- the detail says which, and what to serve instead
   fetch-failed        the listing/header could not be read -- the HTTP code is named
 
 Usage:
@@ -104,6 +105,14 @@ GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom", "gufo", "ds4")  # gufo (anot
 #   ds4 (engine#3849) is antirez's llama.cpp container: its ten rows name a GGUF trunk as `repo:file` or as
 #   {main, draft}, and both shapes already resolve here -- `main` is the text model and the DSpark head in
 #   `draft` is never read, which is right: it drafts for its trunk and cannot generate (engine#3850).
+
+# A recipe that serves files of its own, where "does not serve a GGUF" would be false: what the file is, and the
+# GGUF a user can serve instead (engine#3849). Recipes not named here keep the plain sentence.
+NON_TEXT_NOTES = {
+    # magic HGN1, version 2: a container of its own with its own runtime; the pack repo holds no .gguf at all
+    "halogen": "serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base "
+               "model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF",
+}
 
 STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
 
@@ -655,7 +664,8 @@ def resolve_entry(model_id, spec, fetcher, refresh=False):
     recipe = entry["recipe"]
     if recipe not in GGUF_RECIPES:
         entry["status"] = "non-text"
-        entry["detail"] = f"recipe {recipe} does not serve a GGUF"
+        note = NON_TEXT_NOTES.get(recipe)
+        entry["detail"] = f"recipe {recipe} {note}" if note else f"recipe {recipe} does not serve a GGUF"
         return entry
     checkpoint = spec.get("checkpoint") or ""
     if not checkpoint and isinstance(spec.get("checkpoints"), dict):
@@ -1113,6 +1123,16 @@ def self_test():
         if report_diff(diff(snap3, base), type("A", (), {"verbose": False})()) != 1:
             raise AssertionError("a regression must return rc 1")
 
+    def arm_non_text_note():
+        # non-text resolves before any fetch, so the note is checkable hermetically
+        e = resolve_entry("Qwen3.8-Flash-Next-Halogen", {"recipe": "halogen"}, None)
+        eq(e["status"], "non-text", "halogen stays non-text")
+        if ".hgn" not in e["detail"] or "Qwen3.8-Flash-Next-GGUF" not in e["detail"]:
+            raise AssertionError(f"the note must name the container and the way out: {e['detail']}")
+        e = resolve_entry("Kokoro-82M", {"recipe": "kokoro"}, None)
+        eq(e["status"], "non-text", "an unlisted recipe stays non-text")
+        eq(e["detail"], "recipe kokoro does not serve a GGUF", "an unlisted recipe keeps the plain sentence")
+
     def arm_accepted_self_expiring():
         f1 = "nvidia/N@1db54d5b:n-Q4_K_M.gguf"
         base = {"entries": {"N": {"status": "supported", "arch": "nemotron", "recipe": "loom"}},
@@ -1165,7 +1185,7 @@ def self_test():
         raise AssertionError("a cache miss offline must say so")
 
     arm_scratch = [arm_arch, arm_truncated, arm_not_gguf, arm_pick, arm_split, arm_classify,
-                   arm_loom_model_json, arm_diff, arm_accepted_self_expiring, arm_cache_roundtrip]
+                   arm_loom_model_json, arm_non_text_note, arm_diff, arm_accepted_self_expiring, arm_cache_roundtrip]
     for fn in arm_scratch:
         arm(fn.__name__.replace("arm_", ""), fn)
     print(f"lemonade_coverage self-test: {n - fails}/{n} arms passed")

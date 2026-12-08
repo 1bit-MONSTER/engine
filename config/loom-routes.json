@@ -366,7 +366,7 @@
    "args": [
     "--pool_backing=fixed"
    ],
-   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7515349576 (engine#3840 batch: gates.sh quick on the re-hosted card 1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom@f47a7999 vs llama.cpp b12853, 8/8 gates, decode 79.2 vs 41.1 tok/s, prefill 2k 3147 vs 856; re-gate tracked in engine#4018)"
+   "gate": "https://github.com/1bit-MONSTER/engine/issues/3840#issuecomment-7515349576 (engine#3840 batch: gates.sh quick on the re-hosted card 1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom@f47a7999 vs llama.cpp b1399 (1.1.1-dev build 13012, commit 4066b9d40; lemonade-sdk/llamacpp-rocm llama-b1399-ubuntu-rocm-gfx1151-x64.zip sha256 cc8341a4), 8/8 gates, decode 79.2 vs 41.1 tok/s, prefill 2k 3147 vs 856; re-gate tracked in engine#4018)"
   }
  ]
 }

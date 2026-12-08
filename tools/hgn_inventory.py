@@ -45,7 +45,9 @@ and each tensor entry is 160 bytes:
     +156  u32       codec parameter (0 on the entries seen; meaning unpublished)
 
 Each payload starts at the next 64-byte boundary after the previous one; the first tensor's offset is
-therefore `header_bytes`, and the last payload ends exactly at `file bytes`.
+therefore `header_bytes`.  The last payload does *not* always end at `file bytes`: published containers
+leave 0, 32 or 60 bytes of zero padding after it, so the tool reports that remainder and refuses it only
+when it is larger than any padding seen (more than 63 bytes).
 
 Nothing here decodes a weight: the dtype codes are reported as measured bitrates (bytes x 8 / elements)
 and deliberately not named, because the codecs behind them are unpublished and a guessed name would be
@@ -67,6 +69,7 @@ import struct
 import sys
 
 MAGIC = b"HGN1"
+TRAILING_MAX = 63          # 0, 32 and 60 measured across published containers; 64 is not padding
 HEAD_BYTES = 104
 ENTRY_BYTES = 160
 NAME_BYTES = 96
@@ -131,8 +134,9 @@ def parse_entries(table, header):
 
 
 def check_chain(header, rows):
-    """Payloads start at a 64-byte boundary and tile the file exactly (measured: every offset in the
-    real v2 container is align64(previous end), 1893 of 2015 with no gap at all)."""
+    """Payloads start at a 64-byte boundary, and the file ends within `TRAILING_MAX` bytes of the last
+    payload (measured: every offset in the real v2 container is align64(previous end), 1893 of 2015 with
+    no gap at all; published containers leave 0, 32 or 60 bytes at the end, which is zero padding)."""
     table_end = header["table_at"] + len(rows) * ENTRY_BYTES
     aligned = (table_end + 63) // 64 * 64
     if header["header_bytes"] != aligned:
@@ -147,10 +151,15 @@ def check_chain(header, rows):
         at = r["offset"] + r["bytes"]
         padding += (at + 63) // 64 * 64 - at
         at = (at + 63) // 64 * 64
-    if rows[-1]["offset"] + rows[-1]["bytes"] != header["file_bytes"]:
-        raise BadContainer(f"the last payload ends at {rows[-1]['offset'] + rows[-1]['bytes']}, "
-                           f"file is {header['file_bytes']} bytes")
-    return padding
+    last_end = rows[-1]["offset"] + rows[-1]["bytes"]
+    trailing = header["file_bytes"] - last_end
+    if trailing < 0:
+        raise BadContainer(f"the last payload ends at {last_end}, past the "
+                           f"{header['file_bytes']}-byte file")
+    if trailing > TRAILING_MAX:
+        raise BadContainer(f"{trailing} bytes after the last payload: more than the {TRAILING_MAX} "
+                           f"padding bytes any published container has, so this is not padding")
+    return {"padding": padding, "trailing": trailing}
 
 
 def codec_table(rows):
@@ -166,12 +175,21 @@ def codec_table(rows):
     return dict(sorted(out.items()))
 
 
-def fetch(url, nbytes):
-    """The first `nbytes` of a remote file, by range request (no full download)."""
+def fetch(url, nbytes, timeout=30):
+    """The first `nbytes` of a remote file, by range request (no full download).
+
+    A server that ignores `Range` answers 200 with the whole file, which for the containers this reads is
+    tens of gigabytes into memory before the magic is even looked at -- so 200 is a refusal, not a slow
+    path, and the read is capped at `nbytes` either way. The timeout keeps a server that accepts and then
+    stalls from pinning the tool.
+    """
     import urllib.request
     req = urllib.request.Request(url, headers={"Range": f"bytes=0-{nbytes - 1}"})
-    with urllib.request.urlopen(req) as r:
-        data = r.read()
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        if r.status != 206:
+            raise BadContainer(f"range request answered {r.status}, not 206: the server ignored the range "
+                               f"and this would read the whole file")
+        data = r.read(nbytes)
     if len(data) < nbytes:
         raise BadContainer(f"range request returned {len(data)} of {nbytes} bytes")
     return data
@@ -277,7 +295,7 @@ def self_test():
 
     def short_file():
         h, r, _ = parsed(synth([("a.weight", 5, (4, 8), 20, 0)]))
-        check_chain(dict(h, file_bytes=h["file_bytes"] + 8), r)
+        check_chain(dict(h, file_bytes=h["file_bytes"] + 1 << 20), r)
 
     def wrong_header_end():
         h, r, _ = parsed(synth([("a.weight", 5, (4, 8), 20, 0)]))
@@ -299,22 +317,39 @@ def self_test():
         read_container(patched(one_tensor(), [(32, "<Q", 1 << 20)]))     # header claims 1 MiB, file is small
 
     def file_past_last_payload():
-        read_container(patched(one_tensor(), [(32, "<Q", 4096)]))        # file larger than the last payload
+        read_container(patched(one_tensor(), [(32, "<Q", 1 << 20)]))     # a tail far too large to be padding
 
     def short_header():
         f = tempfile.NamedTemporaryFile(suffix=".hgn", delete=False)
         f.write(MAGIC + bytes(60))
         f.close()
         tmp.append(f.name)
-        parse_header(open(f.name, "rb").read())
+        with open(f.name, "rb") as h:
+            parse_header(h.read())
 
     def payload_past_file():
         read_container(patched(one_tensor(), [(HEAD_BYTES + 144, "<Q", 1 << 20)]))
 
     def zero_dim():
-        parse_entries(open(patched(one_tensor(), [(HEAD_BYTES + 104, "<Q", 0)]), "rb").read()[HEAD_BYTES:],
-                      {"tensors": 1, "table_at": HEAD_BYTES, "header_bytes": HEAD_BYTES,
-                       "file_bytes": 1 << 20})
+        with open(patched(one_tensor(), [(HEAD_BYTES + 104, "<Q", 0)]), "rb") as h:
+            table = h.read()[HEAD_BYTES:]
+        parse_entries(table, {"tensors": 1, "table_at": HEAD_BYTES, "header_bytes": HEAD_BYTES,
+                              "file_bytes": 1 << 20})
+
+    def zero_tail_is_padding():
+        # 32 zero bytes after the last payload: published mtp/w4b containers leave exactly that
+        path = synth(one_tensor())
+        with open(path, "rb") as h:
+            data = bytearray(h.read())
+        data += bytes(32)
+        struct.pack_into("<Q", data, 32, len(data))
+        with open(path, "wb") as h:
+            h.write(data)
+        h2, r2 = read_container(path)
+        return h2["file_bytes"] == len(data) and check_chain(h2, r2)["trailing"] == 32
+
+    def huge_tail_is_refused():
+        read_container(patched(one_tensor(), [(32, "<Q", 4096)]))
 
     def empty_payload():
         read_container(patched(one_tensor(), [(HEAD_BYTES + 144, "<Q", 0)]))
@@ -322,6 +357,48 @@ def self_test():
     def head_only_copy():
         h, r = read_container(patched(one_tensor(), [(32, "<Q", 1 << 20)]), use_range=True)
         return h["tensors"] == 1 and len(r) == 1
+
+    def http_serving(handler):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b"x" * 100000
+                start, end = 0, len(body) - 1
+                rng = self.headers.get("Range")
+                status = 200
+                if handler == "honest" and rng:
+                    start = int(rng.split("=", 1)[1].split("-")[0])
+                    status = 206
+                piece = body[start:end + 1]
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(piece)))
+                self.end_headers()
+                self.wfile.write(piece)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+
+    def range_ignored():
+        srv = http_serving("ignores")
+        try:
+            fetch(f"http://127.0.0.1:{srv.server_port}/x", 4200)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def range_honoured():
+        srv = http_serving("honest")
+        try:
+            return len(fetch(f"http://127.0.0.1:{srv.server_port}/x", 4200)) == 4200
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
     def json_dump():
         buf = io.StringIO()
@@ -333,7 +410,8 @@ def self_test():
     def two_tensors():
         h, r, padding = parsed(synth([("a.weight", 5, (4, 8), 20, 0), ("b.weight", 0, (3,), 6, 0)]))
         return (h["tensors"] == 2 and r[0]["name"] == "a.weight" and r[1]["dims"] == [3]
-                and codec_table(r)[5]["elements"] == 32 and padding >= 0)
+                and codec_table(r)[5]["elements"] == 32 and padding["padding"] >= 0
+                and padding["trailing"] >= 0)
 
     def bpw():
         return codec_table([{"dtype": 16, "elements": 2048, "bytes": 1024}])[16]["bits_per_element"] == 4.0
@@ -348,6 +426,7 @@ def self_test():
         ("a version this tool does not read is caught", bad_version, True),
         ("a table that overruns the header is caught", bad_table, True),
         ("an entry with no name is caught", bad_entry, True),
+        ("32 zero bytes after the last payload are padding", zero_tail_is_padding, False),
         ("a truncated file is caught", truncated_file, True),
         ("a file larger than the last payload is caught", file_past_last_payload, True),
         ("a file shorter than the header is caught", short_header, True),
@@ -355,6 +434,8 @@ def self_test():
         ("a dim of 0 is caught", zero_dim, True),
         ("a 0-byte payload is caught", empty_payload, True),
         ("--range reads a header-only copy without demanding the payloads", head_only_copy, False),
+        ("a server that answers 200 instead of 206 is refused, not read whole", range_ignored, True),
+        ("a server that honours the range returns exactly what was asked", range_honoured, False),
         ("a JSON dump carries the container, codec table and every tensor", json_dump, False),
     ]
     bad = 0
@@ -392,9 +473,12 @@ def main(argv):
     for f in flags:
         if f.startswith("--limit="):
             limit = int(f.split("=", 1)[1])
+            if limit < 0:
+                print(f"hgn_inventory: --limit={limit}: a row count cannot be negative", file=sys.stderr)
+                return 2
     try:
         header, rows = read_container(args[0], use_range="--range" in flags)
-        padding = check_chain(header, rows)
+        chains = check_chain(header, rows)
     except BadContainer as e:
         print(f"hgn_inventory: {args[0]}: {e}", file=sys.stderr)
         return 2
@@ -408,7 +492,8 @@ def main(argv):
     print(f"{args[0]}: HGN1 v{header['version']}, tag {header['tag']!r}")
     print(f"  {header['tensors']} tensors, table at {header['table_at']}, header {header['header_bytes']} bytes, "
           f"file {header['file_bytes']} bytes")
-    print(f"  payloads tile the file exactly, 64-byte aligned ({padding} bytes of padding)")
+    print(f"  payloads are 64-byte aligned ({chains['padding']} bytes between payloads, "
+          f"{chains['trailing']} after the last)")
     print(f"\n  {'code':>4} {'tensors':>8} {'elements':>14} {'bytes':>14} {'bpw':>8}")
     for code, c in codecs.items():
         print(f"  {code:4d} {c['tensors']:8d} {c['elements']:14d} {c['bytes']:14d} "
@@ -419,8 +504,8 @@ def main(argv):
         dims = "x".join(str(d) for d in r["dims"])
         bpw = 8.0 * r["bytes"] / r["elements"] if r["elements"] else 0.0
         print(f"  {r['name'][:64]:<64} {r['dtype']:5d} {dims:<22} {r['bytes']:12d} {bpw:7.3f}")
-    if limit and limit < len(rows):
-        print(f"  ... {len(rows) - limit} more")
+    if len(shown) < len(rows):
+        print(f"  ... {len(rows) - len(shown)} more")
     return 0
 
 

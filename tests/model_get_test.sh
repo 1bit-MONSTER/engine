@@ -152,6 +152,12 @@ wbad = served("hf/bad", "w.gguf", b"HF-BAD-1234567890\n")          # stated dige
 hub("hf/bad", [stated("w.gguf", os.path.getsize(wbad), "b" * 64)])
 wc = served("hf/clash", "w2.gguf", b"HF-CLASH-BYTES\n")            # the same file name as release model x/clash
 hub("hf/clash", [stated("w2.gguf", os.path.getsize(wc), sha(wc))])
+# a shard set: one model in two files, and the same set with its second shard absent (engine#4058)
+s1 = served("hf/sharded", "w-00001-of-00002.gguf", b"SHARD-1\n")
+s2 = served("hf/sharded", "w-00002-of-00002.gguf", b"SHARD-2\n")
+hub("hf/sharded", [stated("w-00001-of-00002.gguf", 8, sha(s1)), stated("w-00002-of-00002.gguf", 8, sha(s2))])
+st1 = served("hf/shardone", "w-00001-of-00002.gguf", b"LONE-1\n")
+hub("hf/shardone", [stated("w-00001-of-00002.gguf", 7, sha(st1))])
 PY
 
 # engine#3868 part 2 step 3: the manifest every digest comes from is signed, so the fixture carries the release shape -
@@ -460,6 +466,25 @@ check "a first fetch installs" "$rc" 0
 run "$work/models.json" "$work/md-hf2" hf/one
 check "fetching it again is not refused" "$rc" 0
 has "it reports the file it already has" "$out" "have w.gguf"
+
+echo
+# ── 21. a shard set: llama.cpp loads the set or nothing, so --file on one shard installs the set it belongs to, and a
+# set with a shard missing is refused instead of installed as a fragment that carries this tool's verification claim
+# (engine#4058)
+md=$work/md-sharded
+run "$work/models.json" "$md" hf/sharded --file w-00001-of-00002.gguf
+check "--file on one shard exits 0" "$rc" 0
+check "and installs the whole set" "$(ls "$md/sharded" | tr '\n' ' ')" "w-00001-of-00002.gguf w-00002-of-00002.gguf "
+check "with each shard's own bytes" "$(cat "$md/sharded/w-00002-of-00002.gguf")" "SHARD-2"
+has "it says it took a set, not the file named" "$out" "2 shard(s) of one model"
+run "$work/models.json" "$work/md-sharded2" hf/sharded
+check "a complete set needs no --file" "$rc" 0
+check "and installs the same two shards" "$(ls "$work/md-sharded2/sharded" | wc -l | tr -d ' ')" 2
+run "$work/models.json" "$work/md-shardone" hf/shardone --file w-00001-of-00002.gguf
+check "a set with a shard missing exits 4" "$rc" 4
+has "it says a fragment is not loadable" "$out" "a shard on its own is not something llama.cpp can load"
+has "and names the absent shard" "$out" "w-00002-of-00002.gguf"
+check "and installs nothing" "$(ls "$work/md-shardone" 2> /dev/null | wc -l | tr -d ' ')" 0
 
 echo
 if [ "$fails" -eq 0 ]; then echo "model_get_test: PASS"; else echo "model_get_test: $fails FAILED"; fi

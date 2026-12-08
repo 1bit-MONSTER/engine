@@ -298,6 +298,24 @@ def hf_json(url):
             os.unlink(tmp)
 
 
+def shard_set(cands, path):
+    """(entries in shard order, missing names) for a GGUF that is one shard of a set, or (None, None) when it is not a
+    shard name. A shard on its own is not a model: llama.cpp loads the set or nothing (engine#4058)."""
+    m = re.fullmatch(r"(.+)-(\d{5})-of-(\d{5})\.gguf", os.path.basename(path), re.IGNORECASE)
+    if not m:
+        return None, None
+    stem, total, where = m.group(1).lower(), int(m.group(3)), os.path.dirname(path)
+    near = {}
+    for e in cands:
+        n = re.fullmatch(r"(.+)-(\d{5})-of-(\d{5})\.gguf", os.path.basename(e["path"]), re.IGNORECASE)
+        if n and n.group(1).lower() == stem and int(n.group(3)) == total \
+                and os.path.dirname(e["path"]) == where:
+            near[int(n.group(2))] = e
+    missing = [os.path.join(where, f"{m.group(1)}-{i:05d}-of-{total:05d}.gguf")
+               for i in range(1, total + 1) if i not in near]
+    return [near[i] for i in sorted(near)], missing
+
+
 def hf_one(spec, want_file):
     """A GGUF out of a repository the user names. Nothing of ours signs those bytes: the file is verified against the
     sha256 and size the HUB states for the commit the revision resolves to, and the install says out loud that this is
@@ -332,18 +350,28 @@ def hf_one(spec, want_file):
             for e in cands:
                 say(f"   {e['path']}  {(e.get('lfs') or {}).get('size', e.get('size', 0))} bytes")
             return 4
+        set_, missing = shard_set(cands, pick[0]["path"])
+        if set_ is not None:
+            if missing:
+                say(f"REFUSED {repo}@{commit[:12]}: --file {want_file} is one shard of {len(set_) + len(missing)}, and "
+                    f"a shard on its own is not something llama.cpp can load; absent: {', '.join(missing)}")
+                return 4
+            # a shard set is one model and no choice, so the whole set is installed - never a fragment that would
+            # leave this tool claiming a verification of a model it cannot load
+            pick = set_
     elif len(cands) > 1:
-        say(f"REFUSED {repo}@{commit[:12]}: {len(cands)} GGUF file(s) and no --file; pass one of:")
-        for e in cands:
-            say(f"   {e['path']}  {(e.get('lfs') or {}).get('size', e.get('size', 0))} bytes")
-        return 4
+        set_, missing = shard_set(cands, cands[0]["path"])
+        if set_ is not None and not missing and len(set_) == len(cands):
+            pick = set_
+        else:
+            say(f"REFUSED {repo}@{commit[:12]}: {len(cands)} GGUF file(s) and no --file; pass one of:")
+            for e in cands:
+                say(f"   {e['path']}  {(e.get('lfs') or {}).get('size', e.get('size', 0))} bytes")
+            return 4
     else:
         pick = cands
-    path = pick[0]["path"]
-    lfs = pick[0].get("lfs") or {}
-    oid, size = str(lfs.get("oid") or ""), int(lfs.get("size") or pick[0].get("size") or 0)
-    base = os.path.basename(path)
-    if sum(1 for e in cands if os.path.basename(e["path"]) == base) > 1:
+    base = os.path.basename(pick[0]["path"])
+    if sum(1 for e in pick if os.path.basename(e["path"]) == base) > 1:
         say(f"REFUSED {repo}@{commit[:12]}: two of its GGUFs are named {base}; one name cannot be both")
         return 4
     name = repo.split("/")[-1]
@@ -351,19 +379,27 @@ def hf_one(spec, want_file):
     # this must not write into a bucket that already holds something else, or it would replace a release's signed bytes
     # with the Hub's, report success, and leave the per-stick check blaming the release for the change (review of #4051).
     bucket = os.path.join(MODELS_DIR, name)
-    mine = os.path.join(bucket, base)
+    mine = {os.path.join(bucket, os.path.basename(e["path"])): str((e.get("lfs") or {}).get("oid") or "")
+            for e in pick}
     for dirpath, _, fnames in os.walk(bucket):
         for fn in fnames:
             have = os.path.join(dirpath, fn)
-            if have == mine and sha256_of(have) == oid:
+            if mine.get(have) and sha256_of(have) == mine[have]:
                 continue            # these bytes are already here: a re-fetch, not an overwrite
-            say(f"REFUSED {repo}@{commit[:12]}: {have} is not this fetch's, and {mine} is where it would go; a "
-                f"repository fetch does not write into a bucket that holds something else (point ONEBIT_MODELS_DIR "
-                f"elsewhere, or remove that bucket first)")
+            say(f"REFUSED {repo}@{commit[:12]}: {have} is not this fetch's, and "
+                f"{', '.join(sorted(mine))} is where it would go; a repository fetch does not write into a bucket that "
+                f"holds something else (point ONEBIT_MODELS_DIR elsewhere, or remove that bucket first)")
             return 4
-    say(f"{repo}@{commit[:12]}: {path}, {size} bytes, sha256 {oid[:12]}... stated by the Hub")
-    rc = one(name, {"name": name, "bytes": size, "files": [
-        {"name": base, "sha256": oid, "size": size, "repo": repo, "revision": commit, "path": path}]})
+    total = sum(int((e.get("lfs") or {}).get("size") or e.get("size") or 0) for e in pick)
+    say(f"{repo}@{commit[:12]}: " + (
+        f"{len(pick)} shard(s) of one model, {pick[0]['path']} .. {os.path.basename(pick[-1]['path'])}, "
+        f"{total} bytes, digests stated by the Hub" if len(pick) > 1 else
+        f"{pick[0]['path']}, {total} bytes, sha256 {str((pick[0].get('lfs') or {}).get('oid'))[:12]}... stated by "
+        f"the Hub"))
+    rc = one(name, {"name": name, "bytes": total, "files": [
+        {"name": os.path.basename(e["path"]), "sha256": str((e.get("lfs") or {}).get("oid") or ""),
+         "size": int((e.get("lfs") or {}).get("size") or e.get("size") or 0),
+         "repo": repo, "revision": commit, "path": e["path"]} for e in pick]})
     if rc == 0:
         say(f"NOTE {name} is not in this release's manifest: its bytes are the ones the Hub stated for "
             f"{repo}@{commit[:12]}, not a digest the release key signed")

@@ -44,7 +44,7 @@ file whose digest is signed needs no new format, no new crypto and no new tool.
 
 ## What the downloader does now
 
-`check_manifest()` (`1bit-model-get:118-150`) runs before the manifest is parsed, and therefore before any network
+`check_manifest()` (`1bit-model-get:109-142`) runs before the manifest is parsed, and therefore before any network
 call:
 
 - **no `.sha256`/`.sig` beside the manifest** → refuse, exit 4: only a release-signed manifest's digests are installed.
@@ -59,7 +59,7 @@ call:
 - **verified** → parse and fetch as before.
 
 The verifier is imported, not shelled out to: `check_manifest` verifies and `load()` parses the *same buffer*
-(`1bit-model-get:152`), so a manifest swapped between the signature check and the parse cannot be the one used. The
+(`1bit-model-get:144`), so a manifest swapped between the signature check and the parse cannot be the one used. The
 release key comes from `/etc/1bit/release-pub`, which `cut.sh` already bakes for the updater.
 
 At the cut the trio is produced where the release key is, and installed beside the manifest (`cut.sh`, after
@@ -69,14 +69,45 @@ At the cut the trio is produced where the release key is, and installed beside t
 `/etc/1bit/release-pub` it just baked) and dies otherwise: a manifest signed by a key the image does not carry is a
 manifest nothing can verify, and the image would refuse every fetch while its update signature said the cut was fine.
 
+## The read side: `1bit-models-verify`
+
+The other half of step 3, without the record: a read-only check of what a stick holds against the *signed* manifest
+the stick already carries. It imports the downloader as a module (`importlib.machinery.SourceFileLoader`, since
+the file has no `.py` suffix) and calls `load()` and `place()` from it, so the paths and the trust rules cannot drift
+from the ones the download wrote.
+
+One line per bucket in `$ONEBIT_MODELS_DIR`, then a summary:
+
+- **verified** — every file the manifest pins for that model is present at the path the download would place it, at the
+  pinned size and digest, **and nothing else is in its directory**. This is the release's bytes, whoever put them there.
+- **changed** — present, but not the release's bytes; the file is named with what it should have been.
+- **missing** — a pinned file is absent; the absent file is named.
+- **unverified** — a pinned file is present but the manifest states no digest for it, so nobody compared its bytes. Not
+  `changed` (that would claim a comparison nobody made) and not `verified` (that would claim one that never happened);
+  a release entry without a digest is a manifest bug, and this is what it looks like from the stick.
+- **stray** — every pinned file matches, but the directory holds files the manifest does not name (a stray shard, a
+  superseded quant, a leftover `.part`); they are named and counted. This is the directory llama.cpp is pointed at, so
+  an extra `w.gguf` or `*-00002-of-00003.gguf` is neither invisible nor harmless.
+- **not from the release** — a bucket the manifest does not name: a repository the user fetched, or a file dropped in by
+  hand. Reported, not an error.
+- **ambiguous** — two manifest entries share the bucket's name, so the manifest cannot say which digests apply.
+
+Exit 0 only when everything present is `verified` (buckets not from the release do not fail: they are reported), 1 for
+`changed`, `missing`, `unverified`, `stray` or `ambiguous`, 4 when the manifest cannot be trusted (the same refusals,
+and the same `--allow-unsigned` waiver, as the fetch). The summary counts each state separately. A model the manifest
+names but the stick does not carry is **not** an error and is not listed: the manifest is the release's catalogue, a
+stick carries the models someone chose to put on it.
+
+It is read-only. It never fetches and never repairs; the test proves the fixture server's request count does not move.
+
 ## What this does not cover yet
 
-- **The per-stick record** (the other half of step 3): `/data/models/models.json` — what this stick actually holds —
-  plus `1bit models verify` to check a stick offline with only the public key. An appliance cannot hold the release
-  seed, so that record cannot be signed by the machine that extends it; see the plan on engine#3868. The design that
-  avoids signing on the appliance: the record's digests are the release manifest's digests, so
-  `1bit models verify` compares the stick's files against the *signed* manifest and reports, per model, `verified`
-  (bytes match the release), `changed` (present, not the release's bytes) or `not from the release`.
+- **The per-stick record** (the rest of step 3): `/data/models/models.json` — what this stick actually holds — is still
+  not written, so `1bit-models-verify` cannot tell a model that shipped on this image from one fetched onto it after the
+  cut: both are the release's bytes, and the NOTE the tool prints says exactly that. Recording the fetch is what will
+  make the distinction, and an appliance cannot hold the release seed, so that record cannot be signed by the machine
+  that extends it; see the plan on engine#3868. What already works without it: the record's digests are the release
+  manifest's digests, so the check compares the stick's files against the *signed* manifest and needs no new signature.
 - **A repository named by the user** — `1bit-model-get <owner>/<name>[@rev]`, the third source, and the only one whose
   bytes nothing of ours signs. What it does now: the release manifest is consulted *first*, so an id the signed
   manifest carries can never be redirected to a repository; otherwise the revision is resolved to a commit
@@ -89,8 +120,9 @@ manifest nothing can verify, and the image would refuse every fetch while its up
   repository called `one` would overwrite release model `one`'s signed bytes, report success, and leave the per-stick
   check blaming the release for a change this tool made. What it still cannot do: a stick's record cannot call such a
   fetch `verified`, only `downloaded, not from the release` (the per-stick record above is what tells those apart), and
-  nothing records the fetch — `1bit models` does
-  not yet know the model exists.
+  nothing records the fetch — `1bit models` does not yet know the model exists.
+- **What `1bit-models-verify` cannot say**: which model a `changed` file was, when two models share files, and whether a
+  `not from the release` bucket is still the repository revision it came from — nothing records the commit.
 - **A woof-CE rebuild** (`WOOF=<clone>`, `os/v3/puppy/build.sh`): the release seed deliberately never enters the build
   container, so that path ships an unsigned manifest and `1bit-model-get` refuses unless given `--allow-unsigned`.
   Release images are BASE cuts; a woof image is a build to look at, not to fetch models on.
@@ -110,6 +142,12 @@ stated digest exits 5 with nothing created; bytes that are not the stated digest
 repository the Hub does not have exits 5 naming the request it made; and a repository whose name is a release model's
 name exits 4, with that model's signed bytes still on disk — the arm fails before that check existed, which is how it
 was found (review of #4051) — while the same repository fetched twice is not a collision and reports `have`.
+The read side is measured in the same file: a complete model verifies with its file count and the summary, with the
+fixture server's request count unchanged; a same-length tamper is `changed` with the file named and exit 1; a deleted
+pinned file is `missing` with the file named; a bucket the manifest does not name is reported and exits 0, and the
+catalogue's other entries are not listed; a stray file inside a verified bucket is `stray`, named, and exits 1; a pinned
+file the manifest states no digest for is `unverified`, not `changed`; an unsigned manifest exits 4 before any file is
+hashed.
 `release_sign_test` covers the domain from the CLI, both directions. The `U2 model get` row (`os/v3/puppy/vm-check.sh`)
 serves a signed fixture, the tree's verifier and that fixture's public key to the guest, so the VM arm `f` proves the
 refusal on a booted image.

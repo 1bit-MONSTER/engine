@@ -110,6 +110,11 @@
   }
  },
  "repos": {
+  "FastFlowLM/MiniCPM-V-4.7-1B": {
+   "answer": "not served: three complete packs in subdirectories (bf16/, mxint8/, q8_0/, each with its own config.json, so the root carries none and the census cannot see the class), all of the vision-language class MiniCPMV4_7ForConditionalGeneration the -NPU2 rows above answer; serving it on the NPU route is engine#1788",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 1788
+  },
   "FastFlowLM/smolvla-NPU2": {
    "answer": "not a pack: a config-less VLA repo with no *.q4nx file, so there is no architecture to map and nothing for the route to load",
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve"

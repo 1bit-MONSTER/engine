@@ -73,7 +73,12 @@ so it also works on its own with any OpenAI client.
 > exactly +-1) and `.svh` (one f16 per row) as siblings; one code prints two ratios instead of one because its
 > bit width varies with the column group. Sizes cannot show a block size, so the tool names the fraction and
 > says so. That inventory is what a decoder would have to be
-> written against. The refusal message names the same
+> written against. `tools/hgn_to_gguf.py` converts the three codes whose ggml twin stores the same bytes --
+> f16 to `GGML_TYPE_F16` and i64 to `GGML_TYPE_I64` -- without altering a payload, which is 0.204 GB of the
+> 66.7 GB trunk; the other five codes (0.3 GB of 4-bit side tensors, and 62.3 GB of 4-bit experts, 93.4% of
+> the file) it refuses by name with what it would need: the field order inside a block for codes 5, 7 and 23,
+> the rule that combines code 16's nibbles with its `.suh`/`.svh` siblings, and how code 24 picks a width per
+> column. `--convert` exits 3 rather than write a GGUF that looks whole. The refusal message names the same
 > model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 >

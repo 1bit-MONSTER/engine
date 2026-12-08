@@ -66,6 +66,7 @@ Usage:
 import json
 import os
 import struct
+from fractions import Fraction
 import sys
 
 MAGIC = b"HGN1"
@@ -173,6 +174,93 @@ def codec_table(rows):
     for c in out.values():
         c["bits_per_element"] = round(8.0 * c["bytes"] / c["elements"], 4) if c["elements"] else None
     return dict(sorted(out.items()))
+
+
+HEADERS = (0, 64, 128)
+
+
+def fit_geometry(rows):
+    """The payload model a code's sizes support, or None when they support no single one.
+
+    Only two things are visible in a payload's size: bytes per element, and a constant added per tensor.
+    The *block* size is not visible at all -- 32 B per 64 elements and 8 B per 16 are the same bytes -- so
+    the fraction is reported with its denominator (33/64 can only be blocks of 64 or a multiple of it, 1/2
+    says nothing about blocks) and no block size is invented.  The per-tensor constants tried are
+    HEADERS -- an assumption, and one that cannot express the 10 MiB pad on dtype 5's expert tensor, which
+    is therefore reported as an exception instead of being fitted.  A code whose ratio differs between tensors
+    in a way no per-tensor constant explains gets its ratios printed with their counts instead of one
+    average.
+    """
+    best = None
+    for head in (0, 64, 32, 16, 128):
+        got = {}
+        for row in rows:
+            got.setdefault(Fraction(row["bytes"] - head, row["elements"]), []).append(row)
+        if not got:
+            continue
+        frac = max(got, key=lambda f: len(got[f]))
+        cover = len(got[frac])
+        if best is None or cover > best[1]:
+            best = (head, cover, frac, got[frac])
+    head, cover, frac, fit = best
+    if cover * 10 < len(rows) * 9:          # nine in ten: below that, the ratio is what varies, not padding
+        counts = {}
+        for row in rows:
+            counts.setdefault(Fraction(row["bytes"], row["elements"]), []).append(row)
+        return {"fraction": None, "header": None, "ratio_rows": 0, "rows": len(rows),
+                "ratios": sorted(((float(f), len(g)) for f, g in counts.items()), reverse=True),
+                "exceptions": []}
+    seen = {id(r) for r in fit}
+    return {"fraction": frac, "float": float(frac), "header": head, "ratio_rows": cover,
+            "ratios": None,
+            "exceptions": [{"name": r["name"],
+                            "delta": int(r["bytes"] - (frac * r["elements"] + head))}
+                           for r in rows if id(r) not in seen],
+            "rows": len(rows)}
+
+
+# What this tool claims about each code, and on what evidence: the head of qwen38-flash-next-v2.hgn
+# (66 GB, 2015 tensors) for the geometry, and the payloads themselves where the encoding is
+# self-describing.  "ggml" is the nearest block in ggml's own set, never an identity -- every quantised
+# code here uses a different block size or a different set of inline fields, and the 4-bit trunk keeps
+# its scale and sign outside the payload entirely.
+DTYPES = {
+    0: ("f16", "elementwise, 2 B; reads as f16 (a norm weight 1.0-1.5, A_log 2.0-2.3; as bf16 the same "
+        "bytes give 0.1 and 4.1)", "GGML_TYPE_F16"),
+    2: ("f16", "elementwise, 2 B; the side tensors: suh is exactly +-1, svh is the per-row scale",
+        "GGML_TYPE_F16"),
+    4: ("i64", "elementwise, 8 B; ngram_heads_offsets reads 0, 20000003, 40000026... -- one 24-byte "
+        "layer_multipliers tensor reads as neither i64 nor any float width and is left unexplained",
+        "no ggml type (an i64 type would be needed)"),
+    5: ("q4_1_like", "4-bit data with two inline f16 fields; the one tensor without the per-tensor "
+        "constant carries 10 MiB more, which is a pad no candidate constant explains",
+        "GGML_TYPE_Q4_1 is 0.625 B per element (5.0 bpw)"),
+    7: ("q8_1_like", "8-bit data and two inline f16 fields, at a denominator ggml's Q8_1 does not use",
+        "GGML_TYPE_Q8_1 is 1.125 B per element over a 32-element block"),
+    16: ("nibbles_with_side_scales", "no inline scale: all 313 tensors carry a "
+         "`.suh` (one f16 per column, exactly +-1) and a `.svh` (one f16 per row) sibling",
+         "GGML_TYPE_Q4_0 keeps its scale inline"),
+    23: ("q4_scale_at_128", "4-bit data plus one f16 scale per 128 elements -- the 64 denominator the "
+         "sizes show is consistent with that and nothing smaller", "no ggml type (Q4_K is 2.25 B per element)"),
+    24: ("mixed_6_8_per_column", "0.8125 B/element on a 10240-wide row, 0.85 on a 320-wide row for the "
+         "same element count -- the bit width varies with the column group", "refused"),
+}
+
+
+def dtype_table(header, rows):
+    """Per dtype code: how many tensors, how wide, what geometry, and what this tool will say."""
+    by_code = {}
+    for row in rows:
+        by_code.setdefault(row["dtype"], []).append(row)
+    out = []
+    for code in sorted(by_code):
+        group = by_code[code]
+        elems = sum(r["elements"] for r in group)
+        size = sum(r["bytes"] for r in group)
+        out.append({"dtype": code, "tensors": len(group), "elements": elems, "bytes": size,
+                    "bpw": round(8.0 * size / elems, 4), "geometry": fit_geometry(group),
+                    "known": DTYPES.get(code)})
+    return out
 
 
 def fetch(url, nbytes, timeout=30):
@@ -401,6 +489,29 @@ def self_test():
             srv.shutdown()
             srv.server_close()
 
+    def geometry_fits():
+        # 320 B for 640 elements is 1/2 B per element, with no per-tensor constant
+        h, r, _ = parsed(synth([("a.weight", 16, (640,), 320, 0), ("b.weight", 16, (640,), 320, 0)]))
+        geo = fit_geometry([x for x in r if x["dtype"] == 16])
+        assert geo["fraction"] == Fraction(1, 2) and geo["header"] == 0 and not geo["exceptions"], geo
+
+    def geometry_refuses_a_mixed_code():
+        # two tensors of one code at different ratios: no single model, so both are printed
+        h, r, _ = parsed(synth([("a.weight", 16, (640,), 320, 0), ("b.weight", 16, (640,), 352, 0)]))
+        geo = fit_geometry([x for x in r if x["dtype"] == 16])
+        assert geo["ratios"] and len(geo["ratios"]) == 2, geo
+
+    def geometry_finds_the_per_tensor_constant():
+        # 320 B + 64 B for 640 elements and 800 B + 64 B for 1600: 1/2 B per element plus 64 B per tensor
+        h, r, _ = parsed(synth([("a.weight", 16, (640,), 384, 0), ("b.weight", 16, (1600,), 864, 0)]))
+        geo = fit_geometry([x for x in r if x["dtype"] == 16])
+        assert geo["header"] == 64 and geo["ratio_rows"] == 2 and not geo["exceptions"], geo
+
+    def table_names_the_measured_codes():
+        h, r, _ = parsed(synth([("a.weight", 16, (640,), 320, 0)]))
+        d = dtype_table(h, r)[0]
+        return d["known"][0] == "nibbles_with_side_scales" and d["bpw"] == 4.0
+
     def json_dump():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -438,14 +549,18 @@ def self_test():
         ("--range reads a header-only copy without demanding the payloads", head_only_copy, False),
         ("a server that answers 200 instead of 206 is refused, not read whole", range_ignored, True),
         ("a server that honours the range returns exactly what was asked", range_honoured, False),
+        ("a code with a constant per-block size fits its geometry", geometry_fits, False),
+        ("a code whose ratio varies gets no single model, not an average", geometry_refuses_a_mixed_code, False),
+        ("a per-tensor constant is found rather than blocking the ratio", geometry_finds_the_per_tensor_constant, False),
+        ("the dtype table names the measured codes", table_names_the_measured_codes, False),
         ("a JSON dump carries the container, codec table and every tensor", json_dump, False),
     ]
     bad = 0
     try:
         for why, fn, want_raise in cases:
             try:
-                fn()
-                ok = not want_raise
+                returned = fn()
+                ok = (not want_raise) and (returned is None or bool(returned))
             except BadContainer:
                 ok = want_raise
             except Exception as e:                      # a crash is a failed case, not a crashed test
@@ -486,6 +601,35 @@ def main(argv):
         return 2
 
     codecs = codec_table(rows)
+    if "--types" in flags:
+        for d in dtype_table(header, rows):
+            geo = d["geometry"]
+            width = d["bytes"] // d["elements"]
+            if d["bytes"] == width * d["elements"]:
+                shape = f"elementwise, {width} B per element"
+            elif geo["ratios"]:
+                shape = "no single ratio: " + ", ".join(f"{r:g} B/element x{n}" for r, n in geo["ratios"][:3])
+                if len(geo["ratios"]) > 3:
+                    shape += f", and {len(geo['ratios']) - 3} more"
+            else:
+                shape = f"{geo['float']:g} B per element ({geo['fraction'].numerator}/{geo['fraction'].denominator})"
+                if geo["header"]:
+                    shape += f", plus {geo['header']} B per tensor"
+                if geo["exceptions"]:
+                    shape += f" ({geo['ratio_rows']} of {geo['rows']} tensors)"
+                if geo["exceptions"]:
+                    shape += f"; {len(geo['exceptions'])} differ"
+            kind, note, ggml = d["known"] or ("unknown", "code this tool has no reading for", "?")
+            print(f"dtype {d['dtype']:>3}  {d['tensors']:>5} tensors {d['bpw']:>7.3f} bpw  {kind}")
+            print(f"           {shape}")
+            print(f"           {note}")
+            print(f"           ggml: {ggml}")
+            for e in geo["exceptions"][:3]:
+                print(f"           differs: {e['name']} {e['delta']:+d} B over the model")
+            if len(geo["exceptions"]) > 3:
+                print(f"           differs: and {len(geo['exceptions']) - 3} more")
+        return 0
+
     if "--json" in flags:
         print(json.dumps({"container": header, "codecs": {str(k): v for k, v in codecs.items()},
                           "tensors": rows}, indent=1))

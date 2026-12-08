@@ -67,8 +67,13 @@ so it also works on its own with any OpenAI client.
 > *payload* codecs (`docs/QUANT.md`: "The per-tensor quantization map is not published") have no
 > description, so no route here can open one. The container itself is readable — an `HGN1` version 2 file
 > keeps a 160-byte entry per tensor (name, dtype code, dims, offset, bytes) at the front, which is what
-> `tools/hgn_inventory.py` prints (`--range` reads the table over HTTP without the 66 GB payload) — and
-> that inventory is what a decoder would have to be written against. The refusal message names the same
+> `tools/hgn_inventory.py` prints (`--range` reads the table over HTTP without the 66 GB payload), and its
+> `--types` mode fits each dtype code's payload model from its sizes: the trunk's 4-bit code spends 0.5 B per
+> element with no inline scale, because every one of its 313 tensors carries `.suh` (one f16 per column,
+> exactly +-1) and `.svh` (one f16 per row) as siblings; one code prints two ratios instead of one because its
+> bit width varies with the column group. Sizes cannot show a block size, so the tool names the fraction and
+> says so. That inventory is what a decoder would have to be
+> written against. The refusal message names the same
 > model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 >

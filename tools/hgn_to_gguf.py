@@ -984,6 +984,17 @@ def self_test():
         other, _ = _block_match(_head_blocks(ours, 0), _head_blocks(rotated, 0))
         assert head_order_fails(other, perm) == 1, list(other)[:8]
 
+        # A window that does not start at block 0: in_proj_qkv is 32 blocks of q and k followed by the 48 value
+        # heads, so its map is `32 + perm` in block terms.  Comparing the raw block indices against `perm` moved
+        # every entry 32 out and failed a correct container -- the check has to move the map back to its window.
+        tall_ours = np.concatenate([rng.standard_normal((32 * HEAD_ORDER_BLOCK, 16)), ours])
+        tall_theirs = np.concatenate([tall_ours[:32 * HEAD_ORDER_BLOCK],
+                                      np.concatenate([tall_ours[(32 + j) * HEAD_ORDER_BLOCK:(32 + j + 1) * HEAD_ORDER_BLOCK]
+                                                      for j in inv])])
+        offset, _ = _block_match(_head_blocks(tall_ours, 0), _head_blocks(tall_theirs, 0))
+        assert head_map_window([int(v) for v in offset], perm)[0] == 32, list(offset)[30:36]
+        assert head_order_fails(offset, perm) == 0, list(offset)[30:36]
+
     def a_layer_is_paired_wherever_its_shard_is():
         """Pairing across shards: the shape matches in every shard, the layer decides, and the name splits ties.
 
@@ -1913,7 +1924,9 @@ def head_order_fails(best, perm):
     if not window or window[1] != len(perm):
         return 1
     start = window[0]
-    return 0 if [int(v) for v in best[start:start + len(perm)]] == [int(v) for v in perm] else 1
+    # The window's map is `start + perm[k]` in block terms -- in_proj_qkv puts its value heads at block 32 --
+    # so the comparison is the map moved back to the window's own first block, not the raw block indices.
+    return 0 if [int(v) - start for v in best[start:start + len(perm)]] == [int(v) for v in perm] else 1
 
 
 def _linear_attn_layers(by_name):
@@ -2026,7 +2039,7 @@ def _head_order_layer(source, by_name, shards, perm, layer, use_range=True, verb
             window = head_map_window([int(v) for v in best], perm)
             if window:
                 start, _ = window
-                maps.append((tail, label, start, tuple(int(v) for v in best[start:start + len(perm)])))
+                maps.append((tail, label, start, tuple(int(v) - start for v in best[start:start + len(perm)])))
             if verbose:
                 mapped = (f"the head map at block {window[0]}: {window[1]}/{len(perm)}"
                           if window and window[1] > len(perm) // 2 else "no head map window")
@@ -2062,10 +2075,11 @@ def head_order_check(source, gguf_urls, layer=None, use_range=True):
         raise H.BadContainer(f"none of {len(urls)} reference files holds tensors -- a metadata-only shard of a "
                              f"split set holds no layers; pass the shards that do")
     perm, _ = linear_attn_head_order()
-    layers = [layer] if layer is not None else _linear_attn_layers(by_name)
+    layers = (list(layer) if isinstance(layer, (list, tuple)) else [layer]) if layer is not None \
+        else _linear_attn_layers(by_name)
     if not layers:
         raise H.BadContainer("this container has no linear_attn layers to check")
-    verbose = layer is not None
+    verbose = isinstance(layer, int) or (isinstance(layer, (list, tuple)) and len(layer) == 1)
     worst, results = 0, {}
     for number in layers:
         failed, maps = _head_order_layer(source, by_name, shards, perm, number, use_range, verbose)
@@ -2111,7 +2125,9 @@ def main(argv):
             if flag.startswith("--head-order-check="):
                 url = flag.split("=", 1)[1]
             elif flag.startswith("--layer="):
-                layer = None if flag.split("=", 1)[1] == "all" else int(flag.split("=", 1)[1])
+                value = flag.split("=", 1)[1]
+                layer = None if value == "all" else [int(v) for v in value.split(",") if v.strip()]
+                layer = layer[0] if isinstance(layer, list) and len(layer) == 1 else layer
         urls = [u for u in url.split(",") if u]
         if not urls:
             print("--head-order-check needs the reference GGUF's URL: --head-order-check=URL[,URL...]", file=sys.stderr)

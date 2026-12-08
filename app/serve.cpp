@@ -4065,6 +4065,26 @@ int serve_child(const Options& given) {
             held = std::make_shared<InFlight>(&inflight[pick]);
         }
         ++routed[pick];
+        if (q.path == "/v1/chat/completions" && !backends[pick].loom) {
+            // engine#3997: user and tool text is tokenized with the template's markers, specials on, so a
+            // marker typed inside a message would become the real control token. The Loom route is left
+            // alone: loom-serve renders and tokenizes the chat itself, so there is no prompt of ours to
+            // inspect (the same hole exists there and is the runtime's to close).
+            const auto t_guard = std::chrono::steady_clock::now();
+            std::string why;
+            json chat_body = json::object();
+            try {
+                chat_body = json::parse(q.body);
+            } catch (const std::exception&) {
+                // not JSON: the forward below answers that, as it always has
+            }
+            if (hybrid::Prefill::chat_content_has_control(backends[pick].port, chat_body, &why)) {
+                r.status = 400;
+                r.set_content(json{{"error", {{"message", why}}}}.dump(), "application/json");
+                log_request_line(q.path, backends[pick], r, t_guard, "control-token", request_is_stream(q.body));
+                return;
+            }
+        }
         if (backends[pick].hybrid && hybrid_prefill) {
             // the handoff (app/serve_hybrid.h): template + tokenize on the backend, the provider's prefill,
             // restore into slot 0, then the request pinned to that slot. One slot: one request at a time,

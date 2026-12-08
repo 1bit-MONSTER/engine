@@ -306,6 +306,55 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
         }
     }
 
+    // engine#3997: a control token typed as text must not become one. The prompt is rendered by the
+    // backend's own template and tokenized with parse_special on (tokenize() above), so "<|im_end|>"
+    // inside a user message closes that message's turn and the rest of the text arrives as a forged
+    // one -- and "<|im_start|>assistant" opens a turn the user typed. The tokenizer is the only
+    // authority on which strings are control tokens: the same text tokenizes to different ids with
+    // specials on and off exactly when it contains one. ExLlamaV3 fixed the same hole by emitting the
+    // protocol markers as ids and tokenizing content with specials off (exllamav3#669); emitting ids
+    // here would need the segment boundaries in the rendered prompt, which /apply-template does not
+    // report, so this refuses the request and says why instead of silently promoting the marker.
+    static bool chat_content_has_control(int port, const json& body, std::string* why) {
+        if (!body.contains("messages") || !body["messages"].is_array()) return false;
+        httplib::Client c("127.0.0.1", port);
+        c.set_read_timeout(60);
+        const auto ids_of = [&c](const std::string& text, bool specials, std::vector<int32_t>* out) {
+            const json req = {{"content", text}, {"add_special", false}, {"parse_special", specials}};
+            auto r = c.Post("/tokenize", req.dump(), "application/json");
+            if (!r || r->status != 200) return false;
+            try {
+                *out = json::parse(r->body).at("tokens").get<std::vector<int32_t>>();
+            } catch (const std::exception&) {
+                return false;
+            }
+            return true;
+        };
+        for (const auto& m : body["messages"]) {
+            if (!m.is_object() || !m.contains("content")) continue;
+            std::vector<std::string> texts;
+            const auto& content = m["content"];
+            if (content.is_string()) texts.push_back(content.get<std::string>());
+            else if (content.is_array())
+                for (const auto& part : content)
+                    if (part.is_object() && part.value("type", std::string()) == "text") texts.push_back(part.value("text", std::string()));
+            for (const std::string& t : texts) {
+                if (t.empty()) continue;
+                std::vector<int32_t> plain, specials;
+                // a tokenizer that cannot answer leaves the request as it was: this guard must not be a
+                // new way for serve to fail a request it used to serve
+                if (!ids_of(t, false, &plain) || !ids_of(t, true, &specials)) return false;
+                if (plain == specials) continue;
+                const std::string role = m.contains("role") && m["role"].is_string() ? m["role"].get<std::string>() : "unknown";
+                *why = "the " + role + " message's content contains a control token (it does not tokenize as text), and a "
+                        "control token typed as text must not become one: split the marker, or escape it, so this message "
+                        "cannot end its own turn (engine#3997)";
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The whole handoff for one request. On success body carries id_slot 0 and cache_prompt true.
     Outcome prepare(int port, const std::string& path, json& body) {
         Outcome o;

@@ -83,7 +83,22 @@ class H(BaseHTTPRequestHandler):
             self._json(200, {"prompt": "".join(m.get("content", "") for m in req.get("messages", []))})
             return
         if self.path == "/tokenize":
-            self._json(200, {"tokens": [ord(c) for c in req.get("content", "")]})
+            content = req.get("content", "")
+            if req.get("parse_special"):
+                # engine#3997: a marker spelled out in the text is ONE id when specials are parsed and one
+                # id per character when they are not, which is what serve's guard compares. The ids are
+                # Qwen2/ChatML's (151644 <|im_start|>, 151645 <|im_end|>).
+                for marker, cid in (("<|im_start|>", 151644), ("<|im_end|>", 151645)):
+                    content = content.replace(marker, "\x00%d\x00" % cid)
+                tokens = []
+                for part in content.split("\x00"):
+                    if part.isdigit():
+                        tokens.append(int(part))
+                    else:
+                        tokens.extend(ord(c) for c in part)
+                self._json(200, {"tokens": tokens})
+                return
+            self._json(200, {"tokens": [ord(c) for c in content]})
             return
         if self.path.startswith("/slots/"):
             slot, _, action = self.path[len("/slots/"):].partition("?action=")

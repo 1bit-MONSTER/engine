@@ -100,6 +100,7 @@ One model per process:
 | `GET /health`, `GET /v1/health` | 503 while the model loads, then 200 while every backend is up and answers its own health route; 503 again if one has exited, does not answer within 1.5 s, or the watchdog found it hung ([below](#when-a-backend-hangs)) |
 | `GET /v1/models` | the one model (`--alias`, else the file or directory name) |
 | `POST /v1/chat/completions` | streamed (SSE) or not; a thinking model's `<think>` block comes back as `reasoning_content` (`"reasoning_format": "none"` keeps it in `content`) |
+| | a message whose text contains a control token (any string the model's tokenizer turns into one, `<|im_end|>` for ChatML) is refused with 400 naming the message's role: the prompt is tokenized with the template's markers, so a marker typed as text would otherwise close its own turn and forge another (engine#3997) |
 | `POST /v1/completions` | |
 | `POST /v1/embeddings` | with `--embed` (RAG) |
 | `POST /v1/rerank` | with `--rerank` (RAG) |

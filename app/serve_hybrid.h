@@ -337,6 +337,8 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
             if (m.contains("content")) strings_in(m["content"]);
             if (m.contains("reasoning_content") && m["reasoning_content"].is_string())
                 add(role, m["reasoning_content"].get<std::string>());
+            // the message's own `name`: templates that render a named participant place it inside the marker text
+            if (m.contains("name") && m["name"].is_string()) add(role, m["name"].get<std::string>());
             if (m.contains("tool_calls") && m["tool_calls"].is_array()) {
                 for (const auto& tc : m["tool_calls"]) {
                     if (!tc.is_object() || !tc.contains("function") || !tc["function"].is_object()) continue;

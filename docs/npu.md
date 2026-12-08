@@ -2772,6 +2772,7 @@ not a mapping:
 | `FastFlowLM/Hy-Memory-30B-A3B-NPU2` | none on 2026-11-05 (no config); `HYV3ForCausalLM` / model_type `hy_v3` by 2026-11-06 | `HYV3ForCausalLM` -> `hy_v3`, hrx only | not served: an hrx-only family; the 2026-11-06 dev-box run prints it as `!! NPU FLM ... npu route: no` |
 | `FastFlowLM/MiniCPM5-15B-A2.5B-NPU2` (2026-12-04 body, engine#3816) | `MiniCPM5MoEForCausalLM` (model_type `minicpm5_moe`) | none: the pin does not register it; upstream llama.cpp does, and `registry/arch-drift-ack.json` records `minicpm5_moe` as needs-pin-bump (since 2026-11-30, upstream e18d1b215) | not served: the route has no `minicpm5_moe` model type or kernels (it serves dense `minicpm`); the pin bump that carries the arch maps the class for hrx first, and an NPU entry needs a measured `--device npu` run like every family above |
 | `FastFlowLM/smolvla-NPU2` | none (no config), no `*.q4nx` | none | not a pack: a config-less VLA repo. It prints as `!! NEW FLM` because its config carries no `library_name` for the custom-code rule, but there is no architecture to map and no Q4NX file to serve |
+| `FastFlowLM/MiniCPM-V-4.7-1B` (2026-12-08 body, engine#4007) | `MiniCPMV4_7ForConditionalGeneration` in each variant's config (`bf16/`, `mxint8/`, `q8_0/`); no config at the root | `MiniCPMV4_7ForConditionalGeneration` -> `qwen35`, hrx only — but the root carries no config, so the census reads the class as none and cannot reach that row | not served: three complete packs in subdirectories of the same vision-language class as the `-NPU2` rows above, so each variant is a pack of its own and the class still needs engine#1788 |
 
 A pack whose family the route should serve needs that family's model type and its kernels in the
 release before a registry entry means anything. Until then the row above is the record: the daily
@@ -2842,7 +2843,11 @@ pack declares (a config with no `architectures` declares its `model_type`):
 | `Qwen4MoeForConditionalGeneration` | Qwen4-35B-A3B (2026-12-07 pack) | not served: `qwen4exp`, hrx only; the route has no qwen4 MoE model type or kernels | engine#3863 |
 
 `FastFlowLM/smolvla-NPU2` is answered by its repo id (`repos` in the same file): it has no config and no `*.q4nx`
-file, so there is no architecture to key on and nothing for the route to load.
+file, so there is no architecture to key on and nothing for the route to load. `FastFlowLM/MiniCPM-V-4.7-1B` is
+answered the same way, for a different reason: its architecture is knowable, but only from a variant's config
+(`bf16/`, `mxint8/`, `q8_0/`), and the listing carries the root's config alone — so the class-level answer above is
+unreachable for it and the row names the layout instead. One of the org's 76 repos is laid out that way, so the
+answer is a repo row rather than a rule that fetches a subdirectory's config on every run.
 
 ### FastFlowLM's own containers, served as published: measured rows (engine#1786)
 

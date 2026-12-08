@@ -175,6 +175,78 @@ def codec_table(rows):
     return dict(sorted(out.items()))
 
 
+BLOCKS = (16, 32, 64, 128, 256)
+HEADERS = (0, 64, 128)
+
+
+def fit_geometry(rows):
+    """The block geometry a code's payload sizes imply, or None.
+
+    For each candidate block size and per-tensor header the per-block byte count must be a whole number
+    and the same for every tensor of that code -- fitted over the whole table, so a code whose ratio
+    varies with the row length (a mixed per-column format) does not fit instead of getting a
+    plausible-looking average.
+    """
+    for block in BLOCKS:
+        for head in HEADERS:
+            per = None
+            for row in rows:
+                blocks = -(-row["elements"] // block)
+                if row["bytes"] < head or (row["bytes"] - head) % blocks:
+                    break
+                got = (row["bytes"] - head) // blocks
+                if per is None:
+                    per = got
+                elif got != per:
+                    break
+            else:
+                return {"block": block, "bytes_per_block": per, "header": head,
+                        "bpw": round(8.0 * per / block, 4)}
+    return None
+
+
+# What this tool claims about each code, and on what evidence: the head of qwen38-flash-next-v2.hgn
+# (66 GB, 2015 tensors) for the geometry, and the payloads themselves where the encoding is
+# self-describing.  "ggml" is the nearest block in ggml's own set, never an identity -- every quantised
+# code here uses a different block size or a different set of inline fields, and the 4-bit trunk keeps
+# its scale and sign outside the payload entirely.
+DTYPES = {
+    0: ("f16", "elementwise, 2 B; reads as f16 (a norm weight 1.0-1.5, A_log 2.0-2.3; as bf16 the same "
+        "bytes give 0.1 and 4.1)", "GGML_TYPE_F16"),
+    2: ("f16", "elementwise, 2 B; the side tensors: suh is exactly +-1, svh is the per-row scale",
+        "GGML_TYPE_F16"),
+    4: ("i64", "elementwise, 8 B; ngram_heads_offsets reads 0, 20000003, 40000026... -- one 24-byte "
+        "layer_multipliers tensor reads as neither i64 nor any float width and is left unexplained",
+        "no ggml type (an i64 type would be needed)"),
+    5: ("q4_1_at_64", "36 B per 64 elements, plus a 64 B per-tensor header on 123 of 124 tensors",
+        "GGML_TYPE_Q4_1 is 20 B per 32"),
+    7: ("q8_at_64", "68 B per 64 elements", "GGML_TYPE_Q8_1 is 36 B per 32"),
+    16: ("nibbles_with_side_scales", "32 B per 64 elements and no inline scale: all 313 tensors carry a "
+         "`.suh` (one f16 per column, exactly +-1) and a `.svh` (one f16 per row) sibling",
+         "GGML_TYPE_Q4_0 keeps its scale inline"),
+    23: ("q4_scale_at_128", "66 B per 128 elements: 4-bit data plus one f16 scale per 128",
+         "no ggml type (Q4_K is 144 B per 256)"),
+    24: ("mixed_6_8_per_column", "no constant geometry: 0.8125 B/element on a 10240-wide row, 0.85 on a "
+         "320-wide row -- the bit width varies with the column group", "refused"),
+}
+
+
+def dtype_table(header, rows):
+    """Per dtype code: how many tensors, how wide, what geometry, and what this tool will say."""
+    by_code = {}
+    for row in rows:
+        by_code.setdefault(row["dtype"], []).append(row)
+    out = []
+    for code in sorted(by_code):
+        group = by_code[code]
+        elems = sum(r["elements"] for r in group)
+        size = sum(r["bytes"] for r in group)
+        out.append({"dtype": code, "tensors": len(group), "elements": elems, "bytes": size,
+                    "bpw": round(8.0 * size / elems, 4), "geometry": fit_geometry(group),
+                    "known": DTYPES.get(code)})
+    return out
+
+
 def fetch(url, nbytes, timeout=30):
     """The first `nbytes` of a remote file, by range request (no full download).
 
@@ -401,6 +473,21 @@ def self_test():
             srv.shutdown()
             srv.server_close()
 
+    def geometry_fits():
+        # a container whose two codes both have a constant per-block size
+        h, r, _ = parsed(synth([("a.weight", 16, (640,), 320, 0), ("b.weight", 16, (640,), 320, 0)]))
+        return fit_geometry([x for x in r if x["dtype"] == 16])["bytes_per_block"] == 32
+
+    def geometry_refuses_a_mixed_code():
+        # two tensors of one code at different ratios: no single block size explains both
+        h, r, _ = parsed(synth([("a.weight", 16, (640,), 320, 0), ("b.weight", 16, (640,), 352, 0)]))
+        return fit_geometry([x for x in r if x["dtype"] == 16]) is None
+
+    def table_names_the_measured_codes():
+        h, r, _ = parsed(synth([("a.weight", 16, (640,), 320, 0)]))
+        d = dtype_table(h, r)[0]
+        return d["known"][0] == "nibbles_with_side_scales" and d["bpw"] == 4.0
+
     def json_dump():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -438,6 +525,9 @@ def self_test():
         ("--range reads a header-only copy without demanding the payloads", head_only_copy, False),
         ("a server that answers 200 instead of 206 is refused, not read whole", range_ignored, True),
         ("a server that honours the range returns exactly what was asked", range_honoured, False),
+        ("a code with a constant per-block size fits its geometry", geometry_fits, False),
+        ("a code whose ratio varies gets no geometry, not an average", geometry_refuses_a_mixed_code, False),
+        ("the dtype table names the measured codes", table_names_the_measured_codes, False),
         ("a JSON dump carries the container, codec table and every tensor", json_dump, False),
     ]
     bad = 0
@@ -486,6 +576,24 @@ def main(argv):
         return 2
 
     codecs = codec_table(rows)
+    if "--types" in flags:
+        for d in dtype_table(header, rows):
+            geo = d["geometry"]
+            width = d["bytes"] // d["elements"]
+            if d["bytes"] == width * d["elements"]:
+                shape = f"elementwise, {width} B per element"
+            elif geo:
+                shape = (f"{geo['bytes_per_block']} B per {geo['block']} elements"
+                         f"{' + ' + str(geo['header']) + ' B per tensor' if geo['header'] else ''}")
+            else:
+                shape = "no constant geometry"
+            kind, note, ggml = d["known"] or ("unknown", "code this tool has no reading for", "?")
+            print(f"dtype {d['dtype']:>3}  {d['tensors']:>5} tensors {d['bpw']:>7.3f} bpw  {kind}")
+            print(f"           {shape}")
+            print(f"           {note}")
+            print(f"           ggml: {ggml}")
+        return 0
+
     if "--json" in flags:
         print(json.dumps({"container": header, "codecs": {str(k): v for k, v in codecs.items()},
                           "tensors": rows}, indent=1))

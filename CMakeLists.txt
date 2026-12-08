@@ -380,9 +380,11 @@ add_test(NAME ciru_c1_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_c1
 # engineering: `HGN1` version 2 keeps 160-byte entries (name, dtype code, dims, offset, bytes) at the front of the
 # file, so the whole inventory is one small range request. `tools/hgn_inventory.py` reads that table and checks the
 # payload chain (64-byte alignment, and a file that ends within 63 bytes of the last payload -- published containers
-# leave 0, 32 or 60 bytes of zero padding there); its self-test builds containers in the measured shape and breaks the
-# magic, the version, the header end, the alignment, the final extent, a dim of 0 and a 0-byte payload, and hands the
-# reader a server that ignores `Range`, so it is red before a table that would have parsed is called good.
+# leave 0, 32 or 60 bytes of zero padding there). `--types` fits each dtype code's block geometry from the payload
+# sizes and refuses a code whose ratio varies with the row length. Its self-test builds containers in the measured
+# shape and breaks the magic, the version, the header end, the alignment, the final extent, a dim of 0 and a 0-byte
+# payload, hands the reader a server that ignores `Range`, and feeds the geometry fit a code that must not fit, so it
+# is red before a table that would have parsed is called good.
 add_test(NAME hgn_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn_inventory.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a

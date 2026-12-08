@@ -88,6 +88,9 @@ class H(BaseHTTPRequestHandler):
                 # engine#3997: a marker spelled out in the text is ONE id when specials are parsed and one
                 # id per character when they are not, which is what serve's guard compares. The ids are
                 # Qwen2/ChatML's (151644 <|im_start|>, 151645 <|im_end|>).
+                # the sentinel itself is escaped first, or a message carrying the literal bytes of an encoded
+                # marker would read as one with specials off too and the double would report "no difference"
+                content = content.replace("\x00", "\x01")
                 for marker, cid in (("<|im_start|>", 151644), ("<|im_end|>", 151645)):
                     content = content.replace(marker, "\x00%d\x00" % cid)
                 tokens = []

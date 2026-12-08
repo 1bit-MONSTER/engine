@@ -317,6 +317,51 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
     // report, so this refuses the request and says why instead of silently promoting the marker.
     static bool chat_content_has_control(int port, const json& body, std::string* why) {
         if (!body.contains("messages") || !body["messages"].is_array()) return false;
+        // Every string a message contributes to the rendered prompt, not just `content`: the templates push
+        // `reasoning_content` and a tool call's `name`/`arguments` in between the same markers, and an agent's
+        // untrusted text lands in `arguments` more often than in `content` (review of #4005). A mapping's keys
+        // and string values are what `args_name`/`args_value` render; numbers and booleans are not strings here.
+        std::vector<std::pair<std::string, std::string>> parts;  // (role, text)
+        const auto add = [&parts](const std::string& role, const std::string& text) {
+            if (!text.empty()) parts.emplace_back(role, text);
+        };
+        for (const auto& m : body["messages"]) {
+            if (!m.is_object()) continue;
+            const std::string role = m.contains("role") && m["role"].is_string() ? m["role"].get<std::string>() : "unknown";
+            const auto strings_in = [&add, &role](const json& v) {
+                if (v.is_string()) add(role, v.get<std::string>());
+                else if (v.is_array())
+                    for (const auto& part : v)
+                        if (part.is_object() && part.value("type", std::string()) == "text") add(role, part.value("text", std::string()));
+            };
+            if (m.contains("content")) strings_in(m["content"]);
+            if (m.contains("reasoning_content") && m["reasoning_content"].is_string())
+                add(role, m["reasoning_content"].get<std::string>());
+            if (m.contains("tool_calls") && m["tool_calls"].is_array()) {
+                for (const auto& tc : m["tool_calls"]) {
+                    if (!tc.is_object() || !tc.contains("function") || !tc["function"].is_object()) continue;
+                    const auto& fn = tc["function"];
+                    if (fn.contains("name") && fn["name"].is_string()) add(role, fn["name"].get<std::string>());
+                    if (!fn.contains("arguments")) continue;
+                    const auto& args = fn["arguments"];
+                    if (args.is_string()) add(role, args.get<std::string>());
+                    else if (args.is_object())
+                        for (const auto& [key, value] : args.items()) {
+                            add(role, key);
+                            if (value.is_string()) add(role, value.get<std::string>());
+                        }
+                }
+            }
+        }
+        if (parts.empty()) return false;
+        // One joined string for the common case: two /tokenize calls per request whatever its history, and a
+        // marker split across two parts cannot hide from the comparison the way per-part calls would let it.
+        // Only a request that disagrees pays for the per-part pass that names the message to blame.
+        std::string joined;
+        for (const auto& [role, text] : parts) {
+            joined += text;
+            joined += '\n';
+        }
         httplib::Client c("127.0.0.1", port);
         c.set_read_timeout(60);
         const auto ids_of = [&c](const std::string& text, bool specials, std::vector<int32_t>* out) {
@@ -330,29 +375,25 @@ public:    // provider: the program; elfs: passed as --elfs when not empty; slot
             }
             return true;
         };
-        for (const auto& m : body["messages"]) {
-            if (!m.is_object() || !m.contains("content")) continue;
-            std::vector<std::string> texts;
-            const auto& content = m["content"];
-            if (content.is_string()) texts.push_back(content.get<std::string>());
-            else if (content.is_array())
-                for (const auto& part : content)
-                    if (part.is_object() && part.value("type", std::string()) == "text") texts.push_back(part.value("text", std::string()));
-            for (const std::string& t : texts) {
-                if (t.empty()) continue;
-                std::vector<int32_t> plain, specials;
-                // a tokenizer that cannot answer leaves the request as it was: this guard must not be a
-                // new way for serve to fail a request it used to serve
-                if (!ids_of(t, false, &plain) || !ids_of(t, true, &specials)) return false;
-                if (plain == specials) continue;
-                const std::string role = m.contains("role") && m["role"].is_string() ? m["role"].get<std::string>() : "unknown";
-                *why = "the " + role + " message's content contains a control token (it does not tokenize as text), and a "
-                        "control token typed as text must not become one: split the marker, or escape it, so this message "
-                        "cannot end its own turn (engine#3997)";
-                return true;
-            }
+        std::vector<int32_t> plain, specials;
+        // a tokenizer that cannot answer leaves the request as it was: this guard must not be a new way for
+        // serve to fail a request it used to serve
+        if (!ids_of(joined, false, &plain) || !ids_of(joined, true, &specials)) return false;
+        if (plain == specials) return false;
+        for (const auto& [role, text] : parts) {
+            std::vector<int32_t> p1, s1;
+            if (!ids_of(text, false, &p1) || !ids_of(text, true, &s1)) continue;
+            if (p1 == s1) continue;
+            *why = "the " + role + " message has a control token in its text (content, reasoning_content or a tool call), "
+                   "and a control token typed as text must not become one: split the marker, or escape it, so this "
+                   "message cannot end its own turn (engine#3997)";
+            return true;
         }
-        return false;
+        // the joined string disagrees but no single part does: the tokenizer read a marker across the newline we
+        // inserted. Refuse anyway -- a request whose parts we cannot clear is not one we can vouch for.
+        *why = "a control token spans two parts of a message (content, reasoning_content or a tool call), and a control "
+               "token typed as text must not become one: split the marker, or escape it (engine#3997)";
+        return true;
     }
 
     // The whole handoff for one request. On success body carries id_slot 0 and cache_prompt true.

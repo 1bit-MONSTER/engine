@@ -341,6 +341,14 @@ cool() {
 # its conv (Qwen3.5/3.8, #315), GET_ROWS (the IQ quant ports), ROPE and the norms of the fused
 # qwen.attention path (#318, #319).
 OPS=${HW_GATE_OPS:-MUL_MAT,MUL_MAT_ID,FLASH_ATTN_EXT,GATED_DELTA_NET,SSM_CONV,GET_ROWS,ROPE,RMS_NORM,SOFT_MAX}
+# Ops that legitimately run no case on HRX0 today, one "<OP> on <backend>" per line (fork #587, engine#4053).
+# test-backend-ops used to count "a requested op ran no case" as a pass; with fork #587 it reports the op and exits 1,
+# so the row has to decide. These are the fusion-claimed ops: fused-context-claim.h needs v produced by a fused op
+# and the standalone cases feed it from a leaf, so GATED_DELTA_NET declines (as do LIGHTNING_INDEXER, TOP_K_MASK and
+# the DSV4_HC_* ops, which are not in OPS). Listing one here keeps the row green and *names it in the detail*;
+# every other op that runs no case fails the row, so a renamed op or a broken filter can never read as coverage.
+# Empty this (HW_GATE_OPS_DECLINED=) to make every skipped op fail.
+OPS_DECLINED_KNOWN=${HW_GATE_OPS_DECLINED-"GATED_DELTA_NET on HRX0"}
 # Cases KNOWN-ISSUES.md lists as intermittent: a failure of only these is re-run once.
 FLAKY_CASES=${HW_GATE_FLAKY:-"MUL_MAT(type_a=f32,type_b=f32,m=1,n=1,k=2048"}
 
@@ -893,11 +901,33 @@ if has ops; then
   sed -i 's/\x1b\[[0-9;]*m//g' "$log"   # test-backend-ops colours OK / FAIL
   fails=$(grep -E '^ +[A-Z_]+\(.*FAIL' "$log" | sed -E 's/^ +//; s/\): .*/)/' | sort -u)
   passed=$(grep -oE '[0-9]+/[0-9]+ tests passed' "$log" | tail -n 1)
+  # fork #587: an op the caller asked for that ran no case on the backend is now reported (and exits 1) instead of
+  # being counted in "backends passed". Parse the report here - it is the only place that distinguishes this from a
+  # clean run, and the entries are what decide PASS/FAIL below.
+  skipped=$(grep -E '^ +[A-Za-z0-9_]+ on [^:]+: ' "$log" | sed -E 's/^ +//; s/: .*$//' | sort -u)
   held=$LAST_HOLD
   if [ $rc = 0 ] && grep -q "Backend HRX0: OK" "$log"; then
     result ops PASS $(( $(date +%s) - t0 )) "${passed} ($OPS; step ${held}s)"
   elif [ $rc = 76 ]; then
     result ops FAIL $(( $(date +%s) - t0 )) "could not run: the memory pre-check refused it (rc 76)"
+  elif [ -n "$skipped" ]; then
+    # A requested op ran no case on at least one run of this row. Either the case selection voided it (filter,
+    # renamed op) or the backend declines it - neither used to be visible. An op named in OPS_DECLINED_KNOWN is a
+    # known gap (engine#4053) and stays a PASS that says so; anything else fails the row, because the gate must not
+    # claim coverage it did not get (the same rule as engine#2522's infra SKIPs).
+    unknown_skips=""
+    while IFS= read -r _sk; do
+      [ -n "$_sk" ] || continue
+      printf '%s\n' "$OPS_DECLINED_KNOWN" | grep -qxF "$_sk" || unknown_skips="$unknown_skips$_sk; "
+    done <<< "$skipped"
+    unset _sk
+    listed=$(printf '%s' "$skipped" | tr '\n' ';')
+    listed=$(printf '%s' "${listed%;}" | sed 's/;/; /g')
+    if [ -z "$unknown_skips" ]; then
+      result ops PASS $(( $(date +%s) - t0 )) "${passed:-no case count} ($OPS; ran no case as a known gap, engine#4053: $listed)"
+    else
+      result ops FAIL $(( $(date +%s) - t0 )) "${passed:-rc=$rc}: requested op(s) ran no case (fork #587): ${unknown_skips%; }"
+    fi
   elif [ -z "$fails" ] && grep -q "refusing to report a pass" "$log"; then
     # The pin's zero-cases guard (tests/test-backend-ops.cpp, fork engine#657): a run that executed no case
     # exits 1 and says "error: no test case ran (check -b/-o/-p and --test-file): refusing to report a

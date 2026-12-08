@@ -533,6 +533,32 @@ rows = [
     ("U2 menu actions", "1bit-console-menu --selftest > /tmp/menu-self.txt 2>&1; echo selftest-rc=$?; "
                      "grep -E '^(--- item|item [0-9] FAILED|api-key-shown|auth-mode|models-listed|install-guard-checked|desktop-available|shell-bash|logs-shown|power-noop)' "
                      "/tmp/menu-self.txt | tr '\\n' ' '", "selftest-rc=0"),
+    # #3868 part 1: item 4 (Models) is the half the cut cannot see. `models-plan-check.sh` proves the BUILDER honours
+    # a plan that already exists; nothing yet proved the appliance's own screen reads the list the image SHIPS
+    # (/usr/share/1bit/model-picker.tsv - no copy from the repo) and writes the choice back as `name<TAB>MB`. The
+    # bytes it writes must be the ones in that list (ceil to MB), and a selection that cannot fit must be refused
+    # with NO plan file: `pick_write` re-checks the fit itself, so a small ONEBIT_PICK_AVAIL_MB is the honest way to
+    # ask. The model is the list's own first row, not a name in this file - the registry moves and a hardcoded name
+    # would red the row for the wrong reason. `cut -f1`/`-f2` split on TAB by default, so the plan can be read
+    # without writing a TAB into this command line.
+    ("U2 menu picker", "p=/usr/share/1bit/model-picker.tsv; ls -l $p | awk '{print \"shipped-list-bytes=\" $5}'; "
+                     "r=$(grep -v '^#' $p | head -1); n=$(printf '%s' \"$r\" | cut -f2); b=$(printf '%s' \"$r\" | cut -f3); "
+                     "mb=$(( (b + 1048575) / 1048576 )); echo \"pick=$n bytes=$b expect-mb=$mb\"; "
+                     "rm -f /tmp/pick-plan.txt; "
+                     "ONEBIT_MODEL_PLAN=/tmp/pick-plan.txt ONEBIT_PICK_AVAIL_MB=$((mb + 1024)) ONEBIT_PICK_SELECT=\"$n\" "
+                     "ONEBIT_PICK_WRITE=1 1bit-console-menu --run 4 > /tmp/pick-out.txt 2>&1; ok=; "
+                     "g=$(grep -F -- \"$n|\" /tmp/pick-out.txt | head -1); printf '%s\\n' \"$g\"; "
+                     "case $g in \"$n|\"*) ok=${ok}a;; esac; "
+                     "sed -n 1,2p /tmp/pick-plan.txt 2>/dev/null; "
+                     "l=$(sed -n 2p /tmp/pick-plan.txt); "
+                     "[ \"$(printf '%s' \"$l\" | cut -f1)\" = \"$n\" ] && [ \"$(printf '%s' \"$l\" | cut -f2)\" = \"$mb\" ] "
+                     "&& grep -q '^#' /tmp/pick-plan.txt && ok=${ok}b; "
+                     "rm -f /tmp/pick-plan.txt; "
+                     "ONEBIT_MODEL_PLAN=/tmp/pick-plan.txt ONEBIT_PICK_AVAIL_MB=1 ONEBIT_PICK_SELECT=\"$n\" "
+                     "ONEBIT_PICK_WRITE=1 1bit-console-menu --run 4 > /tmp/pick-small.txt 2>&1; "
+                     "grep -q 'does not fit: short by' /tmp/pick-small.txt && [ ! -e /tmp/pick-plan.txt ] && ok=${ok}c; "
+                     "echo arms=$ok; [ \"$ok\" = abc ] && echo picker-listed-wrote-refused",
+                     "picker-listed-wrote-refused"),
     # Cycle 17 item 4: the menu's probes run with Lemonade's environment, and no line is cut in the middle of a
     # word (the c16 board showed "firmware prese"). Both are read off the shipped script and its own status
     # block, so an edit that drops either is a red row rather than a nicer-looking menu.

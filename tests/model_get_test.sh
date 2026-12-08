@@ -1,0 +1,207 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# engine#3868 part 2: a download is installed only when its bytes match the manifest. No model, no GPU, no real
+# network: a local python http server stands in for huggingface.co (ONEBIT_MODEL_BASE), and the fixture models are
+# a few bytes each. What is measured is the write discipline - the `.part` name while the transfer is in flight, the
+# rename on a match, the refusal (and the deleted .part) on a mismatch, and that a refusal never leaves a file where
+# the appliance would serve from.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+get="$here/../os/v3/puppy/embed/usr/local/bin/1bit-model-get"
+[ -f "$get" ] || { echo "model_get_test: FAIL: no $get"; exit 1; }
+command -v python3 > /dev/null || { echo "model_get_test: SKIP: no python3"; exit 0; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/1bit-model-get.XXXXXX") || exit 1
+srv=
+cleanup() { [ -n "$srv" ] && kill "$srv" 2> /dev/null; rm -rf "$work"; }
+trap cleanup EXIT
+fails=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+check() {   # what, got, want
+    if [ "$2" = "$3" ]; then ok "$1"; else bad "$1"; printf '       got:  %s\n       want: %s\n' "$2" "$3"; fi
+}
+has() { case $2 in *"$3"*) ok "$1" ;; *) bad "$1"; printf '       missing: %s\n' "$3" ;; esac; }
+nz() { if [ "$1" -ne 0 ]; then ok "$2"; else bad "$2"; fi; }
+
+# ── the served tree: two card repos (one whose model.json names its origins, one that does not), a checkpoint
+# repo, and a checkpoint repo whose file is NOT what the manifest pins (same name, one byte different - what a bad
+# mirror or a truncated upload hands you)
+serve=$work/serve
+mkdir -p "$serve/up/card/resolve/r1/program" "$serve/up/card2/resolve/r1/program" "$serve/up/ckpt/resolve/rc" \
+    "$serve/up/ckptbad/resolve/rc" "$serve/up/vision/resolve/rv" \
+    "$serve/up/esc1/resolve/r1" "$serve/up/esc2/resolve/r1"
+printf 'tok\n' > "$serve/up/card/resolve/r1/tokenizer.json"
+printf 'tok\n' > "$serve/up/card2/resolve/r1/tokenizer.json"
+printf 'program\n' > "$serve/up/card/resolve/r1/program/p.loom"
+printf 'program\n' > "$serve/up/card2/resolve/r1/program/p.loom"
+printf 'WEIGHTS-1234567890\n' > "$serve/up/ckpt/resolve/rc/w.gguf"
+printf 'WEIGHTS-1234567891\n' > "$serve/up/ckptbad/resolve/rc/w.gguf"   # one byte off
+printf 'vision\n' > "$serve/up/vision/resolve/rv/v.bin"
+python3 - "$work" "$serve" << 'PY'
+import hashlib, json, os, sys
+work, serve = sys.argv[1], sys.argv[2]
+sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+size = lambda p: os.path.getsize(p)
+variants = {"variants": {"v": {"services": {"s": {"parameters": {
+    "model": {"files": [{"path": "parameter/renamed.gguf", "origin": "@checkpoint/w.gguf"}]}}}}}}}
+# card A names its origins; card B (the nosource case) does not
+a = dict(variants, origins={"checkpoint": {"kind": "hf", "repository": "up/ckpt", "revision": "rc"},
+                            "vision": {"kind": "hf", "repository": "up/vision", "revision": "rv"}})
+def card(doc, path=None):
+    """`variants` with one file re-pointed at `path` - the shape a hostile or broken card uses to name a
+    destination (review of #4031: `../../escaped.gguf` and an absolute path both wrote where they asked)."""
+    if path is None:
+        return doc
+    return dict(doc, variants={"v": {"services": {"s": {"parameters": {"model": {"files": [
+        {"path": path, "origin": "@checkpoint/w.gguf"}]}}}}}})
+esc = {"checkpoint": {"kind": "hf", "repository": "up/ckpt", "revision": "rc"}}
+for repo, doc in (("up/card", a), ("up/card2", variants),
+                  ("up/esc1", card(dict(variants, origins=esc), "../../escaped.gguf")),
+                  ("up/esc2", card(dict(variants, origins=esc), os.path.join(work, "outside", "ABSOLUTE.gguf")))):
+    open(os.path.join(serve, repo, "resolve/r1/model.json"), "w").write(json.dumps(doc))
+# name -> (served path, repo, revision, path inside the repo)
+files = {   # served path (absolute), repo, revision, path inside the repo
+    "model.json": (os.path.join(serve, "up/card/resolve/r1/model.json"), "up/card", "r1", "model.json"),
+    "tokenizer.json": (os.path.join(serve, "up/card/resolve/r1/tokenizer.json"), "up/card", "r1", "tokenizer.json"),
+    "program/p.loom": (os.path.join(serve, "up/card/resolve/r1/program/p.loom"), "up/card", "r1", "program/p.loom"),
+    "@checkpoint/w.gguf": (os.path.join(serve, "up/ckpt/resolve/rc/w.gguf"), "up/ckpt", "rc", "w.gguf"),
+    "@vision/v.bin": (os.path.join(serve, "up/vision/resolve/rv/v.bin"), "up/vision", "rv", "v.bin"),
+}
+def entry(name, ckpt_repo="up/ckpt", card="up/card", keep=tuple(files), vision_repo="up/vision"):
+    out = []
+    for fname in keep:
+        served, repo, rev, path = files[fname]
+        if fname == "@checkpoint/w.gguf" and ckpt_repo != "up/ckpt":
+            repo = ckpt_repo
+            served = os.path.join(serve, ckpt_repo, "resolve", rev, path)
+        if card != "up/card" and not fname.startswith("@"):
+            repo, served = card, os.path.join(serve, card, "resolve", rev, path)
+        if fname == "@vision/v.bin":
+            repo = vision_repo
+        pinned = os.path.join(serve, "up/ckpt/resolve/rc/w.gguf") if fname == "@checkpoint/w.gguf" else served
+        out.append({"name": fname, "path": path, "repo": repo, "revision": rev,
+                    "sha256": sha(pinned), "size": size(pinned)})
+    return {"name": name, "revision": "r1", "bytes": sum(f["size"] for f in out), "files": out}
+allf = ("model.json", "tokenizer.json", "program/p.loom", "@checkpoint/w.gguf", "@vision/v.bin")
+models = {
+    "o/good": entry("good"),
+    "o/bad": entry("bad", ckpt_repo="up/ckptbad"),          # the mirror's bytes are not the pinned sha
+    "o/via-card": entry("via-card", vision_repo=None),      # @vision/ resolved from the card's origins
+    "o/nosource": entry("nosource", card="up/card2", vision_repo=None),  # nowhere to resolve it: no origins
+    # a repo that is not served at all: the transfer fails and the .part stays for a resume
+    "o/missing": {"name": "missing", "revision": "r1", "bytes": 19, "files": [
+        {"name": "@checkpoint/w.gguf", "path": "w.gguf", "repo": "up/nothere", "revision": "rc",
+         "sha256": sha(os.path.join(serve, "up/ckpt/resolve/rc/w.gguf")), "size": 19}]},
+    # a card that names a destination outside its own directory, relative and absolute
+    "o/esc-rel": entry("esc-rel", card="up/esc1", keep=("model.json", "@checkpoint/w.gguf")),
+    "o/esc-abs": entry("esc-abs", card="up/esc2", keep=("model.json", "@checkpoint/w.gguf")),
+    "loom-draft/x": entry("dup"),
+    "loom-fun/x": entry("dup"),
+}
+json.dump({"format": 1, "models": models}, open(os.path.join(work, "models.json"), "w"), indent=1)
+PY
+
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$serve" > "$work/server.log" 2>&1 &
+srv=$!
+i=0
+while [ $i -lt 50 ]; do
+    curl -fs -m 1 -o /dev/null "http://127.0.0.1:$port/up/card/resolve/r1/tokenizer.json" && break
+    i=$((i + 1)); sleep 0.1
+done
+[ $i -lt 50 ] || { echo "model_get_test: FAIL: the fixture server never answered"; exit 1; }
+
+run() {   # run <models.json> <models dir> <args...> -> sets rc, out
+    json=$1; md=$2; shift 2
+    out=$(ONEBIT_MODELS_JSON="$json" ONEBIT_MODELS_DIR="$md" ONEBIT_MODEL_BASE="http://127.0.0.1:$port" \
+        python3 "$get" "$@" 2>&1)
+    rc=$?
+}
+
+# ── 1. a good download installs, and the card's own rename is honoured
+md=$work/md-good
+run "$work/models.json" "$md" o/good
+check "a verified download exits 0" "$rc" 0
+[ -f "$md/good/tokenizer.json" ] && ok "a card file is installed" || bad "a card file is installed"
+[ -f "$md/good/parameter/renamed.gguf" ] && ok "the checkpoint is installed where the card links it" ||
+    bad "the checkpoint is installed where the card links it"
+[ -e "$md/good/parameter/w.gguf" ] && bad "not at the origin name instead" || ok "not at the origin name instead"
+[ -e "$md/good/parameter/renamed.gguf.part" ] && bad "no .part left behind" || ok "no .part left behind"
+has "it says the files were verified" "$out" "every file verified"
+
+# ── 2. a corrupted download is refused, named, and leaves nothing behind
+md=$work/md-bad
+run "$work/models.json" "$md" o/bad
+nz "$rc" "a corrupted download exits non-zero"
+has "it says REFUSED and names the file" "$out" "REFUSED @checkpoint/w.gguf"
+has "it prints the digest it got against the one it wanted" "$out" "sha256"
+[ -e "$md/bad/parameter/renamed.gguf" ] && bad "the corrupted file is NOT at the destination" ||
+    ok "the corrupted file is NOT at the destination"
+[ -e "$md/bad/parameter/renamed.gguf.part" ] && bad "the corrupted .part is deleted" ||
+    ok "the corrupted .part is deleted"
+
+# ── 3. a transfer failure keeps the .part, so the next run resumes instead of starting over
+md=$work/md-missing
+run "$work/models.json" "$md" o/missing
+nz "$rc" "a failed transfer exits non-zero"
+has "it says the transfer failed" "$out" "transfer failed"
+[ -e "$md/missing/parameter/renamed.gguf" ] && bad "nothing is installed from a failed transfer" ||
+    ok "nothing is installed from a failed transfer"
+
+# ── 4. an origin the card's own model.json supplies is used, not guessed
+md=$work/md-via-card
+run "$work/models.json" "$md" o/via-card
+check "a card-resolved origin installs" "$rc" 0
+[ -f "$md/via-card/parameter/v.bin" ] && ok "the card-resolved file is installed" ||
+    bad "the card-resolved file is installed"
+
+# ── 5. an origin neither the manifest nor the card can place is refused BY NAME, not silently skipped
+md=$work/md-nosource
+run "$work/models.json" "$md" o/nosource
+nz "$rc" "a model with an unplaceable origin fails"
+has "it names the file it cannot place" "$out" "NO SOURCE @vision/v.bin"
+[ -e "$md/nosource/parameter/v.bin" ] && bad "nothing is installed under a guessed path" ||
+    ok "nothing is installed under a guessed path"
+
+# ── 6. a name two orgs carry: refused, both ids named (the picker's plan is written by name)
+md=$work/md-dup
+run "$work/models.json" "$md" dup
+nz "$rc" "an ambiguous name is refused"
+has "it names the first id" "$out" "loom-draft/x"
+has "it names the second id" "$out" "loom-fun/x"
+run "$work/models.json" "$md" loom-fun/x
+check "the id itself still works" "$rc" 0
+
+# ── 7. a card cannot write outside the model's own directory (review of #4031: both of these wrote, rc 0)
+md=$work/md-esc-rel
+run "$work/models.json" "$md" o/esc-rel
+check "a card that climbs out of its directory exits 4" "$rc" 4
+has "it says the path leaves the model directory" "$out" "leaves"
+[ -e "$md/escaped.gguf" ] && bad "nothing is written one directory up" || ok "nothing is written one directory up"
+md=$work/md-esc-abs
+run "$work/models.json" "$md" o/esc-abs
+check "a card that names an absolute path exits 4" "$rc" 4
+[ -e "$work/outside/ABSOLUTE.gguf" ] && bad "nothing is written to an absolute path" ||
+    ok "nothing is written to an absolute path"
+
+# ── 8. a model this release does not carry
+run "$work/models.json" "$work/md-none" nope
+has "an unknown model is refused" "$out" "not in this release's manifest"
+
+echo
+if [ "$fails" -eq 0 ]; then echo "model_get_test: PASS"; else echo "model_get_test: $fails FAILED"; fi
+[ "$fails" -eq 0 ] || exit 1

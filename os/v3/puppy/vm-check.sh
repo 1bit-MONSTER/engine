@@ -100,6 +100,51 @@ done
 # shellcheck disable=SC2054  # qemu arguments carry commas inside a single word
 net=(-netdev user,id=n0,hostfwd=tcp:127.0.0.1:"$hostport"-:13305,hostfwd=tcp:127.0.0.1:"$sshport"-:22
      -device virtio-net-pci,netdev=n0)
+# engine#3868 part 2: a row that has to run code this tree ships but the image does not yet carry. The guest reaches
+# this host at 10.0.2.2 (qemu's user network), so the row fetches the tree's own downloader over http and checks its
+# sha256 against the value pinned below - the row then proves WHICH bytes it ran, not just that some bytes ran - and
+# a fixture manifest + fixture "Hugging Face" tree, one file of which is corrupt, come the same way. No image
+# rebuild: what is measured is the downloader's write discipline (part -> verify -> rename, refuse on mismatch).
+getbin=$dir/embed/usr/local/bin/1bit-model-get
+fixtureport=21905
+i=0
+while [ $i -lt 60 ]; do
+    ss -lnt 2> /dev/null | grep -q ":$fixtureport " || break
+    fixtureport=$((fixtureport + 2))
+    i=$((i + 1))
+done
+vmserve=$work/vm-serve
+rm -rf "$vmserve"
+mkdir -p "$vmserve/serve/up/card/resolve/r1" "$vmserve/serve/up/ckpt/resolve/rc" "$vmserve/serve/up/bad/resolve/rc"
+cp "$getbin" "$vmserve/1bit-model-get"
+python3 - "$vmserve" <<'PY'
+import hashlib, json, os, sys, shutil
+root = sys.argv[1]
+serve = os.path.join(root, "serve")
+sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+card = {"schema_version": 1, "origins": {"checkpoint": {"kind": "hf", "repository": "up/ckpt", "revision": "rc"}},
+        "variants": {"v": {"services": {"s": {"parameters": {
+            "model": {"files": [{"path": "parameter/renamed.gguf", "origin": "@checkpoint/w.gguf"}]}}}}}}}
+open(os.path.join(serve, "up/card/resolve/r1/model.json"), "w").write(json.dumps(card))
+open(os.path.join(serve, "up/card/resolve/r1/tokenizer.json"), "w").write("tok\n")
+open(os.path.join(serve, "up/ckpt/resolve/rc/w.gguf"), "w").write("WEIGHTS-1234567890\n")
+open(os.path.join(serve, "up/bad/resolve/rc/w.gguf"), "w").write("WEIGHTS-1234567891\n")   # one byte off
+ck = os.path.join(serve, "up/ckpt/resolve/rc/w.gguf")
+files = [{"name": "model.json", "path": "model.json", "repo": "up/card", "revision": "r1",
+          "sha256": sha(os.path.join(serve, "up/card/resolve/r1/model.json")),
+          "size": os.path.getsize(os.path.join(serve, "up/card/resolve/r1/model.json"))},
+         {"name": "tokenizer.json", "path": "tokenizer.json", "repo": "up/card", "revision": "r1",
+          "sha256": sha(os.path.join(serve, "up/card/resolve/r1/tokenizer.json")), "size": 4}]
+pin = {"name": "@checkpoint/w.gguf", "path": "w.gguf", "repo": "up/ckpt", "revision": "rc",
+       "sha256": sha(ck), "size": os.path.getsize(ck)}
+models = {"o/good": {"name": "good", "revision": "r1", "bytes": 1, "files": files + [pin]},
+          "o/bad": {"name": "bad", "revision": "r1", "bytes": 1,
+                    "files": files + [dict(pin, repo="up/bad")]}}
+json.dump({"format": 1, "models": models}, open(os.path.join(root, "models.json"), "w"))
+PY
+python3 -m http.server "$fixtureport" --bind 127.0.0.1 --directory "$vmserve" > "$work/vm-serve.log" 2>&1 &
+servepid=$!
+getsha=$(sha256sum "$getbin" | cut -d' ' -f1)
 case $iso in
 *.img)
     # Cycle 17 (pi-release, 3 Nov 10:4x): the artifact that gets handed off must NOT be the file this harness
@@ -140,6 +185,9 @@ esac
 # $iso would find nothing and leave the VM holding its image and its forwarded ports until its own timeout.
 qemuimg=${bootimg:-$iso}
 vmqemu() { for p in $(pgrep -f "qemu-system-x86_64 -m.*$qemuimg" 2> /dev/null); do kill "$p" 2> /dev/null; done; }
+# The fixture CDN the `U2 model get` row fetches from is this harness's, so it stops with the VM instead of holding
+# its port for the next run (measured: the first boot called this with no definition and left the server up).
+vmserve_stop() { [ -n "${servepid:-}" ] && kill "$servepid" 2> /dev/null; servepid=; }
 # A host-side row (U3 lan, U7 ssh) measures a FORWARD, and a forward exists only while qemu does. The cycle-18 run
 # had both of them fail "connection refused" while every in-guest row passed: the rows run after the row driver, the
 # qemu budget (${secs}s) had expired, and the table read that as an image defect. Ask whether the VM is still there
@@ -151,6 +199,10 @@ vm_gone() { echo "the VM was no longer running when this row ran (qemu budget ${
     "${net[@]}" -serial unix:"$work/ser",server,nowait ) > "$work/qemu.out" 2>&1 &
 
 VMCHECK_DIR=$(cd "$(dirname "$0")" && pwd) export VMCHECK_DIR
+# What the `U2 model get` row fetches, and what it must find: the fixture's port and the digest of the script it
+# runs. Exported BEFORE the rows driver, or the row is built with an empty port and pins 0 - measured on the first
+# boot, which ran `p=0; s=0` and whose curl went to port 0.
+export VMCHECK_FIXTURE="$fixtureport" VMCHECK_GETSHA="$getsha"
 ARTIFACT=$iso python3 - "$work" "$iso" > "$work/rows.txt" 2>&1 <<'PY'
 import socket, sys, time, os, re, subprocess, shutil
 # The row verdict lives in vm_check_verdict.py so this driver and `--verdict-selftest` cannot disagree about what a skip
@@ -559,6 +611,32 @@ rows = [
                      "grep -q 'does not fit: short by' /tmp/pick-small.txt && [ ! -e /tmp/pick-plan.txt ] && ok=${ok}c; "
                      "echo arms=$ok; [ \"$ok\" = abc ] && echo picker-listed-wrote-refused",
                      "picker-listed-wrote-refused"),
+    # #3868 part 2: what the picker's plan is fetched WITH. The image does not ship 1bit-model-get yet (that is a
+    # release cut, not this row), so the guest pulls the tree's own copy over 10.0.2.2 and the row prints the digest
+    # it ran - `script=<sha>` plus arm `a` are the proof of WHICH bytes ran, so a changed script reds the row instead
+    # of quietly testing something else. It then fetches twice off a fixture manifest served the same way: the good
+    # card must install, and at the path the CARD links it to (`parameter/renamed.gguf`) rather than the origin's
+    # name; the corrupted one must be refused by name, exit non-zero, and leave neither a destination file nor a
+    # `.part`. A refusal that leaves either behind fails arm `d` - that is the whole point of the write.
+    ("U2 model get", "p=" + os.environ.get("VMCHECK_FIXTURE", "0") + "; s=" + os.environ.get("VMCHECK_GETSHA", "0")
+                     + "; f=http://10.0.2.2:$p; ok=; "
+                     "for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -m 5 $f/1bit-model-get -o /tmp/mg 2>/dev/null "
+                     "&& break; sleep 1; done; "
+                     "g=$(sha256sum /tmp/mg 2>/dev/null | cut -d' ' -f1); echo \"script=$g\"; "
+                     "[ \"$g\" = \"$s\" ] && ok=${ok}a; "
+                     "curl -fsS -m 5 $f/models.json -o /tmp/mg.json && ok=${ok}b; "
+                     "rm -rf /tmp/mg-md; "
+                     "ONEBIT_MODELS_JSON=/tmp/mg.json ONEBIT_MODELS_DIR=/tmp/mg-md ONEBIT_MODEL_BASE=$f/serve "
+                     "python3 /tmp/mg o/good > /tmp/mg-good.txt 2>&1 "
+                     "&& [ -f /tmp/mg-md/good/tokenizer.json ] && [ -f /tmp/mg-md/good/parameter/renamed.gguf ] "
+                     "&& [ ! -e /tmp/mg-md/good/parameter/w.gguf ] && ok=${ok}c; "
+                     "ONEBIT_MODELS_JSON=/tmp/mg.json ONEBIT_MODELS_DIR=/tmp/mg-md ONEBIT_MODEL_BASE=$f/serve "
+                     "python3 /tmp/mg o/bad > /tmp/mg-bad.txt 2>&1; rb=$?; "
+                     "grep -q \"REFUSED @checkpoint/w.gguf\" /tmp/mg-bad.txt && [ $rb -ne 0 ] "
+                     "&& [ ! -e /tmp/mg-md/bad/parameter/renamed.gguf ] "
+                     "&& [ ! -e /tmp/mg-md/bad/parameter/renamed.gguf.part ] && ok=${ok}d; "
+                     "m=model-get-verified; echo arms=$ok; [ \"$ok\" = abcd ] && echo \"$m-refused\"",
+                     "model-get-verified-refused"),
     # Cycle 17 item 4: the menu's probes run with Lemonade's environment, and no line is cut in the middle of a
     # word (the c16 board showed "firmware prese"). Both are read off the shipped script and its own status
     # block, so an edit that drops either is a red row rather than a nicer-looking menu.
@@ -1098,6 +1176,7 @@ else
     echo "SKIP U7 ssh        set SSHKEY=<private key> whose public half is in the image"
 fi
 vmqemu
+vmserve_stop
 echo "SKIP U4 board      HRX chat on the 8060S, the NPU through Lemonade, amdgpu/amdxdna binding: board rows"
 echo "SKIP U6 board      an installer writing a firmware entry for a SECOND disk, and booting from it: needs the disk"
 # OS updater U7 part 2: the signed in-system update end to end (install -> refusals -> --latest -> reboot -> rollback ->

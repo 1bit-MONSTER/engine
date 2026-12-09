@@ -105,17 +105,35 @@ keep_failed_log() {   # <source log> <model name>
 
 if [ "${1:-}" = --keep-failed-log ]; then keep_failed_log "$2" "$3"; exit 0; fi   # internal: tests/hw_gate_kept_log_test.sh; before the GPU queue, so it takes no ticket
 
-# engine#4094: a compute failure in the run's own log is a failure, whatever the tools' exit codes say. llama-cli
+# engine#4094: a failed decode in the run's own log is a failure, whatever the tools' exit codes say. llama-cli
 # returned 0 after a prefill graph whose kernels ALL failed to prepare ("failed to prepare command N kind=Kernel",
 # "ggml_backend_sched_graph_compute_async failed with error -1", "Compute error.", "[ Prompt: 0.0 t/s | Generation:
 # 0.0 t/s ]"), so a gate that reads only rc and the timing columns records a run that produced no token as a pass.
+#
+# The predicate matches the FAILURE, not one spelling of it. The decode loop emits a single line through one SRV_ERR
+# for every failed decode (tools/server/server-context.cpp, `SRV_ERR("%s off = %d, n_batch = %d, ret = %d\n", ...)`),
+# and only `ret < -2` renders as "Compute error." -- the same line reads "Out of memory: ..." for ret == -2 (the #1618
+# allocation case), "Invalid input batch." for -1, and "Context size has been exceeded." for ret == 1 with n_batch == 1.
+# Matching the sentence would therefore catch a quarter of the failures it sits on, so the line's own shape
+# (`off = N, n_batch = N, ret = N`) is matched instead -- but with `ret` required to be NEGATIVE, because that shape is
+# printed twice. The terminal path above is one; the other is a RECOVERED batch at :4940,
+#     SRV_WRN("failed to find free space in the KV cache, retrying with smaller batch size, off = %d, n_batch = %d, ret = %d")
+# where the server halves n_batch and the request completes with every token. Every terminal decode is ret < 0 (the loop
+# throws for each of them) and the single terminal ret == 1 case has its own sentence, matched below, so requiring
+# `ret = -N` keeps every real failure and drops the recoverable one. A retry warning reddening a row over a run that
+# succeeded is the same harm the trailing period in "Compute error." exists to prevent, one line further down the file.
+# For the same reason the prepare line is not pinned to `kind=Kernel` -- the emitter is outside this tree, and a failed
+# copy or barrier command is the same failure.
+#
+# "Compute error." is kept as its own alternative for the path where the message travels without that suffix (the
+# client-facing JSON error), and there the trailing period is load-bearing: without it a log line that merely mentions
+# the phrase ("no Compute error was seen") would fail a healthy run.
+#
 # Prints the offending line (with its line number) and returns 0 when one is present, so `if line=$(...)` reads
-# naturally; returns 1 on a clean or absent log. The period in "Compute error." is load-bearing: the emitter writes
-# the sentence with one, and without it a log line that merely mentions the phrase ("no Compute error was seen")
-# would fail a healthy run.
+# naturally; returns 1 on a clean or absent log.
 fatal_line_in_log() {   # <log>
   [ -f "$1" ] || return 1
-  grep -m1 -nE 'failed to prepare command [0-9]+ kind=Kernel|ggml_backend_sched_graph_compute_async failed|failed to compute graph|Compute error\.' "$1" 2>/dev/null
+  grep -m1 -nE 'failed to prepare command [0-9]+ kind=[A-Za-z]+|ggml_backend_sched_graph_compute_async failed|failed to compute graph|off = [0-9]+, n_batch = [0-9]+, ret = -[0-9]+|Context size has been exceeded\.|Compute error\.' "$1" 2>/dev/null
 }
 
 if [ "${1:-}" = --scan-log ]; then   # internal: tests/hw_gate_fatal_log_test.sh; before the GPU queue, takes no ticket

@@ -41,7 +41,8 @@ lacks() {
 }
 
 # The list the picker writes at build time, with the three shapes that matter: a card that passed the gate, an
-# untested community card, and an entry whose publisher states no licence at all. Every id is `org/name` and its name
+# untested community card, and an entry whose publisher states no licence at all. The last two are untested on
+# purpose: the default set must stay exactly what it was, so a row added for a provenance arm cannot drift it. Every id is `org/name` and its name
 # is only the last part, which is the point of engine#3868 part 2: the plan holds the id, never the file name.
 cat > "$work/list.tsv" <<'TSV'
 # id	name	bytes	licence	link	gate
@@ -49,6 +50,8 @@ cat > "$work/list.tsv" <<'TSV'
 loom-fun/b-small-loom	b-small-loom	1073741824	card mit	-	untested
 1bit-MONSTER/c-nolic-loom	c-nolic-loom	52428800	not stated by the publisher	https://example.invalid/c-nolic	gate-pass
 loom-fun/d-room-loom	d-room-loom	734003200	card mit	-	untested
+loom-fun/c-other-loom	c-other-loom	1048576	card mit	-	untested
+loom-fun/e-blank-loom	e-blank-loom	1048576	card mit	-	untested
 TSV
 mkdir -p "$work/models"
 
@@ -76,10 +79,13 @@ has "the Models screen still reports what it listed" "$out" "models-listed"
 # origin, and how it got here. A bucket on the stick that the record does not name is UNRECORDED - the image may have
 # carried it, or it went on before the record existed, and the record cannot tell those apart, so the row must not claim
 # `shipped`. One the image shipped says so; one a fetch put here was fetched.
-mkdir -p "$work/models/a-big-loom" "$work/models/b-small-loom" "$work/models/d-room-loom"
+mkdir -p "$work/models/a-big-loom" "$work/models/b-small-loom" "$work/models/c-other-loom" \
+    "$work/models/d-room-loom" "$work/models/e-blank-loom"
 cat > "$work/record-stub" <<'STUB'
 #!/bin/sh
 printf 'b-small-loom\thub loom-fun/b-small-loom@r1\tfetched\n'
+printf 'c-other-loom\trelease@r9\tfetched\n'
+printf 'e-blank-loom\t\tfetched\n'
 printf 'd-room-loom\trelease\tshipped\n'
 STUB
 chmod +x "$work/record-stub"
@@ -90,8 +96,21 @@ case $out in
     *) bad "and the row says so"; printf '       got: %s\n' "$(printf '%s\n' "$out" | grep a-big-loom)" ;;
 esac
 case $out in
-    *"b-small-loom"*"(fetched)"*) ok "a bucket the record names reads as fetched" ;;
-    *) bad "a bucket the record names reads as fetched"; printf '       got: %s\n' "$(printf '%s\n' "$out" | grep b-small-loom)" ;;
+    *"b-small-loom"*"(fetched hub loom-fun/b-small-loom@r1)"*) ok "a bucket the record names reads as fetched, from where" ;;
+    *) bad "a bucket the record names reads as fetched, from where"; printf '       got: %s\n' "$(printf '%s\n' "$out" | grep b-small-loom)" ;;
+esac
+# A fetch of the release's own files has the release for an origin: the row says that, not "hub ..." - the phrase is the
+# record's, so the picker cannot disagree with `1bit-model-get --record` about where a model came from.
+case $out in
+    *"c-other-loom"*"(fetched release@r9)"*) ok "a fetch of the release's own bytes reads as fetched from the release" ;;
+    *) bad "a fetch of the release's own bytes reads as fetched from the release"; printf '       got: %s\n' \
+        "$(printf '%s\n' "$out" | grep c-other-loom)" ;;
+esac
+# An origin the record left empty does not become "fetched from nothing", and it is not filled in from the disk either.
+case $out in
+    *"e-blank-loom"*"(fetched)"*) ok "an entry with no origin still reads as fetched" ;;
+    *) bad "an entry with no origin still reads as fetched"; printf '       got: %s\n' \
+        "$(printf '%s\n' "$out" | grep e-blank-loom)" ;;
 esac
 case $out in
     *"d-room-loom"*"(shipped)"*) ok "a model the record says the image shipped reads as shipped" ;;

@@ -921,6 +921,12 @@ add_python_test(fault_burst_capture_self ${CMAKE_SOURCE_DIR}/tools/diag/fault_bu
 # flagged 10 of those on a clean tree), so a separator counts only inside an unterminated conflict block.
 add_python_test(conflict_marker ${CMAKE_SOURCE_DIR}/tools/ci/conflict_marker_check.py --check --root ${CMAKE_SOURCE_DIR})
 add_python_test(conflict_marker_self ${CMAKE_SOURCE_DIR}/tools/ci/conflict_marker_check.py --self-test)
+# engine#4057 review: the `ops` row in scripts/hw-gate.sh decides PASS/FAIL from a test-backend-ops log, and its
+# branch ORDER is the contract -- the known-gap branch returned PASS without looking at the failing case in the same
+# log, a window that opens the moment the pin passes fork 946fd513ca. This drives the shipped function with synthetic
+# logs (clean, known-gap skip, failing case + known-gap skip, zero cases ran, unknown skip).
+add_python_test(hw_gate_ops_row ${CMAKE_SOURCE_DIR}/tools/ci/hw_gate_ops_row_check.py --check)
+add_python_test(hw_gate_ops_row_self ${CMAKE_SOURCE_DIR}/tools/ci/hw_gate_ops_row_check.py --selftest)
 # engine#2478: the map side, so the "stale translation" question can be asked of a capture instead of argued about.
 # An unfiltered 795 s capture with 252,704 map/unmap events showed four of eight faults on an IOVA that was never
 # mapped and never unmapped anywhere in the window -- absent and never re-created, not stale.

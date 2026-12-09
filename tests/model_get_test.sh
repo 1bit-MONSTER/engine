@@ -216,6 +216,60 @@ has "and the repository its checkpoint came from" "$(cat "$md/models.json")" '"r
 has "and the revision" "$(cat "$md/models.json")" '"revision": "rc"'
 check "the record is the only new thing in the models dir" "$(ls "$md" | grep -vc '^good$')" 1
 
+# ── 1c. installs that run at once all reach the record: it is one file, read-modified-written by every install on the
+# stick, so without a lock two of them each add their model and the second write drops the first's (review of #4062,
+# finding 2). Four distinct buckets, five rounds over: a lost entry in any round is a failure.
+race() {   # race <models dir> <ident...>: install each ident at the same time, quietly
+    pids=
+    for i in "$@"; do
+        ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
+        ONEBIT_MODELS_DIR="$1" ONEBIT_MODEL_BASE="http://127.0.0.1:$port" \
+        ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+        python3 "$get" "$i" > "$work/race-$(echo "$i" | tr / -).log" 2>&1 &
+        pids="$pids $!"
+    done
+    wait $pids                     # `wait` bare would also wait for the fixture server
+}
+short=0
+for round in 1 2 3 4 5; do
+    rmd=$work/md-race-$round
+    race "$rmd" o/good o/via-card loom-fun/x x/clash
+    n=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["models"]))' "$rmd/models.json" \
+        2> /dev/null || echo 0)
+    [ "$n" = 4 ] || short=$((short + 1))
+done
+check "four installs at once all reach the record, in each of five rounds" "$short" 0
+
+# and an install waits for that lock rather than writing through it: the lock is held here for three seconds, and the
+# install started under it is still running one second in, and has written no record until it is let go
+rmd=$work/md-held
+mkdir -p "$rmd"
+flag=$work/lock-held
+python3 - "$rmd" "$flag" << 'HOLD' &
+import fcntl, os, sys, time
+held = os.open(sys.argv[1], os.O_RDONLY)
+fcntl.flock(held, fcntl.LOCK_EX)
+with open(sys.argv[2], "w") as fh:
+    fh.write("held\n")
+time.sleep(3)
+HOLD
+holder=$!
+for _ in $(seq 40); do [ -e "$flag" ] && break; sleep 0.05; done
+check "the models dir lock is held" "$([ -e "$flag" ] && echo yes || echo no)" yes
+ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
+ONEBIT_MODELS_DIR="$rmd" ONEBIT_MODEL_BASE="http://127.0.0.1:$port" \
+ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+python3 "$get" o/good > "$work/held-install.log" 2>&1 &
+under=$!
+sleep 1
+check "an install under the held lock is still waiting" "$(kill -0 "$under" 2> /dev/null && echo waiting || echo done)" waiting
+check "and it has written no record yet" "$([ -e "$rmd/models.json" ] && echo written || echo none)" none
+wait "$under"
+wait "$holder"
+check "it records once the lock is let go" \
+    "$(python3 -c 'import json, sys; print(sorted(json.load(open(sys.argv[1]))["models"]))' "$rmd/models.json" \
+        2> /dev/null)" "['good']"
+
 # ── 2. a corrupted download is refused, named, and leaves nothing behind
 md=$work/md-bad
 run "$work/models.json" "$md" o/bad
@@ -372,12 +426,14 @@ cp -a "$work/md-good/models.json" "$mdv/models.json"      # arm 2 moved $md on: 
 python3 - "$mdv/models.json" << 'STRIP'
 import json, sys
 p = sys.argv[1]
-doc = json.load(open(p))
+with open(p) as fh:
+    doc = json.load(fh)
 for files in doc["models"].values():
     for f in files:
         f.pop("repo", None)
         f.pop("revision", None)
-json.dump(doc, open(p, "w"))
+with open(p, "w") as fh:
+    json.dump(doc, fh)
 STRIP
 runv "$work/models.json" "$mdv"
 check "a record with no repository or revision still verifies" "$rc" 0

@@ -111,9 +111,11 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   state is never printed as unknown, because nobody reading it can act on "unknown". It cannot be signed: an appliance
   holds no release seed, so the machine that extends the record cannot vouch for it, and this is the question in
   "Open questions" below. It therefore never changes a state — trust still
-  comes from the signed manifest alone — and an unreadable record is ignored, not obeyed. A stick built by
-  `mkimage.sh` has no record (it does not fetch), so it reads as shipped, which is also "we do not know"; and
-  `1bit models` does not read the record yet.
+  comes from the signed manifest alone — and an unreadable record is ignored, not obeyed. It is one file that every
+  install on the stick shares, so `1bit-model-get` holds `<models>`'s own lock across the read-modify-write and puts the
+  new copy in place with a rename: two installs at once cannot drop each other's entry, and a power cut cannot leave
+  half a record. A stick built by `mkimage.sh` has no record (it does not fetch), so it reads as shipped, which is also
+  "we do not know"; and `1bit models` does not read the record yet.
 - **A repository named by the user** — `1bit-model-get <owner>/<name>[@rev]`, the third source, and the only one whose
   bytes nothing of ours signs. What it does now: the release manifest is consulted *first*, so an id the signed
   manifest carries can never be redirected to a repository; otherwise the revision is resolved to a commit

@@ -118,11 +118,26 @@ printf '# held\n%s\n' "$mirror" > "$holdf"
 expect "the mirror is the held commit and AMD's pin is on a rewritten line: held" "$(hold "$mirror" "$pin")" "held"
 expect "the mirror has moved away from the held commit: the file is stale" "$(hold "$ours" "$pin")" "stale"
 expect "AMD's pin contains the held commit again: the hold is not needed" "$(hold "$mirror" "$desc")" "unneeded"
+
 expect "the pin IS the held commit: not needed either" "$(hold "$mirror" "$mirror")" "unneeded"
 printf 'not-a-sha\n%s extra words\n' "$mirror" > "$holdf"
 expect "the commit line may carry a trailing note; a line that is not a commit is ignored" "$(hold "$mirror" "$pin")" "held"
 printf '%s\n' "${mirror:0:12}" > "$holdf"
-expect "a short hash is not a hold: forty hex digits or nothing" "$(hold "$mirror" "$pin")" "none"
+set +e
+out=$(hold "$mirror" "$pin" 2>&1); rc=$?
+set -e
+expect "a short hash is not a silent no-hold: it is an error (engine#4067)" "$rc" "1"
+case "$out" in
+  *"no line starts with a 40-character hex sha"*) ok "the error says the file names something unreadable" ;;
+  *) fail "the error says the file names something unreadable"; printf '     got:    %s\n' "$out" ;;
+esac
+printf '# held\n%s\n' "$mirror" > "$holdf"
+expect "a full hash is read again after the malformed one" "$(hold "$mirror" "$pin")" "held"
+printf 'not-a-sha\n\n# note\n' > "$holdf"
+set +e
+out=$(hold "$mirror" "$pin" 2>&1); rc=$?
+set -e
+expect "prose with no sha anywhere is an error too" "$rc" "1"
 
 # The file shipped in the tree: whatever it names must be one full commit hash or nothing, and what it means for a
 # run is decided by the same function as above (a hold on a commit the mirror has left is stale, and so on).

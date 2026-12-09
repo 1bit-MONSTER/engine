@@ -182,6 +182,13 @@ pinned file is `missing` with the file named; a bucket the manifest does not nam
 catalogue's other entries are not listed; a stray file inside a verified bucket is `stray`, named, and exits 1; a pinned
 file the manifest states no digest for is `unverified`, not `changed`; an unsigned manifest exits 4 before any file is
 hashed.
+`model_picker_test` covers the picker's own commands, including the fetch (engine#3868 acceptance 4): with no network
+path it names the models it cannot fetch — `needs network: <id> <id> - nothing was fetched` — and leaves the plan
+byte-identical, so the repair is to plug the cable in and run the same item again rather than to re-choose; the same
+plan with a wire hands the tool one argument per model, in plan order, and a file the tool refuses keeps the tool's own
+reason on the screen. The picker asks the tool for the per-stick record before it ever thinks about fetching, so the
+offline arm asserts the arguments the tool was given rather than that the tool was never run — the arm as first written
+said "never runs the tool" and failed on a correct build.
 `release_sign_test` covers the domain from the CLI, both directions. The `U2 model get` row (`os/v3/puppy/vm-check.sh`)
 serves a signed fixture, the tree's verifier and that fixture's public key to the guest, so the VM arm `f` proves the
 refusal on a booted image.

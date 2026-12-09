@@ -99,7 +99,10 @@ so it also works on its own with any OpenAI client.
 > **Head order.** The tool writes halogen's order, which is HF order. llama.cpp's converter lays the 48
 > linear-attention value heads out as `16v + k` where HF uses `3k + v`, so a file built by that converter is
 > permuted relative to this one; `linear_attn_head_order()` in `tools/hgn_to_gguf.py` returns the map and its
-> inverse. Measured against unsloth's BF16 GGUF block by block: `out_proj` columns and `in_proj_z` rows match
+> inverse. The map is measured, not assumed: `--head-order-check=GGUF_URL [--layer=N|all]` reads the
+> reference tensor out of the GGUF by range request, cuts both sides into 128-wide blocks and correlates every
+> block against every block per axis, and on the real container all 36 `linear_attn` layers hold it
+> (`qkv@32 z@0 out_proj@0 a@0 b@0`, 48/48, best corr 0.9954-0.9966). Measured against unsloth's BF16 GGUF block by block: `out_proj` columns and `in_proj_z` rows match
 > under the permutation at corr 0.993-0.997 -- the 4-bit source's own error -- and at about 0.00 without it,
 > `in_proj_qkv` is the same for its last 48 of 80 blocks (q and k are 16 heads each and are untouched, v is the
 > 48 that move), and the 48-long side tensors agree too (`in_proj_a`/`in_proj_b` at 0.996 under the inverse,

@@ -82,10 +82,12 @@ so it also works on its own with any OpenAI client.
 > turned into values -- q4c, q8g64, q6g64, i4r and ht -- is
 > un-rotated out of its basis and written as `GGML_TYPE_Q8_0`, because 8-bit blocks sit far below a 4-bit
 > source's own error and are half the size of bf16, so the block quantisation adds no error the source did not
-> already have. Payloads are fetched by range request and written as they are decoded -- a 128-row band at a time for the
-> rotated codes, sixteen bands to a range read, because a read costs one round trip whatever its length
-> (a 327 KB band of a 5120-wide tensor and sixteen of them differ by 0.75 s against 0.9 s, and a dense
-> 17408x5120 matrix is 136 bands) -- so a 66.7 GB container converts with no copy of itself on disk and a few
+> already have. Payloads are fetched by range request and written as they are decoded -- a band of whole rows,
+> which is a payload of its own for every code whose scales sit inside the row, sixteen bands to a range read
+> for the rotated codes because a read costs one round trip whatever its length (a 327 KB band of a 5120-wide
+> tensor and sixteen of them differ by 0.75 s against 0.9 s, and a dense 17408x5120 matrix is 136 bands), and
+> two slices a band for q4c, whose codebook is one 64-byte prefix at byte 0 and whose scales follow the whole
+> code plane -- so a 66.7 GB container converts with no copy of itself on disk and a few
 > hundred MB resident. `--resume` finishes a file a killed run left behind: the head is written before the
 > first payload, so it still says where every tensor goes, and a 136 GB conversion killed at 133 GB (this
 > host's oomd kills a scope when swap runs out) continues instead of re-reading 66 GB. The head also records the

@@ -291,10 +291,9 @@ REFUSALS = {
 }
 
 
-# Codes whose payload keeps one prefix for the whole tensor and puts each row's scales after the whole code
-# plane: q4c's codebook is at byte 0 and its f16 scales follow every row's codes, so a band of rows is not a
-# payload of its own and the tensor is decoded whole (357 MB for the largest one, `embed_tokens`).
-WHOLE_ONLY = frozenset({5})
+# q4c keeps one prefix for the whole tensor -- a 64-byte codebook at byte 0 -- and puts each row's f16 scales
+# after the whole code plane, so a band of rows is two slices rather than one payload and `q4c_chunks` reads it
+# as two: `embed_tokens` alone is 1.27 G elements, and decoded whole it asks for 5.1 GB of f32.
 
 BAND_BYTES = 64 << 20                       # a band of whole rows; more and a 51 GB row is read whole
 TRAILER_BYTES = 4                           # fp8g's payload ends with 4 bytes after the values
@@ -313,7 +312,10 @@ def band_chunks(source, row, use_range=False, band=BAND_BYTES):
     band is 256 MB either way), so banding shortens the peak only where the row itself is the problem.
     """
     nrows, k = _rows_k(row["dims"])
-    if row["bytes"] <= band or row["dtype"] in WHOLE_ONLY:
+    if row["dtype"] == 5:
+        yield from q4c_chunks(source, row, use_range=use_range, band=band)
+        return
+    if row["bytes"] <= band:
         yield decode_values(row, _region(source, row["offset"], row["bytes"], use_range))
         return
     # A row's bytes are the difference two rows make, not `row["bytes"] // nrows`: fp8g's payload carries a
@@ -403,6 +405,41 @@ def _q4c(rows, k, payload):
     d = np.frombuffer(payload, "<f2", count=rows * stride // 2, offset=at)
     d = d.reshape(rows, stride // 2)[:, :k // 32]
     return cb[q] * np.repeat(d.astype(np.float32), 32, axis=1)
+
+
+def q4c_chunks(source, row, use_range=False, band=BAND_BYTES):
+    """A q4c tensor's values, a band of rows at a time.
+
+    q4c keeps one 64-byte codebook at byte 0, then every row's codes (k/2 bytes a row, that plane padded to
+    64), then every row's f16 scales (one per 32 elements, padded to 16 bytes a row): the two planes are far
+    apart, so a band reads a slice of each instead of one payload.  `embed_tokens` is 1.27 G elements -- 5.1 GB
+    of f32 read whole, 42 MB a band -- and the whole read is what had the 27B conversion oom-killed at a 12 GB
+    cap.
+    """
+    np = _numpy()
+    nrows, k = _rows_k(row["dims"])
+    if row["bytes"] <= band:
+        yield decode_values(row, _region(source, row["offset"], row["bytes"], use_range))
+        return
+    cb = np.frombuffer(_region(source, row["offset"], 64, use_range), "<f4", count=16)
+    codes_at = row["offset"] + 64
+    scales_at = codes_at + _pad(nrows * k // 2, 64)
+    code_row = k // 2
+    scale_row = _pad(k // 16, 16)                      # one f16 per 32 elements, padded to 16 bytes
+    if scales_at + nrows * scale_row > row["offset"] + row["bytes"]:
+        raise H.BadContainer(f"{row['name']}: {row['bytes']} bytes does not hold {nrows} rows of "
+                             f"{code_row} codes and {scale_row} scale bytes")
+    per = max(1, band // (4 * k))                      # a band is counted in decoded bytes, not payload
+    for first in range(0, nrows, per):
+        count = min(per, nrows - first)
+        codes = np.frombuffer(_region(source, codes_at + first * code_row, count * code_row, use_range),
+                              np.uint8, count * code_row).reshape(count, code_row)
+        scales = np.frombuffer(_region(source, scales_at + first * scale_row, count * scale_row, use_range),
+                               "<f2", count * scale_row // 2).reshape(count, scale_row // 2)[:, :k // 32]
+        q = np.empty((count, k), np.uint8)
+        q[:, 0::2] = codes & 0x0F
+        q[:, 1::2] = codes >> 4
+        yield cb[q] * np.repeat(scales.astype(np.float32), 32, axis=1)
 
 
 def _q8g64(rows, k, payload):
@@ -2110,31 +2147,27 @@ def self_test():
         assert np.isfinite(values).all()
         assert reads[2:] == [(1 << 20, 2 * per_band)], reads      # su, sv, then one read for both bands
 
-    def a_q4c_tensor_is_read_whole_even_with_a_small_band():
-        """q4c keeps one codebook at byte 0 and puts every row's scales after the whole code plane, so a band
-        of whole rows is not a payload of its own: a band smaller than the tensor has to fall back to the
-        whole read rather than slice a payload the decoder cannot read.  (`embed_tokens` is the one tensor
-        this reaches in the real container: 357 MB, decoded whole.)"""
+    def a_q4c_tensor_reads_the_same_in_bands():
+        """q4c's codebook sits at byte 0 and its scales after the whole code plane, so a band is two slices and
+        the values must be the ones the whole read gives (`embed_tokens` in the real container is 1.27 G
+        elements: 5.1 GB of f32 whole, and the whole read is what a 12 GB cap kills)."""
+        np = _numpy()
         code, dims = 5, (200, 256)                  # q4c: 64 B codebook, 25,600 B codes, 3,200 B scales
         path = synth([("embed_tokens.weight", code, dims, payload_bytes(code, dims), 0, 2)])
         _, rows = _container(path, False)
         row = rows[0]
-        np = _numpy()
-        nbytes = row["bytes"]
-        assert nbytes == 28_864, nbytes
         rng = np.random.default_rng(17)
         payload = b"".join([np.linspace(-1.0, 1.0, 16, dtype="<f4").tobytes(),
                             rng.integers(0, 256, 25_600, dtype=np.uint8).tobytes(),
                             np.linspace(0.25, 0.75, 1_600, dtype="<f2").tobytes()])
-        assert len(payload) == nbytes, (len(payload), nbytes)
+        assert len(payload) == row["bytes"], (len(payload), row["bytes"])
         with open(path, "r+b") as f:
             f.seek(row["offset"])
             f.write(payload)
-        whole = decode_values(row, _region(path, row["offset"], nbytes))
-        banded = list(band_chunks(path, row, band=1024))     # far smaller than the payload
-        assert len(banded) == 1, len(banded)
-        assert banded[0].tobytes() == whole.tobytes()
-        assert np.isfinite(whole).all(), "the test's own payload holds a non-finite value"
+        whole = decode_values(row, _region(path, row["offset"], row["bytes"]))
+        banded = np.concatenate(list(q4c_chunks(path, row, band=1024)))   # far smaller than the payload
+        assert banded.shape == whole.shape, (banded.shape, whole.shape)
+        assert banded.tobytes() == whole.tobytes(), "a band of q4c rows is not the rows the whole read gives"
 
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
@@ -2184,8 +2217,8 @@ def self_test():
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",
               a_one_dimensional_row_is_written_as_f32, False),
              ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False),
-             ("a q4c tensor is read whole even when the band is smaller",
-              a_q4c_tensor_is_read_whole_even_with_a_small_band, False),
+             ("a q4c tensor read in bands is the tensor read whole",
+              a_q4c_tensor_reads_the_same_in_bands, False),
              ("ht bands are fetched a group at a time, and land in their own rows",
               ht_bands_are_fetched_in_groups, False)]
     for why, fn, want_raise in cases:

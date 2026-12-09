@@ -1,5 +1,5 @@
 # id	name	bytes	licence	link	gate
-# 578 entries from registry/loom-community.json (tools/model_picker_tsv.py)
+# 579 entries from registry/loom-community.json (tools/model_picker_tsv.py)
 1bit-MONSTER/Flint-v1.1-GGUF-loom	Flint-v1.1-GGUF-loom	25110958381	card mit / weights apache-2.0	https://huggingface.co/unsloth/flint-v1.1-GGUF/blob/3a53d35c54c9cc25c24d535df4d262e10ab04b33/README.md	untested
 1bit-MONSTER/gemma-3-4b-it-loom	gemma-3-4b-it-loom	2505831301	card mit / weights gemma	https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/blob/d0976223747697cb51e056d85c532013931fe52e/README.md	untested
 1bit-MONSTER/Inkling-2-Mini-loom	Inkling-2-Mini-loom	18044282231	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/blob/8078d149286eec7193795413b9e0643da6d11fa1/README.md	untested
@@ -36,6 +36,7 @@
 1bit-MONSTER/Qwen3.8-27B-GGUF-loom	Qwen3.8-27B-GGUF-loom	17669240824	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/blob/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/README.md	untested
 1bit-MONSTER/qwen3.8-27b-loom-retired	qwen3.8-27b-loom-retired	17669240824	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/blob/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/README.md	untested
 1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom	Qwen4-35B-A3B-UD-Q4_K_XL-loom	39161801813	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c/README.md	gate-pass
+donicrosby/Qwen4-35B-A3B-Uncensored-loom	Qwen4-35B-A3B-Uncensored-loom	38209484440	card mit / weights apache-2.0	https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF/blob/81a0b3d826fcfb27cdc3a04ee91df94218a451d7/README.md	untested
 janantos/translategemma-12b-it-loom	translategemma-12b-it-loom	8171025010	card mit / weights gemma	https://huggingface.co/mradermacher/translategemma-12b-it-GGUF/blob/41d7c8aa650b26791225ad9d0597e674e680da96/README.md	untested
 jcoleman42/gpt-oss-120b-MXFP4-loom	gpt-oss-120b-MXFP4-loom	63400627387	card apache-2.0 / weights apache-2.0	https://huggingface.co/ggml-org/gpt-oss-120b-GGUF/blob/f59990363fbbb67f01bce03e5e7bf0929e3e320b/README.md	untested
 johnlockejrr/Blackfrost-AI-Inkling-2-Mini-Derisked-loom	Blackfrost-AI-Inkling-2-Mini-Derisked-loom	18145892407	card apache-2.0 / weights apache-2.0	https://huggingface.co/johnlockejrr/Blackfrost-AI-Inkling-2-Mini-Derisked-GGUF/blob/57bd1319b6fe50b738c0e40c134ed80934979e1b/README.md	untested
@@ -541,7 +542,7 @@ loom-fun/lmstudio-community-Ornith-1.0-35B-loom	lmstudio-community-Ornith-1.0-35
 loom-fun/nvidia-NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-loom	nvidia-NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-loom	7922779763	card mit / weights other:openmdw-1.1	https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/blob/1db54d5b12533ff1bcaa8e42cf4c667988a1f1be/README.md	untested
 loom-fun/openbmb-MiniCPM-V-4.7-1B-F16-loom	openbmb-MiniCPM-V-4.7-1B-F16-loom	3583629845	card mit / weights apache-2.0	https://huggingface.co/openbmb/MiniCPM-V-4.7-1B-gguf/blob/e81247fa2eac0d99e43aeac55da199221959af15/README.md	untested
 loom-fun/Qwen-Qwen4-35B-A3B-loom	Qwen-Qwen4-35B-A3B-loom	40216290360	card mit / weights apache-2.0	https://huggingface.co/loom-fun/Qwen4-35B-A3B-GGUF/blob/900d704785a9c33062361bf7d773655f99d30fe6/README.md	untested
-loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom	Qwen4-35B-A3B-UD-Q4_K_XL-loom	39161801813	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/400b9113d44de8dfb8541a690aebbeaf8f597d3b/README.md	untested
+loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom	Qwen4-35B-A3B-UD-Q4_K_XL-loom	39581980597	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/400b9113d44de8dfb8541a690aebbeaf8f597d3b/README.md	untested
 loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom	Qwen4-35B-A3B-UD-Q6_K_XL-loom	55130948696	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/85a51187d937d87d799be9a10fa30732ee31432c/README.md	untested
 loom-fun/rippertnt-HyperCLOVAX-SEED-Text-Instruct-1.5B-loom	rippertnt-HyperCLOVAX-SEED-Text-Instruct-1.5B-loom	1138028900	card mit / weights other:hyperclovax-seed	https://huggingface.co/rippertnt/HyperCLOVAX-SEED-Text-Instruct-1.5B-Q4_K_M-GGUF/blob/3d2edd543d75372922aabd4ae538e6d181634b5d/README.md	untested
 loom-fun/thinkingmachines-TML-d24-varloop-research-loom	thinkingmachines-TML-d24-varloop-research-loom	18283812919	card apache-2.0 / weights apache-2.0	https://huggingface.co/loom-fun/TML-d24-varloop-research-GGUF/blob/19e211fdf00e0fe3099ab42a5ea879883cd6dc64/README.md	untested

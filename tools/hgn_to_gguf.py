@@ -100,6 +100,7 @@ head-only copy of the container answers it too.
 """
 import hashlib
 import json
+import math
 import os
 import pathlib
 import struct
@@ -231,6 +232,44 @@ REFUSALS = {
         "B/element) and its GGUF repack uses the row-planar Q8_0 layout (1.0625 B/element), which converts; "
         "a payload that is neither is a third arrangement",
 }
+
+
+BAND_BYTES = 64 << 20                       # a band of whole rows; more and a 51 GB row is read whole
+
+
+def band_chunks(source, row, use_range=False, band=BAND_BYTES):
+    """A decoded row's values, a band of whole rows at a time.
+
+    Every row of a code is padded the same way, so a band of whole rows is a payload in its own right and
+    `decode_values` reads it with the same layout arithmetic.  This exists because the PLE tensor
+    (`layers.1.ple.ngram_embedding.weight`, fp8g, 51,200,245,760 bytes) is one row group 51 GB wide: read
+    whole it asks a 45 GB machine for 204 GB of f32, where a 64 MB band asks for 256 MB.
+    """
+    nrows, k = _rows_k(row["dims"])
+    if row["bytes"] <= band:
+        yield decode_values(row, _region(source, row["offset"], row["bytes"], use_range))
+        return
+    # A row's bytes are the difference two rows make, not `row["bytes"] // nrows`: fp8g's payload carries a
+    # 4-byte trailer after the values (51,200,245,760 + 4 for the PLE tensor), so only the per-row part divides.
+    per_row = (payload_bytes(row["dtype"], [2, k]) - payload_bytes(row["dtype"], [1, k])
+               if nrows > 1 else row["bytes"])
+    if row["bytes"] < per_row * nrows or row["bytes"] - per_row * nrows >= 64:
+        raise H.BadContainer(f"{row['name']}: {row['bytes']} bytes is not {nrows} rows of {per_row} plus a "
+                             f"trailer, so a band of rows is not a payload")
+    # A band also has to be a whole number of ggml 32-element blocks, or quantise_q8_0 pads each band's tail and
+    # the tensor gains blocks the whole read never had (160-element PLE rows divide; a 16-element row does not).
+    step = 1 if k % 32 == 0 else 32 // math.gcd(k, 32)
+    per = max(step, (band // per_row) // step * step)
+    for first in range(0, nrows, per):
+        count = min(per, nrows - first)
+        dims = [count, 1, k]
+        nbytes = payload_bytes(row["dtype"], dims)     # a band carries the trailer only if it is the last
+        if first * per_row + nbytes > row["bytes"]:
+            nbytes = row["bytes"] - first * per_row
+            if nbytes < count * per_row:
+                raise H.BadContainer(f"{row['name']}: rows {first}..{first + count} run past the payload")
+        raw = _region(source, row["offset"] + first * per_row, nbytes, use_range)
+        yield decode_values(dict(row, dims=dims, bytes=nbytes), raw)
 
 
 def payload_bytes(code, dims):
@@ -911,8 +950,11 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
             for values in ht_chunks(src, row, by_name, use_range=use_src):
                 out.write(quantise_q8_0(values))
             return
-        raw = _region(src, row["offset"], row["bytes"], use_range=use_src)
-        out.write(quantise_q8_0(decode_values(row, raw)) if row["dtype"] in DECODES else raw)
+        if row["dtype"] in DECODES:
+            for values in band_chunks(src, row, use_range=use_src):
+                out.write(quantise_q8_0(values))
+            return
+        out.write(_region(src, row["offset"], row["bytes"], use_range=use_src))
 
     start, at = 0, 0
     if arch == "qwen4exp":
@@ -1011,13 +1053,12 @@ def verify(source, use_range=False):
         row = group[0]
         if not is_planar(row):
             _check_width(row)
-        before = _region(source, row["offset"], row["bytes"], use_range=use_range)
         if is_planar(row):
-            want = q8_blocks(before, row["dims"])
+            want = q8_blocks(_region(source, row["offset"], row["bytes"], use_range=use_range), row["dims"])
         elif code in DECODES:
-            want = quantise_q8_0(decode_values(row, before))
+            want = b"".join(quantise_q8_0(values) for values in band_chunks(source, row, use_range))
         else:
-            want = before
+            want = _region(source, row["offset"], row["bytes"], use_range=use_range)
         with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
             path = f.name
         try:
@@ -1882,6 +1923,22 @@ def self_test():
                                                       ("blk.0.attn_gate.weight", (64, 32), GGML_TYPE_F16)], infos
         assert len(data) - data_at == 48 * 4 + 32 * 64 * 2, len(data) - data_at
 
+    def a_decoded_row_reads_the_same_in_bands():
+        """The PLE tensor is one 51 GB row group; read whole it asks for 204 GB of f32, so it is decoded in
+        bands, and a band has to be the payload the whole read would have been, byte for byte."""
+        code, dims = 10, (2, 4, 16)                 # fp8g: one row per 16 bytes, so band=1 splits into rows
+        path = synth([("layers.1.ple.ngram_embedding.weight", code, dims, payload_bytes(code, dims), 0)])
+        _, rows = _container(path, False)
+        row = rows[0]
+        rng = _numpy().random.default_rng(13)
+        with open(path, "r+b") as f:               # the synthetic container is zero-filled; E4M3 0x00 is +0
+            f.seek(row["offset"])
+            f.write(rng.integers(0, 256, row["bytes"], dtype=_numpy().uint8).tobytes())
+        whole = quantise_q8_0(decode_values(row, _region(path, row["offset"], row["bytes"])))
+        banded = b"".join(quantise_q8_0(values) for values in band_chunks(path, row, band=1))
+        assert banded == whole, (len(banded), len(whole))
+        assert len(banded) == q8_0_size(dims[0] * dims[1] * dims[2])
+
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
              ("a row-planar Q8 tensor is the same bytes in ggml block order", planar_q8_reinterleaves_into_ggml_q8_blocks, False),
@@ -1926,7 +1983,8 @@ def self_test():
              ("an inventory of a split reference is the table to match",
               an_inventory_of_a_split_reference_is_the_table_to_match, False),
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",
-              a_one_dimensional_row_is_written_as_f32, False)]
+              a_one_dimensional_row_is_written_as_f32, False),
+             ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:

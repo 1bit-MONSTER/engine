@@ -1569,7 +1569,27 @@
    "recipe": "gufo",
    "status": "supported"
   },
+  "Qwen4-35B-A3B-Halogen": {
+   "arch": "",
+   "recipe": "halogen",
+   "status": "non-text"
+  },
   "Qwen4-35B-A3B-Loom": {
+   "arch": "qwen4exp",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": {
+   "arch": "qwen4exp",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-UD-Q6_K_XL-Loom": {
+   "arch": "qwen4exp",
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": {
    "arch": "qwen4exp",
    "recipe": "loom",
    "status": "supported"
@@ -1890,5 +1910,5 @@
    "status": "supported"
   }
  },
- "pin": "139a56e8b5f9abdefec9e576c02e41bf5bac58bc"
+ "pin": "0ee29534bdf7897cede0e90289b7594268fa02bb"
 }

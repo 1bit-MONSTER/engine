@@ -916,7 +916,11 @@ def _block_count(rows):
     """How many transformer blocks the container itself carries: a reference may ship a draft head as block N."""
     blocks = [int(r["name"].split(".")[1]) for r in rows
               if r["name"].startswith("layers.") and r["name"].split(".")[1].isdigit()]
-    return 1 + max(blocks) if blocks else 0
+    if not blocks:
+        raise ValueError("the container carries no layers.<N> rows, so it has no blocks to count: "
+                         "this is not a transformer checkpoint, and writing block_count 0 would only "
+                         "move the complaint to the loader")
+    return 1 + max(blocks)
 
 
 def qwen4exp_kv(source, blocks=None):
@@ -2234,6 +2238,13 @@ def self_test():
         mine = dict((key, value) for key, _, value in qwen4exp_kv(path, blocks=64))
         assert mine["foo.block_count"] == 64, mine
         assert "foo.nextn_predict_layers" not in mine, mine
+        for no_blocks in ([], [{"name": "per_layer_token_embd.weight"}]):
+            try:
+                _block_count(no_blocks)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"a container with no layers.<N> rows should be named, not counted: {no_blocks}")
 
     def a_q4c_tensor_reads_the_same_in_bands():
         """q4c's codebook sits at byte 0 and its scales after the whole code plane, so a band is two slices and

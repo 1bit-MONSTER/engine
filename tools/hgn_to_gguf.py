@@ -820,6 +820,11 @@ def is_centred_norm(name):
     `blk.N.attn_k_norm` and `output_norm` all fit `ref == 1.0 + 1.0 * container` with zero residual, while the
     gated delta-net norm fits `ref == 0.0 + 1.0 * container`.  The first conversion wrote them as stored, so the
     model emitted one token forever (0/128 same-top-1); written as `1 + w` the same file scores 124/128.
+
+    The two `pre_fc_norm_*` names are the exception to that evidence: the 27B container ships no draft head, so
+    nothing here measures them. They are shifted because they are the same Qwen3NextRMSNorm class as the five
+    fitted rows; upstream's name rule (`conversion/qwen.py:429`, "ends in norm.weight") would leave them as
+    stored. If a draft head ever fits `ref == 0.0 + 1.0 * container` instead, drop them from the tuple below.
     """
     if name.endswith(("linear_attn.norm.weight", "ssm_norm.weight")):
         return False

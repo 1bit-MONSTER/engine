@@ -367,6 +367,24 @@ check "an unreadable record does not fail the verify" "$rc" 0
 has "and the signed manifest still decides" "$out" "good: 5 of 5 file(s) match"
 has "and it says there is no record rather than guessing" "$out" "no per-stick record is here"
 cp -a "$work/md-good/models.json" "$mdv/models.json"      # arm 2 moved $md on: take the record from the install arm
+# a record entry with neither a repository nor a revision is the release's own, not an unknown: the release catalogue put
+# the file there and there was nothing to fetch, so `recorded: release` is the answer, not "no origin recorded"
+python3 - "$mdv/models.json" << 'STRIP'
+import json, sys
+p = sys.argv[1]
+doc = json.load(open(p))
+for files in doc["models"].values():
+    for f in files:
+        f.pop("repo", None)
+        f.pop("revision", None)
+json.dump(doc, open(p, "w"))
+STRIP
+runv "$work/models.json" "$mdv"
+check "a record with no repository or revision still verifies" "$rc" 0
+has "and it says the release put these bytes here" "$out" "recorded: release"
+case $out in *"no origin recorded"*) bad "it never calls the origin unknown" ;;
+    *) ok "it never calls the origin unknown" ;; esac
+cp -a "$work/md-good/models.json" "$mdv/models.json"
 # the bytes are not the release's: `changed`, the file named, exit 1
 # same length as the pinned file, so the digest is what decides and not the size
 printf 'WEIGHTS-9999999999\n' > "$mdv/good/parameter/renamed.gguf"

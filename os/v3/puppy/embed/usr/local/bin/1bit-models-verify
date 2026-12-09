@@ -69,14 +69,17 @@ def record(root):
 
 
 def origin(files):
-    """Where the record says these bytes came from, in one phrase: a repository and revision, or the release alone."""
+    """Where the record says these bytes came from, in one phrase: the repository and revision a fetch was told to use
+    (`hub`), or the release alone. A file with neither a repository nor a revision is not an unknown: the release's own
+    catalogue is what put it here, and the record has nothing more to say because there was nothing more to fetch
+    (review of #4062, finding 1)."""
     repos = sorted({f"{f['repo']}@{str(f['revision'])[:12]}" for f in files if f.get("repo") and f.get("revision")})
     revs = sorted({str(f["revision"])[:12] for f in files if not f.get("repo") and f.get("revision")})
     if repos:
         return "hub " + ", ".join(repos)
     if revs:
         return "release@" + ", ".join(revs)
-    return "no origin recorded"
+    return "release"
 
 
 GET = os.environ.get("ONEBIT_MODEL_GET", os.path.join(os.path.dirname(os.path.realpath(__file__)),

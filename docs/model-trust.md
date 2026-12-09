@@ -106,8 +106,11 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   `<models>/models.json` — for every model it installs, the files it landed with their sha256, size, repository and
   revision — and `1bit-models-verify` adds `; recorded: hub <repo>@<rev>` to a `verified` or `not from the release`
   line when it finds one, which is the only way to tell a model the image shipped from one fetched onto the stick
-  afterwards. It cannot be signed: an appliance holds no release seed, so the machine that extends the record cannot
-  vouch for it, and this is the question in "Open questions" below. It therefore never changes a state — trust still
+  afterwards. A recorded file with neither a repository nor a revision is `; recorded: release`: not a missing origin
+  but the release's own catalogue, which put the file there without anything to fetch; an origin the record cannot
+  state is never printed as unknown, because nobody reading it can act on "unknown". It cannot be signed: an appliance
+  holds no release seed, so the machine that extends the record cannot vouch for it, and this is the question in
+  "Open questions" below. It therefore never changes a state — trust still
   comes from the signed manifest alone — and an unreadable record is ignored, not obeyed. A stick built by
   `mkimage.sh` has no record (it does not fetch), so it reads as shipped, which is also "we do not know"; and
   `1bit models` does not read the record yet.

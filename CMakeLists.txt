@@ -1293,6 +1293,11 @@ add_test(NAME hw_gate_mem COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_mem_tes
 # engine#2500/#2513: a failing row's kept server log gets a name unique per failure (CI's $OUT basename is constant, so
 # the first version overwrote the previous run's evidence), and a failed copy names nothing. No GPU, no ticket.
 add_test(NAME hw_gate_kept_log COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_kept_log_test.sh ${CMAKE_SOURCE_DIR})
+
+# engine#4094: the gate must not pass a run whose log shows a compute failure, whatever the tools' exit codes said
+# (llama-cli exited 0 after every kernel in the graph failed to prepare, and 0 tokens were produced). --scan-log drives
+# the rule on synthetic logs: no device, no model, no ticket.
+add_test(NAME hw_gate_fatal_log COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_fatal_log_test.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME hw_gate_phase_rows COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_phase_rows_test.sh ${CMAKE_SOURCE_DIR})
 # engine#3030: an NPU-only phase set must not claim the GPU token. The gate claims ~/GPU-TOKEN for the whole run, which is
 # right when a GPU phase is named and wrong when only `npu`/`npuserve` are: measured 2026-11-20, `--phases npuserve` waited

@@ -105,6 +105,25 @@ keep_failed_log() {   # <source log> <model name>
 
 if [ "${1:-}" = --keep-failed-log ]; then keep_failed_log "$2" "$3"; exit 0; fi   # internal: tests/hw_gate_kept_log_test.sh; before the GPU queue, so it takes no ticket
 
+# engine#4094: a compute failure in the run's own log is a failure, whatever the tools' exit codes say. llama-cli
+# returned 0 after a prefill graph whose kernels ALL failed to prepare ("failed to prepare command N kind=Kernel",
+# "ggml_backend_sched_graph_compute_async failed with error -1", "Compute error.", "[ Prompt: 0.0 t/s | Generation:
+# 0.0 t/s ]"), so a gate that reads only rc and the timing columns records a run that produced no token as a pass.
+# Prints the offending line (with its line number) and returns 0 when one is present, so `if line=$(...)` reads
+# naturally; returns 1 on a clean or absent log. The period in "Compute error." is load-bearing: the emitter writes
+# the sentence with one, and without it a log line that merely mentions the phrase ("no Compute error was seen")
+# would fail a healthy run.
+fatal_line_in_log() {   # <log>
+  [ -f "$1" ] || return 1
+  grep -m1 -nE 'failed to prepare command [0-9]+ kind=Kernel|ggml_backend_sched_graph_compute_async failed|failed to compute graph|Compute error\.' "$1" 2>/dev/null
+}
+
+if [ "${1:-}" = --scan-log ]; then   # internal: tests/hw_gate_fatal_log_test.sh; before the GPU queue, takes no ticket
+  if line=$(fatal_line_in_log "$2"); then echo "$line"; exit 1; fi
+  exit 0
+fi
+
+
 # Fair GPU queue (the protocol is written down in ~/amd-oss/GPU-TOKEN.md on the box): when the gpu-hold helper
 # is installed, the whole gate runs inside one claim on ~/GPU-TOKEN instead of racing for it with a noclobber
 # open. Claims are served in arrival order, a killed run cannot leave the token behind, the die temperature
@@ -1104,6 +1123,15 @@ if has kat || has needle || has kld || has placement; then
         # "could not run", the engine#2522 rule: a SKIP row plus infra=1, never a FAIL row for a clone depth.
         [ $vrc = 2 ] && { st=SKIP; infra=1; }
         result "kld $name" $st - "$verdict"
+      fi
+    fi
+    if [ $dokat = 1 ] || [ $needle = 1 ] || [ $doplace = 1 ]; then
+      # engine#4094: this row is decided by the run's own log, not by the tools' exit codes. A graph that failed to
+      # prepare every kernel produced 0 tokens and still exited 0, so a reader of rc alone saw a clean run.
+      if line=$(fatal_line_in_log "$OUT/server-$name.log"); then
+        result "log $name" FAIL - "compute failure in the server log: $(printf '%s' "$line" | cut -c1-200)"
+      else
+        result "log $name" PASS - "no compute failure in the server log"
       fi
     fi
   done <<< "$MODEL_TABLE"

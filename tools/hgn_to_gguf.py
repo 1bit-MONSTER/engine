@@ -235,6 +235,7 @@ REFUSALS = {
 
 
 BAND_BYTES = 64 << 20                       # a band of whole rows; more and a 51 GB row is read whole
+TRAILER_BYTES = 4                           # fp8g's payload ends with 4 bytes after the values
 
 
 def band_chunks(source, row, use_range=False, band=BAND_BYTES):
@@ -244,6 +245,10 @@ def band_chunks(source, row, use_range=False, band=BAND_BYTES):
     `decode_values` reads it with the same layout arithmetic.  This exists because the PLE tensor
     (`layers.1.ple.ngram_embedding.weight`, fp8g, 51,200,245,760 bytes) is one row group 51 GB wide: read
     whole it asks a 45 GB machine for 204 GB of f32, where a 64 MB band asks for 256 MB.
+
+    It is not a general memory saving, and the win does not scale down: for a row that already fits, peak RSS
+    is the same with and without it (measured at 3.8 GB on an 80 Mi-element row, because the f32 dequant of the
+    band is 256 MB either way), so banding shortens the peak only where the row itself is the problem.
     """
     nrows, k = _rows_k(row["dims"])
     if row["bytes"] <= band:
@@ -253,9 +258,10 @@ def band_chunks(source, row, use_range=False, band=BAND_BYTES):
     # 4-byte trailer after the values (51,200,245,760 + 4 for the PLE tensor), so only the per-row part divides.
     per_row = (payload_bytes(row["dtype"], [2, k]) - payload_bytes(row["dtype"], [1, k])
                if nrows > 1 else row["bytes"])
-    if row["bytes"] < per_row * nrows or row["bytes"] - per_row * nrows >= 64:
-        raise H.BadContainer(f"{row['name']}: {row['bytes']} bytes is not {nrows} rows of {per_row} plus a "
-                             f"trailer, so a band of rows is not a payload")
+    slack = row["bytes"] - per_row * nrows
+    if row["bytes"] < per_row * nrows or slack not in (0, TRAILER_BYTES):
+        raise H.BadContainer(f"{row['name']}: {row['bytes']} bytes is not {nrows} rows of {per_row} alone or "
+                             f"with a {TRAILER_BYTES}-byte trailer, so a band of rows is not a payload")
     # A band also has to be a whole number of ggml 32-element blocks, or quantise_q8_0 pads each band's tail and
     # the tensor gains blocks the whole read never had (160-element PLE rows divide; a 16-element row does not).
     step = 1 if k % 32 == 0 else 32 // math.gcd(k, 32)
@@ -1926,18 +1932,21 @@ def self_test():
     def a_decoded_row_reads_the_same_in_bands():
         """The PLE tensor is one 51 GB row group; read whole it asks for 204 GB of f32, so it is decoded in
         bands, and a band has to be the payload the whole read would have been, byte for byte."""
-        code, dims = 10, (2, 4, 16)                 # fp8g: one row per 16 bytes, so band=1 splits into rows
-        path = synth([("layers.1.ple.ngram_embedding.weight", code, dims, payload_bytes(code, dims), 0)])
-        _, rows = _container(path, False)
-        row = rows[0]
+        code = 10                                   # fp8g: one byte per element plus a 4-byte trailer
         rng = _numpy().random.default_rng(13)
-        with open(path, "r+b") as f:               # the synthetic container is zero-filled; E4M3 0x00 is +0
-            f.seek(row["offset"])
-            f.write(rng.integers(0, 256, row["bytes"], dtype=_numpy().uint8).tobytes())
-        whole = quantise_q8_0(decode_values(row, _region(path, row["offset"], row["bytes"])))
-        banded = b"".join(quantise_q8_0(values) for values in band_chunks(path, row, band=1))
-        assert banded == whole, (len(banded), len(whole))
-        assert len(banded) == q8_0_size(dims[0] * dims[1] * dims[2])
+        # (2,4,16) is the 3-D case, (6,160) and (6,1,160) the shapes `--ple` actually appends
+        for dims in [(2, 4, 16), (6, 160), (6, 1, 160)]:
+            path = synth([("layers.1.ple.ngram_embedding.weight", code, dims, payload_bytes(code, dims), 0)])
+            _, rows = _container(path, False)
+            row = rows[0]
+            with open(path, "r+b") as f:           # the synthetic container is zero-filled; E4M3 0x00 is +0
+                f.seek(row["offset"])
+                f.write(rng.integers(0, 256, row["bytes"], dtype=_numpy().uint8).tobytes())
+            whole = quantise_q8_0(decode_values(row, _region(path, row["offset"], row["bytes"])))
+            for band in sorted({1, 2, 160, 5000, row["bytes"] - 1, row["bytes"], row["bytes"] + 1}):
+                banded = b"".join(quantise_q8_0(values) for values in band_chunks(path, row, band=band))
+                assert banded == whole, (dims, band, len(banded), len(whole))
+            assert len(whole) == q8_0_size(_numpy().prod(dims))
 
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),

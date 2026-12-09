@@ -270,6 +270,50 @@ check "it records once the lock is let go" \
     "$(python3 -c 'import json, sys; print(sorted(json.load(open(sys.argv[1]))["models"]))' "$rmd/models.json" \
         2> /dev/null)" "['good']"
 
+# ── 1d. an install killed while it writes the record: the record is the old one, byte for byte, because the new one is
+# only ever renamed into place; the model it had already fetched stays on the stick and is not in the record, since the
+# install never got to say so; and the next install finishes the job. The record is seeded with 20000 entries first so
+# that the dump takes long enough to be interrupted for certain, not by luck.
+rmd=$work/md-kill
+mkdir -p "$rmd"
+python3 - "$rmd/models.json" << 'SEED'
+import json, sys
+models = {f"seed{i}": [{"name": "w.gguf", "sha256": "0" * 64, "size": 1}] for i in range(20000)}
+with open(sys.argv[1], "w") as fh:
+    json.dump({"format": 1, "models": models}, fh, indent=1, sort_keys=True)
+    fh.write("\n")
+SEED
+before=$(sha256sum "$rmd/models.json" | cut -d' ' -f1)
+ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
+ONEBIT_MODELS_DIR="$rmd" ONEBIT_MODEL_BASE="http://127.0.0.1:$port" \
+ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+python3 "$get" o/good > "$work/killed.log" 2>&1 &
+kpi=$!
+for _ in $(seq 300000); do                 # kill it in the window where the .part exists: that is inside the write
+    [ -e "$rmd/models.json.part" ] && break
+    kill -0 "$kpi" 2> /dev/null || break
+done
+kill -9 "$kpi" 2> /dev/null
+wait "$kpi" 2> /dev/null
+check "the install was killed with its .part half written" \
+    "$([ -e "$rmd/models.json.part" ] && echo in-the-write || echo not-in-the-write)" in-the-write
+check "and the record is byte for byte the one from before" \
+    "$(sha256sum "$rmd/models.json" | cut -d' ' -f1)" "$before"
+check "and the model it had fetched is on the stick" \
+    "$([ -e "$rmd/good/parameter/renamed.gguf" ] && echo here || echo absent)" here
+check "and that model is not in the record, which never claimed it" \
+    "$(python3 -c 'import json, sys; print("good" in json.load(open(sys.argv[1]))["models"])' "$rmd/models.json")" False
+out=$(ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
+    ONEBIT_MODELS_DIR="$rmd" ONEBIT_MODEL_BASE="http://127.0.0.1:$port" \
+    ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" python3 "$get" o/good 2>&1)
+rc=$?
+check "the next install of it succeeds" "$rc" 0
+check "and it records what the killed one could not" \
+    "$(python3 -c 'import json, sys; m = json.load(open(sys.argv[1]))["models"]; print("good" in m, len(m))' \
+        "$rmd/models.json")" "True 20001"
+check "and leaves no half-written record behind" \
+    "$([ -e "$rmd/models.json.part" ] && echo left-over || echo gone)" gone
+
 # ── 2. a corrupted download is refused, named, and leaves nothing behind
 md=$work/md-bad
 run "$work/models.json" "$md" o/bad

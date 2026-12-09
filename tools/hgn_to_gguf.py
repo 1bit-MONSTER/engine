@@ -850,13 +850,17 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     for row in rows:
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
-    for row in written:                         # checked before the head is written, so no partial file
-        for key in _plane_names(row):
-            if key not in by_name:
-                raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so its "
-                                     f"values cannot be un-rotated")
-        if not is_planar(row) and "slice" not in row:   # the payload must be the size its dims say
-            _check_width(row)
+
+    def planes_present(rows):
+        for row in rows:                        # checked before the head is written, so no partial file
+            for key in _plane_names(row):
+                if key not in by_name:
+                    raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so "
+                                         f"its values cannot be un-rotated")
+            if not is_planar(row) and "slice" not in row:   # the payload must be the size its dims say
+                _check_width(row)
+
+    planes_present(written)
     refused = [r for r in rows if _refusal(r) is not None]
     refused_bytes = sum(r["bytes"] for r in refused)
     for code in sorted({r["dtype"] for r in refused}):
@@ -914,6 +918,7 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
             raise H.BadContainer("--for-llamacpp needs a reference GGUF for the metadata (--ref=URL)")
         kv = qwen4exp_kv(ref)
         written, unnamed = _llamacpp_rows(written)
+        planes_present(written)                 # under their new names, where a split half still needs its planes
         for name, why in unnamed:
             print(f"not written: {name} -- {why}", file=sys.stderr)
         if unnamed and not allow_partial:

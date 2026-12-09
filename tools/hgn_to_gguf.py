@@ -812,6 +812,25 @@ QWEN4EXP_ROOT = {
     "hyper_connection_mixer.input_mix_weight_down.weight": "output_hc_down.weight",
     "hyper_connection_mixer.input_mix_weight_up.weight": "output_hc_up.weight",
 }
+def is_centred_norm(name):
+    """Does this row hold a zero-centred RMSNorm weight, which llama.cpp wants as `1 + w`?
+
+    Qwen3-Next norms are trained around zero and applied as (1 + w), and the container stores them that way:
+    measured on the 27B against its reference, `blk.N.attn_norm`, `blk.N.post_attention_norm`, `blk.N.attn_q_norm`,
+    `blk.N.attn_k_norm` and `output_norm` all fit `ref == 1.0 + 1.0 * container` with zero residual, while the
+    gated delta-net norm fits `ref == 0.0 + 1.0 * container`.  The first conversion wrote them as stored, so the
+    model emitted one token forever (0/128 same-top-1); written as `1 + w` the same file scores 124/128.
+
+    The two `pre_fc_norm_*` names are the exception to that evidence: the 27B container ships no draft head, so
+    nothing here measures them. They are shifted because they are the same Qwen3NextRMSNorm class as the five
+    fitted rows; upstream's name rule (`conversion/qwen.py:429`, "ends in norm.weight") would leave them as
+    stored. If a draft head ever fits `ref == 0.0 + 1.0 * container` instead, drop them from the tuple below.
+    """
+    if name.endswith(("linear_attn.norm.weight", "ssm_norm.weight")):
+        return False
+    return name.endswith(("norm.weight", "pre_fc_norm_hidden.weight", "pre_fc_norm_embedding.weight"))
+
+
 # Not tensors there: the PLE index arrays are the `qwen4exp.ple.*` metadata, and the draft head is its own file.
 QWEN4EXP_KV_ROWS = ("layers.1.ple.ple_embedding.layer_multipliers",
                     "layers.1.ple.ple_embedding.ngram_heads_offsets",
@@ -827,8 +846,11 @@ QWEN4EXP_SPLIT = {
                                                ("indexer.k_proj.weight", 512, 640)),
 }
 # Metadata copied from a reference file: the model's own configuration and tokenizer, which are not weights.
+# The hyperparameters are namespaced by the reference's own architecture (`qwen4exp.block_count`,
+# `qwen35.block_count`, ...), so the prefix is read off the reference rather than assumed: a 27B container lent
+# from a `qwen35` reference kept only 16 keys, and the loader said `key not found in model: qwen35.context_length`.
 QWEN4EXP_KV_KEEP = ("general.architecture", "general.name", "general.description", "general.size_label",
-                    "general.sampling.", "qwen4exp.", "tokenizer.")
+                    "general.sampling.", "tokenizer.")
 QWEN4EXP_KV_DROP = ("general.quantized_by", "general.repo_url", "general.tags")
 
 
@@ -890,15 +912,43 @@ def _meta_kv(source, sizes=(4 << 20, 8 << 20, 16 << 20, 32 << 20)):
     raise H.BadContainer(f"{source}: no metadata in the first {sizes[-1]} bytes")
 
 
-def qwen4exp_kv(source):
+def _block_count(rows):
+    """How many transformer blocks the container itself carries: a reference may ship a draft head as block N."""
+    blocks = [int(r["name"].split(".")[1]) for r in rows
+              if r["name"].startswith("layers.") and r["name"].split(".")[1].isdigit()]
+    if not blocks:
+        raise ValueError("the container carries no layers.<N> rows, so it has no blocks to count: "
+                         "this is not a transformer checkpoint, and writing block_count 0 would only "
+                         "move the complaint to the loader")
+    return 1 + max(blocks)
+
+
+def qwen4exp_kv(source, blocks=None):
     """The metadata a llama.cpp file needs, copied from a reference of the same model: its configuration and
     tokenizer.  What describes the reference's producer (their imatrix, their split, their name) is dropped, so
-    the file says what it is rather than where it came from."""
-    kv = [(key, kind, value) for key, kind, value in _meta_kv(source)
-          if key.startswith(QWEN4EXP_KV_KEEP) and not key.startswith(QWEN4EXP_KV_DROP)]
-    if not any(key == "general.architecture" for key, _, _ in kv):
+    the file says what it is rather than where it came from.
+
+    The architecture is the reference's own (`qwen4exp`, `qwen35`, ...), so its keys are kept under that prefix
+    rather than a fixed one.  `blocks` is the container's block count, which wins over the reference's: a
+    reference that ships its draft head as an extra block counts one more, and the draft head is a file of its
+    own here, so `nextn_predict_layers` goes with it.
+    """
+    meta = _meta_kv(source)
+    arch = next((value for key, _, value in meta if key == "general.architecture"), None)
+    if arch is None:
         raise H.BadContainer(f"{source}: no general.architecture, so it is not a model file")
-    return kv
+    kv = [(key, kind, value) for key, kind, value in meta
+          if key.startswith((*QWEN4EXP_KV_KEEP, f"{arch}.")) and not key.startswith(QWEN4EXP_KV_DROP)]
+    if blocks is None:
+        return kv
+    out = []
+    for key, kind, value in kv:
+        if key == f"{arch}.nextn_predict_layers":
+            continue
+        out.append((key, kind, blocks) if key == f"{arch}.block_count" else (key, kind, value))
+    if not any(key == f"{arch}.block_count" for key, _, _ in out):
+        out.append((f"{arch}.block_count", GGUF_UINT32, blocks))
+    return out
 
 
 def _slice_row(row, name, lo, hi):
@@ -1040,8 +1090,11 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         src = row.get("source", source)
         use_src = row.get("use_range", use_range)
         if row.get("force") == GGUF_TYPE_F32:
-            out.write(np.asarray(_values(src, row, by_name, use_range=use_src,
-                                         chunk_experts=chunk_experts), dtype="<f4").tobytes())
+            values = np.asarray(_values(src, row, by_name, use_range=use_src,
+                                        chunk_experts=chunk_experts), dtype="<f4")
+            if is_centred_norm(row.get("orig", row["name"])):
+                values = values + np.float32(1.0)
+            out.write(values.tobytes())
             return
         if is_planar(row):
             out.write(q8_blocks(_region(src, row["offset"], row["bytes"], use_range=use_src), row["dims"]))
@@ -1096,7 +1149,7 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     if arch == "qwen4exp":
         if not ref:
             raise H.BadContainer("--for-llamacpp needs a reference GGUF for the metadata (--ref=URL)")
-        kv = qwen4exp_kv(ref)
+        kv = qwen4exp_kv(ref, blocks=_block_count(written))
         written, unnamed = _llamacpp_rows(written)
         planes_present(written)                 # under their new names, where a split half still needs its planes
         for name, why in unnamed:
@@ -2147,6 +2200,52 @@ def self_test():
         assert np.isfinite(values).all()
         assert reads[2:] == [(1 << 20, 2 * per_band)], reads      # su, sv, then one read for both bands
 
+    def the_zero_centred_norms_are_written_as_one_plus_w():
+        """Qwen3-Next applies (1 + w) and the container stores w around zero.  Measured against the 27B reference,
+        `ref == 1.0 + 1.0 * container` with zero residual for attn_norm, post_attention_norm, q_norm, k_norm and
+        output_norm, while ssm_norm needs no shift -- and writing them as stored gave 0/128 same-top-1."""
+        centred = ["layers.0.input_layernorm.weight", "layers.63.post_attention_layernorm.weight",
+                   "layers.3.self_attn.q_norm.weight", "layers.3.self_attn.k_norm.weight", "norm.weight",
+                   "mtp.pre_fc_norm_hidden.weight", "hyper_connection_mixer.hc_norm.weight"]
+        plain = ["layers.0.linear_attn.norm.weight", "layers.0.linear_attn.A_log",
+                 "layers.0.linear_attn.dt_bias", "layers.0.linear_attn.conv1d.weight",
+                 "layers.0.mlp.down_proj.weight", "blk.0.ssm_norm.weight"]
+        for name in centred:
+            assert is_centred_norm(name), name
+        for name in plain:
+            assert not is_centred_norm(name), name
+
+    def the_lent_metadata_follows_the_reference_s_architecture():
+        """The hyperparameters are namespaced by the reference's own architecture, so a container of another
+        family lent only general.* and tokenizer.* -- and the first 27B conversion produced a file the loader
+        refused: `key not found in model: qwen35.context_length`.  The block count is the container's, not the
+        reference's, and the draft head it ships is a file of its own."""
+        kv = [("general.architecture", GGUF_STRING, "foo"), ("general.name", GGUF_STRING, "x"),
+              ("general.quantized_by", GGUF_STRING, "them"),
+              ("foo.block_count", GGUF_UINT32, 65), ("foo.nextn_predict_layers", GGUF_UINT32, 1),
+              ("qwen35.block_count", GGUF_UINT32, 64),      # another family's key: not ours to lend
+              ("tokenizer.ggml.model", GGUF_STRING, "gpt2")]
+        head, _ = _gguf_head({}, [], arch="foo", kv=kv)
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+            f.write(head)
+            path = f.name
+        tmp.append(path)
+        lent = dict((key, value) for key, _, value in qwen4exp_kv(path))
+        assert lent["general.architecture"] == "foo", lent
+        assert lent["foo.block_count"] == 65 and lent["foo.nextn_predict_layers"] == 1, lent
+        assert lent["tokenizer.ggml.model"] == "gpt2", lent
+        assert "qwen35.block_count" not in lent and "general.quantized_by" not in lent, lent
+        mine = dict((key, value) for key, _, value in qwen4exp_kv(path, blocks=64))
+        assert mine["foo.block_count"] == 64, mine
+        assert "foo.nextn_predict_layers" not in mine, mine
+        for no_blocks in ([], [{"name": "per_layer_token_embd.weight"}]):
+            try:
+                _block_count(no_blocks)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"a container with no layers.<N> rows should be named, not counted: {no_blocks}")
+
     def a_q4c_tensor_reads_the_same_in_bands():
         """q4c's codebook sits at byte 0 and its scales after the whole code plane, so a band is two slices and
         the values must be the ones the whole read gives (`embed_tokens` in the real container is 1.27 G
@@ -2217,6 +2316,10 @@ def self_test():
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",
               a_one_dimensional_row_is_written_as_f32, False),
              ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False),
+             ("the zero-centred norms are written as 1 + w, and the gated delta-net norm is not",
+              the_zero_centred_norms_are_written_as_one_plus_w, False),
+             ("the lent metadata follows the reference's architecture, and the container's block count",
+              the_lent_metadata_follows_the_reference_s_architecture, False),
              ("a q4c tensor read in bands is the tensor read whole",
               a_q4c_tensor_reads_the_same_in_bands, False),
              ("ht bands are fetched a group at a time, and land in their own rows",

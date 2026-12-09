@@ -34,6 +34,31 @@ import urllib.error
 import urllib.request
 
 HRX_PATH = "third_party/hrx-system"
+
+# Every file whose last non-comment line names a commit the bump and the guard must read. Both readers grep
+# forty hex, so a short or malformed line reads as "no hold": the guard passes vacuously and the bump moves
+# the pin (engine#4067).
+HOLD_FILES = ("config/hrx-system-hold.config", "config/llama-mirror-hold.config")
+
+
+def hold_shape_error(path):
+    """None when the hold file is readable by the readers, else what is wrong with it.
+
+    A file that names nothing is a lifted hold, which is how it is meant to be lifted. A sha line may carry
+    a trailing note and prose lines are ignored, because that is the shape the readers implement.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    named = [l.strip() for l in lines if l.strip() and not l.lstrip().startswith("#")]
+    if not named or any(re.match(r"^[0-9a-f]{40}", l) for l in named):
+        return None
+    return (f"{path} names {named[0]!r} but no line starts with a 40-character hex sha: the readers would "
+            f"see no hold at all, and the bump would move the pin. Write the full commit sha, or delete the "
+            f"line to lift the hold.")
+
 HRX_VALIDATED_PIN = "config/hrx-long-prompt-validated-pin.config"
 
 
@@ -91,6 +116,11 @@ def main():
             "",
         )
     bad = 0
+    for hold in HOLD_FILES:
+        shape_error = hold_shape_error(hold)
+        if shape_error:
+            print(f"FAIL {shape_error}")
+            bad += 1
     for sub in subs.values():
         path, url = sub.get("path"), sub.get("url", "")
         old, new = gitlink(base, path), gitlink("HEAD", path)

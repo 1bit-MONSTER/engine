@@ -83,6 +83,21 @@ ident() { git -c user.name=hrx-bump -c user.email=hrx-bump@users.noreply.github.
 export GIT_AUTHOR_NAME=hrx-bump GIT_AUTHOR_EMAIL=hrx-bump@users.noreply.github.com
 export GIT_COMMITTER_NAME=hrx-bump GIT_COMMITTER_EMAIL=hrx-bump@users.noreply.github.com
 
+# A hold file names one commit and nothing else. Both readers below grep forty hex, so a short or
+# malformed line reads as "no hold at all" and the guard passes vacuously (engine#4067).
+require_hold_shape() {  # require_hold_shape <file> <what it is>
+  local f=$1 what=$2 named
+  case "$f" in /*) ;; *) f=$ENGINE_DIR/$f ;; esac
+  [ -f "$f" ] || return 0
+  named=$(grep -v '^[[:space:]]*#' "$f" | grep -v '^[[:space:]]*$' | head -n1 || true)
+  [ -z "$named" ] && return 0   # nothing named: the hold is lifted, which is how it is meant to be
+  # A trailing note after the sha is allowed, and a line that is pure prose is ignored (the reader takes
+  # the first line that starts with forty hex). What must not pass is a file that names something and no
+  # line the readers can read: that reads as "no hold" and the pin moves silently (engine#4067).
+  grep -v '^[[:space:]]*#' "$f" | grep -qE '^[0-9a-f]{40}' && return 0
+  die "$what: the file names '$named' but no line starts with a 40-character hex sha, so the readers see no hold at all and the pin would move silently. Write the full commit sha, or delete the line to lift the hold."
+}
+
 # The commit hrx-system is held at, or empty. Lines starting with # are comments.
 hold_sha() {
   [ -f "$ENGINE_DIR/$HOLD_FILE" ] || return 0
@@ -160,6 +175,7 @@ off_branch_commits() {
 
 sync_llama() {
   : "${AMD_LLAMA:?}" "${OURS_HRX:?}"
+  require_hold_shape "$HOLD_FILE" "the hrx-system hold"
   local hold refresh; hold=$(hold_sha)
   # Name the reason, not just the fact: every run since the token was scoped down logs
   # "refusing to allow a Personal Access Token to create or update workflow ... without
@@ -182,6 +198,7 @@ sync_llama() {
   echo "AMD pin $pin, mirror $mirror_branch $mirror, our line 1bit/hrx-vulkan-patched $patched"
 
   # 0. A mirror hold (config/llama-mirror-hold.config): the run reports it and moves nothing.
+  require_hold_shape "$LLAMA_HOLD_FILE" "the llama.cpp mirror hold"
   local lhold; lhold=$(llama_hold_sha)
   case "$(llama_hold_decision . "$lhold" "$mirror" "$pin")" in
     stale)
@@ -367,7 +384,8 @@ case "$cmd" in
   # For tests/bump_hrx_sync_test.sh: the classification alone, on a local repository, no network.
   off-branch) off_branch_commits "${2:?repo}" "${3:?mirror}" "${4:?pin}" ;;
   # The mirror-hold decision alone, on a local repository: llama-hold <repo> <mirror> <pin>, hold file from LLAMA_HOLD_FILE.
-  llama-hold) llama_hold_decision "${2:?repo}" "$(llama_hold_sha)" "${3:?mirror}" "${4:?pin}" ;;
+  llama-hold) require_hold_shape "$LLAMA_HOLD_FILE" "the llama.cpp mirror hold"
+               llama_hold_decision "${2:?repo}" "$(llama_hold_sha)" "${3:?mirror}" "${4:?pin}" ;;
   # The mirror branch this run would use (config/llama-mirror-branch.config, or LLAMA_MIRROR_FILE).
   mirror-branch) llama_mirror_branch ;;
   *) echo "usage: $0 llama|hrx" >&2; exit 2 ;;

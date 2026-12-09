@@ -322,6 +322,14 @@ if [ -n "${MODELS:-}" ]; then
     done
     [ "$n" -gt 0 ] || echo "$prog: WARNING: MODELS=$MODELS carried no *.gguf and no */model.q4nx"
     echo "== models: $n entr(y/ies) onto $d/models ($(du -sh "$d/models" | cut -f1))"
+    # engine#3868 step 3, mkimage's half: the per-stick record says what this image SHIPS, not only what a fetch put
+    # here - without it every model on the image reads as one the record does not name, which is exactly how a stick
+    # installed before the record existed reads. Written from the bytes just copied (no digests: the release manifest
+    # already states them, and this entry says what is ON the stick), before mkfs.ext4, so it travels in the image.
+    record_out=$(ONEBIT_MODELS_DIR="$d/models" python3 -I "$(dirname "$0")/embed/usr/local/bin/1bit-model-get" \
+        --record-staged 2>&1) || {
+        echo "$prog: REFUSED: no models record for the image: $record_out" >&2; exit 1; }
+    echo "== record: $record_out"
     # engine#3868: the plan the console's picker wrote is checked against what was staged and against the partition
     # (models_plan_check.sh holds the one implementation, so the build and its test cannot drift).
     if [ -n "${MODELS_PLAN:-}" ]; then

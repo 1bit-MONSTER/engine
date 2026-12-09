@@ -48,6 +48,7 @@ cat > "$work/list.tsv" <<'TSV'
 1bit-MONSTER/a-big-loom	a-big-loom	21474836480	card mit / weights apache-2.0	https://example.invalid/a-big	gate-pass
 loom-fun/b-small-loom	b-small-loom	1073741824	card mit	-	untested
 1bit-MONSTER/c-nolic-loom	c-nolic-loom	52428800	not stated by the publisher	https://example.invalid/c-nolic	gate-pass
+loom-fun/d-room-loom	d-room-loom	734003200	card mit	-	untested
 TSV
 mkdir -p "$work/models"
 
@@ -71,17 +72,17 @@ has "the room left is measured against the models directory" "$out" "room: 4000 
 has "the Models screen still reports what it listed" "$out" "models-listed"
 
 # --- what this stick already carries -------------------------------------------------------------------------------
-# The record is JSON and the menu has no parser, so the tool that writes it is asked for one line per model. Two states,
-# and the weaker one is named for what the record actually says: a bucket on the stick that the record names was fetched
-# onto it; one it does not name is UNRECORDED - the image may have carried it, or it went on before the record existed,
-# and the record cannot tell those apart, so the row must not claim `shipped`.`
-mkdir -p "$work/models/a-big-loom"
+# The record is JSON and the menu has no parser, so the tool that writes it is asked for one line per model: bucket,
+# origin, and how it got here. A bucket on the stick that the record does not name is UNRECORDED - the image may have
+# carried it, or it went on before the record existed, and the record cannot tell those apart, so the row must not claim
+# `shipped`. One the image shipped says so; one a fetch put here was fetched.
+mkdir -p "$work/models/a-big-loom" "$work/models/b-small-loom" "$work/models/d-room-loom"
 cat > "$work/record-stub" <<'STUB'
 #!/bin/sh
-printf 'b-small-loom\thub loom-fun/b-small-loom@r1\n'
+printf 'b-small-loom\thub loom-fun/b-small-loom@r1\tfetched\n'
+printf 'd-room-loom\trelease\tshipped\n'
 STUB
 chmod +x "$work/record-stub"
-mkdir -p "$work/models/b-small-loom"
 out=$(get="$work/record-stub" m)
 has "a bucket the record does not name reads as unrecorded" "$out" "a-big-loom"
 case $out in
@@ -92,10 +93,15 @@ case $out in
     *"b-small-loom"*"(fetched)"*) ok "a bucket the record names reads as fetched" ;;
     *) bad "a bucket the record names reads as fetched"; printf '       got: %s\n' "$(printf '%s\n' "$out" | grep b-small-loom)" ;;
 esac
+case $out in
+    *"d-room-loom"*"(shipped)"*) ok "a model the record says the image shipped reads as shipped" ;;
+    *) bad "a model the record says the image shipped reads as shipped"; printf '       got: %s\n' \
+        "$(printf '%s\n' "$out" | grep d-room-loom)" ;;
+esac
 # A tool that does not answer is not an empty record: no state, rather than every bucket "unrecorded" by default.
 cat > "$work/record-fail" <<'FAIL'
 #!/bin/sh
-mkdir -p "$1"; exit 1
+exit 1
 FAIL
 chmod +x "$work/record-fail"
 out=$(get="$work/record-fail" m)

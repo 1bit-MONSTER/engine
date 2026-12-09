@@ -240,7 +240,11 @@ pick_size() {   # pick_size <bytes>: what a person compares, in the unit that fi
 }
 # engine#3868 step 3: a row also says whether this stick already carries that model, and how it got here. The record
 # (`<models>/models.json`) is JSON and this menu has no parser, so the tool that writes it answers with one line per
-# model - `<bucket> TAB <where it came from>` - and the bucket is what a fetched card is called under MODELS_DIR.
+# model - `<bucket> TAB <where it came from> TAB <shipped|fetched>` - and the bucket is what a fetched card is called
+# under MODELS_DIR. The record is the authority when it names the model: it says whether the image carried those bytes
+# or a fetch put them here. When it does not, the disk answers, and either shape counts - mkimage stages
+# <models>/<file>.gguf, a fetch writes <models>/<bucket>/ - and the row says `(unrecorded)`, because a model the image
+# carried and one installed before the record existed are the same fact to the record.
 PICK_NO_ANSWER="no answer from the model tool"
 pick_record_init() {   # ask the tool once, into one file, BEFORE any row loop: a row loop is a pipeline (a subshell), so
                        # a variable set inside it would be lost and every row would run the tool again
@@ -250,14 +254,17 @@ pick_record_init() {   # ask the tool once, into one file, BEFORE any row loop: 
     # of claiming provenance from a record nobody read.
     "$MODEL_GET" --record > "$_pick_rec_file" 2> /dev/null || printf '%s\n' "$PICK_NO_ANSWER" > "$_pick_rec_file"
 }
-pick_record() {   # the record as text, or "" when its answer is missing
+pick_record() {   # the record as text, or the marker line when its answer is missing
     if [ -f "${_pick_rec_file:-/nonexistent}" ]; then cat "$_pick_rec_file"; else printf '%s\n' "$PICK_NO_ANSWER"; fi
 }
-pick_state() {   # pick_state <name>: "fetched", "unrecorded", or nothing when this stick or the tool cannot say
-    [ -d "$MODELS_DIR/$1" ] || return 0
+pick_state() {   # pick_state <name>: "shipped", "fetched", "unrecorded", or nothing when neither the record nor the
+                 # disk can say - a model the record does not name and this stick does not carry has no state to show
+    { [ -d "$MODELS_DIR/$1" ] || [ -f "$MODELS_DIR/$1.gguf" ]; } || return 0
     _rec=$(pick_record)
     case $_rec in *"$PICK_NO_ANSWER"*) return 0 ;; esac
-    if printf '%s\n' "$_rec" | cut -f1 | grep -qxF -- "$1"; then printf 'fetched'; else printf 'unrecorded'; fi
+    _how=$(printf '%s\n' "$_rec" | awk -F'\t' -v n="$1" 'NF >= 3 && $1 == n { print $3; exit }')
+    if [ -n "$_how" ]; then printf '%s' "$_how"; return 0; fi
+    printf 'unrecorded'
 }
 pick_avail_mb() {   # free MB on this machine's data partition; ONEBIT_PICK_AVAIL_MB is what a test measured it with
     if [ -n "${ONEBIT_PICK_AVAIL_MB:-}" ]; then printf '%s\n' "$ONEBIT_PICK_AVAIL_MB"; return 0; fi

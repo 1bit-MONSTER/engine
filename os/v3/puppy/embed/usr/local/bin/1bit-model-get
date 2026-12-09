@@ -42,7 +42,7 @@ that statement ours. `--allow-unsigned` waives a MISSING signature (a hand-built
 signature that does not hold.
 
 Usage: 1bit-model-get [--allow-unsigned] --list          the ids and names this release can fetch
-       1bit-model-get --record                          what this stick already fetched, as text a shell can join
+       1bit-model-get --record                          what this stick carries, as text a shell can join
                                                         on: `<bucket> TAB <where it came from>`, one per model
        1bit-model-get [--allow-unsigned] <id|name> [...] fetch each card into $ONEBIT_MODELS_DIR/<name>
        1bit-model-get [--allow-unsigned] <owner>/<repo>[@rev] [--file <path.gguf>]
@@ -414,25 +414,21 @@ def hf_one(spec, want_file):
     return rc
 
 
-def remember(name, files):
-    """Record what this tool installed in `<models>/models.json`: the per-stick record engine#3868 asks for. It is not
-    signed and cannot be - an appliance holds no release seed - so it is provenance, not authority: the digests in it
-    are the ones verified against the signed manifest (or the Hub, for a repository), and `1bit models verify` still
-    decides trust from the signed manifest alone. What it adds is the one thing a digest cannot say: whether a model
-    shipped on this stick's image or was fetched onto it afterwards, and from where.
-
+def with_record(update, what):
+    """Lock `<models>`, load the per-stick record, let `update(doc)` change it, write it back atomically (engine#3868).
     It is a read-modify-write of one file every install on the stick shares, so it holds the models directory's lock
     across it: without that, two installs at once each read the record, each add their own model, and the second
     `os.replace` drops the first's entry (review of #4062, finding 2). The lock is the directory itself - `flock` on a
     directory fd - so nothing extra appears where the buckets are, and the `.part` + `os.replace` stays: the lock
-    serialises the read-modify-write, the replace keeps a power cut from leaving half a record."""
+    serialises the read-modify-write, the replace keeps a power cut from leaving half a record. Nothing written here may
+    fail what already happened, so every failure is a NOTE and a False."""
     try:
         os.makedirs(MODELS_DIR, exist_ok=True)
         held = os.open(MODELS_DIR, os.O_RDONLY)
     except OSError as e:
-        say(f"   NOTE {name} is installed, but {MODELS_DIR} could not be opened to lock the record ({e}): a stick "
+        say(f"   NOTE {what} could not be recorded: {MODELS_DIR} could not be opened to lock the record ({e}): a stick "
             f"without a record cannot tell a model the image shipped from one fetched onto it afterwards")
-        return
+        return False
     tmp = RECORD + ".part"
     try:
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -446,22 +442,89 @@ def remember(name, files):
             if not isinstance(doc, dict):
                 doc = {}
         doc["format"] = 1
-        models = doc.get("models") if isinstance(doc.get("models"), dict) else {}
-        models[name] = [{k: f[k] for k in ("name", "sha256", "size", "repo", "revision", "path") if f.get(k)}
-                        for f in files]
-        doc["models"] = models
+        update(doc)
         with open(tmp, "w") as fh:
             json.dump(doc, fh, indent=1, sort_keys=True)
             fh.write("\n")
         os.replace(tmp, RECORD)
+        return True
     except OSError as e:
         if os.path.exists(tmp):
             os.unlink(tmp)
-        say(f"   NOTE {name} is installed, but it could not be recorded in {RECORD} ({e}): a stick without a record "
-            f"cannot tell a model the image shipped from one fetched onto it afterwards")
+        say(f"   NOTE {what} could not be recorded ({e}): a stick without a record cannot tell a model the image "
+            f"shipped from one fetched onto it afterwards")
+        return False
     finally:
         fcntl.flock(held, fcntl.LOCK_UN)
         os.close(held)
+
+
+def remember(name, files):
+    """Record what this tool installed in `<models>/models.json`: the per-stick record engine#3868 asks for. It is not
+    signed and cannot be - an appliance holds no release seed - so it is provenance, not authority: the digests in it
+    are the ones verified against the signed manifest (or the Hub, for a repository), and `1bit models verify` still
+    decides trust from the signed manifest alone. What it adds is the one thing a digest cannot say: whether a model
+    shipped on this stick's image or was fetched onto it afterwards, and from where."""
+
+    def add(doc):
+        models = doc.get("models") if isinstance(doc.get("models"), dict) else {}
+        models[name] = [{k: f[k] for k in ("name", "sha256", "size", "repo", "revision", "path") if f.get(k)}
+                        for f in files]
+        doc["models"] = models
+
+    with_record(add, f"{name} is installed, but it")
+
+
+def staged(root, path):
+    """The files of one staged model as the record lists them: paths relative to <models>, no digest. The image build
+    copied these out of a directory the release's own manifest describes, and hashing a 20 GB model again at build time
+    buys nothing the signed manifest does not already say: this entry says what is ON the stick, not what to trust."""
+    if os.path.isfile(path):
+        return [{"name": os.path.basename(path), "size": os.path.getsize(path), "path": os.path.basename(path)}]
+    out = []
+    for base, dirs, names in os.walk(path):
+        dirs.sort()
+        for n in sorted(names):
+            full = os.path.join(base, n)
+            out.append({"name": n, "size": os.path.getsize(full), "path": os.path.relpath(full, root)})
+    return out
+
+
+def record_staged():
+    """Record what this stick's image ships (engine#3868 step 3, `mkimage.sh`'s half): a fetch records what it installed,
+    and the picker needs the same for the models that came on the image - otherwise every one of them reads as a model
+    the record does not name, which is also how a stick installed before the record existed reads. mkimage stages two
+    shapes, `<models>/<file>.gguf` and `<models>/<dir>/model.q4nx`. A model listed in `shipped` is on the image; one
+    only in `models` was fetched onto it."""
+    try:
+        entries = sorted(os.listdir(MODELS_DIR))
+    except OSError as e:
+        say(f"no record written: {MODELS_DIR} cannot be read ({e})")
+        return 1
+    found = {}
+    for entry in entries:
+        if entry in ("README", "models.json", "models.json.part"):
+            continue
+        full = os.path.join(MODELS_DIR, entry)
+        if os.path.isdir(full):
+            if os.path.isfile(os.path.join(full, "model.q4nx")):
+                found[entry] = staged(MODELS_DIR, full)
+        elif entry.endswith(".gguf"):
+            found[os.path.splitext(entry)[0]] = staged(MODELS_DIR, full)
+    if not found:
+        say(f"no record written: {MODELS_DIR} holds no *.gguf and no */model.q4nx")
+        return 0
+
+    def add(doc):
+        models = doc.get("models") if isinstance(doc.get("models"), dict) else {}
+        models.update(found)
+        doc["models"] = models
+        doc["shipped"] = sorted(set(doc.get("shipped") or []) | set(found))
+
+    if not with_record(add, "the models this image ships"):
+        return 1
+    say(f"recorded {len(found)} shipped model(s) in {RECORD}")
+    return 0
 
 
 def origin_of(files):
@@ -478,7 +541,8 @@ def origin_of(files):
 
 
 def record_lines():
-    """(bucket, where it came from) for every model the record names, sorted; nothing when there is no usable record."""
+    """(bucket, where it came from, shipped or fetched) for every model the record names, sorted; nothing when there is
+    no usable record. A record an older fetch wrote has no `shipped` list, and every entry in it was fetched."""
     try:
         with open(RECORD) as fh:
             doc = json.load(fh)
@@ -487,10 +551,11 @@ def record_lines():
     models = doc.get("models") if isinstance(doc, dict) else None
     if not isinstance(models, dict):
         return []
+    shipped = doc.get("shipped") if isinstance(doc.get("shipped"), list) else []
     out = []
     for name, files in sorted(models.items()):
         out.append((name, origin_of([f for f in files if isinstance(f, dict)])
-                    if isinstance(files, list) else "release"))
+                    if isinstance(files, list) else "release", "shipped" if name in shipped else "fetched"))
     return out
 
 
@@ -567,9 +632,11 @@ def main(argv):
         print(__doc__.strip())
         return 0 if argv else 4
     if argv[0] == "--record":
-        for name, origin in record_lines():
-            print(f"{name}\t{origin}")
+        for name, origin, how in record_lines():
+            print(f"{name}\t{origin}\t{how}")
         return 0
+    if argv[0] == "--record-staged":
+        return record_staged()
     models = load(allow_unsigned)
     if argv[0] == "--list":
         for ident in sorted(models):

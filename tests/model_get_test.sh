@@ -219,12 +219,44 @@ check "the record is the only new thing in the models dir" "$(ls "$md" | grep -v
 # the same record as text a shell can join on - what the console's model picker reads, in the words the verifier
 # prints after `recorded:`. It needs no manifest and no network: the record is the whole input.
 rec=$(ONEBIT_MODELS_JSON="$work/nosuch.json" ONEBIT_MODELS_DIR="$md" python3 "$get" --record 2>&1)
-check "the record reads out one line per model, bucket and origin" "$rec" \
-    "good$(printf '\t')hub up/card@r1, up/ckpt@rc, up/vision@rv"
+check "the record reads out one line per model, bucket, origin and how it got here" "$rec" \
+    "good$(printf '\t')hub up/card@r1, up/ckpt@rc, up/vision@rv$(printf '\t')fetched"
 check "the record reads out even with no manifest to read" "$(ONEBIT_MODELS_JSON="$work/nosuch.json" \
     ONEBIT_MODELS_DIR="$md" python3 "$get" --record > /dev/null 2>&1; echo $?)" 0
 check "and a stick with no record reads out nothing at all" \
     "$(ONEBIT_MODELS_DIR="$work/md-empty" python3 "$get" --record 2>&1)" ""
+
+# ── 1b'. what the image ships (engine#3868 step 3, mkimage's half): mkimage stages <models>/<file>.gguf and
+# <models>/<dir>/model.q4nx, and --record-staged writes them into the same record as `shipped`, so the picker can tell a
+# model that came on the image from one fetched onto it afterwards - without it every shipped model read as unnamed.
+ship="$work/shipped"
+mkdir -p "$ship/models/lil-npu"
+printf 'weights' > "$ship/models/lil.gguf"
+printf 'q4nx' > "$ship/models/lil-npu/model.q4nx"
+printf 'card' > "$ship/models/lil-npu/model.json"
+printf 'read me' > "$ship/models/README"
+st=$(ONEBIT_MODELS_DIR="$ship/models" python3 "$get" --record-staged 2>&1)
+check "--record-staged records what the image staged" "$(ONEBIT_MODELS_DIR="$ship/models" \
+    python3 "$get" --record 2>&1)" \
+    "lil$(printf '\t')release$(printf '\t')shipped
+lil-npu$(printf '\t')release$(printf '\t')shipped"
+check "... and says how many it recorded" "$st" \
+    "1bit-model-get: recorded 2 shipped model(s) in $ship/models/models.json"
+check "... reading the flat file by name, and the NPU directory by every file in it" \
+    "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["models"]; print(sorted(f["path"] for f in d["lil"]), sorted(f["path"] for f in d["lil-npu"]))' "$ship/models/models.json")" \
+    "['lil.gguf'] ['lil-npu/model.json', 'lil-npu/model.q4nx']"
+check "... leaving README and the record itself out of it" \
+    "$(python3 -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))["models"]))' "$ship/models/models.json")" \
+    "['lil', 'lil-npu']"
+mkdir -p "$work/md-empty"
+check "a models dir with nothing staged gets no record at all" \
+    "$(ONEBIT_MODELS_DIR="$work/md-empty" python3 "$get" --record-staged 2>&1; ls "$work/md-empty")" \
+    "1bit-model-get: no record written: $work/md-empty holds no *.gguf and no */model.q4nx"
+# a fetch onto the same stick adds to the same record: the shipped list survives it, and the fetch's own entry is the
+# one that says where the current bytes came from
+run "$work/models.json" "$ship/models" o/good
+check "a fetch onto a stick that already has a record keeps it" "$(ONEBIT_MODELS_DIR="$ship/models" \
+    python3 "$get" --record 2>&1 | cut -f1,3 | tr '\n' ' ')" "good$(printf '\t')fetched lil$(printf '\t')shipped lil-npu$(printf '\t')shipped "
 
 # ── 1c. installs that run at once all reach the record: it is one file, read-modified-written by every install on the
 # stick, so without a lock two of them each add their model and the second write drops the first's (review of #4062,

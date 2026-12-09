@@ -739,6 +739,13 @@ QWEN4EXP_LAYER = {
     "linear_attn.in_proj_z.weight": "attn_gate.weight",
     "linear_attn.norm.weight": "ssm_norm.weight",
     "linear_attn.out_proj.weight": "ssm_out.weight",
+    # A dense trunk (qwen3.8-27b) carries RMSNorm and dense MLP names that an all-MoE container
+    # (flash-next) never showed: without them every norm and every dense matrix is refused.
+    "input_layernorm.weight": "attn_norm.weight",
+    "post_attention_layernorm.weight": "post_attention_norm.weight",
+    "mlp.up_proj.weight": "ffn_up.weight",
+    "mlp.gate_proj.weight": "ffn_gate.weight",
+    "mlp.down_proj.weight": "ffn_down.weight",
     "self_attn.q_proj.weight": "attn_q.weight",
     "self_attn.k_proj.weight": "attn_k.weight",
     "self_attn.v_proj.weight": "attn_v.weight",
@@ -763,6 +770,7 @@ QWEN4EXP_LAYER = {
 QWEN4EXP_ROOT = {
     "embed_tokens.weight": "token_embd.weight",
     "lm_head.weight": "output.weight",
+    "norm.weight": "output_norm.weight",
     "hyper_connection_mixer.hc_norm.weight": "output_hc_norm.weight",
     "hyper_connection_mixer.input_mix_weight_down.weight": "output_hc_down.weight",
     "hyper_connection_mixer.input_mix_weight_up.weight": "output_hc_up.weight",
@@ -1958,11 +1966,19 @@ def self_test():
                 row("layers.0.linear_attn.A_log", [48], elements=48),
                 row("layers.1.ple.ple_embedding.ngram_heads_offsets", [16], dtype=4, elements=16),
                 row("mtp.layers.0.self_attn.q_proj.weight", [12288, 2560], elements=31457280),
-                row("layers.0.mlp.experts.gate_up_proj.weight", [512, 1280, 2560], dtype=23, elements=1677721600)]
+                row("layers.0.mlp.experts.gate_up_proj.weight", [512, 1280, 2560], dtype=23, elements=1677721600),
+                # a dense trunk (qwen3.8-27b) names its norms and MLP differently from an all-MoE container
+                row("layers.0.input_layernorm.weight", [5120], dtype=0, elements=5120),
+                row("layers.0.post_attention_layernorm.weight", [5120], dtype=0, elements=5120),
+                row("layers.0.mlp.up_proj.weight", [17408, 5120], elements=89128960),
+                row("norm.weight", [5120], dtype=0, elements=5120)]
         out, refused = _llamacpp_rows(rows)
         assert [r["name"] for r in out] == ["blk.0.attn_qkv.weight", "blk.3.attn_q.weight", "token_embd.weight",
                                             "blk.0.ssm_a", "blk.0.ffn_gate_exps.weight",
-                                            "blk.0.ffn_up_exps.weight"], [r["name"] for r in out]
+                                            "blk.0.ffn_up_exps.weight", "blk.0.attn_norm.weight",
+                                            "blk.0.post_attention_norm.weight", "blk.0.ffn_up.weight",
+                                            "output_norm.weight"], [r["name"] for r in out]
+        assert not refused, refused
         assert out[3]["force"] == GGUF_TYPE_F32, out[3]      # 48 elements is not a whole number of 32-blocks
         # a split half is a new name, but its planes are the fused tensor's and are neither renamed nor split
         assert _plane_names(out[4]) == _plane_names(out[5]) == ("layers.0.mlp.experts.su",
@@ -2065,6 +2081,35 @@ def self_test():
                 assert banded == whole, (dims, band, len(banded), len(whole))
             assert len(whole) == q8_0_size(_numpy().prod(dims))
 
+    def ht_bands_are_fetched_in_groups():
+        """A 128-row band is one range read's worth of tiles, but a read costs a round trip whatever its length
+        (0.75 s for a 327 KB band against 0.9 s for sixteen), so `ht_chunks` asks for `HT_GROUP` bands at once --
+        and each band must still get exactly its own tiles out of that buffer."""
+        np = _numpy()
+        k = 256
+        per_band = 8 * (k // 16) * HT_TILE
+        su = np.zeros(k, "<f2").tobytes()
+        sv = np.zeros(2 * HT_BAND, "<f2").tobytes()
+        by = {"layers.0.x.suh": {"offset": 0, "bytes": len(su), "dtype": 2},
+              "layers.0.x.svh": {"offset": 0, "bytes": len(sv), "dtype": 2}}
+        row = {"name": "layers.0.x.weight", "dims": [2 * HT_BAND, k], "dtype": 16,
+               "offset": 1 << 20, "bytes": 2 * per_band}
+        reads = []
+        real = globals()["_region"]
+
+        def fake(source, offset, length, use_range=False):
+            reads.append((offset, length))
+            return b"\x00" * length
+
+        globals()["_region"] = fake
+        try:
+            values = np.concatenate(list(ht_chunks("src", row, by)))
+        finally:
+            globals()["_region"] = real
+        assert values.shape == (2 * HT_BAND, k), values.shape
+        assert np.isfinite(values).all()
+        assert reads[2:] == [(1 << 20, 2 * per_band)], reads      # su, sv, then one read for both bands
+
     def a_q4c_tensor_is_read_whole_even_with_a_small_band():
         """q4c keeps one codebook at byte 0 and puts every row's scales after the whole code plane, so a band
         of whole rows is not a payload of its own: a band smaller than the tensor has to fall back to the
@@ -2140,7 +2185,9 @@ def self_test():
               a_one_dimensional_row_is_written_as_f32, False),
              ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False),
              ("a q4c tensor is read whole even when the band is smaller",
-              a_q4c_tensor_is_read_whole_even_with_a_small_band, False)]
+              a_q4c_tensor_is_read_whole_even_with_a_small_band, False),
+             ("ht bands are fetched a group at a time, and land in their own rows",
+              ht_bands_are_fetched_in_groups, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:
@@ -2203,6 +2250,7 @@ def i4r_plane_names(name):
 
 HT_QPARAM = 0x1208                            # 4616: 4 bits per weight; 0x1206 (4614) is the 3-bit form
 HT_TILE, HT_BAND = 128, 128                    # one 16x16 tile is 128 B; tiles are grouped in 128-row bands
+HT_GROUP = 16                                  # bands per range read: a band costs one round trip apiece
 _HT_MUL = struct.unpack("<e", struct.pack("<H", 0x1EEE))[0]     # 0.0067672729..., the f16 the kernel multiplies by
 _HT_ADD = struct.unpack("<e", struct.pack("<H", 0xC931))[0]     # -10.3828125
 
@@ -2274,8 +2322,9 @@ def ht_plane_names(name):
 
 def ht_chunks(source, row, by_name, use_range=False, rows=None):
     """A whole ht tensor, one 128-row band at a time, un-rotated: band a's tiles are contiguous in the payload,
-    so each fetch is (8*k/16) 128-byte tiles and nothing else.  Serial on purpose -- ht is 1.8 GB of the
-    container, so the eight reads in flight that i4r needs would buy minutes at most."""
+    so each fetch is (8*k/16) 128-byte tiles and nothing else.  Bands are fetched `HT_GROUP` at a time: a
+    range read costs one round trip whatever its length (measured 0.75 s for a 327 KB band of a 5120-wide
+    tensor against 0.9 s for sixteen of them), and a dense trunk has 136 bands in one matrix."""
     np = _numpy()
     n, k = _rows_k(row.get("full_dims", row["dims"]))
     if len(row.get("full_dims", row["dims"])) != 2:
@@ -2300,10 +2349,14 @@ def ht_chunks(source, row, by_name, use_range=False, rows=None):
     lo, hi = rows or (0, n)
     if lo % HT_BAND or hi % HT_BAND:
         raise H.BadContainer(f"{row['name']}: rows {lo}..{hi} are not on the {HT_BAND} band grid")
-    for first in range(lo, min(hi, n), HT_BAND):
-        want = min(HT_BAND, hi - first)
-        raw = _region(source, row["offset"] + (first // HT_BAND) * per_band, per_band, use_range=use_range)
-        yield ht_block(raw, k, su, sv[first:first + want])       # su spans K; sv's rows are this band's
+    for first in range(lo, min(hi, n), HT_BAND * HT_GROUP):
+        last = min(first + HT_BAND * HT_GROUP, hi, n)
+        bands = (last - first) // HT_BAND
+        raw = _region(source, row["offset"] + (first // HT_BAND) * per_band, bands * per_band,
+                      use_range=use_range)
+        for b in range(bands):
+            start = first + b * HT_BAND
+            yield ht_block(raw[b * per_band:(b + 1) * per_band], k, su, sv[start:start + HT_BAND])
 
 
 def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8, rows=None):

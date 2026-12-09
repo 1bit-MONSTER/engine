@@ -815,7 +815,9 @@ def check_shape(path, ref):
     ours = _file_meta(path)
     mine = {key: kind for key, kind, _ in ours}
     if isinstance(ref, str) and ref.endswith(".json"):
-        ref_table, theirs = json.load(open(ref)), []      # an inventory carries no metadata, only the table
+        with open(ref) as handle:                        # an inventory carries no metadata, only the table
+            ref_table = json.load(handle)
+        theirs = []
         ref_table = [(name, dims, kind, 0) for name, dims, kind in ref_table]
     else:
         ref_table, theirs = _gguf_table(ref, want=64 << 20)[0], qwen4exp_kv(ref)
@@ -1847,13 +1849,19 @@ def self_test():
                              kv=[("qwen4exp.block_count", GGUF_UINT32, 48)])
         with tempfile.TemporaryDirectory() as tmp:
             path, inv = os.path.join(tmp, "x.gguf"), os.path.join(tmp, "inv.json")
-            open(path, "wb").write(head)
-            json.dump([["blk.0.attn_q.weight", [32, 64], 0], ["blk.0.ssm_a", [48], 0]], open(inv, "w"))
+
+            def inventory(entries):
+                with open(inv, "w") as handle:
+                    json.dump(entries, handle)
+
+            with open(path, "wb") as handle:
+                handle.write(head)
+            inventory([["blk.0.attn_q.weight", [32, 64], 0], ["blk.0.ssm_a", [48], 0]])
             assert not any(check_shape(path, inv).values()), check_shape(path, inv)
-            json.dump([["blk.0.attn_q.weight", [32, 64], 0]], open(inv, "w"))
+            inventory([["blk.0.attn_q.weight", [32, 64], 0]])
             report = check_shape(path, inv)
             assert report["tensors_extra"] == ["blk.0.ssm_a"], report
-            json.dump([["blk.0.attn_q.weight", [64, 32], 0]], open(inv, "w"))
+            inventory([["blk.0.attn_q.weight", [64, 32], 0]])
             assert check_shape(path, inv)["shape_differs"], "a transposed entry must not match"
 
     def a_one_dimensional_row_is_written_as_f32():

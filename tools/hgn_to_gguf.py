@@ -1733,6 +1733,17 @@ def self_test():
         at = data_at + infos[0][3]
         got = dequantise_q8_0(data[at:at + q8_0_size(k * n)])
         assert np.abs(got - want.ravel()).max() <= np.abs(want).max() / 100, np.abs(got - want.ravel()).max()
+        # the same tensor through the llama.cpp map: its planes are not renamed, so the row has to remember the
+        # container's name or the conversion stops at "its rotation vector ... is not in the container"
+        with tempfile.NamedTemporaryFile(suffix=".ref.gguf", delete=False) as f:
+            f.write(_gguf_head({"version": 2}, [], arch="qwen4exp",
+                               kv=[("general.architecture", GGUF_STRING, "qwen4exp")])[0])
+            ref = f.name
+        tmp.append(ref)
+        named = path + ".named.gguf"
+        tmp.append(named)
+        assert convert(path, named, arch="qwen4exp", ref=ref) == 0
+        assert [i[0] for i in read_gguf(named)[0]] == ["blk.0.ffn_down_exps.weight"], read_gguf(named)[0]
 
     def hadamard_is_orthonormal():
         np = _numpy()

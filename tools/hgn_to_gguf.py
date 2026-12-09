@@ -2217,10 +2217,10 @@ def self_test():
               ("qwen35.block_count", GGUF_UINT32, 64),      # another family's key: not ours to lend
               ("tokenizer.ggml.model", GGUF_STRING, "gpt2")]
         head, _ = _gguf_head({}, [], arch="foo", kv=kv)
-        path = tempfile.mktemp(suffix=".gguf")
-        tmp.append(path)
-        with open(path, "wb") as f:
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
             f.write(head)
+            path = f.name
+        tmp.append(path)
         lent = dict((key, value) for key, _, value in qwen4exp_kv(path))
         assert lent["general.architecture"] == "foo", lent
         assert lent["foo.block_count"] == 65 and lent["foo.nextn_predict_layers"] == 1, lent

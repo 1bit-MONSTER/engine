@@ -115,7 +115,9 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   install on the stick shares, so `1bit-model-get` holds `<models>`'s own lock across the read-modify-write and puts the
   new copy in place with a rename: two installs at once cannot drop each other's entry, and a power cut cannot leave
   half a record. A stick built by `mkimage.sh` has no record (it does not fetch), so it reads as shipped, which is also
-  "we do not know"; and `1bit models` does not read the record yet.
+  "we do not know". The console's model picker does read it: `1bit-model-get --record` prints the record as one
+  `<bucket> TAB <origin>` line per model — text, because the menu is POSIX shell with no JSON parser — and a row whose
+  bucket is on the stick says `(shipped)` when the record does not name it and `(fetched)` when it does.
 - **A repository named by the user** — `1bit-model-get <owner>/<name>[@rev]`, the third source, and the only one whose
   bytes nothing of ours signs. What it does now: the release manifest is consulted *first*, so an id the signed
   manifest carries can never be redirected to a repository; otherwise the revision is resolved to a commit
@@ -132,7 +134,8 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   overwrite release model `one`'s signed bytes, report success, and leave the per-stick check blaming the release for
   a change this tool made. What it still cannot do: a stick's record cannot call such a
   fetch `verified`, only `downloaded, not from the release` (the per-stick record above is what tells those apart, and
-  is where the repository and commit of the fetch are written), and `1bit models` does not yet know the model exists.
+  is where the repository and commit of the fetch are written), and the picker lists a model the user fetched from a
+  repository only if it is already on the stick — the release's own list is what the picker is generated from.
 - **What `1bit-models-verify` cannot say**: which model a `changed` file was, when two models share files, and whether a
   `not from the release` bucket is still the revision it was fetched at. The record names that revision, but nothing
   compares the bucket's bytes against it: no program of ours holds a Hub digest for it afterwards, so the line says

@@ -216,6 +216,16 @@ has "and the repository its checkpoint came from" "$(cat "$md/models.json")" '"r
 has "and the revision" "$(cat "$md/models.json")" '"revision": "rc"'
 check "the record is the only new thing in the models dir" "$(ls "$md" | grep -vc '^good$')" 1
 
+# the same record as text a shell can join on - what the console's model picker reads, in the words the verifier
+# prints after `recorded:`. It needs no manifest and no network: the record is the whole input.
+rec=$(ONEBIT_MODELS_JSON="$work/nosuch.json" ONEBIT_MODELS_DIR="$md" python3 "$get" --record 2>&1)
+check "the record reads out one line per model, bucket and origin" "$rec" \
+    "good$(printf '\t')hub up/card@r1, up/ckpt@rc, up/vision@rv"
+check "the record reads out even with no manifest to read" "$(ONEBIT_MODELS_JSON="$work/nosuch.json" \
+    ONEBIT_MODELS_DIR="$md" python3 "$get" --record > /dev/null 2>&1; echo $?)" 0
+check "and a stick with no record reads out nothing at all" \
+    "$(ONEBIT_MODELS_DIR="$work/md-empty" python3 "$get" --record 2>&1)" ""
+
 # ── 1c. installs that run at once all reach the record: it is one file, read-modified-written by every install on the
 # stick, so without a lock two of them each add their model and the second write drops the first's (review of #4062,
 # finding 2). Four distinct buckets, five rounds over: a lost entry in any round is a failure.
@@ -413,6 +423,11 @@ has "with the files it matched" "$out" "good: 5 of 5 file(s) match"
 has "and the summary counts only what is here" "$out" "1 model(s) on this stick: 1 verified, 0 changed, 0 missing, 0 unverified"
 check "verify fetched nothing" "$(grep -c 'GET ' "$work/server.log" 2> /dev/null || true)" "$requests"
 has "it says where the record says the model came from" "$out" "recorded: hub up/card@r1, up/ckpt@rc, up/vision@rv"
+out_recorded=$(printf '%s\n' "$out" | sed -n 's/.*recorded: //p' | head -1)
+check "the phrase the verifier prints is the whole of the line's tail" "$out_recorded" \
+    "hub up/card@r1, up/ckpt@rc, up/vision@rv"
+check "and the fetch tool reads that same phrase back out of the record" "$(printf '%s' "$rec" | cut -f2)" \
+    "$out_recorded"
 has "and says the record is not signed" "$out" "it is not signed, so it tells a model the image shipped from one"
 # a record nobody can read is not obeyed and not fatal: the states above stand on the signed manifest alone
 printf 'not json at all\n' > "$mdv/models.json"

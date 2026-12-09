@@ -506,7 +506,8 @@ runv "$work/models.json" "$mdv"
 check "a complete model verifies" "$rc" 0
 has "it is called verified" "$out" "verified"
 has "with the files it matched" "$out" "good: 5 of 5 file(s) match"
-has "and the summary counts only what is here" "$out" "1 model(s) on this stick: 1 verified, 0 changed, 0 missing, 0 unverified"
+has "and the summary counts only what is here" "$out" \
+    "1 model(s) on this stick: 0 verified, 1 verified after the cut, 0 changed, 0 missing, 0 unverified"
 check "verify fetched nothing" "$(grep -c 'GET ' "$work/server.log" 2> /dev/null || true)" "$requests"
 has "it says where the record says the model came from" "$out" "recorded: hub up/card@r1, up/ckpt@rc, up/vision@rv"
 out_recorded=$(printf '%s\n' "$out" | sed -n 's/.*recorded: //p' | head -1)
@@ -542,6 +543,50 @@ has "and it says the release put these bytes here" "$out" "recorded: release"
 case $out in *"no origin recorded"*) bad "it never calls the origin unknown" ;;
     *) ok "it never calls the origin unknown" ;; esac
 cp -a "$work/md-good/models.json" "$mdv/models.json"
+# the record's own `shipped` list is the difference between "the image carried it" and "a fetch put it here after the
+# cut". Both are the release's bytes, so only the wording moves and the exit code does not: an appliance that fetched a
+# model the release names is not a broken appliance (engine#3868 step 3, the plan's own four states).
+python3 - "$mdv/models.json" << 'SHIP'
+import json, sys
+p = sys.argv[1]
+with open(p) as fh:
+    doc = json.load(fh)
+doc["shipped"] = []                       # the image carried nothing; this model arrived by fetch
+with open(p, "w") as fh:
+    json.dump(doc, fh)
+SHIP
+runv "$work/models.json" "$mdv"
+check "a model the record says was fetched after the cut still exits 0" "$rc" 0
+has "and it is called verified after the cut" "$out" "verified after the cut good: 5 of 5 file(s) match"
+has "and still says where its bytes came from" "$out" "recorded: hub up/card@r1, up/ckpt@rc, up/vision@rv"
+has "and the summary counts it apart from the ones that shipped" "$out" \
+    "1 model(s) on this stick: 0 verified, 1 verified after the cut, 0 changed"
+python3 - "$mdv/models.json" << 'SHIP'
+import json, sys
+p = sys.argv[1]
+with open(p) as fh:
+    doc = json.load(fh)
+doc["shipped"] = ["good"]                 # the image carried it: the same bytes, a different fact
+with open(p, "w") as fh:
+    json.dump(doc, fh)
+SHIP
+runv "$work/models.json" "$mdv"
+check "a model the record says the image shipped exits 0" "$rc" 0
+has "and it reads plain verified, not after the cut" "$out" "verified              good: 5 of 5 file(s) match"
+check "a shipped model is not called fetched" \
+    "$(printf '%s\n' "$out" | grep -c 'after the cut good:')" 0      # the row, not the summary's own label
+python3 - "$work/md-good/models.json" "$mdv/models.json" << 'OLD'
+import json, sys
+with open(sys.argv[1]) as fh:
+    doc = json.load(fh)
+doc.pop("shipped", None)                  # a record written before the image's build wrote the list
+with open(sys.argv[2], "w") as fh:
+    json.dump(doc, fh)
+OLD
+runv "$work/models.json" "$mdv"
+check "a record with no shipped list leaves the state alone" "$rc" 0
+check "a record that cannot say does not guess" \
+    "$(printf '%s\n' "$out" | grep -c 'after the cut good:')" 0
 # a record entry that is not a file object at all is not an origin and not a crash: the record is unsigned and
 # hand-editable, and this tool is the one that reports trust, so it drops the entry and says what it can (review of #4070)
 python3 - "$mdv/models.json" << 'JUNK'
@@ -577,7 +622,8 @@ printf 'gguf\n' > "$work/md-notmine/stranger/w.gguf"
 runv "$work/models.json" "$work/md-notmine"
 check "a model not from the release does not fail" "$rc" 0
 has "it is named as such" "$out" "not from the release  stranger: 1 file(s)"
-has "and counted" "$out" "1 model(s) on this stick: 0 verified, 0 changed, 0 missing, 0 unverified"
+has "and counted" "$out" \
+    "1 model(s) on this stick: 0 verified, 0 verified after the cut, 0 changed, 0 missing, 0 unverified"
 has "with the other bucket in its own count" "$out" "0 ambiguous, 1 not from the release"
 check "a catalogue model the stick does not carry is not listed" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 3
 # the manifest still decides: an untrusted one stops the verify with 4, before any file is hashed

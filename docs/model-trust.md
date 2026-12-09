@@ -104,14 +104,17 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
 
 - **The per-stick record is unsigned provenance** (the rest of step 3): `1bit-model-get` now writes
   `<models>/models.json` — for every model it installs, the files it landed with their sha256, size, repository and
-  revision — and `1bit-models-verify` adds `; recorded: hub <repo>@<rev>` to a `verified` or `not from the release`
-  line when it finds one, which is the only way to tell a model the image shipped from one fetched onto the stick
-  afterwards. A recorded file with neither a repository nor a revision is `; recorded: release`: not a missing origin
-  but the release's own catalogue, which put the file there without anything to fetch; an origin the record cannot
-  state is never printed as unknown, because nobody reading it can act on "unknown". It cannot be signed: an appliance
-  holds no release seed, so the machine that extends the record cannot vouch for it, and this is the question in
-  "Open questions" below. It therefore never changes a state — trust still
-  comes from the signed manifest alone — and an unreadable record is ignored, not obeyed. It is one file that every
+  revision — and `1bit-models-verify` adds `; recorded: hub <repo>@<rev>` to a `verified` or a `not from the release`
+  line when it finds one. `verified after the cut` is that distinction made a state: the same bytes the manifest pins,
+  but the record says a fetch put them here rather than the image, so an inventory counts them apart and neither is an
+  error. A record with no `shipped` list (an older stick) cannot say which, and leaves the model at plain `verified`.
+  A recorded file with neither a repository nor a revision is `; recorded: release`: not a missing origin but the
+  release's own catalogue, which put the file there without anything to fetch; an origin the record cannot state is
+  never printed as unknown, because nobody reading it can act on "unknown". It cannot be signed: an appliance holds no
+  release seed, so the machine that extends the record cannot vouch for it, and this is the question in "Open
+  questions" below. It therefore moves the wording and never the verdict — `verified after the cut` exits 0 exactly as
+  `verified` does, no state becomes a failure on a record's word, trust still comes from the signed manifest alone, and
+  an unreadable record is ignored, not obeyed. It is one file that every
   install on the stick shares, so `1bit-model-get` holds `<models>`'s own lock across the read-modify-write and puts the
   new copy in place with a rename: two installs at once cannot drop each other's entry, and a power cut cannot leave
   half a record. `mkimage.sh` writes the other half: `1bit-model-get --record-staged`, run after the model copy and

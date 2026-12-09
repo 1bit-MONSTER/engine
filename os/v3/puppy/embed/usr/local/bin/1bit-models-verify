@@ -24,6 +24,8 @@ partition, and for each one the state a person can act on:
 
   verified              every file the manifest pins for it is present with the sha256 and size the release pinned,
                         and nothing else is in its directory
+  verified after the cut  verified, and the record says a fetch put it here rather than the image - the release's
+                        bytes either way, but the reader of an inventory wants to know which
   changed               it is here, but at least one pinned file is not the release's bytes (the files are named)
   missing               it is here and incomplete: a pinned file is absent (the files are named)
   unverified            a pinned file is here, but the manifest states no digest for it, so nobody compared its bytes
@@ -38,14 +40,18 @@ release's catalogue, and a stick carries the part of it somebody chose (the cut'
 The summary line counts what is here.
 
 What a digest cannot say: whether a model was shipped on this stick or fetched onto it afterwards at the same
-digest. Both read `verified`, which is the honest answer - the bytes are the release's either way. The per-stick
-record (`/data/models/models.json`) is what says which one: `1bit-model-get` writes a line for every model it installs,
-with the repository and revision the bytes came from, and this tool adds `recorded: hub <repo>@<rev>` to a `verified`
-or `not from the release` line when it finds one. The record is not signed and cannot be (an appliance holds no release
-seed), so it is provenance only: it never changes a state, and where it is absent that is said once rather than
-guessed.
+digest. The bytes are the release's either way, so neither is a failure - but they are different facts about the
+appliance, so the per-stick record decides which wording is used. Two things write it: `mkimage.sh` records what the
+image staged under `shipped`, `1bit-model-get` records every model it installs with the repository and revision its
+bytes came from. A model the record names but does not call shipped reads `verified after the cut`; one it does call
+shipped, one it does not name, and every model when the record carries no shipped list at all (an older stick) read
+`verified`. The same record also puts the origin on the line - `recorded: hub <repo>@<rev>` - for a `verified`,
+`verified after the cut` or `not from the release` model. The record is not signed and cannot be (an appliance holds no
+release seed), so it is provenance only: it moves the wording and never the exit code, and where it is absent that is
+said once rather than guessed.
 
-Exit: 0 every model that is here is verified (models not from the release do not fail: they are reported),
+Exit: 0 every model that is here is verified, before or after the cut (models not from the release do not fail: they
+      are reported),
       1 anything else: changed, missing, unverified, stray or ambiguous,
       4 the manifest cannot be trusted (then nothing is checked against it)
 """
@@ -57,15 +63,19 @@ import sys
 
 
 def record(root):
-    """{model name: file entries} from the per-stick record, or {} when there is none: `1bit-model-get`'s own note of
-    what it installed and where from, so a stick can tell a model its image shipped from one fetched onto it later."""
+    """({model name: file entries}, the record's `shipped` list or None) from the per-stick record, or ({}, None) when
+    there is none: `1bit-model-get`'s own note of what it installed and where from, so a stick can tell a model its
+    image shipped from one fetched onto it later. `shipped` is None and not [] when the record does not carry the list:
+    a record written before the image's own build wrote it cannot say which models the image carried, and a caller must
+    not read that silence as "none did"."""
     try:
         with open(os.path.join(root, "models.json")) as fh:
             doc = json.load(fh)
     except (OSError, ValueError):
-        return {}
+        return {}, None
     models = doc.get("models") if isinstance(doc, dict) else None
-    return models if isinstance(models, dict) else {}
+    shipped = doc.get("shipped") if isinstance(doc.get("shipped"), list) else None
+    return (models if isinstance(models, dict) else {}), shipped
 
 
 def origin(files):
@@ -174,10 +184,10 @@ def main(argv):
     for ident, meta in models.items():
         by_name.setdefault(meta.get("name") or ident.split("/")[-1], []).append(ident)
     root = get.MODELS_DIR
-    rec = record(root)
+    rec, shipped = record(root)
     here = sorted(d for d in os.listdir(root)) if os.path.isdir(root) else []
-    counts = {"verified": 0, "changed": 0, "missing": 0, "unverified": 0, "stray": 0, "ambiguous": 0,
-              "not from the release": 0}
+    counts = {"verified": 0, "verified after the cut": 0, "changed": 0, "missing": 0, "unverified": 0, "stray": 0,
+              "ambiguous": 0, "not from the release": 0}
     failed = 0
     for name in here:
         out = os.path.join(root, name)
@@ -197,15 +207,21 @@ def main(argv):
                   f"({', '.join(sorted(idents))}); which one is here cannot be told")
             continue
         state, detail = check(get, out, name, models[idents[0]])
-        counts[state] += 1
-        if state != "verified":
-            failed += 1
         # `verified` is where the record earns its keep: the same bytes whether the image shipped them or the user
-        # fetched them, so only a record can say which - and only as provenance, since it carries no signature.
-        origin_says = f"; recorded: {origin(rec[name])}" if state == "verified" and isinstance(rec.get(name), list) else ""
+        # fetched them, so only a record can say which - and only as provenance, since it carries no signature. The
+        # state moves rather than the exit code: a model fetched after the cut at the release's own digest is still the
+        # release's bytes, and failing the stick over how they arrived would be a lie about trust.
+        if state == "verified" and isinstance(rec.get(name), list) and shipped is not None and name not in shipped:
+            state = "verified after the cut"
+        counts[state] += 1
+        if not state.startswith("verified"):
+            failed += 1
+        origin_says = (f"; recorded: {origin(rec[name])}"
+                       if state.startswith("verified") and isinstance(rec.get(name), list) else "")
         print(f"{state:<21} {name}: {detail}{origin_says}")
     total = sum(counts.values())
-    print(f"{total} model(s) on this stick: {counts['verified']} verified, {counts['changed']} changed, "
+    print(f"{total} model(s) on this stick: {counts['verified']} verified, {counts['verified after the cut']} verified "
+          f"after the cut, {counts['changed']} changed, "
           f"{counts['missing']} missing, {counts['unverified']} unverified, {counts['stray']} with files the manifest "
           f"does not name, {counts['ambiguous']} ambiguous, {counts['not from the release']} not from the release")
     if rec:

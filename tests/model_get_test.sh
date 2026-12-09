@@ -103,6 +103,7 @@ def entry(name, ckpt_repo="up/ckpt", card="up/card", keep=tuple(files), vision_r
 allf = ("model.json", "tokenizer.json", "program/p.loom", "@checkpoint/w.gguf", "@vision/v.bin")
 models = {
     "o/good": entry("good"),
+    "o/lil-npu": entry("lil-npu"),
     "o/bad": entry("bad", ckpt_repo="up/ckptbad"),          # the mirror's bytes are not the pinned sha
     "o/via-card": entry("via-card", vision_repo=None),      # @vision/ resolved from the card's origins
     "o/nosource": entry("nosource", card="up/card2", vision_repo=None),  # nowhere to resolve it: no origins
@@ -257,6 +258,15 @@ check "a models dir with nothing staged gets no record at all" \
 run "$work/models.json" "$ship/models" o/good
 check "a fetch onto a stick that already has a record keeps it" "$(ONEBIT_MODELS_DIR="$ship/models" \
     python3 "$get" --record 2>&1 | cut -f1,3 | tr '\n' ' ')" "good$(printf '\t')fetched lil$(printf '\t')shipped lil-npu$(printf '\t')shipped "
+# ... and a fetch OF a bucket the image shipped takes it off that list: the bytes are the fetch's now, so a record that
+# still said `shipped` would name a repository and an image in the same entry
+run "$work/models.json" "$ship/models" o/lil-npu
+check "a fetch of a bucket the image shipped installs over it" "$rc:$(cut -f1 "$ship/models/models.json" > /dev/null; \
+    python3 -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))["shipped"]))' "$ship/models/models.json")" \
+    "0:['lil']"
+check "... and the record then says fetched, with the fetch's origin" "$(ONEBIT_MODELS_DIR="$ship/models" \
+    python3 "$get" --record 2>&1 | grep -F "lil-npu")" \
+    "lil-npu$(printf '\t')hub up/card@r1, up/ckpt@rc, up/vision@rv$(printf '\t')fetched"
 
 # ── 1c. installs that run at once all reach the record: it is one file, read-modified-written by every install on the
 # stick, so without a lock two of them each add their model and the second write drops the first's (review of #4062,

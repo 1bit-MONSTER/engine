@@ -117,7 +117,9 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   half a record. `mkimage.sh` writes the other half: `1bit-model-get --record-staged`, run after the model copy and
   before `mkfs.ext4`, records what the image actually staged (`<models>/<file>.gguf`, `<models>/<dir>/model.q4nx`) with
   paths and sizes but no digests — the release manifest already states those, and this entry says what is *on* the
-  stick, not what to trust — and lists those buckets under `shipped`. The console's model picker reads all of it:
+  stick, not what to trust — and lists those buckets under `shipped`. That list is a claim about bytes, so a fetch of
+  the same bucket takes its name off it: the bytes are the fetch's now, and a record that kept both would name an image
+  and a repository in the same breath. The console's model picker reads all of it:
   `1bit-model-get --record` prints one `<bucket> TAB <origin> TAB <shipped|fetched>` line per model — text, because the
   menu is POSIX shell with no JSON parser — and a row takes its state from that third column when the record names the
   model, and says `(unrecorded)` for one the record does not name but the disk holds: a model the image carried and one

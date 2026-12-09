@@ -471,6 +471,11 @@ def remember(name, files):
         models[name] = [{k: f[k] for k in ("name", "sha256", "size", "repo", "revision", "path") if f.get(k)}
                         for f in files]
         doc["models"] = models
+        # A fetch of a bucket the image shipped replaces what the image put there, so the stick can no longer say those
+        # bytes came on the image: drop the name from the shipped list and let the entry's own origin answer. Without
+        # this the record said `shipped` and named a repository in the same breath, which is the one contradiction a
+        # reader cannot resolve.
+        doc["shipped"] = [s for s in doc.get("shipped") or [] if s != name] or []
 
     with_record(add, f"{name} is installed, but it")
 

@@ -128,6 +128,64 @@ HEAD_ORDER_TENSORS = ("in_proj_qkv", "in_proj_z", "out_proj", "in_proj_a", "in_p
 HEAD_ORDER_SUFFIX = {"in_proj_qkv": "attn_qkv", "in_proj_z": "attn_gate", "out_proj": "ssm_out",
                      "in_proj_a": "ssm_alpha", "in_proj_b": "ssm_beta"}
 
+# The container groups its 48 value heads by k-head (3k+v); the reference GGUF stores them sequentially (16v+k),
+# so every tensor a value head indexes is reordered on the way out -- (axis, first v-head block) here, "vector"
+# for the 48-long side tensors.  Measured on the real container against unsloth's Q8_0, max|d| with this reorder
+# and (without it): dt_bias 0 (7.66), conv1d 0 (0.26), ssm_beta 0.008 (0.26), ssm_alpha 0.014 (0.21), ssm_out
+# 0.018 (0.88), attn_gate 0.041 (0.76), attn_qkv 0.059 (0.77) -- 8-bit quantisation of both sides, not an exact
+# test -- and ssm_a, which is also -exp there (7.6e-06 against 155 without).
+HEAD_FIX = {"attn_qkv": (0, 32), "attn_gate": (0, 0), "ssm_out": (1, 0), "ssm_conv1d": (0, 32),
+            "ssm_alpha": (0, 0), "ssm_beta": (0, 0), "ssm_dt": "vector", "ssm_a": "vector"}
+
+
+def head_fix_of(row):
+    """The head reorder this row needs on the way out, or None.
+
+    Keyed by the gguf name the row carries by the time it is written, so it only answers for a `--for-llamacpp`
+    row; a container written under its own names is halogen's order and stays as it is.  A shape whose head axis
+    does not hold this model's 48 heads has nothing to reorder and is written as it is.
+    """
+    parts = row["name"].split(".")
+    if len(parts) < 3 or parts[0] != "blk":
+        return None
+    spec = HEAD_FIX.get(parts[2].split(".")[0])
+    if spec is None or spec == "vector":
+        return spec
+    axis, skip = spec
+    head_axis = -(-row["elements"] // row["dims"][-1]) if axis == 0 else row["dims"][-1]
+    width = 1 if head_axis == HT_HEADS else HEAD_ORDER_BLOCK
+    return spec if head_axis % width == 0 and head_axis // width == skip + HT_HEADS else None
+
+
+def head_fix_values(values, spec, rows, log_exp=False):
+    """`values` reordered from the container's 3k+v head order to the reference's 16v+k, one head at a time.
+
+    `rows` is how many rows the flat payload is cut into (`elements / dims[-1]`), because the head axis is a
+    block of rows or a block of columns and a flat array does not show which.  A head is 128 rows where the
+    tensor has one row per output channel and 128 columns where the head axis is the input axis, and a single
+    row for `in_proj_a`/`in_proj_b`; the vector case is the 48 side values.  The gather index is the *inverse*
+    of `linear_attn_head_order`, because that map is stated the other way round: reference block `perm[i]`
+    holds container block `i`.
+    """
+    np = _numpy()
+    _, inv = linear_attn_head_order()
+    v = np.asarray(values, dtype="<f4")
+    if log_exp:                                   # llama.cpp stores A_log as -exp(A_log)
+        v = -np.exp(v)
+    if spec == "vector":
+        return v[np.asarray(inv)]
+    axis, skip = spec
+    v = v.reshape(rows, -1)
+    if axis == 1:
+        v = v.T
+    width = 1 if v.shape[0] == HT_HEADS else HEAD_ORDER_BLOCK
+    if v.shape[0] // width != skip + HT_HEADS and width == HEAD_ORDER_BLOCK:
+        raise H.BadContainer(f"a {v.shape[0]}-row tensor has no 128-row head axis to reorder")
+    idx = np.arange(v.shape[0] // width)
+    idx[skip:skip + HT_HEADS] = skip + np.asarray(inv)
+    v = v[(idx[:, None] * width + np.arange(width)).reshape(-1)]
+    return v.T if axis == 1 else v
+
 
 def head_map_window(best, perm):
     """Where the 48-value-head map sits inside a block map, and how many of its 48 blocks follow it.
@@ -150,7 +208,6 @@ Q8_0_BYTES = 34                                                 # f16 d + 32 int
 
 EXACT = {0: GGML_TYPE_BF16, 2: GGML_TYPE_F16, 4: GGML_TYPE_I64}
 WIDTH = {0: 2, 2: 2, 4: 8}                                       # bytes per element, per exact code
-GGML_TYPE_Q8_0 = 8
 
 # A container written by halogen's own GGUF path is not byte-identical to the GGUF it came from.  That writer
 # (`flash_serve --repack IN.gguf --out OUT.hgn`; there is no `convert` verb in 0.17.4) rewrites a Q8_0 tensor
@@ -824,7 +881,8 @@ def _llamacpp_rows(rows):
         if named is None:
             refused.append((name, "no llama.cpp name for this tensor"))
             continue
-        out.append(dict(row, name=named, orig=row["name"], force=GGUF_TYPE_F32) if len(row["dims"]) == 1
+        out.append(dict(row, name=named, orig=row["name"], force=GGUF_TYPE_F32)
+                   if len(row["dims"]) == 1 or named.endswith("ssm_conv1d.weight")
                    else dict(row, name=named, orig=row["name"]))
     return out, refused
 
@@ -921,7 +979,7 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
               f"--allow-partial writes everything else", file=sys.stderr)
         return 3
 
-    def payload(out, row):
+    def payload_plain(out, row):
         np = _numpy()
         src = row.get("source", source)
         use_src = row.get("use_range", use_range)
@@ -955,6 +1013,28 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                 out.write(quantise_q8_0(values))
             return
         out.write(_region(src, row["offset"], row["bytes"], use_range=use_src))
+
+    def payload(out, row):
+        """`payload_plain`, with the 48 value heads reordered where the tensor is indexed by one.
+
+        Every tensor in `HEAD_FIX` is either decoded (the q4c and ht linears) or f32 (the side tensors, and
+        `conv1d`, which the reference holds as f32 too), so the reorder always works on values and the payload
+        keeps the shape the plain path would have written.
+        """
+        spec = head_fix_of(row) if arch == "qwen4exp" else None
+        if spec is None:
+            payload_plain(out, row)
+            return
+        np = _numpy()
+        src = row.get("source", source)
+        use_src = row.get("use_range", use_range)
+        rows = -(-row["elements"] // row["dims"][-1])
+        values = head_fix_values(_values(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts),
+                                 spec, rows, log_exp=row["name"].endswith("ssm_a"))
+        if row.get("force") == GGUF_TYPE_F32:
+            out.write(np.asarray(values, dtype="<f4").tobytes())
+            return
+        out.write(quantise_q8_0(values))
 
     start, at = 0, 0
     if arch == "qwen4exp":
@@ -1336,6 +1416,38 @@ def self_test():
         assert [perm[i] for i in inv] == list(range(HT_HEADS))
         assert [inv[j] for j in perm] == list(range(HT_HEADS))
         assert len(set(perm)) == HT_HEADS
+
+    def head_fix_puts_a_head_where_the_reference_has_it():
+        """`head_fix_values`/`head_fix_bytes` move container head i to the reference's slot for it, and only the
+        value-head half of `in_proj_qkv` moves -- the 32 q/k blocks before it stay where they are."""
+        np = _numpy()
+        _, inv = linear_attn_head_order()
+
+        def want(rows, width, first):
+            idx = np.arange(rows // width)
+            idx[first:first + HT_HEADS] = first + np.asarray(inv)
+            return (idx[:, None] * width + np.arange(width)).reshape(-1)
+
+        for rows, first in ((HT_HEADS * 128, 0), (HT_HEADS * 128 + 32 * 128, 32), (HT_HEADS, 0)):
+            width = 1 if rows == HT_HEADS else HEAD_ORDER_BLOCK
+            m = np.zeros((rows, 2), dtype="<f4")
+            m[:, 0] = np.arange(rows)                       # row label = container block number
+            got = head_fix_values(m, (0, first), rows)[:, 0].astype(int)
+            assert (got == want(rows, width, first)).all(), f"{rows} rows, head axis at {first}"
+            assert (got[:first * width] == np.arange(first * width)).all(), f"q/k rows moved at {first}"
+            assert (got != np.arange(rows)).any(), "a fix that changes nothing proves nothing"
+        m = np.zeros((2, HT_HEADS * HEAD_ORDER_BLOCK), dtype="<f4")          # head axis is the input axis
+        m[0] = np.arange(m.shape[1])
+        got = head_fix_values(m, (1, 0), m.shape[0])[0].astype(int)
+        assert (got == want(m.shape[1], HEAD_ORDER_BLOCK, 0)).all(), "the input-axis case moved the wrong blocks"
+        v = np.arange(HT_HEADS, dtype="<f4")
+        assert (head_fix_values(v, "vector", HT_HEADS).astype(int) == np.asarray(inv)).all()
+        assert np.allclose(head_fix_values(np.zeros(HT_HEADS, "<f4"), "vector", HT_HEADS, log_exp=True), -1)
+        # a flat payload (what `_values` returns) has to be cut into its rows before the head blocks mean anything
+        conv = np.arange((HT_HEADS + 32) * 128 * 4, dtype="<f4")
+        conv[1::4] += 0.5                              # a row is 4 values, so a row-blind gather would show here
+        got = head_fix_values(conv, (0, 32), (HT_HEADS + 32) * 128).reshape(-1, 4)
+        assert (got == conv.reshape(-1, 4)[want((HT_HEADS + 32) * 128, HEAD_ORDER_BLOCK, 32)]).all()
 
     def head_blocks_are_recovered_from_values():
         """The check that the head map is measured and not assumed: given a tensor and the same values in the
@@ -1958,6 +2070,8 @@ def self_test():
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
              ("the linear-attention head orders are each other's inverse", head_orders_invert, False),
+             ("a value head is written where the reference has it", head_fix_puts_a_head_where_the_reference_has_it,
+              False),
              ("a killed conversion resumes into the same bytes", resume_finishes_a_killed_conversion, False),
              ("the head names the container, not just its tag", head_identifies_the_container_not_just_its_tag, False),
              ("a reference GGUF's head blocks are recovered from the values alone",
@@ -2283,6 +2397,11 @@ def linear_attn_head_order():
     here because anything that has to line up with a llama.cpp-converted file needs it -- and because two of the
     family need more than a reorder there: llama.cpp stores `A_log` as `-exp(A_log)` (verified: the inverse order
     matches unsloth's `ssm_a` to 8e-6) and lays `conv1d` out differently.
+
+    `--for-llamacpp` does not write halogen order: it writes *this* file's order, reordering the value heads with
+    `head_fix_values`, because the reference GGUF is what the engine is validated against and the loader takes the
+    file's order as it is.  Measured, not assumed -- an exact f32 tensor settles it: `dt_bias` matches unsloth's
+    to the last bit under this map and is off by 7.66 without it.
     """
     perm = [16 * (i % 3) + i // 3 for i in range(HT_HEADS)]
     inv = [0] * HT_HEADS

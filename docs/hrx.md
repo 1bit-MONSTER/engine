@@ -945,7 +945,8 @@ config.
 
 **The forward on a roofline.** Weights and shapes come from the GGUF tensor directory itself, FLOPs from
 TraceLens's `PerfModel` (`GEMM`/`flash_attention`), peaks from the measured Radeon 8060S spec TraceLens
-keeps for gfx1151 (256 GB/s, 59.39 TFLOP/s fp16, 118.78 TFLOP/s int4), and measured device time per class
+keeps for gfx1151 (256 GB/s, 59.39 TFLOP/s fp16, 118.78 TFLOP/s int4 — the 40-CU / 20-WGP part
+at 2.9 GHz), and measured device time per class
 from the dispatch bundle of the same model (`~/lb/i572/roofline_fn.py`). At 512 tokens every one of the 512
 experts is touched (512 x 10 picks, E[untouched] = 0.02), so the expert weights are compulsory traffic,
 while the 28.8 GB PLE table is only gathered (one 90-byte row per token per layer) and is not streamed:
@@ -1734,6 +1735,11 @@ The rates come from AMD's
 - This box reports 40 compute units (20 WGPs) at up to 2,900 MHz (`rocminfo`). That gives a
   theoretical peak of about 59 TFLOPS for f16 and 119 TOPS for int4. These are computed from the
   table, not measured. They bound prefill; decode is limited by memory bandwidth.
+- The `40` is the compute-unit count and the `20` the WGP count: `rocminfo` prints
+  `Compute Unit: 40` for the GPU agent (the CPU agent prints `32`, the NPU `0`). Do not halve the
+  peaks to 29.7 / 59 on the `20` — 29.7 TFLOPS is the fp32-FMA rate of the same 40 CUs
+  (128 lanes x 2 flops x 2.9 GHz), not a packed-fp16 ceiling, and 14.8 TFLOPS is a 20-CU part's
+  number, not this one's.
 
 HRX's WMMA kernels (e.g. `flash_attention_decode_split_f32_f16_wmma`) load and store fragments
 through the kernel compiler, which places them in these layouts. The fragment sizes match the

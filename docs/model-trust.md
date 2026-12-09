@@ -127,7 +127,10 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   menu is POSIX shell with no JSON parser — and a row takes its state from that third column when the record names the
   model, and says `(unrecorded)` for one the record does not name but the disk holds: a model the image carried and one
   installed before the record existed are the same fact to a record that predates neither, so the row says what it knows
-  rather than claiming `shipped`. A tool that does not answer leaves the row with no state at all.
+  rather than claiming `shipped`. A fetched row carries the second column too — `(fetched hub loom-fun/b-small-loom@r1)`,
+  `(fetched release@<rev>)` — so the list answers "whose bytes are these" without a second command, and prints the
+  record's words rather than a reading of them; an origin the record left empty stays `(fetched)`. A tool that does not
+  answer leaves the row with no state at all.
 - **A repository named by the user** — `1bit-model-get <owner>/<name>[@rev]`, the third source, and the only one whose
   bytes nothing of ours signs. What it does now: the release manifest is consulted *first*, so an id the signed
   manifest carries can never be redirected to a repository; otherwise the revision is resolved to a commit

@@ -244,7 +244,8 @@ pick_size() {   # pick_size <bytes>: what a person compares, in the unit that fi
 # under MODELS_DIR. The record is the authority when it names the model: it says whether the image carried those bytes
 # or a fetch put them here. When it does not, the disk answers, and either shape counts - mkimage stages
 # <models>/<file>.gguf, a fetch writes <models>/<bucket>/ - and the row says `(unrecorded)`, because a model the image
-# carried and one installed before the record existed are the same fact to the record.
+# carried and one installed before the record existed are the same fact to the record. A fetched row also names the
+# origin from that same line, so a person reading the list can tell our bytes from a repository somebody fetched.
 PICK_NO_ANSWER="no answer from the model tool"
 pick_record_init() {   # ask the tool once, into one file, BEFORE any row loop: a row loop is a pipeline (a subshell), so
                        # a variable set inside it would be lost and every row would run the tool again
@@ -257,14 +258,20 @@ pick_record_init() {   # ask the tool once, into one file, BEFORE any row loop: 
 pick_record() {   # the record as text, or the marker line when its answer is missing
     if [ -f "${_pick_rec_file:-/nonexistent}" ]; then cat "$_pick_rec_file"; else printf '%s\n' "$PICK_NO_ANSWER"; fi
 }
-pick_state() {   # pick_state <name>: "shipped", "fetched", "unrecorded", or nothing when neither the record nor the
-                 # disk can say - a model the record does not name and this stick does not carry has no state to show
+pick_state() {   # pick_state <name>: "shipped", "fetched <where it came from>", "unrecorded", or nothing when neither
+                 # the record nor the disk can say - a model the record does not name and this stick does not carry has
+                 # no state to show. A fetched model names its origin, because "fetched" alone leaves the one question a
+                 # person asks about a model already on the stick - whose bytes are these - to another command. The words
+                 # are the record's own (`hub <repo>@<rev>`, `release@<rev>`), never a second opinion about them.
     { [ -d "$MODELS_DIR/$1" ] || [ -f "$MODELS_DIR/$1.gguf" ]; } || return 0
     _rec=$(pick_record)
     case $_rec in *"$PICK_NO_ANSWER"*) return 0 ;; esac
-    _how=$(printf '%s\n' "$_rec" | awk -F'\t' -v n="$1" 'NF >= 3 && $1 == n { print $3; exit }')
-    if [ -n "$_how" ]; then printf '%s' "$_how"; return 0; fi
-    printf 'unrecorded'
+    _line=$(printf '%s\n' "$_rec" | awk -F'\t' -v n="$1" 'NF >= 3 && $1 == n { print $2 "\t" $3; exit }')
+    [ -n "$_line" ] || { printf 'unrecorded'; return 0; }
+    _tab=$(printf '\t'); _org=${_line%%"$_tab"*}; _how=${_line#*"$_tab"}
+    # an origin the record left empty is not filled in from anywhere: the row still says how the model got here
+    if [ "$_how" = fetched ] && [ -n "$_org" ]; then printf 'fetched %s' "$_org"; return 0; fi
+    printf '%s' "$_how"
 }
 pick_avail_mb() {   # free MB on this machine's data partition; ONEBIT_PICK_AVAIL_MB is what a test measured it with
     if [ -n "${ONEBIT_PICK_AVAIL_MB:-}" ]; then printf '%s\n' "$ONEBIT_PICK_AVAIL_MB"; return 0; fi

@@ -32,10 +32,12 @@ The two F16 inputs are separate tensors, named `<weight>.c1_rows` (`{rows, n_exp
 
     tools/ciru_c1.py info trunk.gguf                 # every C1 tensor with its K, rows and experts
     tools/ciru_c1.py row trunk.gguf blk.5.ffn_up_exps.weight --row 0 --expert 3
+    tools/ciru_c1.py repack trunk.gguf out-q8_0.gguf     # a file llama.cpp can load
     tools/ciru_c1.py --self-test
 
-What this does NOT do: write a runnable trunk. This fork still has no C1 block struct, so the repack that turns
-C1 into Q8_0 for `llama-server` is a separate step (engine#3853).
+`repack` turns a C1 trunk into a file this fork can load: every C1 row is decoded and quantised to Q8_0, the two
+F16 aux tensors are folded in and dropped, and every other tensor is copied byte for byte. The fork has no C1
+mul-mat, so a repack is the cheap way to *run* one of these checkpoints; a C1 kernel is a separate step.
 """
 import argparse
 import os
@@ -47,6 +49,13 @@ import tempfile
 import numpy as np
 
 C1_TYPES = {45: ("c1_g16_k2048", 2048, 1152), 46: ("c1_g16_k512", 512, 288)}
+
+Q8_0 = 8
+# (block elements, bytes per block) for the types a CIRU trunk carries besides C1. A type that is not here is
+# refused by name rather than guessed: a repack that copies the wrong number of bytes corrupts silently.
+CHUNK = 8 << 20
+PLAIN_TYPES = {0: (1, 4), 1: (1, 2), 2: (32, 18), 3: (32, 20), 6: (32, 22), 7: (32, 24), 8: (32, 34),
+               10: (256, 84), 11: (256, 110), 12: (256, 144), 13: (256, 176), 14: (256, 210), 15: (256, 292)}
 F16 = np.float16
 GGUF_ALIGN = 32
 HEADER_READ = 1 << 26   # 64 MiB; the publisher's 20 GB trunk parses within 11 MB
@@ -139,6 +148,16 @@ def dequant_row(codes_idx, k, r, table, centered=False):
     if centered:
         q -= 8.0
     return (np.float32(r) * (d[:, None] * q + m[:, None])).reshape(-1)
+
+
+def q8_0_values(blob):
+    """A Q8_0 payload back to float32: one f16 scale then 32 int8 codes per 34-byte block."""
+    out = []
+    for start in range(0, len(blob), 34):
+        (d,) = struct.unpack_from("<e", blob, start)
+        codes = np.frombuffer(blob[start + 2:start + 34], dtype=np.int8).astype(np.float32)
+        out.append(d * codes)
+    return np.concatenate(out)
 
 
 def stats(values):
@@ -236,6 +255,136 @@ def write_test_gguf(path, aux=True, alignment=64):
         f.write(bytes(head) + bytes(body))
 
 
+def _kv_end(buf):
+    """Where the metadata block ends, so it can be copied verbatim instead of re-encoded."""
+    _, _, n_kv = struct.unpack_from("<IQQ", buf, 4)
+    off = 24
+    for _ in range(n_kv):
+        _, off = _str(buf, off)
+        (kind,) = struct.unpack_from("<I", buf, off)
+        off = _skip_value(buf, off + 4, kind)
+    return off
+
+
+def _plain_bytes(dims, ttype):
+    if ttype not in PLAIN_TYPES:
+        raise Bad(f"type {ttype} is not a type this repack copies through ({sorted(PLAIN_TYPES)})")
+    block, size = PLAIN_TYPES[ttype]
+    elements = 1
+    for d in dims:
+        elements *= d
+    if elements % block:
+        raise Bad(f"{elements} elements is not a multiple of type {ttype}'s block {block}")
+    return elements // block * size
+
+
+def _c1_rows(f, data, tensors, name, dims, ttype, offset, centered):
+    """Yield one C1 tensor's rows as float32, in `ne0`-fastest order, expert by expert."""
+    _, k, row_bytes = C1_TYPES[ttype]
+    rows = dims[1] if len(dims) > 1 else 1
+    experts = dims[2] if len(dims) > 2 else 1
+    base = name[:name.rfind(".")]
+    try:
+        r_dims, r_type, r_off = tensors[f"{base}.c1_rows"]
+        t_dims, t_type, t_off = tensors[f"{base}.c1_table"]
+    except KeyError as exc:
+        raise Bad(f"{name}: the {exc.args[0].rsplit('.', 1)[-1]} companion is missing") from None
+    if r_type != 1 or t_type != 1:
+        raise Bad(f"{name}: aux tensors are types {r_type}/{t_type}, both must be F16")
+    for expert in range(experts):
+        f.seek(data + t_off + expert * t_dims[1] * 2 * 2)
+        table = np.frombuffer(f.read(t_dims[1] * 2 * 2), dtype=F16).reshape(t_dims[1], 2)
+        for row in range(rows):
+            f.seek(data + offset + expert * rows * row_bytes + row * row_bytes)
+            raw = f.read(row_bytes)
+            f.seek(data + r_off + (expert * r_dims[0] + row) * 2)
+            (scale,) = struct.unpack("<e", f.read(2))
+            yield dequant_row(raw, k, scale, table, centered)
+
+
+def _payload_bytes(dims, ttype):
+    """A tensor's payload length, computed from its dims so the header can be written before the data."""
+    elements = 1
+    for d in dims:
+        elements *= d
+    block, size = PLAIN_TYPES[Q8_0] if ttype == Q8_0 else PLAIN_TYPES[ttype]
+    if elements % block:
+        raise Bad(f"{elements} elements is not a multiple of type {ttype}'s block {block}")
+    return elements // block * size
+
+
+def cmd_repack(path, out, centered=False):
+    """C1 trank -> one file this fork loads: rows to Q8_0, companions folded in, everything else copied."""
+    from hgn_to_gguf import quantise_q8_0   # the Q8_0 writer already exists there; a second one would drift
+
+    with open(path, "rb") as f:
+        buf = f.read(HEADER_READ)
+        tensors, data, alignment = parse_header(buf)
+        version, _, n_kv = struct.unpack_from("<IQQ", buf, 4)
+        kv = buf[24:_kv_end(buf)]
+        found = c1_tensors(tensors)
+        if not found:
+            raise Bad(f"{path} carries no C1_G16 tensors: there is nothing to repack")
+        drop = set()
+        for name in found:
+            drop |= {f"{name[:name.rfind('.')]}.c1_rows", f"{name[:name.rfind('.')]}.c1_table"}
+        order = [n for n in tensors if n not in drop]
+        plan = []
+        for name in order:
+            dims, ttype, offset = tensors[name]
+            plan.append((name, dims, Q8_0 if ttype in C1_TYPES else ttype, offset, ttype))
+
+        head = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(plan), n_kv)) + kv
+        cursor, starts = 0, []
+        for name, dims, ttype, _, _ in plan:
+            if ttype == Q8_0 and tensors[name][1] in C1_TYPES:
+                elements = 1
+                for d in dims:
+                    elements *= d
+                size = elements // 32 * 34
+            else:
+                size = _payload_bytes(dims, ttype)
+            head += struct.pack("<Q", len(name)) + name.encode() + struct.pack("<I", len(dims))
+            head += struct.pack(f"<{len(dims)}Q", *dims) + struct.pack("<IQ", ttype, cursor)
+            starts.append((cursor, size))
+            cursor = (cursor + size + alignment - 1) // alignment * alignment
+        head += bytes((len(head) + alignment - 1) // alignment * alignment - len(head))
+
+        written = 0
+        with open(out, "wb") as g:
+            g.write(bytes(head))
+            written = len(head)
+            for (name, dims, ttype, offset, source_type), (start, size) in zip(plan, starts):
+                pad = start - (written - len(head))
+                if pad:
+                    g.write(bytes(pad))
+                if source_type in C1_TYPES:
+                    wrote = 0
+                    for values in _c1_rows(f, data, tensors, name, dims, source_type, offset, centered):
+                        chunk = quantise_q8_0(values)
+                        g.write(chunk)
+                        wrote += len(chunk)
+                    if wrote != size:
+                        raise Bad(f"{name}: wrote {wrote} bytes, the header says {size}")
+                else:
+                    # a 20 GB trunk's largest tensor is hundreds of MB: copy it in slices, not in one read
+                    f.seek(data + offset)
+                    remaining = size
+                    while remaining:
+                        chunk = f.read(min(remaining, CHUNK))
+                        if not chunk:
+                            raise Bad(f"{name}: the file ends {remaining} bytes into this tensor")
+                        g.write(chunk)
+                        remaining -= len(chunk)
+                written += size
+
+    for name in found:
+        print(f"{name}: {C1_TYPES[tensors[name][1]][0]} -> q8_0")
+    print(f"repacked {len(found)} C1 tensor(s) to Q8_0, folded and dropped {len(drop)} companion(s), "
+          f"{len(order)} tensors -> {out} ({cursor} bytes of data)")
+    return 0
+
+
 def run_cli(args):
     """stdout+stderr and the exit code of this tool as a subprocess, so the CLI path is what the test exercises."""
     proc = subprocess.run([sys.executable, os.path.abspath(__file__), *args], capture_output=True, text=True)
@@ -304,6 +453,41 @@ def self_test():
         check("row on a trunk without aux reports, does not traceback", rc == 1 and "Traceback" not in out,
               out.strip()[-120:])
 
+        # repack is the step that makes a C1 trunk loadable, so it is tested on the same hand-computable file:
+        # the tensor must come out as Q8_0 with its dims, both companions must be gone, and the values must move
+        # only by the Q8_0 rounding.
+        packed = os.path.join(tmp, "packed.gguf")
+        out, rc = run_cli(["repack", hand, packed])
+        check("repack reports the C1 tensor it converted", rc == 0 and f"{name}: c1_g16_k512 -> q8_0" in out,
+              out.strip()[-160:])
+        with open(packed, "rb") as f:
+            ptensors, pdata, palign = parse_header(f.read(HEADER_READ))
+        check("repack leaves no C1 tensor and no companion behind", set(ptensors) == {name}, str(sorted(ptensors)))
+        check("repack keeps the dims and writes Q8_0", ptensors[name][0] == (512, 2, 2) and ptensors[name][1] == 8,
+              str(ptensors.get(name)))
+        check("repack pads to the alignment it declares", palign == 64 and pdata % 64 == 0, f"{palign} {pdata}")
+        with open(hand, "rb") as f:
+            htensors, hdata, _ = parse_header(f.read(HEADER_READ))
+            base = name[:name.rfind(".")]
+            f.seek(hdata + htensors[base + ".c1_rows"][2] + 2)      # expert 0 row 1, r = 0.5
+            (scale,) = struct.unpack("<e", f.read(2))
+            f.seek(hdata + htensors[base + ".c1_table"][2])
+            htable = np.frombuffer(f.read(256 * 2 * 2), dtype=F16).reshape(256, 2)
+            f.seek(hdata + htensors[name][2])
+            source = dequant_row(f.read(288), 512, scale, htable)
+        with open(packed, "rb") as f:
+            f.seek(pdata + ptensors[name][2] + 512 // 32 * 34)       # row 1 is the second 512-value row
+            repacked = q8_0_values(f.read(512 // 32 * 34))
+        check("repacked row keeps the source values within Q8_0 rounding",
+              repacked.size == source.size and np.allclose(repacked, source, atol=0.02),
+              f"max |diff| = {np.abs(repacked - source).max():.4g}")
+        out, rc = run_cli(["repack", missing, os.path.join(tmp, "never.gguf")])
+        check("repack refuses a C1 tensor whose companions are missing", rc == 1 and "c1_rows companion is missing" in out,
+              out.strip()[-120:])
+        out, rc = run_cli(["repack", packed, os.path.join(tmp, "never2.gguf")])
+        check("repack refuses a trunk with no C1 tensor at all", rc == 1 and "nothing to repack" in out,
+              out.strip()[-120:])
+
         # The alignment the file declares is the one the offsets use: this writer pads to 64.
         with open(hand, "rb") as f:
             _tensors, data, alignment = parse_header(f.read(HEADER_READ))
@@ -327,10 +511,16 @@ def main(argv):
     row.add_argument("--row", type=int, default=0)
     row.add_argument("--expert", type=int, default=0)
     row.add_argument("--centered", action="store_true", help="LLAMA_C1_CENTERED=1 semantics")
+    rep = sub.add_parser("repack", help="decode every C1 row to Q8_0 so llama.cpp can load the trunk")
+    rep.add_argument("path")
+    rep.add_argument("out")
+    rep.add_argument("--centered", action="store_true", help="LLAMA_C1_CENTERED=1 semantics")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "info":
             return cmd_info(args.path)
+        if args.cmd == "repack":
+            return cmd_repack(args.path, args.out, args.centered)
         return cmd_row(args.path, args.name, args.row, args.expert, args.centered)
     except (Bad, OSError, KeyError) as exc:
         print(f"ciru-c1: {exc}", file=sys.stderr)

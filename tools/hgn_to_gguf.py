@@ -776,7 +776,7 @@ def _llamacpp_rows(rows):
             suffix = ".".join(parts[2:])
             if suffix in QWEN4EXP_SPLIT:
                 for target, lo, hi in QWEN4EXP_SPLIT[suffix]:
-                    out.append(_slice_row(row, f"blk.{int(parts[1])}.{target}", lo, hi))
+                    out.append(_slice_row(dict(row, orig=name), f"blk.{int(parts[1])}.{target}", lo, hi))
                 continue
             target = QWEN4EXP_LAYER.get(suffix)
             named = f"blk.{int(parts[1])}.{target}" if target else None
@@ -1787,12 +1787,15 @@ def self_test():
                 row("layers.0.linear_attn.A_log", [48], elements=48),
                 row("layers.1.ple.ple_embedding.ngram_heads_offsets", [16], dtype=4, elements=16),
                 row("mtp.layers.0.self_attn.q_proj.weight", [12288, 2560], elements=31457280),
-                row("layers.0.mlp.experts.gate_up_proj.weight", [512, 1280, 2560], elements=1677721600)]
+                row("layers.0.mlp.experts.gate_up_proj.weight", [512, 1280, 2560], dtype=23, elements=1677721600)]
         out, refused = _llamacpp_rows(rows)
         assert [r["name"] for r in out] == ["blk.0.attn_qkv.weight", "blk.3.attn_q.weight", "token_embd.weight",
                                             "blk.0.ssm_a", "blk.0.ffn_gate_exps.weight",
                                             "blk.0.ffn_up_exps.weight"], [r["name"] for r in out]
         assert out[3]["force"] == GGUF_TYPE_F32, out[3]      # 48 elements is not a whole number of 32-blocks
+        # a split half is a new name, but its planes are the fused tensor's and are neither renamed nor split
+        assert _plane_names(out[4]) == _plane_names(out[5]) == ("layers.0.mlp.experts.su",
+                                                               "layers.0.mlp.experts.gate_up_proj.svh")
         assert "force" not in out[0], out[0]                # a 2-D row keeps the type its payload implies
         # the fused expert payload arrives as two tensors, each a 640-row half of the same 1280 rows
         assert out[4]["slice"] == (0, 640) and out[5]["slice"] == (640, 1280), (out[4]["slice"], out[5]["slice"])

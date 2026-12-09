@@ -99,18 +99,23 @@ head-only copy of the container answers it too.
     hgn_to_gguf.py --self-test
 """
 import hashlib
+import json
 import os
 import pathlib
 import struct
 import sys
 import tempfile
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hgn_inventory as H                                        # the container parser, one copy
 
 GGUF_MAGIC = b"GGUF"
 GGUF_VERSION = 3
-GGUF_UINT32, GGUF_STRING, GGUF_UINT64 = 4, 8, 10
+GGUF_UINT32, GGUF_STRING, GGUF_UINT64, GGUF_ARRAY_TYPE = 4, 8, 10, 9
+# The scalar types a metadata value can have, as struct codes; GGUF_ARRAY_TYPE carries (element type, values).
+GGUF_CODES = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q",
+              12: "<d"}
 ALIGN = 32
 GGML_TYPE_F16, GGML_TYPE_I64 = 1, 27                             # ggml.h: I32 = 26, I64 = 27
 GGUF_TYPE_F32 = 0
@@ -215,6 +220,8 @@ LAYOUTS = {
          "i4r: 4-bit code plane (64-aligned) then one f16 per 128 elements; values in a rotated basis"),
     24: (64, lambda n, k: n * _pad(k * 13 // 16, 16),
          "q6g64: per row K/2 low nibbles, K/4 high 2-bit crumbs, then K/64 (d, m) f16 pairs"),
+    10: (1, lambda n, k: n * k + 4,
+         "fp8g: one E4M3 byte per element and a 4-byte trailer this tool does not interpret"),
 }
 
 REFUSALS = {
@@ -246,7 +253,7 @@ def payload_bytes(code, dims):
     return size(rows, row)
 
 
-DECODES = {5, 7, 16, 23, 24}                 # the codes this tool can turn into values
+DECODES = {5, 7, 10, 16, 23, 24}             # the codes this tool can turn into values
 # Every decoded code lands in Q8_0, not bf16: 8-bit blocks are far below the 4-bit source's own error and
 # half the size of bf16, so the block quantisation adds no error the source did not already have.
 JOBS = 8                                     # range reads in flight; one at a time is latency-bound
@@ -319,7 +326,26 @@ def _q6g64(rows, k, payload):
     return w.astype(np.float32).reshape(rows, k)
 
 
-DECODER = {5: _q4c, 7: _q8g64, 24: _q6g64}
+FP8_SCALE = 1.9796e-4                        # fitted against the reference's store of the same tensor
+
+
+def _fp8g(rows, k, payload):
+    """dtype 10: one E4M3 byte per element times one scale, which the payload does not repeat per block.
+
+    E4M3 with bias 7, no infinities, and exp 15 with mantissa 7 as NaN is what the bytes decode to; the scale
+    is the one that puts the result on the scale of the reference's own copy of this tensor, and the 4 bytes
+    after the values are not an f32 (they read 1.17e-38), so where the exact factor lives is still open.  A
+    2.9 % residual against an 8-bit reference is the reference's quantisation as much as this read's."""
+    np = _numpy()
+    b = np.frombuffer(payload[:rows * k], np.uint8).astype(np.int32)
+    exp, man = (b >> 3) & 0xF, (b & 7).astype(np.float64)
+    val = np.where(exp == 0, man / 8.0 * 2.0 ** -6, (1.0 + man / 8.0) * 2.0 ** (exp - 7))
+    val = np.where((exp == 15) & (man == 7), np.nan, val)
+    val = np.where((b & 0x80) != 0, -val, val)
+    return (val * FP8_SCALE).astype(np.float32).reshape(rows, k)
+
+
+DECODER = {5: _q4c, 7: _q8g64, 24: _q6g64, 10: _fp8g}
 
 
 def decode_values(row, payload):
@@ -337,7 +363,7 @@ def decode_values(row, payload):
     if code == 16:
         raise H.BadContainer(f"{row['name']}: ht values need the .suh/.svh vectors beside the payload, which "
                              f"this one-payload path does not carry (convert and audit use ht_chunks)")
-    want = {5: 2, 7: 0, 24: 64}[code]
+    want = {5: 2, 7: 0, 24: 64, 10: 0}[code]
     if row["codec_param"] != want:
         raise H.BadContainer(f"{row['name']}: dtype {code} with qparam {row['codec_param']}; the layout "
                              f"decoded here is the qparam {want} one")
@@ -350,6 +376,28 @@ def decode_values(row, payload):
 def decode_bytes(row, payload):
     """One payload as bf16 LE -- the store the format's own kernels use; `--convert` writes Q8_0 instead."""
     return _bf16(decode_values(row, payload))
+
+
+def _values(source, row, by_name, use_range=False, chunk_experts=None):
+    """A row's values as f32, however its payload encodes them: the whole row, which only the small 1-D rows a
+    llama.cpp file holds as f32 are ever read as."""
+    code = row["dtype"]
+    np = _numpy()
+    if code == 23:
+        return np.concatenate(list(i4r_chunks(source, row, by_name, use_range=use_range,
+                                              chunk_experts=chunk_experts)))
+    if code == 16:
+        return np.concatenate(list(ht_chunks(source, row, by_name, use_range=use_range)))
+    raw = _region(source, row["offset"], row["bytes"], use_range=use_range)
+    if code in DECODER:
+        return decode_values(row, raw)
+    if code == 2:
+        return np.frombuffer(raw, "<f2").astype("<f4")
+    if code == 0:
+        return (np.frombuffer(raw, "<u2").astype("<u4") << 16).view("<f4")
+    if code == 4:
+        return np.frombuffer(raw, "<i8").astype("<f4")
+    raise H.BadContainer(f"{row['name']}: dtype {code} has no f32 path")
 
 
 def q8_0_size(elements):
@@ -379,6 +427,8 @@ def quantise_q8_0(values):
 def tensor_type(row):
     """The ggml type the GGUF declares: the bit-exact twin where ggml has one, bf16 where the payload has to be
     decoded (the store the format's own kernels write), and a refusal otherwise."""
+    if "force" in row:
+        return row["force"]
     if is_planar(row) or row["dtype"] in DECODES:
         return GGML_TYPE_Q8_0
     if row["dtype"] not in EXACT:
@@ -390,6 +440,8 @@ def tensor_type(row):
 def tensor_bytes(row):
     """The bytes the GGUF will hold for this row: the payload itself for an exact code, ggml Q8_0 blocks for a
     decoded code or a row-planar Q8_0 payload, which is the same bytes re-interleaved."""
+    if "force" in row:
+        return row["elements"] * (4 if row["force"] == GGUF_TYPE_F32 else Q8_BLOCK_BYTES // Q8_BLOCK)
     if is_planar(row) or row["dtype"] in DECODES:
         return q8_0_size(row["elements"])
     return row["bytes"]
@@ -416,33 +468,54 @@ def container_meta_sha256(header, rows):
     return h.hexdigest()
 
 
-def _gguf_head(header, rows):
+def _gguf_typed(key, kind, value):
+    """One metadata entry in the type it already has, for the keys copied from a reference file."""
+    if kind == GGUF_STRING:
+        return _s(key) + struct.pack("<I", GGUF_STRING) + _s(value)
+    if kind == GGUF_ARRAY_TYPE:
+        elem, values = value
+        out = _s(key) + struct.pack("<I", GGUF_ARRAY_TYPE) + struct.pack("<I", elem)
+        out += struct.pack("<Q", len(values))
+        for v in values:
+            out += _s(v) if elem == GGUF_STRING else struct.pack(GGUF_CODES[elem], v)
+        return out
+    return _s(key) + struct.pack("<I", kind) + struct.pack(GGUF_CODES[kind], value)
+
+
+def _gguf_head(header, rows, arch=None, kv=None, name_of=None):
     """The header and tensor infos, and where each tensor's data goes.  Offsets follow from the types alone, so
     the data section can be streamed afterwards without holding it.  The head also carries the container's byte
     length and metadata digest, so `resume_plan`'s byte comparison refuses a file from another container even
-    when that container's tag matches."""
-    kv = [("general.architecture", "hgn"), ("general.name", header["tag"]),
-          ("hgn.container.version", header["version"]),
-          ("hgn.container.bytes", header["file_bytes"]),
-          ("hgn.container.meta_sha256", container_meta_sha256(header, rows))]
-    metas = b""
-    for key, value in kv:
-        if isinstance(value, str):
-            metas += _s(key) + struct.pack("<I", GGUF_STRING) + _s(value)
-        elif value < 1 << 32:
-            metas += _s(key) + struct.pack("<I", GGUF_UINT32) + struct.pack("<I", value)
-        else:
-            metas += _s(key) + struct.pack("<I", GGUF_UINT64) + struct.pack("<Q", value)
+    when that container's tag matches.  `arch`/`kv`/`name_of` write a llama.cpp file instead: the metadata is
+    `kv`, already typed, and `name_of` renames each row (its dims are the container's, which are already ggml's
+    order)."""
+    if arch is not None:
+        metas = b"".join(_gguf_typed(key, kind, value) for key, kind, value in kv)
+        n_kv = len(kv)
+    else:
+        kv = [("general.architecture", "hgn"), ("general.name", header["tag"]),
+              ("hgn.container.version", header["version"]),
+              ("hgn.container.bytes", header["file_bytes"]),
+              ("hgn.container.meta_sha256", container_meta_sha256(header, rows))]
+        metastr = b""
+        for key, value in kv:
+            if isinstance(value, str):
+                metastr += _s(key) + struct.pack("<I", GGUF_STRING) + _s(value)
+            elif value < 1 << 32:
+                metastr += _s(key) + struct.pack("<I", GGUF_UINT32) + struct.pack("<I", value)
+            else:
+                metastr += _s(key) + struct.pack("<I", GGUF_UINT64) + struct.pack("<Q", value)
+        metas, n_kv = metastr, len(kv)
 
     infos, offsets, cursor = b"", [], 0
     for row in rows:
-        ne = list(reversed(row["dims"])) if len(row["dims"]) > 1 else list(row["dims"])
-        infos += _s(row["name"]) + struct.pack("<I", len(ne))
+        ne = [d for d in reversed(row["dims"]) if d != 1] or [1]   # a unit axis is padding, not a dimension
+        infos += _s(name_of(row["name"]) if name_of else row["name"]) + struct.pack("<I", len(ne))
         infos += b"".join(struct.pack("<Q", d) for d in ne)
         infos += struct.pack("<I", tensor_type(row)) + struct.pack("<Q", cursor)
         offsets.append((cursor, row))
         cursor += (tensor_bytes(row) + ALIGN - 1) // ALIGN * ALIGN
-    head = GGUF_MAGIC + struct.pack("<IQQ", GGUF_VERSION, len(rows), len(kv)) + metas + infos
+    head = GGUF_MAGIC + struct.pack("<IQQ", GGUF_VERSION, len(rows), n_kv) + metas + infos
     head += bytes((-len(head)) % ALIGN)
     return head, offsets
 
@@ -483,11 +556,11 @@ def resume_plan(path, head, offsets):
     return done, at
 
 
-def write_gguf_streamed(out, header, rows, write_payload, start=0, at=None):
+def write_gguf_streamed(out, header, rows, write_payload, start=0, at=None, arch=None, kv=None):
     """The same file as `write_gguf`, one tensor at a time: the i4r payloads are 62 GB in and out, so nothing
     bigger than one chunk of one tensor is ever held.  `start`/`at` continue a file that already holds the
     head and `start` payloads (`resume_plan` says where that is)."""
-    head, offsets = _gguf_head(header, rows)
+    head, offsets = _gguf_head(header, rows, arch=arch, kv=kv)
     if start:
         out.seek(at)
     else:
@@ -517,11 +590,13 @@ def _refusal(row):
 
 
 def _plane_names(row):
-    """The side tensors a payload has no room for, which a conversion drops once the values are un-rotated."""
+    """The side tensors a payload has no room for, which a conversion drops once the values are un-rotated.
+    A renamed row keeps the container's name in `orig`: the planes are not renamed, they are not written."""
+    name = row.get("orig", row["name"])
     if row["dtype"] == 23:
-        return i4r_plane_names(row["name"])
+        return i4r_plane_names(name)
     if row["dtype"] == 16:
-        return ht_plane_names(row["name"])
+        return ht_plane_names(name)
     return ()
 
 
@@ -535,7 +610,236 @@ def _check_width(row):
                              f"{row['elements']} elements, so {want}; the dims and the payload disagree")
 
 
-def convert(source, out_path, use_range=False, allow_partial=False, chunk_experts=None, resume=False):
+# --- the llama.cpp shape ------------------------------------------------------
+# A llama.cpp build that knows this family reads arch `qwen4exp`, `blk.N.*` names and metadata of its own, so a
+# file it can load is the same tensors under another name.  One name per container suffix, and a suffix that is
+# not here is refused rather than guessed: a wrong name loads as a missing tensor, which is worse than a refusal.
+QWEN4EXP_LAYER = {
+    "attn_hyper_connection.block_inject_weight.weight": "hc_attn_inject.weight",
+    "attn_hyper_connection.hc_norm.weight": "hc_attn_norm.weight",
+    "attn_hyper_connection.input_mix_weight_down.weight": "hc_attn_down.weight",
+    "attn_hyper_connection.input_mix_weight_up.weight": "hc_attn_up.weight",
+    "mlp_hyper_connection.block_inject_weight.weight": "hc_ffn_inject.weight",
+    "mlp_hyper_connection.hc_norm.weight": "hc_ffn_norm.weight",
+    "mlp_hyper_connection.input_mix_weight_down.weight": "hc_ffn_down.weight",
+    "mlp_hyper_connection.input_mix_weight_up.weight": "hc_ffn_up.weight",
+    "linear_attn.A_log": "ssm_a",
+    "linear_attn.conv1d.weight": "ssm_conv1d.weight",
+    "linear_attn.dt_bias": "ssm_dt.bias",
+    "linear_attn.in_proj_a.weight": "ssm_alpha.weight",
+    "linear_attn.in_proj_b.weight": "ssm_beta.weight",
+    "linear_attn.in_proj_qkv.weight": "attn_qkv.weight",
+    "linear_attn.in_proj_z.weight": "attn_gate.weight",
+    "linear_attn.norm.weight": "ssm_norm.weight",
+    "linear_attn.out_proj.weight": "ssm_out.weight",
+    "self_attn.q_proj.weight": "attn_q.weight",
+    "self_attn.k_proj.weight": "attn_k.weight",
+    "self_attn.v_proj.weight": "attn_v.weight",
+    "self_attn.o_proj.weight": "attn_output.weight",
+    "self_attn.q_norm.weight": "attn_q_norm.weight",
+    "self_attn.k_norm.weight": "attn_k_norm.weight",
+    "self_attn.indexer.q_layernorm.weight": "indexer.q_norm.weight",
+    "self_attn.indexer.k_layernorm.weight": "indexer.k_norm.weight",
+    "mlp.gate.weight": "ffn_gate_inp.weight",
+    "mlp.experts.down_proj.weight": "ffn_down_exps.weight",
+    "mlp.shared_expert.gate_proj.weight": "ffn_gate_shexp.weight",
+    "mlp.shared_expert.up_proj.weight": "ffn_up_shexp.weight",
+    "mlp.shared_expert.down_proj.weight": "ffn_down_shexp.weight",
+    "mlp.shared_expert_gate.weight": "ffn_gate_inp_shexp.weight",
+    "ple.value_proj.weight": "ple_value.weight",
+    "ple.key_proj.weight": "ple_key.weight",
+    "ple.conv1d.weight": "ple_conv1d.weight",
+    "ple.norm_conv.weight": "ple_norm_conv.weight",
+    "ple.norm_key.weight": "ple_norm_key.weight",
+    "ple.norm_query.weight": "ple_norm_query.weight",
+}
+QWEN4EXP_ROOT = {
+    "embed_tokens.weight": "token_embd.weight",
+    "lm_head.weight": "output.weight",
+    "hyper_connection_mixer.hc_norm.weight": "output_hc_norm.weight",
+    "hyper_connection_mixer.input_mix_weight_down.weight": "output_hc_down.weight",
+    "hyper_connection_mixer.input_mix_weight_up.weight": "output_hc_up.weight",
+}
+# Not tensors there: the PLE index arrays are the `qwen4exp.ple.*` metadata, and the draft head is its own file.
+QWEN4EXP_KV_ROWS = ("layers.1.ple.ple_embedding.layer_multipliers",
+                    "layers.1.ple.ple_embedding.ngram_heads_offsets",
+                    "layers.1.ple.ple_embedding.ngram_heads_vocab_sizes")
+QWEN4EXP_DROP = (("mtp.", "the draft head ships as its own file"),)
+# A codec's rotation vectors: the GGUF holds values, not the basis they were rotated into.
+QWEN4EXP_PLANE_SUFFIXES = (".suh", ".svh", ".su")
+# Fused payloads, split on the 128-row grid the codecs tile: one GGUF tensor per half, each a row range of the
+# same codes and scales, so each half reads only its own bytes.
+QWEN4EXP_SPLIT = {
+    "mlp.experts.gate_up_proj.weight": (("ffn_gate_exps.weight", 0, 640), ("ffn_up_exps.weight", 640, 1280)),
+    "self_attn.indexer.index_qk_proj.weight": (("indexer.q_proj.weight", 0, 512),
+                                               ("indexer.k_proj.weight", 512, 640)),
+}
+# Metadata copied from a reference file: the model's own configuration and tokenizer, which are not weights.
+QWEN4EXP_KV_KEEP = ("general.architecture", "general.name", "general.description", "general.size_label",
+                    "general.sampling.", "qwen4exp.", "tokenizer.")
+QWEN4EXP_KV_DROP = ("general.quantized_by", "general.repo_url", "general.tags")
+
+
+def _parse_meta(raw):
+    """Every metadata entry of a GGUF, in the type it already has, from the first `raw` bytes of the file."""
+    version, n_tensors, n_kv = struct.unpack_from("<IQQ", raw, 4)
+    if version != GGUF_VERSION:
+        raise H.BadContainer(f"GGUF version {version}, not {GGUF_VERSION}")
+    pos, out = 24, []
+
+    def take(n):
+        nonlocal pos
+        chunk = raw[pos:pos + n]
+        if len(chunk) != n:
+            raise struct.error("short")
+        pos += n
+        return chunk
+
+    for _ in range(n_kv):
+        key = take(struct.unpack("<Q", take(8))[0]).decode()
+        kind = struct.unpack("<I", take(4))[0]
+        if kind == GGUF_STRING:
+            value = take(struct.unpack("<Q", take(8))[0]).decode()
+        elif kind == GGUF_ARRAY_TYPE:
+            elem = struct.unpack("<I", take(4))[0]
+            n = struct.unpack("<Q", take(8))[0]
+            values = []
+            for _ in range(n):
+                if elem == GGUF_STRING:
+                    values.append(take(struct.unpack("<Q", take(8))[0]).decode())
+                else:
+                    values.append(struct.unpack(GGUF_CODES[elem], take(struct.calcsize(GGUF_CODES[elem])))[0])
+            value = (elem, values)
+        else:
+            value = struct.unpack(GGUF_CODES[kind], take(struct.calcsize(GGUF_CODES[kind])))[0]
+        out.append((key, kind, value))
+    return out
+
+
+def _head_bytes(source, nbytes):
+    """Up to `nbytes` from the start of a file: a range request larger than the file returns all of it, which
+    is what a metadata-only shard is -- 10.9 MB of 11 MB asked for."""
+    if os.path.exists(source):
+        with open(source, "rb") as f:
+            return f.read(nbytes)
+    req = urllib.request.Request(source, headers={"Range": f"bytes=0-{nbytes - 1}"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        return r.read(nbytes)
+
+
+def _meta_kv(source, sizes=(4 << 20, 8 << 20, 16 << 20, 32 << 20)):
+    """The metadata of a GGUF, read from the head of the file only: the first shard of a split file carries the
+    metadata and no tensors, so 11 MB of a 10.9 MB shard is the whole of it."""
+    for nbytes in sizes:
+        try:
+            return _parse_meta(_head_bytes(source, nbytes))
+        except (H.BadContainer, struct.error, IndexError, KeyError):
+            continue                            # cut short by the budget, so the next size may hold it all
+    raise H.BadContainer(f"{source}: no metadata in the first {sizes[-1]} bytes")
+
+
+def qwen4exp_kv(source):
+    """The metadata a llama.cpp file needs, copied from a reference of the same model: its configuration and
+    tokenizer.  What describes the reference's producer (their imatrix, their split, their name) is dropped, so
+    the file says what it is rather than where it came from."""
+    kv = [(key, kind, value) for key, kind, value in _meta_kv(source)
+          if key.startswith(QWEN4EXP_KV_KEEP) and not key.startswith(QWEN4EXP_KV_DROP)]
+    if not any(key == "general.architecture" for key, _, _ in kv):
+        raise H.BadContainer(f"{source}: no general.architecture, so it is not a model file")
+    return kv
+
+
+def _slice_row(row, name, lo, hi):
+    """One GGUF tensor from the rows `lo..hi` of another: a half of a fused payload, which llama.cpp wants as
+    two tensors.  The dims shrink on the axis the halves are cut along, 0 for a 2-D tensor and 1 for 3-D."""
+    dims = list(row["dims"])
+    axis = len(dims) - 2
+    dims[axis] = hi - lo
+    elements = 1
+    for d in dims:
+        elements *= d
+    return dict(row, name=name, dims=dims, elements=elements, slice=(lo, hi), full_dims=list(row["dims"]))
+
+
+def _llamacpp_rows(rows):
+    """The container's rows under their llama.cpp names, and what could not be named.  A one-dimensional row
+    becomes f32, which is what the reference holds for those and what a 48-element row needs: Q8_0 blocks are 32
+    wide.  Every other row keeps the type its payload implies, so a bit-exact code stays bit-exact."""
+    out, refused = [], []
+    for row in rows:
+        name = row["name"]
+        dropped = next((why for prefix, why in QWEN4EXP_DROP if name.startswith(prefix)), None)
+        if name in QWEN4EXP_KV_ROWS or dropped or name.endswith(QWEN4EXP_PLANE_SUFFIXES):
+            continue
+        parts = name.split(".")
+        if parts[0] == "layers" and len(parts) > 2:
+            suffix = ".".join(parts[2:])
+            if suffix in QWEN4EXP_SPLIT:
+                for target, lo, hi in QWEN4EXP_SPLIT[suffix]:
+                    out.append(_slice_row(dict(row, orig=name), f"blk.{int(parts[1])}.{target}", lo, hi))
+                continue
+            target = QWEN4EXP_LAYER.get(suffix)
+            named = f"blk.{int(parts[1])}.{target}" if target else None
+        else:
+            named = QWEN4EXP_ROOT.get(name)
+        if named is None:
+            refused.append((name, "no llama.cpp name for this tensor"))
+            continue
+        out.append(dict(row, name=named, orig=row["name"], force=GGUF_TYPE_F32) if len(row["dims"]) == 1
+                   else dict(row, name=named, orig=row["name"]))
+    return out, refused
+
+
+def _file_meta(path):
+    """A written file's typed metadata, reading as much of the head as the keys need (a tokenizer is 20 MB)."""
+    size = os.path.getsize(path)
+    want = 1 << 20
+    while True:
+        with open(path, "rb") as f:
+            blob = f.read(min(want, size))
+        try:
+            return _parse_meta(blob)
+        except struct.error:
+            if want >= size:
+                raise
+            want *= 4
+
+
+def check_shape(path, ref):
+    """Diff a written file's metadata and tensor table against the reference's, by key and by name.
+
+    A llama.cpp file loads only if its metadata says what the loader reads and every name it asks for is there
+    at the shape it expects, so both are compared key by key rather than by count.  A reference may be a single
+    GGUF or an inventory of a split one, a JSON list of `[name, dims, type]` gathered from every shard.
+    """
+    ours = _file_meta(path)
+    mine = {key: kind for key, kind, _ in ours}
+    if isinstance(ref, str) and ref.endswith(".json"):
+        with open(ref) as handle:                        # an inventory carries no metadata, only the table
+            ref_table = json.load(handle)
+        theirs = []
+        ref_table = [(name, dims, kind, 0) for name, dims, kind in ref_table]
+    else:
+        ref_table, theirs = _gguf_table(ref, want=64 << 20)[0], qwen4exp_kv(ref)
+    report = {"kv_missing": [k for k, _, _ in theirs if k not in mine],
+              "kv_extra": [k for k in mine if k not in {key for key, _, _ in theirs}],
+              "kv_kind_differs": [k for k, kind, _ in theirs if mine.get(k) not in (None, kind)]}
+    if not theirs:
+        report = {key: [] for key in report}
+    info, _, _ = read_gguf(path)
+    have = {name: tuple(dims) for name, dims, _, _ in info}
+    want = {name: tuple(dims) for name, dims, _, _ in ref_table}
+    report["tensors_missing"] = sorted(set(want) - set(have))
+    report["tensors_extra"] = sorted(set(have) - set(want))
+    report["shape_differs"] = sorted(f"{n}: {have[n]} not {want[n]}" for n in set(have) & set(want)
+                                     if have[n] != want[n])
+    if not want:                        # a split's first shard carries metadata only, and an empty table agrees
+        report["error"] = f"{ref} has no tensor table: point the check at a shard that carries weights"
+    return report
+
+
+def convert(source, out_path, use_range=False, allow_partial=False, chunk_experts=None, resume=False,
+            arch=None, ref=None, ple=None):
     """Write the container as a GGUF: exact codes are copied, decoded codes become Q8_0, and the sign planes an
     i4r tensor folded into itself are dropped (its values are un-rotated, so they no longer apply).
 
@@ -548,13 +852,17 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     for row in rows:
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
-    for row in written:                         # checked before the head is written, so no partial file
-        for key in _plane_names(row):
-            if key not in by_name:
-                raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so its "
-                                     f"values cannot be un-rotated")
-        if not is_planar(row):                  # the payload must be the size its dims say, or the GGUF lies
-            _check_width(row)
+
+    def planes_present(rows):
+        for row in rows:                        # checked before the head is written, so no partial file
+            for key in _plane_names(row):
+                if key not in by_name:
+                    raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so "
+                                         f"its values cannot be un-rotated")
+            if not is_planar(row) and "slice" not in row:   # the payload must be the size its dims say
+                _check_width(row)
+
+    planes_present(written)
     refused = [r for r in rows if _refusal(r) is not None]
     refused_bytes = sum(r["bytes"] for r in refused)
     for code in sorted({r["dtype"] for r in refused}):
@@ -575,35 +883,73 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         return 3
 
     def payload(out, row):
+        np = _numpy()
+        src = row.get("source", source)
+        use_src = row.get("use_range", use_range)
+        if row.get("force") == GGUF_TYPE_F32:
+            out.write(np.asarray(_values(src, row, by_name, use_range=use_src,
+                                         chunk_experts=chunk_experts), dtype="<f4").tobytes())
+            return
         if is_planar(row):
-            out.write(q8_blocks(_region(source, row["offset"], row["bytes"], use_range=use_range), row["dims"]))
+            out.write(q8_blocks(_region(src, row["offset"], row["bytes"], use_range=use_src), row["dims"]))
+            return
+        if "slice" in row:                     # one half of a fused payload, cut on the 128-row grid
+            if row["dtype"] == 23:
+                chunks = i4r_chunks(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts,
+                                    jobs=JOBS, rows=row["slice"])
+            else:
+                chunks = ht_chunks(src, row, by_name, use_range=use_src, rows=row["slice"])
+            for values in chunks:
+                out.write(quantise_q8_0(values))
             return
         if row["dtype"] == 23:
-            for values in i4r_chunks(source, row, by_name, use_range=use_range,
+            for values in i4r_chunks(src, row, by_name, use_range=use_src,
                                      chunk_experts=chunk_experts, jobs=JOBS):
                 out.write(quantise_q8_0(values))
             return
         if row["dtype"] == 16:
-            for values in ht_chunks(source, row, by_name, use_range=use_range):
+            for values in ht_chunks(src, row, by_name, use_range=use_src):
                 out.write(quantise_q8_0(values))
             return
-        raw = _region(source, row["offset"], row["bytes"], use_range=use_range)
+        raw = _region(src, row["offset"], row["bytes"], use_range=use_src)
         out.write(quantise_q8_0(decode_values(row, raw)) if row["dtype"] in DECODES else raw)
 
     start, at = 0, 0
+    if arch == "qwen4exp":
+        if not ref:
+            raise H.BadContainer("--for-llamacpp needs a reference GGUF for the metadata (--ref=URL)")
+        kv = qwen4exp_kv(ref)
+        written, unnamed = _llamacpp_rows(written)
+        planes_present(written)                 # under their new names, where a split half still needs its planes
+        for name, why in unnamed:
+            print(f"not written: {name} -- {why}", file=sys.stderr)
+        if unnamed and not allow_partial:
+            print(f"hgn_to_gguf: refusing to write a file missing {len(unnamed)} named tensors; "
+                  f"--allow-partial writes everything else", file=sys.stderr)
+            return 3
+    else:
+        kv = None
+    if ple:                                     # the PLE table is a container of its own, one tensor, 51 GB
+        ple_header, ple_rows = _container(ple, use_range)
+        for row in ple_rows:
+            elements = row["elements"]
+            # ne0 is the 160-wide axis, so it goes last in our dims, which the head reverses
+            written.append(dict(row, name="per_layer_token_embd.weight", source=ple, use_range=True,
+                                dims=[elements // row["dims"][-1], row["dims"][-1]]))
+        print(f"PLE: {len(ple_rows)} tensor(s) from {ple}", file=sys.stderr)
     if resume and os.path.exists(out_path):
-        head, offsets = _gguf_head(header, written)
+        head, offsets = _gguf_head(header, written, arch=arch, kv=kv)
         start, at = resume_plan(out_path, head, offsets)
         print(f"resuming at tensor {start} of {len(written)}, {at} bytes on disk", file=sys.stderr)
     with open(out_path, "r+b" if start else "wb") as out:
         if start:
             out.truncate(at)
-        n = write_gguf_streamed(out, header, written, payload, start=start, at=at)
+        n = write_gguf_streamed(out, header, written, payload, start=start, at=at, arch=arch, kv=kv)
     print(f"wrote {n} tensors to {out_path} ({os.path.getsize(out_path)} bytes)")
     return 0 if not refused else 3
 
 
-def plan(source, use_range=False):
+def plan(source, use_range=False, arch=None, ref=None, ple=None):
     """What `--convert` would write, from the header alone: per code, tensors, bytes in, bytes out, and the
     total.  A range request for the header and nothing else, so it answers "will this fit" before a 66 GB job."""
     header, rows = _container(source, use_range)
@@ -611,6 +957,17 @@ def plan(source, use_range=False):
     for row in rows:
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
+    if arch == "qwen4exp":                     # the loader's names, its fused pairs split, and the PLE table
+        named, refused_by_name = _llamacpp_rows(rows)
+        written = [(dict(r, bytes=r["bytes"] or 0) if r["name"] not in planes else None) for r in named]
+        written = [r for r in written if r is not None]
+        if ple:
+            _, ple_rows = _container(ple, use_range)
+            for row in ple_rows:
+                elements = row["elements"]
+                written.append(dict(row, name="per_layer_token_embd.weight", source=ple, use_range=True,
+                                    dims=[elements // row["dims"][-1], row["dims"][-1]]))
+        print(f"renamed to {len(named)} tensor(s); {len(refused_by_name)} refused by name")
     total_in = total_out = 0
     for code in sorted({r["dtype"] for r in written}):
         group = [r for r in written if r["dtype"] == code]
@@ -815,6 +1172,22 @@ def _region(source, offset, nbytes, use_range=False):
     return data
 
 
+def _skip_kv(data, pos, kind):
+    """Past one metadata value, so a file whose tokenizer is a 248320-string array is readable at all."""
+    if kind == GGUF_STRING:
+        return pos + 8 + struct.unpack_from("<Q", data, pos)[0]
+    if kind == GGUF_ARRAY_TYPE:
+        elem = struct.unpack_from("<I", data, pos)[0]
+        count = struct.unpack_from("<Q", data, pos + 4)[0]
+        pos += 12
+        if elem == GGUF_STRING:
+            for _ in range(count):
+                pos += 8 + struct.unpack_from("<Q", data, pos)[0]
+            return pos
+        return pos + count * struct.calcsize(GGUF_CODES[elem])
+    return pos + struct.calcsize(GGUF_CODES[kind])
+
+
 def read_gguf(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -827,11 +1200,7 @@ def read_gguf(path):
         pos += 8 + n
         kind = struct.unpack_from("<I", data, pos)[0]
         pos += 4
-        if kind == GGUF_STRING:
-            n = struct.unpack_from("<Q", data, pos)[0]
-            pos += 8 + n
-        else:
-            pos += 4
+        pos = _skip_kv(data, pos, kind)
     infos = []
     for _ in range(n_tensors):
         n = struct.unpack_from("<Q", data, pos)[0]
@@ -1371,6 +1740,17 @@ def self_test():
         at = data_at + infos[0][3]
         got = dequantise_q8_0(data[at:at + q8_0_size(k * n)])
         assert np.abs(got - want.ravel()).max() <= np.abs(want).max() / 100, np.abs(got - want.ravel()).max()
+        # the same tensor through the llama.cpp map: its planes are not renamed, so the row has to remember the
+        # container's name or the conversion stops at "its rotation vector ... is not in the container"
+        with tempfile.NamedTemporaryFile(suffix=".ref.gguf", delete=False) as f:
+            f.write(_gguf_head({"version": 2}, [], arch="qwen4exp",
+                               kv=[("general.architecture", GGUF_STRING, "qwen4exp")])[0])
+            ref = f.name
+        tmp.append(ref)
+        named = path + ".named.gguf"
+        tmp.append(named)
+        assert convert(path, named, arch="qwen4exp", ref=ref) == 0
+        assert [i[0] for i in read_gguf(named)[0]] == ["blk.0.ffn_down_exps.weight"], read_gguf(named)[0]
 
     def hadamard_is_orthonormal():
         np = _numpy()
@@ -1402,6 +1782,105 @@ def self_test():
         payload = bytes(64 + 64 + 16)
         row = _golden_row(5, (1, 32), 1)                 # qparam 1 is the interleaved form, not the planar one
         decode_values(row, payload)
+
+    def llamacpp_names_follow_the_loader():
+        """Every name in the map is one a llama.cpp loader asks for, and a tensor the writer cannot name is
+        refused rather than guessed: a wrong name loads as a missing tensor, which is worse than a refusal."""
+        def row(name, dims, dtype=5, elements=0):
+            return {"name": name, "dims": dims, "dtype": dtype, "elements": elements, "bytes": 0, "offset": 0}
+        rows = [row("layers.0.linear_attn.in_proj_qkv.weight", [10240, 2560], elements=26214400),
+                row("layers.3.self_attn.q_proj.weight", [12288, 2560], elements=31457280),
+                row("embed_tokens.weight", [2560, 248320], elements=635699200),
+                row("layers.0.linear_attn.A_log", [48], elements=48),
+                row("layers.1.ple.ple_embedding.ngram_heads_offsets", [16], dtype=4, elements=16),
+                row("mtp.layers.0.self_attn.q_proj.weight", [12288, 2560], elements=31457280),
+                row("layers.0.mlp.experts.gate_up_proj.weight", [512, 1280, 2560], dtype=23, elements=1677721600)]
+        out, refused = _llamacpp_rows(rows)
+        assert [r["name"] for r in out] == ["blk.0.attn_qkv.weight", "blk.3.attn_q.weight", "token_embd.weight",
+                                            "blk.0.ssm_a", "blk.0.ffn_gate_exps.weight",
+                                            "blk.0.ffn_up_exps.weight"], [r["name"] for r in out]
+        assert out[3]["force"] == GGUF_TYPE_F32, out[3]      # 48 elements is not a whole number of 32-blocks
+        # a split half is a new name, but its planes are the fused tensor's and are neither renamed nor split
+        assert _plane_names(out[4]) == _plane_names(out[5]) == ("layers.0.mlp.experts.su",
+                                                               "layers.0.mlp.experts.gate_up_proj.svh")
+        assert "force" not in out[0], out[0]                # a 2-D row keeps the type its payload implies
+        # the fused expert payload arrives as two tensors, each a 640-row half of the same 1280 rows
+        assert out[4]["slice"] == (0, 640) and out[5]["slice"] == (640, 1280), (out[4]["slice"], out[5]["slice"])
+        assert out[4]["dims"] == [512, 640, 2560] and out[4]["full_dims"] == [512, 1280, 2560], out[4]["dims"]
+        assert not refused, refused
+        # a unit axis is padding: ggml is told about four taps down 10240 columns, not three dimensions
+        head, _ = _gguf_head({"version": 2}, [dict(out[0], dims=[4, 1, 10240], elements=4 * 10240)],
+                            arch="qwen4exp", kv=[("qwen4exp.block_count", GGUF_UINT32, 48)])
+        with tempfile.NamedTemporaryFile(suffix=".gguf") as f:
+            f.write(head)
+            f.flush()
+            info, _, _ = read_gguf(f.name)
+        assert tuple(info[0][1]) == (10240, 4), info[0][1]
+
+    def metadata_survives_the_typed_writer():
+        """A copied key keeps its type: an array stays an array of its element type and a string stays a
+        string, which is what makes the tokenizer of a llama.cpp file readable at all."""
+        kv = [("general.architecture", GGUF_STRING, "qwen4exp"),
+              ("qwen4exp.block_count", GGUF_UINT32, 48),
+              ("qwen4exp.rope.dimension_sections", GGUF_ARRAY_TYPE, (GGUF_UINT32, [11, 11, 10, 0])),
+              ("tokenizer.ggml.add_bos_token", 7, False),
+              ("tokenizer.ggml.tokens", GGUF_ARRAY_TYPE, (GGUF_STRING, ["a", "b"]))]
+        head, _ = _gguf_head({"tag": "t", "version": 2, "file_bytes": 0, "tensors": 0}, [], arch="qwen4exp",
+                             kv=kv)
+        assert _parse_meta(head) == kv, _parse_meta(head)
+
+    def fp8_is_e4m3_scaled():
+        """The one byte per element is E4M3 with bias 7 -- 0x38 is 1.0, 0xB8 is -1.0, 0x3C is 1.5 -- and 0x7F
+        is the NaN the format has no infinity for."""
+        np = _numpy()
+        raw = np.array([0x38, 0xB8, 0x3C, 0x7F, 0x00], np.uint8).tobytes() + b"\x80\x00\x80\x00"
+        row = {"name": "t", "dims": [1, 5], "dtype": 10, "elements": 5, "bytes": len(raw), "offset": 0,
+               "codec_param": 0}
+        got = decode_values(row, raw)[0] / FP8_SCALE
+        assert list(map(float, got[:3])) == [1.0, -1.0, 1.5], got
+        assert float(np.isnan(got[3])) and float(got[4]) == 0.0, got
+
+    def an_inventory_of_a_split_reference_is_the_table_to_match():
+        """A split GGUF's first shard has no tensor table, so the union of the shards is kept as a JSON list of
+        `[name, dims, type]` in ggml order and compared directly -- a check against an empty table passes """
+        rows = [dict(name="blk.0.attn_q.weight", dims=[64, 32], dtype=0, elements=64 * 32, force=GGUF_TYPE_F32),
+                dict(name="blk.0.ssm_a", dims=[48], dtype=0, elements=48, force=GGUF_TYPE_F32)]
+        head, _ = _gguf_head({"version": 2}, rows, arch="qwen4exp",
+                             kv=[("qwen4exp.block_count", GGUF_UINT32, 48)])
+        with tempfile.TemporaryDirectory() as tmp:
+            path, inv = os.path.join(tmp, "x.gguf"), os.path.join(tmp, "inv.json")
+
+            def inventory(entries):
+                with open(inv, "w") as handle:
+                    json.dump(entries, handle)
+
+            with open(path, "wb") as handle:
+                handle.write(head)
+            inventory([["blk.0.attn_q.weight", [32, 64], 0], ["blk.0.ssm_a", [48], 0]])
+            assert not any(check_shape(path, inv).values()), check_shape(path, inv)
+            inventory([["blk.0.attn_q.weight", [32, 64], 0]])
+            report = check_shape(path, inv)
+            assert report["tensors_extra"] == ["blk.0.ssm_a"], report
+            inventory([["blk.0.attn_q.weight", [64, 32], 0]])
+            assert check_shape(path, inv)["shape_differs"], "a transposed entry must not match"
+
+    def a_one_dimensional_row_is_written_as_f32():
+        """llama.cpp wants every 1-D row at F32, which is a branch no exact or decoded payload reaches.  A missing
+        numpy binding there wrote nothing and raised at the first tensor of a 66 GB conversion, after the head."""
+        with tempfile.NamedTemporaryFile(suffix=".ref.gguf", delete=False) as f:   # the only key the metadata
+            f.write(_gguf_head({"version": 2}, [], arch="qwen4exp",                # copy insists on is the arch
+                               kv=[("general.architecture", GGUF_STRING, "qwen4exp")])[0])
+            ref = f.name
+        tmp.append(ref)
+        path = synth([("layers.0.linear_attn.norm.weight", 0, (48,), 96, 0),
+                      ("layers.0.linear_attn.in_proj_z.weight", 2, (32, 64), 4096, 96)])
+        out = path + ".gguf"
+        tmp.append(out)
+        assert convert(path, out, arch="qwen4exp", ref=ref) == 0
+        infos, data, data_at = read_gguf(out)
+        assert [(i[0], i[1], i[2]) for i in infos] == [("blk.0.ssm_norm.weight", (48,), GGUF_TYPE_F32),
+                                                      ("blk.0.attn_gate.weight", (64, 32), GGML_TYPE_F16)], infos
+        assert len(data) - data_at == 48 * 4 + 32 * 64 * 2, len(data) - data_at
 
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
@@ -1439,7 +1918,15 @@ def self_test():
              ("a metadata shard with tokenizer string arrays is read as an empty table",
               a_shard_with_tokenizer_arrays_is_read_as_a_metadata_only_table, False),
              ("the Sylvester Hadamard H128 is orthonormal, natural order", hadamard_is_orthonormal, False),
-             ("an i4r block is un-rotated on both 128 axes with its sign planes", i4r_block_unrotates_both_axes, False)]
+             ("an i4r block is un-rotated on both 128 axes with its sign planes", i4r_block_unrotates_both_axes, False),
+             ("the llama.cpp names are the loader's, and an unnameable tensor is refused",
+              llamacpp_names_follow_the_loader, False),
+             ("a copied metadata key keeps its type through the writer", metadata_survives_the_typed_writer, False),
+             ("fp8g is E4M3 bytes under one scale", fp8_is_e4m3_scaled, False),
+             ("an inventory of a split reference is the table to match",
+              an_inventory_of_a_split_reference_is_the_table_to_match, False),
+             ("a 1-D row is written as F32, the branch a decoded payload never reaches",
+              a_one_dimensional_row_is_written_as_f32, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:
@@ -1571,17 +2058,17 @@ def ht_plane_names(name):
     return name.replace(".weight", ".suh"), name.replace(".weight", ".svh")
 
 
-def ht_chunks(source, row, by_name, use_range=False):
+def ht_chunks(source, row, by_name, use_range=False, rows=None):
     """A whole ht tensor, one 128-row band at a time, un-rotated: band a's tiles are contiguous in the payload,
     so each fetch is (8*k/16) 128-byte tiles and nothing else.  Serial on purpose -- ht is 1.8 GB of the
     container, so the eight reads in flight that i4r needs would buy minutes at most."""
     np = _numpy()
-    n, k = _rows_k(row["dims"])
-    if len(row["dims"]) != 2:
+    n, k = _rows_k(row.get("full_dims", row["dims"]))
+    if len(row.get("full_dims", row["dims"])) != 2:
         raise H.BadContainer(f"{row['name']}: ht tensor with {len(row['dims'])} dims")
     if n % HT_BAND or k % HT_BAND:
         raise H.BadContainer(f"{row['name']}: ht tensor {n}x{k} is not on the 128 grid")
-    su_name, sv_name = ht_plane_names(row["name"])
+    su_name, sv_name = ht_plane_names(row.get("orig", row["name"]))
     for key in (su_name, sv_name):
         if key not in by_name:
             raise H.BadContainer(f"{row['name']}: its rotation vector {key} is not in the container, so its "
@@ -1596,21 +2083,24 @@ def ht_chunks(source, row, by_name, use_range=False):
     if su.size != k or sv.size != n:
         raise H.BadContainer(f"{row['name']}: rotation vectors of {su.size}/{sv.size}, not {k}/{n}")
     per_band = 8 * (k // 16) * HT_TILE
-    for first in range(0, n, HT_BAND):
-        want = min(HT_BAND, n - first)
+    lo, hi = rows or (0, n)
+    if lo % HT_BAND or hi % HT_BAND:
+        raise H.BadContainer(f"{row['name']}: rows {lo}..{hi} are not on the {HT_BAND} band grid")
+    for first in range(lo, min(hi, n), HT_BAND):
+        want = min(HT_BAND, hi - first)
         raw = _region(source, row["offset"] + (first // HT_BAND) * per_band, per_band, use_range=use_range)
         yield ht_block(raw, k, su, sv[first:first + want])       # su spans K; sv's rows are this band's
 
 
-def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8):
+def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8, rows=None):
     """One i4r tensor's values, un-rotated, 128 rows at a time.
 
     The sign planes are read once and held; codes and scales come in chunks of experts, so the peak is a few
     megabytes whatever the tensor's size -- which matters, because these are 62 GB of the container.
     """
     np = _numpy()
-    experts, n, k = row["dims"]
-    su_name, sv_name = i4r_plane_names(row["name"])
+    experts, n, k = row.get("full_dims", row["dims"])
+    su_name, sv_name = i4r_plane_names(row.get("orig", row["name"]))
     for key in (su_name, sv_name):
         if key not in by_name:
             raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container")
@@ -1636,11 +2126,14 @@ def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8
         ce = min(chunk_experts, experts - e0)
         for i in range(ce):
             cbase, sbase = i * codes_per_expert, i * scales_per_expert
-            for first in range(0, n, 128):
+            lo, hi = rows or (0, n)
+            if lo % 128 or hi % 128:
+                raise H.BadContainer(f"{row['name']}: rows {lo}..{hi} are not on the 128 block grid")
+            for first in range(lo, min(hi, n), 128):
                 yield i4r_block(codes[cbase + first * (k // 2):cbase + (first + 128) * (k // 2)],
                                 scales[sbase + first * (k // 128) * 2:
                                        sbase + (first + 128) * (k // 128) * 2],
-                                128, k, su, sv[first:first + 128])
+                                min(128, hi - first), k, su, sv[first:first + min(128, hi - first)])
 
 
 def i4r_check(source, name, expert, first, use_range=True):
@@ -2119,6 +2612,11 @@ def main(argv):
               file=sys.stderr)
         return 2
     use_range = "--range" in flags or "--decode-check" in flags or "--plan" in flags
+    opt = {}
+    for flag in flags:
+        key, _, value = flag.partition("=")
+        if key in ("--ref", "--ple"):
+            opt[key[2:]] = value
     for flag in flags:
         if flag.startswith("--jobs="):
             global JOBS
@@ -2162,7 +2660,17 @@ def main(argv):
     if "--audit" in flags:
         return audit(args[0])
     if "--plan" in flags:
-        return plan(args[0], use_range=use_range)
+        return plan(args[0], use_range=use_range, arch="qwen4exp" if "--for-llamacpp" in flags else None,
+                    ref=opt.get("ref"), ple=opt.get("ple"))
+    if "--shape-check" in flags or any(f.startswith("--shape-check=") for f in flags):
+        ref = next(f.split("=", 1)[1] for f in flags if f.startswith("--shape-check="))
+        report = check_shape(args[0], ref)
+        bad = sum(1 if key == "error" else len(items) for key, items in report.items())
+        for key, items in report.items():
+            for item in ([items] if key == "error" else items[:20]):
+                print(f"{key}: {item}")
+        print(f"shape differs in {bad} place(s)" if bad else "shape matches the reference")
+        return 0 if not bad else 3
     out = None
     for flag in flags:
         if flag.startswith("--convert="):
@@ -2171,7 +2679,8 @@ def main(argv):
         print("hgn_to_gguf: --convert=OUT.gguf is required", file=sys.stderr)
         return 2
     return convert(args[0], out, use_range=use_range, allow_partial="--allow-partial" in flags,
-                   resume="--resume" in flags)
+                   resume="--resume" in flags, arch="qwen4exp" if "--for-llamacpp" in flags else None,
+                   ref=opt.get("ref"), ple=opt.get("ple"))
 
 
 if __name__ == "__main__":

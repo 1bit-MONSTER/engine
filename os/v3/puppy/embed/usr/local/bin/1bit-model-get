@@ -42,6 +42,8 @@ that statement ours. `--allow-unsigned` waives a MISSING signature (a hand-built
 signature that does not hold.
 
 Usage: 1bit-model-get [--allow-unsigned] --list          the ids and names this release can fetch
+       1bit-model-get --record                          what this stick already fetched, as text a shell can join
+                                                        on: `<bucket> TAB <where it came from>`, one per model
        1bit-model-get [--allow-unsigned] <id|name> [...] fetch each card into $ONEBIT_MODELS_DIR/<name>
        1bit-model-get [--allow-unsigned] <owner>/<repo>[@rev] [--file <path.gguf>]
                                                         a repository the user names, verified against the digest
@@ -57,6 +59,10 @@ Env:   ONEBIT_MODELS_JSON   default /usr/share/1bit/models.json
 Exit: 0 every file verified and installed, 2 a transfer failed (a .part is left to resume), 3 a file did not verify
       (nothing was installed for it), 4 usage, an unsigned/unverifiable manifest, or a bad path,
       5 a model is not in this release's manifest (and is not a repository id either)
+
+`--record` reads `<models>/models.json` and needs neither the manifest nor the network: it is what the console's model
+picker joins against to say which models this stick already carries and whether they shipped on the image or were
+fetched onto it, in the same words `1bit models verify` prints after `recorded:`.
 
 A repository id (`owner/name`, optionally `@rev`) is the one source whose bytes nothing of ours signs: it is fetched
 only when the id is NOT in the manifest, and its files are verified against the sha256 and size the HUB states for the
@@ -458,6 +464,36 @@ def remember(name, files):
         os.close(held)
 
 
+def origin_of(files):
+    """Where the record says these bytes came from, in the one phrase `1bit-models-verify` prints after `recorded:`: the
+    repositories and revisions a fetch was told to use, the release's own revision, or the release alone. The phrase is
+    computed in both tools, from the record's own fields, because each of them has to be able to say it alone."""
+    repos = sorted({f"{f['repo']}@{str(f['revision'])[:12]}" for f in files if f.get("repo") and f.get("revision")})
+    revs = sorted({str(f["revision"])[:12] for f in files if not f.get("repo") and f.get("revision")})
+    if repos:
+        return "hub " + ", ".join(repos)
+    if revs:
+        return "release@" + ", ".join(revs)
+    return "release"
+
+
+def record_lines():
+    """(bucket, where it came from) for every model the record names, sorted; nothing when there is no usable record."""
+    try:
+        with open(RECORD) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    models = doc.get("models") if isinstance(doc, dict) else None
+    if not isinstance(models, dict):
+        return []
+    out = []
+    for name, files in sorted(models.items()):
+        out.append((name, origin_of([f for f in files if isinstance(f, dict)])
+                    if isinstance(files, list) else "release"))
+    return out
+
+
 def one(ident, meta):
     name = meta.get("name") or ident.split("/")[-1]
     out = os.path.join(MODELS_DIR, name)
@@ -530,6 +566,10 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv else 4
+    if argv[0] == "--record":
+        for name, origin in record_lines():
+            print(f"{name}\t{origin}")
+        return 0
     models = load(allow_unsigned)
     if argv[0] == "--list":
         for ident in sorted(models):

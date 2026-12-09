@@ -53,6 +53,7 @@ mkdir -p "$work/models"
 
 m() {   # run the Models screen non-interactively, with this list, this room and this plan path
     ONEBIT_MODEL_PICKER="${picker:-$work/list.tsv}" ONEBIT_MODELS_DIR="$work/models" ONEBIT_MODEL_PLAN="$work/plan.txt" \
+        ONEBIT_MODEL_GET="${get:-/usr/local/bin/1bit-model-get}" \
         ONEBIT_PICK_AVAIL_MB="${avail:-4000}" sh "$menu" --run 4 "$@" 2>&1
 }
 
@@ -68,6 +69,48 @@ case $out in *"a-big-loom  "*) : ;; esac
 has "the gate's verdict travels with the row" "$out" "untested"
 has "the room left is measured against the models directory" "$out" "room: 4000 MB free on $work/models, reserving 512 MB"
 has "the Models screen still reports what it listed" "$out" "models-listed"
+
+# --- what this stick already carries -------------------------------------------------------------------------------
+# The record is JSON and the menu has no parser, so the tool that writes it is asked for one line per model. Two states,
+# and the weaker one is named for what the record actually says: a bucket on the stick that the record names was fetched
+# onto it; one it does not name is UNRECORDED - the image may have carried it, or it went on before the record existed,
+# and the record cannot tell those apart, so the row must not claim `shipped`.`
+mkdir -p "$work/models/a-big-loom"
+cat > "$work/record-stub" <<'STUB'
+#!/bin/sh
+printf 'b-small-loom\thub loom-fun/b-small-loom@r1\n'
+STUB
+chmod +x "$work/record-stub"
+mkdir -p "$work/models/b-small-loom"
+out=$(get="$work/record-stub" m)
+has "a bucket the record does not name reads as unrecorded" "$out" "a-big-loom"
+case $out in
+    *"a-big-loom"*"(unrecorded)"*) ok "and the row says so" ;;
+    *) bad "and the row says so"; printf '       got: %s\n' "$(printf '%s\n' "$out" | grep a-big-loom)" ;;
+esac
+case $out in
+    *"b-small-loom"*"(fetched)"*) ok "a bucket the record names reads as fetched" ;;
+    *) bad "a bucket the record names reads as fetched"; printf '       got: %s\n' "$(printf '%s\n' "$out" | grep b-small-loom)" ;;
+esac
+# A tool that does not answer is not an empty record: no state, rather than every bucket "unrecorded" by default.
+cat > "$work/record-fail" <<'FAIL'
+#!/bin/sh
+mkdir -p "$1"; exit 1
+FAIL
+chmod +x "$work/record-fail"
+out=$(get="$work/record-fail" m)
+_row=$(printf '%s\n' "$out" | grep 'a-big-loom')
+case $_row in
+    *"("*) bad "a tool that does not answer produces no state at all" ;;
+    *) ok "a tool that does not answer produces no state at all" ;;
+esac
+out=$(get="$work/record-stub" m)
+_row=$(printf '%s\n' "$out" | grep '^ *1bit-MONSTER/c-nolic-loom')
+case $_row in
+    *"("*) bad "a model that is not on the stick carries no state" ;;
+    *) ok "a model that is not on the stick carries no state" ;;
+esac
+rm -rf "$work/models/a-big-loom" "$work/models/b-small-loom"
 
 # --- a selection that fits -----------------------------------------------------------------------------------------
 avail=4000

@@ -59,7 +59,7 @@ m() {   # run the Models screen non-interactively, with this list, this room and
     ONEBIT_MODEL_PICKER="${picker:-$work/list.tsv}" ONEBIT_MODELS_DIR="$work/models" ONEBIT_MODEL_PLAN="$work/plan.txt" \
         ONEBIT_MODEL_GET="${get:-/usr/local/bin/1bit-model-get}" \
         ONEBIT_PICK_AVAIL_MB="${avail:-4000}" ONEBIT_PICK_FETCH="${fetch:-}" ONEBIT_PICK_ONLINE="${online:-}" \
-        STUB_LOG="${stub_log:-}" sh "$menu" --run 4 "$@" 2>&1
+        STUB_LOG="${stub_log:-}" PATH="${ipbin:+$ipbin:}$PATH" sh "$menu" --run 4 "$@" 2>&1
 }
 
 # --- what a person reads -------------------------------------------------------------------------------------------
@@ -272,6 +272,7 @@ has "and names the first model it cannot fetch" "$out" "loom-fun/b-small-loom"
 has "and the second" "$out" "1bit-MONSTER/c-nolic-loom"
 has "and says nothing was fetched" "$out" "- nothing was fetched."
 has "and points at the menu that fixes it" "$out" "Network (menu 3)"
+has "and says ROUTE, not address (pi-npuload, #4095)" "$out" "No route to the network from this machine."
 has "an offline fetch reports not installed" "$out" "fetch: not installed"
 check "an offline fetch asks the tool for the record and nothing else" "$(cat "$work/get.args" 2>/dev/null)" "--record"
 check "an offline fetch leaves the plan exactly as it was" "$(cat "$plan")" "$chosen"
@@ -284,6 +285,29 @@ has "and says every file was verified" "$out" "installed: every file verified"
 check "the record is read, then the models are handed over as words, in plan order" \
     "$(cat "$work/get.args" 2>/dev/null)" "--record
 loom-fun/b-small-loom 1bit-MONSTER/c-nolic-loom"
+
+# the probe itself, with no override: `pick_online` asks for a ROUTE, so an `ip` that has no v4 route but a v6 one must
+# count as online (a v6-only machine is not offline), and one with neither must count as offline. `ip` is a stub on PATH,
+# which is the only way to say "this machine's routing table" without owning the runner's network.
+mkdir -p "$work/bin-v6only" "$work/bin-noroute"
+cat > "$work/bin-v6only/ip" << 'STUB'
+#!/bin/sh
+case $1 in -6) exit 0 ;; *) exit 2 ;; esac
+STUB
+cat > "$work/bin-noroute/ip" << 'STUB'
+#!/bin/sh
+exit 2
+STUB
+chmod +x "$work/bin-v6only/ip" "$work/bin-noroute/ip"
+printf '%s\n' "$chosen" > "$plan"
+rm -f "$work/get.args"
+out=$(fetch=1 get="$work/get-stub" stub_log="$work/get.args" ipbin="$work/bin-v6only" m)
+has "a v6-only route counts as online" "$out" "fetch: installed"
+[ -s "$work/get.args" ] && ok "and the fetch runs with no v4 route at all" || bad "and the fetch runs with no v4 route at all"
+rm -f "$work/get.args"
+out=$(fetch=1 get="$work/get-stub" stub_log="$work/get.args" ipbin="$work/bin-noroute" m)
+has "no route at all reads as offline, from the probe itself" "$out" "needs network: "
+check "and nothing is handed to the fetch (the record read is all it sees)" "$(cat "$work/get.args" 2>/dev/null)" "--record"
 
 # a refusal from the tool is reported as one, with the tool's own line kept (a file that failed its sha256 is named)
 out=$(online=1 fetch=1 get="$work/get-refuse" m)

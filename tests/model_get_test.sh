@@ -532,6 +532,22 @@ has "and it says the release put these bytes here" "$out" "recorded: release"
 case $out in *"no origin recorded"*) bad "it never calls the origin unknown" ;;
     *) ok "it never calls the origin unknown" ;; esac
 cp -a "$work/md-good/models.json" "$mdv/models.json"
+# a record entry that is not a file object at all is not an origin and not a crash: the record is unsigned and
+# hand-editable, and this tool is the one that reports trust, so it drops the entry and says what it can (review of #4070)
+python3 - "$mdv/models.json" << 'JUNK'
+import json, sys
+p = sys.argv[1]
+with open(p) as fh:
+    doc = json.load(fh)
+doc["models"]["good"] = ["junk"]
+with open(p, "w") as fh:
+    json.dump(doc, fh)
+JUNK
+runv "$work/models.json" "$mdv"
+check "a hand-edited record entry does not fail the verify" "$rc" 0
+has "and the manifest still decides" "$out" "good: 5 of 5 file(s) match"
+has "and the entry that is not a file reads as the release's own" "$out" "recorded: release"
+cp -a "$work/md-good/models.json" "$mdv/models.json"
 # the bytes are not the release's: `changed`, the file named, exit 1
 # same length as the pinned file, so the digest is what decides and not the size
 printf 'WEIGHTS-9999999999\n' > "$mdv/good/parameter/renamed.gguf"

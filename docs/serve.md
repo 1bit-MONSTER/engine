@@ -96,19 +96,30 @@ so it also works on its own with any OpenAI client.
 > GiB out -- not a refusal. `--convert` still exits 3 rather than write a GGUF that looks whole when a code is
 > neither copied nor decoded, and `--plan` names each such code with the reason it cannot be read.
 >
-> **Head order.** The tool writes halogen's order, which is HF order. llama.cpp's converter lays the 48
-> linear-attention value heads out as `16v + k` where HF uses `3k + v`, so a file built by that converter is
-> permuted relative to this one; `linear_attn_head_order()` in `tools/hgn_to_gguf.py` returns the map and its
-> inverse. The map is measured, not assumed: `--head-order-check=GGUF_URL [--layer=N|all]` reads the
+> **Head order.** llama.cpp's converter lays the 48 linear-attention value heads out as `16v + k` where the
+> container uses `3k + v`, so a file written in the container's own order is permuted relative to one built by
+> that converter; `linear_attn_head_order()` in `tools/hgn_to_gguf.py` returns the map and its inverse, and
+> `--for-llamacpp` applies it on the way out (`head_fix_values`): the 48 value heads of `attn_qkv` -- which sit
+> at block 32 of 80, behind 16 q and 16 k blocks that do not move -- plus the whole of `attn_gate`, `ssm_out`,
+> `ssm_alpha`, `ssm_beta`, and the 48-long `ssm_dt`/`ssm_a`. `ssm_a` is also stored as `-exp(A_log)`, which is
+> what llama.cpp holds there. Without `--for-llamacpp` nothing is reordered: there the container's own order is
+> the reference.
+>
+> The map is measured, not assumed: `--head-order-check=GGUF_URL [--layer=N|all]` reads the
 > reference tensor out of the GGUF by range request, cuts both sides into 128-wide blocks and correlates every
 > block against every block per axis, and on the real container all 36 `linear_attn` layers hold it
 > (`qkv@32 z@0 out_proj@0 a@0 b@0`, 48/48, best corr 0.9954-0.9966). Measured against unsloth's BF16 GGUF block by block: `out_proj` columns and `in_proj_z` rows match
 > under the permutation at corr 0.993-0.997 -- the 4-bit source's own error -- and at about 0.00 without it,
 > `in_proj_qkv` is the same for its last 48 of 80 blocks (q and k are 16 heads each and are untouched, v is the
 > 48 that move), and the 48-long side tensors agree too (`in_proj_a`/`in_proj_b` at 0.996 under the inverse,
-> `dt_bias` exactly). Two of that family need more than a reorder before they line up with a llama.cpp-converted
-> file: llama.cpp stores `A_log` as `-exp(A_log)` (verified to 8e-6) and lays `conv1d` out in its own order, so
-> this tool leaves the whole family in HF order rather than half-reorder it.
+> `dt_bias` exactly).
+>
+> Two f32 tensors then settle it without a correlation at all, because there is nothing to quantise: against
+> unsloth's Q8_0 release `dt_bias` is **bit-identical** under the inverse map and off by 7.66 without it, and
+> `conv1d` is bit-identical too -- and needs no transpose, because the reference presents it as `(10240, 4)`
+> row-major, which is what the container's `[10240, 1, 4]` rows already carry. The q4c- and ht-coded linears
+> agree to within an 8-bit re-quantisation of both sides: `attn_qkv` 0.059, `attn_gate` 0.041, `ssm_out` 0.018,
+> `in_proj_a` 0.014, `in_proj_b` 0.008 -- against 0.21-0.88 un-reordered.
 >
 > Reproduce that with `--head-order-check=GGUF_URL[,URL...] [--layer=N|all]`: it reads the container's
 > head-carrying projections and the shape-matched tensors out of the reference GGUF by range request, then prints,
@@ -144,7 +155,9 @@ so it also works on its own with any OpenAI client.
 > no extra, no shape that differs** (`shape matches the reference`). It takes either a single GGUF or that
 > inventory as a JSON list of `[name, dims, type]`, because a split set's first shard declares `n_tensors = 0`
 > and its metadata-only table would agree with anything. The declared types are this tool's choice — Q8_0 for
-> every 2-D tensor, F32 for 1-D — not the reference's BF16/F32 mix; the names and shapes are the loader's.
+> every 2-D tensor, F32 for 1-D and for `ssm_conv1d` (f32 in the reference, so the tensor that gets
+> reordered matches it bit for bit) — not the reference's BF16/F32 mix; the names, the shapes and the
+> value-head order are the loader's.
 >
 > The refusal message names
 > the same model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory

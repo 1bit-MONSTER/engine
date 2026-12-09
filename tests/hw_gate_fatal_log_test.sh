@@ -118,6 +118,12 @@ check "decode: Context size has been exceeded. (ret == 1)" 1 "$tmp/decode-ctx.lo
 printf '%s\n' '2.10.000.004 E srv        decode: something new went wrong. off = 8, n_batch = 256, ret = -7' > "$tmp/decode-unknown.log"
 check "decode: an unmapped ret/message (ret == -7)" 1 "$tmp/decode-unknown.log"
 
+# The same shape, and NOT a failure: the server could not fit the batch in the KV cache, halved n_batch and carried on
+# (server-context.cpp, SRV_WRN at :4940, always with ret = 1). A long-context row that fills the cache once must not red
+# a run that produced every token -- the same harm the trailing period in "Compute error." prevents.
+printf '%s\n' '0.14.002.113 W srv        update_slots: failed to find free space in the KV cache, retrying with smaller batch size, off = 512, n_batch = 256, ret = 1' > "$tmp/kv-retry.log"
+check "KV-cache retry (recovered, ret = 1)" 0 "$tmp/kv-retry.log"
+
 # ---- attribution: the scan names the first offending line, with its number ------------------------------
 out=$(scan "$tmp/decode-compute.log")
 case "$out" in

@@ -291,10 +291,9 @@ REFUSALS = {
 }
 
 
-# Codes whose payload keeps one prefix for the whole tensor and puts each row's scales after the whole code
-# plane: q4c's codebook is at byte 0 and its f16 scales follow every row's codes, so a band of rows is not a
-# payload of its own and the tensor is decoded whole (357 MB for the largest one, `embed_tokens`).
-WHOLE_ONLY = frozenset({5})
+# q4c keeps one prefix for the whole tensor -- a 64-byte codebook at byte 0 -- and puts each row's f16 scales
+# after the whole code plane, so a band of rows is two slices rather than one payload and `q4c_chunks` reads it
+# as two: `embed_tokens` alone is 1.27 G elements, and decoded whole it asks for 5.1 GB of f32.
 
 BAND_BYTES = 64 << 20                       # a band of whole rows; more and a 51 GB row is read whole
 TRAILER_BYTES = 4                           # fp8g's payload ends with 4 bytes after the values
@@ -313,7 +312,10 @@ def band_chunks(source, row, use_range=False, band=BAND_BYTES):
     band is 256 MB either way), so banding shortens the peak only where the row itself is the problem.
     """
     nrows, k = _rows_k(row["dims"])
-    if row["bytes"] <= band or row["dtype"] in WHOLE_ONLY:
+    if row["dtype"] == 5:
+        yield from q4c_chunks(source, row, use_range=use_range, band=band)
+        return
+    if row["bytes"] <= band:
         yield decode_values(row, _region(source, row["offset"], row["bytes"], use_range))
         return
     # A row's bytes are the difference two rows make, not `row["bytes"] // nrows`: fp8g's payload carries a
@@ -403,6 +405,41 @@ def _q4c(rows, k, payload):
     d = np.frombuffer(payload, "<f2", count=rows * stride // 2, offset=at)
     d = d.reshape(rows, stride // 2)[:, :k // 32]
     return cb[q] * np.repeat(d.astype(np.float32), 32, axis=1)
+
+
+def q4c_chunks(source, row, use_range=False, band=BAND_BYTES):
+    """A q4c tensor's values, a band of rows at a time.
+
+    q4c keeps one 64-byte codebook at byte 0, then every row's codes (k/2 bytes a row, that plane padded to
+    64), then every row's f16 scales (one per 32 elements, padded to 16 bytes a row): the two planes are far
+    apart, so a band reads a slice of each instead of one payload.  `embed_tokens` is 1.27 G elements -- 5.1 GB
+    of f32 read whole, 42 MB a band -- and the whole read is what had the 27B conversion oom-killed at a 12 GB
+    cap.
+    """
+    np = _numpy()
+    nrows, k = _rows_k(row["dims"])
+    if row["bytes"] <= band:
+        yield decode_values(row, _region(source, row["offset"], row["bytes"], use_range))
+        return
+    cb = np.frombuffer(_region(source, row["offset"], 64, use_range), "<f4", count=16)
+    codes_at = row["offset"] + 64
+    scales_at = codes_at + _pad(nrows * k // 2, 64)
+    code_row = k // 2
+    scale_row = _pad(k // 16, 16)                      # one f16 per 32 elements, padded to 16 bytes
+    if scales_at + nrows * scale_row > row["offset"] + row["bytes"]:
+        raise H.BadContainer(f"{row['name']}: {row['bytes']} bytes does not hold {nrows} rows of "
+                             f"{code_row} codes and {scale_row} scale bytes")
+    per = max(1, band // (4 * k))                      # a band is counted in decoded bytes, not payload
+    for first in range(0, nrows, per):
+        count = min(per, nrows - first)
+        codes = np.frombuffer(_region(source, codes_at + first * code_row, count * code_row, use_range),
+                              np.uint8, count * code_row).reshape(count, code_row)
+        scales = np.frombuffer(_region(source, scales_at + first * scale_row, count * scale_row, use_range),
+                               "<f2", count * scale_row // 2).reshape(count, scale_row // 2)[:, :k // 32]
+        q = np.empty((count, k), np.uint8)
+        q[:, 0::2] = codes & 0x0F
+        q[:, 1::2] = codes >> 4
+        yield cb[q] * np.repeat(scales.astype(np.float32), 32, axis=1)
 
 
 def _q8g64(rows, k, payload):
@@ -739,6 +776,13 @@ QWEN4EXP_LAYER = {
     "linear_attn.in_proj_z.weight": "attn_gate.weight",
     "linear_attn.norm.weight": "ssm_norm.weight",
     "linear_attn.out_proj.weight": "ssm_out.weight",
+    # A dense trunk (qwen3.8-27b) carries RMSNorm and dense MLP names that an all-MoE container
+    # (flash-next) never showed: without them every norm and every dense matrix is refused.
+    "input_layernorm.weight": "attn_norm.weight",
+    "post_attention_layernorm.weight": "post_attention_norm.weight",
+    "mlp.up_proj.weight": "ffn_up.weight",
+    "mlp.gate_proj.weight": "ffn_gate.weight",
+    "mlp.down_proj.weight": "ffn_down.weight",
     "self_attn.q_proj.weight": "attn_q.weight",
     "self_attn.k_proj.weight": "attn_k.weight",
     "self_attn.v_proj.weight": "attn_v.weight",
@@ -763,6 +807,7 @@ QWEN4EXP_LAYER = {
 QWEN4EXP_ROOT = {
     "embed_tokens.weight": "token_embd.weight",
     "lm_head.weight": "output.weight",
+    "norm.weight": "output_norm.weight",
     "hyper_connection_mixer.hc_norm.weight": "output_hc_norm.weight",
     "hyper_connection_mixer.input_mix_weight_down.weight": "output_hc_down.weight",
     "hyper_connection_mixer.input_mix_weight_up.weight": "output_hc_up.weight",
@@ -1958,11 +2003,19 @@ def self_test():
                 row("layers.0.linear_attn.A_log", [48], elements=48),
                 row("layers.1.ple.ple_embedding.ngram_heads_offsets", [16], dtype=4, elements=16),
                 row("mtp.layers.0.self_attn.q_proj.weight", [12288, 2560], elements=31457280),
-                row("layers.0.mlp.experts.gate_up_proj.weight", [512, 1280, 2560], dtype=23, elements=1677721600)]
+                row("layers.0.mlp.experts.gate_up_proj.weight", [512, 1280, 2560], dtype=23, elements=1677721600),
+                # a dense trunk (qwen3.8-27b) names its norms and MLP differently from an all-MoE container
+                row("layers.0.input_layernorm.weight", [5120], dtype=0, elements=5120),
+                row("layers.0.post_attention_layernorm.weight", [5120], dtype=0, elements=5120),
+                row("layers.0.mlp.up_proj.weight", [17408, 5120], elements=89128960),
+                row("norm.weight", [5120], dtype=0, elements=5120)]
         out, refused = _llamacpp_rows(rows)
         assert [r["name"] for r in out] == ["blk.0.attn_qkv.weight", "blk.3.attn_q.weight", "token_embd.weight",
                                             "blk.0.ssm_a", "blk.0.ffn_gate_exps.weight",
-                                            "blk.0.ffn_up_exps.weight"], [r["name"] for r in out]
+                                            "blk.0.ffn_up_exps.weight", "blk.0.attn_norm.weight",
+                                            "blk.0.post_attention_norm.weight", "blk.0.ffn_up.weight",
+                                            "output_norm.weight"], [r["name"] for r in out]
+        assert not refused, refused
         assert out[3]["force"] == GGUF_TYPE_F32, out[3]      # 48 elements is not a whole number of 32-blocks
         # a split half is a new name, but its planes are the fused tensor's and are neither renamed nor split
         assert _plane_names(out[4]) == _plane_names(out[5]) == ("layers.0.mlp.experts.su",
@@ -2065,31 +2118,56 @@ def self_test():
                 assert banded == whole, (dims, band, len(banded), len(whole))
             assert len(whole) == q8_0_size(_numpy().prod(dims))
 
-    def a_q4c_tensor_is_read_whole_even_with_a_small_band():
-        """q4c keeps one codebook at byte 0 and puts every row's scales after the whole code plane, so a band
-        of whole rows is not a payload of its own: a band smaller than the tensor has to fall back to the
-        whole read rather than slice a payload the decoder cannot read.  (`embed_tokens` is the one tensor
-        this reaches in the real container: 357 MB, decoded whole.)"""
+    def ht_bands_are_fetched_in_groups():
+        """A 128-row band is one range read's worth of tiles, but a read costs a round trip whatever its length
+        (0.75 s for a 327 KB band against 0.9 s for sixteen), so `ht_chunks` asks for `HT_GROUP` bands at once --
+        and each band must still get exactly its own tiles out of that buffer."""
+        np = _numpy()
+        k = 256
+        per_band = 8 * (k // 16) * HT_TILE
+        su = np.zeros(k, "<f2").tobytes()
+        sv = np.zeros(2 * HT_BAND, "<f2").tobytes()
+        by = {"layers.0.x.suh": {"offset": 0, "bytes": len(su), "dtype": 2},
+              "layers.0.x.svh": {"offset": 0, "bytes": len(sv), "dtype": 2}}
+        row = {"name": "layers.0.x.weight", "dims": [2 * HT_BAND, k], "dtype": 16,
+               "offset": 1 << 20, "bytes": 2 * per_band}
+        reads = []
+        real = globals()["_region"]
+
+        def fake(source, offset, length, use_range=False):
+            reads.append((offset, length))
+            return b"\x00" * length
+
+        globals()["_region"] = fake
+        try:
+            values = np.concatenate(list(ht_chunks("src", row, by)))
+        finally:
+            globals()["_region"] = real
+        assert values.shape == (2 * HT_BAND, k), values.shape
+        assert np.isfinite(values).all()
+        assert reads[2:] == [(1 << 20, 2 * per_band)], reads      # su, sv, then one read for both bands
+
+    def a_q4c_tensor_reads_the_same_in_bands():
+        """q4c's codebook sits at byte 0 and its scales after the whole code plane, so a band is two slices and
+        the values must be the ones the whole read gives (`embed_tokens` in the real container is 1.27 G
+        elements: 5.1 GB of f32 whole, and the whole read is what a 12 GB cap kills)."""
+        np = _numpy()
         code, dims = 5, (200, 256)                  # q4c: 64 B codebook, 25,600 B codes, 3,200 B scales
         path = synth([("embed_tokens.weight", code, dims, payload_bytes(code, dims), 0, 2)])
         _, rows = _container(path, False)
         row = rows[0]
-        np = _numpy()
-        nbytes = row["bytes"]
-        assert nbytes == 28_864, nbytes
         rng = np.random.default_rng(17)
         payload = b"".join([np.linspace(-1.0, 1.0, 16, dtype="<f4").tobytes(),
                             rng.integers(0, 256, 25_600, dtype=np.uint8).tobytes(),
                             np.linspace(0.25, 0.75, 1_600, dtype="<f2").tobytes()])
-        assert len(payload) == nbytes, (len(payload), nbytes)
+        assert len(payload) == row["bytes"], (len(payload), row["bytes"])
         with open(path, "r+b") as f:
             f.seek(row["offset"])
             f.write(payload)
-        whole = decode_values(row, _region(path, row["offset"], nbytes))
-        banded = list(band_chunks(path, row, band=1024))     # far smaller than the payload
-        assert len(banded) == 1, len(banded)
-        assert banded[0].tobytes() == whole.tobytes()
-        assert np.isfinite(whole).all(), "the test's own payload holds a non-finite value"
+        whole = decode_values(row, _region(path, row["offset"], row["bytes"]))
+        banded = np.concatenate(list(q4c_chunks(path, row, band=1024)))   # far smaller than the payload
+        assert banded.shape == whole.shape, (banded.shape, whole.shape)
+        assert banded.tobytes() == whole.tobytes(), "a band of q4c rows is not the rows the whole read gives"
 
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
@@ -2139,8 +2217,10 @@ def self_test():
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",
               a_one_dimensional_row_is_written_as_f32, False),
              ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False),
-             ("a q4c tensor is read whole even when the band is smaller",
-              a_q4c_tensor_is_read_whole_even_with_a_small_band, False)]
+             ("a q4c tensor read in bands is the tensor read whole",
+              a_q4c_tensor_reads_the_same_in_bands, False),
+             ("ht bands are fetched a group at a time, and land in their own rows",
+              ht_bands_are_fetched_in_groups, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:
@@ -2203,6 +2283,7 @@ def i4r_plane_names(name):
 
 HT_QPARAM = 0x1208                            # 4616: 4 bits per weight; 0x1206 (4614) is the 3-bit form
 HT_TILE, HT_BAND = 128, 128                    # one 16x16 tile is 128 B; tiles are grouped in 128-row bands
+HT_GROUP = 16                                  # bands per range read: a band costs one round trip apiece
 _HT_MUL = struct.unpack("<e", struct.pack("<H", 0x1EEE))[0]     # 0.0067672729..., the f16 the kernel multiplies by
 _HT_ADD = struct.unpack("<e", struct.pack("<H", 0xC931))[0]     # -10.3828125
 
@@ -2274,8 +2355,9 @@ def ht_plane_names(name):
 
 def ht_chunks(source, row, by_name, use_range=False, rows=None):
     """A whole ht tensor, one 128-row band at a time, un-rotated: band a's tiles are contiguous in the payload,
-    so each fetch is (8*k/16) 128-byte tiles and nothing else.  Serial on purpose -- ht is 1.8 GB of the
-    container, so the eight reads in flight that i4r needs would buy minutes at most."""
+    so each fetch is (8*k/16) 128-byte tiles and nothing else.  Bands are fetched `HT_GROUP` at a time: a
+    range read costs one round trip whatever its length (measured 0.75 s for a 327 KB band of a 5120-wide
+    tensor against 0.9 s for sixteen of them), and a dense trunk has 136 bands in one matrix."""
     np = _numpy()
     n, k = _rows_k(row.get("full_dims", row["dims"]))
     if len(row.get("full_dims", row["dims"])) != 2:
@@ -2300,10 +2382,14 @@ def ht_chunks(source, row, by_name, use_range=False, rows=None):
     lo, hi = rows or (0, n)
     if lo % HT_BAND or hi % HT_BAND:
         raise H.BadContainer(f"{row['name']}: rows {lo}..{hi} are not on the {HT_BAND} band grid")
-    for first in range(lo, min(hi, n), HT_BAND):
-        want = min(HT_BAND, hi - first)
-        raw = _region(source, row["offset"] + (first // HT_BAND) * per_band, per_band, use_range=use_range)
-        yield ht_block(raw, k, su, sv[first:first + want])       # su spans K; sv's rows are this band's
+    for first in range(lo, min(hi, n), HT_BAND * HT_GROUP):
+        last = min(first + HT_BAND * HT_GROUP, hi, n)
+        bands = (last - first) // HT_BAND
+        raw = _region(source, row["offset"] + (first // HT_BAND) * per_band, bands * per_band,
+                      use_range=use_range)
+        for b in range(bands):
+            start = first + b * HT_BAND
+            yield ht_block(raw[b * per_band:(b + 1) * per_band], k, su, sv[start:start + HT_BAND])
 
 
 def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8, rows=None):

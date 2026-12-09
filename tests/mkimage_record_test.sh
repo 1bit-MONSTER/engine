@@ -1,0 +1,95 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# engine#3868 step 3: the build's half of the per-stick record. `1bit-model-get --record-staged` itself is measured in
+# model_get_test; what this measures is the CALL, because that is the half no runner can reach any other way - an image
+# build needs root, mkfs.ext4 and the release's SFS set, so a test can only read the script. The failure this arm
+# exists for has no other witness: if those four lines disappear, move above the model copy, or lose their `|| exit 1`,
+# every image ships a record that calls no model `shipped` - which is exactly how a stick installed before the record
+# existed reads, so nothing downstream could tell a broken build from an old stick.
+#
+# What is asserted, and why each one:
+#   1. the call happens once, and it is `1bit-model-get --record-staged` from the image's own embed tree;
+#   2. it records `$d/models` - the directory the copies above it wrote into, not some other tree;
+#   3. it runs AFTER the model copy and BEFORE `mkfs.ext4 -d "$d"`, which is what makes the record travel in the image;
+#   4. a failure REFUSES the image instead of leaving a record-less stick.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+mk="$here/../os/v3/puppy/mkimage.sh"
+get="$here/../os/v3/puppy/embed/usr/local/bin/1bit-model-get"
+[ -f "$mk" ] || { echo "mkimage_record_test: FAIL: no $mk"; exit 1; }
+[ -f "$get" ] || { echo "mkimage_record_test: FAIL: no $get"; exit 1; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/1bit-mkimage-record.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+fails=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+check() {   # what, got, want
+    if [ "$2" = "$3" ]; then ok "$1"; else bad "$1"; printf '       got:  %s\n       want: %s\n' "$2" "$3"; fi
+}
+has() {     # what, haystack, needle
+    case $2 in *"$3"*) ok "$1" ;; *) bad "$1"; printf '       missing: %s\n' "$3" ;; esac
+}
+
+# --- the flag the build uses is the flag that writes `shipped` -----------------------------------------------------
+# A staged tree in both shapes mkimage puts on the data partition, through the same entry point the build calls, so a
+# renamed or repurposed flag fails here rather than at the next image cut.
+ship="$work/ship"; mkdir -p "$ship/models/a-model" "$work/rec"
+printf 'gguf\n' > "$ship/models/whole.gguf"
+printf 'q4nx\n' > "$ship/models/a-model/model.q4nx"
+out=$(ONEBIT_MODELS_DIR="$ship/models" python3 "$get" --record-staged 2>&1)
+has "the step the build runs says what it recorded" "$out" \
+    "recorded 2 shipped model(s) in $ship/models/models.json"
+has_shipped=$(ONEBIT_MODELS_DIR="$ship/models" python3 "$get" --record 2>&1)
+check "both staged shapes are on the record, shipped" "$has_shipped" \
+    "a-model	release	shipped
+whole	release	shipped"
+# A tree with no model at all is not an error (an image with no models is allowed), but it must SAY so rather than
+# write an empty record that would then read as an image that shipped nothing.
+printf 'not a model\n' > "$ship/models/README"
+out=$(ONEBIT_MODELS_DIR="$work/rec" python3 "$get" --record-staged 2>&1)
+has "a directory with nothing staged is reported, not recorded" "$out" \
+    "no record written: $work/rec holds no *.gguf and no */model.q4nx"
+[ ! -e "$work/rec/models.json" ] && ok "and it writes no record" || bad "and it writes no record"
+
+# --- the call site --------------------------------------------------------------------------------------------------
+n=$(grep -cF -- '--record-staged' "$mk")
+check "the build runs the record step, once" "$n" 1
+l_record=$(grep -nF -- '--record-staged' "$mk" | cut -d: -f1)
+l_tool=$(grep -nF 'embed/usr/local/bin/1bit-model-get' "$mk" | cut -d: -f1)
+l_models=$(grep -nF 'ONEBIT_MODELS_DIR="$d/models"' "$mk" | cut -d: -f1)
+l_copy=$(grep -nF 'cp -a "$dir" "$d/models/"' "$mk" | cut -d: -f1)
+l_branch=$(grep -nF 'if [ -n "${MODELS:-}" ]' "$mk" | cut -d: -f1)
+l_mkfs=$(grep -nF 'mkfs.ext4 -q -F -L 1BIT-DATA' "$mk" | cut -d: -f1)
+for _l in "$l_record" "$l_tool" "$l_models" "$l_copy" "$l_branch" "$l_mkfs"; do
+    case $_l in '' | *[!0-9]*) echo "mkimage_record_test: FAIL: could not locate a line in $mk"; exit 1 ;; esac
+done
+# The call is one statement spanning the flag's line and the two around it: the tool and the directory on the line
+# above, the refusal below.
+check "it records the directory the models were copied into" "$l_models" "$((l_record - 1))"
+check "it is the image's own model tool" "$l_tool" "$((l_record - 1))"
+check "it runs inside the models branch" "$( [ "$l_record" -gt "$l_branch" ] && echo yes || echo no )" yes
+check "it runs after the model copy" "$( [ "$l_record" -gt "$l_copy" ] && echo yes || echo no )" yes
+check "it runs before the data partition is built from that tree" \
+    "$( [ "$l_record" -lt "$l_mkfs" ] && echo yes || echo no )" yes
+# A record-less image must not be produced silently: the refusal is the point of running it inside the build at all.
+_statement=$(sed -n "$((l_record - 1)),$((l_record + 1))p" "$mk")
+case $_statement in *'|| {'*) ok "a failed record refuses the image" ;; *) bad "a failed record refuses the image" ;; esac
+case $_statement in *'exit 1'*) ok "and the refusal exits" ;; *) bad "and the refusal exits" ;; esac
+
+if [ "$fails" -gt 0 ]; then echo "mkimage_record_test: $fails FAILED"; exit 1; fi
+echo "mkimage_record_test: ok"

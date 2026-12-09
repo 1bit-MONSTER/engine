@@ -123,6 +123,26 @@ so it also works on its own with any OpenAI client.
 > every shard (`--head-order-check=URL1,URL2,...`): a split set keeps consecutive layers in whichever shard it
 > reached, and the pairing is left to the values, so a wrong pairing shows up as a low correlation rather than as
 > a name.
+> **Writing a llama.cpp GGUF.** `--for-llamacpp --ref=URL --ple=URL` writes the container under the names
+> llama.cpp's own converter would give it, lends the 54 metadata keys from a reference GGUF of the same model
+> (the container carries no configuration at all, only names, dtypes, dims and offsets), and appends the PLE
+> table as one 160x320001536 tensor. 37 layer suffixes and 5 root tensors are renamed
+> (`linear_attn.in_proj_qkv` to `attn_qkv`, `A_log` to `ssm_a`, `experts.down_proj` to `ffn_down_exps`), the
+> `.suh`/`.svh`/`.su` rotation vectors are dropped (a GGUF holds values, not the basis they were rotated into),
+> the three `ple_embedding` index arrays become metadata, the draft head is left out (it ships as its own file),
+> and the two fused payloads
+> llama.cpp wants split — `mlp.experts.gate_up_proj` into `ffn_gate_exps`+`ffn_up_exps`, the indexer's `index_qk_proj`
+> into `indexer.q_proj`+`indexer.k_proj` — are cut on the 128-row grid the codecs tile, so each half reads only
+> its own codes and scales. A unit axis is padding and is dropped (a container's `4x1x10240` convolutions are
+> ggml's `4x10240`). Measured on the real 66.7 GB container: 2015 rows become **1223 named tensors, 0 refused,
+> 124.5 GiB**, and with the 51.2 GB PLE table at Q8_0 the file is **175.2 GiB** — 1224 tensors, exactly the
+> count of unsloth's own Q8_0 release. `--shape-check=REF` then compares the written table against the
+> reference's, key by key and name by name: against unsloth's 1224-tensor inventory it reports **no missing,
+> no extra, no shape that differs** (`shape matches the reference`). It takes either a single GGUF or that
+> inventory as a JSON list of `[name, dims, type]`, because a split set's first shard declares `n_tensors = 0`
+> and its metadata-only table would agree with anything. The declared types are this tool's choice — Q8_0 for
+> every 2-D tensor, F32 for 1-D — not the reference's BF16/F32 mix; the names and shapes are the loader's.
+>
 > The refusal message names
 > the same model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).

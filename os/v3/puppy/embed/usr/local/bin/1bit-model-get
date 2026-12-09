@@ -78,6 +78,7 @@ SIG = os.environ.get("ONEBIT_MODELS_SIG", MANIFEST + ".sha256.sig")
 VERIFIER = os.environ.get("ONEBIT_MODELS_VERIFIER", "/usr/lib/1bit/release_sign.py")
 PUB = os.environ.get("ONEBIT_MODELS_PUB", "/etc/1bit/release-pub")
 MODELS_DIR = os.environ.get("ONEBIT_MODELS_DIR", "/data/models")
+RECORD = os.path.join(MODELS_DIR, "models.json")
 BASE = os.environ.get("ONEBIT_MODEL_BASE", "https://huggingface.co").rstrip("/")
 TOKEN = os.environ.get("ONEBIT_MODEL_TOKEN", "")
 prog = "1bit-model-get"
@@ -406,6 +407,40 @@ def hf_one(spec, want_file):
     return rc
 
 
+def remember(name, files):
+    """Record what this tool installed in `<models>/models.json`: the per-stick record engine#3868 asks for. It is not
+    signed and cannot be - an appliance holds no release seed - so it is provenance, not authority: the digests in it
+    are the ones verified against the signed manifest (or the Hub, for a repository), and `1bit models verify` still
+    decides trust from the signed manifest alone. What it adds is the one thing a digest cannot say: whether a model
+    shipped on this stick's image or was fetched onto it afterwards, and from where."""
+    doc = {}
+    if os.path.exists(RECORD):
+        try:
+            with open(RECORD) as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError):
+            doc = {}                      # a corrupt record is replaced, not obeyed: it carries no authority
+        if not isinstance(doc, dict):
+            doc = {}
+    doc["format"] = 1
+    models = doc.get("models") if isinstance(doc.get("models"), dict) else {}
+    models[name] = [{k: f[k] for k in ("name", "sha256", "size", "repo", "revision", "path") if f.get(k)}
+                     for f in files]
+    doc["models"] = models
+    tmp = RECORD + ".part"
+    try:
+        os.makedirs(MODELS_DIR, exist_ok=True)
+        with open(tmp, "w") as fh:
+            json.dump(doc, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, RECORD)
+    except OSError as e:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        say(f"   NOTE {name} is installed, but it could not be recorded in {RECORD} ({e}): a stick without a record "
+            f"cannot tell a model the image shipped from one fetched onto it afterwards")
+
+
 def one(ident, meta):
     name = meta.get("name") or ident.split("/")[-1]
     out = os.path.join(MODELS_DIR, name)
@@ -461,6 +496,7 @@ def one(ident, meta):
         say(f"   ok  {fname} ({got[:12]}…)")
     if rc == 0:
         say(f"{name}: installed, every file verified")
+        remember(name, files)
     return rc
 
 

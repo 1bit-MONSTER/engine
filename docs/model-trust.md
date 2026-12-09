@@ -71,10 +71,10 @@ manifest nothing can verify, and the image would refuse every fetch while its up
 
 ## The read side: `1bit-models-verify`
 
-The other half of step 3, without the record: a read-only check of what a stick holds against the *signed* manifest
-the stick already carries. It imports the downloader as a module (`importlib.machinery.SourceFileLoader`, since
-the file has no `.py` suffix) and calls `load()` and `place()` from it, so the paths and the trust rules cannot drift
-from the ones the download wrote.
+The other half of step 3: a read-only check of what a stick holds against the *signed* manifest the stick already
+carries, plus the per-stick record below for the one thing a digest cannot say. It imports the downloader as a module
+(`importlib.machinery.SourceFileLoader`, since the file has no `.py` suffix) and calls `load()` and `place()` from it,
+so the paths and the trust rules cannot drift from the ones the download wrote.
 
 One line per bucket in `$ONEBIT_MODELS_DIR`, then a summary:
 
@@ -102,12 +102,15 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
 
 ## What this does not cover yet
 
-- **The per-stick record** (the rest of step 3): `/data/models/models.json` — what this stick actually holds — is still
-  not written, so `1bit-models-verify` cannot tell a model that shipped on this image from one fetched onto it after the
-  cut: both are the release's bytes, and the NOTE the tool prints says exactly that. Recording the fetch is what will
-  make the distinction, and an appliance cannot hold the release seed, so that record cannot be signed by the machine
-  that extends it; see the plan on engine#3868. What already works without it: the record's digests are the release
-  manifest's digests, so the check compares the stick's files against the *signed* manifest and needs no new signature.
+- **The per-stick record is unsigned provenance** (the rest of step 3): `1bit-model-get` now writes
+  `<models>/models.json` — for every model it installs, the files it landed with their sha256, size, repository and
+  revision — and `1bit-models-verify` adds `; recorded: hub <repo>@<rev>` to a `verified` or `not from the release`
+  line when it finds one, which is the only way to tell a model the image shipped from one fetched onto the stick
+  afterwards. It cannot be signed: an appliance holds no release seed, so the machine that extends the record cannot
+  vouch for it, and this is the question in "Open questions" below. It therefore never changes a state — trust still
+  comes from the signed manifest alone — and an unreadable record is ignored, not obeyed. A stick built by
+  `mkimage.sh` has no record (it does not fetch), so it reads as shipped, which is also "we do not know"; and
+  `1bit models` does not read the record yet.
 - **A repository named by the user** — `1bit-model-get <owner>/<name>[@rev]`, the third source, and the only one whose
   bytes nothing of ours signs. What it does now: the release manifest is consulted *first*, so an id the signed
   manifest carries can never be redirected to a repository; otherwise the revision is resolved to a commit
@@ -120,12 +123,15 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   the repository, refuses and names the missing shard) — the tool never installs a fragment and then says a model
   verified. A set that is complete and is all the repository holds needs no `--file` at all. The bytes land in
   `<models>/<repository name>`, a bucket named the same way a release model's is, so a fetch into a bucket that already
-  holds a file this fetch is not installing is **refused** (exit 4): without that, a repository called `one` would overwrite release model `one`'s signed bytes, report success, and leave the per-stick
-  check blaming the release for a change this tool made. What it still cannot do: a stick's record cannot call such a
-  fetch `verified`, only `downloaded, not from the release` (the per-stick record above is what tells those apart), and
-  nothing records the fetch — `1bit models` does not yet know the model exists.
+  holds a file this fetch is not installing is **refused** (exit 4): without that, a repository called `one` would
+  overwrite release model `one`'s signed bytes, report success, and leave the per-stick check blaming the release for
+  a change this tool made. What it still cannot do: a stick's record cannot call such a
+  fetch `verified`, only `downloaded, not from the release` (the per-stick record above is what tells those apart, and
+  is where the repository and commit of the fetch are written), and `1bit models` does not yet know the model exists.
 - **What `1bit-models-verify` cannot say**: which model a `changed` file was, when two models share files, and whether a
-  `not from the release` bucket is still the repository revision it came from — nothing records the commit.
+  `not from the release` bucket is still the revision it was fetched at. The record names that revision, but nothing
+  compares the bucket's bytes against it: no program of ours holds a Hub digest for it afterwards, so the line says
+  where the bytes came from when they landed, not what they are now.
 - **A woof-CE rebuild** (`WOOF=<clone>`, `os/v3/puppy/build.sh`): the release seed deliberately never enters the build
   container, so that path ships an unsigned manifest and `1bit-model-get` refuses unless given `--allow-unsigned`.
   Release images are BASE cuts; a woof image is a build to look at, not to fetch models on.
@@ -161,9 +167,9 @@ refusal on a booted image.
 
 ## Open questions for the owner
 
-1. Is the per-stick record above the right shape, or should the stick's record be signed at `mkimage.sh` time (where the
-   key is) and re-signed only at the next stick build? Signing it at stick time covers what shipped, not what was
-   fetched since, and the appliance cannot sign at all.
+1. The per-stick record is written and read as unsigned provenance — is that enough, or should it be signed at
+   `mkimage.sh` time (where the key is) and re-signed only at the next stick build? Signing it at stick time covers
+   what shipped, not what was fetched since, and the appliance cannot sign at all.
 2. `--allow-unsigned` on `1bit-model-get`: keep it, or refuse even a missing signature and require a rebuild? It exists
    for hand-built images and fixtures; on a released image the trio is always there.
 3. Should the digest line live at `/usr/share/1bit/models.json.sha256` (beside the manifest, as now) or reuse the release

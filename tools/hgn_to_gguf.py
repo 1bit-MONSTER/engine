@@ -590,11 +590,13 @@ def _refusal(row):
 
 
 def _plane_names(row):
-    """The side tensors a payload has no room for, which a conversion drops once the values are un-rotated."""
+    """The side tensors a payload has no room for, which a conversion drops once the values are un-rotated.
+    A renamed row keeps the container's name in `orig`: the planes are not renamed, they are not written."""
+    name = row.get("orig", row["name"])
     if row["dtype"] == 23:
-        return i4r_plane_names(row["name"])
+        return i4r_plane_names(name)
     if row["dtype"] == 16:
-        return ht_plane_names(row["name"])
+        return ht_plane_names(name)
     return ()
 
 
@@ -783,7 +785,8 @@ def _llamacpp_rows(rows):
         if named is None:
             refused.append((name, "no llama.cpp name for this tensor"))
             continue
-        out.append(dict(row, name=named, force=GGUF_TYPE_F32) if len(row["dims"]) == 1 else dict(row, name=named))
+        out.append(dict(row, name=named, orig=row["name"], force=GGUF_TYPE_F32) if len(row["dims"]) == 1
+                   else dict(row, name=named, orig=row["name"]))
     return out, refused
 
 
@@ -2038,7 +2041,7 @@ def ht_chunks(source, row, by_name, use_range=False, rows=None):
         raise H.BadContainer(f"{row['name']}: ht tensor with {len(row['dims'])} dims")
     if n % HT_BAND or k % HT_BAND:
         raise H.BadContainer(f"{row['name']}: ht tensor {n}x{k} is not on the 128 grid")
-    su_name, sv_name = ht_plane_names(row["name"])
+    su_name, sv_name = ht_plane_names(row.get("orig", row["name"]))
     for key in (su_name, sv_name):
         if key not in by_name:
             raise H.BadContainer(f"{row['name']}: its rotation vector {key} is not in the container, so its "
@@ -2070,7 +2073,7 @@ def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8
     """
     np = _numpy()
     experts, n, k = row.get("full_dims", row["dims"])
-    su_name, sv_name = i4r_plane_names(row["name"])
+    su_name, sv_name = i4r_plane_names(row.get("orig", row["name"]))
     for key in (su_name, sv_name):
         if key not in by_name:
             raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container")

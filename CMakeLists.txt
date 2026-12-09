@@ -2989,6 +2989,11 @@ add_test(NAME model_get COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_get_test.sh)
 # (tests/route_port_lock_test.py) requires the lock on every test that does - ctest -j would otherwise hand the
 # same port to another route test between the close and the child's bind (engine#1070, seen on engine#4031).
 set_tests_properties(model_get PROPERTIES RESOURCE_LOCK route_ports)
+# engine#3868 step 3, the build's half: `--record-staged` is measured in model_get, and what this adds is the CALL in
+# mkimage.sh - a cut image that ships no `shipped` list reads exactly like a stick older than the record, so nothing
+# downstream could tell a broken build from an old stick. An image build needs root, mkfs and the release's SFS set, so
+# the arms read the script and check the order they cannot run.
+add_test(NAME mkimage_record COMMAND sh ${CMAKE_SOURCE_DIR}/tests/mkimage_record_test.sh)
 add_test(NAME console_update COMMAND sh ${CMAKE_SOURCE_DIR}/tests/console_update_test.sh)
 # build_path_strings must see compiler output, not only ELFs: a shipped devicetable-offsets.s with 449 build-tree paths
 # passed the row that exists to stop that (engine#1487). No root, no fixture beyond two text files.

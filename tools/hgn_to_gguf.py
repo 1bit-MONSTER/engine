@@ -874,6 +874,7 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         return 3
 
     def payload(out, row):
+        np = _numpy()
         src = row.get("source", source)
         use_src = row.get("use_range", use_range)
         if row.get("force") == GGUF_TYPE_F32:
@@ -938,7 +939,7 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     return 0 if not refused else 3
 
 
-def plan(source, use_range=False):
+def plan(source, use_range=False, arch=None, ref=None, ple=None):
     """What `--convert` would write, from the header alone: per code, tensors, bytes in, bytes out, and the
     total.  A range request for the header and nothing else, so it answers "will this fit" before a 66 GB job."""
     header, rows = _container(source, use_range)
@@ -946,6 +947,17 @@ def plan(source, use_range=False):
     for row in rows:
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
+    if arch == "qwen4exp":                     # the loader's names, its fused pairs split, and the PLE table
+        named, refused_by_name = _llamacpp_rows(rows)
+        written = [(dict(r, bytes=r["bytes"] or 0) if r["name"] not in planes else None) for r in named]
+        written = [r for r in written if r is not None]
+        if ple:
+            _, ple_rows = _container(ple, use_range)
+            for row in ple_rows:
+                elements = row["elements"]
+                written.append(dict(row, name="per_layer_token_embd.weight", source=ple, use_range=True,
+                                    dims=[elements // row["dims"][-1], row["dims"][-1]]))
+        print(f"renamed to {len(named)} tensor(s); {len(refused_by_name)} refused by name")
     total_in = total_out = 0
     for code in sorted({r["dtype"] for r in written}):
         group = [r for r in written if r["dtype"] == code]
@@ -1822,6 +1834,24 @@ def self_test():
             json.dump([["blk.0.attn_q.weight", [64, 32], 0]], open(inv, "w"))
             assert check_shape(path, inv)["shape_differs"], "a transposed entry must not match"
 
+    def a_one_dimensional_row_is_written_as_f32():
+        """llama.cpp wants every 1-D row at F32, which is a branch no exact or decoded payload reaches.  A missing
+        numpy binding there wrote nothing and raised at the first tensor of a 66 GB conversion, after the head."""
+        with tempfile.NamedTemporaryFile(suffix=".ref.gguf", delete=False) as f:   # the only key the metadata
+            f.write(_gguf_head({"version": 2}, [], arch="qwen4exp",                # copy insists on is the arch
+                               kv=[("general.architecture", GGUF_STRING, "qwen4exp")])[0])
+            ref = f.name
+        tmp.append(ref)
+        path = synth([("layers.0.linear_attn.norm.weight", 0, (48,), 96, 0),
+                      ("layers.0.linear_attn.in_proj_z.weight", 2, (32, 64), 4096, 96)])
+        out = path + ".gguf"
+        tmp.append(out)
+        assert convert(path, out, arch="qwen4exp", ref=ref) == 0
+        infos, data, data_at = read_gguf(out)
+        assert [(i[0], i[1], i[2]) for i in infos] == [("blk.0.ssm_norm.weight", (48,), GGUF_TYPE_F32),
+                                                      ("blk.0.attn_gate.weight", (64, 32), GGML_TYPE_F16)], infos
+        assert len(data) - data_at == 48 * 4 + 32 * 64 * 2, len(data) - data_at
+
     cases = [("a container converts to a GGUF whose payloads are the container's bytes, bit for bit", round_trip, False),
              ("a code with no ggml twin is refused and no file is written", refuses_a_code_with_no_twin, False),
              ("a row-planar Q8 tensor is the same bytes in ggml block order", planar_q8_reinterleaves_into_ggml_q8_blocks, False),
@@ -1864,7 +1894,9 @@ def self_test():
              ("a copied metadata key keeps its type through the writer", metadata_survives_the_typed_writer, False),
              ("fp8g is E4M3 bytes under one scale", fp8_is_e4m3_scaled, False),
              ("an inventory of a split reference is the table to match",
-              an_inventory_of_a_split_reference_is_the_table_to_match, False)]
+              an_inventory_of_a_split_reference_is_the_table_to_match, False),
+             ("a 1-D row is written as F32, the branch a decoded payload never reaches",
+              a_one_dimensional_row_is_written_as_f32, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:
@@ -2550,6 +2582,11 @@ def main(argv):
               file=sys.stderr)
         return 2
     use_range = "--range" in flags or "--decode-check" in flags or "--plan" in flags
+    opt = {}
+    for flag in flags:
+        key, _, value = flag.partition("=")
+        if key in ("--ref", "--ple"):
+            opt[key[2:]] = value
     for flag in flags:
         if flag.startswith("--jobs="):
             global JOBS
@@ -2593,7 +2630,8 @@ def main(argv):
     if "--audit" in flags:
         return audit(args[0])
     if "--plan" in flags:
-        return plan(args[0], use_range=use_range)
+        return plan(args[0], use_range=use_range, arch="qwen4exp" if "--for-llamacpp" in flags else None,
+                    ref=opt.get("ref"), ple=opt.get("ple"))
     if "--shape-check" in flags or any(f.startswith("--shape-check=") for f in flags):
         ref = next(f.split("=", 1)[1] for f in flags if f.startswith("--shape-check="))
         report = check_shape(args[0], ref)
@@ -2610,11 +2648,6 @@ def main(argv):
     if out is None:
         print("hgn_to_gguf: --convert=OUT.gguf is required", file=sys.stderr)
         return 2
-    opt = {}
-    for flag in flags:
-        key, _, value = flag.partition("=")
-        if key in ("--ref", "--ple"):
-            opt[key[2:]] = value
     return convert(args[0], out, use_range=use_range, allow_partial="--allow-partial" in flags,
                    resume="--resume" in flags, arch="qwen4exp" if "--for-llamacpp" in flags else None,
                    ref=opt.get("ref"), ple=opt.get("ple"))

@@ -2552,10 +2552,42 @@
    "recipe": "gufo",
    "status": "supported"
   },
+  "Qwen4-35B-A3B-Halogen": {
+   "arch": "",
+   "detail": "recipe halogen serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "halogen",
+   "status": "non-text"
+  },
   "Qwen4-35B-A3B-Loom": {
    "arch": "qwen4exp",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
    "file": "loom-fun/Qwen4-35B-A3B-GGUF@900d7047:Qwen4-35B-A3B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": {
+   "arch": "qwen4exp",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "file": "unsloth/Qwen4-35B-A3B-GGUF@400b9113:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+   "file_type": null,
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-UD-Q6_K_XL-Loom": {
+   "arch": "qwen4exp",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "file": "unsloth/Qwen4-35B-A3B-GGUF@85a51187:UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
+   "file_type": null,
+   "recipe": "loom",
+   "status": "supported"
+  },
+  "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": {
+   "arch": "qwen4exp",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "file": "unsloth/Qwen4-35B-A3B-GGUF@85a51187:UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "loom",
    "status": "supported"
@@ -3075,7 +3107,7 @@
    "status": "supported"
   }
  },
- "fetched": "2026-12-08T05:44:27Z",
+ "fetched": "2026-12-09T07:22:58Z",
  "models": {
   "ACE-Step-Music": {
    "checkpoints": {
@@ -6655,6 +6687,7 @@
   "Qwen3.8-Flash-Next-Halogen": {
    "checkpoints": {
     "chat_template": "peonist-ai/halogen-qwen3.8-flash-next:tokenizer/chat_template.jinja",
+    "draft": "peonist-ai/halogen-qwen3.8-flash-next:qwen38-flash-next-drafter-r2-ht4.hgn",
     "generation_config": "peonist-ai/halogen-qwen3.8-flash-next:tokenizer/generation_config.json",
     "lookup_table": "peonist-ai/halogen-qwen3.8-flash-next:qwen38-flash-next-ngram.hgn",
     "main": "peonist-ai/halogen-qwen3.8-flash-next:qwen38-flash-next-v2.hgn",
@@ -6670,9 +6703,9 @@
     "tool-calling",
     "vision"
    ],
-   "min_resident_gb": 33.0,
+   "min_resident_gb": 34.4,
    "recipe": "halogen",
-   "size": 118.81,
+   "size": 120.3,
    "suggested": true
   },
   "Qwen3.8-Flash-Next-Loom": {
@@ -6717,6 +6750,30 @@
    "size": 37.1,
    "suggested": true
   },
+  "Qwen4-35B-A3B-Halogen": {
+   "checkpoints": {
+    "chat_template": "peonist-ai/halogen-qwen4-35b-a3b-ht4:tokenizer/chat_template.jinja",
+    "draft": "peonist-ai/halogen-qwen4-35b-a3b-ht4:qwen4-35b-a3b-drafter-v2.hgn",
+    "generation_config": "peonist-ai/halogen-qwen4-35b-a3b-ht4:tokenizer/generation_config.json",
+    "lookup_table": "peonist-ai/halogen-qwen4-35b-a3b-ht4:qwen4-35b-a3b-ht4-ngram.hgn",
+    "main": "peonist-ai/halogen-qwen4-35b-a3b-ht4:qwen4-35b-a3b-ht4.hgn",
+    "merges": "peonist-ai/halogen-qwen4-35b-a3b-ht4:tokenizer/merges.txt",
+    "tokenizer": "peonist-ai/halogen-qwen4-35b-a3b-ht4:tokenizer/tokenizer.json",
+    "tokenizer_config": "peonist-ai/halogen-qwen4-35b-a3b-ht4:tokenizer/tokenizer_config.json",
+    "vision_tower": "peonist-ai/halogen-qwen4-35b-a3b-ht4:qwen4-35b-a3b-vision.hgn",
+    "vocab": "peonist-ai/halogen-qwen4-35b-a3b-ht4:tokenizer/vocab.json"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling",
+    "vision"
+   ],
+   "min_resident_gb": 40.5,
+   "recipe": "halogen",
+   "size": 40.3,
+   "suggested": true
+  },
   "Qwen4-35B-A3B-Loom": {
    "checkpoint": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
    "labels": [
@@ -6729,6 +6786,45 @@
    ],
    "recipe": "loom",
    "size": 38.2,
+   "suggested": true
+  },
+  "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": {
+   "checkpoint": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "reasoning",
+    "mtp"
+   ],
+   "recipe": "loom",
+   "size": 39.2,
+   "suggested": true
+  },
+  "Qwen4-35B-A3B-UD-Q6_K_XL-Loom": {
+   "checkpoint": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "reasoning",
+    "mtp"
+   ],
+   "recipe": "loom",
+   "size": 55.1,
+   "suggested": true
+  },
+  "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": {
+   "checkpoint": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
+   "labels": [
+    "chat",
+    "vision",
+    "tool-calling",
+    "reasoning",
+    "mtp"
+   ],
+   "recipe": "loom",
+   "size": 65.2,
    "suggested": true
   },
   "RPG-HaloTales-V1": {
@@ -7525,6 +7621,6 @@
    "suggested": true
   }
  },
- "pin": "139a56e8b5f9abdefec9e576c02e41bf5bac58bc",
+ "pin": "0ee29534bdf7897cede0e90289b7594268fa02bb",
  "source": "lemonade-sdk/lemonade:src/cpp/resources/server_models.json"
 }

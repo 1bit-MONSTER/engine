@@ -102,11 +102,12 @@ def main():
     check_that(set(entries) <= set(base.get("entries") or {}),
                "arm 1: the baseline covers every recorded entry")
 
-    # arm 7: the claim the owner asked about -- the 81 loom + llamacpp-hrx entries, and their counts
+    # arm 7: the claim the owner asked about -- the 85 loom + llamacpp-hrx entries, and their counts
     loom = [k for k, v in entries.items() if v.get("recipe") == "loom"]
     hrx = [k for k, v in entries.items() if v.get("recipe") == "llamacpp-hrx"]
     # 52 -> 53 at the ddd944da refresh (engine#3811): + Qwen4-35B-A3B-Loom, nothing removed
-    check_that(len(loom) == 53, f"arm 7: the snapshot holds 53 loom entries (found {len(loom)})")
+    # 53 -> 56 at the 9b220f6313 refresh (upstream v2026.50.10): the three Qwen4 UD rows, nothing removed
+    check_that(len(loom) == 56, f"arm 7: the snapshot holds 56 loom entries (found {len(loom)})")
     check_that(len(hrx) == 29, f"arm 7: the snapshot holds 29 llamacpp-hrx entries (found {len(hrx)})")
     unresolved = [k for k in loom + hrx if not entries[k].get("file") and entries[k].get("status") == "supported"]
     check_that(not unresolved, f"arm 7: every supported loom/hrx entry names the file it was read from "

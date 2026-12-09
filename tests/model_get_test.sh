@@ -103,6 +103,7 @@ def entry(name, ckpt_repo="up/ckpt", card="up/card", keep=tuple(files), vision_r
 allf = ("model.json", "tokenizer.json", "program/p.loom", "@checkpoint/w.gguf", "@vision/v.bin")
 models = {
     "o/good": entry("good"),
+    "o/lil-npu": entry("lil-npu"),
     "o/bad": entry("bad", ckpt_repo="up/ckptbad"),          # the mirror's bytes are not the pinned sha
     "o/via-card": entry("via-card", vision_repo=None),      # @vision/ resolved from the card's origins
     "o/nosource": entry("nosource", card="up/card2", vision_repo=None),  # nowhere to resolve it: no origins
@@ -219,12 +220,53 @@ check "the record is the only new thing in the models dir" "$(ls "$md" | grep -v
 # the same record as text a shell can join on - what the console's model picker reads, in the words the verifier
 # prints after `recorded:`. It needs no manifest and no network: the record is the whole input.
 rec=$(ONEBIT_MODELS_JSON="$work/nosuch.json" ONEBIT_MODELS_DIR="$md" python3 "$get" --record 2>&1)
-check "the record reads out one line per model, bucket and origin" "$rec" \
-    "good$(printf '\t')hub up/card@r1, up/ckpt@rc, up/vision@rv"
+check "the record reads out one line per model, bucket, origin and how it got here" "$rec" \
+    "good$(printf '\t')hub up/card@r1, up/ckpt@rc, up/vision@rv$(printf '\t')fetched"
 check "the record reads out even with no manifest to read" "$(ONEBIT_MODELS_JSON="$work/nosuch.json" \
     ONEBIT_MODELS_DIR="$md" python3 "$get" --record > /dev/null 2>&1; echo $?)" 0
 check "and a stick with no record reads out nothing at all" \
     "$(ONEBIT_MODELS_DIR="$work/md-empty" python3 "$get" --record 2>&1)" ""
+
+# ── 1b'. what the image ships (engine#3868 step 3, mkimage's half): mkimage stages <models>/<file>.gguf and
+# <models>/<dir>/model.q4nx, and --record-staged writes them into the same record as `shipped`, so the picker can tell a
+# model that came on the image from one fetched onto it afterwards - without it every shipped model read as unnamed.
+ship="$work/shipped"
+mkdir -p "$ship/models/lil-npu"
+printf 'weights' > "$ship/models/lil.gguf"
+printf 'q4nx' > "$ship/models/lil-npu/model.q4nx"
+printf 'card' > "$ship/models/lil-npu/model.json"
+printf 'read me' > "$ship/models/README"
+st=$(ONEBIT_MODELS_DIR="$ship/models" python3 "$get" --record-staged 2>&1)
+check "--record-staged records what the image staged" "$(ONEBIT_MODELS_DIR="$ship/models" \
+    python3 "$get" --record 2>&1)" \
+    "lil$(printf '\t')release$(printf '\t')shipped
+lil-npu$(printf '\t')release$(printf '\t')shipped"
+check "... and says how many it recorded" "$st" \
+    "1bit-model-get: recorded 2 shipped model(s) in $ship/models/models.json"
+check "... reading the flat file by name, and the NPU directory by every file in it" \
+    "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["models"]; print(sorted(f["path"] for f in d["lil"]), sorted(f["path"] for f in d["lil-npu"]))' "$ship/models/models.json")" \
+    "['lil.gguf'] ['lil-npu/model.json', 'lil-npu/model.q4nx']"
+check "... leaving README and the record itself out of it" \
+    "$(python3 -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))["models"]))' "$ship/models/models.json")" \
+    "['lil', 'lil-npu']"
+mkdir -p "$work/md-empty"
+check "a models dir with nothing staged gets no record at all" \
+    "$(ONEBIT_MODELS_DIR="$work/md-empty" python3 "$get" --record-staged 2>&1; ls "$work/md-empty")" \
+    "1bit-model-get: no record written: $work/md-empty holds no *.gguf and no */model.q4nx"
+# a fetch onto the same stick adds to the same record: the shipped list survives it, and the fetch's own entry is the
+# one that says where the current bytes came from
+run "$work/models.json" "$ship/models" o/good
+check "a fetch onto a stick that already has a record keeps it" "$(ONEBIT_MODELS_DIR="$ship/models" \
+    python3 "$get" --record 2>&1 | cut -f1,3 | tr '\n' ' ')" "good$(printf '\t')fetched lil$(printf '\t')shipped lil-npu$(printf '\t')shipped "
+# ... and a fetch OF a bucket the image shipped takes it off that list: the bytes are the fetch's now, so a record that
+# still said `shipped` would name a repository and an image in the same entry
+run "$work/models.json" "$ship/models" o/lil-npu
+check "a fetch of a bucket the image shipped installs over it" "$rc:$(cut -f1 "$ship/models/models.json" > /dev/null; \
+    python3 -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))["shipped"]))' "$ship/models/models.json")" \
+    "0:['lil']"
+check "... and the record then says fetched, with the fetch's origin" "$(ONEBIT_MODELS_DIR="$ship/models" \
+    python3 "$get" --record 2>&1 | grep -F "lil-npu")" \
+    "lil-npu$(printf '\t')hub up/card@r1, up/ckpt@rc, up/vision@rv$(printf '\t')fetched"
 
 # ── 1c. installs that run at once all reach the record: it is one file, read-modified-written by every install on the
 # stick, so without a lock two of them each add their model and the second write drops the first's (review of #4062,
@@ -499,6 +541,22 @@ check "a record with no repository or revision still verifies" "$rc" 0
 has "and it says the release put these bytes here" "$out" "recorded: release"
 case $out in *"no origin recorded"*) bad "it never calls the origin unknown" ;;
     *) ok "it never calls the origin unknown" ;; esac
+cp -a "$work/md-good/models.json" "$mdv/models.json"
+# a record entry that is not a file object at all is not an origin and not a crash: the record is unsigned and
+# hand-editable, and this tool is the one that reports trust, so it drops the entry and says what it can (review of #4070)
+python3 - "$mdv/models.json" << 'JUNK'
+import json, sys
+p = sys.argv[1]
+with open(p) as fh:
+    doc = json.load(fh)
+doc["models"]["good"] = ["junk"]
+with open(p, "w") as fh:
+    json.dump(doc, fh)
+JUNK
+runv "$work/models.json" "$mdv"
+check "a hand-edited record entry does not fail the verify" "$rc" 0
+has "and the manifest still decides" "$out" "good: 5 of 5 file(s) match"
+has "and the entry that is not a file reads as the release's own" "$out" "recorded: release"
 cp -a "$work/md-good/models.json" "$mdv/models.json"
 # the bytes are not the release's: `changed`, the file named, exit 1
 # same length as the pinned file, so the digest is what decides and not the size

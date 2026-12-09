@@ -114,12 +114,17 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   comes from the signed manifest alone — and an unreadable record is ignored, not obeyed. It is one file that every
   install on the stick shares, so `1bit-model-get` holds `<models>`'s own lock across the read-modify-write and puts the
   new copy in place with a rename: two installs at once cannot drop each other's entry, and a power cut cannot leave
-  half a record. A stick built by `mkimage.sh` has no record (it does not fetch), so it reads as shipped, which is also
-  "we do not know". The console's model picker does read it: `1bit-model-get --record` prints the record as one
-  `<bucket> TAB <origin>` line per model — text, because the menu is POSIX shell with no JSON parser — and a row whose
-  bucket is on the stick says `(fetched)` when the record names it and `(unrecorded)` when it does not — a model the
-  image carried and one installed before the record existed are the same fact to the record, so the row says what it
-  knows rather than claiming `shipped`; a tool that does not answer leaves the row with no state at all.
+  half a record. `mkimage.sh` writes the other half: `1bit-model-get --record-staged`, run after the model copy and
+  before `mkfs.ext4`, records what the image actually staged (`<models>/<file>.gguf`, `<models>/<dir>/model.q4nx`) with
+  paths and sizes but no digests — the release manifest already states those, and this entry says what is *on* the
+  stick, not what to trust — and lists those buckets under `shipped`. That list is a claim about bytes, so a fetch of
+  the same bucket takes its name off it: the bytes are the fetch's now, and a record that kept both would name an image
+  and a repository in the same breath. The console's model picker reads all of it:
+  `1bit-model-get --record` prints one `<bucket> TAB <origin> TAB <shipped|fetched>` line per model — text, because the
+  menu is POSIX shell with no JSON parser — and a row takes its state from that third column when the record names the
+  model, and says `(unrecorded)` for one the record does not name but the disk holds: a model the image carried and one
+  installed before the record existed are the same fact to a record that predates neither, so the row says what it knows
+  rather than claiming `shipped`. A tool that does not answer leaves the row with no state at all.
 - **A repository named by the user** — `1bit-model-get <owner>/<name>[@rev]`, the third source, and the only one whose
   bytes nothing of ours signs. What it does now: the release manifest is consulted *first*, so an id the signed
   manifest carries can never be redirected to a repository; otherwise the revision is resolved to a commit

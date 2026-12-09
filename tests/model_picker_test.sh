@@ -58,7 +58,8 @@ mkdir -p "$work/models"
 m() {   # run the Models screen non-interactively, with this list, this room and this plan path
     ONEBIT_MODEL_PICKER="${picker:-$work/list.tsv}" ONEBIT_MODELS_DIR="$work/models" ONEBIT_MODEL_PLAN="$work/plan.txt" \
         ONEBIT_MODEL_GET="${get:-/usr/local/bin/1bit-model-get}" \
-        ONEBIT_PICK_AVAIL_MB="${avail:-4000}" sh "$menu" --run 4 "$@" 2>&1
+        ONEBIT_PICK_AVAIL_MB="${avail:-4000}" ONEBIT_PICK_FETCH="${fetch:-}" ONEBIT_PICK_ONLINE="${online:-}" \
+        STUB_LOG="${stub_log:-}" sh "$menu" --run 4 "$@" 2>&1
 }
 
 # --- what a person reads -------------------------------------------------------------------------------------------
@@ -232,6 +233,63 @@ avail=4000
 out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="loom-fun/b-small-loom 1bit-MONSTER/c-nolic-loom" m)
 has "the picker wrote its plan" "$out" "wrote: $work/plan.txt"
 check "the plan the picker writes is one the build accepts" "$(models_plan_check "$work/plan.txt" "$staged" 8192 2>&1)" "2 model(s), 1074 MB of 8192 MB"
+
+# --- the fetch, and the one thing that must not happen offline (engine#3868 acceptance 4) ----------------------------------
+# A person's machine with no wire must be told WHICH models need the network, and the plan must survive it: the repair
+# is to plug the cable in and run the same entry again. The stub stands in for 1bit-model-get and records its arguments,
+# so "the tool never ran" is something this test can see rather than infer.
+plan="$work/plan.txt"
+cat > "$work/get-stub" << 'STUB'
+#!/bin/sh
+# every invocation is appended, because the picker legitimately asks the tool for the per-stick record (--record) before
+# it ever thinks about fetching: what this file measures is which of those two things happened
+printf '%s\n' "$*" >> "$STUB_LOG"
+echo "1bit-model-get: would fetch $*"
+STUB
+chmod +x "$work/get-stub"
+cat > "$work/get-refuse" << 'STUB'
+#!/bin/sh
+echo "1bit-model-get: refused loom-fun/b-small-loom: sha256 mismatch (want 11, got 22)" >&2
+exit 3
+STUB
+chmod +x "$work/get-refuse"
+avail=4000
+out=$(ONEBIT_PICK_WRITE=1 ONEBIT_PICK_SELECT="loom-fun/b-small-loom 1bit-MONSTER/c-nolic-loom" m)
+chosen=$(cat "$plan")
+
+# no plan at all: that is the refusal, offline or not (the fetch never gets as far as the wire)
+rm -f "$plan"
+out=$(online=0 fetch=1 get="$work/get-stub" m)
+has "a fetch with no plan says so" "$out" "no plan at $plan"
+has "a fetch with no plan is not installed" "$out" "fetch: not installed"
+
+# offline, with a plan: every model is NAMED, nothing is fetched, and the plan is exactly what the picker wrote
+printf '%s\n' "$chosen" > "$plan"
+rm -f "$work/get.args"
+out=$(online=0 fetch=1 get="$work/get-stub" stub_log="$work/get.args" m)
+has "with no network the fetch says what it needs" "$out" "needs network: "
+has "and names the first model it cannot fetch" "$out" "loom-fun/b-small-loom"
+has "and the second" "$out" "1bit-MONSTER/c-nolic-loom"
+has "and says nothing was fetched" "$out" "- nothing was fetched."
+has "and points at the menu that fixes it" "$out" "Network (menu 3)"
+has "an offline fetch reports not installed" "$out" "fetch: not installed"
+check "an offline fetch asks the tool for the record and nothing else" "$(cat "$work/get.args" 2>/dev/null)" "--record"
+check "an offline fetch leaves the plan exactly as it was" "$(cat "$plan")" "$chosen"
+
+# online: the same plan, the same function, the tool runs once with the ids as words, and the report is the log's
+rm -f "$work/get.args"
+out=$(online=1 fetch=1 get="$work/get-stub" stub_log="$work/get.args" m)
+has "an online fetch installs" "$out" "fetch: installed"
+has "and says every file was verified" "$out" "installed: every file verified"
+check "the record is read, then the models are handed over as words, in plan order" \
+    "$(cat "$work/get.args" 2>/dev/null)" "--record
+loom-fun/b-small-loom 1bit-MONSTER/c-nolic-loom"
+
+# a refusal from the tool is reported as one, with the tool's own line kept (a file that failed its sha256 is named)
+out=$(online=1 fetch=1 get="$work/get-refuse" m)
+has "a refused file makes the fetch fail" "$out" "fetch: not installed"
+has "and the tool's reason survives" "$out" "sha256 mismatch (want 11, got 22)"
+rm -f "$plan"
 
 if [ "$fails" = 0 ]; then echo "model_picker_test: ok"; exit 0; fi
 echo "model_picker_test: $fails FAILED"

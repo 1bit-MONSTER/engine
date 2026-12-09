@@ -685,6 +685,13 @@ pick_choose() {   # the checklist, and the plan it writes; returns 0 when a plan
 written: $MODEL_PLAN"
     return 0
 }
+# engine#3868 acceptance 4: is there a network path to the Hub at all? `first_ip` is the same question the Network
+# screen asks, so the picker cannot hold a second opinion about whether the wire is up. The override is what a test
+# says it with: ONEBIT_PICK_ONLINE=0/1 answers without touching the machine.
+pick_online() {
+    case "${ONEBIT_PICK_ONLINE:-}" in 0) return 1 ;; 1) return 0 ;; esac
+    [ -n "$(first_ip)" ]
+}
 pick_fetch() {   # pick_fetch: install what the plan holds, each file checked. Returns 0 when every model came in
     if [ ! -r "$MODEL_PLAN" ]; then
         say_text "Models" "no plan at $MODEL_PLAN - choose models first (Choose models)"
@@ -699,11 +706,27 @@ pick_fetch() {   # pick_fetch: install what the plan holds, each file checked. R
         say_text "Models" "this release carries no $MODEL_GET, so nothing can be fetched"
         return 1
     fi
+    # engine#3868 acceptance 4: with no network path this NAMES the models it cannot fetch instead of dying inside the
+    # log with a curl error, and it leaves the plan alone - plugging the cable in and running this again is the whole
+    # repair. Nothing here tries to be clever about a model that is already on the stick: a re-fetch is also how a
+    # damaged file is put right, so the only reason to refuse is that there is no wire.
     # shellcheck disable=SC2086  # the ids ARE words: one argument per model, as the plan wrote them
-    ( ui --title " Models " --infobox "fetching $(printf '%s\n' $_ids | wc -l | tr -d ' ') model(s) - every file is \
+    if ! pick_online; then
+        say_text "Models" "needs network: $(printf '%s\n' $_ids | tr '\n' ' ')- nothing was fetched.
+No network path on this machine. Plug the cable in, or take a one-shot lease from Network (menu 3), then run this again.
+The plan is unchanged."
+        return 1
+    fi
+    # NONINT (--run 4) has no terminal widget to put an infobox in, so that path runs the same command without one.
+    if [ "$NONINT" = 1 ]; then
+        timeout 14400 "$MODEL_GET" $_ids > /tmp/1bit-model-get.log 2>&1
+        _rc=$?
+    else
+        ( ui --title " Models " --infobox "fetching $(printf '%s\n' $_ids | wc -l | tr -d ' ') model(s) - every file is \
 checked before it is installed" 7 70
-      timeout 14400 "$MODEL_GET" $_ids > /tmp/1bit-model-get.log 2>&1 )
-    _rc=$?
+          timeout 14400 "$MODEL_GET" $_ids > /tmp/1bit-model-get.log 2>&1 )
+        _rc=$?
+    fi
     say_text "Models" "$(tail -12 /tmp/1bit-model-get.log 2>/dev/null)
 $([ "$_rc" = 0 ] && echo "installed: every file verified" || echo "not installed: see above (a refused file is named)")"
     [ "$_rc" = 0 ]
@@ -732,6 +755,12 @@ item_models() {
                 _def=$(pick_default)
                 if [ -n "$_def" ]; then say "default (gated entries that fit): $(printf '%s' "$_def" | tr '\n' ' ')"
                 else say "default (gated entries that fit): none fits in the room left"; fi
+            fi
+            # the fetch a person runs from menu 5 (engine#3868 acceptance 4): the same function, so --run 4 measures
+            # the refusal as well as the fetch
+            if [ -n "${ONEBIT_PICK_FETCH:-}" ]; then
+                if pick_fetch; then say "fetch: installed"
+                else say "fetch: not installed"; fi
             fi
         else
             say "available in this release: no model list ($PICKER is missing)"

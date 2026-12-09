@@ -70,6 +70,7 @@ import re
 import tempfile
 import subprocess
 import sys
+import fcntl
 import hashlib
 
 MANIFEST = os.environ.get("ONEBIT_MODELS_JSON", "/usr/share/1bit/models.json")
@@ -412,24 +413,37 @@ def remember(name, files):
     signed and cannot be - an appliance holds no release seed - so it is provenance, not authority: the digests in it
     are the ones verified against the signed manifest (or the Hub, for a repository), and `1bit models verify` still
     decides trust from the signed manifest alone. What it adds is the one thing a digest cannot say: whether a model
-    shipped on this stick's image or was fetched onto it afterwards, and from where."""
-    doc = {}
-    if os.path.exists(RECORD):
-        try:
-            with open(RECORD) as fh:
-                doc = json.load(fh)
-        except (OSError, ValueError):
-            doc = {}                      # a corrupt record is replaced, not obeyed: it carries no authority
-        if not isinstance(doc, dict):
-            doc = {}
-    doc["format"] = 1
-    models = doc.get("models") if isinstance(doc.get("models"), dict) else {}
-    models[name] = [{k: f[k] for k in ("name", "sha256", "size", "repo", "revision", "path") if f.get(k)}
-                     for f in files]
-    doc["models"] = models
-    tmp = RECORD + ".part"
+    shipped on this stick's image or was fetched onto it afterwards, and from where.
+
+    It is a read-modify-write of one file every install on the stick shares, so it holds the models directory's lock
+    across it: without that, two installs at once each read the record, each add their own model, and the second
+    `os.replace` drops the first's entry (review of #4062, finding 2). The lock is the directory itself - `flock` on a
+    directory fd - so nothing extra appears where the buckets are, and the `.part` + `os.replace` stays: the lock
+    serialises the read-modify-write, the replace keeps a power cut from leaving half a record."""
     try:
         os.makedirs(MODELS_DIR, exist_ok=True)
+        held = os.open(MODELS_DIR, os.O_RDONLY)
+    except OSError as e:
+        say(f"   NOTE {name} is installed, but {MODELS_DIR} could not be opened to lock the record ({e}): a stick "
+            f"without a record cannot tell a model the image shipped from one fetched onto it afterwards")
+        return
+    tmp = RECORD + ".part"
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        doc = {}
+        if os.path.exists(RECORD):
+            try:
+                with open(RECORD) as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError):
+                doc = {}                  # a corrupt record is replaced, not obeyed: it carries no authority
+            if not isinstance(doc, dict):
+                doc = {}
+        doc["format"] = 1
+        models = doc.get("models") if isinstance(doc.get("models"), dict) else {}
+        models[name] = [{k: f[k] for k in ("name", "sha256", "size", "repo", "revision", "path") if f.get(k)}
+                        for f in files]
+        doc["models"] = models
         with open(tmp, "w") as fh:
             json.dump(doc, fh, indent=1, sort_keys=True)
             fh.write("\n")
@@ -439,6 +453,9 @@ def remember(name, files):
             os.unlink(tmp)
         say(f"   NOTE {name} is installed, but it could not be recorded in {RECORD} ({e}): a stick without a record "
             f"cannot tell a model the image shipped from one fetched onto it afterwards")
+    finally:
+        fcntl.flock(held, fcntl.LOCK_UN)
+        os.close(held)
 
 
 def one(ident, meta):

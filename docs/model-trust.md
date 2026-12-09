@@ -189,6 +189,12 @@ plan with a wire hands the tool one argument per model, in plan order, and a fil
 reason on the screen. The picker asks the tool for the per-stick record before it ever thinks about fetching, so the
 offline arm asserts the arguments the tool was given rather than that the tool was never run — the arm as first written
 said "never runs the tool" and failed on a correct build.
+The read side is reachable from the appliance, not only from a shell: the console's Models screen carries
+`6 Check what is on this machine (verify)`, which runs `1bit-models-verify` and shows its own lines — the tool's per-model
+state, not a summary, because `changed` and `stray` name the file a person has to act on. It is deliberately an action and
+never a per-row read: the list loop draws 579 rows and a verify hashes every pinned file, so a menu that verified to draw
+itself would read 20 GB to show a size. With no tool on the release the item says so instead of failing silently, and
+`--run 4` drives the same function via `ONEBIT_PICK_VERIFY=1`.
 `release_sign_test` covers the domain from the CLI, both directions. The `U2 model get` row (`os/v3/puppy/vm-check.sh`)
 serves a signed fixture, the tree's verifier and that fixture's public key to the guest, so the VM arm `f` proves the
 refusal on a booted image.

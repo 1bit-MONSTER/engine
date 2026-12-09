@@ -58,6 +58,7 @@ mkdir -p "$work/models"
 m() {   # run the Models screen non-interactively, with this list, this room and this plan path
     ONEBIT_MODEL_PICKER="${picker:-$work/list.tsv}" ONEBIT_MODELS_DIR="$work/models" ONEBIT_MODEL_PLAN="$work/plan.txt" \
         ONEBIT_MODEL_GET="${get:-/usr/local/bin/1bit-model-get}" \
+        ONEBIT_MODELS_VERIFY="${verify:-/usr/local/bin/1bit-models-verify}" ONEBIT_PICK_VERIFY="${pverify:-}" \
         ONEBIT_PICK_AVAIL_MB="${avail:-4000}" ONEBIT_PICK_FETCH="${fetch:-}" ONEBIT_PICK_ONLINE="${online:-}" \
         STUB_LOG="${stub_log:-}" PATH="${ipbin:+$ipbin:}$PATH" sh "$menu" --run 4 "$@" 2>&1
 }
@@ -314,6 +315,38 @@ out=$(online=1 fetch=1 get="$work/get-refuse" m)
 has "a refused file makes the fetch fail" "$out" "fetch: not installed"
 has "and the tool's reason survives" "$out" "sha256 mismatch (want 11, got 22)"
 rm -f "$plan"
+
+# --- the check (engine#3868 part 2 step 3: verify is an ACTION, and the tool's own lines are what a person reads) ----
+# The list must never hash: a row that ran `1bit-models-verify` would read 20 GB to draw a menu. So the check is its own
+# item, and these arms hold what it prints - the tool's lines verbatim, then one line saying whether to act.
+cat > "$work/verify-ok" << 'STUB'
+#!/bin/sh
+echo "verified  a-model  2 files match the release"
+echo "verified after the cut  whole  1 file matches the release"
+STUB
+cat > "$work/verify-changed" << 'STUB'
+#!/bin/sh
+echo "changed  whole  1 file is not the release's bytes: whole.gguf"
+echo "1bit-models-verify: 1 model is not the release's bytes" >&2
+exit 1
+STUB
+chmod +x "$work/verify-ok" "$work/verify-changed"
+
+out=$(pverify=1 verify="$work/nonexistent" m)
+has "a check with no tool says so" "$out" "this release carries no $work/nonexistent"
+has "and reports the check as failed" "$out" "verify: failed"
+
+out=$(pverify=1 verify="$work/verify-ok" m)
+has "the check keeps the tool's first line" "$out" "verified  a-model  2 files match the release"
+has "and its second" "$out" "verified after the cut  whole  1 file matches the release"
+has "and says every file is the release's bytes" "$out" "checked: every file is the release's bytes"
+has "and reports the check as ok" "$out" "verify: ok"
+
+out=$(pverify=1 verify="$work/verify-changed" m)
+has "a changed file is named, not summarised away" "$out" "changed  whole  1 file is not the release's bytes: whole.gguf"
+has "the tool's own reason survives" "$out" "1 model is not the release's bytes"
+has "and the check says something is off" "$out" "checked: something is off"
+has "and reports the check as failed" "$out" "verify: failed"
 
 if [ "$fails" = 0 ]; then echo "model_picker_test: ok"; exit 0; fi
 echo "model_picker_test: $fails FAILED"

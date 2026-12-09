@@ -117,7 +117,9 @@ It is read-only. It never fetches and never repairs; the test proves the fixture
   half a record. A stick built by `mkimage.sh` has no record (it does not fetch), so it reads as shipped, which is also
   "we do not know". The console's model picker does read it: `1bit-model-get --record` prints the record as one
   `<bucket> TAB <origin>` line per model — text, because the menu is POSIX shell with no JSON parser — and a row whose
-  bucket is on the stick says `(shipped)` when the record does not name it and `(fetched)` when it does.
+  bucket is on the stick says `(fetched)` when the record names it and `(unrecorded)` when it does not — a model the
+  image carried and one installed before the record existed are the same fact to the record, so the row says what it
+  knows rather than claiming `shipped`; a tool that does not answer leaves the row with no state at all.
 - **A repository named by the user** — `1bit-model-get <owner>/<name>[@rev]`, the third source, and the only one whose
   bytes nothing of ours signs. What it does now: the release manifest is consulted *first*, so an id the signed
   manifest carries can never be redirected to a repository; otherwise the revision is resolved to a commit

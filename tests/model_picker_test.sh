@@ -71,8 +71,10 @@ has "the room left is measured against the models directory" "$out" "room: 4000 
 has "the Models screen still reports what it listed" "$out" "models-listed"
 
 # --- what this stick already carries -------------------------------------------------------------------------------
-# The record is JSON and the menu has no parser, so the tool that writes it is asked for one line per model. Two states:
-# a bucket on the stick that the record does not name shipped on the image; one it names was fetched onto it.
+# The record is JSON and the menu has no parser, so the tool that writes it is asked for one line per model. Two states,
+# and the weaker one is named for what the record actually says: a bucket on the stick that the record names was fetched
+# onto it; one it does not name is UNRECORDED - the image may have carried it, or it went on before the record existed,
+# and the record cannot tell those apart, so the row must not claim `shipped`.`
 mkdir -p "$work/models/a-big-loom"
 cat > "$work/record-stub" <<'STUB'
 #!/bin/sh
@@ -81,15 +83,28 @@ STUB
 chmod +x "$work/record-stub"
 mkdir -p "$work/models/b-small-loom"
 out=$(get="$work/record-stub" m)
-has "a bucket the record does not name reads as shipped" "$out" "a-big-loom"
+has "a bucket the record does not name reads as unrecorded" "$out" "a-big-loom"
 case $out in
-    *"a-big-loom"*"(shipped)"*) ok "and the row says so" ;;
+    *"a-big-loom"*"(unrecorded)"*) ok "and the row says so" ;;
     *) bad "and the row says so"; printf '       got: %s\n' "$(printf '%s\n' "$out" | grep a-big-loom)" ;;
 esac
 case $out in
     *"b-small-loom"*"(fetched)"*) ok "a bucket the record names reads as fetched" ;;
     *) bad "a bucket the record names reads as fetched"; printf '       got: %s\n' "$(printf '%s\n' "$out" | grep b-small-loom)" ;;
 esac
+# A tool that does not answer is not an empty record: no state, rather than every bucket "unrecorded" by default.
+cat > "$work/record-fail" <<'FAIL'
+#!/bin/sh
+mkdir -p "$1"; exit 1
+FAIL
+chmod +x "$work/record-fail"
+out=$(get="$work/record-fail" m)
+_row=$(printf '%s\n' "$out" | grep 'a-big-loom')
+case $_row in
+    *"("*) bad "a tool that does not answer produces no state at all" ;;
+    *) ok "a tool that does not answer produces no state at all" ;;
+esac
+out=$(get="$work/record-stub" m)
 _row=$(printf '%s\n' "$out" | grep '^ *1bit-MONSTER/c-nolic-loom')
 case $_row in
     *"("*) bad "a model that is not on the stick carries no state" ;;

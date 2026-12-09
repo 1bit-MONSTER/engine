@@ -221,6 +221,10 @@ MODEL_PLAN=${ONEBIT_MODEL_PLAN:-/data/1bit/model-plan.txt}
 # it into place, so this screen never installs bytes nobody can vouch for - and the plan, not a second question, is
 # what gets fetched.
 MODEL_GET=${ONEBIT_MODEL_GET:-/usr/local/bin/1bit-model-get}
+# engine#3868 part 2 step 3: what this machine actually holds, byte for byte, against the manifest the release signed.
+# It is an ACTION and never a per-row read: it hashes every pinned file, so pointing the list loop at it would hash a
+# 20 GB model to draw a menu.
+MODELS_VERIFY=${ONEBIT_MODELS_VERIFY:-/usr/local/bin/1bit-models-verify}
 PICK_RESERVE_MB=${ONEBIT_PICK_RESERVE_MB:-512}
 
 pick_catalogue() {   # id<TAB>name<TAB>bytes<TAB>licence<TAB>gate, in registry order (id order)
@@ -735,6 +739,27 @@ $([ "$_rc" = 0 ] && echo "installed: every file verified" || echo "not installed
     [ "$_rc" = 0 ]
 }
 
+pick_verify() {   # pick_verify: check what is here against the manifest (read-only, reads every byte)
+    if [ ! -x "$MODELS_VERIFY" ]; then
+        say_text "Models" "this release carries no $MODELS_VERIFY, so nothing here can be checked against the manifest"
+        return 1
+    fi
+    # NONINT has no terminal widget for an infobox; both paths run the same command and keep its own lines, because the
+    # tool names each model's state and a summary would throw away the one a person has to act on.
+    if [ "$NONINT" = 1 ]; then
+        timeout 3600 "$MODELS_VERIFY" > /tmp/1bit-models-verify.log 2>&1
+        _rc=$?
+    else
+        ( ui --title " Models " --infobox "checking every file against the manifest - every byte is read, so a 20 GB \
+model takes minutes" 7 70
+          timeout 3600 "$MODELS_VERIFY" > /tmp/1bit-models-verify.log 2>&1 )
+        _rc=$?
+    fi
+    say_text "Models" "$(tail -40 /tmp/1bit-models-verify.log 2>/dev/null)
+$([ "$_rc" = 0 ] && echo "checked: every file is the release's bytes" || echo "checked: something is off (the lines above name it)")"
+    [ "$_rc" = 0 ]
+}
+
 item_models() {
     k=$(api_key); export LEMONADE_API_KEY="$k" LEMONADE_PORT=13305
     ids=$(api_get "$API/v1/models" -s -m 5 2>/dev/null |
@@ -765,6 +790,11 @@ item_models() {
                 if pick_fetch; then say "fetch: installed"
                 else say "fetch: not installed"; fi
             fi
+            # the check a person runs from menu 6: the same function, so --run 4 measures the tool's own lines
+            if [ -n "${ONEBIT_PICK_VERIFY:-}" ]; then
+                if pick_verify; then say "verify: ok"
+                else say "verify: failed"; fi
+            fi
         else
             say "available in this release: no model list ($PICKER is missing)"
         fi
@@ -774,7 +804,8 @@ item_models() {
         c=$(ui --title " Models " --menu "downloaded:
 $(printf '%s\n' "${ids:-<none>}" | head -12)" 22 76 3 \
             1 "List downloaded models" 2 "Pull a model by Hugging Face id" 3 "Delete a downloaded model" \
-            4 "Choose models (size, licence, test status)" 5 "Fetch the chosen models (checked)" 6 "Back") || c=6
+            4 "Choose models (size, licence, test status)" 5 "Fetch the chosen models (checked)" \
+            6 "Check what is on this machine (verify)" 7 "Back") || c=7
         case $c in
         1) say_text "Models" "${ids:-no model downloaded}" ;;
         2) h=$(ui --title " Pull " --inputbox "Hugging Face id (e.g. Qwen/Qwen3-0.6B-GGUF)" 10 76 "") || h=""
@@ -792,6 +823,7 @@ $(printf '%s\n' "${ids:-<none>}" | head -12)" 22 76 3 \
            say_text "Delete" "$(tail -5 /tmp/1bit-delete.log 2>/dev/null)" ;;
         4) pick_choose ;;
         5) pick_fetch ;;
+        6) pick_verify ;;
         *) return 0 ;;
         esac
         ids=$(api_get "$API/v1/models" -s -m 5 2>/dev/null |

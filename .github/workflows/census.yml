@@ -96,13 +96,25 @@ jobs:
             echo "::warning::the counters disagree with the committed snapshot; the fresh file above is still published"
             python3 tools/ci/census_counters_check.py --check --root . >> census-counters.txt 2>&1 || true
           fi
+          # engine#4076: the image SHIPS a snapshot of this registry - `os/v3/puppy/embed/usr/share/1bit/model-picker.tsv`
+          # is what the console's picker reads and `models.json` is what the stick verifies downloads against - and the
+          # census used to stop at registry/, so the morning after any entry changed the build went red on
+          # `model_picker_tsv_check` with a snapshot one entry behind. Regenerated here, from the file this run just
+          # wrote, and published with it. A failure is an annotation and not an exit for the reason above (#2852): the
+          # day's measurement is what this job exists for, and the stale snapshot then reds the build with the tool's
+          # own message in it.
+          if ! python3 tools/model_picker_tsv.py > census-picker.txt 2>&1; then
+            echo "::warning::the picker snapshot could not be regenerated (see census-picker.txt); the build will say why"
+            git checkout -- os/v3/puppy/embed/usr/share/1bit 2> /dev/null || true
+          fi
 
       - name: Open the census PR
         env:
           GH_TOKEN: ${{ secrets.HRX_BUMP_TOKEN }}
         run: |
           set -euo pipefail
-          if git diff --quiet -- registry; then echo "no change"; exit 0; fi
+          # the snapshot too: a day where only the picker's view of the registry changed is still a change to ship
+          if git diff --quiet -- registry os/v3/puppy/embed/usr/share/1bit; then echo "no change"; exit 0; fi
           day=$(date -u +%F)
           branch="census/$day"
           if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then
@@ -116,7 +128,7 @@ jobs:
           git config user.name "census"
           git config user.email "census@users.noreply.github.com"
           git switch -c "$branch"
-          git add registry
+          git add registry os/v3/puppy/embed/usr/share/1bit
           git commit -q -m "Census $day: $summary"
           # persist-credentials is off (see the checkout): the token goes to this one push, as a header, never to disk,
           # and through git's environment config, not its command line (/proc/*/cmdline is readable by the whole job).

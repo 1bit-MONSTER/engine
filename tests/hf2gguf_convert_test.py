@@ -673,7 +673,6 @@ def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quant
 
 def ct_reference_asym(in_n, out_n, group):
     """(code - zp) * s for an ASYMMETRIC pack-quantized export, in ggml order (row per output)."""
-    groups = in_n // group
     vals = []
     for j in range(out_n):
         for i in range(in_n):

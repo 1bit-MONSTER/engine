@@ -31,7 +31,7 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 # engine#2858: a bench table is only comparable to another if both name the build they came from. The JSON must carry a
 # provenance stanza, and an unavailable value must be the explicit string "unknown" rather than an empty field a reader would
 # take for a value -- the same rule `recorded_at` learned the hard way. No server needed: this asserts the helper directly.
-python3 - "$here/../tools" <<'INNER'
+python3 - "$here/../tools" "$here/.." <<'INNER'
 import sys, subprocess
 sys.path.insert(0, sys.argv[1])
 import bench
@@ -47,7 +47,11 @@ print("ok   an unavailable provenance value is the explicit string unknown" if o
 # The fork pin is the lowering HOST and it must be READ, not a placeholder (engine#2888: the stanza's only other
 # provenance field could not be filled by anything before engine#2882 merges, so this is the one a lane can rely on
 # today). Asserted against the gitlink itself rather than against a literal, so a pin bump moves this arm with it.
-pin = subprocess.run(["git", "ls-tree", "HEAD", "third_party/llama.cpp"], capture_output=True, text=True).stdout.split()
+# cwd-independent: run git AT the checkout, because `ls-tree <path>` resolves the path against the current
+# directory's prefix, so the same command issued from build/ matches build/third_party/llama.cpp and finds
+# nothing (it read as a red arm the first time this test ran from a build directory).
+pin = subprocess.run(["git", "ls-tree", "HEAD", "third_party/llama.cpp"], cwd=sys.argv[2],
+                     capture_output=True, text=True).stdout.split()
 ok3 = len(pin) >= 3 and p["llama_cpp_rev"] == pin[2]
 print("ok   the fork pin is read out of the gitlink" if ok3 else
       "FAIL llama_cpp_rev %r vs gitlink %r" % (p.get("llama_cpp_rev"), pin[2] if len(pin) >= 3 else None))
@@ -131,11 +135,11 @@ check "the JSON says whether the box was shared" \
 # A witness that died must not cost the run its JSON: `box_shared` is built from every round's witness, and
 # an error witness has no holder keys at all (engine#4109 review).
 check "an error witness degrades to \"nothing seen\", it does not lose the JSON" \
-    '[ "$(cd tools && python3 -c "import bench; print(bench.box_shared_of({\"a\": {\"witness\": [{\"round\": 1, \"before\": {\"error\": \"x\"}, \"after\": {\"error\": \"x\"}}]}}, [(\"a\", []), (\"b\", [])]))")" = "{}" ]'
+    '[ "$(cd "$here/../tools" && python3 -c "import bench; print(bench.box_shared_of({\"a\": {\"witness\": [{\"round\": 1, \"before\": {\"error\": \"x\"}, \"after\": {\"error\": \"x\"}}]}}, [(\"a\", []), (\"b\", [])]))")" = "{}" ]'
 # …and --strict-render has to mean the same thing in the record as in the warning it prints, or a run says
 # "the box was shared" on the console and "[]" in the machine-readable file for the same measurement.
 check "--strict-render counts a render-only holder in box_shared too" \
-    '[ "$(cd tools && python3 -c "import bench; w={\"witness\": [{\"round\": 1, \"before\": {\"foreign\": [], \"render_only\": [{\"pid\": 600, \"cmd\": \"Xwayland\", \"devs\": [\"/dev/dri/renderD128\"]}]}}]}; print(len(bench.box_shared_of({\"a\": w}, [(\"a\", [])], False)), len(bench.box_shared_of({\"a\": w}, [(\"a\", [])], True)))")" = "0 1" ]'
+    '[ "$(cd "$here/../tools" && python3 -c "import bench; w={\"witness\": [{\"round\": 1, \"before\": {\"foreign\": [], \"render_only\": [{\"pid\": 600, \"cmd\": \"Xwayland\", \"devs\": [\"/dev/dri/renderD128\"]}]}}]}; print(len(bench.box_shared_of({\"a\": w}, [(\"a\", [])], False)), len(bench.box_shared_of({\"a\": w}, [(\"a\", [])], True)))")" = "0 1" ]'
 check "no serve left running" '! pgrep -f "serve -m $scratch/plain.gguf" >/dev/null'
 
 if [ $fail -ne 0 ]; then cat "$scratch/err"; for f in "$scratch"/logs/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi

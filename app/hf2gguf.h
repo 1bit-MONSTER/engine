@@ -60,6 +60,12 @@ std::string known_architectures();
 // the GGUF tensor name a checkpoint tensor maps to ("" if the arch's map has no entry).
 // Both are what `convert()` itself consults; tests drive them directly.
 std::string arch_for(const std::string& hf_arch);
+
+// engine#3857: a conversion writes a second copy, so it refuses before creating a file when the directory
+// cannot hold it ("" means it fits), and `--quant auto` picks between an exact copy and Q8_0 with those two
+// numbers. Both are pure, so the test can hold the arithmetic rather than a 65 GB disk.
+std::string space_refusal(uint64_t need, uint64_t have);
+std::string quant_auto(uint64_t checkpoint_bytes, uint64_t available);
 std::string gguf_name_for(const std::string& arch, const std::string& hf_name);
 
 }  // namespace onebit::hf2gguf

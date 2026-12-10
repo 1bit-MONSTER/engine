@@ -627,6 +627,15 @@ struct Ctx {
     int64_t n_expert = 0, n_expert_used = 0, moe_ffn = 0;
 };
 
+uint64_t space_available(const std::string& out) {
+    std::error_code ec;
+    fs::path dir = fs::path(out).parent_path();
+    if (dir.empty()) dir = ".";
+    const fs::space_info si = fs::space(dir, ec);
+    if (ec) throw std::runtime_error("cannot read the free space of " + dir.string() + ": " + ec.message());
+    return static_cast<uint64_t>(si.available);
+}
+
 std::vector<std::string> safetensors_files(const fs::path& dir) {
     std::vector<std::string> files;
     for (const auto& e : fs::directory_iterator(dir)) {
@@ -638,6 +647,21 @@ std::vector<std::string> safetensors_files(const fs::path& dir) {
 }
 
 }  // namespace
+
+// engine#3857: a conversion keeps the checkpoint and writes a second copy, so it can fill a disk and leave a
+// truncated GGUF that still parses. Both numbers are computed before any file is created, and the refusal
+// names them; pure arithmetic so the two call sites (auto, preflight) and the test agree.
+std::string space_refusal(uint64_t need, uint64_t have) {
+    if (need <= have) return "";
+    return "it writes " + std::to_string(need) + " bytes and the directory has " + std::to_string(have) +
+           " free (an exact copy is one checkpoint, --quant q8_0 about half of one)";
+}
+
+std::string quant_auto(uint64_t checkpoint_bytes, uint64_t available) {
+    // 5 % over the exact copy: header, per-tensor alignment and the tokenizer table.
+    const uint64_t exact = checkpoint_bytes + checkpoint_bytes / 20;
+    return available >= exact ? "none" : "q8_0";
+}
 
 std::string known_architectures() {
     std::string s;
@@ -766,9 +790,12 @@ Result convert(const Options& opts) {
     // tensors: the checkpoint's own, in name order per file, all files at once
     std::vector<std::unique_ptr<laya::Safetensors>> opened;
     std::map<std::string, TensorRef> tensors;
+    uint64_t checkpoint_bytes = 0;   // engine#3857: what --quant auto sizes its decision against
     for (const auto& file : safetensors_files(dir)) {
         auto st = std::make_unique<laya::Safetensors>();
         const std::string path = file;
+        std::error_code size_ec;
+        checkpoint_bytes += fs::file_size(path, size_ec);
         if (!st->open(path)) throw std::runtime_error("cannot read " + path + ": " + st->error());
         for (const auto& name : st->names()) {
             tensors[name] = TensorRef{st->raw(name), tensors.count(name) ? tensors[name].dtype : std::string()};
@@ -782,9 +809,11 @@ Result convert(const Options& opts) {
 
     const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
     const std::string dtype = opts.dtype.empty() ? "bf16" : opts.dtype;
-    const std::string quant = opts.quant.empty() ? "none" : opts.quant;
+    std::string quant = opts.quant.empty() ? "none" : opts.quant;
+    if (quant == "auto") quant = quant_auto(checkpoint_bytes, space_available(opts.out));
     if (quant != "none" && quant != "q8_0" && quant != "q4_1" && quant != "mxfp4")
-        throw std::runtime_error("--quant " + quant + " is not written yet (none, q8_0, q4_1 and mxfp4 are; engine#3858)");
+        throw std::runtime_error("--quant " + quant + " is not written yet (none, auto, q8_0, q4_1 and mxfp4 are; "
+                                "engine#3858)");
 
     // engine#3858: a quantised checkpoint stores a weight plus the tensors that decode it
     // (`…weight_scale`, `…input_scale`, and for int4 a zero point). Those have no GGUF name of
@@ -1218,16 +1247,8 @@ Result convert(const Options& opts) {
         kv_total = kw.kv_count;
     }
 
-    std::ofstream out(opts.out, std::ios::binary);
-    if (!out) throw std::runtime_error("cannot write " + opts.out);
-    GgufWriter w(out);
-    w.u32(0x46554747u);  // "GGUF"
-    w.u32(kGgufVersion);
-    w.u64(planned.size());
-    w.u64(kv_total);
-    w.raw(kvs.str().data(), kvs.str().size());
-
-    // tensor infos, then the data (each tensor aligned to kAlignment, as the format asks)
+    // The tensor offsets are pure arithmetic over the plan, so they are computed before a file exists: the
+    // header needs them, and their total is exactly how much data this conversion will write.
     std::vector<uint64_t> offsets(planned.size(), 0);
     uint64_t cursor = 0;
     for (size_t i = 0; i < planned.size(); ++i) {
@@ -1236,9 +1257,41 @@ Result convert(const Options& opts) {
         for (uint64_t d : p.dims_rev) n_elem *= d;
         const uint64_t block_dim = p.dims_rev.empty() ? 1 : p.dims_rev[0];
         offsets[i] = cursor;
-        w.tensor_info(p.gguf_name, p.dims_rev, ggml_type_for(p.out_dtype), cursor);
         cursor += tensor_bytes(p.out_dtype, n_elem, block_dim);
         cursor = (cursor + kAlignment - 1) / kAlignment * kAlignment;
+    }
+
+    // engine#3857: refuse before creating anything when the directory cannot hold the result. 96 bytes is the
+    // per-tensor table entry (name, dims, type, offset) and 64 KiB covers magic, counts and slack.
+    const uint64_t header_bytes = kvs.str().size() + planned.size() * 96 + 65536;
+    if (const std::string why = space_refusal(cursor + header_bytes, space_available(opts.out)); !why.empty())
+        throw std::runtime_error("cannot write " + opts.out + ": " + why);
+
+    // Written under a name nothing loads, and renamed only once the whole file is on disk: a conversion that
+    // dies half way must not leave a plausible-looking GGUF behind.
+    struct TmpFile {
+        std::string path, final_path;
+        bool keep = false;
+        ~TmpFile() {
+            if (keep) return;
+            std::error_code ec;
+            fs::remove(path, ec);
+        }
+    } tmp{opts.out + ".tmp", opts.out};
+
+    std::ofstream out(tmp.path, std::ios::binary);
+    if (!out) throw std::runtime_error("cannot write " + tmp.path);
+    GgufWriter w(out);
+    w.u32(0x46554747u);  // "GGUF"
+    w.u32(kGgufVersion);
+    w.u64(planned.size());
+    w.u64(kv_total);
+    w.raw(kvs.str().data(), kvs.str().size());
+
+    // tensor infos, then the data (each tensor aligned to kAlignment, as the format asks)
+    for (size_t i = 0; i < planned.size(); ++i) {
+        const Planned& p = planned[i];
+        w.tensor_info(p.gguf_name, p.dims_rev, ggml_type_for(p.out_dtype), offsets[i]);
     }
     w.pad_to_alignment();
 
@@ -1505,6 +1558,10 @@ Result convert(const Options& opts) {
         ++result.tensors;
         result.data_bytes += n_elem * out_elem;
     }
+    out.close();
+    if (!out) throw std::runtime_error("short write to " + tmp.path + ": the disk may have filled");
+    fs::rename(tmp.path, tmp.final_path);
+    tmp.keep = true;
     return result;
 }
 

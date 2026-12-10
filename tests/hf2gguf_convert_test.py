@@ -770,6 +770,17 @@ def main():
         check(res.returncode == 0, "a qwen3 checkpoint converts (rc 0)", res.stderr.strip())
         if res.returncode != 0:
             return 1
+        # engine#3857: the write lands in <out>.tmp and is renamed only when the whole file is on disk, so a
+        # conversion that dies half way cannot leave a plausible-looking GGUF behind; and --quant auto keeps the
+        # exact dtype when the directory has room for it.
+        same(os.path.exists(out + ".tmp"), False, "no .tmp is left beside a finished conversion")
+        auto_out = os.path.join(tmp, "tiny-auto.gguf")
+        res_auto = run(binary, [ckpt, "--out", auto_out, "--quant", "auto"])
+        check(res_auto.returncode == 0, "--quant auto converts (rc 0)", res_auto.stderr.strip())
+        if res_auto.returncode == 0:
+            same(read(auto_out)[0].get("general.file_type"), 32,
+                 "--quant auto keeps the exact dtype when the directory has room")
+
         fields, tensors = read(out)
 
         # types, not just values: the two defects a byte-for-byte tensor compare could not see

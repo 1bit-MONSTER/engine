@@ -160,7 +160,7 @@ target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
-                     app/hf2gguf.cpp app/image_pack.cpp app/image_gen.cpp)
+                     app/hf2gguf.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -1689,6 +1689,8 @@ add_test(NAME image_info COMMAND ${CMAKE_SOURCE_DIR}/tests/image_info_test.sh)
 set_tests_properties(image_info PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 add_test(NAME image_cli COMMAND ${CMAKE_SOURCE_DIR}/tests/image_cli_test.sh)
 set_tests_properties(image_cli PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
+add_test(NAME image_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/image_serve_test.sh)
+set_tests_properties(image_serve PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 # CI builds `onebit` and nothing else from here, so the table test rides along with it (ci_targets_check's
 # "make it a build dependency" route, the same as oga_pack_test).
 add_dependencies(onebit hf2gguf_map_test)

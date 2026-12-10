@@ -73,6 +73,29 @@ bool set_float(sd_opt_t* o, const char* key, double v, std::string* why) {
 
 }  // namespace
 
+bool resolve_pack_text_encoder(const std::string& pack_dir, std::string* text_encoder, std::string* why) {
+    text_encoder->clear();
+    PackInfo info;
+    if (!inspect_image_pack(pack_dir, &info) || !info.is_image) {
+        *why = pack_dir + ": " + (info.problem.empty() ? "not an image pack" : info.problem);
+        return false;
+    }
+    const Component* text = nullptr;
+    for (const auto& c : info.components)
+        if (c.name == "text_encoder") text = &c;
+    if (text != nullptr) {
+        for (const auto& rel : text->readable) {
+            if (rel.size() > 12 && rel.compare(rel.size() - 12, 12, ".safetensors") == 0) {
+                *text_encoder = pack_dir + "/" + rel;
+                return true;
+            }
+        }
+    }
+    *why = pack_dir + " has no readable text encoder (.safetensors); its text encoder is ONNX-only or absent, "
+                       "which this lane cannot load (1bit image-info " + pack_dir + ")";
+    return false;
+}
+
 bool generate_image(const GenOptions& opts, std::vector<GenImage>* images, GenTiming* timing, std::string* why) {
     images->clear();
     *timing = GenTiming{};
@@ -358,27 +381,9 @@ int run_image(int argc, char** argv) {
     // A pack contributes its readable text encoder; the image model comes from <model>. That is the
     // literal "generate from one pack" assembly: pack text encoder + upstream UNet/VAE.
     if (!opts.pack.empty()) {
-        PackInfo info;
-        if (!inspect_image_pack(opts.pack, &info) || !info.is_image) {
-            std::fprintf(stderr, "1bit image: --pack %s: %s\n", opts.pack.c_str(), info.problem.c_str());
-            return 1;
-        }
-        const Component* text = nullptr;
-        for (const auto& c : info.components)
-            if (c.name == "text_encoder") text = &c;
-        if (text != nullptr) {
-            for (const auto& rel : text->readable) {
-                if (rel.size() > 12 && rel.compare(rel.size() - 12, 12, ".safetensors") == 0) {
-                    opts.text_encoder = opts.pack + "/" + rel;
-                    break;
-                }
-            }
-        }
-        if (opts.text_encoder.empty()) {
-            std::fprintf(stderr,
-                         "1bit image: --pack %s has no readable text encoder (.safetensors); its text encoder is\n"
-                         "ONNX-only or absent, which this lane cannot load (1bit image-info %s)\n",
-                         opts.pack.c_str(), opts.pack.c_str());
+        std::string why;
+        if (!resolve_pack_text_encoder(opts.pack, &opts.text_encoder, &why)) {
+            std::fprintf(stderr, "1bit image: --pack %s\n", why.c_str());
             return 1;
         }
     }

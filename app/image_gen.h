@@ -62,6 +62,10 @@ struct GenTiming {
 // sets `why` on any failure, including "this build has no image lane".
 bool generate_image(const GenOptions& opts, std::vector<GenImage>* images, GenTiming* timing, std::string* why);
 
+// `--pack`: the pack's readable text encoder file, or false with `why` when it is ONNX-only / absent.
+// Shared by `1bit image` and `1bit serve` so both refuse the same way.
+bool resolve_pack_text_encoder(const std::string& pack_dir, std::string* text_encoder, std::string* why);
+
 // `1bit image`: parse, load, generate, write, print the timing. Returns 0 on success, 1 on a refused or
 // failed generation, 2 on a usage error.
 int run_image(int argc, char** argv);

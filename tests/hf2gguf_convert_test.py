@@ -1342,6 +1342,11 @@ def main():
                   "no nextn_predict_layers key: the draft block was dropped, not exported")
             check("NextN/MTP block dropped" in gr.stdout,
                   "the conversion line says the MTP block was dropped", gr.stdout.strip()[-80:])
+            # ... and HOW MANY, not just that it happened: a count on the line is what tells an operator that
+            # the draft head went and a layer did not. The fixture's MTP block is every `model.layers.1.` tensor.
+            _mtp_n = sum(1 for n in gsrc if n.startswith("model.layers.1."))
+            check(f"NextN/MTP block dropped ({_mtp_n} tensors)" in gr.stdout,
+                  f"the conversion line carries the count ({_mtp_n} tensors)", gr.stdout.strip()[-80:])
             # the MoE keys conversion/glm.py:157-190 writes
             same(gf.get("glm4moe.expert_count"), G4EXP, "expert_count is n_routed_experts (not experts + shared)")
             same(gf.get("glm4moe.expert_used_count"), 1, "expert_used_count travels")

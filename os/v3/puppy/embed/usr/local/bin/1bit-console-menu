@@ -227,12 +227,22 @@ MODEL_GET=${ONEBIT_MODEL_GET:-/usr/local/bin/1bit-model-get}
 MODELS_VERIFY=${ONEBIT_MODELS_VERIFY:-/usr/local/bin/1bit-models-verify}
 PICK_RESERVE_MB=${ONEBIT_PICK_RESERVE_MB:-512}
 
-pick_catalogue() {   # id<TAB>name<TAB>bytes<TAB>licence<TAB>gate, in registry order (id order)
+pick_catalogue() {   # id<TAB>name<TAB>bytes<TAB>licence<TAB>gate<TAB>accept, in registry order (id order)
+    # The sixth field is the registry's own sentence when the terms need accepting before a fetch (engine#3868
+    # acceptance 5); a snapshot cut before that column existed prints nothing there, which reads as "needs none".
     [ -r "$PICKER" ] || return 1
-    awk -F'\t' '!/^#/ && NF >= 6 { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $6 }' "$PICKER"
+    awk -F'\t' '!/^#/ && NF >= 6 { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $6 "\t" $7 }' "$PICKER"
 }
 pick_row() {   # pick_row <id> -> the catalogue line for it, empty when the snapshot does not carry it
     pick_catalogue | awk -F'\t' -v n="$1" '$1 == n { print; exit }'
+}
+pick_licence_rows() {   # pick_licence_rows <id...>: "id<TAB>why" for the chosen ids whose terms must be accepted
+    for _l in "$@"; do
+        [ -n "$_l" ] || continue
+        _w=$(pick_row "$_l" | cut -f6)
+        if [ -n "$_w" ] && [ "$_w" != "-" ]; then printf '%s\t%s\n' "$_l" "$_w"; fi
+    done
+    return 0
 }
 pick_size() {   # pick_size <bytes>: what a person compares, in the unit that fits on the row
     # binary units, so the GB a person reads and the MB the plan holds are the same number (engine#3868 review of
@@ -725,6 +735,36 @@ The plan is unchanged."
         return 1
     fi
     # NONINT (--run 4) has no terminal widget to put an infobox in, so that path runs the same command without one.
+    # engine#3868 acceptance 5: a licence the registry does not put in PERMISSIVE is refused by the tool with the
+    # registry's own sentence, and that refusal is correct - but a person at the console must be able to get past it
+    # without a shell. So the interactive path asks once, records the acceptance with the tool's own verb, and fetches;
+    # NONINT never accepts anything on a person's behalf, it hands the ids over and lets the tool refuse and say why.
+    _lic=$(pick_licence_rows $_ids)
+    if [ -n "$_lic" ] && [ "$NONINT" != 1 ]; then
+        _lwhy=$(printf '%s\n' "$_lic" | awk -F'\t' '{ printf "\n%s: %s", $1, $2 }')
+        if ! yesno "$(printf '%s\n' "$_lic" | wc -l | tr -d ' ') chosen model(s) need a licence accepted before they can be \
+fetched:$_lwhy
+
+Accept those terms on this machine and install?"; then
+            say_text "Models" "nothing was accepted and nothing was fetched: the plan is unchanged."
+            return 1
+        fi
+        _afail=""
+        while IFS=$(printf '\t') read -r _acc _why; do
+            [ -n "$_acc" ] || continue
+            _iline=$("$MODEL_GET" --accept-licence "$_acc" 2>&1) && continue
+            _afail="$_afail
+$_acc: $_iline"
+        done <<EOF
+$_lic
+EOF
+        if [ -n "$_afail" ]; then
+            say_text "Models" "the acceptance could not be recorded:$_afail
+
+nothing was fetched, and this machine has not accepted those terms (the tool's own line is above)."
+            return 1
+        fi
+    fi
     if [ "$NONINT" = 1 ]; then
         timeout 14400 "$MODEL_GET" $_ids > /tmp/1bit-model-get.log 2>&1
         _rc=$?

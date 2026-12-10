@@ -100,6 +100,43 @@ stick carries the models someone chose to put on it.
 
 It is read-only. It never fetches and never repairs; the test proves the fixture server's request count does not move.
 
+## The licence gate: accepting terms before a fetch
+
+The manifest carries, per model, the registry's own licence sentence when the terms are not permissive
+(`licence.accept_reason`, written by `tools/model_picker_tsv.py` from `licence.flag` — 157 of 579 entries carry one, and
+the text is the registry's, never re-derived here). `1bit-model-get` refuses such a model **before any transfer**, exit
+6, with that sentence, the terms, the link, and the one command that records the acceptance:
+
+```
+REFUSED 1bit-MONSTER/gemma-3-4b-it-loom: weights licence gemma is not in PERMISSIVE, and this machine has no acceptance for it
+   terms:   card mit / weights gemma
+   where:   https://huggingface.co/…/README.md
+   accept:  1bit-model-get --accept-licence 1bit-MONSTER/gemma-3-4b-it-loom   (records licence "gemma" in /data/1bit/accepted-licences.json, the key `1bit models accept-licence` writes)
+   nothing was fetched
+```
+
+The record is the engine's, not a second format: `--accept-licence` writes
+`{"accepted": {"<licence key>": {"at": "<ISO>Z", "shown": "<label>"}}}`, the same file name, schema **and key**
+`1bit models accept-licence` writes (`.part`, `fsync`, rename), so a stick and a box agree about which licences a person
+accepted rather than each keeping a private vocabulary. The key is the licence and not the model id, exactly as
+`loom::licence_key()` builds it in `app/loom_community.h`: the weights licence name (`gemma`), `unstated:<repo>` when
+the publisher states none, `other:<repo>` for `other`/`unknown` compared case-insensitively. Accepting one card therefore
+covers every card under that licence — which is what `1bit models accept-licence` says when it accepts, and what a
+person who accepted `gemma` on the box expects the stick to honour. `shown` is recorded, not revalidated: a registry
+sentence that changes later does not revoke an acceptance, because the engine does not revoke one either, and what was
+agreed to is the licence. A manifest cut before the key existed carries none and the model id is used, so an older
+image's store keeps working. On a stick it defaults to `/data/1bit/accepted-licences.json`, because `/data` is the
+partition a reboot does not wipe; the read-only rootfs would forget an acceptance at the first power cut. A model that
+needs nothing is never asked about and never gets a store entry, and an id the manifest does not name is refused rather
+than recorded: an acceptance of terms nobody can read is not one. The refusal is per model, so the rest of a plan still
+installs. A repository id (`owner/name`) is not gated at all: the manifest is what carries `accept_reason`, and a repo
+the user names is the user's own choice, verified against the Hub's digests rather than ours. The console's fetch asks once in the interactive path and records the acceptance with that same verb; `--run 4`
+never accepts anything on a person's behalf — it hands the ids over and lets the tool refuse and say why (tested:
+`model_picker_test` fails if the non-interactive path passes `--accept-licence`).
+
+What this does not do: it shows no per-row "accepted" mark. The row already carries the licence and the gate, and the
+fetch asks before it needs to; a third mark would be a second source for a fact the tool decides.
+
 ## What this does not cover yet
 
 - **The per-stick record is unsigned provenance** (the rest of step 3): `1bit-model-get` now writes

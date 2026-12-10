@@ -45,13 +45,13 @@ lacks() {
 # purpose: the default set must stay exactly what it was, so a row added for a provenance arm cannot drift it. Every id is `org/name` and its name
 # is only the last part, which is the point of engine#3868 part 2: the plan holds the id, never the file name.
 cat > "$work/list.tsv" <<'TSV'
-# id	name	bytes	licence	link	gate
-1bit-MONSTER/a-big-loom	a-big-loom	21474836480	card mit / weights apache-2.0	https://example.invalid/a-big	gate-pass
-loom-fun/b-small-loom	b-small-loom	1073741824	card mit	-	untested
-1bit-MONSTER/c-nolic-loom	c-nolic-loom	52428800	not stated by the publisher	https://example.invalid/c-nolic	gate-pass
-loom-fun/d-room-loom	d-room-loom	734003200	card mit	-	untested
-loom-fun/c-other-loom	c-other-loom	1048576	card mit	-	untested
-loom-fun/e-blank-loom	e-blank-loom	1048576	card mit	-	untested
+# id	name	bytes	licence	link	gate	accept
+1bit-MONSTER/a-big-loom	a-big-loom	21474836480	card mit / weights apache-2.0	https://example.invalid/a-big	gate-pass	-
+loom-fun/b-small-loom	b-small-loom	1073741824	card mit	-	untested	-
+1bit-MONSTER/c-nolic-loom	c-nolic-loom	52428800	not stated by the publisher	https://example.invalid/c-nolic	gate-pass	weights licence gemma is not in PERMISSIVE
+loom-fun/d-room-loom	d-room-loom	734003200	card mit	-	untested	-
+loom-fun/c-other-loom	c-other-loom	1048576	card mit	-	untested	-
+loom-fun/e-blank-loom	e-blank-loom	1048576	card mit	-	untested	-
 TSV
 mkdir -p "$work/models"
 
@@ -314,6 +314,31 @@ check "and nothing is handed to the fetch (the record read is all it sees)" "$(c
 out=$(online=1 fetch=1 get="$work/get-refuse" m)
 has "a refused file makes the fetch fail" "$out" "fetch: not installed"
 has "and the tool's reason survives" "$out" "sha256 mismatch (want 11, got 22)"
+
+# engine#3868 acceptance 5, second half: the console NEVER accepts a licence for a person. NONINT (--run 4) hands the
+# ids to the tool, the tool refuses with the registry's own sentence, and the console reports that refusal - there is no
+# `--accept-licence` among the arguments the stub is given, which is the only thing here that would mean a machine
+# accepted terms nobody was asked about. Accepting lives in the interactive path only, and the store it writes is the
+# tool's own arms (model_get_test 22-25).
+cat > "$work/get-lic-refuse" << 'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$STUB_LOG"
+echo "1bit-model-get: REFUSED 1bit-MONSTER/c-nolic-loom: weights licence gemma is not in PERMISSIVE, and this machine has no acceptance for it" >&2
+echo "1bit-model-get:    accept:  1bit-model-get --accept-licence 1bit-MONSTER/c-nolic-loom" >&2
+exit 6
+STUB
+chmod +x "$work/get-lic-refuse"
+printf '# models chosen on this machine: one line per model, registry id and MB separated by a TAB\n1bit-MONSTER/c-nolic-loom\t51\n' \
+    > "$plan"
+rm -f "$work/get.args"
+out=$(online=1 fetch=1 get="$work/get-lic-refuse" stub_log="$work/get.args" m)
+has "a licence refusal makes the fetch fail" "$out" "fetch: not installed"
+has "and the registry's own sentence survives the console" "$out" "weights licence gemma is not in PERMISSIVE"
+has "and the refusal names the command that records it" "$out" "--accept-licence 1bit-MONSTER/c-nolic-loom"
+lacks "and the console never accepts on a person's behalf" "$(cat "$work/get.args" 2>/dev/null)" "--accept-licence"
+check "the console asks the tool for the record, then hands it the ids as words" "$(cat "$work/get.args")" \
+    "--record
+1bit-MONSTER/c-nolic-loom"
 rm -f "$plan"
 
 # --- the check (engine#3868 part 2 step 3: verify is an ACTION, and the tool's own lines are what a person reads) ----

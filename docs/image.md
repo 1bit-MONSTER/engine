@@ -66,10 +66,30 @@ diffusers layout, the SD3.5 `common/` + `normal/` layout, FLUX's `text_encoder_3
 
 ## Generation
 
-Image generation is in scope ([engine#3864](https://github.com/1bit-MONSTER/engine/issues/3864)) but the
-pipeline is not in this tree yet. The planned surface is `1bit image` plus
-`POST /v1/images/generations` on `serve`, loading the readable diffusers components in-process (no
-Python at load, no container). The vendor `dd/` programs are not part of that path.
+`1bit image` generates one image in-process from readable weights. The compute is
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT, ggml), built into `onebit`
+by `-DONEBIT_SD=ON` (the default when `third_party/stable-diffusion.cpp` is checked out recursively);
+`serve`'s `POST /v1/images/generations` is the next slice.
+
+```console
+$ 1bit image stabilityai/sd-turbo -p "a lovely cat" --steps 1 --cfg 1.0 --seed 42 -o cat.png
+1bit image: stabilityai/sd-turbo 512x512, 1 step, seed 42 -> cat.png (635010 B)
+1bit image: open 0.2 ms, generate 29970.0 ms (in-process, no device)
+```
+
+`<model>` is a full upstream diffusers directory (`unet/`, `vae_decoder/`, `text_encoder/`) or one
+`.safetensors`/`.ckpt` checkpoint whose weights are readable. A vendor pack whose UNet/VAE are `dd/`
+programs is refused before the library sees it, with the upstream repository and the missing
+components named — `1bit image-info <dir>` is the command that explains a pack. `--size`, `--steps`,
+`--seed`, `--cfg`, `--method`, `--scheduler` and `--threads` are passed through; the same seed produces
+byte-identical pixels.
+
+Without the submodule the command is still there and says `this build has no image lane
+(ONEBIT_SD=OFF)`, so a tree that never initialised it builds and tests exactly as before.
+
+Measured on this box, CPU only (no GPU/NPU, so no device hold): SD-Turbo, 1 step, 512x512, 32 threads —
+**29.97 s** (text encode 3.96 s, Euler-a step 9.24 s, VAE decode 12.22 s), then 33.62 s on a second run;
+both runs produced the same 635,010 B PNG. The vendor `dd/` programs are not part of this path.
 
 Existing image **input** for vision models is a different feature: `serve --mmproj`, see
 [serve.md](serve.md#images---mmproj).

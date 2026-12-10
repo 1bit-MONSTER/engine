@@ -138,6 +138,13 @@ GGUF scorer, built on third_party/llama.cpp's ggml with HRX)
   Vendors GGML (third_party/ggmlc/third_party/ggml, not built by the engine), Copyright the ggml
   authors, License: MIT
 
+stable-diffusion.cpp (third_party/stable-diffusion.cpp; its image generation, built into `onebit`
+only with -DONEBIT_SD=ON)
+  https://github.com/leejet/stable-diffusion.cpp
+  Copyright (c) 2023 leejet
+  License: MIT. It carries its own ggml (third_party/stable-diffusion.cpp/ggml,
+  https://github.com/leejet/ggml), Copyright (c) 2023-2026 The ggml authors, License: MIT.
+
 Laya typed-decisions GGUF (Hugging Face mys/laya-typed-decisions-GGUF, pinned in
 config/laya.json; compiled by ggmlc from convaiinnovations/laya-typed-decisions)
   https://huggingface.co/mys/laya-typed-decisions-GGUF

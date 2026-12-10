@@ -44,6 +44,7 @@ int onebit_ort_run_main(int argc, char** argv);
 #ifdef ONEBIT_NPU_HOST
 #include "hf2gguf.h"       // 1bit convert-hf: a HF safetensors checkpoint -> GGUF (engine#3857)
 #include "image_pack.h"   // 1bit image-info: what an image pack carries and what to fetch (engine#3864)
+#include "image_gen.h"    // 1bit image: one image from readable diffusers weights, in-process (engine#3864)
 #include "q4nx_cache.h"
 #include "genai.h"        // 1bit onnx-info: an ORT GenAI package's repack plan (engine#3859)
 #include "pack_import.h"  // 1bit npu-pack: an OGA NPU pack -> a Q4NX model directory
@@ -106,7 +107,7 @@ void usage(FILE* out) {
                  "  npu-pack vision <pack dir>         read a pack's vision component (vision_weight.q4nx)\n"
                  "  onnx-info <dir>             an ORT GenAI package's repack plan (onnx-info --help)\n"
 #endif
-                 "  comfy <workflow.json>       run a ComfyUI workflow with ComfyUI.cpp (docs/comfyui.md)\n"
+                 "  image <model> -p <text>    generate one image in-process (1bit image --help, engine#3864)\n"
                  "  image-info <dir>            an image pack's components, geometry and the upstream weights to fetch (engine#3864)\n"
                  "  convert-hf <dir>            a Hugging Face BF16/FP16 safetensors checkpoint -> GGUF\n"
                  "                              (llama, qwen2, qwen3, qwen3moe; convert-hf --help)\n"
@@ -336,6 +337,7 @@ int main(int argc, char** argv) {
     }
     if (cmd == "models") return onebit::run_models(argc - 2, argv + 2);
     if (cmd == "image-info") return onebit::image::run_image_info(argc - 2, argv + 2);
+    if (cmd == "image") return onebit::image::run_image(argc - 2, argv + 2);
     if (cmd == "convert-hf") {
         // engine#3857: ahead-of-time conversion, so the GPU route can serve the format most
         // models on Hugging Face are published in. Pure CPU: no device is opened here.

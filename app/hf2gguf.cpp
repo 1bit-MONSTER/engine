@@ -1154,6 +1154,24 @@ Result convert(const Options& opts) {
             consumed.insert(n);
             continue;
         }
+        // engine#3858 slice 9: Quark's hadamard MXFP4 export ships `*.input_rotation` I8 matrices beside the
+        // quantised weights -- the Hadamard rotation its quantiser applied to the input activations before
+        // quantising. A GGUF file has no op to re-apply it, so dropping these tensors would produce a model
+        // that loads and runs but computes different numbers. Named refusal instead of "no GGUF name".
+        if (ends_with(n, ".input_rotation")) {
+            uint64_t nrot = 0, rot_bytes = 0;
+            for (const auto& [nn, rr] : tensors) {
+                if (ends_with(nn, ".input_rotation")) { ++nrot; rot_bytes += rr.t->bytes; }
+            }
+            throw std::runtime_error(n + ": this is a HADAMARD-ROTATED MXFP4 export. The checkpoint carries " +
+                                     std::to_string(nrot) + " input_rotation matrices (" +
+                                     std::to_string(rot_bytes / 1024) + " KiB): its weights were quantised "
+                                     "AFTER a Hadamard rotation of the input activations, so a runtime has to "
+                                     "apply that rotation again before every quantised matmul, and GGUF/llama.cpp "
+                                     "has no such op. Converting would drop the rotation and give a model that "
+                                     "runs but computes different numbers, so it is refused rather than "
+                                     "silently mis-decoded (engine#3858). Convert a non-rotated export.");
+        }
         // engine#3858 slice 2: a 4-bit weight-only Linear (AWQ, GPTQ) is stored as a packed
         // `qweight` beside `scales` and `qzeros` instead of a `weight`. The GGUF name belongs to
         // the dequantised weight, so the record is keyed by that weight's name.

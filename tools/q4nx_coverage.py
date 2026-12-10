@@ -41,7 +41,6 @@ import argparse
 import importlib.util
 import json
 import os
-import re
 import sys
 import tempfile
 
@@ -212,7 +211,8 @@ def self_test(argv) -> int:
         packs = os.path.join(t, "packs")
         kernels = os.path.join(t, "kernels")
         os.makedirs(os.path.join(kernels, "2560x9728x32x8"))
-        open(os.path.join(kernels, "2560x9728x32x8", "manifest"), "w").write("npumanifest 2\n")
+        with open(os.path.join(kernels, "2560x9728x32x8", "manifest"), "w") as f:
+            f.write("npumanifest 2\n")
         os.makedirs(os.path.join(kernels, "2048x6144x16x8"))  # a directory with no manifest is not a set
         cases = {
             "served": ({"architectures": ["Qwen3ForCausalLM"], "model_type": "qwen3", "hidden_size": 2560,
@@ -236,11 +236,15 @@ def self_test(argv) -> int:
         for name, (cfg, _want) in cases.items():
             d = os.path.join(packs, name)
             os.makedirs(d)
-            json.dump(cfg, open(os.path.join(d, "config.json"), "w"))
-            open(os.path.join(d, "model.q4nx"), "w").write("")
+            with open(os.path.join(d, "config.json"), "w") as f:
+                json.dump(cfg, f)
+            with open(os.path.join(d, "model.q4nx"), "w") as f:
+                f.write("")
         os.makedirs(os.path.join(packs, "draft"))
-        json.dump({"architectures": ["DFlashDraftModel"]}, open(os.path.join(packs, "draft", "config.json"), "w"))
-        open(os.path.join(packs, "draft", "dflash_weight.q4nx"), "w").write("")
+        with open(os.path.join(packs, "draft", "config.json"), "w") as f:
+            json.dump({"architectures": ["DFlashDraftModel"]}, f)
+        with open(os.path.join(packs, "draft", "dflash_weight.q4nx"), "w") as f:
+            f.write("")
         fams, known = {"Qwen3ForCausalLM": "qwen3", "Qwen3_5ForConditionalGeneration": "qwen3_5"}, set()
         known = set(fams) | {"Gemma3ForCausalLM", "DFlashDraftModel", "Qwen3_5MoeForConditionalGeneration"}
         sets = payload_sets(kernels)

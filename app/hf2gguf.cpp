@@ -1782,9 +1782,10 @@ Result convert(const Options& opts) {
         if (out_dtype == "f32") out_dtype = "F32";
         if (act_order && (out_dtype == "Q4_1" || out_dtype == "Q8_0"))
             throw std::runtime_error(wname + ": act-order (g_idx) gives each input its own group, so a 32-wide " +
-                                     out_dtype + " block would need one scale for several groups; decode with "
-                                     "--dtype bf16 (exact per column) and quantise that file instead "
-                                     "(engine#3858 slice 8)");
+                                     out_dtype + " block would need one scale for several groups. Two passes: "
+                                     "`1bit convert-hf ... --dtype bf16` (exact per column), then `llama-quantize` "
+                                     "on that GGUF for the quantised plan you wanted -- this converter has no "
+                                     "one-pass route for act-order (engine#3858 slice 8)");
         std::vector<uint64_t> dims_rev{in, out_n};
         planned.push_back(Planned{out_name, dims_rev, q.qweight, "I32", out_dtype, nullptr, 0, &q});
         planned.back().act_order = act_order;

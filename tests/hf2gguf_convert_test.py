@@ -2212,8 +2212,9 @@ def main():
         act_gidx = lambda i, g: ((i // g) + (i // 32) % 2) % 2      # two groups over 128 inputs, not i // g
         int4_checkpoint(act, group=64, g_idx=act_gidx)
         res = run(binary, [act, "--out", os.path.join(tmp, "act.gguf"), "--quant", "q4_1"])
-        check(res.returncode == 1 and "act-order" in res.stderr,
-              "act-order with --quant q4_1 is refused, naming the reason", res.stderr.strip())
+        check(res.returncode == 1 and "act-order" in res.stderr and "llama-quantize" in res.stderr,
+              "act-order with --quant q4_1 is refused, naming the reason and the two-pass route",
+              res.stderr.strip())
 
         actout = os.path.join(tmp, "int4-actorder-f32.gguf")
         res = run(binary, [act, "--out", actout, "--dtype", "f32"])

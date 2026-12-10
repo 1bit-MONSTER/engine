@@ -2028,3 +2028,46 @@ the arch enum or the kv table. There is nothing to map today, and no pin bump to
 `watch: report` and nothing is scheduled. The claim worth checking later is the one in their README: acceptance length
 1.261 and `tau` 2.977 (V100, sglang) — unverified here. Tracked as a demand-gated item on engine#3866, deliberately
 *not* one of its 18.
+
+## 2026-12-10: `ErgoGTLLMForCausalLM` — not a new architecture, but not a file any converter reads (engine#4074)
+
+The 2026-12-10 census run alerted on one `!! UNCOVERED` class, `ErgoGTLLMForCausalLM`, from
+`GrandTensor/Ergo-gTLLM-MXFP4-FP8Dense` (uploaded 2026-12-10T02:54Z, apache-2.0, 1 uploader, 4
+downloads, 129 shards plus a `salience.safetensors`, index `total_size` **607,920,454,656 B**).
+Read from `config.json`, `gtllm_config.json` and the safetensors index/headers only — no weight bytes
+were fetched, so the "cannot convert" half below is a reading of the file layout rather than a run.
+
+**The graph is one we already have a row for.** `model_type` is `ergo` and the shape is the
+`ErgoForCausalLM` shape: `model_flavor: 55b`, 64 layers, hidden 8192, 64 heads / 8 KV, `head_dim` 128,
+256 experts top-8, `moe_intermediate_size` 4096, `first_dense_intermediate_size` 32768 with
+`num_dense_blocks: 1`, `global_attention_every_n_layers: 4`, `local_attention_window: 512`,
+`rope_theta: 1e6`, vocab 262144. `gtllm_config.json` names `base_model: Amazon-FMR/Ergo` at
+`6c3135eb42` with `base_quantization_config: mxfp4`, so the class name carries the publisher's engine
+("gTLLM") rather than a distinct graph.
+
+**Two things still block it, and neither is a mapping.**
+
+1. **The pin does not map `ergo` at all.** `ErgoForCausalLM -> ergo` is upstream's row; our `ergo` is
+   pin-behind, which the 2026-12-04 review above already recorded. There is no backend to accept
+   either class name until that bump lands.
+2. **The files are a publisher-specific re-quantization no converter reads.** `gtllm_config.json`
+   declares `format_version: gtllm.checkpoint.v1`, `track: track_a_mxfp4_fp8dense`,
+   `dense_quant: fp8_e4m3_marlin_w8a16` at `group_128` with a separate float32 `*_scale` per linear
+   (`shared_proj_canonical_nk`), `routed_experts: mxfp4` over 63 MoE layers × 256 experts,
+   `router_bias_baked: true` (`step_topk_k48_d0p0200_zm`), `tok_embeddings: float32` and
+   `lm_head: bfloat16`. The tensor names say the same from the file side (`model.safetensors.index.json`,
+   1531 tensors): every layer carries `attention.wqkv.weight` + `.weight_scale` and
+   `attention.wo.weight` + `.weight_scale`; the dense block 0 has `feed_forward.{up,down}.weight` +
+   `.weight_scale`; the 63 MoE layers have `feed_forward.{up_proj,down_proj}` + `_scale` with **no**
+   `.weight` (stacked experts) plus `gate_kernel`, `router_bias`, `shared_{up,down}_proj.weight` +
+   `_scale`, `expert_output_norm.scale` and `shared_expert_output_norm.scale`; the top level is
+   `tok_embeddings.weight` (F32), `norm.weight` (F32) and `output.weight` (BF16 262144×8192).
+
+So even after the pin bump, a class→`ergo` mapping would hand the loader scale tensors and stacked
+mxfp4 slots it cannot decode. **What real support requires:** the `ergo` pin bump (already tracked),
+then a dequant repack of the `gtllm.checkpoint.v1` container — fp8 marlin group-128 and mxfp4 expert
+slots back to BF16/GGUF — which is converter work for this publisher's format and has no upstream
+equivalent to wait for.
+
+**Demand.** One uploader, one repo, hours old at review time: the row is `watch: report` with nothing
+scheduled, and the dequant path is a demand-gated item, deliberately not one of engine#3866's 18.

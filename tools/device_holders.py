@@ -35,14 +35,25 @@ the fleet's own resident services (`1bit-canonical`, `coder-llm`) are supposed t
 handle; a `.scope` is a run, and a run needs a ticket.
 
     tools/device_holders.py --check          # exit 1 when an unticketed holder is found
+    tools/device_holders.py --run CMD …      # run CMD and say whether anyone else shared the device
     tools/device_holders.py --self-test
 """
 import argparse
+import glob
+import json
 import os
 import re
+import subprocess
 import sys
+import threading
+import time
 
 DEVICE = re.compile(r"^/dev/(kfd|dri/renderD[0-9]+|accel/accel[0-9]+)$")
+# A compute queue is what a decode step waits on; a render node alone is graphics work (a browser
+# compositor, a desktop shell) that shares the memory bus but not the queue. The window verdict treats
+# the two differently, because on a desktop every GUI app holds renderD128 and flagging them would make
+# every measurement on that box "contaminated" (measured on ryzen, 2026-12-10: 10 such holders).
+COMPUTE = re.compile(r"^/dev/(kfd|accel/accel[0-9]+)$")
 TOKEN = re.compile(r"\bpid\s+([0-9]+)\b")
 
 
@@ -156,6 +167,132 @@ def check(root="/proc", home=None):
     return 1
 
 
+def read_clock(sysdir="/sys/class/drm", hwmondir="/sys/class/hwmon"):
+    """(sclk MHz, temperature C) as they are now; either None when the box does not expose it.
+
+    Read without any device access: a plain sysfs read, so it works from any shell and needs no
+    ticket. The active DPM line is the one sysfs marks with `*`.
+    """
+    sclk = None
+    for f in glob.glob(os.path.join(sysdir, "card*/device/pp_dpm_sclk")):
+        try:
+            text = open(f, encoding="utf-8").read()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = re.search(r"(\d+)\s*Mhz", line, re.I)
+            if m and line.rstrip().endswith("*"):
+                sclk = max(sclk or 0, int(m.group(1)))
+    temp = None
+    for f in glob.glob(os.path.join(hwmondir, "hwmon*/temp1_input")):
+        try:
+            t = int(open(f, encoding="utf-8").read().strip()) / 1000.0
+        except (OSError, ValueError):
+            continue
+        temp = max(temp or 0.0, t)
+    return sclk, temp
+
+
+def foreign_holders(held, chain_of, child, cgroup_fn=None):
+    """Holders whose process tree does not contain `child` — whoever shared the device with us.
+
+    Ticket status does NOT exempt a foreign holder here: a ticketed lane still shares the bandwidth, and
+    a wall-time row measured beside it is not machine truth (engine#4109). Only the fleet's resident
+    services are exempt, because they are always there and their handle is not a measurement beside ours.
+    """
+    mine = set(chain_of(child))
+    out = []
+    for pid, (cmd, devs) in sorted(held.items()):
+        if pid in mine:
+            continue
+        svc = service(cgroup_fn(pid)) if cgroup_fn else None
+        if svc in ("1bit-canonical.service", "coder-llm.service"):
+            continue
+        out.append((pid, cmd, devs))
+    return out
+
+
+def run_window(argv, root="/proc", sysdir="/sys/class/drm", hwmondir="/sys/class/hwmon",
+               interval=2.0, witness=None, strict_render=False):
+    """Run `argv` and sample who else held the device (plus sclk/temperature) while it ran.
+
+    Returns (rc, report). rc is the command's own status, or 3 when another holder was seen during the
+    window and the command succeeded: a number measured under contention must not be published as
+    machine truth, and a distinct code is the only way a caller can notice (engine#4109: two identical
+    decode runs 25 minutes apart, counters equal to two decimals, wall time 2.2x apart).
+    """
+    started = time.time()
+    child = subprocess.Popen(argv)
+    samples = []
+    stop = threading.Event()
+
+    def sample():
+        try:
+            held = holders(root)
+            foreign = foreign_holders(held, lambda p: ancestry(p, root), child.pid,
+                                      lambda p: cgroup_of(p, root))
+            sclk, temp = read_clock(sysdir, hwmondir)
+            samples.append((time.time() - started, foreign, sclk, temp))
+        except Exception:  # noqa: BLE001 - a /proc or sysfs read mid-teardown must not kill the run
+            pass
+
+    def loop():
+        while not stop.wait(interval):
+            sample()
+
+    sample()
+    th = threading.Thread(target=loop, daemon=True)
+    th.start()
+    rc = child.wait()
+    stop.set()
+    th.join(timeout=5)
+    sample()
+
+    seen, render = {}, {}
+    for _, foreign, _, _ in samples:
+        for pid, cmd, devs in foreign:
+            into = seen if any(COMPUTE.match(d) for d in devs) else render
+            e = into.setdefault(pid, {"cmd": cmd, "devs": devs, "samples": 0})
+            e["samples"] += 1
+    sclks = [s for _, _, s, _ in samples if s]
+    temps = [t for _, _, _, t in samples if t]
+    report = {
+        "seconds": round(time.time() - started, 1),
+        "samples": len(samples),
+        "contaminated": bool(seen) or (strict_render and bool(render)),
+        "foreign": seen,
+        "render_only": render,
+        "sclk_mhz": [min(sclks), max(sclks)] if sclks else None,
+        "temp_c": [min(temps), max(temps)] if temps else None,
+        "rc": rc,
+    }
+    clock = ""
+    if report["sclk_mhz"]:
+        clock += f", sclk {report['sclk_mhz'][0]}-{report['sclk_mhz'][1]} MHz"
+    if report["temp_c"]:
+        clock += f", temp {report['temp_c'][0]:.1f}-{report['temp_c'][1]:.1f} C"
+    if render and not strict_render:
+        for pid, e in sorted(render.items()):
+            print(f"box-window:   graphics only, not a compute queue: pid {pid} on "
+                  f"{', '.join(e['devs'])} ({e['cmd'][:60]})", file=sys.stderr)
+    if seen or (strict_render and render):
+        print(f"box-window: CONTAMINATED — {report['samples']} sample(s) over {report['seconds']} s{clock}",
+              file=sys.stderr)
+        for pid, e in sorted({**seen, **(render if strict_render else {})}.items()):
+            print(f"box-window:   pid {pid} held {', '.join(e['devs'])} in {e['samples']} sample(s): "
+                  f"{e['cmd'][:100]}", file=sys.stderr)
+        print("box-window: the wall times above are not machine truth; re-run on a quiet box, inside a "
+              "box-hold ticket, or publish them with this witness attached", file=sys.stderr)
+    else:
+        what = "no compute holder" if not render else f"{len(render)} render-only holder(s)"
+        print(f"box-window: clean — {report['samples']} sample(s) over {report['seconds']} s, {what}{clock}",
+              file=sys.stderr)
+    if witness:
+        with open(witness, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=1)
+    return (rc if rc else (3 if (seen or (strict_render and render)) else 0)), report
+
+
 def self_test():
     fails = 0
 
@@ -187,6 +324,92 @@ def self_test():
     case("an NPU-only holder (/dev/accel) is seen too",
          {587217: ("1bit forward-serve", ["/dev/accel/accel0"])}, [], lambda p: [587217, 1],
          lambda p: "/app.slice/thermal-run-1.scope", 1)
+    # The --run window (engine#4109). Pure pieces over a fake /proc and a fake sysfs: no device, no
+    # ticket, and the answer must still be right — a witness that needs the box is no witness.
+    import pathlib
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        def mkph(pid, cmd, devs, ppid=1, cg="/app.slice/run-x.scope"):
+            base = pathlib.Path(d, "proc", str(pid))
+            (base / "fd").mkdir(parents=True)
+            for i, dev in enumerate(devs):
+                os.symlink(dev, base / "fd" / str(3 + i))
+            (base / "cmdline").write_bytes(cmd.replace(" ", "\0").encode() + b"\0")
+            (base / "stat").write_text(f"{pid} ({cmd}) S {ppid} 1 1 0 -1")
+            (base / "cgroup").write_text(f"0::/user.slice{cg}")
+            return base
+
+        mkph(500, "our-bench --mtp", ["/dev/kfd"], ppid=400)
+        mkph(400, "sh", [], ppid=1)
+        mkph(501, "test-backend-ops -j 4", ["/dev/kfd", "/dev/dri/renderD128"], ppid=1)
+        mkph(502, "lemond", ["/dev/kfd"], ppid=1, cg="/app.slice/1bit-canonical.service")
+        root = os.path.join(d, "proc")
+        held = holders(root)
+        f = foreign_holders(held, lambda p: ancestry(p, root), 500, lambda p: cgroup_of(p, root))
+        ok = [p for p, _, _ in f] == [501]
+        print(f"  {'ok  ' if ok else 'FAIL'}  the window flags the other lane's sweep, not our own child"
+              f"  (flagged {[p for p, _, _ in f]})")
+        fails += 0 if ok else 1
+
+        sysdir = pathlib.Path(d, "drm", "card0", "device")
+        sysdir.mkdir(parents=True)
+        (sysdir / "pp_dpm_sclk").write_text("0: 800Mhz \n1: 1900Mhz *\n2: 2400Mhz \n")
+        hwmon = pathlib.Path(d, "hwmon", "hwmon0")
+        hwmon.mkdir(parents=True)
+        (hwmon / "temp1_input").write_text("61500\n")
+        sclk, temp = read_clock(str(pathlib.Path(d, "drm")), str(pathlib.Path(d, "hwmon")))
+        ok = (sclk, temp) == (1900, 61.5)
+        print(f"  {'ok  ' if ok else 'FAIL'}  the clock witness reads the starred DPM line and hwmon"
+              f"  (got {sclk}, {temp})")
+        fails += 0 if ok else 1
+
+        sclk, temp = read_clock(os.path.join(d, "absent"), os.path.join(d, "absent"))
+        ok = (sclk, temp) == (None, None)
+        print(f"  {'ok  ' if ok else 'FAIL'}  a box without sysfs readings says so instead of inventing them")
+        fails += 0 if ok else 1
+
+        witness = os.path.join(d, "w.json")
+        rc, rep = run_window(["sh", "-c", "sleep 0.3"], root=root, sysdir=os.path.join(d, "drm"),
+                             hwmondir=os.path.join(d, "hwmon"), interval=0.1, witness=witness)
+        ok = rc == 3 and rep["contaminated"] and 501 in rep["foreign"] and os.path.exists(witness)
+        print(f"  {'ok  ' if ok else 'FAIL'}  a shared window exits 3 and names the holder"
+              f"  (rc {rc}, foreign {sorted(rep['foreign'])})")
+        fails += 0 if ok else 1
+
+        # A desktop session holds the render node without any compute queue (measured on ryzen: 10 such
+        # holders). That is graphics beside our measurement, not a shared kernel queue: reported, not fatal.
+        gfx = pathlib.Path(d, "gfxproc", "600", "fd")
+        gfx.mkdir(parents=True)
+        os.symlink("/dev/dri/renderD128", gfx / "3")
+        (gfx.parent / "cmdline").write_bytes(b"firefox\0--gpu-process\0")
+        (gfx.parent / "stat").write_text("600 (firefox) S 1 1 1 0 -1")
+        (gfx.parent / "cgroup").write_text("0::/user.slice/user@1000.service/app.slice/firefox.scope")
+        rc, rep = run_window(["sh", "-c", "sleep 0.3"], root=str(pathlib.Path(d, "gfxproc")),
+                             sysdir=os.path.join(d, "drm"), hwmondir=os.path.join(d, "hwmon"),
+                             interval=0.1)
+        ok = rc == 0 and not rep["contaminated"] and 600 in rep["render_only"]
+        print(f"  {'ok  ' if ok else 'FAIL'}  a render-node-only holder is reported, not fatal"
+              f"  (rc {rc}, render {sorted(rep['render_only'])})")
+        fails += 0 if ok else 1
+
+        rc, rep = run_window(["sh", "-c", "sleep 0.3"], root=str(pathlib.Path(d, "gfxproc")),
+                             sysdir=os.path.join(d, "drm"), hwmondir=os.path.join(d, "hwmon"),
+                             interval=0.1, strict_render=True)
+        ok = rc == 3 and rep["contaminated"]
+        print(f"  {'ok  ' if ok else 'FAIL'}  --strict-render makes the same window fatal  (rc {rc})")
+        fails += 0 if ok else 1
+
+        empty = pathlib.Path(d, "empty")
+        (empty / "fd").mkdir(parents=True)
+        rc, rep = run_window(["sh", "-c", "sleep 0.3"], root=str(empty),
+                             sysdir=os.path.join(d, "drm"), hwmondir=os.path.join(d, "hwmon"),
+                             interval=0.1)
+        ok = rc == 0 and not rep["contaminated"]
+        print(f"  {'ok  ' if ok else 'FAIL'}  a quiet window exits 0 and keeps the command's status"
+              f"  (rc {rc})")
+        fails += 0 if ok else 1
+
     print(f"device_holders --self-test: {fails} failure(s)")
     return 1 if fails else 0
 
@@ -196,9 +419,31 @@ def main(argv):
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--root", default="/proc")
-    a = ap.parse_args(argv[1:])
+    ap.add_argument("--strict-render", action="store_true",
+                    help="treat a graphics-only holder (/dev/dri/renderD*) as contention too")
+    ap.add_argument("--interval", type=float, default=2.0, help="seconds between samples (default 2)")
+    ap.add_argument("--witness", help="write the window report as JSON here")
+    ap.add_argument("--sysfs", default="/sys/class/drm")
+    ap.add_argument("--hwmon", default="/sys/class/hwmon")
+    args = argv[1:]
+    # --run takes everything after it verbatim (an optional `--` is dropped), so a command's own flags
+    # can never be mistaken for this script's. Everything else must come before it.
+    run_cmd = None
+    if "--run" in args:
+        i = args.index("--run")
+        run_cmd, args = args[i + 1:], args[:i]
+        if run_cmd[:1] == ["--"]:
+            run_cmd = run_cmd[1:]
+    a = ap.parse_args(args)
     if a.self_test:
         return self_test()
+    if run_cmd is not None:
+        if not run_cmd:
+            print("device_holders: --run needs a command", file=sys.stderr)
+            return 2
+        rc, _ = run_window(run_cmd, root=a.root, sysdir=a.sysfs, hwmondir=a.hwmon,
+                           interval=a.interval, witness=a.witness, strict_render=a.strict_render)
+        return rc
     if a.check:
         return check(a.root)
     ap.print_help()

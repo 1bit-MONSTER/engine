@@ -5701,6 +5701,17 @@ int run_serve(int argc, char** argv) {
     // package's content hash, and hands the result to the GGUF route -- which is the only route it belongs
     // on (hrx or cpu), and where the directory itself could never go. Set before the directory is classified.
     if (genai::is_package(o.model)) {
+        // #4152 review: the refusal that knows a GGUF is not an NPU route lives inside the llama-server argv
+        // builder (npu_gguf_refusal), which runs AFTER this hook -- so `serve -m <package> --device npu` would
+        // spend minutes repacking, write the entry, sweep the cache (evicting the operator's own packs), and only
+        // then throw a message that says the model "is a GGUF" (true only because the repack just made it one).
+        // Refused here instead, by name, before anything is read or written; the argv builder's check stays as
+        // the backstop for a path that reaches it another way.
+        if (o.device == "npu")
+            throw std::runtime_error("--device npu serves a directory that is an NPU pack or an ONNX vision route; " +
+                                     fs::path(o.model).filename().string() +
+                                     " is an ORT GenAI text-generation package, which this repacks into a GGUF for "
+                                     "the llama.cpp devices -- pass --device hrx or cpu (nothing was repacked)");
         const std::string package_name = fs::path(o.model).filename().string();
         const genai::Cached cached = genai::repack_once(o.model, q4nx_cache_root(), [](const std::string& dir,
                                                                                     const std::string& out) {

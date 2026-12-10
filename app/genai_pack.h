@@ -55,6 +55,11 @@ using Repacker = std::function<void(const std::string& package, const std::strin
 // temporary directory and is renamed into place, so a crash never leaves a GGUF that serve would accept;
 // two starts racing on one package both repack and the loser keeps the winner's entry. Throws when the
 // repacker refuses the package -- nothing is written then, and the message says so.
+//
+// Untested by choice: the race loser's branch (rename fails because another start finished first, and its entry
+// is valid). Holding it needs two processes and a filesystem where rename is made to lose; the code returns the
+// existing entry, and the arms here cover the two states it can otherwise be confused with -- a stale entry with
+// no model.gguf (replaced) and a refused package (nothing cached).
 Cached repack_once(const std::string& package, const std::string& cache_root, const Repacker& repack);
 
 // The two lines serve prints, in `app/oga_pack.cpp`'s voice.

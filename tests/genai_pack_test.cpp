@@ -109,6 +109,28 @@ int main() {
         check(reuse.find("already repacked") != std::string::npos, "the reuse line says so");
     }
 
+    // 2b. a stale entry -- the directory present with no model.gguf -- is what a run killed between the write and
+    // the rename leaves behind, and it is the only reason `remove_all(entry)` exists before the rename. Without
+    // this arm, dropping that line changes nothing any test can see.
+    {
+        const fs::path pkg = root / "stale" / "pkg";
+        write(pkg / "genai_config.json", R"({"model":{"decoder":{"filename":"model.onnx"}}})");
+        write(pkg / "model.onnx", "graph bytes");
+        const fs::path cache = root / "stale" / "cache";
+        const std::string hash = onebit::genai::content_hash(pkg.string());
+        const fs::path entry = cache / "genai-packs" / hash;
+        write(entry / "half-written.tmp", "left by a killed run");
+        int calls = 0;
+        const auto c = onebit::genai::repack_once(pkg.string(), cache.string(),
+                                                  [&](const std::string&, const std::string& out) {
+                                                      ++calls;
+                                                      write(out, "GGUF-ish");
+                                                  });
+        check(c.repacked && calls == 1, "a stale entry is repacked, once");
+        check(fs::is_regular_file(c.gguf), "and the entry ends with a model.gguf");
+        check(!fs::exists(entry / "half-written.tmp"), "and nothing of the stale entry survives beside it");
+    }
+
     // 3. a repack that throws caches nothing
     {
         const fs::path pkg = root / "bad" / "pkg";

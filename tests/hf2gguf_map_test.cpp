@@ -51,7 +51,8 @@ int main() {
     same(arch_for("Qwen3ForCausalLM"), "qwen3", "Qwen3ForCausalLM is qwen3");
     same(arch_for("LlamaForCausalLM"), "llama", "LlamaForCausalLM is llama");
     same(arch_for("MistralForCausalLM"), "llama", "MistralForCausalLM shares the llama map");
-    same(arch_for("GPT2LMHeadModel"), "", "an architecture with no map is answered with nothing");
+    // engine#3857 step 2: gpt2 has a map of its own now, with the bare `h.N.` spelling openai-community/gpt2 ships
+    same(arch_for("GPT2LMHeadModel"), "gpt2", "GPT2LMHeadModel is gpt2");
     // engine#3857 phase 2: the dense qwen2 family answers to both HF spellings, and shares qwen3's block layout
     same(arch_for("Qwen2ForCausalLM"), "qwen2", "Qwen2ForCausalLM is qwen2");
     same(arch_for("Qwen3MoeForCausalLM"), "qwen3moe", "Qwen3MoeForCausalLM is qwen3moe");
@@ -88,7 +89,22 @@ int main() {
 
     // refusals: no map for the arch, no entry for the tensor -- the converter must not guess
     same(gguf_name_for("qwen3", "model.layers.7.mystery.weight"), "", "an unmapped tensor maps to nothing");
-    same(gguf_name_for("gpt2", "model.embed_tokens.weight"), "", "an arch with no table maps nothing");
+    // Non-block keys are shared between arches: the table is built from the union of the keys the
+    // arch's MODEL_TENSORS lists name, so token_embd answers to model.embed_tokens in every arch.
+    same(gguf_name_for("gpt2", "model.embed_tokens.weight"), "token_embd.weight",
+         "a non-block key is shared: model.embed_tokens is token_embd in any arch");
+    same(gguf_name_for("gpt2", "wte.weight"), "token_embd.weight", "gpt2 wte -> token_embd");
+    // gpt2: Conv1D projections, the mask buffer that must NOT map, and the two embeddings
+    same(gguf_name_for("gpt2", "h.0.attn.c_attn.weight"), "blk.0.attn_qkv.weight", "gpt2 c_attn -> attn_qkv");
+    same(gguf_name_for("gpt2", "h.11.attn.c_proj.bias"), "blk.11.attn_output.bias",
+         "gpt2 c_proj bias -> attn_output bias");
+    same(gguf_name_for("gpt2", "h.3.mlp.c_fc.weight"), "blk.3.ffn_up.weight", "gpt2 c_fc -> ffn_up");
+    same(gguf_name_for("gpt2", "h.3.mlp.c_proj.weight"), "blk.3.ffn_down.weight", "gpt2 mlp c_proj -> ffn_down");
+    same(gguf_name_for("gpt2", "wte.weight"), "token_embd.weight", "gpt2 wte -> token_embd");
+    same(gguf_name_for("gpt2", "wpe.weight"), "position_embd.weight", "gpt2 wpe -> position_embd");
+    same(gguf_name_for("gpt2", "ln_f.weight"), "output_norm.weight", "gpt2 ln_f -> output_norm");
+    same(gguf_name_for("gpt2", "h.0.attn.bias"), "",
+         "the causal-mask buffer has no entry, so the converter must skip it by name, not map it");
     same(gguf_name_for("qwen3", "blk.0.attn_q.weight"), "", "a GGUF-style name is not a checkpoint name");
 
     // engine#3857: a conversion writes a second copy, so it must refuse before creating a file and must be
@@ -131,8 +147,8 @@ int main() {
     // the help text names what is actually convertible
     const std::string known = onebit::hf2gguf::known_architectures();
     check(known.find("qwen3") != std::string::npos && known.find("llama") != std::string::npos &&
-              known.find("qwen2") != std::string::npos,
-          "known_architectures names all three", known);
+              known.find("qwen2") != std::string::npos && known.find("gpt2") != std::string::npos,
+          "known_architectures names all four", known);
     check(known.find("Qwen3ForCausalLM") != std::string::npos, "known_architectures names the HF spelling", known);
 
     if (failures != 0) {

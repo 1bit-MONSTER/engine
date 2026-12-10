@@ -45,6 +45,10 @@ ARCHES = {
     # Qwen2Model is deliberately NOT accepted, as LlamaModel is not for llama: the inner text model ships without
     # lm_head, and llama.cpp would silently tie output to token_embd and answer garbage instead of refusing.
     "qwen2": (("Qwen2ForCausalLM",), False),
+    # engine#3857 step 2: gpt2. The map covers the bare `h.{bid}.…` spelling openai-community/gpt2 ships
+    # (no `transformer.` prefix), and its Conv1D transposes / mask buffers / LayerNorm-vs-RMS keys are
+    # layout and header facts, so they live in app/hf2gguf.cpp's traits_for() beside the row, not here.
+    "gpt2": (("GPT2LMHeadModel",), False),
     # qwen3moe: qwen3's block layout with the routed experts added. No permute (Qwen3MoeModel derives from
     # Qwen2MoeModel, which has none), and per-expert tensors are stacked by the converter, not by this table.
     "qwen3moe": (("Qwen3MoeForCausalLM",), False),

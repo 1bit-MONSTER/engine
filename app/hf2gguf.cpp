@@ -429,6 +429,68 @@ bool split_needs_permute(const std::string& gguf_name) {
     return ends(".attn_q") || ends(".attn_k");
 }
 
+bool ends_with(const std::string& s, const char* tail) {
+    const size_t l = std::strlen(tail);
+    return s.size() >= l && s.compare(s.size() - l, l, tail) == 0;
+}
+
+// What an architecture needs beyond the name table. Everything here is a property of the checkpoint format,
+// not of the tensor names, so it cannot be read off the generated map.
+struct ArchTraits {
+    bool conv1d = false;         // HF Conv1D keeps a projection as [in, out]; ggml reads dims[0] as the input
+    bool mask_buffers = false;   // `*.attn.bias` is a causal-mask buffer, not a weight
+    bool rope = true;            // the arch has no rotary position encoding to declare
+    bool kv_dims = true;         // write attention.head_count_kv / key_length / value_length
+    bool ffn_is_4x = false;      // config.json has no intermediate_size: the MLP is 4x the embedding
+    const char* eps_key = ".attention.layer_norm_rms_epsilon";
+    const char* eps_json = "rms_norm_eps";
+    const char* ctx_json = "max_position_embeddings";
+    const char* pre = "";       // tokenizer.ggml.pre
+    bool default_add_bos = true;  // when tokenizer_config.json is absent: llama.cpp's SPM/WPM default
+    bool bpe_keys = true;         // write tokenizer.ggml.clean_spaces / normalizer.nfc (the reference does)
+};
+
+ArchTraits traits_for(const std::string& arch) {
+    // engine#3857 step 2: gpt2 (conversion/gpt2.py). Its four projections are Conv1D, its per-layer
+    // `attn.bias` is a 1024x1024 mask buffer, its norm is a LayerNorm rather than an RMS one and it has no
+    // rope at all -- the reference writes gpt2.attention.layer_norm_epsilon and nothing else.
+    if (arch == "gpt2") {
+        ArchTraits t;
+        t.conv1d = true;
+        t.mask_buffers = true;
+        t.rope = false;
+        t.kv_dims = false;
+        t.ffn_is_4x = true;
+        t.eps_key = ".attention.layer_norm_epsilon";
+        t.eps_json = "layer_norm_epsilon";
+        t.ctx_json = "n_ctx";
+        t.pre = "gpt-2";
+        // llama.cpp's loader leaves a BPE model without BOS unless the file says otherwise
+        // (llama-vocab.cpp:2144), and its writer emits neither clean_spaces nor normalizer.nfc for gpt2.
+        t.default_add_bos = false;
+        t.bpe_keys = false;
+        return t;
+    }
+    return ArchTraits{};
+}
+
+// The four gpt2 projections that are Conv1D; `wte`/`wpe` are Embeddings and keep their layout.
+bool is_conv1d_target(const std::string& gguf_name) {
+    return gguf_name.find(".attn_qkv") != std::string::npos || gguf_name.find(".attn_output") != std::string::npos ||
+           gguf_name.find(".ffn_up") != std::string::npos || gguf_name.find(".ffn_down") != std::string::npos;
+}
+
+// gpt2: HF's Conv1D stores a projection as [in, out] (row-major, `in` the outer dimension); ggml reads
+// dims[0] as the contiguous input feature, so the same numbers have to be re-laid as [out, in].
+// Layout only: a byte copy per element, so the element type does not change.
+std::vector<char> transpose_out_in(const char* src, uint32_t elem, uint64_t in, uint64_t out) {
+    std::vector<char> dst(static_cast<size_t>(in * out * elem));
+    for (uint64_t o = 0; o < out; ++o)
+        for (uint64_t i = 0; i < in; ++i)
+            std::memcpy(dst.data() + (o * in + i) * elem, src + (i * out + o) * elem, elem);
+    return dst;
+}
+
 // `model.layers.7.self_attn.q_proj.weight` -> base `model.layers.{bid}.self_attn.q_proj`,
 // block 7, suffix `.weight`. Only a segment of digits is a block index.
 struct SplitName {
@@ -514,6 +576,7 @@ struct Tokenizer {
     std::vector<std::string> merges;
     int64_t bos = -1, eos = -1, unk = -1, pad = -1;
     bool add_bos = true, add_eos = false;
+    bool from_vocab_json = false;  // built from vocab.json + merges.txt rather than tokenizer.json
     std::string pre;
     std::string chat_template;
 };
@@ -535,24 +598,49 @@ bool looks_special(const std::string& t) {
 }
 
 void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const std::string& arch) {
-    const json tj = read_json(dir / "tokenizer.json", true);
+    const json tj = read_json(dir / "tokenizer.json", false);
     const json tc = read_json(dir / "tokenizer_config.json", false);
-
-    if (!tj.contains("model") || !tj["model"].is_object() || !tj["model"].contains("vocab")) {
-        throw std::runtime_error("tokenizer.json has no model.vocab (a BPE tokenizer is expected)");
-    }
     std::map<int64_t, std::string> base;
-    for (const auto& [token, id] : tj["model"]["vocab"].items()) {
-        if (!id.is_number_unsigned() && !id.is_number_integer()) continue;
-        base[id.get<int64_t>()] = token;
-    }
-    if (base.empty()) throw std::runtime_error("tokenizer.json has an empty vocabulary");
-    if (tj["model"].contains("merges") && tj["model"]["merges"].is_array()) {
-        for (const auto& m : tj["model"]["merges"]) {
-            if (m.is_string()) tok.merges.push_back(m.get<std::string>());
-            else if (m.is_array() && m.size() == 2) tok.merges.push_back(m[0].get<std::string>() + " " + m[1].get<std::string>());
+
+    // gpt2 ships its BPE as `vocab.json` (token -> id, already in the byte-level spelling gguf stores) and
+    // `merges.txt` (whose first line is a `#version` header), and no tokenizer.json at all.
+    if (tj.is_null()) {
+        tok.from_vocab_json = true;
+        const json vj = read_json(dir / "vocab.json", true);
+        if (!vj.is_object() || vj.empty()) throw std::runtime_error("vocab.json is not a token -> id object");
+        for (const auto& [token, id] : vj.items()) {
+            if (!id.is_number_unsigned() && !id.is_number_integer()) continue;
+            base[id.get<int64_t>()] = token;
+        }
+        // llama.cpp skips only the first line when it is the `#version` header (conversion/base.py
+        // get_vocab_base: `merges[1:]`); gpt2's own list has eight merges that begin with a '#'.
+        std::istringstream merges(read_file(dir / "merges.txt"));
+        bool first = true;
+        for (std::string line; std::getline(merges, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (first) {
+                first = false;
+                if (!line.empty() && line[0] == '#') continue;
+            }
+            if (line.empty()) continue;
+            tok.merges.push_back(line);
+        }
+    } else {
+        if (!tj.contains("model") || !tj["model"].is_object() || !tj["model"].contains("vocab")) {
+            throw std::runtime_error("tokenizer.json has no model.vocab (a BPE tokenizer is expected)");
+        }
+        for (const auto& [token, id] : tj["model"]["vocab"].items()) {
+            if (!id.is_number_unsigned() && !id.is_number_integer()) continue;
+            base[id.get<int64_t>()] = token;
+        }
+        if (tj["model"].contains("merges") && tj["model"]["merges"].is_array()) {
+            for (const auto& m : tj["model"]["merges"]) {
+                if (m.is_string()) tok.merges.push_back(m.get<std::string>());
+                else if (m.is_array() && m.size() == 2) tok.merges.push_back(m[0].get<std::string>() + " " + m[1].get<std::string>());
+            }
         }
     }
+    if (base.empty()) throw std::runtime_error("the checkpoint has an empty vocabulary");
 
     struct Added {
         int64_t id;
@@ -603,8 +691,14 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     tok.eos = id_from("eos_token_id", "eos_token");
     tok.unk = id_from("unk_token_id", "unk_token");
     tok.pad = id_from("pad_token_id", "pad_token");
+    // "Add BOS" comes from tokenizer_config.json when it says so, and otherwise from the architecture: llama.cpp
+    // leaves a BPE model without BOS (llama-vocab.cpp:2144) and defaults SPM/WPM to BOS (:2813/:2819). gpt2 is
+    // the BPE family here, and its tokenizer_config.json -- which does exist -- has no add_bos_token key, so the
+    // arch default has to apply on both branches rather than only when the file is missing.
+    const ArchTraits traits = traits_for(arch);
+    tok.add_bos = traits.default_add_bos;
     if (tc.is_object()) {
-        tok.add_bos = json_bool_default(tc, "add_bos_token", true);
+        tok.add_bos = json_bool_default(tc, "add_bos_token", traits.default_add_bos);
         tok.add_eos = json_bool_default(tc, "add_eos_token", false);
         if (tc.contains("chat_template")) {
             if (tc["chat_template"].is_string()) tok.chat_template = tc["chat_template"].get<std::string>();
@@ -617,6 +711,7 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     // vocab, else the plain llama splitter.
     // qwen2 and qwen3 share the qwen2 splitter (conversion/qwen.py: Qwen3Model derives from Qwen2Model).
     if (arch == "qwen3" || arch == "qwen2") tok.pre = "qwen2";
+    else if (arch == "gpt2") tok.pre = "gpt-2";
     else if (arch == "llama")
         tok.pre = std::find(tok.tokens.begin(), tok.tokens.end(), "<|begin_of_text|>") != tok.tokens.end() ? "llama-bpe"
                                                                                                           : "default";
@@ -851,16 +946,20 @@ Result convert(const Options& opts) {
 
     Ctx c;
     c.arch = arch;
+    const ArchTraits traits = traits_for(arch->arch);
     c.cfg = cfg;
     c.tcfg = read_json(dir / "tokenizer_config.json", false);
     c.n_layer = json_int(cfg, "num_hidden_layers", json_int(cfg, "n_layer", 0));
     c.hidden = json_int(cfg, "hidden_size", json_int(cfg, "n_embd", 0));
-    c.n_head = json_int(cfg, "num_attention_heads", 0);
+    c.n_head = json_int(cfg, "num_attention_heads", json_int(cfg, "n_head", 0));
     c.n_kv = json_int(cfg, "num_key_value_heads", c.n_head);
     c.ffn = json_int(cfg, "intermediate_size", 0);
-    c.eps = json_num(cfg, "rms_norm_eps", 0.0);
+    // gpt2's config.json states no intermediate_size: the MLP is 4x the embedding (conversion/gpt2.py:23
+    // `add_feed_forward_length(4 * n_embd)`), so deriving it is the reference's own arithmetic.
+    if (c.ffn <= 0 && traits.ffn_is_4x && c.hidden > 0) c.ffn = 4 * c.hidden;
+    c.eps = json_num(cfg, traits.eps_json, 0.0);
     c.rope_theta = json_num(cfg, "rope_theta", 10000.0);
-    c.ctx_len = json_int(cfg, "max_position_embeddings", 0);
+    c.ctx_len = json_int(cfg, traits.ctx_json, 0);
     c.head_dim = json_int(cfg, "head_dim", c.n_head > 0 ? c.hidden / c.n_head : 0);
     c.n_expert = json_int(cfg, "num_experts", json_int(cfg, "num_local_experts", json_int(cfg, "n_routed_experts", 0)));
     c.n_expert_used = json_int(cfg, "num_experts_per_tok", json_int(cfg, "moe_top_k", 0));
@@ -1034,6 +1133,7 @@ Result convert(const Options& opts) {
         uint64_t scale_n = 0;                 // 1 per tensor, or one per row
         const QuantRef* qr = nullptr;         // set for a packed-int4 weight (engine#3858 slice 2)
         std::vector<char> owned;  // stacked expert bytes; when empty, `t` is the source
+        bool transpose = false;   // gpt2's Conv1D: re-lay [in, out] as [out, in] (dims swapped at plan time)
     };
     std::vector<Planned> planned;
     std::map<std::pair<int64_t, std::string>, std::vector<std::pair<int64_t, const TensorRef*>>> experts;
@@ -1046,6 +1146,11 @@ Result convert(const Options& opts) {
             continue;
         }
         const SplitName split = split_name(name_);
+        if (traits.mask_buffers &&
+            (ends_with(name_, ".attn.bias") || ends_with(name_, ".attn.masked_bias"))) {
+            ++ignored;  // gpt2's 1x1x1024x1024 causal mask (conversion/gpt2.py:31 drops it too)
+            continue;
+        }
         if (split.base == "model.rotary_emb.inv_freq" || split.base == "model.layers.{bid}.self_attn.rotary_emb.inv_freq") {
             ++ignored;  // derived from rope_theta at load, as the reference converter also drops it
             continue;
@@ -1080,6 +1185,11 @@ Result convert(const Options& opts) {
         }
         std::vector<uint64_t> dims_rev;
         for (auto it = ref.t->shape.rbegin(); it != ref.t->shape.rend(); ++it) dims_rev.push_back(static_cast<uint64_t>(*it));
+        // gpt2: HF's Conv1D keeps a projection as [in_features, out_features] while ggml reads dims[0] as the
+        // contiguous input feature, so the four projections are re-laid as [out, in] before anything reads
+        // them (conversion/gpt2.py:36 transposes exactly these). `wte`/`wpe` are Embeddings and stay put.
+        const bool conv1d = traits.conv1d && split.suffix == ".weight" && dims_rev.size() == 2 && is_conv1d_target(out_name);
+        if (conv1d) std::swap(dims_rev[0], dims_rev[1]);
         // The reference converter widens 1-D tensors (norms, biases) to F32 even for --outtype bf16/f16:
         // a per-channel scale is where narrowing costs the most and saves the least.
         const bool narrowable = dims_rev.size() >= 2 && split.suffix != ".bias";
@@ -1142,7 +1252,9 @@ Result convert(const Options& opts) {
             out_dtype = "Q8_0";
         } else if (dtype == "same") {
             out_dtype = ref.dtype == "F8_E4M3" ? "BF16" : ref.dtype;
-        } else if (!narrowable) {
+        } else if (!narrowable || out_name.find("position_embd") != std::string::npos) {
+            // llama.cpp keeps the position embedding in F32 at every --outtype (conversion/base.py: a POS_EMBD
+            // tensor is not narrowed), so a file that narrowed it would score differently for no gain.
             out_dtype = "F32";
         }
         if (out_dtype == "f32") out_dtype = "F32";
@@ -1154,6 +1266,7 @@ Result convert(const Options& opts) {
             throw std::runtime_error("Q8_0 blocks are 32 wide and " + name_ + " has " +
                                      std::to_string(in_features) + " input features; refusing rather than padding the weight");
         planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n, nullptr});
+        planned.back().transpose = conv1d;
     }
     if (quant == "mxfp4" && mxfp4_of.empty())
         throw std::runtime_error("--quant mxfp4 keeps a Quark MXFP4 checkpoint's own codes, and this checkpoint has "
@@ -1307,11 +1420,13 @@ Result convert(const Options& opts) {
         kw.kv_u32(a + ".embedding_length", static_cast<uint32_t>(c.hidden));
         kw.kv_u32(a + ".feed_forward_length", static_cast<uint32_t>(c.ffn));
         kw.kv_u32(a + ".attention.head_count", static_cast<uint32_t>(c.n_head));
-        kw.kv_u32(a + ".attention.head_count_kv", static_cast<uint32_t>(c.n_kv));
-        kw.kv_f32(a + ".attention.layer_norm_rms_epsilon", static_cast<float>(c.eps));
-        kw.kv_u32(a + ".attention.key_length", static_cast<uint32_t>(c.head_dim));
-        kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(c.head_dim));
-        kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
+        if (traits.kv_dims) {
+            kw.kv_u32(a + ".attention.head_count_kv", static_cast<uint32_t>(c.n_kv));
+            kw.kv_u32(a + ".attention.key_length", static_cast<uint32_t>(c.head_dim));
+            kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(c.head_dim));
+        }
+        kw.kv_f32(a + traits.eps_key, static_cast<float>(c.eps));
+        if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
         if (c.n_expert > 0) {
             if (c.n_expert_used <= 0 || c.moe_ffn <= 0)
                 throw std::runtime_error("a MoE checkpoint must state num_experts_per_tok and moe_intermediate_size");
@@ -1330,8 +1445,10 @@ Result convert(const Options& opts) {
         if (tok.pad >= 0) kw.kv_u32("tokenizer.ggml.padding_token_id", static_cast<uint32_t>(tok.pad));
         kw.kv_bool("tokenizer.ggml.add_bos_token", tok.add_bos);
         kw.kv_bool("tokenizer.ggml.add_eos_token", tok.add_eos);
-        kw.kv_bool("tokenizer.ggml.clean_spaces", false);
-        kw.kv_bool("tokenizer.ggml.normalizer.nfc", true);
+        if (!tok.from_vocab_json && traits_for(a).bpe_keys) {
+            kw.kv_bool("tokenizer.ggml.clean_spaces", false);
+            kw.kv_bool("tokenizer.ggml.normalizer.nfc", true);
+        }
         if (!tok.pre.empty()) kw.kv_str("tokenizer.ggml.pre", tok.pre);
         if (!tok.chat_template.empty()) kw.kv_str("tokenizer.chat_template", tok.chat_template);
         kv_total = kw.kv_count;
@@ -1413,6 +1530,10 @@ Result convert(const Options& opts) {
         if (p.qr != nullptr && arch->permute_qk && split_needs_permute(p.gguf_name))
             throw std::runtime_error(p.gguf_name + " is a packed int4 attention projection whose q/k rows "
                                      "llama's converter permutes; this build does not permute packed codes");
+        // a gpt2 Conv1D projection, from its plan: layout only, so this is done in the checkpoint's own type.
+        if (p.transpose) {
+            data = transpose_out_in(reinterpret_cast<const char*>(p.t->data), in_elem, dims[0], dims[1]);
+        }
         const bool permute = p.qr == nullptr && arch->permute_qk && split_needs_permute(p.gguf_name);
         if (permute) {
             data.assign(p.t->data, p.t->data + p.t->bytes);
@@ -1420,10 +1541,12 @@ Result convert(const Options& opts) {
             permute_heads(data, in_elem, rows, cols, heads);
         }
         // a stacked expert tensor has no source file, only its own bytes
-        const void* src = permute         ? static_cast<const void*>(data.data())
-                          : p.t != nullptr ? static_cast<const void*>(p.t->data)
-                                           : static_cast<const void*>(p.owned.data());
-        const size_t src_bytes = permute ? data.size() : (p.t != nullptr ? static_cast<size_t>(p.t->bytes) : p.owned.size());
+        const void* src = (permute || p.transpose) ? static_cast<const void*>(data.data())
+                          : p.t != nullptr   ? static_cast<const void*>(p.t->data)
+                                             : static_cast<const void*>(p.owned.data());
+        const size_t src_bytes = (permute || p.transpose)
+                                     ? data.size()
+                                     : (p.t != nullptr ? static_cast<size_t>(p.t->bytes) : p.owned.size());
         const char* s = static_cast<const char*>(src);
 
         // engine#3858: one element of the checkpoint's own type as f32. FP8 stays exact; the

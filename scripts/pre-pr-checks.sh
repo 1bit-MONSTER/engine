@@ -27,6 +27,10 @@
 # summary keeps the count so a green line cannot hide one (the reason `tools/ci/tmp_path_check.py`
 # prints its excluded files instead of excluding them silently).
 #
+# Adding a row means editing the table AND the two self-tests that count it
+# (`tests/pre_pr_checks_self.sh`, `tests/pre_pr_checks_modes_test.sh`): they assert 26 and 24 by
+# literal, so a row without them fails CI on the number rather than on the check.
+#
 # Deliberate: a NEW file must be `git add`ed first. Three of these rows read the index or the tracked
 # tree, so an unadded file is invisible to them and the run reads green -- the same trap that made
 # `tools/copyright.py --check` skip untracked files by design.

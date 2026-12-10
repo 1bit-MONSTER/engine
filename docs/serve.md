@@ -181,7 +181,10 @@ so it also works on its own with any OpenAI client.
 > optional one-int32 codebook marker, and the bitrate is not written down at all: `K = trellis.shape[-1] / 16`
 > bits per weight, integer 1..8 or the half steps 1.5/2.5/3.5 that only the `mul1` codebook carries. So the
 > whole inventory is readable from the safetensors tables, which is what `tools/exl3_inventory.py` prints —
-> header only, by HTTP range request, no payload downloaded. On `doth4580/Qwen3.8-Flash-Next-EXL3-4.05bpw` that is
+> header only, by HTTP range request, no payload downloaded — and the model's own
+> `model.safetensors.index.json` is enough to name every shard, so one URL reads a split model (16.5 s for the
+> nine shards below; the index's `total_size` is reported and compared with the shards' own sizes rather than
+> trusted, because on this model it is 25,507,605 B larger than they sum to). On `doth4580/Qwen3.8-Flash-Next-EXL3-4.05bpw` that is
 > **9 shards, 75,587 quantised linears, 126,947,164,160 weights at 4.057 bpw, every one `mul1`** — a number the
 > repository's own name agrees with, derived here from the header alone (its README's "4.05 bpw average,
 > 4-bit experts, 6-bit head" is the same arithmetic: a weights-weighted mix of K=4 and K=6). The bitrate counts

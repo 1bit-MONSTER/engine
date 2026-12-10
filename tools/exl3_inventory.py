@@ -94,6 +94,7 @@ TILE_WEIGHTS = TILE * TILE
 # closed-set rule a container format gets does not apply here.
 PARTS = ("trellis", "suh", "svh", "su", "sv", "mcg", "mul1", "bias")
 
+INDEX_FILE = "model.safetensors.index.json"   # the shard list a split model publishes beside the shards
 PLE_FILE = "ngram_embedding"        # `doc/convert.md`, --ngram_bits: a standalone table, not a shard
 PLE_ROW_DIM = 160                   # `ngram_codec.ROW_DIM`: an n-gram row is one 160-wide trellis ring
 
@@ -177,7 +178,7 @@ def check_chain(rows, data_at, file_bytes):
     data = file_bytes - data_at
     if want > data:
         raise BadModel(f"payloads need {want} bytes, the file has {data} after the header")
-    return {"payload_bytes": want, "data_bytes": data, "trailing": data - want,
+    return {"payload_bytes": want, "data_bytes": data, "trailing": data - want, "file_bytes": file_bytes,
             "data_at": data_at, "first": order[0]["name"] if order else None}
 
 
@@ -333,6 +334,53 @@ def group_facts(key, parts):
     }
 
 
+def read_index(source):
+    """A published shard list: `{shards: [...], total_size: N, tensors: n, at: <index>}`.
+
+    A split model names its shards in `model.safetensors.index.json` (`weight_map`: tensor -> shard), so a
+    reader should not have to be told nine file names by hand and cannot silently miss the tenth. `total_size`
+    is the index's own claim; it is reported and compared with the shards' sizes rather than trusted -- on the
+    published 4.05 bpw Qwen3.8-Flash-Next it is **25,507,605 B larger** than the shard sizes sum to, so a reader
+    that refused on the difference would refuse a model that loads.
+    """
+    import urllib.request
+    if source.startswith(("http://", "https://")):
+        url = source if source.endswith(".json") else source.rstrip("/") + "/" + INDEX_FILE
+        with urllib.request.urlopen(url, timeout=60) as r:
+            raw = r.read()
+        base = url.rsplit("/", 1)[0] + "/"
+    else:
+        path = source if source.endswith(".json") else os.path.join(source, INDEX_FILE)
+        with open(path, "rb") as f:
+            raw = f.read()
+        base = os.path.dirname(path) or "."
+    try:
+        index = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise BadModel(f"{source}: the shard index is not JSON: {e}") from None
+    wmap = index.get("weight_map")
+    if not isinstance(wmap, dict) or not wmap:
+        raise BadModel(f"{source}: the shard index has no weight_map")
+    shards = sorted({v for k, v in wmap.items() if isinstance(v, str) and v.endswith(".safetensors")})
+    if not shards:
+        raise BadModel(f"{source}: the shard index names no .safetensors")
+    total = (index.get("metadata") or {}).get("total_size")
+    return {"at": source, "shards": shards, "tensors": len(wmap),
+            "total_size": total if isinstance(total, int) else None,
+            "base": base}
+
+
+def shard_paths(source, index):
+    """The shard locations for a directory, an index file or an index URL -- missing ones are named, not skipped."""
+    out = []
+    for name in index["shards"]:
+        p = index["base"].rstrip("/") + "/" + name
+        if not p.startswith(("http://", "https://")) and not os.path.exists(p):
+            raise BadModel(f"{index['at']}: names {name}, which is not there")
+        out.append(p)
+    return out
+
+
 def ple_facts(rows):
     """The ring rows a PLE table holds, from its own word count.
 
@@ -353,7 +401,7 @@ def ple_facts(rows):
     return rings
 
 
-def model_facts(paths):
+def model_facts(paths, index=None):
     """The whole model: every shard parsed, every linear classified, the PLE table kept apart."""
     shards, ple, groups, other, chains = [], [], {}, [], []
     for path in paths:
@@ -379,7 +427,7 @@ def model_facts(paths):
     quant_bytes = sum(f["trellis_bytes"] for f in facts)
     weights = sum(f["weights"] for f in facts)
     return {
-        "files": shards, "chains": chains,
+        "files": shards, "chains": chains, "index": index,
         "linears": facts,
         "unclassified": other,
         "ple": ple,
@@ -390,6 +438,8 @@ def model_facts(paths):
             "bpw_with_scales": 8.0 * (quant_bytes + sum(f["scales_bytes"] for f in facts)) / weights
                                if weights else 0.0,
             "payload_bytes": sum(c["payload_bytes"] for c in chains),
+            "shard_bytes": sum(c["file_bytes"] for c in chains if c.get("file_bytes")),
+            "declared_bytes": (index or {}).get("total_size"),
             "by_codebook": {cb: sum(1 for f in facts if f["codebook"] == cb)
                             for cb in ("3inst", "mcg", "mul1")},
         },
@@ -528,6 +578,10 @@ def self_test():
     case("a header length over the tensor-table bound is refused",
          # file_bytes - HEAD_BYTES == n, so the file-size check passes and only the bound can refuse it
          lambda: parse_header(struct.pack("<Q", HEAD_MAX + 1), HEAD_MAX + 1 + HEAD_BYTES), want_raises=True)
+    case("a shard index decides which shards are read, and its total_size is compared, not trusted",
+         lambda: _index_case(tmp), want=(2, -100))
+    case("a shard the index names but that is not there is refused",
+         lambda: _index_missing(tmp), want_raises=True)
     case("a PLE table's row count and bitrate come out of its own word count",
          lambda: _ple_ring_case(tmp), want=(1000, 6))
     case("the scales are counted beside the trellis bitrate, not inside it",
@@ -662,6 +716,44 @@ def _range_case(tmp):
     return tuple(out)
 
 
+def _index_dir(tmp, total_size=None, drop=None):
+    """A split model as it ships: an index, two shards, and one stray .safetensors the index does not name."""
+    import tempfile
+    d = tempfile.mkdtemp(prefix="exl3-idx-")
+    tmp.append(d)
+    shards = {"a-00001.safetensors": [("x.trellis", "I16", (1, 1, 64)), ("x.mul1", "I32", ())],
+              "a-00002.safetensors": [("y.trellis", "I16", (1, 1, 64)), ("y.mul1", "I32", ())]}
+    blobs = {name: build_safetensors(t) for name, t in shards.items()}
+    for name, blob in blobs.items():
+        if name == drop:
+            continue
+        with open(os.path.join(d, name), "wb") as f:
+            f.write(blob)
+    wmap = {"x.trellis": "a-00001.safetensors", "x.mul1": "a-00001.safetensors",
+            "y.trellis": "a-00002.safetensors", "y.mul1": "a-00002.safetensors"}
+    if total_size is None:
+        total_size = sum(len(b) for n, b in blobs.items() if n != drop) + 100   # deliberately 100 B too large
+    with open(os.path.join(d, INDEX_FILE), "w") as f:
+        json.dump({"metadata": {"total_size": total_size}, "weight_map": wmap}, f)
+    with open(os.path.join(d, "stray.safetensors"), "wb") as f:
+        f.write(build_safetensors([("z.trellis", "I16", (1, 1, 64))]))     # not in the index: must not be read
+    return d
+
+
+def _index_case(tmp):
+    """The index, not the directory listing, says what the model is -- and its total_size is a claim."""
+    d = _index_dir(tmp)
+    idx = read_index(d)
+    m = model_facts(shard_paths(d, idx), idx)
+    return len(m["files"]), m["totals"]["shard_bytes"] - idx["total_size"]
+
+
+def _index_missing(tmp):
+    d = _index_dir(tmp, drop="a-00002.safetensors")
+    idx = read_index(d)
+    return model_facts(shard_paths(d, idx), idx)
+
+
 def _ple_ring_case(tmp):
     """A PLE table built in the ring codec's shape: 160-wide rows, `1 + 160*K/16` words, K = 6 here.
 
@@ -700,19 +792,31 @@ def main(argv):
         print(__doc__.strip().split("Usage:")[1].strip(), file=sys.stderr)
         return 2
     path = args[0]
-    if len(args) > 1:
-        paths = args                       # several shards named by hand, merged the way a directory is
-    elif path.startswith(("http://", "https://")):
-        paths = [path]
-    elif os.path.isdir(path):
-        paths = sorted(os.path.join(path, n) for n in os.listdir(path) if n.endswith(".safetensors"))
-        if not paths:
-            print(f"exl3_inventory: {path}: no *.safetensors", file=sys.stderr)
-            return 2
-    else:
-        paths = [path]
+    index = None
     try:
-        m = model_facts(paths)
+        if len(args) > 1:
+            paths = args                   # several shards named by hand, merged the way a directory is
+        elif path.startswith(("http://", "https://")):
+            if path.endswith(".index.json"):
+                index = read_index(path)
+                paths = shard_paths(path, index)
+            else:
+                paths = [path]
+        elif os.path.isdir(path):
+            if os.path.exists(os.path.join(path, INDEX_FILE)):
+                index = read_index(path)
+                paths = shard_paths(path, index)
+            else:
+                paths = sorted(os.path.join(path, n) for n in os.listdir(path) if n.endswith(".safetensors"))
+                if not paths:
+                    print(f"exl3_inventory: {path}: no *.safetensors and no {INDEX_FILE}", file=sys.stderr)
+                    return 2
+        elif path.endswith(".index.json"):
+            index = read_index(path)
+            paths = shard_paths(path, index)
+        else:
+            paths = [path]
+        m = model_facts(paths, index)
     except BadModel as e:
         print(f"exl3_inventory: {path}: {e}", file=sys.stderr)
         return 2
@@ -739,6 +843,15 @@ def main(argv):
                      f"all)")
     else:
         print(head + "no quantised linears" + (" (PLE table only)" if m["ple"] else ""))
+    if m.get("index"):
+        i = m["index"]
+        print(f"  shard list: {i['tensors']} tensors declared" + (f", total_size {i['total_size']}" if
+              i["total_size"] else "") + f" ({i['at']})")
+        t2 = m["totals"]
+        if i["total_size"] and t2.get("shard_bytes"):
+            d = t2["shard_bytes"] - i["total_size"]
+            print(f"  the shards sum to {t2['shard_bytes']} B, {d:+d} B against the index's total_size"
+                  + ("" if d == 0 else " (the index is not a sum of file sizes; reported, not refused)"))
     for c in m["chains"]:
         if c.get("header_only"):
             print(f"  {c['file']:<44} {c['tensors']:5d} tensors {c['payload_bytes']:14d} B payload (header "

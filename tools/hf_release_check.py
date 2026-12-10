@@ -32,7 +32,8 @@ The gate is five boxes, each one an artefact rather than a promise:
                   and the upstream repo, the full revision and a reason are all required. If the card also
                   carries our own quantisation recipe, the declaration still stands but is warned as a
                   contradiction (a recipe says we made the bytes, a mirror says we did not).
-  5. measured     quality (KLD / same-top-1 against a reference named by path or sha, instrument and ISA stated)
+  5. measured     quality (KLD / same-top-1 against a reference named by path or sha, instrument and ISA stated;
+                  a sha only counts on a line that names the reference, so a build id is not a reference)
                   and speed (decode and prefill in tok/s) rows in the README -- NUMERIC rows, not rows that say
                   `unmeasured`; loom-skills#1724: `loom-card/3` has no `quality` block, so the README table is
                   where the evidence lives until it does, and a card that admits it has no number has not
@@ -189,6 +190,15 @@ def evidence_text(text):
 
 REFERENCE_PATH = re.compile(r"[\w./-]+\.(?:kld|npy|npz|pt|pth|bin|safetensors|jsonl|log|txt)\b")
 REFERENCE_SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{8,64}\b")
+# A hash counts only where the card is talking about the reference: `vs`, `against`, `compared to`, or the word
+# “reference” itself. Any hex token was enough before, so a llama.cpp build id or a quantised file's sha256
+# satisfied the test and a card whose reference nobody recorded went green (engine#4117).
+REFERENCE_CUE = re.compile(r"\breference\b|\bvs\.?\b|\bversus\b|\bagainst\b|\bcompared (?:with|to)\b", re.I)
+
+# `engine build `7c4f4885`` next to `against the BF16 of Qwen/Qwen3-4B` is the instrument, not the reference —
+# and every Loom card names its engine pin in the same sentence as its quality row, so without this the
+# sentence rule still credits the build (engine#4117).
+REFERENCE_NOT_A_REF = re.compile(r"(?:\bbuild|\bpin|\bengine|\bfork|llama\.cpp)\W*$", re.I)
 
 
 def reference_named(text):
@@ -196,13 +206,29 @@ def reference_named(text):
 
     The word "reference" is not a name: `| Same top-1 | reference-unrecorded |` used to satisfy the reference
     test, i.e. the card scored against a file nobody recorded and the box went green on the admission.
+
+    A hash is only a reference's hash where the card says so on that line: `build `5776842df`` is a llama.cpp
+    build and `Zamba2-7B-Instruct-Q8_0.gguf` sha256 `5f3c...` is a file this repo publishes, and either of them
+    used to name the reference (engine#4117).
     """
     body = evidence_text(text)
     m = REFERENCE_PATH.search(body)
     if m:
         return m.group(0)
-    m = REFERENCE_SHA.search(body)
-    return m.group(0) if m else None
+    for line in body.splitlines():
+        if not REFERENCE_CUE.search(line):
+            continue
+        # A cue and a hash on one line is not enough: our cards are hard-wrapped-free paragraphs, so a whole
+        # paragraph is one line and a `vs` in one sentence would license a build id in the next. Scope to the
+        # sentence, and leave table rows alone (no sentence punctuation to split on).
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            if not REFERENCE_CUE.search(sentence):
+                continue
+            for m in REFERENCE_SHA.finditer(sentence):
+                if REFERENCE_NOT_A_REF.search(sentence[:m.start()]):
+                    continue
+                return m.group(0)
+    return None
 
 
 def readme_evidence(text):
@@ -1215,6 +1241,19 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "the word `reference` alone is not a named reference")
     ok(reference_named("against ref-mini-f32factors-512x16.kld") == "ref-mini-f32factors-512x16.kld",
        "a reference path is a named reference")
+    # a hash has to be the reference's hash, on the line that talks about the reference (engine#4117) --------
+    ok(reference_named("Measured on Strix Halo with the payload's llama.cpp (build `5776842df`, -ngl 99),") is None,
+       "a llama.cpp build id is not a named reference")
+    ok(reference_named("| `Zamba2-7B-Instruct-Q8_0.gguf` | 5f3c1d9e0a2b4801 | 9.2 GiB |") is None,
+       "a published file's sha256 is not a named reference")
+    ok(reference_named("| mean KLD vs the BF16 reference, sha256 `8130331f0af1` |") == "8130331f0af1",
+       "the reference's own sha256, named as the reference, is a named reference")
+    ok(reference_named("it measures 90.5 % same top-1 against the BF16 of Qwen/Qwen3-4B, engine build `7c4f4885`.")
+       is None, "an engine build next to the quality number is not the reference")
+    ok(reference_named("it measures 90.5 % same top-1 against the BF16 of Qwen/Qwen3-4B @ `67d34da5`, build `7c4f4885`.")
+       == "67d34da5", "the source revision is the reference even when the engine pin follows it")
+    ok(reference_named("KLD against the BF16, instrument `llama-perplexity --kl-divergence`, fork 7c4f4885, CPU.") is None,
+       "a converter fork id is not the reference")
     ok(measured_rows("| metric | value |\n|---|---|\n| Mean KLD | 0.020 |\n| prefill | unmeasured |") ==
        {"quality": 1, "decode": 0, "prefill": 0, "admissions": ["prefill | unmeasured"], "admitted": {},
         "admission_rows": [{"line": "prefill | unmeasured", "kind": "prefill", "reason": ""}]},

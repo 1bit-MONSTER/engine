@@ -2995,6 +2995,10 @@ add_test(NAME model_picker COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_picker_tes
 # discipline (part -> sha256 -> rename, and a refusal that leaves neither a file nor a .part) is measured with no
 # model, no GPU and no network.
 add_test(NAME model_get COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_get_test.sh)
+# engine#4058: `1bit models installed` reads <models>/models.json, the record `1bit-model-get` writes (which bucket this
+# machine carries, shipped vs fetched, and the repository/revision the bytes were verified against). No network, no
+# device: a fixture record in a temp dir, a malformed one, and a machine with none.
+add_test(NAME models_installed COMMAND sh ${CMAKE_SOURCE_DIR}/tests/models_installed_test.sh $<TARGET_FILE:onebit>)
 # RESOURCE_LOCK route_ports: tests/model_get_test.sh binds 127.0.0.1:0 for its fixture CDN, and the census
 # (tests/route_port_lock_test.py) requires the lock on every test that does - ctest -j would otherwise hand the
 # same port to another route test between the close and the child's bind (engine#1070, seen on engine#4031).

@@ -336,6 +336,37 @@ def fp8_wide_checkpoint(dirpath):
     _write_min_checkpoint(dirpath, tensors, WIDE_H, WIDE_V)
 
 
+# engine#3857 (found by the accuracy gate's first run on a real OPT checkpoint): an fp16 subnormal
+# is mant * 2^-24 -- exponent field 0, no implicit leading 1 -- and the f32 upcast wrote every one of
+# them at HALF that value, silently: halving a 3.9e-05 LayerNorm bias is not a load failure, it is 64
+# of 197 tensors differing from convert_hf_to_gguf.py by exactly 2x on opt-125m. The mantissas are
+# spread so no single one can be right by accident, 2^-14 (the smallest NORMAL, exponent field 1) is
+# the control that must not move, and one value is negative so a sign bug cannot hide either.
+F16_SUB_MANTISSAS = [1, 2, 3, 7, 255, 511, 512, 513, 1022, 1023]
+
+
+def f16_sub(mant, negative=False):
+    """The fp16 bit pattern of mant * 2^-24: exponent field 0, so the value is subnormal."""
+    return struct.pack("<H", (0x8000 if negative else 0) | mant)
+
+
+def f16_subnormal_checkpoint(dirpath):
+    """A checkpoint built of fp16 subnormals, with the smallest normal and a negative as controls."""
+    bits = [f16_sub(m) for m in F16_SUB_MANTISSAS]
+    want = [float(m) * 2.0 ** -24 for m in F16_SUB_MANTISSAS]
+    bits.append(f16(2.0 ** -14))
+    want.append(2.0 ** -14)
+    bits.append(f16_sub(513, negative=True))
+    want.append(-513.0 * 2.0 ** -24)
+    h = len(bits)
+    rows = 2
+    tensors = [("model.embed_tokens.weight", [rows, h], "F16",
+                b"".join(bits[(r * h + c) % h] for r in range(rows) for c in range(h))),
+               ("model.norm.weight", [h], "F16", b"".join(bits))]
+    _write_min_checkpoint(dirpath, tensors, h, h)
+    return want
+
+
 # engine#3858 slice 2: AWQ and GPTQ store a Linear as a packed int4 `qweight` plus `scales` and
 # `qzeros` instead of a `weight`. The two differ only in the packing axis (AWQ packs eight output
 # channels per int32 at one input index, GPTQ eight input indices at one output channel), so one
@@ -1437,6 +1468,37 @@ def main():
             err = max(abs(g - w) for g, w in finite)
             check(err <= bound, "F8_E5M2 -> Q8_0 is within the f16 scale/127 bound",
                   f"max err {err:.6g} > bound {bound:.6g}")
+
+        # engine#3857: the fp16 subnormal upcast, found by the accuracy gate's first run on a real
+        # checkpoint. Compared EXACTLY -- mant * 2^-24 is exact in f32, 2^-14 is exact, and the
+        # negative is exact -- so a branch that keeps one exponent too few (every value 2x small)
+        # cannot pass on any element, and the 2^-14 control fails if the normal path is disturbed
+        # instead. Both a 1-D tensor (the norm/attention biases that exposed it) and a 2-D one are
+        # checked, because they reach the upcast by different write paths.
+        sdir = os.path.join(tmp, "f16-subnormal")
+        os.makedirs(sdir)
+        swant = f16_subnormal_checkpoint(sdir)
+        sout = os.path.join(tmp, "f16-subnormal.gguf")
+        res = run(binary, [sdir, "--out", sout, "--dtype", "f32"])
+        check(res.returncode == 0, "a subnormal-only fp16 checkpoint converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _sf, st = read(sout)
+            bad = []
+            for gname in ("output_norm.weight", "token_embd.weight"):
+                raw = bytes(memoryview(st[gname].data))
+                for k in range(len(raw) // 4):
+                    got = struct.unpack("<f", raw[k * 4:k * 4 + 4])[0]
+                    want = swant[k % len(swant)]
+                    if got != want:
+                        bad.append((gname, k, got, want))
+            check(not bad, "every fp16 subnormal upcasts exactly to mant * 2^-24", str(bad[:4]))
+            raw = bytes(memoryview(st["output_norm.weight"].data))
+            same(struct.unpack("<f", raw[:4])[0], 2.0 ** -24,
+                 "1 * 2^-24 is the smallest subnormal, 5.96e-08 (not half of it)")
+            same(struct.unpack("<f", raw[40:44])[0], 2.0 ** -14,
+                 "the smallest NORMAL, 2^-14, is unchanged by the subnormal branch")
+            same(struct.unpack("<f", raw[44:48])[0], -513.0 * 2.0 ** -24,
+                 "a negative subnormal keeps its sign and its value")
 
         # engine#3858 slice 6: Quark int8 weight-only. The layout is measured, not guessed: an I8 weight,
         # a 0-dim F16 `weight_scale` (per_tensor) or one per row (per_channel), and a scalar I8

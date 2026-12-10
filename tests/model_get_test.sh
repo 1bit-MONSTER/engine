@@ -121,8 +121,15 @@ models = {
         {"name": "w2.gguf", "path": "w2.gguf", "repo": "up/clashrel", "revision": "r1",
          "sha256": sha(os.path.join(serve, "up/clashrel/resolve/r1/w2.gguf")), "size": 14}]},
 }
+# engine#3868 acceptance 5: the licence the manifest carries, and the registry's own sentence when the terms need
+# accepting before a fetch. `o/good` states a permissive licence with no reason; `o/nc` is the same card whose weights
+# licence is not PERMISSIVE, and its sentence is verbatim what the registry writes (`licence.flag`).
+models["o/good"]["licence"] = {"label": "card mit / weights apache-2.0", "link": "https://x/good",
+                               "accept_reason": None}
+models["o/nc"] = entry("nc")
+models["o/nc"]["licence"] = {"label": "card mit / weights gemma", "link": "https://x/nc",
+                             "accept_reason": "weights licence gemma is not in PERMISSIVE"}
 json.dump({"format": 1, "models": models}, open(os.path.join(work, "models.json"), "w"), indent=1)
-
 # the Hub's own API, for a repository the user names (engine#3868 part 2: the one source nothing of ours signs).
 # python3 -m http.server drops the query string, so a static file stands in for ?recursive=true: what is exercised is
 # the two requests and the digests they name, not the Hub's own paging.
@@ -185,6 +192,7 @@ run() {   # run <models.json> <models dir> <args...>; $sig overrides the signatu
           # $pub and $ver the public key and the verifier (the fixture's own by default)
     json=$1; md=$2; shift 2
     out=$(ONEBIT_MODELS_JSON="$json" ONEBIT_MODELS_SIG="${sig:-$json.sha256.sig}" ONEBIT_MODELS_DIR="$md" \
+        ONEBIT_LICENCE_STORE="${store:-$work/licences.json}" \
         ONEBIT_MODEL_BASE="http://127.0.0.1:$port" ONEBIT_MODELS_VERIFIER="${ver:-$py}" \
         ONEBIT_MODELS_PUB="${pub:-$work/pub.hex}" \
         python3 "$get" "$@" 2>&1)
@@ -739,6 +747,71 @@ check "a set with a shard missing exits 4" "$rc" 4
 has "it says a fragment is not loadable" "$out" "a shard on its own is not something llama.cpp can load"
 has "and names the absent shard" "$out" "w-00002-of-00002.gguf"
 check "and installs nothing" "$(ls "$work/md-shardone" 2> /dev/null | wc -l | tr -d ' ')" 0
+
+echo
+# ── 22. a licence the registry does not put in PERMISSIVE (engine#3868 acceptance 5): the fetch is refused before any
+# transfer, with the registry's own sentence kept VERBATIM, the terms, where they are, and the one command that records
+# the acceptance - and nothing is created for a model nothing was fetched for
+md=$work/md-nc
+rm -f "$work/licences.json"
+run "$work/models.json" "$md" o/nc
+check "an unaccepted licence exits 6" "$rc" 6
+has "and keeps the registry's own reason" "$out" "weights licence gemma is not in PERMISSIVE"
+has "and names the terms" "$out" "card mit / weights gemma"
+has "and where those terms are" "$out" "https://x/nc"
+has "and the command that records the acceptance" "$out" "--accept-licence o/nc"
+has "and says nothing was fetched" "$out" "nothing was fetched"
+[ -e "$md/nc" ] && bad "no bucket is created for it" || ok "no bucket is created for it"
+[ -e "$work/licences.json" ] && bad "refusing a licence writes no store" || ok "refusing a licence writes no store"
+
+# 22b. the refusal is per model: the one whose terms need accepting is refused, and the rest of the same run installs
+md=$work/md-mixed
+run "$work/models.json" "$md" o/nc o/good
+check "a mixed run exits 6" "$rc" 6
+[ -f "$md/good/parameter/renamed.gguf" ] && ok "the model whose licence needs no acceptance is installed" ||
+    bad "the model whose licence needs no acceptance is installed"
+[ -e "$md/nc" ] && bad "and the refused model is not" || ok "and the refused model is not"
+
+# 22c. a licence that needs no acceptance is never asked about, and no store is invented for it
+run "$work/models.json" "$work/md-good3" o/good
+check "a permissive licence fetches without a store" "$rc" 0
+[ -e "$work/licences.json" ] && bad "and no store is created for it" || ok "and no store is created for it"
+
+# ── 23. --accept-licence records it in the ENGINE's store shape (same file name, path order and schema: `accepted.<id>`
+# with `at` and `shown`), and then the same fetch that was refused goes through
+rm -f "$work/licences.json"
+run "$work/models.json" "$md" --accept-licence o/nc
+check "accepting exits 0" "$rc" 0
+has "and says what was accepted, in the registry's words" "$out" "accepted o/nc: weights licence gemma is not in PERMISSIVE"
+python3 - "$work/licences.json" > "$work/schema.txt" 2>&1 << 'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+e = (d.get("accepted") or {}).get("o/nc") or {}
+print("keys", sorted(e))
+print("stamp", bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", e.get("at") or "")))
+print("shown", e.get("shown"))
+PY
+has "the store is the engine's shape, keyed by the id" "$(cat "$work/schema.txt")" "keys ['at', 'shown']"
+has "with the timestamp the engine writes" "$(cat "$work/schema.txt")" "stamp True"
+has "and what the person was shown" "$(cat "$work/schema.txt")" "shown card mit / weights gemma"
+run "$work/models.json" "$work/md-nc2" o/nc
+check "after accepting, the fetch installs" "$rc" 0
+[ -f "$work/md-nc2/nc/parameter/renamed.gguf" ] && ok "and the bytes are where the card links them" ||
+    bad "and the bytes are where the card links them"
+
+# ── 24. accepting a licence that needs no acceptance records nothing and says so: a store entry would be a claim about
+# a choice this machine never asked a person to make
+rm -f "$work/licences.json"
+run "$work/models.json" "$work/md-good3" --accept-licence o/good
+check "accepting a permissive licence exits 0" "$rc" 0
+has "and says no acceptance was needed" "$out" "no acceptance needed"
+[ -e "$work/licences.json" ] && bad "and writes no store" || ok "and writes no store"
+
+# ── 25. an id the manifest does not name is refused, not recorded: an acceptance of terms nobody can read is not one
+run "$work/models.json" "$md" --accept-licence o/nosuch
+check "--accept-licence on an unknown id exits 5" "$rc" 5
+has "and says it is not in this release's manifest" "$out" "not in this release's manifest"
+[ -e "$work/licences.json" ] && bad "and records nothing" || ok "and records nothing"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "model_get_test: PASS"; else echo "model_get_test: $fails FAILED"; fi

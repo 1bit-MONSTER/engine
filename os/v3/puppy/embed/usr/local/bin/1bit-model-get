@@ -44,6 +44,7 @@ signature that does not hold.
 Usage: 1bit-model-get [--allow-unsigned] --list          the ids and names this release can fetch
        1bit-model-get --record                          what this stick carries, as text a shell can join
                                                         on: `<bucket> TAB <where it came from>`, one per model
+       1bit-model-get --accept-licence <id|name>        record that this machine accepted that model's licence
        1bit-model-get [--allow-unsigned] <id|name> [...] fetch each card into $ONEBIT_MODELS_DIR/<name>
        1bit-model-get [--allow-unsigned] <owner>/<repo>[@rev] [--file <path.gguf>]
                                                         a repository the user names, verified against the digest
@@ -56,9 +57,11 @@ Env:   ONEBIT_MODELS_JSON   default /usr/share/1bit/models.json
        ONEBIT_MODELS_DIR    default /data/models   (the data partition; the USB stick's own copy)
        ONEBIT_MODEL_BASE    default https://huggingface.co   (a fixture server for the VM row)
        ONEBIT_MODEL_TOKEN   optional Hugging Face token, for a gated repository
+       ONEBIT_LICENCE_STORE default /data/1bit/accepted-licences.json on a stick (see below)
 Exit: 0 every file verified and installed, 2 a transfer failed (a .part is left to resume), 3 a file did not verify
       (nothing was installed for it), 4 usage, an unsigned/unverifiable manifest, or a bad path,
-      5 a model is not in this release's manifest (and is not a repository id either)
+      5 a model is not in this release's manifest (and is not a repository id either),
+      6 a licence this machine has not accepted (nothing was fetched)
 
 `--record` reads `<models>/models.json` and needs neither the manifest nor the network: it is what the console's model
 picker joins against to say which models this stick already carries and whether they shipped on the image or were
@@ -69,6 +72,14 @@ only when the id is NOT in the manifest, and its files are verified against the 
 commit it resolves to, never against a digest of our own. That is a weaker claim than the release's, and the install
 says so on stdout: it is a model the user asked for, not one the release vouches for. A repository with more than one
 GGUF needs `--file <path>`, because choosing between quants is not this tool's call.
+
+A licence the registry does not put in PERMISSIVE needs accepting before a fetch (engine#3868 acceptance 5): the
+manifest carries the registry's own reason sentence per model, and a fetch is refused with that sentence, the terms and
+the licence link until `--accept-licence` records the acceptance. The record is the engine's own store - the same file
+name and schema `1bit models accept-licence` writes (`{"accepted": {"<id>": {"at", "shown"}}}`) - so a stick and a
+box that both refuse a licence agree about which ones a person accepted. On a stick it defaults to
+`/data/1bit/accepted-licences.json`, because that is the partition a reboot does not wipe: an acceptance kept on the
+read-only rootfs would be forgotten by the first power cut.
 """
 import json
 import os
@@ -76,6 +87,7 @@ import re
 import tempfile
 import subprocess
 import sys
+import time
 import fcntl
 import hashlib
 
@@ -88,6 +100,8 @@ MODELS_DIR = os.environ.get("ONEBIT_MODELS_DIR", "/data/models")
 RECORD = os.path.join(MODELS_DIR, "models.json")
 BASE = os.environ.get("ONEBIT_MODEL_BASE", "https://huggingface.co").rstrip("/")
 TOKEN = os.environ.get("ONEBIT_MODEL_TOKEN", "")
+LICENCE_STORE = os.environ.get("ONEBIT_LICENCE_STORE", "")
+DEFAULT_LICENCE_STORE = "/data/1bit/accepted-licences.json"
 prog = "1bit-model-get"
 HF_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$")
 
@@ -205,6 +219,76 @@ def resolve(models, want):
 
 def url_of(repo, revision, path):
     return f"{BASE}/{repo}/resolve/{revision}/{path}"
+
+
+def licence_store():
+    """Where an accepted licence is recorded. The engine's own file name and schema, on the partition a reboot does not
+    wipe: `/data` is the stick's own, while the rootfs is the image (read-only) and `$HOME` there is not the same after
+    a reflash. A machine without `/data` falls back to the engine's `$HOME` path so both tools read one store."""
+    if LICENCE_STORE:
+        return LICENCE_STORE
+    if os.path.isdir("/data"):
+        return DEFAULT_LICENCE_STORE
+    home = os.environ.get("HOME", "")
+    return os.path.join(home, ".config/1bit/accepted-licences.json") if home else ""
+
+
+def read_licences():
+    """The store as a dict of accepted ids. An absent or unreadable store accepts nothing: a licence nobody can point
+    at is not one this machine accepted."""
+    try:
+        with open(licence_store()) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    accepted = doc.get("accepted") if isinstance(doc, dict) else None
+    return accepted if isinstance(accepted, dict) else {}
+
+
+def licence_accepted(ident):
+    return ident in read_licences()
+
+
+def accept_licence(ident, licence):
+    """Record the acceptance the way the engine does (`{"accepted": {"<id>": {"at", "shown"}}}`), atomically: a
+    half-written store is an acceptance this machine forgot, so it is written beside and renamed over."""
+    path = licence_store()
+    if not path:
+        say("REFUSED there is nowhere to record an acceptance (set ONEBIT_LICENCE_STORE or HOME)")
+        return False
+    doc = {"accepted": dict(read_licences())}
+    doc["accepted"][ident] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                              "shown": licence.get("label") or licence.get("accept_reason") or ""}
+    tmp = path + ".part"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w") as fh:
+            json.dump(doc, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        say(f"REFUSED cannot record the acceptance in {path}: {e}")
+        return False
+    return True
+
+
+def licence_gate(ident, meta):
+    """True when this machine may fetch `meta`. The reason a licence needs accepting is the registry's own sentence out
+    of the manifest, never a verdict of this tool's, and an unaccepted one refuses the fetch instead of asking: nothing
+    on an appliance may accept terms on a person's behalf."""
+    lic = meta.get("licence") or {}
+    why = lic.get("accept_reason")
+    if not why or licence_accepted(ident):
+        return True
+    say(f"REFUSED {ident}: {why}, and this machine has no acceptance for it")
+    if lic.get("label"):
+        say(f"   terms:   {lic['label']}")
+    say(f"   where:   {lic.get('link') or 'the registry records no licence link for it'}")
+    say(f"   accept:  {os.path.basename(sys.argv[0])} --accept-licence {ident}   (recorded in {licence_store()})")
+    say("   nothing was fetched")
+    return False
 
 
 def sha256_of(path):
@@ -633,26 +717,53 @@ def main(argv):
             say("REFUSED --file needs a path inside the repository")
             return 4
         want_file, argv = argv[i + 1], argv[:i] + argv[i + 2:]
-    if not argv or argv[0] in ("-h", "--help"):
+    licences = []
+    while "--accept-licence" in argv:
+        i = argv.index("--accept-licence")
+        if i + 1 >= len(argv):
+            say("REFUSED --accept-licence needs a model id or name")
+            return 4
+        licences.append(argv[i + 1])
+        argv = argv[:i] + argv[i + 2:]
+    if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
-        return 0 if argv else 4
-    if argv[0] == "--record":
+        return 0
+    if not argv and not licences:
+        print(__doc__.strip())
+        return 4
+    if argv and argv[0] == "--record":
         for name, origin, how in record_lines():
             print(f"{name}\t{origin}\t{how}")
         return 0
-    if argv[0] == "--record-staged":
+    if argv and argv[0] == "--record-staged":
         return record_staged()
     models = load(allow_unsigned)
-    if argv[0] == "--list":
+    if argv and argv[0] == "--list":
         for ident in sorted(models):
             print(f"{ident}  {models[ident].get('name')}  {models[ident].get('bytes', 0)} bytes")
         return 0
     rc = 0
+    for want in licences:
+        ident = resolve(models, want)
+        if not ident:
+            rc = rc or 5
+            continue
+        lic = models[ident].get("licence") or {}
+        if not lic.get("accept_reason"):
+            say(f"{ident}: no acceptance needed ({lic.get('label') or 'the registry states no licence'})")
+            continue
+        if accept_licence(ident, lic):
+            say(f"accepted {ident}: {lic['accept_reason']} - recorded in {licence_store()}")
+        else:
+            rc = rc or 4
     for want in argv:
         # a release id first, so nothing the signed manifest names can be redirected to a repository; then a repository
         # the user names, whose digest is the Hub's word rather than the release key's
         if want not in models and HF_ID.match(want):
-            rc = rc or hf_one(want, want_file)
+            # the call first, the status after: `rc = rc or f()` would SKIP f once an earlier model failed, and a plan
+            # is many models - the first refusal must not decide that the rest were never tried
+            got = hf_one(want, want_file)
+            rc = rc or got
             continue
         ident = resolve(models, want)
         if ident and want_file:
@@ -663,7 +774,11 @@ def main(argv):
         if not ident:
             rc = rc or 5
             continue
-        rc = rc or one(ident, models[ident])
+        if not licence_gate(ident, models[ident]):
+            rc = rc or 6
+            continue
+        got = one(ident, models[ident])
+        rc = rc or got
     return rc
 
 

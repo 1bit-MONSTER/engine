@@ -100,6 +100,35 @@ stick carries the models someone chose to put on it.
 
 It is read-only. It never fetches and never repairs; the test proves the fixture server's request count does not move.
 
+## The licence gate: accepting terms before a fetch
+
+The manifest carries, per model, the registry's own licence sentence when the terms are not permissive
+(`licence.accept_reason`, written by `tools/model_picker_tsv.py` from `licence.flag` — 157 of 579 entries carry one, and
+the text is the registry's, never re-derived here). `1bit-model-get` refuses such a model **before any transfer**, exit
+6, with that sentence, the terms, the link, and the one command that records the acceptance:
+
+```
+REFUSED 1bit-MONSTER/gemma-3-4b-it-loom: weights licence gemma is not in PERMISSIVE, and this machine has no acceptance for it
+   terms:   card mit / weights gemma
+   where:   https://huggingface.co/…/README.md
+   accept:  1bit-model-get --accept-licence 1bit-MONSTER/gemma-3-4b-it-loom   (recorded in /data/1bit/accepted-licences.json)
+   nothing was fetched
+```
+
+The record is the engine's, not a second format: `--accept-licence` writes
+`{"accepted": {"<id>": {"at": "<ISO>Z", "shown": "<label>"}}}`, the same file name, path order and schema
+`1bit models accept-licence` writes, atomically (`.part` + rename), so a stick and a box that both refuse a licence
+agree about which ones a person accepted. On a stick it defaults to `/data/1bit/accepted-licences.json`, because
+`/data` is the partition a reboot does not wipe; the read-only rootfs would forget an acceptance at the first power
+cut. A model that needs nothing is never asked about and never gets a store entry, and an id the manifest does not name
+is refused rather than recorded: an acceptance of terms nobody can read is not one. The refusal is per model, so the
+rest of a plan still installs. The console's fetch asks once in the interactive path and records the acceptance with
+that same verb; `--run 4` never accepts anything on a person's behalf — it hands the ids over and lets the tool refuse
+and say why (tested: `model_picker_test` fails if the non-interactive path passes `--accept-licence`).
+
+What this does not do: it shows no per-row "accepted" mark. The row already carries the licence and the gate, and the
+fetch asks before it needs to; a third mark would be a second source for a fact the tool decides.
+
 ## What this does not cover yet
 
 - **The per-stick record is unsigned provenance** (the rest of step 3): `1bit-model-get` now writes

@@ -134,10 +134,13 @@ def coverage(raw):
     # box does not have yet, not a census failure.
     routes, router = {}, {}
     try:
-        registry = json.load(open(ROUTES))
+        with open(ROUTES) as stream:
+            registry = json.load(stream)
         routes = {r["id"]: {"device": r["device"], "state": r["state"]} for r in registry["routes"]}
         router = registry.get("router", {})
     except (OSError, ValueError, KeyError, TypeError):
+        # A tree without the route registry still reports backend coverage; the route rows
+        # are additional facts, not a reason to fail the census.
         pass
     return {
         "definitions": {

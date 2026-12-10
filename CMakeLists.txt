@@ -2679,6 +2679,7 @@ add_executable(q4nx_encode_test tests/q4nx_encode_test.cpp npu/q4nx_encode.cpp)
 target_include_directories(q4nx_encode_test PRIVATE app npu)
 target_link_libraries(q4nx_encode_test PRIVATE onebit_npu)
 add_test(NAME q4nx_encode COMMAND q4nx_encode_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_encode)
+add_dependencies(onebit q4nx_encode_test)  # ci_targets: ctest ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)

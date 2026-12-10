@@ -180,6 +180,7 @@ struct Transcriber::Impl {
     WhisperIds slot;
     int64_t window = 128;
     int64_t vocab = 0;
+    bool english_only = false;
     WhisperText text;
 };
 
@@ -236,6 +237,11 @@ bool Transcriber::open(const AudioModelFiles& files, Transcriber* out, std::stri
             }
         }
     }
+    // engine#3864: an ENGLISH-ONLY model does not take the multilingual prefix. whisper's `.en` family (51864,
+    // one token below the multilingual 51865) is prompted with <|startoftranscript|><|notimestamps|>; feeding it
+    // <|en|><|transcribe|> as well -- which the vocabulary does contain, as base-table leftovers -- decodes to
+    // ") I) I) I) ..." and never reaches a real token. The width is the only family signal the export ships.
+    impl->english_only = impl->vocab == 51864;
     // 80 bins is Whisper's default and every export but large-v3's; the encoder's first Conv declares its own.
     // The encoder input is [1, bins, frames] in the exports this was measured on, but a graph that declares
     // [1, frames, bins] is the same model and the smaller axis is the mel-bin count either way (80 for v1/v2,
@@ -280,12 +286,33 @@ bool Transcriber::run(const std::vector<float>& pcm16k, std::string* text, std::
             *why = "the mel front end refused window " + std::to_string(w);
             return false;
         }
+        // engine#3864: ONEBIT_AUDIO_DUMP=<prefix> writes the mel window and the encoder output, so a transcript
+        // that is wrong can be compared against a reference (onnxruntime's CPU EP on the same pair) instead of
+        // being guessed at. Little-endian f32; the mel is (bins, frames), the encoder output (d0 x d1 x d2).
+        if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP")) {
+            const std::string pre = std::string(dump) + "-w" + std::to_string(w);
+            std::ofstream f(pre + "-mel.bin", std::ios::binary);
+            if (f) f.write(reinterpret_cast<const char*>(mel.data()), std::streamsize(mel.size() * sizeof(float)));
+            std::ofstream d(pre + "-mel.dims");
+            d << i.cfg.bins << " " << i.cfg.frames << "\n";
+        }
         AudioRunResult xa;
         if (!run_audio_graph(i.enc, mel.data(), i.cfg.bins, i.cfg.frames, "", &xa, why)) {
             *why = "encoder at window " + std::to_string(w) + ": " + *why;
             return false;
         }
-        std::vector<int64_t> seq = {i.slot.sot, i.slot.lang_en, i.slot.transcribe, i.slot.no_timestamps};
+        if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP")) {
+            const std::string pre = std::string(dump) + "-w" + std::to_string(w);
+            std::ofstream f(pre + "-xa.bin", std::ios::binary);
+            if (f) f.write(reinterpret_cast<const char*>(xa.data.data()), std::streamsize(xa.data.size() * sizeof(float)));
+            std::ofstream dd(pre + "-xa.dims");
+            for (int64_t dim : xa.dims) dd << dim << " ";
+            dd << "\n";
+        }
+        std::vector<int64_t> seq = i.english_only
+                                      ? std::vector<int64_t>{i.slot.sot, i.slot.no_timestamps}
+                                      : std::vector<int64_t>{i.slot.sot, i.slot.lang_en, i.slot.transcribe,
+                                                             i.slot.no_timestamps};
         DecoderStepCache dcache;
         while (true) {
             if (seq.size() >= size_t(i.window)) break;   // the token window filled before <|endoftext|>

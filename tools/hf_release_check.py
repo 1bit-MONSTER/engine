@@ -46,6 +46,7 @@ This tool reads; it never writes a repo, a card or a file. Every request is a GE
 the report, not in an error. A repo it cannot judge exits 2, not 0: "could not look" is never a pass.
 
     tools/hf_release_check.py 1bit-MONSTER/A 1bit-MONSTER/B [--org 1bit-MONSTER] [--json] [--verbose]
+    tools/hf_release_check.py 1bit-MONSTER/A --card-dir ~/hf-card-drafts   # judge a local draft, prove before upload
     tools/hf_release_check.py --self-test
 
 Exit: 0 every repo passes, 1 a repo fails the gate (named, with the box), 2 cannot tell (no token, no network,
@@ -435,10 +436,12 @@ def base_names(detail):
     return sorted({n.strip() for n in names if n and "/" in n})
 
 
-def walk_chain(hf, repo, org):
-    """[{'repo','licence','family','parent'}] from `repo` outward, and the terminals it reached."""
+def walk_chain(hf, repo, org, bases=None):
+    """[{'repo','licence','family','parent'}] from `repo` outward, and the terminals it reached.
+
+    BASES overrides the repo's own base list, so a draft's front matter is what the chain is walked from."""
     chain, terminals, seen = [], [], set()
-    queue = [(b, repo) for b in base_names(repo_detail(hf, repo))]
+    queue = [(b, repo) for b in (base_names(repo_detail(hf, repo)) if bases is None else bases)]
     while queue and len(chain) < 24:
         name, parent = queue.pop(0)
         if name in seen:
@@ -593,20 +596,88 @@ def mirror_hatch(text, org="1bit-MONSTER"):
     return declared
 
 
-def check(hf, repo, org):
-    """{'repo','boxes':{...},'ok','status'} -- one dict per gate box, each with a verdict and its evidence."""
+def draft_card(card_dir, repo):
+    """(path, text) of a local README for REPO under CARD_DIR, or (None, ""). `<root>/<org>/<name>/` or `<root>/<name>/`."""
+    if not card_dir:
+        return None, ""
+    for d in (os.path.join(card_dir, repo), os.path.join(card_dir, repo.split("/")[-1])):
+        p = os.path.join(d, "README.md")
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8", errors="replace") as f:
+                return p, f.read()
+    return None, ""
+
+
+def draft_files(path):
+    """the file names a draft directory would ship beside its README (a licence file proves box 1 before an upload)"""
+    if not path:
+        return []
+    d = os.path.dirname(path)
+    return sorted(n for n in os.listdir(d) if os.path.isfile(os.path.join(d, n)))
+
+
+def front_matter(text):
+    """the YAML keys a card opens with (`---` ... `---`), for the keys the gate judges: HF's cardData comes from there.
+
+    Hand-parsed on purpose: this tool is stdlib-only, and the alternative -- requiring PyYAML -- would make the
+    draft path silently read no metadata on a host without it, which is the one failure mode worse than a parse error.
+    Reads `key: value`, `key: [a, b]` and block lists; anything it does not understand is left out, never guessed.
+    """
+    m = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*\r?\n", text or "", re.S)
+    if not m:
+        return {}
+    out, key = {}, None
+    for line in m.group(1).splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        item = re.match(r"[ \t]*-[ \t]*(.+?)[ \t]*$", line)
+        if item and key:
+            cur = out.get(key)
+            out[key] = (cur if isinstance(cur, list) else ([] if cur in (None, "") else [cur])) + [_scalar(item.group(1))]
+            continue
+        kv = re.match(r"([A-Za-z_][\w.\-]*)[ \t]*:[ \t]*(.*?)[ \t]*$", line)
+        if kv:
+            key = kv.group(1)
+            out[key] = _scalar(kv.group(2)) if kv.group(2) else []
+        else:
+            key = None     # a value continued over lines, which the gate never reads
+    return {k: v for k, v in out.items() if v not in (None, "", [])}
+
+
+def _scalar(v):
+    """a front-matter value: unquoted, and an inline `[a, b]` list becomes a list"""
+    v = (v or "").strip().strip("'\"")
+    if v.startswith("[") and v.endswith("]"):
+        return [_scalar(x) for x in v[1:-1].split(",") if x.strip()]
+    return v
+
+
+def check(hf, repo, org, card_dir=None):
+    """{'repo','boxes':{...},'ok','status'} -- one dict per gate box, each with a verdict and its evidence.
+
+    CARD_DIR reads the card text from a local draft instead of `/raw/main/README.md`, so a fix can be proven to flip
+    its boxes before it is uploaded; the repo metadata, the file listing and the base chain still come from HF."""
     r = {"repo": repo, "boxes": {}, "notes": [], "revision": None}
     d = repo_detail(hf, repo)
     r["revision"] = d.get("sha")
     card = d.get("cardData") or {}
     sibs = [s["rfilename"] for s in d.get("siblings") or []]
+    r["card"], readme = draft_card(card_dir, repo)
+    if not readme:
+        try:
+            readme = hf.text(repo)
+        except urllib.error.HTTPError:
+            readme = ""
+    if r["card"]:
+        # HF derives cardData from the card's YAML front matter, so a draft's front matter is the metadata a fix
+        # would publish. Overlaying it is what makes a `base_model` or licence-tag fix provable before an upload.
+        overlay = front_matter(readme)
+        if overlay:
+            card = dict(card, **overlay)
+            r["draft_metadata"] = sorted(overlay)
     declared, declared_fam = norm_licence(card)
     r["licence_declared"] = declared
-    try:
-        readme = hf.text(repo)
-    except urllib.error.HTTPError:
-        readme = ""
-    chain, terminals = walk_chain(hf, repo, org)
+    chain, terminals = walk_chain(hf, repo, org, base_names({"cardData": card}) if r["card"] else None)
     r["chain"] = chain
     # the repo-level hatches, read before the boxes: a repo we did not publish, or only re-host, is not a
     # publishing failure -- and neither is a pass, so the status is reported apart from `ok`.
@@ -619,6 +690,9 @@ def check(hf, repo, org):
     loose = [t for t in chain if not t.get("ours") and t.get("family")]
     required = sources[0] if sources else (loose[-1] if loose else None)
     files = licence_files(sibs)
+    drafted = licence_files(draft_files(r["card"]))
+    if drafted and not files:
+        files = ["(draft) " + n for n in drafted]
     box: dict[str, object] = {"required": (required or {}).get("licence"), "family": (required or {}).get("family"),
            "declared": declared, "files": files}
     if not required:
@@ -855,7 +929,8 @@ def report(results, out=sys.stdout):
         status = r.get("status") or ("pass" if r["ok"] else "fail")
         label = {"pass": "PASS  ", "fail": "FAIL  ", "declined": "DECLINED  ", "mirrored": "MIRRORED  ",
                  "cannot-tell": "?     "}[status]
-        print(label + r["repo"] + ("  @ " + rev if rev else ""), file=out)
+        print(label + r["repo"] + ("  @ " + rev if rev else "") + ("  card " + r["card"] if r.get("card") else ""),
+              file=out)
         if r.get("declined"):
             print("      %-10s %-11s %s" % ("declined", "not-a-release", r["declined"]), file=out)
             continue
@@ -1243,6 +1318,76 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     report([good], out=buf)
     ok(tok not in buf.getvalue(), "the printed report does not carry the token")
 
+    # -- `--card-dir`: a local draft is what gets judged, so a fix is proven to flip its boxes before it uploads --
+    # The draft is the only input that changes: the repo metadata, the file listing and the base chain still come
+    # from HF, which is what makes `before -> after` an honest pair rather than a different repo being read.
+    import shutil
+    import tempfile
+    td = tempfile.mkdtemp(prefix="hfcheck-draft-")
+    try:
+        dcd = os.path.join(td, "1bit-MONSTER", "Qwen3.8-27B-NOLIC")
+        os.makedirs(dcd)
+        with open(os.path.join(dcd, "README.md"), "w", encoding="utf-8") as f:
+            f.write(GGUF_README + "\ngate:\n  loom: no-loom-yet: qwen4exp -- no Loom path for this block type -- #3491\n")
+        with open(os.path.join(dcd, "LICENSE"), "w", encoding="utf-8") as f:
+            f.write("Apache License 2.0\n")
+        live_nolic = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER")
+        drafted = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER", card_dir=td)
+        ok(live_nolic["boxes"]["licence"]["verdict"] == "fail" and drafted["boxes"]["licence"]["verdict"] == "pass",
+           "--card-dir: a drafted LICENSE proves box 1 (live %s -> draft %s)" % (
+               live_nolic["boxes"]["licence"]["verdict"], drafted["boxes"]["licence"]["verdict"]))
+        ok(any(f.startswith("(draft)") for f in drafted["boxes"]["licence"]["files"] or []),
+           "--card-dir: the licence evidence is marked as the draft's, not HF's")
+        ok(live_nolic["boxes"]["loom"]["verdict"] == "fail" and drafted["boxes"]["loom"]["verdict"] == "waived",
+           "--card-dir: a drafted hatch proves box 4 (live %s -> draft %s)" % (
+               live_nolic["boxes"]["loom"]["verdict"], drafted["boxes"]["loom"]["verdict"]))
+        ok((drafted.get("card") or "").endswith(os.path.join("Qwen3.8-27B-NOLIC", "README.md")),
+           "--card-dir: the report names the draft it read (%s)" % drafted.get("card"))
+        ok(live_nolic.get("card") is None, "--card-dir: without the flag the live README is read")
+        # a draft in `<root>/<name>/` (no org level) is found too, which is how the drafts are laid out
+        flat = tempfile.mkdtemp(prefix="hfcheck-flat-")
+        try:
+            os.makedirs(os.path.join(flat, "Qwen3.8-27B-NOLIC"))
+            shutil.copy(os.path.join(dcd, "README.md"), os.path.join(flat, "Qwen3.8-27B-NOLIC", "README.md"))
+            ok((check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER", card_dir=flat).get("card") or "")
+               .endswith(os.path.join("Qwen3.8-27B-NOLIC", "README.md")),
+               "--card-dir: a draft under <root>/<name>/ is found as well as <root>/<org>/<name>/")
+            # a repo with no draft keeps the live card: the flag must not fail a repo it has nothing for
+            ok(check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER", card_dir=flat).get("card") is not None,
+               "--card-dir: an unmatched repo falls back to the live README")
+            ok(check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=flat).get("card") is None,
+               "--card-dir: a repo without a draft is still read from HF")
+        finally:
+            shutil.rmtree(flat, ignore_errors=True)
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+    # a `base_model` fix is a front-matter fix: HF reads cardData from the card's YAML, so the draft's `base_model:`
+    # is what the chain has to be walked from -- otherwise the one batch-1 fix that is pure metadata could not be
+    # proven before an upload (the live cardData has no base, so the live chain is empty and box 2 fails).
+    base["1bit-MONSTER/Qwen3.8-27B-NOBASE"] = model("apache-2.0", None, ["README.md", "LICENSE", "M-Q4_K_M.gguf"])
+    nb_live = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOBASE", "1bit-MONSTER")
+    fm = tempfile.mkdtemp(prefix="hfcheck-fm-")
+    try:
+        os.makedirs(os.path.join(fm, "Qwen3.8-27B-NOBASE"))
+        with open(os.path.join(fm, "Qwen3.8-27B-NOBASE", "README.md"), "w", encoding="utf-8") as f:
+            f.write("---\nlicense: apache-2.0\nbase_model: Qwen/Qwen3.8-27B\ntags:\n  - gguf\n---\n" + GGUF_README)
+        nb_draft = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOBASE", "1bit-MONSTER", card_dir=fm)
+        ok(nb_live["boxes"]["base_model"]["verdict"] == "fail" and nb_draft["boxes"]["base_model"]["verdict"] == "pass",
+           "--card-dir: a drafted `base_model:` proves box 2 (live %s -> draft %s)" % (
+               nb_live["boxes"]["base_model"]["verdict"], nb_draft["boxes"]["base_model"]["verdict"]))
+        ok(nb_draft["boxes"]["base_model"].get("source") == "Qwen/Qwen3.8-27B",
+           "--card-dir: the drafted chain terminates at the drafted source")
+        ok(nb_draft.get("draft_metadata") == ["base_model", "license", "tags"],
+           "--card-dir: the overlay names the metadata it took from the draft (%s)" % nb_draft.get("draft_metadata"))
+        ok(front_matter("---\nbase_model:\n  - Qwen/A\n  - Qwen/B\n---\n# x") == {"base_model": ["Qwen/A", "Qwen/B"]},
+           "front_matter reads a block list")
+        ok(front_matter("---\nbase_model: [Qwen/A, 'Qwen/B']\n---\nx") == {"base_model": ["Qwen/A", "Qwen/B"]},
+           "front_matter reads an inline list")
+        ok(front_matter("# no front matter\nbase_model: Qwen/A") == {}, "front_matter is only front matter")
+    finally:
+        shutil.rmtree(fm, ignore_errors=True)
+
     for f in fails:
         print("FAIL:", f)
     print("hf_release_check self-test: %d checks, %d failed" % (len(arms), len(fails)))
@@ -1256,6 +1401,8 @@ def main():
     ap.add_argument("--org", default="1bit-MONSTER", help="our org; a card is looked for here (default 1bit-MONSTER)")
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     ap.add_argument("--verbose", action="store_true", help="print every box, not just the failures")
+    ap.add_argument("--card-dir", help="root of local card drafts: <root>/<repo>/README.md is checked instead of the "
+                                        "live README (metadata and the file listing still come from HF)")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
@@ -1270,7 +1417,7 @@ def main():
     results = []
     try:
         for repo in a.repos:
-            results.append(check(hf, repo, a.org))
+            results.append(check(hf, repo, a.org, a.card_dir))
     except urllib.error.HTTPError as e:
         print("hf_release_check: HF answered HTTP %d for %s -- cannot tell, not a pass" %
               (e.code, e.filename or "a repo"), file=sys.stderr)

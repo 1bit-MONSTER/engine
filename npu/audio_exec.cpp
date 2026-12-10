@@ -577,6 +577,44 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                 // graph segfaults, the case this was added for.
                 if (node_times_flush) std::fputs(line, stdout);
             }
+            // engine#3864: ONEBIT_AUDIO_DUMP_NODES=<dir>[:<max>] writes each node's output (a little int32
+            // header then the payload) beside a one-line index, so a graph that runs but computes the wrong
+            // thing can be diffed against a reference executor's intermediates tensor by tensor. The only way to
+            // find WHICH op is wrong once every op is implemented.
+            if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP_NODES")) {
+                static size_t dumped = 0;
+                std::string dir = dump;
+                size_t max = 64;
+                const size_t colon = dir.rfind(':');
+                if (colon != std::string::npos) {
+                    max = size_t(std::atoi(dir.c_str() + colon + 1));
+                    dir = dir.substr(0, colon);
+                }
+                if (dumped < max) {
+                    const int32_t kind = !res.i64.empty() ? 1 : (!res.b.empty() ? 2 : 0);
+                    char stem[64];
+                    std::snprintf(stem, sizeof stem, "/%05zu", dumped);
+                    std::FILE* f = std::fopen((dir + stem + ".bin").c_str(), "wb");
+                    if (f != nullptr) {
+                        const int32_t nd = int32_t(res.dims.size());
+                        std::fwrite(&nd, sizeof nd, 1, f);
+                        std::fwrite(res.dims.data(), sizeof(int64_t), res.dims.size(), f);
+                        std::fwrite(&kind, sizeof kind, 1, f);
+                        if (kind == 1) std::fwrite(res.i64.data(), 8, res.i64.size(), f);
+                        else if (kind == 2) std::fwrite(res.b.data(), 1, res.b.size(), f);
+                        else std::fwrite(res.data.data(), sizeof(float), res.data.size(), f);
+                        std::fclose(f);
+                    }
+                    std::FILE* idx = std::fopen((dir + "/index.txt").c_str(), "a");
+                    if (idx != nullptr) {
+                        std::string shape;
+                        for (int64_t d : res.dims) shape += (shape.empty() ? "" : "x") + std::to_string(d);
+                        std::fprintf(idx, "%05zu %s %s %s\n", dumped, op.c_str(), name.c_str(), shape.c_str());
+                        std::fclose(idx);
+                    }
+                    ++dumped;
+                }
+            }
             t[name] = std::move(res);
             if (op_times) {
                 auto& e = op_ms[op];

@@ -97,10 +97,32 @@ Two traps, both measured:
 # what every pack of a fleet is, from file lists only (no weights downloaded)
 tools/amd-rai-sweep/sweep_oga_packs.py --pattern 'amd/*_rai_1.9.0_npu' --rows ~/.cache/oga/rows.tsv
 
+# the same, ordered by whether this box can serve the pack at all: servable shapes first, the rest marked
+# `no kernel set on this box` -- one `config.json` per pack (1 KiB), no weights (engine#3860)
+tools/amd-rai-sweep/sweep_oga_packs.py --pattern 'amd/*_rai_1.9.0_npu' \
+    --kernels /opt/1bit-package/1bit/npu/kernels --rows ~/.cache/oga/rows.tsv
+
 # one pack, for real: info + an import into a scratch dir from the whole pack (~/.cache/oga-packs, then deleted)
 tools/amd-rai-sweep/sweep_oga_packs.py --binary build/1bit \
     --run amd/Qwen3-1.7B_rai_1.9.0_npu --rows ~/.cache/oga/rows.tsv
 ```
+
+### Serve-ability is a geometry question, so it comes before the download
+
+A pack imports into a model-generic container; the forward then opens one kernel set per design, and a box ships
+only the shapes it was built for. Ordered by size, the 1.9 sweep of engine#3860 walked the six **smallest** packs
+first and every one of them was a shape the build had no set for — 19 of its 22 refusals were exactly that, each
+one paid for with a multi-GiB download whose importer had already succeeded.
+
+`--kernels <dir>` reads the kernel-set directory names (`<hidden>x<intermediate>x<heads>x<kv_heads>`, a `-<variant>`
+suffix is the same geometry) and each pack's `config.json` alone, fills the `shape` and `kernel` columns, and puts
+the packs whose geometry has a set first — `yes`, then `unknown` (a config it could not read, e.g. a gated repo),
+then `no`. The whole 154-pack 1.9 + 1.8 + 1.7.1 set costs one metadata request and one 1 KiB file per pack:
+measured at 13 s for the 42-pack 1.9 fleet, against ~2-5 GiB per pack for the same answer the slow way.
+
+**It filters, it does not promise.** A `kernel=yes` row still has to be imported before anything is claimed: the
+1.9 `Qwen3-VL-4B-Instruct` pack has a text-tower geometry this box has a set for and no `dd_metastate_*` at all
+(an ONNX VLM bundle, not a pack by the importer's definition), so the row carries `token_fconst=no` beside `yes`.
 
 ## Usage
 

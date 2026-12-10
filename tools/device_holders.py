@@ -316,8 +316,13 @@ def run_window(argv, root="/proc", sysdir="/sys/class/drm", hwmondir="/sys/class
         for pid, e in sorted({**seen, **(render if strict_render else {})}.items()):
             print(f"box-window:   pid {pid} held {', '.join(e['devs'])} in {e['samples']} sample(s): "
                   f"{e['cmd'][:100]}", file=sys.stderr)
+        # "a box-hold ticket" is not enough advice and this arm measured why: box-hold's v7 split
+        # (/etc/box-hold/split, present since 2026-12-03) lets a `gpu` ticket take only the GPU lock, so NPU
+        # lanes run beside it -- four p16384 runs inside `box-hold gpu` all came back holding /dev/accel/accel0
+        # work from other lanes. The scope that buys a quiet box is `both`.
         print("box-window: the wall times above are not machine truth; re-run on a quiet box, inside a "
-              "box-hold ticket, or publish them with this witness attached", file=sys.stderr)
+              "`box-hold both` ticket (a `gpu` ticket leaves NPU lanes running), or publish them with this "
+              "witness attached", file=sys.stderr)
     else:
         what = "no compute holder" if not render else f"{len(render)} render-only holder(s)"
         print(f"box-window: clean — {report['samples']} sample(s) over {report['seconds']} s, {what}{clock}",

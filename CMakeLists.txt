@@ -3296,6 +3296,27 @@ add_dependencies(onebit oga_pack_test)
 # binary, so it runs in CI (where onebit has no NPU lane) and asserts the import/reuse lines and the cache.
 add_test(NAME oga_pack_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/oga_pack_serve_test.sh
          $<TARGET_FILE:onebit> $<TARGET_FILE:oga_pack_test>)
+# engine#3859: `1bit onnx-info` reads an ORT GenAI text-generation package (genai_config.json + the
+# decoder's .onnx, int4/int8 MatMulNBits weights) and prints the repack plan, refusing by name every
+# weight it cannot express. Host-only like npu-pack: it maps a graph and reads a JSON, no kernel.
+# It shares both readers instead of growing its own -- the graph from npu/onnx_graph.h, the GGUF names
+# from app/hf2gguf.cpp -- so the sources are the two files and nothing else.
+target_sources(onebit PRIVATE onnx/genai.cpp)
+target_include_directories(onebit PRIVATE ${CMAKE_SOURCE_DIR}/onnx ${CMAKE_SOURCE_DIR}/app
+                                          ${CMAKE_BINARY_DIR}/generated)
+add_executable(onnx_genai_test tests/onnx_genai_test.cpp onnx/genai.cpp app/hf2gguf.cpp)
+target_include_directories(onnx_genai_test PRIVATE ${CMAKE_SOURCE_DIR}/onnx ${CMAKE_SOURCE_DIR}/app
+                                                   ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(onnx_genai_test PRIVATE onebit_npu onebit_laya nlohmann_json::nlohmann_json)
+target_compile_definitions(onnx_genai_test PRIVATE ONEBIT_NPU_HOST)
+# CI builds `onebit` and nothing else from here, so the row rides along with it (ci_targets_check).
+add_dependencies(onebit onnx_genai_test)
+# The fixture arm always runs (no model, no device). The arm that reads a real package is opt-in through
+# ONEBIT_ONNX_GENAI, so a runner with no model still proves the reader and a lane can point it at one.
+add_test(NAME onnx_genai COMMAND onnx_genai_test)
+if(ONEBIT_ONNX_GENAI)
+    set_tests_properties(onnx_genai PROPERTIES ENVIRONMENT "ONEBIT_ONNX_GENAI=${ONEBIT_ONNX_GENAI}")
+endif()
 endif()  # ONEBIT_NPU_HOST
 
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither

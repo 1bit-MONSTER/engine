@@ -183,12 +183,17 @@ so it also works on its own with any OpenAI client.
 > whole inventory is readable from the safetensors tables, which is what `tools/exl3_inventory.py` prints —
 > header only, by HTTP range request, no payload downloaded. On `doth4580/Qwen3.8-Flash-Next-EXL3-4.05bpw` that is
 > **9 shards, 75,587 quantised linears, 126,947,164,160 weights at 4.057 bpw, every one `mul1`** — a number the
-> repository's own name agrees with, derived here from the header alone. The per-linear check is the format's
+> repository's own name agrees with, derived here from the header alone (its README's "4.05 bpw average,
+> 4-bit experts, 6-bit head" is the same arithmetic: a weights-weighted mix of K=4 and K=6). The bitrate counts
+> **trellis bytes over weights**, which is the format's own K; the f16 side scales are a separate cost and the
+> tool prints both (486,182,912 B here, **4.087 bpw of file** in all) rather than folding them into a number a
+> reader would compare against K. The per-linear check is the format's
 > own arithmetic: a half-integer bitrate on a codebook that has no half steps, two markers at once, a trellis
 > that is not whole 16x16 tiles, or a marker that is not one int32 are each refused with the reason. Its PLE
 > table is a separate `ngram_embedding.safetensors` with its own ring codec (`1 + dim*K/16` int16 words a row,
-> 160-wide rows): on that model it is 39.04 GB at K=6 from the header's own word count, the same 320,001,536-row
-> table the `.hgn` container carries at 8 bits. No converter is wired into `1bit serve` yet — a `.hgn` refusal
+> 160-wide rows): the tool derives the ring from the word count, and on that model prints
+> **320,001,536 rows x 160 at K=6, 61 words a row, 39,040,187,392 B** — arithmetic from the header, and the same
+> 320,001,536-row table the `.hgn` container carries at 8 bits. No converter is wired into `1bit serve` yet — a `.hgn` refusal
 > above and a GGUF are still the routes — and this note is what a converter would be written against. The one
 > piece this engine already implements is the `mul1` codebook, which it decodes for halogen's `ht`:
 > `--codebook-check` reproduces it over all 65,536 trellis states, bit for bit, from the two independent

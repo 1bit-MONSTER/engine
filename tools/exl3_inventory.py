@@ -43,6 +43,11 @@ the Hadamard rotation (128x128, `codebook_scale` 1.24371088) and the codebook ar
 converter's job (`tools/exl3_to_gguf.py`), and `--codebook-check` proves the one of them we already implement
 for halogen's `ht` is the same table EXL3's `mul1` decodes to, over all 65536 states.
 
+Every bitrate this tool prints is **trellis bytes over weights** -- the format's own `K` mixed over the
+model -- and the f16 `suh`/`svh` side scales are reported beside it, not folded in, because K and "bits of file
+per weight" are different questions (the scales add roughly 0.3-0.8 bpw at these group sizes; the summary line
+prints both).
+
 The PLE / hashed n-gram tables are a separate `ngram_embedding.safetensors` next to the shards
 (`doc/convert.md`, `--ngram_bits`), with their own ring codec (`exl3_lib/ngram_codec.py`: `1 + dim*K/16` int16
 words per row, word 0 an fp16 scale, 160-wide rows). This tool reports them as a PLE table and does not read
@@ -61,6 +66,10 @@ import struct
 import sys
 
 HEAD_BYTES = 8                      # u64 little-endian header length, then that many bytes of JSON
+# A safetensors header is a tensor table: even a 75,000-tensor shard's is a few MB. A declared length near the
+# file's own size is not a table, it is a whole file read as one -- so the length is bounded before it is
+# requested or trusted, and the bound is far above any real table (the largest seen is 2.1 MB).
+HEAD_MAX = 1 << 30
 
 # safetensors dtypes and their width in bytes (`safetensors` spec). A name outside this table is refused
 # rather than guessed at: the offset check below multiplies by it.
@@ -83,6 +92,7 @@ TILE_WEIGHTS = TILE * TILE
 PARTS = ("trellis", "suh", "svh", "su", "sv", "mcg", "mul1", "bias")
 
 PLE_FILE = "ngram_embedding"        # `doc/convert.md`, --ngram_bits: a standalone table, not a shard
+PLE_ROW_DIM = 160                   # `ngram_codec.ROW_DIM`: an n-gram row is one 160-wide trellis ring
 
 
 class BadModel(ValueError):
@@ -105,6 +115,9 @@ def parse_header(head, file_bytes):
         raise BadModel("header length is 0")
     if n > file_bytes - HEAD_BYTES:
         raise BadModel(f"header claims {n} bytes but the file has {file_bytes - HEAD_BYTES} after the length")
+    if n > HEAD_MAX:
+        raise BadModel(f"header claims {n} bytes, over the {HEAD_MAX}-byte bound for a tensor table: that is a "
+                       f"whole file read as one header, not a table")
     return n
 
 
@@ -196,13 +209,17 @@ def fetch_range(url, start, nbytes, timeout=60):
 
 
 def read_container_range(url):
-    """A shard's table over HTTP, without its payloads: the same rows, and the chain left unchecked."""
+    """A shard's table over HTTP, by range request: the rows and the chain, no payloads."""
     head, file_bytes = fetch_range(url, 0, HEAD_BYTES)
     if file_bytes is None:
         raise BadModel("the server did not say the whole-file size (Content-Range), so the header cannot be "
                        "checked against it")
     n = parse_header(head, file_bytes)
-    raw, _ = fetch_range(url, HEAD_BYTES, n)
+    raw, again = fetch_range(url, HEAD_BYTES, n)
+    # The two requests must describe the same file. If the size moved between them, the table belongs to one
+    # version and the size to another, and every offset check would be against the wrong extent.
+    if again is not None and again != file_bytes:
+        raise BadModel(f"the file changed between two range requests: {file_bytes} bytes, then {again}")
     header = _header_json(raw)
     rows = parse_entries(header)
     # The chain is checkable without a payload: every offset is in the header and the whole-file size comes from
@@ -305,10 +322,32 @@ def group_facts(key, parts):
         "key": key, "K": int(k) if float(k).is_integer() else k, "half": half, "codebook": codebook,
         "trellis_words": words, "tiles": [t["shape"][0], t["shape"][1]],
         "out_features": rows, "in_features": cols, "weights": weights,
-        "trellis_bytes": t["bytes"], "scales": scales,
+        "trellis_bytes": t["bytes"],
+        "scales_bytes": sum(p["bytes"] for k2, p in parts.items() if k2 in ("suh", "svh", "su", "sv")),
+        "scales": scales,
         "bpw": 8.0 * t["bytes"] / weights if weights else 0.0,
         "has_bias": "bias" in parts,
     }
+
+
+def ple_facts(rows):
+    """The ring rows a PLE table holds, from its own word count.
+
+    A row is `1 + dim*K/16` int16 words (`ngram_codec.words_per_row`), word 0 being the fp16 scale, so the
+    bitrate and the row count are both readable from the shape -- which is what makes the table's size
+    checkable without its payload. `dim` is 160 for an n-gram table; a token-embedding table is 256-wide groups
+    and is reported as such, without guessing a bitrate for it.
+    """
+    rings = []
+    for r in rows:
+        if r["dtype"] != "I16" or len(r["shape"]) != 2:
+            continue
+        n_rows, words = r["shape"]
+        k = None
+        if words > 1 and (words - 1) * 16 % PLE_ROW_DIM == 0:
+            k = (words - 1) * 16 // PLE_ROW_DIM
+        rings.append({"name": r["name"], "rows": n_rows, "words": words, "K": k, "bytes": r["bytes"]})
+    return rings
 
 
 def model_facts(paths):
@@ -322,7 +361,8 @@ def model_facts(paths):
         stem = os.path.basename(path)[:-len(".safetensors")]
         chains.append({"file": os.path.basename(path), **chain, "tensors": len(rows)})
         if stem == PLE_FILE:
-            ple.append({"file": os.path.basename(path), "tensors": rows, "bytes": chain["payload_bytes"]})
+            ple.append({"file": os.path.basename(path), "tensors": rows, "bytes": chain["payload_bytes"],
+                        "rings": ple_facts(rows)})
             continue
         shards.append(os.path.basename(path))
         g, o = classify(rows)
@@ -342,8 +382,11 @@ def model_facts(paths):
         "ple": ple,
         "totals": {
             "linears": len(facts), "weights": weights, "trellis_bytes": quant_bytes,
-            "payload_bytes": sum(c["payload_bytes"] for c in chains),
+            "scales_bytes": sum(f["scales_bytes"] for f in facts),
             "bpw": 8.0 * quant_bytes / weights if weights else 0.0,
+            "bpw_with_scales": 8.0 * (quant_bytes + sum(f["scales_bytes"] for f in facts)) / weights
+                               if weights else 0.0,
+            "payload_bytes": sum(c["payload_bytes"] for c in chains),
             "by_codebook": {cb: sum(1 for f in facts if f["codebook"] == cb)
                             for cb in ("3inst", "mcg", "mul1")},
         },
@@ -478,7 +521,15 @@ def self_test():
     case("the PLE table is kept apart from the shards and does not enter the bitrate",
          lambda: _ple_case(tmp), want=("m1", 1, 4.0))
     case("a range reader gets the same table over HTTP, and refuses a server that ignores Range",
-         lambda: _range_case(tmp), want=((4, "mul1", True), "refused"))
+         lambda: _range_case(tmp), want=((4, "mul1", True), "refused", "refused"))
+    case("a header length over the tensor-table bound is refused",
+         # file_bytes - HEAD_BYTES == n, so the file-size check passes and only the bound can refuse it
+         lambda: parse_header(struct.pack("<Q", HEAD_MAX + 1), HEAD_MAX + 1 + HEAD_BYTES), want_raises=True)
+    case("a PLE table's row count and bitrate come out of its own word count",
+         lambda: _ple_ring_case(tmp), want=(1000, 6))
+    case("the scales are counted beside the trellis bitrate, not inside it",
+         lambda: (lambda t: (round(t["bpw"], 3), t["scales_bytes"], round(t["bpw_with_scales"], 3)))
+         (facts(one_linear(4))["totals"]), want=(4.0, 160, 4.833))
 
     bad, note = codebook_check()
     if bad is None:
@@ -493,7 +544,7 @@ def self_test():
         try:
             os.unlink(p)
         except OSError:
-            pass
+            pass          # a directory already emptied by its own case, or a file another case removed
     print(f"\nexl3_inventory self-test: {len(ok)}/{len(ok)} passed")
     return 0
 
@@ -570,8 +621,23 @@ def _range_case(tmp):
             self.end_headers()
             self.wfile.write(blob)
 
+    class ChangesSize(Honest):
+        """The first request describes one file and the second another: the table would be paired with a size
+        that is not its own, so every offset check after it would be against the wrong extent."""
+
+        def do_GET(self):
+            a, b = self.headers.get("Range", "bytes=0-").split("=")[1].split("-")
+            a, b = int(a), min(int(b), len(blob) - 1)
+            body = blob[a:b + 1]
+            total = len(blob) if a == 0 else len(blob) + 4096
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {a}-{b}/{total}")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
     out = []
-    for handler, want_url_ok in ((Honest, True), (IgnoresRange, False)):
+    for handler, want_url_ok in ((Honest, True), (IgnoresRange, False), (ChangesSize, False)):
         srv = http.server.HTTPServer(("127.0.0.1", 0), handler)
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
@@ -591,6 +657,26 @@ def _range_case(tmp):
             srv.server_close()
             t.join(timeout=5)
     return tuple(out)
+
+
+def _ple_ring_case(tmp):
+    """A PLE table built in the ring codec's shape: 160-wide rows, `1 + 160*K/16` words, K = 6 here.
+
+    It has to carry the file name the format gives it (`ngram_embedding.safetensors`), because that name is what
+    keeps it out of the per-linear pass -- its `trellis` is a 2-D ring table, not a 3-D tile stack.
+    """
+    import tempfile
+    d = tempfile.mkdtemp(prefix="exl3-ring-")
+    tmp.append(d)
+    path = os.path.join(d, PLE_FILE + ".safetensors")
+    with open(path, "wb") as f:
+        f.write(build_safetensors([
+            ("model.layers.1.ple.ple_embedding.ngram_embedding.trellis", "I16", (1000, 61)),
+            ("model.layers.1.ple.ple_embedding.ngram_embedding.head_bias", "F16", (16, PLE_ROW_DIM)),
+        ]))
+    m = model_facts([path])
+    ring = m["ple"][0]["rings"][0]
+    return ring["rows"], ring["K"]
 
 
 def tempfile_named(tmp, blob):
@@ -641,8 +727,15 @@ def main(argv):
         return 0
 
     t = m["totals"]
-    print(f"{path}: EXL3, {len(m['files'])} shard(s), {t['linears']} quantised linears, "
-          f"{t['weights']} weights at {t['bpw']:.3f} bpw")
+    head = f"{path}: EXL3, {len(m['files'])} shard(s), "
+    if t["linears"]:
+        # `bpw` is trellis bytes over weights: the format's own bitrate. The f16 side scales are a real cost per
+        # weight and are counted separately rather than folded in, so the number stays comparable with K.
+        print(head + f"{t['linears']} quantised linears, {t['weights']} weights at {t['bpw']:.3f} bpw "
+                     f"(trellis only; the f16 scales add {t['scales_bytes']} B, {t['bpw_with_scales']:.3f} bpw in "
+                     f"all)")
+    else:
+        print(head + "no quantised linears" + (" (PLE table only)" if m["ple"] else ""))
     for c in m["chains"]:
         if c.get("header_only"):
             print(f"  {c['file']:<44} {c['tensors']:5d} tensors {c['payload_bytes']:14d} B payload (header "
@@ -655,10 +748,17 @@ def main(argv):
     if m["ple"]:
         for p in m["ple"]:
             print(f"  PLE table {p['file']} ({p['bytes']} B, {len(p['tensors'])} tensors): a separate "
-                  f"ngram_embedding file, its ring codec is not read here")
+                  f"ngram_embedding file: its ring rows are read from the word count, the trellis is not "
+                  f"decoded here")
+            for ring in p.get("rings") or []:
+                k = f"K={ring['K']}" if ring["K"] is not None else "not a 160-wide ring"
+                print(f"    {ring['name'][-56:]:<56} {ring['rows']} rows x {PLE_ROW_DIM} at {k} "
+                      f"({ring['words']} words a row, {ring['bytes']} B)")
             for r in p["tensors"][:4]:
+                if r["dtype"] == "I16" and len(r["shape"]) == 2:
+                    continue          # the ring above already says what this tensor is
                 shape = "x".join(str(d) for d in r["shape"])
-                print(f"    {r['name'][:56]:<56} {r['dtype']:>4} {shape}")
+                print(f"    {r['name'][-56:]:<56} {r['dtype']:>4} {shape}")
     if m["linears"]:
         print(f"\n  {'linear':<52} {'K':>5} {'codebook':>9} {'out':>6} {'in':>6} {'bpw':>6}")
         for f in m["linears"]:

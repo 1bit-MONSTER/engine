@@ -46,6 +46,7 @@ int onebit_ort_run_main(int argc, char** argv);
 #include "image_pack.h"   // 1bit image-info: what an image pack carries and what to fetch (engine#3864)
 #include "image_gen.h"    // 1bit image: one image from readable diffusers weights, in-process (engine#3864)
 #include "image_serve.h"  // 1bit serve -m <image dir>: /v1/images/generations in-process (engine#3864)
+#include "llama_inproc.h"  // 1bit llama-serve: the OpenAI surface from in-process llama.cpp (engine#3848)
 #include "llama_probe.h"  // 1bit llama-probe: the linked llama.cpp fork (engine#3848)
 #include "q4nx_cache.h"
 #include "genai.h"        // 1bit onnx-info: an ORT GenAI package's repack plan (engine#3859)
@@ -123,6 +124,7 @@ void usage(FILE* out) {
 #endif
 #ifdef ONEBIT_LLAMA_INPROC
                  "  llama-probe [model.gguf]    the linked llama.cpp: ggml device roster, then load a GGUF\n"
+                 "  llama-serve --model M.gguf  OpenAI surface served from llama.cpp in this process\n"
                  "                              in THIS process (engine#3848)\n"
 #endif
 #ifdef ONEBIT_ORT
@@ -535,6 +537,9 @@ int main(int argc, char** argv) {
 #ifdef ONEBIT_LLAMA_INPROC
     if (cmd == "llama-probe") {
         return onebit_llama_probe_main(argc - 2, argv + 2);
+    }
+    if (cmd == "llama-serve") {
+        return onebit_llama_serve_main(argc - 2, argv + 2);
     }
 #endif
 #ifdef ONEBIT_ORT

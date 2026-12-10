@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -37,6 +38,13 @@
 #include <nlohmann/json.hpp>
 
 #include "safetensors.h"  // laya::Safetensors (onebit_laya)
+
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace onebit::hf2gguf {
 namespace {
@@ -636,6 +644,47 @@ uint64_t space_available(const std::string& out) {
     return static_cast<uint64_t>(si.available);
 }
 
+// engine#3857: a second conversion to the same --out must not write the first one's temp file, so the name
+// carries the process id.
+long current_pid() {
+#if defined(_WIN32)
+    return static_cast<long>(_getpid());
+#else
+    return static_cast<long>(::getpid());
+#endif
+}
+
+// engine#3857: .tmp+rename protects against a process dying; only fsync protects against the page cache, where
+// the rename can reach the disk before the data and the reader then finds a short file under the final name.
+void sync_file(const std::string& path) {
+#if defined(_WIN32)
+    (void)path;
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) throw std::runtime_error("cannot reopen " + path + " to sync it: " + std::strerror(errno));
+    if (::fsync(fd) != 0) {
+        const int err = errno;
+        ::close(fd);
+        throw std::runtime_error("cannot sync " + path + ": " + std::strerror(err));
+    }
+    ::close(fd);
+#endif
+}
+
+// The rename itself needs the directory synced, or the name can be lost on a crash after the data is safe.
+void sync_parent(const std::string& path) {
+#if defined(_WIN32)
+    (void)path;
+#else
+    fs::path dir = fs::path(path).parent_path();
+    if (dir.empty()) dir = ".";
+    const int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return;  // best effort: the file itself is already durable
+    ::fsync(fd);
+    ::close(fd);
+#endif
+}
+
 std::vector<std::string> safetensors_files(const fs::path& dir) {
     std::vector<std::string> files;
     for (const auto& e : fs::directory_iterator(dir)) {
@@ -651,16 +700,22 @@ std::vector<std::string> safetensors_files(const fs::path& dir) {
 // engine#3857: a conversion keeps the checkpoint and writes a second copy, so it can fill a disk and leave a
 // truncated GGUF that still parses. Both numbers are computed before any file is created, and the refusal
 // names them; pure arithmetic so the two call sites (auto, preflight) and the test agree.
-std::string space_refusal(uint64_t need, uint64_t have) {
+std::string space_refusal(uint64_t need, uint64_t have, const std::string& quant) {
     if (need <= have) return "";
+    // Advice that names the plan the operator is already on would be telling them to do what they just did
+    // (auto picks q8_0 and the preflight still refuses): the q8_0 branch points at the smaller plans instead.
+    const std::string advice =
+        quant == "q8_0" ? "this is already the q8_0 plan: q4_1 or mxfp4 write about half of it"
+                        : "an exact copy is one checkpoint, --quant q8_0 about half of one";
     return "it writes " + std::to_string(need) + " bytes and the directory has " + std::to_string(have) +
-           " free (an exact copy is one checkpoint, --quant q8_0 about half of one)";
+           " free (" + advice + ")";
 }
 
-std::string quant_auto(uint64_t checkpoint_bytes, uint64_t available) {
-    // 5 % over the exact copy: header, per-tensor alignment and the tokenizer table.
-    const uint64_t exact = checkpoint_bytes + checkpoint_bytes / 20;
-    return available >= exact ? "none" : "q8_0";
+std::string quant_auto(uint64_t exact_bytes, uint64_t available) {
+    // exact_bytes is what `--quant none` writes at the requested --dtype, not the checkpoint's file size:
+    // --dtype f32 doubles it and a packed int4 checkpoint expands, so the caller scales it. 5 % covers the
+    // header, per-tensor alignment and the tokenizer table.
+    return available >= exact_bytes + exact_bytes / 20 ? "none" : "q8_0";
 }
 
 std::string known_architectures() {
@@ -795,7 +850,9 @@ Result convert(const Options& opts) {
         auto st = std::make_unique<laya::Safetensors>();
         const std::string path = file;
         std::error_code size_ec;
-        checkpoint_bytes += fs::file_size(path, size_ec);
+        const std::uintmax_t bytes = fs::file_size(path, size_ec);
+        if (size_ec) throw std::runtime_error("cannot measure " + path + ": " + size_ec.message());
+        checkpoint_bytes += bytes;
         if (!st->open(path)) throw std::runtime_error("cannot read " + path + ": " + st->error());
         for (const auto& name : st->names()) {
             tensors[name] = TensorRef{st->raw(name), tensors.count(name) ? tensors[name].dtype : std::string()};
@@ -810,7 +867,12 @@ Result convert(const Options& opts) {
     const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
     const std::string dtype = opts.dtype.empty() ? "bf16" : opts.dtype;
     std::string quant = opts.quant.empty() ? "none" : opts.quant;
-    if (quant == "auto") quant = quant_auto(checkpoint_bytes, space_available(opts.out));
+    if (quant == "auto") {
+        // The exact plan's size at the requested dtype: --dtype f32 doubles the checkpoint's bytes, and a packed
+        // int4 checkpoint expands further, so this is a floor and the preflight below still has the last word.
+        const uint64_t exact_bytes = checkpoint_bytes * (dtype == "f32" ? 2u : 1u);
+        quant = quant_auto(exact_bytes, space_available(opts.out));
+    }
     if (quant != "none" && quant != "q8_0" && quant != "q4_1" && quant != "mxfp4")
         throw std::runtime_error("--quant " + quant + " is not written yet (none, auto, q8_0, q4_1 and mxfp4 are; "
                                 "engine#3858)");
@@ -1264,11 +1326,13 @@ Result convert(const Options& opts) {
     // engine#3857: refuse before creating anything when the directory cannot hold the result. 96 bytes is the
     // per-tensor table entry (name, dims, type, offset) and 64 KiB covers magic, counts and slack.
     const uint64_t header_bytes = kvs.str().size() + planned.size() * 96 + 65536;
-    if (const std::string why = space_refusal(cursor + header_bytes, space_available(opts.out)); !why.empty())
+    if (const std::string why = space_refusal(cursor + header_bytes, space_available(opts.out), quant);
+        !why.empty())
         throw std::runtime_error("cannot write " + opts.out + ": " + why);
 
-    // Written under a name nothing loads, and renamed only once the whole file is on disk: a conversion that
-    // dies half way must not leave a plausible-looking GGUF behind.
+    // Written under a name nothing loads, and renamed only once the whole file is on disk: that name is what
+    // protects the user from a half-written file. The destructor only adds that a thrown exception does not
+    // leave the temp file behind; a signal does leave it, which is harmless because nothing loads that name.
     struct TmpFile {
         std::string path, final_path;
         bool keep = false;
@@ -1277,7 +1341,7 @@ Result convert(const Options& opts) {
             std::error_code ec;
             fs::remove(path, ec);
         }
-    } tmp{opts.out + ".tmp", opts.out};
+    } tmp{opts.out + ".tmp." + std::to_string(current_pid()), opts.out};
 
     std::ofstream out(tmp.path, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + tmp.path);
@@ -1560,8 +1624,10 @@ Result convert(const Options& opts) {
     }
     out.close();
     if (!out) throw std::runtime_error("short write to " + tmp.path + ": the disk may have filled");
+    sync_file(tmp.path);
     fs::rename(tmp.path, tmp.final_path);
     tmp.keep = true;
+    sync_parent(tmp.final_path);
     return result;
 }
 

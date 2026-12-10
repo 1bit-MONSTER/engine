@@ -93,18 +93,25 @@ int main() {
 
     // engine#3857: a conversion writes a second copy, so it must refuse before creating a file and must be
     // able to say both numbers; `--quant auto` chooses between the exact copy and Q8_0 with those numbers.
-    check(onebit::hf2gguf::space_refusal(100, 100).empty(), "a conversion that exactly fits is allowed");
-    check(!onebit::hf2gguf::space_refusal(101, 100).empty(), "one byte short is refused");
+    check(onebit::hf2gguf::space_refusal(100, 100, "none").empty(), "a conversion that exactly fits is allowed");
+    check(!onebit::hf2gguf::space_refusal(101, 100, "none").empty(), "one byte short is refused");
     {
-        const std::string why = onebit::hf2gguf::space_refusal(8ull << 30, 1ull << 30);
+        const std::string why = onebit::hf2gguf::space_refusal(8ull << 30, 1ull << 30, "none");
         check(why.find("8589934592") != std::string::npos && why.find("1073741824") != std::string::npos,
               "the refusal names the need and the free space", why);
+        // auto picks q8_0 and the preflight can still refuse: the advice must not name the plan already chosen
+        check(why.find("--quant q8_0 about half") != std::string::npos, "the exact-plan refusal points at q8_0", why);
+        const std::string why_q8 = onebit::hf2gguf::space_refusal(8ull << 30, 1ull << 30, "q8_0");
+        check(why_q8.find("already the q8_0 plan") != std::string::npos && why_q8.find("q4_1") != std::string::npos,
+              "the q8_0 refusal points at the smaller plans, not at itself", why_q8);
     }
+    // exact_bytes is the size --quant none writes at the requested dtype (the caller doubles it for f32)
     same(onebit::hf2gguf::quant_auto(1000, 2000), "none", "auto keeps the exact dtype when there is room");
     same(onebit::hf2gguf::quant_auto(1000, 1000), "q8_0", "auto falls back to q8_0 when the exact copy does not fit");
     same(onebit::hf2gguf::quant_auto(1000, 1050), "none", "auto accepts exactly its 5 % margin");
     same(onebit::hf2gguf::quant_auto(1000, 1049), "q8_0", "auto refuses one byte inside the margin");
     same(onebit::hf2gguf::quant_auto(65ull << 30, 70ull << 30), "none", "auto accepts a real checkpoint with room");
+    same(onebit::hf2gguf::quant_auto(2000, 1050), "q8_0", "an f32 plan that doubles the checkpoint is sized as f32");
 
     // the help text names what is actually convertible
     const std::string known = onebit::hf2gguf::known_architectures();

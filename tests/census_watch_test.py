@@ -1466,8 +1466,11 @@ check("…and a pin-behind class with no arch-drift-ack entry still alerts", rc 
 
 # a pin-behind class whose model_type arch-drift-ack.json records as needs-pin-bump is reported, not alerted
 _ack = cw.pin_bump_acks()
-check("arch-drift-ack.json's needs-pin-bump entries are read (ergo is one)", "ergo" in _ack)
-ergo = [typed("yujiepan/ergo-mxfp4-tiny-random", "ErgoForCausalLM", "ergo"), typed("x/ergo-2", "ErgoForCausalLM", "ergo")]
+# `ergo` was this example until the 2026-12-09 pin bump mapped it, and the ledger has to shrink when a family
+# arrives, so the example is now the one backport still behind: clef-omni.
+check("arch-drift-ack.json's needs-pin-bump entries are read (clef-omni is one)", "clef-omni" in _ack)
+clef = [typed("acme/clef-omni-tiny-random", "ClefOmniForConditionalGeneration", "clef-omni"),
+        typed("x/clef-omni-2", "ClefOmniForConditionalGeneration", "clef-omni")]
 
 
 def text_with_verdict(models, verdict):
@@ -1479,14 +1482,14 @@ def text_with_verdict(models, verdict):
     return rc, buf.getvalue()
 
 
-rc, text = text_with_verdict(ergo, "pin-behind")
+rc, text = text_with_verdict(clef, "pin-behind")
 check("an acknowledged pin-behind class is reported (PIN-BEHIND), exit 0",
-      rc == 0 and "PIN-BEHIND ErgoForCausalLM" in text and "!! UNCOVERED" not in text)
-rc, text = text_with_verdict(ergo, "unknown")
-check("…but an unknown upstream verdict still alerts", rc == 1 and "!! UNCOVERED ErgoForCausalLM" in text)
-rc, text = text_with_verdict(ergo, "upstream")
+      rc == 0 and "PIN-BEHIND ClefOmniForConditionalGeneration" in text and "!! UNCOVERED" not in text)
+rc, text = text_with_verdict(clef, "unknown")
+check("…but an unknown upstream verdict still alerts", rc == 1 and "!! UNCOVERED ClefOmniForConditionalGeneration" in text)
+rc, text = text_with_verdict(clef, "upstream")
 check("…and so does a class upstream does not convert", rc == 1)
-rc, text = text_with_verdict(ergo[:1] + [typed("x/odd", "ErgoForCausalLM", "ergo_v2")], "pin-behind")
+rc, text = text_with_verdict(clef[:1] + [typed("x/odd", "ClefOmniForConditionalGeneration", "clef-omni-v2")], "pin-behind")
 check("…and so does a class whose models disagree on model_type", rc == 1)
 
 print("\nall checks passed")

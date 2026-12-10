@@ -41,6 +41,7 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 API = "https://huggingface.co/api/models?pipeline_tag=text-generation&config=true&limit=1000"
 REG = os.path.join(ROOT, "registry")
+ROUTES = os.path.join(ROOT, "config", "routes.json")
 _NEXT = re.compile(r'<([^>]+)>;\s*rel="next"')
 
 
@@ -128,6 +129,16 @@ def coverage(raw):
     declined = sum(n for hf, n in raw["counts"].items() if hf in declined_archs)
     unmapped = [(hf, n) for hf, n in unmapped if hf not in declined_archs]
     pct = lambda x: round(100.0 * x / with_arch, 2) if with_arch else 0.0
+    # engine#3888 step 5: the whole-box route registry is data, so the census reports each
+    # route's device and state beside the backend coverage. A missing registry is data this
+    # box does not have yet, not a census failure.
+    routes, router = {}, {}
+    try:
+        registry = json.load(open(ROUTES))
+        routes = {r["id"]: {"device": r["device"], "state": r["state"]} for r in registry["routes"]}
+        router = registry.get("router", {})
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     return {
         "definitions": {
             "mapped": "the pinned backend's code accepts this HF architecture class (registry/architectures.json "
@@ -142,6 +153,9 @@ def coverage(raw):
                         "`with_architecture`",
             "with_architecture": "models whose HF card names an architecture this census can look up; models with no "
                                  "architecture are excluded from every percentage above",
+            "routes": "the whole-box route registry (config/routes.json, engine#3888 step 5): one entry per route with "
+                      "its device and state. `state` is default/routed/shipped/operator/measured/blocked, not a model "
+                      "count; the model counts above stay per backend",
         },
         "declined_models": declined, "declined_architectures": len(declined_archs),
         "models": raw["total"], "with_architecture": with_arch,
@@ -150,6 +164,8 @@ def coverage(raw):
         "checked_models": checked, "checked_pct": pct(checked),
         "per_backend": {b: v | {"mapped_pct": pct(v["mapped"]), "checked_pct": pct(v["checked"])}
                         for b, v in per_backend.items()},
+        "routes": routes,
+        "router": router,
         "top_unmapped": [{"architecture": h, "models": n} for h, n in unmapped[:25]],
     }
 
@@ -171,6 +187,10 @@ def main():
         print("\n| backend | mapped | checked |\n|---|---|---|")
         for b, v in c["per_backend"].items():
             print(f"| {b} | {v['mapped_pct']}% | {v['checked_pct']}% |")
+        if c.get("routes"):
+            print("\n| route | device | state |\n|---|---|---|")
+            for rid, v in c["routes"].items():
+                print(f"| `{rid}` | {v['device']} | {v['state']} |")
         print("\nUnmapped architectures with the most models:\n")
         for u in c["top_unmapped"][:10]:
             print(f"- `{u['architecture']}`: {u['models']}")

@@ -690,5 +690,7 @@ The other measured routes are not `1bit serve` choices yet:
   Parked last (engine#3888 step 4).
 
 The census reports coverage per backend, `registry/census.json` `per_backend.hrx` and `.npu`; the Loom GPU
-card coverage is `tools/ci/loom_coverage_check.py`. The NPU Loom route has one measured model and no census
-count until the router has a model input for it.
+card coverage is `tools/ci/loom_coverage_check.py`. The machine-readable form of this table is
+`config/routes.json`; `tools/census.py --report` copies each entry's device and state into
+`registry/census.json` `routes`, so the census PR lists the routes beside the backend coverage. The NPU Loom
+route has one measured model and no census count until the router has a model input for it.

@@ -136,12 +136,20 @@ def coverage(raw):
     try:
         with open(ROUTES) as stream:
             registry = json.load(stream)
+    except FileNotFoundError:
+        # A tree without the route registry still reports backend coverage; the route rows
+        # are additional facts. A registry that exists but is malformed is not missing, and
+        # fails below rather than silently disappearing from the report.
+        registry = None
+    if registry is not None:
+        states = {"default", "routed", "shipped", "operator", "measured", "blocked"}
+        for r in registry["routes"]:
+            if r.get("device") not in {"gpu", "npu"}:
+                raise ValueError(f"config/routes.json: {r.get('id')}: device must be gpu or npu")
+            if r.get("state") not in states:
+                raise ValueError(f"config/routes.json: {r.get('id')}: unknown state {r.get('state')!r}")
         routes = {r["id"]: {"device": r["device"], "state": r["state"]} for r in registry["routes"]}
         router = registry.get("router", {})
-    except (OSError, ValueError, KeyError, TypeError):
-        # A tree without the route registry still reports backend coverage; the route rows
-        # are additional facts, not a reason to fail the census.
-        pass
     return {
         "definitions": {
             "mapped": "the pinned backend's code accepts this HF architecture class (registry/architectures.json "

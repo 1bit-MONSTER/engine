@@ -391,11 +391,16 @@ uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t o
     // symmetric int4 checkpoint is z = 8, not 7.
     if (family == "ct") {
         // compressed-tensors adds 2^(bits-1) to every code before packing (helpers.py:
-        // `value = value.to(torch.int32) + offset`), so a code of 8 is zero and a symmetric export
-        // ships no zero-point tensor at all -- that implicit 8 is the whole zero point this decodes.
-        // Asymmetric exports (`weight_zero_point`, packed along its own dim 0) are refused at plan
-        // time rather than read with a convention this build has not verified against a real file.
-        return 8;
+        // `offset = 1 << (num_bits - 1); value = value.to(torch.int32) + offset`), so a code of 8 is zero
+        // and a SYMMETRIC export ships no zero-point tensor at all -- that implicit 8 is its whole zero
+        // point. An ASYMMETRIC export packs `weight_zero_point` through the same helper (base.py:
+        // `pack_to_int32(zero_point, num_bits, packed_dim=0)`), so its nibbles carry the same +8 and the
+        // two offsets cancel: x = (code - zp_nibble) * s, with no further correction. The stored shape is
+        // [ceil(out/8), groups] -- the packer transposes for packed_dim=0 and transposes back -- so the
+        // word is (j >> 3) * groups + g and the nibble is j & 7.
+        if (qz == nullptr) return 8;
+        const uint64_t zg = static_cast<uint64_t>(qz->shape[1]);
+        return (i32_at(qz, (j >> 3) * zg + group_row) >> (4 * (j & 7))) & 0x0fu;
     }
     const uint64_t slot = j & 7;
     const uint32_t nibble = family == "awq" ? static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1))
@@ -1535,12 +1540,19 @@ Result convert(const Options& opts) {
                                      " inputs per group; refusing rather than trusting either");
         if (q.qzeros != nullptr) {
             if (ct) {
-                // Asymmetric packed int4: `weight_zero_point` is itself packed (packed_dim=0, along its
-                // own first dim), and a zero point of 8 added to the packer's own +8 offset is a
-                // convention this build has not verified against a real file. Refuse by name.
-                throw std::runtime_error(wname + ": this is an ASYMMETRIC compressed-tensors int4 weight "
-                                         "(weight_zero_point present); this build decodes the symmetric "
-                                         "pack-quantized layout only (engine#3858 slice 3)");
+                // engine#3858 slice 10: asymmetric pack-quantized. Measured on
+                // cyankiwi/gemma-4-31B-it-AWQ-4bit -- weight [out, in/8], scale [out, groups],
+                // weight_zero_point [ceil(out/8), groups] -- and confirmed against the writer:
+                // base.py packs the zero point with the same `pack_to_int32`, so both carry the +8
+                // offset and the decode is (code - zp) * s. Same orientation as the weight's rows:
+                // word (j >> 3) * groups + g, nibble j & 7.
+                if (static_cast<uint64_t>(q.qzeros->shape[0]) != (out_n + 7) / 8 ||
+                    static_cast<uint64_t>(q.qzeros->shape[1]) != groups)
+                    throw std::runtime_error(wname + ": weight_zero_point is " +
+                                             std::to_string(q.qzeros->shape[0]) + " x " +
+                                             std::to_string(q.qzeros->shape[1]) + " but the packed weight and "
+                                             "its scales imply " + std::to_string((out_n + 7) / 8) + " x " +
+                                             std::to_string(groups) + " (ceil(out/8) x groups)");
             } else if (static_cast<uint64_t>(q.qzeros->shape[0]) != groups ||
                        static_cast<uint64_t>(q.qzeros->shape[1]) != out_n / 8) {
                 throw std::runtime_error(wname + ": qzeros is not " + std::to_string(groups) + " x " +

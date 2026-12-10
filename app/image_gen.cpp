@@ -91,6 +91,7 @@ bool generate_image(const GenOptions& opts, std::vector<GenImage>* images, GenTi
     const auto t0 = std::chrono::steady_clock::now();
     if (ctx_opt == nullptr || !set_str(ctx_opt, "model_path", opts.model, why) ||
         (!opts.text_encoder.empty() && !set_str(ctx_opt, "clip_l_path", opts.text_encoder, why)) ||
+        (!opts.backend.empty() && !set_str(ctx_opt, "backend", opts.backend, why)) ||
         !set_int(ctx_opt, "n_threads", opts.threads > 0 ? opts.threads : int(std::thread::hardware_concurrency()), why)) {
         if (why->empty()) *why = sd_get_last_error();
         sd_opt_free(ctx_opt);
@@ -227,6 +228,7 @@ void usage(FILE* out) {
                  "      --size <WxH>     default: 512x512 (SDXL/Playground/SD3 want 1024x1024)\n"
                  "      --method <m>     sample method (default: euler_a)\n"
                  "      --scheduler <s>  the model's scheduler override\n"
+                 "      --backend <b>    context.backend (e.g. cpu, ROCm0); empty uses the build's auto choice\n"
                  "      --threads <n>    CPU threads (default: hardware concurrency)\n"
                  "  -h, --help           this text\n"
                  "\n"
@@ -285,6 +287,8 @@ int run_image(int argc, char** argv) {
             opts.method = next("--method");
         } else if (a == "--scheduler") {
             opts.scheduler = next("--scheduler");
+        } else if (a == "--backend") {
+            opts.backend = next("--backend");
         } else if (a == "--threads") {
             if (!parse_int(next("--threads"), &opts.threads)) {
                 std::fprintf(stderr, "1bit image: --threads needs a non-negative integer\n");
@@ -380,7 +384,13 @@ int run_image(int argc, char** argv) {
     f.close();
     std::printf("1bit image: %s %dx%d, %d step%s, seed %d -> %s (%zu B)\n", opts.model.c_str(), images[0].width,
                 images[0].height, opts.steps, opts.steps == 1 ? "" : "s", opts.seed, out.c_str(), images[0].png.size());
-    std::printf("1bit image: open %.1f ms, generate %.1f ms (in-process, no device)\n", timing.open_ms, timing.generate_ms);
+#ifdef ONEBIT_SD_HIP
+    const char* lane = "HIP";
+#else
+    const char* lane = "CPU";
+#endif
+    std::printf("1bit image: open %.1f ms, generate %.1f ms (in-process, %s%s%s)\n", timing.open_ms, timing.generate_ms,
+                lane, opts.backend.empty() ? "" : ", backend ", opts.backend.c_str());
     return 0;
 }
 

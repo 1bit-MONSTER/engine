@@ -40,6 +40,7 @@ struct GenOptions {
     double cfg = 1.0;                  // SD-Turbo wants 1.0; SD1.5/SDXL usually 7.0-7.5
     std::string method = "euler_a";    // sample.method
     std::string scheduler;             // sample.scheduler, empty = the model's own
+    std::string backend;               // context.backend, empty = the build's auto choice (ROCm0 in a HIP build)
     int threads = 0;                   // 0 = hardware concurrency
     int n = 1;                         // one image per call for now; the route starts here too
 };

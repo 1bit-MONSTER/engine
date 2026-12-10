@@ -74,7 +74,7 @@ by `-DONEBIT_SD=ON` (the default when `third_party/stable-diffusion.cpp` is chec
 ```console
 $ 1bit image stabilityai/sd-turbo -p "a lovely cat" --steps 1 --cfg 1.0 --seed 42 -o cat.png
 1bit image: stabilityai/sd-turbo 512x512, 1 step, seed 42 -> cat.png (635010 B)
-1bit image: open 0.2 ms, generate 29970.0 ms (in-process, no device)
+1bit image: ctx create 0.2 ms, generate 29970.0 ms (in-process, CPU)
 ```
 
 `<model>` is a full upstream diffusers directory (`unet/`, `vae_decoder/`, `text_encoder/`) or one
@@ -93,9 +93,9 @@ $ 1bit image sd-turbo-upstream --pack sd-turbo-amdnpu -p "a lovely cat" \
 ```
 
 If the pack's text encoder is ONNX-only, `--pack` refuses by name rather than silently using the
-upstream text encoder. `--size`, `--steps`,
-`--seed`, `--cfg`, `--method`, `--scheduler` and `--threads` are passed through; the same seed produces
-byte-identical pixels.
+upstream text encoder. `--size` (64..4096; use multiples of 8 so the latent grid is not rounded), `--steps`, `--seed`,
+`--cfg` (finite, in (0, 100]), `--method`, `--scheduler`, `--backend` and `--threads` are passed
+through; the same seed produces byte-identical pixels.
 
 Without the submodule the command is still there and says `this build has no image lane
 (ONEBIT_SD=OFF)`, so a tree that never initialised it builds and tests exactly as before.

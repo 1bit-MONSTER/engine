@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -204,10 +205,20 @@ bool parse_int(const std::string& s, int* out) {
     return true;
 }
 
+bool parse_float(const std::string& s, double* out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    const double v = std::strtod(s.c_str(), &end);
+    if (end == nullptr || *end != '\0' || !std::isfinite(v)) return false;
+    *out = v;
+    return true;
+}
+
 bool parse_size(const std::string& s, int* w, int* h) {
     const size_t x = s.find('x');
     if (x == std::string::npos) return false;
-    return parse_int(s.substr(0, x), w) && parse_int(s.substr(x + 1), h);
+    return parse_int(s.substr(0, x), w) && parse_int(s.substr(x + 1), h) && *w >= 64 && *h >= 64 && *w <= 4096 &&
+           *h <= 4096;
 }
 
 void usage(FILE* out) {
@@ -225,7 +236,8 @@ void usage(FILE* out) {
                  "      --steps <n>      sample steps (default: 1, for SD-Turbo; SD1.5 usual is 20)\n"
                  "  -s, --seed <n>       RNG seed (default: 42; the same seed gives the same pixels)\n"
                  "      --cfg <f>        guidance scale (default: 1.0; SD1.5/SDXL usual is 7.0-7.5)\n"
-                 "      --size <WxH>     default: 512x512 (SDXL/Playground/SD3 want 1024x1024)\n"
+                 "      --size <WxH>     default: 512x512 (SDXL/Playground/SD3 want 1024x1024); 64..4096, and\n"
+                 "                       use multiples of 8 so the latent grid is not rounded\n"
                  "      --method <m>     sample method (default: euler_a)\n"
                  "      --scheduler <s>  the model's scheduler override\n"
                  "      --backend <b>    context.backend (e.g. cpu, ROCm0); empty uses the build's auto choice\n"
@@ -277,10 +289,13 @@ int run_image(int argc, char** argv) {
                 return 2;
             }
         } else if (a == "--cfg") {
-            opts.cfg = std::strtod(next("--cfg").c_str(), nullptr);
+            if (!parse_float(next("--cfg"), &opts.cfg) || opts.cfg <= 0.0 || opts.cfg > 100.0) {
+                std::fprintf(stderr, "1bit image: --cfg needs a finite number in (0, 100]\n");
+                return 2;
+            }
         } else if (a == "--size") {
             if (!parse_size(next("--size"), &opts.width, &opts.height) || opts.width < 64 || opts.height < 64) {
-                std::fprintf(stderr, "1bit image: --size needs <WxH> with both at least 64\n");
+                std::fprintf(stderr, "1bit image: --size needs <WxH> with both 64..4096\n");
                 return 2;
             }
         } else if (a == "--method") {
@@ -389,7 +404,7 @@ int run_image(int argc, char** argv) {
 #else
     const char* lane = "CPU";
 #endif
-    std::printf("1bit image: open %.1f ms, generate %.1f ms (in-process, %s%s%s)\n", timing.open_ms, timing.generate_ms,
+    std::printf("1bit image: ctx create %.1f ms, generate %.1f ms (in-process, %s%s%s)\n", timing.open_ms, timing.generate_ms,
                 lane, opts.backend.empty() ? "" : ", backend ", opts.backend.c_str());
     return 0;
 }

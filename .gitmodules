@@ -67,3 +67,4 @@
 [submodule "third_party/stable-diffusion.cpp"]
 	path = third_party/stable-diffusion.cpp
 	url = https://github.com/leejet/stable-diffusion.cpp
+	shallow = true

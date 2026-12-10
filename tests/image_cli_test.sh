@@ -61,6 +61,17 @@ else
     check "nothing was written" "$(test -e "$work/out.png" && echo yes || echo no)" no
 fi
 
+# Numeric arguments are refused before any load, not silently coerced.
+for bad in '--cfg abc' '--cfg nan' '--cfg -3' '--size 999999x999999' '--size 7x7'; do
+    out=$("$bin" image "$work/no-such-model" -p x $bad 2>&1); rc=$?
+    check "$bad is a usage error" "$rc" 2
+done
+out=$("$bin" image "$work/no-such-model" -p x --cfg 0 2>&1); rc=$?
+check "--cfg 0 is refused (not a silent unguided image)" "$rc" 2
+check "the cfg error names the range" "$(grep -c 'finite number in (0, 100]' <<<"$out")" 1
+out=$("$bin" image "$work/no-such-model" -p x --size 999999x999999 2>&1); rc=$?
+check "the size error names the bound" "$(grep -c '64..4096' <<<"$out")" 1
+
 # A pack whose text encoder is ONNX-only cannot contribute: --pack refuses it before any load.
 onnxpack="$work/onnx-te-pack"
 mkdir -p "$onnxpack/text_encoder" "$onnxpack/unet/dd" "$onnxpack/vae_decoder/dd"

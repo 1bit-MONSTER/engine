@@ -2849,6 +2849,48 @@ answered the same way, for a different reason: its architecture is knowable, but
 unreachable for it and the row names the layout instead. One of the org's 76 repos is laid out that way, so the
 answer is a repo row rather than a rule that fetches a subdirectory's config on every run.
 
+### Which Q4NX sizes a stock release serves (engine#3863)
+
+The tables above answer a question about a *family*. A published Q4NX pack also has to be the right *size*: the
+fast lane and the dx route choose their kernels by shape, `<hidden>x<ffn>x<heads>x<kv_heads>` with K on the 256
+grid and N on the 512 grid `tools/npu_plan.py` writes a plan on, and a shape with no sealed set in the payload
+does not load -- it fails by naming the shape (`no dx kernels for shape 4096x12288x32x8`), not by saying the
+release does not cover that size. `tools/q4nx_coverage.py` answers the size question from the pack's own
+`config.json` (no weights, no device, no network):
+
+    tools/q4nx_coverage.py --packs <a directory of pack directories> --kernels <payload>/npu/kernels --markdown
+
+Measured 2026-12-10 against the v2026.50 payload (`1bit-engine-2026.50-linux-x86_64.tar.zst`, sha256
+`edcc022f…`, five sealed sets) and the FastFlowLM org's 71 repos that ship a `*.q4nx` file (73 pack directories:
+`MiniCPM-V-4.7-1B` carries three variants of its own):
+
+| | count |
+|---|---|
+| distinct shapes those packs ask for | **29** |
+| Q4NX shapes the payload carries a sealed set for | **3** (`1024x3072x16x8`, `2048x6144x16x8`, `2560x9728x32x8`; the other two sets are `-dx4k6`, for our Q4_K packs) |
+| packs served as published | **6** (`Qwen3-0.6B`, `Qwen3-1.7B`, `Qwen3-4B`, `-Instruct-2507`, `-Thinking-2507`, `Qwen3-VL-4B` text tower) |
+| packs on a family the route serves, with no set for their shape | **16**, in 9 shapes |
+| packs the registry names no class for (they declare a `model_type` only) | **9** (`qwen3_5_text` 4, `gemma3_text` 5) |
+| packs on a family the registry maps for another backend only | **28** |
+| MoE packs (the dense fast lane has no set for an expert stack) | **7** |
+| draft heads and components (no `model.q4nx`) | **6** |
+| a config with no text shape (Whisper) | **1** |
+
+The 16 are sizes, not families, so a set is the whole work: `4096x12288x32x8` (`Qwen3-8B`,
+`DeepSeek-R1-0528-Qwen3-8B`), `1024x3584x8x2` (`Qwen3.5-0.8B`, `D3-Edge`, `D3-Lite`), `5120x17408x24x4`
+(`Qwen3.8-27B`, `D3-Turbo`, `D3-Ultra`), `4096x12288x16x4` (`Qwen3.5-9B`, `D3-Flash`), `4096x14336x32x8`
+(`Llama-3.1-8B`, `Deepseek-R1-Distill-Llama-8B`), `2048x8192x32x8` (`Llama-3.2-1B`), `3072x8192x24x8`
+(`Llama-3.2-3B`), `2560x10752x20x4` (`Nanbeige4.1-3B`), `2048x11264x16x2` (`Qwen2.5-3B-Instruct`). Adding one is
+a kernel set built and signed (private, `addons/release-kernels.sh` names the shapes it ships) beside the shape
+in that list; nothing in the engine has to learn a size, which is why the table and the shape in the refusal are
+the engine's share of it.
+
+The 28 are the families the two tables above already answer; several of them *do* run on the per-op forward with
+a kernel directory built for their geometry (the `lfm2` and `hunyuan-dense` rows below), and the local build step
+is exactly what engine#3863's first work item removes. The 9 are a registry gap rather than a route answer: the
+census keys a config with no `architectures` on its `model_type`, and those nine declare a `model_type` that is
+not an HF class, so no row exists for them to be mapped by.
+
 ### FastFlowLM's own containers, served as published: measured rows (engine#1786)
 
 The tables above answer "does the registry map this family". This one answers a different question for the packs

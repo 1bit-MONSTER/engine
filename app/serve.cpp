@@ -5226,6 +5226,9 @@ int run_models(int argc, char** argv) {
                      "         so `1bit serve --allow-untested` may serve cards under it (stored in ONEBIT_LICENCE_STORE,\n"
                      "         default ~/.config/1bit/accepted-licences.json)\n"
                      "       1bit models licences   the licences accepted here\n"
+                     "       1bit models installed [--json] [--models-dir DIR]\n"
+                     "         what this machine carries, from <models>/models.json (the record 1bit-model-get writes):\n"
+                     "         bucket, `shipped` or `fetched`, where the bytes came from, and the file count/size\n"
                      "       1bit models plan [--select id[,id]] [--allow-untested] [--json] [--models-dir DIR]\n"
                      "                        [--data-mb N] [--used-mb N] [--room-mb]\n"
                      "         what would go on this machine and whether it fits: size, licence and gate per model, the\n"
@@ -5242,6 +5245,82 @@ int run_models(int argc, char** argv) {
         if (json_out) { std::printf("%s\n", j.dump(1).c_str()); return 0; }
         for (const auto& [k, v] : j["accepted"].items())
             std::printf("%s  accepted %s\n", k.c_str(), v.value("at", "?").c_str());
+        return 0;
+    }
+    // engine#4058: `<models>/models.json` is the per-stick record `1bit-model-get` writes: which buckets this machine
+    // carries, and for each whether the image shipped it or a fetch put it there, with the repository/revision the
+    // bytes were verified against. The appliance's `1bit-models-verify` prints its own lines from the same fields; the
+    // engine could not read the record at all, so the console's picker had nothing to join against.
+    if (sub == "installed") {
+        const std::string path = models_dir + "/models.json";
+        std::ifstream f(path);
+        if (!f) {
+            if (json_out) { std::printf("[]\n"); return 0; }
+            std::printf("1bit models installed: no record at %s (nothing has been fetched onto this machine, and the "
+                        "image's own models carry no record)\n", path.c_str());
+            return 0;
+        }
+        json doc;
+        try {
+            doc = json::parse(f);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "1bit models installed: %s is not readable JSON (%s)\n", path.c_str(), e.what());
+            return 1;
+        }
+        const json* models = doc.contains("models") && doc["models"].is_object() ? &doc["models"] : nullptr;
+        if (models == nullptr) {
+            std::fprintf(stderr, "1bit models installed: %s carries no `models` object, so it is not a record this "
+                                 "build can read\n", path.c_str());
+            return 1;
+        }
+        std::vector<std::string> shipped;
+        if (doc.contains("shipped") && doc["shipped"].is_array())
+            for (const auto& s : doc["shipped"])
+                if (s.is_string()) shipped.push_back(s.get<std::string>());
+        json out = json::array();
+        std::vector<std::string> names;
+        for (const auto& kv : models->items()) names.push_back(kv.key());
+        std::sort(names.begin(), names.end());
+        for (const auto& name : names) {
+            const json& files = (*models)[name];
+            // The origin phrase is the one `1bit-models-verify` prints: the repositories and revisions a fetch was told
+            // to use, the release's own revision, or the release alone.
+            std::set<std::string> repos, revs;
+            uint64_t bytes = 0, count = 0;
+            if (files.is_array())
+                for (const auto& f : files) {
+                    if (!f.is_object()) continue;
+                    ++count;
+                    bytes += f.value("size", uint64_t(0));
+                    const std::string repo = f.value("repo", std::string());
+                    const std::string rev = f.value("revision", std::string());
+                    if (!repo.empty() && !rev.empty()) repos.insert(repo + "@" + rev.substr(0, 12));
+                    else if (!rev.empty()) revs.insert(rev.substr(0, 12));
+                }
+            std::string origin;
+            if (!repos.empty()) {
+                origin = "hub ";
+                bool first = true;
+                for (const auto& r : repos) { origin += (first ? "" : ", ") + r; first = false; }
+            } else if (!revs.empty()) {
+                origin = "release@";
+                bool first = true;
+                for (const auto& r : revs) { origin += (first ? "" : ", ") + r; first = false; }
+            } else {
+                origin = "release";
+            }
+            const bool shipped_on_image = std::find(shipped.begin(), shipped.end(), name) != shipped.end();
+            if (json_out) {
+                out.push_back({{"name", name}, {"origin", origin}, {"shipped", shipped_on_image},
+                               {"files", count}, {"bytes", bytes}});
+                continue;
+            }
+            std::printf("%-32s %-10s %-40s %llu file(s), %.2f GB\n", name.c_str(),
+                        shipped_on_image ? "shipped" : "fetched", origin.c_str(),
+                        static_cast<unsigned long long>(count), double(bytes) / 1e9);
+        }
+        if (json_out) std::printf("%s\n", out.dump(1).c_str());
+        else if (names.empty()) std::printf("1bit models installed: %s names no model\n", path.c_str());
         return 0;
     }
     loom::LoomCommunity reg;

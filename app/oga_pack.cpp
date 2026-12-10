@@ -102,6 +102,96 @@ bool is_pack(const std::string& dir) {
     return pack_payload_at(root);
 }
 
+namespace {
+
+// A regular file called `name` at the root or one directory down (the 1.8 layouts).
+bool file_at(const fs::path& root, const std::string& name) {
+    std::error_code ec;
+    if (fs::is_regular_file(root / name, ec) && !ec) return true;
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code fec;
+        if (!it->is_directory(fec) || fec) continue;
+        std::error_code e2;
+        if (fs::is_regular_file(it->path() / name, e2) && !e2) return true;
+    }
+    return false;
+}
+
+// The 1.9/1.8 readable genre carries its Token weights in `dd_metastate_Llm_Token_*.fconst`; a hybrid's graph
+// external data does not, which is the absence the importer names before it points at model.bin.
+bool has_token_fconst(const fs::path& root) {
+    auto scan = [](const fs::path& d) {
+        std::error_code ec;
+        if (!fs::is_directory(d, ec)) return false;
+        for (fs::directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec) || fec) continue;
+            const std::string name = it->path().filename().string();
+            if (has_prefix(name, "dd_metastate_Llm_Token_") && name.size() > 7 &&
+                name.compare(name.size() - 7, 7, ".fconst") == 0)
+                return true;
+        }
+        return false;
+    };
+    if (scan(root)) return true;
+    std::error_code ec;
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+        if (scan(it->path())) return true;
+    return false;
+}
+
+// The name without its `_rai_…` suffix: `Qwen2.5-7B-Instruct_rai_1.8.0_hybrid` -> `Qwen2.5-7B-Instruct`.
+std::string base_name(const std::string& name) {
+    const size_t at = name.find("_rai_");
+    return at == std::string::npos ? name : name.substr(0, at);
+}
+
+// What the zoo publishes the same model as, lower is preferred. Anything else readable ranks last rather than
+// being dropped: a locally built set is still the right pack to serve, and serve says which one it used.
+int suffix_rank(const std::string& name) {
+    if (name.find("_rai_1.9.0_npu") != std::string::npos) return 0;
+    if (name.find("_rai_1.7.1_npu") != std::string::npos) return 1;
+    if (name.find("_rai_1.8.0_npu") != std::string::npos) return 2;
+    return 3;
+}
+
+}  // namespace
+
+bool is_hybrid_pack(const std::string& dir) {
+    std::error_code ec;
+    const fs::path root(dir);
+    if (!fs::is_regular_file(root / "genai_config.json", ec)) return false;
+    if (!fs::is_regular_file(root / "model.bin", ec) || ec) return false;
+    return !has_token_fconst(root);
+}
+
+bool readable_sibling(const std::string& dir, std::string* out) {
+    std::error_code ec;
+    const fs::path root(dir);
+    const fs::path parent = root.parent_path();
+    if (parent.empty()) return false;
+    const std::string want = base_name(root.filename().string());
+    std::string best;
+    int best_rank = 0;
+    for (fs::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code fec;
+        if (!it->is_directory(fec) || fec) continue;
+        const fs::path cand = it->path();
+        const std::string name = cand.filename().string();
+        if (name == root.filename().string()) continue;
+        if (base_name(name) != want) continue;
+        if (!is_pack(cand.string()) || is_hybrid_pack(cand.string())) continue;
+        const int rank = suffix_rank(name);
+        if (best.empty() || rank < best_rank || (rank == best_rank && name < fs::path(best).filename().string())) {
+            best = cand.string();
+            best_rank = rank;
+        }
+    }
+    if (best.empty()) return false;
+    if (out) *out = best;
+    return true;
+}
+
 std::string content_hash(const std::string& dir) {
     std::string blob;
     for (const std::string& rel : sorted_files(dir)) {
@@ -235,6 +325,25 @@ std::string no_kernel_line(const std::string& pack_name, const std::string& shap
            "start again.\n"
            "  the container is at " +
            container + ", and the next start reuses it instead of importing again.";
+}
+
+std::string sibling_line(const std::string& hybrid_name, const std::string& used_name, const std::string& used_dir) {
+    return "1bit serve: the Ryzen AI pack " + hybrid_name +
+           " is a 1.8 hybrid pack: its matmul weights are in its model.bin, which this importer does not read "
+           "(engine#1503). Serving the same model's readable pack " +
+           used_name + " from " + used_dir + " instead.";
+}
+
+std::string hybrid_refusal(const std::string& hybrid_name) {
+    const std::string base = base_name(hybrid_name);
+    return "1bit serve: the Ryzen AI pack " + hybrid_name +
+           " is a 1.8 hybrid pack: its matmul weights are in its model.bin, which this importer does not read "
+           "(engine#1503), so it cannot be served on its own.\n"
+           "  The same model ships as a readable pack, and any one of these serves it:\n    amd/" +
+           base + "_rai_1.9.0_npu   (the 1.9 NPU pack: this is the one measured serving here)\n    amd/" +
+           base + "_rai_1.7.1_npu_4K / _16K, or amd/" + base + "_rai_1.8.0_npu_4K / _16K\n"
+           "  fetch one beside this pack (same parent directory, same model name) and start again, or point -m at "
+           "it directly.";
 }
 
 }  // namespace onebit::oga

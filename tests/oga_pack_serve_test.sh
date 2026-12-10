@@ -90,6 +90,39 @@ has "and says nothing was written" "$out" "nothing was imported"
 [ -z "$(entries "$cache2/oga-packs")" ] && ok "and leaves no cache entry" || bad "and leaves no cache entry"
 case $(ls -A "$cache2/oga-packs" 2>/dev/null) in *".tmp."*) bad "and no half-written import directory" ;; *) ok "and no half-written import directory" ;; esac
 
+# engine#3861: a 1.8 `hybrid` pack keeps its matmul weights in model.bin, which the importer does not read, so
+# serve swaps in the same model's readable pack from the same parent directory and says which one it used -- and
+# with no readable pack beside it, the refusal names the three the zoo publishes instead of "weights absent".
+# The hybrid is built here (genai_config.json + a graph with its data + model.bin, no dd_metastate_Llm_Token_*);
+# the readable sibling is the same fixture pack, renamed to the 1.9 form the zoo publishes.
+zoo=$work/zoo
+mkdir -p "$zoo/Model_rai_1.8.0_hybrid" "$zoo/Model_rai_1.7.1_npu_4K" "$zoo/Model_rai_1.9.0_npu"
+for f in genai_config.json model.onnx model.onnx.data model.bin; do
+    : > "$zoo/Model_rai_1.8.0_hybrid/$f"
+done
+for d in Model_rai_1.7.1_npu_4K Model_rai_1.9.0_npu; do
+    printf '{}' > "$zoo/$d/genai_config.json"
+    : > "$zoo/$d/dd_metastate_Llm_Token_aie2_x.fconst"
+    : > "$zoo/$d/model.bin"
+done
+cache3=$work/cache3
+out=$(serve "$cache3" "$zoo/Model_rai_1.8.0_hybrid"); rc=$?
+has "a 1.8 hybrid pack is served rather than refused" "$out" "is a 1.8 hybrid pack"
+has "and the log says which pack was used instead" "$out" "Serving the same model's readable pack Model_rai_1.9.0_npu"
+has "and the 1.7.1 readable pack beside it was not the one picked" "$out" "Model_rai_1.9.0_npu from $zoo/Model_rai_1.9.0_npu"
+case $out in *Model_rai_1.7.1_npu_4K*) bad "the 1.9 pack outranks the 1.7.1 one" ;; *) ok "the 1.9 pack outranks the 1.7.1 one" ;; esac
+[ "$rc" -ne 0 ] && ok "and the start still stops where the build has no NPU lane (rc=$rc)" \
+    || bad "and the start still stops where the build has no NPU lane"
+# The refusal side: the same hybrid with nothing readable beside it names what to fetch.
+rm -rf "$zoo/Model_rai_1.7.1_npu_4K" "$zoo/Model_rai_1.9.0_npu"
+cache4=$work/cache4
+out=$(serve "$cache4" "$zoo/Model_rai_1.8.0_hybrid"); rc=$?
+[ "$rc" -ne 0 ] && ok "a lone hybrid pack fails the start (rc=$rc)" || bad "a lone hybrid pack fails the start"
+has "the refusal names the 1.9 pack to fetch" "$out" "amd/Model_rai_1.9.0_npu"
+has "and the 1.7.1 and 1.8 alternatives" "$out" "_rai_1.7.1_npu_4K / _16K"
+has "and where to put it" "$out" "same parent directory"
+[ -z "$(entries "$cache4/oga-packs")" ] && ok "and nothing was cached for it" || bad "and nothing was cached for it"
+
 if [ "$fails" = 0 ]; then echo "oga_pack_serve_test: ok"; exit 0; fi
 echo "oga_pack_serve_test: $fails FAILED"
 exit 1

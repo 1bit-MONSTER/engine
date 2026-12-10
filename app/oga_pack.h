@@ -34,6 +34,18 @@ namespace onebit::oga {
 // programs in decoder/ and name them from genai_config.json). Costs one directory scan, no file read.
 bool is_pack(const std::string& dir);
 
+// engine#3861: a `*_rai_1.8.0_hybrid` pack -- a graph whose external data does not carry the matmuls, and a
+// `model.bin` beside it that does. The importer does not read `model.bin` (engine#1503) and says so by naming the
+// missing Token `.fconst`, so this is the same two facts, opened rather than guessed from the name: `model.bin` at
+// the root, and no `dd_metastate_Llm_Token_*.fconst` at the root or one directory down. Costs one scan.
+bool is_hybrid_pack(const std::string& dir);
+
+// The same base model's readable pack, beside `dir`: same parent directory, same name up to the first `_rai_`, a
+// pack by `is_pack` and not itself hybrid. Preferred by what the zoo publishes it as -- `_rai_1.9.0_npu` first
+// (measured serving on the NPU), then `_rai_1.7.1_npu_*`, then `_rai_1.8.0_npu_*`, then any other readable pack --
+// and ties broken by name, so the answer does not depend on directory order. Returns false when there is none.
+bool readable_sibling(const std::string& dir, std::string* out);
+
 // The cache key: sha256 over every file's relative path, size and mtime, and the bytes of the files up
 // to 1 MiB (config.json, genai_config.json, the tokenizer). The weights are gigabytes and a vendor pack
 // is immutable, so their bytes are identified by size+mtime -- `shortcut: a pack rewritten in place
@@ -66,5 +78,10 @@ std::string reused_line(const std::string& pack_name, const Cached& c);
 // The refusal when no full-ELF kernel set resolves for the imported container: the shape, the flag that
 // supplies one, and where the container is (so the next start does not import again).
 std::string no_kernel_line(const std::string& pack_name, const std::string& shape, const std::string& container);
+
+// engine#3861: the line serve prints when it swaps in the readable pack, and the refusal when there is none to
+// swap in. Both are text only, so a test reads them with no device -- the swap itself is serve's.
+std::string sibling_line(const std::string& hybrid_name, const std::string& used_name, const std::string& used_dir);
+std::string hybrid_refusal(const std::string& hybrid_name);
 
 }  // namespace onebit::oga

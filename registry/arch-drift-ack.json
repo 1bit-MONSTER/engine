@@ -1,146 +1,86 @@
 {
- "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
- "reviewed": "2026-12-01",
- "upstream_snapshot": "94be107ac2f2069d8751950487fa7c117242111f",
- "classes": {
-  "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
-  "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
-  "renamed": "upstream renamed the family, so a checkpoint of the old name does not load",
-  "placeholder": "the table's (unknown) entry, which names no model",
-  "fork-only": "our HRX line carries it; upstream dropped or never had it"
- },
- "upstream_not_accepted": {
-  "(unknown)": {
-   "class": "placeholder",
-   "since": "",
-   "commit": "",
-   "why": "the table's placeholder entry, which names no model and has no llama_model_mapping case"
+  "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
+  "reviewed": "2026-12-01",
+  "upstream_snapshot": "94be107ac2f2069d8751950487fa7c117242111f",
+  "classes": {
+    "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
+    "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
+    "renamed": "upstream renamed the family, so a checkpoint of the old name does not load",
+    "placeholder": "the table's (unknown) entry, which names no model",
+    "fork-only": "our HRX line carries it; upstream dropped or never had it"
   },
-  "clef-omni": {
-   "class": "needs-pin-bump",
-   "since": "2026-12-01",
-   "commit": "94be107ac2",
-   "why": "96-line text builder over the clef stack plus a deepstack VLM path and expert_weights_scale; 0 new tensors, 0 new KV keys -- port is small, but it is a vision-language graph and no text-only checkpoint exists to prove a load"
+  "upstream_not_accepted": {
+    "(unknown)": {
+      "class": "placeholder",
+      "since": "",
+      "commit": "",
+      "why": "the table's placeholder entry, which names no model and has no llama_model_mapping case"
+    },
+    "clef-omni": {
+      "class": "needs-pin-bump",
+      "since": "2026-12-01",
+      "commit": "94be107ac2",
+      "why": "96-line text builder over the clef stack plus a deepstack VLM path and expert_weights_scale; 0 new tensors, 0 new KV keys -- port is small, but it is a vision-language graph and no text-only checkpoint exists to prove a load"
+    },
+    "clip": {
+      "class": "non-text",
+      "since": "2025-10-15",
+      "commit": "3e3cb19f6",
+      "why": "vision/projector graph only (the LLM_ARCH_NAMES entry says so); runtime_archs() deliberately excludes it"
+    },
+    "kokoro": {
+      "class": "non-text",
+      "since": "2026-11-17",
+      "commit": "307e3f155",
+      "why": "TTS model (mtmd)"
+    },
+    "moshi": {
+      "class": "non-text",
+      "since": "2026-11-21",
+      "commit": "c622f623f",
+      "why": "full-duplex audio (Kyutai Hibiki), mtmd"
+    },
+    "tiny-voca": {
+      "class": "non-text",
+      "since": "2026-11-18",
+      "commit": "3574df84b",
+      "why": "audio generation / TTS vocoder, no KV cache"
+    },
+    "zonos3": {
+      "class": "non-text",
+      "since": "2026-11-15",
+      "commit": "7ae3c6b23",
+      "why": "TTS model (mtmd)"
+    }
   },
-  "clip": {
-   "class": "non-text",
-   "since": "2025-10-15",
-   "commit": "3e3cb19f6",
-   "why": "vision/projector graph only (the LLM_ARCH_NAMES entry says so); runtime_archs() deliberately excludes it"
-  },
-  "clover_moe": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-03",
-   "commit": "e4b6c8ca6",
-   "why": "428-line hybrid builder (mamba2 SSM layers interleaved with full attention by full_attention_interval) on 0 new tensors/0 new KV keys; the layer mix and the SSM cache wiring are new graph work, not a config variant of qwen3next"
-  },
-  "ergo": {
-   "class": "needs-pin-bump",
-   "since": "2026-12-02",
-   "commit": "9b4a75c47",
-   "why": "Amazon-FMR/Ergo (upstream #33485): MoE text decoder with a leading dense block run, a shared expert and sigmoid gating, plus expert feed-forward length read as an array; added to master after our fork's upstream base, so the HRX line has no ergo graph yet"
-  },
-  "hy_v4_flash": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-25",
-   "commit": "c94333133",
-   "why": "1081 lines: hy_v4 iHC plus engram tables, DSA iSWA cache and 5 new tensor types; a new graph"
-  },
-  "kimi-k31": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-06",
-   "commit": "bcb015287",
-   "why": "691 lines: kimi-k3 plus the KDA/DSA lightning indexer and its own key cache (4 indexer tensors, all new); a new graph"
-  },
-  "kokoro": {
-   "class": "non-text",
-   "since": "2026-11-17",
-   "commit": "307e3f155",
-   "why": "TTS model (mtmd)"
-  },
-  "limite": {
-   "class": "needs-pin-bump",
-   "since": "2026-10-29",
-   "commit": "abb76ab38",
-   "why": "265 lines, 7 new tensor types (value embeddings, XSA alpha, MUDD taps) and 5 new KV keys; a new graph"
-  },
-  "metis16": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-03",
-   "commit": "9309bf1bc",
-   "why": "403 lines and 30 new tensor types (depth-memory, hyper-connection passes); the largest port of the twelve"
-  },
-  "mistral-large4": {
-   "class": "needs-pin-bump",
-   "since": "2026-10-29",
-   "commit": "78feec062",
-   "why": "467 lines: MLA + the DSA indexer with a per-layer kv_source map (2 new tensors, 1 new KV key); a new graph"
-  },
-  "moshi": {
-   "class": "non-text",
-   "since": "2026-11-21",
-   "commit": "c622f623f",
-   "why": "full-duplex audio (Kyutai Hibiki), mtmd"
-  },
-  "ricursive": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-05",
-   "commit": "fecdc81ee",
-   "why": "229 lines, 1 new tensor (attn_vres_lambda): rope only on the SWA layers, swiglu clamp, embedding scale. The closest thing to a config variant of gemma3 here, but the clamp and the vres lambda are new builder code"
-  },
-  "tiny-voca": {
-   "class": "non-text",
-   "since": "2026-11-18",
-   "commit": "3574df84b",
-   "why": "audio generation / TTS vocoder, no KV cache"
-  },
-  "xing4_0": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-06",
-   "commit": "45b6604b2",
-   "why": "816 lines: deepseek2 MLA plus hyper-connections and a sinkhorn router (0 new tensors, but the routing maths is new); a new graph"
-  },
-  "zaya1": {
-   "class": "needs-pin-bump",
-   "since": "2026-11-18",
-   "commit": "98d67c8d5",
-   "why": "text decoder, but NOT a rename/alias of our zaya: upstream's builder reads res_scale_in/cca_temp/router_{eda,fc1,fc2,out}/attn_res_scale_hs/attn_resid_scale/ffn_res_scale_hs/ffn_resid_scale + router_hidden_size, none of which this pin's tensor table has, while our zaya reads zaya_router_mlp2/mlp4/biases, res_scale_hs/res and input_hidden_states_scale. The alias would accept the string and abort on the first tensor"
-  },
-  "zonos3": {
-   "class": "non-text",
-   "since": "2026-11-15",
-   "commit": "7ae3c6b23",
-   "why": "TTS model (mtmd)"
+  "accepted_not_upstream": {
+    "blackmamba": {
+      "class": "fork-only",
+      "why": "Zyphra BlackMamba on our HRX line; upstream has no such entry"
+    },
+    "codegen": {
+      "class": "fork-only",
+      "why": "legacy decoder our fork kept; upstream dropped it (llama-arch.cpp 2026-04-07, #21531)"
+    },
+    "gptneo": {
+      "class": "fork-only",
+      "why": "legacy decoder our fork kept; upstream dropped it (llama-arch.cpp 2026-04-07, #21531)"
+    },
+    "opt": {
+      "class": "fork-only",
+      "why": "legacy decoder our fork kept; upstream dropped it"
+    },
+    "zamba": {
+      "class": "fork-only",
+      "why": "Zyphra Zamba on our HRX line; upstream has no such entry"
+    },
+    "zamba2": {
+      "class": "fork-only",
+      "why": "Zyphra Zamba2 on our HRX line (added by the 2026-11-05 pin bump); upstream has no such entry"
+    },
+    "zaya": {
+      "class": "renamed",
+      "why": "our fork's pre-rename spelling of Zyphra Zaya; upstream renamed the family to zaya1 (98d67c8d, 2026-11-18), so the two names do not load each other's checkpoints"
+    }
   }
- },
- "accepted_not_upstream": {
-  "blackmamba": {
-   "class": "fork-only",
-   "why": "Zyphra BlackMamba on our HRX line; upstream has no such entry"
-  },
-  "codegen": {
-   "class": "fork-only",
-   "why": "legacy decoder our fork kept; upstream dropped it (llama-arch.cpp 2026-04-07, #21531)"
-  },
-  "gptneo": {
-   "class": "fork-only",
-   "why": "legacy decoder our fork kept; upstream dropped it (llama-arch.cpp 2026-04-07, #21531)"
-  },
-  "opt": {
-   "class": "fork-only",
-   "why": "legacy decoder our fork kept; upstream dropped it"
-  },
-  "zamba": {
-   "class": "fork-only",
-   "why": "Zyphra Zamba on our HRX line; upstream has no such entry"
-  },
-  "zamba2": {
-   "class": "fork-only",
-   "why": "Zyphra Zamba2 on our HRX line (added by the 2026-11-05 pin bump); upstream has no such entry"
-  },
-  "zaya": {
-   "class": "renamed",
-   "why": "our fork's pre-rename spelling of Zyphra Zaya; upstream renamed the family to zaya1 (98d67c8d, 2026-11-18), so the two names do not load each other's checkpoints"
-  }
- }
 }

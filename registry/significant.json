@@ -1,296 +1,297 @@
 {
- "about": "HF architecture classes reviewed as NOT aliases of a supported family (docs/arch-gaps.md). tools/registry_build.py --check-gaps fails if one becomes mapped without a 'mapped_ok' reason.",
- "classes": {
-  "BagelForConditionalGeneration": {
-   "model_type": "bagel",
-   "family": "BAGEL-style unified understand+generate model (first seen: benson123dc/tmp-4461ae1a1900, 4 models in the 2026-11-12 census). Composite config: llm_config Qwen2 (hidden 3584, 28 layers, 28 heads / 4 KV) with qk_norm, a SigLIP vit_config (27 layers, patch 14) and a VAE latent path (visual_gen true). Every LLM layer carries a second Mixture-of-Transformers copy (*_moe_gen q/k/v/o, MLP and norms) for the image-generation tokens. Not an alias of Qwen2ForCausalLM: the qwen2 graph has no q_norm/k_norm and no _moe_gen weights, so even an understanding-only text path needs its own converter.",
-   "watch": "report"
-  },
-  "BlindForCausalLM": {
-   "model_type": "blind_decoder",
-   "family": "KenT Compressed-QK attention + gated key refinement (Vi-LAB)",
-   "watch": "report"
-  },
-  "CDMMoELMPoincare": {
-   "model_type": "cdm_moe_poincare",
-   "family": "CDM Poincare-geometry MoE (hyperbolic attention + telepathy gate, 629M, one uploader)",
-   "watch": "report"
-  },
-  "Cosmos3EdgeForConditionalGeneration": {
-   "model_type": "cosmos3_edge",
-   "family": "Cosmos3-Edge, video world model"
-  },
-  "DFlash2DraftModel": {
-   "model_type": "dflash2",
-   "family": "DFlash2 speculative drafter (speculators; selector + conv heads the pinned dflash does not run)",
-   "watch": "report",
-   "mapped_ok": "the pinned backend now runs DFlash2, the condition docs/arch-gaps.md set: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) registers DFlash2DraftModel with DFlashDraftModel in conversion/qwen.py, which writes conv_kernel_size, conv_group_size, selector_rank, selector_top_k and the candidate_selector codebooks, and src/models/dflash.cpp loads selector_prev/next/hidden and builds them (build_dflash2_conv, build_dflash2_selector). docs/arch-gaps.md carries the dated note."
-  },
-  "DeepseekV41ForCausalLM": {
-   "model_type": "deepseek_v41",
-   "family": "DeepSeek V4.1 (engram embeddings + candidate-block sparse attention; NOT an alias of deepseek4 - different layer/head/expert shape, and the V4 path runs neither, which is why it needed its own port)",
-   "watch": "report",
-   "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 5e6388a5a maps DeepseekV41ForCausalLM -> deepseek41 (conversion/__init__.py), registers LLM_ARCH_DEEPSEEK41 (src/llama-arch.cpp) and implements hparams/tensors/graph/engram in src/models/deepseek41.cpp - fork #156, the port of upstream #31086 + #31300. tools/registry_build.py --check-gaps stays quiet for this class; docs/arch-gaps.md carries the dated note."
-  },
-  "DeepseekV4FlashSuperExpertForCausalLM": {
-   "model_type": "deepseek_v4_flash_superexpert",
-   "family": "DeepSeek V4.1 Flash SuperExpert, published as remote code and with AW-SECD-compressed weights (8.5 GB, claimed 0.962 retention); MLA-style geometry (kv_lora_rank 512, q_lora_rank 1536, qk_rope_head_dim 64, v_head_dim 128, 32 heads / 16 KV, IM 4096). Not an alias of deepseek_v41: nothing at the pin decodes AW-SECD weights, so mapping it would name a backend that cannot read it",
-   "watch": "report"
-  },
-  "DiacritizerModel": {
-   "model_type": "tashkeel_nano",
-   "family": "tashkeel_nano Arabic diacritizer (bidirectional tagger, not a decoder)",
-   "watch": "report"
-  },
-  "EnglishBaseForCausalLM": {
-   "model_type": "fabryka_english_base",
-   "family": "relu2 MLP + parameter-free QK-norm (implemented in the old engine only)"
-  },
-  "Ernie5_5_MoeForCausalLM": {
-   "model_type": "ernie5_5_moe",
-   "family": "ERNIE 5.5 Flash MoE (hybrid MLA + DSA indexer, hyper-connections, latent MoE, situ activation; not an alias of ernie4_5-moe, nothing at the pin registers it)",
-   "watch": "report"
-  },
-  "Factorial": {
-   "model_type": "Factorial",
-   "family": "Factorial selection/memmap LM (repo-local training and inference code, .pt + weights.dat, SentencePiece; not a Transformer decoder, so nothing to alias)",
-   "watch": "report"
-  },
-  "FidelForCausalLM": {
-   "model_type": "fidel",
-   "family": "Mamba/MoE hybrid"
-  },
-  "GDN2ForCausalLM": {
-   "model_type": "gdn2",
-   "family": "GDN2 hybrid (fla config)"
-  },
-  "GPT": {
-   "model_type": "nanogpt-custom",
-   "family": "nanoGPT-style one-offs (first seen: learner-subodh/Delivery-Rider-Assistant-SLM). 'GPT' is the class name nanoGPT's model.py exports, so this key covers any upload that saves nanoGPT's own state dict. Not an alias of GPT2LMHeadModel: the config uses nanoGPT's keys (n_embd 384, n_layer 6, n_head 8, block_size 256, bias, dropout) rather than GPT2Config's n_positions/n_ctx, the repo carries only a pickled pytorch_model.bin (no safetensors, no tokenizer files; the card names tiktoken gpt2), and nanoGPT stores nn.Linear weights where GPT-2's checkpoint stores Conv1D (transposed), so the gpt2 converter would read every projection the wrong way round. Nothing at the pin registers the class. Declined on 2026-11-09 under engine #1667; the census reports it as . REVIEWED. Remove this entry if a backend gains a nanoGPT import.",
-   "watch": "report"
-  },
-  "GRTForCausalLM": {
-   "model_type": "grt",
-   "family": "GRT rotational/coupling decoder (MatterWaveAI grt-30m-code, 8 models in registry/census.json). Not an alias of anything mapped: the config reads model_type grt with a rotational coupling mixer (n_qkv_rotations 11, n_mixer_rotations 1, mor_router_mode rotational, mor_delta_scale 0.5, coupling_init_mode diagonal, angle_init_scale 0.1), learnable_rope with rope_placement stream, residual_gate_mode bounded_depth, no residual norm, and it declares transformers_version 5.23.0.dev0 - a research decoder, not a llama/qwen shape with extra keys. Nothing at the pin registers the class or a 'grt' gguf architecture (conversion/ has no grt module, src/llama-arch.cpp has no grt arch), so mapping it would claim a graph the engine cannot run. Declined with this reason on 2026-11-07 under engine #1328; the census reports it as . REVIEWED instead of !! UNCOVERED. Remove this entry and watch: report if a backend ever ports it.",
-   "watch": "report"
-  },
-  "Glm5NextForConditionalGeneration": {
-   "model_type": "glm5_next",
-   "family": "GLM-5.3-Flash (KDA linear-attention + DeepSeek sparse attention hybrid, hyper-connections; upstream llama.cpp 649dcb10, after the pin)",
-   "watch": "report",
-   "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps Glm5NextForConditionalGeneration -> glm5-next (conversion/__init__.py; text in conversion/glm.py, vision tower in conversion/qwen3vl.py), registers LLM_ARCH_GLM5_NEXT (src/llama-arch.cpp, with its KDA + MLA cache layout in src/llama-model.cpp) and builds its graph in src/models/glm5-next.cpp. docs/arch-gaps.md carries the dated note."
-  },
-  "GraniteSwitchForCausalLM": {
-   "model_type": "granite_switch",
-   "family": "Granite Switch 4.1 (dense all-attention Granite with N embedded per-token LoRA adapters, a zero adapter slot and weightless switch layers; upstream llama.cpp 157b81fe, not in the pin)",
-   "watch": "report",
-   "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps GraniteSwitchForCausalLM -> graniteswitch (conversion/__init__.py, conversion/granite.py), registers LLM_ARCH_GRANITE_SWITCH (src/llama-arch.cpp) and builds its graph in src/models/granite-switch.cpp. docs/arch-gaps.md carries the dated note."
-  },
-  "GrugMoeForCausalLM": {
-   "model_type": "grug_moe",
-   "family": "Grug MoE (marin-community research MoE)",
-   "watch": "report"
-  },
-  "HaikuForCausalLM": {
-   "model_type": "haiku",
-   "family": "Haiku"
-  },
-  "HaruForConditionalGeneration": {
-   "model_type": "haru",
-   "family": "Haru-4B full-duplex speech-to-speech (qwen3_5_text LM trunk + audio codec + MeanFlow head); nothing upstream implements it",
-   "watch": "report"
-  },
-  "HYV4FlashForConditionalGeneration": {
-   "model_type": "hy_v4_flash",
-   "family": "Hy v4 Flash: vision+text MoE (hidden 3072, 42 layers, 16 experts/token, head_dim 64, vocab 120832, 1M ctx) whose layer_types mix deepseek_sparse_attention with sliding_attention under a compressed indexer; the pinned backend knows only HYV4ForCausalLM -> hy_v4 (text, DeepseekV2Model) and has no hy_v4_vl, so neither the wrapper class nor the Flash trunk name maps",
-   "watch": "report"
-  },
-  "HrmTextForCausalLM": {
-   "model_type": "hrm_text",
-   "family": "HRM-Text hierarchical-reasoning LM (Sapient)",
-   "watch": "report",
-   "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps HrmTextForCausalLM -> hrm_text (conversion/__init__.py, conversion/hrm_text.py), registers LLM_ARCH_HRM_TEXT (src/llama-arch.cpp) and builds its graph in src/models/hrm-text.cpp. docs/arch-gaps.md carries the dated note."
-  },
-  "IndonesianChatLM": {
-   "model_type": "indonesian_chat_lm",
-   "family": "Liwet (fadhilahkhairogi, a from-scratch Indonesian coursework MoE: Liwet-400M-A188M-id-{base,instruct,chat}). Not an alias of anything mapped. The repo ships config.json, model.safetensors and a tokenizer but no modeling code and no auto_map, and the class is not registered at the pin (conversion/ has no module for it, src/llama-arch.cpp has no arch). Its tensors are read from the safetensors header: no 'model.' prefix; per layer, q/k/v/o (16Q/4KV, head_dim 64, no q/k norm), a fused gate_up_proj [8, 1024, 720] and down_proj [8, 360, 1024] over 8 experts top-2, a router.weight [8, 1024], and two non-standard buffers, expert_bias [8] and load_ema [8], alongside router_bias_update_speed / router_load_decay / moe_capacity_factor in the config. Whether expert_bias enters the selection only (aux-loss-free balancing) or also the weights, and whether routing is softmax or sigmoid, is defined nowhere the engine can read, and the config's intermediate_size 2880 has no tensor behind it. Mapping it to a Mixtral/Qwen-MoE family would claim a routing rule the uploader never published. Declined on 2026-11-09 under engine #1667; the census reports it as . REVIEWED. Remove this entry if the uploader publishes modeling code a backend ports.",
-   "watch": "report"
-  },
-  "Inkling2LoopForConditionalGeneration": {
-   "model_type": "inkling2_loop",
-   "family": "Inkling-2 (a Loop-style decoder: relative-position attention instead of RoPE, d_rel 16 over rel_extent 1024; its text_config is hidden 2304 / 24 layers / 24 heads / 8 kv / head_dim 128 / vocab 201024 with a 1048576-token context. First seen 2026-11-21 as shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-5.4GB, 5 models from 4 uploaders). Not an alias of anything mapped: no mapped family uses relative position embeddings, so loading it as llama/qwen would apply RoPE where the model applies learned relative offsets and still produce tokens. Nothing at the pin registers it (no conversion module, no LLM_ARCH_*). Declined 2026-11-21 under engine #3181; the census reports it as . REVIEWED.",
-   "watch": "report",
-   "mapped_ok": "the pinned backend now implements it, which docs/arch-gaps.md set as the condition: the llama.cpp pin is the Inkling 2 / Inkling 2 Mini port of upstream ggml-org (#32217, #32429, #32694, #32704) on fork branch 1bit/inkling2-port (1bit-MONSTER/llama.cpp#489): LLM_ARCH_INKLING2_LOOP with the relative-position bias (d_rel/rel_extent, gathered by query-to-cell distance) instead of RoPE, and the looped core (loop.start/end/count, separate KV/conv slots per pass), plus conversion/inkling2.py registering the class. Checked: test-llama-archs inkling2_loop NMSE 0 on CPU; CPU perplexity within the fork-vs-upstream drift of a Qwen3-0.6B control; on strixhalo `1bit serve --device cpu` answers the known-answer probe (42, Paris). The llama.cpp HRX route is refused by GGML_HRX_STRICT (457 of 12018 nodes off HRX: the non-flash-attention path the bias takes), so on the GPU this class is served by its Loom card (loom-fun/unsloth-Inkling-2-Mini-loom), not by this mapping. HF-logits validation: engine#3328."
-  },
-  "KairoForCausalLM": {
-   "model_type": "kairo",
-   "family": "Kairo (crypto-model research)"
-  },
-  "Lfm3ForCausalLM": {
-   "model_type": "lfm3",
-   "family": "LiquidAI LFM3 (sandwich norms, sliding-attention layers with partial rotary, 7-tap conv cache, tied embeddings; not an alias of lfm2/lfm2moe, nothing at the pin registers it)",
-   "watch": "report",
-   "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps Lfm3ForCausalLM -> lfm3 (conversion/__init__.py, conversion/lfm3.py), registers LLM_ARCH_LFM3 (src/llama-arch.cpp) and builds its graph in src/models/lfm3.cpp. docs/arch-gaps.md carries the dated note."
-  },
-  "LiveMemForCausalLM": {
-   "model_type": "livemem",
-   "family": "LiveMem RL backbone (Qwen2.5-shaped dense decoder, MLX q4 uploads)",
-   "watch": "report"
-  },
-  "MBartForConditionalGeneration": {
-   "model_type": "mbart",
-   "family": "mBART encoder-decoder seq2seq (no decoder-only route)",
-   "watch": "report"
-  },
-  "MegatronGPTMoeForCausalLM": {
-   "model_type": "megatron_gpt_moe",
-   "family": "Megatron-LM GPT-MoE: a training-framework checkpoint format with its own modeling code, not a serving topology. A gguf conversion of one lands on whichever architecture its exporter targets, so there is no single engine arch this class maps to and treating it as an alias of qwen*moe / llama / deepseek2 would serve the model with the wrong tensor names. Checked 2026-11-17 against nagohachi/tiny-lm-v3-japanese-1.5b-a500m-sft: HF tags include megatron_gpt_moe and custom_code.",
-   "watch": "report",
-   "checked": "2026-11-17"
-  },
-  "LlamaForCausalLMEagle4": {
-   "model_type": "llama",
-   "family": "EAGLE-4 speculator (one 8192-wide draft layer over three auxiliary target hidden states), FC-fused attention input and a low-rank candidate head (efficient_lm_head, num_candidates 128, rank 128); first seen ZachWangAMD/Muse-EAGLE4-FP8, an FP8/Quark requant of the gated amd/Muse-Spark-Open-EAGLE4 draft for amd/Muse-Spark-Open (2026-11-26 census). Not an alias of Eagle3 even though it declares model_type llama and 1 layer like the eagle3 block: see docs/arch-gaps.md. Needs the FC-4x projection and the low-rank candidate head in a draft path. Recheck by 2026-12-04: if no pinned backend gains an EAGLE-4 draft path by then, remove the watch field so the next upload alerts and the demand is visible in the census.",
-   "watch": "report"
-  },
-  "MolmoAct2ForConditionalGeneration": {
-   "model_type": "molmoact2",
-   "family": "MolmoAct2, vision-language-action"
-  },
-  "MuseSparkForConditionalGeneration": {
-   "model_type": "muse_spark",
-   "family": "Meta Muse Spark Open (816B-A42B latent-MoE, vision + audio; upstream llama.cpp ba3c05f71, after the pin)",
-   "watch": "report",
-   "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps MuseSparkForConditionalGeneration -> muse_spark (conversion/__init__.py, conversion/muse_spark.py), registers LLM_ARCH_MUSE_SPARK (src/llama-arch.cpp) and builds its graph in src/models/muse-spark.cpp. docs/arch-gaps.md carries the dated note."
-  },
-  "NanochronoForCausalLM": {
-   "model_type": "sn38-nanochrono",
-   "family": "sn38-nanochrono (ChronoLLM tap/aux-gate stack)",
-   "watch": "report"
-  },
-  "Needle3ForCausalLM": {
-   "model_type": "needle3",
-   "family": "Sakura Needle-3 (ONNX export)"
-  },
-  "NeedleForToolCalling": {
-   "model_type": "needle",
-   "family": "Cactus-Compute needle3 tool-calling model (hadamard MLP, engram slots, confidence head, cactus-quants, .cact container for its own on-device runtime; not a Transformer a pinned backend can load)",
-   "watch": "report"
-  },
-  "OleanderForCausalLM": {
-   "model_type": "oleander",
-   "family": "Oleander-150M, a from-scratch training export (first seen: CyanMonkey/Test-Subject-3; its own config says step 2000 of 28820, 6.94 %). Hybrid 28 layers in a gdn2,gdn2,gdn2,gqa pattern, hidden 576, vocab 32770, F32. Ships no modelling code and no auto_map. Not an alias of the Qwen3.5 / Qwen3-Next linear-attention families despite the same layer_types: gdn2 layers carry per-q/k/v conv1d and low-rank f/g gate projections, every sublayer has attention-residual mixers (attn_res_*), and GQA layers a fused qg_proj and a value-residual v_mix; no pinned graph has those tensors.",
-   "watch": "report"
-  },
-  "OpensciForCausalLM": {
-   "model_type": "opensci",
-   "family": "OpenSci (1.7B 'nemotron-hq' recipe). A REMOTE-CODE class: its config carries an auto_map pointing at modeling_opensci.py / configuration_opensci.py, so the pinned backends cannot accept the architecture without that custom code. Not an alias of any supported family, and not mappable until the code is vendored or upstreamed.",
-   "watch": "report"
-  },
-  "Qwen3Mamba3ForCausalLM": {
-   "model_type": "qwen3_mamba3",
-   "family": "Qwen3 + Mamba-3 hybrid"
-  },
-  "Qwen3_5MLAForConditionalGeneration": {
-   "model_type": "qwen3_5_mla",
-   "family": "Qwen3.5 MLA attention variant"
-  },
-  "Qwen4DMTPT1DraftModel": {
-   "model_type": "qwen3",
-   "family": "T1-conditioned DMTP (Diffusion-MTP) drafter: an MTP-prefix conditioner in front of a DFlash2 tail (first seen karwin7664/Qwen4-35B-A3B-KO-DMTP-v4, 2026-12-09 watcher run, 1 uploader, 3 models, 415 downloads at the top (karwin7664/vx-p6-ko-dmtp; v4 has 78, v3 75), apache-2.0 on v3/v4 and other on vx-p6-ko-dmtp; dmtp_base RadixArk/Qwen4-35B-A3B-Dflash2, teacher Qwen/Qwen4-35B-A3B MTP blk.40, a SpecForge/sglang artifact). Its model_type is still qwen3 and the DFlash2 tail is the skeleton we already serve (5 layers, block_size 8, conv kernel 2 / group 16, selector rank 256 / top-k 16, fc from 5x2048 = 10240, candidate_selector.*, per-layer input/post_attention_layernorm), but the config adds has_mtp_prefix_conditioner: true with has_embed_tokens: false, and the 84-tensor BF16 checkpoint (807,112,064 B: 75 layer tensors, 15 per layer with attention_conv.{base_kernel,kernel_projection} and mlp_conv.{...}, 3 candidate_selector, fc, hidden_norm, norm and 3 mtp_prefix_conditioner.{linear_fc,norm1,norm2}) is not a file any pinned path writes. Not an alias: run on CPU against the pinned sources (dd8c4f88d), the converter rejects the class outright (Model Qwen4DMTPT1DraftModel is not supported - conversion/__init__.py:67 maps DFlashDraftModel/DFlash2DraftModel only, conversion/qwen.py:819 registers those two names), and forcing the DFlash2 name in a scratch copy converts 81 of the 84 tensors and then fails loudly at Can not map tensor 'model.mtp_prefix_conditioner.linear_fc.weight' (conversion/base.py:632) - the three conditioner tensors have no name in the writer, so an alias would either drop them or refuse the file, and git grep -i dmtp at the pin over conversion/ src/ gguf-py/ is empty. Real support = converter tensors for the conditioner plus the kv has_mtp_prefix_conditioner/dmtp_base keys, a loader group in src/models/dflash.cpp, a graph tap of the target post-norm h_MTP (the same tap engine#4037 needs) and an acceptance-rate gate rather than same-top-1; the base DFlash2 drafter is already servable, so the case for it is the acceptance rate it claims (its README reports acceptance 1.261 / tau 2.977 on V100, unverified here). Demand-gated item on engine#3866, not one of its 18; docs/arch-gaps.md carries the dated note.",
-   "watch": "report"
-  },
-  "QwenDriveForPlanning": {
-   "model_type": "qwen_drive",
-   "family": "Qwen-Drive, driving planner"
-  },
-  "RMSN": {
-   "model_type": "rmsn",
-   "family": "RMSN, Resonant Metriplectic Sheaf Network (DuoNeural physical-informed research decoder: model_type rmsn with dim/depth/slots/seq_len and a Lyapunov diagnostic in the config, card tags port-hamiltonian/metriplectic/lyapunov/sheaf, its own GitHub runtime - a continuous-time dynamical system, not a Transformer with attention/FFN tensors). Not an alias of anything mapped: config.json declares architectures [RMSN] with vocab_size 49152 on the HuggingFaceTB/cosmo2-tokenizer, dim 1024, depth 16, slots 64, seq_len 512, 243.7 M parameters and no attention/FFN keys, and nothing at the pin registers the class or an 'rmsn' gguf architecture (conversion/ has no module for it, src/llama-arch.cpp has no arch), so mapping it would claim a graph the engine cannot run. Declined with this reason on 2026-11-08 under engine #1451; the census reports it as . REVIEWED instead of !! UNCOVERED. Remove this entry and watch: report if a backend ever ports it.",
-   "watch": "report"
-  },
-  "RusMindAIForCausalLM": {
-   "model_type": "rusmind_ai",
-   "family": "RusMind AI: a from-scratch architecture with its own modeling code, not a rename of a supported family. Checked 2026-11-17 against DICPlay/RusMind-Zernyshko-2.0.1: HF tags include rusmind_ai, from-scratch and custom_code, which is the evidence that it is neither an alias nor a conversion target today.",
-   "watch": "report",
-   "checked": "2026-11-17"
-  },
-  "SageLmForCausalLM": {
-   "model_type": "sagelm",
-   "family": "SageLM-Support-7B-v2 (SOTAagi2030). Its config declares the Qwen2.5-7B geometry exactly -- hidden 4096, intermediate 11008, 32 heads / 8 kv, vocab 152064, untied embeddings, 4096 positions -- but states neither rope_theta, rms_norm_eps nor the activation, ships no modeling code and no auto_map, and nothing at the pin registers the class. An alias to qwen2 would therefore serve it on llama-family defaults (rope_theta 1e4 rather than Qwen2.5's 1e6, unstated activation): a different model, not the same one renamed. Declined 2026-11-21 under engine #3181 until the uploader publishes those fields; the census reports it as . REVIEWED.",
-   "watch": "report"
-  },
-  "SegaForCausalLM": {
-   "model_type": "sega_tot_moe",
-   "family": "Sega 7.0 'Singularity-Infinity' (the123manaic) - 40 layers, hidden 4096, 64 heads. Reviewed as NOT an alias of a family we serve: model_type `sega_tot_moe` is not supported, the config carries non-standard `reasoning_passes` / `reasoning_speed_*` keys, and there is no auto_map (so it is not the remote-code case either - it is a custom architecture with a plain config).",
-   "watch": "report"
-  },
-  "Senryu2ForCausalLM": {
-   "model_type": "senryu2",
-   "family": "Senryu-2.2 GDN2 + parallax-attention hybrid with repo-local n-gram tables",
-   "watch": "report"
-  },
-  "SepiaCharMLP": {
-   "model_type": "sepia-char-mlp",
-   "family": "SEPIA character-level MLP"
-  },
-  "Skylar2ForCausalLM": {
-   "model_type": "skylar2",
-   "family": "Skylar 2 (first seen: Skyl4r-Ai/Skylar2-1B-Instruct, the 2026-11-13 census), a from-scratch 1B hybrid that loads through its own `skylar` pip package (no auto_map, no modelling code in the repo). 36 layers, hidden 1536, vocab 64000: 27 KDA linear-attention layers (A_log, dt_bias, per-q/k/v short conv, low-rank f_a/f_b and g_a/g_b gates) and 9 GQA layers (12 heads / 4 KV, qk_norm, a per-head output gate W_gate) in a 3:1 pattern; every norm is a gated RMSNorm with rank-16 gate_up/gate_down, every sublayer has an attention-residual mixer (res_attn/res_ffn query + key_weight), and the FFN uses a situ_glu activation. Not an alias of KimiLinearForCausalLM (different KDA gate, norms and residual mixers) nor of Kimi K3 in llama.cpp #327, which shares situ and attention residuals but uses MLA attention, a full-rank KDA gate and a latent MoE. No pinned graph has these tensors.",
-   "watch": "report"
-  },
-  "VantageTitanForCausalLM": {
-   "model_type": "vantage-titan",
-   "family": "VANTAGE-TITAN-1 (Anh1hoa). The config contradicts itself -- hidden_size 4096 with num_attention_heads 64 x head_dim 128 = 8192 -- and declares fields no mapped backend has (latent_dim 512, holographic_state_dim 1024, kv_cache_quantization 2-bit-ternary-tla, zero_multiply_gemm true, dynamic rope_scaling factor 32, 2097152 positions). No auto_map, no modeling code, nothing at the pin under this name: there is no graph to map it to, and an alias would have to invent the missing tensor shapes. Declined 2026-11-21 under engine #3181; the census reports it as . REVIEWED.",
-   "watch": "report"
-  },
-  "VaporForCausalLM": {
-   "model_type": "vapor",
-   "family": "Vapor (lfm2-shaped config, different tensors)"
-  },
-  "Zarya": {
-   "model_type": "zarya",
-   "family": "Zarya, diffusion LM sampler"
-  },
-  "HYV4DFlyModel": {
-   "model_type": "hy_v4_dfly",
-   "family": "Hy4-flash DFly2 speculative drafter, five layers (hidden 3072, 32 heads / 32 KV, head_dim 64, intermediate 9216, vocab 120832 = the target's) with compressed-indexer keys and a confidence head; its own card says it needs the target's token embedding, vocabulary head, hidden state, sparse indices and five MLA caches, and must be started through the target recipe (tencent/Hy4-flash DFly2; first seen voodooquant/Hy4-flash-DFly2-PTQR-INT8-W8A8-GS128, 2026-11-20 census, a vllm draft-model repo). Not an alias of anything the engine serves: the repo carries no embedding head and no output layer of its own -- it borrows both from the Hy4-flash target -- so no architecture mapping can load it, and the pinned converter has no hy_v4_dfly config either. Its own trunk also is not the draft family the pinned backend does run (HYV4FlashForConditionalGeneration is recorded separately, and DFlash2DraftModel is the drafter class llama.cpp already registers).",
-   "watch": "report"
-  },
-  "DeymeForCausalLM": {
-   "model_type": "deyme",
-   "family": "Deyme, a tiny from-scratch French decoder (d_model 512, 8 layers, 8 heads, vocab 16000, max_seq_len 512, fp32) with its own configuration_deyme.py / modeling_deyme.py via auto_map; first seen Mon-Deyme/DEYME-Instruct (2026-11-27 census, 2 models, 1 uploader, 0 downloads). Remote code with non-standard config keys (d_model, n_layers, n_heads); no pinned backend or upstream llama.cpp registers it, nothing to alias.",
-   "watch": "report"
-  },
-  "ADOMForRibbonRetrieval": {
-   "model_type": "adom",
-   "family": "ADOM 1-bit 'ribbon retrieval' artifact (SiaoShiihte/ADOM-4-Beiduofen-2611, 2026-11-27 census): 360,607 one-bit parameters solved by Gaussian elimination, 0 layers / 0 heads / hidden 0, a hash table (fnv1a64+splitmix64) with a 322-symbol Huffman vocabulary, run by its own adom.js. Not a neural language model, so there is no graph to map; recorded so the class does not alert again.",
-   "watch": "report"
-  },
-  "PITForCausalLM": {
-   "model_type": "pit_hf",
-   "family": "PIT (codesj, 2026-11-27 census): a modded-nanoGPT-style decoder in the repo's own model_code/pit_hf - 20 layers, n_embd 4096, 32 heads, GPT-2 tokenizer ids (50256), YaRN RoPE, weightless RMSNorm (F.rms_norm with no gamma) before attention and MLP and on q/k (QK-norm), relu^2 MLP (4x, no gate), no biases; the checkpoint has 121 tensors (wte + 6 per layer: no norm weights, no lm_head tensor). Not an alias: no pinned graph has weightless norms plus relu^2 plus QK-norm with this tensor naming (transformer.h.N.attn.c_q/c_k/c_v/c_proj, mlp.c_fc/c_proj). One uploader (codesj: 14 public PIT-* repos, the most-downloaded 37; registry/census.json counts 48 models of this class), no licence on the card.",
-   "watch": "report"
-  },
-  "SDLLMForMaskedDiffusion": {
-   "model_type": "sdllm",
-   "family": "NVIDIA SDLLM-MDLM masked-diffusion LM, first seen as vllm-denoisers/SDLLM-MDLM-1.7B-Base (a vLLM-denoisers conversion of nvidia/SDLLM-MDLM-1.7B-Base, CC BY-NC 4.0; 2026-11-27 census). 28 layers, hidden 2176, 17 heads, LayerNorm with bias (adaLN folded in), fused qkv_proj, fc1/fc2 MLP with bias (no gate), lm_head with bias, mask id 3, LLaDA-style decode policy over a 256-token canvas. Not an alias of LLaDAModelLM / DreamModel: the pinned llada graph needs RMSNorm and a required ffn_gate (SwiGLU), and neither converter reads this checkpoint's names. Real support = a new diffusion graph, not a mapping.",
-   "watch": "report"
-  },
-  "Kolibri1_1ForCausalLM": {
-   "model_type": "kolibri1_1",
-   "family": "Aleph Alpha Kolibri-1.1 (first seen pdchristian/Kolibri-1.1-NVFP4, an NVFP4 requant of Aleph-Alpha/Kolibri-1.1; 2026-11-28 census, 1 uploader). Not an alias of Kolibri1ForCausalLM: the 1.1 config adds indexed_attention layers (every fifth of 50; a sparse-attention indexer computed at index_layers 4/14/19/29: index_topk 2048 over index_pool_size 16384, index_num_heads 12), cross-layer KV sharing (kv_source_layers: layers 9/14/49 reuse layer 4's KV, 34/39/44 reuse layer 29's) and kv_cache_qat; Kolibri-1's config has none of these keys. No pinned or upstream converter registers it. Real support = the indexer + KV-sharing graph, not a mapping.",
-   "watch": "report"
-  },
-  "MateriaV2Fast": {
-   "model_type": "materia_v2",
-   "family": "MATERIA v2 one-off (first seen MethodWhite/materia-v2-1b, 2026-11-29 census, 1 uploader, created 2026-11-29, 0 downloads, Apache-2.0). A 1.03B decoder trained from scratch (344M tokens) with its own runtime: library_name 'materia', the repo's modeling_materia.py + load_model.py, no auto_map and no Transformers class. Non-standard pieces: a parallel spiking (SNN) branch (snn_dim 448, quantile-calibrated firing), a diagonal SSM branch and HSAQ adaptive activation sparsity; geometry dim 2560, 28 blocks, 16 heads, GPT-2 vocab 50257. Neither upstream llama.cpp nor Transformers has the class (GitHub code search 'MateriaV2Fast': 0 hits in ggml-org/llama.cpp and huggingface/transformers). Real support = an SNN + SSM graph, not a mapping.",
-   "watch": "report"
-  },
-  "LoopedQwen3_5MoeForConditionalGeneration": {
-   "model_type": "qwen3_5_moe",
-   "family": "Qwen3.5/3.6-MoE (Qwen3.6-35B-A3B, the mapped qwen3_5_moe family) with a trained looped middle core (first seen ramachandrajoshi/LoopedPhai-A1-35B, 2026-12-01 watcher run, 1 uploader, 0 downloads, Apache-2.0; base ramachandrajoshi/Phai-A1-35B-1M-FP8, whose own config names Qwen3_5MoeForConditionalGeneration -> qwen35moe). Its model_type is still qwen3_5_moe (text_config qwen3_5_moe_text), so only architectures[0] and a `looped` block ({adapter: ./adapter, num_passes: 3}) say it is not the base model. Loop shape: core layers 16..27 of 40 run num_passes times, each pass with its own KV cache and its own GDN (linear-attention) state, re-grounded on the prelude output; the pass behaviour comes from a 262-tensor adapter (26 MB): entry rank 64, a cross-pass mixer and a rank-32 block adapter on each of the 12 core layers, a rank-16 LoRA on the MoE router, 4 coda adapters and base+pass+remaining gate tables, plus an inference-only LoopCD extrapolation. Not an alias of Qwen3_5MoeForConditionalGeneration: the qwen35moe graph would run those 12 layers once instead of three times, apply no adapter tensor, and emit fluent tokens from the base model with no error. Nothing at the pin registers the class (conversion/qwen.py:795 maps three unlooped names; git grep -i looped over conversion/ src/ gguf-py finds only inkling2_loop and hrm_text), and LLM_ARCH_INKLING2_LOOP cannot express it: its message controllers are inkling's own per-layer tensors, its per-pass state is KV/conv only, and its loop is fixed at load from loop.start/end/count. Real support = a converter reading `looped` and the adapter, a qwen35moe loop graph reusing inkling2_loop's slot expansion (n_layer_all, layer_phys) with per-pass GDN state, and GGUF tensors for the adapter; T=1 must reproduce the base logits exactly (the gates are zero-init). The FP8 compressed-tensors W8A8 weights are not the blocker: conversion/base.py dequant_simple handles float-quantized 128x128 blocks.",
-   "watch": "report"
+  "about": "HF architecture classes reviewed as NOT aliases of a supported family (docs/arch-gaps.md). tools/registry_build.py --check-gaps fails if one becomes mapped without a 'mapped_ok' reason.",
+  "classes": {
+    "BagelForConditionalGeneration": {
+      "model_type": "bagel",
+      "family": "BAGEL-style unified understand+generate model (first seen: benson123dc/tmp-4461ae1a1900, 4 models in the 2026-11-12 census). Composite config: llm_config Qwen2 (hidden 3584, 28 layers, 28 heads / 4 KV) with qk_norm, a SigLIP vit_config (27 layers, patch 14) and a VAE latent path (visual_gen true). Every LLM layer carries a second Mixture-of-Transformers copy (*_moe_gen q/k/v/o, MLP and norms) for the image-generation tokens. Not an alias of Qwen2ForCausalLM: the qwen2 graph has no q_norm/k_norm and no _moe_gen weights, so even an understanding-only text path needs its own converter.",
+      "watch": "report"
+    },
+    "BlindForCausalLM": {
+      "model_type": "blind_decoder",
+      "family": "KenT Compressed-QK attention + gated key refinement (Vi-LAB)",
+      "watch": "report"
+    },
+    "CDMMoELMPoincare": {
+      "model_type": "cdm_moe_poincare",
+      "family": "CDM Poincare-geometry MoE (hyperbolic attention + telepathy gate, 629M, one uploader)",
+      "watch": "report"
+    },
+    "Cosmos3EdgeForConditionalGeneration": {
+      "model_type": "cosmos3_edge",
+      "family": "Cosmos3-Edge, video world model"
+    },
+    "DFlash2DraftModel": {
+      "model_type": "dflash2",
+      "family": "DFlash2 speculative drafter (speculators; selector + conv heads the pinned dflash does not run)",
+      "watch": "report",
+      "mapped_ok": "the pinned backend now runs DFlash2, the condition docs/arch-gaps.md set: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) registers DFlash2DraftModel with DFlashDraftModel in conversion/qwen.py, which writes conv_kernel_size, conv_group_size, selector_rank, selector_top_k and the candidate_selector codebooks, and src/models/dflash.cpp loads selector_prev/next/hidden and builds them (build_dflash2_conv, build_dflash2_selector). docs/arch-gaps.md carries the dated note."
+    },
+    "DeepseekV41ForCausalLM": {
+      "model_type": "deepseek_v41",
+      "family": "DeepSeek V4.1 (engram embeddings + candidate-block sparse attention; NOT an alias of deepseek4 - different layer/head/expert shape, and the V4 path runs neither, which is why it needed its own port)",
+      "watch": "report",
+      "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 5e6388a5a maps DeepseekV41ForCausalLM -> deepseek41 (conversion/__init__.py), registers LLM_ARCH_DEEPSEEK41 (src/llama-arch.cpp) and implements hparams/tensors/graph/engram in src/models/deepseek41.cpp - fork #156, the port of upstream #31086 + #31300. tools/registry_build.py --check-gaps stays quiet for this class; docs/arch-gaps.md carries the dated note."
+    },
+    "DeepseekV4FlashSuperExpertForCausalLM": {
+      "model_type": "deepseek_v4_flash_superexpert",
+      "family": "DeepSeek V4.1 Flash SuperExpert, published as remote code and with AW-SECD-compressed weights (8.5 GB, claimed 0.962 retention); MLA-style geometry (kv_lora_rank 512, q_lora_rank 1536, qk_rope_head_dim 64, v_head_dim 128, 32 heads / 16 KV, IM 4096). Not an alias of deepseek_v41: nothing at the pin decodes AW-SECD weights, so mapping it would name a backend that cannot read it",
+      "watch": "report"
+    },
+    "DiacritizerModel": {
+      "model_type": "tashkeel_nano",
+      "family": "tashkeel_nano Arabic diacritizer (bidirectional tagger, not a decoder)",
+      "watch": "report"
+    },
+    "EnglishBaseForCausalLM": {
+      "model_type": "fabryka_english_base",
+      "family": "relu2 MLP + parameter-free QK-norm (implemented in the old engine only)"
+    },
+    "Ernie5_5_MoeForCausalLM": {
+      "model_type": "ernie5_5_moe",
+      "family": "ERNIE 5.5 Flash MoE (hybrid MLA + DSA indexer, hyper-connections, latent MoE, situ activation; not an alias of ernie4_5-moe, nothing at the pin registers it)",
+      "watch": "report"
+    },
+    "Factorial": {
+      "model_type": "Factorial",
+      "family": "Factorial selection/memmap LM (repo-local training and inference code, .pt + weights.dat, SentencePiece; not a Transformer decoder, so nothing to alias)",
+      "watch": "report"
+    },
+    "FidelForCausalLM": {
+      "model_type": "fidel",
+      "family": "Mamba/MoE hybrid"
+    },
+    "GDN2ForCausalLM": {
+      "model_type": "gdn2",
+      "family": "GDN2 hybrid (fla config)"
+    },
+    "GPT": {
+      "model_type": "nanogpt-custom",
+      "family": "nanoGPT-style one-offs (first seen: learner-subodh/Delivery-Rider-Assistant-SLM). 'GPT' is the class name nanoGPT's model.py exports, so this key covers any upload that saves nanoGPT's own state dict. Not an alias of GPT2LMHeadModel: the config uses nanoGPT's keys (n_embd 384, n_layer 6, n_head 8, block_size 256, bias, dropout) rather than GPT2Config's n_positions/n_ctx, the repo carries only a pickled pytorch_model.bin (no safetensors, no tokenizer files; the card names tiktoken gpt2), and nanoGPT stores nn.Linear weights where GPT-2's checkpoint stores Conv1D (transposed), so the gpt2 converter would read every projection the wrong way round. Nothing at the pin registers the class. Declined on 2026-11-09 under engine #1667; the census reports it as . REVIEWED. Remove this entry if a backend gains a nanoGPT import.",
+      "watch": "report"
+    },
+    "GRTForCausalLM": {
+      "model_type": "grt",
+      "family": "GRT rotational/coupling decoder (MatterWaveAI grt-30m-code, 8 models in registry/census.json). Not an alias of anything mapped: the config reads model_type grt with a rotational coupling mixer (n_qkv_rotations 11, n_mixer_rotations 1, mor_router_mode rotational, mor_delta_scale 0.5, coupling_init_mode diagonal, angle_init_scale 0.1), learnable_rope with rope_placement stream, residual_gate_mode bounded_depth, no residual norm, and it declares transformers_version 5.23.0.dev0 - a research decoder, not a llama/qwen shape with extra keys. Nothing at the pin registers the class or a 'grt' gguf architecture (conversion/ has no grt module, src/llama-arch.cpp has no grt arch), so mapping it would claim a graph the engine cannot run. Declined with this reason on 2026-11-07 under engine #1328; the census reports it as . REVIEWED instead of !! UNCOVERED. Remove this entry and watch: report if a backend ever ports it.",
+      "watch": "report"
+    },
+    "Glm5NextForConditionalGeneration": {
+      "model_type": "glm5_next",
+      "family": "GLM-5.3-Flash (KDA linear-attention + DeepSeek sparse attention hybrid, hyper-connections; upstream llama.cpp 649dcb10, after the pin)",
+      "watch": "report",
+      "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps Glm5NextForConditionalGeneration -> glm5-next (conversion/__init__.py; text in conversion/glm.py, vision tower in conversion/qwen3vl.py), registers LLM_ARCH_GLM5_NEXT (src/llama-arch.cpp, with its KDA + MLA cache layout in src/llama-model.cpp) and builds its graph in src/models/glm5-next.cpp. docs/arch-gaps.md carries the dated note."
+    },
+    "GraniteSwitchForCausalLM": {
+      "model_type": "granite_switch",
+      "family": "Granite Switch 4.1 (dense all-attention Granite with N embedded per-token LoRA adapters, a zero adapter slot and weightless switch layers; upstream llama.cpp 157b81fe, not in the pin)",
+      "watch": "report",
+      "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps GraniteSwitchForCausalLM -> graniteswitch (conversion/__init__.py, conversion/granite.py), registers LLM_ARCH_GRANITE_SWITCH (src/llama-arch.cpp) and builds its graph in src/models/granite-switch.cpp. docs/arch-gaps.md carries the dated note."
+    },
+    "GrugMoeForCausalLM": {
+      "model_type": "grug_moe",
+      "family": "Grug MoE (marin-community research MoE)",
+      "watch": "report"
+    },
+    "HaikuForCausalLM": {
+      "model_type": "haiku",
+      "family": "Haiku"
+    },
+    "HaruForConditionalGeneration": {
+      "model_type": "haru",
+      "family": "Haru-4B full-duplex speech-to-speech (qwen3_5_text LM trunk + audio codec + MeanFlow head); nothing upstream implements it",
+      "watch": "report"
+    },
+    "HYV4FlashForConditionalGeneration": {
+      "model_type": "hy_v4_flash",
+      "family": "Hy v4 Flash: vision+text MoE (hidden 3072, 42 layers, 16 experts/token, head_dim 64, vocab 120832, 1M ctx) whose layer_types mix deepseek_sparse_attention with sliding_attention under a compressed indexer; the pinned backend knows only HYV4ForCausalLM -> hy_v4 (text, DeepseekV2Model) and has no hy_v4_vl, so neither the wrapper class nor the Flash trunk name maps",
+      "watch": "report",
+      "mapped_ok": "the pinned llama.cpp (f4c4a215e, fork 1bit/hrx-vulkan-patched) implements the trunk in src/models/hy-v4-flash.cpp (llama_model_hy_v4_flash), so the class is a real backend instead of a converter-only alias: it maps gguf hy_v4_flash at runtime while convert_hf_to_gguf.py still has no hy_v4_flash writer (engine#2875 review kept it as not-an-alias)"
+    },
+    "HrmTextForCausalLM": {
+      "model_type": "hrm_text",
+      "family": "HRM-Text hierarchical-reasoning LM (Sapient)",
+      "watch": "report",
+      "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps HrmTextForCausalLM -> hrm_text (conversion/__init__.py, conversion/hrm_text.py), registers LLM_ARCH_HRM_TEXT (src/llama-arch.cpp) and builds its graph in src/models/hrm-text.cpp. docs/arch-gaps.md carries the dated note."
+    },
+    "IndonesianChatLM": {
+      "model_type": "indonesian_chat_lm",
+      "family": "Liwet (fadhilahkhairogi, a from-scratch Indonesian coursework MoE: Liwet-400M-A188M-id-{base,instruct,chat}). Not an alias of anything mapped. The repo ships config.json, model.safetensors and a tokenizer but no modeling code and no auto_map, and the class is not registered at the pin (conversion/ has no module for it, src/llama-arch.cpp has no arch). Its tensors are read from the safetensors header: no 'model.' prefix; per layer, q/k/v/o (16Q/4KV, head_dim 64, no q/k norm), a fused gate_up_proj [8, 1024, 720] and down_proj [8, 360, 1024] over 8 experts top-2, a router.weight [8, 1024], and two non-standard buffers, expert_bias [8] and load_ema [8], alongside router_bias_update_speed / router_load_decay / moe_capacity_factor in the config. Whether expert_bias enters the selection only (aux-loss-free balancing) or also the weights, and whether routing is softmax or sigmoid, is defined nowhere the engine can read, and the config's intermediate_size 2880 has no tensor behind it. Mapping it to a Mixtral/Qwen-MoE family would claim a routing rule the uploader never published. Declined on 2026-11-09 under engine #1667; the census reports it as . REVIEWED. Remove this entry if the uploader publishes modeling code a backend ports.",
+      "watch": "report"
+    },
+    "Inkling2LoopForConditionalGeneration": {
+      "model_type": "inkling2_loop",
+      "family": "Inkling-2 (a Loop-style decoder: relative-position attention instead of RoPE, d_rel 16 over rel_extent 1024; its text_config is hidden 2304 / 24 layers / 24 heads / 8 kv / head_dim 128 / vocab 201024 with a 1048576-token context. First seen 2026-11-21 as shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-5.4GB, 5 models from 4 uploaders). Not an alias of anything mapped: no mapped family uses relative position embeddings, so loading it as llama/qwen would apply RoPE where the model applies learned relative offsets and still produce tokens. Nothing at the pin registers it (no conversion module, no LLM_ARCH_*). Declined 2026-11-21 under engine #3181; the census reports it as . REVIEWED.",
+      "watch": "report",
+      "mapped_ok": "the pinned backend now implements it, which docs/arch-gaps.md set as the condition: the llama.cpp pin is the Inkling 2 / Inkling 2 Mini port of upstream ggml-org (#32217, #32429, #32694, #32704) on fork branch 1bit/inkling2-port (1bit-MONSTER/llama.cpp#489): LLM_ARCH_INKLING2_LOOP with the relative-position bias (d_rel/rel_extent, gathered by query-to-cell distance) instead of RoPE, and the looped core (loop.start/end/count, separate KV/conv slots per pass), plus conversion/inkling2.py registering the class. Checked: test-llama-archs inkling2_loop NMSE 0 on CPU; CPU perplexity within the fork-vs-upstream drift of a Qwen3-0.6B control; on strixhalo `1bit serve --device cpu` answers the known-answer probe (42, Paris). The llama.cpp HRX route is refused by GGML_HRX_STRICT (457 of 12018 nodes off HRX: the non-flash-attention path the bias takes), so on the GPU this class is served by its Loom card (loom-fun/unsloth-Inkling-2-Mini-loom), not by this mapping. HF-logits validation: engine#3328."
+    },
+    "KairoForCausalLM": {
+      "model_type": "kairo",
+      "family": "Kairo (crypto-model research)"
+    },
+    "Lfm3ForCausalLM": {
+      "model_type": "lfm3",
+      "family": "LiquidAI LFM3 (sandwich norms, sliding-attention layers with partial rotary, 7-tap conv cache, tied embeddings; not an alias of lfm2/lfm2moe, nothing at the pin registers it)",
+      "watch": "report",
+      "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps Lfm3ForCausalLM -> lfm3 (conversion/__init__.py, conversion/lfm3.py), registers LLM_ARCH_LFM3 (src/llama-arch.cpp) and builds its graph in src/models/lfm3.cpp. docs/arch-gaps.md carries the dated note."
+    },
+    "LiveMemForCausalLM": {
+      "model_type": "livemem",
+      "family": "LiveMem RL backbone (Qwen2.5-shaped dense decoder, MLX q4 uploads)",
+      "watch": "report"
+    },
+    "MBartForConditionalGeneration": {
+      "model_type": "mbart",
+      "family": "mBART encoder-decoder seq2seq (no decoder-only route)",
+      "watch": "report"
+    },
+    "MegatronGPTMoeForCausalLM": {
+      "model_type": "megatron_gpt_moe",
+      "family": "Megatron-LM GPT-MoE: a training-framework checkpoint format with its own modeling code, not a serving topology. A gguf conversion of one lands on whichever architecture its exporter targets, so there is no single engine arch this class maps to and treating it as an alias of qwen*moe / llama / deepseek2 would serve the model with the wrong tensor names. Checked 2026-11-17 against nagohachi/tiny-lm-v3-japanese-1.5b-a500m-sft: HF tags include megatron_gpt_moe and custom_code.",
+      "watch": "report",
+      "checked": "2026-11-17"
+    },
+    "LlamaForCausalLMEagle4": {
+      "model_type": "llama",
+      "family": "EAGLE-4 speculator (one 8192-wide draft layer over three auxiliary target hidden states), FC-fused attention input and a low-rank candidate head (efficient_lm_head, num_candidates 128, rank 128); first seen ZachWangAMD/Muse-EAGLE4-FP8, an FP8/Quark requant of the gated amd/Muse-Spark-Open-EAGLE4 draft for amd/Muse-Spark-Open (2026-11-26 census). Not an alias of Eagle3 even though it declares model_type llama and 1 layer like the eagle3 block: see docs/arch-gaps.md. Needs the FC-4x projection and the low-rank candidate head in a draft path. Recheck by 2026-12-04: if no pinned backend gains an EAGLE-4 draft path by then, remove the watch field so the next upload alerts and the demand is visible in the census.",
+      "watch": "report"
+    },
+    "MolmoAct2ForConditionalGeneration": {
+      "model_type": "molmoact2",
+      "family": "MolmoAct2, vision-language-action"
+    },
+    "MuseSparkForConditionalGeneration": {
+      "model_type": "muse_spark",
+      "family": "Meta Muse Spark Open (816B-A42B latent-MoE, vision + audio; upstream llama.cpp ba3c05f71, after the pin)",
+      "watch": "report",
+      "mapped_ok": "the pinned backend implements it as its own architecture: third_party/llama.cpp 2c178f44b (llama.cpp #327, engine#2138) maps MuseSparkForConditionalGeneration -> muse_spark (conversion/__init__.py, conversion/muse_spark.py), registers LLM_ARCH_MUSE_SPARK (src/llama-arch.cpp) and builds its graph in src/models/muse-spark.cpp. docs/arch-gaps.md carries the dated note."
+    },
+    "NanochronoForCausalLM": {
+      "model_type": "sn38-nanochrono",
+      "family": "sn38-nanochrono (ChronoLLM tap/aux-gate stack)",
+      "watch": "report"
+    },
+    "Needle3ForCausalLM": {
+      "model_type": "needle3",
+      "family": "Sakura Needle-3 (ONNX export)"
+    },
+    "NeedleForToolCalling": {
+      "model_type": "needle",
+      "family": "Cactus-Compute needle3 tool-calling model (hadamard MLP, engram slots, confidence head, cactus-quants, .cact container for its own on-device runtime; not a Transformer a pinned backend can load)",
+      "watch": "report"
+    },
+    "OleanderForCausalLM": {
+      "model_type": "oleander",
+      "family": "Oleander-150M, a from-scratch training export (first seen: CyanMonkey/Test-Subject-3; its own config says step 2000 of 28820, 6.94 %). Hybrid 28 layers in a gdn2,gdn2,gdn2,gqa pattern, hidden 576, vocab 32770, F32. Ships no modelling code and no auto_map. Not an alias of the Qwen3.5 / Qwen3-Next linear-attention families despite the same layer_types: gdn2 layers carry per-q/k/v conv1d and low-rank f/g gate projections, every sublayer has attention-residual mixers (attn_res_*), and GQA layers a fused qg_proj and a value-residual v_mix; no pinned graph has those tensors.",
+      "watch": "report"
+    },
+    "OpensciForCausalLM": {
+      "model_type": "opensci",
+      "family": "OpenSci (1.7B 'nemotron-hq' recipe). A REMOTE-CODE class: its config carries an auto_map pointing at modeling_opensci.py / configuration_opensci.py, so the pinned backends cannot accept the architecture without that custom code. Not an alias of any supported family, and not mappable until the code is vendored or upstreamed.",
+      "watch": "report"
+    },
+    "Qwen3Mamba3ForCausalLM": {
+      "model_type": "qwen3_mamba3",
+      "family": "Qwen3 + Mamba-3 hybrid"
+    },
+    "Qwen3_5MLAForConditionalGeneration": {
+      "model_type": "qwen3_5_mla",
+      "family": "Qwen3.5 MLA attention variant"
+    },
+    "Qwen4DMTPT1DraftModel": {
+      "model_type": "qwen3",
+      "family": "T1-conditioned DMTP (Diffusion-MTP) drafter: an MTP-prefix conditioner in front of a DFlash2 tail (first seen karwin7664/Qwen4-35B-A3B-KO-DMTP-v4, 2026-12-09 watcher run, 1 uploader, 3 models, 415 downloads at the top (karwin7664/vx-p6-ko-dmtp; v4 has 78, v3 75), apache-2.0 on v3/v4 and other on vx-p6-ko-dmtp; dmtp_base RadixArk/Qwen4-35B-A3B-Dflash2, teacher Qwen/Qwen4-35B-A3B MTP blk.40, a SpecForge/sglang artifact). Its model_type is still qwen3 and the DFlash2 tail is the skeleton we already serve (5 layers, block_size 8, conv kernel 2 / group 16, selector rank 256 / top-k 16, fc from 5x2048 = 10240, candidate_selector.*, per-layer input/post_attention_layernorm), but the config adds has_mtp_prefix_conditioner: true with has_embed_tokens: false, and the 84-tensor BF16 checkpoint (807,112,064 B: 75 layer tensors, 15 per layer with attention_conv.{base_kernel,kernel_projection} and mlp_conv.{...}, 3 candidate_selector, fc, hidden_norm, norm and 3 mtp_prefix_conditioner.{linear_fc,norm1,norm2}) is not a file any pinned path writes. Not an alias: run on CPU against the pinned sources (dd8c4f88d), the converter rejects the class outright (Model Qwen4DMTPT1DraftModel is not supported - conversion/__init__.py:67 maps DFlashDraftModel/DFlash2DraftModel only, conversion/qwen.py:819 registers those two names), and forcing the DFlash2 name in a scratch copy converts 81 of the 84 tensors and then fails loudly at Can not map tensor 'model.mtp_prefix_conditioner.linear_fc.weight' (conversion/base.py:632) - the three conditioner tensors have no name in the writer, so an alias would either drop them or refuse the file, and git grep -i dmtp at the pin over conversion/ src/ gguf-py/ is empty. Real support = converter tensors for the conditioner plus the kv has_mtp_prefix_conditioner/dmtp_base keys, a loader group in src/models/dflash.cpp, a graph tap of the target post-norm h_MTP (the same tap engine#4037 needs) and an acceptance-rate gate rather than same-top-1; the base DFlash2 drafter is already servable, so the case for it is the acceptance rate it claims (its README reports acceptance 1.261 / tau 2.977 on V100, unverified here). Demand-gated item on engine#3866, not one of its 18; docs/arch-gaps.md carries the dated note.",
+      "watch": "report"
+    },
+    "QwenDriveForPlanning": {
+      "model_type": "qwen_drive",
+      "family": "Qwen-Drive, driving planner"
+    },
+    "RMSN": {
+      "model_type": "rmsn",
+      "family": "RMSN, Resonant Metriplectic Sheaf Network (DuoNeural physical-informed research decoder: model_type rmsn with dim/depth/slots/seq_len and a Lyapunov diagnostic in the config, card tags port-hamiltonian/metriplectic/lyapunov/sheaf, its own GitHub runtime - a continuous-time dynamical system, not a Transformer with attention/FFN tensors). Not an alias of anything mapped: config.json declares architectures [RMSN] with vocab_size 49152 on the HuggingFaceTB/cosmo2-tokenizer, dim 1024, depth 16, slots 64, seq_len 512, 243.7 M parameters and no attention/FFN keys, and nothing at the pin registers the class or an 'rmsn' gguf architecture (conversion/ has no module for it, src/llama-arch.cpp has no arch), so mapping it would claim a graph the engine cannot run. Declined with this reason on 2026-11-08 under engine #1451; the census reports it as . REVIEWED instead of !! UNCOVERED. Remove this entry and watch: report if a backend ever ports it.",
+      "watch": "report"
+    },
+    "RusMindAIForCausalLM": {
+      "model_type": "rusmind_ai",
+      "family": "RusMind AI: a from-scratch architecture with its own modeling code, not a rename of a supported family. Checked 2026-11-17 against DICPlay/RusMind-Zernyshko-2.0.1: HF tags include rusmind_ai, from-scratch and custom_code, which is the evidence that it is neither an alias nor a conversion target today.",
+      "watch": "report",
+      "checked": "2026-11-17"
+    },
+    "SageLmForCausalLM": {
+      "model_type": "sagelm",
+      "family": "SageLM-Support-7B-v2 (SOTAagi2030). Its config declares the Qwen2.5-7B geometry exactly -- hidden 4096, intermediate 11008, 32 heads / 8 kv, vocab 152064, untied embeddings, 4096 positions -- but states neither rope_theta, rms_norm_eps nor the activation, ships no modeling code and no auto_map, and nothing at the pin registers the class. An alias to qwen2 would therefore serve it on llama-family defaults (rope_theta 1e4 rather than Qwen2.5's 1e6, unstated activation): a different model, not the same one renamed. Declined 2026-11-21 under engine #3181 until the uploader publishes those fields; the census reports it as . REVIEWED.",
+      "watch": "report"
+    },
+    "SegaForCausalLM": {
+      "model_type": "sega_tot_moe",
+      "family": "Sega 7.0 'Singularity-Infinity' (the123manaic) - 40 layers, hidden 4096, 64 heads. Reviewed as NOT an alias of a family we serve: model_type `sega_tot_moe` is not supported, the config carries non-standard `reasoning_passes` / `reasoning_speed_*` keys, and there is no auto_map (so it is not the remote-code case either - it is a custom architecture with a plain config).",
+      "watch": "report"
+    },
+    "Senryu2ForCausalLM": {
+      "model_type": "senryu2",
+      "family": "Senryu-2.2 GDN2 + parallax-attention hybrid with repo-local n-gram tables",
+      "watch": "report"
+    },
+    "SepiaCharMLP": {
+      "model_type": "sepia-char-mlp",
+      "family": "SEPIA character-level MLP"
+    },
+    "Skylar2ForCausalLM": {
+      "model_type": "skylar2",
+      "family": "Skylar 2 (first seen: Skyl4r-Ai/Skylar2-1B-Instruct, the 2026-11-13 census), a from-scratch 1B hybrid that loads through its own `skylar` pip package (no auto_map, no modelling code in the repo). 36 layers, hidden 1536, vocab 64000: 27 KDA linear-attention layers (A_log, dt_bias, per-q/k/v short conv, low-rank f_a/f_b and g_a/g_b gates) and 9 GQA layers (12 heads / 4 KV, qk_norm, a per-head output gate W_gate) in a 3:1 pattern; every norm is a gated RMSNorm with rank-16 gate_up/gate_down, every sublayer has an attention-residual mixer (res_attn/res_ffn query + key_weight), and the FFN uses a situ_glu activation. Not an alias of KimiLinearForCausalLM (different KDA gate, norms and residual mixers) nor of Kimi K3 in llama.cpp #327, which shares situ and attention residuals but uses MLA attention, a full-rank KDA gate and a latent MoE. No pinned graph has these tensors.",
+      "watch": "report"
+    },
+    "VantageTitanForCausalLM": {
+      "model_type": "vantage-titan",
+      "family": "VANTAGE-TITAN-1 (Anh1hoa). The config contradicts itself -- hidden_size 4096 with num_attention_heads 64 x head_dim 128 = 8192 -- and declares fields no mapped backend has (latent_dim 512, holographic_state_dim 1024, kv_cache_quantization 2-bit-ternary-tla, zero_multiply_gemm true, dynamic rope_scaling factor 32, 2097152 positions). No auto_map, no modeling code, nothing at the pin under this name: there is no graph to map it to, and an alias would have to invent the missing tensor shapes. Declined 2026-11-21 under engine #3181; the census reports it as . REVIEWED.",
+      "watch": "report"
+    },
+    "VaporForCausalLM": {
+      "model_type": "vapor",
+      "family": "Vapor (lfm2-shaped config, different tensors)"
+    },
+    "Zarya": {
+      "model_type": "zarya",
+      "family": "Zarya, diffusion LM sampler"
+    },
+    "HYV4DFlyModel": {
+      "model_type": "hy_v4_dfly",
+      "family": "Hy4-flash DFly2 speculative drafter, five layers (hidden 3072, 32 heads / 32 KV, head_dim 64, intermediate 9216, vocab 120832 = the target's) with compressed-indexer keys and a confidence head; its own card says it needs the target's token embedding, vocabulary head, hidden state, sparse indices and five MLA caches, and must be started through the target recipe (tencent/Hy4-flash DFly2; first seen voodooquant/Hy4-flash-DFly2-PTQR-INT8-W8A8-GS128, 2026-11-20 census, a vllm draft-model repo). Not an alias of anything the engine serves: the repo carries no embedding head and no output layer of its own -- it borrows both from the Hy4-flash target -- so no architecture mapping can load it, and the pinned converter has no hy_v4_dfly config either. Its own trunk also is not the draft family the pinned backend does run (HYV4FlashForConditionalGeneration is recorded separately, and DFlash2DraftModel is the drafter class llama.cpp already registers).",
+      "watch": "report"
+    },
+    "DeymeForCausalLM": {
+      "model_type": "deyme",
+      "family": "Deyme, a tiny from-scratch French decoder (d_model 512, 8 layers, 8 heads, vocab 16000, max_seq_len 512, fp32) with its own configuration_deyme.py / modeling_deyme.py via auto_map; first seen Mon-Deyme/DEYME-Instruct (2026-11-27 census, 2 models, 1 uploader, 0 downloads). Remote code with non-standard config keys (d_model, n_layers, n_heads); no pinned backend or upstream llama.cpp registers it, nothing to alias.",
+      "watch": "report"
+    },
+    "ADOMForRibbonRetrieval": {
+      "model_type": "adom",
+      "family": "ADOM 1-bit 'ribbon retrieval' artifact (SiaoShiihte/ADOM-4-Beiduofen-2611, 2026-11-27 census): 360,607 one-bit parameters solved by Gaussian elimination, 0 layers / 0 heads / hidden 0, a hash table (fnv1a64+splitmix64) with a 322-symbol Huffman vocabulary, run by its own adom.js. Not a neural language model, so there is no graph to map; recorded so the class does not alert again.",
+      "watch": "report"
+    },
+    "PITForCausalLM": {
+      "model_type": "pit_hf",
+      "family": "PIT (codesj, 2026-11-27 census): a modded-nanoGPT-style decoder in the repo's own model_code/pit_hf - 20 layers, n_embd 4096, 32 heads, GPT-2 tokenizer ids (50256), YaRN RoPE, weightless RMSNorm (F.rms_norm with no gamma) before attention and MLP and on q/k (QK-norm), relu^2 MLP (4x, no gate), no biases; the checkpoint has 121 tensors (wte + 6 per layer: no norm weights, no lm_head tensor). Not an alias: no pinned graph has weightless norms plus relu^2 plus QK-norm with this tensor naming (transformer.h.N.attn.c_q/c_k/c_v/c_proj, mlp.c_fc/c_proj). One uploader (codesj: 14 public PIT-* repos, the most-downloaded 37; registry/census.json counts 48 models of this class), no licence on the card.",
+      "watch": "report"
+    },
+    "SDLLMForMaskedDiffusion": {
+      "model_type": "sdllm",
+      "family": "NVIDIA SDLLM-MDLM masked-diffusion LM, first seen as vllm-denoisers/SDLLM-MDLM-1.7B-Base (a vLLM-denoisers conversion of nvidia/SDLLM-MDLM-1.7B-Base, CC BY-NC 4.0; 2026-11-27 census). 28 layers, hidden 2176, 17 heads, LayerNorm with bias (adaLN folded in), fused qkv_proj, fc1/fc2 MLP with bias (no gate), lm_head with bias, mask id 3, LLaDA-style decode policy over a 256-token canvas. Not an alias of LLaDAModelLM / DreamModel: the pinned llada graph needs RMSNorm and a required ffn_gate (SwiGLU), and neither converter reads this checkpoint's names. Real support = a new diffusion graph, not a mapping.",
+      "watch": "report"
+    },
+    "Kolibri1_1ForCausalLM": {
+      "model_type": "kolibri1_1",
+      "family": "Aleph Alpha Kolibri-1.1 (first seen pdchristian/Kolibri-1.1-NVFP4, an NVFP4 requant of Aleph-Alpha/Kolibri-1.1; 2026-11-28 census, 1 uploader). Not an alias of Kolibri1ForCausalLM: the 1.1 config adds indexed_attention layers (every fifth of 50; a sparse-attention indexer computed at index_layers 4/14/19/29: index_topk 2048 over index_pool_size 16384, index_num_heads 12), cross-layer KV sharing (kv_source_layers: layers 9/14/49 reuse layer 4's KV, 34/39/44 reuse layer 29's) and kv_cache_qat; Kolibri-1's config has none of these keys. No pinned or upstream converter registers it. Real support = the indexer + KV-sharing graph, not a mapping.",
+      "watch": "report"
+    },
+    "MateriaV2Fast": {
+      "model_type": "materia_v2",
+      "family": "MATERIA v2 one-off (first seen MethodWhite/materia-v2-1b, 2026-11-29 census, 1 uploader, created 2026-11-29, 0 downloads, Apache-2.0). A 1.03B decoder trained from scratch (344M tokens) with its own runtime: library_name 'materia', the repo's modeling_materia.py + load_model.py, no auto_map and no Transformers class. Non-standard pieces: a parallel spiking (SNN) branch (snn_dim 448, quantile-calibrated firing), a diagonal SSM branch and HSAQ adaptive activation sparsity; geometry dim 2560, 28 blocks, 16 heads, GPT-2 vocab 50257. Neither upstream llama.cpp nor Transformers has the class (GitHub code search 'MateriaV2Fast': 0 hits in ggml-org/llama.cpp and huggingface/transformers). Real support = an SNN + SSM graph, not a mapping.",
+      "watch": "report"
+    },
+    "LoopedQwen3_5MoeForConditionalGeneration": {
+      "model_type": "qwen3_5_moe",
+      "family": "Qwen3.5/3.6-MoE (Qwen3.6-35B-A3B, the mapped qwen3_5_moe family) with a trained looped middle core (first seen ramachandrajoshi/LoopedPhai-A1-35B, 2026-12-01 watcher run, 1 uploader, 0 downloads, Apache-2.0; base ramachandrajoshi/Phai-A1-35B-1M-FP8, whose own config names Qwen3_5MoeForConditionalGeneration -> qwen35moe). Its model_type is still qwen3_5_moe (text_config qwen3_5_moe_text), so only architectures[0] and a `looped` block ({adapter: ./adapter, num_passes: 3}) say it is not the base model. Loop shape: core layers 16..27 of 40 run num_passes times, each pass with its own KV cache and its own GDN (linear-attention) state, re-grounded on the prelude output; the pass behaviour comes from a 262-tensor adapter (26 MB): entry rank 64, a cross-pass mixer and a rank-32 block adapter on each of the 12 core layers, a rank-16 LoRA on the MoE router, 4 coda adapters and base+pass+remaining gate tables, plus an inference-only LoopCD extrapolation. Not an alias of Qwen3_5MoeForConditionalGeneration: the qwen35moe graph would run those 12 layers once instead of three times, apply no adapter tensor, and emit fluent tokens from the base model with no error. Nothing at the pin registers the class (conversion/qwen.py:795 maps three unlooped names; git grep -i looped over conversion/ src/ gguf-py finds only inkling2_loop and hrm_text), and LLM_ARCH_INKLING2_LOOP cannot express it: its message controllers are inkling's own per-layer tensors, its per-pass state is KV/conv only, and its loop is fixed at load from loop.start/end/count. Real support = a converter reading `looped` and the adapter, a qwen35moe loop graph reusing inkling2_loop's slot expansion (n_layer_all, layer_phys) with per-pass GDN state, and GGUF tensors for the adapter; T=1 must reproduce the base logits exactly (the gates are zero-init). The FP8 compressed-tensors W8A8 weights are not the blocker: conversion/base.py dequant_simple handles float-quantized 128x128 blocks.",
+      "watch": "report"
+    }
   }
- }
 }

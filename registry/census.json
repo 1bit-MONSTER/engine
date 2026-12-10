@@ -7,20 +7,20 @@
    "declined": "a human reviewed the class and deliberately did not map it (registry/significant.json, `watch: \"report\"`). Counted separately and excluded from top_unmapped: it is a recorded decision, not work remaining. The denominator is unchanged -- declined models are still `with_architecture`",
    "with_architecture": "models whose HF card names an architecture this census can look up; models with no architecture are excluded from every percentage above"
   },
-  "declined_models": 618,
-  "declined_architectures": 37,
+  "declined_models": 589,
+  "declined_architectures": 36,
   "models": 450079,
   "with_architecture": 351131,
   "architectures_seen": 3287,
-  "mapped_models": 331858,
-  "mapped_pct": 94.51,
+  "mapped_models": 332080,
+  "mapped_pct": 94.57,
   "checked_models": 221453,
   "checked_pct": 63.07,
   "per_backend": {
    "hrx": {
-    "mapped": 331858,
+    "mapped": 332080,
     "checked": 221453,
-    "mapped_pct": 94.51,
+    "mapped_pct": 94.57,
     "checked_pct": 63.07
    },
    "npu": {
@@ -92,10 +92,6 @@
     "models": 97
    },
    {
-    "architecture": "ErgoForCausalLM",
-    "models": 93
-   },
-   {
     "architecture": "RwkvForCausalLM",
     "models": 90
    },
@@ -130,6 +126,10 @@
    {
     "architecture": "NMMaskMoELLaVAQwen3ForCausalLM",
     "models": 73
+   },
+   {
+    "architecture": "TransformerForCausalLM",
+    "models": 68
    }
   ]
  },

@@ -56,11 +56,21 @@ ARCHES = {
     # qwen3moe: qwen3's block layout with the routed experts added. No permute (Qwen3MoeModel derives from
     # Qwen2MoeModel, which has none), and per-expert tensors are stacked by the converter, not by this table.
     "qwen3moe": (("Qwen3MoeForCausalLM",), False),
+    # engine#3857 slice 11: GLM-4.6 (`glm4_moe`). Plain GQA + MoE in Neox ordering, so no q/k permute, and
+    # its experts are ordinary per-expert tensors the converter stacks like qwen3moe's. What it adds is the
+    # NextN/MTP block written as layers `num_hidden_layers` and up -- those have no name in either table and
+    # are dropped deliberately (app/hf2gguf.cpp: ArchTraits::drop_mtp).
+    "glm4moe": (("Glm4MoeForCausalLM",), False),
 }
+
+# arch string -> the fork's MODEL_ARCH member name, where the two differ (the member is GLM4_MOE).
+ENUM_NAME = {"glm4moe": "GLM4_MOE"}
 
 
 def table_for(gguf, arch_name: str):
-    arch = getattr(gguf.MODEL_ARCH, arch_name.upper())
+    # The dict key is the GGUF `general.architecture` string -- what llama.cpp reads. A few of the fork's
+    # enum members spell the same arch with an underscore (GLM4_MOE), so the lookup name is separable.
+    arch = getattr(gguf.MODEL_ARCH, ENUM_NAME.get(arch_name, arch_name).upper())
     tensors = gguf.MODEL_TENSORS[arch]
     pairs = []
     for tensor, keys in gguf.TensorNameMap.mappings_cfg.items():

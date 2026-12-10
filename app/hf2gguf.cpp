@@ -516,6 +516,19 @@ struct ArchTraits {
     const char* pre = "";       // tokenizer.ggml.pre
     bool default_add_bos = true;  // when tokenizer_config.json is absent: llama.cpp's SPM/WPM default
     bool bpe_keys = true;         // write tokenizer.ggml.clean_spaces / normalizer.nfc (the reference does)
+    // engine#3857 slice 11: GLM-4.6 (glm4_moe). Its NextN/MTP draft block is written as layers
+    // `num_hidden_layers` and up, i.e. 93 blocks on a 92-layer card, so neither tensor table names them and
+    // a converter that refuses unmapped names refuses the whole checkpoint. The reference drops them unless
+    // it was asked for the draft head (conversion/glm.py filter_tensors: `is_mtp and cls.no_mtp`).
+    bool drop_mtp = false;
+    // ... and its MoE carries keys qwen3moe's does not: the shared-expert count, how many leading layers are
+    // dense, sigmoid gating, a routed scaling factor and top-k normalisation (conversion/glm.py:151-190).
+    bool moe_kvs = false;
+    // GLM picks its special tokens by NAME out of the tokenizer's added vocab, not by the ids in
+    // config.json -- whose eos_token_id is an array of three (conversion/base.py _set_vocab_glm).
+    const char* tok_bos = nullptr;
+    const char* tok_eot = nullptr;
+    const char* tok_eom = nullptr;
 };
 
 ArchTraits traits_for(const std::string& arch) {
@@ -554,6 +567,21 @@ ArchTraits traits_for(const std::string& arch) {
         t.ctx_json = "max_position_embeddings";
         t.pre = "gpt-2";
         t.bpe_keys = false;     // the reference writes neither clean_spaces nor normalizer.nfc for OPT
+        return t;
+    }
+    // engine#3857 slice 11: GLM-4.6 (conversion/glm.py Glm4MoeModel). Everything else is the default: RMS norm
+    // with `rms_norm_eps`, full rope at `rope_theta`, and `max_position_embeddings`.
+    if (arch == "glm4moe") {
+        ArchTraits t;
+        t.drop_mtp = true;
+        t.moe_kvs = true;
+        // Measured, not guessed: the pin picks `tokenizer.ggml.pre` by hashing a fixed check string through the
+        // checkpoint's own tokenizer (conversion/base.py get_vocab_base_pre). GLM-4.6's tokenizer.json hashes to
+        // a1336059…  -> that table's entry is "glm4" (conversion/base.py:1872).
+        t.pre = "glm4";
+        t.tok_bos = "[gMASK]";
+        t.tok_eot = "<|user|>";
+        t.tok_eom = "<|observation|>";
         return t;
     }
     return ArchTraits{};
@@ -660,6 +688,9 @@ struct Tokenizer {
     std::vector<uint32_t> types;
     std::vector<std::string> merges;
     int64_t bos = -1, eos = -1, unk = -1, pad = -1;
+    // engine#3857 slice 11: llama.cpp reads end-of-turn / end-of-message separately (tokenizer.ggml.eot_token_id
+    // / eom_token_id), and GLM is the family that names them (conversion/base.py _set_vocab_glm).
+    int64_t eot = -1, eom = -1;
     bool add_bos = true, add_eos = false;
     bool from_vocab_json = false;  // built from vocab.json + merges.txt rather than tokenizer.json
     std::string pre;
@@ -742,10 +773,24 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
 
     int64_t want = base.rbegin()->first + 1;
     for (const Added& a : added) want = std::max(want, a.id + 1);
+    const int64_t id_max = want;  // one past the highest id the tokenizer itself names
     // config's vocab_size may reserve ids nothing names (Qwen3 reserves 267 of 151,936); the
     // reference fills those with [PAD<i>] and UNUSED, and a loader that sees a shorter table
     // would renumber nothing but would still disagree with the Python conversion byte for byte.
-    (void)json_num(cfg, "vocab_size", want);
+    //
+    // engine#3857 slice 11: it may only ever LENGTHEN the table. A config that says less than the
+    // tokenizer carries used to shrink it, and the assignment loop below then wrote past the end -- a
+    // heap corruption, not a refusal (measured: GLM-4.6's real 151,365-id tokenizer in a directory whose
+    // config still said vocab_size 9 aborted with `malloc(): invalid size`). A checkpoint whose two files
+    // disagree is now named and refused.
+    int64_t cfg_vocab = 0;
+    if (json_num(cfg, "vocab_size", cfg_vocab) && cfg_vocab > 0) {
+        if (cfg_vocab < id_max)
+            throw std::runtime_error("config.json says vocab_size " + std::to_string(cfg_vocab) +
+                                     " but the tokenizer names ids up to " + std::to_string(id_max - 1) +
+                                     "; refusing rather than writing a table the checkpoint does not have");
+        want = std::max(want, cfg_vocab);
+    }
     tok.tokens.assign(static_cast<size_t>(want), std::string());
     tok.types.assign(static_cast<size_t>(want), 5);  // UNUSED
     for (const auto& [id, token] : base) {
@@ -764,6 +809,12 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     auto id_from = [&](const char* cfg_key, const char* text_key) -> int64_t {
         int64_t v = -1;
         if (json_num(cfg, cfg_key, v)) return v;
+        // GLM-4.6 states `eos_token_id` as an ARRAY of three ids (151329, 151336, 151338): the first is the
+        // stop token, the other two are the eot/eom nobody can tell apart without their names, which is why
+        // traits.tok_eot/tok_eom resolve those by text below.
+        if (cfg.is_object() && cfg.contains(cfg_key) && cfg[cfg_key].is_array() && !cfg[cfg_key].empty() &&
+            (cfg[cfg_key][0].is_number_unsigned() || cfg[cfg_key][0].is_number_integer()))
+            return cfg[cfg_key][0].get<int64_t>();
         if (tc.is_object() && tc.contains(text_key) && tc[text_key].is_string()) {
             const std::string text = tc[text_key].get<std::string>();
             for (size_t i = 0; i < tok.tokens.size(); ++i) {
@@ -781,6 +832,21 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     // the BPE family here, and its tokenizer_config.json -- which does exist -- has no add_bos_token key, so the
     // arch default has to apply on both branches rather than only when the file is missing.
     const ArchTraits traits = traits_for(arch);
+    // engine#3857 slice 11: a family whose special tokens are known by NAME resolves them here. GLM-4.6's
+    // config.json carries no bos at all and an ambiguous eos array, while the added vocab names exactly what
+    // llama.cpp wants (bos [gMASK], eot <|user|>, eom <|observation|>; conversion/base.py:2640-2643). A name
+    // that is missing is a refusal rather than a guess, which is what the reference does too (it indexes
+    // get_added_vocab() and raises).
+    const auto id_of_name = [&](const char* text, const char* what) -> int64_t {
+        for (size_t i = 0; i < tok.tokens.size(); ++i) {
+            if (tok.tokens[i] == text) return static_cast<int64_t>(i);
+        }
+        throw std::runtime_error(arch + " selects its " + what + " token by name and \"" + text +
+                                 "\" is not in this checkpoint's vocabulary");
+    };
+    if (traits.tok_bos != nullptr) tok.bos = id_of_name(traits.tok_bos, "bos");
+    if (traits.tok_eot != nullptr) tok.eot = id_of_name(traits.tok_eot, "eot");
+    if (traits.tok_eom != nullptr) tok.eom = id_of_name(traits.tok_eom, "eom");
     // engine#3859: a tokenizer_config.json that says `bos_token: null` has no BOS to add. The reference
     // writer emits no `tokenizer.ggml.add_bos_token` key for these families and the loader leaves a BPE
     // model without one (llama-vocab.cpp:2144), so claiming one prepends a token the reference never
@@ -804,6 +870,9 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     // qwen2 and qwen3 share the qwen2 splitter (conversion/qwen.py: Qwen3Model derives from Qwen2Model).
     if (arch == "qwen3" || arch == "qwen2") tok.pre = "qwen2";
     else if (arch == "gpt2") tok.pre = "gpt-2";
+    // engine#3857 slice 11: measured, not guessed -- the pin picks this by hashing GLM-4.6's own tokenizer
+    // (conversion/base.py get_vocab_base_pre: a1336059… -> "glm4", base.py:1872).
+    else if (arch == "glm4moe") tok.pre = "glm4";
     else if (arch == "llama")
         tok.pre = std::find(tok.tokens.begin(), tok.tokens.end(), "<|begin_of_text|>") != tok.tokens.end() ? "llama-bpe"
                                                                                                           : "default";
@@ -820,6 +889,10 @@ struct Ctx {
     int64_t ctx_len = 0;
     // engine#3857: a MoE checkpoint. 0 experts means a dense checkpoint and none of these is written.
     int64_t n_expert = 0, n_expert_used = 0, moe_ffn = 0;
+    // engine#3857 slice 11: GLM-4.6's MoE shape and its partial rope, all read from config.json.
+    int64_t n_shared = 0, n_dense_first = 0, rope_dim = 0;
+    double routed_scale = 0.0;
+    bool norm_topk = false;
 };
 
 uint64_t space_available(const std::string& out) {
@@ -1010,6 +1083,21 @@ ExpertTensor expert_tensor(const std::string& name) {
     return out;
 }
 
+// engine#3857 slice 11: the LAYER index of a name, i.e. the number after ".layers." (-1 when the name has no
+// such segment). `split_name().block` is the trailing number, which for `…experts.<E>.<proj>.weight` is the
+// expert, so a rule about layers must not use it.
+int64_t layer_index_of(const std::string& name) {
+    const size_t l = name.find(".layers.");
+    if (l == std::string::npos) return -1;
+    const size_t b = l + 8;  // ".layers."
+    const size_t d = name.find('.', b);
+    if (d == std::string::npos || d == b) return -1;
+    for (size_t i = b; i < d; ++i) {
+        if (name[i] < '0' || name[i] > '9') return -1;
+    }
+    return std::strtoll(name.substr(b, d - b).c_str(), nullptr, 10);
+}
+
 std::string canonical_dtype(const std::string& in) {
     if (in == "F16" || in == "F32" || in == "BF16") return in;
     if (in == "f32") return "F32";
@@ -1055,6 +1143,15 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
     c.n_expert = json_int(cfg, "num_experts", json_int(cfg, "num_local_experts", json_int(cfg, "n_routed_experts", 0)));
     c.n_expert_used = json_int(cfg, "num_experts_per_tok", json_int(cfg, "moe_top_k", 0));
     c.moe_ffn = json_int(cfg, "moe_intermediate_size", 0);
+    // engine#3857 slice 11: GLM-4.6's MoE keys and its partial rope (conversion/glm.py:151-190).
+    c.n_shared = json_int(cfg, "n_shared_experts", 0);
+    c.n_dense_first = json_int(cfg, "first_k_dense_replace", 0);
+    c.routed_scale = json_num(cfg, "routed_scaling_factor", 0.0);
+    c.norm_topk = json_bool_default(cfg, "norm_topk_prob", false);
+    // A partial rope rotates only part of each head (GLM-4.6: 0.5 x head_dim); llama.cpp reads it as
+    // `*.rope.dimension_count` and falls back to key_length when the key is absent.
+    const double partial = json_num(cfg, "partial_rotary_factor", 1.0);
+    if (partial > 0.0 && partial < 1.0) c.rope_dim = static_cast<int64_t>(c.head_dim * partial + 0.5);
     if (c.n_layer <= 0 || c.hidden <= 0 || c.n_head <= 0 || c.ffn <= 0 || c.head_dim <= 0) {
         throw std::runtime_error("config.json is missing a shape this converter needs (num_hidden_layers, "
                                 "hidden_size, num_attention_heads, intermediate_size)");
@@ -1091,12 +1188,24 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         }
         kw.kv_f32(a + traits.eps_key, static_cast<float>(c.eps));
         if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
+        if (traits.rope && c.rope_dim > 0 && c.rope_dim != c.head_dim)
+            kw.kv_u32(a + ".rope.dimension_count", static_cast<uint32_t>(c.rope_dim));
         if (c.n_expert > 0) {
             if (c.n_expert_used <= 0 || c.moe_ffn <= 0)
                 throw std::runtime_error("a MoE checkpoint must state num_experts_per_tok and moe_intermediate_size");
             kw.kv_u32(a + ".expert_count", static_cast<uint32_t>(c.n_expert));
             kw.kv_u32(a + ".expert_used_count", static_cast<uint32_t>(c.n_expert_used));
             kw.kv_u32(a + ".expert_feed_forward_length", static_cast<uint32_t>(c.moe_ffn));
+        }
+        // engine#3857 slice 11: GLM-4.6's own MoE keys (conversion/glm.py:157-190). Gated on the arch rather
+        // than on the keys being present, so a qwen3moe file keeps writing exactly what it wrote before.
+        if (traits.moe_kvs && c.n_expert > 0) {
+            if (c.n_shared > 0) kw.kv_u32(a + ".expert_shared_count", static_cast<uint32_t>(c.n_shared));
+            kw.kv_u32(a + ".leading_dense_block_count", static_cast<uint32_t>(c.n_dense_first));
+            // gguf-py ExpertGatingFuncType: 1 SOFTMAX, 2 SIGMOID, 4 SQRTSOFTPLUS. GLM-4.6 gates with sigmoid.
+            kw.kv_u32(a + ".expert_gating_func", 2u);
+            if (c.routed_scale > 0.0) kw.kv_f32(a + ".expert_weights_scale", static_cast<float>(c.routed_scale));
+            kw.kv_bool(a + ".expert_weights_norm", c.norm_topk);
         }
         kw.kv_u32(a + ".vocab_size", static_cast<uint32_t>(tok.tokens.size()));
         kw.kv_str("tokenizer.ggml.model", "gpt2");
@@ -1105,6 +1214,9 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         kw.kv_strs("tokenizer.ggml.merges", tok.merges);
         kw.kv_u32("tokenizer.ggml.bos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.bos, 0)));
         kw.kv_u32("tokenizer.ggml.eos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.eos, 0)));
+        // engine#3857 slice 11: the two ends llama.cpp separates from eos, when the family names them.
+        if (tok.eot >= 0) kw.kv_u32("tokenizer.ggml.eot_token_id", static_cast<uint32_t>(tok.eot));
+        if (tok.eom >= 0) kw.kv_u32("tokenizer.ggml.eom_token_id", static_cast<uint32_t>(tok.eom));
         if (tok.unk >= 0) kw.kv_u32("tokenizer.ggml.unknown_token_id", static_cast<uint32_t>(tok.unk));
         if (tok.pad >= 0) kw.kv_u32("tokenizer.ggml.padding_token_id", static_cast<uint32_t>(tok.pad));
         kw.kv_bool("tokenizer.ggml.add_bos_token", tok.add_bos);
@@ -1445,12 +1557,29 @@ Result convert(const Options& opts) {
     std::set<int64_t> router_blocks;
     std::map<int64_t, unsigned> map_exps;  // bit per projection that the map already stacked: 1 gate, 2 up, 4 down
     size_t ignored = 0;
+    // engine#3857 slice 11: the NextN/MTP block, counted so the conversion line can say how many tensors were
+    // dropped on purpose instead of leaving "some tensors were skipped" to be taken on faith.
+    size_t dropped_mtp = 0;
     for (const auto& [name_, ref] : tensors) {
         if (consumed.count(name_)) {
             ++ignored;  // folded into its weight, or an activation scale nothing static needs
             continue;
         }
         const SplitName split = split_name(name_);
+        // engine#3857 slice 11: GLM-4.6 writes its draft head as layers `num_hidden_layers` and up (93 blocks on
+        // a 92-layer card). Neither tensor table names those blocks, so without this rule the converter refuses
+        // the whole checkpoint; the reference drops them unless it was asked for the draft head
+        // (conversion/glm.py filter_tensors: `is_mtp and cls.no_mtp`). Dropping is only correct while the header
+        // says block_count = num_hidden_layers, which it does, and no `nextn_predict_layers` key is written.
+        //
+        // The index is the one after ".layers.", NOT split_name's `block`: for a per-expert name
+        // (`…layers.<L>.mlp.experts.<E>.down_proj.weight`) split_name's block is the EXPERT index, and dropping
+        // on that ate experts whose index was >= num_hidden_layers -- measured on the fixture (2 experts, 1
+        // layer: expert 1 vanished) and it would have taken experts 92..159 of all 160 on the real card.
+        if (traits.drop_mtp && layer_index_of(name_) >= c.n_layer) {
+            ++dropped_mtp;
+            continue;
+        }
         if (traits.mask_buffers &&
             (ends_with(name_, ".attn.bias") || ends_with(name_, ".attn.masked_bias"))) {
             ++ignored;  // gpt2's 1x1x1024x1024 causal mask (conversion/gpt2.py:31 drops it too)
@@ -1888,6 +2017,7 @@ Result convert(const Options& opts) {
     Result result;
     result.arch = arch->arch;
     result.ignored = ignored;
+    result.dropped_mtp = dropped_mtp;
     for (size_t i = 0; i < planned.size(); ++i) {
         const Planned& p = planned[i];
         // A quantised and a packed-int4 tensor carry blocks, not uniform elements; tensor_bytes()

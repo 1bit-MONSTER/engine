@@ -397,8 +397,9 @@ int main(int argc, char** argv) {
             opt.quant = quant;
             opt.name = name;
             const onebit::hf2gguf::Result r = onebit::hf2gguf::convert(opt);
-            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s)\n", opt.dir.c_str(), opt.out.c_str(),
+            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s%s)\n", opt.dir.c_str(), opt.out.c_str(),
                         r.tensors, static_cast<double>(r.data_bytes) / (1024.0 * 1024.0), r.arch.c_str(),
+                        r.dropped_mtp ? ", NextN/MTP block dropped" : "",
                         r.ignored ? ", some derived tensors dropped" : "");
             return 0;
         } catch (const std::exception& e) {

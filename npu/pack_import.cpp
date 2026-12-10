@@ -325,10 +325,19 @@ void walk_graph(const uint8_t* p, size_t n, OnnxModel& m, const std::string& bra
             }
             // engine#3862: the 1.5-era spelling (`amd/*-awq-g128-int4-asym-bf16-onnx-ryzen-strix`, 14 of the 17 packs).
             // The weight, scales and zero-point inputs are EMPTY strings and the bytes are the node's SIXTH input: one
-            // flat uint8 initializer per projection, 68 B per 128-column block per row (64 B of g128 int4 + a bf16
-            // scale + a bf16 zero) -- exactly the stride `external_row_stride` measures. The empty weight made the
-            // guard below drop the node, which is why `info` printed 117 placed tensors and `import` wrote only the
-            // embedding for every one of them. Nothing is guessed: the blob is named by the graph itself.
+            // flat uint8 initializer per projection. The empty weight made the guard below drop the node, which is why
+            // `info` printed 117 placed tensors and `import` wrote only the embedding for every one of them. Nothing is
+            // guessed: the blob is named by the graph itself.
+            //
+            // engine#3862 review: the blob is a sequence of 2,176-byte SUBVOLUMES -- the phi-4 layout `kSubvBytes`
+            // documents further down (2,048 B of g128 int4 quants, 16 B of zero points at +2,048, 32 bf16 scales at
+            // +2,112) -- NOT "68 B per row per 128-column block". The two describe the same BYTES but not the same
+            // fields: a row of 1,156 B is 17 x 68 and also 2 x 17 x 2,176 / 64, so a length check cannot tell them
+            // apart, while a decoder that believes the per-row story reads codes where the scales are. Measured on
+            // `amd/Llama-3.2-1B-Instruct-...-ryzen-strix` (qkv blob, 3,551,232 B): the 32 bf16 scales at +2,112 of
+            // every subvolume sampled (224 of them) are plausible float scales (0.0288, 0.0552, 0.0762, ...) and the
+            // per-row 68-byte reading gives denormals; the same arithmetic in the other direction -- int4 codes read
+            // as f32/bf16 at +64 of a 68-byte block -- gives 1e38 magnitudes in 95 % of blocks.
             if (mm.weight.empty() && ins.size() >= 6 && !ins[5].empty()) {
                 if (const auto it6 = m.index.find(ins[5]); it6 != m.index.end()) {
                     mm.weight = ins[5];
@@ -5021,9 +5030,10 @@ Plan plan(const std::string& pack_dir_in) {
             }
             if (!w.location.empty() && ext_file.empty()) ext_file = w.location;
             // The external-data packs state one row per output row and one extra 128-K block at the end of each:
-            // length == N x (K/128 + 1) x 68, where 64 B is the 4-bit codes and the 4 B trailer is the block's
-            // scale pair. Verified on all 201 of phi-4's matmuls; counted here so `info` reports a measurement
-            // rather than an assumption, and a pack that does not fit it says so with numbers.
+            // length == N x (K/128 + 1) x 68. Verified on all 201 of phi-4's matmuls; counted here so `info` reports a
+            // measurement rather than an assumption, and a pack that does not fit it says so with numbers. This is a
+            // LENGTH identity only -- it equals N/64 x 2 x (K/128 + 1) x 2,176, the subvolume geometry -- so it says
+            // nothing about where a field sits; the fields are the subvolume's (`kSubvBytes` below), engine#3862.
             if (!w.location.empty() && mm.block == 128 && mm.bits == 4 && mm.K > 0 && mm.N > 0) {
                 p.graph_stride_of++;
                 if (int64_t(w.length) == mm.N * (mm.K / 128 + 1) * 68) p.graph_stride_ok++;

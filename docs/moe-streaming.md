@@ -258,6 +258,11 @@ prefetch consumer (the streamer's in-graph op) is the step that needs the GPU la
   It prints the decode rate the drive and cache allow, the stall per token, hits, prefetch
   hits, demand misses, wasted prefetches and bytes read.
 
+  `--window N` measures a **prefill** instead of decode: the trace's prompt tokens are replayed
+  in windows of `N`, each window demanding its layers' expert union once (the layer-major pass),
+  and `--window 1` is the per-token demand the decode path issues. It says whether a layer's
+  union fits the cache's slots and the bytes read per prompt token.
+
 ### What the cache delivers
 
 `1bit moe-cache` sweep, 2026-09-25/26:

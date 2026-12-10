@@ -342,6 +342,29 @@ if(ONEBIT_SD)
 else()
     message(STATUS "ONEBIT_SD=OFF — no image generation; '1bit image' refuses and names the submodule (#3864)")
 endif()
+
+# ── item 1 of engine#3848: the pinned fork linked in-process ─────────────────
+# "the single 1bit binary is the loader" (owner, 12-05): llama + ggml + ggml-hrx are linked here so a
+# model can be loaded and run in THIS process, instead of exec'ing llama-server as a child. The child
+# stays behind a debug flag until the in-process route replaces it.
+# The fork's own tools/tests/examples stay off: the engine needs the libraries, and its regression
+# gate is tests/, not llama.cpp's.
+option(ONEBIT_LLAMA_INPROC "Link the pinned llama.cpp fork (llama, ggml, ggml-hrx) into 1bit" ON)
+if(ONEBIT_LLAMA_INPROC)
+    if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/CMakeLists.txt)
+        message(FATAL_ERROR "ONEBIT_LLAMA_INPROC=ON but third_party/llama.cpp is missing: "
+                            "git submodule update --init third_party/llama.cpp")
+    endif()
+    set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
+    target_sources(onebit PRIVATE app/llama_probe.cpp)
+    target_link_libraries(onebit PRIVATE llama ggml)
+    target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)
+    message(STATUS "ONEBIT_LLAMA_INPROC=ON — llama/ggml/ggml-hrx linked into 1bit (engine#3848)")
+endif()
 if(ONEBIT_ORT)
     add_subdirectory(onnx)
     target_link_libraries(onebit PRIVATE onebit_ort_info onebit_ort_run)

@@ -1541,6 +1541,17 @@ Result convert(const Options& opts) {
             throw std::runtime_error(wname + ": a SYMMETRIC Quark int4 export stores two's complement codes with "
                                      "no weight_zero_point; this build decodes the asymmetric (zero-point) layout "
                                      "only (engine#3858 slice 7)");
+        // engine#3858 slice 7 review: `dtype: int4` is SIGNED -- Quark's unpack sign-extends when dtype is int4
+        // (`mask = unpacked & 0x08; unpacked[mask] |= 0xF0`) while this path reads every nibble as unsigned and
+        // subtracts the zero point, so an int4 checkpoint that carries weight_zero_point would decode 16 too
+        // high on every negative code. All nine surveyed repos are uint4, so nothing breaks today -- refusing
+        // keeps a future one from producing a plausible, wrong GGUF.
+        if (q.quark_names && q.qzeros != nullptr && declared_w_dtype == "int4")
+            throw std::runtime_error(wname + ": quantization_config declares weight dtype \"int4\" (two's "
+                                     "complement) beside a weight_zero_point; this build decodes Quark's UNSIGNED "
+                                     "uint4 layout, and reading signed codes that way is 16 too high on every "
+                                     "negative value. Refusing rather than writing a plausible wrong GGUF "
+                                     "(engine#3858 slice 7)");
         if (q.qweight == nullptr || q.scales == nullptr || (!ct && q.qzeros == nullptr))
             throw std::runtime_error("the packed weight " + wname + " is missing its " +
                                      (ct ? ".weight_scale" : (q.qweight ? (q.scales ? ".qzeros" : ".scales") : ".qweight")) +

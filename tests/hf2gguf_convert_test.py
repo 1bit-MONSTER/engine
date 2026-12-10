@@ -693,7 +693,7 @@ def quark_pack(words_rows):
     return b"".join(out)
 
 
-def quark_int4_checkpoint(dirpath, group=32, symmetric=False):
+def quark_int4_checkpoint(dirpath, group=32, symmetric=False, dtype="uint4"):
     """A qwen3 shape whose 2-D weights are Quark-packed uint4 with names weight/weight_scale/weight_zero_point."""
     tensors = []
 
@@ -749,7 +749,7 @@ def quark_int4_checkpoint(dirpath, group=32, symmetric=False):
                    "quantization_config": {
                        "quant_method": "quark",
                        "global_quant_config": {"weight": {
-                           "dtype": "uint4", "group_size": group, "qscheme": "per_group",
+                           "dtype": dtype, "group_size": group, "qscheme": "per_group",
                            "symmetric": symmetric, "ch_axis": 1}},
                        "export": {"pack_method": "reorder", "weight_format": "real_quantized"}}}, f)
 
@@ -1659,6 +1659,16 @@ def main():
             bound = max(abs(w) for w in want) * 2 ** -10 + 1e-9
             err = max(abs(a - b) for a, b in zip(got, want))
             check(err <= bound, "quark uint4 -> Q4_1 dequantises to (q - z) * s", f"max err {err:.6g} > {bound:.6g}")
+
+        # engine#3858 slice 7 review: `dtype: int4` is signed (Quark's unpack sign-extends), so an int4 export
+        # that DOES carry a zero point would decode 16 too high on every negative code. Refused by name.
+        qint4 = os.path.join(tmp, "quark-int4-signed")
+        os.makedirs(qint4)
+        quark_int4_checkpoint(qint4, group=32, dtype="int4")
+        res = run(binary, [qint4, "--out", os.path.join(tmp, "qint4.gguf"), "--dtype", "f32"])
+        check(res.returncode == 1 and "two's complement" in (res.stdout + res.stderr),
+              "a signed int4 quark export with a zero point is refused, naming the sign",
+              (res.stdout + res.stderr).strip()[-200:])
 
         # a symmetric Quark int4 export stores two's complement codes and no zero point: refused by name
         qsym = os.path.join(tmp, "quark-uint4-sym")

@@ -51,7 +51,7 @@ import struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 for name, arch, extra in (("plain", "llama", b""), ("flashnext", "qwen4exp", b""), ("zamba", "zamba2", b""),
                           ("domynedge", "domynedge", b""),
-                          ("madeup", "not-an-arch", b""), ("renamed", "zaya1", b""), ("delta", "qwen35", b""),
+                          ("madeup", "not-an-arch", b""), ("renamed", "metis", b""), ("delta", "qwen35", b""),
                           ("h32", "qwen35", s("onebit.hadamard_q4_0") + struct.pack("<I", 5) + struct.pack("<i", 32))):
     kv = s("general.architecture") + struct.pack("<I", 8) + s(arch) + extra
     open(f"{sys.argv[1]}/{name}.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 2 if extra else 1) + kv)
@@ -129,7 +129,9 @@ n_accepted=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))
 check "  the refusal says how many it does accept ($n_accepted)" \
     'refused "('"$n_accepted"' accepted, registry/architectures.json)" madeup'
 check "  and points at the drift guard and the coverage page" 'refused "tools/ci/arch_drift_check.py" madeup && refused "docs/model-coverage.md" madeup'
-check "  a renamed family is answered with the accepted spelling" 'refused "did you mean \"zaya\"?" renamed'
+# The example used to be zaya1 -> zaya. The 2026-12-09 pin bump made zaya1 an accepted arch too, so the rename case
+# now uses metis -> metis16, which the pinned build still does not accept under the short name.
+check "  a renamed family is answered with the accepted spelling" 'refused "did you mean \"metis16\"?" renamed'
 check "an H32 file is refused by name" 'refused "H32 file" h32'
 check "  on --device hrx too" 'refused "dropped that format" h32 --device hrx'
 check "--moe-slots is refused as not in this build" 'refused "--moe-slots is not available in this build" plain --moe-slots 64'

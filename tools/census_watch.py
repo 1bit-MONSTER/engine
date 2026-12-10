@@ -455,6 +455,9 @@ def acknowledged_pin_behind(models, res, acks=None):
     architecture arch-drift-ack.json records as needs-pin-bump (engine#3816). Every model of the class must agree on
     that model_type: one stray config keeps the alert."""
     acks = pin_bump_acks() if acks is None else acks
+    # The model side is compared with hyphens folded to underscores, so the ledger has to be folded the same way:
+    # every remaining needs-pin-bump entry is hyphenated (clef-omni), and a raw-key lookup never matched one.
+    by_key = {k.lower().replace("-", "_"): (k, v) for k, v in acks.items()}
     by_id = {m.get("id"): m for m in models}
     out = {}
     for cls, ids in res.get("classes", {}).items():
@@ -462,8 +465,9 @@ def acknowledged_pin_behind(models, res, acks=None):
             continue
         mts = {str(((by_id.get(i) or {}).get("config") or {}).get("model_type") or "").lower().replace("-", "_")
                for i in ids}
-        if len(mts) == 1 and (mt := mts.pop()) in acks:
-            out[cls] = (mt, acks[mt])
+        if len(mts) == 1 and (mt := mts.pop()) in by_key:
+            arch, entry = by_key[mt]
+            out[cls] = (arch, entry)
     return out
 
 

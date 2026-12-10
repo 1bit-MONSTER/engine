@@ -167,6 +167,12 @@ s2 = served("hf/sharded", "w-00002-of-00002.gguf", b"SHARD-2\n")
 hub("hf/sharded", [stated("w-00001-of-00002.gguf", 8, sha(s1)), stated("w-00002-of-00002.gguf", 8, sha(s2))])
 st1 = served("hf/shardone", "w-00001-of-00002.gguf", b"LONE-1\n")
 hub("hf/shardone", [stated("w-00001-of-00002.gguf", 7, sha(st1))])
+# two GGUFs with one basename in different folders: a bucket names a file, so both cannot be installed (engine#4058)
+b4 = served("hf/twobase", "q4/w.gguf", b"Q4-BYTES\n")
+b5 = served("hf/twobase", "q5/w.gguf", b"Q5-BYTES\n")
+hub("hf/twobase", [stated("q4/w.gguf", 9, sha(b4)), stated("q5/w.gguf", 9, sha(b5))])
+# a listing the Hub would have to page (1000 entries is its ceiling) (engine#4058)
+hub("hf/huge", [stated("f%03d.gguf" % i, 8, "%064x" % i) for i in range(1000)])
 PY
 
 # engine#3868 part 2 step 3: the manifest every digest comes from is signed, so the fixture carries the release shape -
@@ -698,6 +704,8 @@ run "$work/models.json" "$work/md-hfbad" hf/bad
 check "bytes that are not the stated digest exit 3" "$rc" 3
 has "it names the pair" "$out" "is not"
 check "nothing was installed" "$(ls "$work/md-hfbad/bad" 2> /dev/null | wc -l | tr -d ' ')" 0
+check "and no empty model directory is left behind (engine#4058)" \
+    "$([ -e "$work/md-hfbad/bad" ] && echo there || echo absent)" absent
 # ── 18. a repository the Hub does not have: refused with the request it made, not with a traceback
 run "$work/models.json" "$work/md-hfnone" hf/nothere
 check "a repository the Hub does not have exits 5" "$rc" 5
@@ -748,6 +756,20 @@ check "a set with a shard missing exits 4" "$rc" 4
 has "it says a fragment is not loadable" "$out" "a shard on its own is not something llama.cpp can load"
 has "and names the absent shard" "$out" "w-00002-of-00002.gguf"
 check "and installs nothing" "$(ls "$work/md-shardone" 2> /dev/null | wc -l | tr -d ' ')" 0
+
+# ── 24. two GGUFs with one basename: refused by name with or without --file, and nothing installed (engine#4058)
+run "$work/models.json" "$work/md-twobase" hf/twobase
+check "two GGUFs with one basename exit 4" "$rc" 4
+has "it says one name cannot be both" "$out" "one name cannot be both"
+check "and installs nothing" "$(ls "$work/md-twobase" 2> /dev/null | wc -l | tr -d ' ')" 0
+run "$work/models.json" "$work/md-twobase2" hf/twobase --file q4/w.gguf
+check "and the same holds when --file picks one of them" "$rc" 4
+
+# ── 25. a tree listing the Hub would page: refused by name, not read as a repository with no GGUF (engine#4058)
+run "$work/models.json" "$work/md-huge" hf/huge
+check "a full tree page exits 5" "$rc" 5
+has "it says the listing came back a full page" "$out" "came back a full page"
+check "and installs nothing" "$(ls "$work/md-huge" 2> /dev/null | wc -l | tr -d ' ')" 0
 
 echo
 # ── 22. a licence the registry does not put in PERMISSIVE (engine#3868 acceptance 5): the fetch is refused before any

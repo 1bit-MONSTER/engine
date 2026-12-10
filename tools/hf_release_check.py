@@ -194,6 +194,11 @@ REFERENCE_SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{8,64}\b")
 # satisfied the test and a card whose reference nobody recorded went green (engine#4117).
 REFERENCE_CUE = re.compile(r"\breference\b|\bvs\.?\b|\bversus\b|\bagainst\b|\bcompared (?:with|to)\b", re.I)
 
+# `engine build `7c4f4885`` next to `against the BF16 of Qwen/Qwen3-4B` is the instrument, not the reference —
+# and every Loom card names its engine pin in the same sentence as its quality row, so without this the
+# sentence rule still credits the build (engine#4117).
+REFERENCE_NOT_A_REF = re.compile(r"(?:\bbuild|\bpin|\bengine|\bfork|llama\.cpp)\W*$", re.I)
+
 
 def reference_named(text):
     """`ref-mini-f32factors-512x16.kld`, `base-bf16.kld`, `22ab9aac...` -- a reference has a name or a hash.
@@ -212,9 +217,16 @@ def reference_named(text):
     for line in body.splitlines():
         if not REFERENCE_CUE.search(line):
             continue
-        m = REFERENCE_SHA.search(line)
-        if m:
-            return m.group(0)
+        # A cue and a hash on one line is not enough: our cards are hard-wrapped-free paragraphs, so a whole
+        # paragraph is one line and a `vs` in one sentence would license a build id in the next. Scope to the
+        # sentence, and leave table rows alone (no sentence punctuation to split on).
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            if not REFERENCE_CUE.search(sentence):
+                continue
+            for m in REFERENCE_SHA.finditer(sentence):
+                if REFERENCE_NOT_A_REF.search(sentence[:m.start()]):
+                    continue
+                return m.group(0)
     return None
 
 
@@ -1161,6 +1173,12 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "a published file's sha256 is not a named reference")
     ok(reference_named("| mean KLD vs the BF16 reference, sha256 `8130331f0af1` |") == "8130331f0af1",
        "the reference's own sha256, named as the reference, is a named reference")
+    ok(reference_named("it measures 90.5 % same top-1 against the BF16 of Qwen/Qwen3-4B, engine build `7c4f4885`.")
+       is None, "an engine build next to the quality number is not the reference")
+    ok(reference_named("it measures 90.5 % same top-1 against the BF16 of Qwen/Qwen3-4B @ `67d34da5`, build `7c4f4885`.")
+       == "67d34da5", "the source revision is the reference even when the engine pin follows it")
+    ok(reference_named("KLD against the BF16, instrument `llama-perplexity --kl-divergence`, fork 7c4f4885, CPU.") is None,
+       "a converter fork id is not the reference")
     ok(measured_rows("| metric | value |\n|---|---|\n| Mean KLD | 0.020 |\n| prefill | unmeasured |") ==
        {"quality": 1, "decode": 0, "prefill": 0, "admissions": ["prefill | unmeasured"], "admitted": {},
         "admission_rows": [{"line": "prefill | unmeasured", "kind": "prefill", "reason": ""}]},

@@ -452,6 +452,107 @@ def dequantise_q4_1(raw, rows, cols):
     return out
 
 
+# engine#3858 slice 3: compressed-tensors `pack-quantized` int4, the W4A16 layout. The codes are
+# stored OFFSET by 2^(bits-1) (helpers.py: `value = value.to(torch.int32) + offset`), so a stored
+# nibble of 8 is zero, and the packed axis is the INPUT one: `weight_packed` is [out, in/8], the
+# transpose of auto-gptq's [in/8, out], while `weight_scale` is [out, in/group].
+def _ct_codes(i, j):
+    return (i * 5 + j * 11) % 16
+
+
+def _ct_scale(j, g):
+    return f16(0.01 * (1 + (j * 3 + g) % 5))
+
+
+def _ct_pack_weights(out_n, in_n):
+    """pack_to_int32(q, 4, packed_dim=1) writes a dense bit-stream along the last dim: element i is
+    nibble i%8 of word i/8, and the word index runs along `in` inside each output row."""
+    words = []
+    for j in range(out_n):
+        for i in range(0, in_n, 8):
+            word = 0
+            for k in range(8):
+                word |= (_ct_codes(i + k, j) & 0xF) << (4 * k)
+            words.append(word)
+    return b"".join(struct.pack("<i", w - (1 << 32) if w >= (1 << 31) else w) for w in words)
+
+
+def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quantized",
+                       symmetric=True, actorder=None, zero_point=False):
+    """A qwen3 shape whose 2-D weights are compressed-tensors pack-quantized int4."""
+    tensors = []
+
+    def add(name, shape, dtype, data):
+        tensors.append((name, shape, dtype, data))
+
+    def add_f16(name, shape, fn):
+        n = 1
+        for d in shape:
+            n *= d
+        add(name, shape, "F16", b"".join(fn(i) for i in range(n)))
+
+    def add_packed(name, in_n, out_n):
+        groups = in_n // group
+        if drop != "weight_packed":
+            add(name + ".weight_packed", [out_n, in_n // 8], "I32", _ct_pack_weights(out_n, in_n))
+        if drop != "weight_scale":
+            add(name + ".weight_scale", [out_n, groups], "F16",
+                b"".join(_ct_scale(j, g) for j in range(out_n) for g in range(groups)))
+        if zero_point:
+            # packed along its own dim 0, i.e. [ceil(out/8), groups]; the values are irrelevant to the
+            # refusal test, the tensor's presence is the whole point.
+            add(name + ".weight_zero_point", [(out_n + 7) // 8, groups], "I32",
+                b"\x00\x00\x00\x00" * ((out_n + 7) // 8 * groups))
+        add(name + ".weight_shape", [2], "I64",
+            struct.pack("<qq", out_n, in_n))
+
+    add_f16("model.embed_tokens.weight", [I4V, I4H], lambda i: f16(0.5))
+    for b in range(1):
+        pre = f"model.layers.{b}."
+        add_f16(pre + "input_layernorm.weight", [I4H], lambda i: f16(0.25))
+        add_f16(pre + "post_attention_layernorm.weight", [I4H], lambda i: f16(0.5))
+        add_packed(pre + "self_attn.q_proj.weight", I4H, I4HEADS * I4HD)
+        add_packed(pre + "self_attn.k_proj.weight", I4H, I4KV * I4HD)
+        add_packed(pre + "self_attn.v_proj.weight", I4H, I4KV * I4HD)
+        add_packed(pre + "self_attn.o_proj.weight", I4HEADS * I4HD, I4H)
+        add_f16(pre + "self_attn.q_norm.weight", [I4HD], lambda i: f16(1.0))
+        add_f16(pre + "self_attn.k_norm.weight", [I4HD], lambda i: f16(1.0))
+        add_packed(pre + "mlp.gate_proj.weight", I4H, I4FFN)
+        add_packed(pre + "mlp.up_proj.weight", I4H, I4FFN)
+        add_packed(pre + "mlp.down_proj.weight", I4FFN, I4H)
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(8)}
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": 0, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                   "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    weights = {"num_bits": num_bits, "type": "int", "symmetric": symmetric, "strategy": "group",
+               "group_size": group, "dynamic": False, "actorder": actorder}
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": I4H,
+                   "num_attention_heads": I4HEADS, "num_key_value_heads": I4KV, "head_dim": I4HD,
+                   "intermediate_size": I4FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                   "max_position_embeddings": 64, "vocab_size": I4V,
+                   "quantization_config": {"quant_method": "compressed-tensors", "format": fmt,
+                                           "config_groups": {"group_0": {"targets": ["Linear"],
+                                                                         "weights": weights}},
+                                           "quantization_status": "compressed"}}, f)
+
+
+def ct_reference(in_n, out_n, group):
+    """(code - 8) * s in HF row-major order with `in` contiguous -- the symmetric zero point is the
+    packer's own offset, so the value is (stored nibble - 8) * scale."""
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            g = i // group
+            vals.append((_ct_codes(i, j) - 8) * struct.unpack("<e", _ct_scale(j, g))[0])
+    return vals
+
+
 def int4_reference(family, in_n, out_n, group):
     """(q - z) * s in HF row-major order with `in` contiguous, which is the ggml layout too."""
     vals = []
@@ -1143,6 +1244,68 @@ def main():
                     check(got == want, f"{family}: {gname} is exactly (q - z) * s",
                           f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
 
+        # engine#3858 slice 3: a compressed-tensors W4A16 (pack-quantized) checkpoint kept as Q4_1,
+        # then dequantised to f32. The f32 arm is what proves the packing AXIS: [out, in/8] and
+        # [in/8, out] swapped still yield a plausible Q4_1 block, only the f32 values disagree.
+        ctdir = os.path.join(tmp, "ct-int4")
+        os.makedirs(ctdir)
+        ct_int4_checkpoint(ctdir, group=32)
+        ctout = os.path.join(tmp, "ct-int4.gguf")
+        res = run(binary, [ctdir, "--out", ctout, "--quant", "q4_1"])
+        check(res.returncode == 0, "a compressed-tensors W4A16 checkpoint converts with --quant q4_1 (rc 0)",
+              res.stderr.strip())
+        if res.returncode == 0:
+            cfields, ctens = read(ctout)
+            same(cfields.get("general.file_type"), 3, "ct: general.file_type is Q4_1")
+            same(sum(1 for k in ctens if ctens[k].tensor_type == gguf.GGMLQuantizationType.Q4_1), 7,
+                 "ct: all seven 2-D Linears are Q4_1")
+            for gname, in_n, out_n in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                       ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                raw = bytes(memoryview(ctens[gname].data))
+                got = dequantise_q4_1(raw, out_n, in_n)
+                want = ct_reference(in_n, out_n, 32)
+                bound = max(abs(w) for w in want) * 2 ** -10 + 1e-9
+                err = max(abs(a - b) for a, b in zip(got, want))
+                check(err <= bound, f"ct: {gname} Q4_1 dequantises to (code - 8) * s",
+                      f"max err {err:.6g} > {bound:.6g}")
+
+        cfout = os.path.join(tmp, "ct-int4-f32.gguf")
+        res = run(binary, [ctdir, "--out", cfout, "--dtype", "f32"])
+        check(res.returncode == 0, "ct: the same checkpoint dequantises to f32 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _cf, cft = read(cfout)
+            for gname, in_n, out_n in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                       ("blk.0.attn_v.weight", I4H, I4KV * I4HD),
+                                       ("blk.0.ffn_gate.weight", I4H, I4FFN),
+                                       ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                raw = bytes(memoryview(cft[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(in_n * out_n)]
+                want = ct_reference(in_n, out_n, 32)
+                check(got == want, f"ct: {gname} is exactly (code - 8) * s",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        # refusals, by name -- each one is a checkpoint shape a real export can produce
+        for what, kw, expect in (
+                ("an asymmetric export (weight_zero_point present)", dict(zero_point=True), "ASYMMETRIC"),
+                ("num_bits 3", dict(num_bits=3), "num_bits 3"),
+                ("format gptq", dict(fmt="gptq"), "pack-quantized"),
+                ("actorder set", dict(actorder="weight"), "actorder"),
+                ("group 16", dict(group=16), "multiple"),
+                ("no weight_scale", dict(drop="weight_scale"), "weight_scale")):
+            rdir = os.path.join(tmp, "ct-refuse-" + what.split()[0].strip("(),"))
+            os.makedirs(rdir)
+            ct_int4_checkpoint(rdir, **kw)
+            res = run(binary, [rdir, "--out", os.path.join(tmp, "ct-refuse.gguf"), "--quant", "q4_1"])
+            check(res.returncode == 1 and expect in (res.stdout + res.stderr),
+                  f"ct: {what} is refused, naming the reason",
+                  (res.stdout + res.stderr).strip()[-220:])
+
+        # the same checkpoint with no --quant still decodes (the families are independent of the plan)
+        cnq = os.path.join(tmp, "ct-int4-bf16.gguf")
+        res = run(binary, [ctdir, "--out", cnq])
+        check(res.returncode == 0, "ct: a W4A16 checkpoint converts to bf16 without --quant (rc 0)",
+              res.stderr.strip())
+
         # engine#3858 slice 4: Quark MXFP4 -> ggml MXFP4. The block shape is the same 32, so with
         # --quant mxfp4 the conversion is a repack and must be EXACT -- not "within E2M1 resolution",
         # which would also accept a reader that reordered the nibbles and changed nothing else.
@@ -1302,15 +1465,19 @@ def main():
         check(res.returncode == 1 and ".scales" in res.stderr,
               "a packed weight with no scales is refused, naming the missing tensor", res.stderr.strip())
 
+        # A checkpoint that declares compressed-tensors but carries AWQ's tensors (qweight/qzeros/
+        # scales, no weight_packed) is not the pack-quantized layout: slice 3 refuses it on the missing
+        # config_groups rather than reading it with AWQ's rules.
         ct = os.path.join(tmp, "int4-ct")
         os.makedirs(ct)
         int4_checkpoint(ct, family="compressed-tensors")
         res = run(binary, [ct, "--out", os.path.join(tmp, "ct.gguf"), "--quant", "q4_1"])
-        check(res.returncode == 1 and "compressed-tensors" in res.stderr and "awq and gptq" in res.stderr,
-              "an unimplemented int4 family is refused by name", res.stderr.strip())
+        check(res.returncode == 1 and "pack-quantized" in res.stderr,
+              "compressed-tensors with AWQ's tensor names is refused, naming the format it would need",
+              res.stderr.strip())
 
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "dense-q4.gguf"), "--quant", "q4_1"])
-        check(res.returncode == 1 and "not AWQ or GPTQ" in res.stderr,
+        check(res.returncode == 1 and "not AWQ, GPTQ or compressed-tensors" in res.stderr,
               "--quant q4_1 on a checkpoint with no packed weight is refused", res.stderr.strip())
 
         # refusals of the earlier slices still hold

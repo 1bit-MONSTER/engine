@@ -53,7 +53,8 @@ import sys
 import tempfile
 import time
 
-from huggingface_hub import HfApi, snapshot_download
+# No Hub import at module scope: `--self-test` is a ctest row and must run on a machine (and a CI image) that has no
+# huggingface_hub at all. The two places that talk to the Hub import it where they are, so the check stays offline.
 
 FLOOR_GB = 150.0
 COLS = ["repo", "rev", "bytes", "weights", "graphs", "composite", "token_fconst", "tokenizer", "layers",
@@ -93,7 +94,10 @@ def kernel_shapes(path):
     shapes = set()
     for name in sorted(os.listdir(path)):
         m = KERNEL_SET_RE.match(name)
-        if m and os.path.isdir(os.path.join(path, name)):
+        full = os.path.join(path, name)
+        # A name that matches but holds nothing is not a set: an empty or half-created directory would otherwise
+        # make every pack of that geometry look servable.
+        if m and os.path.isdir(full) and os.listdir(full):
             shapes.add(tuple(int(g) for g in m.groups()))
     if not shapes:
         raise SystemExit(f"--kernels {path}: no <hidden>x<intermediate>x<heads>x<kv_heads> directories under it")
@@ -103,6 +107,11 @@ def kernel_shapes(path):
 def _hf_fetch(repo, name, rev=""):
     from huggingface_hub import hf_hub_download
     return hf_hub_download(repo, name, revision=rev or "main")
+
+
+def _hf_api():
+    from huggingface_hub import HfApi
+    return HfApi()
 
 
 def _hf_siblings(api, repo):
@@ -260,6 +269,7 @@ def run_pack(api, binary, repo, cache, floor_gb):
         # under the same name, and the checkout is deleted before anyone could look at it again.
         commit = model_info(api, repo, revision="main").sha or ""
         row["rev"] = commit[:12]
+        from huggingface_hub import snapshot_download
         path = snapshot_download(repo, revision=commit or "main", local_dir=dst)
         info = subprocess.run([binary, "npu-pack", "info", path], capture_output=True, text=True)
         row["info_rc"] = info.returncode
@@ -323,7 +333,7 @@ def main(argv):
         return self_test()
     if not a.pattern and not a.run:
         ap.error("one of --pattern or --run is required")
-    api = HfApi()
+    api = _hf_api()
     shapes = kernel_shapes(a.kernels) if a.kernels else None
     rows = []
     for pat in a.pattern:
@@ -383,9 +393,12 @@ def self_test():
                      "2560x9728x32x8", "README.md", "1bit-package"]:
             if KERNEL_SET_RE.match(name):
                 os.makedirs(os.path.join(d, name))
+                open(os.path.join(d, name, "layer0.elf"), "w").close()  # a set that holds something
             else:
                 open(os.path.join(d, name), "w").close()
-        # A variant suffix is the same geometry, not a fifth shape; a file and a non-shape name are not sets.
+        # A name that matches but holds nothing is not a set (an empty or half-created directory must not make every
+        # pack of that geometry look servable), and a variant suffix is the same geometry, not a fifth shape.
+        os.makedirs(os.path.join(d, "4096x14336x32x8"))
         check("kernel_shapes", kernel_shapes(d), {(1024, 3072, 16, 8), (2048, 6144, 16, 8), (2560, 9728, 32, 8)})
         try:
             kernel_shapes(os.path.join(d, "README.md"))
@@ -460,6 +473,10 @@ def self_test():
             {"repo": "d", "bytes": 10, "kernel": "yes"}]
     # Measured failure this ordering exists for: size order put six unservable packs first and cost the downloads.
     check("order_by_kernel", [r["repo"] for r in order_by_kernel(rows)], ["d", "b", "c", "a"])
+
+    # The ctest row this file registers must pass where huggingface_hub is not installed: a module-level Hub import
+    # would put it in sys.modules before the check could start (engine#3860 review).
+    check("the self-test needs no Hub", "huggingface_hub" in sys.modules, False)
 
     failed = [c for c in checks if not c[1]]
     for name, ok, got, want in checks:

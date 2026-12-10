@@ -76,5 +76,20 @@ py verify "$t/models.json.sha256" "$t/models.json.sha256.sig" --pub "$t/pub.raw"
 check $? "a models signature is not a release signature (exit 1)"
 py verify "$t/SHA256SUMS" "$t/SHA256SUMS.sig" --pub "$t/pub.raw" --domain models > /dev/null 2>&1; [ $? = 1 ]
 check $? "a release signature is not a models signature (exit 1)"
+
+# engine#3868 signing: the stick's own record is a FOURTH document, signed at the cut with the same release key and a
+# domain of its own - so a record that a fetch later rewrote stops verifying, and a record signature can never be
+# passed off as the catalogue's or the release's.
+printf '%s  models.json\n' "$(sha256sum "$t/models.json.sha256" | cut -c1-64)" > "$t/stick.sha256"
+py sign "$t/stick.sha256" --key "$t/seed.raw" --key-id test-v1 --domain stick-record > /dev/null 2>&1
+check $? "sign --domain stick-record: the stick record's own signature"
+py verify "$t/stick.sha256" "$t/stick.sha256.sig" --pub "$t/pub.raw" --domain stick-record > /dev/null 2>&1
+check $? "verify --domain stick-record: exit 0"
+py verify "$t/stick.sha256" "$t/stick.sha256.sig" --pub "$t/pub.raw" > /dev/null 2>&1; [ $? = 1 ]
+check $? "a stick record signature is not a release signature (exit 1)"
+py verify "$t/stick.sha256" "$t/stick.sha256.sig" --pub "$t/pub.raw" --domain models > /dev/null 2>&1; [ $? = 1 ]
+check $? "a stick record signature is not a models signature (exit 1)"
+py verify "$t/models.json.sha256" "$t/models.json.sha256.sig" --pub "$t/pub.raw" --domain stick-record > /dev/null 2>&1; [ $? = 1 ]
+check $? "a models signature is not a stick record signature (exit 1)"
 echo "release_sign_test: $([ $bad = 0 ] && echo ok || echo "$bad FAIL")"
 [ $bad = 0 ]

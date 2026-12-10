@@ -49,6 +49,11 @@
 #                  INSTALLED system checks against its own pinned key before `1bit-update --target-data` writes this
 #                  set (engine#3914). Without it the image still boots and installs; updating an install from it is
 #                  refused unless that system is given --allow-unsigned.
+#                  The same key also signs the models record this build writes: the digest of models.json is written to
+#                  models.json.sha256 and signed with --domain stick-record. That is the one statement on the stick
+#                  more than one computer can check (engine#3868 signing decision): it is what lets 1bit models verify
+#                  tell a model this image SHIPPED from one a fetch added after the cut. No key: the image is built anyway
+#                  and says so, and every model on that stick reads `unverifiable` rather than verified or failed.
 #
 # OWNER (2026-11-02 17:4x): headless by DEFAULT. pfix=nox is the whole mechanism - Puppy then never runs
 # xwin, /etc/inittab's tty1 entry (plogin -> getty -n -l /bin/autologin) gives a login prompt, and Lemonade,
@@ -330,6 +335,24 @@ if [ -n "${MODELS:-}" ]; then
         --record-staged 2>&1) || {
         echo "$prog: REFUSED: no models record for the image: $record_out" >&2; exit 1; }
     echo "== record: $record_out"
+    # engine#3868 signing (owner decision 2026-12-10): the record above says `shipped`, which no fetch can write, so it
+    # has to travel under the release key - otherwise a stick built here and one whose record a fetch rewrote are the
+    # same file to the verifier. Signing the DIGEST (models.json.sha256) and signing that line, not the JSON, keeps the
+    # shape the catalogue uses one level up: the file states bytes, the signature covers the statement.
+    if [ -n "${RELEASE_KEY:-}" ]; then
+        [ -n "${RELEASE_KEY_ID:-}" ] || {
+            echo "$prog: REFUSED: RELEASE_KEY is set but RELEASE_KEY_ID is not: the record's .sig names the key it was made with" >&2; exit 1; }
+        [ -f "$d/models/models.json" ] || { echo "$prog: REFUSED: no $d/models/models.json to sign" >&2; exit 1; }
+        ( cd "$d/models" && sha256sum models.json > models.json.sha256 ) || {
+            echo "$prog: REFUSED: could not write $d/models/models.json.sha256" >&2; exit 1; }
+        python3 -I "$(dirname "$0")/../../../tools/release_sign.py" sign "$d/models/models.json.sha256" \
+            --key "$RELEASE_KEY" --key-id "$RELEASE_KEY_ID" --domain stick-record \
+            --out "$d/models/models.json.sha256.sig" > /dev/null || {
+            echo "$prog: REFUSED: signing $d/models/models.json.sha256 failed: every model on the image would read unverifiable" >&2; exit 1; }
+        echo "== record signature: $d/models/models.json.sha256.sig (key $RELEASE_KEY_ID, domain stick-record)"
+    else
+        echo "$prog: NOTE: no RELEASE_KEY: $d/models/models.json is unsigned, so '1bit models verify' reports every model on this image as unverifiable (a dev stick; release builds sign it)"
+    fi
     # engine#3868: the plan the console's picker wrote is checked against what was staged and against the partition
     # (models_plan_check.sh holds the one implementation, so the build and its test cannot drift).
     if [ -n "${MODELS_PLAN:-}" ]; then

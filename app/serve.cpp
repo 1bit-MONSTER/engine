@@ -4339,8 +4339,21 @@ int serve_child(const Options& given) {
                 fail(400, "expected a multipart/form-data request with a `file` field holding a 16 kHz WAV");
                 return;
             }
-            // cpp-httplib 0.62 parses the body into `Request::form` (it has no `has_file`/`get_file_value` on
-            // Request the way 0.63+ does), so the parts are read from there.
+            // The two things that can be answered without decoding -- the format and a request with no file -- are
+            // answered first: a `srt` refusal after a full window of encoder and decoder work is the same answer
+            // for a minute of CPU (engine#3864 review).
+            std::string format = q.form.has_field("response_format") ? q.form.get_field("response_format") : std::string();
+            if (format.empty()) format = q.get_param_value("response_format");   // ?response_format=text
+            if (format == "srt" || format == "vtt") {
+                // The decode is greedy with <|notimestamps|>, so there are no segment times to report. Saying that
+                // is the honest answer; inventing one timestamp per window would be a lie a caller could ship.
+                fail(400, "response_format " + format +
+                              " needs timestamps, and this decode runs with <|notimestamps|>: ask for json, text or "
+                              "verbose_json (a timestamped decode is a different prompt, not a formatting choice)");
+                return;
+            }
+            // cpp-httplib (the pin at CMakeLists.txt) parses the body into `Request::form`, so the parts are read
+            // from there; the 0.63+ `has_file`/`get_file_value` spellings on Request do not exist in it.
             std::string why;
             const std::string file = q.form.has_file("file") ? q.form.get_file("file").content : std::string();
             if (file.empty()) {
@@ -4352,31 +4365,25 @@ int serve_child(const Options& given) {
                 fail(400, why);
                 return;
             }
+            // OpenAI's `language`: the multilingual prompt carries the code as a token, so passing it through is
+            // the difference between transcribing French and translating it.
+            const std::string language =
+                q.form.has_field("language") ? q.form.get_field("language") : q.get_param_value("language");
             std::string text;
             std::vector<int64_t> ids;
-            if (!transcriber->run(pcm, &text, &ids, &why)) {
-                fail(500, why);
+            if (!transcriber->run(pcm, language, &text, &ids, &why)) {
+                fail(400, why);   // the refusals (unknown code, English-only model) are the caller's to fix
                 return;
             }
-            std::string format = q.form.has_field("response_format") ? q.form.get_field("response_format") : std::string();
-            if (format.empty()) format = q.get_param_value("response_format");   // ?response_format=text
             const double duration = double(pcm.size()) / 16000.0;
             if (format == "text") {
                 r.set_content(text, "text/plain; charset=utf-8");
-            } else if (format == "srt" || format == "vtt" || format == "verbose_json") {
-                // The decode is greedy with <|notimestamps|>, so there are no segment times to report. Saying that
-                // is the honest answer; inventing one timestamp per window would be a lie a caller could ship.
-                if (format == "verbose_json") {
-                    r.set_content(json({{"text", text}, {"task", "transcribe"}, {"duration", duration},
-                                        {"tokens", ids.size()}})
-                                      .dump(),
-                                  "application/json");
-                } else {
-                    fail(400,
-                         "response_format " + format +
-                             " needs timestamps, and this decode runs with <|notimestamps|>: ask for json, text or "
-                             "verbose_json (a timestamped decode is a different prompt, not a formatting choice)");
-                }
+            } else if (format == "verbose_json") {
+                r.set_content(json({{"text", text}, {"task", "transcribe"},
+                                    {"language", language.empty() ? "en" : language}, {"duration", duration},
+                                    {"tokens", ids.size()}})
+                                  .dump(),
+                              "application/json");
             } else {
                 r.set_content(json({{"text", text}}).dump(), "application/json");
             }
@@ -5176,6 +5183,12 @@ void usage(FILE* out) {
                  "                                    router (cheap) or block (that layer's own mixer block; untested on\n"
                  "                                    device). Only with --moe-slots. Default off\n"
                  "                  [--mmproj MMPROJ.gguf]   images in chat messages (hrx, cpu)\n"
+                 "                  [--audio-model DIR]   speech to text: a Whisper ONNX pair + vocabulary in DIR\n"
+                 "                                    (encoder_model.onnx, decoder_model.onnx, vocab.json; the\n"
+                 "                                    published exports keep the two graphs under onnx/), served at\n"
+                 "                                    POST /v1/audio/transcriptions on this process's llama-server\n"
+                 "                                    route, so not with --device npu/--pm/--laya/--embed/--rerank.\n"
+                 "                                    Absent from a -DONEBIT_NPU_HOST=OFF build (docs/serve.md)\n"
 "                  [--lora ADAPTER.gguf]   a llama.cpp LoRA adapter on this GGUF base, e.g. one Unsloth\n"
 "                                    Studio saved (hrx, cpu); repeatable. Its tensors are checked against\n"
 "                                    the base first, so a wrong adapter is refused by name\n"
@@ -5760,6 +5773,24 @@ int run_serve(int argc, char** argv) {
     if (!o.loras.empty() && o.device == "npu")
         throw std::runtime_error("--device npu takes no --lora: a llama.cpp LoRA adapter is applied by llama.cpp's own "
                                  "loader (--device hrx or cpu)");
+    // engine#3864 review: --audio-model is registered by serve_child, which serves a GGUF or onebp model on
+    // llama-server. An NPU pack directory, the RAG roles, --pm and --laya each start their own server in this
+    // process and return before that, so the flag would be accepted, open nothing, and leave
+    // /v1/audio/transcriptions a 404 -- the failure the route's own 503 exists to prevent. Refused by name, in the
+    // same place and for the same reason as the two lines above.
+    if (!o.audio_model.empty()) {
+        std::string route;
+        if (o.device == "npu") route = "--device npu";
+        else if (o.pm) route = "--pm";
+        else if (o.laya_auto || !o.laya_model.empty()) route = "--laya";
+        else if (!o.embed.empty()) route = "--embed";
+        else if (!o.rerank.empty()) route = "--rerank";
+        else if (o.device == "hybrid") route = "--device hybrid";
+        if (!route.empty())
+            throw std::runtime_error("--audio-model is served on the llama-server route, and " + route +
+                                     " runs its own server: use one or the other (--audio-model needs --device hrx or "
+                                     "cpu, docs/serve.md)");
+    }
     // A load names its GGUF's chat-template sha256 (and can refuse it): before every route below,
     // including --print-backend, which names what would load (docs/serve.md "Chat template").
     announce_template(o);

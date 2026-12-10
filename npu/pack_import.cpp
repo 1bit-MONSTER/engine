@@ -8448,6 +8448,10 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
         }
         // engine#3864: a `Constant` node's output IS its `value` attribute, so a graph that puts values there is
         // the same graph with them in its initializers -- which is what the executor already knows how to read.
+        // The OTHER Constant spellings (`value_int`, `value_ints`, `value_float`, `value_strings`) are not folded
+        // here: they carry a payload that would have to be owned, since `OnnxInit::raw` is a pointer into this
+        // mapping and an int built on the stack does not outlive the parse. They stay nodes, and the executor
+        // answers for them where it can read the attribute itself.
         // The published Whisper exports do exactly this: whisper-tiny.en's encoder has 164 Constant nodes and
         // 1152 bytes of payload in total (its weights are 67 initializers), and refusing the op refused the
         // model. Folded here rather than taught to every op, so the executor stays a list of real operations.

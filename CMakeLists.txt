@@ -2772,6 +2772,11 @@ target_link_libraries(audio_verb_test PRIVATE onebit_whisper_text onebit_npu nlo
 add_dependencies(onebit audio_verb_test whisper_text_test)
 add_test(NAME audio_verb COMMAND audio_verb_test)
 
+# engine#4158 review: the flag is served on ONE route, and every other route that starts its own server has to
+# refuse it by name. Model-free (the refusals happen before a model is opened), so CI runs it.
+add_test(NAME serve_audio_model_route COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_audio_model_route_test.sh
+         $<TARGET_FILE:onebit>)
+
 add_executable(whisper_text_test tests/whisper_text_test.cpp)
 target_link_libraries(whisper_text_test PRIVATE onebit_whisper_text)
 add_test(NAME whisper_text COMMAND whisper_text_test)

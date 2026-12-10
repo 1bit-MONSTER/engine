@@ -253,6 +253,32 @@ int main() {
             check(!g.init_tensors.empty() && g.init_tensors[0].dims == std::vector<int64_t>{2}, "and its dims");
             check(!g.init_tensors.empty() && g.init_tensors[0].raw_len == 8, "and its bytes");
         }
+        // ...and a `Constant` written the other way -- `value_int`, which some exporters emit for a Shape bound --
+        // is NOT folded: it stays a node, because its payload cannot be pointed at inside this mapping. The arm
+        // exists so the boundary is a decision on the record rather than an accident (engine#4158 review).
+        {
+            std::string attr_int;
+            field_bytes(attr_int, 1, "value_int");
+            field_varint(attr_int, 3, 7);
+            std::string node_int;
+            field_bytes(node_int, 2, "c1");
+            field_bytes(node_int, 4, "Constant");
+            field_bytes(node_int, 5, attr_int);
+            std::string graph_int;
+            field_bytes(graph_int, 1, node_int);
+            field_bytes(graph_int, 12, vi);
+            std::string model_int;
+            field_bytes(model_int, 7, graph_int);
+            const fs::path p2 = dir / "constant-int.onnx";
+            {
+                std::ofstream f(p2, std::ios::binary);
+                f.write(model_int.data(), std::streamsize(model_int.size()));
+            }
+            const auto g2 = onebit::npu::pack_import::parse_onnx_graph(p2.string());
+            check(g2.nodes.size() == 1 && g2.nodes[0].op == "Constant",
+                  "a Constant carrying value_int stays a node (documented boundary)");
+            check(g2.init_tensors.empty(), "and nothing is folded for it");
+        }
         fs::remove_all(dir);
     }
 

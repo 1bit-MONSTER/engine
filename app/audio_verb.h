@@ -63,7 +63,14 @@ class Transcriber {
 
     // One recording -> text. `pcm16k` is what `wav_to_pcm16k` returns. `ids` (optional) gets the tokens, so a
     // caller can compare against the harness's reference decode.
-    bool run(const std::vector<float>& pcm16k, std::string* text, std::vector<int64_t>* ids, std::string* why) const;
+    //
+    // `language` is the transcription language as an ISO code ("en", "fr", ...), empty for the default (English).
+    // It is NOT decoration: the multilingual prompt is <|startoftranscript|><|lang|><|transcribe|>, so the wrong
+    // code decodes the audio as if it were that language -- a wrong answer, not a refusal. A code this model's
+    // vocabulary does not carry is refused by name, and so is any code but "en" on an English-only (`.en`) model,
+    // which is prompted without a language token at all.
+    bool run(const std::vector<float>& pcm16k, const std::string& language, std::string* text,
+             std::vector<int64_t>* ids, std::string* why) const;
 
     // "vocab 51864, window 448 positions, 80 mel bins" -- the one line serve logs at startup, because a
     // transcript that is wrong for the vocabulary's sake reads exactly like one that is wrong for the audio's.

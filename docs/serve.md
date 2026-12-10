@@ -1265,6 +1265,46 @@ with those builds (RFC #213 stage 3); see this page at
 [0baf286](https://github.com/1bit-MONSTER/engine/blob/0baf286/docs/serve.md#many-requests-at-once---parallel).
 `--adaptive` and `--long-model` are refused now ([above](#removed-devices-and-flags)).
 
+## Audio (`--audio-model`)
+
+`--audio-model DIR` serves `POST /v1/audio/transcriptions` — speech to text — on the same process that serves
+the chat model. `DIR` holds a Whisper ONNX pair and the vocabulary the repo ships:
+
+```
+DIR/onnx/encoder_model.onnx      (or DIR/encoder_model.onnx)
+DIR/onnx/decoder_model.onnx      (or DIR/decoder_model.onnx)
+DIR/vocab.json                    added_tokens.json beside it is read too, for the special ids
+```
+
+which is exactly what `onnx-community/whisper-*` publishes. The pair is opened **once**, when serve starts
+("1bit serve: audio: Whisper from … (vocab 51864, token window 128 positions, 80 mel bins, 50256 text tokens)"),
+not per request — the difference between this and `tools/whisper_transcribe`.
+
+```sh
+1bit serve -m Qwen3.8-27B-UD-Q4_K_XL.gguf --audio-model onnx-community/whisper-tiny.en
+curl -s -X POST http://127.0.0.1:8000/v1/audio/transcriptions \
+  -F file=@jfk.wav -F language=en -F response_format=text
+```
+
+OpenAI's shape: a multipart `file` (WAV, 16 kHz mono PCM 16/24/32-bit or float32; anything else is refused
+with the `ffmpeg` line to convert it), optional `language` (default `en`; a code the vocabulary does not carry
+is refused by name, and an English-only `.en` model refuses anything but `en`), and `response_format`
+`json` (default, `{"text": …}`), `text` or `verbose_json`. `srt` and `vtt` are refused **by name**: the decode
+runs with `<|notimestamps|>`, so there are no segment times to report, and inventing one per window would be a
+lie a caller could ship.
+
+Two boundaries worth knowing:
+
+- it is the **llama-server route's** verb, so `--device npu`, `--pm`, `--laya`, `--embed` and `--rerank` refuse
+  it by name — those start their own server, and a route registered nowhere would 404 on a flag that was
+  accepted;
+- a build with `-DONEBIT_NPU_HOST=OFF` has no audio route and does not recognise the flag's model at all
+  (`1bit onnx-info`, the ONNX reader and this verb are all in that lane).
+
+This is for a Whisper **pack** or an export whose graphs the executor can run. A published
+`onnx-community` export is not fully there yet: its decoder exercises ops this engine is still adding
+(engine#3864), so the route answers `500` with the node that stopped it rather than a wrong transcript.
+
 ## RAG (`--embed`, `--rerank`)
 
 `--embed MODEL.gguf` serves `/v1/embeddings` and `--rerank MODEL.gguf` serves `/v1/rerank`,

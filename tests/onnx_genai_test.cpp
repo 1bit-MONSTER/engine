@@ -283,6 +283,17 @@ fs::path write_fixture() {
                              {"/model/layers.1/mlp/up_proj/output_0"},
                              {{"K", 64}, {"N", 64}, {"bits", 4}, {"block_size", 32}}));
 
+    // Refusal 4 (engine#4128 review): bits 8 at block_size 16. The read half used to accept it and let the
+    // writer fail on a byte count, naming neither the block size nor the node.
+    inits.push_back(pb::tensor("model.layers.1.mlp.down_proj.MatMulNBits.qweight", {64, 64}, 2, 64 * 64));
+    inits.push_back(pb::tensor("model.layers.1.mlp.down_proj.MatMulNBits.scales", {64, 4}, 1, 64 * 4 * 4));
+    nodes.push_back(pb::node("MatMulNBits", "/model/layers.1/mlp/down_proj/MatMulNBits",
+                             {"model.layers.1.post_attention_layernorm/output_0",
+                              "model.layers.1.mlp.down_proj.MatMulNBits.qweight",
+                              "model.layers.1.mlp.down_proj.MatMulNBits.scales"},
+                             {"/model/layers.1/mlp/down_proj/output_0"},
+                             {{"K", 64}, {"N", 64}, {"bits", 8}, {"block_size", 16}}));
+
     const std::string g = pb::graph(nodes, inits, {pb::value_info("input_ids")}, {pb::value_info("/lm_head/output_0")});
     put_file(dir / "model.onnx", pb::model(g));
     return dir;
@@ -336,11 +347,14 @@ void test_fixture(const fs::path& dir) {
     check(weight_named(m, "output.weight") == nullptr, "a tied head writes no output.weight of its own");
 
     // The three refusals, each by name, and everything else still listed.
-    check_eq(static_cast<long long>(m.refusals.size()), 3, "exactly the three unresolvable weights are refused");
+    check_eq(static_cast<long long>(m.refusals.size()), 4, "exactly the four unresolvable weights are refused");
     check(refusal_names(m, "/model/layers.0/mlp/down_proj/MatMulNBits"),
           "a weight the graph computes is refused by the node's name");
     check(refusal_names(m, "/model/layers.1/mlp/gate_proj/MatMulNBits"), "bits 3 is refused");
     check(refusal_names(m, "/model/layers.1/mlp/up_proj/MatMulNBits"), "a code blob of the wrong size is refused");
+    check(refusal_names(m, "/model/layers.1/mlp/down_proj/MatMulNBits"),
+          "8-bit at block_size 16 is refused, by node");
+    check(refusal_names(m, "block_size 16"), "and the refusal names the block size");
     for (const auto& r : m.refusals) std::printf("  refused: %s\n", r.c_str());
     check_eq(static_cast<long long>(m.weights.size()), 3, "two projections and the table resolved");
     check(!m.passed.empty(), "the norms resolved too");

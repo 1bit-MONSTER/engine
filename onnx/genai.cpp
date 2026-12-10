@@ -369,6 +369,15 @@ struct Reader {
                               " splits a 32-wide Q4_1 block across two ONNX blocks with different scales");
             return false;
         }
+        // engine#4128 review: the same rule for an 8-bit weight, which the first cut only half-applied. A
+        // `block_size` below 32 gives the writer 0 whole 32-wide blocks per ONNX block, so it reached the
+        // writer and failed there on a byte count -- loud, but naming neither the block size nor the node.
+        // No published package does this; the guard exists so that one would say so.
+        if (w.bits == 8 && w.block % 32 != 0) {
+            refuse(label, "block_size " + std::to_string(w.block) +
+                              " does not divide a 32-wide Q8_0 block, which is the grid this repack writes");
+            return false;
+        }
         w.plan_dtype = w.bits == 4 ? "Q4_1" : "Q8_0";
         const uint64_t ggml_blocks = static_cast<uint64_t>(w.N) * (static_cast<uint64_t>(w.K) / 32);
         w.plan_bytes = ggml_blocks * (w.bits == 4 ? 20u : 34u);

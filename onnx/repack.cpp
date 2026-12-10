@@ -186,12 +186,14 @@ std::vector<char> to_q4_1(const onebit::npu::pack_import::Q4& q) {
 }
 
 // engine#3859: what an 8-bit weight costs on the way to Q8_0. Q8_0 is `w = d * q` with an int8 `q`
-// and no zero point, while the ONNX block is `w = s * (code - zp)`; so a block keeps its codes exactly
-// (`d = s`, `q = code - zp`) whenever those offsets fit an int8, and when they do not -- zp is 123..132
-// across `onnx-community/Qwen3-0.6B-ONNX`, so `code - zp` reaches 132 -- the SAME `d = s` is kept and
-// the handful of offsets past +-127 are clipped to it. Clipping a few codes at the end of the range
-// costs `k * s` on those values; re-quantising the whole block to `d = amax / 127` would cost ~0.4 %
-// on every value in it, which is why this is the fallback and not the rule.
+// and no zero point, while the ONNX block is `w = s * (code - zp)`. A block keeps every code exactly
+// (`d = s`, `q = code - zp`) while those offsets fit an int8. In the pinned package they often do not:
+// its `qzeros` run over the whole byte range (20..243 measured across the file), so `code - zp` reaches
+// +-235 and about 30 % of blocks cannot be represented that way. Those blocks are re-quantised to their
+// own `amax / 127` -- the same grid llama.cpp's quantizer would put the same values on -- which costs half
+// a step (`1/(2*127)` = 3.94e-3 of the block's max) on every value in the block. Both counts are reported
+// by the write, so the file never claims to be a pure code copy.
+
 // An 8-bit weight as f16: exact to the half-precision storage bound (5e-4 relative), where Q8_0 costs a
 // step of amax/127 on every block whose offsets do not fit an int8 -- and in this export most do not, so
 // this is the accurate choice and Q8_0 is the small one.

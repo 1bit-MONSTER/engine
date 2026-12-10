@@ -833,6 +833,10 @@ with `-b 4096 -ub 4096`: an image is decoded as one ubatch, which models that at
 bidirectionally (ZAYA1-VL, Gemma 3) need. Zyphra's Zamba2-VL and ZAYA1-VL-8B were checked on the
 removed Vulkan build ([vulkan.md at 0baf286](https://github.com/1bit-MONSTER/engine/blob/0baf286/docs/vulkan.md)). The NPU route takes no `--mmproj`.
 
+Image *generation* and AMD's image packs (`*-amdnpu`, `*_m1.0_npu`) are separate: what a pack carries,
+what `1bit image-info` reports, and why the vendor `dd/` weights are not executed are in
+[image.md](image.md).
+
 ## Greedy requests (`temperature 0`)
 
 A request with `temperature: 0` (or any negative temperature) leaves nothing to sample: serve forwards

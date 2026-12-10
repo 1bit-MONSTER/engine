@@ -7513,6 +7513,43 @@ void test_attn_first_tiles() {
 // (0.9915 / 0.9961) while being scaled copies of their own embedding (rel_err 0.1361 / 0.0949): they import cleanly and
 // serve garbage, where the pack that serves correctly reports rel_err 0.000000. Correlation alone cannot tell them apart,
 // which is why the correlation-only check passed both and cost two device tickets.
+// engine#4130: a pack whose layer weights cannot be located must be refused, not imported as an embedding-only
+// container. The measured failure mode is a 1.5-era VitisAI graph: its MatMulNBits nodes name only their own fused
+// inputs (the packed qweight/scales/zeros of that op), the bytes sit in model.onnx.data, and the import wrote one
+// tensor, exited 0, and left a container that opened and served a model with no layer weights. The decision is one
+// predicate over the report's three counters, so it is pinned here; `npu-pack import`'s refusal is that same
+// predicate, and the crafted end-to-end pack (no .fconst, nodes with no initializers) belongs with the census tests
+// rather than here.
+static void test_no_layer_weights_refused() {
+    pi::Report r;
+    r.tensors = 1;  // the embedding row: what the import wrote
+    const std::string why = pi::no_layer_weights_note(r);
+    if (why.empty()) throw std::runtime_error("a report with no layer weight and a tensor read must be refused");
+    if (why.find("0 tensors") == std::string::npos)
+        throw std::runtime_error("the note must say what was located, got: " + why);
+    // Each of the three ways a layer weight arrives clears it; so does a pack that read nothing at all, which is a
+    // different refusal (the `refused` list), not this one.
+    for (int arm = 0; arm < 4; ++arm) {
+        pi::Report ok;
+        ok.tensors = 1;
+        if (arm == 0) ok.attn_projections = 1;
+        if (arm == 1) ok.mlp_projections = 1;
+        if (arm == 2) ok.block32_units = 1;
+        if (arm == 3) ok.tensors = 0;
+        const std::string n = pi::no_layer_weights_note(ok);
+        if (!n.empty()) throw std::runtime_error("arm " + std::to_string(arm) + " must not be reported, got: " + n);
+    }
+    // The .fconst note travels with it, so the operator is told why the tail yielded no geometry rather than only that
+    // it did not.
+    pi::Report tail;
+    tail.tensors = 3;
+    tail.fconst_note = "no RMSNorm epsilon anchor in the tail";
+    const std::string n = pi::no_layer_weights_note(tail);
+    if (n.find("no RMSNorm epsilon anchor in the tail") == std::string::npos)
+        throw std::runtime_error("fconst_note must travel with the refusal, got: " + n);
+    std::printf("no layer weights: refused, and the 4 arms that must not fire stay silent\n");
+}
+
 static void selfcheck_head_rule_arms() {
     check(pi::selfcheck_head_ok(0.996901, 0.000000), "head rule: the pack that serves correctly passes (corr .9969, rel 0)");
     check(!pi::selfcheck_head_ok(0.991539, 0.136140), "head rule: a correlated but scaled head is refused (corr .9915, rel .1361)");
@@ -7732,6 +7769,7 @@ void test_pack_root_is_canonical() {
 
 int main(int argc, char** argv) {
     selfcheck_head_rule_arms();
+    test_no_layer_weights_refused();
     // engine#1907: every crafted 1.9 import writes a canonical copy into the scratch cache. Without this the suite left 0-byte
     // copies in the user's real ~/.cache/1bit/fconst19 and in /tmp on every run. Give the run its own directory, removed at exit.
     const fs::path run_scratch = ::onebit::test::tmp_root() / ("1bit-pack-test-scratch-" + std::to_string(::getpid()));

@@ -4041,6 +4041,16 @@ std::string Plan::manifest() const {
                      {"qnorm_off", qnorm_off},
                      {"mlp_off", mlp_off}};
     j["incomplete"] = refused();
+    // engine#4130: the same "no layer weights" state the import refusal (and app/oga_pack.cpp's cache import) checks,
+    // reported here so `info` does not print `incomplete: []` for a pack whose layer weights it could not locate. The
+    // signature is the census above, not a guess: MatMulNBits ops present, none reachable as a real initializer, and no
+    // `*.packed` sibling behind their placeholders -- the 1.5-era VitisAI shape, whose weights sit in model.onnx.data
+    // while the graph's nodes name only their own fused inputs.
+    if (graph_matmuls > 0 && graph_real_weights == 0 && graph_packed_siblings == 0) {
+        j["incomplete"].push_back("the graph's " + std::to_string(graph_matmuls) +
+                                  " MatMulNBits op(s) reach no weight initializer and no *.packed sibling, so no layer "
+                                  "weight is locatable: `1bit npu-pack import` refuses this pack (engine#4130)");
+    }
     const TextArtifacts text = scan_text_artifacts(dir);
     j["text_artifacts"] = {{"present", text.present},
                            {"missing", text.missing},
@@ -7967,6 +7977,20 @@ int run(int argc, char** argv) {
                      r.head_fit.floor, r.head_fit.scale, r.head_fit.rms_ratio, kHeadScaleTol, out.c_str());
         return 3;
     }
+    // engine#4130: a pack whose layer weights were not located at all. The refusal above covers a tensor that could
+    // not be represented; this one covers the opposite -- every tensor that was written is right, and the tensors that
+    // matter were never found, because this 1.5-era graph reaches them only through the fused node's packed inputs.
+    // The import used to write that container and exit 0, so the failure surfaced as a serve whose model had no layer
+    // weights. --allow-incomplete does not override this: it writes the tensors that could not be represented, and here
+    // none could be found.
+    if (const std::string why = no_layer_weights_note(r); !why.empty()) {
+        std::fprintf(stderr,
+                     "1bit npu-pack: refusing to import %s: %s. A container written from this pack would carry no layer "
+                     "weight and still open, so nothing is written; the partial output this run already wrote under %s "
+                     "is not servable -- delete it.\n",
+                     dir.c_str(), why.c_str(), out.c_str());
+        return 3;
+    }
     if (!r.refused.empty() && !allow) {
         std::fprintf(stderr,
                      "1bit npu-pack: refusing to import %s: %zu of the pack's tensors cannot be "
@@ -8338,6 +8362,20 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
     // shortcut: the mapping is released when the process exits; a long-lived caller that parses many graphs should own the
     // mapping itself, which is the refactor to make when a second consumer appears.
     return out;
+}
+
+// engine#4130: see the declaration. Empty means "layer weights were located", which is the normal case; the three
+// counters are read here rather than in one place per caller so the definition of "located nothing" cannot drift
+// between the CLI, the cache import and `info`.
+std::string no_layer_weights_note(const Report& r) {
+    if (r.attn_projections > 0 || r.mlp_projections > 0 || r.block32_units > 0) return {};
+    if (r.tensors <= 0) return {};  // nothing was read at all: that is a different refusal, reported by `refused`
+    std::string why = "the attention projections, the MLP projections and the block-32 units all located 0 tensors, so "
+                      "the container holds only the " +
+                      std::to_string(r.tensors) +
+                      " tensor(s) read elsewhere (the tokenizer's embedding rows, the norms) and no layer weight";
+    if (!r.fconst_note.empty()) why += ": " + r.fconst_note;
+    return why;
 }
 
 const char* known_bad_architecture(const std::string& model_type) {

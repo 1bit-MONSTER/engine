@@ -166,6 +166,13 @@ Cached import_once(const std::string& pack, const std::string& cache_root) {
                                  " tensor(s) were refused, so nothing was imported (1bit npu-pack info <pack> names "
                                  "every one):" + why);
     }
+    // engine#4130: the pack located no layer weights. `refused` is empty here -- every tensor that was written is
+    // right -- so without this check the cache would hold a container that opens, serves, and has no layer weights.
+    if (const std::string why = onebit::npu::pack_import::no_layer_weights_note(r); !why.empty()) {
+        fs::remove_all(tmp, ec);
+        throw std::runtime_error("cannot import from this pack: " + pack + ": " + why + " (1bit npu-pack info <pack> "
+                                 "reports what the pack does carry), so nothing was cached");
+    }
     // A half-written entry from an interrupted earlier run is the only thing that can stand in the way.
     fs::remove_all(c.dir, ec);
     fs::rename(tmp, c.dir, ec);

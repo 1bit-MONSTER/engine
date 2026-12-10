@@ -724,6 +724,14 @@ struct Report {
 
 Report import_pack(const std::string& pack_dir, const std::string& out_dir, const Options&);
 
+// engine#4130: the pack parsed and a container was written, but no layer weight was located at all -- the attention
+// projections, the MLP projections and the block-32 units are the three ways one arrives, and all three count 0. Such
+// a pack (a VitisAI 1.5-era graph, whose MatMulNBits weights are reachable only through the fused node's packed
+// inputs) imported cleanly with the embedding alone and exited 0, so a serve started a model with no layer weights and
+// the only trace was the `imported N tensors` line. Callers that would go on to serve the container must check this
+// and refuse; see no_layer_weights_note() in pack_import.cpp for what the text says.
+std::string no_layer_weights_note(const Report& r);
+
 // `1bit npu-pack <info|import> ...`; argv[0] is the subcommand.
 int run(int argc, char** argv);
 

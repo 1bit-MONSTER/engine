@@ -207,6 +207,10 @@ struct OnnxModel {
     // blob/external-data packs it is the ONLY one: phi-4's 201 weights are all `MatMulNBitsBf`, so a walker that
     // matches the Microsoft name alone reports a weightless graph for a 9.7 GB pack (engine#1503).
     int64_t ryzenai_matmuls = 0;
+    // `com.amd:SSMLP` nodes: the 1.5-era VitisAI genre fuses each layer's MLP into one such node, so a graph can carry
+    // 16 of them and no `MatMulNBits` at all. Counted so the plan can say "the MLP is here, in a form this reader does
+    // not read" instead of reporting a weightless graph as a clean import (engine#4130).
+    int64_t ssmlp_nodes = 0;
     // Node inputs that name a `*.qweight.empty` placeholder whose `*.qweight.packed` sibling carries the bytes
     // (resolved below). Counted so `info` can say "the weights are here, behind a placeholder" instead of "none".
     int64_t packed_siblings = 0;
@@ -302,6 +306,9 @@ void walk_graph(const uint8_t* p, size_t n, OnnxModel& m, const std::string& bra
         // disagree the graph wins here, because the graph is what the nodes — and therefore the weights — actually are.
         // A disagreement is a pack fault to report, not something to reconcile silently: `tools/npu_plan.py` walks the
         // metadata sidecar for the fconst tile census, a different question, and the two must not be averaged.
+        // counted here, outside the MatMulNBits arm below: the 1.5-era graph's MLP is an SSMLP node, so a count taken
+        // inside the MatMulNBits branch reads 0 for exactly the packs the count exists to name (engine#4130).
+        if (op == "SSMLP") ++m.ssmlp_nodes;
         if (op == "MatMulNBits" || op == "MatMulNBitsBf") {
             if (op == "MatMulNBitsBf") ++m.ryzenai_matmuls;
             OnnxMatMul mm;
@@ -3961,6 +3968,20 @@ std::vector<std::string> Plan::refused() const {
     std::vector<std::string> out;
     for (const auto& t : tensors)
         if (!t.refusal.empty()) out.push_back(t.name + ": " + t.refusal);
+    // engine#4130: a pack whose graph yields no reachable layer weight has nothing to refuse per tensor -- nothing was
+    // seen, rather than something being rejected -- so both `info` and `import` reported success: 195 tensors and 0
+    // refusals, a container carrying one tensor, exit 0 (measured on the 1.5-era `*-onnx-ryzen-strix` layout, 631
+    // `MatMulNBits` strings in a graph whose weights live in `model.data`). The graph is what separates that from a
+    // genuine embedding-only component pack, which declares no layers at all. `graph_external > 0` is what says a graph
+    // is a `com.amd:SSMLP` node: a raw-.fconst pack (the block-32 fixtures) has no graph at all, and a graph that fuses
+    // its MLP into SSMLP is the one genre whose projections this reader cannot reach.
+    if (dims.layers > 0 && graph_matmuls == 0 && graph_real_weights == 0 && graph_ssmlp > 0) {
+        out.push_back(
+            "the pack declares " + std::to_string(dims.layers) +
+            " layers but no layer weight is reachable in its graph (engine#3862, #4130): the 1.5-era layout keeps one "
+            "branchless graph with the MLP fused as `com.amd:SSMLP` and its weights in `model.data`, none of which "
+            "this importer reads, so only the embedding would be imported");
+    }
     return out;
 }
 
@@ -5009,6 +5030,7 @@ Plan plan(const std::string& pack_dir_in) {
             }
         }
         p.graph_ryzenai_matmuls = onnx.ryzenai_matmuls;
+        p.graph_ssmlp = onnx.ssmlp_nodes;
         p.graph_packed_siblings = onnx.packed_siblings;
         // engine#3862: every `...MatMulNBits_packed` initializer the graph carries must be claimed by a node. The
         // 1.5-era packs put qkv/o behind MatMulNBits and the whole MLP behind SSMLP; reading only MatMulNBits wrote
@@ -7906,6 +7928,11 @@ Report import_pack(const std::string& pack_dir_in, const std::string& out_dir, c
                                                                       : "imported head is a separate matrix") +
                                  " (correlation " + std::to_string(r.lmhead_corr) + ")";
         }
+        // engine#3862: the 1.5-era `*-onnx-ryzen-strix` packs walk to zero matmuls -- one branchless graph, the MLP
+        // fused as `com.amd:SSMLP`, external data in `model.data` -- so the import writes the embedding alone and then
+        // states `incomplete: 0`: a container that is not a model, reported as a success. The refusal itself is recorded
+        // by Plan::refused() (engine#4130), which `info` reports as well, so this path writes the embedding with an
+        // honest `incomplete` count.
         c["q4nx_source"] = {{"converter", "1bit npu-pack import"},
                             {"pack", p.pack},
                             {"layout", q4nx::layout_of(kContainerParams)},

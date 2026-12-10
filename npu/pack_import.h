@@ -301,6 +301,8 @@ struct Plan {
     // `*.qweight.empty` placeholder. Both exist because a walker that matches only the Microsoft op name, or only
     // the node's own initializer, reports a weightless graph for the 1.9 external-data packs (engine#1503).
     int64_t graph_ryzenai_matmuls = 0;
+    // `com.amd:SSMLP` nodes: the 1.5-era genre's fused MLP, which this reader cannot read (engine#4130).
+    int64_t graph_ssmlp = 0;
     int64_t graph_packed_siblings = 0;
     // engine#3862: the graph spells a 1.5-era pack's weights `...MatMulNBits_packed`, one per projection. Every one of
     // them has to be claimed by a node; a blob no node names is a projection the import would silently leave out of the

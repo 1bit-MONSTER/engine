@@ -35,6 +35,7 @@
 
 #include "hf2gguf.h"      // gguf_name_for / arch_for: the GGUF spelling of a name (engine#3857)
 #include "onnx_graph.h"   // parse_onnx_graph: the ONNX graph, read by the engine (engine#1931)
+#include "pack_import.h"  // rope_cache_best_theta: which theta a precomputed cos_cache was built with
 
 namespace onebit::onnx::genai {
 namespace {
@@ -109,6 +110,12 @@ int64_t json_int(const json& j, const char* key, int64_t fallback = 0) {
     auto it = j.find(key);
     if (it == j.end() || !it->is_number()) return fallback;
     return it->get<int64_t>();
+}
+
+double json_num(const json& j, const char* key, double fallback) {
+    auto it = j.find(key);
+    if (it == j.end() || !it->is_number()) return fallback;
+    return it->get<double>();
 }
 
 // ------------------------------------------------------------------ the graph's spelling -> HF's
@@ -249,6 +256,7 @@ struct Reader {
         w.code_dtype = dtype_name(code->dtype);
         w.code_bytes = tensor_bytes(*code);
         w.external = !code->location.empty();
+        w.code = Weight::Slab{code->raw, code->location, code->offset};
         consumed.insert(code->name);
 
         // A gathered embedding table states no K and N in the node (there is no matmul); its own
@@ -304,6 +312,7 @@ struct Reader {
         }
         w.scale_dtype = dtype_name(sc->second->dtype);
         w.scale_bytes = tensor_bytes(*sc->second);
+        w.scales_at = Weight::Slab{sc->second->raw, sc->second->location, sc->second->offset};
         consumed.insert(scale_name);
         const uint64_t elt = element_size(sc->second->dtype);
         if (elt == 0) {
@@ -328,6 +337,7 @@ struct Reader {
             }
             w.zero_dtype = dtype_name(z->second->dtype);
             w.zero_bytes = tensor_bytes(*z->second);
+            w.zeros_at = Weight::Slab{z->second->raw, z->second->location, z->second->offset};
             consumed.insert(zero_name);
             const uint64_t need_zero = static_cast<uint64_t>(w.N) * ((blocks * static_cast<uint64_t>(w.bits) + 7) / 8);
             if (z->second->dtype != kUint8 || w.zero_bytes != need_zero) {
@@ -383,6 +393,7 @@ struct Reader {
                 p.dims = t.dims;
                 p.bytes = tensor_bytes(t);
                 p.external = !t.location.empty();
+                p.raw = Passed::Slab{t.raw, t.location, t.offset};
                 m.passed.push_back(p);
                 continue;
             }
@@ -470,6 +481,35 @@ Model read(const std::string& dir) {
     m.graph_bytes = static_cast<uint64_t>(fs::file_size(graph, ec));
 
     const OnnxGraphInfo g = onebit::npu::pack_import::parse_onnx_graph(graph.string());
+
+    // engine#3859: which rotary base the graph was exported with. A GenAI export bakes the RoPE tables as
+    // initializers, and they were built with the theta the model was TRAINED with, which the package's
+    // config.json need not agree with: the pinned package declares 10000 and its own cos_cache fits 1e6.
+    // Fitting the cache is the rule `1bit npu-pack` already applies to Ryzen AI packs (engine#2561); here it
+    // decides a GGUF metadata key, and a wrong one makes attention wrong at every position.
+    {
+        const double declared = json_num(pkg, "rope_theta", 10000.0);
+        m.rope_theta = declared;
+        m.rope_theta_source = "config.json";
+        for (const auto& t : g.init_tensors) {
+            if (t.name != "cos_cache" || t.dims.size() != 2 || t.dtype != kFloat) continue;
+            const int64_t rows = t.dims[0], half = t.dims[1];
+            const uint64_t need = uint64_t(rows) * uint64_t(half) * 4u;
+            if (rows <= 0 || half <= 0 || tensor_bytes(t) < need || t.raw == nullptr) break;
+            std::vector<float> cache(static_cast<size_t>(rows * half));
+            std::memcpy(cache.data(), t.raw, static_cast<size_t>(need));
+            const std::vector<double> cands{declared, 1e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 5e6, 1e7};
+            double best = 0.0;
+            const double corr =
+                onebit::npu::pack_import::rope_cache_best_theta(cache, rows, half, cands, &best);
+            if (corr > 0.99 && best > 0.0) {
+                m.rope_theta = best;
+                m.rope_theta_source = "the graph's cos_cache";
+            }
+            break;
+        }
+    }
+
     Reader r;
     r.m = std::move(m);
     r.g = &g;
@@ -563,6 +603,8 @@ int run(int argc, char** argv) {
                 static_cast<long long>(m.layers), static_cast<long long>(m.hidden),
                 static_cast<long long>(m.heads), static_cast<long long>(m.kv_heads),
                 static_cast<long long>(m.head_dim), static_cast<long long>(m.vocab));
+    std::printf("  rope     : theta %.6g from %s%s\n", m.rope_theta, m.rope_theta_source.c_str(),
+                m.rope_theta_source == "config.json" ? "" : " (config.json disagrees: attention depends on this)");
     std::printf("  quant    : %s\n", join(blocks).c_str());
     std::string plans;
     for (const auto& [dtype, n] : by_plan) {

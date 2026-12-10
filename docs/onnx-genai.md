@@ -14,7 +14,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# ORT GenAI packages: read the graph, plan the repack (engine#3859)
+# ORT GenAI packages: repack int4/int8 ONNX models into our GGUF (engine#3859)
 
 Hugging Face carries a second text-generation layout beside safetensors: an **ORT GenAI package** —
 `genai_config.json` naming a decoder graph, `model.onnx` (+ `model.onnx.data` when the weights are
@@ -90,6 +90,80 @@ A tensor that is neither consumed by a quantised weight nor mappable is listed a
 export's `cos_cache`/`sin_cache` rope tables, the tied head's shape constant — so a constant that
 mattered is never silently dropped.
 
+## Repacking it
+
+    $ 1bit onnx2gguf onnxruntime/cpu_and_mobile/cpu-int4-kld-block-128 --out qwen3-0.6b-int4.gguf
+    1bit onnx2gguf: ... -> qwen3-0.6b-int4.gguf (310 tensors, 507.9 MB, qwen3)
+      Q4_1 92 weight(s), codes kept (the only rounding is the f16 (d, m) pair)
+      Q8_0 105 weight(s): 7963104 of 11415552 blocks keep every code (d = s), 3452448 re-quantised
+                         (d = amax/127), worst |dn| / max|w| 3.94e-03
+
+A 4-bit weight goes to **Q4_1** and keeps its codes. `MatMulNBits` stores `w = (code - zp) * s` for a
+block of `block_size` columns; ggml's Q4_1 stores `w = d * q + m` for 32 at a time. With `d = s` and
+`m = -zp * s`, `q` is the ONNX code — the decode is exact and the only rounding is storing the pair
+as f16. The nibble order matters and is a fact about each format, not a choice: ONNX writes column
+`2i` in the low nibble of byte `i`, and ggml's Q4_1 writes element `t` in the low nibble of byte `t`
+and element `t + 16` in the high one (`dequantize_row_q4_1`). Writing two consecutive elements per
+byte — the Q4_0 order — loads and produces a plausible, wrong model.
+
+An 8-bit weight goes to **Q8_0** at block 32. Q8_0 is `w = d * q` with an int8 `q` and no zero
+point, so a block keeps every ONNX code (`d = s`, `q = code - zp`) exactly while those offsets fit an
+int8. In this export they often do not: the int8 blocks carry `zp` from 0 to 255, so `code - zp`
+reaches ±255. Those blocks are re-quantised to the block's own `amax / 127` — what llama.cpp's
+quantizer would do to the same values — and the count above says how much of the file that is
+(69.7 % of blocks are a pure code copy).
+
+The whole file is then checked against the package's own numbers, tensor by tensor, by decoding it
+back (`gguf` blocks → f32) and comparing with `(code - zp) * s` from the `.onnx`:
+
+```
+  blk.0.attn_q.weight    Q4_1 2048x1024  max|d| 2.441e-04  rel 3.71e-04  cos 1.000025630
+  blk.0.attn_v.weight    Q8_0 1024x1024  max|d| 6.332e-04  rel 3.66e-03  cos 0.999997318
+  blk.7.ffn_gate.weight  Q8_0 3072x1024  max|d| 1.274e-03  rel 3.85e-03  cos 0.999987841
+  blk.20.ffn_down.weight Q8_0 1024x3072  max|d| 1.961e-03  rel 3.67e-03  cos 0.999983251
+```
+
+The Q4_1 rows deviate by the f16 storage of `(d, m)` alone; the Q8_0 rows by that export's own
+`zp`-does-not-fit blocks.
+
+### The rotary base is in the graph, not in config.json
+
+The export bakes its RoPE tables as `cos_cache`/`sin_cache` initializers, and those were built with the
+theta the model was **trained** with. The package's `config.json` does not have to agree: this one
+declares `rope_theta: 1000000` and its own cache fits **10000** (Pearson r = 1.000000 against
+cos(p * 1e4^(-2i/d)); the same fit at 1e6 gives r = 0.17). The cache wins — the same rule `1bit npu-pack`
+has applied to Ryzen AI packs since engine#2561 (`rope_cache_best_theta`) — and `onnx-info` says which
+source won:
+
+```
+  rope     : theta 10000 from the graph's cos_cache (config.json disagrees: attention depends on this)
+```
+
+That is not a detail: with 1e6 in the GGUF, attention is wrong from the first long position, and it is
+also why this package is not the same model the Hub's `Qwen3-0.6B` checkpoint is.
+
+### Accuracy, measured
+
+Two questions, two measurements (`llama-perplexity`, CPU, no device):
+
+| compared with | same top 1 | what it measures |
+|---|---|---|
+| the **ORT CPU EP on the same package** | **95.196 % ± 0.670** | the repack itself: same weights, same numbers. 1020 scored tokens, KLD 1e-6 |
+| `Qwen/Qwen3-0.6B-GGUF` Q8_0 (the checkpoint) | 72.647 % ± 1.396 | the PACKAGE's own loss (it is a 4-/8-bit derivative, and it was exported at theta 1e4) |
+| the same reference with `qwen3.rope.freq_base` set to 10000 | 85.882 % ± 1.091 | the same, with the rotary base isolated |
+
+The first row is the one this repack owns, and it is the issue's own bar (`95 %` for a quant). The other
+two are properties of the package, not of the repack: rewriting the reference's metadata to the value the
+export used moves it 13 points, and the remaining gap is the int4/int8 quantisation the package already
+carried.
+
+The int8 half has a choice. `--int8 q8_0` (the default) writes Q8_0 at block 32: exact wherever
+`code - zero` fits an int8, re-quantised to the block's own amax/127 elsewhere — in this export most
+blocks do not fit (its `zp` runs 20..243), which costs that Q8_0 step. `--int8 f16` stores those tensors
+as f16 instead: exact to the half-precision bound, and 88 % bigger (881 MB against 538 MB). The 95.196 %
+above is the default; the accuracy difference between the two, measured over 48 greedy positions against
+the ORT CPU EP, was inside the noise of near-ties (75.0 % vs 77.1 % on that small sample).
+
 ## Cost, stated plainly
 
 Q4_1 stores 32 values in 20 bytes (0.625 B/value) against the package's 0.5, and Q8_0 stores 32 in
@@ -100,10 +174,12 @@ with the same numbers printed here.
 
 ## Status
 
-The read is done and covered by `tests/onnx_genai_test.cpp` (a hand-built package in a temp
-directory, on any runner: names, plan types and byte counts, the tied head, and each refusal) plus an
-optional arm over a real package (`ONEBIT_ONNX_GENAI`). What is not written yet is the GGUF itself:
-the writer lives in `app/hf2gguf.cpp` behind `1bit convert-hf`, whose source is a safetensors
-checkpoint, so `onnx2gguf` is the next slice — the plan this command prints is exactly what it will
-stream. Nothing on this path links ONNX Runtime, opens a device, or claims a top-1 agreement yet: the
-same-top-1 check against the ORT CPU EP is part of that next slice, not of this one.
+Both halves are in and covered on any runner: `tests/onnx_genai_test.cpp` (the read: names, plan types
+and byte counts, the tied head, each refusal, and the rotary base taken from the cache) and
+`tests/onnx_repack_test.cpp` (the write: the fixture package repacked into a GGUF, read back out of that
+GGUF and checked against the package's own arithmetic — Q4_1's `(d, m)`, Q8_0's code offsets, the
+re-quantised arm, and a computed weight writing nothing at all). A real package can be added to the read
+arm with `-DONEBIT_ONNX_GENAI=<dir>`.
+
+Nothing on this path links ONNX Runtime, opens a device, or runs on one. `1bit ort-run` (docs/onnx.md)
+still exists for running a graph *on* ONNX Runtime; this path only ever reads one.

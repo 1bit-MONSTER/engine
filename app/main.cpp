@@ -45,6 +45,7 @@ int onebit_ort_run_main(int argc, char** argv);
 #include "hf2gguf.h"       // 1bit convert-hf: a HF safetensors checkpoint -> GGUF (engine#3857)
 #include "q4nx_cache.h"
 #include "genai.h"        // 1bit onnx-info: an ORT GenAI package's repack plan (engine#3859)
+#include "repack.h"       // 1bit onnx2gguf: that plan, decoded into a GGUF (engine#3859)
 #include "pack_import.h"  // 1bit npu-pack: an OGA NPU pack -> a Q4NX model directory
 #include "vision_pack.h"  // 1bit npu-pack vision: a pack's vision component (engine#1788)
 #endif
@@ -104,6 +105,7 @@ void usage(FILE* out) {
                  "  npu-pack <info|import> <pack dir>  import a Ryzen AI OGA NPU pack (npu-pack --help)\n"
                  "  npu-pack vision <pack dir>         read a pack's vision component (vision_weight.q4nx)\n"
                  "  onnx-info <dir>             an ORT GenAI package's repack plan (onnx-info --help)\n"
+                 "  onnx2gguf <dir>             repack that package into a GGUF (onnx2gguf --help)\n"
 #endif
                  "  comfy <workflow.json>       run a ComfyUI workflow with ComfyUI.cpp (docs/comfyui.md)\n"
                  "  convert-hf <dir>            a Hugging Face BF16/FP16 safetensors checkpoint -> GGUF\n"
@@ -429,6 +431,10 @@ int main(int argc, char** argv) {
         // engine#3859: an ORT GenAI package's repack plan, refused by name. Reads files and maps a
         // graph; no device, no ONNX Runtime (the ORT-linking path is `ort-run`, #647).
         return onebit::onnx::genai::run(argc - 1, argv + 1);
+    if (cmd == "onnx2gguf")
+        // engine#3859: the write. Decodes the package's MatMulNBits weights into Q4_1/Q8_0 and
+        // containerises them with the convert-hf writer; no device, no ONNX Runtime.
+        return onebit::onnx::repack::run(argc - 1, argv + 1);
 #endif
 #ifdef ONEBIT_NPU
     if (cmd == "unified") {

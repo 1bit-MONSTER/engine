@@ -56,6 +56,18 @@ struct Weight {
     uint64_t code_bytes = 0, scale_bytes = 0, zero_bytes = 0;
     bool external = false;   // the codes are in a side file (`external_data`), not in the .onnx
 
+    // Where the three initializers' bytes are. `p` is set for an initializer whose data is inline;
+    // for one that is external, `p` is null and (location, off) name the side file. The mapping the
+    // graph was read through stays alive for the process (npu/onnx_graph.h says so), so `p` does not
+    // dangle while the Model does.
+    struct Slab {
+        const uint8_t* p = nullptr;
+        std::string location;
+        uint64_t off = 0;
+        bool inline_data() const { return p != nullptr; }
+    };
+    Slab code, scales_at, zeros_at;
+
     // The GGUF type the repack plans for this weight: "Q4_1" for a 4-bit weight (the codes go to
     // Q4_1 exactly, engine#3858's rule), "Q8_0" for an 8-bit one.
     std::string plan_dtype;
@@ -69,6 +81,15 @@ struct Passed {
     std::vector<int64_t> dims;
     uint64_t bytes = 0;
     bool external = false;
+    // The same byte-addressing a Weight carries: inline (`raw`) or a side file, for a package whose
+    // weights are `model.onnx.data`.
+    struct Slab {
+        const uint8_t* p = nullptr;
+        std::string location;
+        uint64_t off = 0;
+        bool inline_data() const { return p != nullptr; }
+    };
+    Slab raw;
 };
 
 struct Model {
@@ -76,6 +97,13 @@ struct Model {
     std::string arch, hf_arch;       // "qwen3" and the `architectures[0]` it came from
     std::string model_type;          // genai_config.json's model.type
     int64_t layers = 0, hidden = 0, heads = 0, kv_heads = 0, head_dim = 0, vocab = 0, context = 0;
+    // engine#3859: the rotary base, and where it came from. An exported graph carries precomputed
+    // `cos_cache`/`sin_cache` (40960 x 64 for the pinned package) that were built with the theta the model
+    // was TRAINED with, while the package's config.json can still declare the architecture default -- the
+    // pinned one says 10000 and its caches fit 1e6. The cache is the authority (the same rule npu-pack
+    // applies to Ryzen AI packs, engine#2561) and `rope_theta_source` says which won.
+    double rope_theta = 0.0;
+    std::string rope_theta_source;
     uint64_t graph_bytes = 0;        // the model.onnx file itself
     int64_t initializers = 0;        // every initializer the graph declares
     std::vector<Weight> weights;     // quantised weights, graph order

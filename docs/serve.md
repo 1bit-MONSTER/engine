@@ -176,6 +176,24 @@ so it also works on its own with any OpenAI client.
 > the same model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 >
+> **An EXL3 model is a directory of safetensors, and its format is published** (engine#4166). ExLlamaV3
+> (`turboderp-org/exllamav3`, MIT) stores each quantised linear as a 16-bit trellis plus f16 side scales and an
+> optional one-int32 codebook marker, and the bitrate is not written down at all: `K = trellis.shape[-1] / 16`
+> bits per weight, integer 1..8 or the half steps 1.5/2.5/3.5 that only the `mul1` codebook carries. So the
+> whole inventory is readable from the safetensors tables, which is what `tools/exl3_inventory.py` prints —
+> header only, by HTTP range request, no payload downloaded. On `doth4580/Qwen3.8-Flash-Next-EXL3-4.05bpw` that is
+> **9 shards, 75,587 quantised linears, 126,947,164,160 weights at 4.057 bpw, every one `mul1`** — a number the
+> repository's own name agrees with, derived here from the header alone. The per-linear check is the format's
+> own arithmetic: a half-integer bitrate on a codebook that has no half steps, two markers at once, a trellis
+> that is not whole 16x16 tiles, or a marker that is not one int32 are each refused with the reason. Its PLE
+> table is a separate `ngram_embedding.safetensors` with its own ring codec (`1 + dim*K/16` int16 words a row,
+> 160-wide rows): on that model it is 39.04 GB at K=6 from the header's own word count, the same 320,001,536-row
+> table the `.hgn` container carries at 8 bits. No converter is wired into `1bit serve` yet — a `.hgn` refusal
+> above and a GGUF are still the routes — and this note is what a converter would be written against. The one
+> piece this engine already implements is the `mul1` codebook, which it decodes for halogen's `ht`:
+> `--codebook-check` reproduces it over all 65,536 trellis states, bit for bit, from the two independent
+> transcriptions.
+>
 > **A Strata pack (`.strata`, or one part of a split pack, `<pack>.strata.part-aa`) is refused by name, and a
 > pack under any other name by its `STRATA\0\1` magic** (engine#3854). strata-engine's packs are MIT, but a pack
 > keeps its expert weights in Strata's S_K codecs and its geometry is compiled into Strata's own engine rather

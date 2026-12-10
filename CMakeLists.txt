@@ -396,6 +396,19 @@ add_test(NAME hgn_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/h
 # tensor with no twin stops the write (engine#3856, step 3).
 add_test(NAME hgn_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn_to_gguf.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# EXL3 (ExLlamaV3's quantised format, MIT) needs no container work: an EXL3 model is safetensors, so its whole
+# inventory is in the tables at the front of each shard -- the trellis shape carries the bitrate
+# (`K = dims[-1] / 16`, integer 1..8 or a half step only `mul1` can carry), and a codebook is named by which
+# one-int32 marker is present, absence meaning 3INST. `tools/exl3_inventory.py` reads that and refuses the
+# arithmetic that a decoder would otherwise get wrong: a half bitrate on a codebook with no half steps, two
+# markers, a trellis that is not whole 16x16 tiles, a span that is not dtype x elements, a payload chain with a
+# gap, an unknown dtype, a group with scales but no trellis. Its `--range` reader is the reason a 60 GB shard is
+# checkable at all: it requests the header region and refuses a server that answers 200, because that is a whole
+# shard in memory. Its self-test builds files in the format's shape, serves one from a local HTTP server that
+# honours `Range` and one that ignores it, and checks the `mul1` codebook against `hgn_to_gguf.ht_codebook` over
+# all 65536 trellis states, so the two formats' shared table cannot drift (engine#4166).
+add_test(NAME exl3_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_inventory.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
 # 2026-11-09 and 2026-11-13 with no change in this tree. Offline, reads the tree only.

@@ -1713,6 +1713,31 @@ the plain shell whose soft *and hard* limit is `8192`. Check `ulimit -Hl` before
 of 8 MiB cannot be raised by the user, so the fix is a session that gets the rule, not a flag on `serve`.
 
 
+### A 1.8 `hybrid` pack serves the model's readable pack (engine#3861)
+
+A `*_rai_1.8.0_hybrid` pack keeps its matmul weights in `model.bin`, which the importer does not read
+(engine#1503), so on its own it cannot be served — the refusal names the absent weights, not a broken pack. The same
+base model ships as a pack the importer *does* read, so `serve` uses one that is already beside it (same parent
+directory, same name up to `_rai_`) and says which:
+
+    1bit serve: the Ryzen AI pack Qwen3-1.7B_rai_1.8.0_hybrid is a 1.8 hybrid pack: its matmul weights are in its
+      model.bin, which this importer does not read (engine#1503). Serving the same model's readable pack
+      Qwen3-1.7B_rai_1.9.0_npu from /data/models/zoo/Qwen3-1.7B_rai_1.9.0_npu instead.
+    1bit serve: importing the Ryzen AI pack Qwen3-1.7B_rai_1.9.0_npu once (311 tensors, sha d5e914aa14f1) -> …
+
+The order is what the zoo publishes: `_rai_1.9.0_npu` first (the form measured serving here), then
+`_rai_1.7.1_npu_*`, then `_rai_1.8.0_npu_*`, then any other readable pack of the same model. Another model's pack
+and a second hybrid are never taken, and a hybrid is detected by opening files (`model.bin` at the root and no
+`dd_metastate_Llm_Token_*.fconst`), not by its name.
+
+With no readable pack beside it the start stops and names what to fetch instead of failing on "weights absent":
+
+    1bit serve: the Ryzen AI pack Qwen3-1.7B_rai_1.8.0_hybrid is a 1.8 hybrid pack: … so it cannot be served on its own.
+      The same model ships as a readable pack, and any one of these serves it:
+        amd/Qwen3-1.7B_rai_1.9.0_npu   (the 1.9 NPU pack: this is the one measured serving here)
+        amd/Qwen3-1.7B_rai_1.7.1_npu_4K / _16K, or amd/Qwen3-1.7B_rai_1.8.0_npu_4K / _16K
+      fetch one beside this pack (same parent directory, same model name) and start again, or point -m at it directly.
+
 ### Linking the kernel set the container will be served with
 
 A model directory carries its own NPU kernels in `npu/` (see "A model directory"), and for an imported

@@ -26,6 +26,9 @@
 //  5. the refusal's text carries that shape and the --kernels flag;
 //  6. a pack the importer refuses leaves NO cache entry behind -- a half-imported container must never
 //     be something a later start picks up.
+//  7. engine#3861: a 1.8 hybrid pack is recognised by opening files (model.bin, no Token `.fconst`), the same
+//     model's readable pack beside it is preferred 1.9 > 1.7.1 > 1.8 by what the zoo publishes, another model's
+//     pack and a second hybrid are never taken, and the text serve prints names what was used or what to fetch.
 //
 // The pack is tests/oga_pack_fixture.h's, the same one npu_pack_import_test imports: 896 hidden, 3
 // layers, fp32 parameters, fully representable.
@@ -208,7 +211,75 @@ int main(int argc, char** argv) {
         check(onebit::oga::is_pack(broken), "the broken pack was still a pack to detect, not a silent skip");
     }
 
-    // ── 7. the cache's bound sees one entry per pack ────────────────────────
+    // ── 7. engine#3861: a 1.8 hybrid pack, and the readable pack beside it ──
+    {
+        // The hybrid layout measured on amd/SmolLM2-135M-Instruct_rai_1.8.0_hybrid: genai_config.json, a graph
+        // with its external data, model.bin holding the matmuls, and NO dd_metastate_Llm_Token_*.fconst -- which is
+        // the absence the importer names before it points at model.bin. Built by hand so the test carries no pack.
+        const std::string parent = root + "/zoo";
+        auto write = [](const std::string& p, const std::string& bytes = "x") {
+            fs::create_directories(fs::path(p).parent_path());
+            std::ofstream(p, std::ios::binary) << bytes;
+        };
+        auto hybrid = [&](const std::string& name) {
+            const std::string d = parent + "/" + name;
+            write(d + "/genai_config.json", "{}");
+            write(d + "/model.onnx", "x");
+            write(d + "/model.onnx.data", "x");
+            write(d + "/model.bin", "x");
+            return d;
+        };
+        const std::string hyb = hybrid("Model_rai_1.8.0_hybrid");
+        check(onebit::oga::is_pack(hyb), "a 1.8 hybrid pack is a pack to detection");
+        check(onebit::oga::is_hybrid_pack(hyb), "and is recognised as hybrid: model.bin and no Token .fconst");
+        // A readable pack of the SAME name shape: the Token .fconst is what the importer would read instead.
+        const std::string p19 = parent + "/Model_rai_1.9.0_npu";
+        write(p19 + "/genai_config.json", "{}");
+        write(p19 + "/dd_metastate_Llm_Token_aie2_x.fconst", "x");
+        write(p19 + "/model.bin", "x");
+        check(!onebit::oga::is_hybrid_pack(p19), "a 1.9 pack with a Token .fconst is not hybrid, model.bin or not");
+        std::string sib;
+        check(onebit::oga::readable_sibling(hyb, &sib), "the hybrid finds the readable pack beside it");
+        check(sib == p19, "and picks it: " + sib);
+        // Preference, not directory order: the 1.7.1/1.8 readable forms exist too and the 1.9 one is measured.
+        const std::string p17 = parent + "/Model_rai_1.7.1_npu_4K";
+        write(p17 + "/genai_config.json", "{}");
+        write(p17 + "/dd_metastate_Llm_Token_aie2_x.fconst", "x");
+        check(onebit::oga::readable_sibling(hyb, &sib) && sib == p19, "the 1.9 pack outranks a 1.7.1 one");
+        fs::remove_all(p19);
+        check(onebit::oga::readable_sibling(hyb, &sib) && sib == p17, "and the 1.7.1 one is next");
+        const std::string p18 = parent + "/Model_rai_1.8.0_npu_16K";
+        write(p18 + "/genai_config.json", "{}");
+        write(p18 + "/dd_metastate_Llm_Token_aie2_x.fconst", "x");
+        check(onebit::oga::readable_sibling(hyb, &sib) && sib == p17, "a 1.8 NPU pack ranks after 1.7.1");
+        // A DIFFERENT model beside it must never be served as "the same model".
+        const std::string other = parent + "/Other_rai_1.9.0_npu";
+        write(other + "/genai_config.json", "{}");
+        write(other + "/dd_metastate_Llm_Token_aie2_x.fconst", "x");
+        check(onebit::oga::readable_sibling(hyb, &sib) && sib == p17, "another model's pack is not a sibling");
+        // Another HYBRID of the same model is not readable, so it cannot be the answer either.
+        hybrid("Model_rai_1.8.0_hybrid_16K");
+        check(onebit::oga::readable_sibling(hyb, &sib) && sib == p17, "a second hybrid of the model is skipped");
+        fs::remove_all(p17);
+        fs::remove_all(p18);
+        check(!onebit::oga::readable_sibling(hyb, &sib), "with no readable pack beside it, there is no sibling");
+        // The two texts serve prints, and the refusal has to name what to fetch.
+        const std::string line = onebit::oga::sibling_line("Model_rai_1.8.0_hybrid", "Model_rai_1.9.0_npu", p19);
+        check(contains(line, "is a 1.8 hybrid pack") && contains(line, "engine#1503"),
+              "the swap line says why it swapped: " + line);
+        check(contains(line, "Serving the same model's readable pack Model_rai_1.9.0_npu"),
+              "and names the pack it used: " + line);
+        const std::string refusal = onebit::oga::hybrid_refusal("Qwen2.5-7B-Instruct_rai_1.8.0_hybrid");
+        check(contains(refusal, "amd/Qwen2.5-7B-Instruct_rai_1.9.0_npu"),
+              "the refusal names the 1.9 pack to fetch: " + refusal);
+        check(contains(refusal, "amd/Qwen2.5-7B-Instruct_rai_1.7.1_npu_4K"),
+              "and the 1.7.1 alternative");
+        check(contains(refusal, "same parent directory"),
+              "and says where to put it, because that is where serve looks");
+        check(!contains(refusal, "Model_rai"), "and derives the name from the pack it was given");
+    }
+
+    // ── 8. the cache's bound sees one entry per pack ────────────────────────
     {
         // engine#3860, from the review: `<cache>/oga-packs` is inside the cache the sweep bounds
         // (engine#1956/#2263). As ONE entry the sweep could only keep every imported pack or remove all of

@@ -5705,6 +5705,18 @@ int run_serve(int argc, char** argv) {
 #ifdef ONEBIT_NPU_HOST
         if (oga::is_pack(o.model)) {
             pack_name = fs::path(o.model).filename().string();
+            // engine#3861: a 1.8 `hybrid` pack keeps its matmul weights in `model.bin`, which the importer does not
+            // read (#1503), and the same model ships as a pack the importer does read. Serve that one, say which it
+            // was, and when there is none name the three the zoo publishes instead of failing on "weights absent".
+            if (oga::is_hybrid_pack(o.model)) {
+                std::string sibling;
+                if (!oga::readable_sibling(o.model, &sibling))
+                    throw std::runtime_error(oga::hybrid_refusal(pack_name));
+                const std::string used = fs::path(sibling).filename().string();
+                std::fprintf(stderr, "%s\n", oga::sibling_line(pack_name, used, sibling).c_str());
+                o.model = sibling;
+                pack_name = used;
+            }
             const oga::Cached cached = oga::import_once(o.model, q4nx_cache_root());
             std::fprintf(stderr, "%s\n", (cached.imported ? oga::imported_line(pack_name, cached)
                                                           : oga::reused_line(pack_name, cached)).c_str());

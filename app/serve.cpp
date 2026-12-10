@@ -120,6 +120,7 @@
 #endif
 
 #ifdef ONEBIT_NPU_HOST
+#include "audio_verb.h"    // engine#3864 AUDIO VERB: /v1/audio/transcriptions over a Whisper ONNX pair
 #include "genai_pack.h"  // engine#3859: an ORT GenAI package directory repacks itself on `serve -m`
 #include "oga_pack.h"  // engine#3860: a Ryzen AI OGA pack directory imports itself on `serve -m`
 #endif
@@ -221,6 +222,9 @@ namespace fs = std::filesystem;
 
 struct Options {
     std::string model, host = "127.0.0.1", device = "auto", alias;
+    // engine#3864 AUDIO VERB: the directory holding a Whisper ONNX pair + vocabulary. Empty means this serve
+    // has no speech-to-text, and /v1/audio/transcriptions says which flag to pass rather than 404ing.
+    std::string audio_model;
     int port = 8000, ctx_size = 0;
     std::string flash_attn;  // -fa on/off forwarded to the child llama-server
     std::string llama_server, hrx_libhsa;
@@ -4296,6 +4300,91 @@ int serve_child(const Options& given) {
         srv.Post("/v1/rerank", h);
         srv.Post("/rerank", h);
     }
+    // engine#3864 AUDIO VERB (owner said yes 12-10): POST /v1/audio/transcriptions, OpenAI's shape -- a multipart
+    // form with `file`, `model` and `response_format`. The model is opened ONCE, here, because that is the whole
+    // difference between this and `tools/whisper_transcribe`: the harness prices a load (two graph parses plus the
+    // vocabulary) into every run, and a served verb must not. Without --audio-model the route still answers, with
+    // the flag to pass: a 404 would send the caller looking at their URL.
+#ifdef ONEBIT_NPU_HOST
+    {
+        auto transcriber = std::make_shared<onebit::audio::Transcriber>();
+        bool have_audio = false;
+        if (!o.audio_model.empty()) {
+            onebit::audio::AudioModelFiles files;
+            std::string why;
+            if (!onebit::audio::find_audio_model(o.audio_model, &files, &why))
+                throw std::runtime_error("--audio-model: " + why);
+            const auto t0 = std::chrono::steady_clock::now();
+            if (!onebit::audio::Transcriber::open(files, transcriber.get(), &why))
+                throw std::runtime_error("--audio-model " + o.audio_model + ": " + why);
+            const double load_s =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            std::fprintf(stderr, "1bit serve: audio: Whisper from %s (%s), opened in %.3f s\n", o.audio_model.c_str(),
+                         transcriber->describe().c_str(), load_s);
+            have_audio = true;
+        }
+        auto audio = [transcriber, have_audio](const httplib::Request& q, httplib::Response& r) {
+            r.set_header("Access-Control-Allow-Origin", "*");
+            auto fail = [&](int status, const std::string& message) {
+                r.status = status;
+                r.set_content("{\"error\":{\"message\":" + json(message).dump() + "}}", "application/json");
+            };
+            if (!have_audio) {
+                fail(503,
+                     "this 1bit serve has no audio model: start it with --audio-model <dir> holding encoder_model.onnx, "
+                     "decoder_model.onnx and vocab.json (onnx-community/whisper-* publishes both under onnx/)");
+                return;
+            }
+            if (!q.is_multipart_form_data()) {
+                fail(400, "expected a multipart/form-data request with a `file` field holding a 16 kHz WAV");
+                return;
+            }
+            // cpp-httplib 0.62 parses the body into `Request::form` (it has no `has_file`/`get_file_value` on
+            // Request the way 0.63+ does), so the parts are read from there.
+            std::string why;
+            const std::string file = q.form.has_file("file") ? q.form.get_file("file").content : std::string();
+            if (file.empty()) {
+                fail(400, "the multipart request has no non-empty `file` field");
+                return;
+            }
+            std::vector<float> pcm;
+            if (!onebit::audio::wav_to_pcm16k(file, &pcm, &why)) {
+                fail(400, why);
+                return;
+            }
+            std::string text;
+            std::vector<int64_t> ids;
+            if (!transcriber->run(pcm, &text, &ids, &why)) {
+                fail(500, why);
+                return;
+            }
+            std::string format = q.form.has_field("response_format") ? q.form.get_field("response_format") : std::string();
+            if (format.empty()) format = q.get_param_value("response_format");   // ?response_format=text
+            const double duration = double(pcm.size()) / 16000.0;
+            if (format == "text") {
+                r.set_content(text, "text/plain; charset=utf-8");
+            } else if (format == "srt" || format == "vtt" || format == "verbose_json") {
+                // The decode is greedy with <|notimestamps|>, so there are no segment times to report. Saying that
+                // is the honest answer; inventing one timestamp per window would be a lie a caller could ship.
+                if (format == "verbose_json") {
+                    r.set_content(json({{"text", text}, {"task", "transcribe"}, {"duration", duration},
+                                        {"tokens", ids.size()}})
+                                      .dump(),
+                                  "application/json");
+                } else {
+                    fail(400,
+                         "response_format " + format +
+                             " needs timestamps, and this decode runs with <|notimestamps|>: ask for json, text or "
+                             "verbose_json (a timestamped decode is a different prompt, not a formatting choice)");
+                }
+            } else {
+                r.set_content(json({{"text", text}}).dump(), "application/json");
+            }
+        };
+        for (const char* path : {"/v1/audio/transcriptions", "/audio/transcriptions"}) srv.Post(path, audio);
+    }
+#endif
+
 
     // --port 0 means "whatever the kernel gives me", and this is the only place that knows which port that was. cpp-httplib's
     // bind_to_port() answers bool; the port comes back from bind_to_any_port(), which is the same bind_internal(host, 0, ...)
@@ -5572,6 +5661,7 @@ int run_serve(int argc, char** argv) {
         else if (a == "--embed") o.embed = next();
         else if (a == "--embedding" || a == "--embeddings") o.role = "embedding";
         else if (a == "--reranking") o.role = "reranking";
+        else if (a == "--audio-model") o.audio_model = next();
         else if (a == "--rerank") o.rerank = next();
         else if (a == "--npu-opt") o.npu_opts.push_back(next());
         else if (a == "--load-queue-ms") o.load_queue_ms = std::stoi(next());

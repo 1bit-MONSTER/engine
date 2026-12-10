@@ -8413,6 +8413,7 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
     for (const auto* f : fields(g, 1)) {            // graph.node
         const auto node = pb(f->p, f->n);
         OnnxNodeInfo ni;
+        OnnxInit const_value;                       // engine#3864: a Constant's payload, if this node is one
         if (const auto* o = field1(node, 4)) ni.op = pb_str(*o);
         if (const auto* nm = field1(node, 3)) ni.name = pb_str(*nm);
         for (const auto* i : fields(node, 1)) ni.ins.push_back(pb_str(*i));
@@ -8432,6 +8433,29 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
             std::vector<int64_t> list;
             for (const auto* iv : fields(at, 8)) list.push_back(int64_t(iv->v));  // INTS
             if (!list.empty()) ni.attrs_list[key] = std::move(list);
+            if (key == "value") {                                                 // TENSOR, for Constant
+                if (const auto* tv = field1(at, 5)) {
+                    const auto t = pb(tv->p, tv->n);
+                    const_value = OnnxInit{};
+                    if (const auto* dt = field1(t, 2)) const_value.dtype = int(dt->v);
+                    for (const auto* d : fields(t, 1)) const_value.dims.push_back(int64_t(d->v));
+                    if (const auto* rd = field1(t, 9)) {
+                        const_value.raw = rd->p;
+                        const_value.raw_len = rd->n;
+                    }
+                }
+            }
+        }
+        // engine#3864: a `Constant` node's output IS its `value` attribute, so a graph that puts values there is
+        // the same graph with them in its initializers -- which is what the executor already knows how to read.
+        // The published Whisper exports do exactly this: whisper-tiny.en's encoder has 164 Constant nodes and
+        // 1152 bytes of payload in total (its weights are 67 initializers), and refusing the op refused the
+        // model. Folded here rather than taught to every op, so the executor stays a list of real operations.
+        if (ni.op == "Constant" && const_value.raw_len > 0 && !ni.outs.empty()) {
+            const_value.name = ni.outs[0];
+            out.initializers.push_back(const_value.name);
+            out.init_tensors.push_back(std::move(const_value));
+            continue;
         }
         out.nodes.push_back(std::move(ni));
     }

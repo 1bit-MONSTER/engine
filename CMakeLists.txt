@@ -842,6 +842,19 @@ function(add_python_test name)
         message(STATUS "ctest: not registering ${name} (no Python3 interpreter)")
     endif()
 endfunction()
+# engine#3848 item 1 (review, 12-10): the in-process surface had 660 lines and no ctest row, so no CI leg ever
+# opened /health, /v1/models or /v1/chat/completions. The row builds its OWN model -- a two-layer
+# llama-architecture GGUF with a byte-token vocabulary, ~420 KB in a temp dir -- so it needs no checkpoint on
+# disk and no device (the server runs --ngl 0). It also holds the two crashes fixed beside it: an invalid-UTF-8
+# dump() that killed the process, and a prompt past the batch cap, which GGML_ABORTed in llama_decode.
+# Registered here, after find_package(Python3) and the add_python_test above, and only in a build that has the
+# subcommand. No add_dependencies: the row is a script, not a target.
+if(ONEBIT_LLAMA_INPROC)
+    add_python_test(llama_inproc ${CMAKE_SOURCE_DIR}/tests/llama_inproc_test.py $<TARGET_FILE:onebit>)
+    if(TEST llama_inproc)
+        set_tests_properties(llama_inproc PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
+    endif()
+endif()
 # engine#1864: the ordering rule itself, checked on the file (no configure, no build): every ${Python3_EXECUTABLE} use has
 # to follow the find_package above. The nine that did not ran through their exec bit, and a mode-only rewrite of one
 # script turned the row into BAD_COMMAND.

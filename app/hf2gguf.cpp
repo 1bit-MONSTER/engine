@@ -752,9 +752,16 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     // the BPE family here, and its tokenizer_config.json -- which does exist -- has no add_bos_token key, so the
     // arch default has to apply on both branches rather than only when the file is missing.
     const ArchTraits traits = traits_for(arch);
-    tok.add_bos = traits.default_add_bos;
+    // engine#3859: a tokenizer_config.json that says `bos_token: null` has no BOS to add. The reference
+    // writer emits no `tokenizer.ggml.add_bos_token` key for these families and the loader leaves a BPE
+    // model without one (llama-vocab.cpp:2144), so claiming one prepends a token the reference never
+    // sees -- and then every comparison against it (perplexity, same-top-1) is answered about a
+    // different sequence. `bos_token: null` is such a declaration, not a missing field.
+    const bool declares_no_bos = tc.is_object() && tc.contains("bos_token") && tc["bos_token"].is_null();
+    tok.add_bos = declares_no_bos ? false : traits.default_add_bos;
     if (tc.is_object()) {
-        tok.add_bos = json_bool_default(tc, "add_bos_token", traits.default_add_bos);
+        tok.add_bos = json_bool_default(tc, "add_bos_token",
+                                        declares_no_bos ? false : traits.default_add_bos);
         tok.add_eos = json_bool_default(tc, "add_eos_token", false);
         if (tc.contains("chat_template")) {
             if (tc["chat_template"].is_string()) tok.chat_template = tc["chat_template"].get<std::string>();
@@ -982,24 +989,22 @@ std::string canonical_dtype(const std::string& in) {
     return in;
 }
 
-Result convert(const Options& opts) {
-    const fs::path dir(opts.dir);
-    std::error_code ec;
-    if (!fs::is_directory(dir, ec)) throw std::runtime_error(opts.dir + " is not a directory");
 
-    json cfg = read_json(dir / "config.json", true);
-    std::string hf_arch;
-    if (cfg.contains("architectures") && cfg["architectures"].is_array() && !cfg["architectures"].empty() &&
-        cfg["architectures"][0].is_string())
-        hf_arch = cfg["architectures"][0].get<std::string>();
-    if (hf_arch.empty()) throw std::runtime_error("config.json names no architectures[0], so this is not a checkpoint");
-
-    const Hf2GgufArch* arch = arch_for_hf(hf_arch, kHf2GgufArches, kHf2GgufArchCount);
-    if (arch == nullptr) {
-        throw std::runtime_error("no tensor-name map for architecture " + hf_arch + ": this build converts " +
-                                 known_architectures());
+// engine#3857: a file written under a name nothing loads, renamed only once it is whole. Athrown
+// exception removes it; a signal leaves it, which is harmless because nothing loads that name.
+struct TmpFile {
+    std::string path, final_path;
+    bool keep = false;
+    ~TmpFile() {
+        if (keep) return;
+        std::error_code ec;
+        fs::remove(path, ec);
     }
+};
 
+// engine#3859: the shapes a GGUF carries, from the checkpoint's config.json. `convert()` and the
+// repack writer (write_tensors, below) read them the same way, so they read them in one place.
+Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
     Ctx c;
     c.arch = arch;
     const ArchTraits traits = traits_for(arch->arch);
@@ -1024,6 +1029,87 @@ Result convert(const Options& opts) {
         throw std::runtime_error("config.json is missing a shape this converter needs (num_hidden_layers, "
                                 "hidden_size, num_attention_heads, intermediate_size)");
     }
+    return c;
+}
+
+// The metadata block (general.*, the arch's geometry, the tokenizer), serialized. `*kv_count` is what
+// the header states, and its size is part of the space preflight. One writer for both entry points: a
+// repack whose metadata differed from a conversion's would load nowhere.
+std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string& name, uint32_t file_type,
+                           uint64_t* kv_count) {
+    const Hf2GgufArch* arch = c.arch;
+    const ArchTraits traits = traits_for(arch->arch);
+    std::ostringstream kvs;
+    {
+        GgufWriter kw(kvs);
+        const std::string a = arch->arch;
+        kw.kv_str("general.architecture", a);
+        kw.kv_str("general.name", name);
+        kw.kv_u32("general.file_type", file_type);
+        kw.kv_u32("general.quantization_version", 2);
+        // llama.cpp's loader declares these U32 (llama-model.cpp: LLM_KV_* are TENSOR_DIM/COUNT defaults); a u64
+        // here loads nowhere: "key qwen3.context_length has wrong type u64 but expected type u32".
+        kw.kv_u32(a + ".block_count", static_cast<uint32_t>(c.n_layer));
+        kw.kv_u32(a + ".context_length", static_cast<uint32_t>(c.ctx_len > 0 ? c.ctx_len : 32768));
+        kw.kv_u32(a + ".embedding_length", static_cast<uint32_t>(c.hidden));
+        kw.kv_u32(a + ".feed_forward_length", static_cast<uint32_t>(c.ffn));
+        kw.kv_u32(a + ".attention.head_count", static_cast<uint32_t>(c.n_head));
+        if (traits.kv_dims) {
+            kw.kv_u32(a + ".attention.head_count_kv", static_cast<uint32_t>(c.n_kv));
+            kw.kv_u32(a + ".attention.key_length", static_cast<uint32_t>(c.head_dim));
+            kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(c.head_dim));
+        }
+        kw.kv_f32(a + traits.eps_key, static_cast<float>(c.eps));
+        if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
+        if (c.n_expert > 0) {
+            if (c.n_expert_used <= 0 || c.moe_ffn <= 0)
+                throw std::runtime_error("a MoE checkpoint must state num_experts_per_tok and moe_intermediate_size");
+            kw.kv_u32(a + ".expert_count", static_cast<uint32_t>(c.n_expert));
+            kw.kv_u32(a + ".expert_used_count", static_cast<uint32_t>(c.n_expert_used));
+            kw.kv_u32(a + ".expert_feed_forward_length", static_cast<uint32_t>(c.moe_ffn));
+        }
+        kw.kv_u32(a + ".vocab_size", static_cast<uint32_t>(tok.tokens.size()));
+        kw.kv_str("tokenizer.ggml.model", "gpt2");
+        kw.kv_strs("tokenizer.ggml.tokens", tok.tokens);
+        kw.kv_i32s("tokenizer.ggml.token_type", tok.types);
+        kw.kv_strs("tokenizer.ggml.merges", tok.merges);
+        kw.kv_u32("tokenizer.ggml.bos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.bos, 0)));
+        kw.kv_u32("tokenizer.ggml.eos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.eos, 0)));
+        if (tok.unk >= 0) kw.kv_u32("tokenizer.ggml.unknown_token_id", static_cast<uint32_t>(tok.unk));
+        if (tok.pad >= 0) kw.kv_u32("tokenizer.ggml.padding_token_id", static_cast<uint32_t>(tok.pad));
+        kw.kv_bool("tokenizer.ggml.add_bos_token", tok.add_bos);
+        kw.kv_bool("tokenizer.ggml.add_eos_token", tok.add_eos);
+        if (!tok.from_vocab_json && traits.bpe_keys) {
+            kw.kv_bool("tokenizer.ggml.clean_spaces", false);
+            kw.kv_bool("tokenizer.ggml.normalizer.nfc", true);
+        }
+        if (!tok.pre.empty()) kw.kv_str("tokenizer.ggml.pre", tok.pre);
+        if (!tok.chat_template.empty()) kw.kv_str("tokenizer.chat_template", tok.chat_template);
+        if (kv_count != nullptr) *kv_count = kw.kv_count;
+    }
+    return kvs.str();
+}
+
+Result convert(const Options& opts) {
+    const fs::path dir(opts.dir);
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) throw std::runtime_error(opts.dir + " is not a directory");
+
+    json cfg = read_json(dir / "config.json", true);
+    std::string hf_arch;
+    if (cfg.contains("architectures") && cfg["architectures"].is_array() && !cfg["architectures"].empty() &&
+        cfg["architectures"][0].is_string())
+        hf_arch = cfg["architectures"][0].get<std::string>();
+    if (hf_arch.empty()) throw std::runtime_error("config.json names no architectures[0], so this is not a checkpoint");
+
+    const Hf2GgufArch* arch = arch_for_hf(hf_arch, kHf2GgufArches, kHf2GgufArchCount);
+    if (arch == nullptr) {
+        throw std::runtime_error("no tensor-name map for architecture " + hf_arch + ": this build converts " +
+                                 known_architectures());
+    }
+
+    const Ctx c = read_ctx(dir, cfg, arch);
+    const ArchTraits traits = traits_for(arch->arch);
 
     // tensors: the checkpoint's own, in name order per file, all files at once
     std::vector<std::unique_ptr<laya::Safetensors>> opened;
@@ -1660,54 +1746,7 @@ Result convert(const Options& opts) {
     else if (dtype == "bf16" || dtype == "BF16") file_type = kFtypeBF16;
 
     uint64_t kv_total = 0;
-    std::ostringstream kvs;
-    {
-        GgufWriter kw(kvs);
-        const std::string a = arch->arch;
-        kw.kv_str("general.architecture", a);
-        kw.kv_str("general.name", name);
-        kw.kv_u32("general.file_type", file_type);
-        kw.kv_u32("general.quantization_version", 2);
-        // llama.cpp's loader declares these U32 (llama-model.cpp: LLM_KV_* are TENSOR_DIM/COUNT defaults); a u64
-        // here loads nowhere: "key qwen3.context_length has wrong type u64 but expected type u32".
-        kw.kv_u32(a + ".block_count", static_cast<uint32_t>(c.n_layer));
-        kw.kv_u32(a + ".context_length", static_cast<uint32_t>(c.ctx_len > 0 ? c.ctx_len : 32768));
-        kw.kv_u32(a + ".embedding_length", static_cast<uint32_t>(c.hidden));
-        kw.kv_u32(a + ".feed_forward_length", static_cast<uint32_t>(c.ffn));
-        kw.kv_u32(a + ".attention.head_count", static_cast<uint32_t>(c.n_head));
-        if (traits.kv_dims) {
-            kw.kv_u32(a + ".attention.head_count_kv", static_cast<uint32_t>(c.n_kv));
-            kw.kv_u32(a + ".attention.key_length", static_cast<uint32_t>(c.head_dim));
-            kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(c.head_dim));
-        }
-        kw.kv_f32(a + traits.eps_key, static_cast<float>(c.eps));
-        if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
-        if (c.n_expert > 0) {
-            if (c.n_expert_used <= 0 || c.moe_ffn <= 0)
-                throw std::runtime_error("a MoE checkpoint must state num_experts_per_tok and moe_intermediate_size");
-            kw.kv_u32(a + ".expert_count", static_cast<uint32_t>(c.n_expert));
-            kw.kv_u32(a + ".expert_used_count", static_cast<uint32_t>(c.n_expert_used));
-            kw.kv_u32(a + ".expert_feed_forward_length", static_cast<uint32_t>(c.moe_ffn));
-        }
-        kw.kv_u32(a + ".vocab_size", static_cast<uint32_t>(tok.tokens.size()));
-        kw.kv_str("tokenizer.ggml.model", "gpt2");
-        kw.kv_strs("tokenizer.ggml.tokens", tok.tokens);
-        kw.kv_i32s("tokenizer.ggml.token_type", tok.types);
-        kw.kv_strs("tokenizer.ggml.merges", tok.merges);
-        kw.kv_u32("tokenizer.ggml.bos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.bos, 0)));
-        kw.kv_u32("tokenizer.ggml.eos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.eos, 0)));
-        if (tok.unk >= 0) kw.kv_u32("tokenizer.ggml.unknown_token_id", static_cast<uint32_t>(tok.unk));
-        if (tok.pad >= 0) kw.kv_u32("tokenizer.ggml.padding_token_id", static_cast<uint32_t>(tok.pad));
-        kw.kv_bool("tokenizer.ggml.add_bos_token", tok.add_bos);
-        kw.kv_bool("tokenizer.ggml.add_eos_token", tok.add_eos);
-        if (!tok.from_vocab_json && traits_for(a).bpe_keys) {
-            kw.kv_bool("tokenizer.ggml.clean_spaces", false);
-            kw.kv_bool("tokenizer.ggml.normalizer.nfc", true);
-        }
-        if (!tok.pre.empty()) kw.kv_str("tokenizer.ggml.pre", tok.pre);
-        if (!tok.chat_template.empty()) kw.kv_str("tokenizer.chat_template", tok.chat_template);
-        kv_total = kw.kv_count;
-    }
+    const std::string kvs = metadata_block(c, tok, name, file_type, &kv_total);
 
     // The tensor offsets are pure arithmetic over the plan, so they are computed before a file exists: the
     // header needs them, and their total is exactly how much data this conversion will write.
@@ -1725,7 +1764,7 @@ Result convert(const Options& opts) {
 
     // engine#3857: refuse before creating anything when the directory cannot hold the result. 96 bytes is the
     // per-tensor table entry (name, dims, type, offset) and 64 KiB covers magic, counts and slack.
-    const uint64_t header_bytes = kvs.str().size() + planned.size() * 96 + 65536;
+    const uint64_t header_bytes = kvs.size() + planned.size() * 96 + 65536;
     if (const std::string why =
             space_refusal(cursor + header_bytes, space_available(opts.out), quant, stale_temp_bytes(opts.out));
         !why.empty())
@@ -1734,15 +1773,7 @@ Result convert(const Options& opts) {
     // Written under a name nothing loads, and renamed only once the whole file is on disk: that name is what
     // protects the user from a half-written file. The destructor only adds that a thrown exception does not
     // leave the temp file behind; a signal does leave it, which is harmless because nothing loads that name.
-    struct TmpFile {
-        std::string path, final_path;
-        bool keep = false;
-        ~TmpFile() {
-            if (keep) return;
-            std::error_code ec;
-            fs::remove(path, ec);
-        }
-    } tmp{opts.out + ".tmp." + std::to_string(current_pid()), opts.out};
+    TmpFile tmp{opts.out + ".tmp." + std::to_string(current_pid()), opts.out};
 
     std::ofstream out(tmp.path, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + tmp.path);
@@ -1751,7 +1782,7 @@ Result convert(const Options& opts) {
     w.u32(kGgufVersion);
     w.u64(planned.size());
     w.u64(kv_total);
-    w.raw(kvs.str().data(), kvs.str().size());
+    w.raw(kvs.data(), kvs.size());
 
     // tensor infos, then the data (each tensor aligned to kAlignment, as the format asks)
     for (size_t i = 0; i < planned.size(); ++i) {
@@ -2041,6 +2072,114 @@ Result convert(const Options& opts) {
     fs::rename(tmp.path, tmp.final_path);
     tmp.keep = true;
     sync_parent(tmp.final_path);
+    return result;
+}
+
+
+// ------------------------------------------------------------------ engine#3859: the repack's writer
+//
+// `1bit onnx2gguf` decodes an ORT GenAI package's MatMulNBits weights itself and hands them over
+// already in their ggml type, so this entry point has no source file to stream from. Everything the
+// format needs -- the metadata block from config.json, the offsets, the space preflight, the
+// `.tmp.<pid>` file and the rename -- is the same code a conversion uses, which is why the two share
+// read_ctx()/metadata_block() and TmpFile rather than growing a second container writer.
+Result write_tensors(const Options& opts, const std::string& arch, std::vector<OutTensor> tensors,
+                     double rope_theta) {
+    const Hf2GgufArch* a = nullptr;
+    for (size_t i = 0; i < kHf2GgufArchCount; ++i) {
+        if (arch == kHf2GgufArches[i]->arch) a = kHf2GgufArches[i];
+    }
+    if (a == nullptr)
+        throw std::runtime_error("no tensor-name map for architecture " + arch + ": this build converts " +
+                                 known_architectures());
+    if (tensors.empty()) throw std::runtime_error("there are no tensors to write");
+
+    const fs::path dir = opts.dir;
+    const json cfg = read_json(dir / "config.json", true);
+    Ctx c = read_ctx(dir, cfg, a);
+    // engine#3859: a graph that carries its own cos_cache decides the rotary base, not config.json.
+    if (rope_theta > 0.0) c.rope_theta = rope_theta;
+    Tokenizer tok;
+    load_tokenizer(dir, cfg, tok, a->arch);
+
+    // What `general.file_type` says: the field is advisory (llama.cpp reads each tensor's own type),
+    // so it names the widest quantisation the file carries, Q8_0 over Q4_1.
+    bool any_q8 = false, any_q4 = false, any_bf16 = false, any_f16 = false;
+    std::set<std::string> seen;
+    std::vector<uint64_t> offsets(tensors.size(), 0);
+    uint64_t cursor = 0, data_bytes = 0;
+    for (size_t i = 0; i < tensors.size(); ++i) {
+        const OutTensor& t = tensors[i];
+        if (t.name.empty()) throw std::runtime_error("a tensor with no name reached the writer");
+        if (!seen.insert(t.name).second) throw std::runtime_error("two tensors are named " + t.name);
+        if (t.dims.empty()) throw std::runtime_error(t.name + ": a tensor with no dimensions");
+        const std::string& dt = t.dtype;
+        if (dt != "Q4_1" && dt != "Q8_0" && dt != "F32" && dt != "F16" && dt != "BF16")
+            throw std::runtime_error(t.name + ": \"" + dt + "\" is not a type this writer emits");
+        any_q8 = any_q8 || dt == "Q8_0";
+        any_q4 = any_q4 || dt == "Q4_1";
+        any_bf16 = any_bf16 || dt == "BF16";
+        any_f16 = any_f16 || dt == "F16";
+        uint64_t n_elem = 1;
+        for (uint64_t d : t.dims) n_elem *= d;
+        const uint64_t want = tensor_bytes(dt, n_elem, t.dims[0]);
+        if (t.bytes.size() != want)
+            throw std::runtime_error(t.name + ": " + std::to_string(t.bytes.size()) + " bytes of " + dt +
+                                     " but its dims are " + std::to_string(want) + " bytes");
+        offsets[i] = cursor;
+        cursor += want;
+        cursor = (cursor + kAlignment - 1) / kAlignment * kAlignment;
+        data_bytes += want;
+    }
+
+    uint32_t file_type = kFtypeF32;
+    if (any_q8) file_type = kFtypeQ8_0;
+    else if (any_q4) file_type = kFtypeQ4_1;
+    else if (any_bf16) file_type = kFtypeBF16;
+    else if (any_f16) file_type = kFtypeF16;
+
+    const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
+    uint64_t kv_total = 0;
+    const std::string kvs = metadata_block(c, tok, name, file_type, &kv_total);
+
+    const uint64_t header_bytes = kvs.size() + tensors.size() * 96 + 65536;
+    const std::string quant = any_q8 ? "q8_0" : "q4_1";
+    if (const std::string why =
+            space_refusal(cursor + header_bytes, space_available(opts.out), quant, stale_temp_bytes(opts.out));
+        !why.empty())
+        throw std::runtime_error("cannot write " + opts.out + ": " + why);
+
+    TmpFile tmp{opts.out + ".tmp." + std::to_string(current_pid()), opts.out};
+    std::ofstream out(tmp.path, std::ios::binary);
+    if (!out) throw std::runtime_error("cannot write " + tmp.path);
+    GgufWriter w(out);
+    w.u32(0x46554747u);  // "GGUF"
+    w.u32(kGgufVersion);
+    w.u64(tensors.size());
+    w.u64(kv_total);
+    w.raw(kvs.data(), kvs.size());
+    for (size_t i = 0; i < tensors.size(); ++i)
+        w.tensor_info(tensors[i].name, tensors[i].dims, ggml_type_for(tensors[i].dtype), offsets[i]);
+    w.pad_to_alignment();
+    for (const OutTensor& t : tensors) {
+        w.raw(t.bytes.data(), t.bytes.size());
+        w.pad_to_alignment();
+    }
+    out.flush();
+    if (!out) throw std::runtime_error("cannot write " + tmp.path + " (the disk is full?)");
+    out.close();
+    sync_file(tmp.path);
+    std::error_code ec;
+    fs::rename(tmp.path, tmp.final_path, ec);
+    if (ec) throw std::runtime_error("cannot rename " + tmp.path + " to " + tmp.final_path + ": " + ec.message());
+    sync_parent(tmp.final_path);
+    tmp.keep = true;
+
+    Result result;
+    result.arch = a->arch;
+    result.tensors = tensors.size();
+    result.data_bytes = data_bytes;
+    result.ignored = 0;
     return result;
 }
 

@@ -32,6 +32,7 @@
 // prints what it plans; it asserts only that the read resolves and refuses nothing.
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -51,6 +52,13 @@ int g_failures = 0;
 void check(bool cond, const std::string& what) {
     if (!cond) {
         std::printf("FAIL %s\n", what.c_str());
+        ++g_failures;
+    }
+}
+
+void check_near(double got, double want, double tol, const std::string& what) {
+    if (!(std::fabs(got - want) <= tol)) {
+        std::printf("FAIL %s: got %.9g, want %.9g (+-%.3g)\n", what.c_str(), got, want, tol);
         ++g_failures;
     }
 }
@@ -94,13 +102,18 @@ void sub(std::string& o, int field, const std::string& v) { str(o, field, v); }
 // TensorProto: dims (1, repeated), data_type (2), name (8), raw_data (9). The bytes are the initializer
 // itself, which is the case the issue names "plain initializer" (external_data is the other, and the
 // reader takes both).
-std::string tensor(const std::string& name, const std::vector<int64_t>& dims, int dtype, uint64_t bytes) {
+// The same, with the initializer's bytes given: a precomputed rotary table is read, not just sized.
+std::string tensor_raw(const std::string& name, const std::vector<int64_t>& dims, int dtype, const std::string& raw) {
     std::string t;
     for (auto d : dims) ints(t, 1, d);
     ints(t, 2, dtype);
     str(t, 8, name);
-    str(t, 9, std::string(size_t(bytes), '\0'));
+    str(t, 9, raw);
     return t;
+}
+
+std::string tensor(const std::string& name, const std::vector<int64_t>& dims, int dtype, uint64_t bytes) {
+    return tensor_raw(name, dims, dtype, std::string(size_t(bytes), '\0'));
 }
 
 std::string value_info(const std::string& name) {
@@ -182,7 +195,8 @@ fs::path write_fixture() {
              std::string("{\"model\":{\"type\":\"qwen3\",\"vocab_size\":96,\"context_length\":128,"
                          "\"decoder\":{\"filename\":\"model.onnx\",\"hidden_size\":64,\"num_attention_heads\":4,"
                          "\"num_key_value_heads\":2,\"num_hidden_layers\":2,\"head_size\":16}}}"));
-    put_file(dir / "config.json", std::string("{\"architectures\":[\"Qwen3ForCausalLM\"],\"vocab_size\":96}"));
+    put_file(dir / "config.json",
+             std::string("{\"architectures\":[\"Qwen3ForCausalLM\"],\"vocab_size\":96,\"rope_theta\":1234.0}"));
 
     std::vector<std::string> inits, nodes;
     // The embedding table: int8, block 64, [V, H] with one byte per value.
@@ -212,8 +226,18 @@ fs::path write_fixture() {
     }
     // The final norm, numbered as one more block -- the export's spelling for `output_norm`.
     inits.push_back(pb::tensor("model.layers.2.final_norm_layernorm.weight", {64}, 1, 64 * 4));
-    // A constant nothing needs: named in the listing, never mistaken for a weight.
-    inits.push_back(pb::tensor("cos_cache", {8, 4}, 1, 8 * 4 * 4));
+    // The rotary table the export bakes in: built with theta 10000, while config.json below declares 1234.
+    // The cache is the authority (engine#3859 -- the pinned package declares 10000 and its cache fits 1e6).
+    {
+        std::string cache;
+        const int64_t rows = 64, half = 4;
+        for (int64_t p = 0; p < rows; ++p)
+            for (int64_t i = 0; i < half; ++i) {
+                const float v = float(std::cos(double(p) * std::pow(10000.0, -2.0 * double(i) / double(2 * half))));
+                cache.append(reinterpret_cast<const char*>(&v), 4);
+            }
+        inits.push_back(pb::tensor_raw("cos_cache", {rows, half}, 1, cache));
+    }
     // The tied head: `Reshape(embed_tokens.qweight)` feeding an lm_head MatMulNBits.
     nodes.push_back(pb::node("Reshape", "/lm_head/Reshape_tied",
                              {"model.embed_tokens.qweight", "/lm_head/Reshape_tied_shape"},
@@ -259,6 +283,17 @@ fs::path write_fixture() {
                              {"/model/layers.1/mlp/up_proj/output_0"},
                              {{"K", 64}, {"N", 64}, {"bits", 4}, {"block_size", 32}}));
 
+    // Refusal 4 (engine#4128 review): bits 8 at block_size 16. The read half used to accept it and let the
+    // writer fail on a byte count, naming neither the block size nor the node.
+    inits.push_back(pb::tensor("model.layers.1.mlp.down_proj.MatMulNBits.qweight", {64, 64}, 2, 64 * 64));
+    inits.push_back(pb::tensor("model.layers.1.mlp.down_proj.MatMulNBits.scales", {64, 4}, 1, 64 * 4 * 4));
+    nodes.push_back(pb::node("MatMulNBits", "/model/layers.1/mlp/down_proj/MatMulNBits",
+                             {"model.layers.1.post_attention_layernorm/output_0",
+                              "model.layers.1.mlp.down_proj.MatMulNBits.qweight",
+                              "model.layers.1.mlp.down_proj.MatMulNBits.scales"},
+                             {"/model/layers.1/mlp/down_proj/output_0"},
+                             {{"K", 64}, {"N", 64}, {"bits", 8}, {"block_size", 16}}));
+
     const std::string g = pb::graph(nodes, inits, {pb::value_info("input_ids")}, {pb::value_info("/lm_head/output_0")});
     put_file(dir / "model.onnx", pb::model(g));
     return dir;
@@ -274,6 +309,8 @@ void test_fixture(const fs::path& dir) {
     }
     check_eq(m.arch, "qwen3", "arch comes from config.json's architectures[0]");
     check_eq(m.layers, 2, "the decoder block states the layer count");
+    check_near(m.rope_theta, 10000.0, 1.0, "the rotary base comes from the graph's own cos_cache, not config.json");
+    check(m.rope_theta_source.find("cos_cache") != std::string::npos, "and the listing says where it came from");
     check_eq(m.vocab, 96, "vocab_size comes from genai_config.json");
 
     // Q4_1 for the 4-bit projection, with Q4_1's 20 bytes per 32 values.
@@ -310,11 +347,14 @@ void test_fixture(const fs::path& dir) {
     check(weight_named(m, "output.weight") == nullptr, "a tied head writes no output.weight of its own");
 
     // The three refusals, each by name, and everything else still listed.
-    check_eq(static_cast<long long>(m.refusals.size()), 3, "exactly the three unresolvable weights are refused");
+    check_eq(static_cast<long long>(m.refusals.size()), 4, "exactly the four unresolvable weights are refused");
     check(refusal_names(m, "/model/layers.0/mlp/down_proj/MatMulNBits"),
           "a weight the graph computes is refused by the node's name");
     check(refusal_names(m, "/model/layers.1/mlp/gate_proj/MatMulNBits"), "bits 3 is refused");
     check(refusal_names(m, "/model/layers.1/mlp/up_proj/MatMulNBits"), "a code blob of the wrong size is refused");
+    check(refusal_names(m, "/model/layers.1/mlp/down_proj/MatMulNBits"),
+          "8-bit at block_size 16 is refused, by node");
+    check(refusal_names(m, "block_size 16"), "and the refusal names the block size");
     for (const auto& r : m.refusals) std::printf("  refused: %s\n", r.c_str());
     check_eq(static_cast<long long>(m.weights.size()), 3, "two projections and the table resolved");
     check(!m.passed.empty(), "the norms resolved too");

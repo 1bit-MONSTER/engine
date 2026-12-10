@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace onebit::hf2gguf {
 
@@ -51,6 +52,28 @@ struct Result {
 // unknown architecture, an unmapped tensor, a missing file, a shape that disagrees
 // with config.json.
 Result convert(const Options& opts);
+
+// engine#3859: one tensor of a repack whose caller already decoded it and laid it out in its ggml
+// type. A conversion streams from a mapped safetensors file; a repacked ORT GenAI package has no
+// such file, because its weights are MatMulNBits blocks this build decodes. So the bytes come in
+// here, and the container work below them -- metadata, offsets, preflight, temp file, rename -- is
+// the one `convert()` uses.
+struct OutTensor {
+    std::string name;            // the GGUF tensor name
+    std::vector<uint64_t> dims;  // ggml order: dims[0] is the input width
+    std::string dtype;           // "Q4_1", "Q8_0", "F32", "F16" or "BF16"
+    std::vector<char> bytes;     // tensor_bytes(dtype, ...) bytes, block-packed for a quant
+};
+
+// Writes `opts.out` from already-encoded tensors. `arch` is the `general.architecture` they belong
+// to (it must be one this build has a map for: it selects the metadata set and the tokenizer rules).
+// The metadata comes from `<opts.dir>/config.json` and the tokenizer files beside it, exactly as a
+// conversion's does, so a repack and a conversion of one checkpoint declare the same model.
+// `rope_theta` overrides the `rope_theta` config.json declares (0 = use config.json). A GenAI export bakes
+// its RoPE tables in the graph and its config.json can still state the architecture default, so the caller
+// passes the value it fitted from those tables (onnx/genai.h, `Model::rope_theta`).
+Result write_tensors(const Options& opts, const std::string& arch, std::vector<OutTensor> tensors,
+                     double rope_theta = 0.0);
 
 // The arch names this build's table answers to, one per line, for `--help` and for
 // the refusal to name what it does know.

@@ -61,6 +61,18 @@ else
     check "nothing was written" "$(test -e "$work/out.png" && echo yes || echo no)" no
 fi
 
+# A pack whose text encoder is ONNX-only cannot contribute: --pack refuses it before any load.
+onnxpack="$work/onnx-te-pack"
+mkdir -p "$onnxpack/text_encoder" "$onnxpack/unet/dd" "$onnxpack/vae_decoder/dd"
+printf '%s' '{"hidden_size":768,"num_hidden_layers":12}' > "$onnxpack/text_encoder/config.json"
+: > "$onnxpack/text_encoder/text_encoder.onnx"
+printf '%s' '{"cross_attention_dim":768,"sample_size":64}' > "$onnxpack/unet/config.json"
+truncate -s 4096 "$onnxpack/unet/dd/x.fconst"
+out=$("$bin" image "$work/no-such-upstream" --pack "$onnxpack" -p x -o "$work/out.png" 2>&1); rc=$?
+check "an ONNX-only pack text encoder is refused" "$rc" 1
+check "the refusal names the missing safetensors" "$(grep -c 'no readable text encoder' <<<"$out")" 1
+check "nothing was written" "$(test -e "$work/out.png" && echo yes || echo no)" no
+
 # A non-image directory is refused before the library sees it, too.
 mkdir -p "$work/llm"; printf '%s' '{"model_type":"qwen3"}' > "$work/llm/config.json"
 out=$("$bin" image "$work/llm" -p x -o "$work/out.png" 2>&1); rc=$?

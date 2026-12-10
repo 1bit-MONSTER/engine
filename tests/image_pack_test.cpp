@@ -283,6 +283,23 @@ void test_full_upstream_tree() {
     check(contains(out, "can generate from this directory: yes"), "upstream: message says it can generate");
 }
 
+void test_upstream_vae_alias() {
+    // A diffusers tree uses `vae/`, not AMD's `vae_decoder/`. Both must satisfy the same pipeline check,
+    // otherwise `1bit image <upstream dir>` refuses a directory the library can actually load.
+    Fixture f("sd15-upstream-vae");
+    text_encoder(f, "text_encoder", 768, 12);
+    f.json("unet/config.json", R"({"_class_name":"UNet2DConditionModel","cross_attention_dim":768,"sample_size":64})");
+    f.weights("unet/diffusion_pytorch_model.safetensors");
+    f.json("vae/config.json", R"({"_class_name":"AutoencoderKL","latent_channels":4,"scaling_factor":0.18215})");
+    f.weights("vae/diffusion_pytorch_model.safetensors");
+
+    onebit::image::PackInfo info;
+    check(onebit::image::inspect_image_pack(f.dir(), &info), "upstream vae/: inspect succeeds");
+    check(info.can_generate(), "upstream vae/: diffusers vae/ satisfies the pipeline check");
+    const auto* v = component(info, "vae_decoder");
+    check(v != nullptr && v->dir == "vae" && v->has_readable(), "upstream vae/: found under vae/");
+}
+
 void test_upscaler() {
     Fixture f("realesrgan-256x256-tiles-amdnpu");
     f.file("onnx-models/realesrgan_x4.onnx", "onnx");
@@ -320,6 +337,7 @@ int main() {
     test_sd35_layout();
     test_kolors();
     test_full_upstream_tree();
+    test_upstream_vae_alias();
     test_upscaler();
     test_not_image();
     if (failures != 0) {

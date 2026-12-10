@@ -29,6 +29,8 @@ namespace onebit::image {
 
 struct GenOptions {
     std::string model;                 // diffusers dir, or one .safetensors/.ckpt
+    std::string pack;                  // optional vendor pack: its readable text encoder substitutes for the model's
+    std::string text_encoder;          // resolved from `pack` when set; clip_l_path
     std::string prompt;
     std::string negative;
     int width = 512;

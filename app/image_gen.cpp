@@ -90,6 +90,7 @@ bool generate_image(const GenOptions& opts, std::vector<GenImage>* images, GenTi
     sd_result_t* result = nullptr;
     const auto t0 = std::chrono::steady_clock::now();
     if (ctx_opt == nullptr || !set_str(ctx_opt, "model_path", opts.model, why) ||
+        (!opts.text_encoder.empty() && !set_str(ctx_opt, "clip_l_path", opts.text_encoder, why)) ||
         !set_int(ctx_opt, "n_threads", opts.threads > 0 ? opts.threads : int(std::thread::hardware_concurrency()), why)) {
         if (why->empty()) *why = sd_get_last_error();
         sd_opt_free(ctx_opt);
@@ -213,6 +214,8 @@ void usage(FILE* out) {
                  "  <model>              an upstream diffusers directory (unet/, vae_decoder/, text_encoder/) or one\n"
                  "                       .safetensors/.ckpt checkpoint whose weights are readable. A vendor pack whose\n"
                  "                       UNet/VAE are dd/ programs is refused and names the upstream repository.\n"
+                 "      --pack <dir>     a vendor pack: its readable text encoder is used with <model>'s UNet/VAE,\n"
+                 "                       so a pack contributes what it actually carries (engine#3864)\n"
                  "  -p, --prompt <text>  the prompt\n"
                  "      --negative <t>   negative prompt\n"
                  "  -o, --out <file>     PNG to write (default: output.png)\n"
@@ -251,6 +254,8 @@ int run_image(int argc, char** argv) {
         if (a == "-h" || a == "--help") {
             usage(stdout);
             return 0;
+        } else if (a == "--pack") {
+            opts.pack = next("--pack");
         } else if (a == "-p" || a == "--prompt") {
             opts.prompt = next("--prompt");
         } else if (a == "--negative") {
@@ -325,6 +330,34 @@ int run_image(int argc, char** argv) {
         }
         if (!info.is_image) {
             std::fprintf(stderr, "1bit image: %s\n", info.problem.c_str());
+            return 1;
+        }
+    }
+
+    // A pack contributes its readable text encoder; the image model comes from <model>. That is the
+    // literal "generate from one pack" assembly: pack text encoder + upstream UNet/VAE.
+    if (!opts.pack.empty()) {
+        PackInfo info;
+        if (!inspect_image_pack(opts.pack, &info) || !info.is_image) {
+            std::fprintf(stderr, "1bit image: --pack %s: %s\n", opts.pack.c_str(), info.problem.c_str());
+            return 1;
+        }
+        const Component* text = nullptr;
+        for (const auto& c : info.components)
+            if (c.name == "text_encoder") text = &c;
+        if (text != nullptr) {
+            for (const auto& rel : text->readable) {
+                if (rel.size() > 12 && rel.compare(rel.size() - 12, 12, ".safetensors") == 0) {
+                    opts.text_encoder = opts.pack + "/" + rel;
+                    break;
+                }
+            }
+        }
+        if (opts.text_encoder.empty()) {
+            std::fprintf(stderr,
+                         "1bit image: --pack %s has no readable text encoder (.safetensors); its text encoder is\n"
+                         "ONNX-only or absent, which this lane cannot load (1bit image-info %s)\n",
+                         opts.pack.c_str(), opts.pack.c_str());
             return 1;
         }
     }

@@ -105,6 +105,9 @@ std::string find_component_dir(const fs::path& root, const std::string& name) {
     if (name == "text_encoder_3")
         candidates = {"common/text_encoder_3_gptq_v2", "text_encoder_3_gptq_v2", "common/text_encoder_3_int4",
                       "text_encoder_3_int4", "common/text_encoder_3", "text_encoder_3"};
+    else if (name == "vae_decoder")
+        // diffusers' upstream tree names this directory `vae/`; AMD's packs use `vae_decoder/`.
+        candidates = {"vae_decoder", "vae", "common/vae_decoder", "common/vae", "normal/vae_decoder", "normal/vae"};
     else
         candidates = {name, "common/" + name, "normal/" + name};
     std::error_code ec;

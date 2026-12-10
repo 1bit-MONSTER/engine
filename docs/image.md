@@ -80,7 +80,20 @@ $ 1bit image stabilityai/sd-turbo -p "a lovely cat" --steps 1 --cfg 1.0 --seed 4
 `<model>` is a full upstream diffusers directory (`unet/`, `vae_decoder/`, `text_encoder/`) or one
 `.safetensors`/`.ckpt` checkpoint whose weights are readable. A vendor pack whose UNet/VAE are `dd/`
 programs is refused before the library sees it, with the upstream repository and the missing
-components named — `1bit image-info <dir>` is the command that explains a pack. `--size`, `--steps`,
+components named — `1bit image-info <dir>` is the command that explains a pack.
+
+`--pack <vendor dir>` assembles the pack and the upstream model in one run: the pack's readable text
+encoder is used with `<model>`'s UNet/VAE, which is exactly what a pack can contribute. The CLIP
+tokenizer is built into the library (the pack's vocabulary is the same), so no Python and no external
+tokenizer are involved.
+
+```console
+$ 1bit image sd-turbo-upstream --pack sd-turbo-amdnpu -p "a lovely cat" \
+    --steps 1 --cfg 1.0 --seed 42 -o pack-cat.png
+```
+
+If the pack's text encoder is ONNX-only, `--pack` refuses by name rather than silently using the
+upstream text encoder. `--size`, `--steps`,
 `--seed`, `--cfg`, `--method`, `--scheduler` and `--threads` are passed through; the same seed produces
 byte-identical pixels.
 

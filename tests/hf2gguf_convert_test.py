@@ -365,6 +365,82 @@ def f16_subnormal_checkpoint(dirpath):
                ("model.norm.weight", [h], "F16", b"".join(bits))]
     _write_min_checkpoint(dirpath, tensors, h, h)
     return want
+# engine#3857 slice 11: GLM-4.6 (`glm4_moe`). A plain GQA + MoE block: routed experts are ordinary
+# per-expert tensors (the converter stacks them, as it does for qwen3moe), the shared expert is one more set
+# of projections, the router carries GLM's `e_score_correction` bias, and -- the thing that made the whole
+# checkpoint unconvertible -- the NextN/draft head is written as a LAYER PAST `num_hidden_layers`
+# (`model.layers.92.*` on a 92-layer card). The vocab is 8 tokens because GLM's special tokens are chosen by
+# NAME, and a fixture that only carried "<|endoftext|>" could not tell the two mechanisms apart.
+G4H, G4HEADS, G4KD, G4KV, G4MFF, G4FFN, G4EXP, G4V = 16, 2, 8, 1, 4, 32, 2, 9
+
+# (name, id): [gMASK] is the bos, <|user|> the eot, <|observation|> the eom (conversion/base.py:2640-2643).
+G_SPECIAL = [("<|endoftext|>", 5), ("[gMASK]", 6), ("<|user|>", 7), ("<|observation|>", 8)]
+
+
+def glm4moe_checkpoint(dirpath, drop_gmask=False, mtp_block=True):
+    """One live block plus (by default) the NextN/MTP block at index 1 = num_hidden_layers."""
+    tensors = []
+
+    def add(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "F16", b"".join(f16(value(name, i)) for i in range(n))))
+
+    blocks = [0, 1] if mtp_block else [0]
+    for b in blocks:
+        p = f"model.layers.{b}."
+        add(p + "input_layernorm.weight", [G4H])
+        add(p + "post_attention_layernorm.weight", [G4H])
+        add(p + "self_attn.q_proj.weight", [G4H, G4H])
+        add(p + "self_attn.q_proj.bias", [G4H])
+        add(p + "self_attn.k_proj.weight", [G4KV * G4KD, G4H])
+        add(p + "self_attn.k_proj.bias", [G4KV * G4KD])
+        add(p + "self_attn.v_proj.weight", [G4KV * G4KD, G4H])
+        add(p + "self_attn.v_proj.bias", [G4KV * G4KD])
+        add(p + "self_attn.o_proj.weight", [G4H, G4HEADS * G4KD])
+        add(p + "self_attn.o_proj.bias", [G4H])
+        add(p + "self_attn.q_norm.weight", [G4KD])
+        add(p + "self_attn.k_norm.weight", [G4KD])
+        add(p + "mlp.gate.weight", [G4EXP, G4H])
+        add(p + "mlp.gate.e_score_correction_bias", [G4EXP])
+        for e in range(G4EXP):
+            ep = p + f"mlp.experts.{e}."
+            add(ep + "gate_proj.weight", [G4MFF, G4H])
+            add(ep + "up_proj.weight", [G4MFF, G4H])
+            add(ep + "down_proj.weight", [G4H, G4MFF])
+        add(p + "mlp.shared_experts.gate_proj.weight", [G4MFF, G4H])
+        add(p + "mlp.shared_experts.up_proj.weight", [G4MFF, G4H])
+        add(p + "mlp.shared_experts.down_proj.weight", [G4H, G4MFF])
+    add("model.embed_tokens.weight", [G4V, G4H])
+    add("model.norm.weight", [G4H])
+    add("lm_head.weight", [G4V, G4H])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(5)}          # t0..t4, ids 0-4
+    added = []
+    for name, i in G_SPECIAL:
+        if drop_gmask and name == "[gMASK]":
+            continue                                 # the refusal arm: the name traits asks for is absent
+        vocab[name] = i
+        added.append({"id": i, "content": name, "special": True})
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
+                   "added_tokens": added}, f)
+    # GLM-4.6's own tokenizer_config.json: no bos, eos <|endoftext|>, and no add_bos_token key.
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": None, "eos_token": "<|endoftext|>",
+                   "additional_special_tokens": ["[gMASK]", "<|user|>", "<|observation|>"]}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Glm4MoeForCausalLM"], "model_type": "glm4_moe",
+                   "num_hidden_layers": 1, "hidden_size": G4H, "num_attention_heads": G4HEADS,
+                   "num_key_value_heads": G4KV, "head_dim": G4KD, "intermediate_size": G4FFN,
+                   "moe_intermediate_size": G4MFF, "n_routed_experts": G4EXP, "n_shared_experts": 1,
+                   "num_experts_per_tok": 1, "first_k_dense_replace": 0, "routed_scaling_factor": 2.5,
+                   "norm_topk_prob": True, "partial_rotary_factor": 0.5, "rope_theta": 1000000,
+                   "rms_norm_eps": 1e-5, "max_position_embeddings": 128, "vocab_size": G4V,
+                   "eos_token_id": [5, 7, 8], "tie_word_embeddings": False}, f)
+    return dict(((n, d) for n, _s, _d, d in tensors))
 
 
 # engine#3858 slice 2: AWQ and GPTQ store a Linear as a packed int4 `qweight` plus `scales` and
@@ -1244,6 +1320,137 @@ def main():
                   "qwen2 writes no q/k norm (its checkpoint has none, and a map that invented one would show here)")
         else:
             check(False, "qwen2 conversion", "see the rc above")
+
+        # engine#3857 slice 11: GLM-4.6. Three things at once, because they are the three that made this
+        # checkpoint unconvertible or silently wrong: the NextN/MTP block past num_hidden_layers, the MoE keys
+        # llama.cpp needs for sigmoid gating with a shared expert, and special tokens selected by name.
+        gdir = os.path.join(tmp, "glm4moe")
+        os.makedirs(gdir)
+        gsrc = glm4moe_checkpoint(gdir)
+        gout = os.path.join(tmp, "glm4moe.gguf")
+        gr = run(binary, [gdir, "--out", gout])
+        check(gr.returncode == 0, "a glm4moe checkpoint converts (rc 0)", gr.stderr.strip())
+        if gr.returncode == 0:
+            gf, gt = read(gout)
+            same(gf.get("general.architecture"), "glm4moe", "general.architecture is glm4moe")
+            # the MTP block: dropped, counted, and not claimed by the header
+            same(gf.get("glm4moe.block_count"), 1,
+                 "block_count is num_hidden_layers (1), not the 2 blocks on disk")
+            same([n for n in gt if n.startswith("blk.1.")], [],
+                 "the NextN/MTP block (model.layers.1.*) is not in the GGUF")
+            check("glm4moe.nextn_predict_layers" not in gf,
+                  "no nextn_predict_layers key: the draft block was dropped, not exported")
+            check("NextN/MTP block dropped" in gr.stdout,
+                  "the conversion line says the MTP block was dropped", gr.stdout.strip()[-80:])
+            # the MoE keys conversion/glm.py:157-190 writes
+            same(gf.get("glm4moe.expert_count"), G4EXP, "expert_count is n_routed_experts (not experts + shared)")
+            same(gf.get("glm4moe.expert_used_count"), 1, "expert_used_count travels")
+            same(gf.get("glm4moe.expert_feed_forward_length"), G4MFF, "expert_feed_forward_length is moe_intermediate_size")
+            same(gf.get("glm4moe.expert_shared_count"), 1, "expert_shared_count is n_shared_experts")
+            same(gf.get("glm4moe.leading_dense_block_count"), 0, "leading_dense_block_count is first_k_dense_replace")
+            same(gf.get("glm4moe.expert_gating_func"), 2, "expert_gating_func is SIGMOID (2), not softmax")
+            check(abs(gf.get("glm4moe.expert_weights_scale", 0) - 2.5) < 1e-6,
+                  "expert_weights_scale is routed_scaling_factor", repr(gf.get("glm4moe.expert_weights_scale")))
+            same(gf.get("glm4moe.expert_weights_norm"), True, "expert_weights_norm is norm_topk_prob")
+            # partial rope: 0.5 x head_dim, which llama.cpp would otherwise read as the whole head
+            same(gf.get("glm4moe.rope.dimension_count"), G4KD // 2,
+                 "rope.dimension_count is head_dim x partial_rotary_factor (8 x 0.5 = 4)")
+            check(abs(gf.get("glm4moe.rope.freq_base", 0) - 1000000) < 1.0, "rope.freq_base is rope_theta")
+            # tokens: experts stacked in plane order, shared expert and router bias under the names the map uses
+            import numpy as np
+            same(tuple(int(x) for x in gt["blk.0.ffn_down_exps.weight"].shape), (G4MFF, G4H, G4EXP),
+                 "routed experts stack into ffn_down_exps (ff, hidden, n_expert)")
+            stack = np.asarray(gt["blk.0.ffn_down_exps.weight"].data)
+            vals = (np.frombuffer(stack.tobytes(), dtype=np.uint16).astype(np.uint32) << 16).view(np.float32) \
+                if stack.dtype == np.uint8 else np.frombuffer(stack.tobytes(), dtype=np.float16).astype(np.float32)
+            vals = vals.reshape(G4EXP, G4H, G4MFF)
+            for e in range(G4EXP):
+                want = np.frombuffer(gsrc[f"model.layers.0.mlp.experts.{e}.down_proj.weight"],
+                                     dtype=np.float16).astype(np.float32).reshape(G4H, G4MFF)
+                same(np.array_equal(vals[e], want), True,
+                     f"expert {e} of the routed stack is plane {e}, in ggml's order")
+            check("blk.0.ffn_gate_shexp.weight" in gt, "the shared expert keeps its own name (ffn_gate_shexp)")
+            # `…gate.e_score_correction_bias` ends in "_bias", not ".bias", so the fork's own map keeps the
+            # bare name -- the same name its Python converter writes.
+            check("blk.0.exp_probs_b" in gt, "the router's e_score_correction bias lands on exp_probs_b")
+            raw = bytes(memoryview(gt["blk.0.exp_probs_b"].data))
+            got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(G4EXP)]
+            want = [struct.unpack("<e", gsrc["model.layers.0.mlp.gate.e_score_correction_bias"][k * 2:k * 2 + 2])[0]
+                    for k in range(G4EXP)]
+            same(got, want, "the router bias keeps its values, in order")
+            check("blk.0.attn_q.bias" in gt, "GLM's attention biases travel (attention_bias is true)")
+            check("blk.0.attn_q_norm.weight" in gt and "blk.0.attn_k_norm.weight" in gt,
+                  "use_qk_norm's q/k norms travel")
+            # tokens by name: bos [gMASK], eot <|user|>, eom <|observation|>, and the eos ARRAY's first id
+            same(gf.get("tokenizer.ggml.pre"), "glm4", "tokenizer.ggml.pre is glm4 (measured hash, not guessed)")
+            same(gf.get("tokenizer.ggml.bos_token_id"), 6, "bos is [gMASK], resolved by name")
+            same(gf.get("tokenizer.ggml.eos_token_id"), 5, "eos is the first id of config.json's eos ARRAY")
+            same(gf.get("tokenizer.ggml.eot_token_id"), 7, "eot is <|user|>")
+            same(gf.get("tokenizer.ggml.eom_token_id"), 8, "eom is <|observation|>")
+            same(gf.get("tokenizer.ggml.add_bos_token"), False, "bos_token: null in tokenizer_config means no BOS is added")
+
+        # the same checkpoint with no MTP block on disk converts identically: the drop is a rule, not a count
+        g2 = os.path.join(tmp, "glm4moe-nomtp")
+        os.makedirs(g2)
+        glm4moe_checkpoint(g2, mtp_block=False)
+        g2out = os.path.join(tmp, "glm4moe-nomtp.gguf")
+        g2r = run(binary, [g2, "--out", g2out])
+        check(g2r.returncode == 0, "a glm4moe checkpoint with no MTP block converts (rc 0)", g2r.stderr.strip())
+        if g2r.returncode == 0:
+            check("NextN/MTP block dropped" not in g2r.stdout,
+                  "nothing is reported dropped when nothing was dropped", g2r.stdout.strip()[-80:])
+
+        # a missing special token is a refusal that names it, not a silent bos=0
+        g3 = os.path.join(tmp, "glm4moe-nogmask")
+        os.makedirs(g3)
+        glm4moe_checkpoint(g3, drop_gmask=True)
+        g3r = run(binary, [g3, "--out", os.path.join(tmp, "glm4moe-nogmask.gguf")])
+        check(g3r.returncode == 1 and "[gMASK]" in g3r.stderr,
+              "a glm4moe checkpoint without [gMASK] is refused, naming the token", g3r.stderr.strip())
+
+        # A real-file arm, opt-in like the other oracles. The fixture above proves the rules on a 9-token
+        # vocab; this proves them on GLM-4.6's own tokenizer.json -- 151,329 base tokens and 36 added ones,
+        # whose bos exists only under the name [gMASK] and whose eos is an array of three ids.
+        import shutil as _sh
+        glm_tok = os.environ.get("HF2GGUF_GLM_ORACLE", "")
+        if glm_tok and os.path.isdir(glm_tok):
+            gro = os.path.join(tmp, "glm4moe-realvocab")
+            os.makedirs(gro)
+            glm4moe_checkpoint(gro)
+            for fn in ("tokenizer.json", "tokenizer_config.json"):
+                _sh.copy(os.path.join(glm_tok, fn), os.path.join(gro, fn))
+            # The real card's config states vocab_size 151,552 for a tokenizer that names ids up to
+            # 151,364 (151,329 base + 36 added), i.e. 188 ids reserved and unnamed. The fixture's own
+            # config says 9, which the converter must now refuse rather than write past the end.
+            with open(os.path.join(gro, "config.json")) as f:
+                gc = json.load(f)
+            gc["vocab_size"] = 151552
+            with open(os.path.join(gro, "config.json"), "w") as f:
+                json.dump(gc, f)
+            groout = os.path.join(tmp, "glm4moe-realvocab.gguf")
+            grr = run(binary, [gro, "--out", groout])
+            check(grr.returncode == 0, "glm4moe converts with GLM-4.6's real tokenizer.json (rc 0)",
+                  grr.stderr.strip())
+            if grr.returncode == 0:
+                rf, _rt = read(groout)
+                same(rf.get("tokenizer.ggml.pre"), "glm4", "real vocab: tokenizer.ggml.pre is glm4")
+                same(rf.get("tokenizer.ggml.bos_token_id"), 151331, "real vocab: bos is [gMASK] = 151331")
+                same(rf.get("tokenizer.ggml.eot_token_id"), 151336, "real vocab: eot is <|user|> = 151336")
+                same(rf.get("tokenizer.ggml.eom_token_id"), 151338, "real vocab: eom is <|observation|> = 151338")
+                same(rf.get("glm4moe.vocab_size"), 151552, "real vocab: vocab_size is GLM-4.6's 151,552")
+            # and the mismatched pair (real tokenizer, the fixture's vocab_size 9) is a refusal, not a crash
+            gbad = os.path.join(tmp, "glm4moe-realvocab-badcfg")
+            os.makedirs(gbad)
+            glm4moe_checkpoint(gbad)
+            for fn in ("tokenizer.json", "tokenizer_config.json"):
+                _sh.copy(os.path.join(glm_tok, fn), os.path.join(gbad, fn))
+            gbadr = run(binary, [gbad, "--out", os.path.join(tmp, "grb.gguf")])
+            check(gbadr.returncode == 1 and "vocab_size 9" in gbadr.stderr,
+                  "a config.json whose vocab_size is below the tokenizer's ids is refused, not a crash",
+                  f"rc {gbadr.returncode}: {gbadr.stderr.strip()}")
+        else:
+            print("SKIP glm4moe oracle: set HF2GGUF_GLM_ORACLE=<dir with GLM-4.6's tokenizer.json> to convert "
+                  "with the real 151k-token vocab")
 
         # names: the fork's map, not ours
         want_names = {

@@ -1527,6 +1527,29 @@ Two more facts this genre needs:
 - **Final norm:** the graph hangs it on a pseudo layer one past the last (`model.layers.40.final_norm_layernorm.weight`, equal to HF `model.norm.weight`). The importer writes it as `model.norm.weight`, not as a unit gain.
 - **RoPE base:** `config.json` can be `{}`, so the base comes from the pack's own `cos_cache` initializer (`rope_cache_best_theta`). On phi-4 that adopts 250000 at corr 1.0000, where the default was 10000.
 
+**The 1.5-era line (`*_awq-g128-int4-asym-bf16-onnx-ryzen-strix`, 17 packs) is importable, and its weights are in two
+places nothing names the obvious way (engine#3862).** `config.json` is `{}` and there is no `.fconst`; the graph carries
+`model.data` beside it.
+
+- **Attention and head:** the `MatMulNBits` node's weight, scales and zero-point inputs are **empty strings**, and the
+  packed blob is the node's **sixth** input — one flat `uint8` initializer per projection,
+  `…/attn/qkv_proj/MatMulNBits_packed`, at `N × (K/128 + 1) × 68` bytes, the same 68-byte row-per-128-K-block the
+  `.packed` genre above uses.
+- **MLP:** there is no `MatMulNBits` node for it. The FFN is one `SSMLP` node whose attributes state `gate_K/N`,
+  `up_K/N`, `down_K/N` and whose input list names the three blobs (`…/mlp/{gate,up,down}_proj/MatMulNBits_packed`).
+
+On `amd/Llama-3.2-1B-Instruct-awq-g128-int4-asym-bf16-onnx-ryzen-strix` this reads 81 blobs and writes **148 tensors
+(1.45 GB)**: seven projections and two norms for each of 16 layers, the head, the embedding and the final norm, with the
+container's fp32 scale/zero **exact for 100 % of its 32-column groups**. Before the MLP half was read, the same pack
+imported 100 tensors — the attention projections and no MLP — and exited 0, which is why `npu-pack info` now reports
+`graph_weights.packed_unclaimed`: a `…MatMulNBits_packed` initializer that no node claims is a projection the container
+would be missing, and `npu-pack import` refuses on a non-zero count instead of writing a partial model.
+
+Importable is not serveable here: these packs' shapes are `2048x8192x32x8`, `4096x14336x32x8`, `4096x11264x32x32`,
+`3072x8192x24x8`, `3584x18944x28x4`, `1536x9216x12x2`, `4096x13824x32x2` — none is a shape the release ships a sealed
+set for, so a stock install refuses them by geometry (engine#3863 tracks which shapes ship). Every one of the 17 has a
+newer `rai_1.7.1` / `rai_1.8.0` pack of the same base model.
+
 **The 1.8 hybrid line (`*_rai_1.8.0_hybrid`) is not importable, and that is a decision, not a gap still to be filled (engine#1503).** These packs pair a `model.onnx` with a `model.bin`: 1.3 GB on `Llama-3.2-1B-Instruct_rai_1.8.0_hybrid`, alongside a 542 MB `model.onnx.data` that holds only the embedding and the norms. In the graph, every `.MatMulNBits.*` initializer is a `[0]` placeholder with no bytes, and so is its `.packed` sibling (162 of 162 on that pack). The weights exist only in `model.bin`, a compiled container that the vendor's runtime reads. Writing a reader for it means decoding that container, which this engine does not do, so `npu-pack info` and `npu-pack import` refuse these packs by name before reading anything:
 
 ```

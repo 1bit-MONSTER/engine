@@ -316,6 +316,18 @@ void walk_graph(const uint8_t* p, size_t n, OnnxModel& m, const std::string& bra
                 mm.scales = ins[2];
                 if (ins.size() >= 4) mm.zeros = ins[3];
             }
+            // engine#3862: the 1.5-era spelling (`amd/*-awq-g128-int4-asym-bf16-onnx-ryzen-strix`, 14 of the 17 packs).
+            // The weight, scales and zero-point inputs are EMPTY strings and the bytes are the node's SIXTH input: one
+            // flat uint8 initializer per projection, 68 B per 128-column block per row (64 B of g128 int4 + a bf16
+            // scale + a bf16 zero) -- exactly the stride `external_row_stride` measures. The empty weight made the
+            // guard below drop the node, which is why `info` printed 117 placed tensors and `import` wrote only the
+            // embedding for every one of them. Nothing is guessed: the blob is named by the graph itself.
+            if (mm.weight.empty() && ins.size() >= 6 && !ins[5].empty()) {
+                if (const auto it6 = m.index.find(ins[5]); it6 != m.index.end()) {
+                    mm.weight = ins[5];
+                    ++m.packed_siblings;   // the bytes are behind the node's own packed input, as in the .packed genre
+                }
+            }
             if (attrs.count("K")) mm.K = attrs["K"];
             if (attrs.count("N")) mm.N = attrs["N"];
             if (attrs.count("bits")) mm.bits = int(attrs["bits"]);
@@ -351,6 +363,29 @@ void walk_graph(const uint8_t* p, size_t n, OnnxModel& m, const std::string& bra
                 mm.K = k->second;
                 mm.N = n->second;
                 mm.branch = branch;
+                // engine#3862: in the 1.5-era packs the SSMLP node ALSO names its three packed blobs among its inputs
+                // (`.../layers.N/mlp/{gate,up,down}_proj/MatMulNBits_packed`), so the MLP weights are real graph weights
+                // even though no MatMulNBits node exists for them. With only the MatMulNBits path, the import wrote every
+                // attention projection and no MLP at all -- 100 of 147 tensors, no refusal, exit 0.
+                std::string packed_blob;
+                for (const auto& in : ins) {
+                    if (in.find("MatMulNBits_packed") == std::string::npos) continue;
+                    if (in.find(std::string("/") + sub + "_proj/") == std::string::npos) continue;
+                    if (m.index.count(in)) { packed_blob = in; break; }
+                }
+                if (!packed_blob.empty()) {
+                    OnnxMatMul w;
+                    w.data = mm.data;
+                    w.weight = packed_blob;   // the graph's own name for the bytes, so import_external resolves it
+                    w.K = k->second;
+                    w.N = n->second;
+                    w.branch = branch;
+                    if (const auto bb = attrs.find(std::string(sub) + "_bits"); bb != attrs.end()) w.bits = int(bb->second);
+                    if (const auto bz = attrs.find(std::string(sub) + "_block_size"); bz != attrs.end())
+                        w.block = int(bz->second);
+                    ++m.packed_siblings;
+                    m.matmuls.push_back(std::move(w));
+                }
                 // NOT into `matmuls`: these carry no weight tensor, and `matmuls.empty()` is how the importer knows a
                 // 1.9 pack keeps its head in the .fconst tail. Counted as graph matmuls they turned that off for every
                 // pack with a fused MLP -- measured on Qwen-2.5 1.5B 1.9, which then imported 338 tensors with no
@@ -2825,7 +2860,9 @@ const char* external_role_of(const std::string& tensor_name) {
              at = tensor_name.find(needle, at + 1)) {
             const bool left_ok = at == 0 || tensor_name[at - 1] == '.' || tensor_name[at - 1] == '/';
             const size_t end = at + needle.size();
-            const bool right_ok = end == tensor_name.size() || tensor_name[end] == '.';
+            // A right boundary is a `.` or a `/`: the 1.5-era packs name their projection directory
+            // (`/model/layers.0/attn/qkv_proj/MatMulNBits_packed`), not a dotted path (engine#3862).
+            const bool right_ok = end == tensor_name.size() || tensor_name[end] == '.' || tensor_name[end] == '/';
             if (left_ok && right_ok) return r.role;
         }
     }
@@ -3990,6 +4027,12 @@ std::string Plan::manifest() const {
         // following the node inputs alone reports zero real weights for a 9.7 GB pack (measured: phi-4, engine#1503).
         g["ryzenai_matmuls_ops"] = graph_ryzenai_matmuls;
         g["packed_weight_siblings"] = graph_packed_siblings;
+        if (graph_packed_unclaimed > 0) {
+            g["packed_unclaimed"] = graph_packed_unclaimed;
+            g["packed_unclaimed_example"] = graph_packed_unclaimed_example;
+        } else {
+            g["packed_unclaimed"] = 0;
+        }
         // Matmuls dropped because neither their `*.empty` placeholder nor its `*.packed` sibling carried any bytes
         // (engine#1671). Reported so a test can pin the drop without needing a 1.9 pack, and so `info` says how many
         // graph weights this pack does not keep in its graph.
@@ -4967,6 +5010,19 @@ Plan plan(const std::string& pack_dir_in) {
         }
         p.graph_ryzenai_matmuls = onnx.ryzenai_matmuls;
         p.graph_packed_siblings = onnx.packed_siblings;
+        // engine#3862: every `...MatMulNBits_packed` initializer the graph carries must be claimed by a node. The
+        // 1.5-era packs put qkv/o behind MatMulNBits and the whole MLP behind SSMLP; reading only MatMulNBits wrote
+        // 100 of 147 tensors, said "imported 100 tensors", and left every MLP projection out with no refusal.
+        {
+            std::set<std::string> claimed;
+            for (const auto& mm : onnx.matmuls) claimed.insert(mm.weight);
+            for (const auto& t : onnx.tensors) {
+                if (t.name.find("MatMulNBits_packed") == std::string::npos) continue;
+                if (claimed.count(t.name)) continue;
+                ++p.graph_packed_unclaimed;
+                if (p.graph_packed_unclaimed_example.empty()) p.graph_packed_unclaimed_example = t.name;
+            }
+        }
         p.graph_weightless_matmuls = onnx.weightless_matmuls;
         p.graph_weightless_matmuls_decode = onnx.weightless_matmuls_decode;
         p.graph_decode_branch = onnx.decode_branch;
@@ -5893,6 +5949,14 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
     // plan() is what makes the copy, so this comes before it.
     ScratchPreferredScope scratch_scope(fs::path(out_dir).parent_path().string());
     const Plan p = plan(pack_dir);
+    // engine#3862: a packed blob no node claims is a projection this writer would leave out of the container while
+    // reporting success. Refuse by name instead: the pack is a spelling this reader does not place, and a container
+    // missing its MLP serves noise.
+    if (p.graph_packed_unclaimed > 0)
+        throw std::runtime_error(
+            std::to_string(p.graph_packed_unclaimed) + " packed weight blob(s) in this pack are named by no node, so the "
+            "container would be missing those projections (first: " + p.graph_packed_unclaimed_example +
+            "); refusing rather than writing a partial model (engine#3862)");
     const std::string graph = graph_filename(pack_dir);
     const OnnxModel onnx = parse_onnx(pack_dir + "/" + graph);
     std::error_code ec;
@@ -6001,8 +6065,13 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
         // `model.layers.N.` from the graph's own name, so the container is keyed the way the forward looks it up.
         std::string prefix;
         if (const size_t at = mm.weight.find("layers."); at != std::string::npos) {
-            const size_t end = mm.weight.find('.', at + 7);
-            prefix = "model.layers." + mm.weight.substr(at + 7, end - at - 7) + ".";
+            // The layer index is a run of digits after `layers.`, whatever separator follows: the dotted spelling
+            // (`model.layers.0.self_attn...`) and the 1.5-era directory spelling
+            // (`/model/layers.0/attn/qkv_proj/MatMulNBits_packed`) both have to give `model.layers.0.`
+            // (engine#3862: `find('.')` on the second produced a prefix holding the whole projection path).
+            size_t end = at + 7;
+            while (end < mm.weight.size() && mm.weight[end] >= '0' && mm.weight[end] <= '9') ++end;
+            prefix = "model.layers." + mm.weight.substr(at + 7, end - (at + 7)) + ".";
         }
         for (const auto& one : outs) {
             const int lo = one.row_lo, hi = one.row_hi > 0 ? one.row_hi : conv.N;
@@ -6025,6 +6094,8 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
             std::vector<uint8_t> tiled;
             long long pinexact = 0;
             tile_q4_1_f32(part, tiled, &pinexact);
+            r.zero_exact_groups += int64_t(part.scale.size()) - pinexact;
+            r.zero_total_groups += int64_t(part.scale.size());
             const int64_t nt = int64_t(tiled.size() / kImportTileBytes);
             r.tiles += nt;
             r.tensors++;
@@ -6035,6 +6106,9 @@ Report import_external(const std::string& pack_dir, const std::string& out_dir, 
         if (!opt.allow_incomplete) throw std::runtime_error("external-data import refused: " + r.refused.front());
         return r;
     }
+    // engine#3862: the exactness the CLI prints, from what this writer actually tiled.
+    if (r.zero_total_groups > 0)
+        r.zero_exact_pct = 100.0 * double(r.zero_exact_groups) / double(r.zero_total_groups);
     // The exact tensors the container also needs: the embedding and the norms, copied as BF16 (the container's form).
     int64_t aux = 0;
     for (const auto& t : onnx.tensors) {

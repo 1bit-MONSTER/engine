@@ -697,12 +697,12 @@ The GPU pool is idle in both rows; the embedding route uses only the NPU.
 
 ## Route selection today
 
-The router has one shipped choice: for a `.gguf` on the GPU (`--device auto` or `hrx`), a matching
+The router has one shipped default: for a `.gguf` on the GPU (`--device auto` or `hrx`), a matching
 `config/loom-routes.json` entry whose card is usable takes the Loom GPU route; every other model takes the
 llama.cpp fork on HRX. The table is not consulted for `--mtp`, `--dflash`, `--mmproj`, `--moe-slots`, a role,
 `--embed`/`--rerank`, `--pm` or `--laya`, which only the llama.cpp route serves today.
 
-The other measured routes are not `1bit serve` choices yet:
+The other measured routes are not default `1bit serve` choices:
 
 - **HRX HIP drop-in** — a ROCm-built llama.cpp with `libamdhip64` supplied by HRX's shim. It was numerically
   identical to ROCm and slower than the fork on prefill (engine#3888 step 3), and the release carries the fork

@@ -324,6 +324,12 @@ void quantize_row_q8_0(const float* x, size_t n, char* out) {
 // engine#3858 slice 2: the two packed-int4 layouts. AWQ packs eight consecutive OUTPUT channels
 // into one int32 at a fixed input index; GPTQ packs eight consecutive INPUT indices into one int32
 // at a fixed output channel. The zero points are packed AWQ-style in both.
+int64_t i64_at(const laya::Tensor* t, uint64_t i) {
+    int64_t v;
+    std::memcpy(&v, t->data + i * 8, 8);
+    return v;
+}
+
 uint32_t i32_at(const laya::Tensor* t, uint64_t i) {
     int32_t v;
     std::memcpy(&v, t->data + i * 4, 4);
@@ -1090,8 +1096,13 @@ Result convert(const Options& opts) {
                 ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
         if (qc.contains("config_groups") && qc["config_groups"].is_object() && !qc["config_groups"].empty()) {
-            // One group in every export seen; the first one decides, and a tensor whose scale shape
-            // disagrees with it is refused by the shape checks rather than silently mis-grouped.
+            // One group in every export seen, so the first one decides and the loop breaks. If a future
+            // export splits its groups BY LAYER (group_0, group_1, ...), this read still describes every
+            // tensor with group_0 -- and the intended safety net is the per-tensor shape cross-check below
+            // (ct_group against the scale tensor's own `groups`, and `weight_scale` against
+            // [out, in/group]), which refuses rather than mis-grouping. Do not delete those checks as
+            // redundant: with this loop they are the only thing standing between a per-layer export and a
+            // silently wrong group size.
             for (auto it = qc["config_groups"].begin(); it != qc["config_groups"].end(); ++it) {
                 const auto& g = it.value();
                 if (!g.is_object() || !g.contains("weights") || !g["weights"].is_object()) continue;
@@ -1452,12 +1463,22 @@ Result convert(const Options& opts) {
                                      "no weight_zero_point, so the zero point would have to be invented "
                                      "(engine#3858 slice 3)");
         }
-        if (ct && q.shape_t != nullptr && (q.shape_t->shape.size() != 1 || q.shape_t->shape[0] != 2)) {
-            // weight_shape is the exporter's own record of the pre-pack 2-D shape. Its element order is
-            // (out, in) in the checkpoints read, but the scale/weight shapes above already pin the
-            // orientation, so this only guards against a truncated record -- a mismatch that mattered
-            // would have to disagree with scales AND packed shape, which the checks above catch.
-            throw std::runtime_error(wname + ": weight_shape is not a 2-element record");
+        if (ct && q.shape_t != nullptr) {
+            // weight_shape is the exporter's own record of the pre-pack 2-D shape. In the checkpoints read
+            // it is (out, in) -- measured on google/gemma-4-31B-it-qat-w4a16-ct, where down_proj packs to
+            // [5376, 2688] and records (5376, 21504) -- but the packed and scale shapes above are what pin
+            // the orientation, so a coherent (in, out) record is accepted too rather than refused over
+            // element order. A record that is neither is a truncated or wrong one and is refused here.
+            if (q.shape_t->shape.size() != 1 || q.shape_t->shape[0] != 2)
+                throw std::runtime_error(wname + ": weight_shape is not a 2-element record");
+            const int64_t s0 = i64_at(q.shape_t, 0), s1 = i64_at(q.shape_t, 1);
+            const bool ok = (s0 == static_cast<int64_t>(out_n) && s1 == static_cast<int64_t>(in)) ||
+                            (s0 == static_cast<int64_t>(in) && s1 == static_cast<int64_t>(out_n));
+            if (!ok)
+                throw std::runtime_error(wname + ": weight_shape is [" + std::to_string(s0) + ", " +
+                                         std::to_string(s1) + "] but the packed weight and its scale say the "
+                                         "pre-pack shape is [" + std::to_string(out_n) + ", " +
+                                         std::to_string(in) + "] (out, in)");
         }
         if (in % kQ4_1Block != 0 || group % kQ4_1Block != 0)
             throw std::runtime_error(wname + ": group_size " + std::to_string(group) + " and " +

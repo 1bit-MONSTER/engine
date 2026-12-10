@@ -452,12 +452,16 @@ D4H, D4HEADS, D4KV, D4MFF, D4EXP, D4V = 16, 2, 1, 4, 2, 9
 D4KV_LORA, D4Q_LORA, D4NOPE, D4ROPE, D4VHEAD = 4, 8, 4, 2, 4
 
 
-def deepseek_checkpoint(dirpath, mtp_block=True, pre_kind: "str | None" = "v3"):
+def deepseek_checkpoint(dirpath, mtp_block=True, pre_kind: "str | None" = "v3", v32=False):
     """One MLA/MoE block (plus the NextN block at index 1 = num_hidden_layers by default).
 
     `pre_kind` writes the checkpoint's pre-tokenizer recipe, which the converter reads to name
     `tokenizer.ggml.pre`: "v3" is the 4-part recipe the published V3/V3.2 tokenizers carry, "v2" the 7-part
     one V2 and Coder-V2 carry, and None leaves the block out entirely.
+
+    `v32` turns it into a DeepseekV32ForCausalLM checkpoint: a different HF architecture and, in the pin, a
+    different GGUF architecture ("deepseek32") that also names four sparse-attention indexer tensors per
+    block (conversion/deepseek.py:506-522).
     """
     tensors = []
 
@@ -467,6 +471,7 @@ def deepseek_checkpoint(dirpath, mtp_block=True, pre_kind: "str | None" = "v3"):
             n *= d
         tensors.append((name, shape, "F16", b"".join(f16(value(name, i)) for i in range(n))))
 
+    IDX_HEADS, IDX_KEY, IDX_TOPK = 2, 8, 4
     for b in ([0, 1] if mtp_block else [0]):
         p = f"model.layers.{b}."
         add(p + "input_layernorm.weight", [D4H])
@@ -479,6 +484,12 @@ def deepseek_checkpoint(dirpath, mtp_block=True, pre_kind: "str | None" = "v3"):
         add(p + "self_attn.kv_a_layernorm.weight", [D4KV_LORA])
         add(p + "self_attn.kv_b_proj.weight", [D4KV * (D4VHEAD + D4NOPE), D4KV_LORA])
         add(p + "self_attn.o_proj.weight", [D4H, D4HEADS * D4VHEAD])
+        if v32:
+            # the sparse-attention indexer: only "deepseek32"'s table names these
+            add(p + "self_attn.indexer.wk.weight", [IDX_KEY, D4H])
+            add(p + "self_attn.indexer.wq_b.weight", [IDX_HEADS * IDX_KEY, D4Q_LORA])
+            add(p + "self_attn.indexer.k_norm.weight", [IDX_KEY])
+            add(p + "self_attn.indexer.weights_proj.weight", [IDX_HEADS, D4H])
         add(p + "mlp.gate.weight", [D4EXP, D4H])
         add(p + "mlp.gate.e_score_correction_bias", [D4EXP])
         for e in range(D4EXP):
@@ -521,18 +532,23 @@ def deepseek_checkpoint(dirpath, mtp_block=True, pre_kind: "str | None" = "v3"):
     with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
         json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False,
                    "chat_template": "{{ messages }}"}, f)
+    cfg = {"architectures": ["DeepseekV32ForCausalLM" if v32 else "DeepseekV3ForCausalLM"],
+           "model_type": "deepseek_v32" if v32 else "deepseek_v3",
+           "num_hidden_layers": 1, "hidden_size": D4H, "num_attention_heads": D4HEADS,
+           "num_key_value_heads": D4KV, "head_dim": D4H // D4HEADS, "intermediate_size": 32,
+           "moe_intermediate_size": D4MFF, "n_routed_experts": D4EXP, "n_shared_experts": 1,
+           "num_experts_per_tok": 1, "first_k_dense_replace": 0, "routed_scaling_factor": 1.5,
+           "norm_topk_prob": True, "kv_lora_rank": D4KV_LORA, "q_lora_rank": D4Q_LORA,
+           "qk_nope_head_dim": D4NOPE, "qk_rope_head_dim": D4ROPE, "v_head_dim": D4VHEAD,
+           "rope_theta": 10000.0, "rope_scaling": {"type": "yarn", "factor": 40,
+                                                   "mscale_all_dim": 2.0, "mscale": 1.0},
+           "rms_norm_eps": 1e-6, "max_position_embeddings": 128, "vocab_size": D4V,
+           "eos_token_id": 5, "tie_word_embeddings": False}
+    if v32:
+        cfg.update({"num_nextn_predict_layers": 1, "index_n_heads": IDX_HEADS,
+                    "index_head_dim": IDX_KEY, "index_topk": IDX_TOPK})
     with open(os.path.join(dirpath, "config.json"), "w") as f:
-        json.dump({"architectures": ["DeepseekV3ForCausalLM"], "model_type": "deepseek_v3",
-                   "num_hidden_layers": 1, "hidden_size": D4H, "num_attention_heads": D4HEADS,
-                   "num_key_value_heads": D4KV, "head_dim": D4H // D4HEADS, "intermediate_size": 32,
-                   "moe_intermediate_size": D4MFF, "n_routed_experts": D4EXP, "n_shared_experts": 1,
-                   "num_experts_per_tok": 1, "first_k_dense_replace": 0, "routed_scaling_factor": 1.5,
-                   "norm_topk_prob": True, "kv_lora_rank": D4KV_LORA, "q_lora_rank": D4Q_LORA,
-                   "qk_nope_head_dim": D4NOPE, "qk_rope_head_dim": D4ROPE, "v_head_dim": D4VHEAD,
-                   "rope_theta": 10000.0, "rope_scaling": {"type": "yarn", "factor": 40,
-                                                           "mscale_all_dim": 2.0, "mscale": 1.0},
-                   "rms_norm_eps": 1e-6, "max_position_embeddings": 128, "vocab_size": D4V,
-                   "eos_token_id": 5, "tie_word_embeddings": False}, f)
+        json.dump(cfg, f)
     return dict(((n, d) for n, _s, _d, d in tensors))
 
 
@@ -1874,6 +1890,61 @@ def main():
         else:
             print("SKIP deepseek2 oracle: set HF2GGUF_DS_ORACLE=<dir with tiny-random-DeepseekV3ForCausalLM> "
                   "to convert a real MLA checkpoint")
+
+        # engine#3857 slice 13: V3.2 is its own GGUF architecture ("deepseek32") because it carries the
+        # sparse-attention indexer: four tensors per block that only that table names, plus three keys.
+        v32dir = os.path.join(tmp, "deepseek32")
+        os.makedirs(v32dir)
+        deepseek_checkpoint(v32dir, v32=True)
+        v32out = os.path.join(tmp, "deepseek32.gguf")
+        v32r = run(binary, [v32dir, "--out", v32out, "--dtype", "f32"])
+        check(v32r.returncode == 0, "a deepseek32 (V3.2) checkpoint converts (rc 0)", v32r.stderr.strip())
+        if v32r.returncode == 0:
+            vf, vt = read(v32out)
+            same(vf.get("general.architecture"), "deepseek32",
+                 "general.architecture is deepseek32, not deepseek2 (the pin keeps them apart)")
+            same(vf.get("deepseek32.block_count"), 1, "block_count is num_hidden_layers, not the 2 blocks on disk")
+            same([n for n in vt if n.startswith("blk.1.")], [], "the NextN/MTP block is not in the GGUF")
+            check("deepseek32.nextn_predict_layers" not in vf,
+                  "no nextn_predict_layers key: the draft block was dropped, not exported")
+            same(vf.get("deepseek32.attention.indexer.head_count"), 2, "indexer.head_count is index_n_heads")
+            same(vf.get("deepseek32.attention.indexer.key_length"), 8, "indexer.key_length is index_head_dim")
+            same(vf.get("deepseek32.attention.indexer.top_k"), 4, "indexer.top_k is index_topk")
+            # ggml order: dims[0] is the contiguous input feature, i.e. the checkpoint's LAST dim. Every
+            # indexer tensor here is deliberately non-square (two of them only by width), so an arm that
+            # passed on a square shape could not hide a transpose.
+            for gguf_name, shape in (("blk.0.indexer.attn_k.weight", (D4H, 8)),
+                                     ("blk.0.indexer.attn_q_b.weight", (D4Q_LORA, 16)),
+                                     ("blk.0.indexer.k_norm.weight", (8,)),
+                                     ("blk.0.indexer.proj.weight", (D4H, 2))):
+                check(gguf_name in vt, f"the indexer tensor {gguf_name} is written")
+                if gguf_name in vt:
+                    same(tuple(int(x) for x in vt[gguf_name].shape), shape,
+                         f"{gguf_name} is written in ggml's order")
+            # the MLA half is inherited, not re-derived: the same keys deepseek2 writes must be here
+            same(vf.get("deepseek32.attention.head_count_kv"), 1, "MLA's one KV head still applies")
+            same(vf.get("deepseek32.attention.kv_lora_rank"), D4KV_LORA, "kv_lora_rank travels")
+            check("blk.0.attn_k_b.weight" in vt and "blk.0.attn_v_b.weight" in vt,
+                  "the fused kv_b_proj is split here too")
+            check("deepseek32.expert_gating_func" not in vf, "still no expert_gating_func")
+            # the pre-tokenizer rule is inherited with the traits, and V3.2 ships the same 4-part recipe
+            same(vf.get("tokenizer.ggml.pre"), "deepseek-v3",
+                 "V3.2's 4-part recipe is named deepseek-v3, not omitted")
+        else:
+            check(False, "deepseek32 conversion", "see the rc above")
+
+        # a V3.2 checkpoint with no indexer geometry is refused by name, not converted with zeroed keys
+        v32bad = os.path.join(tmp, "deepseek32-noindex")
+        os.makedirs(v32bad)
+        deepseek_checkpoint(v32bad, mtp_block=False, v32=True)
+        with open(os.path.join(v32bad, "config.json")) as f:
+            vc = json.load(f)
+        del vc["index_topk"]
+        with open(os.path.join(v32bad, "config.json"), "w") as f:
+            json.dump(vc, f)
+        vbr = run(binary, [v32bad, "--out", os.path.join(tmp, "v32bad.gguf")])
+        check(vbr.returncode == 1 and "index_topk" in vbr.stderr,
+              "a deepseek32 checkpoint without index_topk is refused, naming the key", vbr.stderr.strip())
 
         # names: the fork's map, not ours
         want_names = {

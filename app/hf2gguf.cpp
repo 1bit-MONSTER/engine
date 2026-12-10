@@ -532,6 +532,9 @@ struct ArchTraits {
     // (key/value length are the compressed latents, not head_dim) and keeps K and V fused in `kv_b_proj`.
     bool mla = false;
     bool split_kv_b = false;
+    // engine#3857 slice 13: V3.2 adds a sparse-attention indexer: four tensors per block that only the
+    // "deepseek32" table names, plus its own head count / key length / top-k keys.
+    bool dsa_indexer = false;
     // engine#3857 slice 12 review: choose tokenizer.ggml.pre by reading the pre-tokenizer RECIPE out of
     // tokenizer.json, rather than from the arch or from the pin's hash table (which this build cannot use).
     bool pre_from_recipe = false;
@@ -597,12 +600,16 @@ ArchTraits traits_for(const std::string& arch) {
         return t;
     }
     // engine#3857 slice 12: Deepseek V2/V3, the MLA families (conversion/deepseek.py DeepseekV2Model).
-    if (arch == "deepseek2") {
+    // V3.2 ("deepseek32") is the same converter with the sparse-attention indexer added
+    // (conversion/deepseek.py:506-522, `DeepseekV32Model`), so one branch covers both and only the indexer
+    // keys and the arch string differ between them.
+    if (arch == "deepseek2" || arch == "deepseek32") {
         ArchTraits t;
         t.drop_mtp = true;
         t.moe_kvs = true;
         t.mla = true;
         t.split_kv_b = true;
+        t.dsa_indexer = (arch == "deepseek32");
         // engine#3857 slice 12 review: llama.cpp REQUIRES `tokenizer.ggml.pre`. A missing key is not a
         // conservative default: the loader warns and picks "default", whose BPE switch has no case, so the
         // regex list stays empty and merges run across whitespace (src/llama-vocab.cpp:2273/:283). The pin
@@ -961,6 +968,8 @@ struct Ctx {
     int64_t kv_lora = 0, q_lora = 0, qk_nope = 0, qk_rope = 0, v_head = 0;
     int64_t n_kv_ckpt = 0;  // the checkpoint's own KV head count, which MLA's header must not carry
     double yarn_log_mul = 0.0;
+    // engine#3857 slice 13: V3.2's sparse-attention indexer geometry.
+    int64_t idx_heads = 0, idx_key = 0, idx_topk = 0;
 };
 
 uint64_t space_available(const std::string& out) {
@@ -1239,6 +1248,15 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
         if (cfg.contains("rope_scaling") && cfg["rope_scaling"].is_object())
             c.yarn_log_mul = 0.1 * json_num(cfg["rope_scaling"], "mscale_all_dim", 0.0);
     }
+    // engine#3857 slice 13: V3.2's indexer geometry (conversion/deepseek.py:516-521).
+    if (traits.dsa_indexer) {
+        c.idx_heads = json_int(cfg, "index_n_heads", 0);
+        c.idx_key = json_int(cfg, "index_head_dim", 0);
+        c.idx_topk = json_int(cfg, "index_topk", 0);
+        if (c.idx_heads <= 0 || c.idx_key <= 0 || c.idx_topk <= 0)
+            throw std::runtime_error("a deepseek32 (V3.2) checkpoint must state index_n_heads, index_head_dim and "
+                                     "index_topk; its per-block indexer tensors size themselves from them");
+    }
     if (c.n_layer <= 0 || c.hidden <= 0 || c.n_head <= 0 || c.ffn <= 0 || c.head_dim <= 0) {
         throw std::runtime_error("config.json is missing a shape this converter needs (num_hidden_layers, "
                                 "hidden_size, num_attention_heads, intermediate_size)");
@@ -1286,6 +1304,12 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
         if (traits.rope && c.yarn_log_mul > 0.0)
             kw.kv_f32(a + ".rope.scaling.yarn_log_multiplier", static_cast<float>(c.yarn_log_mul));
+        // engine#3857 slice 13: V3.2's sparse-attention indexer (conversion/deepseek.py:516-521).
+        if (traits.dsa_indexer) {
+            kw.kv_u32(a + ".attention.indexer.head_count", static_cast<uint32_t>(c.idx_heads));
+            kw.kv_u32(a + ".attention.indexer.key_length", static_cast<uint32_t>(c.idx_key));
+            kw.kv_u32(a + ".attention.indexer.top_k", static_cast<uint32_t>(c.idx_topk));
+        }
         if (traits.rope && c.rope_dim > 0 && c.rope_dim != c.head_dim)
             kw.kv_u32(a + ".rope.dimension_count", static_cast<uint32_t>(c.rope_dim));
         if (c.n_expert > 0) {

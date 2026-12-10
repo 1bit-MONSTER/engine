@@ -4041,6 +4041,24 @@ std::string Plan::manifest() const {
                      {"qnorm_off", qnorm_off},
                      {"mlp_off", mlp_off}};
     j["incomplete"] = refused();
+    // engine#4130: a plan is not a read. This JSON is what `1bit npu-pack info` prints, and for a pack whose weights
+    // are not in a layout this importer walks it listed 195 tensors with no refusals while the IMPORT wrote one -- a
+    // green reading of a pack with no layer weights at all (measured: the Ryzen AI 1.5-era `*-onnx-ryzen-strix` genre,
+    // a VitisAI-compiled `com.amd` graph over `model.data`). The four places layer weights can come from are all
+    // measured here: the attention tiles, the MLP units, the all-block-32 layout, and the graph's own initializers.
+    // None of them and no container genre means nothing was located, which the JSON now says instead of leaving the
+    // tensor list to be read as "read".
+    const bool layer_weights_located = attn_tiles > 0 || mlp_gu_units > 0 || mlp_down_groups > 0 || block32_layers ||
+                                       graph_real_weights > 0 || container_tensors >= 0;
+    j["layer_weights_located"] = layer_weights_located;
+    if (!layer_weights_located)
+        j["layer_weights_note"] =
+            "no layer weights were located: 0 attention tiles, 0 MLP units, no block-32 layout, "
+            "0 real weight initializers in the graph and no container genre -- so the " +
+            std::to_string(tensors.size()) +
+            " tensor(s) above are what this importer WOULD write for a pack it could walk, not what it read. "
+            "`1bit npu-pack import` refuses this pack (engine#4130); its weights are in a vendor-compiled form "
+            "over model.data, not in the MatMulNBits initializer layout this importer reads.";
     const TextArtifacts text = scan_text_artifacts(dir);
     j["text_artifacts"] = {{"present", text.present},
                            {"missing", text.missing},

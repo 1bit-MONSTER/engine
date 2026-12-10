@@ -5236,12 +5236,22 @@ void test_no_layer_weights(const std::string& root) {
     // container they cannot stand behind.
     check(r.attn_projections == 0 && r.mlp_projections == 0 && r.block32_units == 0,
           "no-layer-weights: none of the three paths that carry layer weights found any");
+    // `info` says the same thing, from the plan: this JSON is what an operator reads before deciding to download
+    // 10 GiB, and it used to list the tensors with `incomplete: []`, i.e. a green reading of a pack with no layers.
+    const std::string man = pi::plan(dir.string()).manifest();
+    check(man.find("\"layer_weights_located\": false") != std::string::npos,
+          "no-layer-weights: `npu-pack info` says the layers were not located, not just the import");
+    check(man.find("layer_weights_note") != std::string::npos,
+          "no-layer-weights: and says why in the same JSON");
     // The ordinary pack must NOT be flagged, or the guard would refuse every pack that serves today.
     const packfix::Fp32Pack good = packfix::write_fp32_pack(root + "/good");
     const pi::Report g = pi::import_pack(good.dir, out + "-good", pi::Options{});
     check(g.layer_weights_located && (g.attn_projections > 0 || g.mlp_projections > 0),
           "no-layer-weights: a pack that does carry layers is not flagged (" + std::to_string(g.attn_projections) +
               " attention projections)");
+    const std::string goodman = pi::plan(good.dir).manifest();
+    check(goodman.find("\"layer_weights_located\": true") != std::string::npos,
+          "no-layer-weights: and `info` still reports a pack whose layers it measured as located");
     fs::remove_all(dir);
     fs::remove_all(out);
     fs::remove_all(out + "-good");

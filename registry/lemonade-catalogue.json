@@ -2810,7 +2810,7 @@
   },
   "Whisper-Base": {
    "arch": "",
-   "detail": "recipe whispercpp does not serve a GGUF",
+   "detail": "recipe whispercpp serves Whisper's ONNX encoder/decoder pair, not a GGUF (some repos ship only the encoder's VitisAI cache, *.rai, which this engine does not execute) -- point tools/whisper_transcribe at the same model's encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small",
    "file": "",
    "file_type": null,
    "recipe": "whispercpp",
@@ -2818,7 +2818,7 @@
   },
   "Whisper-Large-v3": {
    "arch": "",
-   "detail": "recipe whispercpp does not serve a GGUF",
+   "detail": "recipe whispercpp serves Whisper's ONNX encoder/decoder pair, not a GGUF (some repos ship only the encoder's VitisAI cache, *.rai, which this engine does not execute) -- point tools/whisper_transcribe at the same model's encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small",
    "file": "",
    "file_type": null,
    "recipe": "whispercpp",
@@ -2826,7 +2826,7 @@
   },
   "Whisper-Large-v3-Turbo": {
    "arch": "",
-   "detail": "recipe whispercpp does not serve a GGUF",
+   "detail": "recipe whispercpp serves Whisper's ONNX encoder/decoder pair, not a GGUF (some repos ship only the encoder's VitisAI cache, *.rai, which this engine does not execute) -- point tools/whisper_transcribe at the same model's encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small",
    "file": "",
    "file_type": null,
    "recipe": "whispercpp",
@@ -2834,7 +2834,7 @@
   },
   "Whisper-Medium": {
    "arch": "",
-   "detail": "recipe whispercpp does not serve a GGUF",
+   "detail": "recipe whispercpp serves Whisper's ONNX encoder/decoder pair, not a GGUF (some repos ship only the encoder's VitisAI cache, *.rai, which this engine does not execute) -- point tools/whisper_transcribe at the same model's encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small",
    "file": "",
    "file_type": null,
    "recipe": "whispercpp",
@@ -2842,7 +2842,7 @@
   },
   "Whisper-Small": {
    "arch": "",
-   "detail": "recipe whispercpp does not serve a GGUF",
+   "detail": "recipe whispercpp serves Whisper's ONNX encoder/decoder pair, not a GGUF (some repos ship only the encoder's VitisAI cache, *.rai, which this engine does not execute) -- point tools/whisper_transcribe at the same model's encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small",
    "file": "",
    "file_type": null,
    "recipe": "whispercpp",
@@ -2850,7 +2850,7 @@
   },
   "Whisper-Tiny": {
    "arch": "",
-   "detail": "recipe whispercpp does not serve a GGUF",
+   "detail": "recipe whispercpp serves Whisper's ONNX encoder/decoder pair, not a GGUF (some repos ship only the encoder's VitisAI cache, *.rai, which this engine does not execute) -- point tools/whisper_transcribe at the same model's encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small",
    "file": "",
    "file_type": null,
    "recipe": "whispercpp",

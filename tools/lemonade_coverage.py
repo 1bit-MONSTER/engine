@@ -117,6 +117,12 @@ NON_TEXT_NOTES = {
     # magic HGN1, version 2: a container of its own with its own runtime; the pack repo holds no .gguf at all
     "halogen": "serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base "
                "model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF",
+    # engine#3864: whispercpp serves an ONNX encoder/decoder pair, not a GGUF, and some repos ship the encoder's
+    # VitisAI cache instead (`ggml-*-encoder-vitisai.rai`), which the engine refuses by name (npu/audio_pack.cpp).
+    # The way out is the pair, so the row says so rather than leaving an operator to discover it.
+    "whispercpp": "serves Whisper's ONNX encoder/decoder pair, not a GGUF (some repos ship only the encoder's "
+                  "VitisAI cache, *.rai, which this engine does not execute) -- point tools/whisper_transcribe at "
+                  "the same model's encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small",
 }
 
 STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
@@ -1137,6 +1143,13 @@ def self_test():
         e = resolve_entry("Kokoro-82M", {"recipe": "kokoro"}, None)
         eq(e["status"], "non-text", "an unlisted recipe stays non-text")
         eq(e["detail"], "recipe kokoro does not serve a GGUF", "an unlisted recipe keeps the plain sentence")
+        # engine#3864: a whispercpp row has to name the pair, and the .rai that some repos ship instead
+        e = resolve_entry("Whisper-Large-v3", {"recipe": "whispercpp"}, None)
+        eq(e["status"], "non-text", "whispercpp stays non-text")
+        if "encoder_model.onnx" not in e["detail"] or ".rai" not in e["detail"]:
+            raise AssertionError(f"the whispercpp note must name the pair and the vendor blob: {e['detail']}")
+        if "whisper_transcribe" not in e["detail"]:
+            raise AssertionError(f"the whispercpp note must name the tool that runs the pair: {e['detail']}")
 
     def arm_supported_rows_are_resolvable():
         # the committed snapshot is what the report claims: a row cannot stand as `supported` through a recipe the

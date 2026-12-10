@@ -4461,6 +4461,11 @@ Build one with `tools/make-audio-pack.sh` rather than copying the graphs by hand
 tools/make-audio-pack.sh --out my-pack encoder_model.onnx decoder_model.onnx [sidecar...]
 ```
 
+A repository that publishes only `ggml-*-encoder-vitisai.rai` is not a pack (engine#3864): that file is a
+VitisAI blob this engine does not execute; discovery names it and the pair to fetch instead (#4134). The
+Lemonade `whispercpp` rows say the same in `registry/lemonade-catalogue.json`, so a catalogue report does not
+leave an operator to discover it from a refusal.
+
 The script folds the decoder's initializer-fed `Transpose` before writing it: the lm head is tied to
 `token_embedding.weight` (51865x768), and the export reaches the head through `Transpose(val) -> MatMul`, so a
 159 MB weight is transposed on **every** window — `[audio-node] 785 Transpose 768x51865` beside

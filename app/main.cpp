@@ -46,13 +46,20 @@ int onebit_ort_run_main(int argc, char** argv);
 #include "image_pack.h"   // 1bit image-info: what an image pack carries and what to fetch (engine#3864)
 #include "image_gen.h"    // 1bit image: one image from readable diffusers weights, in-process (engine#3864)
 #include "image_serve.h"  // 1bit serve -m <image dir>: /v1/images/generations in-process (engine#3864)
-#include "llama_inproc.h"  // 1bit llama-serve: the OpenAI surface from in-process llama.cpp (engine#3848)
-#include "llama_probe.h"  // 1bit llama-probe: the linked llama.cpp fork (engine#3848)
+
 #include "q4nx_cache.h"
 #include "genai.h"        // 1bit onnx-info: an ORT GenAI package's repack plan (engine#3859)
 #include "repack.h"       // 1bit onnx2gguf: that plan, decoded into a GGUF (engine#3859)
 #include "pack_import.h"  // 1bit npu-pack: an OGA NPU pack -> a Q4NX model directory
 #include "vision_pack.h"  // 1bit npu-pack vision: a pack's vision component (engine#1788)
+#endif
+// These two do not need the NPU host: what gates them is the option that compiles their .cpp files
+// (CMakeLists.txt's ONEBIT_LLAMA_INPROC), and the subcommands below are gated on the same macro. Including
+// them under ONEBIT_NPU_HOST meant `-DONEBIT_NPU_HOST=OFF -DONEBIT_LLAMA_INPROC=ON` called
+// onebit_llama_probe_main() with no declaration at all (review, 12-10).
+#ifdef ONEBIT_LLAMA_INPROC
+#include "llama_inproc.h"  // 1bit llama-serve: the OpenAI surface from in-process llama.cpp (engine#3848)
+#include "llama_probe.h"  // 1bit llama-probe: the linked llama.cpp fork (engine#3848)
 #endif
 #ifdef ONEBIT_NPU
 #include "forward_serve.h"

@@ -30,7 +30,12 @@ that command, reads the number, and decides, so a PR body can quote a command in
 
 The reference is the same checkpoint written by a path that is not ours (the pinned fork's
 convert_hf_to_gguf.py at BF16), because two files from this converter agreeing with each other would
-prove nothing about accuracy. `--dtype f32` on our side and `--dtype bf16` on the reference is not
+prove nothing about accuracy.
+
+Two limits of the binary are refused up front rather than explained afterwards: it compares only the
+second half of each chunk and prints no statistics below 100 compared tokens (so `--context 64
+--chunks 1` scores 31 and cannot answer), and a reused `--logits-base` must match the corpus, context
+and chunk count it was built from, which `<base>.meta` records. `--dtype f32` on our side and `--dtype bf16` on the reference is not
 needed: bf16 against bf16 is the question the issue asks, and the bar is about tokens, not bits.
 
 Usage:
@@ -39,6 +44,8 @@ Usage:
 """
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import shlex
@@ -53,8 +60,31 @@ BAR = 99.5
 # uncertainty on every other summary line.
 SAME_TOP = re.compile(r"^Same top p:\s*([0-9.]+)\s*±\s*([0-9.]+)\s*%", re.M)
 MEAN_KLD = re.compile(r"^Mean KLD\s*:\s*([0-9.]+)\s*±\s*([0-9.]+)", re.M)
-# One row per chunk, so a good mean cannot hide one bad chunk: `  0  -  511  ...`.
-CHUNK_ROW = re.compile(r"^\s*[0-9]+\s+-\s+[0-9]+\s+.*?([0-9]+\.[0-9]+)\s*%\s*$", re.M)
+# One row per chunk, so a good mean cannot hide one bad chunk. llama.cpp's own row is
+# `   1      26.7141 ±    6.0536      -0.00000 ±       -nan      -0.00000 ±    0.00000     0.000 ±  0.000 %    100.000 ±  0.000 %`
+# -- five columns, only the last ends the line with a percentage (perplexity.cpp:1837).
+CHUNK_ROW = re.compile(r"^\s*[0-9]+\s+[0-9.]+.*?([0-9.]+)\s*±\s*[0-9.]+\s*%\s*$", re.M)
+
+# perplexity.cpp:1739 sizes its comparison at `n_ctx - 1 - n_ctx/2` per chunk (the second half: the
+# first half of a chunk is the context the second half is scored against) and :1889 refuses to print
+# any statistics below 100 compared tokens. Both numbers are its arithmetic, not a policy of ours.
+MIN_SCORED = 100
+
+
+def scored_tokens(context, chunks):
+    """How many tokens llama-perplexity actually compares at this context and chunk count."""
+    return max(context - 1 - context // 2, 0) * max(chunks, 0)
+
+
+def length_refusal(context, chunks):
+    """The message when the run could not print statistics, or "" when it will."""
+    n = scored_tokens(context, chunks)
+    if n >= MIN_SCORED:
+        return ""
+    return (f"--context {context} over {chunks} chunk(s) compares {n} token(s), and llama-perplexity prints no "
+            f"statistics below {MIN_SCORED} (perplexity.cpp:1889 compares only the second half of each chunk, "
+            f"so one chunk scores n_ctx-1-n_ctx/2). Raise --context (one 512-token chunk scores 255) or "
+            f"--chunks.")
 
 
 def parse_output(text):
@@ -74,7 +104,7 @@ def parse_output(text):
     rows = CHUNK_ROW.findall(text)
     if rows:
         out["chunks"] = len(rows)
-        out["worst_chunk"] = min(float(r) for r in rows)
+        out["worst_chunk"] = min(float(r) for r in rows)  # per-chunk Same top p, so the mean cannot hide one
     return out
 
 
@@ -102,6 +132,45 @@ def decide(measured, bar=BAR, tokens=None):
         if tolerates == 0:
             line += " -- every token must agree at this length: raise --chunks"
     return ok, line + ")"
+
+
+def corpus_fingerprint(path):
+    """(sha256, bytes) of the scored text: the base logits are only comparable to the same tokens."""
+    h = hashlib.sha256()
+    total = 0
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+            total += len(block)
+    return h.hexdigest(), total
+
+
+def write_base_meta(logits, corpus, context, chunks):
+    """Record what a kept --logits-base was made from, beside it, so a later run can check instead of trust."""
+    sha, n = corpus_fingerprint(corpus)
+    with open(logits + ".meta", "w") as fh:
+        json.dump({"corpus_sha256": sha, "corpus_bytes": n, "context": context, "chunks": chunks}, fh)
+
+
+def base_mismatch(logits, corpus, context, chunks):
+    """"" when the kept base was made from this corpus/context/chunks, else the reason it cannot be reused."""
+    meta_path = logits + ".meta"
+    if not os.path.exists(meta_path):
+        return (f"{logits} has no {os.path.basename(meta_path)}, so there is no record of what it scored; "
+                f"delete it to rebuild, or point --logits-base elsewhere")
+    try:
+        with open(meta_path) as fh:
+            meta = json.load(fh)
+    except (OSError, ValueError) as err:
+        return f"{meta_path} is not readable JSON ({err}); delete it to rebuild"
+    sha, n = corpus_fingerprint(corpus)
+    if meta.get("corpus_sha256") != sha or meta.get("corpus_bytes") != n:
+        return (f"{logits} was built from a different corpus ({meta.get('corpus_bytes')} B) than "
+                f"{corpus} ({n} B); a comparison against the wrong tokens means nothing -- delete it to rebuild")
+    if meta.get("context") != context or meta.get("chunks") != chunks:
+        return (f"{logits} was built at --context {meta.get('context')} --chunks {meta.get('chunks')}, and this "
+                f"run is {context}/{chunks}; both passes must score the same tokens -- delete it to rebuild")
+    return ""
 
 
 def find_perplexity(explicit):
@@ -139,6 +208,10 @@ def run(args):
         if not os.path.exists(path):
             print(f"top1_agree: no {what} at {path}", file=sys.stderr)
             return 2
+    refusal = length_refusal(args.context, args.chunks)
+    if refusal:
+        print(f"top1_agree: {refusal}", file=sys.stderr)
+        return 2
 
     # The base logits are tens of MB per chunk (one row per token), so they live beside the corpus and
     # go away with the run unless --logits-base names a file to keep.
@@ -149,12 +222,20 @@ def run(args):
         logits = keep or os.path.join(scratch, "base.logits")
     else:
         logits = keep
+        # A base built from another corpus, context or chunk count compares different tokens and its
+        # percentages mean nothing, so a reused --logits-base is checked rather than trusted.
+        why = base_mismatch(logits, args.corpus, args.context, args.chunks)
+        if why:
+            print(f"top1_agree: {why}", file=sys.stderr)
+            return 2
     try:
         if not os.path.exists(logits):
             cmd = reference_command(perplexity, args.reference, args.corpus, args.context,
                                     args.threads, args.chunks, logits)
             print("+ " + " ".join(shlex.quote(c) for c in cmd), file=sys.stderr)
             ref = subprocess.run(cmd, capture_output=True, text=True)
+            if ref.returncode == 0 and os.path.exists(logits):
+                write_base_meta(logits, args.corpus, args.context, args.chunks)
             if ref.returncode != 0 or not os.path.exists(logits):
                 print(f"top1_agree: the reference pass failed (rc {ref.returncode}); tail:", file=sys.stderr)
                 print("\n".join((ref.stdout + ref.stderr).strip().splitlines()[-8:]), file=sys.stderr)
@@ -175,9 +256,9 @@ def run(args):
     finally:
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
-    # perplexity scores context_length - 1 predictions per chunk; an upper bound is the honest label
-    # because the last chunk of a short corpus is partial.
-    ok, line = decide(measured, args.bar, tokens=args.chunks * (args.context - 1))
+    # `scored_tokens` is perplexity.cpp:1739's own count, so the tolerance the verdict quotes is the
+    # number of tokens that were actually compared -- not chunks x (n_ctx-1), which is twice that.
+    ok, line = decide(measured, args.bar, tokens=scored_tokens(args.context, args.chunks))
     print(line)
     return 0 if ok else 1
 
@@ -195,8 +276,12 @@ def self_test():
         failures += 1
         print(f"FAIL {what}{': ' + detail if detail else ''}")
 
+    # The rows below are llama.cpp's own shape (perplexity.cpp:1837), copied from a real run: the
+    # earlier fixture invented a `0 - 511` token-range row, so a regex that never matched the real table
+    # passed its own test and the worst-chunk figure the docs promise was never printed (review, 06:05Z).
     summary = """\
-    0  -  511  chunk     1  PPL(Q) 8.123456 ± 0.001234  PPL(base) 8.111111  Δ 0.15 %  KLD 0.000123  Δp RMS 0.512 %  same top p 99.870 %
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              RMS   Same top p
+   1      26.7141 ±    6.0536      -0.00000 ±       -nan      -0.00000 ±    0.00000     0.000 ±  0.000 %     99.870 ±  0.021 %
 Mean PPL(Q)                   :   8.123456 ± 0.001234
 Mean PPL(base)                :   8.111111 ± 0.001111
 Mean KLD                      :   0.000123 ± 0.000004
@@ -223,12 +308,26 @@ Same top p: 99.870 ±  0.021 %
     check("tokens," not in decide(m)[1], "no token count, no token claim")
 
     # two chunks, one weak: the mean can look fine while a chunk is not
-    two = summary.replace("    0  -  511", "    0  -  255").replace(
-        "same top p 99.870 %",
-        "same top p 99.990 %\n  256  -  511  chunk     1  PPL(Q) 8.1  PPL(base) 8.1  Δ 0.1 %  KLD 0.0  Δp RMS 0.5 %  same top p 99.750 %")
+    two = summary.replace(
+        "     99.870 ±  0.021 %\n",
+        "     99.990 ±  0.021 %\n"
+        "   2      27.1000 ±    6.1000       0.00041 ±    0.00041      -0.00000 ±    0.00000     0.000 ±  0.000 %      99.750 ±  0.030 %\n")
     m2 = parse_output(two)
     check(m2["chunks"] == 2 and m2["worst_chunk"] == 99.750, "the worst chunk is the minimum, not the first",
           repr(m2.get("worst_chunk")))
+
+    # review 06:05Z item 2: perplexity.cpp:1889 prints no statistics below 100 compared tokens, and
+    # :1739 compares only the second half of each chunk, so the count is n_ctx-1-n_ctx/2 per chunk.
+    check(scored_tokens(512, 1) == 255 and scored_tokens(512, 4) == 1020 and scored_tokens(64, 2) == 62,
+          "the compared-token count is perplexity's own arithmetic", repr(scored_tokens(512, 4)))
+    check(scored_tokens(2, 1) == 0, "a 2-token context compares nothing")
+    check(length_refusal(512, 1) == "", "a 512-token chunk will print statistics")
+    ref64 = length_refusal(64, 1)
+    check("compares 31 token(s)" in ref64 and "below 100" in ref64,
+          "a context too short to print statistics is refused up front", ref64)
+    check(length_refusal(64, 4) == "", "more chunks reach 100 without a longer context")
+    check(length_refusal(100, 1) != "" and length_refusal(101, 1) != "",
+          "one chunk under 201 tokens never prints statistics, however round the number")
 
     try:
         parse_output("llama_model_load: error loading model\n")
@@ -268,6 +367,20 @@ Same top p: 99.870 ±  0.021 %
               "both passes ran: the reference first, then the comparison", err.getvalue())
         leftovers = [n for n in os.listdir(tmp) if n != "llama-perplexity" and n.endswith(".logits")]
         check(not leftovers, "the base logits do not survive the run", repr(leftovers))
+
+        # review 06:05Z item 3: a kept base is only comparable to the corpus, context and chunk count it
+        # was built from, so reusing one is checked instead of trusted.
+        kept = os.path.join(tmp, "kept.logits")
+        write_base_meta(kept, corpus, 512, 2)
+        check(base_mismatch(kept, corpus, 512, 2) == "", "a base built from these settings is reusable")
+        other = os.path.join(tmp, "other.txt")
+        open(other, "w").write("different text")
+        check("different corpus" in base_mismatch(kept, other, 512, 2),
+              "a base built from another corpus is refused", base_mismatch(kept, other, 512, 2))
+        check("this run is 512/4" in base_mismatch(kept, corpus, 512, 4),
+              "a base built at another chunk count is refused", base_mismatch(kept, corpus, 512, 4))
+        check("no record of what it scored" in base_mismatch(kept + "x", corpus, 512, 2),
+              "a base with no record of what it scored is refused", base_mismatch(kept + "x", corpus, 512, 2))
 
         with open(fake, "w") as f:
             f.write("#!/bin/sh\ncase \"$*\" in *--save-all-logits*) prev=\"\"; for a in \"$@\"; do "

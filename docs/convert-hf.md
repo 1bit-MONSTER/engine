@@ -54,11 +54,25 @@ tool (`third_party/llama.cpp`'s `convert_hf_to_gguf.py`, or someone else's GGUF 
 checkpoint); two files from this converter agreeing with each other would prove nothing about
 accuracy.
 
-`--perplexity` points at the binary when it is not in `build/bin` or on `PATH`. `--chunks` sets how
-much text is scored, and the verdict states what that length can actually resolve: `1022 tokens, one
-token is 0.098 %, so the bar tolerates 5 disagreements`. At a small `--chunks` the tolerance reaches
-zero and the line says so — *every token must agree at this length* — because 100.000 % over a few
-hundred tokens is not evidence of a 99.5 % bar, it is evidence of no disagreement yet. When more than
-one chunk is scored the tool also reports the worst chunk, so a good mean cannot hide one bad chunk. The base logits are one row per scored token
-(155 MB for two 512-token chunks of a 151k vocabulary), so they are written beside the corpus and
-removed with the run unless `--logits-base` names a file to keep and reuse.
+`--perplexity` points at the binary when it is not in `build/bin` or on `PATH`. `--context` is the
+tokens per chunk and `--chunks` how many, and the verdict states what that length can actually
+resolve: `worst of 4 chunks 100.000 %; 1020 tokens, one token is 0.098 %, so the bar tolerates 5
+disagreements`. At a small `--chunks` the tolerance reaches zero and the line says so — *every token
+must agree at this length* — because 100.000 % over a few hundred tokens is not evidence of a 99.5 %
+bar, it is evidence of no disagreement yet. The token count is `--chunks x (--context - 1 -
+--context/2)`, not `--chunks x (--context - 1)`: llama.cpp compares only the second half of each
+chunk (`third_party/llama.cpp/tools/perplexity/perplexity.cpp:1739`), so one 512-token chunk scores
+255 tokens, not 511.
+
+That comparison is also why a run can print no verdict at all: below 100 compared tokens
+`perplexity.cpp:1889` returns before the statistics block, so `--context 64 --chunks 1` (31 tokens)
+would have nothing to report. The tool refuses such a run up front and says how many tokens it would
+score, instead of blaming the binary afterwards.
+
+When more than one chunk is scored the tool reports the worst chunk beside the mean, so a good mean
+cannot hide one bad chunk. The base logits are one row per scored token (155 MB for two 512-token
+chunks of a 151k vocabulary), so they are written beside the corpus and removed with the run unless
+`--logits-base` names a file to keep and reuse. A kept base is only comparable to the tokens it was
+built from, so the tool records the corpus hash, its size, the context and the chunk count in
+`<base>.meta` and refuses a base whose record does not match — a comparison against other tokens
+would still print a percentage, and it would mean nothing.

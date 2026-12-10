@@ -31,14 +31,15 @@ Every field comes from the registry, and nothing is derived that the registry do
   accept  the registry's own `licence.flag` sentence (`weights licence gemma is not in PERMISSIVE`) when the terms
           need accepting before a fetch, or `-` when they do not. The reason is the registry's sentence verbatim, so
           the screen and the refusal cannot say two different things (engine#3868 acceptance 5).
-
 `--check` regenerates in memory and compares with the committed file, so the snapshot cannot drift from the registry
 that a release was cut from. `--selftest` covers the formatting rules without touching the repository.
 
 The same registry also produces `models.json`, shipped at `/usr/share/1bit/models.json` (engine#3868 part 2): for
 each entry above, every file `1bit-model-get` may download and the sha256 it must have, so a download is verified
-BEFORE it is renamed into place, plus the entry's `licence` (`label`, `link`, and `accept_reason` - the same registry
-sentence the TSV's last column carries, because the tool refuses a fetch on it and must not re-derive it). It says what
+BEFORE it is renamed into place, plus the entry's `licence` (`label`, `link`, `accept_reason` - the same registry
+sentence the TSV's last column carries, because the tool refuses a fetch on it and must not re-derive it - and `key`,
+the name the engine records an acceptance under, `loom::licence_key` character for character, so a stick and a box
+read one store). It says what
 the registry says and nothing else: a lock name the registry records
 no repo for (`@mxfp8/…`, `@vision/…`) travels with `repo: null`, and the stick resolves it from the card's own
 model.json `origins` block - never from a guess here. Sizes are the lock's; the two `card_json` files carry none.
@@ -92,12 +93,30 @@ def accept_reason(e):
     return flag.strip() if isinstance(flag, str) and flag.strip() else None
 
 
+def licence_key(e):
+    """The key an acceptance is recorded under, exactly as the engine builds it (`loom::licence_key`,
+    app/loom_community.h): the weights licence name; `unstated:<repo>` when the publisher states none; `other:<repo>`
+    for "other"/"unknown" (compared case-insensitively, the name kept as written); None when the terms need no
+    accepting. A stick and a box write and read one store, so the two must not disagree about the vocabulary."""
+    lic = e.get("licence") or {}
+    if not lic.get("flag"):
+        return None
+    weights = lic.get("weights") or ""
+    repo = (e.get("checkpoint") or {}).get("repo") or ""
+    if not weights:
+        return "unstated:" + repo
+    if weights.lower() in ("other", "unknown"):
+        return "other:" + repo
+    return weights
+
+
 def licence_doc(e):
-    """One entry's licence as the manifest carries it: what it says, where its terms are, and the registry's reason
-    when those terms need accepting first. Nothing is derived: a licence with no link has none."""
+    """One entry's licence as the manifest carries it: what it says, where its terms are, the registry's reason when
+    those terms need accepting first, and the key that acceptance is recorded under. Nothing is derived: a licence
+    with no link has none."""
     lic = e.get("licence") or {}
     return {"label": licence_text(lic), "link": lic.get("link") or None,
-            "accept_reason": accept_reason(e)}
+            "accept_reason": accept_reason(e), "key": licence_key(e)}
 
 
 def rows(doc):
@@ -232,7 +251,19 @@ def selftest():
        models_doc({"entries": [{"id": "o/l", "licence": {"card": "mit", "weights": "gemma",
                                                           "link": "https://x/g", "flag": "weights licence gemma"}}]})
        ["models"]["o/l"]["licence"],
-       {"label": "card mit / weights gemma", "link": "https://x/g", "accept_reason": "weights licence gemma"})
+       {"label": "card mit / weights gemma", "link": "https://x/g", "accept_reason": "weights licence gemma",
+        "key": "gemma"})
+    # the key is the engine's (app/loom_community.h `licence_key`), character for character: one store, two tools
+    ok("a stated licence is keyed by its own name", licence_key({"licence": {"flag": "f", "weights": "gemma"}}), "gemma")
+    ok("a licence the publisher does not state is keyed by the checkpoint repo",
+       licence_key({"licence": {"flag": "f"}, "checkpoint": {"repo": "uns/a"}}), "unstated:uns/a")
+    ok("'other' is keyed by the repo, and matched case-insensitively while the name is kept as written",
+       (licence_key({"licence": {"flag": "f", "weights": "Other"}, "checkpoint": {"repo": "uns/a"}}),
+        licence_key({"licence": {"flag": "f", "weights": "unknown"}, "checkpoint": {"repo": "uns/b"}})),
+       ("other:uns/a", "other:uns/b"))
+    ok("a case variant of a real name is not 'other'",
+       licence_key({"licence": {"flag": "f", "weights": "Gemma"}}), "Gemma")
+    ok("no flag means no key: nothing to accept", licence_key({"licence": {"weights": "gemma"}}), None)
     ok("a licence with no link is null, not a guess",
        models_doc({"entries": [{"id": "o/l", "licence": {"card": "mit"}}]})["models"]["o/l"]["licence"]["link"],
        None)

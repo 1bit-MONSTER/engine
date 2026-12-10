@@ -57,7 +57,8 @@ Env:   ONEBIT_MODELS_JSON   default /usr/share/1bit/models.json
        ONEBIT_MODELS_DIR    default /data/models   (the data partition; the USB stick's own copy)
        ONEBIT_MODEL_BASE    default https://huggingface.co   (a fixture server for the VM row)
        ONEBIT_MODEL_TOKEN   optional Hugging Face token, for a gated repository
-       ONEBIT_LICENCE_STORE default /data/1bit/accepted-licences.json on a stick (see below)
+       ONEBIT_LICENCE_STORE default /data/1bit/accepted-licences.json on a stick (see below; a bare file name is
+                            taken relative to the working directory)
 Exit: 0 every file verified and installed, 2 a transfer failed (a .part is left to resume), 3 a file did not verify
       (nothing was installed for it), 4 usage, an unsigned/unverifiable manifest, or a bad path,
       5 a model is not in this release's manifest (and is not a repository id either),
@@ -76,10 +77,14 @@ GGUF needs `--file <path>`, because choosing between quants is not this tool's c
 A licence the registry does not put in PERMISSIVE needs accepting before a fetch (engine#3868 acceptance 5): the
 manifest carries the registry's own reason sentence per model, and a fetch is refused with that sentence, the terms and
 the licence link until `--accept-licence` records the acceptance. The record is the engine's own store - the same file
-name and schema `1bit models accept-licence` writes (`{"accepted": {"<id>": {"at", "shown"}}}`) - so a stick and a
-box that both refuse a licence agree about which ones a person accepted. On a stick it defaults to
-`/data/1bit/accepted-licences.json`, because that is the partition a reboot does not wipe: an acceptance kept on the
-read-only rootfs would be forgotten by the first power cut.
+name, schema and KEY `1bit models accept-licence` writes (`{"accepted": {"<licence key>": {"at", "shown"}}}`) - so a
+stick and a box agree about which licences a person accepted. The key is the licence, not the model: accepting `gemma`
+once covers every card under it, which is what the box says when it accepts. `shown` records what was on screen at the
+time and is NOT revalidated - a registry sentence that changes later does not revoke an acceptance, because the engine
+does not revoke one either; what a person agreed to is the licence, and the sentence is how it was put to them. On a
+stick it defaults to `/data/1bit/accepted-licences.json`, because that is the partition a reboot does not wipe: an
+acceptance kept on the read-only rootfs would be forgotten by the first power cut, and the write is synced before the
+rename for the same reason.
 """
 import json
 import os
@@ -234,7 +239,7 @@ def licence_store():
 
 
 def read_licences():
-    """The store as a dict of accepted ids. An absent or unreadable store accepts nothing: a licence nobody can point
+    """The store as a dict of accepted keys. An absent or unreadable store accepts nothing: a licence nobody can point
     at is not one this machine accepted."""
     try:
         with open(licence_store()) as fh:
@@ -245,26 +250,43 @@ def read_licences():
     return accepted if isinstance(accepted, dict) else {}
 
 
-def licence_accepted(ident):
-    return ident in read_licences()
+def licence_key(lic, ident):
+    """The key an acceptance is recorded under: the manifest's `licence.key`, which is the engine's `loom::licence_key`
+    for this entry (the weights licence name, `unstated:<repo>` or `other:<repo>`), so `1bit models accept-licence` on a
+    box and this tool on a stick read and write ONE vocabulary. A manifest cut before that key existed carries none, and
+    then the model id is the key - the shape this tool wrote until the review of engine#3868 pointed out the two could
+    never agree."""
+    return lic.get("key") or ident
 
 
-def accept_licence(ident, licence):
-    """Record the acceptance the way the engine does (`{"accepted": {"<id>": {"at", "shown"}}}`), atomically: a
-    half-written store is an acceptance this machine forgot, so it is written beside and renamed over."""
+def licence_accepted(lic, ident):
+    """True when this machine accepted this licence. The licence key is the record's vocabulary; the model id is still
+    honoured, so a store written by an earlier build keeps working."""
+    store = read_licences()
+    return licence_key(lic, ident) in store or ident in store
+
+
+def accept_licence(key, licence):
+    """Record the acceptance the way the engine does (`{"accepted": {"<licence key>": {"at", "shown"}}}`), atomically:
+    a half-written store is an acceptance this machine forgot, so it is written beside, synced, and renamed over - and
+    without the sync the rename can land with the contents still in the page cache, which is the very thing /data is
+    chosen to survive."""
     path = licence_store()
     if not path:
         say("REFUSED there is nowhere to record an acceptance (set ONEBIT_LICENCE_STORE or HOME)")
         return False
     doc = {"accepted": dict(read_licences())}
-    doc["accepted"][ident] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                              "shown": licence.get("label") or licence.get("accept_reason") or ""}
+    doc["accepted"][key] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "shown": licence.get("label") or licence.get("accept_reason") or ""}
     tmp = path + ".part"
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        # a bare file name (ONEBIT_LICENCE_STORE=store.json) has no directory to make, and dirname("") is not "."
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(tmp, "w") as fh:
             json.dump(doc, fh, indent=1, sort_keys=True)
             fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, path)
     except OSError as e:
         if os.path.exists(tmp):
@@ -277,16 +299,19 @@ def accept_licence(ident, licence):
 def licence_gate(ident, meta):
     """True when this machine may fetch `meta`. The reason a licence needs accepting is the registry's own sentence out
     of the manifest, never a verdict of this tool's, and an unaccepted one refuses the fetch instead of asking: nothing
-    on an appliance may accept terms on a person's behalf."""
+    on an appliance may accept terms on a person's behalf. The acceptance is keyed by the licence, not the model, so it
+    covers every card under it - the same rule the box applies."""
     lic = meta.get("licence") or {}
     why = lic.get("accept_reason")
-    if not why or licence_accepted(ident):
+    if not why or licence_accepted(lic, ident):
         return True
+    key = licence_key(lic, ident)
     say(f"REFUSED {ident}: {why}, and this machine has no acceptance for it")
     if lic.get("label"):
         say(f"   terms:   {lic['label']}")
     say(f"   where:   {lic.get('link') or 'the registry records no licence link for it'}")
-    say(f"   accept:  {os.path.basename(sys.argv[0])} --accept-licence {ident}   (recorded in {licence_store()})")
+    say(f"   accept:  {os.path.basename(sys.argv[0])} --accept-licence {ident}   (records licence \"{key}\" in "
+        f"{licence_store()}, the key `1bit models accept-licence` writes)")
     say("   nothing was fetched")
     return False
 
@@ -752,8 +777,9 @@ def main(argv):
         if not lic.get("accept_reason"):
             say(f"{ident}: no acceptance needed ({lic.get('label') or 'the registry states no licence'})")
             continue
-        if accept_licence(ident, lic):
-            say(f"accepted {ident}: {lic['accept_reason']} - recorded in {licence_store()}")
+        if accept_licence(licence_key(lic, ident), lic):
+            say(f"accepted {ident}: {lic['accept_reason']} - recorded licence \"{licence_key(lic, ident)}\" in "
+                f"{licence_store()}")
         else:
             rc = rc or 4
     for want in argv:

@@ -21,14 +21,32 @@ namespace onebit::moe {
 // decision under 5 % wrong in at least one trace (engine#4000, 2026-12-10).
 constexpr double kProbeResolution = 0.05;
 
-// What the probe's two replays decide (engine#4000): the budget cut a placement's steps short,
-// so there is no measurement and the static plan stays; the inverted placement beat the static
-// plan by more than kProbeResolution; or it did not.
+// What the probe's replays decide (engine#4000): the budget cut a placement's steps short, so
+// there is no measurement and the static plan stays; the inverted placement beat the static plan
+// by more than kProbeResolution; or it did not.
 enum class ProbeVerdict { kNotMeasured, kAdoptAlt, kKeepStatic };
 
-// The rule run_moe_cache applies to the probe's two runs. `given` is the caller's plan, `alt`
-// the inverted placement. Exposed so a test can pin the three decisions without a wall clock.
-ProbeVerdict probe_verdict(int given_tokens, double given_tok_s, int alt_tokens, double alt_tok_s, int probe_tokens);
+// One placement's measurement across the probe's replays: the decode steps timed and their
+// summed seconds. A paired probe adds the replays of both orders, so the rate is over the totals
+// and one cold pass is never charged to a placement alone.
+struct ProbeRun {
+    int tokens = 0;
+    double seconds = 0;
+    double tok_s() const { return seconds > 0 ? tokens / seconds : 0.0; }
+    ProbeRun& operator+=(const ProbeRun& o) {
+        tokens += o.tokens;
+        seconds += o.seconds;
+        return *this;
+    }
+};
+
+// The rule run_moe_cache applies to the probe's replays. `given` is the caller's plan and `alt`
+// the inverted placement, each totalled over the runs that measured it; `probe_tokens` is the
+// decode steps one full run needs, so a total short of it was cut off by the budget. `paired` is
+// false when only one of the two orders finished: that comparison still carries the replay-order
+// bias, in the direction of adoption, so no margin from it is trusted. Exposed so a test can pin
+// the decisions without a wall clock.
+ProbeVerdict probe_verdict(const ProbeRun& given, const ProbeRun& alt, int probe_tokens, bool paired);
 
 // `1bit moe-cache`: replays an expert trace through ExpertCache against the model file.
 int run_moe_cache(int argc, char** argv);

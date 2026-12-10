@@ -191,16 +191,18 @@ void usage() {
         "                      steps over the trace's own prompt, the plan against the same slot\n"
         "                      budget partitioned per layer, and the winner runs (engine#4000)\n"
         "  --probe-tokens N    decode steps the probe times per placement (default 16)\n"
-        "  --probe-budget MS   wall-clock cap on one placement's timed steps (default 400); a\n"
-        "                      placement that cannot finish its steps inside it is not a\n"
-        "                      measurement, so the static plan runs\n");
+        "  --probe-budget MS   wall-clock cap on one placement's timed steps, both orders\n"
+        "                      together (default 400); a placement that cannot finish its steps\n"
+        "                      inside it is not a measurement, and a budget too small for the\n"
+        "                      second order leaves the probe unpaired, so the static plan runs\n");
 }
 
 }  // namespace
 
-ProbeVerdict probe_verdict(int given_tokens, double given_tok_s, int alt_tokens, double alt_tok_s, int probe_tokens) {
-    if (given_tokens < probe_tokens || alt_tokens < probe_tokens) return ProbeVerdict::kNotMeasured;
-    if (given_tok_s > 0 && alt_tok_s > given_tok_s * (1.0 + kProbeResolution)) return ProbeVerdict::kAdoptAlt;
+ProbeVerdict probe_verdict(const ProbeRun& given, const ProbeRun& alt, int probe_tokens, bool paired) {
+    if (given.tokens < probe_tokens || alt.tokens < probe_tokens) return ProbeVerdict::kNotMeasured;
+    if (!paired) return ProbeVerdict::kKeepStatic;  // one order only: the second replay's warm cache is in it
+    if (given.tok_s() > 0 && alt.tok_s() > given.tok_s() * (1.0 + kProbeResolution)) return ProbeVerdict::kAdoptAlt;
     return ProbeVerdict::kKeepStatic;
 }
 
@@ -281,30 +283,69 @@ int run_moe_cache(int argc, char** argv) {
     // budget residenced the other way, both timed on the trace's own prompt and a few decode
     // steps. The configured plan is the default and the fallback; the other placement only runs
     // if it wins by more than a probe this short can resolve.
+    //
+    // Replay order decides as much as placement does. Every replay pulls the trace's expert bytes
+    // from the model file, so a replay that runs second finds the drive's cache holding what the
+    // first one just read and looks faster by that cold-read cost -- on a real model a bias worth
+    // part of the 5 % margin, always in the direction of adoption, the risky direction. So the
+    // probe pays one untimed warm-up replay of the same window before any measurement, and then
+    // measures each placement in both orders (plan then inverse, inverse then plan), totalling
+    // the steps and seconds: every measured run starts from the same one-replay-old cache, and
+    // the two orders average whatever drift is left. The pair is the unit, so a --probe-budget
+    // too small for the second order cannot leave one placement measured twice and the other
+    // once: the probe reports the run as unpaired and keeps the static plan, because the one
+    // order it has is exactly the biased one.
     Plan other = plan;
     other.opt.per_layer = !plan.opt.per_layer;
-    const Run given = replay(index, tokens, plan, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);
-    const Run alt = replay(index, tokens, other, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);
     const char* given_name = plan.opt.per_layer ? "per layer" : "shared";
     const char* alt_name = other.opt.per_layer ? "per layer" : "shared";
+
+    replay(index, tokens, plan, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);  // untimed warm-up
+    const Run given_1 = replay(index, tokens, plan, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);
+    const Run alt_1 = replay(index, tokens, other, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);
     std::printf("placement probe: %s %.2f tok/s (%d slots), %s %.2f tok/s (%d slots); %d and %d of %d decode "
                 "steps timed, %.2f s and %.2f s (budget %.0f ms each)\n",
-                given_name, given.tok_s, given.slots, alt_name, alt.tok_s, alt.slots, given.tokens, alt.tokens,
-                probe_tokens, given.seconds, alt.seconds, probe_budget_ms);
+                given_name, given_1.tok_s, given_1.slots, alt_name, alt_1.tok_s, alt_1.slots, given_1.tokens,
+                alt_1.tokens, probe_tokens, given_1.seconds, alt_1.seconds, probe_budget_ms);
 
-    const ProbeVerdict verdict = probe_verdict(given.tokens, given.tok_s, alt.tokens, alt.tok_s, probe_tokens);
+    ProbeRun given{given_1.tokens, given_1.seconds}, alt{alt_1.tokens, alt_1.seconds};
+    Run alt_2, given_2;  // the inverse order; counted only if both of its runs finished
+    bool paired = false;
+    if (given.tokens >= probe_tokens && alt.tokens >= probe_tokens) {  // the first order was a measurement
+        // What the second order has left of each placement's cap; 0.001 rather than 0, which means "no deadline".
+        const auto left = [&](double spent) { return probe_budget_ms > 0 ? std::max(probe_budget_ms - 1000.0 * spent, 0.001) : 0.0; };
+        const double alt_left = left(alt.seconds);
+        const double given_left = left(given.seconds);
+        alt_2 = replay(index, tokens, other, compute_ms, attn_frac, warm, probe_tokens, alt_left);
+        given_2 = replay(index, tokens, plan, compute_ms, attn_frac, warm, probe_tokens, given_left);
+        paired = alt_2.tokens >= probe_tokens && given_2.tokens >= probe_tokens;
+        if (paired) {
+            alt += ProbeRun{alt_2.tokens, alt_2.seconds};
+            given += ProbeRun{given_2.tokens, given_2.seconds};
+        }
+    }
+
+    const ProbeVerdict verdict = probe_verdict(given, alt, probe_tokens, paired);
     Plan chosen = plan;
+    if (paired) {
+        std::printf("placement probe: both orders, %d steps: %s %.2f tok/s over %.2f s, %s %.2f tok/s over %.2f s\n",
+                    given.tokens, given_name, given.tok_s(), given.seconds, alt_name, alt.tok_s(), alt.seconds);
+    }
     if (verdict == ProbeVerdict::kNotMeasured) {
         std::printf("placement probe: %d and %d of %d steps inside the budget: not a measurement, keeping the static plan, %s\n",
                     given.tokens, alt.tokens, probe_tokens, given_name);
+    } else if (!paired) {
+        std::printf("placement probe: the second order got %d and %d of %d steps inside its budget: unpaired, keeping the static plan, %s\n",
+                    alt_2.tokens, given_2.tokens, probe_tokens, given_name);
     } else if (verdict == ProbeVerdict::kAdoptAlt) {
         chosen = other;
         std::printf("placement probe: %s beats %s by %.1f %%, over the %.0f %% a probe this short resolves: running %s\n",
-                    alt_name, given_name, 100.0 * (alt.tok_s / given.tok_s - 1.0), 100.0 * kProbeResolution, alt_name);
+                    alt_name, given_name, 100.0 * (alt.tok_s() / given.tok_s() - 1.0), 100.0 * kProbeResolution,
+                    alt_name);
     } else {
         std::printf("placement probe: %s does not beat %s by %.0f %% (%.1f %%): keeping the static plan, %s\n",
                     alt_name, given_name, 100.0 * kProbeResolution,
-                    given.tok_s > 0 ? 100.0 * (alt.tok_s / given.tok_s - 1.0) : 0.0, given_name);
+                    given.tok_s() > 0 ? 100.0 * (alt.tok_s() / given.tok_s() - 1.0) : 0.0, given_name);
     }
 
     const Run r = replay(index, tokens, chosen, compute_ms, attn_frac, warm, max_tokens, 0);

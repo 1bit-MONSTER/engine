@@ -3097,6 +3097,14 @@ add_executable(spec_greedy_test tests/spec_greedy_test.cpp)
 target_include_directories(spec_greedy_test PRIVATE npu/forward/include)
 add_test(NAME spec_greedy COMMAND spec_greedy_test)
 add_dependencies(onebit spec_greedy_test)
+# Choosing the draft width per cycle from the acceptance table the round loop already keeps
+# (npu/forward/include/spec_width.h, engine#4036). Header-only and pure: counts and a cost curve in, a width out, so
+# every arm in the test is a hand-computed number and no device is involved. The wiring into npu/mtp/draft.h needs the
+# per-package cost curve measured on a device (the issue's second half) and is not in this change.
+add_executable(spec_width_test tests/spec_width_test.cpp)
+target_include_directories(spec_width_test PRIVATE npu/forward/include)
+add_test(NAME spec_width COMMAND spec_width_test)
+add_dependencies(onebit spec_width_test)
 add_executable(dflash_accept_test tests/dflash_accept_test.cpp)
 target_include_directories(dflash_accept_test PRIVATE npu/forward/include)
 add_test(NAME dflash_accept COMMAND dflash_accept_test)

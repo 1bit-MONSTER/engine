@@ -361,8 +361,8 @@ int main(int argc, char** argv) {
                                 "  bit-exact) -- refusing by name the packings it cannot express.\n"
                                 "  --quant auto writes the exact dtype when the output directory has room for it and\n"
                                 "  q8_0 when it does not (counted at the size --dtype will write, so f32 needs twice\n"
-                                "  the checkpoint). Either way the file is written under <out>.tmp.<pid>, synced and\n"
-                                "  renamed at the end, so an interrupted conversion leaves nothing a loader would\n"
+                                "  the checkpoint). Either way the file is written under <out>.tmp.<pid>, fsynced\n"
+                                "  (POSIX) and renamed at the end, so an interrupted conversion leaves nothing a loader would\n"
                                 "  read, and a conversion the directory cannot hold is refused before it starts\n"
                                 "  (the checkpoint stays on disk too, so the pair costs two of them).\n"
                                 "  architectures with a tensor-name map in this build: %s\n",

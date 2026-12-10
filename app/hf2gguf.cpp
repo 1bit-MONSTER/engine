@@ -644,6 +644,24 @@ uint64_t space_available(const std::string& out) {
     return static_cast<uint64_t>(si.available);
 }
 
+// engine#3857: <out>.tmp.<pid> files are unambiguously this tool's, and nothing sweeps them, so the refusal can
+// at least say how much they hold. Sizes only: deleting a live conversion's temp file would break the rename.
+uint64_t stale_temp_bytes(const std::string& out) {
+    const fs::path target(out);
+    const fs::path dir = target.parent_path().empty() ? fs::path(".") : target.parent_path();
+    const std::string prefix = target.filename().string() + ".tmp.";
+    std::error_code ec;
+    uint64_t total = 0;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.compare(0, prefix.size(), prefix) != 0) continue;
+        const std::uintmax_t bytes = it->file_size(ec);
+        if (ec) continue;
+        total += bytes;
+    }
+    return total;
+}
+
 // engine#3857: a second conversion to the same --out must not write the first one's temp file, so the name
 // carries the process id.
 long current_pid() {
@@ -658,6 +676,8 @@ long current_pid() {
 // the rename can reach the disk before the data and the reader then finds a short file under the final name.
 void sync_file(const std::string& path) {
 #if defined(_WIN32)
+    // No FlushFileBuffers yet: the Windows build does not promise a durable rename (--help says "synced" only
+    // for the platforms that sync).
     (void)path;
 #else
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -700,15 +720,23 @@ std::vector<std::string> safetensors_files(const fs::path& dir) {
 // engine#3857: a conversion keeps the checkpoint and writes a second copy, so it can fill a disk and leave a
 // truncated GGUF that still parses. Both numbers are computed before any file is created, and the refusal
 // names them; pure arithmetic so the two call sites (auto, preflight) and the test agree.
-std::string space_refusal(uint64_t need, uint64_t have, const std::string& quant) {
+std::string space_refusal(uint64_t need, uint64_t have, const std::string& quant, uint64_t stale_bytes) {
     if (need <= have) return "";
     // Advice that names the plan the operator is already on would be telling them to do what they just did
-    // (auto picks q8_0 and the preflight still refuses): the q8_0 branch points at the smaller plans instead.
+    // (auto picks q8_0 and the preflight still refuses), and q8_0 is larger than the packed plans, so pointing
+    // a q4_1 operator at it would point the wrong way.
     const std::string advice =
         quant == "q8_0" ? "this is already the q8_0 plan: q4_1 or mxfp4 write about half of it"
-                        : "an exact copy is one checkpoint, --quant q8_0 about half of one";
-    return "it writes " + std::to_string(need) + " bytes and the directory has " + std::to_string(have) +
-           " free (" + advice + ")";
+        : (quant == "q4_1" || quant == "mxfp4") ? "this is already the smallest plan this build writes"
+                                                : "an exact copy is one checkpoint, --quant q8_0 about half of one";
+    std::string why = "it writes " + std::to_string(need) + " bytes and the directory has " + std::to_string(have) +
+                      " free (" + advice + ")";
+    // The temp name carries the pid, so an interrupted conversion is never reused and nothing sweeps it: say so,
+    // because on the disk this guard exists for those leftovers are the difference between refusing and fitting.
+    if (stale_bytes != 0)
+        why += ". " + std::to_string(stale_bytes) + " bytes sit in " + "*.tmp.* files from interrupted conversions "
+               "beside it; removing them frees that much";
+    return why;
 }
 
 std::string quant_auto(uint64_t exact_bytes, uint64_t available) {
@@ -1326,7 +1354,8 @@ Result convert(const Options& opts) {
     // engine#3857: refuse before creating anything when the directory cannot hold the result. 96 bytes is the
     // per-tensor table entry (name, dims, type, offset) and 64 KiB covers magic, counts and slack.
     const uint64_t header_bytes = kvs.str().size() + planned.size() * 96 + 65536;
-    if (const std::string why = space_refusal(cursor + header_bytes, space_available(opts.out), quant);
+    if (const std::string why =
+            space_refusal(cursor + header_bytes, space_available(opts.out), quant, stale_temp_bytes(opts.out));
         !why.empty())
         throw std::runtime_error("cannot write " + opts.out + ": " + why);
 

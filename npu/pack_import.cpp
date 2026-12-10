@@ -3972,10 +3972,17 @@ std::vector<std::string> Plan::refused() const {
     // seen, rather than something being rejected -- so both `info` and `import` reported success: 195 tensors and 0
     // refusals, a container carrying one tensor, exit 0 (measured on the 1.5-era `*-onnx-ryzen-strix` layout, 631
     // `MatMulNBits` strings in a graph whose weights live in `model.data`). The graph is what separates that from a
-    // genuine embedding-only component pack, which declares no layers at all. `graph_external > 0` is what says a graph
-    // is a `com.amd:SSMLP` node: a raw-.fconst pack (the block-32 fixtures) has no graph at all, and a graph that fuses
-    // its MLP into SSMLP is the one genre whose projections this reader cannot reach.
-    if (dims.layers > 0 && graph_matmuls == 0 && graph_real_weights == 0 && graph_ssmlp > 0) {
+    // genuine embedding-only component pack, which declares no layers at all: an `SSMLP` node fuses the MLP of a graph
+    // whose projections this reader cannot reach.
+    //
+    // engine#4176: the first version of this guard forgot the OTHER route to a layer weight. A shipping 1.9 pack has a
+    // graph (with SSMLP in it) AND a Token `.fconst` that carries the weights, so "nothing in the graph" was true of it
+    // and the guard refused a genre that imports fine: `SmolLM2-135M-Instruct_rai_1.9.0_npu` imported 273 tensors before
+    // #4132 and exited 3 after, `Llama-3.2-1B_rai_1.9.0_npu` likewise. The refusal is about a pack with no reachable
+    // layer weight BY ANY ROUTE, so it now asks what `graph_weights` below already asks -- does the pack ship a Token
+    // `.fconst`? A pack without one (the 1.5-era VitisAI genre) is still refused, unchanged.
+    if (dims.layers > 0 && graph_matmuls == 0 && graph_real_weights == 0 && graph_ssmlp > 0 &&
+        find_token_fconst(dir).empty()) {
         out.push_back(
             "the pack declares " + std::to_string(dims.layers) +
             " layers but no layer weight is reachable in its graph (engine#3862, #4130): the 1.5-era layout keeps one "

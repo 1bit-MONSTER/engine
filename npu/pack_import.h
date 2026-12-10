@@ -302,6 +302,11 @@ struct Plan {
     // the node's own initializer, reports a weightless graph for the 1.9 external-data packs (engine#1503).
     int64_t graph_ryzenai_matmuls = 0;
     int64_t graph_packed_siblings = 0;
+    // engine#3862: the graph spells a 1.5-era pack's weights `...MatMulNBits_packed`, one per projection. Every one of
+    // them has to be claimed by a node; a blob no node names is a projection the import would silently leave out of the
+    // container, so plan() counts them and import_external refuses on a non-zero count.
+    int64_t graph_packed_unclaimed = 0;
+    std::string graph_packed_unclaimed_example;
     int64_t graph_weightless_matmuls = 0;   // dropped: placeholder + packed sibling both byte-less (engine#1671)
     // Of those, the ones outside the decode `If` branch: what plan() refuses on. The total above stays for `info`.
     int64_t graph_weightless_matmuls_decode = 0;
@@ -680,6 +685,10 @@ struct Report {
     // the bf16 floor described here before was the GGUF path's, not the import's.
     double q4nx_rel = 0, q4nx_max_abs = 0, zero_exact_pct = 0;
     long long codes_exact = 0, codes_total = 0;
+    // engine#3862: the 32-column groups whose fp32 scale/zero the container holds exactly, and the total. The
+    // external genre printed "exact for 0.00%" without ever counting: `zero_exact_pct` was only set on the
+    // .fconst path, so a measured-looking 0 stood for a number nobody took.
+    long long zero_exact_groups = 0, zero_total_groups = 0;
 
     // The .fconst layer-block geometry, measured from the RMSNorm epsilon anchors rather than assumed
     // (engine#734): the constants measured on one pack are functions of hidden size and of each

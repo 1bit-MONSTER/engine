@@ -695,6 +695,149 @@ void test_external_container_names() {
           "container names: a QKV split with no geometry is refused by name");
 }
 
+// engine#3862: the 1.5-era `*-onnx-ryzen-strix` packs keep their weights in two places nothing in the graph names the
+// obvious way. A MatMulNBits node carries EMPTY weight/scales/zeros inputs and the packed blob as its SIXTH input, and
+// the whole MLP is behind an `SSMLP` node that names its three blobs among its own inputs. Reading only `ins[1]` wrote
+// the embedding and none of the weights; reading MatMulNBits only wrote the attention projections and no MLP, with
+// exit 0 and no refusal. These arms pin both halves and the orphan count that now refuses a partial container.
+void test_external_1p5_genre(const std::string& root) {
+    const fs::path dir = fs::path(root) / "external-1p5";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const int64_t H = 256, F = 1024, NH = 4, NKV = 2, HD = 64, V = 64, L = 1;
+    const auto stride = [](int64_t K) { return (K / 128 + 1) * 68; };
+    put_file((dir / "config.json").string(),
+             R"({"architectures":["LlamaForCausalLM"],"model_type":"llama","hidden_size":256,)"
+             R"("intermediate_size":1024,"num_hidden_layers":1,"num_attention_heads":4,"num_key_value_heads":2,)"
+             R"("head_dim":64,"vocab_size":64,"rope_theta":10000.0,"tie_word_embeddings":false})");
+    put_file((dir / "genai_config.json").string(),
+             R"({"model":{"type":"llama","decoder":{"filename":"model.onnx","hidden_size":256,)"
+             R"("num_hidden_layers":1,"num_attention_heads":4,"num_key_value_heads":2,"head_size":64,)"
+             R"("intermediate_size":1024}}})");
+    const std::string blob = "/model/layers.0/attn/qkv_proj/MatMulNBits_packed";
+    const std::string oblob = "/model/layers.0/attn/o_proj/MatMulNBits_packed";
+    const std::string gblob = "/model/layers.0/mlp/gate_proj/MatMulNBits_packed";
+    const std::string ublob = "/model/layers.0/mlp/up_proj/MatMulNBits_packed";
+    const std::string dblob = "/model/layers.0/mlp/down_proj/MatMulNBits_packed";
+    // One external file named model.data (the 1.5-era name): embed + two norms + the five packed blobs.
+    const int64_t embed = V * H * 4, norms = 2 * H * 4;
+    const int64_t qkv = stride(H) * int64_t(NH * HD + 2 * NKV * HD), o = stride(H) * H;
+    const int64_t gate = stride(H) * F, down = stride(F) * H;
+    int64_t off = embed + norms;
+    // The MatMulNBits spelling: weight, scales and zeros are EMPTY and the blob is input 6. The SSMLP node names its
+    // three blobs among 21 inputs, at the positions the real packs use (8, 13, 18).
+    const auto write = [&](bool name_the_mlp) {
+        off = embed + norms;
+        std::vector<std::string> inits{pb::tensor("model.embed_tokens.weight", {V, H}, "model.data", 0, uint64_t(embed), 1)};
+        inits.push_back(pb::tensor("model.layers.0.input_layernorm.weight", {H}, "model.data", uint64_t(embed),
+                                   uint64_t(H * 4), 1));
+        inits.push_back(pb::tensor("model.layers.0.post_attention_layernorm.weight", {H}, "model.data",
+                                   uint64_t(embed + H * 4), uint64_t(H * 4), 1));
+        for (const auto& [name, len] : {std::pair<std::string, int64_t>{blob, qkv}, {oblob, o}, {gblob, gate},
+                                        {ublob, gate}, {dblob, down}}) {
+            inits.push_back(pb::tensor(name, {len}, "model.data", uint64_t(off), uint64_t(len), 2));
+            off += len;
+        }
+        std::vector<std::string> nodes{pb::matmulnbits("qkv", {"x", "", "", "", "", blob}, H, NH * HD + 2 * NKV * HD, 4, 128),
+                                       pb::matmulnbits("o", {"y", "", "", "", "", oblob}, H, H, 4, 128)};
+        std::string n;
+        pb::str(n, 1, "act");
+        pb::str(n, 1, "resid");
+        pb::str(n, 1, "post_norm");
+        pb::str(n, 1, "next_norm");
+        for (int i = 0; i < 4; ++i) pb::str(n, 1, "");
+        pb::str(n, 1, name_the_mlp ? gblob : "");
+        for (int i = 0; i < 4; ++i) pb::str(n, 1, "");
+        pb::str(n, 1, name_the_mlp ? ublob : "");
+        for (int i = 0; i < 4; ++i) pb::str(n, 1, "");
+        pb::str(n, 1, name_the_mlp ? dblob : "");
+        pb::str(n, 4, "SSMLP");
+        for (const auto& [k, v] : {std::pair<std::string, int64_t>{"gate_K", H}, {"gate_N", F}, {"gate_bits", 4},
+                                   {"gate_block_size", 128}, {"up_K", H}, {"up_N", F}, {"up_bits", 4},
+                                   {"up_block_size", 128}, {"down_K", F}, {"down_N", H}, {"down_bits", 4},
+                                   {"down_block_size", 128}}) {
+            std::string at;
+            pb::str(at, 1, k);
+            pb::ints(at, 3, v);
+            pb::tag(n, 5, 2);
+            pb::varint(n, at.size());
+            n += at;
+        }
+        nodes.push_back(n);
+        put_file((dir / "model.onnx").string(), pb::model(inits, nodes));
+        put_file((dir / "model.data").string(), std::string(size_t(off), '\x22'));
+    };
+
+    write(true);
+    {
+        // End to end: the valid pack imports, and every per-layer role lands in the container. This is the arm that
+        // fails when a projection is silently left out -- the MLP was, before the SSMLP blobs were read.
+        const std::string out = (fs::path(root) / "external-1p5-out").string();
+        fs::remove_all(out);
+        const std::vector<std::string> args{"import", dir.string(), "-o", out};
+        std::vector<char*> av;
+        for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
+        check(pi::run(int(av.size()), av.data()) == 0, "1.5-era: the valid pack imports");
+        const pi::Q4nxContainer c = pi::read_q4nx_container(out + "/model.q4nx");
+        std::map<std::string, int> roles;
+        for (const auto& t : c.tensors) {
+            if (t.name.rfind("model.layers.", 0) != 0) continue;
+            // `model.layers.0.self_attn.q_proj.weight` -> `q_proj`: the role is the component before `.weight`.
+            const std::string stem = t.name.substr(0, t.name.size() - std::string(".weight").size());
+            roles[stem.substr(stem.rfind('.') + 1)]++;
+        }
+        for (const char* r : {"q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"})
+            check(roles[r] == L, std::string("1.5-era: the container carries ") + r + " for every layer (" +
+                                      std::to_string(roles[r]) + ")");
+        check(roles["input_layernorm"] == L && roles["post_attention_layernorm"] == L,
+              "1.5-era: and both norms per layer");
+        fs::remove_all(out);
+
+        const json m = json::parse(pi::plan(dir.string()).manifest());
+        const json& g = m["graph_weights"];
+        check(g["matmulnbits_ops"] == 5,
+              "1.5-era: 2 MatMulNBits + the SSMLP node's 3 blobs all enter the matmul list (" +
+                  std::to_string(g["matmulnbits_ops"].get<int64_t>()) + ")");
+        check(g["packed_weight_siblings"] == 5,
+              "1.5-era: all five packed blobs are claimed by a node, none read as a weightless node");
+        check(g["packed_unclaimed"] == 0, "1.5-era: no packed blob is left unclaimed");
+        check(g["external_row_stride"]["matched"] == 5 && g["external_row_stride"]["of"] == 5,
+              "1.5-era: the five blobs fit length == N x (K/128+1) x 68 exactly");
+    }
+    // The failure this arm exists for: an SSMLP that does NOT name its blobs (the code before this change) leaves three
+    // per-layer weights in the file and out of the container. The count must be visible, so import refuses instead of
+    // writing a model whose MLP is missing.
+    write(false);
+    {
+        const json m = json::parse(pi::plan(dir.string()).manifest());
+        const json& g = m["graph_weights"];
+        check(g["packed_unclaimed"] == 3,
+              "1.5-era: three unclaimed packed blobs are counted (" +
+                  std::to_string(g["packed_unclaimed"].get<int64_t>()) + "), not silently dropped");
+        check(g["packed_unclaimed_example"].get<std::string>().find("mlp/") != std::string::npos,
+              "1.5-era: and the example names an MLP blob (" + g["packed_unclaimed_example"].get<std::string>() + ")");
+        // And the importer refuses rather than writing those 3 projections short.
+        bool refused = false;
+        std::string what;
+        try {
+            const std::vector<std::string> args{"import", dir.string(), "-o", (fs::path(root) / "external-1p5-bad").string()};
+            std::vector<char*> av;
+            for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
+            (void)pi::run(int(av.size()), av.data());
+        } catch (const std::exception& e) {
+            refused = true;
+            what = e.what();
+        }
+        check(refused && what.find("named by no node") != std::string::npos,
+              "1.5-era: importing it is refused by name rather than written short (" + what + ")");
+        check(refused && what.find("MatMulNBits_packed") != std::string::npos,
+              "1.5-era: and the refusal names the first blob the graph never claims");
+    }
+    std::printf("1.5-era packed-input genre: 13 arms (5 blobs claimed through the sixth input and SSMLP, 7 roles + 2 "
+                "norms per layer in the container, 3 unclaimed counted and refused)\n");
+    fs::remove_all(dir);
+}
+
 void test_external_packed_genre(const std::string& root) {
     const fs::path dir = fs::path(root) / "external-packed";
     fs::remove_all(dir);
@@ -7773,6 +7916,7 @@ int main(int argc, char** argv) {
     test_external_to_container();
     test_external_roles();
     test_external_container_names();
+    test_external_1p5_genre(golden_dir.empty() ? "." : golden_dir);
     test_external_packed_genre(golden_dir.empty() ? "." : golden_dir);
     test_external_import_success(golden_dir.empty() ? "." : golden_dir);
         test_write_canonical_copy();

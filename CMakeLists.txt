@@ -2672,6 +2672,13 @@ add_executable(npu_q4nx_test tests/npu_q4nx_test.cpp)
 target_include_directories(npu_q4nx_test PRIVATE app)
 target_link_libraries(npu_q4nx_test PRIVATE onebit_npu)
 add_test(NAME npu_q4nx COMMAND npu_q4nx_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx)
+# engine#3848 item 3: the Q8 encoder that turns GGUF f32 weights into (codes, scale). The golden is the tree's own
+# converter's output (tools/q4nx_pack.py), so this row is what lets a C++ repack be byte-compared against the Python
+# one instead of "looks right". No NPU library, like npu_pack_test above.
+add_executable(q4nx_encode_test tests/q4nx_encode_test.cpp npu/q4nx_encode.cpp)
+target_include_directories(q4nx_encode_test PRIVATE app npu)
+target_link_libraries(q4nx_encode_test PRIVATE onebit_npu)
+add_test(NAME q4nx_encode COMMAND q4nx_encode_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_encode)
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)

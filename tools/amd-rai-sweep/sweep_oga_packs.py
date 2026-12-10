@@ -100,43 +100,111 @@ def kernel_shapes(path):
     return shapes
 
 
-def pack_shape(config):
-    """(hidden, intermediate, heads, kv_heads) from a pack's `config.json`, or None if any of the four is absent.
+def _hf_fetch(repo, name, rev=""):
+    from huggingface_hub import hf_hub_download
+    return hf_hub_download(repo, name, revision=rev or "main")
+
+
+def _hf_siblings(api, repo):
+    return api.model_info(repo, files_metadata=True)
+
+
+def _hf_repos(api, pattern):
+    return sorted(m.id for m in api.list_models(search=pattern.split("*")[-1], author=pattern.split("/")[0],
+                                                limit=5000) if _matches(m.id, pattern))
+
+
+def _dims_from(cfg):
+    """The four numbers a kernel-set name carries, from one pack config; any of them may be absent.
 
     A VLM bundle keeps the text tower one level down (`text_config`), and `num_attention_heads` is sometimes left out
-    in favour of `head_dim` plus `hidden_size`. Anything else -- a missing key, a MoE config whose `intermediate_size`
-    is not the dense one -- is `None` on purpose: an unread geometry must not be reported as servable.
+    in favour of `head_dim` plus `hidden_size`. A gated MLP names its width `intermediate_size` in every pack measured
+    so far; `ffn_hidden_size` is the same quantity under the Megatron spelling that some phi exports use.
     """
-    if not isinstance(config, dict):
-        return None
-    cfg = config.get("text_config") or config
-    try:
-        hidden = int(cfg["hidden_size"])
-        # A gated MLP names its width `intermediate_size` in every pack measured so far; `ffn_hidden_size` is the
-        # same quantity under the Megatron spelling that some phi exports use.
-        inter = int(cfg.get("intermediate_size") or cfg["ffn_hidden_size"])
-        if cfg.get("num_attention_heads"):
-            heads = int(cfg["num_attention_heads"])
-        else:
-            heads = hidden // int(cfg["head_dim"])
-        kv = int(cfg.get("num_key_value_heads") or heads)
-    except (KeyError, TypeError, ValueError, ZeroDivisionError):
-        return None
-    if min(hidden, inter, heads, kv) <= 0:
-        return None
-    return (hidden, inter, heads, kv)
+    got = {"hidden": cfg.get("hidden_size"),
+           "intermediate": cfg.get("intermediate_size") or cfg.get("ffn_hidden_size"),
+           "heads": cfg.get("num_attention_heads"),
+           "kv_heads": cfg.get("num_key_value_heads")}
+    if not got["heads"] and got["hidden"] and cfg.get("head_dim"):
+        try:
+            got["heads"] = int(got["hidden"]) // int(cfg["head_dim"])
+        except (TypeError, ValueError, ZeroDivisionError):
+            got["heads"] = None
+    if not got["kv_heads"]:
+        got["kv_heads"] = got["heads"]
+    out = {}
+    for key, value in got.items():
+        try:
+            out[key] = int(value) if int(value) > 0 else None
+        except (TypeError, ValueError):
+            out[key] = None
+    return out
+
+def pack_geometry(api, repo, rev="", fetch=None):
+    """The pack's own declarations of its geometry, read from 1-2 KiB files -- never the weights.
+
+    `config.json` is the Hugging Face one; a 1.7.1 pack's is **2 bytes** (`{}`) and its geometry is in
+    `genai_config.json` one level down (`model.decoder.{hidden_size, num_attention_heads, num_key_value_heads}`),
+    which does not state `intermediate_size` at all. Both are fetched, in that order, and every dimension is
+    reported as known or absent instead of guessed.
+    """
+    fetch = fetch or _hf_fetch
+    geom = {"hidden": None, "intermediate": None, "heads": None, "kv_heads": None, "source": ""}
+    for name, pick in (("config.json", None), ("genai_config.json", "decoder")):
+        try:
+            path = fetch(repo, name, rev)
+        except Exception:
+            continue  # 401 on a gated repo, 404 on a pack that does not carry the file
+        try:
+            with open(path, "rb") as f:
+                doc = json.loads(f.read())
+        except (ValueError, OSError):
+            continue
+        cfg = doc
+        if pick:
+            cfg = ((doc.get("model") or {}).get(pick) or {})
+        elif isinstance(doc.get("text_config"), dict):
+            cfg = doc["text_config"]
+        if not isinstance(cfg, dict) or not cfg:
+            continue
+        got = _dims_from(cfg)
+        for key, value in got.items():
+            if geom[key] is None and value is not None:
+                geom[key] = value
+        if geom["source"] == "":
+            geom["source"] = name
+        if all(geom[k] is not None for k in ("hidden", "intermediate", "heads", "kv_heads")):
+            break
+    return geom
+
+
+def kernel_match(geom, shapes):
+    """`yes`, `no` or `unknown` for one geometry against the box's sets, plus the reason when it is not a `yes`.
+
+    A set needs all four numbers, so a pack whose `intermediate_size` is nowhere declared is `unknown` **only if**
+    its hidden/heads/kv already name a set: if they name none, no set can ever match and the answer is a sound `no`
+    (that is the 1.7.1 fleet: `genai_config.json` states the other three and never the MLP width).
+    """
+    known = {k: geom.get(k) for k in ("hidden", "intermediate", "heads", "kv_heads")}
+    if any(known[k] is None for k in ("hidden", "heads", "kv_heads")):
+        why = "the pack declares no " + ", ".join(k for k in ("hidden", "heads", "kv_heads") if known[k] is None)
+        if not geom.get("source"):
+            why = "no config.json or genai_config.json readable (gated repo?)"
+        return "unknown", why
+    triple = (known["hidden"], known["heads"], known["kv_heads"])
+    prefixes = {(s[0], s[2], s[3]) for s in shapes}
+    if triple not in prefixes:
+        return "no", f"no set has hidden {triple[0]}, heads {triple[1]}, kv {triple[2]}"
+    if known["intermediate"] is None:
+        return "unknown", (f"hidden/heads/kv name a set, but the pack declares no intermediate_size "
+                           f"({geom.get('source')} does not carry it)")
+    if (known["hidden"], known["intermediate"], known["heads"], known["kv_heads"]) in shapes:
+        return "yes", ""
+    return "no", "hidden/heads/kv name a set, but the intermediate width does not"
 
 
 def shape_text(shape):
     return "x".join(str(d) for d in shape) if shape else ""
-
-
-def pack_config(api, repo, rev=""):
-    """The pack's `config.json` only (about 1 KiB): geometry decides serve-ability, and it is not worth a download."""
-    from huggingface_hub import hf_hub_download
-    path = hf_hub_download(repo, "config.json", revision=rev or "main")
-    with open(path, "rb") as f:
-        return json.loads(f.read())
 
 
 def order_by_kernel(rows):
@@ -265,17 +333,18 @@ def main(argv):
         for repo in repos:
             row = classify(api, repo)
             if shapes is not None:
-                # Only `config.json` is fetched: the rest of a pack is 1-7 GiB and answers nothing about serve-ability.
+                # 1-2 KiB of declarations, never weights: the geometry decides what is even worth downloading.
                 try:
-                    shape = pack_shape(pack_config(api, repo, row.get("rev", "")))
+                    geom = pack_geometry(api, repo, row.get("rev", ""))
                 except Exception as exc:  # a gated repo, a config-less pack: a row, not a crash
-                    row["note"] = f"config.json not read: {type(exc).__name__}: {str(exc).splitlines()[0][:120]}"
-                    shape = None
-                if shape is not None:
-                    row["shape"] = shape_text(shape)
-                    row["kernel"] = "yes" if shape in shapes else "no"
-                else:
-                    row["kernel"] = "unknown"
+                    row["note"] = f"geometry not read: {type(exc).__name__}: {str(exc).splitlines()[0][:120]}"
+                    geom = {}
+                row["shape"] = shape_text(tuple(geom[k] for k in ("hidden", "intermediate", "heads", "kv_heads"))
+                                          if all(geom.get(k) for k in ("hidden", "intermediate", "heads", "kv_heads"))
+                                          else None)
+                row["kernel"], why = kernel_match(geom, shapes)
+                if why and not row.get("note"):
+                    row["note"] = why
             rows.append(row)
     for repo in a.run:
         print(f"run {repo}", file=sys.stderr)
@@ -325,19 +394,65 @@ def self_test():
         else:
             check("kernel_shapes refuses a dir with no sets", False, True)
 
-    # The geometry a pack's config.json states, including the three spellings measured in the fleets.
-    check("pack_shape qwen3", pack_shape({"hidden_size": 2048, "intermediate_size": 6144,
-                                         "num_attention_heads": 16, "num_key_value_heads": 8}),
-          (2048, 6144, 16, 8))
-    check("pack_shape vlm nests the text tower",
-          pack_shape({"architectures": ["Qwen3VLForConditionalGeneration"],
-                      "text_config": {"hidden_size": 2560, "intermediate_size": 9728,
-                                      "num_attention_heads": 32, "num_key_value_heads": 8}}),
-          (2560, 9728, 32, 8))
-    check("pack_shape head_dim fallback",
-          pack_shape({"hidden_size": 3072, "ffn_hidden_size": 8192, "head_dim": 96}), (3072, 8192, 32, 32))
-    # An unread geometry must be 'unknown', never 'servable': the 1.9 Qwen3-VL bundle has no hidden_size at the top.
-    check("pack_shape refuses an unread config", pack_shape({"model_type": "qwen3_vl"}), None)
+    # The geometry a pack's config.json states, including the spellings measured in the fleets: a plain one, a VLM's
+    # nested `text_config`, and `head_dim` in place of `num_attention_heads`.
+    check("dims qwen3", _dims_from({"hidden_size": 2048, "intermediate_size": 6144,
+                                    "num_attention_heads": 16, "num_key_value_heads": 8}),
+          {"hidden": 2048, "intermediate": 6144, "heads": 16, "kv_heads": 8})
+    check("dims head_dim fallback", _dims_from({"hidden_size": 3072, "ffn_hidden_size": 8192, "head_dim": 96}),
+          {"hidden": 3072, "intermediate": 8192, "heads": 32, "kv_heads": 32})
+    check("dims of an empty config", _dims_from({}),
+          {"hidden": None, "intermediate": None, "heads": None, "kv_heads": None})
+
+    shapes = {(1024, 3072, 16, 8), (2048, 6144, 16, 8), (2560, 9728, 32, 8)}
+    full = {"hidden": 2048, "intermediate": 6144, "heads": 16, "kv_heads": 8, "source": "config.json"}
+    check("kernel_match yes", kernel_match(full, shapes)[0], "yes")
+    check("kernel_match same hidden, other width",
+          kernel_match(dict(full, intermediate=8192), shapes)[0], "no")
+    # The 1.7.1 fleet: genai_config.json states hidden/heads/kv and never the MLP width. Naming no set is a sound `no`;
+    # naming one is honestly `unknown`, because the missing number could put it inside or outside that set.
+    check("kernel_match no set by hidden/heads/kv",
+          kernel_match({"hidden": 576, "intermediate": None, "heads": 9, "kv_heads": 3,
+                        "source": "genai_config.json"}, shapes)[0], "no")
+    check("kernel_match a set but no intermediate",
+          kernel_match({"hidden": 2048, "intermediate": None, "heads": 16, "kv_heads": 8,
+                        "source": "genai_config.json"}, shapes)[0], "unknown")
+    check("kernel_match nothing readable",
+          kernel_match({"hidden": None, "intermediate": None, "heads": None, "kv_heads": None, "source": ""},
+                       shapes)[0], "unknown")
+
+    # pack_geometry: the 1.7.1 shape of the world -- config.json is 2 bytes, genai_config.json one level down.
+    with tempfile.TemporaryDirectory() as d:
+        empty = os.path.join(d, "config.json")
+        with open(empty, "w", encoding="utf-8") as f:
+            f.write("{}")
+        genai = os.path.join(d, "genai_config.json")
+        with open(genai, "w", encoding="utf-8") as f:
+            json.dump({"model": {"decoder": {"filename": "full.onnx", "head_size": 64, "hidden_size": 576,
+                                             "num_attention_heads": 9, "num_hidden_layers": 30,
+                                             "num_key_value_heads": 3}}}, f)
+        vlm = os.path.join(d, "vlm.json")
+        with open(vlm, "w", encoding="utf-8") as f:
+            json.dump({"text_config": {"hidden_size": 2560, "intermediate_size": 9728,
+                                       "num_attention_heads": 32, "num_key_value_heads": 8}}, f)
+
+        def fake(files):
+            def fetch(repo, name, rev=""):
+                if name not in files:
+                    raise FileNotFoundError(name)  # a 401 on a gated repo reads the same way here
+                return files[name]
+            return fetch
+
+        g = pack_geometry(None, "amd/x_rai_1.7.1_npu_4K", fetch=fake({"config.json": empty,
+                                                                     "genai_config.json": genai}))
+        check("pack_geometry falls back to genai_config",
+              (g["hidden"], g["intermediate"], g["heads"], g["kv_heads"], g["source"]),
+              (576, None, 9, 3, "genai_config.json"))
+        g = pack_geometry(None, "amd/x_rai_1.9.0_npu", fetch=fake({"config.json": vlm}))
+        check("pack_geometry takes a VLM's text tower",
+              (g["hidden"], g["intermediate"], g["heads"], g["kv_heads"]), (2560, 9728, 32, 8))
+        g = pack_geometry(None, "amd/gated", fetch=fake({}))
+        check("pack_geometry of a gated repo", (g["source"], g["hidden"]), ("", None))
 
     rows = [{"repo": "a", "bytes": 100, "kernel": "no"},
             {"repo": "b", "bytes": 900, "kernel": "yes"},

@@ -115,10 +115,15 @@ first and every one of them was a shape the build had no set for — 19 of its 2
 one paid for with a multi-GiB download whose importer had already succeeded.
 
 `--kernels <dir>` reads the kernel-set directory names (`<hidden>x<intermediate>x<heads>x<kv_heads>`, a `-<variant>`
-suffix is the same geometry) and each pack's `config.json` alone, fills the `shape` and `kernel` columns, and puts
-the packs whose geometry has a set first — `yes`, then `unknown` (a config it could not read, e.g. a gated repo),
-then `no`. The whole 154-pack 1.9 + 1.8 + 1.7.1 set costs one metadata request and one 1 KiB file per pack:
+suffix is the same geometry) and each pack's `config.json` — or its `genai_config.json` when `config.json` is the
+2-byte `{}` a 1.7.1 pack ships — alone, fills the `shape` and `kernel` columns, and puts the packs whose geometry has
+a set first — `yes`, then `unknown` (a config it could not read, or one that names a set but not the MLP width), then
+`no`. The whole 154-pack 1.9 + 1.8 + 1.7.1 set costs one metadata request and one or two ~1 KiB files per pack:
 measured at 13 s for the 42-pack 1.9 fleet, against ~2-5 GiB per pack for the same answer the slow way.
+
+When `genai_config.json` is all a pack has, three of the four numbers are there and `intermediate_size` is not. That is
+still enough for a sound verdict: a set needs the exact hidden/heads/kv triple, so three numbers that name no set are a
+`no` (this is every one of the 62 1.7.1 packs), and three that do name one are an honest `unknown`.
 
 **It filters, it does not promise.** A `kernel=yes` row still has to be imported before anything is claimed: the
 1.9 `Qwen3-VL-4B-Instruct` pack has a text-tower geometry this box has a set for and no `dd_metastate_*` at all

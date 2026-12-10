@@ -45,8 +45,11 @@ for halogen's `ht` is the same table EXL3's `mul1` decodes to, over all 65536 st
 
 Every bitrate this tool prints is **trellis bytes over weights** -- the format's own `K` mixed over the
 model -- and the f16 `suh`/`svh` side scales are reported beside it, not folded in, because K and "bits of file
-per weight" are different questions (the scales add roughly 0.3-0.8 bpw at these group sizes; the summary line
-prints both).
+per weight" are different questions. What the scales cost is `16*(rows + cols)/(rows*cols)` bpw for a matrix of
+those dims, so it is set by the scale group size and nothing else: **+0.031 bpw** on the model this tool was
+developed against (486,182,912 B over 126,947,164,160 weights, dominated by 640x2560 expert matrices at
+0.03125), 0.0125 on a square 2560 matrix, and up to ~0.8 only for a matrix a few hundred weights wide. The
+summary line prints both numbers, so the reader does not have to estimate the second.
 
 The PLE / hashed n-gram tables are a separate `ngram_embedding.safetensors` next to the shards
 (`doc/convert.md`, `--ngram_bits`), with their own ring codec (`exl3_lib/ngram_codec.py`: `1 + dim*K/16` int16

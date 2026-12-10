@@ -25,6 +25,11 @@ It is off by default, and CI builds without it: it needs the `libonnxruntime` de
 nothing else in the engine depends on ONNX Runtime. ONNX Runtime is not modified, and the only
 constants this repository uses are the ones its public headers declare.
 
+A third ONNX-shaped thing needs none of this: an **ORT GenAI package** (`genai_config.json`, int4
+`MatMulNBits` weights) is read by `1bit onnx-info` to plan a repack onto the GGUF route, with no ONNX
+Runtime linked and no device opened — [onnx-genai.md](onnx-genai.md). The ORT-linking path below is
+what runs a graph *on* ONNX Runtime; that one never loads it.
+
 ## The pin
 
 | what | value |

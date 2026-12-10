@@ -219,6 +219,19 @@ so it also works on its own with any OpenAI client.
 > `cpu`, and pass the pack's Engram table with `--ple`. A pack has no magic of its own and its GGUF member is an
 > ordinary GGUF, so the manifest is the only thing that names it.
 >
+> **A vendor-compiled image pack is refused by structure** (engine#3864). AMD publishes 26 Hugging Face repos
+> ending in `-amdnpu` (`amd/sd-turbo-amdnpu`, `stabilityai/sdxl-base-amdnpu`, `amd/FLUX.2-klein-4B-amdnpu`, five
+> `realesrgan-*`/`sesr-m7-*` upscalers, and so on). They are diffusers trees whose components are not graphs this
+> engine can read: `unet/` and `vae_decoder/` hold a stub `replaced.onnx` plus the weights inside `dd/` programs
+> (`dd_metastate_*.fconst` with `.ctrlpkt`/`.state`/`.super` beside them) that only AMD's own runtime executes,
+> while `text_encoder/` is an ordinary ONNX graph with its safetensors. `-medusa` packs are the same story in one
+> file (`.xar` with a `.meta`). Both are refused by name before any route decides, and the message names the
+> components it found and the way out: the upstream diffusers model the pack was converted from, on
+> `--device hrx` or `cpu`. Structure is the whole test and no file is read, so a clone whose LFS payloads were
+> never fetched is refused identically. A `*.rai` (Vitis AI's Whisper encoder cache) is **not** refused when a
+> GGUF sits beside it -- that GGUF is the route and the `.rai` is ignored; it is named only when it is the only
+> thing in the directory that could serve the model (engine#3864).
+>
 > **A DSpark draft head (`general.architecture = deepseek4-dspark`) is refused as a drafter** (engine#3850).
 > `antirez/deepseek-v4-gguf` ships `DeepSeek-V4-Flash-DSpark-support-0731.gguf` beside its DeepSeek-V4-Flash
 > trunks: 81 tensors, all `mtp.0|1|2.*`, `dspark.block_size 5`, `dspark.markov_rank 256`,

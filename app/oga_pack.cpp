@@ -25,10 +25,10 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdint>
-#include <cstdlib>   // getenv: ONEBIT_Q4NX_CACHE_MAX_GIB, the bound the rest of the cache respects
+#include <cstdint>#include <cstdlib>   // getenv: ONEBIT_Q4NX_CACHE_MAX_GIB, the bound the rest of the cache respects
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <system_error>
 #include <vector>
@@ -190,6 +190,80 @@ bool readable_sibling(const std::string& dir, std::string* out) {
     if (best.empty()) return false;
     if (out) *out = best;
     return true;
+}
+
+std::string vendor_pack_problem(const std::string& dir) {
+    std::error_code ec;
+    const fs::path root(dir);
+    if (!fs::is_directory(root, ec) || ec) return {};
+    // An OGA pack also carries dd_metastate_* programs and is imported rather than refused; the manifest is what
+    // tells the two apart (the image packs are diffusers layouts, with no genai_config.json at the root).
+    if (fs::is_regular_file(root / "genai_config.json", ec) && !ec) return {};
+
+    // Three levels below the root, which is what the two layouts need: `unet/dd/x.fconst` for the SD family and
+    // `transformer/dynamic/dd/x.fconst` for FLUX. Bounded, and no file is opened -- names and structure only.
+    std::vector<std::string> compiled;  // components (first path segment) whose weights are vendor programs
+    bool rai = false, xar = false, meta = false;
+    std::function<void(const fs::path&, int)> walk = [&](const fs::path& d, int depth) {
+        std::error_code e;
+        for (fs::directory_iterator it(d, e), end; !e && it != end; it.increment(e)) {
+            std::error_code fec;
+            const fs::path p = it->path();
+            if (it->is_directory(fec) && !fec) {
+                if (depth < 3) walk(p, depth + 1);
+                continue;
+            }
+            if (!it->is_regular_file(fec) || fec) continue;
+            const std::string ext = p.extension().string();
+            if (ext == ".fconst" || ext == ".ctrlpkt" || ext == ".super") {
+                const fs::path rel = fs::relative(p, root, fec);
+                const std::string part = rel.empty() ? std::string() : rel.begin()->string();
+                if (!part.empty() && std::find(compiled.begin(), compiled.end(), part) == compiled.end())
+                    compiled.push_back(part);
+            } else if (ext == ".rai") {
+                rai = true;
+            } else if (ext == ".xar") {
+                xar = true;
+            } else if (ext == ".meta") {
+                meta = true;
+            }
+        }
+    };
+    walk(root, 0);
+
+    std::string named;
+    for (const std::string& c : compiled) named += (named.empty() ? "" : ", ") + c + "/";
+    if (!compiled.empty())
+        return dir + " looks like an AMD -amdnpu pack: " + named +
+               " keep their weights inside the vendor's compiled dd/ programs, so only the text encoder is a "
+               "readable graph and nothing here can load the image model. Serve the upstream diffusers model the "
+               "pack was converted from, on --device hrx or cpu (engine#3864)";
+    if (xar && meta)
+        return dir + " is a vendor-compiled image pack (*.xar with its *.meta): the weights are inside the "
+               "vendor's own archive, which no route here reads. Serve the upstream diffusers model the pack was "
+               "converted from, on --device hrx or cpu (engine#3864)";
+    if (rai) {
+        // A `.rai` beside a GGUF is ignored, which is the wanted behaviour (the GGUF serves). It is named only when
+        // it is the model: nothing else in this directory could serve the Whisper encoder it holds.
+        bool other = false;
+        std::error_code e;
+        for (fs::directory_iterator it(root, e), end; !e && it != end; it.increment(e)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec) || fec) continue;
+            const std::string ext = it->path().extension().string();
+            const std::string fn = it->path().filename().string();
+            // A `.bin` is only a servable GGUF when it is whisper.cpp's own package name; a `pytorch_model.bin`
+            // beside a `.rai` is not something this engine can serve, and counting it would suppress the
+            // "nothing else here could serve this model" refusal (review, engine#3864).
+            other = other || ext == ".gguf" || fn == "model.q4nx" || (ext == ".bin" && fn.rfind("ggml-", 0) == 0);
+        }
+        if (!other)
+            return dir + " is a Vitis AI Whisper encoder cache (*.rai) and nothing else that could serve this "
+                   "model: the encoder's weights are inside the vendor's compiled blob. Serve the same Whisper as a "
+                   "GGUF, on --device hrx or cpu -- a `.rai` beside a GGUF is ignored, and that is the route "
+                   "(engine#3864)";
+    }
+    return {};
 }
 
 std::string content_hash(const std::string& dir) {

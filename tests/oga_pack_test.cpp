@@ -314,6 +314,60 @@ int main(int argc, char** argv) {
         check(q4nx_dir_bytes(sroot.string()) <= 4096, "the cache is inside its bound afterwards");
     }
 
+    // ── 7. vendor-compiled packs (engine#3864) ─────────────────────────────
+    {
+        // AMD's `-amdnpu` layout: a diffusers tree whose UNet and VAE keep their weights in the vendor's compiled
+        // `dd/` programs. Refused by structure, naming the components found -- never the model, which needs a read.
+        const std::string sd = root + "/sd-turbo-amdnpu";
+        fs::create_directories(sd + "/unet/dd");
+        fs::create_directories(sd + "/vae_decoder/dd");
+        std::ofstream(sd + "/unet/dd/dd_metastate_SD15_Unet_NhwcConv_0-conv_inConv.fconst") << "x";
+        std::ofstream(sd + "/unet/dd/dd_metastate_SD15_Unet_NhwcConv_0-conv_inConv.ctrlpkt") << "x";
+        std::ofstream(sd + "/vae_decoder/dd/dd_metastate_Sd15_Decoder_NhwcConv_0-post_quant_convConv.fconst") << "x";
+        std::ofstream(sd + "/unet/replaced.onnx") << "x";
+        const std::string sd_why = onebit::oga::vendor_pack_problem(sd);
+        check(!sd_why.empty(), "an -amdnpu pack is refused by structure");
+        check(sd_why.find("-amdnpu") != std::string::npos, "and the refusal names the family: " + sd_why);
+        check(sd_why.find("unet/") != std::string::npos && sd_why.find("vae_decoder/") != std::string::npos,
+              "and the components whose weights are compiled");
+        check(sd_why.find("dd/") != std::string::npos, "and where those weights are");
+        check(sd_why.find("diffusers") != std::string::npos, "and which model to serve instead");
+
+        // FLUX keeps its programs one level deeper (transformer/dynamic/dd), so the walk is three levels and not two.
+        const std::string flux = root + "/flux-amdnpu";
+        fs::create_directories(flux + "/transformer/dynamic/dd");
+        std::ofstream(flux + "/transformer/dynamic/dd/dd_metastate_Flux_Token_x.fconst") << "x";
+        check(onebit::oga::vendor_pack_problem(flux).find("transformer/") != std::string::npos,
+              "the same refusal reaches a component two levels down");
+
+        // The gated `-medusa` packs: a compiled archive beside its meta description.
+        const std::string medusa = root + "/sd15-medusa";
+        fs::create_directories(medusa);
+        std::ofstream(medusa + "/sd15_medusa.xar") << "x";
+        std::ofstream(medusa + "/sd15_medusa.meta") << "x";
+        check(onebit::oga::vendor_pack_problem(medusa).find("*.xar") != std::string::npos,
+              "a .xar with its .meta is refused as a vendor-compiled image pack");
+
+        // Vitis AI's Whisper encoder cache: named only when it is the model. Beside a GGUF it is ignored, which is
+        // the wanted behaviour (the GGUF serves), so the refusal must NOT fire there.
+        const std::string rai = root + "/whisper-rai-only";
+        fs::create_directories(rai);
+        std::ofstream(rai + "/ggml-base-encoder-vitisai.rai") << "x";
+        check(onebit::oga::vendor_pack_problem(rai).find("*.rai") != std::string::npos,
+              "a .rai with nothing else that could serve the model is refused");
+        std::ofstream(rai + "/ggml-base.bin") << "x";
+        check(onebit::oga::vendor_pack_problem(rai).empty(), "with a GGUF beside it, nothing is refused");
+
+        // An OGA pack carries dd_metastate_* too and is imported, not refused: the manifest is the difference.
+        check(onebit::oga::vendor_pack_problem(pack.dir).empty(), "an OGA pack is not a vendor-compiled pack");
+        const std::string plain = root + "/plain-diffusers";
+        fs::create_directories(plain + "/unet");
+        std::ofstream(plain + "/unet/config.json") << "{}";
+        check(onebit::oga::vendor_pack_problem(plain).empty(), "a diffusers tree with no compiled weights is not refused");
+        check(onebit::oga::vendor_pack_problem(root + "/nothing-here").empty(), "a directory that does not exist is not refused");
+        check(onebit::oga::vendor_pack_problem(root + "/bare/genai_config.json").empty(), "a file is not a pack");
+    }
+
     // `OGA_PACK_KEEP_DIR=1` leaves the pack and its cache entry behind: `1bit serve -m <pack>` on a
     // host-only build imports them and then says the build has no NPU lane, which is how this lane
     // checked the serve wiring without a device.

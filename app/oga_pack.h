@@ -46,6 +46,15 @@ bool is_hybrid_pack(const std::string& dir);
 // and ties broken by name, so the answer does not depend on directory order. Returns false when there is none.
 bool readable_sibling(const std::string& dir, std::string* out);
 
+// engine#3864: a pack whose weights exist only inside the vendor's own compiled artifacts -- AMD's `-amdnpu`
+// diffusers layout (`<component>/dd/*.fconst`, `.ctrlpkt`, `.super`: the "device dump" programs another runtime
+// executes) and the gated `-medusa` image packs (`*.xar` beside its `*.meta`). Both are image models and no route
+// here reads either, so serve names the family and the way out instead of reporting that model.q4nx is missing.
+// Structure is the whole test and no file is read, so a clone whose LFS payloads were never fetched is refused
+// the same way -- which is also why the message names a component (`unet/`) but not a model. Empty for anything
+// else, an OGA pack included: that one has genai_config.json and is imported, not refused.
+std::string vendor_pack_problem(const std::string& dir);
+
 // The cache key: sha256 over every file's relative path, size and mtime, and the bytes of the files up
 // to 1 MiB (config.json, genai_config.json, the tokenizer). The weights are gigabytes and a vendor pack
 // is immutable, so their bytes are identified by size+mtime -- `shortcut: a pack rewritten in place

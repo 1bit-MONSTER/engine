@@ -160,7 +160,7 @@ target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
-                     app/hf2gguf.cpp app/image_pack.cpp)
+                     app/hf2gguf.cpp app/image_pack.cpp app/image_gen.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -290,6 +290,57 @@ if(ONEBIT_JINJA)
     message(STATUS "ONEBIT_JINJA=ON — the NPU chat route renders the container's own chat template")
 else()
     message(STATUS "ONEBIT_JINJA=OFF — no chat-template renderer: the NPU chat route keeps ChatML (#963 option 1)")
+endif()
+# engine#3864: image generation, in-process. `third_party/stable-diffusion.cpp` (MIT) is the ggml
+# UNet/VAE/CLIP implementation this binary runs; the engine owns the pack recognition, the CLI and the
+# OpenAI route, not a second diffusion stack. The submodule is optional exactly as llama.cpp is: a tree
+# that never initialised it still builds and `1bit image` says the lane is not in this build.
+set(_onebit_sd_default OFF)
+if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/stable-diffusion.cpp/CMakeLists.txt)
+    set(_onebit_sd_default ON)
+endif()
+option(ONEBIT_SD "Build stable-diffusion.cpp in-process for image generation (engine#3864)" ${_onebit_sd_default})
+option(ONEBIT_SD_HIP "Build stable-diffusion.cpp's HIP backend for image generation (TheRock/ROCm; needs hip_DIR, AMDDeviceLibs_DIR, CMAKE_HIP_COMPILER)" OFF)
+if(ONEBIT_SD)
+    if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/stable-diffusion.cpp/ggml/CMakeLists.txt)
+        message(FATAL_ERROR "ONEBIT_SD=ON but third_party/stable-diffusion.cpp is not checked out recursively: "
+                            "git submodule update --init --recursive --depth 1 third_party/stable-diffusion.cpp")
+    endif()
+    # Library only: no sd-cli/sd-server, no image/video container I/O we do not use, no TLS, and no
+    # third-party install rules (the engine's own install targets stay as they are).
+    set(SD_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SD_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(SD_OPENSSL OFF CACHE BOOL "" FORCE)
+    set(SD_WEBP OFF CACHE BOOL "" FORCE)
+    set(SD_WEBM OFF CACHE BOOL "" FORCE)
+    set(SD_BUILD_PCH OFF CACHE BOOL "" FORCE)
+    if(ONEBIT_SD_HIP)
+        # The image lane on the GPU: sd.cpp's own ggml-hip, selected by the existing HRX/ROCm toolchain.
+        # CI and ordinary CPU builds leave this off; the default backend roster then has CPU only.
+        set(SD_HIPBLAS ON CACHE BOOL "" FORCE)
+        set(GGML_HIP ON CACHE BOOL "" FORCE)
+    endif()
+    set(CMAKE_SKIP_INSTALL_RULES TRUE)
+    add_subdirectory(third_party/stable-diffusion.cpp EXCLUDE_FROM_ALL)
+    unset(CMAKE_SKIP_INSTALL_RULES)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 16)
+        # Upstream 207065c's name_conversion.cpp uses std::set without including <set>, which libstdc++ 15
+        # pulled in transitively and 16 does not. One forced include, no source change in the submodule.
+        target_compile_options(stable-diffusion PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include;set>)
+    endif()
+    target_link_libraries(onebit PRIVATE stable-diffusion)
+    # stable-diffusion.cpp compiles stb_image_write with STB_IMAGE_WRITE_STATIC (TU-local), so `1bit image`
+    # gets its own exported instantiation of the same public-domain header.
+    target_sources(onebit PRIVATE ${CMAKE_SOURCE_DIR}/app/stb_image_write_impl.cpp)
+    target_compile_definitions(onebit PRIVATE ONEBIT_SD=1)
+    set(ONEBIT_SD_HIP_MSG "")
+    if(ONEBIT_SD_HIP)
+        set(ONEBIT_SD_HIP_MSG ", HIP backend")
+        target_compile_definitions(onebit PRIVATE ONEBIT_SD_HIP=1)
+    endif()
+    message(STATUS "ONEBIT_SD=ON — image generation in-process (third_party/stable-diffusion.cpp${ONEBIT_SD_HIP_MSG})")
+else()
+    message(STATUS "ONEBIT_SD=OFF — no image generation; '1bit image' refuses and names the submodule (#3864)")
 endif()
 if(ONEBIT_ORT)
     add_subdirectory(onnx)
@@ -1636,6 +1687,8 @@ add_dependencies(onebit image_pack_test)
 add_test(NAME image_pack COMMAND image_pack_test)
 add_test(NAME image_info COMMAND ${CMAKE_SOURCE_DIR}/tests/image_info_test.sh)
 set_tests_properties(image_info PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
+add_test(NAME image_cli COMMAND ${CMAKE_SOURCE_DIR}/tests/image_cli_test.sh)
+set_tests_properties(image_cli PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 # CI builds `onebit` and nothing else from here, so the table test rides along with it (ci_targets_check's
 # "make it a build dependency" route, the same as oga_pack_test).
 add_dependencies(onebit hf2gguf_map_test)

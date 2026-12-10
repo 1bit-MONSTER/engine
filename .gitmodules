@@ -64,3 +64,7 @@
 	url = https://github.com/1bit-MONSTER/ggmlc.git
 	branch = 1bit/main
 	shallow = true
+[submodule "third_party/stable-diffusion.cpp"]
+	path = third_party/stable-diffusion.cpp
+	url = https://github.com/leejet/stable-diffusion.cpp
+	shallow = true

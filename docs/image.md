@@ -66,10 +66,65 @@ diffusers layout, the SD3.5 `common/` + `normal/` layout, FLUX's `text_encoder_3
 
 ## Generation
 
-Image generation is in scope ([engine#3864](https://github.com/1bit-MONSTER/engine/issues/3864)) but the
-pipeline is not in this tree yet. The planned surface is `1bit image` plus
-`POST /v1/images/generations` on `serve`, loading the readable diffusers components in-process (no
-Python at load, no container). The vendor `dd/` programs are not part of that path.
+`1bit image` generates one image in-process from readable weights. The compute is
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT, ggml), built into `onebit`
+by `-DONEBIT_SD=ON` (the default when `third_party/stable-diffusion.cpp` is checked out recursively);
+`serve`'s `POST /v1/images/generations` is the next slice.
+
+```console
+$ 1bit image stabilityai/sd-turbo -p "a lovely cat" --steps 1 --cfg 1.0 --seed 42 -o cat.png
+1bit image: stabilityai/sd-turbo 512x512, 1 step, seed 42 -> cat.png (635010 B)
+1bit image: ctx create 0.2 ms, generate 29970.0 ms (in-process, CPU)
+```
+
+`<model>` is a full upstream diffusers directory (`unet/`, `vae_decoder/`, `text_encoder/`) or one
+`.safetensors`/`.ckpt` checkpoint whose weights are readable. A vendor pack whose UNet/VAE are `dd/`
+programs is refused before the library sees it, with the upstream repository and the missing
+components named — `1bit image-info <dir>` is the command that explains a pack.
+
+`--pack <vendor dir>` assembles the pack and the upstream model in one run: the pack's readable text
+encoder is used with `<model>`'s UNet/VAE, which is exactly what a pack can contribute. The CLIP
+tokenizer is built into the library (the pack's vocabulary is the same), so no Python and no external
+tokenizer are involved.
+
+```console
+$ 1bit image sd-turbo-upstream --pack sd-turbo-amdnpu -p "a lovely cat" \
+    --steps 1 --cfg 1.0 --seed 42 -o pack-cat.png
+```
+
+If the pack's text encoder is ONNX-only, `--pack` refuses by name rather than silently using the
+upstream text encoder. `--size` (64..4096; use multiples of 8 so the latent grid is not rounded), `--steps`, `--seed`,
+`--cfg` (finite, in (0, 100]), `--method`, `--scheduler`, `--backend` and `--threads` are passed
+through; the same seed produces byte-identical pixels.
+
+Without the submodule the command is still there and says `this build has no image lane
+(ONEBIT_SD=OFF)`, so a tree that never initialised it builds and tests exactly as before.
+
+Measured on this box, CPU only (no GPU/NPU, so no device hold): SD-Turbo, 1 step, 512x512, 32 threads —
+**29.97 s** (text encode 3.96 s, Euler-a step 9.24 s, VAE decode 12.22 s), then 33.62 s on a second run;
+both runs produced the same 635,010 B PNG. The vendor `dd/` programs are not part of this path.
+
+### The GPU
+
+`-DONEBIT_SD_HIP=ON` builds stable-diffusion.cpp's ggml-hip as well, so the same command runs on the
+GPU with the build's auto-selected backend (`--backend cpu` or `--backend ROCm0` overrides it). It is
+off by default; a CPU build and CI do not need ROCm. On this box the HIP build needs the TheRock
+toolchain explicitly:
+
+```console
+$ cmake -B build-hip -DONEBIT_SD_HIP=ON \
+    -DCMAKE_HIP_COMPILER=/opt/rocm-therock/bin/amdclang++ \
+    -Dhip_DIR=<therock>/.../_rocm_sdk_devel/lib/cmake/hip \
+    -DAMDDeviceLibs_DIR=<therock>/.../_rocm_sdk_devel/lib/cmake/AMDDeviceLibs \
+    -DCMAKE_PREFIX_PATH="<therock>/.../_rocm_sdk_devel/lib/cmake;/opt/rocm-therock" \
+    -DGPU_TARGETS=gfx1151
+```
+
+Measured with `box-hold gpu`, same pack assembly, 1 step, 512x512, seed 42: **generate 1.97 s / 2.80 s**
+in-process on two runs (Euler-a step 318 ms, VAE decode 0.99 s) against **11.9 s on an idle box to 43.7 s at load ~60**
+for the same assembly on CPU. The
+GPU image is not byte-identical (different kernels and attention path), so the gate is the issue's
+PSNR/correlation against the CPU reference: **PSNR 48.16 dB, corr 0.999625**, mean |Δ| 0.51/255.
 
 Existing image **input** for vision models is a different feature: `serve --mmproj`, see
 [serve.md](serve.md#images---mmproj).

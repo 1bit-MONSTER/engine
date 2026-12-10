@@ -64,8 +64,9 @@ std::string arch_for(const std::string& hf_arch);
 // engine#3857: a conversion writes a second copy, so it refuses before creating a file when the directory
 // cannot hold it ("" means it fits), and `--quant auto` picks between an exact copy and Q8_0 with those two
 // numbers. Both are pure, so the test can hold the arithmetic rather than a 65 GB disk. `quant` is the plan
-// about to be written, so the refusal can point at a smaller one instead of repeating what was just chosen.
-std::string space_refusal(uint64_t need, uint64_t have, const std::string& quant);
+// about to be written, so the refusal can point at a smaller one instead of repeating what was just chosen, and
+// `stale_bytes` (0 to omit) names what interrupted conversions left beside it.
+std::string space_refusal(uint64_t need, uint64_t have, const std::string& quant, uint64_t stale_bytes = 0);
 std::string quant_auto(uint64_t exact_bytes, uint64_t available);
 std::string gguf_name_for(const std::string& arch, const std::string& hf_name);
 

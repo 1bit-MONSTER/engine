@@ -104,6 +104,21 @@ int main() {
         const std::string why_q8 = onebit::hf2gguf::space_refusal(8ull << 30, 1ull << 30, "q8_0");
         check(why_q8.find("already the q8_0 plan") != std::string::npos && why_q8.find("q4_1") != std::string::npos,
               "the q8_0 refusal points at the smaller plans, not at itself", why_q8);
+        // q8_0 is larger than q4_1/mxfp4, so advising it there points the wrong way
+        for (const char* packed : {"q4_1", "mxfp4"}) {
+            const std::string why_packed = onebit::hf2gguf::space_refusal(8ull << 30, 1ull << 30, packed);
+            check(why_packed.find("already the smallest plan") != std::string::npos &&
+                      why_packed.find("--quant q8_0") == std::string::npos,
+                  std::string("the ") + packed + " refusal does not advise q8_0", why_packed);
+        }
+        // nothing sweeps <out>.tmp.<pid>, so a refusal that is short by less than those leftovers must say so
+        check(onebit::hf2gguf::space_refusal(101, 100, "none", 0).find(".tmp.") == std::string::npos,
+              "a refusal without leftovers says nothing about them");
+        const std::string why_stale = onebit::hf2gguf::space_refusal(101, 100, "none", 40ull << 30);
+        check(why_stale.find("42949672960 bytes sit in *.tmp.*") != std::string::npos,
+              "the refusal names what interrupted conversions left", why_stale);
+        check(onebit::hf2gguf::space_refusal(100, 100, "none", 40ull << 30).empty(),
+              "leftovers do not change a conversion that fits");
     }
     // exact_bytes is the size --quant none writes at the requested dtype (the caller doubles it for f32)
     same(onebit::hf2gguf::quant_auto(1000, 2000), "none", "auto keeps the exact dtype when there is room");

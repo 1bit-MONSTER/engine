@@ -301,6 +301,8 @@ struct Plan {
     // `*.qweight.empty` placeholder. Both exist because a walker that matches only the Microsoft op name, or only
     // the node's own initializer, reports a weightless graph for the 1.9 external-data packs (engine#1503).
     int64_t graph_ryzenai_matmuls = 0;
+    // `com.amd:SSMLP` nodes: the 1.5-era genre's fused MLP, which this reader cannot read (engine#4130).
+    int64_t graph_ssmlp = 0;
     int64_t graph_packed_siblings = 0;
     int64_t graph_weightless_matmuls = 0;   // dropped: placeholder + packed sibling both byte-less (engine#1671)
     // Of those, the ones outside the decode `If` branch: what plan() refuses on. The total above stays for `info`.

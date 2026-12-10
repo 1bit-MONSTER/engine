@@ -102,6 +102,35 @@ def measure(port, args, prompt):
     return {"prompt": pp, **tg}
 
 
+def box_witness():
+    """Who else held a compute queue, and the clock/temperature, as they are right now (engine#4109).
+
+    A tok/s row is only comparable to another taken on the same box in the same machine state. Two runs of
+    the same binary, model and flags 25 minutes apart produced counters equal to two decimals and wall
+    times 2.2x apart, because engine CI was sweeping the same iGPU (engine#4109). The row therefore
+    carries the evidence of what else was on the queue, not a claim that it was quiet.
+    """
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import device_holders as dh
+
+        held = dh.holders()
+        # ancestors of this process are our own bench (the serve child is ours too), so they are not
+        # "someone else on the box"
+        foreign = dh.foreign_holders(held, dh.ancestry, os.getpid(), lambda p: dh.cgroup_of(p))
+        sclk, temp = dh.read_clock()
+        # A compute queue (/dev/kfd, /dev/accel*) is what a decode step waits on; a bare render node is the
+        # desktop compositing itself, which every GUI process holds (10 of them on this box) and which must not
+        # make every measurement on a desktop warn "shared" (engine#4109 review, 2026-12-10).
+        out = {"foreign": [], "render_only": [], "sclk_mhz": sclk, "temp_c": temp}
+        for p, c, d in foreign:
+            k = "foreign" if any(dh.COMPUTE.match(x) for x in d) else "render_only"
+            out[k].append({"pid": p, "cmd": c, "devs": d})
+        return out
+    except Exception as e:  # noqa: BLE001 - a witness that dies must not fail the measurement
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
 def provenance(binary=None, repo=None):
     """Which build produced these numbers (engine#2858).
 
@@ -194,6 +223,8 @@ def main():
     ap.add_argument("--prompt-file", help="the long prompt (default: the first --prompt-chars of docs/*.md)")
     ap.add_argument("--prompt-chars", type=int, default=8000)
     ap.add_argument("--lock", help="hold this flock for the whole run (a box other jobs share)")
+    ap.add_argument("--strict-render", action="store_true",
+                    help="also count a graphics-only holder (/dev/dri/renderD*) as a shared box")
     ap.add_argument("--load-timeout", type=int, default=900)
     ap.add_argument("--request-timeout", type=int, default=900)
     ap.add_argument("--log-dir", default="bench-logs")
@@ -218,13 +249,22 @@ def main():
         print(f"waiting for {args.lock} ...", file=sys.stderr)
         fcntl.flock(lock, fcntl.LOCK_EX)
 
-    results = {name: {"prompt": [], **{k: [] for k in DECODE_PROMPTS}} for name, _ in configs}
+    results = {name: {"prompt": [], "witness": [], **{k: [] for k in DECODE_PROMPTS}}
+               for name, _ in configs}
     for rnd in range(args.rounds):
         for name, cfg_args in configs:
             print(f"round {rnd + 1}/{args.rounds}: {name} {shlex.join(cfg_args)}", file=sys.stderr)
+            before = box_witness()
             with serve(args, name, cfg_args, log_dir) as port:
                 for k, v in measure(port, args, prompt).items():
                     results[name][k] += v
+            results[name]["witness"].append({"round": rnd + 1, "before": before, "after": box_witness()})
+            shared = [w for side in ("before", "after") for w in results[name]["witness"][-1][side]["foreign"]]
+            if shared or (args.strict_render and results[name]["witness"][-1]["after"]["render_only"]):
+                print(f"round {rnd + 1}: **the box was shared** — another compute holder was on the device:",
+                      file=sys.stderr)
+                for w in {w["pid"]: w for w in shared}.values():
+                    print(f"  pid {w['pid']} on {', '.join(w['devs'])}: {w['cmd'][:90]}", file=sys.stderr)
 
     base = configs[0][0]
     cols = ["prompt"] + list(DECODE_PROMPTS)
@@ -240,10 +280,27 @@ def main():
             delta = "" if name == base else f" ({(med / bmed - 1) * 100:+.1f}%)"
             cells.append(f"{max(v):.1f} / {med:.1f}{delta}")
         print(f"| {name} | " + " | ".join(cells) + " |")
+    shared = {}
+    for name, _ in configs:
+        for w in results[name]["witness"]:
+            for side in ("before", "after"):
+                for h in w[side].get("foreign", []):
+                    shared.setdefault(name, {}).setdefault(h["pid"], h)
+    if shared:
+        print("\n**the box was shared while these rows ran** — a foreign compute holder was seen at a "
+              "round boundary; the row is evidence of a shared box, not of the config:", file=sys.stderr)
+        for name, holders in shared.items():
+            for pid, h in holders.items():
+                print(f"  {name}: pid {pid} on {', '.join(h['devs'])}: {h['cmd'][:90]}", file=sys.stderr)
+        print("  (window witness: tools/device_holders.py --run -- …)", file=sys.stderr)
     if args.json:
         pathlib.Path(args.json).write_text(json.dumps({
             "model": args.model, "configs": {n: shlex.join(a) for n, a in configs}, "baseline": base,
             "rounds": args.rounds, "prompt_chars": len(prompt), "results": results,
+            "box_shared": {n: [w for r in results[n]["witness"]
+                               for side in ("before", "after") for w in r[side]["foreign"]]
+                           for n, _ in configs},
+            "box_shared": {n: list(h.values()) for n, h in shared.items()},
             "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "provenance": provenance(args.onebit)},
             indent=1))

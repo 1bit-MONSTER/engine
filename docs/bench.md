@@ -40,6 +40,14 @@ tools/bench.py -m Qwen3.8-27B-UD-Q4_K_XL.gguf \
   that take the same lock (big model loads, other benchmarks) cannot overlap it.
 - **Best and median.** Each cell is the best and the median over all runs. The median is what
   the change is computed on.
+- **What else was on the device.** Every round records who else held a *compute* queue
+  (`/dev/kfd`, `/dev/accel*`), plus the sclk range and the temperature, before and after the
+  measurement; the `--json` carries them under `witness` and `box_shared`, and a shared round
+  says so on stderr. A row taken beside another job is still a row, but you can see that it was
+  — two runs 25 minutes apart with identical counters were 2.2× apart on wall time because engine
+  CI was sweeping the same iGPU ([engine#4109](https://github.com/1bit-MONSTER/engine/issues/4109)).
+  A graphics-only holder (a browser's render node, which every desktop process has open) is
+  reported and not counted as contention; `--strict-render` counts it too.
 
 ## The load mode is part of the measurement: `-lm mmap` versus `-lm none`
 

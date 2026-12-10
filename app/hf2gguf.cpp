@@ -511,6 +511,7 @@ struct ArchTraits {
     bool ffn_is_4x = false;      // config.json has no intermediate_size: the MLP is 4x the embedding
     const char* eps_key = ".attention.layer_norm_rms_epsilon";
     const char* eps_json = "rms_norm_eps";
+    double eps_default = 0.0;    // when config.json omits eps_json (OPT's reference falls back to 1e-5)
     const char* ctx_json = "max_position_embeddings";
     const char* pre = "";       // tokenizer.ggml.pre
     bool default_add_bos = true;  // when tokenizer_config.json is absent: llama.cpp's SPM/WPM default
@@ -536,6 +537,23 @@ ArchTraits traits_for(const std::string& arch) {
         // (llama-vocab.cpp:2144), and its writer emits neither clean_spaces nor normalizer.nfc for gpt2.
         t.default_add_bos = false;
         t.bpe_keys = false;
+        return t;
+    }
+    // engine#3857: OPT (conversion/opt.py). A plain dense transformer -- no rope, LayerNorm rather than RMS,
+    // ordinary [out, in] Linears (no Conv1D) -- whose tokenizer IS gpt2's byte-level BPE
+    // (`get_vocab_base_pre` returns "gpt-2"), so the gpt2 vocab reader and pre-tokenizer apply unchanged.
+    if (arch == "opt") {
+        ArchTraits t;
+        t.rope = false;
+        t.kv_dims = false;
+        t.eps_key = ".attention.layer_norm_epsilon";
+        t.eps_json = "layer_norm_eps";
+        // a real OPT config may omit the key entirely (hf-internal-testing/tiny-random-OPTForCausalLM does),
+        // and conversion/opt.py's own fallback is 1e-5 -- writing 0.0 there would change the numerics.
+        t.eps_default = 1e-5;
+        t.ctx_json = "max_position_embeddings";
+        t.pre = "gpt-2";
+        t.bpe_keys = false;     // the reference writes neither clean_spaces nor normalizer.nfc for OPT
         return t;
     }
     return ArchTraits{};
@@ -1026,10 +1044,11 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
     c.n_head = json_int(cfg, "num_attention_heads", json_int(cfg, "n_head", 0));
     c.n_kv = json_int(cfg, "num_key_value_heads", c.n_head);
     c.ffn = json_int(cfg, "intermediate_size", 0);
+    if (c.ffn <= 0) c.ffn = json_int(cfg, "ffn_dim", 0);   // engine#3857: OPT names the MLP width ffn_dim
     // gpt2's config.json states no intermediate_size: the MLP is 4x the embedding (conversion/gpt2.py:23
     // `add_feed_forward_length(4 * n_embd)`), so deriving it is the reference's own arithmetic.
     if (c.ffn <= 0 && traits.ffn_is_4x && c.hidden > 0) c.ffn = 4 * c.hidden;
-    c.eps = json_num(cfg, traits.eps_json, 0.0);
+    c.eps = json_num(cfg, traits.eps_json, traits.eps_default);
     c.rope_theta = json_num(cfg, "rope_theta", 10000.0);
     c.ctx_len = json_int(cfg, traits.ctx_json, 0);
     c.head_dim = json_int(cfg, "head_dim", c.n_head > 0 ? c.hidden / c.n_head : 0);
@@ -1386,10 +1405,12 @@ Result convert(const Options& opts) {
         uint64_t scale_n = 0;                 // 1 per tensor, or one per row
         const QuantRef* qr = nullptr;         // set for a packed-int4 weight (engine#3858 slice 2)
         float zp = 0.0f;                      // I8's scalar zero point, applied inside decode (slice 6)
+        uint64_t skip_bytes = 0;              // leading rows dropped from the source (OPT's padded positions)
         std::vector<char> owned;  // stacked expert bytes; when empty, `t` is the source
         bool transpose = false;   // gpt2's Conv1D: re-lay [in, out] as [out, in] (dims swapped at plan time)
     };
     std::vector<Planned> planned;
+    bool result_tensors_adjusted = false;   // a plan dropped source rows (OPT positions)
     std::map<std::pair<int64_t, std::string>, std::vector<std::pair<int64_t, const TensorRef*>>> experts;
     std::set<int64_t> router_blocks;
     std::map<int64_t, unsigned> map_exps;  // bit per projection that the map already stacked: 1 gate, 2 up, 4 down
@@ -1543,6 +1564,16 @@ Result convert(const Options& opts) {
                                              ", and an int8 zero point is I8 or I32");
                 }
             }
+        }
+        // engine#3857 OPT: `model.decoder.embed_positions.weight` carries TWO padding rows (offset = 2)
+        // that the reference drops (conversion/opt.py:44 `data_torch[2:]`), so the runtime's 0-based
+        // positions line up with the GGUF rows. dims_rev is {hidden, positions}: drop rows, skip bytes.
+        if (arch->arch == "opt" && out_name.rfind("position_embd", 0) == 0 && dims_rev.size() == 2 &&
+            dims_rev[1] > 2) {
+            const uint64_t row_bytes = dims_rev[0] * element_size(ref.dtype);
+            planned.back().skip_bytes = 2 * row_bytes;
+            planned.back().dims_rev[1] -= 2;
+            result_tensors_adjusted = true;
         }
         planned.back().transpose = conv1d;
     }
@@ -1848,10 +1879,12 @@ Result convert(const Options& opts) {
         const void* src = (permute || p.transpose) ? static_cast<const void*>(data.data())
                           : p.t != nullptr   ? static_cast<const void*>(p.t->data)
                                              : static_cast<const void*>(p.owned.data());
-        const size_t src_bytes = (permute || p.transpose)
-                                     ? data.size()
-                                     : (p.t != nullptr ? static_cast<size_t>(p.t->bytes) : p.owned.size());
+        const size_t src_bytes = ((permute || p.transpose)
+                                      ? data.size()
+                                      : (p.t != nullptr ? static_cast<size_t>(p.t->bytes) : p.owned.size())) -
+                                 static_cast<size_t>(p.skip_bytes);
         const char* s = static_cast<const char*>(src);
+        if (p.skip_bytes) s += p.skip_bytes;
 
         // engine#3858: one element of the checkpoint's own type as f32. FP8 stays exact; the
         // weight's scale is applied by the caller, per row.

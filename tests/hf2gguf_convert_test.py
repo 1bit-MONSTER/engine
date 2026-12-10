@@ -963,6 +963,68 @@ def gpt2_checkpoint(dirpath):
     return tensors
 
 
+# engine#3857: OPT (facebook/opt-125m's naming). A plain dense transformer -- ordinary [out, in] Linears, a
+# LayerNorm (not RMS), learned positions and no rope -- so it is a map entry plus the traits row and ONE
+# transform: the reference drops the first two rows of the learned position embedding (conversion/opt.py:44),
+# which is written max_position_embeddings + 2 rows to make the offset real.
+OH, OHEADS, OL, OFFN, OV, OPOS = 64, 4, 1, 32, 32, 16
+
+
+def opt_value(name, i):
+    """Distinct, exact-in-f16 per tensor, so a wrong row or a wrong width shows in a value check."""
+    if "embed_positions" in name:
+        return float(i) / 64.0          # row-major over (n_pos + 2) rows: row r is r/64 .. r/64 + 63/64
+    if "bias" in name:
+        return 0.0
+    if "norm" in name:
+        return 1.0
+    return 0.0625
+
+
+def opt_checkpoint(dirpath, drop_eps=False):
+    tensors = []
+
+    def add(name, shape, dtype="F16"):
+        n = 1
+        for d in shape:
+            n *= d
+        pack = f16 if dtype == "F16" else (lambda v: struct.pack("<f", v))
+        tensors.append((name, shape, dtype, b"".join(pack(opt_value(name, i)) for i in range(n))))
+
+    add("model.decoder.embed_tokens.weight", [OV, OH])
+    add("model.decoder.embed_positions.weight", [OPOS + 2, OH])      # two padding rows, as OPT ships them
+    add("model.decoder.final_layer_norm.weight", [OH])
+    add("model.decoder.final_layer_norm.bias", [OH])
+    for b in range(OL):
+        pp = f"model.decoder.layers.{b}."
+        for proj, rows in (("q_proj", OH), ("k_proj", OH), ("v_proj", OH), ("out_proj", OH)):
+            add(pp + f"self_attn.{proj}.weight", [rows, OH])
+            add(pp + f"self_attn.{proj}.bias", [rows])
+        add(pp + "self_attn_layer_norm.weight", [OH])
+        add(pp + "self_attn_layer_norm.bias", [OH])
+        add(pp + "fc1.weight", [OFFN, OH])
+        add(pp + "fc1.bias", [OFFN])
+        add(pp + "fc2.weight", [OH, OFFN])
+        add(pp + "fc2.bias", [OH])
+        add(pp + "final_layer_norm.weight", [OH])
+        add(pp + "final_layer_norm.bias", [OH])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(OV - 1)}
+    vocab["<|endoftext|>"] = OV - 1
+    with open(os.path.join(dirpath, "vocab.json"), "w") as f:
+        json.dump(vocab, f)
+    with open(os.path.join(dirpath, "merges.txt"), "w") as f:
+        f.write("#version: 0.2\nt0 t1\n")
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["OPTForCausalLM"], "hidden_size": OH, "ffn_dim": OFFN,
+                   "layer_norm_eps" if not drop_eps else "_unused_eps": 1e-05,
+                   "num_hidden_layers": OL, "num_attention_heads": OHEADS,
+                   "max_position_embeddings": OPOS, "vocab_size": OV,
+                   "word_embed_proj_dim": OH, "layer_norm_eps": 1e-05,
+                   "activation_function": "relu", "tie_word_embeddings": True}, f)
+
+
 def run(binary, args):
     return subprocess.run([binary, "convert-hf", *args], capture_output=True, text=True)
 
@@ -1739,6 +1801,50 @@ def main():
             err = max(abs(a - b) for a, b in zip(got, want))
             check(err <= bound, "ct asymmetric -> Q4_1 dequantises to (code - zp) * s",
                   f"max err {err:.6g} > {bound:.6g}")
+        # engine#3857: OPT. Three things a map entry cannot get right on its own -- the MLP width is ffn_dim,
+        # the norm is a LayerNorm with layer_norm_epsilon (no rope keys at all), and the learned position
+        # embedding ships two padding rows that the reference drops.
+        odir = os.path.join(tmp, "opt")
+        os.makedirs(odir)
+        opt_checkpoint(odir)
+        oout = os.path.join(tmp, "opt.gguf")
+        res = run(binary, [odir, "--out", oout, "--dtype", "f32"])
+        check(res.returncode == 0, "an OPT checkpoint converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            ofields, ot = read(oout)
+            same(ofields.get("general.architecture"), "opt", "opt: general.architecture is opt")
+            # stored as f32, so 1e-5 reads back as the nearest f32 rather than as the JSON literal
+            eps = ofields.get("opt.attention.layer_norm_epsilon")
+            check(isinstance(eps, float) and abs(eps - 1e-05) < 1e-12,
+                  "opt: the norm is layer_norm_epsilon, not an rms epsilon", repr(eps))
+            check("opt.rope.freq_base" not in ofields, "opt: no rope key is written (OPT has learned positions)")
+            # the MLP width is ffn_dim; intermediate_size is absent from OPT's config.json
+            same(tuple(int(x) for x in ot["blk.0.ffn_up.weight"].shape), (OH, OFFN), "opt: ffn_up is [hidden, ffn_dim]")
+            same(tuple(int(x) for x in ot["blk.0.ffn_down.weight"].shape), (OFFN, OH), "opt: ffn_down is [ffn_dim, hidden]")
+            # the two padding rows are dropped: OPOS rows survive, and row 0 is the source's row 2 (= 2/64)
+            same(tuple(int(x) for x in ot["position_embd.weight"].shape), (OH, OPOS),
+                 "opt: position_embd keeps max_position_embeddings rows, not two more")
+            praw = bytes(memoryview(ot["position_embd.weight"].data))
+            first = struct.unpack("<f", praw[0:4])[0]
+            second_row = struct.unpack("<f", praw[OH * 4:OH * 4 + 4])[0]
+            # each source row is 64 values of (row + col/64), so the slice shows up as 2.0 then 3.0
+            same(round(first, 6), 2.0, "opt: position 0 is the source's third row (the +2 offset was dropped)")
+            same(round(second_row, 6), 3.0, "opt: position 1 is the source's fourth row")
+            same(ofields.get("tokenizer.ggml.model"), "gpt2", "opt: vocab.json + merges.txt gives a gpt2 BPE")
+
+        # a real OPT config may omit layer_norm_eps (hf-internal-testing/tiny-random-OPTForCausalLM does):
+        # the reference falls back to 1e-5, so a 0.0 default would silently change the numerics.
+        onoeps = os.path.join(tmp, "opt-noeps")
+        os.makedirs(onoeps)
+        opt_checkpoint(onoeps, drop_eps=True)
+        oeo = os.path.join(tmp, "opt-noeps.gguf")
+        res = run(binary, [onoeps, "--out", oeo, "--dtype", "f32"])
+        check(res.returncode == 0, "an OPT checkpoint without layer_norm_eps converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            oef, _oet = read(oeo)
+            eps = oef.get("opt.attention.layer_norm_epsilon")
+            check(isinstance(eps, float) and abs(eps - 1e-05) < 1e-12,
+                  "opt: a missing layer_norm_eps falls back to 1e-5, not 0", repr(eps))
 
         # refusals, by name -- each one is a checkpoint shape a real export can produce
         for ci, (what, kw, expect) in enumerate((

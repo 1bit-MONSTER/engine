@@ -605,7 +605,9 @@ def with_record(update, what, path=RECORD):
 def remember(name, files):
     """Record what this tool installed in `<models>/models.json.added`: the per-stick record engine#3868 asks for. That
     file is NOT the signed one - `mkimage.sh` writes and signs `models.json` at the cut, and nothing on the appliance
-    holds a release seed to sign with - so a fetch says its piece here, next to the claim it cannot make. The entry
+    holds a release seed to sign with - so a fetch says its piece here, next to the claim it cannot make. `1bit models
+    verify` still decides trust from the signed manifest alone; what an entry here adds is the one thing a digest cannot
+    say: whether a model shipped on this stick's image or was fetched onto it afterwards, and from where. The entry
     carries the sha256 of the catalogue manifest its digests were verified against (`against`), so an entry can always
     name the release document that vouched for it, and `1bit models verify` reads a model here as `added after the cut`
     however its bytes compare: provenance a fetch can write is provenance a fetch can lie about."""

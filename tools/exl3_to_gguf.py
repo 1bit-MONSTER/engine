@@ -59,6 +59,18 @@ Q8_0_BYTES_PER_32 = 34         # one f16 scale plus 32 int8 = 34 bytes for 32 we
 TORCH_TO_GGML = {"F32": 4, "BF16": 2, "F16": 2, "I64": 8, "I32": 4, "I16": 2}
 
 
+# Tensors this converter drops on purpose, with the reason -- a decision with a count, not a refusal. The draft
+# head is the one case today: the fork has no GGUF names for this layout (its only `mtp` tensors are the
+# DFLASH-style `mtp_prefix_norm/down/up`, `third_party/llama.cpp/src/llama-arch.cpp:986-988`), and the head ships
+# as its own file in the halogen layout too.
+DROPS = (("mtp.", "the MTP/draft head: no GGUF name for this layout in the fork, and it ships as its own file"),)
+
+
+def dropped(key):
+    """The reason a key is dropped on purpose, or None."""
+    return next((why for prefix, why in DROPS if key.startswith(prefix)), None)
+
+
 class BadPlan(ValueError):
     """A model the plan cannot be made for, with the reason named."""
 
@@ -115,12 +127,37 @@ def expert_group(key):
         return None
 
 
+# The fork names `blk.N.indexer.q_proj` and `blk.N.indexer.k_proj` separately
+# (`llama-arch.cpp:948-959`), and the halogen container carries the same projection as one fused payload that its
+# converter splits on the 128-row grid (`QWEN4EXP_SPLIT` in `hgn_to_gguf.py`: a 640-wide payload -> 512 + 128).
+# EXL3 has a fused `indexer.index_qk_proj` too, but at 2560x640, so the split is not the halogen one and this
+# slice does not do it: the plan says which of the two things a reader needs to know -- a capability we lack, on
+# a named axis -- rather than "no name".
+FUSED_QK = "self_attn.indexer.index_qk_proj"
+
+
+def fused_qk_note(key, f):
+    """Why a fused QK projection is not planned yet, with the widths it would have to split on."""
+    if not (strip_root(key) or "").endswith(FUSED_QK):
+        return ""
+    return (f": the fork names indexer.q_proj and indexer.k_proj separately, and this is one {f['out_features']}x"
+            f"{f['in_features']} payload. The halogen converter splits a 640-wide one as 512+128 on the 128-row grid"
+            f" (`QWEN4EXP_SPLIT`), which is a different axis and a different width -- so the split here is a"
+            f" decision, not a rename, and it is not planned yet")
+
+
 def plan(facts):
     """The plan for one model: tensors, names, dispositions and the sizes they add up to."""
-    entries, refused = [], []
+    entries, refused, drops = [], [], {}
     fused = {}
     for f in facts["linears"]:
         key = f["key"]
+        why = dropped(key)
+        if why:
+            d = drops.setdefault(why, {"tensors": 0, "bytes": 0})
+            d["tensors"] += 1
+            d["bytes"] += f["trellis_bytes"] + f["scales_bytes"]
+            continue
         group = expert_group(key)
         if group is not None:
             layer, proj, idx = group
@@ -131,7 +168,7 @@ def plan(facts):
             continue
         name, why = target_name(key)
         if name is None:
-            refused.append({"key": key, "why": why})
+            refused.append({"key": key, "why": why + (fused_qk_note(key, f) or "")})
             continue
         if f["codebook"] != "mul1":
             refused.append({"key": key, "why": f"{f['codebook']} codebook: only mul1 has a decode in this tree"})
@@ -167,6 +204,12 @@ def plan(facts):
 
     copied = []
     for u in facts["unclassified"]:
+        why = dropped(u["name"])
+        if why:
+            d = drops.setdefault(why, {"tensors": 0, "bytes": 0})
+            d["tensors"] += 1
+            d["bytes"] += u["bytes"]
+            continue
         k = strip_root(u["name"]) or u["name"]
         if u["dtype"] not in TORCH_TO_GGML:
             refused.append({"key": u["name"], "why": f"{u['dtype']} has no ggml type"})
@@ -176,20 +219,28 @@ def plan(facts):
                        "out_bytes": u["bytes"] if u["dtype"] != "F16" else u["bytes"]})
 
     out_total = sum(e["out_bytes"] for e in entries) + sum(c["out_bytes"] for c in copied)
+    dropped_bytes = sum(d["bytes"] for d in drops.values())
     return {
         "entries": sorted(entries, key=lambda e: e["name"]),
         "copy": sorted(copied, key=lambda c: c["name"]),
         "refused": refused,
+        "dropped": [dict(reason=r, **d) for r, d in sorted(drops.items())],
         "totals": {
             "decode": sum(1 for e in entries if e["disposition"] == "decode"),
             "fuse": sum(1 for e in entries if e["disposition"] == "fuse"),
             "copy": len(copied),
             "refused": len(refused),
+            "dropped": sum(d["tensors"] for d in drops.values()),
+            "dropped_bytes": dropped_bytes,
             "groups_before": len(facts["linears"]),
             "tensors_after": len(entries) + len(copied),
             "weights": sum(e["weights"] for e in entries),
             "out_bytes": out_total,
             "source_bytes": facts["totals"]["payload_bytes"],
+            # `payload` is every byte the shards hold; `source_bytes` is the part this plan converts, and the
+            # difference is the dropped block plus any refused tensor. Printed together so the two tools cannot
+            # look like they disagree about the same files.
+            "converted_bytes": facts["totals"]["payload_bytes"] - dropped_bytes,
         },
     }
 
@@ -276,6 +327,14 @@ def self_test():
         all(r["why"] for r in p["refused"]))
     one("non-quantised tensors are copied, not decoded",
         p["totals"]["copy"] == 2 and all(c["disposition"] == "copy" for c in p["copy"]))
+    mtp = dict(facts, linears=facts["linears"] + [linear("mtp.layers.0.mlp.experts.0.down_proj")],
+               unclassified=facts["unclassified"] + [{"name": "mtp.fc_hidden", "dtype": "F16", "shape": [8],
+                                                      "bytes": 16}])
+    pm = plan(mtp)
+    one("the MTP block is a named drop with a count, not a refusal",
+        pm["totals"]["dropped"] == 2 and not any(r["key"].startswith("mtp.") for r in pm["refused"]))
+    one("the dropped block's bytes are subtracted from the payload, so the two tools agree",
+        pm["totals"]["converted_bytes"] == pm["totals"]["source_bytes"] - pm["totals"]["dropped_bytes"])
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))
@@ -309,8 +368,13 @@ def main(argv):
     print(f"{path}: plan for a Q8_0 GGUF")
     print(f"  {t['groups_before']} EXL3 linears -> {t['tensors_after']} GGUF tensors "
           f"({t['decode']} decoded, {t['fuse']} fused expert groups, {t['copy']} copied, {t['refused']} refused)")
-    print(f"  {t['weights']} quantised weights in, {t['source_bytes']} B of payload; "
-          f"{t['out_bytes']} B out at Q8_0")
+    print(f"  {t['weights']} quantised weights in; {t['out_bytes']} B out at Q8_0")
+    # The two tools must not look like they disagree about the same files: the shards' payload is every byte they
+    # hold, and the plan converts part of it.
+    print(f"  payload {t['source_bytes']} B (everything the shards hold); {t['converted_bytes']} B of it converts"
+          + (f", {t['dropped_bytes']} B is the dropped block ({t['dropped']} tensors)" if t['dropped'] else ""))
+    for d in p["dropped"]:
+        print(f"  dropped: {d['tensors']} tensors, {d['bytes']} B -- {d['reason']}")
     if p["refused"]:
         print(f"\n  refused ({len(p['refused'])}):")
         for r in p["refused"][:8]:

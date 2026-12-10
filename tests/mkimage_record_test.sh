@@ -91,5 +91,37 @@ _statement=$(sed -n "$((l_record - 1)),$((l_record + 1))p" "$mk")
 case $_statement in *'|| {'*) ok "a failed record refuses the image" ;; *) bad "a failed record refuses the image" ;; esac
 case $_statement in *'exit 1'*) ok "and the refusal exits" ;; *) bad "and the refusal exits" ;; esac
 
+# --- the signature over that record (engine#3868 signing decision, 2026-12-10) ---------------------------------------
+# Without this block the record exists but nothing can vouch for it, so every model on a release image reads
+# `unverifiable` - byte-identical to a dev-stick build that never signed, which is why no other witness can tell a
+# missing signature from an unsigned build. What is asserted, and why each one:
+#   1. it signs `$d/models/models.json` - the file the record step above wrote - with the release key;
+#   2. over a digest of that file, in the shape the verifier reads back (`<hex>  models.json` beside the record);
+#   3. with `--domain stick-record`, so the signature cannot be read as the catalogue's or the release's;
+#   4. AFTER the record and BEFORE `mkfs.ext4 -d "$d"`, which is what makes it travel in the image;
+#   5. a failure REFUSES the image, and a build without a key SAYS the stick is unverifiable.
+l_sig=$(grep -nF 'sign "$d/models/models.json.sha256"' "$mk" | head -1 | cut -d: -f1)
+l_sums=$(grep -nF 'sha256sum models.json > models.json.sha256' "$mk" | cut -d: -f1)
+for _l in "$l_sig" "$l_sums"; do
+    case $_l in '' | *[!0-9]*) echo "mkimage_record_test: FAIL: could not locate the record signature in $mk"; exit 1 ;; esac
+done
+check "it signs a digest of the record file the step above wrote" \
+    "$( [ "$l_sums" -lt "$l_sig" ] && echo before || echo after )" before
+check "it signs after the record is written" "$( [ "$l_sig" -gt "$l_record" ] && echo yes || echo no )" yes
+check "it signs before the data partition is built from that tree" \
+    "$( [ "$l_sig" -lt "$l_mkfs" ] && echo yes || echo no )" yes
+_sigblock=$(sed -n "$((l_sig - 4)),$((l_sig + 4))p" "$mk")
+case $_sigblock in *'models.json.sha256 >'*) bad "it writes the record digest beside the record" ;;
+    *) case $_sigblock in *'sha256sum models.json > models.json.sha256'*)
+        ok "it writes the record digest beside the record" ;; *) bad "it writes the record digest beside the record" ;; esac ;; esac
+case $_sigblock in *'--key "$RELEASE_KEY"'*) ok "with the release key" ;; *) bad "with the release key" ;; esac
+case $_sigblock in *'--domain stick-record'*) ok "and the record's own domain, not the catalogue's" ;;
+    *) bad "and the record's own domain, not the catalogue's" ;; esac
+# the same two-line refusal shape the set signature uses: a failed signature must not leave an image behind
+case $_sigblock in *'exit 1'*) ok "a failed record signature refuses the image" ;; *) bad "a failed record signature refuses the image" ;; esac
+# a build with no key still builds - it just says, in the build log, that the stick will read unverifiable
+_unsigned=$(grep -F 'no RELEASE_KEY' "$mk" | grep -c 'unverifiable')
+check "a build without a key says the stick reads unverifiable" "$_unsigned" 1
+
 if [ "$fails" -gt 0 ]; then echo "mkimage_record_test: $fails FAILED"; exit 1; fi
 echo "mkimage_record_test: ok"

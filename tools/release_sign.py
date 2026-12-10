@@ -38,6 +38,14 @@ b"1bit-os models manifest v1\\n"). The manifest itself is not signed: it is 3 MB
 SHA256SUMS-shaped documents (it refuses anything over 1 MiB), so the digest is signed and `verify-image` hashes the
 manifest against the signed line - the same shape as a release image, one level down.
 
+A fourth (engine#3868, owner decision 2026-12-10): the STICK RECORD's digest, `/data/models/models.json.sha256` - the
+one-line sha256 of the per-stick record `mkimage.sh` writes at the cut, which is what says which models came on the
+image rather than being fetched onto it afterwards. Prefix `--domain stick-record`, b"1bit-os stick record v1\n".
+This is the only signature an APPLIANCE verifies: an appliance holds no release seed, so its record is signed at the
+cut and never afterwards, and a fetch adds to an unsigned companion file (`models.json.added`) instead of touching it.
+That separation is the whole point - a record anybody on the box could rewrite would say whatever its last writer
+wanted about what shipped, which is exactly the claim a reader of an inventory cares about.
+
 Python 3 standard library only, like tools/seal_manifest.py, whose RFC 8032 Ed25519 this uses: the box verifies with
 the python3 that 1bit OS ships and nothing else.
 
@@ -53,8 +61,9 @@ the python3 that 1bit OS ships and nothing else.
   release_sign.py --self-test
 
 --domain <name> picks the signed document: `release` (the default, the release's own SHA256SUMS), `stick-set`
-(the release stick's /1bit set) or `models` (the model manifest's digest, models.json.sha256). An unknown name is
-refused: a free-form domain could be made to collide.
+(the release stick's /1bit set), `models` (the model manifest's digest, models.json.sha256) or `stick-record` (the
+per-stick model record's digest, /data/models/models.json.sha256). An unknown name is refused: a free-form domain
+could be made to collide.
 
 The .sig file is four lines of text: `1bit-release-sig 1`, `key <id>`, `pub <hex>`, `sig <hex>`. The `pub` line is
 informational: verify uses the key it is GIVEN, and refuses a file whose `pub` names another key, so a signature by
@@ -70,7 +79,9 @@ import seal_manifest as _ed  # noqa: E402  (RFC 8032 Ed25519, standard library o
 DOMAIN = b"1bit-os release SHA256SUMS v1\n"
 STICK_SET_DOMAIN = b"1bit-os stick set v1\n"
 MODELS_DOMAIN = b"1bit-os models manifest v1\n"
-DOMAINS = {"release": DOMAIN, "stick-set": STICK_SET_DOMAIN, "models": MODELS_DOMAIN}
+STICK_RECORD_DOMAIN = b"1bit-os stick record v1\n"
+DOMAINS = {"release": DOMAIN, "stick-set": STICK_SET_DOMAIN, "models": MODELS_DOMAIN,
+           "stick-record": STICK_RECORD_DOMAIN}
 SIG_MAGIC = "1bit-release-sig 1"
 
 
@@ -285,6 +296,20 @@ def self_test():
     want("a models signature is refused as a stick-set signature",
          not verify(msums, msig, pub, _domain("stick-set"))[0])
     want("a release signature is refused as a models signature", not verify(msums, sig, pub, _domain("models"))[0])
+    # engine#3868 signing: the per-stick record's digest is a fourth document, so no pair of the four can be read as
+    # each other - the appliance verifies this one and nothing else about the stick's own claim of what shipped
+    rsums = os.path.join(d, "record.sha256")
+    with open(rsums, "w") as f:
+        f.write("%s  models.json\n" % digest)
+    rsig = os.path.join(d, "record.sha256.sig")
+    with open(rsig, "w") as f:
+        f.write(sign(rsums, seed, "test-v1", _domain("stick-record")))
+    want("a stick-record signature verifies as one", verify(rsums, rsig, pub, _domain("stick-record"))[0])
+    for other_domain, other_sums, other_sig in (("release", rsums, rsig), ("models", rsums, rsig),
+                                                ("stick-record", msums, msig), ("stick-record", sums, sig)):
+        want("a %s signature is not readable as a %s one" % ("models" if other_sums is msums or other_sig is msig
+                                                              else "release", other_domain),
+             not verify(other_sums, other_sig, pub, _domain(other_domain))[0])
     try:
         _domain("release " + "x")
         unknown_refused = False

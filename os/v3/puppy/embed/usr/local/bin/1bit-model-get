@@ -55,6 +55,7 @@ Env:   ONEBIT_MODELS_JSON   default /usr/share/1bit/models.json
        ONEBIT_MODELS_VERIFIER  default /usr/lib/1bit/release_sign.py
        ONEBIT_MODELS_PUB    default /etc/1bit/release-pub   (the release key, baked at the cut)
        ONEBIT_MODELS_DIR    default /data/models   (the data partition; the USB stick's own copy)
+                            the stick's record is `models.json` (signed at the cut) + `models.json.added` (fetches)
        ONEBIT_MODEL_BASE    default https://huggingface.co   (a fixture server for the VM row)
        ONEBIT_MODEL_TOKEN   optional Hugging Face token, for a gated repository
        ONEBIT_LICENCE_STORE default /data/1bit/accepted-licences.json on a stick (see below; a bare file name is
@@ -64,9 +65,18 @@ Exit: 0 every file verified and installed, 2 a transfer failed (a .part is left 
       5 a model is not in this release's manifest (and is not a repository id either),
       6 a licence this machine has not accepted (nothing was fetched)
 
-`--record` reads `<models>/models.json` and needs neither the manifest nor the network: it is what the console's model
+`--record` reads the stick's record and needs neither the manifest nor the network: it is what the console's model
 picker joins against to say which models this stick already carries and whether they shipped on the image or were
 fetched onto it, in the same words `1bit models verify` prints after `recorded:`.
+
+That record is two files, because a claim of what SHIPPED is only worth reading if the thing that makes the claim
+cannot be edited on the appliance (engine#3868 signing, owner decision 2026-12-10). `mkimage.sh` writes `models.json`
+at the cut with the models it baked into the image and signs its digest with the release key (`--domain stick-record`,
+next to the image's own SHA256SUMS); a stick built without `RELEASE_KEY` carries the same file unsigned, and `1bit
+models verify` says `unverifiable` rather than failing. A fetch never touches that file: it appends to
+`models.json.added`, which is unsigned and says which signed catalogue digest (`against`) it verified its files
+against, so a model installed later reads `added after the cut` - the fetch's own word, which is exactly as strong as
+a signature over it would be, and no stronger.
 
 A repository id (`owner/name`, optionally `@rev`) is the one source whose bytes nothing of ours signs: it is fetched
 only when the id is NOT in the manifest, and its files are verified against the sha256 and size the HUB states for the
@@ -103,6 +113,13 @@ VERIFIER = os.environ.get("ONEBIT_MODELS_VERIFIER", "/usr/lib/1bit/release_sign.
 PUB = os.environ.get("ONEBIT_MODELS_PUB", "/etc/1bit/release-pub")
 MODELS_DIR = os.environ.get("ONEBIT_MODELS_DIR", "/data/models")
 RECORD = os.path.join(MODELS_DIR, "models.json")
+# What fetches append to (engine#3868 signing): the record above is written once, by `mkimage.sh` at the cut, and
+# signed there, so nothing on the appliance can rewrite the claim "this model came on the image". A fetch says what it
+# did in this file instead, and carries the digest of the signed catalogue manifest it verified against.
+ADDED = RECORD + ".added"
+# The catalogue manifest's sha256, as the signed `models.json.sha256` states it: set by load(), read by remember() so an
+# appended entry can say which release's manifest vouched for its digests. None when the manifest was unsigned.
+SIGNED_DIGEST = None
 BASE = os.environ.get("ONEBIT_MODEL_BASE", "https://huggingface.co").rstrip("/")
 TOKEN = os.environ.get("ONEBIT_MODEL_TOKEN", "")
 LICENCE_STORE = os.environ.get("ONEBIT_LICENCE_STORE", "")
@@ -147,7 +164,11 @@ def release_pub():
 
 def check_manifest(raw, allow_unsigned):
     """(True, note) when these bytes are the release's - the note is the waiver said out loud - or (False, why).
-    A signature that is PRESENT has to hold whatever the flag says: --allow-unsigned waives absence only."""
+    A signature that is PRESENT has to hold whatever the flag says: --allow-unsigned waives absence only. It also
+    leaves the manifest's sha256 in SIGNED_DIGEST (None when nothing signed it), which is what an appended record entry
+    states as the release document its digests came from (engine#3868 signing)."""
+    global SIGNED_DIGEST
+    SIGNED_DIGEST = None
     absent = [os.path.basename(p) for p in (SUMS, SIG) if not os.path.exists(p)]
     if absent:
         if allow_unsigned:
@@ -177,6 +198,7 @@ def check_manifest(raw, allow_unsigned):
     if got != want:
         return False, (f"{MANIFEST} has sha256 {got[:16]}..., the signed {os.path.basename(SUMS)} says "
                        f"{want[:16]}...: not the manifest this release key signed (key {who})")
+    SIGNED_DIGEST = want
     return True, None
 
 
@@ -544,8 +566,9 @@ def hf_one(spec, want_file):
     return rc
 
 
-def with_record(update, what):
-    """Lock `<models>`, load the per-stick record, let `update(doc)` change it, write it back atomically (engine#3868).
+def with_record(update, what, path=RECORD):
+    """Lock `<models>`, load the per-stick record at `path`, let `update(doc)` change it, write it back atomically
+    (engine#3868).
     It is a read-modify-write of one file every install on the stick shares, so it holds the models directory's lock
     across it: without that, two installs at once each read the record, each add their own model, and the second
     `os.replace` drops the first's entry (review of #4062, finding 2). The lock is the directory itself - `flock` on a
@@ -559,13 +582,13 @@ def with_record(update, what):
         say(f"   NOTE {what} could not be recorded: {MODELS_DIR} could not be opened to lock the record ({e}): a stick "
             f"without a record cannot tell a model the image shipped from one fetched onto it afterwards")
         return False
-    tmp = RECORD + ".part"
+    tmp = path + ".part"
     try:
         fcntl.flock(held, fcntl.LOCK_EX)
         doc = {}
-        if os.path.exists(RECORD):
+        if os.path.exists(path):
             try:
-                with open(RECORD) as fh:
+                with open(path) as fh:
                     doc = json.load(fh)
             except (OSError, ValueError):
                 doc = {}                  # a corrupt record is replaced, not obeyed: it carries no authority
@@ -576,7 +599,7 @@ def with_record(update, what):
         with open(tmp, "w") as fh:
             json.dump(doc, fh, indent=1, sort_keys=True)
             fh.write("\n")
-        os.replace(tmp, RECORD)
+        os.replace(tmp, path)
         return True
     except OSError as e:
         if os.path.exists(tmp):
@@ -590,24 +613,24 @@ def with_record(update, what):
 
 
 def remember(name, files):
-    """Record what this tool installed in `<models>/models.json`: the per-stick record engine#3868 asks for. It is not
-    signed and cannot be - an appliance holds no release seed - so it is provenance, not authority: the digests in it
-    are the ones verified against the signed manifest (or the Hub, for a repository), and `1bit models verify` still
-    decides trust from the signed manifest alone. What it adds is the one thing a digest cannot say: whether a model
-    shipped on this stick's image or was fetched onto it afterwards, and from where."""
+    """Record what this tool installed in `<models>/models.json.added`: the per-stick record engine#3868 asks for. That
+    file is NOT the signed one - `mkimage.sh` writes and signs `models.json` at the cut, and nothing on the appliance
+    holds a release seed to sign with - so a fetch says its piece here, next to the claim it cannot make. `1bit models
+    verify` still decides trust from the signed manifest alone; what an entry here adds is the one thing a digest cannot
+    say: whether a model shipped on this stick's image or was fetched onto it afterwards, and from where. The entry
+    carries the sha256 of the catalogue manifest its digests were verified against (`against`), so an entry can always
+    name the release document that vouched for it, and `1bit models verify` reads a model here as `added after the cut`
+    however its bytes compare: provenance a fetch can write is provenance a fetch can lie about."""
+    against = SIGNED_DIGEST
 
     def add(doc):
         models = doc.get("models") if isinstance(doc.get("models"), dict) else {}
         models[name] = [{k: f[k] for k in ("name", "sha256", "size", "repo", "revision", "path") if f.get(k)}
                         for f in files]
         doc["models"] = models
-        # A fetch of a bucket the image shipped replaces what the image put there, so the stick can no longer say those
-        # bytes came on the image: drop the name from the shipped list and let the entry's own origin answer. Without
-        # this the record said `shipped` and named a repository in the same breath, which is the one contradiction a
-        # reader cannot resolve.
-        doc["shipped"] = [s for s in doc.get("shipped") or [] if s != name] or []
+        doc["against"] = against
 
-    with_record(add, f"{name} is installed, but it")
+    with_record(add, f"{name} is installed, but it", ADDED)
 
 
 def staged(root, path):
@@ -638,7 +661,8 @@ def record_staged():
         return 1
     found = {}
     for entry in entries:
-        if entry in ("README", "models.json", "models.json.part"):
+        if entry in ("README", "models.json", "models.json.part", "models.json.added", "models.json.added.part",
+                     "models.json.sha256", "models.json.sha256.sig"):
             continue
         full = os.path.join(MODELS_DIR, entry)
         if os.path.isdir(full):
@@ -675,23 +699,34 @@ def origin_of(files):
     return "release"
 
 
-def record_lines():
-    """(bucket, where it came from, shipped or fetched) for every model the record names, sorted; nothing when there is
-    no usable record. A record an older fetch wrote has no `shipped` list, and every entry in it was fetched."""
+def record_doc(path):
+    """The record at `path` as a dict, or {} when it is absent or unusable: a corrupt record carries no authority."""
     try:
-        with open(RECORD) as fh:
+        with open(path) as fh:
             doc = json.load(fh)
     except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) and isinstance(doc.get("models"), dict) else {}
+
+
+def record_lines():
+    """(bucket, where it came from, shipped or fetched) for every model the stick's record names, sorted; nothing when
+    there is no usable record. Two files make that record (engine#3868 signing): `models.json`, which `mkimage.sh`
+    writes and signs at the cut and lists what the image ships, and `models.json.added`, which fetches append to. A
+    name in both is a fetch that replaced what the image put there, so the appended entry wins and it reads `fetched`.
+    A record an older fetch wrote has no `shipped` list, and every entry in it was fetched."""
+    base = record_doc(RECORD)
+    added = record_doc(ADDED)
+    if not base and not added:
         return []
-    models = doc.get("models") if isinstance(doc, dict) else None
-    if not isinstance(models, dict):
-        return []
-    shipped = doc.get("shipped") if isinstance(doc.get("shipped"), list) else []
-    out = []
-    for name, files in sorted(models.items()):
-        out.append((name, origin_of([f for f in files if isinstance(f, dict)])
-                    if isinstance(files, list) else "release", "shipped" if name in shipped else "fetched"))
-    return out
+    shipped = base.get("shipped") if isinstance(base.get("shipped"), list) else []
+    merged = {}
+    for name, files in base.get("models", {}).items():
+        merged[name] = ("shipped" if name in shipped else "fetched", files)
+    for name, files in added.get("models", {}).items():
+        merged[name] = ("fetched", files)
+    return [(name, origin_of([f for f in files if isinstance(f, dict)]) if isinstance(files, list) else "release", how)
+            for name, (how, files) in sorted(merged.items())]
 
 
 def one(ident, meta):

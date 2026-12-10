@@ -22,6 +22,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
+#include <sstream>
 
 #include "onnx_graph.h"
 
@@ -118,10 +120,42 @@ bool discover_audio_pack(const std::string& dir, AudioPack* out, std::string* wh
             }
         }
     }
+    // engine#3864: what a vendor-compiled pack carries instead of graphs. Named here, before the refusal, so the
+    // sentence an operator gets is "this is a .rai, fetch the ONNX pair" rather than "no encoder graph".
+    {
+        std::set<std::string> seen;
+        auto note = [&](const std::string& name) {
+            if (seen.insert(name).second) out->vendor_artifacts.push_back(name);
+        };
+        for (const auto& entry : fs::directory_iterator(fs::path(dir), ec)) {
+            const std::string name = entry.path().filename().string();
+            if (entry.is_directory(ec)) {
+                if (name == "dd") note(name + "/");
+                continue;
+            }
+            if (!entry.is_regular_file(ec)) continue;
+            if (name.size() > 4 && name.compare(name.size() - 4, 4, ".rai") == 0) note(name);
+            else if (name.size() > 5 && name.compare(name.size() - 5, 5, ".xar") == 0) note(name);
+            else if (name.size() > 9 && name.compare(name.size() - 9, 9, ".xar.meta") == 0) note(name);
+        }
+    }
     if (out->encoder.empty()) out->missing.push_back("an encoder graph (encoder_model.onnx, encoder.onnx, or a *encoder*.onnx)");
     if (out->decoder.empty()) out->missing.push_back("a decoder graph (decoder_model.onnx, decoder.onnx, or a *decoder*.onnx without with_past)");
     if (!out->missing.empty()) {
-        if (why != nullptr) *why = dir + ": missing " + out->missing.front();
+        if (why != nullptr) {
+            if (out->vendor_artifacts.empty()) {
+                *why = dir + ": missing " + out->missing.front();
+            } else {
+                // engine#3864: the pack is not malformed, it is a VitisAI one. Say which file holds the weights
+                // and what to fetch instead, because "missing an encoder graph" would send an operator looking
+                // for a file the repository never publishes.
+                std::string holds;
+                for (const auto& v : out->vendor_artifacts) holds += (holds.empty() ? "" : ", ") + v;
+                *why = dir + ": this pack ships its weights only as " + holds +
+                       ", a VitisAI/NPU blob this engine does not execute; it needs the same model's ONNX pair "
+                       "(encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small) instead";
+            }
+        }
         return false;
     }
 
@@ -183,6 +217,14 @@ bool discover_audio_pack(const std::string& dir, AudioPack* out, std::string* wh
                          "window reaches an 80-bin encoder";
         }
         return false;
+    }
+    // engine#3864: a `.rai`/`.xar` beside real graphs is not an error -- the graphs are what runs -- but an operator
+    // who fetched both deserves to be told which one was used, rather than wondering whether a blob was read.
+    if (!out->vendor_artifacts.empty()) {
+        std::string holds;
+        for (const auto& v : out->vendor_artifacts) holds += (holds.empty() ? "" : ", ") + v;
+        out->concern += (out->concern.empty() ? "" : "; ") + std::string("the vendor blob ") + holds +
+                        " is ignored: this pack's ONNX graphs are what runs";
     }
     return true;
 }

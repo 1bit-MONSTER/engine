@@ -123,6 +123,38 @@ int main() {
         check(why.find("guessing") != std::string::npos, "no bin count: the refusal says why guessing is not done");
     }
 
+    // 4b. engine#3864: a pack whose weights are only a VitisAI blob. The refusal must name the file and say what
+    //     to fetch -- "missing an encoder graph" would send an operator looking for a file that repo never publishes.
+    {
+        const fs::path d = root / "vitisai-only";
+        write(d / "ggml-small-encoder-vitisai.rai", "x");
+        write(d / "config.json", R"({"num_mel_bins": 80})");
+        onebit::audio::AudioPack p;
+        std::string why;
+        check(!onebit::audio::discover_audio_pack(d.string(), &p, &why), "vitisai-only pack: refused");
+        check(p.vendor_artifacts.size() == 1 && p.vendor_artifacts[0] == "ggml-small-encoder-vitisai.rai",
+              "vitisai-only pack: the blob is named");
+        check(why.find(".rai") != std::string::npos, "vitisai-only pack: the refusal names the file");
+        check(why.find("encoder_model.onnx") != std::string::npos,
+              "vitisai-only pack: the refusal says which graph pair to fetch");
+        check(why.find("VitisAI") != std::string::npos, "vitisai-only pack: and why we do not run it");
+    }
+
+    // 4c. the same blob beside a real pair: the pack is usable, and the blob is reported as ignored rather than
+    //     silently skipped (an operator who fetched both should see which one ran).
+    {
+        const fs::path d = root / "vitisai-beside-graphs";
+        write(d / "encoder_model.onnx", "x");
+        write(d / "decoder_model.onnx", "x");
+        write(d / "ggml-small-encoder-vitisai.rai", "x");
+        write(d / "config.json", R"({"num_mel_bins": 80})");
+        onebit::audio::AudioPack p;
+        std::string why;
+        check(onebit::audio::discover_audio_pack(d.string(), &p, &why), "blob beside graphs: discovered");
+        check(p.encoder.find("encoder_model.onnx") != std::string::npos, "blob beside graphs: the ONNX pair is what runs");
+        check(p.concern.find("ignored") != std::string::npos, "blob beside graphs: the blob is reported as ignored");
+    }
+
     // 5. not a directory at all
     {
         onebit::audio::AudioPack p;

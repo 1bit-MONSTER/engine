@@ -44,6 +44,11 @@ struct AudioPack {
     int hop = 160;
     int frames = 3000;            // the fixed 30 s window the encoder was exported for
     std::vector<std::string> missing;   // what a complete pack needs and this one lacks, named
+    // engine#3864: the vendor-compiled artefacts a pack may carry instead of graphs -- `*.rai` (the Whisper
+    // encoder cache), `*.xar`/`*.xar.meta` (M1.0 Stable Diffusion), and a `dd/` directory (NPU SD). We do not
+    // execute any of them, so they are NAMED: a pack whose only weights are one of these is refused with a
+    // sentence saying what to fetch, and one that also has real graphs has the blob reported as ignored.
+    std::vector<std::string> vendor_artifacts;
     std::string concern;          // a disagreement or an oddity worth printing, never a refusal on its own
 };
 

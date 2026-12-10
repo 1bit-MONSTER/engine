@@ -78,8 +78,15 @@ def parse_output(text):
     return out
 
 
-def decide(measured, bar=BAR):
-    """(ok, one line). `measured` is parse_output()'s dict; `bar` is a percentage."""
+def decide(measured, bar=BAR, tokens=None):
+    """(ok, one line). `measured` is parse_output()'s dict; `bar` is a percentage.
+
+    `tokens` turns the percentage into the thing a reader can check: how many disagreements the bar
+    allows at that length. 100.000 % over 1023 tokens cannot resolve 99.95 %, and a lane that quoted
+    it as "well clear of the bar" would be overclaiming -- the honest statement is "0 of 1023
+    disagreed, and the bar tolerates 5". At small n the tolerance reaches 0, which is the case worth
+    saying out loud: then every token must agree, so raise --chunks.
+    """
     same = measured["same_top"]
     ok = same >= bar
     line = f"same top 1: {same:.3f} % ± {measured['same_top_sigma']:.3f} (bar {bar:.1f} %, "
@@ -88,6 +95,12 @@ def decide(measured, bar=BAR):
         line += f"; worst of {measured['chunks']} chunks {measured['worst_chunk']:.3f} %"
     if "mean_kld" in measured:
         line += f"; mean KLD {measured['mean_kld']:.6f}"
+    if tokens:
+        tolerates = int(tokens * (100.0 - bar) / 100.0)
+        line += (f"; {tokens} tokens, one token is {100.0 / tokens:.3f} %, so the bar tolerates "
+                 f"{tolerates} disagreement{'s' if tolerates != 1 else ''}")
+        if tolerates == 0:
+            line += " -- every token must agree at this length: raise --chunks"
     return ok, line + ")"
 
 
@@ -162,7 +175,9 @@ def run(args):
     finally:
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
-    ok, line = decide(measured, args.bar)
+    # perplexity scores context_length - 1 predictions per chunk; an upper bound is the honest label
+    # because the last chunk of a short corpus is partial.
+    ok, line = decide(measured, args.bar, tokens=args.chunks * (args.context - 1))
     print(line)
     return 0 if ok else 1
 
@@ -200,6 +215,12 @@ Same top p: 99.870 ±  0.021 %
     ok, line = decide({**m, "same_top": 99.499}, 99.5)
     check(not ok and "FAIL" in line, "one thousandth under the bar fails", line)
     check("worst of" in decide(m)[1], "the worst chunk is reported when the table has rows", decide(m)[1])
+    _, line = decide({"same_top": 100.0, "same_top_sigma": 0.0}, 99.5, tokens=1023)
+    check("bar tolerates 5 disagreements" in line and "0.098 %" in line,
+          "a token count turns the bar into a count of allowed disagreements", line)
+    _, line = decide({"same_top": 100.0, "same_top_sigma": 0.0}, 99.5, tokens=100)
+    check("every token must agree" in line, "at small n it says the bar needs every token", line)
+    check("tokens," not in decide(m)[1], "no token count, no token claim")
 
     # two chunks, one weak: the mean can look fine while a chunk is not
     two = summary.replace("    0  -  511", "    0  -  255").replace(

@@ -54,8 +54,11 @@ tool (`third_party/llama.cpp`'s `convert_hf_to_gguf.py`, or someone else's GGUF 
 checkpoint); two files from this converter agreeing with each other would prove nothing about
 accuracy.
 
-`--perplexity` points at the binary when it is not in `build/bin` or on `PATH`. One 512-token chunk
-is enough for the token-agreement question — `--chunks` raises it, and the tool then also reports the
-worst chunk, so a good mean cannot hide one bad chunk. The base logits are one row per scored token
+`--perplexity` points at the binary when it is not in `build/bin` or on `PATH`. `--chunks` sets how
+much text is scored, and the verdict states what that length can actually resolve: `1022 tokens, one
+token is 0.098 %, so the bar tolerates 5 disagreements`. At a small `--chunks` the tolerance reaches
+zero and the line says so — *every token must agree at this length* — because 100.000 % over a few
+hundred tokens is not evidence of a 99.5 % bar, it is evidence of no disagreement yet. When more than
+one chunk is scored the tool also reports the worst chunk, so a good mean cannot hide one bad chunk. The base logits are one row per scored token
 (155 MB for two 512-token chunks of a 151k vocabulary), so they are written beside the corpus and
 removed with the run unless `--logits-base` names a file to keep and reuse.

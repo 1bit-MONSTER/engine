@@ -1974,3 +1974,57 @@ see above) and `ergo`. In the engine, `tools/registry_build.py` gains `unnamed_c
 wired into ctest, so a converter whose arch gguf-py cannot name is reported by `--check` instead of being swallowed by
 the projector filter. The `(b)` list, ranked by downloads, is on #3866. The `(c)` and `(d)` classes get no `significant.json` row: a row is for classes
 that look like a supported family and must not be aliased, and none of these was ever close.
+
+## 2026-12-09: `Qwen4DMTPT1DraftModel` — reviewed, not an alias (engine#4074)
+
+The 2026-12-09 census reported exactly one `!! UNCOVERED` class: **`Qwen4DMTPT1DraftModel`**, three models from
+one uploader, all uploaded the same day — `karwin7664/Qwen4-35B-A3B-KO-DMTP-v4` (apache-2.0, 78 downloads),
+`karwin7664/Qwen4-35B-A3B-KO-DMTP-v3` (apache-2.0, 75) and `karwin7664/vx-p6-ko-dmtp` (other, **415 downloads**,
+the most-downloaded of the three: the same 84-tensor layout with the same three `mtp_prefix_conditioner` tensors,
+at hidden 2560 instead of 2048, although its `model_type` is `qwen4_dmtp_draft` and its config declares neither
+`has_mtp_prefix_conditioner` nor `dmtp_base`). It is a
+T1-conditioned DMTP drafter — an **MTP-prefix conditioner in front of a DFlash2 tail**. Reviewed read-only from
+`config.json`, the safetensors header (range request), the README and `metrics_dmtp.json`, plus a CPU conversion
+attempt of the v4 checkpoint; nothing was copied and no other repo's weights were fetched.
+
+**What it is.** `model_type: qwen3`, `architectures: ["Qwen4DMTPT1DraftModel"]`, no `auto_map`, bf16. Five layers,
+hidden 2048, intermediate 6144, 16 heads / 2 KV, head_dim 128, `sliding_window` 2048 on all five, `block_size` 8,
+`selector_rank` 256 / `selector_top_k` 16, `conv_kernel_size` 2 / `conv_group_size` 16, `has_mtp_prefix_conditioner:
+true`, `has_embed_tokens: false`, `dmtp_base: RadixArk/Qwen4-35B-A3B-Dflash2`. `model.safetensors` is
+**807,112,064 B / 84 tensors**: 75 layer tensors (15 per layer — q/k/v/o, q_norm/k_norm, gate/up/down, two
+layernorms, `attention_conv.{base_kernel,kernel_projection}`, `mlp_conv.{base_kernel,kernel_projection}`), 3
+`candidate_selector.*`, `fc`, `hidden_norm`, `norm`, and **3 `mtp_prefix_conditioner.{linear_fc,norm1,norm2}`**. The
+side file `qwen4_ko_vocab64k_ids.txt` is their 64K draft vocabulary list, not a tensor. (The README and the config
+disagree on `target_layer_ids` — `[19,23,27,31,35]` vs `[20,24,28,32,36]`; the config is the one that runs.)
+
+**Why it is not an alias.** The DFlash2 tail *is* the skeleton we serve — `DFlash2DraftModel` is mapped and
+`src/models/dflash.cpp` builds the conv and selector heads — so the class name alone reads as a rename. It is not:
+the file carries three tensors and two config keys (`has_mtp_prefix_conditioner`, `dmtp_base`) that the tail has no
+place for. Two runs of the pinned converter (`dd8c4f88d`, the `llama.cpp (hrx)` source in
+`registry/architectures.json`) on CPU (torch 2.15.0+cpu, transformers 5.3.0):
+
+* **as-is** — `ERROR:hf-to-gguf:Model Qwen4DMTPT1DraftModel is not supported`. `conversion/__init__.py:67` maps
+  `DFlashDraftModel`/`DFlash2DraftModel` and `conversion/qwen.py:819` registers those two names, nothing else.
+* **forced alias** (scratch copy, extra map entry) — conversion reaches **81 of 84 tensors** and then dies at
+  `ValueError: Can not map tensor 'model.mtp_prefix_conditioner.linear_fc.weight'` (`conversion/base.py:632`). It
+  fails loudly, so an alias would not silently compute the wrong thing — it would simply refuse the file, which is
+  the honest outcome: the conditioner has no GGUF name and the graph that would consume it does not exist in the pin.
+
+**Nothing upstream has it either.** `git grep -il dmtp` at the pin over `conversion/ src/ gguf-py/` is empty: no
+llama.cpp converter registers the class, and there is no MTP-prefix-conditioner concept anywhere in the converter,
+the arch enum or the kv table. There is nothing to map today, and no pin bump to wait for.
+
+**What real support requires** (all four, else the drafter is only half-loaded):
+1. converter tensors + names for `mtp_prefix_conditioner.{linear_fc,norm1,norm2}`, and the kv keys
+   `has_mtp_prefix_conditioner` / `dmtp_base` (and the selector/conv keys the DFlash2 writer already emits);
+2. a loader group in `src/models/dflash.cpp` that reads the conditioner and skips embedding lookup
+   (`has_embed_tokens: false` — the drafter consumes the target's hidden states);
+3. a graph tap of the **target's post-norm `h_MTP`** at the configured `target_layer_ids` — the same tap engine#4037
+   needs for the `dflash`-format DMTP head, so the two issues should land together;
+4. an **acceptance-rate** gate, not same-top-1: a draft's output legitimately differs from the target's greedy token,
+   so equality tests are the wrong instrument here.
+
+**Demand.** One uploader, one repo, no GGUF repack, and the base DFlash2 drafter is already servable, so the row is
+`watch: report` and nothing is scheduled. The claim worth checking later is the one in their README: acceptance length
+1.261 and `tau` 2.977 (V100, sglang) — unverified here. Tracked as a demand-gated item on engine#3866, deliberately
+*not* one of its 18.

@@ -2694,6 +2694,16 @@ target_include_directories(q4nx_encode_test PRIVATE app npu)
 target_link_libraries(q4nx_encode_test PRIVATE onebit_npu)
 add_test(NAME q4nx_encode COMMAND q4nx_encode_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_encode)
 add_dependencies(onebit q4nx_encode_test)  # ci_targets: ctest ci.yml's build list does not name it either
+# engine#3848 item 3, step 2: config.json for a Q4NX container straight from the GGUF header, so a
+# repack needs no Python. `npu/q4nx_config.cpp` is gated on the converter's own output
+# (tests/golden/q4nx_config, made by make_golden.py), and it parses the header through
+# app/gguf_kv.h rather than ggml -- the engine does not build llama.cpp's ggml, and `app/gguf_meta.h`
+# exists for the same reason.
+add_executable(q4nx_config_test tests/q4nx_config_test.cpp npu/q4nx_config.cpp)
+target_include_directories(q4nx_config_test PRIVATE app npu ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(q4nx_config_test PRIVATE nlohmann_json::nlohmann_json)
+add_test(NAME q4nx_config COMMAND q4nx_config_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_config)
+add_dependencies(onebit q4nx_config_test)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)

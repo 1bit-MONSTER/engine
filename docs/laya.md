@@ -33,7 +33,7 @@ checkpoints and a router that picks between them.
 
 | | Pin | Kept current by |
 |---|---|---|
-| Source | `third_party/laya` = `NandhaKishorM/laya` main **`f6b464f36043`** | `bump-laya.yml` |
+| Source | `third_party/laya` = `NandhaKishorM/laya` main **`a3f64e75e727`** | `bump-laya.yml` |
 | Checkpoints | `config/laya.json` = Hugging Face `convaiinnovations/laya` at revision **`ed6524f5ce89`**: root (842 MB), `multilingual/` (644 MB, 34 MB tokenizer), `typed-decisions/` (842 MB) | `bump-laya.yml` (moves the source and the revision together) |
 
 ```sh

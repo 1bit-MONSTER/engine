@@ -503,7 +503,7 @@ def _ct_pack_weights(out_n, in_n):
 
 
 def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quantized",
-                       symmetric=True, actorder=None, zero_point=False):
+                       symmetric=True, actorder=None, zero_point=False, bad_shape=False):
     """A qwen3 shape whose 2-D weights are compressed-tensors pack-quantized int4."""
     tensors = []
 
@@ -528,8 +528,10 @@ def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quant
             # refusal test, the tensor's presence is the whole point.
             add(name + ".weight_zero_point", [(out_n + 7) // 8, groups], "I32",
                 b"\x00\x00\x00\x00" * ((out_n + 7) // 8 * groups))
+        # (out, in) is what the exporter records; `bad_shape` writes a record the packed weight and its
+        # scale disagree with, so the value check (not just the length check) is exercised.
         add(name + ".weight_shape", [2], "I64",
-            struct.pack("<qq", out_n, in_n))
+            struct.pack("<qq", out_n + (1 if bad_shape else 0), in_n))
 
     add_f16("model.embed_tokens.weight", [I4V, I4H], lambda i: f16(0.5))
     for b in range(1):
@@ -1443,7 +1445,8 @@ def main():
                 ("format gptq", dict(fmt="gptq"), "pack-quantized"),
                 ("actorder set", dict(actorder="weight"), "actorder"),
                 ("group 16", dict(group=16), "multiple"),
-                ("no weight_scale", dict(drop="weight_scale"), "weight_scale")):
+                ("no weight_scale", dict(drop="weight_scale"), "weight_scale"),
+                ("a weight_shape the packed weight disagrees with", dict(bad_shape=True), "pre-pack shape is")):
             rdir = os.path.join(tmp, "ct-refuse-" + what.split()[0].strip("(),"))
             os.makedirs(rdir)
             ct_int4_checkpoint(rdir, **kw)

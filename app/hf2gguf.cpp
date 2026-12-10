@@ -173,10 +173,10 @@ uint32_t element_size(const std::string& dtype) {
     if (dtype == "F16" || dtype == "BF16") return 2;
     // engine#3858: an FP8 checkpoint element is one byte. It is decoded (exactly) on the way
     // out, so everything downstream still sees f32.
-    if (dtype == "F8_E4M3") return 1;
-    if (dtype == "F8_E5M2")
-        throw std::runtime_error("checkpoint dtype F8_E5M2 is not decoded yet (E4M3 is; engine#3858)");
-    throw std::runtime_error("checkpoint dtype " + dtype + " is not supported (F32, F16, BF16 and F8_E4M3 are)");
+    // engine#3858 slice 5: both OCP FP8 storage types Quark emits are one byte and decode exactly.
+    if (dtype == "F8_E4M3" || dtype == "F8_E5M2") return 1;
+    throw std::runtime_error("checkpoint dtype " + dtype +
+                             " is not supported (F32, F16, BF16, F8_E4M3 and F8_E5M2 are)");
 }
 
 // Bytes one tensor of `type` occupies: quantised types carry a block, not a uniform element.
@@ -295,6 +295,31 @@ float fp8_e4m3_to_f32(uint8_t b) {
         u = sign | 0x7fc00000u;                     // the only NaN in E4M3 (there are no infinities)
     } else {
         u = sign | ((e + 127 - 7) << 23) | (m << 20);
+    }
+    float f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+
+// engine#3858 slice 5: OCP FP8 E5M2 (Quark's `fp8_e5m2`, the wider-range storage type) -> f32,
+// exactly. bias 15, two mantissa bits: e == 0 is subnormal (m * 2^-16), e == 31 is inf when m == 0
+// and NaN otherwise. Every finite E5M2 value fits BF16 bit-exactly (8 exponent bits, 7 mantissa), so
+// `--dtype same` stores it with no rounding at all -- unlike E4M3, whose largest exponent (2^8) is
+// also inside BF16's range, so both FP8 types are lossless there.
+float fp8_e5m2_to_f32(uint8_t b) {
+    const uint32_t sign = (b & 0x80u) ? 0x80000000u : 0u;
+    const uint32_t e = (b >> 2) & 0x1fu;
+    const uint32_t m = b & 0x03u;
+    if (e == 0) {
+        // m * 2^-16 is exact in f32 (m <= 3); the normal path would give (1 + m/4) * 2^-14.
+        const float v = static_cast<float>(m) * 0x1p-16f;
+        return (b & 0x80u) ? -v : v;
+    }
+    uint32_t u;
+    if (e == 31) {
+        u = sign | (m == 0 ? 0x7f800000u : 0x7fc00000u);   // inf, or a quiet NaN (no payload carried)
+    } else {
+        u = sign | ((e + 127 - 15) << 23) | (m << 21);
     }
     float f;
     std::memcpy(&f, &u, 4);
@@ -1333,7 +1358,7 @@ Result convert(const Options& opts) {
         if (quant == "q8_0" && narrowable) {
             out_dtype = "Q8_0";
         } else if (dtype == "same") {
-            out_dtype = ref.dtype == "F8_E4M3" ? "BF16" : ref.dtype;
+            out_dtype = (ref.dtype == "F8_E4M3" || ref.dtype == "F8_E5M2") ? "BF16" : ref.dtype;
         } else if (!narrowable || out_name.find("position_embd") != std::string::npos) {
             // llama.cpp keeps the position embedding in F32 at every --outtype (conversion/base.py: a POS_EMBD
             // tensor is not narrowed), so a file that narrowed it would score differently for no gain.
@@ -1713,6 +1738,7 @@ Result convert(const Options& opts) {
                 std::memcpy(&h, s + k * 2, 2);
                 return bf16_to_f32(h);
             }
+            if (p.in_dtype == "F8_E5M2") return fp8_e5m2_to_f32(static_cast<uint8_t>(s[k]));
             return fp8_e4m3_to_f32(static_cast<uint8_t>(s[k]));
         };
         auto scale_of_row = [&](uint64_t r) -> float {

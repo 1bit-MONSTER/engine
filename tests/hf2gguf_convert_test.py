@@ -1442,8 +1442,14 @@ def main():
                 continue
             _q8f, q8t = read(q8out)
             zp = kw.get("zp", 0)
+            # review ask (pi-npuload): every arm asserted on a SQUARE tensor, so a `dims_rev` slip that wrote
+            # [out, in] would have left them byte-identical. attn_k/attn_v are the only non-square weights
+            # (out 64, in 128), so they carry both the shape and the value check now.
             for gname, rows, cols in (("blk.0.attn_q.weight", I8HEADS * I8HD, I8H),
-                                      ("blk.0.ffn_down.weight", I8FFN, I8H)):
+                                      ("blk.0.ffn_down.weight", I8FFN, I8H),
+                                      ("blk.0.attn_k.weight", I8KV * I8HD, I8H),
+                                      ("blk.0.attn_v.weight", I8KV * I8HD, I8H)):
+                same([int(x) for x in q8t[gname].shape], [cols, rows], f"quark int8 ({label}): {gname} keeps [in, out]")
                 raw = bytes(memoryview(q8t[gname].data))
                 got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(rows * cols)]
                 want = i8_reference(rows, cols, per_channel=kw.get("per_channel", False), zp=zp)

@@ -129,8 +129,13 @@ void test_sd15_vendor_pack() {
     f.json("unet/config.json",
            R"({"_class_name":"UNet2DConditionModel","cross_attention_dim":768,"sample_size":64,"block_out_channels":[320,640,1280,1280]})");
     dd(f, "unet");
+    // The real packs carry `dd/replaced.onnx`, a stub graph, beside the compiled program. It is under dd/,
+    // so it must count as vendor, not as a readable UNet -- otherwise this directory would wrongly say it
+    // can generate.
+    f.file("unet/dd/replaced.onnx", "stub");
     f.json("vae_decoder/config.json", R"({"_class_name":"AutoencoderKL","latent_channels":4,"scaling_factor":0.18215})");
     dd(f, "vae_decoder");
+    f.file("vae_decoder/dd/replaced.onnx", "stub");
 
     onebit::image::PackInfo info;
     check(onebit::image::inspect_image_pack(f.dir(), &info), "SD1.5: inspect succeeds");
@@ -150,6 +155,7 @@ void test_sd15_vendor_pack() {
     check(t != nullptr && t->has_readable() && !t->vendor_only(), "SD1.5: text encoder readable");
     check(u != nullptr && u->vendor_only(), "SD1.5: unet is dd-only");
     check(v != nullptr && v->vendor_only(), "SD1.5: vae is dd-only");
+    check(u != nullptr && u->readable.empty(), "SD1.5: dd/replaced.onnx is not a readable UNet");
     check(info.tables.size() == 1 && info.tables[0].tensors == 1 && info.tables[0].bytes == 16 &&
               info.tables[0].dtypes.at("F32") == 1,
           "SD1.5: safetensors header read");

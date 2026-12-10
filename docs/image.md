@@ -47,10 +47,10 @@ $ 1bit image-info sd-turbo-amdnpu
   can generate from this directory: no  (readable weights needed for: unet/transformer vae_decoder)
   components:
     text_encoder      readable  2 readable, 0 dd  2.72 GB / 0.00 GB
-    unet              dd-only  0 readable, 6 dd  0.00 GB / 1.04 GB
-    vae_decoder       dd-only  0 readable, 6 dd  0.00 GB / 0.09 GB
+    unet              dd-only  0 readable, 7 dd  0.00 GB / 1.04 GB
+    vae_decoder       dd-only  0 readable, 7 dd  0.00 GB / 0.09 GB
   readable tensor tables:
-    text_encoder/model.safetensors: 329 tensors, 1361596304 bytes, F32=329
+    text_encoder/model.safetensors: 372 tensors, 1361551360 bytes, F32=372
   vendor-compiled: 1.13 GB the image model is inside dd/ programs, not in a form this engine opens
   fetch: stabilityai/sd-turbo (its unet/, vae/ or transformer/, vae_decoder/) and point --unet/--vae at them
   the pack's own text encoder, tokenizer/ and scheduler/ are readable and are what a pack can contribute

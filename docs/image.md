@@ -35,7 +35,8 @@ So a pack contributes its tokenizer, scheduler and text encoder. The image model
 the same model's upstream diffusers repository (`stabilityai/sd-turbo`, `stable-diffusion-v1-5/...`,
 `stabilityai/stable-diffusion-xl-base-1.0`, ...), whose `unet/` and `vae/` (or `transformer/` and
 `vae_decoder/`) are ordinary safetensors. Pointing at the upstream directory is the supported route;
-the vendor `dd/` files are never executed.
+the vendor `dd/` files are never executed. Some upstream repositories are gated on the Hub; accept
+their licence before fetching.
 
 ## `1bit image-info`
 
@@ -52,12 +53,13 @@ $ 1bit image-info sd-turbo-amdnpu
   readable tensor tables:
     text_encoder/model.safetensors: 372 tensors, 1361551360 bytes, F32=372
   vendor-compiled: 1.13 GB the image model is inside dd/ programs, not in a form this engine opens
-  fetch: stabilityai/sd-turbo (its unet/, vae/ or transformer/, vae_decoder/) and point --unet/--vae at them
+  fetch: stabilityai/sd-turbo (its unet/, vae/ or transformer/, vae_decoder/)
   the pack's own text encoder, tokenizer/ and scheduler/ are readable and are what a pack can contribute
 ```
 
 The command is structure + `config.json` + safetensors headers only: no device, no tensor decoded, no
-network, no weights fetched. It exits 0 for an image pack (including one that still needs upstream
+network, no weights fetched. When the directory name does not identify the model it says so instead of
+guessing; the family and geometry still come from the configs. It exits 0 for an image pack (including one that still needs upstream
 weights), 1 for a directory that is not an image model, and 2 for a usage error. It recognises the flat
 diffusers layout, the SD3.5 `common/` + `normal/` layout, FLUX's `text_encoder_3_gptq_v2/` /
 `text_encoder_3_int4/`, the `dd/` and `.xar`+`.meta` vendor shapes, and an `onnx-models/` upscaler.

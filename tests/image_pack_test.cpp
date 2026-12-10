@@ -167,6 +167,24 @@ void test_sd15_vendor_pack() {
     check(contains(out, "can generate from this directory: no"), "SD1.5: message says it cannot generate");
 }
 
+void test_renamed_pack() {
+    // The structure can identify a model when the directory name cannot. The fetch line must say that
+    // rather than read as though nothing matched (review of #4151).
+    Fixture f("my-sd15-copy");
+    text_encoder(f, "text_encoder", 768, 12);
+    f.json("unet/config.json", R"({"_class_name":"UNet2DConditionModel","cross_attention_dim":768,"sample_size":64})");
+    dd(f, "unet");
+    vae(f, "vae_decoder");
+    dd(f, "vae_decoder");
+
+    onebit::image::PackInfo info;
+    check(onebit::image::inspect_image_pack(f.dir(), &info), "renamed: inspect succeeds");
+    check(info.family == "SD 1.5", "renamed: family still from the config");
+    check(info.upstream.empty(), "renamed: no upstream guessed from the name");
+    const std::string out = onebit::image::format_image_info(info);
+    check(contains(out, "the directory name did not identify the model"), "renamed: the message says the name did not identify it");
+}
+
 void test_sd_turbo() {
     Fixture f("sd-turbo-amdnpu");
     text_encoder(f, "text_encoder", 1024, 23);
@@ -295,6 +313,7 @@ void test_not_image() {
 
 int main() {
     test_sd15_vendor_pack();
+    test_renamed_pack();
     test_sd_turbo();
     test_sdxl();
     test_flux2();

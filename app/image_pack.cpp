@@ -410,9 +410,10 @@ std::string format_image_info(const PackInfo& info) {
     }
     if (info.text_to_image && !missing.empty()) {
         if (!info.upstream.empty())
-            o << "  fetch: " << info.upstream << " (its unet/, vae/ or transformer/, vae_decoder/) and point --unet/--vae at them\n";
+            o << "  fetch: " << info.upstream << " (its unet/, vae/ or transformer/, vae_decoder/)\n";
         else
-            o << "  fetch: the same model's upstream diffusers repository; its unet/ and vae/ are the readable image model\n";
+            o << "  fetch: the directory name did not identify the model; fetch the same model's upstream\n"
+                 "         diffusers repository (its unet/, vae/ or transformer/, vae_decoder/)\n";
         o << "  the pack's own text encoder, tokenizer/ and scheduler/ are readable and are what a pack can contribute\n";
     }
     return o.str();

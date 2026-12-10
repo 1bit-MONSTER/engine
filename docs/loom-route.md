@@ -670,3 +670,25 @@ server with rc 0. The card's acceptance floors are cosine >= 0.995 and unit-norm
 
 The GPU pool is idle in this row; the embedding route itself uses only the NPU. The next step for this route is
 the router: `1bit serve` chooses the NPU deployment per model, and the census reports coverage per route.
+
+## Route selection today
+
+The router has one shipped choice: for a `.gguf` on the GPU (`--device auto` or `hrx`), a matching
+`config/loom-routes.json` entry whose card is usable takes the Loom GPU route; every other model takes the
+llama.cpp fork on HRX. The table is not consulted for `--mtp`, `--dflash`, `--mmproj`, `--moe-slots`, a role,
+`--embed`/`--rerank`, `--pm` or `--laya`, which only the llama.cpp route serves today.
+
+The other measured routes are not `1bit serve` choices yet:
+
+- **HRX HIP drop-in** — a ROCm-built llama.cpp with `libamdhip64` supplied by HRX's shim. It was numerically
+  identical to ROCm and slower than the fork on prefill (engine#3888 step 3), and the release carries the fork
+  on libamdf, not AMD's ROCm bundle. It remains a measured fallback, not a shipped route.
+- **Loom on xdna** — the operator `devices.json` route above. It is a second `loom-serve` deployment, not a
+  `loom-routes.json` entry: the NPU card consumes the original HF safetensors, while the router matches a
+  `.gguf` checkpoint. Giving the router an NPU embedding input is a separate change.
+- **Vulkan via HRX** — built and routed, blocked at a SPIR-V lowering for the Q4_K matvec (`TARGET/058`).
+  Parked last (engine#3888 step 4).
+
+The census reports coverage per backend, `registry/census.json` `per_backend.hrx` and `.npu`; the Loom GPU
+card coverage is `tools/ci/loom_coverage_check.py`. The NPU Loom route has one measured model and no census
+count until the router has a model input for it.

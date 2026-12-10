@@ -8433,16 +8433,23 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
             std::vector<int64_t> list;
             for (const auto* iv : fields(at, 8)) list.push_back(int64_t(iv->v));  // INTS
             if (!list.empty()) ni.attrs_list[key] = std::move(list);
-            if (key == "value") {                                                 // TENSOR, for Constant
+            if (key == "value") {   // TENSOR: Constant's value, ConstantOfShape's fill (engine#3864)
                 if (const auto* tv = field1(at, 5)) {
                     const auto t = pb(tv->p, tv->n);
-                    const_value = OnnxInit{};
-                    if (const auto* dt = field1(t, 2)) const_value.dtype = int(dt->v);
-                    for (const auto* d : fields(t, 1)) const_value.dims.push_back(int64_t(d->v));
+                    OnnxNodeInfo::TensorAttr vt;
+                    if (const auto* dt = field1(t, 2)) vt.dtype = int(dt->v);
+                    for (const auto* d : fields(t, 1)) vt.dims.push_back(int64_t(d->v));
                     if (const auto* rd = field1(t, 9)) {
-                        const_value.raw = rd->p;
-                        const_value.raw_len = rd->n;
+                        vt.raw = rd->p;
+                        vt.raw_len = rd->n;
                     }
+                    ni.attrs_tensor[key] = vt;
+                    // ...and the same payload as an OnnxInit, for the fold below.
+                    const_value = OnnxInit{};
+                    const_value.dtype = vt.dtype;
+                    const_value.dims = vt.dims;
+                    const_value.raw = vt.raw;
+                    const_value.raw_len = vt.raw_len;
                 }
             }
         }

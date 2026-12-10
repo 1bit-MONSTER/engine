@@ -1481,28 +1481,37 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                     else
                         std::memcpy(r.data.data() + i * row, a.data.data() + size_t(src) * row, row * 4);
                 }
-            } else if (n.op == "Equal") {
-                // Three forms in this family: the token window against <|endoftext|> (int64), and the causal-mask constant
-                // against itself (float, exact equality -- which is the ONNX semantic and the whole point of the pattern).
+            } else if (n.op == "Equal" || n.op == "Less") {
+                // Both comparisons, one implementation: they differ in the operator and in nothing else, and both
+                // need FULL broadcasting. The causal mask is `Less(positions[128,1], positions[1,128])`, so a
+                // scalar-only broadcast produced a 128x1 result for an op that yields 128x128 -- the first place
+                // the published decoder diverged from onnxruntime after the mask fill was fixed (engine#3864).
+                // The KIND per operand is not a property of the node either: the same chain compares int64
+                // positions against an int64 bound from Shape, then a float mask against a float constant, so
+                // each element is promoted to double.
                 const Tensor& a = any_t(n.ins[0]);
                 const Tensor& b = any_t(n.ins[1]);
-                if (a.count() != b.count() && a.count() != 1 && b.count() != 1)
-                    fail(where() + ": only scalar broadcast is implemented");
-                r.dims = a.dims.size() >= b.dims.size() ? a.dims : b.dims;
-                const size_t n_out = std::max(a.count(), b.count());
-                r.b.assign(n_out, 0);
-                // engine#3864: the mask algebra in the published exports compares a position index (int64) against
-                // a bound that came out of Shape (int64) and then a float mask against a float constant, in the same
-                // chain -- so the KIND per operand is not a property of the node. Each element is promoted to
-                // double and compared there, which is exactly the numeric equality ONNX defines across these types.
+                const bool less = n.op == "Less";
+                const Broadcast pb = plan_broadcast(a.dims, b.dims);
+                r.dims = pb.dims;
+                const size_t total = nelem(pb.dims);
+                r.b.assign(total, 0);
                 const auto num_at = [](const Tensor& t, size_t i) -> double {
                     if (!t.i64.empty()) return double(t.i64[i]);
                     if (!t.b.empty()) return double(t.b[i]);
                     return t.data.empty() ? 0.0 : double(t.data[i]);
                 };
-                for (size_t i = 0; i < n_out; ++i) {
-                    const size_t ia = a.count() == 1 ? 0 : i, ib = b.count() == 1 ? 0 : i;
-                    r.b[i] = num_at(a, ia) == num_at(b, ib) ? 1 : 0;
+                if (a.count() == 0 || b.count() == 0) fail(where() + ": an operand is empty");
+                std::vector<size_t> idx(pb.dims.size(), 0);
+                for (size_t o = 0; o < total; ++o) {
+                    const size_t ia = bcast_index(pb.dims, a.dims, idx);
+                    const size_t ib = bcast_index(pb.dims, b.dims, idx);
+                    if (ia >= a.count() || ib >= b.count()) fail(where() + ": an index is past the end of an operand");
+                    r.b[o] = (less ? num_at(a, ia) < num_at(b, ib) : num_at(a, ia) == num_at(b, ib)) ? 1 : 0;
+                    for (size_t d = idx.size(); d-- > 0;) {
+                        if (++idx[d] < size_t(pb.dims[d])) break;
+                        idx[d] = 0;
+                    }
                 }
             } else if (n.op == "Not") {
                 const Tensor& a = any_t(n.ins[0]);
@@ -1861,10 +1870,27 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                 i64_operand(n.ins[0], &dims, nullptr, where());
                 for (int64_t& d : dims)
                     if (d < 0) fail(where() + ": ConstantOfShape with a symbolic dimension");
-                // The value attribute is a tensor in the spec; zero is what the exported masks ask for, and a
-                // `ConstantOfShape` carrying a nonzero tensor is refused by name rather than silently zeroed.
-                if (n.attrs_float.count("value")) fail(where() + ": ConstantOfShape with a nonzero value tensor");
-                const float v = 0.0f;
+                // The fill is a TENSOR attribute (dtype + one element), and it is not decoration: whisper builds
+                // its attention mask as ConstantOfShape(-FLT_MAX), so filling zeros -- which this did, and does not
+                // now -- left the decoder with no mask at all and made every token attend to every other. Measured
+                // against onnxruntime on the same graph: this node was the first divergence, 3.4e+38 out.
+                float v = 0.0f;
+                auto vt = n.attrs_tensor.find("value");
+                if (vt != n.attrs_tensor.end() && vt->second.raw != nullptr && vt->second.raw_len >= 4) {
+                    if (vt->second.dtype == 1 || vt->second.dtype == 10) {
+                        float f = 0.0f;
+                        std::memcpy(&f, vt->second.raw, sizeof f);
+                        v = f;
+                    } else if (vt->second.dtype == 7 && vt->second.raw_len >= 8) {
+                        int64_t i = 0;
+                        std::memcpy(&i, vt->second.raw, sizeof i);
+                        v = float(i);
+                    } else if (vt->second.dtype == 6) {
+                        int32_t i32 = 0;
+                        std::memcpy(&i32, vt->second.raw, sizeof i32);
+                        v = float(i32);
+                    }
+                }
                 r.dims = dims;
                 r.data.assign(nelem(dims), v);
             } else if (n.op == "Range") {
@@ -1888,21 +1914,6 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                     r.data.resize(n_rng);
                     for (size_t i = 0; i < n_rng; ++i) r.data[i] = float(start + double(i) * delta);
                 }
-            } else if (n.op == "Less") {
-                const Tensor& a = any_t(n.ins[0]);
-                const Tensor& b = any_t(n.ins[1]);
-                if (a.count() != b.count() && a.count() != 1 && b.count() != 1)
-                    fail(where() + ": only scalar broadcast is implemented");
-                r.dims = a.dims.size() >= b.dims.size() ? a.dims : b.dims;
-                const size_t n_less = std::max(a.count(), b.count());
-                r.b.assign(n_less, 0);
-                const auto num_at = [](const Tensor& t, size_t i) -> double {
-                    if (!t.i64.empty()) return double(t.i64[i]);
-                    if (!t.b.empty()) return double(t.b[i]);
-                    return t.data.empty() ? 0.0 : double(t.data[i]);
-                };
-                for (size_t i = 0; i < n_less; ++i)
-                    r.b[i] = num_at(a, a.count() == 1 ? 0 : i) < num_at(b, b.count() == 1 ? 0 : i) ? 1 : 0;
             } else if (n.op == "Expand") {
                 const Tensor& a = any_t(n.ins[0]);
                 auto ii = inits.find(n.ins[1]);

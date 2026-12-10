@@ -59,7 +59,8 @@
   },
   "router": {
    "shipped": "1bit serve: a usable Loom GPU entry takes loom-serve; otherwise the llama.cpp fork on HRX.",
-   "not_yet": "The HIP, Loom-on-xdna and Vulkan rows above are measurements or operator routes. An NPU embedding input for 1bit serve is the open design choice."
+   "not_yet": "The HIP, Loom-on-xdna and Vulkan rows above are measurements or operator routes. An NPU embedding input for 1bit serve is the open design choice.",
+   "proposal": "Reuse --embed with a Loom card path: when the path is a directory holding model.json with an embedding service, launch loom-serve on xdna with the card's embedding preset; otherwise keep the llama.cpp embedding server. No new flag and no loom-routes entry, because the card consumes HF safetensors while the table matches a .gguf."
   },
   "top_unmapped": [
    {

@@ -7847,6 +7847,14 @@ Report import_pack(const std::string& pack_dir_in, const std::string& out_dir, c
         std::ofstream out(out_dir + "/config.json");
         out << c.dump(2) << "\n";
     }
+    // engine#4130: three of the importer's paths carry the layer weights -- attention projections, MLP projections,
+    // and the all-block-32 units -- so all three at zero with nothing but the embedding written means the pack's
+    // layers were never located. Measured on the Ryzen AI 1.5-era `*-onnx-ryzen-strix` genre (a VitisAI-compiled
+    // `com.amd` graph over `model.data`): `1bit npu-pack import` wrote a 518 MiB container holding ONE tensor and
+    // exited 0, and `info` reported "195 tensors, 0 refused" for it. Both callers refuse on this note rather than
+    // leave a container with no layer weights where a serve can pick it up.
+    if (r.attn_projections == 0 && r.mlp_projections == 0 && r.block32_units == 0 && r.tensors <= 1)
+        r.layer_weights_located = false;
     // engine#1751 follow-up: the same copier the external-data path uses, so the two genres cannot drift apart again.
     copy_text_artifacts(pack_dir, out_dir);
     for (const auto& [name, m] : ext) unmap_file(m, ext_size[name]);
@@ -7974,6 +7982,22 @@ int run(int argc, char** argv) {
                      dir.c_str(), r.refused.size());
         for (const auto& s : r.refused) std::fprintf(stderr, "  %s\n", s.c_str());
         std::fprintf(stderr, "  (--allow-incomplete writes the rest and records these in the manifest)\n");
+        return 3;
+    }
+    // engine#4130: the import located no layer weights at all. `--allow-incomplete` is not an override here: it means
+    // "write the tensors I could not represent", and this is "I did not find the layers", which no amount of writing
+    // fixes -- and a container carrying one embedding would answer nonsense on the device, silently.
+    if (!r.layer_weights_located && !allow) {
+        std::fprintf(stderr,
+                     "1bit npu-pack: refusing to import %s: no layer weights were located -- 0 attention projections, "
+                     "0 MLP projections and 0 block-32 units were read%s%s. The container this run already wrote under "
+                     "%s carries %d tensor(s) and is not servable -- delete it.\n",
+                     dir.c_str(), r.fconst_note.empty() ? "" : ": ", r.fconst_note.c_str(), out.c_str(), r.tensors);
+        std::fprintf(stderr,
+                     "  this is the layout question, not a size or naming one: a graph whose weights live in a "
+                     "vendor-compiled form (e.g. the 1.5-era *-onnx-ryzen-strix packs' `com.amd` nodes over "
+                     "`model.data`) is not the MatMulNBits initializer layout this importer reads. `1bit npu-pack "
+                     "info <pack>` prints what it could and could not resolve (engine#3862).\n");
         return 3;
     }
     std::printf("imported %d tensors, %lld q4_1 tiles into %s\n", r.tensors, r.tiles, out.c_str());

@@ -5199,6 +5199,55 @@ void test_copy_text_artifacts() {
     std::printf("  text copy: present files copied, absent ones skipped, a failed copy refused by name\n");
 }
 
+// engine#4130: a pack whose layer weights are not in the layout this importer reads. Measured on the Ryzen AI
+// 1.5-era `*-onnx-ryzen-strix` genre: a graph whose weights live in a vendor-compiled form over `model.data`, from
+// which the importer resolves the embedding and nothing else -- and used to write a container holding that ONE
+// tensor and exit 0. The fixture is the same skeleton with the layer payload removed: the graph's external data is
+// there (so the planner is satisfied), but nothing in it is a MatMulNBits the importer can walk and there is no
+// Token `.fconst`, which is exactly the shape the genre has.
+void test_no_layer_weights(const std::string& root) {
+    const fs::path dir = fs::path(root) / "no-layer-weights";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const int H = 896, V = 64;
+    std::vector<float> embed(size_t(V) * size_t(H));
+    for (size_t i = 0; i < embed.size(); ++i) embed[i] = 0.01f * float(i % 97) - 0.5f;
+    packfix::put_file((dir / "model.onnx.data").string(),
+                      std::string(reinterpret_cast<const char*>(embed.data()), embed.size() * sizeof(float)));
+    packfix::put_file((dir / "model.onnx").string(),
+                      packfix::pb::model({packfix::pb::tensor("model.embed_tokens.weight", {V, H},
+                                                              "model.onnx.data", 0, uint64_t(V) * H * 4)},
+                                         {}));
+    packfix::put_file((dir / "config.json").string(),
+                      R"({"model_type":"llama","hidden_size":896,"intermediate_size":256,"num_hidden_layers":3,)"
+                      R"("num_attention_heads":14,"num_key_value_heads":2,"head_dim":64,"vocab_size":64})");
+    packfix::put_file((dir / "genai_config.json").string(), "{}");
+    packfix::put_file((dir / "tokenizer.json").string(),
+                      R"({"version":"1.0","model":{"type":"BPE","vocab":{},"merges":[]},"added_tokens":[]})");
+    const std::string out = (::onebit::test::tmp_root() /
+                             ("npu_no_layers." + std::to_string(::getpid()))).string();
+    fs::remove_all(out);
+    const pi::Report r = pi::import_pack(dir.string(), out, pi::Options{});
+    check(!r.layer_weights_located,
+          "no-layer-weights: the importer says no layer weights were located (attention " +
+              std::to_string(r.attn_projections) + ", MLP " + std::to_string(r.mlp_projections) + ", block32 " +
+              std::to_string(r.block32_units) + ", " + std::to_string(r.tensors) + " tensor(s))");
+    // The counters are the visible half of the same fact, and they are what the CLI and serve print instead of a
+    // container they cannot stand behind.
+    check(r.attn_projections == 0 && r.mlp_projections == 0 && r.block32_units == 0,
+          "no-layer-weights: none of the three paths that carry layer weights found any");
+    // The ordinary pack must NOT be flagged, or the guard would refuse every pack that serves today.
+    const packfix::Fp32Pack good = packfix::write_fp32_pack(root + "/good");
+    const pi::Report g = pi::import_pack(good.dir, out + "-good", pi::Options{});
+    check(g.layer_weights_located && (g.attn_projections > 0 || g.mlp_projections > 0),
+          "no-layer-weights: a pack that does carry layers is not flagged (" + std::to_string(g.attn_projections) +
+              " attention projections)");
+    fs::remove_all(dir);
+    fs::remove_all(out);
+    fs::remove_all(out + "-good");
+    fs::remove_all(root + "/good");
+}
+
 void test_text_artifacts(const std::string& root) {
     const fs::path dir = fs::path(root) / "text-artifacts";
     fs::remove_all(dir);
@@ -7847,6 +7896,7 @@ int main(int argc, char** argv) {
         test_block32_layers(golden_dir.empty() ? "." : golden_dir);
         test_final_norm_envelope(golden_dir.empty() ? "." : golden_dir);
         test_import_fp32_params(golden_dir.empty() ? "." : golden_dir);
+        test_no_layer_weights(golden_dir.empty() ? "." : golden_dir);
         test_text_artifacts(golden_dir.empty() ? "." : golden_dir);
         test_copy_text_artifacts();
         test_kernel_set_refusal();

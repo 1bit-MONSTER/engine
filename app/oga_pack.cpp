@@ -243,6 +243,18 @@ Cached import_once(const std::string& pack, const std::string& cache_root) {
         fs::remove_all(tmp, ec);
         throw std::runtime_error("importing the Ryzen AI pack " + pack + " failed, so nothing was cached: " + e.what());
     }
+    if (!r.layer_weights_located) {
+        // engine#4130: a pack whose layout this importer cannot read (measured: the 1.5-era
+        // `*-onnx-ryzen-strix` genre) imports "successfully" with nothing but the embedding. Caching that would
+        // serve a model with no layer weights, so it is refused here, before the entry exists.
+        fs::remove_all(tmp, ec);
+        throw std::runtime_error("the Ryzen AI pack " + pack + " carries no layer weights this importer can read (" +
+                                 (r.fconst_note.empty() ? std::string("no attention or MLP projections were located")
+                                                        : r.fconst_note) +
+                                 "), so nothing was cached: the pack's weights are in a vendor-compiled form this "
+                                 "importer does not read (engine#4130), not in the MatMulNBits layout it does. "
+                                 "`1bit npu-pack info <pack>` prints what it could and could not resolve.");
+    }
     if (!r.refused.empty()) {
         fs::remove_all(tmp, ec);
         // The importer refuses rather than write a container that would answer wrong text, and

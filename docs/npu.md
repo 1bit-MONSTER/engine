@@ -1693,6 +1693,20 @@ missing kernel set — happen before the device is opened, so neither reads a Te
 on a build without the NPU lane the pack is still imported and the container still reused, and the
 build's own "no NPU lane" message is what follows.
 
+**A pack whose layer weights are not in the layout this importer reads** is refused by name now (engine#4130):
+`npu-pack import` used to write a container holding just the embedding and exit 0 for the Ryzen AI 1.5-era
+`*-onnx-ryzen-strix` genre, whose matmuls are `com.amd` nodes over `model.data` rather than `MatMulNBits`
+initializers. Nothing but the three paths that carry layer weights found any, so:
+
+```
+1bit npu-pack: refusing to import <pack>: no layer weights were located -- 0 attention projections, 0 MLP
+  projections and 0 block-32 units were read: layer blocks not located: fewer than 6 RMSNorm epsilon headers in
+  the first GiB. The container this run already wrote under <out> carries 1 tensor(s) and is not servable -- delete it.
+```
+
+`1bit serve -m <pack>` refuses the same way and caches nothing, and `--allow-incomplete` is not an override: it
+means "write the tensors I could not represent", not "serve a model with no layers".
+
 **The one failure that looks like the pack: `memory error (code 204)`.** When the NPU context will not open on *any*
 model — a container that served yesterday included — the pack is not the problem, and the driver log is quiet because
 the failure never reaches it. The private runtime maps its device heap `MAP_LOCKED`, so it needs an **unlimited

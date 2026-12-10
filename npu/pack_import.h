@@ -720,6 +720,13 @@ struct Report {
     // engine#1503: the all-block-32 path. Units read (640-byte-strip units plus gate/up units, head included). There
     // is no decode->encode round trip on this path, so the two counters above stay 0 for such a pack.
     long long block32_units = 0;
+
+    // engine#4130: false when NONE of the three paths above located a layer weight (and the container carries
+    // nothing but the embedding). Measured on the Ryzen AI 1.5-era `*-onnx-ryzen-strix` genre: a VitisAI-compiled
+    // `com.amd` graph over `model.data`, from which this importer resolved one BF16 embedding tensor and wrote a
+    // 518 MiB container holding it. A container with no layer weights cannot answer text, so `run()` refuses it and
+    // app/oga_pack.cpp's `import_once` throws instead of caching it.
+    bool layer_weights_located = true;
 };
 
 Report import_pack(const std::string& pack_dir, const std::string& out_dir, const Options&);

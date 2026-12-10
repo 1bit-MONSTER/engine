@@ -69,11 +69,20 @@ seed_ages() {
         (umask 000; printf '%s\n' "$_n" > "$_A/.$_k.$$" && ln "$_A/.$_k.$$" "$_A/$_k"; rm -f "$_A/.$_k.$$") 2>/dev/null
     done
 }
+usage() {
+    cat >&2 <<'U'
+usage: box-hold <gpu|npu|both> <command...>   run a job under the box lock
+       box-hold focus                         print the lane run state (no lock taken)
+       box-hold status                        the same report, under the name people reach for
+       box-hold seed                          age-seed older copies' waiters
+U
+}
 if [ "${1:-}" = seed ]; then seed_ages; exit 0; fi
 MODE=run
-if [ "${1:-}" = focus ]; then MODE=focus; set -- both true; fi   # `box-hold focus`: print the lane run state, take no lock (it may advance the focus, as any waiter would)
-dev=${1:?usage: box-hold <gpu|npu|both> <command...> | box-hold seed | box-hold focus}; shift
-[ $# -gt 0 ] || { echo "box-hold: no command" >&2; exit 2; }
+case "${1:-}" in focus|status) MODE=focus; set -- both true ;; esac   # `focus`, and `status` as the name people reach for: print the lane run state, take no lock (it may advance the focus, as any waiter would)
+[ $# -gt 0 ] || { usage; exit 2; }
+dev=$1; shift
+[ $# -gt 0 ] || { usage; exit 2; }   # a device with no command: the usage names the subcommands (engine#4109: "no command" left the holder report invisible)
 # 2026-11-23 orchestrator: GPU and NPU are never held by two different jobs at once (06:29Z hard reset, reset reason 0x00800800, GPU ticket + separate NPU ticket); every ticket takes both locks until that is understood.
 # 2026-11-28 owner: that rule is now the DEFAULT, not the only mode - with the v7 split switch on (see the top), a ticket
 # takes only the device(s) it names (#3372 closed not-reproducible; the trial runs under cl-kernel).

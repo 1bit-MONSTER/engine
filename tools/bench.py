@@ -131,6 +131,24 @@ def box_witness():
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+def box_shared_of(results, configs, strict_render=False):
+    """{config: {pid: holder}} — who else held the device at a round boundary, from every round's witness.
+
+    A witness that failed carries `{"error": ...}` and no holder keys; that must degrade to "nothing seen",
+    not raise at the end of a run that has already paid for every round. Render-only holders are counted only
+    when `--strict-render` asked for them, so the printed warning and the `--json` record cannot disagree
+    (engine#4109 review).
+    """
+    shared = {}
+    for name, _ in configs:
+        for w in results.get(name, {}).get("witness", []):
+            for side in ("before", "after"):
+                wit = w.get(side) or {}
+                for h in wit.get("foreign", []) + (wit.get("render_only", []) if strict_render else []):
+                    shared.setdefault(name, {}).setdefault(h["pid"], h)
+    return shared
+
+
 def provenance(binary=None, repo=None):
     """Which build produced these numbers (engine#2858).
 
@@ -274,12 +292,7 @@ def main():
             delta = "" if name == base else f" ({(med / bmed - 1) * 100:+.1f}%)"
             cells.append(f"{max(v):.1f} / {med:.1f}{delta}")
         print(f"| {name} | " + " | ".join(cells) + " |")
-    shared = {}
-    for name, _ in configs:
-        for w in results[name]["witness"]:
-            for side in ("before", "after"):
-                for h in w[side].get("foreign", []) + (w[side].get("render_only", []) if args.strict_render else []):
-                    shared.setdefault(name, {}).setdefault(h["pid"], h)
+    shared = box_shared_of(results, configs, args.strict_render)
     if shared:
         print("\n**the box was shared while these rows ran** — a foreign compute holder was seen at a "
               "round boundary; the row is evidence of a shared box, not of the config:", file=sys.stderr)
@@ -291,9 +304,9 @@ def main():
         pathlib.Path(args.json).write_text(json.dumps({
             "model": args.model, "configs": {n: shlex.join(a) for n, a in configs}, "baseline": base,
             "rounds": args.rounds, "prompt_chars": len(prompt), "results": results,
-            "box_shared": {n: [w for r in results[n]["witness"]
-                               for side in ("before", "after") for w in r[side]["foreign"]]
-                           for n, _ in configs},
+            # the same holders the stderr warning listed: deduped by pid, and render-only included only
+            # when --strict-render asked for it, so the JSON and the console cannot disagree
+            "box_shared": {n: list(shared.get(n, {}).values()) for n, _ in configs},
             "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "provenance": provenance(args.onebit)},
             indent=1))

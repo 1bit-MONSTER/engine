@@ -183,14 +183,42 @@ def read_clock(sysdir="/sys/class/drm", hwmondir="/sys/class/hwmon"):
             m = re.search(r"(\d+)\s*Mhz", line, re.I)
             if m and line.rstrip().endswith("*"):
                 sclk = max(sclk or 0, int(m.group(1)))
+    temp = read_temp(sysdir, hwmondir)
+    return sclk, temp
+
+
+def read_temp(sysdir="/sys/class/drm", hwmondir="/sys/class/hwmon"):
+    """The card's temperature C, or None.
+
+    The card's own hwmon, never max() over every sensor on the box: that returned the CPU's Tctl
+    (k10temp 56.5 C) on the same line as the card's sclk, and the arm's sample read as a device
+    temperature when it was the wrong die entirely (engine#4109 review).
+    """
+    def read(f):
+        try:
+            return int(open(f, encoding="utf-8").read().strip()) / 1000.0
+        except (OSError, ValueError):
+            return None
+
     temp = None
+    for f in glob.glob(os.path.join(sysdir, "card*/device/hwmon/hwmon*/temp1_input")):
+        t = read(f)
+        if t is not None:
+            temp = max(temp or 0.0, t)
+    if temp is not None:
+        return temp
+    # a box that hangs the card's sensors off /sys/class/hwmon keeps them under name=amdgpu
     for f in glob.glob(os.path.join(hwmondir, "hwmon*/temp1_input")):
         try:
-            t = int(open(f, encoding="utf-8").read().strip()) / 1000.0
-        except (OSError, ValueError):
+            name = open(os.path.join(os.path.dirname(f), "name"), encoding="utf-8").read().strip()
+        except OSError:
             continue
-        temp = max(temp or 0.0, t)
-    return sclk, temp
+        if name != "amdgpu":
+            continue
+        t = read(f)
+        if t is not None:
+            temp = max(temp or 0.0, t)
+    return temp
 
 
 def foreign_holders(held, chain_of, child, cgroup_fn=None):
@@ -243,7 +271,14 @@ def run_window(argv, root="/proc", sysdir="/sys/class/drm", hwmondir="/sys/class
     sample()
     th = threading.Thread(target=loop, daemon=True)
     th.start()
-    rc = child.wait()
+    try:
+        rc = child.wait()
+    except KeyboardInterrupt:
+        # stopping the watch must not leave the sweep running unwatched: that is exactly the shape this
+        # tool exists to catch (engine#4109 review)
+        child.terminate()
+        child.wait()
+        raise
     stop.set()
     th.join(timeout=5)
     sample()
@@ -355,13 +390,33 @@ def self_test():
         sysdir = pathlib.Path(d, "drm", "card0", "device")
         sysdir.mkdir(parents=True)
         (sysdir / "pp_dpm_sclk").write_text("0: 800Mhz \n1: 1900Mhz *\n2: 2400Mhz \n")
-        hwmon = pathlib.Path(d, "hwmon", "hwmon0")
-        hwmon.mkdir(parents=True)
-        (hwmon / "temp1_input").write_text("61500\n")
+        card_hwmon = sysdir / "hwmon" / "hwmon0"
+        card_hwmon.mkdir(parents=True)
+        (card_hwmon / "temp1_input").write_text("61500\n")
+        # the CPU's Tctl is always hotter than an idle card, and max() over every hwmon used to report it
+        # on the same line as the card's sclk (engine#4109 review)
+        cpu = pathlib.Path(d, "hwmon", "hwmon9")
+        cpu.mkdir(parents=True)
+        (cpu / "name").write_text("k10temp\n")
+        (cpu / "temp1_input").write_text("99000\n")
         sclk, temp = read_clock(str(pathlib.Path(d, "drm")), str(pathlib.Path(d, "hwmon")))
         ok = (sclk, temp) == (1900, 61.5)
-        print(f"  {'ok  ' if ok else 'FAIL'}  the clock witness reads the starred DPM line and hwmon"
-              f"  (got {sclk}, {temp})")
+        print(f"  {'ok  ' if ok else 'FAIL'}  the clock witness reads the starred DPM line and the card's"
+              f" hwmon, not the CPU's Tctl (got {sclk}, {temp})")
+        fails += 0 if ok else 1
+
+        # a box that exposes only /sys/class/hwmon still gets the card's sensor, by name
+        (card_hwmon / "temp1_input").unlink()
+        card_hwmon.rmdir()
+        (sysdir / "hwmon").rmdir()
+        amd = pathlib.Path(d, "hwmon", "hwmon4")
+        amd.mkdir()
+        (amd / "name").write_text("amdgpu\n")
+        (amd / "temp1_input").write_text("41000\n")
+        sclk2, temp2 = read_clock(str(pathlib.Path(d, "drm")), str(pathlib.Path(d, "hwmon")))
+        ok = (sclk2, temp2) == (1900, 41.0)
+        print(f"  {'ok  ' if ok else 'FAIL'}  …and falls back to the hwmon named amdgpu, not the hottest"
+              f"  (got {sclk2}, {temp2})")
         fails += 0 if ok else 1
 
         sclk, temp = read_clock(os.path.join(d, "absent"), os.path.join(d, "absent"))

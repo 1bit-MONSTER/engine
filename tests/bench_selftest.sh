@@ -128,6 +128,14 @@ check "each round carries a box witness" \
     '[ "$(python3 -c "import json; r=json.load(open(\"$scratch/out.json\"))[\"results\"][\"b\"][\"witness\"]; print(len(r), sorted(r[0]) == [\"after\", \"before\", \"round\"], sorted(r[0][\"before\"]) == [\"foreign\", \"render_only\", \"sclk_mhz\", \"temp_c\"])")" = "2 True True" ]'
 check "the JSON says whether the box was shared" \
     '[ "$(python3 -c "import json; print(\",\".join(json.load(open(\"$scratch/out.json\"))[\"box_shared\"]))")" = "a,b" ]'
+# A witness that died must not cost the run its JSON: `box_shared` is built from every round's witness, and
+# an error witness has no holder keys at all (engine#4109 review).
+check "an error witness degrades to \"nothing seen\", it does not lose the JSON" \
+    '[ "$(cd tools && python3 -c "import bench; print(bench.box_shared_of({\"a\": {\"witness\": [{\"round\": 1, \"before\": {\"error\": \"x\"}, \"after\": {\"error\": \"x\"}}]}}, [(\"a\", []), (\"b\", [])]))")" = "{}" ]'
+# …and --strict-render has to mean the same thing in the record as in the warning it prints, or a run says
+# "the box was shared" on the console and "[]" in the machine-readable file for the same measurement.
+check "--strict-render counts a render-only holder in box_shared too" \
+    '[ "$(cd tools && python3 -c "import bench; w={\"witness\": [{\"round\": 1, \"before\": {\"foreign\": [], \"render_only\": [{\"pid\": 600, \"cmd\": \"Xwayland\", \"devs\": [\"/dev/dri/renderD128\"]}]}}]}; print(len(bench.box_shared_of({\"a\": w}, [(\"a\", [])], False)), len(bench.box_shared_of({\"a\": w}, [(\"a\", [])], True)))")" = "0 1" ]'
 check "no serve left running" '! pgrep -f "serve -m $scratch/plain.gguf" >/dev/null'
 
 if [ $fail -ne 0 ]; then cat "$scratch/err"; for f in "$scratch"/logs/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi

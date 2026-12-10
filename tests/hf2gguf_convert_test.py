@@ -2221,7 +2221,6 @@ def main():
         check(res.returncode == 0, "the same act-order checkpoint decodes with --dtype f32 (rc 0)", res.stderr.strip())
         if res.returncode == 0:
             _af, at = read(actout)
-            _acf, act_fields = _af, None
             for gname, rows, cols in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
                                       ("blk.0.ffn_down.weight", I4FFN, I4H)):
                 raw = bytes(memoryview(at[gname].data))

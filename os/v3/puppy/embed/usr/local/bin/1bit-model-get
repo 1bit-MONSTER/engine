@@ -524,6 +524,13 @@ def hf_one(spec, want_file):
             have = os.path.join(dirpath, fn)
             if mine.get(have) and sha256_of(have) == mine[have]:
                 continue            # these bytes are already here: a re-fetch, not an overwrite
+            # engine#4058: a `.part` beside a destination THIS fetch owns is the interrupted transfer's own leftover.
+            # The tool keeps it on purpose ("the .part is kept when the transfer fails: curl -C - resumes it next time")
+            # and then refused to resume it here, because the bucket guard read the stray file as somebody else's
+            # bytes: a killed install could never be finished. Measured arm: tests/model_get_test.sh, a transfer killed
+            # at 131072 of 3145728 bytes.
+            if have.endswith(".part") and have[:-len(".part")] in mine:
+                continue
             say(f"REFUSED {repo}@{commit[:12]}: {have} is not this fetch's, and "
                 f"{', '.join(sorted(mine))} is where it would go; a repository fetch does not write into a bucket that "
                 f"holds something else (point ONEBIT_MODELS_DIR elsewhere, or remove that bucket first)")

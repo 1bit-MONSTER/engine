@@ -327,7 +327,8 @@ halogen `.hgn` model containers (halogen, Peonist; https://github.com/peonist-ai
   the format and its author, who do not endorse this implementation.
 
 EXL3 quantised models (ExLlamaV3, turboderp-org; https://github.com/turboderp-org/exllamav3)
-  The weight format this engine reads the inventory of in tools/exl3_inventory.py, and the codec layout it names
+  The weight format this engine reads the inventory and trellis tiles of in tools/exl3_inventory.py and
+  tools/exl3_tile.py, and the codec layout they name
   (16x16 trellis tiles of 16*K uint16 words, the 3INST/mcg/mul1 codebooks by marker presence, fp16 side scales,
   and the ngram/embedding ring codec).  The layout is implemented from the MIT-licensed reference implementation
   (tag v1.7.1) read as a specification for interoperability; nothing is copied from it, and the tables it names

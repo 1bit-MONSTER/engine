@@ -340,6 +340,14 @@ uint32_t int4_weight(const laya::Tensor* qw, const std::string& family, uint64_t
         const uint32_t nibble = static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1));
         return (i32_at(qw, i * (out / 8) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
     }
+    if (family == "ct") {
+        // engine#3858 slice 3: compressed-tensors `pack-quantized`. `weight_packed` is [out, in/8] --
+        // the packed axis is the INPUT one, the transpose of auto-gptq's qweight [in/8, out] -- so the
+        // word index runs along `in` and the output channel picks the row (qw->shape[1] words per row).
+        // pack_to_int32 packs a dense bit-stream along the last dim, which at 4 bits puts element i in
+        // nibble i&7 of word i>>3: the same ascending order GPTQ uses, only the axis differs.
+        return (i32_at(qw, j * static_cast<uint64_t>(qw->shape[1]) + (i >> 3)) >> (4 * (i & 7))) & 0x0fu;
+    }
     return (i32_at(qw, (i >> 3) * out + j) >> (4 * (i & 7))) & 0x0fu;
 }
 
@@ -348,11 +356,26 @@ uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t o
     // nibble for output j is shared with int4_weight. AutoGPTQ's zeros are straight, and it
     // subtracts one before packing (quantizer.py: zeros = zeros - 1), so its nibble is z-1: 7 on a
     // symmetric int4 checkpoint is z = 8, not 7.
+    if (family == "ct") {
+        // compressed-tensors adds 2^(bits-1) to every code before packing (helpers.py:
+        // `value = value.to(torch.int32) + offset`), so a code of 8 is zero and a symmetric export
+        // ships no zero-point tensor at all -- that implicit 8 is the whole zero point this decodes.
+        // Asymmetric exports (`weight_zero_point`, packed along its own dim 0) are refused at plan
+        // time rather than read with a convention this build has not verified against a real file.
+        return 8;
+    }
     const uint64_t slot = j & 7;
     const uint32_t nibble = family == "awq" ? static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1))
                                             : static_cast<uint32_t>(slot);
     const uint32_t raw = (i32_at(qz, group_row * (out / 8) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
     return family == "gptq" ? raw + 1 : raw;
+}
+
+// engine#3858 slice 3: the scale tensor's orientation is family-specific too. AWQ/GPTQ ship
+// `scales` as [groups, out]; compressed-tensors ships `weight_scale` as [out, groups], beside its
+// [out, in/8] weight.
+uint64_t int4_scale_at(const std::string& family, uint64_t groups, uint64_t out, uint64_t j, uint64_t g) {
+    return family == "ct" ? j * groups + g : g * out + j;
 }
 
 // ---------------------------------------------------------------- checkpoint side
@@ -1023,6 +1046,7 @@ Result convert(const Options& opts) {
         const laya::Tensor* qzeros = nullptr;
         const laya::Tensor* scales = nullptr;
         const laya::Tensor* g_idx = nullptr;
+        const laya::Tensor* shape_t = nullptr;  // compressed-tensors `weight_shape` (engine#3858 slice 3)
         std::string family;
     };
     std::map<std::string, QuantRef> quant_of;
@@ -1036,6 +1060,13 @@ Result convert(const Options& opts) {
     // detection is missing: hold the detection to it rather than repacking an int4 as E2M1 in silence.
     std::string declared_w_dtype;
     long long declared_w_group = -1;
+    // engine#3858 slice 3: compressed-tensors declares its plan in `quantization_config.format` and
+    // `config_groups.<name>.weights` ({num_bits, group_size, symmetric, type, strategy, actorder})
+    // rather than Quark's `global_quant_config`. Read both; a checkpoint that carries neither is not
+    // one of these families and the packed-int4 path below refuses it by name.
+    std::string ct_format, ct_strategy, ct_type;
+    long long ct_bits = -1, ct_group = -1;
+    bool ct_symmetric = false, ct_known = false, ct_actorder = false;
     if (cfg.contains("quantization_config") && cfg["quantization_config"].is_object()) {
         const auto& qc = cfg["quantization_config"];
         if (qc.contains("quant_method") && qc["quant_method"].is_string())
@@ -1053,6 +1084,34 @@ Result convert(const Options& opts) {
                     declared_w_group = wq["group_size"].get<long long>();
             }
         }
+        if (qc.contains("format") && qc["format"].is_string()) {
+            ct_format = qc["format"].get<std::string>();
+            for (char& ch : ct_format)
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        if (qc.contains("config_groups") && qc["config_groups"].is_object() && !qc["config_groups"].empty()) {
+            // One group in every export seen; the first one decides, and a tensor whose scale shape
+            // disagrees with it is refused by the shape checks rather than silently mis-grouped.
+            for (auto it = qc["config_groups"].begin(); it != qc["config_groups"].end(); ++it) {
+                const auto& g = it.value();
+                if (!g.is_object() || !g.contains("weights") || !g["weights"].is_object()) continue;
+                const auto& wq = g["weights"];
+                ct_known = true;
+                if (wq.contains("num_bits") && wq["num_bits"].is_number_integer())
+                    ct_bits = wq["num_bits"].get<long long>();
+                if (wq.contains("group_size") && wq["group_size"].is_number_integer())
+                    ct_group = wq["group_size"].get<long long>();
+                if (wq.contains("symmetric") && wq["symmetric"].is_boolean())
+                    ct_symmetric = wq["symmetric"].get<bool>();
+                if (wq.contains("strategy") && wq["strategy"].is_string())
+                    ct_strategy = wq["strategy"].get<std::string>();
+                if (wq.contains("type") && wq["type"].is_string())
+                    ct_type = wq["type"].get<std::string>();
+                if (wq.contains("actorder") && !wq["actorder"].is_null())
+                    ct_actorder = true;
+                break;
+            }
+        }
     }
     for (const auto& [n, ref] : tensors) {
         if (ends_with(n, "_input_scale") || ends_with(n, "_input_zero_point") || ends_with(n, ".input_scale")) {
@@ -1062,6 +1121,29 @@ Result convert(const Options& opts) {
         // engine#3858 slice 2: a 4-bit weight-only Linear (AWQ, GPTQ) is stored as a packed
         // `qweight` beside `scales` and `qzeros` instead of a `weight`. The GGUF name belongs to
         // the dequantised weight, so the record is keyed by that weight's name.
+        // engine#3858 slice 3: compressed-tensors pack-quantized. `weight_packed` I32 [out, in/8] beside
+        // `weight_scale` [out, in/group], an optional `weight_zero_point` packed along its own first dim,
+        // and `weight_shape` I64 [2] carrying the original 2-D shape. Matched before the generic `_scale`
+        // rule below, which would go looking for a tensor named exactly `<base>.weight` that a packed
+        // export does not have -- and before the `_zero_point` refusal, which is the W4A16 case this is.
+        if (quant_method == "compressed-tensors" &&
+            (ends_with(n, ".weight_packed") || ends_with(n, ".weight_zero_point") ||
+             ends_with(n, ".weight_scale") || ends_with(n, ".weight_shape"))) {
+            const std::string suffix = ends_with(n, ".weight_packed")        ? ".weight_packed"
+                                       : ends_with(n, ".weight_zero_point") ? ".weight_zero_point"
+                                       : ends_with(n, ".weight_scale")      ? ".weight_scale"
+                                                                            : ".weight_shape";
+            std::string base = n.substr(0, n.size() - suffix.size());
+            if (!ends_with(base, ".weight")) base += ".weight";
+            QuantRef& q = quant_of[base];
+            q.family = quant_method == "compressed-tensors" ? "ct" : quant_method;
+            if (suffix == ".weight_packed") q.qweight = ref.t;
+            else if (suffix == ".weight_zero_point") q.qzeros = ref.t;
+            else if (suffix == ".weight_scale") q.scales = ref.t;
+            else q.shape_t = ref.t;
+            consumed.insert(n);
+            continue;
+        }
         if (ends_with(n, ".qweight") || ends_with(n, ".qzeros") || ends_with(n, ".scales") ||
             ends_with(n, ".g_idx")) {
             const char* suffix = ends_with(n, ".qweight") ? ".qweight"
@@ -1273,7 +1355,8 @@ Result convert(const Options& opts) {
                                  "no U8 weight beside a U8 weight_scale: it is not MXFP4 (engine#3858)");
     if (quant == "q4_1" && quant_of.empty())
         throw std::runtime_error("--quant q4_1 keeps a packed int4 checkpoint's own codes, and this "
-                                 "checkpoint has no qweight/scales: it is not AWQ or GPTQ (engine#3858)");
+                                 "checkpoint has no qweight/scales/weight_packed: it is not AWQ, GPTQ or compressed-tensors "
+                                 "(engine#3858)");
     // engine#3858 slice 2: plan each packed-int4 Linear, validating the packing before writing.
     for (const auto& [wname, q] : quant_of) {
         const SplitName split = split_name(wname);
@@ -1289,30 +1372,93 @@ Result convert(const Options& opts) {
         if (q.family.empty())
             throw std::runtime_error("checkpoint has " + wname + " but config.json declares no "
                                      "quantization_config.quant_method, so the packing cannot be known");
-        if (q.family != "awq" && q.family != "gptq")
+        const bool ct = q.family == "ct";
+        if (q.family == "compressed-tensors")
+            throw std::runtime_error(wname + ": the checkpoint declares compressed-tensors but stores AWQ/GPTQ's "
+                                     "tensors (qweight/qzeros/scales, no weight_packed) -- that is its format "
+                                     "\"gptq\"; this build decodes format \"pack-quantized\" "
+                                     "(engine#3858 slice 3)");
+        if (!ct && q.family != "awq" && q.family != "gptq")
             throw std::runtime_error("quantization_config.quant_method is \"" + q.family +
-                                     "\"; this build decodes awq and gptq (engine#3858 slice 2)");
-        if (q.qweight == nullptr || q.qzeros == nullptr || q.scales == nullptr)
+                                     "\"; this build decodes awq, gptq and compressed-tensors (engine#3858 "
+                                     "slices 2 and 3)");
+        if (ct) {
+            // engine#3858 slice 3: a compressed-tensors export declares its plan in config_groups, and a
+            // packed weight without that declaration has no group size -- refuse rather than invent one.
+            if (!ct_known)
+                throw std::runtime_error(wname + ": the checkpoint has packed weights but config.json carries no "
+                                         "quantization_config.config_groups.weights, so the group size is not "
+                                         "declared (engine#3858 slice 3)");
+            if (ct_format != "pack-quantized")
+                throw std::runtime_error(wname + ": quantization_config.format is \"" + ct_format +
+                                         "\"; this build decodes compressed-tensors' pack-quantized layout "
+                                         "(engine#3858 slice 3)");
+            if (ct_bits != 4)
+                throw std::runtime_error(wname + ": config_groups declares num_bits " + std::to_string(ct_bits) +
+                                         "; this build decodes 4-bit packed weights (engine#3858 slice 3)");
+            if (!ct_type.empty() && ct_type != "int")
+                throw std::runtime_error(wname + ": config_groups declares weight type \"" + ct_type +
+                                         "\"; only integer weights are packed int4 (engine#3858 slice 3)");
+            if (!ct_strategy.empty() && ct_strategy != "group")
+                throw std::runtime_error(wname + ": config_groups declares strategy \"" + ct_strategy +
+                                         "\"; a Q4_1 block carries one scale, so only group-wise scales decode "
+                                         "(engine#3858 slice 3)");
+            if (ct_actorder)
+                throw std::runtime_error(wname + ": config_groups sets actorder, which permutes the groups inside a "
+                                         "32-wide Q4_1 block; refusing rather than writing a block with one d/m "
+                                         "for two groups (engine#3858 slice 3)");
+        }
+        if (q.qweight == nullptr || q.scales == nullptr || (!ct && q.qzeros == nullptr))
             throw std::runtime_error("the packed weight " + wname + " is missing its " +
-                                     (q.qweight ? (q.qzeros ? ".scales" : ".qzeros") : ".qweight") +
+                                     (ct ? ".weight_scale" : (q.qweight ? (q.scales ? ".qzeros" : ".scales") : ".qweight")) +
                                      "; refusing rather than writing wrong numbers");
-        if (q.qweight->shape.size() != 2 || q.scales->shape.size() != 2 || q.qzeros->shape.size() != 2)
-            throw std::runtime_error(wname + ": qweight, qzeros and scales must be 2-D");
+        if (q.qweight->shape.size() != 2 || q.scales->shape.size() != 2 ||
+            (q.qzeros != nullptr && q.qzeros->shape.size() != 2))
+            throw std::runtime_error(wname + ": the packed weight, its scales and its zero point must be 2-D");
         const uint64_t qw0 = static_cast<uint64_t>(q.qweight->shape[0]);
         const uint64_t qw1 = static_cast<uint64_t>(q.qweight->shape[1]);
-        const uint64_t in = q.family == "awq" ? qw0 : qw0 * 8;
-        const uint64_t out_n = q.family == "awq" ? qw1 * 8 : qw1;
-        const uint64_t groups = static_cast<uint64_t>(q.scales->shape[0]);
+        // compressed-tensors packs along the INPUT axis ([out, in/8]); auto-gptq packs along the input
+        // axis too but transposed ([in/8, out]); autoawq packs the outputs.
+        const uint64_t in    = ct ? qw1 * 8 : (q.family == "awq" ? qw0 : qw0 * 8);
+        const uint64_t out_n = ct ? qw0 : (q.family == "awq" ? qw1 * 8 : qw1);
+        const uint64_t groups = static_cast<uint64_t>(ct ? q.scales->shape[1] : q.scales->shape[0]);
+        const uint64_t scale_out = static_cast<uint64_t>(ct ? q.scales->shape[0] : q.scales->shape[1]);
         if (groups == 0 || in % groups != 0)
             throw std::runtime_error(wname + ": " + std::to_string(in) + " inputs over " +
-                                     std::to_string(groups) + " scale rows is not a whole group");
+                                     std::to_string(groups) + " scale columns is not a whole group");
         const uint64_t group = in / groups;
-        if (static_cast<uint64_t>(q.scales->shape[1]) != out_n)
-            throw std::runtime_error(wname + ": scales are " + std::to_string(q.scales->shape[1]) +
-                                     " wide but the weight has " + std::to_string(out_n) + " outputs");
-        if (static_cast<uint64_t>(q.qzeros->shape[0]) != groups || static_cast<uint64_t>(q.qzeros->shape[1]) != out_n / 8)
-            throw std::runtime_error(wname + ": qzeros is not " + std::to_string(groups) + " x " +
-                                     std::to_string(out_n / 8));
+        if (scale_out != out_n)
+            throw std::runtime_error(wname + ": its scales cover " + std::to_string(scale_out) +
+                                     " outputs but the weight has " + std::to_string(out_n));
+        if (ct && ct_group > 0 && static_cast<uint64_t>(ct_group) != group)
+            throw std::runtime_error(wname + ": config_groups declares group_size " + std::to_string(ct_group) +
+                                     " but the scale tensor gives " + std::to_string(group) +
+                                     " inputs per group; refusing rather than trusting either");
+        if (q.qzeros != nullptr) {
+            if (ct) {
+                // Asymmetric packed int4: `weight_zero_point` is itself packed (packed_dim=0, along its
+                // own first dim), and a zero point of 8 added to the packer's own +8 offset is a
+                // convention this build has not verified against a real file. Refuse by name.
+                throw std::runtime_error(wname + ": this is an ASYMMETRIC compressed-tensors int4 weight "
+                                         "(weight_zero_point present); this build decodes the symmetric "
+                                         "pack-quantized layout only (engine#3858 slice 3)");
+            } else if (static_cast<uint64_t>(q.qzeros->shape[0]) != groups ||
+                       static_cast<uint64_t>(q.qzeros->shape[1]) != out_n / 8) {
+                throw std::runtime_error(wname + ": qzeros is not " + std::to_string(groups) + " x " +
+                                         std::to_string(out_n / 8));
+            }
+        } else if (!ct_symmetric) {
+            throw std::runtime_error(wname + ": config_groups declares asymmetric weights but the checkpoint has "
+                                     "no weight_zero_point, so the zero point would have to be invented "
+                                     "(engine#3858 slice 3)");
+        }
+        if (ct && q.shape_t != nullptr && (q.shape_t->shape.size() != 1 || q.shape_t->shape[0] != 2)) {
+            // weight_shape is the exporter's own record of the pre-pack 2-D shape. Its element order is
+            // (out, in) in the checkpoints read, but the scale/weight shapes above already pin the
+            // orientation, so this only guards against a truncated record -- a mismatch that mattered
+            // would have to disagree with scales AND packed shape, which the checks above catch.
+            throw std::runtime_error(wname + ": weight_shape is not a 2-element record");
+        }
         if (in % kQ4_1Block != 0 || group % kQ4_1Block != 0)
             throw std::runtime_error(wname + ": group_size " + std::to_string(group) + " and " +
                                      std::to_string(in) + " inputs must both be multiples of 32 for Q4_1");
@@ -1580,7 +1726,10 @@ Result convert(const Options& opts) {
             const QuantRef& q = *p.qr;
             const uint64_t in = dims.empty() ? 1 : dims[0];
             const uint64_t out_n = dims.size() < 2 ? 1 : dims[1];
-            const uint64_t groups = static_cast<uint64_t>(q.scales->shape[0]);
+            // engine#3858 slice 3: the scale's group count lives on dim 1 for compressed-tensors
+            // ([out, groups]) and on dim 0 for AWQ/GPTQ ([groups, out]).
+            const uint64_t groups = static_cast<uint64_t>(q.family == "ct" ? q.scales->shape[1]
+                                                                          : q.scales->shape[0]);
             const uint64_t group = in / groups;
             if (p.out_dtype == "Q4_1") {
                 std::vector<char> out(static_cast<size_t>(tensor_bytes("Q4_1", in * out_n, in)));
@@ -1588,7 +1737,7 @@ Result convert(const Options& opts) {
                 for (uint64_t j = 0; j < out_n; ++j) {
                     for (uint64_t b = 0; b < in; b += kQ4_1Block) {
                         const uint64_t g = b / group;
-                        const float sc = read_f32(q.scales, g * out_n + j);
+                        const float sc = read_f32(q.scales, int4_scale_at(q.family, groups, out_n, j, g));
                         const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
                         const uint16_t d16 = f32_to_f16(sc);
                         const float neg = -static_cast<float>(z) * sc;
@@ -1622,7 +1771,7 @@ Result convert(const Options& opts) {
                     const uint32_t code = int4_weight(q.qweight, q.family, out_n, i, j);
                     const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
                     const float v = (static_cast<float>(code) - static_cast<float>(z)) *
-                                    read_f32(q.scales, g * out_n + j);
+                                    read_f32(q.scales, int4_scale_at(q.family, groups, out_n, j, g));
                     const uint64_t k = j * in + i;   // row-major with `in` contiguous (ggml dims[0])
                     if (p.out_dtype == "F32") {
                         std::memcpy(out.data() + k * 4, &v, 4);

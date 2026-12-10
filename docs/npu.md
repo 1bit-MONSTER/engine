@@ -2908,6 +2908,8 @@ pack declares (a config with no `architectures` declares its `model_type`):
 | `Lfm3ForCausalLM` | LFM3-1.7B | not served: `lfm3`, hrx only (the first table above) | this section |
 | `Inkling2LoopForConditionalGeneration` | Inkling-2-Mini (2026-11-24 pack) | not served: `inkling2_loop`, hrx only; the route has no model type or kernels for the family | engine#3335 |
 | `Qwen4MoeForConditionalGeneration` | Qwen4-35B-A3B (2026-12-07 pack) | not served: `qwen4exp`, hrx only; the route has no qwen4 MoE model type or kernels | engine#3863 |
+| `DSparkDraftModel` | LFM3-1.7B-DSpark (2026-12-09 pack, `dspark_weight.q4nx` 0.22 GiB) | not served: a speculative drafter, not a decoder — block size 8, a markov confidence head and aux hidden states read from the target; mapped to `dflash`, hrx only | this section |
+| `CohereAsrV2ForConditionalGeneration` | Cohere-Transcribe-2.0-Nano (2026-12-09 repo, **no `*.q4nx` file**: `model.safetensors` only) | not served: a speech-to-text pack (24-layer mel encoder, 128 mel bins, subsampling 8, 4-layer text decoder), an ASR family the pin does not register; the route's ASR path runs ONNX Whisper graphs, so there is nothing here for it to load | this section |
 
 `FastFlowLM/smolvla-NPU2` is answered by its repo id (`repos` in the same file): it has no config and no `*.q4nx`
 file, so there is no architecture to key on and nothing for the route to load. `FastFlowLM/MiniCPM-V-4.7-1B` is

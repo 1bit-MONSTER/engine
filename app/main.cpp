@@ -397,10 +397,15 @@ int main(int argc, char** argv) {
             opt.quant = quant;
             opt.name = name;
             const onebit::hf2gguf::Result r = onebit::hf2gguf::convert(opt);
+            // The count, not just the fact: "dropped" without a number asks the operator to trust the
+            // converter, and the number is the only thing that distinguishes "the draft head" from "a rule
+            // that ate a layer" (engine#3857 slice 11 review).
+            const std::string dropped_mtp = r.dropped_mtp
+                                                ? ", NextN/MTP block dropped (" + std::to_string(r.dropped_mtp) + " tensors)"
+                                                : std::string();
             std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s%s)\n", opt.dir.c_str(), opt.out.c_str(),
                         r.tensors, static_cast<double>(r.data_bytes) / (1024.0 * 1024.0), r.arch.c_str(),
-                        r.dropped_mtp ? ", NextN/MTP block dropped" : "",
-                        r.ignored ? ", some derived tensors dropped" : "");
+                        dropped_mtp.c_str(), r.ignored ? ", some derived tensors dropped" : "");
             return 0;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "1bit convert-hf: %s\n", e.what());

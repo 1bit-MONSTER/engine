@@ -811,7 +811,10 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
         if (json_num(cfg, cfg_key, v)) return v;
         // GLM-4.6 states `eos_token_id` as an ARRAY of three ids (151329, 151336, 151338): the first is the
         // stop token, the other two are the eot/eom nobody can tell apart without their names, which is why
-        // traits.tok_eot/tok_eom resolve those by text below.
+        // traits.tok_eot/tok_eom resolve those by text below. Taking element [0] follows the reference
+        // (conversion/base.py `_set_vocab_glm`), and it is this export's convention rather than a property of
+        // the schema: an array whose first id is NOT the stop token would need a name here, so a family that
+        // ships one should state which element it means instead of inheriting the index.
         if (cfg.is_object() && cfg.contains(cfg_key) && cfg[cfg_key].is_array() && !cfg[cfg_key].empty() &&
             (cfg[cfg_key][0].is_number_unsigned() || cfg[cfg_key][0].is_number_integer()))
             return cfg[cfg_key][0].get<int64_t>();
@@ -1202,7 +1205,14 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         if (traits.moe_kvs && c.n_expert > 0) {
             if (c.n_shared > 0) kw.kv_u32(a + ".expert_shared_count", static_cast<uint32_t>(c.n_shared));
             kw.kv_u32(a + ".leading_dense_block_count", static_cast<uint32_t>(c.n_dense_first));
-            // gguf-py ExpertGatingFuncType: 1 SOFTMAX, 2 SIGMOID, 4 SQRTSOFTPLUS. GLM-4.6 gates with sigmoid.
+            // gguf-py ExpertGatingFuncType: 1 SOFTMAX, 2 SIGMOID, 4 SQRTSOFTPLUS. GLM-4.6 gates with sigmoid,
+            // and this is the family's documented value rather than a guess about the file: GLM-4.6's config.json
+            // carries no gating key at all (checked: n_routed_experts, n_shared_experts, num_experts_per_tok,
+            // norm_topk_prob, routed_scaling_factor are the whole MoE block), and the reference hardcodes it too --
+            // conversion/glm.py:171-172 `add_expert_gating_func(ExpertGatingFuncType.SIGMOID)` with the comment
+            // "sigmoid for GLM4_MOE". A NEW family must not copy this line: if its config names its gate
+            // (`scoring_func`/`expert_gating_func` in some exports), read it and refuse a value that has no
+            // ExpertGatingFuncType, or the model converts and then answers wrongly instead of refusing.
             kw.kv_u32(a + ".expert_gating_func", 2u);
             if (c.routed_scale > 0.0) kw.kv_f32(a + ".expert_weights_scale", static_cast<float>(c.routed_scale));
             kw.kv_bool(a + ".expert_weights_norm", c.norm_topk);

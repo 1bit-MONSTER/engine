@@ -592,3 +592,81 @@ ticket as the device arms (orchestrator 23 Nov, after ryzen's lock-up: no model 
 can do); the comparison itself runs on another machine over ssh tunnels. Each ticket (at most 45 minutes)
 states its RAM need, arbiter included, and leaves at least 16 GB free. The result
 tables go on the model's issue, and the entry's `gate` links them.
+
+## The NPU route (xdna)
+
+The route table above is the GPU route. The same `loom-serve` runs a model on the NPU when a machine-local
+`devices.json` names the GPU and xdna in one group. This is an operator route, not part of `1bit serve`'s
+router yet; the first measured model is **Qwen3-Embedding-0.6B** on the Loom SDK 0.3.0 model library
+(`loom-serve 0.3.0`, commit `e2c41a72`).
+
+`devices.json` keeps the two devices and their pools separate. The GPU pool is declared so the same server can
+hold a GPU model later; the embedding deployment selects the NPU and its fixed pool:
+
+```json
+{
+  "devices": {
+    "gpu": {"uri": "amdgpu://0"},
+    "npu": {"uri": "xdna://0?columns=8"}
+  },
+  "pools": {
+    "interactive": {
+      "devices": ["gpu"],
+      "pool_backing": "elastic",
+      "memory_bytes": "32gib",
+      "workspace_idle_ms": 30000,
+      "parameter_idle_ms": 300000
+    },
+    "embeddings": {
+      "devices": ["npu"],
+      "pool_backing": "fixed"
+    }
+  }
+}
+```
+
+`embed-serve.json` sits beside the fetched `model.json` and names the deployment. The card's `embedding`
+preset supplies the programs, the BF16 checkpoint and the 128-slot cohort; the deployment only chooses where
+it runs:
+
+```json
+{
+  "name": "embed",
+  "device": "npu",
+  "pool": "embeddings",
+  "model": {"path": "model.json", "preset": "embedding"},
+  "definition": {"kind": "embedding"}
+}
+```
+
+```sh
+loom-fetch --model=Qwen/Qwen3-Embedding-0.6B --preset=embedding --output=./qwen3-embedding
+# write devices.json and ./qwen3-embedding/embed-serve.json as above
+loom-serve --devices=./devices.json --model=./qwen3-embedding/embed-serve.json \
+  --listen=127.0.0.1:8080
+curl --fail --silent --show-error http://127.0.0.1:8080/v1/embeddings \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"embed","input":["The library is open on Saturday."],"dimensions":1024}'
+```
+
+`--device='xdna://0?columns=8' --pool_backing=fixed` is the single-device shortcut for the same NPU deployment.
+The `columns=8` qualifier is the card's required 8-column context, not a tunable.
+
+**Measured** on strixhalo (Ryzen AI MAX+ 395: Radeon 8060S + XDNA 2), 2026-12-10, one `box-hold both` ticket so
+the GPU and NPU locks were held together. The server listed `gpu` = `rdna` / `amdgpu://0`,
+`npu` = `xdna` / `xdna://0?columns=8`, pool `embeddings` on the NPU, and the `embed` deployment ready after
+15 s. Three publisher reference texts, 1024 dimensions:
+
+| case | cosine vs publisher F32 | norm |
+|---|---:|---:|
+| "A small embedding model for document retrieval." | 0.999280673 | 1.000000039 |
+| "The library is open on Saturday." | 0.999263627 | 1.000000045 |
+| "Bonjour, le monde." | 0.998272268 | 1.000000002 |
+
+HTTP 200 in 0.62 s for the three inputs, 23 prompt tokens. The card's own checker (`test/embedding_check.py`)
+run on the same box and SDK also reproduced the three exact native digests, replayed a 16-sequence cohort and
+concurrent requests, returned a 64-dimension prefix, rejected six invalid requests by name, and joined the
+server with rc 0. The card's acceptance floors are cosine >= 0.995 and unit-norm/prefix error <= 2e-6.
+
+The GPU pool is idle in this row; the embedding route itself uses only the NPU. The next step for this route is
+the router: `1bit serve` chooses the NPU deployment per model, and the census reports coverage per route.

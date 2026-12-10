@@ -258,6 +258,19 @@ prefetch consumer (the streamer's in-graph op) is the step that needs the GPU la
   It prints the decode rate the drive and cache allow, the stall per token, hits, prefetch
   hits, demand misses, wasted prefetches and bytes read.
 
+  **The placement probe (engine#4000)** runs before that report by default. It times two
+  placements of the same slot budget on the trace's own prompt and `--probe-tokens` decode
+  steps (default 16, each placement capped at `--probe-budget` ms, default 400): the plan the
+  command line asked for, and that plan with `--per-layer` flipped. It prints both rates and
+  the slot count each placement actually got, then runs the full replay under the winner. The
+  static plan (the command line) is the default and the fallback: it is what runs when a
+  placement cannot finish its steps inside the budget, when the other placement wins by less
+  than 5 %, or when the probe is off. Five percent is the resolution a probe this short has
+  (engine#4000's measurements, 2026-12-10: a 16-step probe's own spread is 4 %, and it gets
+  every decision under 5 % wrong in at least one trace). The probe replays the warm window
+  for each placement too, so its wall cost is both timed numbers plus two warm windows; pass
+  `--no-placement-probe` when a run has to be repeatable.
+
 ### What the cache delivers
 
 `1bit moe-cache` sweep, 2026-09-25/26:

@@ -82,6 +82,97 @@ std::vector<Token> load_trace(const std::string& path) {
     return out;
 }
 
+// What a probe this short can tell apart: on this box a 16-step probe's own spread is 4 % and
+// it gets every decision under 5 % wrong in at least one trace (engine#4000, 2026-12-10). A
+// placement has to beat the static plan by this much to be chosen.
+constexpr double kProbeResolution = 0.05;
+
+// One replay's plan: where the experts are resident (the slot budget and whether the layers
+// share one LRU) and what the prefetch policy is.
+struct Plan {
+    CacheOptions opt;
+    std::string prefetch = "k";
+    int lookahead = 1;
+};
+
+struct Run {
+    double tok_s = 0;       // timed decode rate
+    int tokens = 0;         // decode steps timed (fewer than asked if the deadline cut in)
+    double seconds = 0;
+    int slots = 0;          // slots the placement actually got (per layer rounds each layer up)
+    size_t pinned = 0, slot_bytes = 0;
+    bool per_layer = false;
+    CacheStats st;
+};
+
+// Replays the trace's prompt (the `warm` prompt tokens before the first decode token, untimed)
+// and then up to `max_tokens` decode steps, timing them. `deadline_ms` > 0 stops the timed loop
+// once it is spent, so a caller can bound a probe: the steps that ran are still measured.
+Run replay(const GgufIndex& index, const std::vector<Token>& tokens, const Plan& plan, double compute_ms,
+           double attn_frac, int warm, int max_tokens, double deadline_ms) {
+    ExpertCache cache(index, plan.opt);
+    Run r;
+    r.slots = cache.slots();
+    r.pinned = cache.pinned_bytes();
+    r.slot_bytes = cache.slot_bytes();
+    r.per_layer = plan.opt.per_layer;
+
+    const int n_moe = (int) index.experts.size();
+    const double layer_ms = compute_ms / std::max(1, n_moe);
+    const std::string& prefetch = plan.prefetch;
+    auto sleep_ms = [](double ms) {  // compute stand-in: spin for sub-millisecond precision
+        const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(ms);
+        while (std::chrono::steady_clock::now() < end) {}
+    };
+    auto issue = [&](const Token& t, int l, const std::map<int, std::vector<int>>& pred) {
+        auto it = pred.find(l);
+        auto rt = t.routes.find(l);
+        if (it == pred.end() || it->second.empty() || rt == t.routes.end() || !index.experts.count(l)) return;
+        const size_t k = prefetch == "k" ? rt->second.size() : it->second.size();
+        cache.prefetch(l, std::vector<int>(it->second.begin(), it->second.begin() + std::min(k, it->second.size())));
+    };
+    auto run_token = [&](const Token& t, bool timed) {
+        if (timed && prefetch == "oracle")
+            for (const auto& [l, experts] : t.routes) if (index.experts.count(l)) cache.prefetch(l, experts);
+        for (const auto& [l, experts] : t.routes) {
+            if (!index.experts.count(l)) continue;
+            if (timed && prefetch != "none" && prefetch != "oracle") {
+                if (plan.lookahead == 1) issue(t, l, t.pred);
+                else issue(t, l + 1, t.pred2);  // the next layer's experts, while this layer runs
+            }
+            if (timed) sleep_ms(layer_ms * attn_frac);           // attention while the prefetch reads
+            cache.acquire(l, experts);
+            if (timed) sleep_ms(layer_ms * (1 - attn_frac));     // the experts
+            cache.release(l, experts);
+        }
+    };
+
+    // warm: the last prompt tokens before the first decode token, untimed
+    size_t first_decode = 0;
+    while (first_decode < tokens.size() && !tokens[first_decode].decode) ++first_decode;
+    for (size_t i = first_decode > size_t(warm) ? first_decode - warm : 0; i < first_decode; ++i)
+        run_token(tokens[i], false);
+    cache.reset_stats();
+
+    const auto t0 = std::chrono::steady_clock::now();
+    auto spent_ms = [&] {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    };
+    for (size_t i = first_decode; i < tokens.size() && r.tokens < max_tokens; ++i) {
+        if (!tokens[i].decode) {  // a later prompt (chat turn): replayed untimed, like a prefill
+            run_token(tokens[i], false);
+            continue;
+        }
+        run_token(tokens[i], true);
+        ++r.tokens;
+        if (deadline_ms > 0 && spent_ms() >= deadline_ms) break;  // the caller's budget, spent
+    }
+    r.seconds = spent_ms() / 1000.0;
+    r.tok_s = r.seconds > 0 ? r.tokens / r.seconds : 0.0;
+    r.st = cache.stats();
+    return r;
+}
+
 void usage() {
     std::printf(
         "usage: 1bit moe-cache --model <gguf> --trace <tsv> [options]\n"
@@ -100,7 +191,14 @@ void usage() {
         "  --attn-frac F       share of a layer's compute before its experts are needed (default 0.5)\n"
         "  --warm N            prompt tokens replayed to warm the cache, untimed (default 64)\n"
         "  --tokens N          decode tokens replayed (default all)\n"
-        "  --no-pin            do not mlock the slots\n");
+        "  --no-pin            do not mlock the slots\n"
+        "  --no-placement-probe  run the plan as given. The default probes it first: a few decode\n"
+        "                      steps over the trace's own prompt, the plan against the same slot\n"
+        "                      budget partitioned per layer, and the winner runs (engine#4000)\n"
+        "  --probe-tokens N    decode steps the probe times per placement (default 16)\n"
+        "  --probe-budget MS   wall-clock cap on one placement's timed steps (default 400); a\n"
+        "                      placement that cannot finish its steps inside it is not a\n"
+        "                      measurement, so the static plan runs\n");
 }
 
 }  // namespace
@@ -110,6 +208,9 @@ int run_moe_cache(int argc, char** argv) {
     CacheOptions opt;
     double compute_ms = 20, attn_frac = 0.5;
     int warm = 64, max_tokens = 1 << 30, lookahead = 1;
+    bool placement_probe = true;
+    int probe_tokens = 16;
+    double probe_budget_ms = 400;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -129,76 +230,84 @@ int run_moe_cache(int argc, char** argv) {
         else if (a == "--warm") warm = std::stoi(next());
         else if (a == "--tokens") max_tokens = std::stoi(next());
         else if (a == "--no-pin") opt.pin = false;
+        else if (a == "--no-placement-probe") placement_probe = false;
+        else if (a == "--probe-tokens") probe_tokens = std::stoi(next());
+        else if (a == "--probe-budget") probe_budget_ms = std::stod(next());
         else if (a == "--help" || a == "-h") { usage(); return 0; }
         else throw std::runtime_error("unknown option " + a);
     }
     if (model.empty() || trace.empty()) { usage(); return 2; }
     if (prefetch != "none" && prefetch != "k" && prefetch != "2k" && prefetch != "oracle")
         throw std::runtime_error("--prefetch none|k|2k|oracle");
+    if (probe_tokens < 1) throw std::runtime_error("--probe-tokens needs at least 1 decode step");
 
     const GgufIndex index = GgufIndex::open(model);
     const auto tokens = load_trace(trace);
-    ExpertCache cache(index, opt);
-    const int n_moe = (int) index.experts.size();
-    const double layer_ms = compute_ms / n_moe;
-    double expert_bytes = 0;
-    for (const auto& [l, parts] : index.experts) expert_bytes += index.expert_bytes(l);
-    std::printf("%s: %d MoE layers, %d experts, %.2f MiB per expert on average; %d slots, %.1f GiB pinned (largest slot %.2f MiB)%s\n",
-                model.c_str(), n_moe, index.n_expert, expert_bytes / n_moe / 1048576.0, cache.slots(),
-                cache.pinned_bytes() / double(1u << 30), cache.slot_bytes() / 1048576.0, opt.per_layer ? ", per layer" : ", shared");
 
-    auto sleep_ms = [](double ms) {  // compute stand-in: spin for sub-millisecond precision
-        const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(ms);
-        while (std::chrono::steady_clock::now() < end) {}
+    auto header = [&](const Run& r) {
+        double expert_bytes = 0;
+        for (const auto& [l, parts] : index.experts) expert_bytes += index.expert_bytes(l);
+        std::printf("%s: %d MoE layers, %d experts, %.2f MiB per expert on average; %d slots, %.1f GiB pinned (largest slot %.2f MiB)%s\n",
+                    model.c_str(), (int) index.experts.size(), index.n_expert, expert_bytes / index.experts.size() / 1048576.0,
+                    r.slots, r.pinned / double(1u << 30), r.slot_bytes / 1048576.0, r.per_layer ? ", per layer" : ", shared");
     };
-    auto issue = [&](const Token& t, int l, const std::map<int, std::vector<int>>& pred) {
-        auto it = pred.find(l);
-        auto rt = t.routes.find(l);
-        if (it == pred.end() || it->second.empty() || rt == t.routes.end() || !index.experts.count(l)) return;
-        const size_t k = prefetch == "k" ? rt->second.size() : it->second.size();
-        cache.prefetch(l, std::vector<int>(it->second.begin(), it->second.begin() + std::min(k, it->second.size())));
-    };
-    auto run_token = [&](const Token& t, bool timed) {
-        if (timed && prefetch == "oracle")
-            for (const auto& [l, experts] : t.routes) if (index.experts.count(l)) cache.prefetch(l, experts);
-        for (const auto& [l, experts] : t.routes) {
-            if (!index.experts.count(l)) continue;
-            if (timed && prefetch != "none" && prefetch != "oracle") {
-                if (lookahead == 1) issue(t, l, t.pred);
-                else issue(t, l + 1, t.pred2);  // the next layer's experts, while this layer runs
-            }
-            if (timed) sleep_ms(layer_ms * attn_frac);           // attention while the prefetch reads
-            cache.acquire(l, experts);
-            if (timed) sleep_ms(layer_ms * (1 - attn_frac));     // the experts
-            cache.release(l, experts);
-        }
+    auto report = [&](const Run& r) {
+        const CacheStats& st = r.st;
+        const double acc = double(st.hits + st.prefetch_hits + st.misses);
+        std::printf("decode %d tokens: %.2f tok/s (compute alone %.2f tok/s); stall %.1f ms/token\n", r.tokens, r.tok_s,
+                    1000.0 / compute_ms, st.stall_ms / std::max(1, r.tokens));
+        std::printf("  hits %.1f%%, prefetched %.1f%%, demand misses %.1f%%; prefetches %llu (%.1f%% wasted); read %.2f GB (%.1f MB/token)\n",
+                    100 * st.hits / acc, 100 * st.prefetch_hits / acc, 100 * st.misses / acc,
+                    (unsigned long long) st.prefetches, st.prefetches ? 100.0 * st.prefetch_wasted / st.prefetches : 0.0,
+                    st.bytes_read / 1e9, st.bytes_read / 1e6 / std::max(1, r.tokens));
     };
 
-    // warm: the last prompt tokens before the first decode token, untimed
-    size_t first_decode = 0;
-    while (first_decode < tokens.size() && !tokens[first_decode].decode) ++first_decode;
-    for (size_t i = first_decode > size_t(warm) ? first_decode - warm : 0; i < first_decode; ++i) run_token(tokens[i], false);
-    cache.reset_stats();
+    Plan plan;
+    plan.opt = opt;
+    plan.prefetch = prefetch;
+    plan.lookahead = lookahead;
 
-    int n = 0;
-    const auto t0 = std::chrono::steady_clock::now();
-    for (size_t i = first_decode; i < tokens.size() && n < max_tokens; ++i) {
-        if (!tokens[i].decode) {  // a later prompt (chat turn): replayed untimed, like a prefill
-            run_token(tokens[i], false);
-            continue;
-        }
-        run_token(tokens[i], true);
-        ++n;
+    if (!placement_probe) {
+        std::printf("placement probe: off (--no-placement-probe); the plan as given, %s\n",
+                    plan.opt.per_layer ? "per layer" : "shared");
+        const Run r = replay(index, tokens, plan, compute_ms, attn_frac, warm, max_tokens, 0);
+        header(r);
+        report(r);
+        return 0;
     }
-    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    const CacheStats st = cache.stats();
-    const double acc = double(st.hits + st.prefetch_hits + st.misses);
-    std::printf("decode %d tokens: %.2f tok/s (compute alone %.2f tok/s); stall %.1f ms/token\n", n, n / s,
-                1000.0 / compute_ms, st.stall_ms / std::max(1, n));
-    std::printf("  hits %.1f%%, prefetched %.1f%%, demand misses %.1f%%; prefetches %llu (%.1f%% wasted); read %.2f GB (%.1f MB/token)\n",
-                100 * st.hits / acc, 100 * st.prefetch_hits / acc, 100 * st.misses / acc,
-                (unsigned long long) st.prefetches, st.prefetches ? 100.0 * st.prefetch_wasted / st.prefetches : 0.0,
-                st.bytes_read / 1e9, st.bytes_read / 1e6 / std::max(1, n));
+
+    // The placement probe (engine#4000): the plan the caller configured against the same slot
+    // budget residenced the other way, both timed on the trace's own prompt and a few decode
+    // steps. The configured plan is the default and the fallback; the other placement only runs
+    // if it wins by more than a probe this short can resolve.
+    Plan other = plan;
+    other.opt.per_layer = !plan.opt.per_layer;
+    const Run given = replay(index, tokens, plan, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);
+    const Run alt = replay(index, tokens, other, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);
+    const char* given_name = plan.opt.per_layer ? "per layer" : "shared";
+    const char* alt_name = other.opt.per_layer ? "per layer" : "shared";
+    std::printf("placement probe: %s %.2f tok/s (%d slots), %s %.2f tok/s (%d slots); %d and %d of %d decode "
+                "steps timed, %.2f s and %.2f s (budget %.0f ms each)\n",
+                given_name, given.tok_s, given.slots, alt_name, alt.tok_s, alt.slots, given.tokens, alt.tokens,
+                probe_tokens, given.seconds, alt.seconds, probe_budget_ms);
+
+    Plan chosen = plan;
+    if (given.tokens < probe_tokens || alt.tokens < probe_tokens) {
+        std::printf("placement probe: %d and %d of %d steps inside the budget: not a measurement, keeping the static plan, %s\n",
+                    given.tokens, alt.tokens, probe_tokens, given_name);
+    } else if (given.tok_s > 0 && alt.tok_s > given.tok_s * (1.0 + kProbeResolution)) {
+        chosen = other;
+        std::printf("placement probe: %s beats %s by %.1f %%, over the %.0f %% a probe this short resolves: running %s\n",
+                    alt_name, given_name, 100.0 * (alt.tok_s / given.tok_s - 1.0), 100.0 * kProbeResolution, alt_name);
+    } else {
+        std::printf("placement probe: %s does not beat %s by %.0f %% (%.1f %%): keeping the static plan, %s\n",
+                    alt_name, given_name, 100.0 * kProbeResolution,
+                    given.tok_s > 0 ? 100.0 * (alt.tok_s / given.tok_s - 1.0) : 0.0, given_name);
+    }
+
+    const Run r = replay(index, tokens, chosen, compute_ms, attn_frac, warm, max_tokens, 0);
+    header(r);
+    report(r);
     return 0;
 }
 

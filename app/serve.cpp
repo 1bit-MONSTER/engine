@@ -4366,13 +4366,20 @@ int serve_child(const Options& given) {
                 return;
             }
             // OpenAI's `language`: the multilingual prompt carries the code as a token, so passing it through is
-            // the difference between transcribing French and translating it.
+            // the difference between transcribing French and translating it. This is the one refusal in the
+            // handler that is the CALLER's (unknown code, non-`en` on an English-only model), so it is resolved
+            // before the decode and answered 400; everything `run()` can fail on is this build's, and is a 500.
             const std::string language =
                 q.form.has_field("language") ? q.form.get_field("language") : q.get_param_value("language");
+            std::vector<int64_t> prompt;
+            if (!transcriber->language_prompt(language, &prompt, &why)) {
+                fail(400, why);
+                return;
+            }
             std::string text;
             std::vector<int64_t> ids;
-            if (!transcriber->run(pcm, language, &text, &ids, &why)) {
-                fail(400, why);   // the refusals (unknown code, English-only model) are the caller's to fix
+            if (!transcriber->run(pcm, prompt, &text, &ids, &why)) {
+                fail(500, why);   // the encoder/decoder, or an op this build does not have
                 return;
             }
             const double duration = double(pcm.size()) / 16000.0;

@@ -61,15 +61,17 @@ class Transcriber {
     // is what the harness could not do (it prices a load into every run).
     static bool open(const AudioModelFiles& files, Transcriber* out, std::string* why);
 
-    // One recording -> text. `pcm16k` is what `wav_to_pcm16k` returns. `ids` (optional) gets the tokens, so a
-    // caller can compare against the harness's reference decode.
-    //
-    // `language` is the transcription language as an ISO code ("en", "fr", ...), empty for the default (English).
-    // It is NOT decoration: the multilingual prompt is <|startoftranscript|><|lang|><|transcribe|>, so the wrong
-    // code decodes the audio as if it were that language -- a wrong answer, not a refusal. A code this model's
-    // vocabulary does not carry is refused by name, and so is any code but "en" on an English-only (`.en`) model,
-    // which is prompted without a language token at all.
-    bool run(const std::vector<float>& pcm16k, const std::string& language, std::string* text,
+    // The prompt for a language: <|startoftranscript|><|lang|><|transcribe|><|notimestamps|> on a multilingual
+    // export, <|startoftranscript|><|notimestamps|> on an English-only (`.en`) one, and `en` when `language` is
+    // empty. Separate from `run` because its failures are the CALLER's -- a code this vocabulary does not carry, or
+    // any code but `en` on an `.en` model -- and a served transcription answers those 400, where a graph the
+    // executor cannot run is a 500. One function, one class of answer (engine#4158 review).
+    bool language_prompt(const std::string& language, std::vector<int64_t>* prompt, std::string* why) const;
+
+    // One recording -> text. `pcm16k` is what `wav_to_pcm16k` returns and `prompt` what `language_prompt` built.
+    // `ids` (optional) gets the tokens, so a caller can compare against the harness's reference decode. A false
+    // return here is a FAILURE (the encoder or decoder, not the request).
+    bool run(const std::vector<float>& pcm16k, const std::vector<int64_t>& prompt, std::string* text,
              std::vector<int64_t>* ids, std::string* why) const;
 
     // "vocab 51864, window 448 positions, 80 mel bins" -- the one line serve logs at startup, because a

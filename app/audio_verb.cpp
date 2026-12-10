@@ -261,16 +261,9 @@ std::string Transcriber::describe() const {
            std::to_string(i.cfg.bins) + " mel bins, " + std::to_string(i.text.words()) + " text tokens";
 }
 
-bool Transcriber::run(const std::vector<float>& pcm16k, const std::string& language, std::string* text,
-                      std::vector<int64_t>* ids, std::string* why) const {
+bool Transcriber::language_prompt(const std::string& language, std::vector<int64_t>* prompt,
+                                  std::string* why) const {
     const Impl& i = *impl_;
-    if (pcm16k.empty()) {
-        *why = "no samples";
-        return false;
-    }
-    // The prompt is built once: every window carries it, and its language token is what tells the decoder which
-    // language to produce rather than merely translate into.
-    std::vector<int64_t> prompt;
     const std::string lang = language.empty() ? std::string("en") : language;
     if (i.english_only) {
         if (lang != "en") {
@@ -278,15 +271,29 @@ bool Transcriber::run(const std::vector<float>& pcm16k, const std::string& langu
                    ") and cannot transcribe '" + lang + "': use a multilingual export for that";
             return false;
         }
-        prompt = {i.slot.sot, i.slot.no_timestamps};
-    } else {
-        int64_t lang_id = 0;
-        if (!i.text.id_of("<|" + lang + "|>", &lang_id)) {
-            *why = "the vocabulary does not carry the language token <|" + lang +
-                   "|>: pass a Whisper language code this export knows, or leave it out for English";
-            return false;
-        }
-        prompt = {i.slot.sot, lang_id, i.slot.transcribe, i.slot.no_timestamps};
+        *prompt = {i.slot.sot, i.slot.no_timestamps};   // this family has no language or task token
+        return true;
+    }
+    int64_t lang_id = 0;
+    if (!i.text.id_of("<|" + lang + "|>", &lang_id)) {
+        *why = "the vocabulary does not carry the language token <|" + lang +
+               "|>: pass a Whisper language code this export knows, or leave it out for English";
+        return false;
+    }
+    *prompt = {i.slot.sot, lang_id, i.slot.transcribe, i.slot.no_timestamps};
+    return true;
+}
+
+bool Transcriber::run(const std::vector<float>& pcm16k, const std::vector<int64_t>& prompt, std::string* text,
+                      std::vector<int64_t>* ids, std::string* why) const {
+    const Impl& i = *impl_;
+    if (pcm16k.empty()) {
+        *why = "no samples";
+        return false;
+    }
+    if (prompt.empty()) {
+        *why = "no prompt: build one with language_prompt()";
+        return false;
     }
     // engine#1783's windowing, kept: a recording longer than 30 s is cut into consecutive 30 s windows, each
     // padded with silence and turned into its OWN log-mel, because the log-mel is normalised against its own

@@ -38,7 +38,7 @@ struct WidthCost {
 struct WidthHysteresis {
     int last = 0;    // the width the rule returned last time
     int dir = 0;     // -1/0/+1: the direction the previous request pointed
-    int streak = 0;  // consecutive cycles agreeing on `dir`
+    int streak = 0;  // consecutive cycles agreeing on `dir`; at 2+ the width steps one per cycle until it arrives
 };
 
 // Per-depth acceptance with a prior, so a cold window (reached == 0) reads 0.5 instead of 0: a request that has not
@@ -46,7 +46,11 @@ struct WidthHysteresis {
 // cycles to earn its way back. `reached` is the honest denominator (npu/mtp/draft.h:228-233).
 inline double width_rate(int accepted, int reached) {
     if (reached <= 0) return 0.5;
-    return (double(accepted) + 0.5) / (double(reached) + 1.0);
+    const double r = (double(accepted) + 0.5) / (double(reached) + 1.0);
+    // `accepted > reached` is a caller bug -- counters reset at different points, or a table merged from two sources.
+    // The target is the round's expected tokens, so a rate above 1 would inflate the chain product into a width no
+    // measurement supports. Bounded here, where it is one line, instead of at every use.
+    return r > 1.0 ? 1.0 : r;
 }
 
 // Expected tokens emitted by one round at width k: the verified token plus, for each draft, the chance that every

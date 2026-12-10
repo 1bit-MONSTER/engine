@@ -43,6 +43,9 @@ int main() {
         check(width_rate(0, 0) == 0.5, "unmeasured depth reads the prior");
         check(width_rate(0, 100) < 0.01, "100 refusals read as ~0, not as the prior");
         check(width_rate(100, 100) > 0.99, "100 acceptances read as ~1");
+        // A caller's counters can disagree (reset at different points, or a table merged from two sources). That has to
+        // be a bounded error, not a rate above 1 that the chain product turns into a width nothing measured.
+        check(width_rate(150, 100) == 1.0, "more acceptances than reaches clamps to 1");
     }
     {
         // A profile that accepts almost everything wants the widest width -- but reaches it one step per cycle once

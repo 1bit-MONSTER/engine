@@ -39,6 +39,7 @@ CIRU pack loads yet (engine#3853). This is the sidecar half: the part whose form
 import argparse
 import hashlib
 import json
+import math
 import os
 import struct
 import sys
@@ -229,7 +230,7 @@ def cmd_check_pack(args):
                 row = page["rows"][r * ROW:(r + 1) * ROW]
                 for b in range(4):
                     (scale,) = struct.unpack("<e", row[b * 34:b * 34 + 2])
-                    if scale != scale:                  # NaN: a page that verifies can still be unusable
+                    if math.isnan(scale):               # a page that verifies can still be unusable
                         problems.append(f"page {index} row {r}: scale is NaN")
                     lo = scale if lo is None or scale < lo else lo
                     hi = scale if hi is None or scale > hi else hi
@@ -287,10 +288,14 @@ def cmd_rows(args):
     return 0
 
 
-def make_page(index, rows_used=ROWS, fill=0x11, reserved=b"\0" * 32):
+def make_page(index, rows_used=ROWS, fill=0x11, reserved=b"\0" * 32, row=None):
     """One page in the documented layout, for the self-test."""
     region = bytearray(REGION)
-    region[:rows_used * ROW] = bytes([fill]) * (rows_used * ROW)
+    if row is None:
+        region[:rows_used * ROW] = bytes([fill]) * (rows_used * ROW)
+    else:
+        assert len(row) == ROW
+        region[:rows_used * ROW] = row * rows_used
     return bytes(region) + struct.pack(TRAILER_FMT, MAGIC, VERSION, 0, index, rows_used, ROW,
                                        rows_used * ROW, hashlib.sha256(region).digest(), reserved)
 
@@ -330,6 +335,11 @@ def self_test():
     res[REGION + 64] = 1                   # first of the 32 reserved bytes
     check_that(any("reserved" in p for p in page_problems(0, parse_page(bytes(res)))),
                "a non-zero reserved trailer byte is caught")
+
+    nan_row = (b"\x00\x7e" + bytes(32)) * 4   # fp16 NaN scale, zero int8 values, four blocks
+    nan_page = make_page(0, row=nan_row)
+    check_that(page_problems(0, parse_page(nan_page)) == [],
+               "a page whose hashes all match still passes page_problems with a NaN scale")
 
     try:
         parse_page(b"\0" * 100)
@@ -396,6 +406,27 @@ def self_test():
         check_that(main(["check-pack", d]) == 1, "check-pack: a payload digest that disagrees is rc 1")
         os.remove(mpath)
         check_that(main(["check-pack", d]) == 2, "check-pack: no manifest is rc 2, not a pass")
+
+    # check-pack: a page that verifies byte-for-byte can still be unusable, and says why
+    import contextlib, io, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        pack = os.path.join(d, "ple")
+        os.makedirs(pack)
+        page = make_page(0, row=(b"\x00\x7e" + bytes(32)) * 4)
+        with open(os.path.join(pack, PAYLOAD), "wb") as f:
+            f.write(page)
+        man = {"schema": "ciru.test.ple-sidecar-manifest.v1",
+               "counts": {"page_count": 1},
+               "format": dict(MANIFEST_FORMAT),
+               "outputs": {"payload": {"name": PAYLOAD, "bytes": len(page),
+                                       "sha256": hashlib.sha256(page).hexdigest()}}}
+        with open(os.path.join(pack, MANIFEST), "w", encoding="utf-8") as f:
+            json.dump(man, f)
+        say = io.StringIO()
+        with contextlib.redirect_stdout(say):
+            rc = main(["check-pack", d])
+        check_that(rc == 1 and "scale is NaN" in say.getvalue(),
+                   "check-pack: a NaN scale in a page that verifies is rc 1 and is named")
 
     for c in checks:
         print(("ok   " if c not in fails else "FAIL ") + c)

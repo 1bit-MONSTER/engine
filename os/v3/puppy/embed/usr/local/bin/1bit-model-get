@@ -466,15 +466,6 @@ def hf_one(spec, want_file):
                else " (no .gguf at all)")
             + "; nothing here can be verified, so nothing is installed")
         return 5
-    # two GGUFs with one basename cannot both be installed: a bucket names a file, so the second would replace the
-    # first. Checked before the --file branch, because it holds whether or not a file was chosen (engine#4058)
-    names = {}
-    for e in cands:
-        names.setdefault(os.path.basename(e["path"]), []).append(e)
-    for base, same in names.items():
-        if len(same) > 1:
-            say(f"REFUSED {repo}@{commit[:12]}: two of its GGUFs are named {base}; one name cannot be both")
-            return 4
     if want_file:
         pick = [e for e in cands if e.get("path") == want_file]
         if not pick:
@@ -496,12 +487,31 @@ def hf_one(spec, want_file):
         if set_ is not None and not missing and len(set_) == len(cands):
             pick = set_
         else:
+            # engine#4058 review: two GGUFs with one basename cannot both be installed -- a bucket names a file, so the
+            # second would replace the first. Said HERE, on the branch that is about to install several, and not before
+            # the `--file` branch: a `--file` installs the file it names (and a shard set is named by its indices), so a
+            # collision among files nobody asked for is not this run's problem. Measured on
+            # `ggml-org/models-moved`, which holds two `ggml-model-f16.gguf` in different directories: checking the
+            # whole candidate list first made every `--file` in that repository uninstallable.
+            names = {}
+            for e in cands:
+                names.setdefault(os.path.basename(e["path"]), []).append(e)
+            for base, same in names.items():
+                if len(same) > 1:
+                    say(f"REFUSED {repo}@{commit[:12]}: two of its GGUFs are named {base}; one name cannot be both")
+                    return 4
             say(f"REFUSED {repo}@{commit[:12]}: {len(cands)} GGUF file(s) and no --file; pass one of:")
             for e in cands:
                 say(f"   {e['path']}  {(e.get('lfs') or {}).get('size', e.get('size', 0))} bytes")
             return 4
     else:
         pick = cands
+    # The files this run installs must have distinct basenames: a bucket names a file, so two would replace each other.
+    bases = [os.path.basename(e["path"]) for e in pick]
+    if len(set(bases)) != len(bases):
+        dup = sorted({b for b in bases if bases.count(b) > 1})[0]
+        say(f"REFUSED {repo}@{commit[:12]}: two of the files it would install are named {dup}; one name cannot be both")
+        return 4
     name = repo.split("/")[-1]
     # A repository's bucket is named after the repository, and so is a release model's, so the two namespaces collide:
     # this must not write into a bucket that already holds something else, or it would replace a release's signed bytes

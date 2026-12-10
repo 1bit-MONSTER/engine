@@ -171,6 +171,13 @@ hub("hf/shardone", [stated("w-00001-of-00002.gguf", 7, sha(st1))])
 b4 = served("hf/twobase", "q4/w.gguf", b"Q4-BYTES\n")
 b5 = served("hf/twobase", "q5/w.gguf", b"Q5-BYTES\n")
 hub("hf/twobase", [stated("q4/w.gguf", 9, sha(b4)), stated("q5/w.gguf", 9, sha(b5))])
+# a repository that holds a same-basename pair AND an unrelated shard set: the pair must not block the set (#4058 review)
+c1 = served("hf/mixed", "q4/w.gguf", b"MIX-Q4\n")
+c2 = served("hf/mixed", "q5/w.gguf", b"MIX-Q5\n")
+m1 = served("hf/mixed", "s-00001-of-00002.gguf", b"MIX-S1\n")
+m2 = served("hf/mixed", "s-00002-of-00002.gguf", b"MIX-S2\n")
+hub("hf/mixed", [stated("q4/w.gguf", 7, sha(c1)), stated("q5/w.gguf", 7, sha(c2)),
+                 stated("s-00001-of-00002.gguf", 7, sha(m1)), stated("s-00002-of-00002.gguf", 7, sha(m2))])
 # a listing the Hub would have to page (1000 entries is its ceiling) (engine#4058)
 hub("hf/huge", [stated("f%03d.gguf" % i, 8, "%064x" % i) for i in range(1000)])
 PY
@@ -757,13 +764,23 @@ has "it says a fragment is not loadable" "$out" "a shard on its own is not somet
 has "and names the absent shard" "$out" "w-00002-of-00002.gguf"
 check "and installs nothing" "$(ls "$work/md-shardone" 2> /dev/null | wc -l | tr -d ' ')" 0
 
-# ── 24. two GGUFs with one basename: refused by name with or without --file, and nothing installed (engine#4058)
+# ── 24. two GGUFs with one basename: refused when the run would install both, installed when --file names the one
+# wanted -- a bucket names a file, so the rule is about the files being installed, not about the repository
+# (engine#4058 review; measured on ggml-org/models-moved, where checking the whole listing first made every --file in
+# the repository uninstallable)
 run "$work/models.json" "$work/md-twobase" hf/twobase
-check "two GGUFs with one basename exit 4" "$rc" 4
+check "two GGUFs with one basename and no --file exit 4" "$rc" 4
 has "it says one name cannot be both" "$out" "one name cannot be both"
 check "and installs nothing" "$(ls "$work/md-twobase" 2> /dev/null | wc -l | tr -d ' ')" 0
 run "$work/models.json" "$work/md-twobase2" hf/twobase --file q4/w.gguf
-check "and the same holds when --file picks one of them" "$rc" 4
+check "--file naming one of them installs it" "$rc" 0
+check "and only that file" "$(ls "$work/md-twobase2/twobase" | tr '\n' ' ')" "w.gguf "
+check "with the bytes the user asked for" "$(cat "$work/md-twobase2/twobase/w.gguf")" "Q4-BYTES"
+# the real-Hub shape: a repository that holds two same-named GGUFs *and* an unrelated shard set. --file on the set
+# installs it; the collision is not this run's problem.
+run "$work/models.json" "$work/md-mixed" hf/mixed --file s-00001-of-00002.gguf
+check "a collision elsewhere does not block --file on an unrelated set" "$rc" 0
+check "and the whole set is installed" "$(ls "$work/md-mixed/mixed" | tr '\n' ' ')" "s-00001-of-00002.gguf s-00002-of-00002.gguf "
 
 # ── 25. a tree listing the Hub would page: refused by name, not read as a repository with no GGUF (engine#4058)
 run "$work/models.json" "$work/md-huge" hf/huge

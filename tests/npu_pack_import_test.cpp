@@ -4349,6 +4349,53 @@ void test_rope_parameters_theta(const std::string& root) {
     fs::remove_all(dir);
 }
 
+// engine#4130: the pack this refusal exists for, built rather than downloaded. A 1.5-era VitisAI graph reaches its
+// weights only through the fused node's own packed inputs, so its MatMulNBits nodes name tensors that are not
+// initializers, while the bytes sit in model.onnx.data. Measured shape: one MatMulNBits node, one external embedding,
+// no .fconst -- the import wrote ONE tensor, exited 0 and left a container that opened with no layer weights.
+// Nothing here needs a new writer: `pb::matmulnbits` already takes the input names as strings, so the fixture is the
+// node spelled the way that exporter spells it, with no initializers behind it.
+void test_no_layer_weights_pack(const std::string& root) {
+    const fs::path dir = fs::path(root) / "nolayer";
+    const fs::path out = fs::path(root) / "nolayer-out";
+    fs::remove_all(dir);
+    fs::remove_all(out);
+    fs::create_directories(dir);
+    const int64_t V = 128, H = 64, N = 32, block = 32;
+    put_file((dir / "config.json").string(),
+             R"({"model_type":"qwen2","hidden_size":64,"num_hidden_layers":1,"num_attention_heads":4,)"
+             R"("num_key_value_heads":2,"intermediate_size":128,"vocab_size":128,)"
+             R"("max_position_embeddings":128,"tie_word_embeddings":true})");
+    put_file((dir / "model.onnx.data").string(), std::string(size_t(V) * size_t(H) * sizeof(float), '\0'));
+    const auto emb = pb::tensor("model.embed_tokens.weight", {V, H}, "model.onnx.data", 0,
+                                uint64_t(V) * uint64_t(H) * sizeof(float), 1);
+    // The node names the op's own packed siblings, none of which is an initializer: the 1.5-era exporter's spelling.
+    const auto node = pb::matmulnbits("blk.0.MatMulNBits",
+                                      {"x", "blk.0.MatMulNBits_packed.qweight", "blk.0.MatMulNBits_packed.scale",
+                                       "blk.0.MatMulNBits_packed.zero_point"},
+                                      H, N, 4, block);
+    put_file((dir / "model.onnx").string(), pb::model({emb}, {node}));
+    const std::string d = dir.string(), o = out.string();
+    // The report the CLI and the cache import both act on, asserted beside the exit code so the arm says WHICH fact
+    // refused: three counters at 0 while a tensor was read. Without the guard this fixture exits 0 and writes the
+    // embedding-only container (measured: `FAIL ... refuses with 3, got 0`).
+    const pi::Report r = pi::import_pack(d, o, pi::Options{});
+    check(!pi::no_layer_weights_note(r).empty(),
+          "no-layer-weights pack: the report must say no layer weight was located");
+    check(r.attn_projections == 0 && r.mlp_projections == 0 && r.block32_units == 0,
+          "no-layer-weights pack: all three counters are 0 (" + std::to_string(r.attn_projections) + "/" +
+              std::to_string(r.mlp_projections) + "/" + std::to_string(r.block32_units) + ")");
+    check(r.tensors > 0, "no-layer-weights pack: something WAS read (" + std::to_string(r.tensors) + " tensors)");
+    std::vector<std::string> args = {"import", d, "-o", o};
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(a.data());
+    const int rc = pi::run(int(argv.size()), argv.data());
+    check(rc == 3, "no-layer-weights pack: `npu-pack import` refuses with 3, got " + std::to_string(rc));
+    fs::remove_all(dir);
+    fs::remove_all(out);
+    std::printf("  no-layer-weights pack: built from the 1.5-era node spelling, import refuses (rc 3)\n");
+}
+
 void test_three_input_matmulnbits(const std::string& root) {
     const fs::path dir = fs::path(root) / "mm3";
     fs::remove_all(dir);
@@ -7858,6 +7905,7 @@ int main(int argc, char** argv) {
         test_hybrid_pack_import(golden_dir.empty() ? "." : golden_dir);
         test_rope_parameters_theta(golden_dir.empty() ? "." : golden_dir);
         test_three_input_matmulnbits(golden_dir.empty() ? "." : golden_dir);
+        test_no_layer_weights_pack(golden_dir.empty() ? "." : golden_dir);
         test_genre_a_projection_gap(golden_dir.empty() ? "." : golden_dir);
         test_embedding_component(golden_dir.empty() ? "." : golden_dir);
         test_fconst19_rule_table();

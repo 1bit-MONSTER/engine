@@ -260,13 +260,19 @@ float f16_to_f32(uint16_t h) {
         if (mant == 0) {
             u = sign;
         } else {
+            // engine#3857 (found by the conversion accuracy gate's first run on a real OPT
+            // checkpoint): the subnormal branch was one exponent low, so EVERY fp16 subnormal came
+            // out at half its value -- silently, since halving a 4e-05 bias is not a load failure.
+            // An fp16 subnormal is mant * 2^-24. Normalising it leaves m in [1024, 2048), i.e.
+            // 1.<m> * 2^(-14 - e), so the f32 biased exponent is 127 - 14 - e. (127 - 15 - e asks for
+            // 2^(-15-e), which is exactly half.) 3.88e-05 came back as 1.94e-05 on opt-125m.
             uint32_t m = mant;
             int32_t e = 0;
             while ((m & 0x400u) == 0) {
                 m <<= 1;
                 ++e;
             }
-            u = sign | static_cast<uint32_t>((127 - 15 - e) << 23) | ((m & 0x3ffu) << 13);
+            u = sign | static_cast<uint32_t>((127 - 14 - e) << 23) | ((m & 0x3ffu) << 13);
         }
     } else if (exp == 0x1fu) {
         u = sign | 0x7f800000u | (mant << 13);

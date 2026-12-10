@@ -45,9 +45,10 @@ tools/bench.py -m Qwen3.8-27B-UD-Q4_K_XL.gguf \
   the CPU's Tctl that `max()` over every sensor used to return), before and after the measurement;
   the `--json` carries them under `witness` and `box_shared`, and a shared round says so on stderr.
   `box_shared` is deduped by pid and is the same set the warning printed: `--strict-render` adds
-  render-only holders to both, so the console and the record cannot disagree. A row taken beside another job is still a row, but you can see that it was
-  — two runs 25 minutes apart with identical counters were 2.2× apart on wall time because engine
-  CI was sweeping the same iGPU ([engine#4109](https://github.com/1bit-MONSTER/engine/issues/4109)).
+  render-only holders to both, so the console and the record cannot disagree. A row taken beside
+  another job is still a row, but you can see that it was not alone — two runs 25 minutes apart with
+  identical counters were 2.2× apart on wall time because engine CI was sweeping the same iGPU
+  ([engine#4109](https://github.com/1bit-MONSTER/engine/issues/4109)).
   A graphics-only holder (a browser's render node, which every desktop process has open) is
   reported and not counted as contention; `--strict-render` counts it too.
 

@@ -8343,7 +8343,7 @@ bool selfcheck_head_ok(double corr, double rel) { return corr > kTieCorr && rel 
 // packs. The census walk above keeps only the MatMul family by design; this one keeps every node in graph order, which ONNX
 // guarantees is topological, plus the initializer names -- so an executor can tell "a weight" from "a graph input", and a
 // pack that breaks the ordering is refused by name instead of producing plausible activations.
-OnnxGraphInfo parse_onnx_graph(const std::string& path) {
+OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
     size_t size = 0;
     std::string why;
     const uint8_t* base = map_file(path, size, &why);
@@ -8455,7 +8455,7 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
         // The published Whisper exports do exactly this: whisper-tiny.en's encoder has 164 Constant nodes and
         // 1152 bytes of payload in total (its weights are 67 initializers), and refusing the op refused the
         // model. Folded here rather than taught to every op, so the executor stays a list of real operations.
-        if (ni.op == "Constant" && const_value.raw_len > 0 && !ni.outs.empty()) {
+        if (fold_constants && ni.op == "Constant" && const_value.raw_len > 0 && !ni.outs.empty()) {
             const_value.name = ni.outs[0];
             out.initializers.push_back(const_value.name);
             out.init_tensors.push_back(std::move(const_value));

@@ -187,8 +187,10 @@ struct Transcriber::Impl {
 bool Transcriber::open(const AudioModelFiles& files, Transcriber* out, std::string* why) {
     auto impl = std::make_shared<Impl>();
     try {
-        impl->enc = parse_onnx_graph(files.encoder);
-        impl->dec = parse_onnx_graph(files.decoder);
+        // fold_constants ON: the published exports keep scalars and shape constants in `Constant` nodes and the
+        // executor reads initializers. Opt-in, so every other reader of the shared function is untouched.
+        impl->enc = parse_onnx_graph(files.encoder, true);
+        impl->dec = parse_onnx_graph(files.decoder, true);
     } catch (const std::exception& e) {
         *why = std::string("reading the graphs: ") + e.what();
         return false;

@@ -239,7 +239,7 @@ int main() {
         onebit::npu::pack_import::OnnxGraphInfo g;
         bool threw = false;
         try {
-            g = onebit::npu::pack_import::parse_onnx_graph(path.string());
+            g = onebit::npu::pack_import::parse_onnx_graph(path.string(), true);
         } catch (const std::exception& e) {
             threw = true;
             std::printf("FAIL parse of the Constant fixture threw: %s\n", e.what());
@@ -252,6 +252,12 @@ int main() {
             check(!g.init_tensors.empty() && g.init_tensors[0].dtype == 1, "with the payload's dtype");
             check(!g.init_tensors.empty() && g.init_tensors[0].dims == std::vector<int64_t>{2}, "and its dims");
             check(!g.init_tensors.empty() && g.init_tensors[0].raw_len == 8, "and its bytes");
+            // The fold is opt-in because the reader is shared: without the flag the graph comes back as written,
+            // which is what npu-pack, onnx-info and the OGA importer keep getting (engine#3864 review).
+            const auto g_default = onebit::npu::pack_import::parse_onnx_graph(path.string());
+            check(g_default.nodes.size() == 1 && g_default.nodes[0].op == "Constant",
+                  "without the flag the Constant stays a node (shared readers are untouched)");
+            check(g_default.init_tensors.empty(), "and nothing is folded for them");
         }
         // ...and a `Constant` written the other way -- `value_int`, which some exporters emit for a Shape bound --
         // is NOT folded: it stays a node, because its payload cannot be pointed at inside this mapping. The arm

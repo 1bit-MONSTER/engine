@@ -68,6 +68,10 @@ struct OnnxGraphInfo {
 };
 
 // Throws std::runtime_error with the path and the protobuf complaint on a malformed file.
-OnnxGraphInfo parse_onnx_graph(const std::string& path);
+// engine#3864 review (on the shared reader): folding `Constant` nodes into initializers changes what EVERY
+// consumer of this function sees -- npu-pack, `1bit onnx-info`, the OGA importer -- and the RAI genre carries them
+// (a 1.9 pack's model.onnx is 4 nodes, one of them a Constant). So it is opt-in: the audio executor asks for it,
+// and a consumer that predates it keeps exactly the graph the file wrote.
+OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants = false);
 
 }  // namespace onebit::npu::pack_import

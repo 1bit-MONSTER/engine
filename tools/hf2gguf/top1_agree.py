@@ -350,9 +350,11 @@ Same top p: 99.870 ±  0.021 %
         # 0o700: the file lives in a mkdtemp directory (0700) and only this user runs it
         os.chmod(fake, 0o700)
         for name in ("cand.gguf", "ref.gguf"):
-            open(os.path.join(tmp, name), "w").close()
+            with open(os.path.join(tmp, name), "w"):
+                pass                                    # an empty file is enough: the fake never reads it
         corpus = os.path.join(tmp, "texts.txt")
-        open(corpus, "w").write("hello")
+        with open(corpus, "w") as fh:
+            fh.write("hello")
 
         import argparse as _argparse
         import contextlib
@@ -374,7 +376,8 @@ Same top p: 99.870 ±  0.021 %
         write_base_meta(kept, corpus, 512, 2)
         check(base_mismatch(kept, corpus, 512, 2) == "", "a base built from these settings is reusable")
         other = os.path.join(tmp, "other.txt")
-        open(other, "w").write("different text")
+        with open(other, "w") as fh:
+            fh.write("different text")
         check("different corpus" in base_mismatch(kept, other, 512, 2),
               "a base built from another corpus is refused", base_mismatch(kept, other, 512, 2))
         check("this run is 512/4" in base_mismatch(kept, corpus, 512, 4),

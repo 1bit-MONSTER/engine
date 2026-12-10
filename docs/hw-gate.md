@@ -225,6 +225,13 @@ Each of those steps:
   not overlap another NPU dispatch.
 - **Heat.** It waits for Tctl to drop to 75 C, then runs under the in-tree `scripts/thermal-run.sh` (the workflow sets `HW_GATE_THERMAL`; a by-hand run of the script defaults to `~/lb/thermal-run.sh`), which freezes it at 78 C and kills it at 93 C.
 - **Memory.** It runs under `scripts/mem-guard.sh --term` (stops the step below 12 GB MemAvailable; `--term` because the guard's default SIGKILL ends `thermal-run` but leaves the step it started running, with its memory). Before a step starts, `tools/mem_budget.py` estimates it. A step that would take GTT to 95 GiB or more (the engine#315 fault zone), or past MemAvailable, is refused. The gate then waits for memory to free up and retries every minute, up to ten times (`HW_GATE_MEM_RETRIES`). It gives the GPU token back for each of those waits and takes it again before the next try, because the jobs holding the memory may be queued behind the token. Under the `gpu-hold` wrapper the ticket belongs to the wrapper and stays held.
+- **Code publication.** A kernel publication that outlives its budget is retried once and reported as a
+  warning (llama.cpp #589), but a cold JIT of a big kernel set can still outlast the library's 60 s default:
+  run 48216654809 lost `kat qwen3.8-27b`, `kat qwen3.6-35b-a3b`, the needle and the `FLASH_ATTN_EXT
+  kv=8192` ops cases to it. The gate exports `HRX_CODE_PUBLICATION_TIMEOUT_MS` (default 600000;
+  `HW_GATE_CODE_PUBLICATION_TIMEOUT_MS`, or that variable itself, overrides it), so `test-backend-ops`,
+  `llama-server` and `llama-perplexity` all get a budget they can meet; the library clamps it to
+  [1 ms, 1 h] (engine#3916).
 - **The PR-Agent model.** coder-llm (Vulkan, :8090) loses its device when long HRX dispatches starve it. The gate used to run on `strixhalo-engine`, the runner that also ran the pr-agent jobs, so no review generated during the gate; that runner is gone and the gate runs on `strixhalo-bench`. Before each step the gate waits for coder-llm's slots to be idle. Afterwards it reports any new `ring ... timeout` in the kernel log.
 
 The build runs under thermal-run too, and resumes after a thermal kill. Build trees and ccache

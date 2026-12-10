@@ -449,6 +449,14 @@ export IREE_HAL_AMDGPU_LIBHSA_PATH=${IREE_HAL_AMDGPU_LIBHSA_PATH:-$LIBHSA}
 # same block every such script now sources; a caller's own value still wins there, and HRX_SVM=1 opts out.
 . "$(dirname "$0")/hrx-env.sh" --check
 
+# engine#3916: a code publication that outlives its budget is retried once (llama.cpp, PR #589) but a
+# cold JIT of a big kernel set can still outlast the library's 60 s default, and one lost case took the
+# whole row down in run 48216654809 (kat qwen3.8-27b and qwen3.6-35b-a3b, needle, and the
+# FLASH_ATTN_EXT kv=8192 ops cases). Every HRX child the gate starts — test-backend-ops, llama-server,
+# llama-perplexity — inherits this budget; HW_GATE_CODE_PUBLICATION_TIMEOUT_MS overrides it, and the
+# library clamps it to [1 ms, 1 h].
+export HRX_CODE_PUBLICATION_TIMEOUT_MS=${HRX_CODE_PUBLICATION_TIMEOUT_MS:-${HW_GATE_CODE_PUBLICATION_TIMEOUT_MS:-600000}}
+
 # ---- internal: one model in one step: serve it, run kat (and the needle), stop the server,
 # then llama-perplexity for the KLD. Exit bits: 1 kat failed, 4 needle failed, 8 perplexity failed;
 # 3 = the server did not come up. The placement verdict is read from the server log afterwards.

@@ -473,6 +473,14 @@ add_test(NAME exl3_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/
 # NOT claim is bit equality with ExLlamaV3's kernel: that needs their unpack_trellis on the same bytes
 # (engine#4166).
 add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_tile.py --self-test
+# `tools/exl3_to_gguf.py --plan` is the EXL3 converter's "will this fit, under which names" mode, and it needs no
+# decoder: the names come from the map hgn_to_gguf.py already carries for this family, and the dispositions come
+# off the tables (a trellis is decoded, a per-expert group is fused into one `ffn_<proj>_exps`, a non-quantised
+# tensor is copied, a `mcg`/3INST codebook is refused by name because only mul1 has a decode). Its self-test
+# pins the naming, the fusion grouping (two experts of one projection become ONE tensor), a refusal that must not
+# become a silent drop, and the Q8_0 arithmetic (34 bytes per 32 weights) the size total is built from
+# (engine#4166).
+add_test(NAME exl3_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_to_gguf.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between

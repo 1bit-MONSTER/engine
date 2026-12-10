@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""What an EXL3 model would become as a GGUF, from its tables alone (engine#4166).
+
+`--plan` is the converter's "will this fit, and under which names" mode -- the same first step the halogen
+converter took (`tools/hgn_to_gguf.py --plan`), and it needs no decoder, so it can answer before any of the
+decode questions below are settled.
+
+Three things it settles from the tables, and one it cannot:
+
+1. **Names.** EXL3 keeps the Hugging Face vocabulary (`model.language_model.layers.N.mlp.experts.3.down_proj`),
+   so the llama.cpp names are the ones `hgn_to_gguf.py` already carries for this family (`QWEN4EXP_LAYER`,
+   `QWEN4EXP_ROOT`) with the `model.language_model.` prefix dropped.
+2. **Experts are per-expert files, not one fused tensor.** EXL3 stores `mlp.experts.3.down_proj` as its own
+   linear; the GGUF loader wants one `blk.N.ffn_down_exps.weight` of shape {expert, hidden, inter}. So the plan
+   counts the fusion groups and says the tensor count drops -- that is a writer job, not a rename, and it is the
+   single biggest structural difference between the two formats.
+3. **What is dropped.** The `suh`/`svh` side scales and the `mcg`/`mul1` marker are the format's basis and its
+   codebook tag, not weights: a GGUF holds values. The PLE table is a separate file and is counted separately.
+4. **What cannot be read yet**: `mcg` and 3INST trellises (only `mul1` has a decode in this tree, and only for
+   its codebook), and any tensor whose name has no target. Both are refusals with the reason, never silent.
+
+The bitrate is the format's own (`K = trellis words / 16`), and the output size is computed for the quantised
+goal this tool would write at: **Q8_0** (34 bytes per 32 weights = 8.5 bpw), because 8 bits sit far below a
+4-bit source's own error and are half of bf16 -- the same choice `hgn_to_gguf.py` makes, for the same reason.
+
+Usage:
+  exl3_to_gguf.py --plan MODEL_DIR [--json]
+  exl3_to_gguf.py --plan MODEL.safetensors.index.json
+  exl3_to_gguf.py --self-test
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import exl3_inventory as INV                                        # the safetensors tables, one copy
+import hgn_to_gguf as H                                             # the llama.cpp name map, one copy
+
+# The prefix EXL3-format models carry around Hugging Face's own model root.
+ROOTS = ("model.language_model.", "model.", "language_model.", "")
+
+Q8_0_BYTES_PER_32 = 34         # one f16 scale plus 32 int8 = 34 bytes for 32 weights
+TORCH_TO_GGML = {"F32": 4, "BF16": 2, "F16": 2, "I64": 8, "I32": 4, "I16": 2}
+
+
+class BadPlan(ValueError):
+    """A model the plan cannot be made for, with the reason named."""
+
+
+def strip_root(key):
+    """The key without Hugging Face's model root, or None when it carries none of the known ones."""
+    for root in ROOTS:
+        if key.startswith(root):
+            return key[len(root):]
+    return None
+
+
+def target_name(key, dense_ok=True):
+    """(llama.cpp name, reason) for one EXL3 linear key -- the name, or why there is none."""
+    k = strip_root(key)
+    if k is None:
+        return None, "no known model root"
+    parts = k.split(".")
+    if parts[0] == "layers" and len(parts) > 2:
+        try:
+            layer = int(parts[1])
+        except ValueError:
+            return None, "layer index is not a number"
+        suffix = ".".join(parts[2:])
+        # The halogen map is keyed by the container's names, which end in `.weight`; an EXL3 key does not, because
+        # the trellis *is* the weight, so both spellings are tried and the target loses the `.weight` the same way.
+        target = H.QWEN4EXP_LAYER.get(suffix) or H.QWEN4EXP_LAYER.get(suffix + ".weight")
+        if target is None:
+            return None, "no llama.cpp name for this suffix"
+        return f"blk.{layer}.{target}", None
+    root = H.QWEN4EXP_ROOT.get(k) or H.QWEN4EXP_ROOT.get(k + ".weight")
+    if root is None:
+        return None, "no llama.cpp name for this tensor"
+    return root, None
+
+
+def expert_group(key):
+    """(layer, projection, index) when a key is one expert of a fused tensor, else None.
+
+    EXL3 has `layers.N.mlp.experts.I.<proj>`; llama.cpp has one `blk.N.ffn_<proj>_exps.weight` whose first dim
+    is the expert. Grouping is per (layer, projection), and the writer emits one tensor from all of them.
+    """
+    k = strip_root(key)
+    if k is None:
+        return None
+    parts = k.split(".")                    # layers . N . mlp . experts . I . proj
+    if len(parts) != 6 or parts[0] != "layers" or parts[3] != "experts":
+        return None
+    if parts[5] not in ("gate_proj", "up_proj", "down_proj"):
+        return None
+    try:
+        return int(parts[1]), parts[5], int(parts[4])
+    except ValueError:
+        return None
+
+
+def plan(facts):
+    """The plan for one model: tensors, names, dispositions and the sizes they add up to."""
+    entries, refused = [], []
+    fused = {}
+    for f in facts["linears"]:
+        key = f["key"]
+        group = expert_group(key)
+        if group is not None:
+            layer, proj, idx = group
+            slot = fused.setdefault((layer, proj), {"experts": [], "K": set(), "codebooks": set()})
+            slot["experts"].append(idx)
+            slot["K"].add(f["K"])
+            slot["codebooks"].add(f["codebook"])
+            continue
+        name, why = target_name(key)
+        if name is None:
+            refused.append({"key": key, "why": why})
+            continue
+        if f["codebook"] != "mul1":
+            refused.append({"key": key, "why": f"{f['codebook']} codebook: only mul1 has a decode in this tree"})
+            continue
+        entries.append({"key": key, "name": name, "K": f["K"], "weights": f["weights"],
+                        "disposition": "decode", "out_bytes": out_bytes(f["weights"])})
+
+    for (layer, proj), slot in sorted(fused.items()):
+        codebooks = set(slot["codebooks"])
+        if codebooks != {"mul1"}:
+            refused.append({"key": f"blk.{layer}.ffn_{proj[:-5]}_exps",
+                            "why": f"{'/'.join(sorted(codebooks))} codebook: only mul1 has a decode in this tree"})
+            continue
+        if len(slot["K"]) != 1:
+            refused.append({"key": f"blk.{layer}.ffn_{proj[:-5]}_exps",
+                            "why": f"the experts disagree about the bitrate ({sorted(slot['K'])})"})
+            continue
+        idx = sorted(slot["experts"])
+        if idx != list(range(len(idx))):
+            refused.append({"key": f"blk.{layer}.ffn_{proj[:-5]}_exps",
+                            "why": f"expert indices are not 0..{len(idx) - 1}"})
+            continue
+        # The weights come from the per-expert facts, matched by (layer, proj) rather than by name.
+        weights = 0
+        for f in facts["linears"]:
+            g = expert_group(f["key"])
+            if g is not None and g[0] == layer and g[1] == proj:
+                weights += f["weights"]
+        short = proj[:-len("_proj")]                                  # down_proj -> ffn_down_exps
+        entries.append({"key": f"blk.{layer}.ffn_{short}_exps", "name": f"blk.{layer}.ffn_{short}_exps.weight",
+                        "K": sorted(slot["K"])[0], "weights": weights, "experts": len(idx),
+                        "disposition": "fuse", "out_bytes": out_bytes(weights)})
+
+    copied = []
+    for u in facts["unclassified"]:
+        k = strip_root(u["name"]) or u["name"]
+        if u["dtype"] not in TORCH_TO_GGML:
+            refused.append({"key": u["name"], "why": f"{u['dtype']} has no ggml type"})
+            continue
+        copied.append({"key": u["name"], "name": k, "dtype": u["dtype"], "bytes": u["bytes"],
+                       "disposition": "copy",
+                       "out_bytes": u["bytes"] if u["dtype"] != "F16" else u["bytes"]})
+
+    out_total = sum(e["out_bytes"] for e in entries) + sum(c["out_bytes"] for c in copied)
+    return {
+        "entries": sorted(entries, key=lambda e: e["name"]),
+        "copy": sorted(copied, key=lambda c: c["name"]),
+        "refused": refused,
+        "totals": {
+            "decode": sum(1 for e in entries if e["disposition"] == "decode"),
+            "fuse": sum(1 for e in entries if e["disposition"] == "fuse"),
+            "copy": len(copied),
+            "refused": len(refused),
+            "groups_before": len(facts["linears"]),
+            "tensors_after": len(entries) + len(copied),
+            "weights": sum(e["weights"] for e in entries),
+            "out_bytes": out_total,
+            "source_bytes": facts["totals"]["payload_bytes"],
+        },
+    }
+
+
+def out_bytes(weights):
+    """Q8_0 bytes for a weight count: one f16 scale and 32 int8 per 32 weights, rows padded to 32."""
+    if weights % 32:
+        raise BadPlan(f"{weights} weights is not a whole number of 32-wide blocks")
+    return (weights // 32) * Q8_0_BYTES_PER_32
+
+
+def plan_paths(path):
+    """Shard paths + index for a directory, an index file or an index URL -- what the inventory already reads.
+
+    The index support landed in `tools/exl3_inventory.py` after the inventory itself, so this works with or
+    without it: a tree that has no `read_index` still plans a directory or a single shard.
+    """
+    has_index = hasattr(INV, "read_index")
+    if has_index and path.endswith(".index.json"):
+        idx = INV.read_index(path)
+        return INV.shard_paths(path, idx), idx
+    if path.startswith(("http://", "https://")):
+        return [path], None
+    if os.path.isdir(path) and has_index and os.path.exists(os.path.join(path, INV.INDEX_FILE)):
+        idx = INV.read_index(path)
+        return INV.shard_paths(path, idx), idx
+    if os.path.isdir(path):
+        return sorted(os.path.join(path, n) for n in os.listdir(path) if n.endswith(".safetensors")), None
+    return [path], None
+
+
+def self_test():
+    ok = []
+
+    def one(name, cond):
+        if not cond:
+            raise AssertionError(name)
+        ok.append(name)
+        print(f"  ok    {name}")
+
+    one("a MoE linear keeps its llama.cpp name",
+        target_name("model.language_model.layers.3.linear_attn.in_proj_qkv")[0] == "blk.3.attn_qkv.weight")
+    one("a root tensor keeps its llama.cpp name",
+        target_name("model.language_model.lm_head")[0] == "output.weight")
+    one("an unknown suffix is refused with a reason",
+        target_name("model.language_model.layers.0.mlp.nonsense")[1] is not None)
+    one("per-expert keys group by (layer, projection)",
+        expert_group("model.language_model.layers.7.mlp.experts.42.down_proj") == (7, "down_proj", 42))
+    one("a fused expert name is not itself an expert key",
+        expert_group("model.language_model.layers.7.mlp.experts.down_proj") is None)
+
+    def linear(key, k=4, codebook="mul1", out=640, inn=2560):
+        return {"key": key, "K": k, "codebook": codebook, "out_features": out, "in_features": inn,
+                "weights": out * inn, "trellis_bytes": out * inn * k // 8, "scales_bytes": 0}
+
+    facts = {
+        "linears": [
+            linear("model.language_model.layers.0.mlp.experts.0.down_proj"),
+            linear("model.language_model.layers.0.mlp.experts.1.down_proj"),
+            linear("model.language_model.layers.0.mlp.experts.0.gate_proj", out=2560, inn=640),
+            linear("model.language_model.layers.0.mlp.experts.1.gate_proj", out=2560, inn=640),
+            linear("model.language_model.layers.0.linear_attn.in_proj_qkv", out=2560, inn=10240),
+            linear("model.language_model.layers.1.mlp.experts.0.down_proj", k=6, codebook="mcg"),
+        ],
+        "unclassified": [
+            {"name": "model.language_model.norm.weight", "dtype": "F16", "shape": [2560], "bytes": 5120},
+            {"name": "model.language_model.layers.0.mlp.gate.weight", "dtype": "F16", "shape": [512, 2560],
+             "bytes": 512 * 2560 * 2},
+        ],
+        "totals": {"payload_bytes": 12345},
+    }
+    p = plan(facts)
+    one("two experts per projection become ONE fused tensor",
+        p["totals"]["fuse"] == 2 and any(e["name"] == "blk.0.ffn_down_exps.weight" and e["experts"] == 2
+                                         for e in p["entries"]))
+    one("a plain linear is a decode, not a fuse", p["totals"]["decode"] == 1)
+    one("a mcg codebook is refused by the fused name it would have had, with the reason",
+        any(r["key"] == "blk.1.ffn_down_exps" and "mcg" in r["why"] for r in p["refused"]))
+    one("the fused tensor's bitrate is the experts' own",
+        next(e for e in p["entries"] if e["disposition"] == "fuse")["K"] == 4)
+    one("the fused tensor's weights are all its experts'",
+        next(e for e in p["entries"] if e["name"] == "blk.0.ffn_down_exps.weight")["weights"] == 2 * 640 * 2560)
+    one("a tensor with no decode and no name does not invent one",
+        all(r["why"] for r in p["refused"]))
+    one("non-quantised tensors are copied, not decoded",
+        p["totals"]["copy"] == 2 and all(c["disposition"] == "copy" for c in p["copy"]))
+    one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
+    one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
+        sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))
+    print(f"\nexl3_to_gguf self-test: {len(ok)}/{len(ok)} passed")
+    return 0
+
+
+def main(argv):
+    if "--self-test" in argv[1:]:
+        return self_test()
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    flags = {a for a in argv[1:] if a.startswith("--")}
+    if len(args) != 1 or "--plan" not in flags:
+        print(__doc__.strip().split("Usage:")[1].strip(), file=sys.stderr)
+        return 2
+    path = args[0]
+    try:
+        paths, idx = plan_paths(path)
+        try:
+            facts = INV.model_facts(paths, idx)
+        except TypeError:                       # the inventory before the index support
+            facts = INV.model_facts(paths)
+        p = plan(facts)
+    except (INV.BadModel, BadPlan) as e:
+        print(f"exl3_to_gguf: {e}", file=sys.stderr)
+        return 2
+    if "--json" in flags:
+        print(json.dumps(p, indent=1))
+        return 0
+    t = p["totals"]
+    print(f"{path}: plan for a Q8_0 GGUF")
+    print(f"  {t['groups_before']} EXL3 linears -> {t['tensors_after']} GGUF tensors "
+          f"({t['decode']} decoded, {t['fuse']} fused expert groups, {t['copy']} copied, {t['refused']} refused)")
+    print(f"  {t['weights']} quantised weights in, {t['source_bytes']} B of payload; "
+          f"{t['out_bytes']} B out at Q8_0")
+    if p["refused"]:
+        print(f"\n  refused ({len(p['refused'])}):")
+        for r in p["refused"][:8]:
+            print(f"  {r['key'][-60:]:<60} {r['why']}")
+        if len(p["refused"]) > 8:
+            print(f"  ... and {len(p['refused']) - 8} more")
+    if p["entries"]:
+        print(f"\n  {'gguf tensor':<44} {'K':>2} {'weights':>14} {'out B':>14}  how")
+        for e in p["entries"][:12]:
+            print(f"  {e['name'][:44]:<44} {e['K']:>2} {e['weights']:>14} {e['out_bytes']:>14}  {e['disposition']}")
+        if len(p["entries"]) > 12:
+            print(f"  ... and {len(p['entries']) - 12} more")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except BrokenPipeError:
+        os._exit(0)

@@ -25,6 +25,7 @@ idea of them. CPU only.
   hf2gguf_convert_test.py <path to 1bit>
 """
 
+import glob
 import json
 import math
 import os
@@ -773,7 +774,7 @@ def main():
         # engine#3857: the write lands in <out>.tmp and is renamed only when the whole file is on disk, so a
         # conversion that dies half way cannot leave a plausible-looking GGUF behind; and --quant auto keeps the
         # exact dtype when the directory has room for it.
-        same(os.path.exists(out + ".tmp"), False, "no .tmp is left beside a finished conversion")
+        same(glob.glob(glob.escape(out) + ".tmp*"), [], "no .tmp is left beside a finished conversion")
         auto_out = os.path.join(tmp, "tiny-auto.gguf")
         res_auto = run(binary, [ckpt, "--out", auto_out, "--quant", "auto"])
         check(res_auto.returncode == 0, "--quant auto converts (rc 0)", res_auto.stderr.strip())

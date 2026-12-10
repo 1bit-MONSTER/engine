@@ -76,3 +76,35 @@ chunks of a 151k vocabulary), so they are written beside the corpus and removed 
 built from, so the tool records the corpus hash, its size, the context and the chunk count in
 `<base>.meta` and refuses a base whose record does not match — a comparison against other tokens
 would still print a percentage, and it would mean nothing.
+
+## Families
+
+Four architectures convert, each checked against the same checkpoint written by
+`third_party/llama.cpp`'s converter rather than against another file of ours: `qwen3`, `qwen2`,
+`llama` and `gpt2`.
+
+`gpt2` is the family whose checkpoint shares almost nothing with the others, so its rules are worth
+naming. The stack is `h.N`, not `model.layers.N`; every linear is a `Conv1D` whose weight is
+`[in, out]`, so each one is transposed on the way out (GGUF stores `ne0 = in`); `wte` and `wpe` are
+two separate embeddings; the causal mask rides in the same safetensors file as `h.N.attn.bias` and is
+skipped by name, and the run says how many tensors it dropped; `position_embd` stays F32 because
+llama.cpp never narrows it; a checkpoint that ships no `tokenizer.json` is read from
+`vocab.json` + `merges.txt` instead, and only the *first* line of `merges.txt` is a comment (`gpt2`'s
+file has nine `#` lines and eight of them are real merges — 50000 merges, not 49992). gpt2 takes no BOS token: llama.cpp's loader gives a BPE model none
+(`llama-vocab.cpp:2144`), the reference writer emits no such key, and gpt2's own
+`tokenizer_config.json` does not ask for one — so the architecture decides, not the presence of a
+file. It also writes neither `clean_spaces` nor `normalizer.nfc`, because the reference writes
+neither. `tokenizer.ggml.pre` is
+`gpt-2`.
+
+Measured on `openai-community/gpt2` (F16 both sides): 148 of 148 tensors with identical names, shapes
+and dtypes, every metadata key equal except three this writer adds
+(`gpt2.vocab_size`, `tokenizer.ggml.add_bos_token`, `tokenizer.ggml.add_eos_token`) and two the
+reference adds (`general.type`, `general.size_label`), and the gate at 512 tokens over four chunks
+reports `same top 1: 99.902 % ± 0.098 (bar 99.5 %, PASS)`.
+
+Building the reference for the comparison above needs one patch at the current pin:
+`third_party/llama.cpp/conversion/gpt2.py` yields the mask tensors and then `return`s, so
+`convert_hf_to_gguf.py` dies with `ValueError: Can not map tensor 'h.0.attn.bias'`. Upstream returns
+before yielding; patching a copy of the tree (or fixing the submodule) is what makes the F16 reference
+file buildable.

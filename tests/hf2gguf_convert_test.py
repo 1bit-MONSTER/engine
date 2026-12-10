@@ -101,7 +101,8 @@ def write_safetensors(path, tensors):
             f.write(b)
 
 
-def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16", experts=0, moe_ffn=None):
+def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16", experts=0, moe_ffn=None,
+               with_tokenizer_config=True):
     tensors = []
 
     def add(name, shape, dtype="F16"):
@@ -153,9 +154,10 @@ def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16", 
                    "added_tokens": [{"id": V - 3, "content": "<|endoftext|>", "special": True},
                                     {"id": V - 2, "content": "<|im_start|>", "special": False},
                                     {"id": V - 1, "content": "<|im_end|>", "special": False}]}, f)
-    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
-        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|im_end|>",
-                   "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    if with_tokenizer_config:
+        with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+            json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|im_end|>",
+                       "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
     config = {"architectures": [arch], "num_hidden_layers": L, "hidden_size": H,
               "num_attention_heads": HEADS, "num_key_value_heads": KV, "head_dim": HD,
               "intermediate_size": FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
@@ -633,6 +635,62 @@ def dequantise_q8_0(raw, n):
         d = struct.unpack("<e", b[:2])[0]
         out.extend(q * d for q in struct.unpack("<32b", b[2:]))
     return out
+
+
+# engine#3857 step 2: gpt2 writes nothing the way the other families do. The block stack is h.N, every
+# linear is a Conv1D whose weight is [in, out] (so it needs a transpose), the position embedding is a
+# tensor of its own, the causal mask is a buffer inside the bias tensor's file, and the tokenizer ships
+# as vocab.json + merges.txt with no tokenizer.json at all.
+GH, GHEADS, GHD, GL, GFFN, GV, GCTX = 8, 2, 4, 2, 32, 64, 16
+
+
+def gpt2_checkpoint(dirpath):
+    tensors = []
+
+    def add(name, shape, dtype="F16"):
+        n = 1
+        for d in shape:
+            n *= d
+        pack = f16 if dtype == "F16" else (lambda v: struct.pack("<f", v))
+        tensors.append((name, shape, dtype, b"".join(pack(value(name, i)) for i in range(n))))
+
+    add("wte.weight", [GV, GH])
+    add("wpe.weight", [GCTX, GH])
+    for b in range(GL):
+        p = f"h.{b}."
+        add(p + "ln_1.weight", [GH])
+        add(p + "ln_1.bias", [GH])
+        add(p + "ln_2.weight", [GH])
+        add(p + "ln_2.bias", [GH])
+        add(p + "attn.c_attn.weight", [GH, 3 * GH])       # Conv1D: [in, out]
+        add(p + "attn.c_attn.bias", [3 * GH])
+        add(p + "attn.c_proj.weight", [GH, GH])
+        add(p + "attn.c_proj.bias", [GH])
+        add(p + "mlp.c_fc.weight", [GH, GFFN])
+        add(p + "mlp.c_fc.bias", [GFFN])
+        add(p + "mlp.c_proj.weight", [GFFN, GH])
+        add(p + "mlp.c_proj.bias", [GH])
+        # the causal mask: a buffer the reference converter skips by name, with a shape no weight has
+        add(p + "attn.bias", [1, 1, GCTX, GCTX])
+    add("ln_f.weight", [GH])
+    add("ln_f.bias", [GH])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    # no tokenizer.json: the vocab.json + merges.txt path, which is where gpt2 lives
+    vocab = {f"t{i}": i for i in range(GV - 1)}
+    vocab["<|endoftext|>"] = GV - 1
+    with open(os.path.join(dirpath, "vocab.json"), "w") as f:
+        json.dump(vocab, f)
+    # only the FIRST line is a comment: the second '#' line is a merge, and dropping it would lose a token
+    # pair the reference converter keeps (gpt2's own file has nine '#' lines, eight of them merges).
+    with open(os.path.join(dirpath, "merges.txt"), "w") as f:
+        f.write("#version: 0.2\na b\n#c d\ne f\n")
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["GPT2LMHeadModel"], "n_ctx": GCTX, "n_positions": GCTX,
+                   "n_embd": GH, "n_head": GHEADS, "n_layer": GL,
+                   "layer_norm_epsilon": 1e-05, "vocab_size": GV,
+                   "activation_function": "gelu_new"}, f)
+    return tensors
 
 
 def run(binary, args):
@@ -1359,6 +1417,111 @@ def main():
 
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "x.gguf"), "--dtype", "q4_k"])
         check(res.returncode == 1 and "q4_k" in res.stderr, "an unsupported dtype is refused by name", res.stderr.strip())
+
+        # engine#3857 step 2: the gpt2 family. Every name is different, the weights are Conv1D, the mask
+        # has to be skipped, and the tokenizer is the vocab.json path with gpt-2's own pre.
+        g2 = os.path.join(tmp, "tiny-gpt2")
+        os.makedirs(g2)
+        gpt2_checkpoint(g2)
+        g2out = os.path.join(tmp, "tiny-gpt2.gguf")
+        g2res = run(binary, [g2, "--out", g2out, "--dtype", "f16"])
+        check(g2res.returncode == 0, "a gpt2 checkpoint converts (rc 0)", g2res.stderr.strip())
+        if g2res.returncode == 0:
+            check("dropped" in g2res.stdout, "the skipped causal mask is reported, not silent", g2res.stdout.strip())
+            f2, t2 = read(g2out)
+            same(f2.get("general.architecture"), "gpt2", "general.architecture is gpt2")
+            for key, want in (("block_count", GL), ("context_length", GCTX), ("embedding_length", GH),
+                              ("feed_forward_length", 4 * GH), ("vocab_size", GV)):
+                same(f2.get(f"gpt2.{key}"), want, f"gpt2.{key} is {want}")
+            eps = f2.get("gpt2.attention.layer_norm_epsilon")
+            check(abs(float(eps) - 1e-05) < 1e-12, "gpt2.attention.layer_norm_epsilon travels", str(eps))
+            same(f2.get("tokenizer.ggml.pre"), "gpt-2", "tokenizer.ggml.pre is gpt-2")
+            same(f2.get("tokenizer.ggml.add_bos_token"), False,
+                 "no tokenizer_config.json means no BOS, like the reference writer")
+            same(f2.get("tokenizer.ggml.merges"), ["a b", "#c d", "e f"],
+                 "only the first merges.txt line is a comment")
+
+            # the map: every block tensor, and no mask
+            same(tuple(int(x) for x in t2["blk.0.attn_qkv.weight"].shape), (GH, 3 * GH),
+                 "c_attn [in, out] becomes attn_qkv, ne0 = in")
+            same(tuple(int(x) for x in t2["blk.0.ffn_up.weight"].shape), (GH, 4 * GH), "c_fc is ffn_up")
+            same(tuple(int(x) for x in t2["blk.0.ffn_down.weight"].shape), (4 * GH, GH), "mlp c_proj is ffn_down")
+            same(tuple(int(x) for x in t2["blk.0.attn_output.weight"].shape), (GH, GH), "attn c_proj is attn_output")
+            same(tuple(int(x) for x in t2["blk.0.attn_norm.weight"].shape), (GH,), "ln_1 is attn_norm")
+            same(tuple(int(x) for x in t2["blk.0.ffn_norm.weight"].shape), (GH,), "ln_2 is ffn_norm")
+            same(tuple(int(x) for x in t2["token_embd.weight"].shape), (GH, GV), "wte is token_embd")
+            same(tuple(int(x) for x in t2["position_embd.weight"].shape), (GH, GCTX), "wpe is position_embd")
+            same(tuple(int(x) for x in t2["output_norm.weight"].shape), (GH,), "ln_f is output_norm")
+            check("output.weight" not in t2, "a tied head writes no output.weight")
+            same([n for n in t2 if "masked_bias" in n or "attn_bias" in n], [],
+                 "the causal mask buffer never becomes a tensor")
+            same([n for n in t2 if len(t2[n].shape) > 3], [], "no 4-D tensor reaches the file")
+            same(int(t2["position_embd.weight"].tensor_type), 0,
+                 "position_embd stays F32 (llama.cpp never narrows it)")
+
+            # the transpose itself, on values, not only on shapes
+            ck = os.path.join(g2, "model.safetensors")
+            src = read_safetensors_tensor(ck, "h.0.attn.c_attn.weight")   # [GH, 3*GH], row major
+            if np is None:
+                print("SKIP hf2gguf convert: no numpy, the transpose is unchecked by value")
+            else:
+                got = np.asarray(t2["blk.0.attn_qkv.weight"].data, dtype=np.float32)
+                want = np.asarray(src, dtype=np.float32).reshape(GH, 3 * GH).T
+                if want.shape != got.shape:      # gguf-py presents [ne1, ne0], torch order
+                    want = want.T
+                same(got.shape, want.shape, "attn_qkv has c_attn's transposed shape")
+                same(bool(np.allclose(got, want, atol=1e-3)), True,
+                     "attn_qkv holds c_attn transposed, element for element")
+
+        # review item 1 (second half): openai-community/gpt2 really does ship a tokenizer.json, so the same
+        # no-BOS rule has to hold on the tokenizer.json path too -- and the two keys the reference does not
+        # write (clean_spaces, normalizer.nfc) must stay out of a gpt2 file.
+        g2t = os.path.join(tmp, "tiny-gpt2-tj")
+        os.makedirs(g2t)
+        gpt2_checkpoint(g2t)
+        with open(os.path.join(g2t, "tokenizer.json"), "w") as f:
+            json.dump({"model": {"type": "BPE", "vocab": {f"t{i}": i for i in range(GV - 1)}, "merges": ["t0 t1"]},
+                       "added_tokens": []}, f)
+        g2tout = os.path.join(tmp, "tiny-gpt2-tj.gguf")
+        g2tres = run(binary, [g2t, "--out", g2tout, "--dtype", "f16"])
+        check(g2tres.returncode == 0, "a gpt2 checkpoint with tokenizer.json converts (rc 0)", g2tres.stderr.strip())
+        if g2tres.returncode == 0:
+            f2t, _ = read(g2tout)
+            same(f2t.get("tokenizer.ggml.add_bos_token"), False,
+                 "a gpt2 file has no BOS on the tokenizer.json path either")
+            same([k for k in f2t if k in ("tokenizer.ggml.clean_spaces", "tokenizer.ggml.normalizer.nfc")], [],
+                 "gpt2 writes neither clean_spaces nor normalizer.nfc (the reference writes neither)")
+
+        # review 09:29Z: the real openai-community/gpt2 DOES ship a tokenizer_config.json, and it has no
+        # add_bos_token key -- so the arch default has to win on that branch too, not only when the file is absent.
+        g2c = os.path.join(tmp, "tiny-gpt2-tc")
+        os.makedirs(g2c)
+        gpt2_checkpoint(g2c)
+        with open(os.path.join(g2c, "tokenizer_config.json"), "w") as f:
+            json.dump({"activation_function": "gelu_new", "add_prefix_space": False,
+                       "bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>"}, f)
+        g2cout = os.path.join(tmp, "tiny-gpt2-tc.gguf")
+        g2cres = run(binary, [g2c, "--out", g2cout, "--dtype", "f16"])
+        check(g2cres.returncode == 0, "a gpt2 checkpoint with a keyless tokenizer_config converts (rc 0)",
+              g2cres.stderr.strip())
+        if g2cres.returncode == 0:
+            f2c, _ = read(g2cout)
+            same(f2c.get("tokenizer.ggml.add_bos_token"), False,
+                 "a keyless tokenizer_config.json still means no BOS for gpt2")
+
+        # review item 1: the no-BOS rule belongs to the vocab.json path, not to "any checkpoint without a
+        # tokenizer_config.json". A llama directory that merely omits that file must still say add_bos_token = 1,
+        # which is the reference's behaviour (it writes no key, and the loader's SPM default is true).
+        nb = os.path.join(tmp, "tiny-llama-nobo")
+        os.makedirs(nb)
+        checkpoint(nb, arch="LlamaForCausalLM", with_tokenizer_config=False)
+        nbout = os.path.join(tmp, "nobo.gguf")
+        rnb = run(binary, [nb, "--out", nbout])
+        check(rnb.returncode == 0, "a llama checkpoint without tokenizer_config converts (rc 0)", rnb.stderr.strip())
+        if rnb.returncode == 0:
+            fnb, _ = read(nbout)
+            same(fnb.get("tokenizer.ggml.add_bos_token"), True,
+                 "no tokenizer_config.json still means BOS for a non-gpt2 family")
 
         oracle_rows(binary, tmp)
 

@@ -187,13 +187,35 @@ def fp8_e4m3(b):
     return -v if b & 0x80 else v
 
 
-def fp8_checkpoint(dirpath, extra=None, odd_row=False):
-    """A qwen3 shape whose 2-D weights are F8_E4M3 with a scale beside each one.
+def fp8_e5m2(b):
+    """The decode app/hf2gguf.cpp:fp8_e5m2_to_f32 implements (OCP E5M2, bias 15, with inf and NaN)."""
+    e, m = (b >> 2) & 0x1F, b & 0x3
+    if e == 0:
+        v = 0.0 if m == 0 else (m / 4.0) * 2.0 ** -14        # == m * 2^-16
+    elif e == 31:
+        v = float("inf") if m == 0 else float("nan")
+    else:
+        v = (1.0 + m / 4.0) * 2.0 ** (e - 15)
+    return -v if b & 0x80 else v
+
+
+def same_float(got, want):
+    """Bit-exact float comparison, except that NaN equals NaN: the E5M2 table has six NaNs and two
+    signed zeros, so plain `==` would fail on the former and hide a sign error on the latter."""
+    if math.isnan(got) or math.isnan(want):
+        return math.isnan(got) and math.isnan(want)
+    return struct.pack("<f", got) == struct.pack("<f", want)
+
+
+def fp8_checkpoint(dirpath, extra=None, odd_row=False, dtype="F8_E4M3", codes=None):
+    """A qwen3 shape whose 2-D weights are FP8 (E4M3 by default) with a scale beside each one.
 
     Every row is a multiple of 32 so Q8_0 has whole blocks; `odd_row` breaks that on one
-    tensor so the refusal can be checked. Returns {hf name: [scale per row]}.
+    tensor so the refusal can be checked. `dtype`/`codes` select the OCP storage type and the
+    byte codes to write. Returns {hf name: [scale per row]}.
     """
     tensors, scales = [], {}
+    codes = codes if codes is not None else FP8_CODES
 
     def add(name, shape, dtype, data):
         tensors.append((name, shape, dtype, data))
@@ -206,8 +228,8 @@ def fp8_checkpoint(dirpath, extra=None, odd_row=False):
 
     def add_fp8(name, shape, per_tensor=False, row_delta=0):
         rows, cols = shape
-        add(name, shape, "F8_E4M3",
-            b"".join(bytes([FP8_CODES[(r * cols + c) % len(FP8_CODES)]]) for r in range(rows) for c in range(cols)))
+        add(name, shape, dtype,
+            b"".join(bytes([codes[(r * cols + c) % len(codes)]]) for r in range(rows) for c in range(cols)))
         if per_tensor:
             add(name + "_scale", [1], "F32", struct.pack("<f", 0.75))
             scales[name] = [0.75]
@@ -253,7 +275,8 @@ def fp8_checkpoint(dirpath, extra=None, odd_row=False):
                    "num_attention_heads": FHEADS, "num_key_value_heads": FKV, "head_dim": FHD,
                    "intermediate_size": FFFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
                    "max_position_embeddings": 64, "vocab_size": FV,
-                   "quantization_config": {"quant_method": "quark", "format": "fp8_e4m3"}}, f)
+                   "quantization_config": {"quant_method": "quark",
+                                           "format": "fp8_e5m2" if dtype == "F8_E5M2" else "fp8_e4m3"}}, f)
     return scales
 
 
@@ -1249,6 +1272,77 @@ def main():
             check(not bad, "every probed element uses its own row's scale past 2^24 elements", str(bad[:4]))
             check(any(k > 2 ** 24 for k in probes),
                   "the probe set really is past 2^24 elements (the float bug needs that size)")
+
+        # engine#3858 slice 5: OCP FP8 E5M2, the wider-range storage type Quark declares as
+        # "fp8_e5m2". The code list is every one of the 256 byte values, so the embedding walks the
+        # whole table (32x32 elements); the expected value is decode(code) * 0.75, and both factors are
+        # exact in f32, so the comparison is bit-exact rather than inside a bound.
+        e5dir = os.path.join(tmp, "fp8-e5m2")
+        os.makedirs(e5dir)
+        e5scales = fp8_checkpoint(e5dir, dtype="F8_E5M2", codes=list(range(256)))
+        e5out = os.path.join(tmp, "fp8-e5m2.gguf")
+        res = run(binary, [e5dir, "--out", e5out, "--dtype", "f32"])
+        check(res.returncode == 0, "an F8_E5M2 checkpoint converts to f32 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _ef, et = read(e5out)
+            raw = bytes(memoryview(et["token_embd.weight"].data))
+            bad, seen = [], set()
+            for k in range(FV * FH):
+                code = k % 256
+                seen.add(code)
+                got = struct.unpack("<f", raw[k * 4:k * 4 + 4])[0]
+                want = fp8_e5m2(code) * 0.75
+                if not same_float(got, want):
+                    bad.append((hex(code), got, want))
+            check(len(seen) == 256, "the E5M2 fixture really covers all 256 byte values", str(len(seen)))
+            check(not bad, "every E5M2 code decodes bit-exactly (inf and NaN included)", str(bad[:4]))
+            # An independent second instrument: a standalone g++ build of the same function, run over all
+            # 256 codes against this reference, is what pinned these four numbers down -- the first draft
+            # of this row asserted E4M3's limits (1.0 = 0x04, 65504 = 0x7C) and was wrong for E5M2.
+            same(fp8_e5m2(0x3C), 1.0, "0x3C is 1.0 (e=15, m=0, bias 15)")
+            same(fp8_e5m2(0x7B), 57344.0, "0x7B is the largest finite value, 57344 = 1.75 * 2^15")
+            same(fp8_e5m2(0x01), 2.0 ** -16, "0x01 is the smallest subnormal, 2^-16 (not 2^-14)")
+            check(math.isinf(fp8_e5m2(0x7C)) and fp8_e5m2(0x7C) > 0 and math.isnan(fp8_e5m2(0x7F)),
+                  "0x7C is +inf and 0x7F is NaN, not more finite values (E4M3 has neither)")
+
+        # `--dtype same` must widen E5M2 to BF16, and BF16 holds every finite E5M2 value exactly.
+        e5b = os.path.join(tmp, "fp8-e5m2-same.gguf")
+        res = run(binary, [e5dir, "--out", e5b])
+        check(res.returncode == 0, "F8_E5M2 with no --dtype converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _bf, bt = read(e5b)
+            same(bt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.BF16,
+                 "F8_E5M2 widens to BF16 (the same rule E4M3 uses)")
+            raw = bytes(memoryview(bt["blk.0.attn_q.weight"].data))
+            rows, cols = FHEADS * FHD, FH
+            bad = []
+            for k in range(min(rows * cols, 4096)):
+                r, c = divmod(k, cols)
+                code = (r * cols + c) % 256
+                got = bf16_value(raw, k)
+                want = fp8_e5m2(code) * e5scales["model.layers.0.self_attn.q_proj.weight"][r]
+                if not same_float(got, want):
+                    bad.append((hex(code), got, want))
+            check(not bad, "the BF16 arm is exact: every finite E5M2 value fits BF16", str(bad[:4]))
+
+        # And the Q8_0 plan, which for FP8 is a real re-quantisation: within the f16 scale bound.
+        e5q = os.path.join(tmp, "fp8-e5m2-q8.gguf")
+        res = run(binary, [e5dir, "--out", e5q, "--quant", "q8_0"])
+        check(res.returncode == 0, "an F8_E5M2 checkpoint converts with --quant q8_0 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _qf, qt = read(e5q)
+            same(qt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.Q8_0,
+                 "F8_E5M2 with --quant q8_0 is stored as Q8_0")
+            raw = bytes(memoryview(qt["blk.0.attn_q.weight"].data))
+            rows, cols = FHEADS * FHD, FH
+            got = dequantise_q8_0(raw, rows * cols)
+            want = [fp8_e5m2((r * cols + c) % 256) * e5scales["model.layers.0.self_attn.q_proj.weight"][r]
+                    for r in range(rows) for c in range(cols)]
+            finite = [(g, w) for g, w in zip(got, want) if not math.isnan(w)]
+            bound = max(abs(w) for _g, w in finite) * 2 ** -8 + 1e-9
+            err = max(abs(g - w) for g, w in finite)
+            check(err <= bound, "F8_E5M2 -> Q8_0 is within the f16 scale/127 bound",
+                  f"max err {err:.6g} > bound {bound:.6g}")
 
         # engine#3858 slice 2: a packed int4 checkpoint (AWQ, then GPTQ) kept as Q4_1, and the same
         # checkpoint dequantised to f32 -- the second is what proves the packing AXIS, because a

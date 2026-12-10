@@ -129,7 +129,8 @@ image's store keeps working. On a stick it defaults to `/data/1bit/accepted-lice
 partition a reboot does not wipe; the read-only rootfs would forget an acceptance at the first power cut. A model that
 needs nothing is never asked about and never gets a store entry, and an id the manifest does not name is refused rather
 than recorded: an acceptance of terms nobody can read is not one. The refusal is per model, so the rest of a plan still
-installs. The console's fetch asks once in the interactive path and records the acceptance with that same verb; `--run 4`
+installs. A repository id (`owner/name`) is not gated at all: the manifest is what carries `accept_reason`, and a repo
+the user names is the user's own choice, verified against the Hub's digests rather than ours. The console's fetch asks once in the interactive path and records the acceptance with that same verb; `--run 4`
 never accepts anything on a person's behalf — it hands the ids over and lets the tool refuse and say why (tested:
 `model_picker_test` fails if the non-interactive path passes `--accept-licence`).
 

@@ -156,10 +156,10 @@ if [ "${1:-}" = "--self-test" ]; then
     tree=$(bash "$0" --list --tree-only 2>/dev/null | sed 's|^python3 ||')
     nfull=$(printf '%s\n' "$full" | grep -c .)
     ntree=$(printf '%s\n' "$tree" | grep -c .)
-    if [ "$nfull" = 25 ] && [ "$ntree" = 23 ]; then
+    if [ "$nfull" = 26 ] && [ "$ntree" = 24 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 25 / 23)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 26 / 24)"
         fails=$((fails + 1))
     fi
     if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 2 ] &&
@@ -322,6 +322,9 @@ checks=(
     # here is the offline self-test: a lane's pre-PR run must not depend on huggingface.co answering. The audit itself
     # is run per release against the repo ids being published.
     "tools/hf_release_check.py --self-test"
+    # engine#3857: the conversion accuracy gate. Its live half needs llama-perplexity and two GGUFs;
+    # this row is the offline half (parse, bar, exit codes), so a change to the parser cannot go quiet.
+    "tools/hf2gguf/top1_agree.py --self-test"
     # engine#3057: `pr_branch_stale_check` shipped in #2996 with a ctest row for its SELF-TEST and nothing that ran the
     # check itself, so two PRs tonight (`#3052`, `#3055`) displayed 84 files and `+5993/-373` -- main's work, not theirs
     # -- and nothing said a word. It is NOT the same question as `branch_stale_check.py` above: that one catches the

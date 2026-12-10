@@ -775,6 +775,11 @@ add_test(NAME model_picker_tsv_check COMMAND python3 -I ${CMAKE_SOURCE_DIR}/tool
 add_test(NAME hf2gguf_convert COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/hf2gguf_convert_test.py
          $<TARGET_FILE:onebit>)
 set_tests_properties(hf2gguf_convert PROPERTIES SKIP_RETURN_CODE 77)
+# engine#3857: the accuracy gate's own arms. It runs llama-perplexity against two GGUFs for the real
+# answer, so the row here is the offline half: argument order (candidate in -m, reference in -md), the
+# summary parse, the inclusive bar, and that a run which could not measure exits 2 instead of reading
+# as 0 % agreement. No model and no llama-perplexity build needed.
+add_test(NAME top1_agree_selftest COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/hf2gguf/top1_agree.py --self-test)
 # engine#3310: os/v3/puppy/stage-node.sh on a fake Node.js release (gzip, so it runs in the CI container; 77 = skip without gzip)
 add_test(NAME stage_node COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stage_node_test.sh)
 set_tests_properties(stage_node PROPERTIES SKIP_RETURN_CODE 77)

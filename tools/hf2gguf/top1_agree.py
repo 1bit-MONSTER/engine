@@ -248,7 +248,8 @@ Same top p: 99.870 ±  0.021 %
             f.write("      : > \"$logits\"; echo 'Final estimate: PPL = 8.1'; exit 0;;\n")
             f.write("esac\n")
             f.write("echo 'Same top p: 99.870 ±  0.021 %'\n")
-        os.chmod(fake, 0o755)
+        # 0o700: the file lives in a mkdtemp directory (0700) and only this user runs it
+        os.chmod(fake, 0o700)
         for name in ("cand.gguf", "ref.gguf"):
             open(os.path.join(tmp, name), "w").close()
         corpus = os.path.join(tmp, "texts.txt")

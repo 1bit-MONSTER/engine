@@ -124,6 +124,14 @@ measured at 13 s for the 42-pack 1.9 fleet, against ~2-5 GiB per pack for the sa
 1.9 `Qwen3-VL-4B-Instruct` pack has a text-tower geometry this box has a set for and no `dd_metastate_*` at all
 (an ONNX VLM bundle, not a pack by the importer's definition), so the row carries `token_fconst=no` beside `yes`.
 
+**And `kernel=no` is not a verdict either, for one genre.** Measured on the 1.8 packs: the importer writes a
+**q4nx-1 device form** for the Qwen3 packs (`Qwen3-1.7B_rai_1.8.0_npu_4K`, `Qwen3-4B_..._4K`) and says so itself —
+*"serves it as it is, with no kernel set and no `<container>/npu` directory"* — while the non-Qwen3 packs
+(`Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K`, `Llama-3.2-1B-Instruct_rai_1.8.0_npu_4K`) land in the q4nx-2 model-generic
+container, which does need a set at the first forward. So for a Qwen3 pack the geometry column is informational and the
+kernel-set gate does not apply; for the rest of the fleet it is exactly the gate. Which form an import takes is the
+importer's line to say, never this driver's guess.
+
 ## Usage
 
 ```sh

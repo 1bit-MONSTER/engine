@@ -229,8 +229,11 @@ so it also works on its own with any OpenAI client.
 > components it found and the way out: the upstream diffusers model the pack was converted from, on
 > `--device hrx` or `cpu`. Structure is the whole test and no file is read, so a clone whose LFS payloads were
 > never fetched is refused identically. A `*.rai` (Vitis AI's Whisper encoder cache) is **not** refused when a
-> GGUF sits beside it -- that GGUF is the route and the `.rai` is ignored; it is named only when it is the only
-> thing in the directory that could serve the model (engine#3864).
+> GGUF sits beside it -- that GGUF is the route and the `.rai` is ignored. When it sits beside the ONNX
+> encoder/decoder pair AMD's Whisper repos ship, the message names that pair: it is what runs
+> (`npu/audio_pack.h` finds the graphs, `tools/whisper_transcribe.cpp` transcribes with them), because the `.rai`
+> itself needs AMD's Windows-only runtime. It is refused only when nothing else in the directory could serve the
+> model (engine#3864).
 >
 > **A DSpark draft head (`general.architecture = deepseek4-dspark`) is refused as a drafter** (engine#3850).
 > `antirez/deepseek-v4-gguf` ships `DeepSeek-V4-Flash-DSpark-support-0731.gguf` beside its DeepSeek-V4-Flash

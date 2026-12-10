@@ -25,7 +25,9 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdint>#include <cstdlib>   // getenv: ONEBIT_Q4NX_CACHE_MAX_GIB, the bound the rest of the cache respects
+#include <cstdint>
+#include <cstdlib>   // getenv: ONEBIT_Q4NX_CACHE_MAX_GIB, the bound the rest of the cache respects
+#include <cctype>    // tolower, for the ONNX graph names beside a `.rai`
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -243,21 +245,39 @@ std::string vendor_pack_problem(const std::string& dir) {
                "vendor's own archive, which no route here reads. Serve the upstream diffusers model the pack was "
                "converted from, on --device hrx or cpu (engine#3864)";
     if (rai) {
-        // A `.rai` beside a GGUF is ignored, which is the wanted behaviour (the GGUF serves). It is named only when
-        // it is the model: nothing else in this directory could serve the Whisper encoder it holds.
-        bool other = false;
+        // The Vitis AI cache is inert here (AMD's runtime for it is Windows-only) and every consumer ignores it. What
+        // decides the answer is what sits beside it: a GGUF (`ggml-base.bin`, whisper.cpp's own package) or the ONNX
+        // encoder/decoder pair AMD's repos ship. The graph-name rule is npu/audio_pack.cpp's (:40-121): an encoder and
+        // a decoder, never a `with_past` decoder, which takes a different input list.
+        bool gguf = false, q4nx = false, encoder_onnx = false, decoder_onnx = false;
         std::error_code e;
         for (fs::directory_iterator it(root, e), end; !e && it != end; it.increment(e)) {
             std::error_code fec;
             if (!it->is_regular_file(fec) || fec) continue;
+            const std::string name = it->path().filename().string();
+            std::string lower;
+            for (const char c : name) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             const std::string ext = it->path().extension().string();
-            const std::string fn = it->path().filename().string();
-            // A `.bin` is only a servable GGUF when it is whisper.cpp's own package name; a `pytorch_model.bin`
-            // beside a `.rai` is not something this engine can serve, and counting it would suppress the
-            // "nothing else here could serve this model" refusal (review, engine#3864).
-            other = other || ext == ".gguf" || fn == "model.q4nx" || (ext == ".bin" && fn.rfind("ggml-", 0) == 0);
+            // A `.bin` is only a servable GGUF when it is whisper.cpp's own package name (`ggml-*.bin`); a
+            // `pytorch_model.bin` beside a `.rai` is not something this engine can serve, and counting it would
+            // suppress the "nothing else here could serve this model" refusal (review, engine#3864).
+            gguf = gguf || ext == ".gguf" || (ext == ".bin" && name.rfind("ggml-", 0) == 0);
+            q4nx = q4nx || name == "model.q4nx";
+            if (ext == ".onnx") {
+                encoder_onnx = encoder_onnx || lower.find("encoder") != std::string::npos;
+                decoder_onnx = decoder_onnx || (lower.find("decoder") != std::string::npos &&
+                                                lower.find("with_past") == std::string::npos);
+            }
         }
-        if (!other)
+        if (encoder_onnx && decoder_onnx)
+            // The wanted case, and the one #3864 is about: the repo's own pair runs, the cache is ignored. Named because
+            // a user pointing serve at it gets no audio route at all, and "serve a GGUF instead" would be wrong advice.
+            return dir + " is an AMD Whisper NPU pack: the *.rai is a Vitis AI encoder cache for AMD's Windows-only "
+                   "runtime and is ignored here, and the repo's own ONNX encoder/decoder pair is what runs -- "
+                   "npu/audio_pack.h finds them and tools/whisper_transcribe.cpp transcribes with them (exact "
+                   "transcripts against whisper.cpp's jfk.wav for tiny, base, small and small-en). serve has no audio "
+                   "route, so this directory is not a chat model (engine#3864)";
+        if (!gguf && !q4nx)
             return dir + " is a Vitis AI Whisper encoder cache (*.rai) and nothing else that could serve this "
                    "model: the encoder's weights are inside the vendor's compiled blob. Serve the same Whisper as a "
                    "GGUF, on --device hrx or cpu -- a `.rai` beside a GGUF is ignored, and that is the route "

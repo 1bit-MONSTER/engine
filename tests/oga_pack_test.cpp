@@ -358,6 +358,26 @@ int main(int argc, char** argv) {
         std::ofstream(rai + "/ggml-base.bin") << "x";
         check(onebit::oga::vendor_pack_problem(rai).empty(), "with a GGUF beside it, nothing is refused");
 
+        // AMD's Whisper repos ship the .rai **beside** the ONNX pair, and that pair is what runs (npu/audio_pack.cpp), so
+        // "serve it as a GGUF" would be wrong advice for exactly the packs this issue is about.
+        const std::string whisper = root + "/whisper-onnx";
+        fs::create_directories(whisper);
+        std::ofstream(whisper + "/ggml-base-encoder-vitisai.rai") << "x";
+        std::ofstream(whisper + "/encoder_model.onnx") << "x";
+        std::ofstream(whisper + "/decoder_model.onnx") << "x";
+        const std::string onnx = onebit::oga::vendor_pack_problem(whisper);
+        check(onnx.find("encoder/decoder pair") != std::string::npos,
+              "a .rai beside the ONNX pair names the ONNX route, not a GGUF");
+        check(onnx.find("Windows-only") != std::string::npos, "...and says why the .rai itself is ignored");
+        // A vendor-named pair resolves the same way; a `with_past` decoder is a different graph and does not count.
+        const std::string vendor = root + "/whisper-vendor-names";
+        fs::create_directories(vendor);
+        std::ofstream(vendor + "/ggml-small-encoder-vitisai.rai") << "x";
+        std::ofstream(vendor + "/whisper-small-_encoder.onnx") << "x";
+        std::ofstream(vendor + "/whisper-small-decoder_with_past.onnx") << "x";
+        check(onebit::oga::vendor_pack_problem(vendor).find("*.rai") != std::string::npos,
+              "a with_past decoder alone does not make a pair, so the pack is still refused");
+
         // An OGA pack carries dd_metastate_* too and is imported, not refused: the manifest is the difference.
         check(onebit::oga::vendor_pack_problem(pack.dir).empty(), "an OGA pack is not a vendor-compiled pack");
         const std::string plain = root + "/plain-diffusers";

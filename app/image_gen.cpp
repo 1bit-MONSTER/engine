@@ -138,6 +138,9 @@ bool generate_image(const GenOptions& opts, std::vector<GenImage>* images, GenTi
         sd_ctx_free(ctx);
         return false;
     }
+    // One PNG setting for every image of this call (stb's global, so no per-pixel surprise). Level 6 is
+    // the same every time, which keeps the bytes reproducible for a fixed seed.
+    stbi_write_png_compression_level = 6;
     for (size_t i = 0; i < n; ++i) {
         const sd_tensor_t* t = sd_result_get_image(result, i);
         if (t == nullptr || sd_tensor_rank(t) != 3) {
@@ -146,8 +149,8 @@ bool generate_image(const GenOptions& opts, std::vector<GenImage>* images, GenTi
         }
         const int c = int(sd_tensor_dim(t, 0)), w = int(sd_tensor_dim(t, 1)), h = int(sd_tensor_dim(t, 2));
         const auto* src = static_cast<const uint8_t*>(sd_tensor_data(t));
-        if (c < 1 || c > 4 || w <= 0 || h <= 0 || src == nullptr) {
-            *why = "the library returned an image tensor with an unexpected shape";
+        if ((c != 1 && c != 3 && c != 4) || w <= 0 || h <= 0 || src == nullptr) {
+            *why = "the library returned an image tensor that is not 1, 3 or 4 channels with a positive shape";
             continue;
         }
         GenImage img;
@@ -168,7 +171,6 @@ bool generate_image(const GenOptions& opts, std::vector<GenImage>* images, GenTi
                 }
             }
         }
-        stbi_write_png_compression_level = 6;
         if (!stbi_write_png_to_func(png_sink, &img.png, w, h, 3, img.rgb.data(), w * 3)) {
             *why = "PNG encode failed";
             continue;

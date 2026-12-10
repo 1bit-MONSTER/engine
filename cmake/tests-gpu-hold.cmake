@@ -155,6 +155,10 @@ add_test(NAME box_hold_lanes COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_lan
 # tickets take one lock each, one lane run per device, a 'both' ticket blocks new starts on both until it runs.
 add_test(NAME box_hold_split COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_split_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/box-hold)
 
+# box-hold STATUS (engine#4109): `box-hold status` is the holder/lane report under the name people reach for, and a bare or
+# command-less invocation names the subcommands instead of saying only "no command". No device, private BOX_HOLD_DIR.
+add_test(NAME box_hold_status COMMAND bash ${CMAKE_SOURCE_DIR}/tests/box_hold_status_test.sh ${CMAKE_SOURCE_DIR}/scripts/appliance/box-hold)
+
 # scripts/appliance/50github-runner (the strixhalo-bench runner's boot script): HOME is the account's home, not the boot
 # environment's / (2026-11-28: every hw-gate job failed in "Prepare the appliance runner"), and the running check is
 # anchored to this runner's listener (the pr-agent runner's must not stop it). Stub sudo/pgrep, no runner.

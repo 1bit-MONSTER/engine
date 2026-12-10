@@ -105,7 +105,7 @@ void usage(FILE* out) {
 #endif
                  "  comfy <workflow.json>       run a ComfyUI workflow with ComfyUI.cpp (docs/comfyui.md)\n"
                  "  convert-hf <dir>            a Hugging Face BF16/FP16 safetensors checkpoint -> GGUF\n"
-                 "                              (llama, qwen3; convert-hf --help)\n"
+                 "                              (llama, qwen2, qwen3, qwen3moe; convert-hf --help)\n"
 #ifdef ONEBIT_LAYA
                  "  route [options]             pick a device for a request via the Laya scorer\n"
 #endif
@@ -350,7 +350,7 @@ int main(int argc, char** argv) {
                 else if (a == "--quant") quant = next();
                 else if (a == "--help" || a == "-h") {
                     std::printf("usage: 1bit convert-hf <checkpoint dir> [--out FILE.gguf] [--dtype bf16|f16|f32|same]\n"
-                                "                         [--quant none|q8_0|q4_1|mxfp4] [--name NAME]\n"
+                                "                         [--quant none|auto|q8_0|q4_1|mxfp4] [--name NAME]\n"
                                 "\n"
                                 "  Writes <model>.gguf from a Hugging Face checkpoint directory (config.json +\n"
                                 "  *.safetensors). --dtype is the exact dtype to write; --quant q8_0 keeps the 2-D\n"
@@ -359,6 +359,10 @@ int main(int argc, char** argv) {
                                 "  decoded exactly on the way: FP8 E4M3 with its weight_scale, AWQ/GPTQ int4 with its\n"
                                 "  scales and zero points, and Quark MXFP4 (E2M1 + E8M0 at block 32, --quant mxfp4 keeps it\n"
                                 "  bit-exact) -- refusing by name the packings it cannot express.\n"
+                                "  --quant auto writes the exact dtype when the output directory has room for it and\n"
+                                "  q8_0 when it does not. Either way the file is written under <out>.tmp and renamed\n"
+                                "  at the end, and a conversion the directory cannot hold is refused before it starts\n"
+                                "  (the checkpoint stays on disk too, so the pair costs two of them).\n"
                                 "  architectures with a tensor-name map in this build: %s\n",
                                 onebit::hf2gguf::known_architectures().c_str());
                     return 0;

@@ -57,6 +57,11 @@ ARCHES = {
     # NextN/MTP block written as layers `num_hidden_layers` and up -- those have no name in either table and
     # are dropped deliberately (app/hf2gguf.cpp: ArchTraits::drop_mtp).
     "glm4moe": (("Glm4MoeForCausalLM",), False),
+    # engine#3857 slice 12: Deepseek V2/V3 (MLA). No q/k permute, and its routed experts are per-expert
+    # tensors the converter stacks like qwen3moe's. What it adds: K and V arrive FUSED in `kv_b_proj` and
+    # llama.cpp wants them apart with k transposed (app/hf2gguf.cpp: ArchTraits::split_kv_b), and the
+    # NextN/MTP block past `num_hidden_layers` is dropped (drop_mtp).
+    "deepseek2": (("DeepseekV2ForCausalLM", "DeepseekV3ForCausalLM"), False),
 }
 
 # arch string -> the fork's MODEL_ARCH member name, where the two differ (the member is GLM4_MOE).

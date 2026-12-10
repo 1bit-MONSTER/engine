@@ -518,6 +518,14 @@ struct ArchTraits {
     // ... and its MoE carries keys qwen3moe's does not: the shared-expert count, how many leading layers are
     // dense, sigmoid gating, a routed scaling factor and top-k normalisation (conversion/glm.py:151-190).
     bool moe_kvs = false;
+    // Only the families whose converter writes expert_gating_func do: GLM does (SIGMOID), Deepseek does not
+    // (conversion/deepseek.py:319-390) -- writing it for both would put a key in a file the reference leaves
+    // to llama.cpp's default.
+    bool expert_sigmoid = false;
+    // engine#3857 slice 12: Deepseek's MLA (conversion/deepseek.py DeepseekV2Model). It runs as one KV head
+    // (key/value length are the compressed latents, not head_dim) and keeps K and V fused in `kv_b_proj`.
+    bool mla = false;
+    bool split_kv_b = false;
     // GLM picks its special tokens by NAME out of the tokenizer's added vocab, not by the ids in
     // config.json -- whose eos_token_id is an array of three (conversion/base.py _set_vocab_glm).
     const char* tok_bos = nullptr;
@@ -552,6 +560,7 @@ ArchTraits traits_for(const std::string& arch) {
         ArchTraits t;
         t.drop_mtp = true;
         t.moe_kvs = true;
+        t.expert_sigmoid = true;
         // Measured, not guessed: the pin picks `tokenizer.ggml.pre` by hashing a fixed check string through the
         // checkpoint's own tokenizer (conversion/base.py get_vocab_base_pre). GLM-4.6's tokenizer.json hashes to
         // a1336059…  -> that table's entry is "glm4" (conversion/base.py:1872).
@@ -559,6 +568,21 @@ ArchTraits traits_for(const std::string& arch) {
         t.tok_bos = "[gMASK]";
         t.tok_eot = "<|user|>";
         t.tok_eom = "<|observation|>";
+        return t;
+    }
+    // engine#3857 slice 12: Deepseek V2/V3, the MLA families (conversion/deepseek.py DeepseekV2Model).
+    if (arch == "deepseek2") {
+        ArchTraits t;
+        t.drop_mtp = true;
+        t.moe_kvs = true;
+        t.mla = true;
+        t.split_kv_b = true;
+        // Deliberately NO tokenizer.ggml.pre. The pin picks it by hashing the checkpoint's own tokenizer and
+        // REFUSES when the hash is unknown (conversion/base.py get_vocab_base_pre); Deepseek ships at least
+        // two different pre-tokenizers (the published V3 tokenizer.json hashes to fd975422…, which that table
+        // does not carry, while the tiny random checkpoint hashes to a "joyai-llm" row), so any value baked
+        // in per arch would be a guess for one of them. No key means llama.cpp's default, which is what an
+        // unrecognised tokenizer gets anyway.
         return t;
     }
     return ArchTraits{};
@@ -873,6 +897,11 @@ struct Ctx {
     int64_t n_shared = 0, n_dense_first = 0, rope_dim = 0;
     double routed_scale = 0.0;
     bool norm_topk = false;
+    // engine#3857 slice 12: MLA (Deepseek V2/V3) -- the latent ranks and the three head dims the fused
+    // kv_b_proj is split by, plus yarn's log multiplier.
+    int64_t kv_lora = 0, q_lora = 0, qk_nope = 0, qk_rope = 0, v_head = 0;
+    int64_t n_kv_ckpt = 0;  // the checkpoint's own KV head count, which MLA's header must not carry
+    double yarn_log_mul = 0.0;
 };
 
 uint64_t space_available(const std::string& out) {
@@ -1131,6 +1160,25 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
     // `*.rope.dimension_count` and falls back to key_length when the key is absent.
     const double partial = json_num(cfg, "partial_rotary_factor", 1.0);
     if (partial > 0.0 && partial < 1.0) c.rope_dim = static_cast<int64_t>(c.head_dim * partial + 0.5);
+    // engine#3857 slice 12: MLA. Deepseek declares its latent ranks plus the three head dims that the fused
+    // kv_b_proj is split by (conversion/deepseek.py:340-362).
+    c.kv_lora = json_int(cfg, "kv_lora_rank", 0);
+    c.q_lora = json_int(cfg, "q_lora_rank", 0);
+    c.qk_nope = json_int(cfg, "qk_nope_head_dim", 0);
+    c.qk_rope = json_int(cfg, "qk_rope_head_dim", 0);
+    c.v_head = json_int(cfg, "v_head_dim", 0);
+    if (traits.mla) {
+        if (c.kv_lora <= 0 || c.qk_nope <= 0 || c.qk_rope <= 0 || c.v_head <= 0)
+            throw std::runtime_error("a deepseek2 (MLA) checkpoint must state kv_lora_rank, qk_nope_head_dim, "
+                                     "qk_rope_head_dim and v_head_dim; the fused kv_b_proj cannot be split without them");
+        // One KV head: llama.cpp decompresses the latents itself ("deepseek2 using MLA converts into MQA",
+        // conversion/deepseek.py:326), so the file must not claim the checkpoint's 128 KV heads.
+        c.n_kv = 1;
+        c.n_kv_ckpt = json_int(cfg, "num_key_value_heads", 0);
+        c.rope_dim = c.qk_rope;
+        if (cfg.contains("rope_scaling") && cfg["rope_scaling"].is_object())
+            c.yarn_log_mul = 0.1 * json_num(cfg["rope_scaling"], "mscale_all_dim", 0.0);
+    }
     if (c.n_layer <= 0 || c.hidden <= 0 || c.n_head <= 0 || c.ffn <= 0 || c.head_dim <= 0) {
         throw std::runtime_error("config.json is missing a shape this converter needs (num_hidden_layers, "
                                 "hidden_size, num_attention_heads, intermediate_size)");
@@ -1162,11 +1210,22 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         kw.kv_u32(a + ".attention.head_count", static_cast<uint32_t>(c.n_head));
         if (traits.kv_dims) {
             kw.kv_u32(a + ".attention.head_count_kv", static_cast<uint32_t>(c.n_kv));
-            kw.kv_u32(a + ".attention.key_length", static_cast<uint32_t>(c.head_dim));
-            kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(c.head_dim));
+            // engine#3857 slice 12: MLA declares the COMPRESSED latent lengths where a dense model has
+            // head_dim, plus the decompressed MLA lengths next to them (conversion/deepseek.py:352-362).
+            kw.kv_u32(a + ".attention.key_length",
+                      static_cast<uint32_t>(traits.mla ? c.kv_lora + c.qk_rope : c.head_dim));
+            kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(traits.mla ? c.kv_lora : c.head_dim));
+            if (traits.mla) {
+                kw.kv_u32(a + ".attention.key_length_mla", static_cast<uint32_t>(c.qk_nope + c.qk_rope));
+                kw.kv_u32(a + ".attention.value_length_mla", static_cast<uint32_t>(c.v_head));
+                kw.kv_u32(a + ".attention.kv_lora_rank", static_cast<uint32_t>(c.kv_lora));
+                if (c.q_lora > 0) kw.kv_u32(a + ".attention.q_lora_rank", static_cast<uint32_t>(c.q_lora));
+            }
         }
         kw.kv_f32(a + traits.eps_key, static_cast<float>(c.eps));
         if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
+        if (traits.rope && c.yarn_log_mul > 0.0)
+            kw.kv_f32(a + ".rope.scaling.yarn_log_multiplier", static_cast<float>(c.yarn_log_mul));
         if (traits.rope && c.rope_dim > 0 && c.rope_dim != c.head_dim)
             kw.kv_u32(a + ".rope.dimension_count", static_cast<uint32_t>(c.rope_dim));
         if (c.n_expert > 0) {
@@ -1189,7 +1248,11 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
             // "sigmoid for GLM4_MOE". A NEW family must not copy this line: if its config names its gate
             // (`scoring_func`/`expert_gating_func` in some exports), read it and refuse a value that has no
             // ExpertGatingFuncType, or the model converts and then answers wrongly instead of refusing.
-            kw.kv_u32(a + ".expert_gating_func", 2u);
+            //
+            // engine#3857 slice 12: Deepseek is exactly that next family, and its converter writes NO such key
+            // (conversion/deepseek.py:319-390) -- llama.cpp's default stands. So the write is gated on the trait
+            // that means "this family hardcodes SIGMOID", which GLM sets and Deepseek does not.
+            if (traits.expert_sigmoid) kw.kv_u32(a + ".expert_gating_func", 2u);
             if (c.routed_scale > 0.0) kw.kv_f32(a + ".expert_weights_scale", static_cast<float>(c.routed_scale));
             kw.kv_bool(a + ".expert_weights_norm", c.norm_topk);
         }
@@ -1532,6 +1595,71 @@ Result convert(const Options& opts) {
         // layer: expert 1 vanished) and it would have taken experts 92..159 of all 160 on the real card.
         if (traits.drop_mtp && layer_index_of(name_) >= c.n_layer) {
             ++dropped_mtp;
+            continue;
+        }
+        // engine#3857 slice 12: Deepseek's MLA keeps K and V FUSED in `kv_b_proj` -- [n_kv*(v + qk_nope),
+        // kv_lora] -- while llama.cpp wants them apart, with k transposed (conversion/deepseek.py:424-443:
+        // `kv_b.view(n_kv, v + qk_nope, -1)`, split on that axis, `k_b.transpose(1, 2)`). One source tensor
+        // becomes two, both byte copies in the checkpoint's own type, so no value changes; the names still
+        // come from the fork's map (`…k_b_proj` -> blk.N.attn_k_b, `…v_b_proj` -> blk.N.attn_v_b).
+        if (traits.split_kv_b && ends_with(name_, ".self_attn.kv_b_proj.weight")) {
+            const laya::Tensor* t = ref.t;
+            const uint64_t nkv = static_cast<uint64_t>(c.n_kv_ckpt);
+            const uint64_t per = static_cast<uint64_t>(c.v_head + c.qk_nope);
+            if (nkv == 0)
+                throw std::runtime_error(name_ + ": MLA splits kv_b_proj over the checkpoint's KV heads, and "
+                                         "config.json states no num_key_value_heads");
+            if (t->shape.size() != 2 || static_cast<uint64_t>(t->shape[0]) != nkv * per)
+                throw std::runtime_error(name_ + ": MLA's kv_b_proj is [n_kv*(v_head+qk_nope), kv_lora] = [" +
+                                         std::to_string(nkv * per) + ", " + std::to_string(c.kv_lora) +
+                                         "] on config.json, but the tensor is [" +
+                                         std::to_string(t->shape.size() == 2 ? t->shape[0] : -1) + ", " +
+                                         std::to_string(t->shape.size() == 2 ? t->shape[1] : -1) + "]");
+            const uint64_t in = static_cast<uint64_t>(t->shape[1]);
+            if (in != static_cast<uint64_t>(c.kv_lora))
+                throw std::runtime_error(name_ + ": kv_b_proj's second dim is " + std::to_string(in) +
+                                         " but config.json says kv_lora_rank " + std::to_string(c.kv_lora));
+            const std::string in_dt = canonical_dtype(ref.dtype);
+            const uint64_t elem = element_size(in_dt);
+            std::vector<char> kb(static_cast<size_t>(nkv * in * static_cast<uint64_t>(c.qk_nope) * elem));
+            std::vector<char> vb(static_cast<size_t>(nkv * static_cast<uint64_t>(c.v_head) * in * elem));
+            const char* s = reinterpret_cast<const char*>(t->data);
+            // k: (h, d, i) with the head's non-rope dim innermost, after the reference's transpose(1, 2)
+            for (uint64_t h = 0; h < nkv; ++h)
+                for (uint64_t d = 0; d < static_cast<uint64_t>(c.qk_nope); ++d)
+                    for (uint64_t i = 0; i < in; ++i)
+                        std::memcpy(kb.data() + ((h * in + i) * static_cast<uint64_t>(c.qk_nope) + d) * elem,
+                                    s + ((h * per + d) * in + i) * elem, elem);
+            // v: (h, v, i), untouched
+            for (uint64_t h = 0; h < nkv; ++h)
+                for (uint64_t v = 0; v < static_cast<uint64_t>(c.v_head); ++v)
+                    for (uint64_t i = 0; i < in; ++i)
+                        std::memcpy(vb.data() + ((h * static_cast<uint64_t>(c.v_head) + v) * in + i) * elem,
+                                    s + ((h * per + static_cast<uint64_t>(c.qk_nope) + v) * in + i) * elem, elem);
+            const std::string hfb = "model.layers." + std::to_string(split.block) + ".self_attn.";
+            const std::string kb_name = gguf_name_for(arch->arch, hfb + "k_b_proj.weight");
+            const std::string vb_name = gguf_name_for(arch->arch, hfb + "v_b_proj.weight");
+            if (kb_name.empty() || vb_name.empty())
+                throw std::runtime_error(std::string("the ") + arch->arch + " map has no name for the split K/V of " + name_);
+            std::string sd = dtype == "same" ? in_dt : canonical_dtype(dtype);
+            if (quant == "q8_0") sd = "Q8_0";
+            for (const auto& [nm, dims, buf] :
+                 std::vector<std::tuple<std::string, std::vector<uint64_t>, const std::vector<char>*>>{
+                     {kb_name, {static_cast<uint64_t>(c.qk_nope), in, nkv}, &kb},
+                     {vb_name, {in, static_cast<uint64_t>(c.v_head), nkv}, &vb}}) {
+                if (sd == "Q8_0" && dims[0] % kQ8_0Block != 0)
+                    throw std::runtime_error(nm + " would need a Q8_0 row length that is a multiple of 32, and its "
+                                             "first dim is " + std::to_string(dims[0]) +
+                                             "; convert MLA with --dtype f16/bf16/f32 instead");
+                Planned p;
+                p.gguf_name = nm;
+                p.dims_rev = dims;
+                p.t = nullptr;  // the bytes are ours
+                p.in_dtype = in_dt;
+                p.out_dtype = sd;
+                p.owned = *buf;
+                planned.push_back(std::move(p));
+            }
             continue;
         }
         if (traits.mask_buffers &&

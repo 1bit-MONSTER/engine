@@ -473,6 +473,21 @@ void refuse_removed_device(const std::string& device) {
         throw std::runtime_error("--device onnx was removed: the engine ships no ONNX Runtime (its NPU route is its own "
                                  "engine, --device npu). Lemonade's own backends serve ONNX models where they exist "
                                  "(ryzenai-llm on Windows, onnxruntime on the CPU; docs/lemonade.md)");
+    // engine#3883: CUDA and Metal are the ROADMAP (owner 2026-12-05), not something that was removed,
+    // and no shipped build has them: the fork pin carries upstream's backends but our build turns them
+    // off (`-DGGML_CUDA=OFF -DGGML_METAL=OFF`, scripts/hw-gate.sh:806, scripts/package-linux.sh:28), and
+    // the issue's own blocker is that we own no NVIDIA or Apple machine to gate them on. Asked for by
+    // name, say that -- a usage line with no CUDA in it does not tell an operator whether the flag is
+    // wrong or the build is.
+    if (device == "cuda" || device == "nvidia")
+        throw std::runtime_error("--device " + device + " is not in this build: no shipped 1bit enables ggml's CUDA "
+                                 "backend (-DGGML_CUDA=ON), and the roadmap that would (engine#3883) is blocked on "
+                                 "owning an NVIDIA machine to gate it. This box's GPU route is --device hrx");
+    if (device == "metal" || device == "apple" || device == "mps")
+        throw std::runtime_error("--device " + device + " is not in this build: no shipped 1bit enables ggml's Metal "
+                                 "backend (-DGGML_METAL=ON), and the roadmap that would (engine#3883) is blocked on "
+                                 "owning an Apple machine to gate it. On Apple silicon, Lemonade's MLX backend is "
+                                 "the path that exists today (docs/lemonade.md)");
     if (device == "ds4")
         throw std::runtime_error("--device ds4 was removed: DwarfStar ran antirez's CUDA kernels through a HIP shim plus "
                                  "hipBLAS, not our HIP kernels, and it is out of the shipped builds (owner 2026-11-01). "

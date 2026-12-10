@@ -58,6 +58,13 @@ so it also works on its own with any OpenAI client.
 > `--device ds4`, `--ds4` and `--ssd-streaming` now fail with a message that says so; DeepSeek V4.x, GLM 5.x
 > and Qwen3.8-Flash-Next run on `--device hrx`.
 >
+> **`--device cuda` and `--device metal` are not in this build.** They are the roadmap (engine#3883, owner
+> direction 2026-12-05), not something that was removed: no shipped binary enables ggml's CUDA or Metal backend
+> (`-DGGML_CUDA=OFF`/`-DGGML_METAL=OFF`, `scripts/package-linux.sh`), and the roadmap is blocked on our owning
+> an NVIDIA and an Apple machine to gate them. Asked for by name they fail with that sentence rather than a usage
+> line, so an operator can tell a wrong flag from a build without the backend. On Apple silicon today the path that
+> exists is Lemonade's MLX backend ([lemonade.md](lemonade.md)); on this box the GPU route is `--device hrx`.
+>
 > **1BP was retired 29 Nov 2026; models are GGUF or Loom packages.** A `.1bp` file is refused by name, so
 > llama.cpp never sees its magic. `1BPKCRYP` is not that format: it is the magic of a sealed NPU kernel set
 > ([npu.md](npu.md)), and the engine's sealing and release checks still use it.

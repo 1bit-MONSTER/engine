@@ -146,6 +146,13 @@ check "--device cpu keeps --parallel 4 on a gated delta-net model" '[ "$(after "
 for dev in vulkan rocm zinc mlx; do
     check "--device $dev is refused as removed" 'refused "--device $dev was removed" plain --device $dev'
 done
+# engine#3883: CUDA and Metal are the roadmap, not removed -- so the sentence must say "not in this build",
+# name the build flag, and point at the issue, instead of leaving an operator with a usage line.
+for dev in cuda metal; do
+    check "--device $dev says it is not in this build" 'refused "--device $dev is not in this build" plain --device $dev'
+    check "  and names the build flag" 'refused "GGML_$(echo $dev | tr a-z A-Z)=ON" plain --device $dev'
+    check "  and the roadmap issue" 'refused "engine#3883" plain --device $dev'
+done
 for flag in --lean --adaptive "--long-model x.gguf" "--prefill-device hrx" "--zinc x" "--mlx-server x"; do
     # shellcheck disable=SC2086
     check "$flag is refused as removed" 'refused "${flag%% *} was removed" plain $flag'

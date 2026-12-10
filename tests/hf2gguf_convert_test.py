@@ -862,12 +862,14 @@ def kv_types(path):
 ORACLE_STRIDE = 37          # a correlation does not need every element; a wrong map shows on a sample
 
 
+ORACLE_FLOOR = 0.95
+
+
 def safetensors_names(path):
     """The tensor names in a safetensors header, without touching the data (headers are metadata only)."""
     with open(path, "rb") as f:
         n = struct.unpack("<Q", f.read(8))[0]
         return set(json.loads(f.read(n)).keys())
-ORACLE_FLOOR = 0.95
 
 
 def read_safetensors_tensor(path, name):
@@ -1573,16 +1575,17 @@ def main():
         check(res.returncode == 1 and "not MXFP4" in res.stderr,
               "--quant mxfp4 on a checkpoint with no U8 weight pair is refused", res.stderr.strip())
 
-        # engine#3858 slice 9: a hadamard-rotated export is refused by name. Found by pointing the oracle
-        # below at amd-quark/internal-testing-qwen3_0.6b-mxfp4-hadamard, which carries 140 I8
-        # `input_rotation` matrices and used to fail with the generic "no GGUF name" error.
+        # engine#3858 slice 9: an export carrying `input_rotation` matrices is refused by name. Found by
+        # pointing the oracle below at amd-quark/internal-testing-qwen3_0.6b-mxfp4-hadamard, which carries 140
+        # I8 `input_rotation` matrices and used to fail with the generic "no GGUF name" error. The rotation is
+        # what is fatal, not the storage format -- this fixture is an AWQ-family int4 checkpoint.
         rotdir = os.path.join(tmp, "rotated")
         os.makedirs(rotdir)
         int4_checkpoint(rotdir, group=64,
                         extra=("model.layers.0.mlp.gate_proj.input_rotation", [64, 64], "I8", b"\x01" * (64 * 64)))
         res = run(binary, [rotdir, "--out", os.path.join(tmp, "rot.gguf"), "--quant", "q4_1"])
-        check(res.returncode == 1 and "HADAMARD-ROTATED" in (res.stdout + res.stderr),
-              "a hadamard-rotated export is refused by name, naming the rotation", (res.stdout + res.stderr).strip()[-200:])
+        check(res.returncode == 1 and "input_rotation matrices" in (res.stdout + res.stderr),
+              "an export with input_rotation matrices is refused by name, naming the rotation", (res.stdout + res.stderr).strip()[-200:])
 
         # engine#3858 review pattern: an oracle against the model's own fp16 parent, opt-in because the
         # pair is ~2 GB. HF2GGUF_MXFP4_ORACLE=<dir with mxfp4/ parent/>
@@ -1604,8 +1607,8 @@ def main():
             rotated = sorted(k for k in safetensors_names(os.path.join(mxsrc, "model.safetensors"))
                              if k.endswith(".input_rotation"))
             if rotated:
-                check(res.returncode == 1 and "HADAMARD-ROTATED" in (res.stdout + res.stderr),
-                      "oracle: a hadamard-rotated MXFP4 export is refused by name, never silently decoded",
+                check(res.returncode == 1 and "input_rotation matrices" in (res.stdout + res.stderr),
+                      "oracle: an export with input_rotation matrices is refused by name, never silently decoded",
                       (res.stdout + res.stderr).strip()[-240:])
                 print(f"     oracle: {len(rotated)} input_rotation tensors -> refused "
                       f"(correct: GGUF/llama.cpp has no rotation op)")

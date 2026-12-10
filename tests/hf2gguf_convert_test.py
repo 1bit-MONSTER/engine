@@ -518,6 +518,12 @@ def _ct_codes(i, j):
     return (i * 5 + j * 11) % 16
 
 
+def _ct_zp(g, j):
+    """The stored zero-point nibble. Both codes and the zero point carry the packer's +8 offset, so the
+    decode is (code - zp) * s with no further correction; a symmetric export stores nothing and means 8."""
+    return (g * 5 + j * 7 + 3) % 16
+
+
 def _ct_scale(j, g):
     return f16(0.01 * (1 + (j * 3 + g) % 5))
 
@@ -615,7 +621,8 @@ def i8_reference(rows, cols, per_channel=False, zp=0):
 
 
 def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quantized",
-                       symmetric=True, actorder=None, zero_point=False, bad_shape=False, extra=None):
+                       symmetric=True, actorder=None, zero_point=False, bad_shape=False, extra=None,
+                       zp_bad_shape=False):
     """A qwen3 shape whose 2-D weights are compressed-tensors pack-quantized int4."""
     tensors = []
 
@@ -636,10 +643,22 @@ def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quant
             add(name + ".weight_scale", [out_n, groups], "F16",
                 b"".join(_ct_scale(j, g) for j in range(out_n) for g in range(groups)))
         if zero_point:
-            # packed along its own dim 0, i.e. [ceil(out/8), groups]; the values are irrelevant to the
-            # refusal test, the tensor's presence is the whole point.
-            add(name + ".weight_zero_point", [(out_n + 7) // 8, groups], "I32",
-                b"\x00\x00\x00\x00" * ((out_n + 7) // 8 * groups))
+            # base.py: pack_to_int32(zero_point, num_bits, packed_dim=0) -- transpose, pack along the
+            # last dim, transpose back -- so the stored shape is [ceil(out/8), groups] with output j in
+            # nibble j & 7 of word (j >> 3) * groups + g.
+            words = []
+            for jw in range((out_n + 7) // 8):
+                for g in range(groups):
+                    word = 0
+                    for k in range(8):
+                        j = jw * 8 + k
+                        if j >= out_n:
+                            continue
+                        word |= (_ct_zp(g, j) & 0xF) << (4 * k)
+                    words.append(word)
+            add(name + ".weight_zero_point", [(out_n + 7) // 8 + (1 if zp_bad_shape else 0), groups], "I32",
+                b"".join(struct.pack("<i", w - (1 << 32) if w >= (1 << 31) else w) for w in words)
+                + (b"\x00\x00\x00\x00" * groups if zp_bad_shape else b""))
         # (out, in) is what the exporter records; `bad_shape` writes a record the packed weight and its
         # scale disagree with, so the value check (not just the length check) is exercised.
         add(name + ".weight_shape", [2], "I64",
@@ -681,6 +700,17 @@ def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quant
                                            "config_groups": {"group_0": {"targets": ["Linear"],
                                                                          "weights": weights}},
                                            "quantization_status": "compressed"}}, f)
+
+
+def ct_reference_asym(in_n, out_n, group):
+    """(code - zp) * s for an ASYMMETRIC pack-quantized export, in ggml order (row per output)."""
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            g = i // group
+            sc = struct.unpack("<e", _ct_scale(j, g))[0]
+            vals.append((_ct_codes(i, j) - _ct_zp(g, j)) * sc)
+    return vals
 
 
 def ct_reference(in_n, out_n, group):
@@ -1672,16 +1702,54 @@ def main():
                 check(got == want, f"ct: {gname} is exactly (code - 8) * s",
                       f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
 
+        # engine#3858 slice 10: ASYMMETRIC pack-quantized. The layout is measured on
+        # cyankiwi/gemma-4-31B-it-AWQ-4bit (weight [out, in/8], scale [out, groups], weight_zero_point
+        # [ceil(out/8), groups]) and the arithmetic on the writer: base.py packs the zero point through the
+        # same pack_to_int32, so codes and zero points both carry the +8 offset and it cancels --
+        # x = (code - zp) * s. The f32 arm is exact; a decode that reused the symmetric implicit 8 would be
+        # off by (8 - zp) * s on every element.
+        adir = os.path.join(tmp, "ct-asym")
+        os.makedirs(adir)
+        ct_int4_checkpoint(adir, group=32, symmetric=False, zero_point=True)
+        aout = os.path.join(tmp, "ct-asym.gguf")
+        res = run(binary, [adir, "--out", aout, "--dtype", "f32"])
+        check(res.returncode == 0, "an asymmetric compressed-tensors checkpoint converts to f32 (rc 0)",
+              res.stderr.strip())
+        if res.returncode == 0:
+            _af, at = read(aout)
+            for gname, in_n, out_n in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                       ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                raw = bytes(memoryview(at[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(in_n * out_n)]
+                want = ct_reference_asym(in_n, out_n, 32)
+                check(got == want, f"ct asymmetric: {gname} is exactly (code - zp) * s",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        aq = os.path.join(tmp, "ct-asym-q4.gguf")
+        res = run(binary, [adir, "--out", aq, "--quant", "q4_1"])
+        check(res.returncode == 0, "the asymmetric checkpoint converts with --quant q4_1 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _aqf, aqt = read(aq)
+            same(aqt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.Q4_1,
+                 "ct asymmetric: attn_q is Q4_1 (codes kept, z in m)")
+            raw = bytes(memoryview(aqt["blk.0.attn_q.weight"].data))
+            got = dequantise_q4_1(raw, I4HEADS * I4HD, I4H)
+            want = ct_reference_asym(I4H, I4HEADS * I4HD, 32)
+            bound = max(abs(w) for w in want) * 2 ** -10 + 1e-9
+            err = max(abs(a - b) for a, b in zip(got, want))
+            check(err <= bound, "ct asymmetric -> Q4_1 dequantises to (code - zp) * s",
+                  f"max err {err:.6g} > {bound:.6g}")
+
         # refusals, by name -- each one is a checkpoint shape a real export can produce
-        for what, kw, expect in (
-                ("an asymmetric export (weight_zero_point present)", dict(zero_point=True), "ASYMMETRIC"),
+        for ci, (what, kw, expect) in enumerate((
+                ("a zero point whose shape disagrees", dict(zero_point=True, zp_bad_shape=True), "ceil(out/8) x groups"),
                 ("num_bits 3", dict(num_bits=3), "num_bits 3"),
                 ("format gptq", dict(fmt="gptq"), "pack-quantized"),
                 ("actorder set", dict(actorder="weight"), "actorder"),
                 ("group 16", dict(group=16), "multiple"),
                 ("no weight_scale", dict(drop="weight_scale"), "weight_scale"),
-                ("a weight_shape the packed weight disagrees with", dict(bad_shape=True), "pre-pack shape is")):
-            rdir = os.path.join(tmp, "ct-refuse-" + what.split()[0].strip("(),"))
+                ("a weight_shape the packed weight disagrees with", dict(bad_shape=True), "pre-pack shape is"))):
+            rdir = os.path.join(tmp, f"ct-refuse-{ci}")   # the label's first word collides, the index does not
             os.makedirs(rdir)
             ct_int4_checkpoint(rdir, **kw)
             res = run(binary, [rdir, "--out", os.path.join(tmp, "ct-refuse.gguf"), "--quant", "q4_1"])

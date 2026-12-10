@@ -843,6 +843,19 @@ def int4_reference(family, in_n, out_n, group):
     return vals
 
 
+def int4_reference_gidx(family, in_n, out_n, group, gidx):
+    """(q - z) * s with the group of input i taken from g_idx (engine#3858 slice 8, act-order)."""
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            g = gidx(i, group)
+            q = _codes(i, j)
+            z = _zeros(g, j)
+            sc = struct.unpack("<e", _scale(g, j))[0]
+            vals.append((q - z) * sc)
+    return vals
+
+
 # engine#3858 slice 4: Quark's MXFP4. The weight is U8 with two E2M1 codes per byte along the input
 # (byte k = element 2k in the low nibble, 2k+1 in the high) and a U8 E8M0 scale per 32 inputs. ggml's
 # block is the same 32 values, but its bytes pair element t with element t+16 -- so the conversion is
@@ -2192,13 +2205,29 @@ def main():
                     print(f"     mxfp4 {gname:28s} cosine {c:.4f} against the fp16 parent")
                     check(c >= ORACLE_FLOOR, f"oracle: mxfp4 {gname} tracks its fp16 parent", f"cosine {c:.3f}")
 
-        # refusals, by name
+        # engine#3858 slice 8: act-order (GPTQ desc_act). g_idx sends each INPUT to its own group, so the
+        # per-column decode is exact but a 32-wide quantised block cannot hold it.
         act = os.path.join(tmp, "int4-actorder")
         os.makedirs(act)
-        int4_checkpoint(act, group=64, g_idx=lambda i, g: i // g + 1)
+        act_gidx = lambda i, g: ((i // g) + (i // 32) % 2) % 2      # two groups over 128 inputs, not i // g
+        int4_checkpoint(act, group=64, g_idx=act_gidx)
         res = run(binary, [act, "--out", os.path.join(tmp, "act.gguf"), "--quant", "q4_1"])
         check(res.returncode == 1 and "act-order" in res.stderr,
-              "act-order (a non-identity g_idx) is refused, naming the reason", res.stderr.strip())
+              "act-order with --quant q4_1 is refused, naming the reason", res.stderr.strip())
+
+        actout = os.path.join(tmp, "int4-actorder-f32.gguf")
+        res = run(binary, [act, "--out", actout, "--dtype", "f32"])
+        check(res.returncode == 0, "the same act-order checkpoint decodes with --dtype f32 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _af, at = read(actout)
+            _acf, act_fields = _af, None
+            for gname, rows, cols in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                      ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                raw = bytes(memoryview(at[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(rows * cols)]
+                want = int4_reference_gidx("awq", rows, cols, 64, act_gidx)
+                check(got == want, f"act-order: {gname} is exactly (q - g_idx[i]'s z) * s",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
 
         narrow = os.path.join(tmp, "int4-group16")
         os.makedirs(narrow)

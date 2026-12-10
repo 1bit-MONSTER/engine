@@ -1436,6 +1436,7 @@ Result convert(const Options& opts) {
         const QuantRef* qr = nullptr;         // set for a packed-int4 weight (engine#3858 slice 2)
         float zp = 0.0f;                      // I8's scalar zero point, applied inside decode (slice 6)
         uint64_t skip_bytes = 0;              // leading rows dropped from the source (OPT's padded positions)
+        bool act_order = false;               // g_idx is not the identity, so group = g_idx[i] (slice 8)
         std::vector<char> owned;  // stacked expert bytes; when empty, `t` is the source
         bool transpose = false;   // gpt2's Conv1D: re-lay [in, out] as [out, in] (dims swapped at plan time)
     };
@@ -1751,14 +1752,24 @@ Result convert(const Options& opts) {
         if (in % kQ4_1Block != 0 || group % kQ4_1Block != 0)
             throw std::runtime_error(wname + ": group_size " + std::to_string(group) + " and " +
                                      std::to_string(in) + " inputs must both be multiples of 32 for Q4_1");
+        // engine#3858 slice 8: act-order. GPTQ with desc_act writes `g_idx`, which says which group each
+        // INPUT belongs to; the columns themselves are already in model order, so the decode is exact when
+        // it reads the scale per column's own group. What such a file cannot be is a Q4_1/Q8_0 weight: a
+        // 32-wide block would need one (d, m) for several groups. So the flag is carried and the quantised
+        // targets are refused below, by name.
+        bool act_order = false;
         if (q.g_idx != nullptr) {
-            // act-order: an index's group is g_idx[i], which makes a 32-block span two groups and
-            // Q4_1 has one (d, m) per block. Refused unless the permutation is the identity.
+            uint64_t gn = 1;
+            for (int64_t d : q.g_idx->shape) gn *= static_cast<uint64_t>(d);
+            if (gn != in)
+                throw std::runtime_error(wname + ": g_idx holds " + std::to_string(gn) + " entries for " +
+                                         std::to_string(in) + " inputs");
             for (uint64_t i = 0; i < in; ++i) {
-                if (static_cast<uint64_t>(i32_at(q.g_idx, i)) != i / group)
-                    throw std::runtime_error(wname + ": act-order (g_idx is not the identity) reorders the "
-                                             "groups inside a 32-wide Q4_1 block; refusing rather than "
-                                             "writing a block with one d/m for two groups");
+                const int32_t gv = static_cast<int32_t>(i32_at(q.g_idx, i));
+                if (gv < 0 || static_cast<uint64_t>(gv) >= groups)
+                    throw std::runtime_error(wname + ": g_idx[" + std::to_string(i) + "] is " + std::to_string(gv) +
+                                             " but the scales describe " + std::to_string(groups) + " groups");
+                if (static_cast<uint64_t>(gv) != i / group) act_order = true;
             }
         }
         std::string out_name = expand(gguf_tmpl, split.block);
@@ -1769,8 +1780,14 @@ Result convert(const Options& opts) {
         if (out_dtype == "bf16") out_dtype = "BF16";
         if (out_dtype == "f16") out_dtype = "F16";
         if (out_dtype == "f32") out_dtype = "F32";
+        if (act_order && (out_dtype == "Q4_1" || out_dtype == "Q8_0"))
+            throw std::runtime_error(wname + ": act-order (g_idx) gives each input its own group, so a 32-wide " +
+                                     out_dtype + " block would need one scale for several groups; decode with "
+                                     "--dtype bf16 (exact per column) and quantise that file instead "
+                                     "(engine#3858 slice 8)");
         std::vector<uint64_t> dims_rev{in, out_n};
         planned.push_back(Planned{out_name, dims_rev, q.qweight, "I32", out_dtype, nullptr, 0, &q});
+        planned.back().act_order = act_order;
     }
     // one 3-D tensor per projection, experts in index order: {hidden, ff, n_expert} in ggml's order
     for (auto& [key, list] : experts) {
@@ -2005,7 +2022,10 @@ Result convert(const Options& opts) {
             // --dtype none/q8_0-style targets: dequantise honestly, (q - z) * s, through f32.
             std::vector<char> out(static_cast<size_t>(in * out_n) * out_elem);
             for (uint64_t i = 0; i < in; ++i) {
-                const uint64_t g = i / group;
+                // slice 8: with act-order the group is per INPUT (g_idx[i]); the columns stay in model order.
+                const uint64_t g = q.g_idx != nullptr
+                                       ? static_cast<uint64_t>(static_cast<int32_t>(i32_at(q.g_idx, i)))
+                                       : i / group;
                 for (uint64_t j = 0; j < out_n; ++j) {
                     const uint32_t code = int4_weight(q.qweight, q.family, out_n, i, j);
                     const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);

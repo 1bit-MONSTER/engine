@@ -82,11 +82,6 @@ std::vector<Token> load_trace(const std::string& path) {
     return out;
 }
 
-// What a probe this short can tell apart: on this box a 16-step probe's own spread is 4 % and
-// it gets every decision under 5 % wrong in at least one trace (engine#4000, 2026-12-10). A
-// placement has to beat the static plan by this much to be chosen.
-constexpr double kProbeResolution = 0.05;
-
 // One replay's plan: where the experts are resident (the slot budget and whether the layers
 // share one LRU) and what the prefetch policy is.
 struct Plan {
@@ -203,6 +198,12 @@ void usage() {
 
 }  // namespace
 
+ProbeVerdict probe_verdict(int given_tokens, double given_tok_s, int alt_tokens, double alt_tok_s, int probe_tokens) {
+    if (given_tokens < probe_tokens || alt_tokens < probe_tokens) return ProbeVerdict::kNotMeasured;
+    if (given_tok_s > 0 && alt_tok_s > given_tok_s * (1.0 + kProbeResolution)) return ProbeVerdict::kAdoptAlt;
+    return ProbeVerdict::kKeepStatic;
+}
+
 int run_moe_cache(int argc, char** argv) {
     std::string model, trace, prefetch = "k";
     CacheOptions opt;
@@ -291,11 +292,12 @@ int run_moe_cache(int argc, char** argv) {
                 given_name, given.tok_s, given.slots, alt_name, alt.tok_s, alt.slots, given.tokens, alt.tokens,
                 probe_tokens, given.seconds, alt.seconds, probe_budget_ms);
 
+    const ProbeVerdict verdict = probe_verdict(given.tokens, given.tok_s, alt.tokens, alt.tok_s, probe_tokens);
     Plan chosen = plan;
-    if (given.tokens < probe_tokens || alt.tokens < probe_tokens) {
+    if (verdict == ProbeVerdict::kNotMeasured) {
         std::printf("placement probe: %d and %d of %d steps inside the budget: not a measurement, keeping the static plan, %s\n",
                     given.tokens, alt.tokens, probe_tokens, given_name);
-    } else if (given.tok_s > 0 && alt.tok_s > given.tok_s * (1.0 + kProbeResolution)) {
+    } else if (verdict == ProbeVerdict::kAdoptAlt) {
         chosen = other;
         std::printf("placement probe: %s beats %s by %.1f %%, over the %.0f %% a probe this short resolves: running %s\n",
                     alt_name, given_name, 100.0 * (alt.tok_s / given.tok_s - 1.0), 100.0 * kProbeResolution, alt_name);

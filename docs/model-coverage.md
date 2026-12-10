@@ -38,8 +38,12 @@ accept, and where the gap is tracked ([`app/serve.cpp`](../app/serve.cpp), `refu
 
 ## The current numbers
 
-At the pin the tree carries — `third_party/llama.cpp` at `ce1250c617d3` (2026-11-30), whose upstream merge
-base is `11924d4c` (2026-08-02) — against upstream `ggml-org/llama.cpp` at `94be107ac2f2` (2026-12-01):
+At the pin these numbers were measured on — `third_party/llama.cpp` at `ce1250c617d3` (2026-11-30), whose
+upstream merge base is `11924d4c` (2026-08-02) — against upstream `ggml-org/llama.cpp` at `94be107ac2f2`
+(2026-12-01). The pin the tree carries now is the one `git ls-tree HEAD third_party/llama.cpp` prints, and the
+list of architectures `1bit serve` accepts is generated into `registry/architectures.json`
+(`tools/registry_build.py`), so a pin bump moves that list without moving the counts below, which are
+re-measured only by running this audit:
 
 | measure | count |
 |---|---|
@@ -168,7 +172,7 @@ question — is the pinned fork's vocabulary still upstream's?
 ## Full accepted list (174)
 
 <details>
-<summary>Every GGUF architecture <code>1bit serve</code> accepts at pin <code>ce1250c617d3</code></summary>
+<summary>Every GGUF architecture <code>1bit serve</code> accepted at the measured pin <code>ce1250c617d3</code></summary>
 
 `afmoe`, `apertus`, `arcee`, `arctic`, `arwkv7`, `baichuan`, `bailingmoe`, `bailingmoe2`, `bailingmoe3`,
 `beam`, `bert`, `bitnet`, `blackmamba`, `bloom`, `chameleon`, `chatglm`, `clef`, `codegen`, `codeshell`,

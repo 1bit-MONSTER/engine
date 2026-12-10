@@ -1322,6 +1322,30 @@ ctest runs `serve_e2e_hrx` and `serve_e2e_cpu`, and in general `serve_e2e_<devic
 SIGKILLed `serve`, and that a backend that exits on its own ends `serve` at once.
 `watchdog_serve` runs everywhere too (see "When a backend hangs").
 
+A **CPU-only** configure (`-DONEBIT_HRX=OFF`) registers no `serve_e2e_<device>` row at all: the rows are
+created inside `if(ONEBIT_HRX)` (`CMakeLists.txt:1724`) and only when `ONEBIT_SERVE_TEST_GGUF` names a GGUF
+(`:1745`), `hrx` and `cpu` alike (`:1747-1750`) — and CI configures without `ONEBIT_HRX`
+(`.github/workflows/ci.yml:181`), so CI is in that same case. A CPU-only build does not lose that coverage; it
+never has it. What such a configure does run is everything that needs no device: `smoke_serve`
+(`tests/fake_backend.py` standing in), `watchdog_serve`, and the three `cpu` rows registered outside both
+guards — `serve_client_hangup_cpu`, `serve_context_limit_cpu`, `serve_embed_vectors_cpu` (`:1780`, `:1787`,
+`:1796`, `SKIP_RETURN_CODE 77` until their model path is set), which is the shape engine#1779 asks for: a
+visible skip, not an absent row.
+
+With `-DONEBIT_HRX=ON` and a GGUF configured but nothing spawnable, `serve_e2e_cpu` does fail, before `/health`,
+and the child is what says so:
+
+```
+1bit serve: lt on cpu (/nonexistent/llama-server)
+1bit serve: backend 0 did not become ready
+1bit serve:   its child printed nothing that reached serve's log (it exited with status 127); run that backend directly to see why
+```
+
+`ONEBIT_LLAMA_SERVER` (or `ONEBIT_HRX_LLAMA_SERVER`, the name `scripts/lemonade-hrx` uses for the same thing)
+pointed at a `llama-server` built from `third_party/llama.cpp` makes the row pass on `cpu`; with neither set
+serve takes the server beside its own executable, then `/opt/1bit-llama/llama-server`, then plain
+`llama-server` on `PATH` (`app/serve.cpp:444`).
+
 ## `--precise`: a follow-up turn is bitwise identical to a cold run
 
 A follow-up turn in the same conversation is not bit-identical to a cold run of that conversation. The

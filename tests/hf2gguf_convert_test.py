@@ -378,7 +378,7 @@ def _pack_i4(values, rows, cols, slot=None):
     return b"".join(out)
 
 
-def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None):
+def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None):
     """A qwen3 shape whose 2-D weights are packed int4, AWQ or GPTQ (and the matching config)."""
     tensors = []
 
@@ -428,6 +428,8 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None):
         add_packed(pre + "mlp.gate_proj.weight", I4H, I4FFN)
         add_packed(pre + "mlp.up_proj.weight", I4H, I4FFN)
         add_packed(pre + "mlp.down_proj.weight", I4FFN, I4H)
+    if extra:
+        add(*extra)
     write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
 
     vocab = {f"t{i}": i for i in range(8)}
@@ -582,7 +584,7 @@ def i8_reference(rows, cols, per_channel=False, zp=0):
 
 
 def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quantized",
-                       symmetric=True, actorder=None, zero_point=False, bad_shape=False):
+                       symmetric=True, actorder=None, zero_point=False, bad_shape=False, extra=None):
     """A qwen3 shape whose 2-D weights are compressed-tensors pack-quantized int4."""
     tensors = []
 
@@ -626,6 +628,8 @@ def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quant
         add_packed(pre + "mlp.gate_proj.weight", I4H, I4FFN)
         add_packed(pre + "mlp.up_proj.weight", I4H, I4FFN)
         add_packed(pre + "mlp.down_proj.weight", I4FFN, I4H)
+    if extra:
+        add(*extra)
     write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
 
     vocab = {f"t{i}": i for i in range(8)}
@@ -935,7 +939,16 @@ def kv_types(path):
 # It needs ~1.9 GB of checkpoints, so it runs only when they are there:
 #   HF2GGUF_ORACLE=/path/with/{awq,gptq,parent}/
 ORACLE_STRIDE = 37          # a correlation does not need every element; a wrong map shows on a sample
+
+
 ORACLE_FLOOR = 0.95
+
+
+def safetensors_names(path):
+    """The tensor names in a safetensors header, without touching the data (headers are metadata only)."""
+    with open(path, "rb") as f:
+        n = struct.unpack("<Q", f.read(8))[0]
+        return set(json.loads(f.read(n)).keys())
 
 
 def read_safetensors_tensor(path, name):
@@ -1721,6 +1734,18 @@ def main():
         check(res.returncode == 1 and "not MXFP4" in res.stderr,
               "--quant mxfp4 on a checkpoint with no U8 weight pair is refused", res.stderr.strip())
 
+        # engine#3858 slice 9: an export carrying `input_rotation` matrices is refused by name. Found by
+        # pointing the oracle below at amd-quark/internal-testing-qwen3_0.6b-mxfp4-hadamard, which carries 140
+        # I8 `input_rotation` matrices and used to fail with the generic "no GGUF name" error. The rotation is
+        # what is fatal, not the storage format -- this fixture is an AWQ-family int4 checkpoint.
+        rotdir = os.path.join(tmp, "rotated")
+        os.makedirs(rotdir)
+        int4_checkpoint(rotdir, group=64,
+                        extra=("model.layers.0.mlp.gate_proj.input_rotation", [64, 64], "I8", b"\x01" * (64 * 64)))
+        res = run(binary, [rotdir, "--out", os.path.join(tmp, "rot.gguf"), "--quant", "q4_1"])
+        check(res.returncode == 1 and "input_rotation matrices" in (res.stdout + res.stderr),
+              "an export with input_rotation matrices is refused by name, naming the rotation", (res.stdout + res.stderr).strip()[-200:])
+
         # engine#3858 review pattern: an oracle against the model's own fp16 parent, opt-in because the
         # pair is ~2 GB. HF2GGUF_MXFP4_ORACLE=<dir with mxfp4/ parent/>
         mxroot = os.environ.get("HF2GGUF_MXFP4_ORACLE")
@@ -1734,9 +1759,22 @@ def main():
             mxsrc = os.path.join(mxroot, "mxfp4")
             oout = os.path.join(tmp, "oracle-mxfp4.gguf")
             res = run(binary, [mxsrc, "--out", oout, "--dtype", "f32"])
-            check(res.returncode == 0, "oracle: the published Quark MXFP4 checkpoint converts (rc 0)",
-                  res.stderr.strip())
-            if res.returncode == 0:
+            # engine#3858 slice 9: amd-quark's published MXFP4 "hadamard" checkpoint carries 140 I8
+            # `input_rotation` matrices -- the rotation its quantiser applied to the activations before
+            # quantising. GGUF has no op to re-apply it, so the only honest outcome for that file is a named
+            # refusal; for a non-rotated export the decode is checked against the fp16 parent as before.
+            rotated = sorted(k for k in safetensors_names(os.path.join(mxsrc, "model.safetensors"))
+                             if k.endswith(".input_rotation"))
+            if rotated:
+                check(res.returncode == 1 and "input_rotation matrices" in (res.stdout + res.stderr),
+                      "oracle: an export with input_rotation matrices is refused by name, never silently decoded",
+                      (res.stdout + res.stderr).strip()[-240:])
+                print(f"     oracle: {len(rotated)} input_rotation tensors -> refused "
+                      f"(correct: GGUF/llama.cpp has no rotation op)")
+            else:
+                check(res.returncode == 0, "oracle: the published Quark MXFP4 checkpoint converts (rc 0)",
+                      res.stderr.strip())
+            if not rotated and res.returncode == 0:
                 _of, ot = read(oout)
                 for gname, hfname in (("blk.0.ffn_down.weight", "model.layers.0.mlp.down_proj.weight"),
                                       ("blk.0.ffn_gate.weight", "model.layers.0.mlp.gate_proj.weight"),

@@ -27,6 +27,7 @@ decodes a page:
 A page is self-verifying: the trailer's SHA-256 covers the row region including its padding, so a flipped byte
 anywhere in the page is caught. There is no chain between pages (`--self-test` pins that reading too).
 
+    tools/ciru_ple.py check-pack PACK/       # a pack dir (or its ple/): manifest, size, every page, whole-file sha256
     tools/ciru_ple.py verify ple/            # every page, or --pages N for the first N
     tools/ciru_ple.py rows ple/ --page 0     # decode one page's rows (scales and int8 values)
     tools/ciru_ple.py --self-test
@@ -38,6 +39,7 @@ CIRU pack loads yet (engine#3853). This is the sidecar half: the part whose form
 import argparse
 import hashlib
 import json
+import math
 import os
 import struct
 import sys
@@ -52,6 +54,11 @@ TRAILER = 96
 TRAILER_FMT = "<8sIIQHHI32s32s"
 TRAILER_NAMES = ("magic", "version", "flags", "page", "rows_used", "row_bytes", "region_used", "sha256", "reserved")
 PAYLOAD = "ple.payload.bin"
+MANIFEST = "ple.manifest.json"
+# The manifest names the layout in its own fields; these are the ones this reader can check it against, so a pack
+# that documents a different page size is refused before 22 GB of it is read.
+MANIFEST_FORMAT = {"magic_ascii": MAGIC.decode(), "version": VERSION, "page_size_bytes": PAGE,
+                   "rows_per_page": ROWS, "row_bytes": ROW, "row_region_bytes": REGION, "trailer_bytes": TRAILER}
 
 
 class Bad(Exception):
@@ -138,6 +145,124 @@ def cmd_verify(args):
     return 1 if bad else 0
 
 
+def find_manifest(path):
+    """The pack directory that carries a manifest, whether the caller named the pack, its ple/ or the manifest."""
+    if not os.path.exists(path):
+        raise Bad(f"{path}: no such file or directory")
+    # A missing path is an error, not a hint: resolving upward would turn a typo into a check of some other pack.
+    cands = [path] if os.path.isdir(path) else [os.path.dirname(path) or "."]
+    cands += [os.path.join(cands[0], "ple")]
+    for d in cands:
+        if os.path.isfile(os.path.join(d, MANIFEST)):
+            return d
+    raise Bad(f"{path}: no {MANIFEST} in it or in its ple/ (a pack dir or the sidecar dir, not a payload file)")
+
+
+def manifest_problems(man):
+    """Every way the manifest disagrees with the layout this reader implements, or with itself."""
+    bad = []
+    if not str(man.get("schema", "")).startswith("ciru."):
+        bad.append(f"schema {man.get('schema')!r} is not a ciru sidecar manifest")
+    fmt = man.get("format") or {}
+    for key, want in MANIFEST_FORMAT.items():
+        if fmt.get(key) != want:
+            bad.append(f"format.{key} is {fmt.get(key)!r}, this reader does {want!r}")
+    counts = man.get("counts") or {}
+    pages = counts.get("page_count")
+    if not isinstance(pages, int) or pages < 1:
+        bad.append(f"counts.page_count is {pages!r}, not a page count")
+    out = man.get("outputs") or {}
+    payload = out.get("payload") or {}
+    if not payload.get("name"):
+        bad.append("outputs.payload.name is missing")
+    if not isinstance(payload.get("bytes"), int):
+        bad.append(f"outputs.payload.bytes is {payload.get('bytes')!r}, not a byte count")
+    return bad
+
+
+def cmd_check_pack(args):
+    """Verify a whole pack against its own manifest: declaration, file size, every page, and the payload digest."""
+    d = find_manifest(args.path)
+    with open(os.path.join(d, MANIFEST), encoding="utf-8") as f:
+        man = json.load(f)
+    problems = manifest_problems(man)
+    if problems:
+        for p in problems:
+            print(f"{MANIFEST}: {p}", file=sys.stderr)
+        return 1
+    out = man["outputs"]
+    payload = os.path.join(d, out["payload"].get("name", PAYLOAD))
+    if not os.path.isfile(payload):
+        print(f"ciru_ple: {payload}: no such file (the manifest names it)", file=sys.stderr)
+        return 2
+    size = os.path.getsize(payload)
+    want_bytes = out["payload"]["bytes"]
+    want_pages = man["counts"]["page_count"]
+    if size != want_bytes:
+        problems.append(f"payload is {size} bytes, the manifest declares {want_bytes}")
+    if want_bytes % PAGE:
+        problems.append(f"payload size {want_bytes} is not a whole number of {PAGE}-byte pages")
+
+    whole = hashlib.sha256()
+    pages = bad = 0
+    samples = 0
+    sample_step = max(1, (want_pages // max(1, args.sample)) if want_pages else 1)
+    rows_seen = set()
+    lo, hi = None, None
+    first_digest = last_digest = None
+    for index, buf in iter_pages(payload):
+        whole.update(buf)
+        pages += 1
+        first_digest = first_digest or hashlib.sha256(buf).hexdigest()
+        last_digest = hashlib.sha256(buf).hexdigest()
+        page = parse_page(buf)
+        rows_seen.add(page["rows_used"])
+        page_bad = page_problems(index, page)
+        if page_bad:
+            bad += 1
+            for p in page_bad:
+                problems.append(f"page {index}: {p}")
+        # Scale statistics are a bounded sample, not every row of a 5.5M-page payload: 640M struct unpacks
+        # cost minutes and answer the same question the 64 sampled pages do.
+        if not page_bad and (index % sample_step == 0 or pages == 1) and samples < args.sample:
+            samples += 1
+            for r in range(page["rows_used"]):
+                row = page["rows"][r * ROW:(r + 1) * ROW]
+                for b in range(4):
+                    (scale,) = struct.unpack("<e", row[b * 34:b * 34 + 2])
+                    if math.isnan(scale):               # a page that verifies can still be unusable
+                        problems.append(f"page {index} row {r}: scale is NaN")
+                    lo = scale if lo is None or scale < lo else lo
+                    hi = scale if hi is None or scale > hi else hi
+
+    if out["payload"].get("sha256") and whole.hexdigest() != out["payload"]["sha256"]:
+        problems.append(f"payload sha256 is {whole.hexdigest()[:16]}, the manifest says "
+                        f"{out['payload']['sha256'][:16]}")
+    if pages != want_pages:
+        problems.append(f"{pages} page(s) read, the manifest declares {want_pages}")
+
+    report = {"manifest": os.path.join(d, MANIFEST), "payload": payload, "pages": pages,
+              "bad_pages": bad, "declared_pages": want_pages, "bytes": size,
+              "rows_per_page": sorted(rows_seen), "scale_min": lo, "scale_max": hi,
+              "first_page_sha256": first_digest, "last_page_sha256": last_digest,
+              "payload_sha256": whole.hexdigest(), "problems": problems}
+    if args.json:
+        print(json.dumps(report, indent=1))
+    else:
+        print(f"pack      {d}")
+        print(f"payload   {size} bytes, sha256 {whole.hexdigest()[:16]}")
+        print(f"pages     {pages} read ({bad} bad), manifest declares {want_pages}")
+        print(f"rows/page {report['rows_per_page']}")
+        if lo is not None:
+            print(f"scales    {lo:.6g} .. {hi:.6g} over {pages} page(s)")
+        print(f"digests   first {first_digest[:16]} last {(last_digest or '')[:16]}")
+        for p in problems[:args.limit or len(problems)]:
+            print(f"  {p}")
+        if args.limit and len(problems) > args.limit:
+            print(f"  ... {len(problems) - args.limit} more")
+    return 1 if problems else 0
+
+
 def cmd_rows(args):
     index, buf = next(iter_pages(args.path, args.page, 1))
     page = parse_page(buf)
@@ -163,10 +288,14 @@ def cmd_rows(args):
     return 0
 
 
-def make_page(index, rows_used=ROWS, fill=0x11, reserved=b"\0" * 32):
+def make_page(index, rows_used=ROWS, fill=0x11, reserved=b"\0" * 32, row=None):
     """One page in the documented layout, for the self-test."""
     region = bytearray(REGION)
-    region[:rows_used * ROW] = bytes([fill]) * (rows_used * ROW)
+    if row is None:
+        region[:rows_used * ROW] = bytes([fill]) * (rows_used * ROW)
+    else:
+        assert len(row) == ROW
+        region[:rows_used * ROW] = row * rows_used
     return bytes(region) + struct.pack(TRAILER_FMT, MAGIC, VERSION, 0, index, rows_used, ROW,
                                        rows_used * ROW, hashlib.sha256(region).digest(), reserved)
 
@@ -207,6 +336,11 @@ def self_test():
     check_that(any("reserved" in p for p in page_problems(0, parse_page(bytes(res)))),
                "a non-zero reserved trailer byte is caught")
 
+    nan_row = (b"\x00\x7e" + bytes(32)) * 4   # fp16 NaN scale, zero int8 values, four blocks
+    nan_page = make_page(0, row=nan_row)
+    check_that(page_problems(0, parse_page(nan_page)) == [],
+               "a page whose hashes all match still passes page_problems with a NaN scale")
+
     try:
         parse_page(b"\0" * 100)
         ok = False
@@ -227,6 +361,73 @@ def self_test():
         check_that(main(["verify", p]) == 1, "verify: a flipped byte is rc 1")
         check_that(main(["verify", os.path.join(d, "nope")]) == 2, "verify: a missing payload is rc 2, not a pass")
 
+    # check-pack reads a manifest, its declared size and digest, and every page, off disk
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        pack = os.path.join(d, "ple")
+        os.makedirs(pack)
+        payload = os.path.join(pack, PAYLOAD)
+        pages = [make_page(i) for i in range(3)]
+        with open(payload, "wb") as f:
+            f.write(b"".join(pages))
+        blob = b"".join(pages)
+        man = {"schema": "ciru.test.ple-sidecar-manifest.v1",
+               "counts": {"page_count": len(pages)},
+               "format": dict(MANIFEST_FORMAT),
+               "outputs": {"payload": {"name": PAYLOAD, "bytes": len(blob),
+                                       "sha256": hashlib.sha256(blob).hexdigest()}}}
+        mpath = os.path.join(pack, MANIFEST)
+        with open(mpath, "w", encoding="utf-8") as f:
+            json.dump(man, f)
+        check_that(main(["check-pack", d]) == 0, "check-pack: a pack that matches its manifest is rc 0")
+        check_that(main(["check-pack", pack]) == 0, "check-pack: the sidecar dir itself is accepted")
+        check_that(main(["check-pack", os.path.join(d, "nope")]) == 2, "check-pack: a missing pack is rc 2")
+        with open(payload, "r+b") as f:
+            f.seek(PAGE + 40)
+            f.write(b"\x7f")
+        check_that(main(["check-pack", d]) == 1, "check-pack: a flipped byte in page 1 is rc 1")
+        with open(payload, "r+b") as f:
+            f.seek(PAGE + 40)
+            f.write(pages[1][40:41])
+        check_that(main(["check-pack", d]) == 0, "check-pack: repairing the byte clears it")
+        man["format"]["page_size_bytes"] = 8192
+        with open(mpath, "w", encoding="utf-8") as f:
+            json.dump(man, f)
+        check_that(main(["check-pack", d]) == 1, "check-pack: a manifest that declares another page size is refused")
+        man["format"]["page_size_bytes"] = PAGE
+        man["counts"]["page_count"] = 4
+        with open(mpath, "w", encoding="utf-8") as f:
+            json.dump(man, f)
+        check_that(main(["check-pack", d]) == 1, "check-pack: fewer pages than declared is rc 1")
+        man["counts"]["page_count"] = len(pages)
+        man["outputs"]["payload"]["sha256"] = "00" * 32
+        with open(mpath, "w", encoding="utf-8") as f:
+            json.dump(man, f)
+        check_that(main(["check-pack", d]) == 1, "check-pack: a payload digest that disagrees is rc 1")
+        os.remove(mpath)
+        check_that(main(["check-pack", d]) == 2, "check-pack: no manifest is rc 2, not a pass")
+
+    # check-pack: a page that verifies byte-for-byte can still be unusable, and says why
+    import contextlib, io, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        pack = os.path.join(d, "ple")
+        os.makedirs(pack)
+        page = make_page(0, row=(b"\x00\x7e" + bytes(32)) * 4)
+        with open(os.path.join(pack, PAYLOAD), "wb") as f:
+            f.write(page)
+        man = {"schema": "ciru.test.ple-sidecar-manifest.v1",
+               "counts": {"page_count": 1},
+               "format": dict(MANIFEST_FORMAT),
+               "outputs": {"payload": {"name": PAYLOAD, "bytes": len(page),
+                                       "sha256": hashlib.sha256(page).hexdigest()}}}
+        with open(os.path.join(pack, MANIFEST), "w", encoding="utf-8") as f:
+            json.dump(man, f)
+        say = io.StringIO()
+        with contextlib.redirect_stdout(say):
+            rc = main(["check-pack", d])
+        check_that(rc == 1 and "scale is NaN" in say.getvalue(),
+                   "check-pack: a NaN scale in a page that verifies is rc 1 and is named")
+
     for c in checks:
         print(("ok   " if c not in fails else "FAIL ") + c)
     print(f"ciru_ple: {len(checks) - len(fails)}/{len(checks)} passed")
@@ -237,6 +438,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
     ap.add_argument("--self-test", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
+    c = sub.add_parser("check-pack", help="verify a whole pack against its own manifest")
+    c.add_argument("path", help="the pack dir, or its ple/ sidecar dir")
+    c.add_argument("--json", action="store_true")
+    c.add_argument("--sample", type=int, default=64, help="pages to read scale statistics from (0 for none)")
+    c.add_argument("--limit", type=int, default=20, help="print at most this many problems (0: all)")
     v = sub.add_parser("verify", help="check every page against the documented layout")
     v.add_argument("path")
     v.add_argument("--page", type=int, default=0, help="first page index")
@@ -251,6 +457,8 @@ def main(argv=None):
     if args.self_test:
         return self_test()
     try:
+        if args.cmd == "check-pack":
+            return cmd_check_pack(args)
         if args.cmd == "verify":
             return cmd_verify(args)
         if args.cmd == "rows":

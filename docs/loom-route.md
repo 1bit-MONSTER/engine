@@ -521,6 +521,19 @@ under either release:
 - answers 501 for `/v1/completions`, `/completion`, `/tokenize`, `/slots` and the other llama-server
   routes.
 
+**A control token typed into a message is not refused on this route** (engine#4167). Every other route
+answers 400 when a message's text would tokenise into one — `<|im_end|>` for ChatML, any string the model's
+tokenizer turns into a control token, in any string key or value, at any depth (`docs/serve.md`, "The chat
+route refuses a control token typed into a message", engine#3997). The Loom route does not, because the guard
+lives where the prompt is tokenised and here that is `loom-serve`: serve hands it the message tree and gets a
+reply, so there is no prompt of ours to inspect and no tokenisation of ours to refuse at. The hole is the
+runtime's to close; this engine cannot close it from the outside. What it must not do is inherit it silently:
+this paragraph is the row's statement of the gap, and it goes away when a Loom release exposes the rendered
+prompt or its token ids (or refuses the marker itself), which is what engine#4167 tracks. The structural fix,
+if we ever render-then-tokenise this route ourselves, is to build token ids per field and never re-tokenise
+formatted text with specials on — the answer ExLlamaV3 reached for the same bug in Qwen4's chat format
+(`turboderp-org/exllamav3`, `f7e6a55c`).
+
 ## Gate
 
 A model gets an entry only after a gate row on strixhalo (engine#3158) on **the bytes we ship**: the

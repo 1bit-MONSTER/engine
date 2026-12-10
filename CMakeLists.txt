@@ -788,6 +788,11 @@ set_tests_properties(stage_node PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME grow_data COMMAND sh ${CMAKE_SOURCE_DIR}/tests/grow_data_test.sh)
 set_tests_properties(grow_data PROPERTIES SKIP_RETURN_CODE 77)
 add_python_test(npu_catalogue_filter_self ${CMAKE_SOURCE_DIR}/tools/npu_catalogue_filter.py --self-test)  # engine#3287
+# engine#3863: a family table cannot say which Q4NX *sizes* a payload serves -- a pack loads only when a sealed
+# set is named for its shape, and the failure otherwise is a shape in a load error. The arms are hermetic (packs
+# and a payload written into a temp dir), so they run wherever ctest does, and they compare the two padding grids
+# against tools/npu_plan.py's so the printed shape and the planned one cannot drift.
+add_python_test(q4nx_coverage_self ${CMAKE_SOURCE_DIR}/tools/q4nx_coverage.py --self-test)  # engine#3863
 add_test(NAME pstore_harvest COMMAND sh ${CMAKE_SOURCE_DIR}/tests/pstore_harvest_test.sh)
 # The crash store loads on every boot path (03onboard-efivars loads efi_pstore even when efivarfs was already mounted)
 # and the lockup sysctls panic without rebooting (owner, 4 Dec: "the OS better get logs installed").

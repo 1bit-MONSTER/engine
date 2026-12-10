@@ -1977,11 +1977,15 @@ that look like a supported family and must not be aliased, and none of these was
 
 ## 2026-12-09: `Qwen4DMTPT1DraftModel` — reviewed, not an alias (engine#4074)
 
-The 2026-12-09 census reported exactly one `!! UNCOVERED` class: **`Qwen4DMTPT1DraftModel`**, one model from one
-uploader, `karwin7664/Qwen4-35B-A3B-KO-DMTP-v4` (apache-2.0, 78 downloads, uploaded the same day). It is a
+The 2026-12-09 census reported exactly one `!! UNCOVERED` class: **`Qwen4DMTPT1DraftModel`**, three models from
+one uploader, all uploaded the same day — `karwin7664/Qwen4-35B-A3B-KO-DMTP-v4` (apache-2.0, 78 downloads),
+`karwin7664/Qwen4-35B-A3B-KO-DMTP-v3` (apache-2.0, 75) and `karwin7664/vx-p6-ko-dmtp` (other, **415 downloads**,
+the most-downloaded of the three: the same 84-tensor layout with the same three `mtp_prefix_conditioner` tensors,
+at hidden 2560 instead of 2048, although its `model_type` is `qwen4_dmtp_draft` and its config declares neither
+`has_mtp_prefix_conditioner` nor `dmtp_base`). It is a
 T1-conditioned DMTP drafter — an **MTP-prefix conditioner in front of a DFlash2 tail**. Reviewed read-only from
 `config.json`, the safetensors header (range request), the README and `metrics_dmtp.json`, plus a CPU conversion
-attempt of the one checkpoint; nothing was copied and no other repo's weights were fetched.
+attempt of the v4 checkpoint; nothing was copied and no other repo's weights were fetched.
 
 **What it is.** `model_type: qwen3`, `architectures: ["Qwen4DMTPT1DraftModel"]`, no `auto_map`, bf16. Five layers,
 hidden 2048, intermediate 6144, 16 heads / 2 KV, head_dim 128, `sliding_window` 2048 on all five, `block_size` 8,

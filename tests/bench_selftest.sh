@@ -121,6 +121,13 @@ check "the JSON holds 2 rounds x 2 prompt runs per config" \
 # version hashed the string "--device", so the sha and the build tree's stamp were both unreachable.
 check "the JSON names the binary that was measured" \
     '[ "$(python3 -c "import json; p=json.load(open(\"$scratch/out.json\"))[\"provenance\"]; print(p[\"binary\"] != \"unknown\" and p[\"binary_sha256\"] != \"unknown\")")" = True ]'
+# engine#4109: every round also records what else held a compute queue, so a row carries the state of the
+# box it was taken on. The fake backend needs no GPU, so the honest expectation here is a witness that exists
+# and is well formed — not that the box was quiet.
+check "each round carries a box witness" \
+    '[ "$(python3 -c "import json; r=json.load(open(\"$scratch/out.json\"))[\"results\"][\"b\"][\"witness\"]; print(len(r), sorted(r[0]) == [\"after\", \"before\", \"round\"], sorted(r[0][\"before\"]) == [\"foreign\", \"render_only\", \"sclk_mhz\", \"temp_c\"])")" = "2 True True" ]'
+check "the JSON says whether the box was shared" \
+    '[ "$(python3 -c "import json; print(\",\".join(json.load(open(\"$scratch/out.json\"))[\"box_shared\"]))")" = "a,b" ]'
 check "no serve left running" '! pgrep -f "serve -m $scratch/plain.gguf" >/dev/null'
 
 if [ $fail -ne 0 ]; then cat "$scratch/err"; for f in "$scratch"/logs/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi

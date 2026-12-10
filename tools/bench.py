@@ -259,12 +259,6 @@ def main():
                 for k, v in measure(port, args, prompt).items():
                     results[name][k] += v
             results[name]["witness"].append({"round": rnd + 1, "before": before, "after": box_witness()})
-            shared = [w for side in ("before", "after") for w in results[name]["witness"][-1][side]["foreign"]]
-            if shared or (args.strict_render and results[name]["witness"][-1]["after"]["render_only"]):
-                print(f"round {rnd + 1}: **the box was shared** — another compute holder was on the device:",
-                      file=sys.stderr)
-                for w in {w["pid"]: w for w in shared}.values():
-                    print(f"  pid {w['pid']} on {', '.join(w['devs'])}: {w['cmd'][:90]}", file=sys.stderr)
 
     base = configs[0][0]
     cols = ["prompt"] + list(DECODE_PROMPTS)
@@ -284,7 +278,7 @@ def main():
     for name, _ in configs:
         for w in results[name]["witness"]:
             for side in ("before", "after"):
-                for h in w[side].get("foreign", []):
+                for h in w[side].get("foreign", []) + (w[side].get("render_only", []) if args.strict_render else []):
                     shared.setdefault(name, {}).setdefault(h["pid"], h)
     if shared:
         print("\n**the box was shared while these rows ran** — a foreign compute holder was seen at a "
@@ -300,7 +294,6 @@ def main():
             "box_shared": {n: [w for r in results[n]["witness"]
                                for side in ("before", "after") for w in r[side]["foreign"]]
                            for n, _ in configs},
-            "box_shared": {n: list(h.values()) for n, h in shared.items()},
             "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "provenance": provenance(args.onebit)},
             indent=1))

@@ -107,6 +107,10 @@ tools/amd-rai-sweep/sweep_oga_packs.py --binary build/1bit \
     --run amd/Qwen3-1.7B_rai_1.9.0_npu --rows ~/.cache/oga/rows.tsv
 ```
 
+**`--run` imports on the CPU and says nothing about serving.** Serving a pack needs an unlimited `RLIMIT_MEMLOCK`
+(the runtime maps its device heap `MAP_LOCKED`); from a session without it, every start fails at context open with
+`npu runtime: memory error (code 204)` — a known-good container included. See
+[docs/npu.md](../../docs/npu.md), "Serving a pack directly".
 ### Serve-ability is a geometry question, so it comes before the download
 
 A pack imports into a model-generic container; the forward then opens one kernel set per design, and a box ships
@@ -133,9 +137,10 @@ still enough for a sound verdict: a set needs the exact hidden/heads/kv triple, 
 **q4nx-1 device form** for the Qwen3 packs (`Qwen3-1.7B_rai_1.8.0_npu_4K`, `Qwen3-4B_..._4K`) and says so itself —
 *"serves it as it is, with no kernel set and no `<container>/npu` directory"* — while the non-Qwen3 packs
 (`Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K`, `Llama-3.2-1B-Instruct_rai_1.8.0_npu_4K`) land in the q4nx-2 model-generic
-container, which does need a set at the first forward. So for a Qwen3 pack the geometry column is informational and the
-kernel-set gate does not apply; for the rest of the fleet it is exactly the gate. Which form an import takes is the
-importer's line to say, never this driver's guess.
+container. But the container is not the whole story: serving those same device-form packs, the log still says
+*"on the private route dx: dense Qwen3 on the dx kernels … (`/opt/1bit-package/1bit/npu/kernels/2048x6144x16x8`)"*,
+so a set for the geometry is still what the route selects. `kernel` stays a gate until a device-form pack whose
+shape has **no** set is measured; what a `yes` does mean is that the geometry is one this build can open.
 
 ## Usage
 

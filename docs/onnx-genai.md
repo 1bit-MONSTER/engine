@@ -172,6 +172,27 @@ Q4_1 stores 32 values in 20 bytes (0.625 B/value) against the package's 0.5, and
 Q4_0 for a zero-point-less weight, a K-quant for a 256-block one — are the write's decision to make,
 with the same numbers printed here.
 
+## `serve` picks it up
+
+    $ 1bit serve -m onnxruntime/cpu_and_mobile/cpu-int4-kld-block-128
+    1bit serve: template sha256=... (cpu-int4-kld-block-128)
+      Q4_1 92 weight(s), codes kept (the only rounding is the f16 (d, m) pair)
+      Q8_0 105 weight(s): 7963104 of 11415552 blocks keep every code ...
+    1bit serve: repacking the ORT GenAI package cpu-int4-kld-block-128 once (sha b1c37fe59ef4)
+                -> ~/.cache/1bit/q4nx/genai-packs/b1c37fe.../model.gguf (on the next start it is reused)
+    1bit serve: memory: need 1.44 GiB ... model on cpu (/opt/1bit-llama/llama-server)
+
+A package directory is a GGUF waiting to be made, so `serve` runs `onnx2gguf` itself, **once**: the entry
+lands in the same model cache as everything else, keyed by the package's content hash
+(`~/.cache/1bit/q4nx/genai-packs/<sha>/model.gguf`), a second start prints `is already repacked (sha …)` and
+reuses it, and the cache's own bound and LRU sweep cover it like any other entry. A repack that throws caches
+nothing — the write goes to `<sha>.tmp.<pid>` and is renamed into place — and the directory route that follows
+is the ordinary GGUF one (`--device hrx` or `cpu`; `--device npu` is not a GGUF route), which is why the
+package cannot be served by pointing the NPU loader at it.
+
+The detection is deliberately exclusive of the OGA packs (#3860): a directory carrying compiled
+`dd_metastate_*` programs is `1bit npu-pack`'s, and those are what `serve` must not repack.
+
 ## Status
 
 Both halves are in and covered on any runner: `tests/onnx_genai_test.cpp` (the read: names, plan types

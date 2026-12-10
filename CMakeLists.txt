@@ -3301,7 +3301,7 @@ add_test(NAME oga_pack_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/oga_pack_serve_te
 # weight it cannot express. Host-only like npu-pack: it maps a graph and reads a JSON, no kernel.
 # It shares both readers instead of growing its own -- the graph from npu/onnx_graph.h, the GGUF names
 # from app/hf2gguf.cpp -- so the sources are the two files and nothing else.
-target_sources(onebit PRIVATE onnx/genai.cpp onnx/repack.cpp)
+target_sources(onebit PRIVATE onnx/genai.cpp onnx/repack.cpp app/genai_pack.cpp)
 target_include_directories(onebit PRIVATE ${CMAKE_SOURCE_DIR}/onnx ${CMAKE_SOURCE_DIR}/app
                                           ${CMAKE_BINARY_DIR}/generated)
 add_executable(onnx_genai_test tests/onnx_genai_test.cpp onnx/genai.cpp onnx/repack.cpp app/hf2gguf.cpp)
@@ -3327,6 +3327,14 @@ target_link_libraries(onnx_repack_test PRIVATE onebit_npu onebit_laya nlohmann_j
 target_compile_definitions(onnx_repack_test PRIVATE ONEBIT_NPU_HOST)
 add_dependencies(onebit onnx_repack_test)
 add_test(NAME onnx_repack COMMAND onnx_repack_test)
+# engine#3859's last step: `serve -m <package>` repacks once into the model cache and reuses it. The repacker
+# is injected, so this needs no package, no device and no runtime -- it holds the detection (and that an OGA
+# pack is NOT one), the cache key, the reuse, and that a refused package caches nothing.
+add_executable(genai_pack_test tests/genai_pack_test.cpp app/genai_pack.cpp)
+target_include_directories(genai_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(genai_pack_test PRIVATE onebit_npu onebit_q4nx_cache nlohmann_json::nlohmann_json)
+add_dependencies(onebit genai_pack_test)
+add_test(NAME genai_pack COMMAND genai_pack_test)
 endif()  # ONEBIT_NPU_HOST
 
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither

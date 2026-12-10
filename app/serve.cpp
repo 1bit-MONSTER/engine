@@ -86,6 +86,7 @@
 #include "gguf_meta.h"
 #include "fa_default.h"   // the -fa serve adds when the user gave none (engine#3709)
 #include "q4nx_cache.h"
+#include "repack.h"  // onnx::repack: what serve runs once per GenAI package (engine#3859)
 #include "hrx_archs.h"
 #include "hrx_cwsr.h"
 #include "hrx_runtime.h"
@@ -119,6 +120,7 @@
 #endif
 
 #ifdef ONEBIT_NPU_HOST
+#include "genai_pack.h"  // engine#3859: an ORT GenAI package directory repacks itself on `serve -m`
 #include "oga_pack.h"  // engine#3860: a Ryzen AI OGA pack directory imports itself on `serve -m`
 #endif
 
@@ -5693,6 +5695,29 @@ int run_serve(int argc, char** argv) {
 #endif
         return embed_serve::serve_only(o.model, o.host, o.port, dev, o.alias);
     }
+#ifdef ONEBIT_NPU_HOST
+    // engine#3859: an ORT GenAI package (`genai_config.json` + the decoder graph it names) is a GGUF waiting
+    // to be made. `1bit onnx2gguf` is that step by hand; serve runs it once, into the model cache under the
+    // package's content hash, and hands the result to the GGUF route -- which is the only route it belongs
+    // on (hrx or cpu), and where the directory itself could never go. Set before the directory is classified.
+    if (genai::is_package(o.model)) {
+        const std::string package_name = fs::path(o.model).filename().string();
+        const genai::Cached cached = genai::repack_once(o.model, q4nx_cache_root(), [](const std::string& dir,
+                                                                                    const std::string& out) {
+            const onnx::repack::Report r = onnx::repack::repack(dir, out);
+            std::fprintf(stderr, "  %llu tensors, %llu Q4_1 + %llu Q8_0, %.1f MB\n",
+                         static_cast<unsigned long long>(r.tensors),
+                         static_cast<unsigned long long>(r.q4_weights + r.f16_weights),
+                         static_cast<unsigned long long>(r.q8_weights),
+                         static_cast<double>(r.bytes) / (1024.0 * 1024.0));
+        });
+        std::fprintf(stderr, "%s\n",
+                     (cached.repacked ? genai::repacked_line(package_name, cached)
+                                      : genai::reused_line(package_name, cached))
+                         .c_str());
+        o.model = cached.gguf;
+    }
+#endif
     if (fs::is_directory(o.model)) {
         if (!o.mmproj.empty()) throw std::runtime_error("--mmproj works on the llama.cpp devices (hrx, cpu)");
         if (o.device != "auto" && o.device != "npu")

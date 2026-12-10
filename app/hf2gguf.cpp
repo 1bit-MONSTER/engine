@@ -173,10 +173,12 @@ uint32_t element_size(const std::string& dtype) {
     if (dtype == "F16" || dtype == "BF16") return 2;
     // engine#3858: an FP8 checkpoint element is one byte. It is decoded (exactly) on the way
     // out, so everything downstream still sees f32.
-    // engine#3858 slice 5: both OCP FP8 storage types Quark emits are one byte and decode exactly.
+    // engine#3858 slices 5 and 6: both OCP FP8 storage types Quark emits, and its int8 weight-only one,
+    // are a single byte per value and decode exactly.
     if (dtype == "F8_E4M3" || dtype == "F8_E5M2") return 1;
+    if (dtype == "I8") return 1;
     throw std::runtime_error("checkpoint dtype " + dtype +
-                             " is not supported (F32, F16, BF16, F8_E4M3 and F8_E5M2 are)");
+                             " is not supported (F32, F16, BF16, F8_E4M3, F8_E5M2 and I8 are)");
 }
 
 // Bytes one tensor of `type` occupies: quantised types carry a block, not a uniform element.
@@ -1083,6 +1085,8 @@ Result convert(const Options& opts) {
     std::map<std::string, QuantRef> quant_of;
     // engine#3858 slice 4: MXFP4 weight name -> its E8M0 scale tensor.
     std::map<std::string, const laya::Tensor*> mxfp4_of;
+    // engine#3858 slice 6: an I8 weight's scalar zero point, keyed by the checkpoint's weight name.
+    std::map<std::string, const laya::Tensor*> zp_of;
     std::string quant_method;
     // engine#3858 slice 4 review: an MXFP4 weight is detected by SHAPE -- a U8 weight beside a U8 scale of
     // [out, in/32] -- and a packed int4 with the same block width has exactly that shape, so the shape alone
@@ -1197,6 +1201,18 @@ Result convert(const Options& opts) {
             continue;
         }
         if (ends_with(n, "_zero_point")) {
+            // engine#3858 slice 6: Quark's int8 export carries a SCALAR `weight_zero_point` beside an I8
+            // weight (x = (q - zp) * s, zp one byte). That is not the packed int4 zero point, so it is
+            // collected here; a zero point with any other shape stays refused, as before.
+            const std::string base = n.substr(0, n.size() - std::strlen("_zero_point"));
+            const auto bit = tensors.find(base);
+            uint64_t zn = 1;
+            for (int64_t d : ref.t->shape) zn *= static_cast<uint64_t>(d);
+            if (bit != tensors.end() && bit->second.t->dtype == "I8" && zn == 1) {
+                zp_of[base] = ref.t;
+                consumed.insert(n);
+                continue;
+            }
             throw std::runtime_error("checkpoint tensor " + n +
                                      " is a compressed-tensors W4A16 zero point; this build decodes AWQ/GPTQ"
                                      " int4 only (engine#3858 slice 2, W4A16 is slice 3)");
@@ -1250,6 +1266,7 @@ Result convert(const Options& opts) {
         const laya::Tensor* scale = nullptr;  // null when the weight carries no scale
         uint64_t scale_n = 0;                 // 1 per tensor, or one per row
         const QuantRef* qr = nullptr;         // set for a packed-int4 weight (engine#3858 slice 2)
+        float zp = 0.0f;                      // I8's scalar zero point, applied inside decode (slice 6)
         std::vector<char> owned;  // stacked expert bytes; when empty, `t` is the source
         bool transpose = false;   // gpt2's Conv1D: re-lay [in, out] as [out, in] (dims swapped at plan time)
     };
@@ -1365,11 +1382,17 @@ Result convert(const Options& opts) {
             scale_n = sn;
         }
 
+        if (ref.dtype == "I8" && scale == nullptr)
+            throw std::runtime_error(name_ + ": an int8 weight needs its weight_scale beside it; without one "
+                                     "the decode would be the raw integer, which is not the stored weight "
+                                     "(engine#3858 slice 6)");
+
         std::string out_dtype = dtype;
         if (quant == "q8_0" && narrowable) {
             out_dtype = "Q8_0";
         } else if (dtype == "same") {
-            out_dtype = (ref.dtype == "F8_E4M3" || ref.dtype == "F8_E5M2") ? "BF16" : ref.dtype;
+            out_dtype = (ref.dtype == "F8_E4M3" || ref.dtype == "F8_E5M2" || ref.dtype == "I8")
+                            ? "BF16" : ref.dtype;
         } else if (!narrowable || out_name.find("position_embd") != std::string::npos) {
             // llama.cpp keeps the position embedding in F32 at every --outtype (conversion/base.py: a POS_EMBD
             // tensor is not narrowed), so a file that narrowed it would score differently for no gain.
@@ -1384,6 +1407,24 @@ Result convert(const Options& opts) {
             throw std::runtime_error("Q8_0 blocks are 32 wide and " + name_ + " has " +
                                      std::to_string(in_features) + " input features; refusing rather than padding the weight");
         planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n, nullptr});
+        if (ref.dtype == "I8") {
+            // engine#3858 slice 6: one scalar zero point per tensor, so it is converted once here and
+            // subtracted inside decode. Quark always writes it for int8, but a missing one means 0.
+            const auto zit = zp_of.find(name_);
+            if (zit != zp_of.end()) {
+                const laya::Tensor* z = zit->second;
+                if (z->dtype == "I8") {
+                    planned.back().zp = static_cast<float>(static_cast<int8_t>(z->data[0]));
+                } else if (z->dtype == "F32") {
+                    float v; std::memcpy(&v, z->data, 4); planned.back().zp = v;
+                } else if (z->dtype == "I32") {
+                    int32_t v; std::memcpy(&v, z->data, 4); planned.back().zp = static_cast<float>(v);
+                } else {
+                    throw std::runtime_error(name_ + ": weight_zero_point has dtype " + z->dtype +
+                                             ", and an int8 zero point is I8 or I32");
+                }
+            }
+        }
         planned.back().transpose = conv1d;
     }
     if (quant == "mxfp4" && mxfp4_of.empty())
@@ -1760,6 +1801,8 @@ Result convert(const Options& opts) {
                 return bf16_to_f32(h);
             }
             if (p.in_dtype == "F8_E5M2") return fp8_e5m2_to_f32(static_cast<uint8_t>(s[k]));
+            if (p.in_dtype == "I8")
+                return static_cast<float>(static_cast<int8_t>(s[k])) - p.zp;
             return fp8_e4m3_to_f32(static_cast<uint8_t>(s[k]));
         };
         auto scale_of_row = [&](uint64_t r) -> float {

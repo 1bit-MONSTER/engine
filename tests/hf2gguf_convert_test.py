@@ -502,6 +502,85 @@ def _ct_pack_weights(out_n, in_n):
     return b"".join(struct.pack("<i", w - (1 << 32) if w >= (1 << 31) else w) for w in words)
 
 
+I8H, I8HEADS, I8KV, I8HD, I8FFN, I8V = 128, 2, 1, 64, 128, 32
+
+# engine#3858 slice 6: Quark's int8 weight-only export. Measured on
+# fxmarty/llama-tiny-w-int8-per-tensor: `weight` I8 [out, in] (one signed byte per value, NOT packed),
+# `weight_scale` F16 with an EMPTY shape (a scalar, per_tensor), and `weight_zero_point` I8 scalar.
+def i8_codes(i, j):
+    return (i * 7 + j * 11) % 251 - 125
+
+
+def i8_checkpoint(dirpath, per_channel=False, zp=None, drop_scale=False, zp_shape=None):
+    """A qwen3 shape whose 2-D weights are I8 with a scalar or per-row F16 scale."""
+    tensors = []
+
+    def add(name, shape, dtype, data):
+        tensors.append((name, shape, dtype, data))
+
+    def add_f16(name, shape, fn):
+        n = 1
+        for d in shape:
+            n *= d
+        add(name, shape, "F16", b"".join(f16(fn(i)) for i in range(n)))
+
+    def add_i8(name, rows, cols):
+        add(name, [rows, cols], "I8",
+            bytes((i8_codes(r, c)) & 0xFF for r in range(rows) for c in range(cols)))
+        if not drop_scale:
+            if per_channel:
+                add(name + "_scale", [rows], "F16", b"".join(f16(0.0025 * (1 + r % 7)) for r in range(rows)))
+            else:
+                add(name + "_scale", [], "F16", f16(0.0075))       # a 0-dim scalar, as Quark writes it
+        if zp is not None:
+            add(name + "_zero_point", zp_shape if zp_shape is not None else [], "I8",
+                bytes([zp & 0xFF]))
+
+    add_f16("model.embed_tokens.weight", [I8V, I8H], lambda i: 0.5)
+    for b in range(1):
+        pre = f"model.layers.{b}."
+        add_f16(pre + "input_layernorm.weight", [I8H], lambda i: 0.25)
+        add_f16(pre + "post_attention_layernorm.weight", [I8H], lambda i: 0.5)
+        for nm, rows, cols in (("self_attn.q_proj", I8HEADS * I8HD, I8H),
+                               ("self_attn.k_proj", I8KV * I8HD, I8H),
+                               ("self_attn.v_proj", I8KV * I8HD, I8H),
+                               ("self_attn.o_proj", I8H, I8HEADS * I8HD),
+                               ("mlp.gate_proj", I8H, I8FFN),
+                               ("mlp.up_proj", I8H, I8FFN),
+                               ("mlp.down_proj", I8FFN, I8H)):
+            add_i8(pre + nm + ".weight", rows, cols)
+        add_f16(pre + "self_attn.q_norm.weight", [I8HD], lambda i: 1.0)
+        add_f16(pre + "self_attn.k_norm.weight", [I8HD], lambda i: 1.0)
+    add_f16("model.norm.weight", [I8H], lambda i: 0.75)
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(8)}
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": 0, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                   "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": I8H,
+                   "num_attention_heads": I8HEADS, "num_key_value_heads": I8KV, "head_dim": I8HD,
+                   "intermediate_size": I8FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                   "max_position_embeddings": 64, "vocab_size": I8V,
+                   "quantization_config": {"quant_method": "quark",
+                                           "global_quant_config": {"weight": {
+                                               "dtype": "int8",
+                                               "qscheme": "per_channel" if per_channel else "per_tensor"}}}}, f)
+
+
+def i8_reference(rows, cols, per_channel=False, zp=0):
+    vals = []
+    for r in range(rows):
+        s = struct.unpack("<e", f16(0.0025 * (1 + r % 7)))[0] if per_channel else struct.unpack("<e", f16(0.0075))[0]
+        for c in range(cols):
+            vals.append((i8_codes(r, c) - zp) * s)
+    return vals
+
+
 def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quantized",
                        symmetric=True, actorder=None, zero_point=False, bad_shape=False):
     """A qwen3 shape whose 2-D weights are compressed-tensors pack-quantized int4."""
@@ -1345,6 +1424,80 @@ def main():
             err = max(abs(g - w) for g, w in finite)
             check(err <= bound, "F8_E5M2 -> Q8_0 is within the f16 scale/127 bound",
                   f"max err {err:.6g} > bound {bound:.6g}")
+
+        # engine#3858 slice 6: Quark int8 weight-only. The layout is measured, not guessed: an I8 weight,
+        # a 0-dim F16 `weight_scale` (per_tensor) or one per row (per_channel), and a scalar I8
+        # `weight_zero_point`. x = (q - zp) * s, so the f32 arm is exact and says so.
+        for label, kw in (("per_tensor", dict()),
+                          ("per_channel", dict(per_channel=True)),
+                          ("per_tensor with a zero point", dict(zp=3))):
+            q8 = os.path.join(tmp, "int8-" + label.split()[0].replace("_", "-") + ("-zp" if "zero" in label else ""))
+            os.makedirs(q8)
+            i8_checkpoint(q8, **kw)
+            q8out = os.path.join(tmp, os.path.basename(q8) + ".gguf")
+            res = run(binary, [q8, "--out", q8out, "--dtype", "f32"])
+            check(res.returncode == 0, f"a quark int8 checkpoint ({label}) converts to f32 (rc 0)",
+                  res.stderr.strip())
+            if res.returncode != 0:
+                continue
+            _q8f, q8t = read(q8out)
+            zp = kw.get("zp", 0)
+            for gname, rows, cols in (("blk.0.attn_q.weight", I8HEADS * I8HD, I8H),
+                                      ("blk.0.ffn_down.weight", I8FFN, I8H)):
+                raw = bytes(memoryview(q8t[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(rows * cols)]
+                want = i8_reference(rows, cols, per_channel=kw.get("per_channel", False), zp=zp)
+                check(got == want, f"quark int8 ({label}): {gname} is exactly (q - zp) * s",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        # `--dtype same` on I8 has no I8 to keep, so it widens to BF16 (the FP8 rule), inside bf16's 2^-9.
+        i8b = os.path.join(tmp, "int8-same.gguf")
+        res = run(binary, [q8, "--out", i8b])
+        check(res.returncode == 0, "quark int8 with no --dtype converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _bf, bt = read(i8b)
+            same(bt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.BF16,
+                 "quark int8 widens to BF16")
+            raw = bytes(memoryview(bt["blk.0.attn_q.weight"].data))
+            rows, cols = I8HEADS * I8HD, I8H
+            got = [bf16_value(raw, k) for k in range(rows * cols)]
+            want = i8_reference(rows, cols, zp=3)
+            # BF16 keeps 7 explicit mantissa bits, so one rounding step is 2^-8 relative (half an ulp of
+            # the binade) -- 2^-9 was the E4M3 row's figure and is one step too tight here.
+            bound = max(abs(w) for w in want) * 2 ** -8 + 1e-9
+            err = max(abs(a - b) for a, b in zip(got, want))
+            check(err <= bound, "quark int8 -> BF16 is inside the bf16 half-ulp bound",
+                  f"max err {err:.6g} > {bound:.6g}")
+
+        # --quant q8_0 re-quantises int8 (the codes cannot be kept: Q8_0 has no zero point and a scalar
+        # scale is not a per-32-block one), so it is checked inside its own bound rather than exactly.
+        i8q = os.path.join(tmp, "int8-q8.gguf")
+        res = run(binary, [q8, "--out", i8q, "--quant", "q8_0"])
+        check(res.returncode == 0, "a quark int8 checkpoint converts with --quant q8_0 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _qf, qt = read(i8q)
+            same(qt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.Q8_0,
+                 "quark int8 with --quant q8_0 is stored as Q8_0")
+            raw = bytes(memoryview(qt["blk.0.attn_q.weight"].data))
+            got = dequantise_q8_0(raw, rows * cols)
+            want = i8_reference(rows, cols, zp=3)
+            bound = max(abs(w) for w in want) * 2 ** -7 + 1e-9
+            err = max(abs(a - b) for a, b in zip(got, want))
+            check(err <= bound, "quark int8 -> Q8_0 stays inside the amax/127 + f16 bound",
+                  f"max err {err:.6g} > {bound:.6g}")
+
+        # refusals by name: no scale (the raw integers are not the weight), and a zero point that is not
+        # the scalar int8 one (that is the packed W4A16 case, still refused).
+        for label, kw, expect in (
+                ("an int8 weight with no weight_scale", dict(drop_scale=True), "needs its weight_scale"),
+                ("a 2-element zero point", dict(zp=1, zp_shape=[2]), "W4A16 zero point")):
+            bd = os.path.join(tmp, "int8-bad-" + str(len(label)))
+            os.makedirs(bd)
+            i8_checkpoint(bd, **kw)
+            res = run(binary, [bd, "--out", os.path.join(tmp, "int8-bad.gguf"), "--dtype", "f32"])
+            check(res.returncode == 1 and expect in (res.stdout + res.stderr),
+                  f"quark int8: {label} is refused, naming the reason",
+                  (res.stdout + res.stderr).strip()[-200:])
 
         # engine#3858 slice 2: a packed int4 checkpoint (AWQ, then GPTQ) kept as Q4_1, and the same
         # checkpoint dequantised to f32 -- the second is what proves the packing AXIS, because a

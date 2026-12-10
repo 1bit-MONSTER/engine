@@ -1693,6 +1693,25 @@ missing kernel set — happen before the device is opened, so neither reads a Te
 on a build without the NPU lane the pack is still imported and the container still reused, and the
 build's own "no NPU lane" message is what follows.
 
+**The one failure that looks like the pack: `memory error (code 204)`.** When the NPU context will not open on *any*
+model — a container that served yesterday included — the pack is not the problem, and the driver log is quiet because
+the failure never reaches it. The private runtime maps its device heap `MAP_LOCKED`, so it needs an **unlimited
+`RLIMIT_MEMLOCK`** (`/etc/security/limits.d/90-1bit-npu-memlock.conf`: `@render - memlock unlimited`, read by
+`pam_limits`, i.e. by a login or a `sudo` session). An agent shell, a tmux kept from before the rule, or any session
+that did not go through PAM carries the kernel default (8 MiB) and, without `CAP_IPC_LOCK`, cannot raise it — `ulimit -l unlimited` then fails silently and every
+start ends with:
+
+```
+1bit unified: opening the private route's NPU context failed 7 attempt(s) in 2453 ms,
+  last reason: npu runtime: memory error (code 204): Resource temporarily unavailable
+1bit serve: npu runtime: memory error (code 204): Resource temporarily unavailable
+```
+
+Measured on strixhalo (engine#3860): the same 3 GB container and the same binary open the context and answer
+three greedy prompts from `sudo -n -u <agent user> bash -c 'ulimit -l'` → `unlimited`, and fail with code 204 from
+the plain shell whose soft *and hard* limit is `8192`. Check `ulimit -Hl` before blaming the pack: a hard limit
+of 8 MiB cannot be raised by the user, so the fix is a session that gets the rule, not a flag on `serve`.
+
 
 ### Linking the kernel set the container will be served with
 

@@ -97,10 +97,50 @@ Two traps, both measured:
 # what every pack of a fleet is, from file lists only (no weights downloaded)
 tools/amd-rai-sweep/sweep_oga_packs.py --pattern 'amd/*_rai_1.9.0_npu' --rows ~/.cache/oga/rows.tsv
 
+# the same, ordered by whether this box can serve the pack at all: servable shapes first, the rest marked
+# `no kernel set on this box` -- one `config.json` per pack (1 KiB), no weights (engine#3860)
+tools/amd-rai-sweep/sweep_oga_packs.py --pattern 'amd/*_rai_1.9.0_npu' \
+    --kernels /opt/1bit-package/1bit/npu/kernels --rows ~/.cache/oga/rows.tsv
+
 # one pack, for real: info + an import into a scratch dir from the whole pack (~/.cache/oga-packs, then deleted)
 tools/amd-rai-sweep/sweep_oga_packs.py --binary build/1bit \
     --run amd/Qwen3-1.7B_rai_1.9.0_npu --rows ~/.cache/oga/rows.tsv
 ```
+
+**`--run` imports on the CPU and says nothing about serving.** Serving a pack needs an unlimited `RLIMIT_MEMLOCK`
+(the runtime maps its device heap `MAP_LOCKED`); from a session without it, every start fails at context open with
+`npu runtime: memory error (code 204)` — a known-good container included. See
+[docs/npu.md](../../docs/npu.md), "Serving a pack directly".
+### Serve-ability is a geometry question, so it comes before the download
+
+A pack imports into a model-generic container; the forward then opens one kernel set per design, and a box ships
+only the shapes it was built for. Ordered by size, the 1.9 sweep of engine#3860 walked the six **smallest** packs
+first and every one of them was a shape the build had no set for — 19 of its 22 refusals were exactly that, each
+one paid for with a multi-GiB download whose importer had already succeeded.
+
+`--kernels <dir>` reads the kernel-set directory names (`<hidden>x<intermediate>x<heads>x<kv_heads>`, a `-<variant>`
+suffix is the same geometry) and each pack's `config.json` — or its `genai_config.json` when `config.json` is the
+2-byte `{}` a 1.7.1 pack ships — alone, fills the `shape` and `kernel` columns, and puts the packs whose geometry has
+a set first — `yes`, then `unknown` (a config it could not read, or one that names a set but not the MLP width), then
+`no`. The whole 154-pack 1.9 + 1.8 + 1.7.1 set costs one metadata request and one or two ~1 KiB files per pack:
+measured at 13 s for the 42-pack 1.9 fleet, against ~2-5 GiB per pack for the same answer the slow way.
+
+When `genai_config.json` is all a pack has, three of the four numbers are there and `intermediate_size` is not. That is
+still enough for a sound verdict: a set needs the exact hidden/heads/kv triple, so three numbers that name no set are a
+`no` (this is every one of the 62 1.7.1 packs), and three that do name one are an honest `unknown`.
+
+**It filters, it does not promise.** A `kernel=yes` row still has to be imported before anything is claimed: the
+1.9 `Qwen3-VL-4B-Instruct` pack has a text-tower geometry this box has a set for and no `dd_metastate_*` at all
+(an ONNX VLM bundle, not a pack by the importer's definition), so the row carries `token_fconst=no` beside `yes`.
+
+**And `kernel=no` is not a verdict either, for one genre.** Measured on the 1.8 packs: the importer writes a
+**q4nx-1 device form** for the Qwen3 packs (`Qwen3-1.7B_rai_1.8.0_npu_4K`, `Qwen3-4B_..._4K`) and says so itself —
+*"serves it as it is, with no kernel set and no `<container>/npu` directory"* — while the non-Qwen3 packs
+(`Qwen2.5-0.5B-Instruct_rai_1.8.0_npu_4K`, `Llama-3.2-1B-Instruct_rai_1.8.0_npu_4K`) land in the q4nx-2 model-generic
+container. But the container is not the whole story: serving those same device-form packs, the log still says
+*"on the private route dx: dense Qwen3 on the dx kernels … (`/opt/1bit-package/1bit/npu/kernels/2048x6144x16x8`)"*,
+so a set for the geometry is still what the route selects. `kernel` stays a gate until a device-form pack whose
+shape has **no** set is measured; what a `yes` does mean is that the geometry is one this build can open.
 
 ## Usage
 

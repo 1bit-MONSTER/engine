@@ -1,6 +1,6 @@
 {
   "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
-  "reviewed": "2026-12-01",
+  "reviewed": "2026-12-10",
   "upstream_snapshot": "94be107ac2f2069d8751950487fa7c117242111f",
   "classes": {
     "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
@@ -69,6 +69,10 @@
     "opt": {
       "class": "fork-only",
       "why": "legacy decoder our fork kept; upstream dropped it"
+    },
+    "ouro": {
+      "class": "fork-only",
+      "why": "ByteDance Ouro looped LM, backported into our line (fork #604) from ggml-org/llama.cpp#29823, which is still open upstream -- master as sampled on 2026-12-09 (1352b6e50f) has no ouro in LLM_ARCH_NAMES. So our line accepts a text architecture upstream does not list yet, which is the fork-only direction; drop this entry when #29823 merges, the next --refresh-upstream will then list it and the drift disappears without a review."
     },
     "zamba": {
       "class": "fork-only",

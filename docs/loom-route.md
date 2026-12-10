@@ -596,8 +596,8 @@ tables go on the model's issue, and the entry's `gate` links them.
 ## The NPU route (xdna)
 
 The route table above is the GPU route. The same `loom-serve` runs a model on the NPU when a machine-local
-`devices.json` names the GPU and xdna in one group. This is an operator route, not part of `1bit serve`'s
-router yet; the first measured model is **Qwen3-Embedding-0.6B** on the Loom SDK 0.3.0 model library
+`devices.json` names the GPU and xdna in one group, or when `1bit serve` is given the card through the opt-in
+below. The first measured model is **Qwen3-Embedding-0.6B** on the Loom SDK 0.3.0 model library
 (`loom-serve 0.3.0`, commit `e2c41a72`).
 
 `devices.json` keeps the two devices and their pools separate. The GPU pool is declared so the same server can
@@ -668,8 +668,32 @@ run on the same box and SDK also reproduced the three exact native digests, repl
 concurrent requests, returned a 64-dimension prefix, rejected six invalid requests by name, and joined the
 server with rc 0. The card's acceptance floors are cosine >= 0.995 and unit-norm/prefix error <= 2e-6.
 
-The GPU pool is idle in this row; the embedding route itself uses only the NPU. The next step for this route is
-the router: `1bit serve` chooses the NPU deployment per model, and the census reports coverage per route.
+The GPU pool is idle in this row; the embedding route itself uses only the NPU.
+
+### Serving it from `1bit serve`
+
+`1bit serve` serves the same card as an opt-in, disabled by default. With `ONEBIT_LOOM_EMBED=1` and a card
+directory, `--embedding -m <card>` is the card's own embedding service on `xdna` (the path is a Loom card, not
+an NPU model directory); without the variable the path takes the existing embedding route. In a build without
+the NPU lane, use `--device auto`; a build with the lane also accepts `--device npu`. `ONEBIT_LOOM_SERVE` names
+`loom-serve` when it is not the package's `loom/loom-serve`.
+
+```sh
+loom-fetch --model=Qwen/Qwen3-Embedding-0.6B --preset=embedding --output=./qwen3-embedding
+ONEBIT_LOOM_EMBED=1 ONEBIT_LOOM_SERVE=/path/to/loom-serve   1bit serve --device auto --embedding -m ./qwen3-embedding --port 8080
+curl --fail --silent --show-error http://127.0.0.1:8080/v1/embeddings   -H 'Content-Type: application/json'   -d '{"model":"qwen3-embedding","input":["The library is open on Saturday."],"dimensions":1024}'
+```
+
+Measured on strixhalo, 2026-12-10, one `box-hold npu` ticket, with a CPU-only `1bit` build (`ONEBIT_HRX=OFF`)
+and the card above:
+
+- `/v1/models` reported `device: npu embedding`, `id: qwen3-embedding`.
+- The three publisher texts (1024 dimensions) gave the same cosines as the operator row:
+  0.999280673 / 0.999263627 / 0.998272268, norms 1.000000039 / 1.000000045 / 1.000000002.
+- Cold first request 2.647 s; then **5 warm runs, 115 prompt tokens in 0.483 s = 238.06 tok/s**
+  (23 tokens per three-input request).
+
+The GPU pool is idle in both rows; the embedding route uses only the NPU.
 
 ## Route selection today
 
@@ -683,9 +707,9 @@ The other measured routes are not `1bit serve` choices yet:
 - **HRX HIP drop-in** — a ROCm-built llama.cpp with `libamdhip64` supplied by HRX's shim. It was numerically
   identical to ROCm and slower than the fork on prefill (engine#3888 step 3), and the release carries the fork
   on libamdf, not AMD's ROCm bundle. It remains a measured fallback, not a shipped route.
-- **Loom on xdna** — the operator `devices.json` route above. It is a second `loom-serve` deployment, not a
-  `loom-routes.json` entry: the NPU card consumes the original HF safetensors, while the router matches a
-  `.gguf` checkpoint. Giving the router an NPU embedding input is a separate change.
+- **Loom on xdna** — the opt-in `1bit serve --embedding -m <Loom card>` route above (`ONEBIT_LOOM_EMBED=1`),
+  and the operator `devices.json` deployment. It is not a `loom-routes.json` entry: the NPU card consumes the
+  original HF safetensors, while that table matches a `.gguf` checkpoint. Disabled by default.
 - **Vulkan via HRX** — built and routed, blocked at a SPIR-V lowering for the Q4_K matvec (`TARGET/058`).
   Parked last (engine#3888 step 4).
 
@@ -693,7 +717,5 @@ The census reports coverage per backend, `registry/census.json` `per_backend.hrx
 card coverage is `tools/ci/loom_coverage_check.py`. The machine-readable form of this table is
 `config/routes.json`; `tools/census.py --report` copies each entry's device and state into
 `registry/census.json` `routes`, so the census PR lists the routes beside the backend coverage. The NPU Loom
-route has one measured model and no census count until the router has a model input for it. The open choice is
-between a new `--embed`-style Loom card input and a GGUF embedding card; `config/routes.json` `router.proposal`
-records the current recommendation: reuse `--embed` with a card path, because the NPU card consumes HF safetensors
-while the route table matches a `.gguf`.
+route has one measured model and is counted as `opt-in` (no model census count: it is a card, not a `.gguf`).
+`config/routes.json` `router.opt_in` records the switch: `ONEBIT_LOOM_EMBED=1` with `--embedding -m <Loom card>`.

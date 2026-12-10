@@ -6,7 +6,7 @@
    "checked": "the architecture has a PASSING serve_e2e at the pin -- not that this model was run. It is the same per-architecture property, which is why the npu figure is essentially one architecture's model population rather than a count of models anyone exercised",
    "declined": "a human reviewed the class and deliberately did not map it (registry/significant.json, `watch: \"report\"`). Counted separately and excluded from top_unmapped: it is a recorded decision, not work remaining. The denominator is unchanged -- declined models are still `with_architecture`",
    "with_architecture": "models whose HF card names an architecture this census can look up; models with no architecture are excluded from every percentage above",
-   "routes": "the whole-box route registry (config/routes.json, engine#3888 step 5): one entry per route with its device and state. `state` is default/routed/shipped/operator/measured/blocked, not a model count; the model counts above stay per backend"
+   "routes": "the whole-box route registry (config/routes.json, engine#3888 step 5): one entry per route with its device and state. `state` is default/routed/shipped/operator/opt-in/measured/blocked, not a model count; the model counts above stay per backend"
   },
   "declined_models": 592,
   "declined_architectures": 37,
@@ -50,7 +50,7 @@
    },
    "loom-xdna": {
     "device": "npu",
-    "state": "operator"
+    "state": "opt-in"
    },
    "vulkan-hrx": {
     "device": "gpu",
@@ -59,8 +59,8 @@
   },
   "router": {
    "shipped": "1bit serve: a usable Loom GPU entry takes loom-serve; otherwise the llama.cpp fork on HRX.",
-   "not_yet": "The HIP, Loom-on-xdna and Vulkan rows above are measurements or operator routes. An NPU embedding input for 1bit serve is the open design choice.",
-   "proposal": "Reuse --embed with a Loom card path: when the path is a directory holding model.json with an embedding service, launch loom-serve on xdna with the card's embedding preset; otherwise keep the llama.cpp embedding server. No new flag and no loom-routes entry, because the card consumes HF safetensors while the table matches a .gguf."
+   "opt_in": "ONEBIT_LOOM_EMBED=1 with --embedding -m <Loom card directory> serves the card on xdna through loom-serve; disabled by default.",
+   "not_yet": "The HIP row is a measured fallback and the Vulkan row is blocked at TARGET/058; neither is a 1bit serve choice."
   },
   "top_unmapped": [
    {

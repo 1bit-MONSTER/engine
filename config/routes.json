@@ -32,9 +32,9 @@
   {
    "id": "loom-xdna",
    "device": "npu",
-   "state": "operator",
-   "selection": "loom-serve --devices=devices.json with a deployment on the npu device and its pool.",
-   "evidence": "engine#3888 step-2 comment; docs/loom-route.md: Qwen3-Embedding-0.6B, cosines 0.999280673/0.999263627/0.998272268, 0.62 s for three inputs"
+   "state": "opt-in",
+   "selection": "1bit serve --device auto|npu --embedding -m <Loom card> with ONEBIT_LOOM_EMBED=1; or the operator loom-serve --devices=devices.json deployment.",
+   "evidence": "engine#3888 step-2 operator row (cosines 0.999280673/0.999263627/0.998272268); step-5 1bit serve row: same cosines, 238.06 tok/s warm (115 tokens / 0.483 s)"
   },
   {
    "id": "vulkan-hrx",
@@ -46,7 +46,7 @@
  ],
  "router": {
   "shipped": "1bit serve: a usable Loom GPU entry takes loom-serve; otherwise the llama.cpp fork on HRX.",
-  "not_yet": "The HIP, Loom-on-xdna and Vulkan rows above are measurements or operator routes. An NPU embedding input for 1bit serve is the open design choice.",
-  "proposal": "Reuse --embed with a Loom card path: when the path is a directory holding model.json with an embedding service, launch loom-serve on xdna with the card's embedding preset; otherwise keep the llama.cpp embedding server. No new flag and no loom-routes entry, because the card consumes HF safetensors while the table matches a .gguf."
+  "opt_in": "ONEBIT_LOOM_EMBED=1 with --embedding -m <Loom card directory> serves the card on xdna through loom-serve; disabled by default.",
+  "not_yet": "The HIP row is a measured fallback and the Vulkan row is blocked at TARGET/058; neither is a 1bit serve choice."
  }
 }

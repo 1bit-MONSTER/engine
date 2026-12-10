@@ -142,7 +142,7 @@ def coverage(raw):
         # fails below rather than silently disappearing from the report.
         registry = None
     if registry is not None:
-        states = {"default", "routed", "shipped", "operator", "measured", "blocked"}
+        states = {"default", "routed", "shipped", "operator", "opt-in", "measured", "blocked"}
         for r in registry["routes"]:
             if r.get("device") not in {"gpu", "npu"}:
                 raise ValueError(f"config/routes.json: {r.get('id')}: device must be gpu or npu")
@@ -165,7 +165,7 @@ def coverage(raw):
             "with_architecture": "models whose HF card names an architecture this census can look up; models with no "
                                  "architecture are excluded from every percentage above",
             "routes": "the whole-box route registry (config/routes.json, engine#3888 step 5): one entry per route with "
-                      "its device and state. `state` is default/routed/shipped/operator/measured/blocked, not a model "
+                      "its device and state. `state` is default/routed/shipped/operator/opt-in/measured/blocked, not a model "
                       "count; the model counts above stay per backend",
         },
         "declined_models": declined, "declined_architectures": len(declined_archs),

@@ -3906,10 +3906,24 @@ void test_pack(const std::string& pack, const std::string& golden_dir) {
             std::printf("note: the pack's two norm copies %s\n",
                         r.final_norm_crosscheck ? "agree" : "DISAGREE (reported; the Token copy is used)");
     }
+    // The chunk width is a property of the PACK, not of each tensor: a pack that produced 5120 for one projection and
+    // 6144 for another is exactly the mixed-form bug this leg exists to catch, so the first projection the leg sees
+    // sets the width and every later one has to equal it.
+    int64_t pack_chunk = 0;
+    const auto chunk_ok = [](int64_t w) {
+        return w == int64_t(onebit::npu::kTileBytesF32) || w == int64_t(onebit::npu::kTileBytes);
+    };
     if (r.attn_projections) {
         const auto& qw = m.tensor("model.layers.0.self_attn.q_proj.weight");
-        check(qw.shape.at(1) == int64_t(onebit::npu::kTileBytesF32),
-              "pack: an imported projection is q4_1f chunks (fp32 scale/zero, engine#1185)");
+        // engine#1185 wrote q4_1f chunks (6144 B, fp32 scale/zero). An OGA 1.9 pack that the importer repacks to the
+        // device form lands as the q4nx-1 tile instead (5120 B, q4_1) -- "197 I8 tensor(s) repacked, 5,120-byte
+        // tiles" on this box's amd-rai 1.7B pack -- and npu/model.cpp:'s loader accepts both widths, so this leg asks
+        // which one the pack produced rather than assuming the older one. Two assertions used to fail on every 1.9
+        // pack for that reason, behind a green "all npu-pack checks passed" line.
+        const auto q_chunk = qw.shape.at(1);
+        pack_chunk = q_chunk;
+        check(chunk_ok(q_chunk),
+              "pack: an imported projection is q4_1f chunks (fp32 scale/zero) or the q4nx-1 5,120-byte tile");
         // Not every family carries attention biases: Llama-3.2 has none, and its attention section now
         // tiles (engine#979), so the check has to ask the pack rather than the geometry.
         if (r.attn_bias_tensors)
@@ -3920,9 +3934,12 @@ void test_pack(const std::string& pack, const std::string& golden_dir) {
     if (r.mlp_projections) {
         const auto& gw = m.tensor("model.layers.0.mlp.gate_proj.weight");
         const auto& dw = m.tensor("model.layers.0.mlp.down_proj.weight");
-        check(gw.shape.at(1) == int64_t(onebit::npu::kTileBytesF32) &&
-                  dw.shape.at(1) == int64_t(onebit::npu::kTileBytesF32),
-              "pack: the MLP projections are q4_1f chunks of the container's tile size");
+        const auto g_chunk = gw.shape.at(1), d_chunk = dw.shape.at(1);
+        if (!pack_chunk) pack_chunk = g_chunk;      // no attention projections to set it
+        check(chunk_ok(g_chunk) && chunk_ok(d_chunk),
+              "pack: the MLP projections are q4_1f chunks of the container's tile size, or the q4nx-1 5,120-byte tile");
+        check(g_chunk == pack_chunk && d_chunk == pack_chunk,
+              "pack: every projection of this pack is the same chunk width");
         check(gw.shape.at(0) == int64_t((p.dims.intermediate / 32) * ((p.dims.hidden + 255) / 256)),
               "pack: gate_proj's tile count follows from its shape and the 256-column grid");
         check(dw.shape.at(0) == int64_t((p.dims.hidden / 32) * ((p.dims.intermediate + 255) / 256)),

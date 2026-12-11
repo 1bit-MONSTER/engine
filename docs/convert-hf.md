@@ -120,11 +120,11 @@ and dtypes, every metadata key equal except three this writer adds
 reference adds (`general.type`, `general.size_label`), and the gate at 512 tokens over four chunks
 reports `same top 1: 99.902 % ± 0.098 (bar 99.5 %, PASS)`.
 
-Building the reference for the comparison above needs one patch at the current pin:
-`third_party/llama.cpp/conversion/gpt2.py` yields the mask tensors and then `return`s, so
-`convert_hf_to_gguf.py` dies with `ValueError: Can not map tensor 'h.0.attn.bias'`. Upstream returns
-before yielding; patching a copy of the tree (or fixing the submodule) is what makes the F16 reference
-file buildable.
+The reference side of that comparison builds from the pinned tree unpatched: `third_party/llama.cpp`'s
+`convert_hf_to_gguf.py --outtype f16` on `openai-community/gpt2` writes the 148-tensor file with no
+attention mask buffers in it (fork #616, engine#4148). Before that pin, `conversion/gpt2.py` emitted
+`.attn.bias` and died with `ValueError: Can not map tensor 'h.0.attn.bias'`, so the numbers above were
+taken against a patched copy carrying the same one-line change.
 
 ### gpt-oss: what converts today, and what does not
 

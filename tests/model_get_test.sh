@@ -178,6 +178,10 @@ m1 = served("hf/mixed", "s-00001-of-00002.gguf", b"MIX-S1\n")
 m2 = served("hf/mixed", "s-00002-of-00002.gguf", b"MIX-S2\n")
 hub("hf/mixed", [stated("q4/w.gguf", 7, sha(c1)), stated("q5/w.gguf", 7, sha(c2)),
                  stated("s-00001-of-00002.gguf", 7, sha(m1)), stated("s-00002-of-00002.gguf", 7, sha(m2))])
+# a transfer big enough to be killed mid-write: 3 MiB, so a server throttled to ~400 kB/s needs several seconds
+# (engine#4058: the .part has to survive a kill and the next run has to resume it)
+slowb = served("hf/slow", "big.gguf", bytes(range(256)) * (3 * 4096))
+hub("hf/slow", [stated("big.gguf", 3145728, sha(slowb))])
 # a listing the Hub would have to page (1000 entries is its ceiling) (engine#4058)
 hub("hf/huge", [stated("f%03d.gguf" % i, 8, "%064x" % i) for i in range(1000)])
 PY
@@ -850,6 +854,44 @@ run "$work/models.json" "$work/md-huge" hf/huge
 check "a full tree page exits 5" "$rc" 5
 has "it says the listing came back a full page" "$out" "came back a full page"
 check "and installs nothing" "$(ls "$work/md-huge" 2> /dev/null | wc -l | tr -d ' ')" 0
+
+# ── 26. a transfer killed mid-write: the .part survives, nothing is renamed into place, and the next run RESUMES it
+# against a server that answers Range with 206, which python3 -m http.server cannot do (engine#4058)
+port2=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+python3 "$here/range_server.py" --dir "$serve" --port "$port2" --bps 400000 > "$work/range.log" 2>&1 &
+rngsrv=$!
+i=0
+while [ $i -lt 100 ]; do grep -q "^READY" "$work/range.log" 2> /dev/null && break; i=$((i + 1)); sleep 0.1; done
+md=$work/md-slow
+setsid env ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
+    ONEBIT_MODELS_DIR="$md" ONEBIT_LICENCE_STORE="$work/licences.json" \
+    ONEBIT_MODEL_BASE="http://127.0.0.1:$port2" ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+    python3 "$get" hf/slow --file big.gguf > "$work/slow1.out" 2>&1 &
+toolpid=$!
+i=0
+partfile=$md/slow/big.gguf.part
+while [ $i -lt 300 ]; do
+    sz=$(stat -c %s "$partfile" 2> /dev/null || echo 0)
+    [ "$sz" -gt 100000 ] && break
+    i=$((i + 1)); sleep 0.1
+done
+kill -9 -"$toolpid" 2> /dev/null           # the whole group: the tool AND the curl it waits on
+wait "$toolpid" 2> /dev/null
+[ -e "$md/slow/big.gguf" ] && bad "a killed transfer leaves no final file" || ok "a killed transfer leaves no final file"
+part=$(stat -c %s "$partfile" 2> /dev/null || echo 0)
+if [ "$part" -gt 0 ] && [ "$part" -lt 3145728 ]; then ok "the .part survives the kill ($part of 3145728 bytes)"
+else bad "no partial .part after the kill (got $part)"; fi
+out=$(ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
+    ONEBIT_MODELS_DIR="$md" ONEBIT_LICENCE_STORE="$work/licences.json" \
+    ONEBIT_MODEL_BASE="http://127.0.0.1:$port2" ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+    python3 "$get" hf/slow --file big.gguf 2>&1)
+rc=$?
+check "the run after the kill exits 0" "$rc" 0
+[ -e "$partfile" ] && bad "and removes the .part once verified" || ok "and removes the .part once verified"
+check "with the file's own bytes" "$(sha256sum "$md/slow/big.gguf" 2> /dev/null | cut -c1-64)" "$(sha256sum "$serve/hf/slow/resolve/$(printf 'f%.0s' $(seq 40))/big.gguf" | cut -c1-64)"
+has "the resumed request asked for a range, not the whole file again" "$(cat "$work/range.log")" "range=bytes="
+has "and the server answered it 206" "$(cat "$work/range.log")" "-> 206"
+kill "$rngsrv" 2> /dev/null
 
 echo
 # ── 22. a licence the registry does not put in PERMISSIVE (engine#3868 acceptance 5): the fetch is refused before any

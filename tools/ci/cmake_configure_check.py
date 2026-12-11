@@ -65,13 +65,37 @@ def scratch_parent():
     return base
 
 
-def configure(root, build_dir, timeout=300):
+def interpreters_that_can_import(module):
+    """Interpreters on this box that can `import <module>`.
+
+    `interpreter_note()` below says WHICH python3 a failed configure used; this says which python3 would
+    have worked. A box whose `PATH` puts a uv or conda `python3` first has no numpy, so the configure
+    dies and a CMake-touching branch looks red for a reason its author cannot fix in the diff.
+    """
+    found = []
+    # sys.executable is a candidate, not an exclusion: the interpreter running THIS check is the one
+    # `pre-pr-checks` invoked, and it can be the good one while cmake picked a worse `python3` off PATH.
+    for cand in [os.environ.get("PRE_PR_PYTHON3"), sys.executable, "/usr/bin/python3"]:
+        if not cand or cand in found or not pathlib.Path(cand).exists():
+            continue
+        try:
+            p = subprocess.run([cand, "-c", "import " + module], capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if p.returncode == 0:
+            found.append(cand)
+    return found
+
+
+def configure(root, build_dir, timeout=300, python3=None):
     """(rc, output). rc 2 is this tool's 'cannot tell', distinct from CMake's own failure."""
     if shutil.which("cmake") is None:
         return 2, "cannot tell: cmake is not on PATH"
     if not (root / "CMakeLists.txt").is_file():
         return 2, "cannot tell: no CMakeLists.txt under %s" % root
     cmd = ["cmake", "-S", str(root), "-B", str(build_dir), "-DCMAKE_BUILD_TYPE=Release"]
+    if python3:
+        cmd.append("-DPython3_EXECUTABLE=%s" % python3)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -122,6 +146,16 @@ def check(root, build_dir=None):
             return 0
     try:
         rc, out = configure(root, build_dir)
+        # One retry, and only for the failure the author cannot fix. `interpreter_note()` below still
+        # names the interpreter that failed when this finds none, so nothing is hidden by the retry.
+        missing = MODULE_ERROR.search(out) if rc == 1 else None
+        for cand in (interpreters_that_can_import(missing.group(1)) if missing else []):
+            rc2, out2 = configure(root, build_dir, python3=cand)
+            if rc2 == 0:
+                print("cmake_configure_check: the tree configures with -DPython3_EXECUTABLE=%s "
+                      "(the python3 cmake picked cannot import '%s')" % (cand, missing.group(1)))
+                rc, out = 0, out2
+                break
         if rc == 0:
             if cache is not None:
                 try:
@@ -274,6 +308,59 @@ def self_test():
     finally:
         os.environ["HOME"] = saved
         shutil.rmtree(fresh, ignore_errors=True)
+
+    # 2c. THE ARM FOR THE ROW THIS RETRY CAME FROM: a box whose first python3 cannot import what
+    #    CMakeLists.txt probes (numpy here) used to red any CMake-touching branch for a reason its author
+    #    could not fix in the diff. A shim that runs `python3 -S` reproduces it without a uv install, and
+    #    the retry must find an interpreter that works and say which one it used.
+    d = root_with("cmake_minimum_required(VERSION 3.20)\n"
+                  "project(x NONE)\n"
+                  "find_package(Python3 COMPONENTS Interpreter)\n"
+                  'execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy" RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_QUIET)\n'
+                  "if(NOT rc EQUAL 0)\n"
+                  '  message(FATAL_ERROR "probe failed: ${err}")\n'
+                  "endif()\n")
+    shim = pathlib.Path(tempfile.mkdtemp(prefix="pyshim-", dir=str(scratch_parent())))
+    (shim / "python3").write_text('#!/bin/sh\nexec /usr/bin/python3 -S "$@"\n')
+    os.chmod(str(shim / "python3"), 0o700)  # owner-only: the shim is run by this user and nobody else needs it
+    saved_path, saved_env = os.environ.get("PATH", ""), os.environ.pop("PRE_PR_PYTHON3", None)
+    try:
+        os.environ["PATH"] = str(shim) + ":" + saved_path
+        chk("a first python3 with no numpy is retried, not reported as the branch's fault",
+            check(d, d / "build"), 0)
+    finally:
+        os.environ["PATH"] = saved_path
+        if saved_env is not None:
+            os.environ["PRE_PR_PYTHON3"] = saved_env
+        shutil.rmtree(shim, ignore_errors=True)
+        shutil.rmtree(d, ignore_errors=True)
+
+    # 2d. THE ARM ON THE OTHER SIDE: the retry must not turn a real failure into a pass. A tree that
+    #    fails an unconditional FATAL_ERROR still fails after the retry, and the row must stay 1 -- not 0,
+    #    and not "configures with ...". Mutating the retry's `if rc2 == 0:` to `if True:` left the suite
+    #    green before this arm existed, which is a gate whose failure mode is a false pass.
+    d = root_with("cmake_minimum_required(VERSION 3.20)\n"
+                  "project(x NONE)\n"
+                  "find_package(Python3 COMPONENTS Interpreter)\n"
+                  'execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy" RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_QUIET)\n'
+                  "if(NOT rc EQUAL 0)\n"
+                  '  message(FATAL_ERROR "probe failed: ${err}")\n'
+                  "endif()\n"
+                  'message(FATAL_ERROR "boom")\n')
+    shim = pathlib.Path(tempfile.mkdtemp(prefix="pyshim-", dir=str(scratch_parent())))
+    (shim / "python3").write_text('#!/bin/sh\nexec /usr/bin/python3 -S "$@"\n')
+    os.chmod(str(shim / "python3"), 0o700)  # owner-only: the shim is run by this user and nobody else needs it
+    saved_path, saved_env = os.environ.get("PATH", ""), os.environ.pop("PRE_PR_PYTHON3", None)
+    try:
+        os.environ["PATH"] = str(shim) + ":" + saved_path
+        chk("a tree that fails for its own reason stays red after the retry (no false pass)",
+            check(d, d / "build"), 1)
+    finally:
+        os.environ["PATH"] = saved_path
+        if saved_env is not None:
+            os.environ["PRE_PR_PYTHON3"] = saved_env
+        shutil.rmtree(shim, ignore_errors=True)
+        shutil.rmtree(d, ignore_errors=True)
 
     print("cmake_configure_check self-test: %s" % ("ok" if fails == 0 else "%d failure(s)" % fails))
     return 0 if fails == 0 else 1

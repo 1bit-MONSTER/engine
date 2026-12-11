@@ -387,12 +387,19 @@ def sweet_spot(text, siblings=()):
             ladders.append({"rows": len(rows), "pick": pick, "both_sides": pick is not None and 0 < pick < len(rows) - 1,
                             "published": published, "header": head})
     out = {"ladders": ladders, "criterion": crit.group(0) if crit else None, "qualifier": qual.group(0) if qual else None}
+    # A qualifier is a one-line claim ABOUT a pick, so it needs a pick to qualify: a ladder with both neighbours, or a
+    # named selection rule. Without either it is prose that no row backs -- "This repo publishes quality-first." on a
+    # card with 0 ladder rows took box 6 to pass, because the qualifier branch was tested before the ladder and
+    # prose-only branches (fleet BACKLOG 12-11, measured: declared-quality-first -> pass).
+    backed = bool(crit) or any(l["both_sides"] for l in ladders)
     if ladders and crit and any(l["both_sides"] for l in ladders):
         out["verdict"] = "measured"
         if not all(l["published"] is not False for l in ladders):
             out["verdict"] = "pick-not-published"
-    elif qual:
+    elif qual and backed:
         out["verdict"] = "declared-speed-first" if re.search(r"speed[- ]first|speed experiment|speed variant|not a quality pick|below our quality bar", low) else "declared-quality-first"
+    elif qual:
+        out["verdict"] = "qualifier-unbacked"
     elif ladders:
         out["verdict"] = "ladder-no-both-sides" if not any(l["both_sides"] for l in ladders) else "ladder-no-criterion"
     elif re.search(r"\b(iq4_xs|q5_k_m|q6_k|q8_0|nvfp4)\b", low) and re.search(r"\blkld\b|\bkld\b", low):
@@ -952,6 +959,7 @@ def check(hf, repo, org, card_dir=None):
                       "ladder-no-criterion": "a ladder with no named selection rule",
                       "ladder-no-both-sides": "the pick is at an end of the ladder, so one neighbour is missing",
                       "prose-only": "neighbours named in prose, not a table row with its own instrument",
+                      "qualifier-unbacked": "a qualifier with no ladder and no named selection rule, so no row backs it",
                       "pick-not-published": "the ladder's pick is not a file this repo publishes"}.get(
                           ss["verdict"], "sweet spot not shown")
         box["refusal"] = "sweet-spot-unmeasured"
@@ -1358,6 +1366,18 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     base["1bit-MONSTER/Qwen3.8-27B-SPEED"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"], speed)
     sp = check(hf, "1bit-MONSTER/Qwen3.8-27B-SPEED", "1bit-MONSTER")
     ok(sp["boxes"]["sweet_spot"]["verdict"] == "pass", "a declared speed-first pick passes box 6")
+    # a qualifier qualifies a PICK, so prose alone cannot stand in for one (fleet BACKLOG 12-11): appending
+    # "This repo publishes quality-first." to a card with no ladder took box 6 to pass with 0 ladder rows, because the
+    # qualifier branch came before the ladder and prose-only branches.
+    ok(sweet_spot("This repo publishes quality-first.")["verdict"] == "qualifier-unbacked",
+       "a qualifier with no ladder and no rule is not a declaration")
+    qual_only = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                      prose + "\nThis repo publishes quality-first.\n")
+    base["1bit-MONSTER/Qwen3.8-27B-QUALONLY"] = qual_only
+    qo = check(hf, "1bit-MONSTER/Qwen3.8-27B-QUALONLY", "1bit-MONSTER")
+    ok(qo["boxes"]["sweet_spot"]["verdict"] == "fail", "a prose qualifier on a card with no ladder still fails box 6: %s" % qo["boxes"]["sweet_spot"])
+    ok(qo["boxes"]["sweet_spot"].get("refusal") == "sweet-spot-unmeasured", "and the refusal names the sweet spot, not the qualifier")
+    ok(qo["ok"] is False, "so the repo is not ok on a bare qualifier")
     # the ladder also needs a cost column, not only `\bkld\b` (LADDER_METRIC + LADDER_COST)
     _ladder_bold_header = ("| **Qwen3.8-27B** | size | Mean KLD | Same top-1 |\n|---|---|---|---|\n"
                            "| Q8_0 | 1 | 3 | 9 |\n| **this file, Q4_0** | 4 | 6 | 9 |\n| Q4_0 W4A4 | 7 | 9 | 9 |\n"

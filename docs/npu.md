@@ -1533,10 +1533,28 @@ places nothing names the obvious way (engine#3862).** `config.json` is `{}` and 
 
 - **Attention and head:** the `MatMulNBits` node's weight, scales and zero-point inputs are **empty strings**, and the
   packed blob is the node's **sixth** input — one flat `uint8` initializer per projection,
-  `…/attn/qkv_proj/MatMulNBits_packed`, at `N × (K/128 + 1) × 68` bytes, the same 68-byte row-per-128-K-block the
-  `.packed` genre above uses.
+  `…/attn/qkv_proj/MatMulNBits_packed`, at `N × (K/128 + 1) × 68` bytes, which is the same byte count as
+  `N/64 × 2 × (K/128 + 1) × 2,176`, the subvolume geometry the `.packed` genre above uses (`68 × 32 = 2,176`).
+
+  **The two are the same length and not the same fields** — worth stating because the per-row phrasing reads like a
+  layout, and a decoder written from it decodes quants as scales (engine#3862). The fields are the 2,176-byte
+  subvolume's: 2,048 B of g128 int4 quants, 16 B of zero points at +2,048, 32 bf16 scales at +2,112, with an all-zero
+  bias pair at `index % (2*(K/128+1)) == 0,1`. Measured on `Llama-3.2-1B-Instruct-…-ryzen-strix` with
+  `tools/amd-rai-sweep/check_packed_blob_layout.py`: 81 of 81 blobs satisfy both length rules and every weight
+  subvolume's 32 scales are plausible floats, while the per-68-byte-row reading of the same bytes yields 0–3 plausible
+  values per 64 sampled.
 - **MLP:** there is no `MatMulNBits` node for it. The FFN is one `SSMLP` node whose attributes state `gate_K/N`,
   `up_K/N`, `down_K/N` and whose input list names the three blobs (`…/mlp/{gate,up,down}_proj/MatMulNBits_packed`).
+
+**A pack that declares layers but reaches no layer weight is refused, and a pack with a Token `.fconst` is not
+(engine#4132, engine#4176).** The refusal exists because a VitisAI graph can name nodes our reader cannot follow and
+still parse: the import then wrote the embedding alone and exited 0, so a serve ran a model with no layer weights and
+one stdout line as the only trace. It is a *plan*-level guard — `dims.layers > 0 && graph_matmuls == 0 &&
+graph_real_weights == 0 && graph_ssmlp > 0 && no Token .fconst` — so `info` reports it in `incomplete` and `import`
+exits 3 through the existing refusal path. The `.fconst` conjunct is the part that was wrong first (engine#4176): a
+shipping 1.9 pack has an `SSMLP` graph *and* the Token `.fconst` that carries its weights, so every conjunct above is
+true of it while it imports perfectly (273 tensors on `SmolLM2-135M-Instruct_rai_1.9.0_npu`). The `.fconst` is a route
+to the weights, so the guard asks whether one exists.
 
 On `amd/Llama-3.2-1B-Instruct-awq-g128-int4-asym-bf16-onnx-ryzen-strix` this reads 81 blobs and writes **148 tensors
 (1.45 GB)**: seven projections and two norms for each of 16 layers, the head, the embedding and the final norm, with the

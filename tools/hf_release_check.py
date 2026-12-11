@@ -57,6 +57,7 @@ draft at all, so every box would have been judged against the live cards).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -718,6 +719,10 @@ def unmatched_card_dir(card_dir, results):
     """
     if not card_dir or not results or any(r.get("card") for r in results):
         return ""
+    if any(r.get("unreachable") for r in results):
+        # a repo that was never read may be the one holding the draft, so "no draft for ANY repo" is cannot-tell here,
+        # not the exit-3 verdict; the caller's unreachable line already names those repos and says they were not read.
+        return ""
     return ("--card-dir %s\n      matched no draft for any repo (%d) -- every card was read from HF, so cannot tell\n%s"
             % (card_dir, len(results), _DRAFT_HINT))
 
@@ -1063,7 +1068,10 @@ def check_all(hf, repos, org, card_dir=None):
         except urllib.error.HTTPError as e:
             results.append(fetch_failed(repo, "HF answered HTTP %d" % e.code))
         except (urllib.error.URLError, TimeoutError, ValueError) as e:
-            results.append(fetch_failed(repo, "cannot reach HF (%s)" % type(e).__name__))
+            # the message, not only the type: a ValueError raised inside check() (a parse, an int() on an unexpected
+            # page) is not "cannot reach HF", and the type alone hid the text that says which it was.
+            results.append(fetch_failed(repo, "cannot reach HF (%s: %s)"
+                                        % (type(e).__name__, str(e)[:80])))
     return results
 
 
@@ -1680,6 +1688,73 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     finally:
         shutil.rmtree(fm, ignore_errors=True)
 
+    # An unreadable repo must not downgrade a real fail to cannot-tell (pi-npusweep's find on #4272): the default path
+    # returned 2 before ever asking exit_code, so a sweep with one licence failure and one 404 read as "cannot tell".
+    mixed = [{"repo": "a/b", "status": "fail"}, fetch_failed("c/d", "HF answered HTTP 404")]
+    ok(exit_code(mixed) == 1, "fail + unreadable repo exits 1 (fail), the graded answer: %r" % exit_code(mixed))
+    ok(exit_code([fetch_failed("c/d", "HF answered HTTP 404")]) == 2,
+       "every bad row unreachable is still cannot-tell (2)")
+
+    # --card-dir plus an unreadable repo: the draft may be behind the row that was never read, so the exit-3 verdict
+    # ("matched no draft for ANY repo") is not known there; a readable sweep that resolved no draft keeps it.
+    ok(unmatched_card_dir("root", [fetch_failed("c/d", "HF answered HTTP 404")]) == "",
+       "--card-dir with only an unreadable repo is cannot-tell, not the card-dir exit 3")
+    ok(unmatched_card_dir("root", [{"repo": "a/b", "status": "pass", "boxes": {}}]) != "",
+       "...and a readable sweep that resolved no draft still gets the exit-3 message")
+
+    # The row keeps the exception's own text, truncated: "cannot reach HF (ValueError)" diagnoses nothing.
+    class _Raises:
+        def json(self, *a, **k):
+            raise ValueError("could not parse " + "x" * 200)
+
+        def text(self, *a, **k):
+            raise ValueError("could not parse " + "x" * 200)
+
+    rows = check_all(_Raises(), ["a/b"], None)
+    ok(len(rows) == 1 and rows[0]["status"] == "cannot-tell" and "could not parse" in rows[0]["unreachable"],
+       "an exception's message reaches the row: %r" % (rows[0].get("unreachable") if rows else None))
+    ok(bool(rows) and len(rows[0]["unreachable"]) < 140,
+       "and is truncated, not a wall: %d chars" % (len(rows[0]["unreachable"]) if rows else -1))
+
+    # The default path end-to-end, because the arms above call exit_code() directly: the defect a reviewer found in
+    # this PR lived in main()'s early `return 2`, which no exit_code() arm can see. One real fail plus one unreadable
+    # repo must exit 1 -- fail outranks cannot-tell -- on the path a lane actually runs.
+    mixed = [{"repo": "a/b", "status": "fail", "boxes": {n: {"verdict": "fail", "why": "x"} for n in BOX_NAMES}},
+             {"repo": "c/d", "status": "cannot-tell", "unreachable": "HTTP 404",
+              "boxes": {n: {"verdict": "cannot-tell", "why": "HTTP 404"} for n in BOX_NAMES}}]
+    real = {name: globals()[name] for name in ("HF", "check_all")}
+
+    class _HF:
+        token = "stub"
+
+    globals()["HF"] = _HF
+    globals()["check_all"] = lambda hf, repos, org, card_dir=None: [dict(r) for r in mixed]
+    argv, out, err = sys.argv, io.StringIO(), io.StringIO()
+    sys.argv = ["hf_release_check.py", "a/b", "c/d"]
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main()
+    finally:
+        globals().update(real)
+        sys.argv = argv
+    ok(rc == 1, "main(): fail + unreadable repo exits 1 on the default path (got %r)" % rc)
+    ok("could not be read for 1 of 2 repo(s)" in err.getvalue(),
+       "and the run says which repo was unreadable: %r" % err.getvalue()[:120])
+
+    # The other path has its own tail (`--json` prints and falls through), and that is where the reviewer's early
+    # `return 2` sat: an arm on the default path alone would pin half the inversion.
+    hf_stub, check_stub = globals()["HF"], globals()["check_all"]
+    globals()["HF"] = _HF
+    globals()["check_all"] = lambda hf, repos, org, card_dir=None: [dict(r) for r in mixed]
+    sys.argv = ["hf_release_check.py", "--json", "a/b", "c/d"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc_json = main()
+    finally:
+        globals()["HF"], globals()["check_all"] = hf_stub, check_stub
+        sys.argv = argv
+    ok(rc_json == 1, "main(): the same sweep exits 1 under --json (got %r)" % rc_json)
+
     for f in fails:
         print("FAIL:", f)
     print("hf_release_check self-test: %d checks, %d failed" % (len(arms), len(fails)))
@@ -1737,9 +1812,10 @@ def main():
                 print("\n" + r["repo"])
                 print(json.dumps({k: v for k, v in r["boxes"].items()}, indent=1, ensure_ascii=False))
         return rc                      # exit_code already answers for an unreachable row (cannot-tell -> 2)
-    if unreachable:
-        return 2
-    return 0 if all(r.get("status") in ("pass", "declined") for r in results) else exit_code(results)
+    # No early `return 2` for an unreadable repo: exit_code is graded (1 when any row is a REAL fail, 2 only when every
+    # bad row is cannot-tell), so an early return reported "cannot tell" for a sweep that also found a licence or gguf
+    # failure -- the inversion of what this row exists for (pi-npusweep's find on #4272).
+    return exit_code(results)
 
 
 if __name__ == "__main__":

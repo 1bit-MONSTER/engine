@@ -409,12 +409,18 @@ Two failure modes made `pr_agent` red for reasons that were not the change, and 
   (`is_repo_host_only_key("config", "num_retries")` is `True`), so a value in that file is silently ignored.
 - **The prompt is the timeout.** The reviewer prefills at ~50-77 tok/s on the CPU window, so 32k tokens of prompt is
   7-11 minutes *before the first output token* — measured 842 s of the 900 s `ai_timeout` on a 33,864-token prompt.
-  `[config] max_model_tokens = 24000` bounds the prompt (pr-agent prunes to fit and says so), and `[ignore] glob`
+  `[config] max_model_tokens = 16000` bounds the prompt (pr-agent prunes to fit and says so), and `[ignore] glob`
   drops the blobs that inflate it — `registry/*.json` catalogue snapshots, `tests/data/**/*.json` corpora, lockfiles
   and `third_party/**`. An in-repo `[ignore]` **replaces** the shipped list rather than merging into it (pr-agent's
   own merge loader replaces list fields), so `vendor/**` is repeated there deliberately. The job also prints the eight
   largest files of the diff into its step summary, so a truncation or a slow review is attributable without reading
   the diff.
+- **A prompt that fills the budget is a failure, not a review.** At `max_model_tokens = 24000` a PR whose diff came
+  to 23,872 tokens timed out in one call — `litellm.Timeout` after the 900 s `ai_timeout`, reported as "no model
+  answer" — because a budget-sized prompt spends nearly the whole window on prefill (23.9k at 50 tok/s = 478 s, and
+  the model answers slower under load). The budget is now 16000 with `ai_timeout = 1200`, so the largest diff it
+  admits leaves at least half the window for the review itself. A diff larger than the budget is pruned by pr-agent
+  (counted in its log), never silently dropped.
 
 ### Other resident models: 1bit-canonical on :8095 (engine#2579)
 

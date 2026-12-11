@@ -21,6 +21,7 @@
 //                                    OpenAI endpoints; serve's NPU route.
 //   1bit npu-run [options]           token ids in, token ids out, on the NPU fast
 //                                    lane (docs/npu.md); for checks and benchmarks.
+//   1bit pack <model.gguf> <out dir> a GGUF -> a Q4NX directory, no python (engine#3848 item 3)
 //   1bit npu-pack <info|import>      turns a Ryzen AI OGA NPU model pack into a Q4NX
 //                                    model directory (docs/npu.md, "OGA packs").
 //   1bit moe-cache [options]         replays an expert trace through the MoE expert
@@ -47,6 +48,7 @@ int onebit_ort_run_main(int argc, char** argv);
 #include "image_gen.h"    // 1bit image: one image from readable diffusers weights, in-process (engine#3864)
 #include "image_serve.h"  // 1bit serve -m <image dir>: /v1/images/generations in-process (engine#3864)
 #include "q4nx_cache.h"
+#include "q4nx_pack.h"  // 1bit pack: a GGUF -> a Q4NX directory, in this process (engine#3848 item 3)
 #include "genai.h"        // 1bit onnx-info: an ORT GenAI package's repack plan (engine#3859)
 #include "repack.h"       // 1bit onnx2gguf: that plan, decoded into a GGUF (engine#3859)
 #include "pack_import.h"  // 1bit npu-pack: an OGA NPU pack -> a Q4NX model directory
@@ -105,6 +107,7 @@ void usage(FILE* out) {
                  "  forward-serve -m <model.q4nx> --kernels <dir>  serve a repacked GGUF on the NPU\n"
 #endif
 #ifdef ONEBIT_NPU_HOST
+                 "  pack <model.gguf> <out dir> repack a GGUF into a Q4NX directory, in this process\n"
                  "  npu-pack <info|import> <pack dir>  import a Ryzen AI OGA NPU pack (npu-pack --help)\n"
                  "  npu-pack vision <pack dir>         read a pack's vision component (vision_weight.q4nx)\n"
                  "  onnx-info <dir>             an ORT GenAI package's repack plan (onnx-info --help)\n"
@@ -436,6 +439,58 @@ int main(int argc, char** argv) {
         return ::run_q4nx_cache(argc - 2, argv + 2);
     }
 #ifdef ONEBIT_NPU_HOST
+    if (cmd == "pack") {
+        // engine#3848 item 3: the repack without python. `--weight-layout b8` is the one option the
+        // converter has that a packer must pass through (the container records which kernel family the
+        // codes are for); everything else it decides from the file.
+        onebit::npu::Q4nxPackOptions opt;
+        for (int i = 2; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (a == "--tokenizer" && i + 1 < argc) {
+                opt.tokenizer_dir = argv[++i];
+            } else if (a == "--weight-layout" && i + 1 < argc) {
+                opt.weight_layout = argv[++i];
+            } else if (a == "-h" || a == "--help") {
+                std::printf("usage: 1bit pack <model.gguf> <out dir> [--tokenizer DIR] [--weight-layout rm|b8]\n"
+                            "  writes <out dir>/model.q4nx and config.json, and copies tokenizer.json and\n"
+                            "  tokenizer_config.json from the GGUF's directory (or --tokenizer) when they are\n"
+                            "  there: a directory without them is one `1bit forward-serve` refuses, and this\n"
+                            "  says so on stderr rather than reporting a success nobody can serve.\n");
+                return 0;
+            } else if (a[0] == '-') {
+                std::fprintf(stderr, "1bit pack: unknown argument %s\n", a.c_str());
+                return 2;
+            } else if (opt.gguf.empty()) {
+                opt.gguf = a;
+            } else if (opt.out_dir.empty()) {
+                opt.out_dir = a;
+            } else {
+                std::fprintf(stderr, "1bit pack: unexpected extra argument %s\n", a.c_str());
+                return 2;
+            }
+        }
+        if (opt.gguf.empty() || opt.out_dir.empty()) {
+            std::fprintf(stderr, "usage: 1bit pack <model.gguf> <out dir> [--tokenizer DIR]\n");
+            return 2;
+        }
+        onebit::npu::Q4nxPackSummary sum;
+        std::string                  err;
+        if (!onebit::npu::q4nx_pack(opt, sum, err)) {
+            std::fprintf(stderr, "1bit pack: %s\n", err.c_str());
+            return 1;
+        }
+        std::printf("1bit pack: %s -> %s: %llu tensors (%llu exact, %llu requantised), %llu bytes\n",
+                    opt.gguf.c_str(), opt.out_dir.c_str(), static_cast<unsigned long long>(sum.tensors),
+                    static_cast<unsigned long long>(sum.exact), static_cast<unsigned long long>(sum.requant),
+                    static_cast<unsigned long long>(sum.file_bytes));
+        if (!sum.tokenizer_copied) {
+            std::fprintf(stderr,
+                         "1bit pack: WARNING: no tokenizer.json beside %s: the directory has model.q4nx and "
+                         "config.json only, and 1bit forward-serve will refuse it (pass --tokenizer DIR)\n",
+                         opt.gguf.c_str());
+        }
+        return 0;
+    }
     if (cmd == "npu-pack") {
         try {
             // `npu-pack vision <pack dir>`: the vision component of a two-component pack (engine#1788), read by

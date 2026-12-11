@@ -2859,6 +2859,11 @@ add_dependencies(onebit q4nx_blob_test)  # ci_targets: ci.yml's build list does 
 # llama-arch GGUF (tile-divisible, so the whole Python pack() runs on it), packs it with
 # tools/gguf_to_q4nx.py, then runs this binary on the same file and diffs model.q4nx and config.json
 # byte for byte. gguf-py + numpy are what CI installs; without them the row skips (77).
+# engine#3848 item 3, step 3d: the pipeline in the BINARY, not only in a test tool -- `1bit pack` is the
+# subcommand the issue is about (a GGUF -> a Q4NX directory with no python and no converter checkout).
+target_sources(onebit PRIVATE npu/q4nx_pack.cpp npu/q4nx_container.cpp npu/q4nx_blob.cpp
+               npu/gguf_dequant.cpp npu/q4nx_plan.cpp npu/q4nx_names.cpp npu/q4nx_blocks.cpp
+               npu/q4nx_config.cpp npu/q4nx_encode.cpp)
 add_executable(q4nx_pack_tool tests/q4nx_pack_tool.cpp npu/q4nx_pack.cpp npu/q4nx_blob.cpp
                npu/q4nx_blocks.cpp npu/gguf_dequant.cpp npu/q4nx_encode.cpp npu/q4nx_plan.cpp
                npu/q4nx_names.cpp npu/q4nx_container.cpp npu/q4nx_config.cpp)

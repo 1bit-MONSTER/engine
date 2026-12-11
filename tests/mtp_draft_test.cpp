@@ -1108,6 +1108,108 @@ int main() {
         }
     }
 
+    // [18] engine#4036: the per-round width is a re-measurement, not a different answer. Whatever the rule decides, the
+    // text, the base's position and the batch ceiling must be exactly what the fixed width produced.
+    for (int kind : {0, 1}) {
+        ToyBase m1(8), m2(8);
+        PerfectHead p1, p2;
+        GarbageHead g1, g2;
+        Options o = base_opt;
+        o.k = 8;
+        const Result off = onebit::npu::mtp::run(m1, kind == 0 ? (DraftHead*)&p1 : (DraftHead*)&g1, P, o);
+        Options oa = o;
+        oa.adaptive_width = true;
+        oa.width_cost.round = 10.0;   // measured curve, passed in: a round costs 10 units, one more draft row 1, so the
+        oa.width_cost.draft = 1.0;    // rule is deterministic here instead of reading the toy's microsecond timers
+        const Result on = onebit::npu::mtp::run(m2, kind == 0 ? (DraftHead*)&p2 : (DraftHead*)&g2, P, oa);
+        char msg[220];
+        std::snprintf(msg, sizeof msg,
+                      "adaptive width, %s head: same text, same final state (%d of %d), never past the batch ceiling "
+                      "(over=%d, width %d -> %d)",
+                      kind == 0 ? "perfect" : "garbage", m2.consumed(), m1.consumed(), m2.over_batch(), o.k, oa.k);
+        check(off.ok && on.ok && same(off.tokens, on.tokens) && same(on.tokens, ref.tokens) &&
+                  m2.consumed() == m1.consumed() && m2.bad_pos() == 0 && m2.over_batch() == 0,
+              msg);
+        // The wiring's own evidence: the rule ran (and only under the flag), and the width it chose stayed inside the
+        // ceiling. Without this a `k = k_cap` regression passes every arm above -- the text does not move either way.
+        std::snprintf(msg, sizeof msg,
+                      "adaptive width, %s head: rule consulted %d rounds (off: %d), widths %d..%d within 1..%d",
+                      kind == 0 ? "perfect" : "garbage", on.stats.width_decisions, off.stats.width_decisions,
+                      on.stats.width_min, on.stats.width_max, o.k);
+        check(off.stats.width_decisions == 0 && on.stats.width_decisions > 0 && on.stats.width_min >= 1 &&
+                  on.stats.width_max <= 8,
+              msg);
+        // ... and the answer was USED, not merely computed: a head that lands nothing pays 10 + k for one token, so
+        // the rule must walk the width down to 1, and a head that lands everything must walk it up to the ceiling.
+        std::snprintf(msg, sizeof msg, "adaptive width, %s head: width %d..%d, expected %s",
+                      kind == 0 ? "perfect" : "garbage", on.stats.width_min, on.stats.width_max,
+                      kind == 0 ? "never above the ceiling" : "walked down to 1");
+        if (kind == 0)
+            check(on.stats.width_max == 8, msg);   // starts at the ceiling; a cold window reads the 0.5 prior, so a
+                                                  // short run may step down before the measured rates walk it back up
+        else
+            check(on.stats.width_min == 1 && on.stats.width_decisions > 10, msg);
+    }
+    // [18c] the ceiling, from the other side: with drafts priced at a tenth of a round the rule wants the widest round it
+    // can get, and `--spec-draft-k 2` must still be the answer. (An off-by-one here would put more rows in one verify
+    // batch than the kernels hold -- the thing k_cap exists for.)
+    {
+        ToyBase m(8);
+        PerfectHead ph;
+        Options o = base_opt;
+        o.k = 2;
+        o.adaptive_width = true;
+        o.width_cost.round = 10.0;
+        o.width_cost.draft = 1.0;
+        const Result r = onebit::npu::mtp::run(m, &ph, P, o);
+        char msg[200];
+        std::snprintf(msg, sizeof msg, "adaptive width: a rule that wants 8 stays at the --spec-draft-k ceiling (widths %d..%d, over=%d)",
+                      r.stats.width_min, r.stats.width_max, m.over_batch());
+        check(r.ok && same(r.tokens, ref.tokens) && r.stats.width_decisions > 0 && r.stats.width_max == 2 &&
+                  r.stats.width_min == 2 && m.over_batch() == 0,
+              msg);
+    }
+    // [18d] the prices the loop derives from its own timers, hand-computed: one step 0.05 ms over 10 steps, a batch
+    // 0.60 ms over 5 iterations (12 drafts among them) -> fixed 0.05, marginal (0.60-0.05)/(12/5) = 0.2291666.
+    {
+        // 0.05 fixed; row = (0.60-0.05)/(12/5) = 0.2291666; head = 1.2/12 = 0.10 -> marginal 0.3291666.
+        const onebit::npu::WidthCost c = onebit::npu::mtp::width_cost_from_timers(0.5, 10, 3.0, 5, 1.2, 12);
+        char msg[200];
+        std::snprintf(msg, sizeof msg, "cost from timers: round %.6f draft %.6f", c.round, c.draft);
+        check(c.round > 0.0499 && c.round < 0.0501 && c.draft > 0.3291 && c.draft < 0.3293, msg);
+        // A batch that looks cheaper than a step is noise, not free rows: a row is priced as one step. The head's
+        // own chain step is still added, because it is paid whatever the batch does.
+        const onebit::npu::WidthCost n = onebit::npu::mtp::width_cost_from_timers(0.5, 10, 0.2, 5, 1.2, 12);
+        std::snprintf(msg, sizeof msg, "cost from timers, noisy batch: round %.6f draft %.6f", n.round, n.draft);
+        check(n.round > 0.0499 && n.draft > 0.1499 && n.draft < 0.1501, msg);
+        // Nothing timed yet is "not measured" (0,0), which spec_width.h reads as a one-step draft, not as free.
+        const onebit::npu::WidthCost z = onebit::npu::mtp::width_cost_from_timers(0.0, 0, 0.0, 0, 0.0, 0);
+        check(z.round == 0.0 && z.draft == 0.0, "cost from timers: nothing measured stays 0,0");
+    }
+    // [19] the window is the same denominator Stats keeps, so the rule cannot read a rate the report disagrees with:
+    // rounds (nd, a) = (3,1) (2,2) (4,0) offer depths 0..2 three times, 3 once; accept depth 0 three times, 1 once.
+    {
+        onebit::npu::mtp::WidthWindow w;
+        w.add(3, 1);
+        w.add(2, 2);
+        w.add(4, 0);
+        int acc[onebit::npu::mtp::Stats::kMaxDepth], rch[onebit::npu::mtp::Stats::kMaxDepth];
+        w.counts(acc, rch);
+        char msg[240];
+        std::snprintf(msg, sizeof msg,
+                      "width window: reached %d/%d/%d/%d, accepted %d/%d/%d, nothing at depth 4", rch[0], rch[1],
+                      rch[2], rch[3], acc[0], acc[1], acc[2]);
+        check(rch[0] == 3 && rch[1] == 2 && rch[2] == 0 && rch[3] == 0 && rch[4] == 0 && acc[0] == 2 &&
+                  acc[1] == 1 && acc[2] == 0 && acc[3] == 0,
+              msg);
+        // An empty window reads the prior, not a zero rate: 0.5 at every depth, so a cold start cannot conclude that
+        // drafting never pays and pin the run at width 1.
+        onebit::npu::mtp::WidthWindow e;
+        e.counts(acc, rch);
+        const double r0 = onebit::npu::width_rate(acc[0], rch[0]);
+        check(rch[0] == 0 && r0 > 0.49 && r0 < 0.51, "width window: an empty window reads the 0.5 prior, not 0");
+    }
+
     std::printf(fails ? "\n%d CHECK(S) FAILED\n" : "\nall checks passed\n", fails);
     return fails ? 1 : 0;
 }

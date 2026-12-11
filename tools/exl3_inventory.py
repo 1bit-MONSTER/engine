@@ -438,7 +438,7 @@ def ple_facts(rows):
 
 def model_facts(paths, index=None):
     """The whole model: every shard parsed, every linear classified, the PLE table kept apart."""
-    shards, ple, groups, other, chains = [], [], {}, [], []
+    shards, ple, groups, other, chains, dups = [], [], {}, [], [], []
     for path in paths:
         if path.startswith(("http://", "https://")):
             rows, chain, meta = read_container_range(path)
@@ -454,17 +454,28 @@ def model_facts(paths, index=None):
         g, o = classify(rows)
         for key, parts in g.items():
             if key in groups:
-                raise BadModel(f"{key}: the same linear appears in more than one shard")
-            groups[key] = group_facts(key, parts)
+                # A published pack can carry the same tensor in two shards (the index assigns it to one; the other
+                # still holds a copy -- bertholomus/DeepSeek-V4.1-Flash-1017-EXL3-2.5bpw does this for
+                # `layers.1.engram.wkv`). Identical copies are harmless and are read once; anything that differs
+                # means the shards disagree about the model, which is a refusal.
+                prev = groups[key][1]
+                same = (set(parts) == set(prev)
+                        and all((parts[k]["dtype"], tuple(parts[k]["shape"]), parts[k]["bytes"])
+                                == (prev[k]["dtype"], tuple(prev[k]["shape"]), prev[k]["bytes"]) for k in parts))
+                if same:
+                    dups.append(key)
+                    continue
+                raise BadModel(f"{key}: the same linear appears in more than one shard, and the copies differ")
+            groups[key] = group_facts(key, parts), parts
         # `at` is an offset in THIS shard, so the shard name travels with it: a reader that is handed one offset
         # and no file would read a plausible range out of the wrong shard, with nothing to catch it.
         other.extend({"name": r["name"], "dtype": r["dtype"], "shape": r["shape"], "bytes": r["bytes"],
                       "at": r["at"], "file": os.path.basename(path)} for r in o)
-    facts = [groups[k] for k in sorted(groups)]
+    facts = [groups[k][0] for k in sorted(groups)]
     quant_bytes = sum(f["trellis_bytes"] for f in facts)
     weights = sum(f["weights"] for f in facts)
     return {
-        "files": shards, "chains": chains, "index": index,
+        "files": shards, "chains": chains, "index": index, "duplicated": sorted(dups),
         "linears": facts,
         "unclassified": other,
         "ple": ple,
@@ -477,6 +488,7 @@ def model_facts(paths, index=None):
             "payload_bytes": sum(c["payload_bytes"] for c in chains),
             "shard_bytes": sum(c["file_bytes"] for c in chains if c.get("file_bytes")),
             "declared_bytes": (index or {}).get("total_size"),
+            "duplicated": len(dups),
             "by_codebook": {cb: sum(1 for f in facts if f["codebook"] == cb)
                             for cb in ("3inst", "mcg", "mul1")},
         },
@@ -621,6 +633,10 @@ def self_test():
     case("a header length over the tensor-table bound is refused",
          # file_bytes - HEAD_BYTES == n, so the file-size check passes and only the bound can refuse it
          lambda: parse_header(struct.pack("<Q", HEAD_MAX + 1), HEAD_MAX + 1 + HEAD_BYTES), want_raises=True)
+    case("the same linear in two shards is read once when the copies are identical",
+         lambda: _duplicate_case(tmp, identical=True), want=(2, 1))
+    case("the same linear in two shards is refused when the copies differ",
+         lambda: _duplicate_case(tmp, identical=False), want_raises=True)
     case("a shard index decides which shards are read, and its total_size is compared, not trusted",
          lambda: _index_case(tmp), want=(2, -100))
     case("a shard the index names but that is not there is refused",
@@ -765,6 +781,20 @@ def _range_case(tmp):
             srv.server_close()
             t.join(timeout=5)
     return tuple(out)
+
+
+def _duplicate_case(tmp, identical):
+    """Two shards holding the same linear: identical bytes are read once, differing ones are refused."""
+    import tempfile
+    d = tempfile.mkdtemp(prefix="exl3-dup-")
+    tmp.append(d)
+    first = [("x.trellis", "I16", (1, 1, 64)), ("x.mul1", "I32", ())]
+    second = first if identical else [("x.trellis", "I16", (2, 2, 64)), ("x.mul1", "I32", ())]
+    for name, tensors in (("a-00001.safetensors", first), ("a-00002.safetensors", second)):
+        with open(os.path.join(d, name), "wb") as fh:
+            fh.write(build_safetensors(tensors))
+    m = model_facts(sorted(os.path.join(d, n) for n in os.listdir(d)))
+    return len(m["files"]), m["totals"]["duplicated"]
 
 
 def _index_dir(tmp, total_size=None, drop=None):
@@ -918,6 +948,8 @@ def main(argv):
         print(f"  {c['file']:<44} {c['tensors']:5d} tensors {c['payload_bytes']:14d} B payload{tail}")
     cb = ", ".join(f"{k} {v}" for k, v in t["by_codebook"].items() if v)
     print(f"  trellis {t['trellis_bytes']:14d} B, codebooks: {cb or 'none'}")
+    if m.get("totals", {}).get("duplicated"):
+        print(f"  {m['totals']['duplicated']} linear(s) appear in more than one shard with identical bytes; read once")
     if m["ple"]:
         for p in m["ple"]:
             print(f"  PLE table {p['file']} ({p['bytes']} B, {len(p['tensors'])} tensors): a separate "

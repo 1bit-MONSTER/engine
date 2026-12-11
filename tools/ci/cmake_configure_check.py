@@ -72,8 +72,17 @@ def configure(root, build_dir, timeout=300):
     if not (root / "CMakeLists.txt").is_file():
         return 2, "cannot tell: no CMakeLists.txt under %s" % root
     cmd = ["cmake", "-S", str(root), "-B", str(build_dir), "-DCMAKE_BUILD_TYPE=Release"]
+    # engine#3857's configure step runs the pinned fork's `tools/hf2gguf/gen_tensor_map.py`, which imports `gguf` and
+    # needs the model-arch table this tree's submodule carries (`MODEL_ARCH.OPT` and friends). A box with the PyPI
+    # `gguf` wheel installed resolves an older one and the row fails on a tree that configures in CI -- the check then
+    # reports a defect that belongs to the environment (BACKLOG, st-q4nx 12-11). Pointing PYTHONPATH at the submodule
+    # first makes the row measure the tree, which is what it is for.
+    env = dict(os.environ)
+    gguf_py = root / "third_party" / "llama.cpp" / "gguf-py"
+    if gguf_py.is_dir():
+        env["PYTHONPATH"] = str(gguf_py) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         # A configure that never finishes is not a pass; say so rather than defaulting to green.
         return 2, "cannot tell: cmake configure did not finish within %ds" % timeout

@@ -3272,6 +3272,12 @@ add_executable(spec_width_test tests/spec_width_test.cpp)
 target_include_directories(spec_width_test PRIVATE npu/forward/include)
 add_test(NAME spec_width COMMAND spec_width_test)
 add_dependencies(onebit spec_width_test)
+# The other half of the same constraint: the rule may not look at the tokens it is deciding about. Exact enumeration
+# of a three-letter toy (nine sequences, closed form), so a policy that keys on the drawn draft or on a later draft
+# shows up as total variation instead of as an argument in review (engine#4036).
+add_executable(spec_width_bias_test tests/spec_width_bias_test.cpp)
+add_test(NAME spec_width_bias COMMAND spec_width_bias_test)
+add_dependencies(onebit spec_width_bias_test)
 add_executable(dflash_accept_test tests/dflash_accept_test.cpp)
 target_include_directories(dflash_accept_test PRIVATE npu/forward/include)
 add_test(NAME dflash_accept COMMAND dflash_accept_test)

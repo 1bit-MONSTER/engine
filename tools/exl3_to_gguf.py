@@ -277,7 +277,9 @@ def plan(facts):
             # `payload` is every byte the shards hold; `source_bytes` is the part this plan converts, and the
             # difference is the dropped block plus any refused tensor. Printed together so the two tools cannot
             # look like they disagree about the same files.
-            "converted_bytes": facts["totals"]["payload_bytes"] - dropped_bytes - refused_bytes,
+            "duplicate_bytes": facts["totals"].get("duplicate_bytes", 0),
+            "converted_bytes": facts["totals"]["payload_bytes"] - dropped_bytes - refused_bytes
+                               - facts["totals"].get("duplicate_bytes", 0),
         },
     }
 
@@ -769,6 +771,9 @@ def main(argv):
     # Two numbers, two meanings: the tensor spans the tables describe, and the files themselves (the difference is
     # the header tables). A reader summing the shard list from the inventory must land on the second.
     files = t.get("shard_bytes")
+    if t.get("duplicate_bytes"):
+        print(f"  {t['duplicate_bytes']} B is a second copy of {facts['totals']['duplicated']} linear(s) that two "
+              f"shards both hold; read once and counted once")
     print(f"  payload {t['source_bytes']} B of tensor bytes"
           + (f" (the {t['files']} files are {files} B; {files - t['source_bytes']} B of that is the header "
              f"tables)" if files else "")

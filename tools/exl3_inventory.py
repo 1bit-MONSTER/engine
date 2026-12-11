@@ -438,7 +438,7 @@ def ple_facts(rows):
 
 def model_facts(paths, index=None):
     """The whole model: every shard parsed, every linear classified, the PLE table kept apart."""
-    shards, ple, groups, other, chains, dups = [], [], {}, [], [], []
+    shards, ple, groups, other, chains, dups, dup_bytes = [], [], {}, [], [], [], []
     for path in paths:
         if path.startswith(("http://", "https://")):
             rows, chain, meta = read_container_range(path)
@@ -464,8 +464,18 @@ def model_facts(paths, index=None):
                                 == (prev[k]["dtype"], tuple(prev[k]["shape"]), prev[k]["bytes"]) for k in parts))
                 if same:
                     dups.append(key)
+                    dup_bytes.append(sum(r["bytes"] for r in parts.values()))
                     continue
-                raise BadModel(f"{key}: the same linear appears in more than one shard, and the copies differ")
+                # Say which field disagrees: a user with two shards of one model needs to know whether to
+                # re-download either of them, and "the copies differ" does not tell them where to look.
+                differs = sorted({f"{k}.{field}" for k in set(parts) & set(prev)
+                                  for field, get in (("dtype", lambda r: r["dtype"]),
+                                                     ("shape", lambda r: tuple(r["shape"])),
+                                                     ("bytes", lambda r: r["bytes"]))
+                                  if get(parts[k]) != get(prev[k])}
+                                 | {f"{k} (missing in one shard)" for k in set(parts) ^ set(prev)})
+                raise BadModel(f"{key}: the same linear appears in more than one shard, and the copies differ "
+                               f"({', '.join(differs[:4])}{'…' if len(differs) > 4 else ''})")
             groups[key] = group_facts(key, parts), parts
         # `at` is an offset in THIS shard, so the shard name travels with it: a reader that is handed one offset
         # and no file would read a plausible range out of the wrong shard, with nothing to catch it.
@@ -489,6 +499,7 @@ def model_facts(paths, index=None):
             "shard_bytes": sum(c["file_bytes"] for c in chains if c.get("file_bytes")),
             "declared_bytes": (index or {}).get("total_size"),
             "duplicated": len(dups),
+            "duplicate_bytes": sum(dup_bytes),
             "by_codebook": {cb: sum(1 for f in facts if f["codebook"] == cb)
                             for cb in ("3inst", "mcg", "mul1")},
         },
@@ -635,8 +646,8 @@ def self_test():
          lambda: parse_header(struct.pack("<Q", HEAD_MAX + 1), HEAD_MAX + 1 + HEAD_BYTES), want_raises=True)
     case("the same linear in two shards is read once when the copies are identical",
          lambda: _duplicate_case(tmp, identical=True), want=(2, 1))
-    case("the same linear in two shards is refused when the copies differ",
-         lambda: _duplicate_case(tmp, identical=False), want_raises=True)
+    case("the same linear in two shards is refused when the copies differ, naming the field",
+         lambda: _duplicate_refusal(tmp), want_raises=True)
     case("a shard index decides which shards are read, and its total_size is compared, not trusted",
          lambda: _index_case(tmp), want=(2, -100))
     case("a shard the index names but that is not there is refused",
@@ -781,6 +792,22 @@ def _range_case(tmp):
             srv.server_close()
             t.join(timeout=5)
     return tuple(out)
+
+
+def _duplicate_refusal(tmp):
+    import tempfile
+    d = tempfile.mkdtemp(prefix="exl3-dup2-")
+    tmp.append(d)
+    for name, tens in (("a-00001.safetensors", [("x.trellis", "I16", (1, 1, 64)), ("x.mul1", "I32", ())]),
+                       ("a-00002.safetensors", [("x.trellis", "I16", (2, 2, 64)), ("x.mul1", "I32", ())])):
+        with open(os.path.join(d, name), "wb") as fh:
+            fh.write(build_safetensors(tens))
+    try:
+        model_facts(sorted(os.path.join(d, n) for n in os.listdir(d)))
+    except BadModel as e:
+        assert "shape" in str(e) or "bytes" in str(e), f"message does not name the field: {e}"
+        raise
+    raise AssertionError("differing copies were accepted")
 
 
 def _duplicate_case(tmp, identical):

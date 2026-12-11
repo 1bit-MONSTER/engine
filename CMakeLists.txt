@@ -2580,9 +2580,13 @@ add_test(NAME route_port_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/
     # second by name.  numpy + gguf-py, no model, no device.
     add_test(NAME check_q4nx_tile_order
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/check_q4nx_tile_order_test.py)
-    # backlog 12-11: the fixture needs the pinned fork's gguf-py and numpy; on a bare venv it is a skip, not
-    # a regression. The test itself exits 77 with the reason before it imports either.
-    set_tests_properties(check_q4nx_tile_order PROPERTIES SKIP_RETURN_CODE 77)
+    # backlog 12-11: the fixture needs the pinned fork's gguf-py and numpy; on a bare venv it is a skip, not a
+    # regression. The test exits 77 with the reason before it imports either -- and the row SUPPLIES gguf-py on
+    # PYTHONPATH, so CI runs it for real instead of skipping everywhere (#4278; without the ENVIRONMENT, a 77 on
+    # every box would make the row look green while testing nothing).
+    set_tests_properties(check_q4nx_tile_order PROPERTIES
+                         SKIP_RETURN_CODE 77
+                         ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py")
     # The other half of that gate: the plan's container.tile_order is a measurement read from the repack's
     # stamp, not a constant -- a plan written for a directory the repack refused would hand the loader the
     # one value it accepts, undoing that refusal.  Stdlib only: no model, no numpy, no device.

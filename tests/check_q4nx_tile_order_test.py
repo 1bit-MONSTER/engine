@@ -48,6 +48,17 @@ except ModuleNotFoundError:
     print("check_q4nx_tile_order_test: SKIP: numpy is not installed", file=sys.stderr)
     sys.exit(77)
 
+# The `gguf` module is the fork's gguf-py, which the ctest row puts on PYTHONPATH.  From a bare venv it is
+# simply absent, and that is a missing ingredient rather than a defect in the checker under test -- exit 77 (the
+# repo's SKIP_RETURN_CODE) with the ingredient named, instead of a ModuleNotFoundError halfway through a fixture
+# that reads as a regression (BACKLOG 12-11).
+try:
+    import gguf  # noqa: F401
+except ModuleNotFoundError as _missing:
+    print(f"check_q4nx_tile_order_test: SKIP - {_missing.name} is not importable; put "
+          f"third_party/llama.cpp/gguf-py on PYTHONPATH", file=sys.stderr)
+    sys.exit(77)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The GGUF reader must be the PINNED fork's, not an installed wheel (backlog 12-11: the ctest env had no
 # `gguf` at all, and an older wheel lacks the types this fixture writes). No checkout -> this row is a

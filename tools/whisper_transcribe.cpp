@@ -296,10 +296,10 @@ int main(int argc, char** argv) {
     };
     OnnxGraphInfo enc, dec;
     try {
-        // sort_nodes ON for the same reason as app/audio_verb.cpp: the executor resolves a node's inputs in one pass,
-        // so it needs producer-before-consumer on any export, not only on the ones already written that way (#4218).
-        enc = parse_onnx_graph(enc_path, false, true);
-        dec = parse_onnx_graph(dec_path, false, true);
+        // sort_nodes OFF: a sorted decoder loses an initializer between steps on the real whisper pair; see the note in
+        // app/audio_verb.cpp. The fix for #4218 is `step_invariant_nodes`, which does not need the sort.
+        enc = parse_onnx_graph(enc_path, false, false);
+        dec = parse_onnx_graph(dec_path, false, false);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "graph: %s\n", e.what());
         return 1;

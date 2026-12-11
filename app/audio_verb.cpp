@@ -188,13 +188,17 @@ bool Transcriber::open(const AudioModelFiles& files, Transcriber* out, std::stri
     auto impl = std::make_shared<Impl>();
     try {
         // fold_constants ON: the published exports keep scalars and shape constants in `Constant` nodes and the
-        // executor reads initializers. sort_nodes ON (BACKLOG: the audio decoder's step cache depended on the file's node
-        // order, engine#4218): the executor resolves a node's inputs in one pass, so it needs producer-before-consumer;
-        // with the sort the reader guarantees it for any export, and `step_invariant_nodes` (audio_exec.h) computes the
-        // cache's invariant set to a fixpoint, so which tensors a step replays no longer depends on how the exporter wrote
-        // `graph.node`. Both are opt-in, so every other reader of the shared function is untouched.
-        impl->enc = parse_onnx_graph(files.encoder, true, true);
-        impl->dec = parse_onnx_graph(files.decoder, true, true);
+        // executor reads initializers. The fix for engine#4218 (a step replaying tensors the file order had already
+        // produced) is `step_invariant_nodes` (audio_exec.h), which computes the cache's invariant set to a fixpoint, so
+        // which tensors a step replays no longer depends on how the exporter wrote `graph.node`.
+        // sort_nodes stays OFF here on purpose: the reader can sort (npu/onnx_graph.h), but on the real whisper pair a
+        // sorted decoder loses `model.decoder.embed_tokens.weight` between step 1 and step 2 and the route returns #4218's
+        // error at window 0 step 2, while the same head with the sort off transcribes identically to main (cl-review,
+        // measured on `encoder_model.onnx` + `decoder_model.onnx`). The published exports are already producer-first, so
+        // the sort buys nothing here until that loss is found; the flag is not flipped back without an arm that runs a
+        // decoder for two steps on a sorted graph.
+        impl->enc = parse_onnx_graph(files.encoder, true, false);
+        impl->dec = parse_onnx_graph(files.decoder, true, false);
     } catch (const std::exception& e) {
         *why = std::string("reading the graphs: ") + e.what();
         return false;

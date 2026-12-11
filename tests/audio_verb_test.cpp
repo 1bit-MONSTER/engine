@@ -384,10 +384,13 @@ int main() {
     }
 
 
-    // 8. The audio route asks the reader for `sort_nodes` (app/audio_verb.cpp, tools/whisper_transcribe.cpp,
-    // npu/audio_pack.cpp) because the executor resolves a node's inputs in one pass. This holds the reader to that: a
-    // ModelProto whose two nodes are written consumer-first comes back producer-first with the flag, and as written
-    // without it -- so a re-exported Whisper graph no longer depends on what order the exporter happened to emit.
+    // 8. The reader can hand back a producer-first graph (`sort_nodes`), and one of these graphs comes back sorted while
+    // the other keeps the file's order. The ROUTES deliberately do not ask for it: on the real whisper pair a sorted
+    // decoder loses `model.decoder.embed_tokens.weight` between step 1 and step 2, and the route returns #4218's error
+    // (cl-review's measurement), while the published exports are already producer-first so the sort buys nothing there.
+    // This arm holds the reader's capability, not a route: flipping a route back on needs an arm that runs a decoder for
+    // two steps on a sorted graph first. The arm itself: a ModelProto whose two nodes are written consumer-first comes
+    // back producer-first with the flag, and as written without it.
     {
         // NodeProto: Relu(x) -> y, written before Relu(y) -> c.
         std::string n_y, n_c;

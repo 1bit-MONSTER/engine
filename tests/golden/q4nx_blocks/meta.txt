@@ -1,0 +1,6 @@
+# engine#3848 item 3, step 3c (front), made by make_golden.py
+n	32
+k	256
+q4_0_block_bytes	18
+q4_1_block_bytes	20
+tiles	5120

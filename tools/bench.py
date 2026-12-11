@@ -99,7 +99,12 @@ def measure(port, args, prompt):
     pp = [ask(port, prompt, 8, args.request_timeout)["prompt_per_second"] for _ in range(args.prompt_reps)]
     tg = {k: [ask(port, p, args.decode_tokens, args.request_timeout)["predicted_per_second"]
               for _ in range(args.decode_reps)] for k, p in DECODE_PROMPTS.items()}
-    return {"prompt": pp, **tg}
+    out = {"prompt": pp, **tg}
+    # engine#4185: the row's own canary. After everything else has run, the same prompt once more; a box that went slow
+    # in the middle of the row shows up as a repeat far under the first, which no counter in the row itself reports.
+    if args.drift_guard:
+        out["drift"] = [ask(port, prompt, 8, args.request_timeout)["prompt_per_second"]]
+    return out
 
 
 def provenance(binary=None, repo=None):
@@ -198,6 +203,9 @@ def main():
     ap.add_argument("--request-timeout", type=int, default=900)
     ap.add_argument("--log-dir", default="bench-logs")
     ap.add_argument("--json", help="write every measurement here")
+    ap.add_argument("--drift-guard", action="store_true",
+                    help="repeat the long prompt once at the end of every row and fail the row when the repeat is more "
+                         "than 2x slower than the first measurement (a box that drifted mid-row, engine#4185)")
     args = ap.parse_args()
 
     configs = []
@@ -218,7 +226,7 @@ def main():
         print(f"waiting for {args.lock} ...", file=sys.stderr)
         fcntl.flock(lock, fcntl.LOCK_EX)
 
-    results = {name: {"prompt": [], **{k: [] for k in DECODE_PROMPTS}} for name, _ in configs}
+    results = {name: {"prompt": [], **{k: [] for k in DECODE_PROMPTS}, "drift": []} for name, _ in configs}
     for rnd in range(args.rounds):
         for name, cfg_args in configs:
             print(f"round {rnd + 1}/{args.rounds}: {name} {shlex.join(cfg_args)}", file=sys.stderr)
@@ -240,6 +248,25 @@ def main():
             delta = "" if name == base else f" ({(med / bmed - 1) * 100:+.1f}%)"
             cells.append(f"{max(v):.1f} / {med:.1f}{delta}")
         print(f"| {name} | " + " | ".join(cells) + " |")
+    drifted = []
+    if args.drift_guard:
+        # engine#4185: a row that went 100x slow inside itself used to be recorded as a number. Both readings go on the
+        # row, and when the closing one is under half the opening one the row FAILS rather than recording either.
+        for name, _ in configs:
+            d = results[name].get("drift") or []
+            first = results[name]["prompt"][0] if results[name]["prompt"] else None
+            if not d or first is None:
+                continue
+            print(f"drift {name}: first {first:.1f} tok/s / repeat {d[0]:.1f} tok/s")
+            if d[0] < first / 2.0:
+                drifted.append((name, first, d[0]))
+    if drifted:
+        for name, first, again in drifted:
+            print(f"FAIL {name}: the box drifted mid-row: first {first:.1f} tok/s, repeat {again:.1f} tok/s "
+                  f"(engine#4185)")
+        if lock:
+            lock.close()
+        sys.exit(1)   # main()'s return value is not the process status; the row must FAIL, not record either number
     if args.json:
         pathlib.Path(args.json).write_text(json.dumps({
             "model": args.model, "configs": {n: shlex.join(a) for n, a in configs}, "baseline": base,

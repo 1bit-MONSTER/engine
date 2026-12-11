@@ -26,6 +26,8 @@
 import json, os, select, socket, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+_COMPLETIONS = 0   # FAKE_PROMPT_PS_DROP_AFTER counts these (engine#4185)
+
 port = int(sys.argv[sys.argv.index("--port") + 1])
 WORDS = ["The", " capital", " of", " France", " is", " Paris", "."]
 WEDGED = threading.Event()
@@ -238,8 +240,15 @@ class H(BaseHTTPRequestHandler):
         if not req.get("stream"):
             text = "".join(WORDS)
             msg = {"message": {"role": "assistant", "content": text}} if "chat" in self.path else {"text": text}
-            # llama-server's timings, fixed, for tools/bench.py (tests/bench_selftest.sh)
-            timings = {"prompt_per_second": 500.0, "predicted_per_second": 20.0}
+            # llama-server's timings, fixed, for tools/bench.py (tests/bench_selftest.sh).
+            # FAKE_PROMPT_PS_DROP_AFTER=N: from the (N+1)-th non-streamed completion on, prompt processing reports
+            # 1/100 of the normal rate -- a box that went slow in the middle of a run, which is the shape engine#4185's
+            # drift guard exists to catch (500 tok/s early, ~5 tok/s late, same process, same placement).
+            global _COMPLETIONS
+            _COMPLETIONS += 1
+            drop_after = os.environ.get("FAKE_PROMPT_PS_DROP_AFTER")
+            slow = drop_after not in (None, "") and _COMPLETIONS > int(drop_after)
+            timings = {"prompt_per_second": 500.0 if not slow else 5.0, "predicted_per_second": 20.0}
             # the slot the request was pinned to and whether it may reuse the slot's prompt
             # (what the hybrid handoff sets; tests/hybrid_route.sh reads them back)
             self._json(200, {"id": "x", "model": "fake-backend-id", "choices": [dict(index=0, finish_reason="stop", **msg)],

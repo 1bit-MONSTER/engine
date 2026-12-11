@@ -127,5 +127,23 @@ check "the JSON names the binary that was measured" \
     '[ "$(python3 -c "import json; p=json.load(open(\"$scratch/out.json\"))[\"provenance\"]; print(p[\"binary\"] != \"unknown\" and p[\"binary_sha256\"] != \"unknown\")")" = True ]'
 check "no serve left running" '! pgrep -f "serve -m $scratch/plain.gguf" >/dev/null'
 
+# engine#4185: the drift guard. A row can record a number while the box goes two orders of magnitude slow INSIDE it
+# (measured twice on strixhalo, 2026-12-10: prompt processing 433 tok/s -> 4.83 tok/s, one process, one placement). The
+# guard repeats the long prompt at the end of the row; both readings go on the row and a repeat under half the opening
+# measurement FAILS it instead of recording either.
+out=$(python3 "$here/../tools/bench.py" -m "$scratch/plain.gguf" --onebit "$bin" --rounds 1 --prompt-reps 2 \
+      --decode-reps 1 --decode-tokens 8 --prompt-chars 2000 --drift-guard --log-dir "$scratch/logs-drift" \
+      --config "a=--device cpu --llama-server $here/fake_backend.py" 2>"$scratch/err-drift")
+echo "$out"
+check "the drift guard puts both readings on the row" '[[ "$out" == *"drift a: first 500.0 tok/s / repeat 500.0 tok/s"* ]]'
+check "and a steady box is not failed" '[[ "$out" != *"drifted mid-row"* ]]'
+out=$(FAKE_PROMPT_PS_DROP_AFTER=3 python3 "$here/../tools/bench.py" -m "$scratch/plain.gguf" --onebit "$bin" \
+      --rounds 1 --prompt-reps 2 --decode-reps 1 --decode-tokens 8 --prompt-chars 2000 --drift-guard \
+      --log-dir "$scratch/logs-drift2" --config "a=--device cpu --llama-server $here/fake_backend.py" 2>"$scratch/err-drift2")
+rc=$?
+echo "$out"
+check "a row that went slow inside itself exits non-zero" '[ "$rc" -ne 0 ]'
+check "and says the box drifted, with both numbers" '[[ "$out" == *"FAIL a: the box drifted mid-row: first 500.0 tok/s, repeat 5.0 tok/s"* ]]'
+
 if [ $fail -ne 0 ]; then cat "$scratch/err"; for f in "$scratch"/logs/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi
 echo PASS

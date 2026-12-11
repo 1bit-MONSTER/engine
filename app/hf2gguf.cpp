@@ -532,6 +532,9 @@ struct ArchTraits {
     // (key/value length are the compressed latents, not head_dim) and keeps K and V fused in `kv_b_proj`.
     bool mla = false;
     bool split_kv_b = false;
+    // engine#3857 slice 13: V3.2 adds a sparse-attention indexer: four tensors per block that only the
+    // "deepseek32" table names, plus its own head count / key length / top-k keys.
+    bool dsa_indexer = false;
     // engine#3857 slice 12 review: choose tokenizer.ggml.pre by reading the pre-tokenizer RECIPE out of
     // tokenizer.json, rather than from the arch or from the pin's hash table (which this build cannot use).
     bool pre_from_recipe = false;
@@ -597,17 +600,26 @@ ArchTraits traits_for(const std::string& arch) {
         return t;
     }
     // engine#3857 slice 12: Deepseek V2/V3, the MLA families (conversion/deepseek.py DeepseekV2Model).
-    if (arch == "deepseek2") {
+    // V3.2 ("deepseek32") is the same converter with the sparse-attention indexer added
+    // (conversion/deepseek.py:506-522, `DeepseekV32Model`), so one branch covers both and only the indexer
+    // keys and the arch string differ between them.
+    if (arch == "deepseek2" || arch == "deepseek32") {
         ArchTraits t;
         t.drop_mtp = true;
         t.moe_kvs = true;
         t.mla = true;
         t.split_kv_b = true;
-        // engine#3857 slice 12 review: llama.cpp REQUIRES `tokenizer.ggml.pre`. A missing key is not a
-        // conservative default: the loader warns and picks "default", whose BPE switch has no case, so the
-        // regex list stays empty and merges run across whitespace (src/llama-vocab.cpp:2273/:283). The pin
-        // chooses the value by hashing the checkpoint's tokenizer, which this build cannot do (no BPE) --
-        // so it reads the RECIPE out of tokenizer.json instead: see load_tokenizer's `pre_from_recipe`.
+        t.dsa_indexer = (arch == "deepseek32");
+        // engine#3857 slice 12 review: llama.cpp REQUIRES `tokenizer.ggml.pre`, and a missing key is a behaviour:
+        // the loader warns and picks `LLAMA_VOCAB_PRE_TYPE_DEFAULT`, whose arm in the BPE constructor is
+        // src/llama-vocab.cpp:600 -- it installs the GENERIC regex set (`[\p{P}\$\+<=>^\~\|]+`, `'s|'t|…| ?\p{L}+|
+        // ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)`, `\p{N}+`, `[0-9][0-9][0-9]`). So the text is split by a splitter
+        // that is not Deepseek's -- no CJK range, no `\s+$`, digits in groups of three -- and the merges then see
+        // different strings. (An earlier revision of this comment said the regex list "stays empty"; that was
+        // wrong, and the difference matters: an empty list would merge whole lines, this one merges the wrong
+        // pieces.) The pin chooses the value by hashing the checkpoint's tokenizer, which this build cannot do
+        // (no BPE), so it reads the RECIPE out of tokenizer.json instead: see `pre_from_recipe` below, and
+        // `Options::pre` for the case where the recipe cannot tell two tokenizers apart.
         t.pre_from_recipe = true;
         return t;
     }
@@ -741,7 +753,8 @@ bool looks_special(const std::string& t) {
     return wrapped("<|", "|>") || wrapped("<\xef\xbd\x9c", "\xef\xbd\x9c>") || wrapped("<unused", ">");
 }
 
-void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const std::string& arch) {
+void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const std::string& arch,
+                    const std::string& pre_override = std::string()) {
     const json tj = read_json(dir / "tokenizer.json", false);
     const json tc = read_json(dir / "tokenizer_config.json", false);
     std::map<int64_t, std::string> base;
@@ -901,12 +914,19 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     // the RECIPE instead -- the pre_tokenizer block of tokenizer.json. Measured on the published files:
     //   V3 / V3.2  4 parts, Split "\p{N}{1,3}" first           -> llama.cpp's DEEPSEEK3_LLM table
     //   V2 / Coder 7 parts, Splits "[\r\n]" ... "\s+$" ...     -> DEEPSEEK_LLM / DEEPSEEK_CODER table
-    // "deepseek-v3" and "joyai-llm" are the SAME regex table in src/llama-vocab.cpp:327-329, so the V3 recipe
+    // "deepseek-v3" and "joyai-llm" are the SAME regex table in src/llama-vocab.cpp:327-331, so the V3 recipe
     // is safe to name as deepseek-v3 whatever the card calls it. V2 and Coder-V2 are structurally identical
     // (verified against DeepSeek-V2-Lite and DeepSeek-Coder-V2-Lite-Instruct: 7 identical pretokenizers), and
-    // the tables differ only in clean_spaces -- so the V2 branch names deepseek-llm and a Coder base needs the
-    // operator to say so; that ambiguity is the pin's too, which is why it hashes instead.
-    if (traits.pre_from_recipe) {
+    // the two tables are NOT the same shape -- an earlier revision of this comment said they "differ only in
+    // clean_spaces", which is backwards: all three deepseek pre-types set `clean_spaces = false`
+    // (:2516, :2521, :2526), and what differs is the regex list:
+    //   DEEPSEEK_LLM   (:317)  "[\r\n]", " ?<latin ranges>+", " ?[!-/:-~…]+", "\s+$", "<CJK>+", "\p{N}+"
+    //   DEEPSEEK_CODER (:351)  "[\r\n]", " ?\p{L}+", " ?\p{P}+", "<CJK>+", "\p{N}"
+    // so a Coder checkpoint named deepseek-llm splits `_`, `\p{P}` runs and digits differently from its own
+    // tokenizer. That is why `Options::pre` exists: the recipe cannot tell them apart and the operator can.
+    if (traits.pre_from_recipe && !pre_override.empty()) {
+        tok.pre = pre_override;
+    } else if (traits.pre_from_recipe) {
         bool v3 = false, v2 = false;
         if (tj.is_object() && tj.contains("pre_tokenizer") && tj["pre_tokenizer"].is_object()) {
             const json& pt = tj["pre_tokenizer"];
@@ -961,6 +981,8 @@ struct Ctx {
     int64_t kv_lora = 0, q_lora = 0, qk_nope = 0, qk_rope = 0, v_head = 0;
     int64_t n_kv_ckpt = 0;  // the checkpoint's own KV head count, which MLA's header must not carry
     double yarn_log_mul = 0.0;
+    // engine#3857 slice 13: V3.2's sparse-attention indexer geometry.
+    int64_t idx_heads = 0, idx_key = 0, idx_topk = 0;
 };
 
 uint64_t space_available(const std::string& out) {
@@ -1239,6 +1261,15 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
         if (cfg.contains("rope_scaling") && cfg["rope_scaling"].is_object())
             c.yarn_log_mul = 0.1 * json_num(cfg["rope_scaling"], "mscale_all_dim", 0.0);
     }
+    // engine#3857 slice 13: V3.2's indexer geometry (conversion/deepseek.py:516-521).
+    if (traits.dsa_indexer) {
+        c.idx_heads = json_int(cfg, "index_n_heads", 0);
+        c.idx_key = json_int(cfg, "index_head_dim", 0);
+        c.idx_topk = json_int(cfg, "index_topk", 0);
+        if (c.idx_heads <= 0 || c.idx_key <= 0 || c.idx_topk <= 0)
+            throw std::runtime_error("a deepseek32 (V3.2) checkpoint must state index_n_heads, index_head_dim and "
+                                     "index_topk; its per-block indexer tensors size themselves from them");
+    }
     if (c.n_layer <= 0 || c.hidden <= 0 || c.n_head <= 0 || c.ffn <= 0 || c.head_dim <= 0) {
         throw std::runtime_error("config.json is missing a shape this converter needs (num_hidden_layers, "
                                 "hidden_size, num_attention_heads, intermediate_size)");
@@ -1286,6 +1317,12 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
         if (traits.rope && c.yarn_log_mul > 0.0)
             kw.kv_f32(a + ".rope.scaling.yarn_log_multiplier", static_cast<float>(c.yarn_log_mul));
+        // engine#3857 slice 13: V3.2's sparse-attention indexer (conversion/deepseek.py:516-521).
+        if (traits.dsa_indexer) {
+            kw.kv_u32(a + ".attention.indexer.head_count", static_cast<uint32_t>(c.idx_heads));
+            kw.kv_u32(a + ".attention.indexer.key_length", static_cast<uint32_t>(c.idx_key));
+            kw.kv_u32(a + ".attention.indexer.top_k", static_cast<uint32_t>(c.idx_topk));
+        }
         if (traits.rope && c.rope_dim > 0 && c.rope_dim != c.head_dim)
             kw.kv_u32(a + ".rope.dimension_count", static_cast<uint32_t>(c.rope_dim));
         if (c.n_expert > 0) {
@@ -1382,7 +1419,7 @@ Result convert(const Options& opts) {
     for (auto& [name, ref] : tensors) ref.dtype = ref.t->dtype;
 
     Tokenizer tok;
-    load_tokenizer(dir, cfg, tok, arch->arch);
+    load_tokenizer(dir, cfg, tok, arch->arch, opts.pre);
 
     const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
     const std::string dtype = opts.dtype.empty() ? "bf16" : opts.dtype;
@@ -2505,7 +2542,7 @@ Result write_tensors(const Options& opts, const std::string& arch, std::vector<O
     // engine#3859: a graph that carries its own cos_cache decides the rotary base, not config.json.
     if (rope_theta > 0.0) c.rope_theta = rope_theta;
     Tokenizer tok;
-    load_tokenizer(dir, cfg, tok, a->arch);
+    load_tokenizer(dir, cfg, tok, a->arch, opts.pre);
 
     // What `general.file_type` says: the field is advisory (llama.cpp reads each tensor's own type),
     // so it names the widest quantisation the file carries, Q8_0 over Q4_1.

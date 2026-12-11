@@ -67,6 +67,10 @@ ARCHES = {
     # llama.cpp wants them apart with k transposed (app/hf2gguf.cpp: ArchTraits::split_kv_b), and the
     # NextN/MTP block past `num_hidden_layers` is dropped (drop_mtp).
     "deepseek2": (("DeepseekV2ForCausalLM", "DeepseekV3ForCausalLM"), False),
+    # engine#3857 slice 13: V3.2 is a SEPARATE GGUF architecture in the pin ("deepseek32", arch.module
+    # DEEPSEEK32), not a variant name: it carries four DSA indexer tensors per block that deepseek2's table
+    # does not name, plus the indexer's own head count / key length / top-k keys.
+    "deepseek32": (("DeepseekV32ForCausalLM",), False),
 }
 
 # arch string -> the fork's MODEL_ARCH member name, where the two differ (the member is GLM4_MOE).

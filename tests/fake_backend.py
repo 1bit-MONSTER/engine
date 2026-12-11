@@ -248,7 +248,12 @@ class H(BaseHTTPRequestHandler):
             _COMPLETIONS += 1
             drop_after = os.environ.get("FAKE_PROMPT_PS_DROP_AFTER")
             slow = drop_after not in (None, "") and _COMPLETIONS > int(drop_after)
-            timings = {"prompt_per_second": 500.0 if not slow else 5.0, "predicted_per_second": 20.0}
+            # FAKE_DECODE_PS_DROP_AFTER=N: the same, for decode only -- the 271 -> 26 tok/s shape a row can be red on
+            # while its prefill stays normal (engine#4185's review, point 1).
+            ddrop_after = os.environ.get("FAKE_DECODE_PS_DROP_AFTER")
+            dslow = ddrop_after not in (None, "") and _COMPLETIONS > int(ddrop_after)
+            timings = {"prompt_per_second": 500.0 if not slow else 5.0,
+                       "predicted_per_second": 20.0 if not dslow else 2.0}
             # the slot the request was pinned to and whether it may reuse the slot's prompt
             # (what the hybrid handoff sets; tests/hybrid_route.sh reads them back)
             self._json(200, {"id": "x", "model": "fake-backend-id", "choices": [dict(index=0, finish_reason="stop", **msg)],

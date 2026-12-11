@@ -168,15 +168,19 @@ def compare(gold, cur):
             "mean_lp_delta": sum(deltas) / len(deltas) if deltas else 0.0, "same_text": gold["text"] == cur["text"]}
 
 
-def rate_of(run):
-    """Prompt-processing rate of one run, as the row quotes it: the server's own timings when it states them, else
-    prompt tokens over wall time. (engine#4185)"""
+def rate_of(run, field="prompt_per_second"):
+    """One of the two rates a row is quoted in, as the server states it, else over wall time (engine#4185).
+
+    `prompt_per_second` is prefill and `predicted_per_second` is decode; a row can go red on either, and the 12-09 log
+    has both shapes (prompt 433 -> 4.83 tok/s, decode 271 -> 26), so the guard compares both rather than prefill only."""
     tm = run.get("timings") or {}
-    v = tm.get("prompt_per_second") if isinstance(tm, dict) else None
+    v = tm.get(field) if isinstance(tm, dict) else None
     if isinstance(v, (int, float)) and v > 0:
         return float(v)
-    if run.get("prompt_tokens") and run.get("secs"):
+    if field == "prompt_per_second" and run.get("prompt_tokens") and run.get("secs"):
         return float(run["prompt_tokens"]) / float(run["secs"])
+    if field == "predicted_per_second" and run.get("tokens") and run.get("secs"):
+        return float(len(run["tokens"])) / float(run["secs"])
     return None
 
 
@@ -191,7 +195,8 @@ def run(a, golden=None):
     for ci, case in enumerate(cases(a.needle_words)):
         runs = [ask(a, case) for _ in range(a.repeat)]
         if ci == 0:
-            first_rates = [x for x in (rate_of(r) for r in runs) if x]   # the canary's baseline: this case's own runs
+            # the canary's baseline: this case's own runs, both rates (engine#4185)
+            first_rates = [(rate_of(r), rate_of(r, "predicted_per_second")) for r in runs]
         fails, warns = [], []
         g = golden.get(case["name"]) if golden is not None else None
         # the release pin itself answers this case wrongly: hold it to the golden text instead
@@ -243,22 +248,48 @@ def run(a, golden=None):
         for w in warns:
             print(f"     ~ WARN {w}")
 
-    # engine#4185: the row's own canary. The FIRST case runs once more at the very end, and its rate is compared with the
-    # one it produced at the start of the same server session -- same prompt, same placement, seconds apart. A box that
-    # went two orders of magnitude slow inside the row (measured twice on strixhalo: 433 tok/s -> 4.83 tok/s, one
-    # process, one placement) fails here instead of being recorded as a row.
-    if a.drift_guard and first_rates:
+    # engine#4185: the row's own canary. The FIRST case runs twice more at the very end of the same server session, so
+    # the comparison is like for like (same prompt, same placement, seconds apart) and one bad sample cannot decide it.
+    # Both rates a row is quoted in are compared, because a row can be red on decode alone, and "the guard could not be
+    # applied" is a failure rather than a silent clean row: this exists so a bad row cannot record a number.
+    if a.drift_guard:
         case0 = cases(a.needle_words)[0]
-        repeat = ask(a, case0)
-        r_repeat = rate_of(repeat)
-        r_open = sorted(first_rates)[len(first_rates) // 2]      # median of the opening repeats
-        if r_repeat:
-            print(f"drift {report['cases'][0]['name']}: first {r_open:.1f} tok/s / repeat {r_repeat:.1f} tok/s")
-            report["drift"] = {"case": report["cases"][0]["name"], "first": r_open, "repeat": r_repeat}
-            if r_repeat < r_open / 2.0:
+        name0 = report["cases"][0]["name"] if report["cases"] else "case 0"
+        closes = [ask(a, case0) for _ in range(2)]
+
+        def med(vals):
+            vals = sorted(v for v in vals if v)
+            return vals[len(vals) // 2] if vals else None
+
+        open_p = med(x[0] for x in first_rates)
+        open_d = med(x[1] for x in first_rates)
+        close_p = med(rate_of(r) for r in closes)
+        close_d = med(rate_of(r, "predicted_per_second") for r in closes)
+        report["drift"] = {"case": name0, "open_prompt": open_p, "close_prompt": close_p,
+                           "open_decode": open_d, "close_decode": close_d}
+        if not (open_p or close_p or open_d or close_d):
+            report["pass"] = False
+            print(f"FAIL the drift guard was asked for but {name0} reported no rate at either end, so a row that went "
+                  f"slow inside itself cannot be told from a clean one (engine#4185)")
+        else:
+            def show(v):
+                return "n/a" if v is None else f"{v:.1f}"
+            print(f"drift {name0}: prompt {show(open_p)} -> {show(close_p)} tok/s, "
+                  f"decode {show(open_d)} -> {show(close_d)} tok/s")
+            def fell(o, c):
+                return bool(o and c and c < o / 2.0)
+
+            fell_names = [f"{w} {o:.1f} -> {c:.1f} tok/s"
+                          for w, o, c in (("prompt", open_p, close_p), ("decode", open_d, close_d)) if fell(o, c)]
+            if fell_names:
                 report["pass"] = False
-                print(f"FAIL the box drifted mid-row: {report['cases'][0]['name']} read {r_open:.1f} tok/s at the "
-                      f"start and {r_repeat:.1f} tok/s at the end (engine#4185)")
+                # Two closing samples: say whether the collapse is in both (sustained) or one, because a lane reading
+                # this needs to know whether the box was slow through the closing pass or for a single sample.
+                per_sample = [(rate_of(r), rate_of(r, "predicted_per_second")) for r in closes]
+                sustained = all(fell(open_p, sp) or fell(open_d, sd) for sp, sd in per_sample)
+                print(f"FAIL the box drifted mid-row: {name0} read {', '.join(fell_names)} "
+                      f"({'sustained over both closing samples' if sustained else 'one of the two closing samples'}) "
+                      f"(engine#4185)")
     return report
 
 

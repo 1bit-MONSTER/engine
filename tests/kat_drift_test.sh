@@ -40,9 +40,8 @@ port=$(start "")
 sleep 1
 out=$(python3 "$here/../tools/kat.py" run --url "http://127.0.0.1:$port" --repeat 1 --no-cache-check --drift-guard 2>&1)
 echo "$out" | grep -E "^drift|^PASS|^FAIL$" | head -3
-check "the guard puts both readings on the row" '[[ "$out" == *"drift capital: first 500.0 tok/s / repeat 500.0 tok/s"* ]]'
-check "and a steady server is not called drifted" '[[ "$out" != *"drifted mid-row"* ]]'
-pkill -f "fake_backend.py --port $port" 2>/dev/null; sleep 0.3
+check "the guard puts both rates and both ends on the row" '[[ "$out" == *"drift capital: prompt 500.0 -> 500.0 tok/s, decode 20.0 -> 20.0 tok/s"* ]]'
+check "and a steady server is not called drifted" '[[ "$out" != *"drifted mid-row"* ]]' pkill -f "fake_backend.py --port $port" 2>/dev/null; sleep 0.3
 
 # 2. the canary is the one that goes slow: 9 cases with --repeat 1 --no-cache-check, so the 10th completion is the repeat
 port=$(start "FAKE_PROMPT_PS_DROP_AFTER=9")
@@ -50,9 +49,22 @@ sleep 1
 out=$(python3 "$here/../tools/kat.py" run --url "http://127.0.0.1:$port" --repeat 1 --no-cache-check --drift-guard 2>&1)
 rc=$?
 echo "$out" | grep -E "^drift|^FAIL the box|^PASS$|^FAIL$" | head -4
-check "a canary that came back slow is named" '[[ "$out" == *"drift capital: first 500.0 tok/s / repeat 5.0 tok/s"* ]]'
-check "and the row fails with the reason" '[[ "$out" == *"FAIL the box drifted mid-row: capital read 500.0 tok/s at the start and 5.0 tok/s at the end"* ]]'
+check "a canary that came back slow is named" '[[ "$out" == *"drift capital: prompt 500.0 -> 5.0 tok/s"* ]]'
+check "and the row fails with the reason, naming which rate fell" '[[ "$out" == *"FAIL the box drifted mid-row: capital read prompt 500.0 -> 5.0 tok/s"* ]]'
+check "and says the collapse was in both closing samples" '[[ "$out" == *"sustained over both closing samples"* ]]'
 check "exit status follows the row" '[ "$rc" -ne 0 ]'
+pkill -f "fake_backend.py --port $port" 2>/dev/null
+
+# 3. a DECODE-only collapse: prefill normal, decode 20 -> 2 tok/s on the closing samples. The row's own assertion is
+# decode tok/s, so a guard that watched only prefill would pass this row (engine#4185 review, point 1).
+port=$(start "FAKE_DECODE_PS_DROP_AFTER=9")
+sleep 1
+out=$(python3 "$here/../tools/kat.py" run --url "http://127.0.0.1:$port" --repeat 1 --no-cache-check --drift-guard 2>&1)
+rc=$?
+echo "$out" | grep -E "^drift|^FAIL the box" | head -2
+check "a decode-only collapse is seen" '[[ "$out" == *"decode 20.0 -> 2.0 tok/s"* ]]'
+check "and it fails the row by the rate that fell" '[[ "$out" == *"FAIL the box drifted mid-row: capital read decode 20.0 -> 2.0 tok/s"* ]]'
+check "exit status follows it too" '[ "$rc" -ne 0 ]'
 pkill -f "fake_backend.py --port $port" 2>/dev/null
 
 [ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

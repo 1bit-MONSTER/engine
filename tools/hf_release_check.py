@@ -552,6 +552,42 @@ def no_loom_yet(text):
     return {"ok": True, "arch": arch, "issue": issue, "declared": tail}
 
 
+_ARCH_NOISE = re.compile(r"[^a-z0-9]+")
+_ARCH_CLASS = re.compile(r"(forcausallm|forconditionalgeneration|forseq2seqlm|forseq2clm)$")
+
+
+def _arch_key(name):
+    return _ARCH_CLASS.sub("", _ARCH_NOISE.sub("", str(name).lower()))
+
+
+def hatch_arch_known(hf, repo, arch):
+    """Is the architecture a `no-loom-yet` line declares the one the repository is actually built of?
+
+    The hatch used to be shape only (engine#3724): `no-loom-yet: foobar-exp -- ... -- #1` waived the Loom box for
+    an architecture that does not exist, so the one line that says "wait for the port" could be written by anyone
+    about anything. The repository's own `config.json` names its architecture (`architectures` / `model_type`), so
+    the declaration is checked against that -- True, False, or **None when config.json cannot be read**, because a
+    GGUF-only repo often has none and a hatch must not fail for a file the repo does not ship.
+
+    The comparison is a prefix match, not equality: a card declares the family it publishes (`qwen4exp`) while the
+    config names the architecture (`qwen4`), and requiring equality would refuse the cards that are right today.
+    """
+    try:
+        cfg = json.loads(hf.text(repo, "config.json"))
+    except (urllib.error.URLError, OSError, ValueError):   # URLError covers HTTPError: a timeout is cannot-tell too
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    names = [_arch_key(a) for a in (cfg.get("architectures") or []) if a]
+    if cfg.get("model_type"):
+        names.append(_arch_key(cfg["model_type"]))
+    names = [n for n in names if n]
+    if not names:
+        return None
+    want = _arch_key(arch)
+    return any(want == n or want.startswith(n) or n.startswith(want) for n in names)
+
+
 DECLINED_LINE = re.compile(r"\bdeclined\b", re.I)
 
 
@@ -888,9 +924,20 @@ def check(hf, repo, org, card_dir=None):
         box.update(verdict="pass", nearest=cards[0]["repo"])
     elif nl and nl["ok"]:
         # the documented hatch: a pass, because the docs make it one ("the line moves to a pass the day the
-        # card exists"), with the architecture and the issue that will move it
-        box.update(verdict="waived", arch=nl["arch"], issue=nl["issue"],
-                   why="no-loom-yet: %s; tracks #%d" % (nl["arch"], nl["issue"]))
+        # card exists"), with the architecture and the issue that will move it -- but only for the architecture
+        # the repo is actually built of: an invented one waived the box for anything (BACKLOG 12-11)
+        known = hatch_arch_known(hf, repo, nl["arch"])
+        if known is False:
+            box.update(verdict="fail", arch=nl["arch"], issue=nl["issue"], arch_checked=True,
+                       refusal="no-loom-yet-arch-mismatch",
+                       why="`no-loom-yet: %s` does not match this repo's own config.json architecture, so the "
+                           "hatch would waive the Loom box for an architecture the repo is not built of" % nl["arch"])
+        else:
+            box.update(verdict="waived", arch=nl["arch"], issue=nl["issue"],
+                       arch_checked=known is True,
+                       why="no-loom-yet: %s; tracks #%d" % (nl["arch"], nl["issue"])
+                           + ("" if known else " (config.json unreadable: the declared architecture was not "
+                                              "checked against it)"))
     elif nl:
         box.update(verdict="fail", why=nl["why"])
     else:
@@ -1115,6 +1162,11 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
         def text(self, repo, path="README.md"):
             if repo not in self.models:
                 raise urllib.error.HTTPError(repo, 404, "not found", {}, None)
+            files = self.models[repo].get("__files") or {}
+            if path in files:
+                return files[path]
+            if path != "README.md":
+                raise urllib.error.HTTPError(repo, 404, "not found", {}, None)
             return self.models[repo].get("__readme", GGUF_README)
 
     def model(lic, base, sibs, readme=GGUF_README, name=None):
@@ -1188,6 +1240,37 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(nthin["boxes"]["loom"]["verdict"] == "fail", "a bare `no-loom-yet: <arch>` with no issue and no reason fails")
     ok("tracking issue" in nthin["boxes"]["loom"]["why"] and "reason" in nthin["boxes"]["loom"]["why"],
        "the refusal names the issue and the reason it is missing: %s" % nthin["boxes"]["loom"]["why"])
+    # The declared architecture is checked against the repository's OWN config.json (BACKLOG 12-11: the hatch
+    # validated shape only, so an invented architecture waived the Loom box). A mismatch refuses; an unreadable
+    # config.json still waives, but says the architecture was not checked -- a GGUF-only repo ships no config.json.
+    base["1bit-MONSTER/Qwen3.8-27B-NOLOOM-NOCFG"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                           ["README.md", "LICENSE", "M-Q4_K_M.gguf"], readme=nolo)
+    ncfg = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-NOCFG", "1bit-MONSTER")
+    ok(ncfg["boxes"]["loom"]["verdict"] == "waived" and ncfg["boxes"]["loom"].get("arch_checked") is False
+       and "config.json unreadable" in ncfg["boxes"]["loom"]["why"],
+       "no config.json: the hatch waives and says the architecture was not checked: %s" % ncfg["boxes"]["loom"]["why"])
+    cfg_real = json.dumps({"architectures": ["Qwen4ForCausalLM"], "model_type": "qwen4"})
+    base["1bit-MONSTER/Qwen3.8-27B-NOLOOM-CFG"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                         ["README.md", "LICENSE", "M-Q4_K_M.gguf"], readme=nolo)
+    base["1bit-MONSTER/Qwen3.8-27B-NOLOOM-CFG"]["__files"] = {"config.json": cfg_real}
+    ycfg = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-CFG", "1bit-MONSTER")
+    ok(ycfg["boxes"]["loom"]["verdict"] == "waived" and ycfg["boxes"]["loom"].get("arch_checked") is True,
+       "an architecture the config.json names (family prefix) waives: %s" % ycfg["boxes"]["loom"]["why"])
+    base["1bit-MONSTER/Qwen3.8-27B-NOLOOM-INVENT"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                            ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                                            readme=nolo.replace("qwen4exp", "foobar7exp"))
+    base["1bit-MONSTER/Qwen3.8-27B-NOLOOM-INVENT"]["__files"] = {"config.json": cfg_real}
+    ninv = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-INVENT", "1bit-MONSTER")
+    ok(ninv["boxes"]["loom"]["verdict"] == "fail"
+       and ninv["boxes"]["loom"].get("refusal") == "no-loom-yet-arch-mismatch",
+       "an invented architecture no longer waives the Loom box: %s" % ninv["boxes"]["loom"])
+    ok(not ninv["ok"], "...and the repo is red, not green on a hatch about nothing")
+    ok(hatch_arch_known(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-CFG", "qwen4") is True
+       and hatch_arch_known(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-CFG", "Qwen4ForCausalLM") is True
+       and hatch_arch_known(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-CFG", "glm5") is False,
+       "the architecture key ignores case, separators and the ForCausalLM suffix")
+    ok(hatch_arch_known(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-NOCFG", "qwen4exp") is None,
+       "an unreadable config is cannot-tell, never a refusal")
     # The architecture is the token the declaration LEADS with, not the first backticked thing in the rest of
     # the paragraph. Measured 2026-12-02: on cards whose `gate:` line also cites a reference path and an
     # instrument (`base-bf16.kld`, `llama-bench`), the old search reported one of those as the architecture.

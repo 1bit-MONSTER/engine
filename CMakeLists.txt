@@ -3139,6 +3139,9 @@ add_dependencies(onebit cpu_tier_bench)
 # engine#4185: tools/kat.py --drift-guard against tests/fake_backend.py -- a steady server puts both readings on the row,
 # and one whose canary came back at 1/100 of the opening rate fails the row instead of recording it. No device, no model.
 add_test(NAME kat_drift COMMAND sh ${CMAKE_SOURCE_DIR}/tests/kat_drift_test.sh)
+# tests/kat_drift_test.sh starts tests/fake_backend.py on a loopback port it picked by binding :0, so it takes the same
+# lock every route test does (engine#1070, tests/route_port_lock_test.py enforces it).
+set_tests_properties(kat_drift PROPERTIES RESOURCE_LOCK route_ports)
 # engine#4058: `1bit models installed` reads <models>/models.json, the record `1bit-model-get` writes (which bucket this
 # machine carries, shipped vs fetched, and the repository/revision the bytes were verified against). No network, no
 # device: a fixture record in a temp dir, a malformed one, and a machine with none.

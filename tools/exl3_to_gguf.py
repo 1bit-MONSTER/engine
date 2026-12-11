@@ -460,7 +460,8 @@ def self_test():
         raw[data_at + got["blk.0.attn_norm.weight"][2]:][:len(f16)] == f16
         and raw[data_at + got["blk.0.ssm_dt.bias"][2]:][:len(i64)] == i64
         and data_at % H.ALIGN == 0)
-    one("a 2-D tensor is written with dims reversed and its bytes untouched (both are row-major, fast axis first)",
+    one("dims are written as given -- the caller reverses them (see write_model, which is where torch order "
+        "becomes ggml order)",
         got["blk.0.ssm_dt.bias"][0] == (3, 2))
     # write_model: a copy-only model writes, a model with any trellis tier refuses and says what blocked it.
     kv_ok = [("general.architecture", H.GGUF_STRING, "qwen4exp"), ("qwen4exp.block_count", H.GGUF_UINT32, 1)]
@@ -471,8 +472,16 @@ def self_test():
          "at": 64}])
     pc = plan(copy_only)
     blob2 = write_model(copy_only, pc, lambda at, n: store[at][:n], kv_ok)
-    one("a copy-only model writes, and the 2-D tensor's dims come out reversed",
-        blob2[:4] == b"GGUF" and blob2.count(b"norm.weight") == 1)
+    with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as fh:
+        fh.write(blob2)
+        path2 = fh.name
+    infos2, _, _ = H.read_gguf(path2)
+    os.unlink(path2)
+    dims2 = {name: tuple(dims) for name, dims, _, _ in infos2}
+    one("a copy-only model writes, and the 2-D tensor's torch (2, 1) order comes out as ggml {1, 2}",
+        blob2[:4] == b"GGUF" and blob2.count(b"norm.weight") == 1
+        and dims2.get("layers.0.mlp.gate.weight") == (1, 2))
+    one("a 1-D tensor's dims are unchanged by the reversal", dims2.get("norm.weight") == (4,))
     try:
         write_model(facts, p, lambda at, n: bytes(n), kv_ok)
         raise AssertionError("a model with trellis tiers was written")

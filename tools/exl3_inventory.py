@@ -94,7 +94,18 @@ TILE_WEIGHTS = TILE * TILE
 # closed-set rule a container format gets does not apply here.
 PARTS = ("trellis", "suh", "svh", "su", "sv", "mcg", "mul1", "bias")
 
-INDEX_FILE = "model.safetensors.index.json"   # the shard list a split model publishes beside the shards
+INDEX_FILE = "model.safetensors.index.json"
+
+
+def is_index_path(p):
+    """Is this an index, ignoring a query string or fragment the CDN added (`?download=true`).
+
+    The path is what names the file: a URL's query is not part of it, and testing the raw string meant
+    `…/model.safetensors.index.json?download=true` fell through to the safetensors reader and failed with a
+    7-quintillion-byte header claim.
+    """
+    import urllib.parse
+    return urllib.parse.urlsplit(p).path.endswith(INDEX_FILE)   # the shard list a split model publishes beside the shards
 PLE_FILE = "ngram_embedding"        # `doc/convert.md`, --ngram_bits: a standalone table, not a shard
 PLE_ROW_DIM = 160                   # `ngram_codec.ROW_DIM`: an n-gram row is one 160-wide trellis ring
 
@@ -374,9 +385,14 @@ def shard_paths(source, index):
     """The shard locations for a directory, an index file or an index URL -- missing ones are named, not skipped."""
     out = []
     for name in index["shards"]:
+        # A `weight_map` value is a file name beside the index, not a path: an index that points at
+        # `../outside.safetensors` or `sub/x.safetensors` is followed by nothing here (it is header-only and
+        # read-only, but the tool should not be the thing that reads outside the model directory).
+        if "/" in name or "\\" in name or name in (".", "..") or name.startswith(".."):
+            raise BadModel(f"names {name!r}, which is not a file name beside the index")
         p = index["base"].rstrip("/") + "/" + name
         if not p.startswith(("http://", "https://")) and not os.path.exists(p):
-            raise BadModel(f"{index['at']}: names {name}, which is not there")
+            raise BadModel(f"names {name}, which is not there")
         out.append(p)
     return out
 
@@ -582,6 +598,12 @@ def self_test():
          lambda: _index_case(tmp), want=(2, -100))
     case("a shard the index names but that is not there is refused",
          lambda: _index_missing(tmp), want_raises=True)
+    case("an index that points outside its own directory is refused, not followed",
+         lambda: shard_paths("/tmp", {"at": "/tmp/model.safetensors.index.json",
+                                      "shards": ["../outside.safetensors"], "base": "/tmp"}), want_raises=True)
+    case("an index URL with a query string is still recognised as an index, and a shard URL is not",
+         lambda: (is_index_path("https://h/a/model.safetensors.index.json?download=true"),
+                  is_index_path("https://h/a/model-00001-of-00002.safetensors?download=true")), want=(True, False))
     case("a PLE table's row count and bitrate come out of its own word count",
          lambda: _ple_ring_case(tmp), want=(1000, 6))
     case("the scales are counted beside the trellis bitrate, not inside it",
@@ -797,7 +819,7 @@ def main(argv):
         if len(args) > 1:
             paths = args                   # several shards named by hand, merged the way a directory is
         elif path.startswith(("http://", "https://")):
-            if path.endswith(".index.json"):
+            if is_index_path(path):
                 index = read_index(path)
                 paths = shard_paths(path, index)
             else:
@@ -811,7 +833,7 @@ def main(argv):
                 if not paths:
                     print(f"exl3_inventory: {path}: no *.safetensors and no {INDEX_FILE}", file=sys.stderr)
                     return 2
-        elif path.endswith(".index.json"):
+        elif is_index_path(path):
             index = read_index(path)
             paths = shard_paths(path, index)
         else:
@@ -847,6 +869,12 @@ def main(argv):
         i = m["index"]
         print(f"  shard list: {i['tensors']} tensors declared" + (f", total_size {i['total_size']}" if
               i["total_size"] else "") + f" ({i['at']})")
+        # The names are the one thing the index and the shards can be compared on directly: `total_size` is a
+        # byte claim that this model does not satisfy, but a tensor count that disagrees means shards are missing
+        # or the index belongs to another upload.
+        have = sum(c["tensors"] for c in m["chains"])
+        if have != i["tensors"]:
+            print(f"  the shards carry {have} tensors, {have - i['tensors']:+d} against the index's own count")
         t2 = m["totals"]
         if i["total_size"] and t2.get("shard_bytes"):
             d = t2["shard_bytes"] - i["total_size"]

@@ -280,8 +280,6 @@ def self_test():
         main(["exl3_ngram.py", os.path.join(d, "ngram_embedding.safetensors"), "--json", "--row=1"])
     one("--json carries the row it was asked for", json.loads(out2.getvalue())["row"] == 1)
     # A sharded table: the row index is global, so a row in the second tensor must be found in the second tensor.
-    with open(os.path.join(d, "ngram_embedding.safetensors"), "rb") as fh:
-        blob = fh.read()
     n = len(rows[0])
     raw = json.dumps({"a": {"dtype": "I16", "shape": [2, n // 2], "data_offsets": [0, 2 * n]},
                       "b": {"dtype": "I16", "shape": [2, n // 2], "data_offsets": [2 * n, 4 * n]}}).encode()

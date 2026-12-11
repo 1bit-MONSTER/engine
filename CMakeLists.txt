@@ -473,6 +473,7 @@ add_test(NAME exl3_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/
 # NOT claim is bit equality with ExLlamaV3's kernel: that needs their unpack_trellis on the same bytes
 # (engine#4166).
 add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_tile.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # `tools/exl3_to_gguf.py --plan` is the EXL3 converter's "will this fit, under which names" mode, and it needs no
 # decoder: the names come from the map hgn_to_gguf.py already carries for this family, and the dispositions come
 # off the tables (a trellis is decoded, a per-expert group is fused into one `ffn_<proj>_exps`, a non-quantised

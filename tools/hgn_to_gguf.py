@@ -728,7 +728,7 @@ def _refusal(row):
         return None                             # a repack is the same bytes in ggml order, not a decode
     if row["dtype"] not in EXACT and row["dtype"] not in DECODES:
         return REFUSALS.get(row["dtype"], "unknown code")
-    if row["dtype"] == 16 and row["codec_param"] != HT_QPARAM:
+    if row["dtype"] == 16 and row["codec_param"] not in HT_QPARAMS:
         return REFUSALS[16]
     return None
 
@@ -2385,6 +2385,13 @@ def i4r_plane_names(name):
 
 
 HT_QPARAM = 0x1208                            # 4616: 4 bits per weight; 0x1206 (4614) is the 3-bit form
+# 0x1308 (4872) appears on qwen4-35b-a3b-ht4 and behaves as the same 4-bit trellis: the two values differ in bit 8
+# only, the payloads sit at exactly 4.000 bpw, and a first tile decoded with this reader gives the codebook's own
+# operating point (min -2.533, max 2.535, rms 0.976, 215 distinct of 256 on dims [8192, 2048]). That is a smoke
+# signal, not proof -- a wrong addressing can land in the same range (the PLE ring check in the EXL3 lane is the
+# cautionary example) -- so the conversion it enables must be gated by same-top-1 against a reference of the same
+# model before anything is claimed for it. engine#4170.
+HT_QPARAMS = (HT_QPARAM, 0x1308)
 HT_TILE, HT_BAND = 128, 128                    # one 16x16 tile is 128 B; tiles are grouped in 128-row bands
 HT_GROUP = 16                                  # bands per range read: a band costs one round trip apiece
 _HT_MUL = struct.unpack("<e", struct.pack("<H", 0x1EEE))[0]     # 0.0067672729..., the f16 the kernel multiplies by

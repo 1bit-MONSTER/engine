@@ -270,3 +270,29 @@ jobs:
           # 77 means the build never ran (engine#2876): that step already failed and said why, so this
           # one must not turn "there was nothing to read" into a second red herring.
           python3 tools/ci/ctest_skips.py --log build/ctest.log || [ $? -eq 77 ]
+
+  # BACKLOG (hermes-review 12-11, bug line 6): an unresolved review thread blocks the merge without failing a check.
+  # `protect-main` is a RULESET with `required_review_thread_resolution: true` and `required_approving_review_count: 0`,
+  # so an approved PR with every check green sits at MERGEABLE/BLOCKED and nothing in the checks list says why (#4213 had
+  # 1 unresolved, #4137 3, #4125 2). This row names the threads, in the same list an author already watches, so "why is
+  # my green PR not merging" has an answer where they look. Deliberately NOT a required check: the ruleset already
+  # blocks, and a second gate here would only add a second place to be red. It is also not a `build` step -- the threads
+  # are PR state, not tree state, and a GraphQL hiccup must not fail a compile.
+  review_threads:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read          # reviewThreads is PR metadata; `contents: read` alone answers an empty list
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+      - name: List unresolved review threads
+        # 0 clean, 1 the threads that are blocking, 2 cannot-tell. A red row here is the merge's own reason, and the
+        # message says so; it never blocks on its own (not in the ruleset's required set).
+        run: |
+          python3 tools/ci/pr_review_threads_check.py \
+            --repo "${{ github.repository }}" --pr "${{ github.event.pull_request.number }}"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

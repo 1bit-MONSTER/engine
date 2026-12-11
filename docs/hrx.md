@@ -1372,6 +1372,36 @@ taken hours before a rebuild printed a clean `484/484` from the *pre-change* lib
   unified KV cache (engine#3125). Before that measurement `serve` clamped these models to one slot
   unless `--parallel` was given, so older notes that say it refuses `--parallel` describe the engine
   before it.
+- **A kernel that fails to *load* closes the code publisher for the rest of the process (engine#4091, #4094).** The
+  symptom is a graph whose every command fails to prepare, with one withheld line above it:
+
+  ```
+  load_kernel_executable: <withheld: GGML_HRX_REPORT=1>
+  graph_compute: failed to prepare command 910 kind=Kernel kernel_id=… bindings=3
+  graph_compute: (and 906 more reasons)
+  ```
+
+  With `GGML_HRX_REPORT=1` the withheld line says which: `code_queue.c:… DEADLINE_EXCEEDED; [compute code publisher
+  is closed] libamdf API status 0x00000007`. The code publisher's `failure` field means *closed for good*, and it is
+  latched by **any** non-OK status from the retirement query — including a `DEADLINE_EXCEEDED`, which is the "not
+  retired yet" answer the same wait loop asks for on every recheck. From then on every kernel load returns it without
+  trying, so a single slow publication ends the process's ability to load kernels.
+
+  Two things follow, both usable today:
+
+  * **The budget is a knob.** A publication that outlives `HRX_CODE_PUBLICATION_TIMEOUT_MS` (library default **60 s**,
+    clamped to 1 ms..1 h) is that deadline; the loader retries it once ([engine#3916](https://github.com/1bit-MONSTER/engine/issues/3916)).
+    A loaded box can outlast 60 s on a cold kernel set, which is why the hardware gate already exports
+    `HRX_CODE_PUBLICATION_TIMEOUT_MS=600000` ([hw-gate.md](hw-gate.md)). Set it on any measurement you intend to quote:
+    measured here, the same `llama-bench -p 512,4096,16384 -ub 1024` line failed **2 of 7** attempts at load 45-51,
+    each with this signature, and passed the rest.
+  * **A run whose log has `failed to prepare command` computed nothing.** It is not a slow result, and the same command
+    often passes on the next try, so a harness that only checks `$?` records the failure as a clean run.
+
+  The fix (a deadline fails *that publication*, not the publisher) is [hrx-system#22](https://github.com/1bit-MONSTER/hrx-system/pull/22);
+  [llama.cpp#612](https://github.com/1bit-MONSTER/llama.cpp/pull/612) makes the loader print `failed as publisher-closed`
+  with the kernel key still withheld, so the class is visible without `GGML_HRX_REPORT=1`.
+
 - **`-fa off` fails.** A SET_ROWS into the non-flash-attention V cache is rejected.
 - **Decode-split flash attention is on.** `flash_attention_decode_split_next_q8` used to give
   nondeterministic attention on HRX0 ([#140](https://github.com/1bit-MONSTER/engine/issues/140)) and

@@ -175,6 +175,10 @@ def stale_finding(repo_dir, branch, base="origin/main"):
     rc, o, _ = run("git", "diff", "-U0", base, merged_tree, cwd=repo_dir)
     if rc != 0:
         raise CannotTell(f"cannot diff {base} against the merged tree (git rc {rc})")
+    # A replaced line counts as removed, deliberately: the old text is gone from the merged tree, and main still
+    # carries it. (I tried excluding a deletion whose text reappears among the additions -- that is a move, not a
+    # modification -- but a rewrite changes the text, so the exclusion missed the case it was written for and the
+    # arm below caught it. Reverted, not worked around.)
     deleted = [l[1:] for l in o.splitlines() if l.startswith("-") and not l.startswith("---") and l[1:].strip()]
     rc, names, _ = run("git", "diff", "--name-only", base, merged_tree, cwd=repo_dir)
     files = [f for f in names.splitlines() if f.strip()]
@@ -373,6 +377,8 @@ def self_test():
     g3("add", "-A"); g3("commit", "-qm", "blob")
     rc3, out3, _ = run("git", "diff", "-U0", "HEAD~1", "HEAD", cwd=d3.name)
     chk(rc3 == 0 and isinstance(out3, str), "a diff over a binary blob returns text instead of raising (errors=replace)")
+    chk("\ufffd" in out3, "the undecodable byte comes back replaced, not dropped -- the answer is still usable")
+
     # engine#3076: a rebased branch is a NON-FAST-FORWARD update of the remote-tracking ref, and a plain refspec refuses it, so
     # the tool answered cannot-tell on exactly the branches it exists to catch. Proved against a real (local) origin rather than
     # asserted: build one, force-push a branch, leave the tracking ref behind, and require the mirroring spec to work while the

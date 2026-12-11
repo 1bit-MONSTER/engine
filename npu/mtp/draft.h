@@ -275,6 +275,27 @@ struct Stats {
 // contributes reached[d] for every d it offered after accepting the prefix (d < nd && d <= a) and accepted[d] where
 // that draft was then verified (d < nd && d < a) -- the same denominator Stats::reached_at[] / accepted_at[] keep, so
 // the window and the report cannot disagree about what a depth's rate was.
+// The two prices the rule needs, from the loop's own phase timers. A verify batch of nd drafts already carries its
+// rows' cost, so ms_batch/iteration is not the price of a round with no drafts in it -- charging it as the fixed term
+// bills every draft twice. A plain step IS that same pass with no rows: that is the fixed term, and what a batch adds
+// over it, divided by the drafts it carried, is the marginal row. When noise makes a batch look cheaper than a step,
+// one draft is priced as one step, the conservative prior spec_width.h uses for an unmeasured curve. Zero timers
+// (nothing measured yet) leave both at zero, which spec_width.h reads as "not measured" rather than as free.
+inline WidthCost width_cost_from_timers(double ms_step, int steps, double ms_batch, int iterations, double ms_draft,
+                                       int drafted) {
+    WidthCost c;
+    if (steps <= 0 || !(ms_step > 0.0)) return c;
+    const double step_ms = ms_step / double(steps);
+    c.round = step_ms;
+    if (drafted <= 0) { c.draft = step_ms; return c; }
+    // One more draft row costs two things: its row in the verify batch (what the batch costs over a plain pass, per
+    // draft it carried) and its own step in the head's chain (ms_draft / drafts).
+    const double batch_ms = iterations > 0 ? ms_batch / double(iterations) : 0.0;
+    const double row_ms = batch_ms > step_ms ? (batch_ms - step_ms) / (double(drafted) / double(iterations)) : step_ms;
+    c.draft = row_ms + ms_draft / double(drafted);
+    return c;
+}
+
 struct WidthWindow {
     static constexpr int kRounds = 8;  // a 16-round window is noisy and a 2-round one chases the last round
     int nd[kRounds] = {};
@@ -380,8 +401,8 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
         if (opt.adaptive_width && k_cap > 0) {
             WidthCost cost = opt.width_cost;
             if (!(cost.round > 0.0) && !(cost.draft > 0.0)) {
-                if (r.stats.iterations > 0) cost.round = r.stats.ms_batch / double(r.stats.iterations);
-                if (r.stats.drafted > 0) cost.draft = r.stats.ms_draft / double(r.stats.drafted);
+                cost = width_cost_from_timers(r.stats.ms_step, r.stats.steps, r.stats.ms_batch, r.stats.iterations,
+                                              r.stats.ms_draft, r.stats.drafted);
             }
             int acc[Stats::kMaxDepth], rch[Stats::kMaxDepth];
             win.counts(acc, rch);

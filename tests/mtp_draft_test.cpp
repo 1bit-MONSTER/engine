@@ -1169,6 +1169,23 @@ int main() {
                   r.stats.width_min == 2 && m.over_batch() == 0,
               msg);
     }
+    // [18d] the prices the loop derives from its own timers, hand-computed: one step 0.05 ms over 10 steps, a batch
+    // 0.60 ms over 5 iterations (12 drafts among them) -> fixed 0.05, marginal (0.60-0.05)/(12/5) = 0.2291666.
+    {
+        // 0.05 fixed; row = (0.60-0.05)/(12/5) = 0.2291666; head = 1.2/12 = 0.10 -> marginal 0.3291666.
+        const onebit::npu::WidthCost c = onebit::npu::mtp::width_cost_from_timers(0.5, 10, 3.0, 5, 1.2, 12);
+        char msg[200];
+        std::snprintf(msg, sizeof msg, "cost from timers: round %.6f draft %.6f", c.round, c.draft);
+        check(c.round > 0.0499 && c.round < 0.0501 && c.draft > 0.3291 && c.draft < 0.3293, msg);
+        // A batch that looks cheaper than a step is noise, not free rows: a row is priced as one step. The head's
+        // own chain step is still added, because it is paid whatever the batch does.
+        const onebit::npu::WidthCost n = onebit::npu::mtp::width_cost_from_timers(0.5, 10, 0.2, 5, 1.2, 12);
+        std::snprintf(msg, sizeof msg, "cost from timers, noisy batch: round %.6f draft %.6f", n.round, n.draft);
+        check(n.round > 0.0499 && n.draft > 0.1499 && n.draft < 0.1501, msg);
+        // Nothing timed yet is "not measured" (0,0), which spec_width.h reads as a one-step draft, not as free.
+        const onebit::npu::WidthCost z = onebit::npu::mtp::width_cost_from_timers(0.0, 0, 0.0, 0, 0.0, 0);
+        check(z.round == 0.0 && z.draft == 0.0, "cost from timers: nothing measured stays 0,0");
+    }
     // [19] the window is the same denominator Stats keeps, so the rule cannot read a rate the report disagrees with:
     // rounds (nd, a) = (3,1) (2,2) (4,0) offer depths 0..2 three times, 3 once; accept depth 0 three times, 1 once.
     {

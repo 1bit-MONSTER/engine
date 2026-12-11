@@ -229,11 +229,36 @@ void ExpertCache::reader() {
 std::vector<ExpertCache::Resident> ExpertCache::acquire(int layer, const std::vector<int>& experts) {
     std::unique_lock<std::mutex> lk(mu_);
     std::vector<int> si(experts.size());
-    for (size_t i = 0; i < experts.size(); ++i) {
+    const int li = lru_of(layer);
+    for (size_t i = 0; i < experts.size(); ) {
         auto it = where_.find(key(layer, experts[i]));
         if (it == where_.end()) {
+            int slot = -1;
+            for (int attempt = 0; ; ++attempt) {
+                try {
+                    slot = start_load(layer, experts[i], true);
+                    break;
+                } catch (const std::runtime_error&) {
+                    // Every slot of this list is held by the experts already acquired for this
+                    // layer or by prefetches still reading into it.  A prefetch is optional, so
+                    // wait for one to land and take its slot instead of failing the demand
+                    // acquire (engine#4103: --slots 512 --prefetch k threw here on a712092c).
+                    // Wait only if something can actually change: a slot held by this layer's
+                    // own acquisitions is Ready/refs>0 and never becomes evictable inside this
+                    // acquire(), so a demand simply too big must still be refused at once.
+                    bool loading = false;
+                    for (int si2 : lru_[li]) loading = loading || slots_[si2].state != State::Ready;
+                    if (!loading) throw;        // nothing in flight: this demand cannot fit
+                    if (attempt >= 200) throw;  // ~10 s: nothing became evictable
+                    ready_cv_.wait_for(lk, std::chrono::milliseconds(50), [&] {
+                        for (int si2 : lru_[li])
+                            if (slots_[si2].state == State::Ready && slots_[si2].refs == 0) return true;
+                        return false;
+                    });
+                }
+            }
             st_.misses++;
-            si[i] = start_load(layer, experts[i], true);
+            si[i] = slot;
         } else {
             Slot& s = slots_[it->second];
             if (s.prefetched) st_.prefetch_hits++;
@@ -244,6 +269,7 @@ std::vector<ExpertCache::Resident> ExpertCache::acquire(int layer, const std::ve
         }
         slots_[si[i]].refs++;
         slots_[si[i]].prefetched = false;
+        ++i;
     }
     const auto t0 = std::chrono::steady_clock::now();
     ready_cv_.wait(lk, [&] {

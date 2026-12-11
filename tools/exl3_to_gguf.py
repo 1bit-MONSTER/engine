@@ -139,20 +139,22 @@ def expert_group(key):
 FUSED_QK = "self_attn.indexer.index_qk_proj"
 # The fork wants two tensors, `blk.N.indexer.q_proj` {n_embd, indexer.head_count * key_length} and
 # `blk.N.indexer.k_proj` {n_embd, key_length} (`qwen4exp.cpp:304-305`), and the halogen converter splits the same
-# projection as **640 = 512 + 128** on its 640-wide axis. This model's payload is 2560x640, so the 640 side is the
-# one that splits -- 512 + 128 is 4 x 128 + 128, the DSA indexer's shape -- and the 2560 side is `n_embd`, i.e. the
-# same matrix stored transposed relative to the GGUF. What this plan cannot settle from the tables is which of the
-# two 640-wide sides it is, and a split on the wrong axis corrupts the tensor silently, so it is a decision with
-# the numbers attached rather than a guess.
-def fused_qk_note(key, f):
-    """Why a fused QK projection is not planned yet, with the widths the decision needs."""
+# projection as **640 = 512 + 128** on its 640-wide axis. Settled for this model from its own `config.json`
+# (`text_config`): `hidden_size` 2560, `indexer_n_heads` 4, `indexer_head_dim` 128, `indexer_kv_heads` 1 -- so
+# q is 4 x 128 = 512 and k is 1 x 128 = 128, which is exactly the halogen split, and the 2560 side is `n_embd`.
+# The writer still owes the placement in ggml's {n_embd, ...} order (EXL3 stores the matrix transposed against it),
+# which is a writer detail, not a plan decision -- the plan splits on the 640 axis, 0..512 and 512..640.
+QK_SPLIT = (512, 640)
+
+
+def fused_qk_parts(key, f):
+    """(targets, widths) for a fused QK projection, or None when the key is not one."""
     if not (strip_root(key) or "").endswith(FUSED_QK):
-        return ""
-    return (f": the fork wants indexer.q_proj + indexer.k_proj ({f['in_features']} -> 512 + 128, the halogen "
-            f"converter's 640 = 512 + 128 split, i.e. 4 x 128 + 128), and this is one {f['out_features']}x"
-            f"{f['in_features']} payload stored transposed against the GGUF's {{n_embd, ...}} order. The split is a"
-            f" decision on which 640-wide side to cut, not a rename, and cutting the wrong one corrupts silently, so"
-            f" the plan names the numbers rather than guessing")
+        return None
+    q, tot = QK_SPLIT
+    if f["in_features"] != tot:
+        return None
+    return (("indexer.q_proj.weight", 0, q), ("indexer.k_proj.weight", q, tot))
 
 
 def plan(facts):
@@ -177,9 +179,17 @@ def plan(facts):
             slot["K"].add(f["K"])
             slot["codebooks"].add(f["codebook"])
             continue
+        parts = fused_qk_parts(key, f)
+        if parts is not None:
+            layer = int((strip_root(key) or "").split(".")[1])
+            for target, lo, hi in parts:
+                w = f["out_features"] * (hi - lo)
+                entries.append({"key": key, "name": f"blk.{layer}.{target}", "K": f["K"], "weights": w,
+                                "disposition": "split", "out_bytes": out_bytes(w)})
+            continue
         name, why = target_name(key)
         if name is None:
-            refused.append({"key": key, "why": why + (fused_qk_note(key, f) or "")})
+            refused.append({"key": key, "why": why, "dims": [f["out_features"], f["in_features"]]})
             continue
         if f["codebook"] != "mul1":
             refused.append({"key": key, "why": f"{f['codebook']} codebook: only mul1 has a decode in this tree"})
@@ -353,9 +363,10 @@ def self_test():
         pm["totals"]["converted_bytes"] == pm["totals"]["source_bytes"] - pm["totals"]["dropped_bytes"])
     qk = linear("model.language_model.layers.3.self_attn.indexer.index_qk_proj", out=2560, inn=640)
     pq = plan(dict(facts, linears=[qk]))
-    one("a fused QK projection is refused with the split's own numbers",
-        len(pq["refused"]) == 1 and "512 + 128" in pq["refused"][0]["why"]
-        and "2560x640" in pq["refused"][0]["why"])
+    got = {e["name"]: e["weights"] for e in pq["entries"]}
+    one("a fused QK projection splits 640 = 512 + 128 into the fork's two tensors",
+        got == {"blk.3.indexer.q_proj.weight": 2560 * 512, "blk.3.indexer.k_proj.weight": 2560 * 128}
+        and not pq["refused"])
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))

@@ -224,7 +224,10 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
 
     s.vocab   = llama_model_get_vocab(s.model);
     s.n_ctx   = static_cast<int>(llama_n_ctx(s.ctx));
-    s.n_batch = static_cast<int>(cp.n_batch);
+    // ASK THE CONTEXT, not the params: llama-context.cpp clamps what it keeps to min(n_ctx, n_batch), so
+    // `--ctx 1024` gets an effective batch of 1024 no matter what was requested -- and a guard reading
+    // cp.n_batch would pass a 1500-token prompt that then aborts in llama_decode (review, 12-11).
+    s.n_batch = static_cast<int>(llama_n_batch(s.ctx));
     s.name    = alias.empty() ? "inproc" : alias;
     return true;
 }

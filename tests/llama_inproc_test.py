@@ -32,13 +32,17 @@ What each arm is for:
     completion with finish_reason "length";
   * a prompt over 2048 tokens on the shipped --ctx 4096: a prompt is ONE llama_batch here, and
     llama_decode asserts n_tokens <= n_batch, which GGML_ABORTs the process -- not a 4xx, not a
-    NDEBUG-gated assert.  This arm is the regression for that (review, 12-10).
+    NDEBUG-gated assert.  This arm is the regression for that (review, 12-10);
+  * the same on --ctx 1024, where the context CLAMPS the batch to the context size: the guard has to
+    read llama_n_batch(s.ctx) and not the requested value, or a 1500-token prompt walks past it and
+    aborts (review, 12-11).
 
 usage: tests/llama_inproc_test.py path/to/1bit
        (numpy + gguf-py; no model on disk, no device: the server runs with --ngl 0)
 """
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -357,6 +361,31 @@ def main(argv):
                   f"exit code {big.proc.returncode}")
         finally:
             big.stop()
+
+        # 7. the context CLAMPS the batch: llama-context.cpp keeps min(n_ctx, n_batch), so on --ctx 1024 the
+        # effective batch is 1024 however large the request was. A guard reading the REQUESTED value (2048
+        # here) thinks a 1523-token prompt fits and falls through to the n_ctx message -- so this arm asks
+        # for one thing only: the refusal must be the BATCH one and it must name the effective batch.
+        #
+        # What this arm deliberately does not claim: that the pre-fix binary aborts. It cannot, on this
+        # sizing -- n_batch is sized >= n_ctx, so the effective batch equals n_ctx and the n_ctx guard sits
+        # in front of any prompt past it. The abort needs a batch smaller than the context, which is what
+        # item 3's concurrency work may introduce; this row will then be the one that catches it.
+        narrow = Server(binary, model, 1024, "tiny-inproc")
+        try:
+            status, _, body = chat(narrow, messages=[{"role": "user", "content": "x " * 375}], max_tokens=2)
+            msg = (body.get("error") or {}).get("message", "")
+            usage = body.get("usage") or {}
+            check(status == 400 and "batch size" in msg,
+                  "a prompt over the clamped batch on --ctx 1024 is a 400 naming the batch",
+                  f"status {status} prompt_tokens {usage.get('prompt_tokens')} body {str(body)[:140]}")
+            m = re.search(r"batch size (\d+)", msg)
+            check(m is not None and m.group(1) == "1024",
+                  "the refusal names the effective batch (1024), not the requested one (2048)", msg)
+            check(narrow.alive(), "the server survives a prompt past the clamped batch",
+                  f"exit code {narrow.proc.returncode}")
+        finally:
+            narrow.stop()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

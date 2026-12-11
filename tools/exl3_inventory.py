@@ -269,15 +269,32 @@ def read_container(path):
     return rows, check_chain(rows, HEAD_BYTES + n, file_bytes), header.get("__metadata__") or {}
 
 
+# Suffixes that are a *quantisation* artefact: they describe how a trellis was coded and are meaningless without
+# one. A `bias` is not in this set -- an unquantised linear (an fp16 weight with a bias) is a real thing in a
+# shipped EXL3 model, so its bias is a tensor to copy, not a broken trellis.
+QUANT_PARTS = ("suh", "svh", "su", "sv", "mcg", "mul1")
+
+
 def classify(rows):
-    """Rows to per-linear groups by the last dotted component, and everything else left alone."""
+    """Rows to per-linear groups by the last dotted component, and everything else left alone.
+
+    A group with no `trellis` is **not** an EXL3 quantised linear: if it holds only a `bias` it is an unquantised
+    linear whose weight rode along in the same namespace, and its tensors are reported for copying. If it holds a
+    scale or a codebook marker there is nothing to scale or decode, and that is a refusal (`group_facts`).
+    """
     groups, other = {}, []
+    pending = {}
     for r in rows:
         head, _, last = r["name"].rpartition(".")
         if head and last in PARTS:
-            groups.setdefault(head, {})[last] = r
+            pending.setdefault(head, {})[last] = r
         else:
             other.append(r)
+    for head, parts in pending.items():
+        if "trellis" in parts or any(k in parts for k in QUANT_PARTS):
+            groups[head] = parts
+        else:
+            other.extend(parts.values())          # a bias with no trellis: a plain tensor to copy
     return groups, other
 
 
@@ -291,8 +308,8 @@ def group_facts(key, parts):
     """
     if "trellis" not in parts:
         have = ", ".join(sorted(parts))
-        raise BadModel(f"{key}: has {have} but no trellis: an EXL3 linear always stores one "
-                       f"(LinearEXL3 asserts it)")
+        raise BadModel(f"{key}: has {have} but no trellis: a scale or a codebook marker with nothing to "
+                       f"decode (LinearEXL3 asserts a trellis beside them)")
     t = parts["trellis"]
     if t["dtype"] != "I16":
         raise BadModel(f"{key}.trellis: dtype {t['dtype']}, EXL3 stores the trellis as int16")
@@ -581,6 +598,12 @@ def self_test():
                                         ("b.weight.suh", "F32", (16,))]), want_raises=True)
     case("a group with a scale but no trellis is refused",
          lambda: facts([("a.weight.suh", "F16", (16,))]), want_raises=True)
+    case("a bias with no trellis is an unquantised linear's bias, reported not refused",
+         lambda: (lambda m: (len(m["unclassified"]), m["totals"]["linears"]))
+         (facts([("a.weight.bias", "F16", (16,))])), want=(1, 0))
+    case("a bias WITH a trellis stays part of its linear",
+         lambda: facts([("a.weight.trellis", "I16", (1, 1, 64)), ("a.weight.mul1", "I32", ()),
+                        ("a.weight.bias", "F16", (16,))])["linears"][0]["has_bias"], want=True)
     case("an unknown safetensors dtype is refused by name",
          lambda: facts([("a.weight.trellis", "Q8", (2, 3, 64))]), want_raises=True)
     case("a payload span that disagrees with dtype*elements is refused", lambda: _bad_span(tmp),

@@ -250,6 +250,9 @@ def plan(facts):
 
     out_total = sum(e["out_bytes"] for e in entries) + sum(c["out_bytes"] for c in copied)
     dropped_bytes = sum(d["bytes"] for d in drops.values())
+    refused_keys = {r["key"] for r in refused}
+    refused_bytes = sum(f["trellis_bytes"] + f["scales_bytes"] for f in facts["linears"] if f["key"] in refused_keys) \
+        + sum(u["bytes"] for u in facts["unclassified"] if u["name"] in refused_keys)
     return {
         "entries": sorted(entries, key=lambda e: e["name"]),
         "copy": sorted(copied, key=lambda c: c["name"]),
@@ -263,6 +266,7 @@ def plan(facts):
             "dropped_linears": sum(d["linears"] for d in drops.values()),
             "dropped_tensors": sum(d["tensors"] for d in drops.values()),
             "dropped_bytes": dropped_bytes,
+            "refused_bytes": refused_bytes,
             "groups_before": len(facts["linears"]),
             "tensors_after": len(entries) + len(copied),
             "weights": sum(e["weights"] for e in entries),
@@ -273,7 +277,7 @@ def plan(facts):
             # `payload` is every byte the shards hold; `source_bytes` is the part this plan converts, and the
             # difference is the dropped block plus any refused tensor. Printed together so the two tools cannot
             # look like they disagree about the same files.
-            "converted_bytes": facts["totals"]["payload_bytes"] - dropped_bytes,
+            "converted_bytes": facts["totals"]["payload_bytes"] - dropped_bytes - refused_bytes,
         },
     }
 
@@ -363,6 +367,15 @@ def write_model(facts, p, readers, kv):
     is bit-exact means this function cannot produce a plausible-looking wrong model -- and the caller is told
     exactly which dispositions blocked it.
     """
+    # Anything the plan *refused* is weight that would be missing from the file: writing the rest and exiting 0 is
+    # the plausible-looking wrong model this writer exists to avoid, and it is reachable today (a `mcg` model's
+    # linears are all refused, its biases are not).
+    if p["totals"].get("refused"):
+        first = p["refused"][0]
+        raise NotYet(f"{p['totals']['refused']} tensor(s) are refused and their weights would be missing "
+                     f"(first: {first['key']} -- {first['why']}). What unblocks them is either a name in the "
+                     f"converter's map and the 1 + w norm transform, or the trellis decode for a codebook that has "
+                     f"none yet (#4166)")
     blocked = {d: p["totals"][d] for d in ("decode", "fuse") if p["totals"].get(d)}
     if any(e["disposition"] == "split" for e in p["entries"]):
         blocked["split"] = sum(1 for e in p["entries"] if e["disposition"] == "split")
@@ -652,6 +665,17 @@ def self_test():
     one("a model with a trellis tier is refused, names the tier, and creates no output file",
         rc2 == 3 and not os.path.exists(bad_out) and "decode" in err.getvalue())
     os.unlink(ref)
+    # A refused tensor means weight that would be missing: the writer must not produce the rest and exit 0.
+    mcg_facts = dict(facts, linears=[linear("model.language_model.layers.0.mlp.gate_proj", codebook="mcg")],
+                     unclassified=[{"name": "model.language_model.norm.weight", "dtype": "F16", "shape": [4],
+                                    "bytes": 8, "at": 0, "file": "a.safetensors"}])
+    pmcg = plan(mcg_facts)
+    try:
+        write_model(mcg_facts, pmcg, {"a.safetensors": lambda at, n: bytes(n)}, kv_ok)
+        raise AssertionError("a model with a refused linear was written")
+    except NotYet as e:
+        one("a refused tensor blocks the write, says how many, and says what would unblock it",
+            "refused" in str(e) and "missing" in str(e) and "unblocks" in str(e))
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))
@@ -748,7 +772,8 @@ def main(argv):
     print(f"  payload {t['source_bytes']} B of tensor bytes"
           + (f" (the {t['files']} files are {files} B; {files - t['source_bytes']} B of that is the header "
              f"tables)" if files else "")
-          + f"; {t['converted_bytes']} B of the payload converts")
+          + f"; {t['converted_bytes']} B of the payload converts"
+          + (f" ({t['refused_bytes']} B in {t['refused']} refused tensors)" if t.get("refused_bytes") else ""))
     for d in p["dropped"]:
         print(f"  dropped: {d['linears']} linears + {d['tensors']} tensors, {d['bytes']} B -- {d['reason']}")
     if p["refused"]:

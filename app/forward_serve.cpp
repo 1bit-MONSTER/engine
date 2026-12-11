@@ -161,6 +161,10 @@ struct ForwardEngine {
     // against 3.88 with the default, which stops drafting after round 5).
     int spec_lookup = 0;
     double spec_fallback = 0.0;
+    // --spec-adaptive-width (engine#4036): the width becomes a per-round decision from the acceptance the loop already
+    // measures (npu/forward/include/spec_width.h) instead of the one K above. Off by default: it changes what every
+    // round costs, so the device A/B decides, and --spec-draft-k/--spec-lookup stays the ceiling it may narrow to.
+    bool spec_adaptive_width = false;
     // --spec-sample: a sampled request (temperature > 0) takes the speculative path too, its drafts kept or refused by
     // the rule that keeps the target's distribution (npu/mtp/spec_accept.h through mtp::RowSampler). Off by default: the
     // reply then follows the same distribution but not the plain loop's random stream, so a seed gives a different
@@ -879,6 +883,7 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
             npu::SpecSampler sampler(opts.sample, rng, constraint.get());
             npu::mtp::Options o;
             o.k = e.draft ? e.spec_draft_k : e.spec_lookup;
+            o.adaptive_width = e.spec_adaptive_width;
             o.max_tokens = limit;
             o.tau = 0.0f;
             o.fallback_below = e.spec_fallback;
@@ -1431,6 +1436,7 @@ int run_forward_serve(int argc, char** argv) {
     int spec_lookup = 0;             // --spec-lookup K (engine#1781): prompt-lookup drafts, K per verify batch
     double spec_fallback = 0.0;      // --spec-fallback X: stop drafting below X tokens per round
     bool fallback_set = false;       // unset: the drafter's default (below)
+    bool spec_adaptive_width = false;  // --spec-adaptive-width (engine#4036): K becomes a per-round decision
     bool spec_sample = false;        // --spec-sample: sampled requests speculate too (distribution-keeping rule)
     std::string spec_draft;          // --spec-draft <dir>: a DFlash draft package as the drafter
     int spec_draft_k = 0;            // --spec-draft-k K: drafts per round (default: the package's block - 1)
@@ -1457,6 +1463,7 @@ int run_forward_serve(int argc, char** argv) {
         else if (a == "--dump-logits") dump_logits = next();
         else if (a == "--spec-lookup") spec_lookup = std::stoi(next());
         else if (a == "--spec-fallback") { spec_fallback = std::stod(next()); fallback_set = true; }
+        else if (a == "--spec-adaptive-width") spec_adaptive_width = true;
         else if (a == "--spec-sample") spec_sample = true;
         else if (a == "--spec-draft") spec_draft = next();
         else if (a == "--spec-draft-k") spec_draft_k = std::stoi(next());
@@ -1464,10 +1471,12 @@ int run_forward_serve(int argc, char** argv) {
         else throw std::runtime_error("unknown option " + a);
     }
     if (model.empty())
-        throw std::runtime_error("usage: 1bit forward-serve -m <model.q4nx> --kernels <dir> [-p PORT] [--npu-streams N] [--npu-target xdna] [--dump-logits <dir>] [--spec-lookup K | --spec-draft <dir> [--spec-draft-k K]] [--spec-fallback X] [--spec-sample]");
+        throw std::runtime_error("usage: 1bit forward-serve -m <model.q4nx> --kernels <dir> [-p PORT] [--npu-streams N] [--npu-target xdna] [--dump-logits <dir>] [--spec-lookup K | --spec-draft <dir> [--spec-draft-k K]] [--spec-fallback X] [--spec-sample] [--spec-adaptive-width]");
     if (!spec_draft.empty() && spec_lookup > 0)
         throw std::runtime_error("--spec-draft and --spec-lookup are two drafters; give one");
     if (spec_draft_k != 0 && spec_draft.empty()) throw std::runtime_error("--spec-draft-k needs --spec-draft");
+    if (spec_adaptive_width && spec_draft.empty() && spec_lookup <= 0)
+        throw std::runtime_error("--spec-adaptive-width needs a drafter: --spec-draft <dir> or --spec-lookup K");
     if (load_queue_ms < 0) throw std::runtime_error("--load-queue-ms takes milliseconds >= 0, not " + std::to_string(load_queue_ms));
     if (batch_users < 1 || batch_users > 16)
         throw std::runtime_error("--npu-batch-users takes 1..16 (the decode design's row width), not " +
@@ -1504,6 +1513,7 @@ int run_forward_serve(int argc, char** argv) {
     e.spec_lookup = spec_lookup;
     e.spec_fallback = spec_fallback;
     e.spec_sample = spec_sample;
+    e.spec_adaptive_width = spec_adaptive_width;
     if (!dump_logits.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(dump_logits, ec);

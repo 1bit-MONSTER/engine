@@ -59,6 +59,7 @@
 #include <vector>
 
 #include "../forward/include/spec_greedy.h"
+#include "../forward/include/spec_width.h"
 #include "spec_accept.h"
 
 namespace onebit::npu::mtp {
@@ -210,6 +211,14 @@ struct Options {
     // floats, the base's own row) the token was chosen from or checked against: what a caller that reports
     // log-probabilities reads. The pointer is valid only during the call.
     std::function<bool(int, const float*)> on_token_row;
+    // Per-round width from the acceptance this loop already measures (npu/forward/include/spec_width.h, engine#4036)
+    // instead of the one `opt.k` resolved before the loop. Off by default: it changes what every round costs, so a
+    // device A/B decides whether it ships on, not this header. The prices it needs are measured here, not passed in
+    // -- one round is ms_batch/iteration and one more draft row is ms_draft/draft.
+    bool adaptive_width = false;
+    // The prices the rule uses, when the caller has measured them offline (tools/mtp_acceptance.cpp prints exactly
+    // these two: ms per round, ms per extra draft row). Left at zero the loop prices itself from its own phase timers.
+    WidthCost width_cost;
 };
 
 struct Stats {
@@ -256,6 +265,43 @@ struct Stats {
     double phase_ms() const { return ms_step + ms_batch + ms_draft + ms_commit; }
     // The iteration after which the fallback stopped drafting, or -1 when it never did.
     int fell_back_at = -1;
+    // Rounds where the per-round width rule was asked (opt.adaptive_width): the wiring's own evidence, because the
+    // text and the counters are identical whether or not the rule ran, and a no-op wiring would look correct.
+    int width_decisions = 0;
+    int width_min = 0, width_max = 0;   // the range the rule chose, excluding the rounds before it first ran
+};
+
+// The last few rounds, in the only form choose_width() accepts: counts. A round of `nd` drafts with `a` accepted
+// contributes reached[d] for every d it offered after accepting the prefix (d < nd && d <= a) and accepted[d] where
+// that draft was then verified (d < nd && d < a) -- the same denominator Stats::reached_at[] / accepted_at[] keep, so
+// the window and the report cannot disagree about what a depth's rate was.
+struct WidthWindow {
+    static constexpr int kRounds = 8;  // a 16-round window is noisy and a 2-round one chases the last round
+    int nd[kRounds] = {};
+    int ac[kRounds] = {};
+    int slot = 0, filled = 0;
+    void add(int offered, int accepted) {
+        if (offered < 0) offered = 0;
+        if (accepted < 0) accepted = 0;
+        nd[slot] = offered;
+        ac[slot] = accepted;
+        slot = (slot + 1) % kRounds;
+        if (filled < kRounds) filled++;
+    }
+    // counts[accepted] and counts[reached] for choose_width(); every depth is written, 0 where nothing reached it.
+    void counts(int* accepted, int* reached) const {
+        for (int d = 0; d < Stats::kMaxDepth; d++) {
+            int hit = 0, reach = 0;
+            for (int i = 0; i < filled; i++) {
+                if (d >= nd[i]) continue;   // the chain never offered a draft at this depth
+                if (d > ac[i]) continue;    // ... or it stopped before the prefix reached this one
+                reach++;
+                if (d < ac[i]) hit++;       // accepted at d (the loop's accepted_at[d]: i < a)
+            }
+            accepted[d] = hit;
+            reached[d] = reach;
+        }
+    }
 };
 
 // The live loop's side of the per-depth comparison, built in ONE place so the report sites and the tests cannot
@@ -293,7 +339,12 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
     if (V <= 0) { r.err = "no vocabulary"; return r; }
     const int W = std::max(V, base.row_stride());   // floats per row of the verify batch
     if (pos <= 0 || (int)logits.size() < V) { r.err = "no prefilled prompt"; return r; }
-    const int k = head ? std::min(std::max(0, opt.k), base.max_batch_rows()) : 0;
+    const int k_cap = head ? std::min(std::max(0, opt.k), base.max_batch_rows()) : 0;
+    // engine#4036: the width becomes a per-round decision when asked for. `k_cap` stays the ceiling opt.k was always
+    // clamped to, so the rule can narrow the round and never widen it past one verify batch.
+    int k = k_cap;
+    WidthWindow win;
+    WidthHysteresis hyst;
     onebit::npu::SpecFallback fallback(opt.fallback_below, opt.fallback_window);
 
     // Phase timing: always accumulated (steady_clock::now() is ~20 ns against a ~0.5 s pass), printed by the
@@ -326,6 +377,19 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
     };
 
     while ((int)r.tokens.size() < opt.max_tokens) {
+        if (opt.adaptive_width && k_cap > 0) {
+            WidthCost cost = opt.width_cost;
+            if (!(cost.round > 0.0) && !(cost.draft > 0.0)) {
+                if (r.stats.iterations > 0) cost.round = r.stats.ms_batch / double(r.stats.iterations);
+                if (r.stats.drafted > 0) cost.draft = r.stats.ms_draft / double(r.stats.drafted);
+            }
+            int acc[Stats::kMaxDepth], rch[Stats::kMaxDepth];
+            win.counts(acc, rch);
+            k = choose_width(acc, rch, Stats::kMaxDepth, cost, k_cap, k, hyst);
+            r.stats.width_decisions++;
+            r.stats.width_min = r.stats.width_min == 0 ? k : std::min(r.stats.width_min, k);
+            r.stats.width_max = std::max(r.stats.width_max, k);
+        }
         // The base model's own choice for the next position: always emitted, never speculative.
         const int t1 = pending >= 0 ? pending : smp ? smp->pick(logits.data(), V) : argmax(logits.data(), V);
         pending = -1;
@@ -400,6 +464,7 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
             r.stats.chain_accepted.push_back(a);
             for (int i = 0; i < a && i < Stats::kMaxDepth; i++) r.stats.accepted_at[i]++;
             for (int i = 0; i <= a && i < nd && i < Stats::kMaxDepth; i++) r.stats.reached_at[i]++;
+            if (opt.adaptive_width) win.add(nd, a);
             if (a == 0) r.stats.first_reject++;
             if (!base.commit_verify(take + 1)) { r.err = "commit_verify refused"; return r; }
             const std::vector<float>& rows = base.last_hidden_rows();
@@ -492,6 +557,7 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
         // Depth d is scored only if the prefix was accepted (a >= d) and a draft at d actually existed (nd > d).
         // a <= nd always, so this counts i < a plus the one rejected draft at i == a when the chain went that far.
         for (int i = 0; i <= a && i < nd && i < Stats::kMaxDepth; i++) r.stats.reached_at[i]++;
+        if (opt.adaptive_width) win.add(nd, a);
         if (a == 0) r.stats.first_reject++;
 
         // Commit the accepted rows of the verify batch and discard the rest.  With a deferring base this

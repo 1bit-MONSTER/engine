@@ -258,6 +258,25 @@ prefetch consumer (the streamer's in-graph op) is the step that needs the GPU la
   It prints the decode rate the drive and cache allow, the stall per token, hits, prefetch
   hits, demand misses, wasted prefetches and bytes read.
 
+  **The placement probe (engine#4000)** runs before that report by default. It times two
+  placements of the same slot budget on the trace's own prompt and `--probe-tokens` decode
+  steps (default 16, each placement capped at `--probe-budget` ms of timed steps, default 400):
+  the plan the command line asked for, and that plan with `--per-layer` flipped. It prints both
+  rates and the slot count each placement actually got, then runs the full replay under the
+  winner. Because a replay leaves the drive's cache holding the bytes the next one reads, the
+  probe first pays one untimed warm-up replay of the same window, then measures each placement
+  in both orders (plan then inverse, inverse then plan), totalling steps and seconds: every
+  measured run starts from the same one-replay-old cache. The static plan (the command line) is
+  the default and the fallback: it is what runs when a placement cannot finish its steps inside
+  the budget, when the second order does not fit and the comparison is therefore unpaired, when
+  the other placement wins by less than 5 %, or when the probe is off. Five percent is the
+  resolution a probe this short has
+  (engine#4000's measurements, 2026-12-10: a 16-step probe's own spread is 4 %, and it gets
+  every decision under 5 % wrong in at least one trace). The probe replays the warm window
+  for each measured run, so a full probe costs one untimed warm-up plus two orders of timed
+  steps; raise `--probe-budget` past twice the window's own time to keep a slow model paired,
+  and pass `--no-placement-probe` when a run has to be repeatable.
+
   `--window N` measures a **prefill** instead of decode: the trace's prompt tokens are replayed
   in windows of `N`, each window demanding its layers' expert union once (the layer-major pass),
   and `--window 1` is the per-token demand the decode path issues. It says whether a layer's

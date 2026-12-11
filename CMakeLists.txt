@@ -2053,6 +2053,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(moe_gguf_index_test PRIVATE onebit_moe)
     add_test(NAME moe_gguf_index COMMAND moe_gguf_index_test)
     set_tests_properties(moe_gguf_index PROPERTIES TIMEOUT 60)
+    # The placement probe's allowed decisions (engine#4000; moe/cache_bench.cpp), pinned on the
+    # measured numbers so no wall clock can flake them, plus --no-placement-probe and the
+    # --probe-tokens validation: one crafted MoE GGUF and trace, no model.
+    add_executable(moe_placement_probe_test tests/moe_placement_probe_test.cpp)
+    target_link_libraries(moe_placement_probe_test PRIVATE onebit_moe)
+    add_test(NAME moe_placement_probe COMMAND moe_placement_probe_test)
+    set_tests_properties(moe_placement_probe PROPERTIES TIMEOUT 60)
+    # ci.yml builds `onebit` plus the targets it names, so a test binary it does not name is compiled nowhere and the
+    # row never reaches ctest. Making it a build dependency of `onebit` is the route that needs no workflow edit
+    # (ci.yml is a `.github/` file); `ci_targets` reads add_dependencies and follows it (engine#1728).
+    add_dependencies(onebit moe_placement_probe_test)
 endif()
 
 # ── Step 4: Laya router (docs/laya.md) ───────────────────────────────────

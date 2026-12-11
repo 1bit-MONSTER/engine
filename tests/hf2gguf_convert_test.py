@@ -1296,7 +1296,11 @@ OSFF, OSE, OSV = 8, 2, 6
 # gate/up fused into one tensor split into CONTIGUOUS halves on dim -2.
 Q5H, Q5HEADS, Q5KV, Q5HD = 16, 2, 1, 8
 Q5FF, Q5E, Q5V = 8, 2, 6
-Q5KHEADS, Q5VHEADS, Q5KDIM, Q5VDIM = 1, 2, 4, 4
+# K=2, V=4 -- deliberately NOT 1:2. With one K head the grouped->tiled permutation is the IDENTITY
+# (0,1,2,...), so the V-head arms below would compare a reorder against itself and pass whether the
+# converter permuted or not. 2:4 gives [0,2,1,3], a permutation no no-op can imitate.
+Q5KHEADS, Q5VHEADS, Q5KDIM, Q5VDIM = 2, 4, 4, 4
+Q5KS = 4                               # the depthwise conv's kernel width (HF nn.Conv1d [conv_dim, 1, k])
 
 
 def qwen35moe_checkpoint(dirpath, equal_heads=False):
@@ -1321,10 +1325,13 @@ def qwen35moe_checkpoint(dirpath, equal_heads=False):
             add(p + "linear_attn.in_proj_b.weight", [vheads, Q5H])
             add(p + "linear_attn.out_proj.weight", [Q5H, vheads * Q5VDIM])
             add(p + "linear_attn.A_log", [vheads])
-            # NB: no `dt_bias` here. The pin's table spells that projection `linear_attn.dt_proj`
-            # (`tensor_mapping.py:1106-1107`, "qwen3next" / "qwen3.5 text"), and a fixture that invented
-            # `dt_bias` was refused by name -- which is the refusal working. Its reorder branch is therefore
-            # NOT exercised by these arms; the ones that are: qkv (V rows only), z, a/b, A_log, out_proj (cols).
+            # NB: the pin spells that projection `linear_attn.dt_proj` (`tensor_mapping.py:1108`, "qwen3next"),
+            # so a fixture that invented `dt_bias` was refused BY NAME -- the refusal working. Both are present
+            # here so the dt_proj and conv1d reorder branches are actually reached and asserted, rather than
+            # merely described. `conv1d` is HF nn.Conv1d: [conv_dim, 1, kernel], conv_dim = 2*n_k*k_dim + n_v*v_dim.
+            add(p + "linear_attn.dt_proj.weight", [vheads, Q5H])
+            add(p + "linear_attn.dt_proj.bias", [vheads])
+            add(p + "linear_attn.conv1d.weight", [2 * Q5KHEADS * Q5KDIM + vheads * Q5VDIM, 1, Q5KS])
         else:                            # the full-attention layer
             for proj, width in (("q_proj", Q5HEADS * Q5HD), ("k_proj", Q5KV * Q5HD),
                                 ("v_proj", Q5KV * Q5HD), ("o_proj", Q5H)):
@@ -3300,6 +3307,45 @@ def main():
                         if op_got[r * (Q5VHEADS * Q5VDIM) + j] != op_src[r * (Q5VHEADS * Q5VDIM) + perm[j]]:
                             badc += 1
                 check(badc == 0, "out_proj is reordered by columns, element-exact", f"{badc} differ")
+
+            # dt_proj: [n_v, hidden] plus a [n_v] bias, reordered along the ROW axis only. This branch was
+            # implemented but never reached -- the fixture omitted the tensor, so the arm could not exist.
+            perm1 = perm_rows(Q5VHEADS // Q5KHEADS, 1)
+            check("blk.0.ssm_dt.weight" in q5t and "blk.0.ssm_dt.bias" in q5t,
+                  "dt_proj lands as blk.0.ssm_dt.weight/.bias (the pin's SSM_DT row)")
+            baddt = 0
+            dtw_src = read_safetensors_tensor(src5, "model.layers.0.linear_attn.dt_proj.weight")
+            dtw_got = list(np.frombuffer(bytes(memoryview(q5t["blk.0.ssm_dt.weight"].data)), dtype=np.float32))
+            for r in range(Q5VHEADS):
+                for h in range(Q5H):
+                    if dtw_got[r * Q5H + h] != dtw_src[perm1[r] * Q5H + h]:
+                        baddt += 1
+            dtb_src = read_safetensors_tensor(src5, "model.layers.0.linear_attn.dt_proj.bias")
+            dtb_got = list(np.frombuffer(bytes(memoryview(q5t["blk.0.ssm_dt.bias"].data)), dtype=np.float32))
+            for r in range(Q5VHEADS):
+                if dtb_got[r] != dtb_src[perm1[r]]:
+                    baddt += 1
+            check(baddt == 0, "dt_proj weight and bias are reordered along n_v, element-exact", f"{baddt} differ")
+
+            # conv1d: HF nn.Conv1d [conv_dim, 1, k]. The Q/K channels (2*n_k*k_dim) stay where they are and
+            # only the V channels move -- the same split the qkv arm asserts, on a 3-D tensor.
+            check("blk.0.ssm_conv1d.weight" in q5t, "conv1d lands as blk.0.ssm_conv1d.weight")
+            cv_src = read_safetensors_tensor(src5, "model.layers.0.linear_attn.conv1d.weight")
+            cv_got = list(np.frombuffer(bytes(memoryview(q5t["blk.0.ssm_conv1d.weight"].data)), dtype=np.float32))
+            cvqk = 2 * Q5KHEADS * Q5KDIM
+            cvperm = perm_rows(Q5VHEADS // Q5KHEADS, Q5VDIM)
+            badcv = 0
+            for c in range(cvqk):
+                for k in range(Q5KS):
+                    if cv_got[c * Q5KS + k] != cv_src[c * Q5KS + k]:
+                        badcv += 1
+            for c in range(len(cvperm)):
+                for k in range(Q5KS):
+                    if cv_got[(cvqk + c) * Q5KS + k] != cv_src[(cvqk + cvperm[c]) * Q5KS + k]:
+                        badcv += 1
+            check(badcv == 0,
+                  "conv1d: Q/K channels untouched and V channels reordered (grouped->tiled), element-exact",
+                  f"{badcv} differ")
 
         # the guard: equal head counts mean NO reorder at all -- the arm that proves the condition, not the
         # happy path. Same bytes in, same bytes out.

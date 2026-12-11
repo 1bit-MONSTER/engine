@@ -2381,14 +2381,27 @@ Result convert(const Options& opts) {
             // square ones. That was a `malloc(): invalid size` at conversion, caught by the first fixture.
             const uint64_t row_len = dims_rev.empty() ? 1 : dims_rev[0];
             const uint64_t n_rows = row_len == 0 ? 0 : total / row_len;
+            // The permutation walks the V axis, which is a ROW axis for a 2-D projection, a CHANNEL axis for
+            // conv1d ([conv_dim, 1, k], items of width k), and the whole tensor for a 1-D vector (A_log,
+            // dt_proj.bias), where `row_len` is the vector's length and `n_rows` is 1. Passing `n_rows` for a
+            // 1-D tensor is what made the first version of this divide to zero and segfault; the item view is
+            // the one that is the same shape in all three cases.
+            const uint64_t item_w = (dims_rev.size() == 1) ? esz2 : row_len * esz2;
+            const uint64_t n_items = (dims_rev.size() == 1) ? total : n_rows;
             std::vector<char> perm_bytes;
             const auto permute_rows = [&](uint64_t first, uint64_t count, uint64_t hd) {
-                const std::vector<uint64_t> perm = order(count / hd, hd);
+                // `count / hd` is n_v, not n_v_per_k. With one K head the two are the same, which is how the
+                // first version of this passed: qwen35's real checkpoints have MORE value heads than key
+                // heads, and there the first argument has to be n_v / n_k or `order()` builds a permutation
+                // for the wrong grid -- it read past the end of the V block (indices 16..23 of a 16-row
+                // block) and wrote a row order no checkpoint uses. Caught by giving the fixture K=2,V=4 and
+                // comparing elements; a shape check cannot see either failure.
+                const std::vector<uint64_t> perm = order(count / hd / static_cast<uint64_t>(c.lin_k_heads), hd);
                 perm_bytes.assign(static_cast<size_t>(total * esz2), 0);
                 std::memcpy(perm_bytes.data(), sdata, static_cast<size_t>(total * esz2));
                 for (uint64_t r = 0; r < count; ++r)
-                    std::memcpy(perm_bytes.data() + (first + r) * row_len * esz2,
-                                sdata + (first + perm[r]) * row_len * esz2, row_len * esz2);
+                    std::memcpy(perm_bytes.data() + (first + r) * item_w,
+                                sdata + (first + perm[r]) * item_w, item_w);
             };
             const auto permute_cols = [&](uint64_t hd) {
                 const std::vector<uint64_t> perm = order(n_v / static_cast<uint64_t>(c.lin_k_heads), hd);
@@ -2404,15 +2417,15 @@ Result convert(const Options& opts) {
                 const uint64_t qk = 2 * static_cast<uint64_t>(c.lin_k_heads) * static_cast<uint64_t>(c.lin_k_dim);
                 permute_rows(qk, n_rows - qk, vdim);
             } else if (ends_with(name_, ".linear_attn.in_proj_z.weight")) {
-                permute_rows(0, n_rows, vdim);
+                permute_rows(0, n_items, vdim);
             } else if (ends_with(name_, ".linear_attn.in_proj_a.weight") ||
                        ends_with(name_, ".linear_attn.in_proj_b.weight")) {
-                permute_rows(0, n_rows, 1);
+                permute_rows(0, n_items, 1);
             } else if (ends_with(name_, ".linear_attn.A_log") || ends_with(name_, ".linear_attn.dt_bias")) {
-                permute_rows(0, n_rows, 1);
+                permute_rows(0, n_items, 1);
             } else if (ends_with(name_, ".linear_attn.dt_proj.weight") ||
                        ends_with(name_, ".linear_attn.dt_proj.bias")) {
-                permute_rows(0, n_rows, 1);
+                permute_rows(0, n_items, 1);
             } else if (ends_with(name_, ".linear_attn.conv1d.weight")) {
                 const uint64_t qk = 2 * static_cast<uint64_t>(c.lin_k_heads) * static_cast<uint64_t>(c.lin_k_dim);
                 permute_rows(qk, n_rows - qk, vdim);

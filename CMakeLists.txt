@@ -2795,6 +2795,17 @@ add_executable(q4nx_names_test tests/q4nx_names_test.cpp npu/q4nx_names.cpp)
 target_include_directories(q4nx_names_test PRIVATE npu)
 add_test(NAME q4nx_names COMMAND q4nx_names_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_names)
 add_dependencies(onebit q4nx_names_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3c (front): the packer's front half -- GGUF blocks and f32 weights into the
+# (codes, scale, zero) the tiler takes. Gated on tools/q4nx_pack.py's own bytes: the parts for a 32 x 256
+# matrix, the TILED bytes through the existing `tile_q4_1` (so the two halves of encode() are gated
+# together), and the exact Q4_0/Q4_1 splits of blocks the gguf package quantised. The ordering under
+# test is that scale and zero are rounded to bf16 BEFORE the codes are computed, because the container
+# stores them that way.
+add_executable(q4nx_blocks_test tests/q4nx_blocks_test.cpp npu/q4nx_blocks.cpp)
+target_include_directories(q4nx_blocks_test PRIVATE app npu ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(q4nx_blocks_test PRIVATE onebit_npu)
+add_test(NAME q4nx_blocks COMMAND q4nx_blocks_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_blocks)
+add_dependencies(onebit q4nx_blocks_test)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)

@@ -214,6 +214,10 @@ struct OnnxModel {
     // Node inputs that name a `*.qweight.empty` placeholder whose `*.qweight.packed` sibling carries the bytes
     // (resolved below). Counted so `info` can say "the weights are here, behind a placeholder" instead of "none".
     int64_t packed_siblings = 0;
+    // engine#3862: a weight that arrived through the 1.5-era `...MatMulNBits_packed` input (MatMulNBits' sixth input,
+    // or one of the SSMLP node's three). Recorded so plan() knows the `<proj>.MatMulNBits.qweight` expectations do not
+    // describe this pack.
+    bool packed_input_genre = false;
     // Matmuls whose `*.empty` placeholder AND its `*.packed` sibling both carry no bytes (engine#1671). Whether that is
     // a fault depends on the pack: a 1.9 fconst pack spells every graph initializer this way and its weights are in the
     // .fconst, so plan() drops them; with no .fconst there is no other source and plan() refuses by name (#1687).
@@ -342,6 +346,7 @@ void walk_graph(const uint8_t* p, size_t n, OnnxModel& m, const std::string& bra
                 if (const auto it6 = m.index.find(ins[5]); it6 != m.index.end()) {
                     mm.weight = ins[5];
                     ++m.packed_siblings;   // the bytes are behind the node's own packed input, as in the .packed genre
+                    m.packed_input_genre = true;
                 }
             }
             if (attrs.count("K")) mm.K = attrs["K"];
@@ -400,6 +405,7 @@ void walk_graph(const uint8_t* p, size_t n, OnnxModel& m, const std::string& bra
                     if (const auto bz = attrs.find(std::string(sub) + "_block_size"); bz != attrs.end())
                         w.block = int(bz->second);
                     ++m.packed_siblings;
+                    m.packed_input_genre = true;
                     m.matmuls.push_back(std::move(w));
                 }
                 // NOT into `matmuls`: these carry no weight tensor, and `matmuls.empty()` is how the importer knows a
@@ -5049,6 +5055,7 @@ Plan plan(const std::string& pack_dir_in) {
         p.graph_ryzenai_matmuls = onnx.ryzenai_matmuls;
         p.graph_ssmlp = onnx.ssmlp_nodes;
         p.graph_packed_siblings = onnx.packed_siblings;
+        p.packed_input_genre = onnx.packed_input_genre;
         // engine#3862: every `...MatMulNBits_packed` initializer the graph carries must be claimed by a node. The
         // 1.5-era packs put qkv/o behind MatMulNBits and the whole MLP behind SSMLP; reading only MatMulNBits wrote
         // 100 of 147 tensors, said "imported 100 tensors", and left every MLP projection out with no refusal.
@@ -5116,7 +5123,10 @@ Plan plan(const std::string& pack_dir_in) {
     // form is a writer this tree does not have yet (engine#1503). Recognising the genre in the census and then letting
     // it fall through here would import a half-readable pack -- so it is refused by name, with the layout stated,
     // until the writer lands.
-    const bool graph_weights = p.graph_real_weights > 0 && no_fconst;
+    // engine#3862 follow-up: a pack whose weights arrive through the `*MatMulNBits_packed` inputs has no
+    // `<proj>.MatMulNBits.qweight` initializers to look for, so the per-tensor expectation panel below would label
+    // every projection "the graph carries no ..." on a pack the external writer places in full.
+    const bool graph_weights = p.graph_real_weights > 0 && no_fconst && !p.packed_input_genre;
     // The projections the graph carries as real initializers, by their own names (`.MatMulNBits.` marks one).
     std::set<std::string> graph_projs;
     if (graph_weights) {

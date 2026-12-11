@@ -803,6 +803,13 @@ void test_external_1p5_genre(const std::string& root) {
         check(g["packed_unclaimed"] == 0, "1.5-era: no packed blob is left unclaimed");
         check(g["external_row_stride"]["matched"] == 5 && g["external_row_stride"]["of"] == 5,
               "1.5-era: the five blobs fit length == N x (K/128+1) x 68 exactly");
+        // engine#3862 follow-up: the per-tensor expectation panel is `<proj>.MatMulNBits.qweight`, a spelling this
+        // genre does not have, so it used to label every projection "the graph carries no ..." for a pack the writer
+        // places in full (196 of them on amd/chatglm3-6b). `info` and `import` read this list.
+        const auto planned = pi::plan(dir.string());
+        check(planned.refused().empty(),
+              "1.5-era: no per-tensor refusal for a pack the external writer places in full (" +
+                  std::to_string(planned.refused().size()) + " refused)");
     }
     // The failure this arm exists for: an SSMLP that does NOT name its blobs (the code before this change) leaves three
     // per-layer weights in the file and out of the container. The count must be visible, so import refuses instead of
@@ -833,8 +840,9 @@ void test_external_1p5_genre(const std::string& root) {
         check(refused && what.find("MatMulNBits_packed") != std::string::npos,
               "1.5-era: and the refusal names the first blob the graph never claims");
     }
-    std::printf("1.5-era packed-input genre: 13 arms (5 blobs claimed through the sixth input and SSMLP, 7 roles + 2 "
-                "norms per layer in the container, 3 unclaimed counted and refused)\n");
+    std::printf("1.5-era packed-input genre: 14 arms (5 blobs claimed through the sixth input and SSMLP, 7 roles + 2 "
+                "norms per layer in the container, no per-tensor refusal for what the writer places, 3 unclaimed "
+                "counted and refused)\n");
     fs::remove_all(dir);
 }
 

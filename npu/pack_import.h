@@ -309,6 +309,12 @@ struct Plan {
     // container, so plan() counts them and import_external refuses on a non-zero count.
     int64_t graph_packed_unclaimed = 0;
     std::string graph_packed_unclaimed_example;
+    // engine#3862 follow-up: the projection weights came in through the 1.5-era `...MatMulNBits_packed` inputs (the
+    // sixth input of MatMulNBits, and the SSMLP node's own inputs). The panel below builds one expectation per layer
+    // named `<proj>.MatMulNBits.qweight`, which that spelling does not have -- every projection then reads as
+    // "the graph carries no ..." in `info` for a pack the external writer places completely (196 of them on
+    // chatglm3-6b). This flag says the expectations do not apply.
+    bool packed_input_genre = false;
     int64_t graph_weightless_matmuls = 0;   // dropped: placeholder + packed sibling both byte-less (engine#1671)
     // Of those, the ones outside the decode `If` branch: what plan() refuses on. The total above stays for `info`.
     int64_t graph_weightless_matmuls_decode = 0;

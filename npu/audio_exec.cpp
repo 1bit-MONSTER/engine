@@ -16,6 +16,7 @@
 // audio_exec.cpp -- the host f32 executor for an audio pack's graph (see audio_exec.h for the contract).
 
 #include "audio_exec.h"
+#include "forward/include/file_create.h"   // engine#3864: dumps take 0600 and refuse a symlink (file_create_check)
 #include "audio_parallel.h"
 
 #include <cmath>
@@ -594,7 +595,9 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                     const int32_t kind = !res.i64.empty() ? 1 : (!res.b.empty() ? 2 : 0);
                     char stem[64];
                     std::snprintf(stem, sizeof stem, "/%05zu", dumped);
-                    std::FILE* f = std::fopen((dir + stem + ".bin").c_str(), "wb");
+                    // A node dump is activations: 0600, no symlink at the final component (file_create.h's rule, which
+                    // `file_create_check` enforces -- the raw fopen here is what failed CI on #4172).
+                    std::FILE* f = onebit_fopen_private_wb((dir + stem + ".bin").c_str());
                     if (f != nullptr) {
                         const int32_t nd = int32_t(res.dims.size());
                         std::fwrite(&nd, sizeof nd, 1, f);
@@ -605,7 +608,7 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                         else std::fwrite(res.data.data(), sizeof(float), res.data.size(), f);
                         std::fclose(f);
                     }
-                    std::FILE* idx = std::fopen((dir + "/index.txt").c_str(), "a");
+                    std::FILE* idx = onebit_fopen_private_ab((dir + "/index.txt").c_str());
                     if (idx != nullptr) {
                         std::string shape;
                         for (int64_t d : res.dims) shape += (shape.empty() ? "" : "x") + std::to_string(d);

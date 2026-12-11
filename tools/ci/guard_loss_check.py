@@ -78,8 +78,23 @@ def git(*args, cwd=None):
     # UnicodeDecodeError instead of judging it -- a crash wearing the tool's exit code. The tool only searches this
     # text for ASCII keywords, so replacing an undecodable byte is information-neutral here; surrogateescape would
     # keep the byte but then break stdout when the line is printed back.
-    return subprocess.run(("git",) + args, cwd=cwd, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
+    completed = subprocess.run(("git",) + args, cwd=cwd, capture_output=True)
+    stdout = completed.stdout.decode("utf-8", errors="replace")
+    stderr = completed.stderr.decode("utf-8", errors="replace")
+    if "\ufffd" in stdout or "\ufffd" in stderr:
+        _note_replacement()
+    return subprocess.CompletedProcess(completed.args, completed.returncode, stdout, stderr)
+
+
+_replacement_noted = False
+
+
+def _note_replacement():
+    """Say it once, so a reader of an echoed refusal knows the \uFFFD is the report's doing, not a corrupt tree."""
+    global _replacement_noted
+    if not _replacement_noted:
+        _replacement_noted = True
+        print("guard_loss_check: a non-UTF-8 byte was replaced with U+FFFD in this report", file=sys.stderr)
 
 
 def removed_guards(diff_text):
@@ -377,11 +392,18 @@ def self_test():
     (pathlib.Path(td_utf) / "src/a.cpp").write_bytes(
         b"int f(void*p, size_t n) { return 0; }\n// \xff\xfe legacy byte, not UTF-8\n")
     g_utf("add", "-A"); g_utf("commit", "-qm", "head")
-    buf_utf = io.StringIO()
-    with contextlib.redirect_stdout(buf_utf):
+    buf_utf, err_utf = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(buf_utf), contextlib.redirect_stderr(err_utf):
         rc_utf = check(td_utf, "HEAD^", "HEAD")
     chk("a non-UTF-8 byte in the diff does not crash the check", rc_utf, 1)
     chk("  ... and the lost refusal beside it is still named", "src/a.cpp" in buf_utf.getvalue(), True)
+    chk("  ... and the report says once that a byte was replaced",
+        err_utf.getvalue().count("replaced with U+FFFD"), 1)
+    err_utf2 = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err_utf2):
+        check(td_utf, "HEAD^", "HEAD")
+    chk("  ... and a later run does not repeat the notice",
+        err_utf2.getvalue().count("replaced with U+FFFD"), 0)
 
     print(f"guard_loss_check self-test: {'ok' if fail == 0 else str(fail) + ' failure(s)'}")
     return 0 if fail == 0 else 1

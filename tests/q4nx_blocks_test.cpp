@@ -162,6 +162,34 @@ int main(int argc, char ** argv) {
         check(first_diff_f(sp.zero, wz) == "identical", name + ": zero matches the converter (" + first_diff_f(sp.zero, wz) + ")");
     }
 
+    // 3b. Q4_K: 8 rows x 512 columns, two 256-wide blocks per row. The two things that are easy to get
+    // wrong are pinned by this arm rather than by a comment: the 6-bit scale/min pairs packed across a
+    // 12-byte field, and the code order inside a 32-byte chunk -- each chunk's 32 LOW nibbles land at
+    // c*64 + 0..31 and its 32 HIGH nibbles at c*64 + 32..63, i.e. the lows then the highs, which is NOT
+    // the Q4_0/Q4_1 walk (those read 16 lows then 16 highs per 32-column group, because their chunk is
+    // half as wide). My first split_q4_k interleaved low/high per byte and the golden caught it at code
+    // byte 1; a reader who "fixes" this file toward Q4_0's order should expect the golden to fail.
+    {
+        std::vector<uint8_t> blocks_k, want_c, want_s, want_z;
+        if (!read_file(dir + "/q4_k.blocks.bin", blocks_k) || !read_file(dir + "/q4_k.split.codes.bin", want_c) ||
+            !read_file(dir + "/q4_k.split.scale.bin", want_s) || !read_file(dir + "/q4_k.split.zero.bin", want_z)) {
+            check(false, "q4_k: fixture files present");
+        } else {
+            q4nx::Parts kp;
+            const uint64_t kn = 8, kk = 512;
+            const bool ok = q4nx::split_q4_k(blocks_k, kn, kk, kp, err);
+            check(ok, "q4_k: split succeeds (" + err + ")");
+            check(kp.codes == want_c, "q4_k: codes match the converter (" + first_diff(kp.codes, want_c) + ")");
+            const std::vector<float> ks = as_floats(want_s), kz = as_floats(want_z);
+            check(first_diff_f(kp.scale, ks) == "identical",
+                  "q4_k: scale matches the converter, 6-bit pair unpack included (" + first_diff_f(kp.scale, ks) + ")");
+            check(first_diff_f(kp.zero, kz) == "identical",
+                  "q4_k: zero matches the converter (" + first_diff_f(kp.zero, kz) + ")");
+            q4nx::Parts bad;
+            check(!q4nx::split_q4_k(blocks_k, kn, 384, bad, err), "q4_k: a k that is not a multiple of 256 is refused");
+        }
+    }
+
     // 4. bf16: the rounding and the carry that makes it matter. 1 + 2^-8 is exactly halfway between two
     // bf16 values and rounds to even (1.0); 1 + 3*2^-8 rounds up past the tie; and a value whose mantissa
     // is all ones carries into the exponent instead of producing a sig of 0 with the old exponent.

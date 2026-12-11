@@ -186,4 +186,65 @@ bool split_q4_1(const std::vector<uint8_t> & raw, uint64_t n, uint64_t k, Parts 
     return split_q4_common(raw, n, k, 20, 4, true, out, err);
 }
 
+bool split_q4_k(const std::vector<uint8_t> & raw, uint64_t n, uint64_t k, Parts & out, std::string & err) {
+    constexpr uint64_t kBlockBytes = 144;  // f16 d, f16 dmin, 12 bytes of 6-bit sc/mn, 128 bytes of codes
+    constexpr uint64_t kBlockWidth = 256;  // one block covers 256 columns = 8 groups of 32
+    if (k == 0 || k % kBlockWidth != 0) {
+        err = "split_q4_k: k (" + std::to_string(k) + ") is not a multiple of 256";
+        return false;
+    }
+    const uint64_t blocks = k / kBlockWidth;
+    if (raw.size() != n * blocks * kBlockBytes) {
+        err = "split_q4_k: " + std::to_string(raw.size()) + " bytes for " + std::to_string(n) + " x " +
+              std::to_string(k) + " in " + std::to_string(kBlockBytes) + "-byte blocks";
+        return false;
+    }
+    out.n = n;
+    out.k = k;
+    out.codes.assign(static_cast<size_t>(n * k), 0);
+    out.scale.assign(static_cast<size_t>(n * k / kGroup), 0.0f);
+    out.zero.assign(static_cast<size_t>(n * k / kGroup), 0.0f);
+
+    for (uint64_t r = 0; r < n; ++r) {
+        for (uint64_t blk = 0; blk < blocks; ++blk) {
+            const uint8_t * b = raw.data() + static_cast<size_t>((r * blocks + blk) * kBlockBytes);
+            const float     d    = f16_to_f32(static_cast<uint16_t>(b[0] | (b[1] << 8)));
+            const float     dmin = f16_to_f32(static_cast<uint16_t>(b[2] | (b[3] << 8)));
+            uint16_t        s[12];
+            for (int i = 0; i < 12; ++i) {
+                s[i] = b[4 + i];
+            }
+            // eight 6-bit scales and eight 6-bit mins, packed three bytes per pair-group:
+            //   sc[0..3] = low 6 of s[0..3]          mn[0..3] = low 6 of s[4..7]
+            //   sc[4..7] = low 4 of s[8..11] | high 2 of s[0..3] << 4
+            //   mn[4..7] = high 4 of s[8..11] | high 2 of s[4..7] << 4
+            uint16_t sc[8], mn[8];
+            for (int i = 0; i < 4; ++i) {
+                sc[i]     = static_cast<uint16_t>(s[i] & 63u);
+                mn[i]     = static_cast<uint16_t>(s[4 + i] & 63u);
+                sc[4 + i] = static_cast<uint16_t>((s[8 + i] & 0x0fu) | ((s[i] >> 6) << 4));
+                mn[4 + i] = static_cast<uint16_t>((s[8 + i] >> 4) | ((s[4 + i] >> 6) << 4));
+            }
+            for (int g = 0; g < 8; ++g) {
+                const uint64_t gi = r * (k / kGroup) + blk * 8 + static_cast<uint64_t>(g);
+                out.scale[static_cast<size_t>(gi)] = d * static_cast<float>(sc[g]);
+                out.zero[static_cast<size_t>(gi)]  = -dmin * static_cast<float>(mn[g]);
+            }
+            // the 128 code bytes are four chunks of 32 bytes = 64 columns each: the converter reads the
+            // chunk's 32 LOW nibbles and then its 32 HIGH nibbles (np.stack along the nibble axis), so the
+            // high nibbles are NOT interleaved with the lows -- measured against the converter, not read
+            const uint8_t * qs = b + 16;
+            uint8_t *       dst = out.codes.data() + static_cast<size_t>(r * k + blk * kBlockWidth);
+            for (uint64_t c = 0; c < 4; ++c) {
+                for (uint64_t j = 0; j < 32; ++j) {
+                    const uint8_t byte = qs[c * 32 + j];
+                    dst[c * 64 + j]      = static_cast<uint8_t>(byte & 0x0fu);
+                    dst[c * 64 + 32 + j] = static_cast<uint8_t>(byte >> 4);
+                }
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace q4nx

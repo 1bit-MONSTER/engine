@@ -65,4 +65,12 @@ bool split_q4_0(const std::vector<uint8_t> & raw, uint64_t n, uint64_t k, Parts 
 // GGUF Q4_1 blocks ([n, k/32, 20] bytes: f16 d, f16 m, 16 packed nibble bytes) -> parts, exact.
 bool split_q4_1(const std::vector<uint8_t> & raw, uint64_t n, uint64_t k, Parts & out, std::string & err);
 
+// GGUF Q4_K blocks ([n, k/256, 144] bytes: f16 d, f16 dmin, 12 bytes of 6-bit scales and mins, 128
+// bytes of 4-bit codes) -> parts, exact. Q4_K is the type most GGUF files ship, and its split is the one
+// that is easy to get subtly wrong: the scale/min pairs are 6-bit values packed across a 12-byte field,
+// and the codes are read per 32-byte chunk as that chunk's 32 LOW nibbles followed by its 32 HIGH nibbles
+// (Q4_0/Q4_1 read 16 lows then 16 highs per 32-column group; Q4_K reads 32 then 32 per 64-column chunk,
+// and my first attempt interleaved them per byte -- the golden caught it at code byte 1).
+bool split_q4_k(const std::vector<uint8_t> & raw, uint64_t n, uint64_t k, Parts & out, std::string & err);
+
 }  // namespace q4nx

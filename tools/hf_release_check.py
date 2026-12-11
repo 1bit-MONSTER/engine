@@ -634,6 +634,22 @@ def draft_card(card_dir, repo):
     return None, ""
 
 
+def unmatched_card_dir(card_dir, results):
+    """the warning for a CARD_DIR that resolved no draft at all, or "".
+
+    An unmatched repo falling back to its live card is deliberate: a sweep names many repos and the flag must not fail
+    one it has nothing for. But when NO repo resolves, the flag pointed somewhere useless -- typically at one draft's
+    directory instead of the root -- and every box was judged against the live cards while the output still looks like a
+    draft sweep. Measured 2026-12-10: a 74-repo sweep pointed at a draft dir reported 27 licence failures that the
+    drafts, each shipping LICENSE.txt, could not have had.
+    """
+    if not card_dir or not results or any(r.get("card") for r in results):
+        return ""
+    return ("--card-dir %s matched no draft for any of the %d repo(s), so every card was read from HF; point it at the "
+            "root of the drafts (<root>/<name>/README.md or <root>/<org>/<name>/README.md), not one draft's directory"
+            % (card_dir, len(results)))
+
+
 def draft_files(path):
     """the file names a draft directory would ship beside its README (a licence file proves box 1 before an upload)"""
     if not path:
@@ -1396,6 +1412,17 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                "--card-dir: an unmatched repo falls back to the live README")
             ok(check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=flat).get("card") is None,
                "--card-dir: a repo without a draft is still read from HF")
+            # ...but a flag that resolves NOTHING is a misdirected flag, not a fallback: every box would be judged
+            # against the live cards while the output still reads like a draft sweep (cost a 74-repo sweep on
+            # 2026-12-10). Say so and refuse to report, rather than answer confidently about the wrong files.
+            ok(unmatched_card_dir(flat, [check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER", card_dir=flat),
+                                         check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=flat)])
+               == "", "--card-dir: no warning while at least one repo matched a draft")
+            leaf = os.path.join(flat, "Qwen3.8-27B-NOLIC")
+            ok("matched no draft" in unmatched_card_dir(
+                leaf, [check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=leaf)]),
+               "--card-dir: a directory holding no draft for any repo is reported, not silently judged from HF")
+            ok(unmatched_card_dir(flat, []) == "", "--card-dir: no repos, no warning")
         finally:
             shutil.rmtree(flat, ignore_errors=True)
     finally:
@@ -1441,7 +1468,9 @@ def main():
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     ap.add_argument("--verbose", action="store_true", help="print every box, not just the failures")
     ap.add_argument("--card-dir", help="root of local card drafts: <root>/<repo>/README.md is checked instead of the "
-                                        "live README (metadata and the file listing still come from HF)")
+                                        "live README (metadata and the file listing still come from HF). Point it at "
+                                        "the root, not one draft's directory: a flag that matches no draft at all is "
+                                        "refused (exit 3) rather than judged against the live cards")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
@@ -1464,6 +1493,10 @@ def main():
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
         print("hf_release_check: cannot reach HF (%s) -- cannot tell, not a pass" % type(e).__name__, file=sys.stderr)
         return 2
+    unmatched = unmatched_card_dir(a.card_dir, results)
+    if unmatched:
+        print("hf_release_check: " + unmatched + " -- cannot tell, not a pass", file=sys.stderr)
+        return 3
     if a.json:
         print(json.dumps({"repos": results}, indent=1, ensure_ascii=False))
     else:

@@ -160,14 +160,16 @@ def main(argv):
                                        "author": (((t.get("comments") or {}).get("nodes") or [{}])[0].get("author") or {}).get("login")}
                                       for t in open_threads]}, indent=1))
     elif not open_threads:
-        print(f"#{args.pr}: no unresolved review threads ({len(nodes)} thread(s) on the PR, all resolved)")
+        print(f"#{args.pr}: no unresolved review threads ({len(nodes)} thread(s) on the PR, all resolved) -- as of this "
+              f"run: a thread posted after it is not in this answer, and the row does not re-run when one is resolved")
     else:
         print(f"#{args.pr}: {len(open_threads)} unresolved review thread(s) of {len(nodes)} -- the merge stays BLOCKED "
-              f"until each is resolved, which no check reports:")
+              f"until each is resolved, which no check reports (as of this run):")
         for t in open_threads:
             print(describe(t))
         print("  The author resolves them on the PR page (a reviewer cannot push to the branch); "
-              "the blocking one is usually a one-line fix plus Resolve conversation.")
+              "the blocking one is usually a one-line fix plus Resolve conversation. "
+              "Resolving a thread fires no event, so this row goes green on the next push, not on the resolve.")
 
     if open_threads and not args.advisory:
         return EXIT_FINDING

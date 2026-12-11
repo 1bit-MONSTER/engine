@@ -288,6 +288,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: false
+      - name: Wait for this head's code-scanning analysis
+        # A thread from `github-code-quality` is written by the analysis run, which finishes AFTER this row's job starts:
+        # measured on this PR, `review_threads` completed 17:05:42 and `CodeQL` 17:06:10, and on #4229 the blocking
+        # thread was created 90 s after the push that drew it (cl-review, CHANGES at 876086923). Reading first therefore
+        # says "clean" on exactly the push that creates the thread, which is the one case the row exists for. Waiting for
+        # the analysis on this sha closes that; the reverse staleness (a thread resolved long after the push) cannot be
+        # closed here -- resolving fires no workflow event -- so the message says "as of this run" instead.
+        # Not adding `pull_request_review` triggers: they re-run the WHOLE ci.yml, 20-30 minute build included, and the
+        # saturation note above is exactly why that stays a separate decision.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          deadline=$((SECONDS + 300))
+          while :; do
+            pending=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+              --jq '[.check_runs[] | select((.name|test("CodeQL")) or (.name|test("Analyze \\("))) | select(.status != "completed")] | length' 2>/dev/null) || pending=error
+            case "$pending" in
+              0) echo "code-scanning analysis complete on $SHA"; exit 0 ;;
+              error) echo "cannot read the check runs on $SHA -- cannot tell, not clean"; exit 2 ;;
+            esac
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "$pending code-scanning run(s) on $SHA still pending after 300s -- cannot tell, not clean"
+              exit 2
+            fi
+            sleep 10
+          done
       - name: List unresolved review threads
         # 0 clean, 1 the threads that are blocking, 2 cannot-tell. A red row here is the merge's own reason, and the
         # message says so; it never blocks on its own (not in the ruleset's required set).

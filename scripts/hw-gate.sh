@@ -146,9 +146,15 @@ fatal_line_in_log() {   # <log>
 # a factor of each other. Measured on a quiet box, five repetitions of one prompt spread 1.1-2.6 %, and two processes
 # 1.5 %, so the default 2x is ~30x the honest spread.
 #
+# The factor is deliberately generous: a 2.6 % honest spread against a 2x threshold means "the row did not *change*
+# inside itself", which is the claim a repeat pair can make. Do not tighten it to catch more - on a shared box 1.9x is
+# contention, not a defect, and a tighter knob reds every row the box shares.
+#
 # Returns 0 same-prompt pair within the factor (prints it), 1 the repeat is slower by more than HW_GATE_DRIFT_MAX,
-# 2 nothing to judge -- fewer than two prompt evaluations, or the last two are not the same token count. A row that
-# cannot be judged is a SKIP, never a PASS (engine#2522).
+# 2 nothing to judge (no log, or fewer than two prompt evaluations), 3 the row's own pair is not in the log: the last two
+# prompt evaluations exist but disagree in token count. That is NOT "cannot judge" when this row asked for the pair
+# itself (engine#4185 review) -- it means a request did not land, was filtered, or the log is not the one this row
+# wrote, and the caller decides: FAIL for a pair it asked for, SKIP for a log it merely found.
 repeat_pair_in_log() {   # <log>
     [ -f "$1" ] || return 2
     awk -v max="${HW_GATE_DRIFT_MAX:-2}" '
@@ -160,7 +166,7 @@ repeat_pair_in_log() {   # <log>
         }
         END {
             if (n < 2) exit 2
-            if (ptok[n] != ptok[n - 1]) exit 2          # not the same prompt: nothing to compare
+            if (ptok[n] != ptok[n - 1]) exit 3          # two evaluations, but not the same prompt: the pair is absent
             ratio = (pspeed[n] > 0) ? pspeed[n - 1] / pspeed[n] : 0
             printf "same %d-token prompt: first %.2f tok/s / repeat %.2f tok/s, ratio %.2f (max %s)\n", ptok[n], pspeed[n - 1], pspeed[n], ratio, max
             exit (ratio > max + 0) ? 1 : 0
@@ -1210,7 +1216,10 @@ if has kat || has needle || has kld || has placement; then
       else
         case $? in
           1) result "drift $name" FAIL - "the box drifted mid-row: $drift" ;;
-          *) result "drift $name" SKIP - "fewer than two same-prompt evaluations in the server log (cannot judge)" ;;
+          # This row asked its prompt twice, so two evaluations that disagree in token count are a missing pair, not an
+          # absent measurement (engine#4185 review: the same distinction #4198 draws at the other end).
+          3) result "drift $name" FAIL - "the row asked its prompt twice and the last two prompt evaluations differ in token count, so its own pair is not in the log" ;;
+          *) result "drift $name" SKIP - "fewer than two prompt evaluations in the server log (cannot judge)" ;;
         esac
       fi
     fi

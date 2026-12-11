@@ -55,11 +55,14 @@ case $out in *"24-token"*) ok "and the verdict names the prompt size it compared
 if out=$(scan "$tmp/drift.log"); then bad "a repeat 16x slower reads as a drift"; else ok "a repeat 16x slower reads as a drift"; fi
 case $out in *"77.07"*"4.83"*) ok "and the row carries both numbers (first / repeat)" ;; *) bad "and the row carries both numbers (got: $out)" ;; esac
 
-# 3. THE false positive this guard must not produce: a slower prompt that is also a DIFFERENT size. Comparing those is
-#    what made every log statistic fail (prefill is not decode, and a short prompt is not a long one).
+# 3. A slower prompt that is also a DIFFERENT size must never read as a drift - comparing those is what made every log
+#    statistic fail (prefill is not decode, and a short prompt is not a long one). It also must not read as "nothing to
+#    judge": this row asked its prompt twice, so two evaluations that disagree in token count mean the pair it asked for
+#    is absent from the log (engine#4185 review). Exit 3, which the row turns into a FAIL.
 { ev 0 24 77.07; ev 1 513 103.26; } > "$tmp/sizes.log"
 scan "$tmp/sizes.log" > /dev/null; rc=$?
-[ "$rc" = 2 ] && ok "two different prompt sizes cannot be judged (exit 2), not read as a drift" || bad "two different prompt sizes cannot be judged (exit 2), got $rc"
+[ "$rc" = 3 ] && ok "two different prompt sizes are 'the pair is absent' (exit 3), not a drift and not a skip" || bad "two different prompt sizes are 'the pair is absent' (exit 3), got $rc"
+case $(bash "$gate" --scan-repeat "$tmp/sizes.log" 2>&1) in *drift*) bad "and the exit-3 case does not print a drift verdict" ;; *) ok "and the exit-3 case does not print a drift verdict" ;; esac
 
 # 4. One evaluation is "cannot judge", not a pass.
 { ev 0 24 77.07; } > "$tmp/one.log"

@@ -724,6 +724,112 @@ def ct_reference(in_n, out_n, group):
     return vals
 
 
+# engine#3858 slice 7: Quark's `real_quantized` int4/uint4 export. Measured on
+# amd/DeepSeek-R1-Distill-Llama-8B-awq-asym-uint4-g128-lmhead: the weight is a packed I32 named plain
+# `weight` [in, out/8], `weight_scale` BF16 [groups, out], `weight_zero_point` I32 [groups, out/8], and
+# quantization_config says pack_method "reorder". Quark's Pack_4_bits.pack puts logical element
+# order_map[i] (order_map [0,2,4,6,1,3,5,7]) into nibble i of each group of eight along the packed axis.
+QUARK_ORDER = [0, 2, 4, 6, 1, 3, 5, 7]
+
+QH, QHEADS, QKV, QHD, QFFN, QV = 128, 2, 1, 64, 128, 32
+
+
+def quark_codes(i, j):
+    return (i * 5 + j * 11 + 3) % 16
+
+
+def quark_zero(g, j):
+    return (g * 3 + j * 2 + 1) % 16
+
+
+def quark_pack(words_rows):
+    """Pack one group of eight logical codes per int32 word with Quark's order_map."""
+    out = []
+    for row in words_rows:
+        for w in range(len(row) // 8):
+            word = 0
+            for k in range(8):
+                word |= (row[8 * w + QUARK_ORDER[k]] & 0xF) << (4 * k)
+            out.append(struct.pack("<i", word - (1 << 32) if word >= (1 << 31) else word))
+    return b"".join(out)
+
+
+def quark_int4_checkpoint(dirpath, group=32, symmetric=False, dtype="uint4"):
+    """A qwen3 shape whose 2-D weights are Quark-packed uint4 with names weight/weight_scale/weight_zero_point."""
+    tensors = []
+
+    def add(name, shape, dtype, data):
+        tensors.append((name, shape, dtype, data))
+
+    def add_f16(name, shape, fn):
+        n = 1
+        for d in shape:
+            n *= d
+        add(name, shape, "F16", b"".join(f16(fn(i)) for i in range(n)))
+
+    def qscale(g, j):
+        return f16(0.0025 * (1 + (g * 2 + j) % 5))
+
+    def add_int4(name, rows, cols):          # `name` ends in ".weight"; Quark writes base.weight_scale etc.
+        base = name[: -len(".weight")]
+        groups = rows // group
+        add(name, [rows, cols // 8], "I32",
+            quark_pack([[quark_codes(r, c) for c in range(cols)] for r in range(rows)]))
+        add(base + ".weight_scale", [groups, cols], "F16",
+            b"".join(qscale(g, j) for g in range(groups) for j in range(cols)))
+        if not symmetric:
+            add(base + ".weight_zero_point", [groups, cols // 8], "I32",
+                quark_pack([[quark_zero(g, c) for c in range(cols)] for g in range(groups)]))
+
+    add_f16("model.embed_tokens.weight", [QV, QH], lambda i: 0.5)
+    pre = "model.layers.0."
+    add_f16(pre + "input_layernorm.weight", [QH], lambda i: 0.25)
+    add_f16(pre + "post_attention_layernorm.weight", [QH], lambda i: 0.5)
+    for nm, rows, cols in (("self_attn.q_proj", QH, QHEADS * QHD), ("self_attn.k_proj", QH, QKV * QHD),
+                           ("self_attn.v_proj", QH, QKV * QHD), ("self_attn.o_proj", QHEADS * QHD, QH),
+                           ("mlp.gate_proj", QH, QFFN), ("mlp.up_proj", QH, QFFN),
+                           ("mlp.down_proj", QFFN, QH)):
+        add_int4(pre + nm + ".weight", rows, cols)
+    add_f16(pre + "self_attn.q_norm.weight", [QHD], lambda i: 1.0)
+    add_f16(pre + "self_attn.k_norm.weight", [QHD], lambda i: 1.0)
+    add_f16("model.norm.weight", [QH], lambda i: 0.75)
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(8)}
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": 0, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                   "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": QH,
+                   "num_attention_heads": QHEADS, "num_key_value_heads": QKV, "head_dim": QHD,
+                   "intermediate_size": QFFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                   "max_position_embeddings": 64, "vocab_size": QV,
+                   "quantization_config": {
+                       "quant_method": "quark",
+                       "global_quant_config": {"weight": {
+                           "dtype": dtype, "group_size": group, "qscheme": "per_group",
+                           "symmetric": symmetric, "ch_axis": 1}},
+                       "export": {"pack_method": "reorder", "weight_format": "real_quantized"}}}, f)
+
+
+def quark_reference(in_n, out_n, group, symmetric=False):
+    groups = in_n // group
+    s = {g: {j: struct.unpack("<e", f16(0.0025 * (1 + (g * 2 + j) % 5)))[0] for j in range(out_n)}
+         for g in range(groups)}
+    # ggml order: row per OUTPUT feature, `in` contiguous -- so j is the outer loop, not i. (The source
+    # tensor is [in, out/8] because Quark packs along the output axis; that is what the transpose means.)
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            g = i // group
+            z = 0 if symmetric else quark_zero(g, j)
+            vals.append((quark_codes(i, j) - z) * s[g][j])
+    return vals
+
+
 def int4_reference(family, in_n, out_n, group):
     """(q - z) * s in HF row-major order with `in` contiguous, which is the ggml layout too."""
     vals = []
@@ -1609,6 +1715,61 @@ def main():
             check(res.returncode == 1 and expect in (res.stdout + res.stderr),
                   f"quark int8: {label} is refused, naming the reason",
                   (res.stdout + res.stderr).strip()[-200:])
+
+        # engine#3858 slice 7: Quark's real_quantized uint4 export -- the same layout autoawq writes, under
+        # Quark's names and packed with Quark's order_map. The f32 arm is what proves the nibble order: a
+        # reader that assumed ascending nibbles would still produce a plausible Q4_1 file.
+        qk = os.path.join(tmp, "quark-uint4")
+        os.makedirs(qk)
+        quark_int4_checkpoint(qk, group=32)
+        qkout = os.path.join(tmp, "quark-uint4.gguf")
+        res = run(binary, [qk, "--out", qkout, "--dtype", "f32"])
+        check(res.returncode == 0, "a quark uint4 (pack_method reorder) checkpoint converts to f32 (rc 0)",
+              res.stderr.strip())
+        if res.returncode == 0:
+            _kf, kt = read(qkout)
+            for gname, rows, cols in (("blk.0.attn_q.weight", QH, QHEADS * QHD),
+                                      ("blk.0.attn_k.weight", QH, QKV * QHD),
+                                      ("blk.0.ffn_down.weight", QFFN, QH)):
+                raw = bytes(memoryview(kt[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(rows * cols)]
+                want = quark_reference(rows, cols, 32)
+                check(got == want, f"quark uint4: {gname} is exactly (q - z) * s in Quark's nibble order",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        qkq = os.path.join(tmp, "quark-uint4-q4.gguf")
+        res = run(binary, [qk, "--out", qkq, "--quant", "q4_1"])
+        check(res.returncode == 0, "a quark uint4 checkpoint converts with --quant q4_1 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _qf, qt = read(qkq)
+            same(qt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.Q4_1,
+                 "quark uint4 with --quant q4_1 is stored as Q4_1 (codes kept)")
+            raw = bytes(memoryview(qt["blk.0.attn_q.weight"].data))
+            rows, cols = QH, QHEADS * QHD
+            got = dequantise_q4_1(raw, rows, cols)
+            want = quark_reference(rows, cols, 32)
+            bound = max(abs(w) for w in want) * 2 ** -10 + 1e-9
+            err = max(abs(a - b) for a, b in zip(got, want))
+            check(err <= bound, "quark uint4 -> Q4_1 dequantises to (q - z) * s", f"max err {err:.6g} > {bound:.6g}")
+
+        # engine#3858 slice 7 review: `dtype: int4` is signed (Quark's unpack sign-extends), so an int4 export
+        # that DOES carry a zero point would decode 16 too high on every negative code. Refused by name.
+        qint4 = os.path.join(tmp, "quark-int4-signed")
+        os.makedirs(qint4)
+        quark_int4_checkpoint(qint4, group=32, dtype="int4")
+        res = run(binary, [qint4, "--out", os.path.join(tmp, "qint4.gguf"), "--dtype", "f32"])
+        check(res.returncode == 1 and "two's complement" in (res.stdout + res.stderr),
+              "a signed int4 quark export with a zero point is refused, naming the sign",
+              (res.stdout + res.stderr).strip()[-200:])
+
+        # a symmetric Quark int4 export stores two's complement codes and no zero point: refused by name
+        qsym = os.path.join(tmp, "quark-uint4-sym")
+        os.makedirs(qsym)
+        quark_int4_checkpoint(qsym, group=32, symmetric=True)
+        res = run(binary, [qsym, "--out", os.path.join(tmp, "qsym.gguf"), "--dtype", "f32"])
+        check(res.returncode == 1 and "SYMMETRIC" in (res.stdout + res.stderr),
+              "quark: a symmetric int4 export is refused, naming why",
+              (res.stdout + res.stderr).strip()[-200:])
 
         # engine#3858 slice 2: a packed int4 checkpoint (AWQ, then GPTQ) kept as Q4_1, and the same
         # checkpoint dequantised to f32 -- the second is what proves the packing AXIS, because a

@@ -1178,6 +1178,7 @@ Result convert(const Options& opts) {
         const laya::Tensor* g_idx = nullptr;
         const laya::Tensor* shape_t = nullptr;  // compressed-tensors `weight_shape` (engine#3858 slice 3)
         std::string family;
+        bool quark_names = false;  // Quark's `weight`/`weight_scale`/`weight_zero_point` int4 (slice 7)
     };
     std::map<std::string, QuantRef> quant_of;
     // engine#3858 slice 4: MXFP4 weight name -> its E8M0 scale tensor.
@@ -1276,6 +1277,35 @@ Result convert(const Options& opts) {
                                      "the rotation and give a model that runs and computes different numbers. "
                                      "Refused rather than mis-decoded (engine#3858); folding the rotation into "
                                      "the GGUF is the follow-up. Convert a non-rotated export meanwhile.");
+        }
+
+        // engine#3858 slice 7: Quark's `real_quantized` int4/uint4 export writes the SAME layout autoawq
+        // writes, under its own names: a plain `weight` that is I32 [in, out/8] (packed!), `weight_scale`
+        // [groups, out], and `weight_zero_point` [groups, out/8]. Its default `pack_method: reorder` is not
+        // a preshuffle: Pack_4_bits.pack applies order_map [0,2,4,6,1,3,5,7] within each group of eight
+        // along the packed axis -- nibble i holds logical element order_map[i] -- which is exactly the
+        // even/odd interleave this file already decodes for `awq`. So the family is "awq": only the names
+        // (and the zero point being the real unsigned zero, not GPTQ's z+1) are new.
+        if (quant_method == "quark" &&
+            (ends_with(n, ".weight") || ends_with(n, ".weight_scale") || ends_with(n, ".weight_zero_point"))) {
+            std::string base = n;
+            int slot = 0;   // 0 weight, 1 scale, 2 zero point
+            if (ends_with(n, ".weight_zero_point")) { base = n.substr(0, n.size() - 18); slot = 2; }
+            else if (ends_with(n, ".weight_scale")) { base = n.substr(0, n.size() - 13); slot = 1; }
+            else { base = n.substr(0, n.size() - 7); }
+            const auto wit = tensors.find(base + ".weight");
+            const bool packed = wit != tensors.end() && wit->second.t->dtype == "I32" &&
+                                wit->second.t->shape.size() == 2;
+            if (packed) {
+                QuantRef& q = quant_of[base + ".weight"];
+                q.family = "awq";
+                q.quark_names = true;
+                if (slot == 0) q.qweight = ref.t;                      // I32 [in, out/8]
+                else if (slot == 1) q.scales = ref.t;                  // F16/BF16 [groups, out]
+                else q.qzeros = ref.t;                                 // I32 [groups, out/8]
+                consumed.insert(n);
+                continue;
+            }
         }
         // engine#3858 slice 2: a 4-bit weight-only Linear (AWQ, GPTQ) is stored as a packed
         // `qweight` beside `scales` and `qzeros` instead of a `weight`. The GGUF name belongs to
@@ -1604,6 +1634,21 @@ Result convert(const Options& opts) {
                                          "32-wide Q4_1 block; refusing rather than writing a block with one d/m "
                                          "for two groups (engine#3858 slice 3)");
         }
+        if (q.quark_names && q.qzeros == nullptr)
+            throw std::runtime_error(wname + ": a SYMMETRIC Quark int4 export stores two's complement codes with "
+                                     "no weight_zero_point; this build decodes the asymmetric (zero-point) layout "
+                                     "only (engine#3858 slice 7)");
+        // engine#3858 slice 7 review: `dtype: int4` is SIGNED -- Quark's unpack sign-extends when dtype is int4
+        // (`mask = unpacked & 0x08; unpacked[mask] |= 0xF0`) while this path reads every nibble as unsigned and
+        // subtracts the zero point, so an int4 checkpoint that carries weight_zero_point would decode 16 too
+        // high on every negative code. All nine surveyed repos are uint4, so nothing breaks today -- refusing
+        // keeps a future one from producing a plausible, wrong GGUF.
+        if (q.quark_names && q.qzeros != nullptr && declared_w_dtype == "int4")
+            throw std::runtime_error(wname + ": quantization_config declares weight dtype \"int4\" (two's "
+                                     "complement) beside a weight_zero_point; this build decodes Quark's UNSIGNED "
+                                     "uint4 layout, and reading signed codes that way is 16 too high on every "
+                                     "negative value. Refusing rather than writing a plausible wrong GGUF "
+                                     "(engine#3858 slice 7)");
         if (q.qweight == nullptr || q.scales == nullptr || (!ct && q.qzeros == nullptr))
             throw std::runtime_error("the packed weight " + wname + " is missing its " +
                                      (ct ? ".weight_scale" : (q.qweight ? (q.scales ? ".qzeros" : ".scales") : ".qweight")) +

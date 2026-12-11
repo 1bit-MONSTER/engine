@@ -254,21 +254,82 @@ def self_test():
     one("state 0 decodes to the codebook's bias end (-10.3828 * 0.006767 + ... is inside the range)",
         -3.5 < mul1_values([0])[0] < 0.0)
 
+    # The CLI, which nothing above touches: every arm here calls `fetch_tile()` (or the codebook) directly, so the flag
+    # parser was never exercised -- and it keyed the dict by the whole token (`{"--tile=2": "2"}`), so `flags.get("--tile")`
+    # always missed and EVERY request decoded tile 0, printing numbers that looked plausible. A 2x2-tile container is
+    # enough to tell the tiles apart, because each tile's bytes are distinct.
+    import contextlib
+    import io
+    import json
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        rows_fix, cols_fix, k_fix = 2, 2, 4
+        blob = b"".join(bytes([t + 1]) * tile_bytes(k_fix) for t in range(rows_fix * cols_fix))
+        head = json.dumps({"w": {"dtype": "I16", "shape": [rows_fix, cols_fix, TILE * k_fix],
+                                 "data_offsets": [0, len(blob)]}}, separators=(",", ":")).encode()
+        head += b" " * (-len(head) % 8)
+        fix = os.path.join(td, "tiles.safetensors")
+        with open(fix, "wb") as f:
+            f.write(struct.pack("<Q", len(head)) + head + blob)
+
+        def run(*extra):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = main(["exl3_tile", fix, "w", *extra])
+            return rc, buf.getvalue()
+
+        rc0, out0 = run()
+        one("no flag still decodes tile 0", rc0 == 0 and "tile 0 of 2x2" in out0)
+        rc2, out2 = run("--tile=2")
+        one("--tile=2 decodes tile 2, not tile 0", rc2 == 0 and "tile 2 of 2x2" in out2)
+        rc3, out3 = run("--tile=3")
+        one("--tile=3 decodes the last tile", rc3 == 0 and "tile 3 of 2x2" in out3)
+        one("the tiles are different tiles: 2's symbols are not 0's",
+            [ln for ln in out2.splitlines() if "symbols" in ln] != [ln for ln in out0.splitlines() if "symbols" in ln])
+        rc4, _ = run("--tile=4")
+        one("--tile=4 is refused by the range check, so the number reached fetch_tile", rc4 == 2)
+        rc5, _ = run("--tile=x")
+        one("a non-numeric tile is a usage answer, not a traceback", rc5 == 2)
+
+    # The parser on its own, so a wiring regression and a parser regression are told apart (the four arms below are from
+    # the duplicate PR #4268, whose `parse_flags()` shape this branch now carries).
+    one("flags: --tile=3 keys by the flag", parse_flags(["--tile=3"]) == {"--tile": "3"})
+    one("flags: flags.get('--tile') finds it", parse_flags(["--tile=3"]).get("--tile", "0") == "3")
+    one("flags: no flag means the default", parse_flags([]).get("--tile", "0") == "0")
+    one("flags: a path argument is not a flag", parse_flags(["a.safetensors"]).get("--tile", "0") == "0")
+
     print(f"\nexl3_tile self-test: {len(ok)}/{len(ok)} passed")
     return 0
+
+
+def parse_flags(argv):
+    """{flag: value} for the `--flag=value` tokens in argv; anything else is left to the caller.
+
+    Keyed by the FLAG ("--tile"), never by the whole token ("--tile=3"): keying by the token made every
+    `flags.get("--tile")` return None, so the option was accepted and ignored (BACKLOG, fixed 12-11).
+    """
+    return {a.split("=", 1)[0]: a.split("=", 1)[1] for a in argv if a.startswith("--") and "=" in a}
 
 
 def main(argv):
     if "--self-test" in argv[1:]:
         return self_test()
     args = [a for a in argv[1:] if not a.startswith("--")]
-    flags = {a: a.split("=", 1)[1] for a in argv[1:] if a.startswith("--") and "=" in a}
+    # Keyed by the flag name, not by the whole token: `{a: a.split("=", 1)[1] ...}` gives `{"--tile=2": "2"}`, so every
+    # `flags.get("--tile")` missed and the tool decoded tile 0 for any request -- the same one-line bug #4229 fixed in
+    # exl3_ngram.py, hidden here because the self-test drove `fetch_tile()` directly and never `main()`.
+    flags = parse_flags(argv[1:])
     if len(args) != 2:
         print(__doc__.strip().split("Usage:")[1].strip(), file=sys.stderr)
         return 2
     source, tensor = args
     try:
         tile = int(flags.get("--tile", "0"))
+    except ValueError:
+        # Now that the flag parses it can also be wrong; say so instead of a traceback.
+        print(f"exl3_tile: --tile={flags['--tile']!r} is not a number", file=sys.stderr)
+        return 2
+    try:
         symbols, k, where = fetch_tile(source, tensor, tile)
     except BadTile as e:
         print(f"exl3_tile: {e}", file=sys.stderr)

@@ -79,9 +79,26 @@ would still print a percentage, and it would mean nothing.
 
 ## Families
 
-Four architectures convert, each checked against the same checkpoint written by
-`third_party/llama.cpp`'s converter rather than against another file of ours: `qwen3`, `qwen2`,
-`llama` and `gpt2`.
+Eleven architectures convert, each checked against the same checkpoint written by
+`third_party/llama.cpp`'s converter rather than against another file of ours:
+
+| arch | family | what it cost beyond a name table |
+|---|---|---|
+| `llama`, `qwen3`, `qwen2` | dense transformers | q/k permutation for `llama` |
+| `qwen3moe` | Qwen MoE | experts stacked into `ffn_*_exps` |
+| `opt` | OPT | gpt2 tokenizer, no rope, padded positions dropped |
+| `gpt2` | gpt2 | Conv1D projections, causal-mask buffers dropped |
+| `glm4moe` | GLM-4.6 | MTP block dropped **and counted**, sigmoid gate, special tokens by name |
+| `deepseek2` | Deepseek V2/V3 | MLA: the fused `kv_b_proj` split, `head_count_kv` 1 |
+| `deepseek32` | Deepseek V3.2 | its own arch: four sparse-attention indexer tensors + keys |
+| `gpt_oss` | gpt-oss | stacked experts split (transpose **before** the split), and the published MXFP4 `*_blocks`/`*_scales` repack |
+| `qwen35moe` | Qwen3.5-MoE | hybrid attention: linear-attention V heads reordered grouped→tiled, required MRoPE sections |
+
+`known_architectures()` in `app/hf2gguf.cpp` prints the live list, and it is what the CLI names when a
+checkpoint's architecture has no table — so this section is a map of the work, not the source of truth.
+Two families are deliberately **not** accepted: the `ConditionalGeneration` wrappers of `gpt_oss` and
+`qwen35moe` carry a vision tower this converter has no DROP primitive for, so admitting them would only
+refuse their tensors later.
 
 `gpt2` is the family whose checkpoint shares almost nothing with the others, so its rules are worth
 naming. The stack is `h.N`, not `model.layers.N`; every linear is a `Conv1D` whose weight is

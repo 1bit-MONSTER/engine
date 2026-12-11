@@ -1301,9 +1301,17 @@ Two boundaries worth knowing:
 - a build with `-DONEBIT_NPU_HOST=OFF` has no audio route and does not recognise the flag's model at all
   (`1bit onnx-info`, the ONNX reader and this verb are all in that lane).
 
-This is for a Whisper **pack** or an export whose graphs the executor can run. A published
-`onnx-community` export is not fully there yet: its decoder exercises ops this engine is still adding
-(engine#3864), so the route answers `500` with the node that stopped it rather than a wrong transcript.
+A published `onnx-community` export works. Its graphs are written differently from a pack's — the LayerNorm is
+spelled out as `ReduceMean/Sub/Pow/Sqrt/Div`, the `Reshape` targets are computed from `Shape`, and the attention
+mask is `ConstantOfShape(-FLT_MAX)` compared with `Less` — and the executor grew those ops for them (engine#3864).
+Measured on `whisper-tiny.en`, CPU route: the 11 s reference recording transcribes exactly, and on the LibriSpeech
+test-clean subset (305 utterances, 37.7 min, 6 227 words) the transcripts are **identical to onnxruntime's on 305 of
+305**, at **5.641 % WER** — the same word errors either way. What that costs is speed: roughly 45 min for that corpus
+against onnxruntime's ~7 min, because this route is the host executor (an NPU path for it is not in this build).
+
+An op the executor does not have is a `500` naming the node that stopped it; a request this build cannot honour — a
+non-WAV upload, a `-ar` it cannot use, a `language` code the model does not carry, `srt`/`vtt` — is a `400` saying
+which.
 
 ## RAG (`--embed`, `--rerank`)
 

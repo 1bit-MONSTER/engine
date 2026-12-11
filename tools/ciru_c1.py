@@ -13,7 +13,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Decode a ggml C1_G16 tensor (types 43-46) out of a `*-CIRU-STRIX-IU4` trunk.
+"""Decode a ggml C1_G16 tensor (the publisher's types 43-46) out of a `*-CIRU-STRIX-IU4` trunk.
 
 C1 is a 4-bit codebook format that the CIRU runtime consumes in its own kernels. The layout below is read off
 the publisher's runtime source (`runtime-v7.0.3-qwen4-source.tar.gz`): `ggml/src/ggml.c` for the block sizes,
@@ -48,9 +48,13 @@ import tempfile
 
 import numpy as np
 
-# All four widths are the same layout and differ only in K, so one decoder covers them. The publisher picks the
-# width from the model's own shape, not the model's name: `src/models/qwen4exp.cpp:498-499` uses K2048/K512 when
-# `n_embd == 2048` and K2560/K640 otherwise, i.e. a wider Qwen4 expert layer is types 43/44.
+# All four widths are one layout and differ only in K, so one decoder covers them, but they are TWO numberings.
+# 43/44 are the publisher's (`runtime-v7.0.3-qwen4-source.tar.gz` -> `ggml/src/ggml.c`); this fork at pin
+# `21d201d7` defines only 45/46 (`third_party/llama.cpp/ggml/include/ggml.h:439-440`) and leaves 43/44 reserved
+# with that meaning spelled out (`ggml.h:433`). So a k=2560 trunk is decoded and repacked to Q8_0 here -- it can
+# never run as C1 on this build, because there is no such type in it. The publisher picks the width from the
+# layer's shape, not the model's name: `src/models/qwen4exp.cpp:498-499` uses K2048/K512 when `n_embd == 2048`
+# and K2560/K640 otherwise, i.e. a wider Qwen4 expert layer is 43/44 on their side.
 C1_TYPES = {43: ("c1_g16_k2560", 2560, 1440), 44: ("c1_g16_k640", 640, 360),
             45: ("c1_g16_k2048", 2048, 1152), 46: ("c1_g16_k512", 512, 288)}
 

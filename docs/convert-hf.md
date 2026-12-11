@@ -122,8 +122,15 @@ The runtime does load it: the fork spells the architecture `LLM_ARCH_OPENAI_MOE`
 `"gpt-oss"` (`src/llama-arch.cpp:147`), and `src/CMakeLists.txt` compiles `models/*.cpp`, so
 `llama_model_openai_moe` is in the binary. A `grep gpt_oss` over `src/` finds nothing and is misleading.
 
-**What does not convert yet:** the published `gpt-oss-20b`/`120b` checkpoints store their experts as
-**MXFP4 blocks plus scales** (`*_blocks` / `*_scales`, uint8), not as the exact-dtype tensors this
-split handles. Those need a repack (nibble layout, then one E8M0 scale per 32) that this converter
-does not yet do, so converting the published model is refused today rather than written wrong. A
-converted file from an exact-dtype export loads; the published one is the next step.
+**Both export shapes convert.** The published `gpt-oss-20b`/`120b` checkpoints store their experts as
+**MXFP4 blocks plus scales** (`*_blocks` uint8 `[E, n, m/32, 16]`, `*_scales` uint8 `[E, n, m/32]`, one
+E8M0 scale per 32) rather than as exact-dtype tensors, and both are handled: the blocks are paired with
+their scales and repacked through the same writer path the Quark MXFP4 export uses, with gate and up
+split on the axis their interleave lives on. The experts stay MXFP4 in the output even under
+`--dtype f32`, which is what the reference converter does — it returns early for `_blocks`/`_scales`
+and writes them raw.
+
+The repack needed no new nibble code because this converter's MXFP4 writer transform and the
+reference's `transform_nibble_layout` are **byte-identical** (`app/hf2gguf.cpp`, the `q[t/2]` /
+`q[t/2+8]` → `lo | hi<<4` step): gpt-oss's codes go through untouched, and double-applying the layout
+is not a hazard.

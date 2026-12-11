@@ -78,6 +78,21 @@ def hrx_validation_error(path, new, validated):
     return None
 
 
+def on_branch_error(path, branch, new, behind_by):
+    """None when `new` is on the trunk `.gitmodules` names, else why a forward move is still not a pin.
+
+    "Ahead of the old commit" is satisfied by any descendant, including the head of an unmerged PR branch: a
+    CI-tooling PR once moved `third_party/llama.cpp` to a fork PR's branch tip, four commits of somebody else's
+    feature, and this check said `ok` because the tip really was ahead (#4283). A pin has to be a commit the
+    trunk contains, so the pin bump cannot smuggle a branch that is still under review.
+    """
+    if behind_by == 0:
+        return None
+    return (f"{path}: {new[:9]} is ahead of the old pin but {behind_by} commit(s) behind "
+            f"`{branch}`, so it is a branch tip rather than a pin: point the gitlink at a commit on "
+            f"`{branch}` (mainline), and land the feature that is on the branch first")
+
+
 def gitlink(commit, path):
     out = git("ls-tree", commit, "--", path).split()
     return out[2] if len(out) >= 3 and out[1] == "commit" else None
@@ -104,7 +119,7 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     base = sys.argv[1]
-    cfg = git("config", "-f", ".gitmodules", "--get-regexp", r"submodule\..*\.(path|url)")
+    cfg = git("config", "-f", ".gitmodules", "--get-regexp", r"submodule\..*\.(path|url|branch)")
     subs = {}
     for line in cfg.splitlines():
         key, value = line.split(" ", 1)
@@ -143,6 +158,24 @@ def main():
         ok = status in ("ahead", "identical")
         print(f"{'ok  ' if ok else 'FAIL'} {path}: {old[:9]} -> {new[:9]} is {status}")
         bad += not ok
+        if not ok:
+            continue
+        # Forward is necessary, not sufficient: the new commit also has to be one the trunk CONTAINS, or a
+        # branch tip passes as a pin (#4283 moved the llama.cpp gitlink to an unmerged PR's head, 4 commits of
+        # another lane's feature, and the only question asked was whether it was ahead).
+        branch = sub.get("branch")
+        if not branch:
+            print(f"skip {path}: .gitmodules names no branch for it, so a trunk commit cannot be told from a tip")
+            continue
+        try:
+            behind = compare(m.group(1), new, branch)["behind_by"]
+        except urllib.error.HTTPError as e:
+            print(f"skip {path}: cannot compare {new[:9]} against `{branch}` (HTTP {e.code})")
+            continue
+        branch_error = on_branch_error(path, branch, new, behind)
+        if branch_error:
+            print(f"FAIL {branch_error}")
+            bad += 1
     if bad:
         print("a pin moved backwards or sideways: point it at a commit that contains the old one "
               "(git submodule update --remote), or label the PR \"pin rollback\" if that is intended")

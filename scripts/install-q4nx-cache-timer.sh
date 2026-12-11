@@ -27,7 +27,7 @@
 # configuration change, and this is the one command that makes it.
 #
 #   scripts/install-q4nx-cache-timer.sh                 # install, hourly, 40 GiB, 24 h age floor
-#   scripts/install-q4nx-cache-timer.sh --dry-run       # print the units and verify them, change nothing
+#   scripts/install-q4nx-cache-timer.sh --dry-run       # print the units, and have systemd verify them where it can
 #   scripts/install-q4nx-cache-timer.sh --uninstall     # disable and remove the units
 #   scripts/install-q4nx-cache-timer.sh --self-test     # the argument and unit generation, no systemd, no cache
 #
@@ -221,7 +221,7 @@ esac
 
 if [ "$dry" = 1 ]; then
     printf '# would write %s\n%s\n# would write %s\n%s\n' "$svc" "$(service_unit "$bin")" "$tmr" "$(timer_unit)"
-    if command -v systemd-analyze > /dev/null 2>&1; then
+    if [ -d /run/systemd/system ] && command -v systemd-analyze > /dev/null 2>&1; then
         tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
         service_unit "$bin" > "$tmp/1bit-q4nx-cache.service"
         timer_unit > "$tmp/1bit-q4nx-cache.timer"
@@ -238,6 +238,15 @@ if [ "$dry" = 1 ]; then
             printf 'dry run: nothing was changed, and nothing would be installed until this passes\n'
             exit 1
         fi
+        printf 'dry run: nothing was changed\n'
+    else
+        # `systemd-analyze` is often installed on a box that has no running user manager (a container, a CI runner,
+        # this review box), where it cannot verify anything and fails with `Failed to create directory
+        # '/run/systemd/': Permission denied` -- a failure of the BOX, not of the units. Saying "skipped" keeps the
+        # dry run's exit code about the units: with `/run/systemd/system` present the verification below still
+        # decides it, so a unit systemd refuses is still caught where it can be checked (BACKLOG, pi-recut 12-11:
+        # `q4nx_cache_timer_self` read that environmental failure as "a capable binary was refused").
+        printf 'verify: skipped (no running systemd user manager on this box, so the units cannot be checked here)\n'
         printf 'dry run: nothing was changed\n'
     fi
     exit 0

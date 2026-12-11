@@ -76,5 +76,41 @@ class HoldShapeTest(unittest.TestCase):
             self.assertIsNone(check_pins.hold_shape_error(os.path.join(root, name)), name)
 
 
+class OnBranchTest(unittest.TestCase):
+    """Forward is not enough: the new pin has to be a commit the trunk `.gitmodules` names contains.
+
+    #4283 moved `third_party/llama.cpp` to a fork PR's branch tip — 4 commits of another lane's feature — and
+    the only question this tool asked was whether it was ahead, which a branch tip always is.
+    """
+
+    BRANCH = "1bit/hrx-vulkan-patched"
+
+    def test_a_commit_the_trunk_contains_passes(self):
+        self.assertIsNone(check_pins.on_branch_error("third_party/llama.cpp", self.BRANCH, "a" * 40, 0))
+
+    def test_a_branch_tip_is_refused(self):
+        error = check_pins.on_branch_error("third_party/llama.cpp", self.BRANCH, "b" * 40, 4)
+        self.assertIn("branch tip rather than a pin", error)
+
+    def test_the_message_names_the_branch_the_commit_and_the_count(self):
+        error = check_pins.on_branch_error("third_party/llama.cpp", self.BRANCH, "b" * 40, 4)
+        self.assertIn(self.BRANCH, error)
+        self.assertIn("b" * 9, error)
+        self.assertIn("4 commit(s)", error)
+
+    def test_one_commit_behind_is_refused_too(self):
+        self.assertIsNotNone(check_pins.on_branch_error("third_party/hrx-system", "1bit/main", "c" * 40, 1))
+
+    def test_the_branch_comes_from_gitmodules_for_the_shipped_submodules(self):
+        # The branch the check uses is the one the repo declares, not a guess: a default_branch lookup would
+        # answer `master` for the llama.cpp fork and refuse every legitimate pin.
+        import subprocess
+        out = subprocess.run(["git", "config", "-f", os.path.join(os.path.dirname(__file__), "..", ".gitmodules"),
+                              "--get-regexp", r"submodule\..*\.branch"],
+                             capture_output=True, text=True).stdout
+        self.assertIn("1bit/hrx-vulkan-patched", out)
+        self.assertIn("1bit/main", out)
+
+
 if __name__ == "__main__":
     unittest.main()

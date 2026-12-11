@@ -74,8 +74,16 @@ kfd_of_step() {  # <uid> <run id>: pids of this uid with /dev/kfd open that the 
         tr '\0' '\n' < "$p/environ" 2> /dev/null | grep -qx "GPU_STEP_REAP_ID=$2" && echo "${p#/proc/}"
     done
 }
-reap() {  # TERM, then KILL, everything left in the step's session; prints the survivors
+# reap() runs in THIS shell and hands its survivors back in $reap_left, never through `$(reap)`: its `wait` must run in
+# the process that owns the step's leader. In a command-substitution subshell the leader is an inherited job the
+# subshell cannot waitpid(), and bash (/bin/sh on strixhalo, 5.3.9) spins on it at 99.9 % CPU forever. That is the path
+# a SIGNALLED helper takes (the leader is not yet waited for), so the reap never returned, the /dev/kfd check after it
+# never ran, and the step's test-backend-ops held the GPU 4.6 h past its timeout (BACKLOG 12-11, st-wholebox; measured
+# on the stuck reaper PID 199712: state R, no children, 10 h).
+reap_left=""
+reap() {  # TERM, then KILL, everything left in the step's session; survivors in $reap_left
     [ -n "$sid" ] || sid=$(cat "$d/sid" 2> /dev/null)
+    reap_left=""
     [ -n "$sid" ] || return 0
     left=$(in_session "$sid")
     if [ -n "$left" ]; then
@@ -84,11 +92,11 @@ reap() {  # TERM, then KILL, everything left in the step's session; prints the s
         left=$(in_session "$sid"); [ -n "$left" ] && kill -KILL $left 2> /dev/null && sleep 1
     fi
     wait 2> /dev/null   # collect our own child (the session leader) so it is not left as a zombie
-    in_session "$sid"
+    reap_left=$(in_session "$sid")
 }
 finish() {  # <exit code>: reap, check, exit (125 when anything survives)
     trap - TERM INT HUP
-    surv=$(reap)
+    reap; surv=$reap_left
     me=$(id -u); kfd=$(kfd_of_step "$me" "$rid")
     if [ -n "$kfd" ] && [ "${GPU_STEP_REAP_KFD_KILL:-0}" = 1 ]; then kill -KILL $kfd 2> /dev/null; sleep 1; kfd=$(kfd_of_step "$me" "$rid"); fi
     rm -rf "$d"

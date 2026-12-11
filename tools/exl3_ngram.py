@@ -44,6 +44,7 @@ and reports the aggregate, which is the unit-RMS check the codebook is built for
 
 import json
 import os
+import re
 import struct
 import sys
 
@@ -144,7 +145,11 @@ def read_table(source):
     if len(widths) != 1:
         raise BadRing(f"{source}: the ring tensors disagree about the row length ({sorted(widths)})")
     kinds = bitrate_from_words(tensors[0]["shape"][1])
-    return rows, chain, sorted(tensors, key=lambda r: r["name"]), kinds
+    # NATURAL order, not lexicographic: a real table ships `shard_0 .. shard_127`, which sorts as shard_0, shard_1,
+    # shard_10, shard_100, ... -- so every row past the tenth shard would land in the wrong tensor, silently and
+    # plausibly. The digits are compared as numbers, the rest as text.
+    return rows, chain, sorted(tensors, key=lambda r: [int(t) if t.isdigit() else t
+                                                       for t in re.split(r"(\d+)", r["name"])]), kinds
 
 
 def row_count(tensors):
@@ -275,6 +280,28 @@ def self_test():
     out3 = _io.StringIO()
     with _ctx.redirect_stdout(out3):
         rc3 = main(["exl3_ngram.py", os.path.join(d, "ngram_embedding.safetensors"), "--row=3", "--json"])
+    # The reviewer's scenario: eleven shards named shard_0..shard_10, each carrying its index x 0.25 as the scale, so
+    # the decoded scale says which tensor answered. Lexicographic order puts shard_10 second.
+    d5 = tempfile.mkdtemp(prefix="exl3-shards-")
+    blobs, offsets, at = [], {}, 0
+    for i in range(11):
+        row = pack_row([i & 0x3F] * ROW_DIM, 0.25 * i, 6)
+        offsets[f"shard_{i}"] = [at, at + len(row)]
+        at += len(row)
+        blobs.append(row)
+    raw = json.dumps({k: {"dtype": "I16", "shape": [1, ROW_DIM * 6 // 16 + 1], "data_offsets": v}
+                      for k, v in offsets.items()}).encode()
+    shard_path = os.path.join(d5, "ngram_embedding.safetensors")
+    with open(shard_path, "wb") as fh:
+        fh.write(struct.pack("<Q", len(raw)) + raw + b"".join(blobs))
+    got = {}
+    for want in (2, 3, 10):
+        buf = _io.StringIO()
+        with _ctx.redirect_stdout(buf):
+            main(["exl3_ngram.py", shard_path, "--row=%d" % want, "--json"])
+        got[want] = round(json.loads(buf.getvalue())["scales_rms"], 3)
+    one("shards are ordered naturally: row 2 is shard_2 (0.5), row 10 is shard_10 (2.5)",
+        got == {2: 0.5, 3: 0.75, 10: 2.5})
     one("a sharded table answers a row that lives in the second tensor",
         rc3 == 0 and json.loads(out3.getvalue())["table_rows"] == 4
         and json.loads(out3.getvalue())["tensors"] == 2)

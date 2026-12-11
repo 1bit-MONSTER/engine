@@ -25,13 +25,21 @@ custom_model_max_tokens = 65536
 # The model's window is 65536 (custom_model_max_tokens above) -- this is the PR-agent budget, and at
 # 32000 a 33.8k prompt spent 842 s of the 900 s ai_timeout on prefill alone. 24000 keeps a 30k-token
 # diff reviewable (pr-agent prunes to fit, saying so in the log) with the ceiling left alone.
-max_model_tokens = 24000
+# BACKLOG (pr_agent timeout row): at 24000 the budget was the failure mode, not the ceiling -- a PR with
+# a 23,872-token prompt timed out (litellm.Timeout) after 900 s in one call, i.e. a prompt that fits the
+# budget exactly can spend nearly all of it before the first generated token (prefill 23.9k / 50 tok/s =
+# 478 s, and the model answers slower under load). 16000 leaves >= half of ai_timeout for the review
+# itself on the largest diff this budget admits; pr-agent prunes to fit and says so in the log.
+max_model_tokens = 16000
 # num_retries (engine#3716) is NOT set here: `config.num_retries` is host-only for a repository's own
 # settings -- pr_agent.config_security.is_repo_host_only_key("config", "num_retries") is True -- so a
 # value in this file would be silently ignored. It is set as CONFIG__NUM_RETRIES in the workflow's env
 # instead, beside the endpoint, where the operator owns it.
 temperature = 0.2
-ai_timeout = 900
+# 1200 rather than 900: a 16000-token prompt prefills in ~320 s at 50 tok/s, and a review of a large PR
+# adds a few hundred generated tokens; the old 900 s was exactly the prefill+generation time of a prompt
+# that filled the budget, which is why it timed out instead of answering.
+ai_timeout = 1200
 
 [pr_agent]
 publish_output = true

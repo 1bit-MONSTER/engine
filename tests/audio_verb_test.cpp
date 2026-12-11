@@ -21,6 +21,7 @@
 //   * `find_audio_model` naming the file a directory is missing, and finding the pair in `onnx/` where the
 //     published exports keep it.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -30,6 +31,7 @@
 
 #include "audio_verb.h"
 #include "onnx_graph.h"   // engine#3864: the Constant->initializer fold
+#include "audio_exec.h"   // engine#4218: step_invariant_nodes
 
 namespace fs = std::filesystem;
 namespace {
@@ -51,6 +53,25 @@ void put16(std::string& s, uint16_t v) {
 }
 void put32(std::string& s, uint32_t v) {
     for (int i = 0; i < 4; ++i) s.push_back(char((v >> (8 * i)) & 0xFF));
+}
+
+// The three protobuf writers the ModelProto arms need (a Minimal ONNX file is worth more than a fixture in the tree): a
+// varint, a length-delimited field and a varint field. Section 6 and the order arm below both use them.
+void put_varint(std::string& out, uint64_t v) {
+    while (v >= 0x80) {
+        out.push_back(char((v & 0x7F) | 0x80));
+        v >>= 7;
+    }
+    out.push_back(char(v));
+}
+void put_field_bytes(std::string& out, int f, const std::string& v) {
+    put_varint(out, uint64_t(f << 3 | 2));
+    put_varint(out, v.size());
+    out += v;
+}
+void put_field_varint(std::string& out, int f, uint64_t v) {
+    put_varint(out, uint64_t(f << 3 | 0));
+    put_varint(out, v);
 }
 
 struct WavSpec {
@@ -190,44 +211,28 @@ int main() {
     // written ModelProto with one Constant node and one output is enough to hold the fold: the node must be
     // gone, its output must be an initializer with the payload's dims and dtype.
     {
-        auto varint = [](std::string& out, uint64_t v) {
-            while (v >= 0x80) {
-                out.push_back(char((v & 0x7F) | 0x80));
-                v >>= 7;
-            }
-            out.push_back(char(v));
-        };
-        auto field_bytes = [&](std::string& out, int f, const std::string& v) {
-            varint(out, uint64_t(f << 3 | 2));
-            varint(out, v.size());
-            out += v;
-        };
-        auto field_varint = [&](std::string& out, int f, uint64_t v) {
-            varint(out, uint64_t(f << 3 | 0));
-            varint(out, v);
-        };
         // TensorProto: dims [2], FLOAT, 8 bytes of payload.
         std::string tensor;
-        field_varint(tensor, 1, 2);
-        field_varint(tensor, 2, 1);
-        field_bytes(tensor, 9, std::string(8, '\x01'));
+        put_field_varint(tensor, 1, 2);
+        put_field_varint(tensor, 2, 1);
+        put_field_bytes(tensor, 9, std::string(8, '\x01'));
         // AttributeProto: name "value", t = tensor.
         std::string attr;
-        field_bytes(attr, 1, "value");
-        field_bytes(attr, 5, tensor);
+        put_field_bytes(attr, 1, "value");
+        put_field_bytes(attr, 5, tensor);
         // NodeProto: op Constant, output "c0", attribute above.
         std::string node;
-        field_bytes(node, 2, "c0");
-        field_bytes(node, 4, "Constant");
-        field_bytes(node, 5, attr);
+        put_field_bytes(node, 2, "c0");
+        put_field_bytes(node, 4, "Constant");
+        put_field_bytes(node, 5, attr);
         // GraphProto: the node plus one output ValueInfoProto named "c0".
         std::string vi;
-        field_bytes(vi, 1, "c0");
+        put_field_bytes(vi, 1, "c0");
         std::string graph;
-        field_bytes(graph, 1, node);
-        field_bytes(graph, 12, vi);
+        put_field_bytes(graph, 1, node);
+        put_field_bytes(graph, 12, vi);
         std::string model;
-        field_bytes(model, 7, graph);
+        put_field_bytes(model, 7, graph);
 
         const fs::path dir = fs::temp_directory_path() / "audio-verb-constant";
         fs::create_directories(dir);
@@ -264,17 +269,17 @@ int main() {
         // exists so the boundary is a decision on the record rather than an accident (engine#4158 review).
         {
             std::string attr_int;
-            field_bytes(attr_int, 1, "value_int");
-            field_varint(attr_int, 3, 7);
+            put_field_bytes(attr_int, 1, "value_int");
+            put_field_varint(attr_int, 3, 7);
             std::string node_int;
-            field_bytes(node_int, 2, "c1");
-            field_bytes(node_int, 4, "Constant");
-            field_bytes(node_int, 5, attr_int);
+            put_field_bytes(node_int, 2, "c1");
+            put_field_bytes(node_int, 4, "Constant");
+            put_field_bytes(node_int, 5, attr_int);
             std::string graph_int;
-            field_bytes(graph_int, 1, node_int);
-            field_bytes(graph_int, 12, vi);
+            put_field_bytes(graph_int, 1, node_int);
+            put_field_bytes(graph_int, 12, vi);
             std::string model_int;
-            field_bytes(model_int, 7, graph_int);
+            put_field_bytes(model_int, 7, graph_int);
             const fs::path p2 = dir / "constant-int.onnx";
             {
                 std::ofstream f(p2, std::ios::binary);
@@ -313,6 +318,113 @@ int main() {
         check(onebit::audio::find_audio_model(pub.string(), &pf, &why), "the onnx/ layout is found too");
         check(pf.encoder.find("onnx/") != std::string::npos, "and the path says which one it took");
         fs::remove_all(root);
+    }
+
+
+    // 3. engine#4218 / the BACKLOG line: the decoder's step cache must not depend on the file's node order. A node whose
+    // every input is an initializer, a non-variant graph input, or another invariant node's output is step-invariant;
+    // the cache keeps the invariant tensors a variant node reads (the frontier) and skips the invariant nodes on every
+    // later step. Built as a graph struct here (no ONNX file), in both orders, from the same dataflow:
+    //   m = Mul(w1, w2)   initializer x initializer   -> invariant
+    //   n = Mul(m, w3)    reads m                     -> invariant once m is known
+    //   y = Add(x, n)     x is the token window       -> variant; frontier = {n}
+    //   c = Relu(y)                                   -> variant; the fetch
+    // In file order with m last, a single forward pass marked only m -- so the cache replayed {m} and recomputed n every
+    // step, and turning `sort_nodes` on changed which tensors step 2 replayed. The fixpoint marks m and n in either order
+    // and gives the same frontier, which is the property the cache actually needs.
+    {
+        using onebit::npu::pack_import::OnnxGraphInfo;
+        using onebit::npu::pack_import::OnnxInit;
+        using onebit::npu::pack_import::OnnxNodeInfo;
+        using onebit::npu::pack_import::step_invariant_nodes;
+        auto node = [](const char* op, std::vector<std::string> in, std::vector<std::string> out) {
+            OnnxNodeInfo n;
+            n.op = op;
+            n.ins = std::move(in);
+            n.outs = std::move(out);
+            return n;
+        };
+        const auto inv_out = [](const OnnxGraphInfo& g, const std::vector<char>& f) {
+            std::vector<std::string> v;
+            for (size_t i = 0; i < g.nodes.size() && i < f.size(); ++i)
+                if (f[i]) v.push_back(g.nodes[i].outs.empty() ? g.nodes[i].name : g.nodes[i].outs[0]);
+            std::sort(v.begin(), v.end());
+            return v;
+        };
+        OnnxInit w1, w2, w3;
+        w1.name = "w1"; w2.name = "w2"; w3.name = "w3";
+        const OnnxNodeInfo mn = node("Mul", {"w1", "w2"}, {"m"});
+        const OnnxNodeInfo nn = node("Mul", {"m", "w3"}, {"n"});
+        const OnnxNodeInfo yn = node("Add", {"x", "n"}, {"y"});
+        const OnnxNodeInfo cn = node("Relu", {"y"}, {"c"});
+        OnnxGraphInfo sorted;
+        sorted.init_tensors = {w1, w2, w3};
+        sorted.inputs = {"x"};
+        sorted.outputs = {"c"};
+        sorted.nodes = {mn, nn, yn, cn};          // producer before consumer
+        OnnxGraphInfo written = sorted;
+        written.nodes = {cn, yn, nn, mn};         // the same dataflow: n's producer is written after n
+        const auto a = step_invariant_nodes(sorted, "x", "c");
+        const auto b = step_invariant_nodes(written, "x", "c");
+        check(a.node.size() == 4 && b.node.size() == 4, "step-invariant analysis: one flag per node");
+        check(inv_out(sorted, a.node) == std::vector<std::string>({"m", "n"}),
+              "a late producer is still invariant (a single forward pass marked only the producer)");
+        check(inv_out(written, b.node) == std::vector<std::string>({"m", "n"}),
+              "and the invariant set does not depend on the file's node order");
+        check(a.frontier == std::vector<std::string>({"n"}) && b.frontier == std::vector<std::string>({"n"}),
+              "the frontier is the same tensor in either order");
+        // A cycle through variant nodes must terminate with nothing invariant, not spin.
+        OnnxGraphInfo cyc;
+        cyc.inputs = {"x"};
+        cyc.outputs = {"c"};
+        cyc.nodes = {node("Add", {"x", "q"}, {"p"}), node("Add", {"p"}, {"q"}), node("Relu", {"p"}, {"c"})};
+        const auto k = step_invariant_nodes(cyc, "x", "c");
+        check(inv_out(cyc, k.node).empty() && k.frontier.empty(),
+              "a variant cycle terminates with nothing invariant");
+    }
+
+
+    // 8. The audio route asks the reader for `sort_nodes` (app/audio_verb.cpp, tools/whisper_transcribe.cpp,
+    // npu/audio_pack.cpp) because the executor resolves a node's inputs in one pass. This holds the reader to that: a
+    // ModelProto whose two nodes are written consumer-first comes back producer-first with the flag, and as written
+    // without it -- so a re-exported Whisper graph no longer depends on what order the exporter happened to emit.
+    {
+        // NodeProto: Relu(x) -> y, written before Relu(y) -> c.
+        std::string n_y, n_c;
+        put_field_bytes(n_y, 1, "x");
+        put_field_bytes(n_y, 2, "y");
+        put_field_bytes(n_y, 4, "Relu");
+        put_field_bytes(n_c, 1, "y");
+        put_field_bytes(n_c, 2, "c");
+        put_field_bytes(n_c, 4, "Relu");
+        std::string vi_x, vi_c;
+        put_field_bytes(vi_x, 1, "x");
+        put_field_bytes(vi_c, 1, "c");
+        std::string graph;
+        put_field_bytes(graph, 1, n_c);   // the consumer is written first
+        put_field_bytes(graph, 1, n_y);
+        put_field_bytes(graph, 11, vi_x);  // a graph input, so the sorter knows where the dataflow starts
+        put_field_bytes(graph, 12, vi_c);
+        std::string model;
+        put_field_bytes(model, 7, graph);
+        const fs::path dir = fs::temp_directory_path() / "audio-verb-order";
+        fs::create_directories(dir);
+        const fs::path path = dir / "consumer-first.onnx";
+        {
+            std::ofstream f(path, std::ios::binary);
+            f.write(model.data(), std::streamsize(model.size()));
+        }
+        const auto written = onebit::npu::pack_import::parse_onnx_graph(path.string(), /*fold_constants=*/false,
+                                                                        /*sort_nodes=*/false);
+        check(written.nodes.size() == 2 && written.nodes[0].outs.size() == 1 && written.nodes[0].outs[0] == "c",
+              "without the flag the consumer stays first (the file's order is kept)");
+        const auto sorted = onebit::npu::pack_import::parse_onnx_graph(path.string(), /*fold_constants=*/true,
+                                                                       /*sort_nodes=*/true);
+        check(sorted.nodes.size() == 2 && sorted.nodes[0].ins.size() == 1 && sorted.nodes[0].ins[0] == "x",
+              "with the flag the producer comes first (a consumer-first file is ordered by dependency)");
+        check(sorted.nodes.size() == 2 && sorted.nodes[1].outs.size() == 1 && sorted.nodes[1].outs[0] == "c",
+              "and the fetch stays last");
+        fs::remove_all(dir);
     }
 
     if (failures != 0) {

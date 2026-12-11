@@ -188,9 +188,13 @@ bool Transcriber::open(const AudioModelFiles& files, Transcriber* out, std::stri
     auto impl = std::make_shared<Impl>();
     try {
         // fold_constants ON: the published exports keep scalars and shape constants in `Constant` nodes and the
-        // executor reads initializers. Opt-in, so every other reader of the shared function is untouched.
-        impl->enc = parse_onnx_graph(files.encoder, true);
-        impl->dec = parse_onnx_graph(files.decoder, true);
+        // executor reads initializers. sort_nodes ON (BACKLOG: the audio decoder's step cache depended on the file's node
+        // order, engine#4218): the executor resolves a node's inputs in one pass, so it needs producer-before-consumer;
+        // with the sort the reader guarantees it for any export, and `step_invariant_nodes` (audio_exec.h) computes the
+        // cache's invariant set to a fixpoint, so which tensors a step replays no longer depends on how the exporter wrote
+        // `graph.node`. Both are opt-in, so every other reader of the shared function is untouched.
+        impl->enc = parse_onnx_graph(files.encoder, true, true);
+        impl->dec = parse_onnx_graph(files.decoder, true, true);
     } catch (const std::exception& e) {
         *why = std::string("reading the graphs: ") + e.what();
         return false;

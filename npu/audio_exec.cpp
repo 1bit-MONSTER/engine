@@ -654,27 +654,10 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
         const std::string want_name = out_name.empty() ? (g.outputs.empty() ? std::string() : g.outputs[0]) : out_name;
         const bool step_cache = sc != nullptr && !variant_input.empty();
         if (step_cache) {
-            std::set<std::string> inv, made;
-            for (const auto& ti : g.init_tensors) inv.insert(ti.name);
-            for (const auto& in : g.inputs)
-                if (in != variant_input) inv.insert(in);
-            for (size_t i = 0; i < g.nodes.size(); ++i) {
-                bool ok = true;
-                for (const auto& in : g.nodes[i].ins)
-                    if (!in.empty() && inv.count(in) == 0) { ok = false; break; }
-                if (!ok) continue;
-                invariant[i] = 1;
-                for (const auto& o : g.nodes[i].outs)
-                    if (!o.empty()) { inv.insert(o); made.insert(o); }
-            }
-            std::set<std::string> fr;
-            for (size_t i = 0; i < g.nodes.size(); ++i)
-                if (!invariant[i])
-                    for (const auto& in : g.nodes[i].ins)
-                        if (!in.empty() && made.count(in) != 0) fr.insert(in);
             const std::string want_out = out_name.empty() ? (g.outputs.empty() ? std::string() : g.outputs[0]) : out_name;
-            if (made.count(want_out) != 0) fr.insert(want_out);
-            frontier.assign(fr.begin(), fr.end());
+            const StepInvariant iv = step_invariant_nodes(g, variant_input, want_out);
+            invariant = iv.node;
+            frontier = iv.frontier;
             for (const auto& nm : frontier) ++use_count[nm];
             // initializers are step-invariant too: kept loaded across steps, so none may be moved into a consumer
             for (const auto& ti : g.init_tensors) ++use_count[ti.name];

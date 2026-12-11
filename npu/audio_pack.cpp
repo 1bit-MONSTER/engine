@@ -47,7 +47,9 @@ int mel_bins_from_encoder(const std::string& path, std::string* why) {
     using namespace onebit::npu::pack_import;
     OnnxGraphInfo g;
     try {
-        g = parse_onnx_graph(path);
+        // sort_nodes ON: mel_bins_from_encoder runs the encoder through the same executor, which resolves inputs in one
+        // pass (engine#4218). Parsing a shape does not depend on the order, but the routes that follow this do.
+        g = parse_onnx_graph(path, false, true);
     } catch (const std::exception& e) {
         if (why != nullptr) *why = e.what();
         return 0;

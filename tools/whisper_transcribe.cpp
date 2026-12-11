@@ -296,8 +296,10 @@ int main(int argc, char** argv) {
     };
     OnnxGraphInfo enc, dec;
     try {
-        enc = parse_onnx_graph(enc_path);
-        dec = parse_onnx_graph(dec_path);
+        // sort_nodes ON for the same reason as app/audio_verb.cpp: the executor resolves a node's inputs in one pass,
+        // so it needs producer-before-consumer on any export, not only on the ones already written that way (#4218).
+        enc = parse_onnx_graph(enc_path, false, true);
+        dec = parse_onnx_graph(dec_path, false, true);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "graph: %s\n", e.what());
         return 1;

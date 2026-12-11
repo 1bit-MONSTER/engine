@@ -104,9 +104,9 @@ int main(int argc, char ** argv) {
     const uint64_t    k    = 256;
 
     std::vector<uint8_t> raw_w, raw_codes, raw_scale, raw_zero, raw_tiles;
-    if (!read_file(dir + "/w.f32", raw_w) || !read_file(dir + "/q4_1.codes", raw_codes) ||
-        !read_file(dir + "/q4_1.scale", raw_scale) || !read_file(dir + "/q4_1.zero", raw_zero) ||
-        !read_file(dir + "/q4_1.tiles", raw_tiles)) {
+    if (!read_file(dir + "/w.f32", raw_w) || !read_file(dir + "/q4_1.codes.bin", raw_codes) ||
+        !read_file(dir + "/q4_1.scale.bin", raw_scale) || !read_file(dir + "/q4_1.zero.bin", raw_zero) ||
+        !read_file(dir + "/q4_1.tiles.bin", raw_tiles)) {
         fprintf(stderr, "q4nx_blocks_test: missing fixture files under %s\n", dir.c_str());
         return 2;
     }
@@ -145,10 +145,10 @@ int main(int argc, char ** argv) {
     for (const auto & c : {std::make_pair(std::string("q4_0"), int(0)), std::make_pair(std::string("q4_1"), int(1))}) {
         const std::string name = c.first;
         std::vector<uint8_t> blocks, want_c, want_s, want_z;
-        if (!read_file(dir + "/" + name + ".blocks", blocks) ||
-            !read_file(dir + "/" + name + ".split.codes", want_c) ||
-            !read_file(dir + "/" + name + ".split.scale", want_s) ||
-            !read_file(dir + "/" + name + ".split.zero", want_z)) {
+        if (!read_file(dir + "/" + name + ".blocks.bin", blocks) ||
+            !read_file(dir + "/" + name + ".split.codes.bin", want_c) ||
+            !read_file(dir + "/" + name + ".split.scale.bin", want_s) ||
+            !read_file(dir + "/" + name + ".split.zero.bin", want_z)) {
             check(false, name + ": fixture files present");
             continue;
         }

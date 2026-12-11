@@ -91,6 +91,8 @@ how many bytes are exact, decodable and refused.  It needs only the header and t
 head-only copy of the container answers it too.
 
     hgn_to_gguf.py FILE|URL --convert=OUT.gguf [--range] [--allow-partial]
+    hgn_to_gguf.py FILE|URL --convert=OUT.gguf --for-llamacpp --ref=REF.gguf   # a trunk, llama.cpp's names
+    hgn_to_gguf.py FILE|URL --convert=OUT.gguf --drafter=N --ref=REF.gguf      # an MTP head as block N
     hgn_to_gguf.py FILE|URL --plan [--range]       # what --convert would write, from the header alone
     hgn_to_gguf.py FILE|URL --verify [--range]     # compare the real bytes with what --convert writes
     hgn_to_gguf.py FILE|URL --audit [--range]      # every payload against the dtype geometry
@@ -721,6 +723,52 @@ def write_gguf_streamed(out, header, rows, write_payload, start=0, at=None, arch
     return len(rows) - start
 
 
+def _sliced_values(source, row, by_name, use_range=False, chunk_experts=None):
+    """One row range of a fused payload for the codes whose halves are not a byte range of their own.
+
+    A 128-row grid can cut a payload because the codecs tile on it, which is how i4r and ht split.  A decoded
+    code has no such grid: its rows are only contiguous in the *values*, so the half is `values[lo:hi]` of the
+    full tensor, read whole (the fused indexer is 1.3 M values, not a band-sized tensor).
+    """
+    np = _numpy()
+    full_dims = list(row["full_dims"])
+    elements = 1
+    for d in full_dims:
+        elements *= d
+    full = dict(row, dims=full_dims, elements=elements)
+    values = np.asarray(_values(source, full, by_name, use_range=use_range, chunk_experts=chunk_experts),
+                        np.float32).reshape(-1)
+    if values.size != elements:
+        raise H.BadContainer(f"{row['name']}: decoded {values.size} values, {full_dims} says {elements}")
+    axis = len(full_dims) - 2
+    lo, hi = row["slice"]
+    index = [slice(None)] * len(full_dims)
+    index[axis] = slice(lo, hi)
+    return values.reshape(full_dims)[tuple(index)].reshape(-1)
+
+
+def _refused_rows(rows, drafter=None):
+    """The rows the writer cannot write, minus a draft head's calibration arrays.
+
+    `mtp.spec_cost.*` is stored as dtype 1, which is not a tensor code at all: five f16 curves with no tensor
+    home in either architecture.  Under `--drafter` they are dropped by name rather than counted as a refusal,
+    because refusing the file over them would leave the head unconvertible for a reason that says nothing about
+    the weights.
+    """
+    return [r for r in rows if _refusal(r) is not None
+            and not (drafter is not None and r["name"].startswith(QWEN4EXP_DRAFTER_SKIP))]
+
+
+def _say_dropped_calibration(rows, drafter):
+    if drafter is None:
+        return
+    dropped = [r for r in rows if r["name"].startswith(QWEN4EXP_DRAFTER_SKIP)]
+    if dropped:
+        print(f"dropped the draft head's calibration rows: {len(dropped)} tensors, "
+              f"{sum(r['bytes'] for r in dropped)} bytes -- `mtp.spec_cost.*` has no tensor home",
+              file=sys.stderr)
+
+
 def _refusal(row):
     """Why a tensor cannot be written, or None.  A code with no decoder here is refused by name, and ht is
     refused unless its qparam says 4-bit: 4614 is the 3-bit form, which is a different bitstream."""
@@ -836,15 +884,32 @@ QWEN4EXP_KV_ROWS = ("layers.1.ple.ple_embedding.layer_multipliers",
                     "layers.1.ple.ple_embedding.ngram_heads_offsets",
                     "layers.1.ple.ple_embedding.ngram_heads_vocab_sizes")
 QWEN4EXP_DROP = (("mtp.", "the draft head ships as its own file"),)
+# The draft head's own container.  `qwen4exp.cpp:352` builds it as `blk.<n_layer>` -- the block the target file
+# does not carry -- so `--drafter=N` converts one as block N of the target's schema (`block_count N+1`,
+# `nextn_predict_layers 1`).  Two rows have no tensor of their own: `spec_cost.*` is the vendor's speculative
+# calibration data, and `fc_embedding`/`fc_hidden` are one `eh_proj` joined on the input axis.
+QWEN4EXP_DRAFTER_ROOT = {
+    "mtp.pre_fc_norm_embedding.weight":                        "nextn.enorm.weight",
+    "mtp.pre_fc_norm_hidden.weight":                           "nextn.hnorm.weight",
+    "mtp.hyper_connection_mixer.hc_norm.weight":               "nextn.hc_head_norm.weight",
+    "mtp.hyper_connection_mixer.input_mix_weight_down.weight": "nextn.hc_head_down.weight",
+    "mtp.hyper_connection_mixer.input_mix_weight_up.weight":   "nextn.hc_head_up.weight",
+}
+# first half of `eh_proj`, second half, the name they become: `[enorm(e) ; hnorm(h)]` -> eh_proj, e first.
+QWEN4EXP_DRAFTER_JOIN = ("mtp.fc_embedding.weight", "mtp.fc_hidden.weight", "nextn.eh_proj.weight")
+QWEN4EXP_DRAFTER_SKIP = ("mtp.spec_cost.",)
 # A codec's rotation vectors: the GGUF holds values, not the basis they were rotated into.
 QWEN4EXP_PLANE_SUFFIXES = (".suh", ".svh", ".su")
 # Fused payloads, split on the 128-row grid the codecs tile: one GGUF tensor per half, each a row range of the
 # same codes and scales, so each half reads only its own bytes.
 QWEN4EXP_SPLIT = {
-    "mlp.experts.gate_up_proj.weight": (("ffn_gate_exps.weight", 0, 640), ("ffn_up_exps.weight", 640, 1280)),
     "self_attn.indexer.index_qk_proj.weight": (("indexer.q_proj.weight", 0, 512),
                                                ("indexer.k_proj.weight", 512, 640)),
 }
+# A fused pair whose halves are equal.  The cut is half the fused axis, taken at conversion time, because that
+# axis differs per model -- 1280 = 640 + 640 on the 27B, 1024 = 512 + 512 on the 35B -- and a constant copied
+# from one model silently writes the other model's weights out of place.
+QWEN4EXP_SPLIT_HALF = {"mlp.experts.gate_up_proj.weight": ("ffn_gate_exps.weight", "ffn_up_exps.weight")}
 # Metadata copied from a reference file: the model's own configuration and tokenizer, which are not weights.
 # The hyperparameters are namespaced by the reference's own architecture (`qwen4exp.block_count`,
 # `qwen35.block_count`, ...), so the prefix is read off the reference rather than assumed: a 27B container lent
@@ -923,7 +988,7 @@ def _block_count(rows):
     return 1 + max(blocks)
 
 
-def qwen4exp_kv(source, blocks=None):
+def qwen4exp_kv(source, blocks=None, nextn=None):
     """The metadata a llama.cpp file needs, copied from a reference of the same model: its configuration and
     tokenizer.  What describes the reference's producer (their imatrix, their split, their name) is dropped, so
     the file says what it is rather than where it came from.
@@ -948,6 +1013,8 @@ def qwen4exp_kv(source, blocks=None):
         out.append((key, kind, blocks) if key == f"{arch}.block_count" else (key, kind, value))
     if not any(key == f"{arch}.block_count" for key, _, _ in out):
         out.append((f"{arch}.block_count", GGUF_UINT32, blocks))
+    if nextn is not None:                       # a draft head is a file of its own, and the loader must know
+        out.append((f"{arch}.nextn_predict_layers", GGUF_UINT32, nextn))
     return out
 
 
@@ -963,13 +1030,55 @@ def _slice_row(row, name, lo, hi):
     return dict(row, name=name, dims=dims, elements=elements, slice=(lo, hi), full_dims=list(row["dims"]))
 
 
-def _llamacpp_rows(rows):
+def _join_row(first, second, name):
+    """Two payloads the loader multiplies as one weight, joined on the input axis (`dims[1]`, ggml's ne0).
+
+    `fc_embedding` and `fc_hidden` are `[n_embd, n_embd]` each and `eh_proj` is `[n_embd, 2*n_embd]`, so the
+    halves interleave per output row rather than following one another through the payload: the join is
+    `cat(row, axis=1)`, which the writer takes from the values, not from the bytes.
+    """
+    if list(first["dims"][:1]) != list(second["dims"][:1]):
+        raise H.BadContainer(f"{name}: {first['name']} {first['dims']} and {second['name']} {second['dims']} "
+                             f"are joined on the input axis, so their output axes must agree")
+    dims = [first["dims"][0], first["dims"][1] + second["dims"][1]]
+    elements = dims[0] * dims[1]
+    return dict(first, name=name, orig=name, dims=dims, elements=elements,
+                bytes=first["bytes"] + second["bytes"], join=(first, second), full_dims=list(dims))
+
+
+def _llamacpp_rows(rows, drafter=None):
     """The container's rows under their llama.cpp names, and what could not be named.  A one-dimensional row
     becomes f32, which is what the reference holds for those and what a 48-element row needs: Q8_0 blocks are 32
-    wide.  Every other row keeps the type its payload implies, so a bit-exact code stays bit-exact."""
+    wide.  Every other row keeps the type its payload implies, so a bit-exact code stays bit-exact.
+
+    `drafter=N` reads the draft head's container instead of a trunk: `mtp.layers.0.*` is block N's layer, the
+    `mtp.<root>` rows are its `nextn.*` tensors, and the two `fc_*` halves become one `eh_proj`.  A container
+    that carries no `mtp.` row is refused under that flag rather than converted as an empty file.
+    """
     out, refused = [], []
+    by_name = {r["name"]: r for r in rows}
+    if drafter is not None:
+        joined = [n for n in QWEN4EXP_DRAFTER_JOIN[:2] if n in by_name]
+        if not joined:
+            raise H.BadContainer("--drafter: this container has no `mtp.` rows, so it is a trunk, not a draft head")
+        if len(joined) != 2:
+            raise H.BadContainer(f"--drafter: the draft head needs both {QWEN4EXP_DRAFTER_JOIN[0]} and "
+                                 f"{QWEN4EXP_DRAFTER_JOIN[1]}; only {joined[0]} is present")
+        out.append(_join_row(by_name[QWEN4EXP_DRAFTER_JOIN[0]], by_name[QWEN4EXP_DRAFTER_JOIN[1]],
+                             f"blk.{drafter}.{QWEN4EXP_DRAFTER_JOIN[2]}"))
     for row in rows:
         name = row["name"]
+        if drafter is not None:
+            if name.startswith(QWEN4EXP_DRAFTER_SKIP) or name in QWEN4EXP_DRAFTER_JOIN[:2]:
+                continue
+            if name in QWEN4EXP_DRAFTER_ROOT:
+                target = f"blk.{drafter}.{QWEN4EXP_DRAFTER_ROOT[name]}"
+                out.append(dict(row, name=target, orig=name, force=GGUF_TYPE_F32)
+                           if len(row["dims"]) == 1 else dict(row, name=target, orig=name))
+                continue
+            if name.startswith("mtp.layers.0."):
+                row = dict(row, name=f"layers.{drafter}.{name[len('mtp.layers.0.'):]}")
+                name = row["name"]
         dropped = next((why for prefix, why in QWEN4EXP_DROP if name.startswith(prefix)), None)
         if name in QWEN4EXP_KV_ROWS or dropped or name.endswith(QWEN4EXP_PLANE_SUFFIXES):
             continue
@@ -979,6 +1088,16 @@ def _llamacpp_rows(rows):
             if suffix in QWEN4EXP_SPLIT:
                 for target, lo, hi in QWEN4EXP_SPLIT[suffix]:
                     out.append(_slice_row(dict(row, orig=name), f"blk.{int(parts[1])}.{target}", lo, hi))
+                continue
+            if suffix in QWEN4EXP_SPLIT_HALF:
+                axis = len(row["dims"]) - 2
+                width = row["dims"][axis]
+                if width % 2:
+                    refused.append((name, f"the fused pair's {width} rows on axis {axis} do not halve"))
+                    continue
+                for target, lo in zip(QWEN4EXP_SPLIT_HALF[suffix], (0, width // 2)):
+                    out.append(_slice_row(dict(row, orig=name), f"blk.{int(parts[1])}.{target}",
+                                          lo, lo + width // 2))
                 continue
             target = QWEN4EXP_LAYER.get(suffix)
             named = f"blk.{int(parts[1])}.{target}" if target else None
@@ -1042,7 +1161,7 @@ def check_shape(path, ref):
 
 
 def convert(source, out_path, use_range=False, allow_partial=False, chunk_experts=None, resume=False,
-            arch=None, ref=None, ple=None):
+            arch=None, ref=None, ple=None, drafter=None):
     """Write the container as a GGUF: exact codes are copied, decoded codes become Q8_0, and the sign planes an
     i4r tensor folded into itself are dropped (its values are un-rotated, so they no longer apply).
 
@@ -1066,8 +1185,9 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                 _check_width(row)
 
     planes_present(written)
-    refused = [r for r in rows if _refusal(r) is not None]
+    refused = _refused_rows(rows, drafter)
     refused_bytes = sum(r["bytes"] for r in refused)
+    _say_dropped_calibration(rows, drafter)
     for code in sorted({r["dtype"] for r in refused}):
         group = [r for r in refused if r["dtype"] == code]
         print(f"refused dtype {code}: {len(group)} tensors, {sum(r['bytes'] for r in group)} bytes -- "
@@ -1089,6 +1209,18 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         np = _numpy()
         src = row.get("source", source)
         use_src = row.get("use_range", use_range)
+        if row.get("join"):                     # two payloads the loader wants as one weight, joined on ne0
+            halves = []
+            for part in row["join"]:
+                values = np.asarray(_values(part.get("source", source), part, by_name,
+                                            use_range=part.get("use_range", use_src),
+                                            chunk_experts=chunk_experts), dtype=np.float32).reshape(-1)
+                if values.size != part["elements"]:
+                    raise H.BadContainer(f"{part['name']}: decoded {values.size} values, the entry says "
+                                         f"{part['elements']}")
+                halves.append(values.reshape(part["dims"][0], part["dims"][1]))
+            out.write(quantise_q8_0(np.concatenate(halves, axis=1).reshape(-1)))
+            return
         if row.get("force") == GGUF_TYPE_F32:
             values = np.asarray(_values(src, row, by_name, use_range=use_src,
                                         chunk_experts=chunk_experts), dtype="<f4")
@@ -1103,8 +1235,12 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
             if row["dtype"] == 23:
                 chunks = i4r_chunks(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts,
                                     jobs=JOBS, rows=row["slice"])
-            else:
+            elif row["dtype"] == 16:
                 chunks = ht_chunks(src, row, by_name, use_range=use_src, rows=row["slice"])
+            else:                              # a decoded code has no byte grid: cut its values
+                out.write(quantise_q8_0(_sliced_values(src, row, by_name, use_range=use_src,
+                                                       chunk_experts=chunk_experts)))
+                return
             for values in chunks:
                 out.write(quantise_q8_0(values))
             return
@@ -1149,8 +1285,10 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     if arch == "qwen4exp":
         if not ref:
             raise H.BadContainer("--for-llamacpp needs a reference GGUF for the metadata (--ref=URL)")
-        kv = qwen4exp_kv(ref, blocks=_block_count(written))
-        written, unnamed = _llamacpp_rows(written)
+        # a draft head is block N of the target's schema and adds one nextn layer; a trunk says its own count
+        kv = qwen4exp_kv(ref, blocks=drafter + 1 if drafter is not None else _block_count(written),
+                         nextn=1 if drafter is not None else None)
+        written, unnamed = _llamacpp_rows(written, drafter=drafter)
         planes_present(written)                 # under their new names, where a split half still needs its planes
         for name, why in unnamed:
             print(f"not written: {name} -- {why}", file=sys.stderr)
@@ -1180,7 +1318,7 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     return 0 if not refused else 3
 
 
-def plan(source, use_range=False, arch=None, ref=None, ple=None):
+def plan(source, use_range=False, arch=None, ref=None, ple=None, drafter=None):
     """What `--convert` would write, from the header alone: per code, tensors, bytes in, bytes out, and the
     total.  A range request for the header and nothing else, so it answers "will this fit" before a 66 GB job."""
     header, rows = _container(source, use_range)
@@ -1189,7 +1327,7 @@ def plan(source, use_range=False, arch=None, ref=None, ple=None):
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
     if arch == "qwen4exp":                     # the loader's names, its fused pairs split, and the PLE table
-        named, refused_by_name = _llamacpp_rows(rows)
+        named, refused_by_name = _llamacpp_rows(rows, drafter=drafter)
         written = [(dict(r, bytes=r["bytes"] or 0) if r["name"] not in planes else None) for r in named]
         written = [r for r in written if r is not None]
         if ple:
@@ -1208,7 +1346,8 @@ def plan(source, use_range=False, arch=None, ref=None, ple=None):
         print(f"code {code:2d} -> type {tensor_type(group[0]):2d}: {len(group):5d} tensors, "
               f"{sum(r['bytes'] for r in group):14d} in, {out:14d} out")
     dropped = [r for r in rows if r["name"] in planes]
-    refused = [r for r in rows if _refusal(r) is not None]
+    refused = _refused_rows(rows, drafter)
+    _say_dropped_calibration(rows, drafter)
     print(f"dropped sign planes: {len(dropped)} tensors, {sum(r['bytes'] for r in dropped)} bytes")
     print(f"refused: {len(refused)} tensors, {sum(r['bytes'] for r in refused)} bytes")
     for code in sorted({r["dtype"] for r in refused}):
@@ -2087,6 +2226,125 @@ def self_test():
             info, _, _ = read_gguf(f.name)
         assert tuple(info[0][1]) == (10240, 4), info[0][1]
 
+    def the_draft_head_converts_as_the_block_the_target_lacks():
+        """`--drafter=N`: `mtp.layers.0.*` is block N's layer, the `mtp.<root>` rows are its `nextn.*` tensors,
+        and the two `fc_*` halves are one `eh_proj` joined embedding-first.  `spec_cost.*` is calibration data
+        with no tensor home: dropped, not refused.  A trunk under the flag, or a head missing one half, is
+        refused rather than written as a file the loader would take for something else."""
+        def row(name, dims, dtype=7):
+            elements = dims[0] * (dims[1] if len(dims) > 1 else 1)
+            return {"name": name, "dims": dims, "dtype": dtype, "elements": elements,
+                    "bytes": 0, "offset": 0}
+        rows = [row("mtp.pre_fc_norm_embedding.weight", [2048], dtype=0),
+                row("mtp.pre_fc_norm_hidden.weight", [8192], dtype=0),
+                row("mtp.fc_embedding.weight", [2048, 2048]),
+                row("mtp.fc_hidden.weight", [2048, 2048]),
+                row("mtp.layers.0.self_attn.q_proj.weight", [8192, 2048]),
+                row("mtp.layers.0.self_attn.indexer.index_qk_proj.weight", [640, 2048]),
+                row("mtp.hyper_connection_mixer.hc_norm.weight", [8192], dtype=0),
+                row("mtp.spec_cost.cal_g", [50], dtype=1)]
+        out, refused = _llamacpp_rows(rows, drafter=41)
+        names = [r["name"] for r in out]
+        assert names == ["blk.41.nextn.eh_proj.weight", "blk.41.nextn.enorm.weight",
+                         "blk.41.nextn.hnorm.weight", "blk.41.attn_q.weight",
+                         "blk.41.indexer.q_proj.weight", "blk.41.indexer.k_proj.weight",
+                         "blk.41.nextn.hc_head_norm.weight"], names
+        assert not refused, refused
+        eh = out[0]
+        assert eh["dims"] == [2048, 4096] and eh["elements"] == 2048 * 4096, eh["dims"]
+        assert [p["name"] for p in eh["join"]] == ["mtp.fc_embedding.weight", "mtp.fc_hidden.weight"], eh["join"]
+        assert eh["join"][0]["dims"] == [2048, 2048], eh["join"][0]["dims"]
+        # a 1-D row goes to the file as f32, and keeps the container's name for the centred-norm rule
+        assert out[1]["force"] == GGUF_TYPE_F32 and out[1]["orig"] == "mtp.pre_fc_norm_embedding.weight", out[1]
+        # the indexer's fused qk splits with the trunk's own rule: 512 q rows, then 128 k rows
+        assert out[4]["slice"] == (0, 512) and out[5]["slice"] == (512, 640), (out[4]["slice"], out[5]["slice"])
+        for bad in ([row("layers.0.self_attn.q_proj.weight", [8192, 2048])],
+                    [row("mtp.fc_embedding.weight", [2048, 2048]),
+                     row("mtp.layers.0.mlp.gate.weight", [256, 2048])]):
+            try:
+                _llamacpp_rows(bad, drafter=41)
+            except H.BadContainer:
+                pass
+            else:
+                raise AssertionError(bad)
+
+    def a_draft_head_tells_the_loader_how_many_nextn_layers():
+        """A trunk drops the reference's `nextn_predict_layers`; a draft head is block N of that schema and has
+        to say how many heads it carries, or the loader looks for one it was never given."""
+        kv = [("general.architecture", GGUF_STRING, "qwen4exp"),
+              ("qwen4exp.block_count", GGUF_UINT32, 41),
+              ("qwen4exp.nextn_predict_layers", GGUF_UINT32, 3),
+              ("qwen4exp.embedding_length", GGUF_UINT32, 2048)]
+        head, _ = _gguf_head({"version": 2}, [], arch="qwen4exp", kv=kv)
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+            f.write(head)
+            f.flush()
+            path = f.name
+        tmp.append(path)
+        draft = {k: v for k, _, v in qwen4exp_kv(path, blocks=41, nextn=1)}
+        assert draft["qwen4exp.block_count"] == 41 and draft["qwen4exp.nextn_predict_layers"] == 1, draft
+        trunk = {k: v for k, _, v in qwen4exp_kv(path, blocks=41)}
+        assert "qwen4exp.nextn_predict_layers" not in trunk, trunk
+
+    def a_draft_head_joins_its_two_halves_on_the_input_axis():
+        """`fc_embedding` and `fc_hidden` become one `eh_proj` row by row: the halves interleave per output row,
+        so the join is on the values, and a payload-concatenation would write a transposed head."""
+        np = _numpy()
+        a, b = ([1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])
+        rows = []
+        for name, vals in (("mtp.fc_embedding.weight", a), ("mtp.fc_hidden.weight", b)):
+            rows.append({"name": name, "dtype": 2, "dims": [2, 2], "elements": 4,
+                         "bytes": 8, "offset": 0,
+                         "chunk": np.asarray(vals, np.float32).astype("<f2").tobytes()})
+        joined = _join_row(rows[0], rows[1], "blk.40.nextn.eh_proj.weight")
+        assert joined["dims"] == [2, 4] and joined["elements"] == 8, joined["dims"]
+        assert joined["bytes"] == 16, joined["bytes"]
+        assert [p["name"] for p in joined["join"]] == ["mtp.fc_embedding.weight", "mtp.fc_hidden.weight"]
+        # the two halves of one output row, then the next row
+        got = np.concatenate([np.frombuffer(p["chunk"], "<f2").astype(np.float32).reshape(2, 2)
+                              for p in joined["join"]], axis=1).reshape(-1).tolist()
+        assert got == [1.0, 2.0, 5.0, 6.0, 3.0, 4.0, 7.0, 8.0], got
+        try:
+            _join_row(dict(rows[0], dims=[3, 2]), rows[1], "x")
+        except H.BadContainer:
+            pass
+        else:
+            raise AssertionError("a join on mismatched output axes must be refused")
+
+    def a_decoded_fused_payload_is_sliced_on_its_values():
+        """A decoded code has no byte grid to cut: the fused indexer's q half is `values[0:2]` of the whole
+        tensor, and it is the same values the whole read has in those rows."""
+        np = _numpy()
+        path = synth([("blk.weight", 7, (4, 64), payload_bytes(7, [4, 64]), 0)])
+        header, rows = H.read_container(path)
+        row = rows[0]
+        whole = np.asarray(decode_values(row, _region(path, row["offset"], row["bytes"])), np.float32)
+        halves = [_slice_row(dict(row, orig=row["name"]), f"h{i}", lo, hi) for i, (lo, hi) in enumerate(((0, 2), (2, 4)))]
+        for half, (lo, hi) in zip(halves, ((0, 2), (2, 4))):
+            got = _sliced_values(path, half, {row["name"]: row})
+            assert got.size == half["elements"], (got.size, half["elements"])
+            assert np.array_equal(got, whole.reshape(4, 64)[lo:hi].reshape(-1)), half["name"]
+
+    def a_fused_pair_is_cut_at_half_of_its_own_axis():
+        """The fused gate/up width differs per model (1280 on the 27B, 1024 on the 35B), so the halves are half
+        the axis the container has, not a constant copied from the model the map was written on."""
+        def row(name, dims, dtype=23):
+            elements = 1
+            for d in dims:
+                elements *= d
+            return {"name": name, "dims": dims, "dtype": dtype, "elements": elements, "bytes": 0,
+                    "offset": 0}
+        for width in (1280, 1024):
+            out, refused = _llamacpp_rows([row("layers.2.mlp.experts.gate_up_proj.weight", [256, width, 2048])])
+            assert not refused, refused
+            assert [(r["name"], r["slice"], r["dims"][1]) for r in out] == [
+                ("blk.2.ffn_gate_exps.weight", (0, width // 2), width // 2),
+                ("blk.2.ffn_up_exps.weight", (width // 2, width), width // 2)], (width, out)
+            assert out[0]["full_dims"] == [256, width, 2048], out[0]["full_dims"]
+        # an odd fused axis is refused, not rounded
+        out, refused = _llamacpp_rows([row("layers.2.mlp.experts.gate_up_proj.weight", [256, 1279, 2048])])
+        assert not out and len(refused) == 1 and "do not halve" in refused[0][1], (out, refused)
+
     def metadata_survives_the_typed_writer():
         """A copied key keeps its type: an array stays an array of its element type and a string stays a
         string, which is what makes the tokenizer of a llama.cpp file readable at all."""
@@ -2310,6 +2568,15 @@ def self_test():
              ("the llama.cpp names are the loader's, and an unnameable tensor is refused",
               llamacpp_names_follow_the_loader, False),
              ("a copied metadata key keeps its type through the writer", metadata_survives_the_typed_writer, False),
+             ("a draft head converts as the block the target lacks",
+              the_draft_head_converts_as_the_block_the_target_lacks, False),
+             ("a draft head says how many nextn layers the file carries",
+              a_draft_head_tells_the_loader_how_many_nextn_layers, False),
+             ("a draft head joins its two halves on the input axis",
+              a_draft_head_joins_its_two_halves_on_the_input_axis, False),
+             ("a decoded fused payload is sliced on its values",
+              a_decoded_fused_payload_is_sliced_on_its_values, False),
+             ("a fused pair is cut at half of its own axis", a_fused_pair_is_cut_at_half_of_its_own_axis, False),
              ("fp8g is E4M3 bytes under one scale", fp8_is_e4m3_scaled, False),
              ("an inventory of a split reference is the table to match",
               an_inventory_of_a_split_reference_is_the_table_to_match, False),
@@ -3016,6 +3283,7 @@ def main(argv):
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         print("usage: hgn_to_gguf.py FILE|URL (--convert=OUT.gguf | --verify | --audit | --plan | --decode-check) "
               "[--range] [--allow-partial] [--name=PATTERN] [--jobs=N] [--resume] "
+              "[--for-llamacpp --ref=REF.gguf | --drafter=N --ref=REF.gguf] "
               "[--head-order-check=GGUF_URL[,URL...] [--layer=N|all]]",
               file=sys.stderr)
         return 2
@@ -3025,6 +3293,8 @@ def main(argv):
         key, _, value = flag.partition("=")
         if key in ("--ref", "--ple"):
             opt[key[2:]] = value
+        elif key == "--drafter":
+            opt["drafter"] = int(value)
     for flag in flags:
         if flag.startswith("--jobs="):
             global JOBS
@@ -3068,8 +3338,9 @@ def main(argv):
     if "--audit" in flags:
         return audit(args[0])
     if "--plan" in flags:
-        return plan(args[0], use_range=use_range, arch="qwen4exp" if "--for-llamacpp" in flags else None,
-                    ref=opt.get("ref"), ple=opt.get("ple"))
+        return plan(args[0], use_range=use_range,
+                    arch="qwen4exp" if ("--for-llamacpp" in flags or "drafter" in opt) else None,
+                    ref=opt.get("ref"), ple=opt.get("ple"), drafter=opt.get("drafter"))
     if "--shape-check" in flags or any(f.startswith("--shape-check=") for f in flags):
         ref = next(f.split("=", 1)[1] for f in flags if f.startswith("--shape-check="))
         report = check_shape(args[0], ref)
@@ -3087,8 +3358,9 @@ def main(argv):
         print("hgn_to_gguf: --convert=OUT.gguf is required", file=sys.stderr)
         return 2
     return convert(args[0], out, use_range=use_range, allow_partial="--allow-partial" in flags,
-                   resume="--resume" in flags, arch="qwen4exp" if "--for-llamacpp" in flags else None,
-                   ref=opt.get("ref"), ple=opt.get("ple"))
+                   resume="--resume" in flags,
+                   arch="qwen4exp" if ("--for-llamacpp" in flags or "drafter" in opt) else None,
+                   ref=opt.get("ref"), ple=opt.get("ple"), drafter=opt.get("drafter"))
 
 
 if __name__ == "__main__":

@@ -8359,9 +8359,13 @@ void sweep_fconst_scratch_dirs(const std::vector<std::string>& dirs, const std::
 bool selfcheck_head_ok(double corr, double rel) { return corr > kTieCorr && rel <= kSelfcheckRelMax; }
 
 // engine#1931: a full graph reader, for packs that are plain f32 graphs (the Whisper encoder) rather than quantised LLM
-// packs. The census walk above keeps only the MatMul family by design; this one keeps every node in graph order, which ONNX
-// guarantees is topological, plus the initializer names -- so an executor can tell "a weight" from "a graph input", and a
-// pack that breaks the ordering is refused by name instead of producing plausible activations.
+// packs. The census walk above keeps only the MatMul family by design; this one keeps every node, plus the initializer
+// names -- so an executor can tell "a weight" from "a graph input", and a pack whose ordering an op cannot resolve is
+// refused by name instead of producing plausible activations.
+// engine#3865: the nodes are in the FILE's order by default, and ONNX does not promise that order is topological -- a
+// sorted file is a property of the exporter (`amd/sesr` puts a producer at node 242 and its consumer at node 3). Pass
+// `sort_nodes` to get dependency order; the default is file order because a consumer that already depends on it (the
+// audio decode's step cache) must not be silently reordered.
 OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants, bool sort_nodes) {
     size_t size = 0;
     std::string why;

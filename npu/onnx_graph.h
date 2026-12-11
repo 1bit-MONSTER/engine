@@ -73,7 +73,11 @@ struct OnnxGraphInfo {
     std::vector<std::vector<int64_t>> input_dims;
     std::vector<std::string> outputs;   // graph outputs
     std::vector<std::vector<int64_t>> output_dims;   // parallel to `outputs`; a decoder's vocabulary is the last of these
-    std::vector<OnnxNodeInfo> nodes;    // graph order, which ONNX guarantees is topological
+    // engine#3865: the FILE's order, unless the reader was asked to sort (`parse_onnx_graph(..., sort_nodes)`), in which
+    // case it is topological. ONNX does NOT guarantee `graph.node` is sorted -- a sorted file is a property of the
+    // exporter, and `amd/sesr` is a real graph that is not. A consumer that resolves inputs as it walks this vector
+    // assumes topological order, so it must either ask for `sort_nodes` or handle the file order it is given.
+    std::vector<OnnxNodeInfo> nodes;
     std::vector<std::string> initializers;   // weight/bias names
     std::vector<std::string> external;       // initializers whose data is in a side file (location set)
 };

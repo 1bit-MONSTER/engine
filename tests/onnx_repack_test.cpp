@@ -492,10 +492,26 @@ int main() {
                                                 pb::node("Relu", "n2", {"input_ids"}, {"mid"})},
                                                {});
         { std::ofstream o(d / "unsorted.onnx", std::ios::binary); o << unsorted; }
+        // The default must not move anything: a consumer that works on file order (the audio executor's step cache)
+        // has to keep getting file order, so the first half of this arm is the flag being OFF.
+        onebit::npu::pack_import::OnnxGraphInfo unsorted_default;
+        bool default_kept = true;
+        try {
+            unsorted_default = onebit::npu::pack_import::parse_onnx_graph((d / "unsorted.onnx").string());
+        } catch (const std::exception&) {
+            default_kept = false;
+        }
+        check(default_kept && unsorted_default.nodes.size() == 2,
+              "by default the reader leaves node order exactly as the file has it");
+        if (default_kept && unsorted_default.nodes.size() == 2)
+            check(unsorted_default.nodes[0].ins.size() == 1 && unsorted_default.nodes[0].ins[0] == "mid",
+                  "and that means the consumer-first node is still first (opt-in only)");
+
         onebit::npu::pack_import::OnnxGraphInfo g;
         bool parsed = true;
         try {
-            g = onebit::npu::pack_import::parse_onnx_graph((d / "unsorted.onnx").string());
+            g = onebit::npu::pack_import::parse_onnx_graph((d / "unsorted.onnx").string(), /*fold_constants=*/false,
+                                                           /*sort_nodes=*/true);
         } catch (const std::exception& e) {
             parsed = false;
             std::printf("FAIL an unsorted graph parses: %s\n", e.what());
@@ -517,7 +533,8 @@ int main() {
         bool cycle_refused = false;
         std::string why;
         try {
-            onebit::npu::pack_import::parse_onnx_graph((d / "cyclic.onnx").string());
+            onebit::npu::pack_import::parse_onnx_graph((d / "cyclic.onnx").string(), /*fold_constants=*/false,
+                                                       /*sort_nodes=*/true);
         } catch (const std::runtime_error& e) {
             why = e.what();
             cycle_refused = why.find("not a DAG") != std::string::npos && why.find("Relu") != std::string::npos;

@@ -8362,7 +8362,7 @@ bool selfcheck_head_ok(double corr, double rel) { return corr > kTieCorr && rel 
 // packs. The census walk above keeps only the MatMul family by design; this one keeps every node in graph order, which ONNX
 // guarantees is topological, plus the initializer names -- so an executor can tell "a weight" from "a graph input", and a
 // pack that breaks the ordering is refused by name instead of producing plausible activations.
-OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
+OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants, bool sort_nodes) {
     size_t size = 0;
     std::string why;
     const uint8_t* base = map_file(path, size, &why);
@@ -8491,13 +8491,16 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
     }
     // engine#3865: ONNX does NOT require `graph.node` to be topologically sorted -- a sorted file is a property of the
     // exporter, not a rule of the format -- and a real Quark QDQ graph is not sorted (`amd/sesr`: the `Transpose` that
-    // produces `Model::input_0_transpose` is node 242, the `QuantizeLinear` that consumes it is node 3). Every consumer
-    // of this struct walks `nodes` once, resolving inputs against what it has already produced, so file order IS
-    // assumed to be execution order: an unsorted graph is rejected ("input ... is not produced earlier"), or run with
-    // empty inputs. Sort by data dependency instead, so the contract is "a graph", not "a sorted graph".
-    // Kahn's algorithm with a FIFO ready queue: an already-sorted graph keeps its exact order (the `is_sorted` guard
-    // below makes that a no-op rather than a rewrite), and a cycle is refused by name rather than silently truncated.
-    {
+    // produces `Model::input_0_transpose` is node 242, the `QuantizeLinear` that consumes it is node 3). A reader that
+    // resolves inputs against "what it has already produced" rejects such a graph, so it has to be able to order one.
+    // OPT-IN (`sort_nodes`), and that is not caution for its own sake: the audio executor's decoder step cache keys off
+    // the file's own order, and turning this on for it changed which tensors it replayed at step 2 -- the transcription
+    // went from exact to "node input 'model.decoder.embed_tokens.weight' was never produced", measured end to end, with
+    // the same binary and model and only this flag flipped. So the capability is offered to a new consumer; the routes
+    // that work keep the order their exporter wrote.
+    // Kahn's algorithm with a FIFO ready queue: independent nodes keep their relative order, an already-sorted graph is
+    // left alone (the `is_sorted` guard makes that a no-op), and a cycle is refused by name rather than truncated.
+    if (sort_nodes) {
         std::unordered_map<std::string, size_t> producer;
         producer.reserve(out.nodes.size() * 2);
         for (size_t i = 0; i < out.nodes.size(); ++i)

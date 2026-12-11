@@ -16,6 +16,7 @@
 // audio_exec.cpp -- the host f32 executor for an audio pack's graph (see audio_exec.h for the contract).
 
 #include "audio_exec.h"
+#include "forward/include/file_create.h"   // engine#3864: dumps take 0600 and refuse a symlink (file_create_check)
 #include "audio_parallel.h"
 
 #include <cmath>
@@ -177,7 +178,27 @@ void broadcast_apply(const Tensor& a, const Tensor& b, const Broadcast& p, Tenso
     broadcast_rows(a, b, p, out, op);
 }
 
-void broadcast_binary(const Tensor& a, const Tensor& b, const std::string& op, Tensor* out) {
+// engine#3864: an operand can arrive as int64 (a shape) or bool (a mask built from `<`), and an arithmetic op over
+// it is the cast to float the graph would have written explicitly. Materializing it here keeps every caller --
+// Add/Sub/Mul/Div, and Pow which shares this -- from reading an empty `data` buffer as if it were payload, which
+// is what a segfault three nodes downstream of the real mistake looked like.
+Tensor as_f32(const Tensor& t) {
+    if (!t.data.empty()) return t;
+    Tensor c;
+    c.dims = t.dims;
+    c.data.resize(t.count(), 0.0f);
+    if (!t.i64.empty())
+        for (size_t i = 0; i < t.i64.size(); ++i) c.data[i] = float(t.i64[i]);
+    else
+        for (size_t i = 0; i < t.b.size(); ++i) c.data[i] = float(t.b[i]);
+    return c;
+}
+
+void broadcast_binary(const Tensor& a_in, const Tensor& b_in, const std::string& op, Tensor* out) {
+    const Tensor a_copy = a_in.data.empty() ? as_f32(a_in) : Tensor();
+    const Tensor b_copy = b_in.data.empty() ? as_f32(b_in) : Tensor();
+    const Tensor& a = a_in.data.empty() ? a_copy : a_in;
+    const Tensor& b = b_in.data.empty() ? b_copy : b_in;
     const Broadcast p = plan_broadcast(a.dims, b.dims);
     out->dims = p.dims;
     out->data.resize(nelem(p.dims));
@@ -436,6 +457,34 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
         auto any_t = [&](const std::string& name) -> const Tensor& {
             return t.count(name) != 0 ? need(name) : init_f32(name);
         };
+        // engine#3864: a SHAPE operand (Shape/Reshape/Expand/ConstantOfShape targets, Range bounds) has to be read
+        // as int64. `any_t` would materialize an int64 initializer through the f32 loader -- which reads the bytes
+        // as floats and hands the op garbage -- so shape operands go through this instead, from a tensor an earlier
+        // node produced or from the initializer's own i64 payload, with no payload load when only the dims are
+        // needed.
+        auto i64_operand = [&](const std::string& name, std::vector<int64_t>* vals, std::vector<int64_t>* dims,
+                               const std::string& wheretxt) -> bool {
+            auto ti = t.find(name);
+            if (ti != t.end()) {
+                if (dims != nullptr) *dims = ti->second.dims;
+                if (vals != nullptr) {
+                    if (!ti->second.i64.empty()) *vals = ti->second.i64;
+                    else {
+                        vals->clear();
+                        for (float v : ti->second.data) vals->push_back(int64_t(v));
+                        for (uint8_t v : ti->second.b) vals->push_back(int64_t(v));
+                    }
+                }
+                return true;
+            }
+            auto ii = inits.find(name);
+            if (ii == inits.end()) {
+                fail(wheretxt + ": '" + name + "' is neither a tensor nor an initializer");
+            }
+            if (dims != nullptr) *dims = ii->second->dims;
+            if (vals != nullptr) load_init_i64(g, *ii->second, vals);
+            return true;
+        };
 
         // ONEBIT_AUDIO_OP_TIMES=1 (engine#1783): wall time per op type over this graph, printed once at the end, so a
         // host split ("Conv 3.74 s, Softmax 2.56 s") is read from the executor that runs the window rather than inferred.
@@ -498,10 +547,24 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
         // node count is how a 0.39 s family was reported as 1.7 s. The executor already times every node to build the totals,
         // so this costs a string per node and nothing else.
         const char* nt = std::getenv("ONEBIT_AUDIO_NODE_TIMES");
+        // 1 = collect and print after the pass; 2 = also print as each node completes (engine#3864: the only
+        // reading available when the graph faults part-way).
         const bool node_times = nt != nullptr && nt[0] != '\0' && nt[0] != '0';
+        const bool node_times_flush = nt != nullptr && nt[0] == '2';
         std::vector<std::string> node_lines;
         auto finish_node = [&](const std::string& op, const std::string& name, Tensor& res,
                                std::chrono::steady_clock::time_point t0) {
+            // engine#3864: a node whose declared dims and payload disagree corrupts whatever reads it next, and the
+            // symptom surfaces in a LATER op (a broadcast over a short buffer is a segfault three nodes down). One
+            // comparison per node makes the guilty node the one that is named -- which is the difference between a
+            // backtrace that points at `broadcast_binary` and a message that points at the op that wrote it.
+            {
+                const size_t want = nelem(res.dims);
+                const size_t have = res.count();
+                if (want != have)
+                    fail(op + " " + name + ": produced " + std::to_string(have) + " value(s) where its dims say " +
+                         std::to_string(want));
+            }
             if (node_times) {
                 std::string shape;
                 for (int64_t d : res.dims) shape += (shape.empty() ? "" : "x") + std::to_string(d);
@@ -510,6 +573,50 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                               op.c_str(), shape.c_str(),
                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
                 node_lines.emplace_back(line);
+                // engine#3864: with ONEBIT_AUDIO_NODE_TIMES=2 the lines go out as nodes complete instead of being
+                // printed after a successful run -- which is the only way the last line is there to read when the
+                // graph segfaults, the case this was added for.
+                if (node_times_flush) std::fputs(line, stdout);
+            }
+            // engine#3864: ONEBIT_AUDIO_DUMP_NODES=<dir>[:<max>] writes each node's output (a little int32
+            // header then the payload) beside a one-line index, so a graph that runs but computes the wrong
+            // thing can be diffed against a reference executor's intermediates tensor by tensor. The only way to
+            // find WHICH op is wrong once every op is implemented.
+            if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP_NODES")) {
+                static size_t dumped = 0;
+                std::string dir = dump;
+                size_t max = 64;
+                const size_t colon = dir.rfind(':');
+                if (colon != std::string::npos) {
+                    max = size_t(std::atoi(dir.c_str() + colon + 1));
+                    dir = dir.substr(0, colon);
+                }
+                if (dumped < max) {
+                    const int32_t kind = !res.i64.empty() ? 1 : (!res.b.empty() ? 2 : 0);
+                    char stem[64];
+                    std::snprintf(stem, sizeof stem, "/%05zu", dumped);
+                    // A node dump is activations: 0600, no symlink at the final component (file_create.h's rule, which
+                    // `file_create_check` enforces -- the raw fopen here is what failed CI on #4172).
+                    std::FILE* f = onebit_fopen_private_wb((dir + stem + ".bin").c_str());
+                    if (f != nullptr) {
+                        const int32_t nd = int32_t(res.dims.size());
+                        std::fwrite(&nd, sizeof nd, 1, f);
+                        std::fwrite(res.dims.data(), sizeof(int64_t), res.dims.size(), f);
+                        std::fwrite(&kind, sizeof kind, 1, f);
+                        if (kind == 1) std::fwrite(res.i64.data(), 8, res.i64.size(), f);
+                        else if (kind == 2) std::fwrite(res.b.data(), 1, res.b.size(), f);
+                        else std::fwrite(res.data.data(), sizeof(float), res.data.size(), f);
+                        std::fclose(f);
+                    }
+                    std::FILE* idx = onebit_fopen_private_ab((dir + "/index.txt").c_str());
+                    if (idx != nullptr) {
+                        std::string shape;
+                        for (int64_t d : res.dims) shape += (shape.empty() ? "" : "x") + std::to_string(d);
+                        std::fprintf(idx, "%05zu %s %s %s\n", dumped, op.c_str(), name.c_str(), shape.c_str());
+                        std::fclose(idx);
+                    }
+                    ++dumped;
+                }
             }
             t[name] = std::move(res);
             if (op_times) {
@@ -892,6 +999,10 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                 }
             }
             const auto where = [&]() { return "node " + std::to_string(node_index) + " (" + n.op + ")"; };
+            if (node_times_flush) {   // engine#3864: the last line before a fault is the node that faulted
+                std::fprintf(stdout, "[audio-start] %4d %s\n", int(node_index), n.op.c_str());
+                std::fflush(stdout);
+            }
             if (n.outs.empty()) fail(where() + " has no output");
             const std::string& oname = n.outs[0];
             Tensor r;
@@ -1236,8 +1347,15 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                 const Tensor& a = need(n.ins[0]);
                 std::vector<int64_t> want;
                 auto ii = inits.find(n.ins[1]);
-                if (ii == inits.end()) fail(where() + ": target shape is not an initializer");
-                load_init_i64(g, *ii->second, &want);
+                if (ii != inits.end()) {
+                    load_init_i64(g, *ii->second, &want);
+                } else {
+                    // engine#3864: the published exports COMPUTE the target (Shape -> Gather -> Concat), so the
+                    // shape is a value in the node table and not an initializer. That chain is why this had to
+                    // wait for Shape/Concat/Unsqueeze to exist.
+                    i64_operand(n.ins[1], &want, nullptr, where());
+                    if (want.empty()) fail(where() + ": the computed target shape is empty");
+                }
                 std::vector<int64_t> dims(want.size());
                 int64_t infer = -1;
                 size_t known = 1;
@@ -1252,13 +1370,20 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                     dims[i] = d;
                     known *= size_t(d);
                 }
-                if (infer >= 0) dims[size_t(infer)] = int64_t(a.data.size() / std::max<size_t>(known, 1));
-                if (nelem(dims) != a.data.size()) fail(where() + ": reshape changes the element count");
+                // The payload can be int64 (a token window, a mask built from Shape) or bool, not only f32, and
+                // the count to preserve is whichever one the tensor holds.
+                const size_t count = a.count();
+                if (infer >= 0) dims[size_t(infer)] = int64_t(count / std::max<size_t>(known, 1));
+                if (nelem(dims) != count) fail(where() + ": reshape changes the element count");
                 r.dims = dims;
                 if (Tensor* src = take_if_last(n.ins[0])) {
                     r.data = std::move(src->data);          // engine#2399: same bits, no copy
+                    r.i64 = std::move(src->i64);
+                    r.b = std::move(src->b);
                 } else {
                     r.data = a.data;
+                    r.i64 = a.i64;
+                    r.b = a.b;
                 }
             } else if (n.op == "Conv") {
                 const Tensor& a = need(n.ins[0]);
@@ -1332,41 +1457,64 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                                            stride, pad, r.data.data() + (n0 * size_t(cout) + co) * size_t(tout));
                 });
             } else if (n.op == "Gather") {
-                // The token embedding: axis 0, indices are the int64 token window.
+                // The token embedding: axis 0, indices are the int64 token window. engine#3864: gathering from a
+                // SMALL int64 vector is how the published exports read a shape (`Shape -> Gather(2)` is one
+                // dimension as a scalar), so the payload decides the branch -- values out of an i64 vector, or
+                // rows out of a f32 table -- and both share the index rule, negative indices included.
                 const Tensor& a = any_t(n.ins[0]);
                 const Tensor& ix = any_t(n.ins[1]);
-                if (!ix.i64.empty()) {
-                    const int64_t axis = n.attrs.count("axis") ? n.attrs.at("axis") : 0;
-                    if (axis != 0 || a.dims.empty()) fail(where() + ": only axis 0 is implemented");
-                    const int64_t rows = a.dims[0];
-                    const size_t row = a.data.size() / size_t(rows);
-                    r.dims = ix.dims;
-                    for (size_t i = 1; i < a.dims.size(); ++i) r.dims.push_back(a.dims[i]);
-                    r.data.resize(ix.i64.size() * row);
-                    for (size_t i = 0; i < ix.i64.size(); ++i) {
-                        const int64_t src = ix.i64[i];
-                        if (src < 0 || src >= rows) fail(where() + ": index out of range");
+                if (ix.i64.empty()) fail(where() + ": indices are not int64");
+                const int64_t axis = n.attrs.count("axis") ? n.attrs.at("axis") : 0;
+                if (axis != 0) fail(where() + ": only axis 0 is implemented");
+                if (a.dims.empty()) fail(where() + ": gathering from a scalar");
+                const int64_t rows = a.dims[0];
+                const size_t row = a.i64.empty() ? (a.data.size() / size_t(rows)) : (a.i64.size() / size_t(rows));
+                r.dims = ix.dims;
+                for (size_t i = 1; i < a.dims.size(); ++i) r.dims.push_back(a.dims[i]);
+                if (!a.i64.empty()) r.i64.resize(ix.i64.size() * row);
+                else r.data.resize(ix.i64.size() * row);
+                for (size_t i = 0; i < ix.i64.size(); ++i) {
+                    int64_t src = ix.i64[i];
+                    if (src < 0) src += rows;
+                    if (src < 0 || src >= rows) fail(where() + ": index out of range");
+                    if (!a.i64.empty())
+                        std::copy(a.i64.begin() + std::ptrdiff_t(size_t(src) * row),
+                                  a.i64.begin() + std::ptrdiff_t((size_t(src) + 1) * row),
+                                  r.i64.begin() + std::ptrdiff_t(i * row));
+                    else
                         std::memcpy(r.data.data() + i * row, a.data.data() + size_t(src) * row, row * 4);
-                    }
-                } else {
-                    fail(where() + ": indices are not int64");
                 }
-            } else if (n.op == "Equal") {
-                // Three forms in this family: the token window against <|endoftext|> (int64), and the causal-mask constant
-                // against itself (float, exact equality -- which is the ONNX semantic and the whole point of the pattern).
+            } else if (n.op == "Equal" || n.op == "Less") {
+                // Both comparisons, one implementation: they differ in the operator and in nothing else, and both
+                // need FULL broadcasting. The causal mask is `Less(positions[128,1], positions[1,128])`, so a
+                // scalar-only broadcast produced a 128x1 result for an op that yields 128x128 -- the first place
+                // the published decoder diverged from onnxruntime after the mask fill was fixed (engine#3864).
+                // The KIND per operand is not a property of the node either: the same chain compares int64
+                // positions against an int64 bound from Shape, then a float mask against a float constant, so
+                // each element is promoted to double.
                 const Tensor& a = any_t(n.ins[0]);
                 const Tensor& b = any_t(n.ins[1]);
-                if (a.count() != b.count() && a.count() != 1 && b.count() != 1)
-                    fail(where() + ": only scalar broadcast is implemented");
-                r.dims = a.dims.size() >= b.dims.size() ? a.dims : b.dims;
-                const size_t n_out = std::max(a.count(), b.count());
-                r.b.assign(n_out, 0);
-                for (size_t i = 0; i < n_out; ++i) {
-                    const size_t ia = a.count() == 1 ? 0 : i, ib = b.count() == 1 ? 0 : i;
-                    if (!a.i64.empty() && !b.i64.empty()) r.b[i] = a.i64[ia] == b.i64[ib] ? 1 : 0;
-                    else if (!a.b.empty() && !b.b.empty()) r.b[i] = a.b[ia] == b.b[ib] ? 1 : 0;
-                    else if (!a.data.empty() && !b.data.empty()) r.b[i] = a.data[ia] == b.data[ib] ? 1 : 0;
-                    else fail(where() + ": operands are of different kinds");
+                const bool less = n.op == "Less";
+                const Broadcast pb = plan_broadcast(a.dims, b.dims);
+                r.dims = pb.dims;
+                const size_t total = nelem(pb.dims);
+                r.b.assign(total, 0);
+                const auto num_at = [](const Tensor& t, size_t i) -> double {
+                    if (!t.i64.empty()) return double(t.i64[i]);
+                    if (!t.b.empty()) return double(t.b[i]);
+                    return t.data.empty() ? 0.0 : double(t.data[i]);
+                };
+                if (a.count() == 0 || b.count() == 0) fail(where() + ": an operand is empty");
+                std::vector<size_t> idx(pb.dims.size(), 0);
+                for (size_t o = 0; o < total; ++o) {
+                    const size_t ia = bcast_index(pb.dims, a.dims, idx);
+                    const size_t ib = bcast_index(pb.dims, b.dims, idx);
+                    if (ia >= a.count() || ib >= b.count()) fail(where() + ": an index is past the end of an operand");
+                    r.b[o] = (less ? num_at(a, ia) < num_at(b, ib) : num_at(a, ia) == num_at(b, ib)) ? 1 : 0;
+                    for (size_t d = idx.size(); d-- > 0;) {
+                        if (++idx[d] < size_t(pb.dims[d])) break;
+                        idx[d] = 0;
+                    }
                 }
             } else if (n.op == "Not") {
                 const Tensor& a = any_t(n.ins[0]);
@@ -1384,16 +1532,33 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                 std::vector<int64_t> vals = plan_broadcast(a.dims, bb2.dims).dims;
                 r.dims = plan_broadcast(vals, c.dims).dims;
                 const size_t total = nelem(r.dims);
-                const bool use_i64 = !a.i64.empty();
+                // engine#3864: the two value operands are read through per-element accessors, so a Where whose
+                // branches are one int64 token and one float constant -- which the mask algebra does produce --
+                // does not read the empty payload of the wrong kind (it was a segfault on the decoder's mask).
+                const bool use_i64 = !a.i64.empty() || !bb2.i64.empty();
                 if (use_i64) r.i64.resize(total, 0);
                 else r.data.resize(total, 0.0f);
+                const auto num_f = [](const Tensor& t, size_t i) -> float {
+                    if (!t.data.empty()) return t.data[i];
+                    if (!t.i64.empty()) return float(t.i64[i]);
+                    return t.b.empty() ? 0.0f : float(t.b[i]);
+                };
+                const auto num_i = [](const Tensor& t, size_t i) -> int64_t {
+                    if (!t.i64.empty()) return t.i64[i];
+                    if (!t.data.empty()) return int64_t(t.data[i]);
+                    return t.b.empty() ? 0 : int64_t(t.b[i]);
+                };
+                if (c.b.size() != nelem(c.dims) || a.count() == 0 || bb2.count() == 0)
+                    fail(where() + ": an operand is empty");
                 std::vector<size_t> idx(r.dims.size(), 0);
                 for (size_t o = 0; o < total; ++o) {
                     const size_t ci = bcast_index(r.dims, c.dims, idx);
                     const size_t ia = bcast_index(r.dims, a.dims, idx);
                     const size_t ib = bcast_index(r.dims, bb2.dims, idx);
-                    if (use_i64) r.i64[o] = c.b[ci] ? a.i64[ia] : bb2.i64[ib];
-                    else r.data[o] = c.b[ci] ? a.data[ia] : bb2.data[ib];
+                    if (ci >= c.b.size() || ia >= a.count() || ib >= bb2.count())
+                        fail(where() + ": an index is past the end of an operand");
+                    if (use_i64) r.i64[o] = c.b[ci] ? num_i(a, ia) : num_i(bb2, ib);
+                    else r.data[o] = c.b[ci] ? num_f(a, ia) : num_f(bb2, ib);
                     for (size_t d = idx.size(); d-- > 0;) {
                         if (++idx[d] < size_t(r.dims[d])) break;
                         idx[d] = 0;
@@ -1424,10 +1589,11 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
             } else if (n.op == "Slice") {
                 const Tensor& a = any_t(n.ins[0]);
                 std::vector<int64_t> starts, ends, axes, steps;
+                // engine#3864: the bounds can be COMPUTED (Shape -> Gather -> Concat), which is how the published
+                // decoder slices its position block; they are read through the same int64 operand reader the other
+                // shape ops use rather than demanding an initializer.
                 auto shape_op = [&](size_t which, std::vector<int64_t>* dst) {
-                    auto ii = inits.find(n.ins[which]);
-                    if (ii == inits.end()) fail(where() + ": slice bounds must be initializers");
-                    load_init_i64(g, *ii->second, dst);
+                    i64_operand(n.ins[which], dst, nullptr, where());
                 };
                 if (n.ins.size() < 3) fail(where() + ": needs starts/ends");
                 shape_op(1, &starts);
@@ -1468,6 +1634,369 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                     for (size_t d = idx.size(); d-- > 0;) {
                         if (++idx[d] < cnt[d]) break;
                         idx[d] = 0;
+                    }
+                }
+            } else if (n.op == "Shape") {
+                // The input's dims as an int64 vector. The published exports build their Reshape targets out of it
+                // (Shape -> Gather -> Unsqueeze -> Concat), which is how a dynamic-shape LayerNorm is spelled.
+                std::vector<int64_t> d;
+                i64_operand(n.ins[0], nullptr, &d, where());
+                r.dims = {int64_t(d.size())};
+                r.i64 = d;
+            } else if (n.op == "Unsqueeze" || n.op == "Squeeze") {
+                const Tensor& a = any_t(n.ins[0]);
+                std::vector<int64_t> axes;
+                auto ai = n.attrs_list.find("axes");
+                if (ai != n.attrs_list.end()) {
+                    axes = ai->second;
+                } else if (n.ins.size() > 1) {          // opset 13+: axes is an input, usually an initializer
+                    auto ii = inits.find(n.ins[1]);
+                    if (ii != inits.end()) load_init_i64(g, *ii->second, &axes);
+                }
+                std::vector<int64_t> d = a.dims;
+                if (n.op == "Unsqueeze") {
+                    const int64_t rank = int64_t(d.size() + axes.size());
+                    std::vector<int64_t> marks(size_t(rank), 0);
+                    for (int64_t ax : axes) {
+                        int64_t a2 = ax < 0 ? ax + rank : ax;
+                        if (a2 < 0 || a2 >= rank) fail(where() + ": Unsqueeze axis out of range");
+                        marks[size_t(a2)] = 1;
+                    }
+                    std::vector<int64_t> out;
+                    size_t k = 0;
+                    for (int64_t pos = 0; pos < rank; ++pos)
+                        out.push_back(marks[size_t(pos)] ? 1 : d[k++]);
+                    r.dims = out;
+                } else {
+                    if (axes.empty()) {                 // no axes: drop every 1
+                        for (int64_t v : d)
+                            if (v != 1) r.dims.push_back(v);
+                    } else {
+                        const int64_t rank = int64_t(d.size());
+                        std::vector<int64_t> drop;
+                        for (int64_t ax : axes) {
+                            int64_t a2 = ax < 0 ? ax + rank : ax;
+                            if (a2 < 0 || a2 >= rank) fail(where() + ": Squeeze axis out of range");
+                            if (d[size_t(a2)] != 1) fail(where() + ": Squeeze on a dimension that is not 1");
+                            drop.push_back(a2);
+                        }
+                        for (int64_t pos = 0; pos < rank; ++pos)
+                            if (std::find(drop.begin(), drop.end(), pos) == drop.end()) r.dims.push_back(d[pos]);
+                    }
+                }
+                r.data = a.data;
+                r.i64 = a.i64;
+                r.b = a.b;
+            } else if (n.op == "Concat") {
+                // Shape algebra mixes payload types in one chain: a `Shape` slice is int64, a `<`-derived mask is
+                // bool, a `Cast`ed one is int64 again. Every input is materialized into the FIRST input's payload
+                // type before anything is copied, so an int64 Concat never reads a float vector (or a bool one)
+                // as if it were the same buffer -- that is what segfaulted before this.
+                std::vector<Tensor> conv;
+                conv.reserve(n.ins.size());
+                const Tensor& first = any_t(n.ins[0]);
+                const bool i64_out = !first.i64.empty();
+                for (const auto& in : n.ins) {
+                    const Tensor& t = any_t(in);
+                    const size_t want = nelem(t.dims);
+                    Tensor v;
+                    v.dims = t.dims;
+                    if (i64_out) {
+                        if (!t.i64.empty()) {
+                            v.i64 = t.i64;
+                        } else if (!t.data.empty()) {
+                            v.i64.resize(want);
+                            for (size_t i = 0; i < want; ++i) v.i64[i] = int64_t(t.data[i]);
+                        } else {
+                            v.i64.resize(want);
+                            for (size_t i = 0; i < want; ++i) v.i64[i] = i < t.b.size() ? int64_t(t.b[i]) : 0;
+                        }
+                    } else {
+                        if (!t.data.empty()) {
+                            v.data = t.data;
+                        } else if (!t.i64.empty()) {
+                            v.data.resize(want);
+                            for (size_t i = 0; i < want; ++i) v.data[i] = float(t.i64[i]);
+                        } else {
+                            v.data.resize(want);
+                            for (size_t i = 0; i < want; ++i) v.data[i] = i < t.b.size() ? float(t.b[i]) : 0.0f;
+                        }
+                    }
+                    if (v.i64.size() != want && v.data.size() != want)
+                        fail(where() + ": a Concat input's dims and payload disagree");
+                    conv.push_back(std::move(v));
+                }
+                const size_t rank = conv[0].dims.size();
+                int64_t axis = n.attrs.count("axis") ? n.attrs.at("axis") : 0;
+                if (axis < 0) axis += int64_t(rank);
+                if (rank == 0) {                        // scalars: a Concat of them is the vector of them
+                    axis = 0;
+                    r.dims = {int64_t(conv.size())};
+                    if (i64_out) {
+                        r.i64.clear();
+                        for (const Tensor& t : conv) r.i64.push_back(t.i64.empty() ? 0 : t.i64[0]);
+                    } else {
+                        r.data.clear();
+                        for (const Tensor& t : conv) r.data.push_back(t.data.empty() ? 0.0f : t.data[0]);
+                    }
+                } else {
+                    if (axis < 0 || size_t(axis) >= rank) fail(where() + ": Concat axis out of range");
+                    std::vector<int64_t> out(rank, 0);
+                    for (const Tensor& t : conv) {
+                        if (t.dims.size() != rank) fail(where() + ": inputs of different rank");
+                        for (size_t d = 0; d < rank; ++d)
+                            if (d != size_t(axis) && t.dims[d] != conv[0].dims[d])
+                                fail(where() + ": inputs disagree on a dimension other than the axis");
+                        out[size_t(axis)] += t.dims[size_t(axis)];
+                    }
+                    const size_t total = nelem(out);
+                    r.dims = out;
+                    if (i64_out) r.i64.assign(total, 0);
+                    else r.data.assign(total, 0.0f);
+                    const size_t inner = nelem(std::vector<int64_t>(out.begin() + std::ptrdiff_t(axis) + 1, out.end()));
+                    const size_t outer = nelem(std::vector<int64_t>(out.begin(), out.begin() + std::ptrdiff_t(axis)));
+                    size_t at = 0;
+                    for (size_t o = 0; o < outer; ++o)
+                        for (const Tensor& t : conv) {
+                            const size_t slab = size_t(t.dims[size_t(axis)]) * inner;
+                            if (at + slab > total) fail(where() + ": Concat writes past its output");
+                            if ((o + 1) * slab > (i64_out ? t.i64.size() : t.data.size()))
+                                fail(where() + ": Concat reads past an input");
+                            if (i64_out)
+                                std::copy(t.i64.begin() + std::ptrdiff_t(o * slab),
+                                          t.i64.begin() + std::ptrdiff_t((o + 1) * slab),
+                                          r.i64.begin() + std::ptrdiff_t(at));
+                            else
+                                std::copy(t.data.begin() + std::ptrdiff_t(o * slab),
+                                          t.data.begin() + std::ptrdiff_t((o + 1) * slab),
+                                          r.data.begin() + std::ptrdiff_t(at));
+                            at += slab;
+                        }
+                }
+            } else if (n.op == "ReduceMean") {
+                const Tensor& a = any_t(n.ins[0]);
+                const size_t rank = a.dims.size();
+                std::vector<int64_t> axes;
+                auto ai = n.attrs_list.find("axes");
+                if (ai != n.attrs_list.end()) axes = ai->second;
+                else if (n.ins.size() > 1) {
+                    auto ii = inits.find(n.ins[1]);
+                    if (ii != inits.end()) load_init_i64(g, *ii->second, &axes);
+                }
+                std::vector<bool> hit(rank, false);
+                if (axes.empty()) std::fill(hit.begin(), hit.end(), true);
+                for (int64_t ax : axes) {
+                    int64_t a2 = ax < 0 ? ax + int64_t(rank) : ax;
+                    if (a2 < 0 || size_t(a2) >= rank) fail(where() + ": ReduceMean axis out of range");
+                    hit[size_t(a2)] = true;
+                }
+                const bool keep = !n.attrs.count("keepdims") || n.attrs.at("keepdims") != 0;
+                std::vector<int64_t> out;
+                for (size_t d = 0; d < rank; ++d) {
+                    if (hit[d]) {
+                        if (keep) out.push_back(1);
+                    } else {
+                        out.push_back(a.dims[d]);
+                    }
+                }
+                r.dims = out;
+                r.data.assign(nelem(out), 0.0f);
+                // Map every input element onto its output cell, then divide by that cell's count.
+                std::vector<size_t> in_stride(rank, 1), out_stride(out.size(), 1);
+                for (size_t i = rank; i-- > 1;) in_stride[i - 1] = in_stride[i] * size_t(a.dims[i]);
+                for (size_t i = out.size(); i-- > 1;) out_stride[i - 1] = out_stride[i] * size_t(out[i]);
+                size_t counted = 0;
+                std::vector<int64_t> idx(rank, 0);
+                const size_t total = nelem(a.dims);
+                for (size_t e = 0; e < total; ++e) {
+                    size_t src = 0, dst = 0, od = 0;
+                    for (size_t d = 0; d < rank; ++d) {
+                        src += size_t(idx[d]) * in_stride[d];
+                        if (hit[d]) {
+                            ++counted;
+                            if (keep) ++od;
+                        } else {
+                            dst += size_t(idx[d]) * out_stride[od++];
+                        }
+                    }
+                    r.data[dst] += a.data[src];
+                    for (size_t d = rank; d-- > 0;) {
+                        if (++idx[d] < a.dims[d]) break;
+                        idx[d] = 0;
+                    }
+                }
+                const size_t denom = std::max<size_t>(1, counted / std::max<size_t>(1, nelem(out)));
+                for (float& v : r.data) v /= float(denom);
+            } else if (n.op == "Pow") {
+                const Tensor& a = any_t(n.ins[0]);
+                const Tensor& b = any_t(n.ins[1]);
+                const Broadcast pb = plan_broadcast(a.dims, b.dims);
+                r.dims = pb.dims;
+                r.data.resize(nelem(pb.dims));
+                broadcast_apply(a, b, pb, &r, [](float x, float y) { return std::pow(x, y); });
+            } else if (n.op == "Sqrt") {
+                const Tensor& a = any_t(n.ins[0]);
+                r.dims = a.dims;
+                map_elements(a.data, &r.data, [](float x) { return std::sqrt(x); });
+            } else if (n.op == "Cast") {
+                const Tensor& a = any_t(n.ins[0]);
+                r.dims = a.dims;
+                const int64_t to = n.attrs.count("to") ? n.attrs.at("to") : 1;
+                if (to == 1 || to == 10) {                        // -> FLOAT
+                    r.data.assign(nelem(a.dims), 0.0f);
+                    if (!a.i64.empty()) {
+                        for (size_t i = 0; i < a.i64.size(); ++i) r.data[i] = float(a.i64[i]);
+                    } else if (!a.b.empty()) {                    // a mask casts to 0.0/1.0
+                        for (size_t i = 0; i < a.b.size(); ++i) r.data[i] = float(a.b[i]);
+                    } else {
+                        r.data = a.data;
+                    }
+                } else if (to == 7 || to == 6) {                  // -> INT64 / INT32
+                    r.i64.assign(nelem(a.dims), 0);
+                    if (!a.i64.empty()) r.i64 = a.i64;
+                    else if (!a.b.empty())
+                        for (size_t i = 0; i < a.b.size(); ++i) r.i64[i] = int64_t(a.b[i]);
+                    else
+                        for (size_t i = 0; i < a.data.size(); ++i) r.i64[i] = int64_t(a.data[i]);
+                } else if (to == 9) {                             // -> BOOL
+                    r.b.assign(nelem(a.dims), 0);
+                    if (!a.b.empty()) r.b = a.b;
+                    else if (!a.i64.empty())
+                        for (size_t i = 0; i < a.i64.size(); ++i) r.b[i] = a.i64[i] != 0;
+                    else
+                        for (size_t i = 0; i < a.data.size(); ++i) r.b[i] = a.data[i] != 0.0f;
+                } else {
+                    fail(where() + ": Cast to dtype " + std::to_string(to) + " is not implemented");
+                }
+            } else if (n.op == "ConstantOfShape") {
+                std::vector<int64_t> dims;
+                i64_operand(n.ins[0], &dims, nullptr, where());
+                for (int64_t& d : dims)
+                    if (d < 0) fail(where() + ": ConstantOfShape with a symbolic dimension");
+                // The fill is a TENSOR attribute (dtype + one element), and it is not decoration: whisper builds
+                // its attention mask as ConstantOfShape(-FLT_MAX), so filling zeros -- which this did, and does not
+                // now -- left the decoder with no mask at all and made every token attend to every other. Measured
+                // against onnxruntime on the same graph: this node was the first divergence, 3.4e+38 out.
+                float v = 0.0f;
+                auto vt = n.attrs_tensor.find("value");
+                if (vt != n.attrs_tensor.end() && vt->second.raw != nullptr && vt->second.raw_len >= 4) {
+                    if (vt->second.dtype == 1 || vt->second.dtype == 10) {
+                        float f = 0.0f;
+                        std::memcpy(&f, vt->second.raw, sizeof f);
+                        v = f;
+                    } else if (vt->second.dtype == 7 && vt->second.raw_len >= 8) {
+                        int64_t i = 0;
+                        std::memcpy(&i, vt->second.raw, sizeof i);
+                        v = float(i);
+                    } else if (vt->second.dtype == 6) {
+                        int32_t i32 = 0;
+                        std::memcpy(&i32, vt->second.raw, sizeof i32);
+                        v = float(i32);
+                    }
+                }
+                r.dims = dims;
+                r.data.assign(nelem(dims), v);
+            } else if (n.op == "Range") {
+                std::vector<int64_t> vs, vl, vd;
+                i64_operand(n.ins[0], &vs, nullptr, where());
+                i64_operand(n.ins[1], &vl, nullptr, where());
+                i64_operand(n.ins[2], &vd, nullptr, where());
+                if (vs.empty() || vl.empty() || vd.empty()) fail(where() + ": Range needs three scalars");
+                const double start = double(vs[0]);
+                const double limit = double(vl[0]);
+                const double delta = double(vd[0]);
+                const bool i64_out = true;   // the exports' Ranges are index ranges (`arange`), always integral
+                if (delta == 0.0) fail(where() + ": Range with a zero delta");
+                const size_t n_rng = size_t(std::max<double>(0.0, std::ceil((limit - start) / delta)));
+                if (n_rng > (size_t(1) << 24)) fail(where() + ": Range would produce " + std::to_string(n_rng) + " values");
+                r.dims = {int64_t(n_rng)};
+                if (i64_out) {
+                    r.i64.resize(n_rng);
+                    for (size_t i = 0; i < n_rng; ++i) r.i64[i] = int64_t(start + double(i) * delta);
+                } else {
+                    r.data.resize(n_rng);
+                    for (size_t i = 0; i < n_rng; ++i) r.data[i] = float(start + double(i) * delta);
+                }
+            } else if (n.op == "Expand") {
+                const Tensor& a = any_t(n.ins[0]);
+                auto ii = inits.find(n.ins[1]);
+                std::vector<int64_t> want;
+                (void)ii;
+                i64_operand(n.ins[1], &want, nullptr, where());
+                if (want.size() < a.dims.size())
+                    fail(where() + ": Expand target has rank " + std::to_string(want.size()) + " below the input's " +
+                         std::to_string(a.dims.size()));
+                for (int64_t v : want)
+                    if (v <= 0) fail(where() + ": Expand target has a dimension of " + std::to_string(v));
+                if (nelem(want) > (size_t(1) << 28)) fail(where() + ": Expand target is too large to materialize");
+                const Broadcast pe = plan_broadcast(a.dims, want);
+                if (pe.dims != want) fail(where() + ": Expand target is not a broadcast of the input");
+                r.dims = want;
+                // engine#3864: the payload kinds are three, not two -- the decoder expands a BOOL mask to the
+                // attention shape, and the old float branch read `a.data` on it (empty) and produced garbage that
+                // then flowed through Cast into the mask. One index walk, one destination per kind.
+                if (!a.b.empty()) {
+                    r.b.assign(nelem(want), 0);
+                    std::vector<size_t> in_stride(a.dims.size(), 1);
+                    for (size_t i = a.dims.size(); i-- > 1;) in_stride[i - 1] = in_stride[i] * size_t(a.dims[i]);
+                    const size_t rank_e = want.size();
+                    std::vector<int64_t> idx(rank_e, 0);
+                    const size_t total = nelem(want);
+                    const size_t lead = rank_e - a.dims.size();
+                    for (size_t e = 0; e < total; ++e) {
+                        size_t src = 0;
+                        for (size_t d = 0; d < a.dims.size(); ++d) {
+                            const int64_t v = idx[d + lead];
+                            src += size_t(a.dims[d] == 1 ? 0 : v) * in_stride[d];
+                        }
+                        r.b[e] = a.b[src];
+                        for (size_t d = rank_e; d-- > 0;) {
+                            if (++idx[d] < want[d]) break;
+                            idx[d] = 0;
+                        }
+                    }
+                } else if (!a.i64.empty()) {
+                    r.i64.assign(nelem(want), 0);
+                    // reuse the float path on a copy, then re-index: indexes are small, so do it directly.
+                    std::vector<size_t> in_stride(a.dims.size(), 1);
+                    for (size_t i = a.dims.size(); i-- > 1;) in_stride[i - 1] = in_stride[i] * size_t(a.dims[i]);
+                    const size_t rank_e = want.size();
+                    std::vector<size_t> out_stride(rank_e, 1);
+                    for (size_t i = rank_e; i-- > 1;) out_stride[i - 1] = out_stride[i] * size_t(want[i]);
+                    std::vector<int64_t> idx(rank_e, 0);
+                    const size_t total = nelem(want);
+                    const size_t lead = rank_e - a.dims.size();
+                    for (size_t e = 0; e < total; ++e) {
+                        size_t src = 0;
+                        for (size_t d = 0; d < a.dims.size(); ++d) {
+                            const int64_t v = idx[d + lead];
+                            src += size_t(a.dims[d] == 1 ? 0 : v) * in_stride[d];
+                        }
+                        r.i64[e] = a.i64[src];
+                        for (size_t d = rank_e; d-- > 0;) {
+                            if (++idx[d] < want[d]) break;
+                            idx[d] = 0;
+                        }
+                    }
+                } else {
+                    r.data.assign(nelem(want), 0.0f);
+                    std::vector<size_t> in_stride(a.dims.size(), 1);
+                    for (size_t i = a.dims.size(); i-- > 1;) in_stride[i - 1] = in_stride[i] * size_t(a.dims[i]);
+                    const size_t rank_e = want.size();
+                    std::vector<int64_t> idx(rank_e, 0);
+                    const size_t total = nelem(want);
+                    const size_t lead = rank_e - a.dims.size();
+                    for (size_t e = 0; e < total; ++e) {
+                        size_t src = 0;
+                        for (size_t d = 0; d < a.dims.size(); ++d) {
+                            const int64_t v = idx[d + lead];
+                            src += size_t(a.dims[d] == 1 ? 0 : v) * in_stride[d];
+                        }
+                        r.data[e] = a.data[src];
+                        for (size_t d = rank_e; d-- > 0;) {
+                            if (++idx[d] < want[d]) break;
+                            idx[d] = 0;
+                        }
                     }
                 }
             } else {

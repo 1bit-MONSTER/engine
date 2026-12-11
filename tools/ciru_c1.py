@@ -13,7 +13,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Decode a ggml C1_G16 tensor (type 45/46) out of a `*-CIRU-STRIX-IU4` trunk.
+"""Decode a ggml C1_G16 tensor (types 43-46) out of a `*-CIRU-STRIX-IU4` trunk.
 
 C1 is a 4-bit codebook format that the CIRU runtime consumes in its own kernels. The layout below is read off
 the publisher's runtime source (`runtime-v7.0.3-qwen4-source.tar.gz`): `ggml/src/ggml.c` for the block sizes,
@@ -48,7 +48,11 @@ import tempfile
 
 import numpy as np
 
-C1_TYPES = {45: ("c1_g16_k2048", 2048, 1152), 46: ("c1_g16_k512", 512, 288)}
+# All four widths are the same layout and differ only in K, so one decoder covers them. The publisher picks the
+# width from the model's own shape, not the model's name: `src/models/qwen4exp.cpp:498-499` uses K2048/K512 when
+# `n_embd == 2048` and K2560/K640 otherwise, i.e. a wider Qwen4 expert layer is types 43/44.
+C1_TYPES = {43: ("c1_g16_k2560", 2560, 1440), 44: ("c1_g16_k640", 640, 360),
+            45: ("c1_g16_k2048", 2048, 1152), 46: ("c1_g16_k512", 512, 288)}
 
 Q8_0 = 8
 # (block elements, bytes per block) for the types a CIRU trunk carries besides C1. A type that is not here is
@@ -223,18 +227,18 @@ def cmd_row(path, name, row, expert, centered):
     return 0
 
 
-def write_test_gguf(path, aux=True, alignment=64):
-    """A minimal v3 GGUF with hand-computable C1 values: k=512, 2 rows, 2 experts.
+def write_test_gguf(path, aux=True, alignment=64, k=512, ttype=46):
+    """A minimal v3 GGUF with hand-computable C1 values: k=512 type 46 by default, 2 rows, 2 experts.
 
     Codes are all 0x21 (q = 1 then 2), every index byte is 5, `table[5] = (2.0, 0.5)` and the multipliers are
     0.125 / 0.5 / 0.25 / 2.0 for (expert 0 row 0, expert 0 row 1, expert 1 row 0, expert 1 row 1), so every value
     is exact in f32 and the `row` subcommand has a number to be wrong about.
     """
-    k, rows, experts = 512, 2, 2
+    rows, experts = 2, 2
     weight = (bytes([0x21]) * (k // 2) + bytes([5]) * (k // 16)) * (rows * experts)
     table = np.zeros((experts, 256, 2), dtype=F16)
     table[:, 5] = (2.0, 0.5)
-    tensors = [("blk.0.ffn_up_exps.weight", (k, rows, experts), 46, weight)]
+    tensors = [("blk.0.ffn_up_exps.weight", (k, rows, experts), ttype, weight)]
     if aux:
         scales = np.array([0.125, 0.5, 0.25, 2.0], dtype=F16).tobytes()   # ne0-fastest: expert*rows + row
         tensors += [("blk.0.ffn_up_exps.c1_rows", (rows, experts), 1, scales),
@@ -493,6 +497,28 @@ def self_test():
             _tensors, data, alignment = parse_header(f.read(HEADER_READ))
         check("general.alignment is read, not assumed", alignment == 64, str(alignment))
         check("data section starts at the declared alignment", data % 64 == 0, str(data))
+
+    # The widths a wider Qwen4 expert layer uses (types 43/44). Same layout, so the same hand-computable file at
+    # k=2560 must decode to the same numbers and repack by name -- a trunk that only differs in K otherwise reaches
+    # the "copied byte for byte" branch and produces a file the fork still cannot load, silently.
+    with tempfile.TemporaryDirectory() as tmp:
+        wide = os.path.join(tmp, "wide.gguf")
+        write_test_gguf(wide, k=2560, ttype=43)
+        name = "blk.0.ffn_up_exps.weight"
+        out, rc = run_cli(["info", wide])
+        check("info names a k=2560 tensor c1_g16_k2560", rc == 0 and "c1_g16_k2560" in out and "k=2560" in out,
+              out.strip()[-120:])
+        out, rc = run_cli(["row", wide, name, "--row", "0", "--expert", "1"])
+        check("k=2560 row decodes to the same hand-computable values", rc == 0 and
+              "mean=0.875 std=0.25 min=0.625 max=1.125" in out, f"rc={rc} {out.strip()}")
+        wide_out = os.path.join(tmp, "wide-packed.gguf")
+        out, rc = run_cli(["repack", wide, wide_out])
+        check("repack converts a k=2560 tensor by name", rc == 0 and f"{name}: c1_g16_k2560 -> q8_0" in out,
+              out.strip()[-160:])
+        with open(wide_out, "rb") as f:
+            wtensors, _, _ = parse_header(f.read(HEADER_READ))
+        check("repacked k=2560 tensor keeps its dims as Q8_0",
+              wtensors[name][0] == (2560, 2, 2) and wtensors[name][1] == 8, str(wtensors.get(name)))
 
     print(f"ciru-c1 self-test: {checks - len(fails)}/{checks} arms passed")
     return 1 if fails else 0

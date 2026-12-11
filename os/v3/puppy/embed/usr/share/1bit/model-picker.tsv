@@ -1,5 +1,5 @@
 # id	name	bytes	licence	link	gate	accept
-# 580 entries from registry/loom-community.json (tools/model_picker_tsv.py)
+# 581 entries from registry/loom-community.json (tools/model_picker_tsv.py)
 1bit-MONSTER/Flint-v1.1-GGUF-loom	Flint-v1.1-GGUF-loom	25110958381	card mit / weights apache-2.0	https://huggingface.co/unsloth/flint-v1.1-GGUF/blob/3a53d35c54c9cc25c24d535df4d262e10ab04b33/README.md	untested	-
 1bit-MONSTER/gemma-3-4b-it-loom	gemma-3-4b-it-loom	2505831301	card mit / weights gemma	https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/blob/d0976223747697cb51e056d85c532013931fe52e/README.md	untested	weights licence gemma is not in PERMISSIVE
 1bit-MONSTER/Inkling-2-Mini-loom	Inkling-2-Mini-loom	18044282231	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/blob/8078d149286eec7193795413b9e0643da6d11fa1/README.md	untested	-
@@ -578,5 +578,6 @@ mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom	Tenet-Qwen3
 roundhouse-is/Ternary-Bonsai-2.5-27B-loom	Ternary-Bonsai-2.5-27B-loom	8853158360	card mit / weights apache-2.0	https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/blob/28a7093cc25bc151cc2b284c5570f12ce343fdcf/README.md	untested	-
 rubixhacker/caveling-2-mini-exl3-loom	caveling-2-mini-exl3-loom	13618954551	card mit / weights licence not stated by the publisher	https://huggingface.co/rubixhacker/caveling-2-mini-exl3-3.60bpw/blob/40f2c85c3fa3ea01536700aeb4f78cec6824ac5e/README.md	untested	weights licence missing is not in PERMISSIVE
 rubixhacker/caveling-2-mini-loom-dflash	caveling-2-mini-loom-dflash	18822880983	card mit / weights apache-2.0	https://huggingface.co/caveman-so/caveling-2-mini-GGUF/blob/8486ba807cf223bd3fd4db19f2507da71d41bb6f/README.md	untested	-
+rubixhacker/nanbeige4.3-3b-loom	nanbeige4.3-3b-loom	3307593632	card mit / weights apache-2.0	https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/blob/fe50591c889c2beeb957f0bc39a9bec23783846f/README.md	untested	-
 sawansri/Qwen4-35B-A3B-loom	Qwen4-35B-A3B-loom	39161801813	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/0813a7b787906bca5b033be7a99fc952497374c5/README.md	untested	-
 Yanuk-K/Inkling-2-Mini-Abliterated-UD-Q4_K_XL-loom	Inkling-2-Mini-Abliterated-UD-Q4_K_XL-loom	18686088279	card apache-2.0 / weights apache-2.0	https://huggingface.co/Yanuk-K/Inkling-2-Mini-Abliterated-UD-Q4_K_XL-loom/blob/a71e02d45f72efbb29bcceabea73fe949a8549ac/README.md	untested	-

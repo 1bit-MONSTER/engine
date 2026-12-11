@@ -20,11 +20,20 @@
 # pack is refused at startup with the upstream named.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-bin=${ONEBIT_BIN:-}
-for c in "$here/../build/1bit" "$here/../build/bin/1bit" "$(command -v 1bit 2>/dev/null)"; do
-    [ -n "$bin" ] && break
-    [ -x "$c" ] && bin=$c
-done
+# $1 is what ctest passes ($<TARGET_FILE:onebit>), then ONEBIT_BIN, then -- hand runs only -- a tree build. PATH
+# is deliberately not in this list: `command -v 1bit` reached an installed release and had its behaviour reported as
+# this tree's regressions (BACKLOG, pi-recut 12-11; the reviewer hit it that way on #4257). Every explicit input is
+# validated, so a typo'd $1 fails here under its own name instead of as "command not found" further down.
+bin=${1:-${ONEBIT_BIN:-}}
+if [ -n "$bin" ] && [ ! -x "$bin" ]; then
+    echo "FAIL    binary under test is not executable: $bin" >&2
+    exit 1
+fi
+if [ -z "$bin" ]; then
+    for c in "$here/../build/1bit" "$here/../build/bin/1bit"; do
+        [ -x "$c" ] && { bin=$c; break; }
+    done
+fi
 # Which binary is measured, said out loud on every run (BACKLOG 12-11, pi-recut): with ONEBIT_BIN unset and no
 # <tree>/build/1bit this loop falls through to the INSTALLED 1bit, so a lane that built in build/review reads the old
 # release's behaviour as a regression and debugs the tree instead of the launch line. The path is always printed; a

@@ -23,6 +23,17 @@ The gate is five boxes, each one an artefact rather than a promise:
                   unknown parent is not a release.
   3. gguf         GGUF bytes in the repo, or a Loom card that pins a GGUF by repo + revision + sha256; and a
                   recorded recipe (quantizer command, tensor overrides, source sha256) in the README.
+                   Two tiers of provenance for box 3 (owner ruling, 2026-12-11):
+                     * a MIRROR is held to bytes -- every .gguf must match upstream at the pinned revision by
+                       sha256, because a mirror that does not match is not a mirror;
+                     * OUR OWN CONVERSION is held to the card: it must name the source repo @ revision where the
+                       card names one, and it must carry measured behaviour evidence -- same-top-1 vs full
+                       precision, >= 95 %, the owner's quality bar, on the card. A conversion that names no
+                       measured top-1 is HELD BACK rather than re-converted: turning our own bytes into a
+                       byte-proof means a GPU re-quantisation and a new set of published digests, which is a
+                       publishing decision, not a checker one. Do not "fix" this back into a single byte rule:
+                       the tiers exist because we can re-derive a mirror's bytes but not our own history.
+
   4. loom         a Loom card in the same model family (a repo carrying model.json + model.json.lock), or one of
                   the two documented hatches: `no-loom-yet: <arch> -- #issue` (no Loom path exists for this
                   architecture yet) or `declined: <reason>` (not a release: an input to a card, an experiment, a

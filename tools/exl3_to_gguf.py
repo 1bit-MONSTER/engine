@@ -636,11 +636,21 @@ def self_test():
     one("end to end: a copy-only model writes a GGUF whose names and dims a loader reads back",
         rc == 0 and names == ["layers.0.input_layernorm.weight", "layers.0.mlp.gate.weight"]
         and dict((n, d) for n, d, _, _ in infos)["layers.0.mlp.gate.weight"] == (2, 2))
+    # The refusal fixture is built here, and it holds a real `mul1` trellis: that is the tier the writer cannot
+    # write yet, so the refusal is the design's, not a malformed file's. It must not be another lane's file -- an
+    # arm that skips its own body when a path is missing reads `ok` without ever calling the tool.
+    bad_dir = _tf.mkdtemp(prefix="exl3-bad-")
+    with open(os.path.join(bad_dir, "model-00001-of-00001.safetensors"), "wb") as fh:
+        fh.write(build_safetensors_bytes([("model.language_model.layers.0.mlp.gate_proj.trellis", "I16", (1, 1, 64)),
+                                          ("model.language_model.layers.0.mlp.gate_proj.mul1", "I32", ())]))
     bad_out = os.path.join(d, "bad.gguf")
-    rc2 = main(["exl3_to_gguf.py", "/data/dev/pi-formats/zaya15/q8.gguf", "--write", "--out=" + bad_out,
-                "--ref=" + ref]) if os.path.exists("/data/dev/pi-formats/zaya15/q8.gguf") else 3
-    one("a non-EXL3 input is refused and the output file is not created",
-        rc2 != 0 and not os.path.exists(bad_out))
+    import io as _io
+    import contextlib as _ctx
+    err = _io.StringIO()
+    with _ctx.redirect_stderr(err):
+        rc2 = main(["exl3_to_gguf.py", bad_dir, "--write", "--out=" + bad_out, "--ref=" + ref])
+    one("a model with a trellis tier is refused, names the tier, and creates no output file",
+        rc2 == 3 and not os.path.exists(bad_out) and "decode" in err.getvalue())
     os.unlink(ref)
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
@@ -701,6 +711,12 @@ def main(argv):
         t = p["totals"]
         print(f"{kv_flags['--out']}: {t['tensors_after']} tensors, {len(blob)} B, architecture {arch} "
               f"(metadata lent from {kv_flags['--ref']})")
+        # Said on stderr at the moment the file is written, not in a comment: this file holds the bit-exact tensors
+        # under their checkpoint names, so it is not a model any loader will run -- and a tool whose rule is "never
+        # produce a plausible-looking wrong file" has to say that where the user is looking.
+        print("exl3_to_gguf: note: bit-exact tensors only, under the checkpoint's own names (naming them for the "
+              "loader needs the tensor map and the 1 + w norm transform); this file is not a loadable model",
+              file=sys.stderr)
         return 0
     if len(args) != 1 or "--plan" not in flags:
         print(__doc__.strip().split("Usage:")[1].strip(), file=sys.stderr)

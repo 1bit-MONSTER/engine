@@ -456,8 +456,33 @@ class HF:
         return self.cache[key]
 
 
-def repo_detail(hf, repo):
-    return hf.json("/" + urllib.parse.quote(repo, safe="/") + "?blobs=true")
+def repo_detail(hf, repo, revision=None):
+    q = "/" + urllib.parse.quote(repo, safe="/") + "?blobs=true"
+    return hf.json(q + ("&revision=" + urllib.parse.quote(revision, safe="") if revision else ""))
+
+
+def mirror_file_match(hf, files, upstream, revision):
+    """([{'file','sha256','upstream_sha256'}], why) for FILES' sha256 against UPSTREAM@REVISION.
+
+    A declared mirror owes no quantizer command: what it owes is *the same bytes*. So box 3 compares hashes
+    instead of asking how the file was made -- we did not make it. FILES is [(name, sha256)] from the repo's
+    own listing; a name upstream does not carry at that revision, or a hash that differs, is a fail: a mirror
+    we cannot match is not a mirror we can vouch for. None means the comparison could not be made at all.
+    """
+    try:
+        up = repo_detail(hf, upstream, revision)
+    except urllib.error.HTTPError:
+        return None, "upstream %s@%s would not load, so the bytes cannot be compared" % (upstream, revision)
+    theirs = {s.get("rfilename"): ((s.get("lfs") or {}).get("sha256") or s.get("blobId"))
+              for s in up.get("siblings") or []}
+    rows, bad = [], []
+    for name, sha in files:
+        other = theirs.get(name)
+        rows.append({"file": name, "sha256": sha, "upstream_sha256": other})
+        if not sha or not other or sha != other:
+            bad.append(name)
+    return rows, ("" if not bad else "%d of %d file(s) do not match %s@%s by sha256: %s" %
+                  (len(bad), len(files), upstream, revision, ", ".join(bad[:3])))
 
 
 def base_names(detail):
@@ -784,6 +809,7 @@ def _scalar(v):
 
 
 def check(hf, repo, org, card_dir=None):
+    # sibs_meta is the file listing with sizes/hashes: the mirror box compares sha256, not names.
     """{'repo','boxes':{...},'ok','status'} -- one dict per gate box, each with a verdict and its evidence.
 
     CARD_DIR reads the card text from a local draft instead of `/raw/main/README.md`, so a fix can be proven to flip
@@ -792,7 +818,9 @@ def check(hf, repo, org, card_dir=None):
     d = repo_detail(hf, repo)
     r["revision"] = d.get("sha")
     card = d.get("cardData") or {}
-    sibs = [s["rfilename"] for s in d.get("siblings") or []]
+    sibs_meta = d.get("siblings") or []
+    sibs = [s["rfilename"] for s in sibs_meta]
+    q4nx = [n for n in sibs if n.lower().endswith(".q4nx")]
     r["card"], readme = draft_card(card_dir, repo)
     if not readme:
         try:
@@ -880,7 +908,25 @@ def check(hf, repo, org, card_dir=None):
     recipe = bool(re.search(r"llama-quantize|quantize(?:_gguf)?\.py|convert_hf_to_gguf|tensor-type", readme, re.I))
     source_sha = bool(re.search(r"source sha256|sha256[^\n]{0,40}source", readme, re.I))
     box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "recipe": recipe, "source_sha256": source_sha}
-    if ggufs and recipe and source_sha:
+    mirror = r.get("mirror") or {}
+    if ggufs and mirror.get("ok"):
+        # A declared mirror's obligation is that the bytes are upstream's, unchanged (owner decision 2026-12-11).
+        # Bar is the same as a recipe's: name the exact bytes -- here by sha256 against the pinned revision.
+        rows, why = mirror_file_match(hf, [(s.get("rfilename"), (s.get("lfs") or {}).get("sha256"))
+                                           for s in sibs_meta if is_gguf(s.get("rfilename") or "")],
+                                      mirror["upstream"], mirror["revision"])
+        box["mirror_files"] = rows
+        if rows is None:
+            box.update(verdict="cannot-tell", why=why)
+        elif why:
+            box.update(verdict="fail", why=why)
+        elif not rows:
+            box.update(verdict="cannot-tell", why="the file listing carries no sha256 for %s, so the mirror "
+                                                 "comparison has nothing to compare" % ", ".join(ggufs[:3]))
+        else:
+            box.update(verdict="pass", why="mirror: all %d GGUF file(s) match %s@%s by sha256" %
+                                           (len(rows), mirror["upstream"], mirror["revision"][:10]))
+    elif ggufs and recipe and source_sha:
         box.update(verdict="pass", why="GGUF bytes + quantizer command + source sha256")
     elif ggufs and recipe:
         box.update(verdict="fail", why="GGUF bytes + quantizer command, but no source sha256: the recipe does not say "
@@ -894,9 +940,25 @@ def check(hf, repo, org, card_dir=None):
             box.update(verdict="fail", why="model.json.lock pins a GGUF without repo + revision + sha256")
     elif ggufs:
         box.update(verdict="fail", why="GGUF bytes but no recorded recipe (no quantizer command, no source sha256)")
+    elif q4nx:
+        # A release that ships no GGUF is not a failed GGUF release (owner decision 2026-12-11): the gguf box does
+        # not apply, and the format box is what checks the bytes it does ship.
+        box.update(verdict="waived", why="no .gguf ships; this repo releases %s and the format box checks it" % q4nx[0])
     else:
         box.update(verdict="fail", why="no .gguf in the repo and no GGUF pinned in model.json.lock")
     r["boxes"]["gguf"] = box
+
+    # -- 3b the format box: the manifest that says what the non-GGUF bytes are ---------------------------
+    box = {"q4nx": q4nx}
+    if not q4nx:
+        box.update(verdict="waived", why="no .q4nx ships; the gguf box checks this repo's bytes")
+    elif "model.json.lock" not in sibs and "model.json" not in sibs:
+        box.update(verdict="fail", why="%s ships with no model.json/model.json.lock: nothing records the sha256 "
+                                        "these bytes must have" % q4nx[0])
+    else:
+        box.update(verdict="pass", why="a Q4NX release carries its manifest (%s)" %
+                                       ("model.json.lock" if "model.json.lock" in sibs else "model.json"))
+    r["boxes"]["format"] = box
 
     # -- 4 loom card in the family, or one of the two documented hatches --------------------------------
     cards = []
@@ -1215,8 +1277,15 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                 raise urllib.error.HTTPError(repo, 404, "not found", {}, None)
             return self.models[repo].get("__readme", GGUF_README)
 
-    def model(lic, base, sibs, readme=GGUF_README, name=None):
-        m = {"id": "x", "cardData": card(lic, name, base), "siblings": [{"rfilename": s} for s in sibs]}
+    def model(lic, base, sibs, readme=GGUF_README, name=None, hashes=None):
+        hashes = hashes or {}
+        sib = []
+        for n in sibs:
+            e = {"rfilename": n}
+            if n in hashes:
+                e["lfs"] = {"sha256": hashes[n]}
+            sib.append(e)
+        m = {"id": "x", "cardData": card(lic, name, base), "siblings": sib}
         m["__readme"] = readme
         return m
 
@@ -1420,6 +1489,63 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(mrec["status"] == "mirrored", "a mirror with a recipe is still reported mirrored, not silently reclassified")
     ok(mrec["mirror"].get("warning") and "recipe" in mrec["mirror"]["warning"],
        "the recipe contradiction is warned: %s" % mrec["mirror"].get("warning"))
+
+    # -- a mirror owes bytes, not a recipe (owner decision 2026-12-11, engine#3723) --------------------------
+    # The bar is the same as a recipe's -- name the exact bytes -- but a re-host cannot name a quantizer command,
+    # so box 3 compares sha256 against upstream at the pinned revision instead.
+    sha = "9b6f7ce1b0a2d3e4f506172839405a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5"
+    mirsha = ("mirror: TheBloke/phi-2-GGUF@%s — re-hosted TheBloke's Q4_K_M bytes unchanged; "
+              "we did not quantise, convert or re-card them." % rev)
+    base["TheBloke/phi-2-GGUF"] = model("mit", ["microsoft/phi-2"], ["README.md", "phi-2.Q4_K_M.gguf"],
+                                        readme="# phi-2\n", hashes={"phi-2.Q4_K_M.gguf": sha})
+    base["1bit-MONSTER/phi-2-MIRROR-SHA"] = model("mit", ["microsoft/phi-2"],
+                                                 ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                                 readme="# phi-2\n\n" + mirsha + "\n",
+                                                 hashes={"phi-2.Q4_K_M.gguf": sha})
+    msha = check(hf, "1bit-MONSTER/phi-2-MIRROR-SHA", "1bit-MONSTER")
+    ok(msha["boxes"]["gguf"]["verdict"] == "pass",
+       "a mirror whose file sha256 matches upstream at the pinned revision passes box 3: %s" % msha["boxes"]["gguf"])
+    ok("match" in msha["boxes"]["gguf"]["why"] and "by sha256" in msha["boxes"]["gguf"]["why"],
+       "the pass says what it compared: %s" % msha["boxes"]["gguf"]["why"])
+    ok((msha["boxes"]["gguf"].get("mirror_files") or [{}])[0].get("sha256") == sha,
+       "the row keeps the repo's own hash")
+    ok(msha["status"] == "mirrored", "a hash-matched mirror is still reported mirrored, never ok")
+
+    base["1bit-MONSTER/phi-2-MIRROR-DRIFT"] = model("mit", ["microsoft/phi-2"],
+                                                   ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                                   readme="# phi-2\n\n" + mirsha + "\n",
+                                                   hashes={"phi-2.Q4_K_M.gguf": sha[:-1] + "0"})
+    mdrift = check(hf, "1bit-MONSTER/phi-2-MIRROR-DRIFT", "1bit-MONSTER")
+    ok(mdrift["boxes"]["gguf"]["verdict"] == "fail",
+       "a mirror whose bytes differ from upstream fails box 3: %s" % mdrift["boxes"]["gguf"])
+    ok("phi-2.Q4_K_M.gguf" in mdrift["boxes"]["gguf"]["why"], "the mismatching file is named")
+
+    base["1bit-MONSTER/phi-2-MIRROR-GONE"] = model("mit", ["microsoft/phi-2"],
+                                                  ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                                  readme="# phi-2\n\nmirror: TheBloke/gone-GGUF@%s — re-hosted bytes "
+                                                         "unchanged; we did not quantise or re-card them.\n" % rev,
+                                                  hashes={"phi-2.Q4_K_M.gguf": sha})
+    mgone = check(hf, "1bit-MONSTER/phi-2-MIRROR-GONE", "1bit-MONSTER")
+    ok(mgone["boxes"]["gguf"]["verdict"] == "cannot-tell",
+       "an upstream that will not load is cannot-tell, not a pass and not a fail: %s" % mgone["boxes"]["gguf"])
+
+    # -- a release that ships no GGUF is checked by its own format box (owner decision 2026-12-11) ------------
+    base["1bit-MONSTER/q4nx-NPU"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                          ["README.md", "LICENSE", "model.q4nx", "config.json", "model.json.lock"],
+                                          hashes={"model.q4nx": sha})
+    q4 = check(hf, "1bit-MONSTER/q4nx-NPU", "1bit-MONSTER")
+    ok(q4["boxes"]["gguf"]["verdict"] == "waived",
+       "a Q4NX release's gguf box is waived, not failed: %s" % q4["boxes"]["gguf"])
+    ok(q4["boxes"]["format"]["verdict"] == "pass",
+       "the format box passes when the manifest ships: %s" % q4["boxes"]["format"])
+
+    base["1bit-MONSTER/q4nx-NOMANIFEST"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                ["README.md", "LICENSE", "model.q4nx"],
+                                                hashes={"model.q4nx": sha})
+    q4n = check(hf, "1bit-MONSTER/q4nx-NOMANIFEST", "1bit-MONSTER")
+    ok(q4n["boxes"]["format"]["verdict"] == "fail",
+       "a Q4NX release with no manifest fails the format box: %s" % q4n["boxes"]["format"])
+    ok(q4n["status"] == "fail", "and the repo fails, so the waiver cannot hide a missing manifest")
 
     # -- `same_family` on a generic token: `flash` is not a family (engine#3724) ------------------------------
     ok(same_family("1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER/GLM-4.7-Flash-GGUF-loom") == ["glm"],

@@ -1719,8 +1719,11 @@ Result convert(const Options& opts) {
             }
         }
         if (gguf_tmpl == nullptr) {
-            throw std::runtime_error("no GGUF name for checkpoint tensor " + name_ + " (" + arch->arch +
-                                     " map); refusing rather than dropping weights");
+            // engine#3857 slice 12 review: name the table AND its provenance. A missing row here is often a
+            // build with a different llama.cpp, not a converter defect, and the message has to say so.
+            throw std::runtime_error("no GGUF name for checkpoint tensor " + name_ + " (" + arch->arch + " map: " +
+                                     std::to_string(arch->map_len) + " rows from llama.cpp " + kHf2GgufMapPin +
+                                     "); refusing rather than dropping weights");
         }
         std::string out_name = expand(gguf_tmpl, split.block);
         // `*_exps` keeps the checkpoint's ".weight": the table's name is the loader's base name, and the loader
@@ -1862,7 +1865,8 @@ Result convert(const Options& opts) {
             }
         }
         if (gguf_tmpl == nullptr)
-            throw std::runtime_error("no GGUF name for checkpoint tensor " + wname + " (" + arch->arch + " map)");
+            throw std::runtime_error("no GGUF name for checkpoint tensor " + wname + " (" + arch->arch + " map: " +
+                                     std::to_string(arch->map_len) + " rows from llama.cpp " + kHf2GgufMapPin + ")");
         if (q.family.empty())
             throw std::runtime_error("checkpoint has " + wname + " but config.json declares no "
                                      "quantization_config.quant_method, so the packing cannot be known");

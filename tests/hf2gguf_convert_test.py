@@ -27,6 +27,7 @@ idea of them. CPU only.
 
 import glob
 import json
+import re
 import math
 import os
 import struct
@@ -2367,6 +2368,11 @@ def main():
         res = run(binary, [unmapped, "--out", out_unmapped])
         check(res.returncode == 1, "an unmapped tensor is refused, not dropped (rc 1)", str(res.returncode))
         check("model.layers.0.mystery.weight" in res.stderr, "the refusal names the tensor", res.stderr.strip())
+        # engine#3857 slice 12 review: the refusal also names the TABLE and its provenance. A reviewer hit
+        # seven red arms from a build whose generated map lacked a row the pin carries; if the message had
+        # said "N rows from llama.cpp <sha>" the mismatch would have been visible in one line.
+        check(re.search(r"map: \d+ rows from llama\.cpp [0-9a-f]{8}\b", res.stderr),
+              "the refusal names the map's size and the llama.cpp commit it came from", res.stderr.strip())
         check(not os.path.exists(out_unmapped), "a refusal writes no file")
 
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "x.gguf"), "--dtype", "q4_k"])

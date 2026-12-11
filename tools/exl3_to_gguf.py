@@ -16,7 +16,8 @@
 
 """What an EXL3 model would become as a GGUF, from its tables alone (engine#4166).
 
-`--plan` is the converter's "will this fit, and under which names" mode -- the same first step the halogen
+`--plan` is the converter's "will this fit, and under which names" mode (and `gguf_payload` the writer primitive
+it hands its answer to) -- the same first step the halogen
 converter took (`tools/hgn_to_gguf.py --plan`), and it needs no decoder, so it can answer before any of the
 decode questions below are settled.
 
@@ -46,6 +47,7 @@ Usage:
 
 import json
 import os
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -275,6 +277,35 @@ def plan(facts):
     }
 
 
+GGML_TYPES = {"F32": H.GGUF_TYPE_F32, "F16": H.GGML_TYPE_F16, "BF16": H.GGML_TYPE_BF16,
+              "I64": H.GGML_TYPE_I64}
+
+
+def gguf_payload(kv, tensors):
+    """A whole GGUF as bytes: metadata, tensor infos, then the payloads, 32-byte aligned.
+
+    `kv` is `[(key, kind, value)]` in the typed form `hgn_to_gguf._gguf_typed` writes, and `tensors` is
+    `[(name, dims_in_ggml_order, ggml_type, bytes)]`. This is the writer's primitive, kept separate from any
+    decision about *which* tensors to write so it can be tested on two tensors instead of a 60 GB file.
+
+    **The dims are reversed, the bytes are not.** A torch tensor of shape (out, in) is row-major with `in` as the
+    fast axis, and ggml's `{ne0 = in, ne1 = out}` is row-major with `ne0` fast -- so the two layouts are the same
+    byte order and only the dims tuple has to be reversed. That is why a non-quantised EXL3 tensor can be copied
+    bit for bit, and why `out_bytes` (which counts weights) is the same number on both sides.
+    """
+    metas = b"".join(H._gguf_typed(key, kind, value) for key, kind, value in kv)
+    infos, payloads, cursor = b"", b"", 0
+    for name, dims, gtype, blob in tensors:
+        infos += H._s(name) + struct.pack("<I", len(dims))
+        infos += b"".join(struct.pack("<Q", d) for d in dims)
+        infos += struct.pack("<I", gtype) + struct.pack("<Q", cursor)
+        padded = blob + b"\0" * (-len(blob) % H.ALIGN)
+        payloads += padded
+        cursor += len(padded)
+    head = H.GGUF_MAGIC + struct.pack("<IQQ", H.GGUF_VERSION, len(tensors), len(kv)) + metas + infos
+    return head + b"\0" * (-len(head) % H.ALIGN) + payloads
+
+
 def out_bytes(weights):
     """Q8_0 bytes for a weight count: one f16 scale and 32 int8 per 32 weights, rows padded to 32."""
     if weights % 32:
@@ -373,6 +404,30 @@ def self_test():
     one("a fused QK projection splits 640 = 512 + 128 into the fork's two tensors",
         got == {"blk.3.indexer.q_proj.weight": 2560 * 512, "blk.3.indexer.k_proj.weight": 2560 * 128}
         and not pq["refused"])
+    # The writer primitive: a two-tensor GGUF written to disk and read back with hgn_to_gguf's own reader.
+    f16 = struct.pack("<4e", 1.0, -2.0, 0.5, 3.25) + b"\0\0\0\0"
+    i64 = struct.pack("<6q", 1, 2, 3, 4, 5, 6)
+    blob = gguf_payload([("general.architecture", H.GGUF_STRING, "qwen4exp"),
+                         ("qwen4exp.block_count", H.GGUF_UINT32, 1)],
+                        [("blk.0.attn_norm.weight", (4,), H.GGML_TYPE_F16, f16),
+                         ("blk.0.ssm_dt.bias", (3, 2), H.GGML_TYPE_I64, i64)])
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as fh:
+        fh.write(blob)
+        path = fh.name
+    infos, raw, data_at = H.read_gguf(path)
+    os.unlink(path)
+    got = {name: (dims, gtype, offset) for name, dims, gtype, offset in infos}
+    one("the writer's GGUF reads back with the names, dims and types it was given",
+        got.get("blk.0.attn_norm.weight", (None,))[0] == (4,) and got["blk.0.attn_norm.weight"][1] == H.GGML_TYPE_F16
+        and got.get("blk.0.ssm_dt.bias", (None,))[0] == (3, 2)
+        and got["blk.0.ssm_dt.bias"][1] == H.GGML_TYPE_I64)
+    one("the payloads round-trip byte for byte and the data section is 32-byte aligned",
+        raw[data_at + got["blk.0.attn_norm.weight"][2]:][:len(f16)] == f16
+        and raw[data_at + got["blk.0.ssm_dt.bias"][2]:][:len(i64)] == i64
+        and data_at % H.ALIGN == 0)
+    one("a 2-D tensor is written with dims reversed and its bytes untouched (both are row-major, fast axis first)",
+        got["blk.0.ssm_dt.bias"][0] == (3, 2))
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))

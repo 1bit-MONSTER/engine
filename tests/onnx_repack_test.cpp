@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "repack.h"
+#include "audio_exec.h"
 #include "onnx_graph.h"
 #include "pack_import.h"
 
@@ -541,6 +542,92 @@ int main() {
         }
         check(cycle_refused, "a cyclic graph is refused as 'not a DAG', naming the op");
         std::printf("  ordering: an unsorted graph comes back dependency-ordered, a cycle is refused by name\n");
+        fs::remove_all(d);
+    }
+
+    // ---- arm 4: the step cache over a SORTED graph, without a whisper model (fleet BACKLOG 12-11, pi-npuload) ----
+    // `sort_nodes` is opt-in because "the audio executor's step cache depends on the file's own order today --
+    // turning the sort on for it changed which tensor it replayed at step 2 and broke a route that worked"
+    // (npu/onnx_graph.h). That claim had no reproduction without a model, which is why it could not be fixed:
+    // this arm is the reproduction, and it needs no model.
+    //
+    // The same graph is written twice -- once already topological, once shuffled -- and both are driven for two
+    // steps with a DecoderStepCache. A cached step 2 must equal the same window run without a cache, byte for
+    // byte, and the sort must not change how many nodes the cache calls step-invariant. The graph is
+    // order-sensitive on purpose: `k = Mul(m, m)` is step-invariant only if `m = Add(B, B)` was already made
+    // when the invariance pass reached it, so a single-pass pass over two different node orders can disagree.
+    {
+        const fs::path d = fs::temp_directory_path() /
+                           ("onnx_stepcache_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(d);
+        auto raw_of = [](const std::vector<float>& v) {
+            return std::string(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(float));
+        };
+        // T is the embedding table [4,2]; B is shaped like the Gather's output so Add(p, k) broadcasts exactly.
+        const std::string init_t = pb::tensor("T", {4, 2}, 1, raw_of({0.5f, -1.0f, 2.0f, 0.25f, -0.75f, 1.5f, 0.125f, 3.0f}));
+        const std::string init_w = pb::tensor("W", {2, 2}, 1, raw_of({1.0f, 0.5f, -0.5f, 2.0f}));
+        const std::string init_b = pb::tensor("B", {1, 4, 2}, 1,
+                                              raw_of({0.25f, 0.5f, -0.25f, 0.75f, 0.125f, -0.5f, 0.375f, 1.0f}));
+        const std::string n_m = pb::node("Add", "n_m", {"B", "B"}, {"m"});            // invariant: inits only
+        const std::string n_k = pb::node("Mul", "n_k", {"m", "m"}, {"k"});            // invariant iff `m` came first
+        const std::string n_e = pb::node("Gather", "n_e", {"T", "input_ids"}, {"e"}); // variant: the token window
+        const std::string n_p = pb::node("MatMul", "n_p", {"e", "W"}, {"p"});         // variant
+        const std::string n_q = pb::node("Add", "n_q", {"p", "k"}, {"out"});          // variant, reads the chain
+        const std::string depth_first = pb::model({n_m, n_k, n_e, n_p, n_q}, {init_t, init_w, init_b});
+        const std::string shuffled = pb::model({n_q, n_k, n_m, n_p, n_e}, {init_t, init_w, init_b});
+        { std::ofstream o(d / "topo.onnx", std::ios::binary); o << depth_first; }
+        { std::ofstream o(d / "shuffled.onnx", std::ios::binary); o << shuffled; }
+
+        // two token windows over the same table, so step 2 differs from step 1 (the arm is not vacuous)
+        const int64_t toks_a[4] = {0, 1, 2, 3};
+        const int64_t toks_b[4] = {3, 2, 1, 0};
+        struct Outcome {
+            bool ok = false;
+            std::string why;
+            size_t invariant = 0;
+            bool step2_matches = false;
+            bool step2_differs_from_step1 = false;
+        };
+        auto drive = [&](const char* file, bool sorted) {
+            Outcome r;
+            onebit::npu::pack_import::OnnxGraphInfo g;
+            try {
+                g = onebit::npu::pack_import::parse_onnx_graph((d / file).string(), /*fold_constants=*/false, sorted);
+            } catch (const std::exception& e) {
+                r.why = std::string("parse: ") + e.what();
+                return r;
+            }
+            using onebit::npu::pack_import::run_decoder_graph;
+            onebit::npu::pack_import::DecoderStepCache sc;
+            onebit::npu::pack_import::AudioRunResult c1, c2, u2;
+            std::vector<int64_t> no_dims;
+            const bool ok = run_decoder_graph(g, toks_a, 4, nullptr, no_dims, "out", &c1, &r.why, &sc) &&
+                            run_decoder_graph(g, toks_b, 4, nullptr, no_dims, "out", &c2, &r.why, &sc) &&
+                            run_decoder_graph(g, toks_b, 4, nullptr, no_dims, "out", &u2, &r.why);
+            r.ok = ok;
+            r.invariant = sc.invariant_nodes;
+            if (!ok) return r;
+            r.step2_matches = c2.data.size() == u2.data.size() &&
+                              std::memcmp(c2.data.data(), u2.data.data(), u2.data.size() * sizeof(float)) == 0;
+            r.step2_differs_from_step1 = c1.data != c2.data;
+            return r;
+        };
+        const Outcome topo = drive("topo.onnx", /*sorted=*/false);
+        const Outcome sorted = drive("shuffled.onnx", /*sorted=*/true);
+
+        check(topo.ok, "a topological decoder runs two steps with a cache: " + topo.why);
+        check(sorted.ok, "the same graph shuffled and sorted runs two steps with a cache: " + sorted.why);
+        if (topo.ok && sorted.ok) {
+            check(topo.step2_matches, "file order: the cached step 2 equals the uncached run byte for byte");
+            check(sorted.step2_matches, "sorted: the cached step 2 equals the uncached run byte for byte");
+            check(topo.step2_differs_from_step1 && sorted.step2_differs_from_step1,
+                  "and both windows differ from each other, so neither arm is vacuous");
+            check(sorted.invariant == topo.invariant,
+                  "the sort does not change which nodes the cache treats as step-invariant (file " +
+                      std::to_string(topo.invariant) + ", sorted " + std::to_string(sorted.invariant) + ")");
+        }
+        std::printf("  step cache x sort: topological %zu invariant, shuffled+sorted %zu invariant\n", topo.invariant,
+                    sorted.invariant);
         fs::remove_all(d);
     }
 

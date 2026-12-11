@@ -672,6 +672,10 @@ else
 fi
 rc=$?
 for _x in $_devs; do [ "$(cat "$D/box-holder-$_x" 2> /dev/null)" = "$_hself" ] && : > "$D/box-holder-$_x" 2> /dev/null; done   # ours only
+# .who named the LAST claimant, not the holder (BACKLOG 2026-12-11: at 09:10Z it still read `gufo ./ab/ab-4036-witness-e.sh`
+# while st-glm held the lock, so a lane debugging the device blamed the wrong one). Clear the devices this ticket held, now
+# that its command is done and its lock is still ours (a successor cannot have written yet).
+for _x in $_devs; do : > "$D/box-$_x.who" 2> /dev/null; done
 # Leftovers (review cl-flm on #3600): `timeout` signals only the process it started, so a server the command forked keeps
 # the inherited lock descriptors (8/9) and the box stays locked after the ticket ends. Any process other than this one
 # and the queue's waiters (they hold the files open to poll) that still has a lock file open is this ticket's leftover:

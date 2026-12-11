@@ -19,7 +19,7 @@
 #   2. a waiter killed with SIGKILL while queued is skipped: the one behind it still runs
 #   3. BOX_HOLD_WAIT runs out behind a holder -> exit 4, its ticket leaves the queue
 #   4. BOX_HOLD_WAIT runs out while still queued behind another waiter -> exit 4 ("still queued")
-#   5. the command's rc comes back; the .who files name the holder
+#   5. the command's rc comes back; the .who files name the holder while its ticket runs and are empty once it ends
 #   6. CI class (BOX_HOLD_PRIORITY=ci): served right after the holder, ahead of lanes queued earlier; FIFO among CI
 #   7. a killed CI waiter is skipped: the lanes behind it still run
 #   8. a ticket of the previous name format (lanes queued before the upgrade) is served before new lanes, after CI
@@ -96,9 +96,13 @@ wait
 [ -z "$(ls "$T/locks/queue")" ] && ok "timed-out ticket left the queue" || bad "queue left: $(ls "$T/locks/queue")"
 
 # 5. rc + who
+BOX_HOLD_WHO=lane-x sh "$BH" npu sleep 2 & h=$!
+sleep 1
+grep -q "^lane-x " "$T/locks/box-gpu.who" && grep -q "^lane-x " "$T/locks/box-npu.who" && ok ".who files name the holder while its ticket runs (both locks)" || bad "who during the run: $(cat "$T"/locks/box-*.who)"
+wait $h
+if [ -s "$T/locks/box-gpu.who" ] || [ -s "$T/locks/box-npu.who" ]; then bad "stale .who after the ticket ended: $(cat "$T"/locks/box-*.who)"; else ok ".who files are empty once the ticket ends (no stale label, BACKLOG 2026-12-11)"; fi
 BOX_HOLD_WHO=lane-x sh "$BH" npu sh -c 'exit 5'; rc=$?
 [ "$rc" = 5 ] && ok "command rc passes through" || bad "rc $rc, wanted 5"
-grep -q "^lane-x " "$T/locks/box-gpu.who" && grep -q "^lane-x " "$T/locks/box-npu.who" && ok ".who files name the holder (both locks)" || bad "who: $(cat "$T"/locks/box-*.who)"
 
 # 6. CI jumps the line, FIFO among CI
 : > "$T/order"; rm -rf "${T:?}/locks/box-ages"; : > "$T/locks/box-focus"; : > "$T/locks/box-running"; : > "$T/locks/box-focus-done"   # each ordering arm: no ages, no focus (v5/v6)

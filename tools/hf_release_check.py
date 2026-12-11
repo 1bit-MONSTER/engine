@@ -639,14 +639,28 @@ def draft_card(card_dir, repo):
 _DRAFT_HINT = "      pass the drafts root (<root>/<name>/README.md), not one draft's directory"
 
 
-def draft_leaf(card_dir):
-    """the message for a CARD_DIR that is itself one draft (it holds a README.md), or "".
+# a card opens with the front matter HF reads its cardData from; a drafts root's own index README does not
+_CARD_KEYS = ("license", "licence", "base_model", "model", "tags", "pipeline_tag", "library_name")
 
-    Caught before HF is asked anything: it costs no request and cannot be confused with a repo's own verdict.
+
+def draft_leaf(card_dir):
+    """the message for a CARD_DIR that is itself one draft (its README is a card), or "".
+
+    Caught before HF is asked anything: it costs no request and cannot be confused with a repo's own verdict. The test
+    is "the README is a card", not "there is a README": a drafts root that keeps its own notes or index README beside
+    the draft directories is a normal layout, and refusing it would be a false alarm (engine#4193 review). A README with
+    no front matter is not refused here -- if the directory is one draft, `unmatched_card_dir()` still refuses it, so
+    nothing falls through silently.
     """
-    if not card_dir or not os.path.isfile(os.path.join(card_dir, "README.md")):
+    if not card_dir:
         return ""
-    return ("--card-dir %s\n      is one draft's directory (it holds a README.md) -- cannot tell, not a pass\n%s"
+    p = os.path.join(card_dir, "README.md")
+    if not os.path.isfile(p):
+        return ""
+    with open(p, encoding="utf-8", errors="replace") as f:
+        if not any(k in front_matter(f.read()) for k in _CARD_KEYS):
+            return ""
+    return ("--card-dir %s\n      is one draft's directory (its README is a card) -- cannot tell, not a pass\n%s"
             % (card_dir, _DRAFT_HINT))
 
 
@@ -1450,8 +1464,18 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                 leaf, [check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=leaf)]),
                "--card-dir: a directory holding no draft for any repo is reported, not silently judged from HF")
             ok(unmatched_card_dir(flat, []) == "", "--card-dir: no repos, no warning")
-            ok(draft_leaf(flat) == "" and "is one draft's directory" in draft_leaf(leaf),
-               "--card-dir: a directory that is itself one draft is refused before HF is asked")
+            onecard = os.path.join(flat, "onecard")
+            os.makedirs(onecard)
+            with open(os.path.join(onecard, "README.md"), "w", encoding="utf-8") as f:
+                f.write("---\nlicense: apache-2.0\n---\n# one\n")
+            notes = os.path.join(flat, "notesroot")
+            os.makedirs(notes)
+            with open(os.path.join(notes, "README.md"), "w", encoding="utf-8") as f:
+                f.write("# Drafts\n\nWorking notes about the drafts; no card in here.\n")
+            ok(draft_leaf(flat) == "" and "is one draft's directory" in draft_leaf(onecard),
+               "--card-dir: a directory whose README is a card is refused before HF is asked")
+            ok(draft_leaf(notes) == "" and "is one draft's directory" not in draft_leaf(notes),
+               "--card-dir: a drafts root carrying its own index README is not mistaken for one draft")
             ok(missing_drafts(flat, [check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER", card_dir=flat),
                                           check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER",
                                                 card_dir=flat)]) == ["1bit-MONSTER/Qwen3.8-27B-MISLIC"],

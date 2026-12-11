@@ -258,6 +258,7 @@
   },
   "Flint-Loom": {
    "arch": "flint",
+   "card": "loom-fun/ggml-org-Flint-loom",
    "detail": "flint (FlintForCausalLM)",
    "file": "ggml-org/Flint-GGUF@468307a1:Flint-Q4_K_M.gguf",
    "file_type": null,
@@ -554,6 +555,7 @@
   },
   "HyperCLOVAX-SEED-Text-Instruct-1.5B-Loom": {
    "arch": "llama",
+   "card": "loom-fun/rippertnt-HyperCLOVAX-SEED-Text-Instruct-1.5B-loom",
    "detail": "llama (Eagle3DraftModel, +25)",
    "file": "rippertnt/HyperCLOVAX-SEED-Text-Instruct-1.5B-Q4_K_M-GGUF@3d2edd54:hyperclovax-seed-text-instruct-1.5b-q4_k_m.gguf",
    "file_type": null,
@@ -578,6 +580,7 @@
   },
   "Inkling-2-Mini-Loom": {
    "arch": "inkling2_loop",
+   "card": "loom-fun/unsloth-Inkling-2-Mini-loom",
    "detail": "inkling2_loop (Inkling2LoopForCausalLM, +1)",
    "file": "unsloth/Inkling-2-Mini-GGUF@8078d149:Inkling-2-Mini-UD-Q4_K_XL.gguf",
    "file_type": null,
@@ -794,6 +797,7 @@
   },
   "LFM2.5-24B-A2B-Loom": {
    "arch": "lfm2moe",
+   "card": "loom-fun/ggml-org-LFM2.5-24B-A2B-loom",
    "detail": "lfm2moe (Lfm2MoEForCausalLM, +1)",
    "file": "ggml-org/LFM2.5-24B-A2B-GGUF@93d50569:LFM2.5-24B-A2B-Q4_K_M.gguf",
    "file_type": null,
@@ -834,6 +838,7 @@
   },
   "LFM3-1.7B-Loom": {
    "arch": "lfm3",
+   "card": "loom-fun/bartowski-LFM3-1.7B-loom",
    "detail": "lfm3 (Lfm3D1Model, +3)",
    "file": "bartowski/LFM3-1.7B-GGUF@96930957:LFM3-1.7B-Q4_K_M.gguf",
    "file_type": null,
@@ -842,6 +847,7 @@
   },
   "LFM3-Omni-2B-Loom": {
    "arch": "lfm3",
+   "card": "loom-fun/ggml-org-LFM3-Omni-2B-loom",
    "detail": "lfm3 (Lfm3D1Model, +3)",
    "file": "ggml-org/LFM3-Omni-2B-GGUF@8e0303f6:LFM3-Omni-2B-Q4_K_M.gguf",
    "file_type": null,
@@ -906,6 +912,7 @@
   },
   "Laguna-XS-2.1-Loom": {
    "arch": "laguna",
+   "card": "loom-fun/ggml-org-Laguna-XS-2.1-loom",
    "detail": "laguna (LagunaForCausalLM)",
    "file": "ggml-org/Laguna-XS-2.1-GGUF@1c7823df:Laguna-XS-2.1-Q4_K_M.gguf",
    "file_type": null,
@@ -978,6 +985,7 @@
   },
   "Llama-3.2-3B-Instruct-Loom": {
    "arch": "llama",
+   "card": "loom-fun/unsloth-Llama-3.2-3B-Instruct-loom",
    "detail": "llama (Eagle3DraftModel, +25)",
    "file": "unsloth/Llama-3.2-3B-Instruct-GGUF@e7d0997e:Llama-3.2-3B-Instruct-Q4_K_M.gguf",
    "file_type": null,
@@ -1058,6 +1066,7 @@
   },
   "Mellum2.1-12B-A2.5B-Thinking-Loom": {
    "arch": "mellum",
+   "card": "loom-fun/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom",
    "detail": "mellum (MellumForCausalLM)",
    "file": "bartowski/Mellum2.1-12B-A2.5B-Thinking-GGUF@355e9704:Mellum2.1-12B-A2.5B-Thinking-Q4_K_M.gguf",
    "file_type": null,
@@ -1162,6 +1171,7 @@
   },
   "MiniCPM-V-4.7-35B-A3B-Loom": {
    "arch": "qwen35moe",
+   "card": "loom-fun/bartowski-MiniCPM-V-4.7-35B-A3B-loom",
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "bartowski/MiniCPM-V-4.7-35B-A3B-GGUF@098bdee5:MiniCPM-V-4.7-35B-A3B-Q4_K_M.gguf",
    "file_type": null,
@@ -1330,6 +1340,7 @@
   },
   "Muse-Glimmer-30B-Loom": {
    "arch": "muse-glimmer",
+   "card": "loom-fun/ggml-org-Muse-Glimmer-30B-loom",
    "detail": "muse-glimmer (MuseGlimmerForConditionalGeneration)",
    "file": "ggml-org/Muse-Glimmer-30B-GGUF@5da9c175:Muse-Glimmer-30B-Q4_K_M.gguf",
    "file_type": null,
@@ -1346,6 +1357,7 @@
   },
   "NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-Loom": {
    "arch": "",
+   "card": "loom-fun/nvidia-NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-loom",
    "detail": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf: HTTP 403",
    "file": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB@1db54d5b:Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
    "file_type": null,
@@ -1370,6 +1382,7 @@
   },
   "Nanbeige4.3-33B-Loom": {
    "arch": "llama",
+   "card": "loom-fun/bartowski-Nanbeige4.3-33B-loom",
    "detail": "llama (Eagle3DraftModel, +25)",
    "file": "bartowski/Nanbeige_Nanbeige4.3-33B-GGUF@9beb6842:Nanbeige_Nanbeige4.3-33B-Q4_K_M.gguf",
    "file_type": null,
@@ -1402,6 +1415,7 @@
   },
   "Ornith-1.0-35B-Loom": {
    "arch": "qwen35moe",
+   "card": "loom-fun/lmstudio-community-Ornith-1.0-35B-loom",
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "lmstudio-community/Ornith-1.0-35B-GGUF@a133768a:Ornith-1.0-35B-Q4_K_M.gguf",
    "file_type": null,
@@ -1410,6 +1424,7 @@
   },
   "Ornith-1.0-9B-Loom": {
    "arch": "qwen35",
+   "card": "loom-fun/unsloth-Ornith-1.0-9B-loom",
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "unsloth/Ornith-1.0-9B-GGUF@a674c5a1:Ornith-1.0-9B-Q4_K_M.gguf",
    "file_type": null,
@@ -1418,6 +1433,7 @@
   },
   "Ornith-1.5-122B-Loom": {
    "arch": "qwen35moe",
+   "card": "loom-fun/bartowski-Ornith-1.5-122B-loom",
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "bartowski/Ornith-1.5-122B-GGUF@a8bc08fa:Ornith-1.5-122B-Q4_K_M/Ornith-1.5-122B-Q4_K_M-00001-of-00002.gguf",
    "file_type": null,
@@ -1434,6 +1450,7 @@
   },
   "Ornith-1.5-35B-A3B-Loom": {
    "arch": "qwen35moe",
+   "card": "loom-fun/bartowski-Ornith-1.5-35B-A3B-loom",
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "bartowski/Ornith-1.5-35B-A3B-GGUF@64b0493d:Ornith-1.5-35B-A3B-Q4_K_M.gguf",
    "file_type": null,
@@ -1450,6 +1467,7 @@
   },
   "Ornith-1.5-9B-Loom": {
    "arch": "qwen35",
+   "card": "loom-fun/bartowski-Ornith-1.5-9B-loom",
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "bartowski/Ornith-1.5-9B-GGUF@1fc60d68:Ornith-1.5-9B-Q4_K_M.gguf",
    "file_type": null,
@@ -1594,6 +1612,7 @@
   },
   "Qwen2.5-0.5B-Instruct-Loom": {
    "arch": "qwen2",
+   "card": "loom-fun/bartowski-Qwen2.5-0.5B-Instruct-loom",
    "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
    "file": "bartowski/Qwen2.5-0.5B-Instruct-GGUF@41ba88db:Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
    "file_type": 15,
@@ -1610,6 +1629,7 @@
   },
   "Qwen2.5-1.5B-Instruct-Loom": {
    "arch": "qwen2",
+   "card": "loom-fun/bartowski-Qwen2.5-1.5B-Instruct-loom",
    "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
    "file": "bartowski/Qwen2.5-1.5B-Instruct-GGUF@9eadc661:Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
    "file_type": 15,
@@ -1618,6 +1638,7 @@
   },
   "Qwen2.5-32B-Instruct-Loom": {
    "arch": "qwen2",
+   "card": "loom-fun/bartowski-Qwen2.5-32B-Instruct-loom",
    "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
    "file": "bartowski/Qwen2.5-32B-Instruct-GGUF@2116cbb3:Qwen2.5-32B-Instruct-Q4_K_M.gguf",
    "file_type": 15,
@@ -1634,6 +1655,7 @@
   },
   "Qwen2.5-7B-Instruct-Loom": {
    "arch": "qwen2",
+   "card": "loom-fun/bartowski-Qwen2.5-7B-Instruct-loom",
    "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
    "file": "bartowski/Qwen2.5-7B-Instruct-GGUF@8911e8a4:Qwen2.5-7B-Instruct-Q4_K_M.gguf",
    "file_type": 15,
@@ -1738,6 +1760,7 @@
   },
   "Qwen2.5-VL-7B-Instruct-Loom": {
    "arch": "qwen2vl",
+   "card": "loom-fun/ggml-org-Qwen2.5-VL-7B-Instruct-loom",
    "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
    "file": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF@508edd0a:Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
    "file_type": null,
@@ -1770,6 +1793,7 @@
   },
   "Qwen3-0.6B-Loom": {
    "arch": "qwen3",
+   "card": "loom-fun/unsloth-Qwen3-0.6B-loom",
    "detail": "qwen3 (Qwen3ForCausalLM, +3)",
    "file": "unsloth/Qwen3-0.6B-GGUF@50968a44:Qwen3-0.6B-Q4_K_M.gguf",
    "file_type": null,
@@ -1810,6 +1834,7 @@
   },
   "Qwen3-1.7B-Loom": {
    "arch": "qwen3",
+   "card": "loom-fun/ggml-org-Qwen3-1.7B-loom",
    "detail": "qwen3 (Qwen3ForCausalLM, +3)",
    "file": "ggml-org/Qwen3-1.7B-GGUF@daeb8e2d:Qwen3-1.7B-Q4_K_M.gguf",
    "file_type": null,
@@ -1842,6 +1867,7 @@
   },
   "Qwen3-14B-Loom": {
    "arch": "qwen3",
+   "card": "loom-fun/ggml-org-Qwen3-14B-loom",
    "detail": "qwen3 (Qwen3ForCausalLM, +3)",
    "file": "ggml-org/Qwen3-14B-GGUF@af3732ec:Qwen3-14B-Q4_K_M.gguf",
    "file_type": null,
@@ -1874,6 +1900,7 @@
   },
   "Qwen3-30B-A3B-Instruct-2507-Loom": {
    "arch": "qwen3moe",
+   "card": "loom-fun/unsloth-Qwen3-30B-A3B-Instruct-2507-loom",
    "detail": "qwen3moe (Qwen3MoeForCausalLM, +1)",
    "file": "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF@eea7b2be:Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf",
    "file_type": null,
@@ -1930,6 +1957,7 @@
   },
   "Qwen3-4B-Instruct-2507-Loom": {
    "arch": "qwen3",
+   "card": "loom-fun/unsloth-Qwen3-4B-Instruct-2507-loom",
    "detail": "qwen3 (Qwen3ForCausalLM, +3)",
    "file": "unsloth/Qwen3-4B-Instruct-2507-GGUF@a06e946b:Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
    "file_type": null,
@@ -1946,6 +1974,7 @@
   },
   "Qwen3-4B-Loom": {
    "arch": "qwen3",
+   "card": "loom-fun/ggml-org-Qwen3-4B-loom",
    "detail": "qwen3 (Qwen3ForCausalLM, +3)",
    "file": "ggml-org/Qwen3-4B-GGUF@2f3b082b:Qwen3-4B-Q4_K_M.gguf",
    "file_type": null,
@@ -1986,6 +2015,7 @@
   },
   "Qwen3-8B-Loom": {
    "arch": "qwen3",
+   "card": "loom-fun/unsloth-Qwen3-8B-loom",
    "detail": "qwen3 (Qwen3ForCausalLM, +3)",
    "file": "unsloth/Qwen3-8B-GGUF@a6adef13:Qwen3-8B-Q4_K_M.gguf",
    "file_type": null,
@@ -2018,6 +2048,7 @@
   },
   "Qwen3-Coder-30B-A3B-Instruct-Loom": {
    "arch": "qwen3moe",
+   "card": "loom-fun/ggml-org-Qwen3-Coder-30B-A3B-Instruct-loom",
    "detail": "qwen3moe (Qwen3MoeForCausalLM, +1)",
    "file": "ggml-org/Qwen3-Coder-30B-A3B-Instruct-GGUF@0ca51122:Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
    "file_type": null,
@@ -2114,6 +2145,7 @@
   },
   "Qwen3-VL-4B-Instruct-Loom": {
    "arch": "qwen3vl",
+   "card": "loom-fun/unsloth-Qwen3-VL-4B-Instruct-loom",
    "detail": "qwen3vl (Qwen3ASRForConditionalGeneration, +1)",
    "file": "unsloth/Qwen3-VL-4B-Instruct-GGUF@00c00da0:Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
    "file_type": null,
@@ -2138,6 +2170,7 @@
   },
   "Qwen3-VL-8B-Instruct-Loom": {
    "arch": "qwen3vl",
+   "card": "loom-fun/unsloth-Qwen3-VL-8B-Instruct-loom",
    "detail": "qwen3vl (Qwen3ASRForConditionalGeneration, +1)",
    "file": "unsloth/Qwen3-VL-8B-Instruct-GGUF@b93a7ee7:Qwen3-VL-8B-Instruct-Q4_K_M.gguf",
    "file_type": null,
@@ -2170,6 +2203,7 @@
   },
   "Qwen3.5-0.8B-Loom": {
    "arch": "qwen35",
+   "card": "loom-fun/unsloth-Qwen3.5-0.8B-loom",
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "unsloth/Qwen3.5-0.8B-GGUF@6ab46149:Qwen3.5-0.8B-Q4_K_M.gguf",
    "file_type": null,
@@ -2242,6 +2276,7 @@
   },
   "Qwen3.5-2B-Loom": {
    "arch": "qwen35",
+   "card": "loom-fun/unsloth-Qwen3.5-2B-loom",
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "unsloth/Qwen3.5-2B-GGUF@f6d5376b:Qwen3.5-2B-Q4_K_M.gguf",
    "file_type": null,
@@ -2266,6 +2301,7 @@
   },
   "Qwen3.5-35B-A3B-Loom": {
    "arch": "qwen35moe",
+   "card": "loom-fun/unsloth-Qwen3.5-35B-A3B-loom",
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "unsloth/Qwen3.5-35B-A3B-GGUF@bc014a17:Qwen3.5-35B-A3B-Q4_K_M.gguf",
    "file_type": null,
@@ -2298,6 +2334,7 @@
   },
   "Qwen3.5-4B-Loom": {
    "arch": "qwen35",
+   "card": "loom-fun/unsloth-Qwen3.5-4B-loom",
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "unsloth/Qwen3.5-4B-GGUF@e87f1764:Qwen3.5-4B-Q4_K_M.gguf",
    "file_type": null,
@@ -2338,6 +2375,7 @@
   },
   "Qwen3.5-9B-Loom": {
    "arch": "qwen35",
+   "card": "loom-fun/unsloth-Qwen3.5-9B-loom",
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "unsloth/Qwen3.5-9B-GGUF@3885219b:Qwen3.5-9B-Q4_K_M.gguf",
    "file_type": null,
@@ -2386,6 +2424,7 @@
   },
   "Qwen3.6-27B-Loom": {
    "arch": "qwen35",
+   "card": "loom-fun/ggml-org-Qwen3.6-27B-loom",
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "ggml-org/Qwen3.6-27B-GGUF@1132d039:Qwen3.6-27B-Q4_K_M.gguf",
    "file_type": null,
@@ -2434,6 +2473,7 @@
   },
   "Qwen3.6-35B-A3B-Loom": {
    "arch": "qwen35moe",
+   "card": "loom-fun/ggml-org-Qwen3.6-35B-A3B-loom",
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "ggml-org/Qwen3.6-35B-A3B-GGUF@52f9f9b8:Qwen3.6-35B-A3B-Q4_K_M.gguf",
    "file_type": null,
@@ -2498,6 +2538,7 @@
   },
   "Qwen3.8-27B-Loom": {
    "arch": "qwen35",
+   "card": "loom-fun/bartowski-Qwen3.8-27B-loom",
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "bartowski/Qwen3.8-27B-GGUF@87410e7b:Qwen3.8-27B-Q4_K_M.gguf",
    "file_type": null,
@@ -2530,6 +2571,7 @@
   },
   "Qwen3.8-Flash-Next-Loom": {
    "arch": "qwen4exp",
+   "card": "loom-fun/unsloth-Qwen3.8-Flash-Next-loom",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
    "file": "unsloth/Qwen3.8-Flash-Next-GGUF@d9620119:UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
    "file_type": null,
@@ -2562,6 +2604,7 @@
   },
   "Qwen4-35B-A3B-Loom": {
    "arch": "qwen4exp",
+   "card": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
    "file": "loom-fun/Qwen4-35B-A3B-GGUF@900d7047:Qwen4-35B-A3B-Q4_K_M.gguf",
    "file_type": null,
@@ -2570,6 +2613,7 @@
   },
   "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": {
    "arch": "qwen4exp",
+   "card": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
    "file": "unsloth/Qwen4-35B-A3B-GGUF@400b9113:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
@@ -2578,6 +2622,7 @@
   },
   "Qwen4-35B-A3B-UD-Q6_K_XL-Loom": {
    "arch": "qwen4exp",
+   "card": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
    "file": "unsloth/Qwen4-35B-A3B-GGUF@85a51187:UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
    "file_type": null,
@@ -2586,6 +2631,7 @@
   },
   "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": {
    "arch": "qwen4exp",
+   "card": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
    "file": "unsloth/Qwen4-35B-A3B-GGUF@85a51187:UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
    "file_type": null,
@@ -2690,6 +2736,7 @@
   },
   "Sage-A1.5-Loom": {
    "arch": "qwen35moe",
+   "card": "loom-fun/InternScience-Sage-A1.5-loom",
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "InternScience/Sage-A1.5-Q4_K_M-GGUF@10b179b5:Sage-A1.5-Q4_K_M.gguf",
    "file_type": null,
@@ -2722,6 +2769,7 @@
   },
   "Spark-X2.5-4B-Loom": {
    "arch": "spark2_5",
+   "card": "loom-fun/XHToken-Spark-X2.5-4B-loom",
    "detail": "spark2_5 (Spark2_5ForCausalLM)",
    "file": "XHToken/Spark-X2.5-4B-GGUF@9826e0be:Spark-X2.5-4B-Q4_K_M.gguf",
    "file_type": null,
@@ -2730,6 +2778,7 @@
   },
   "Spark-X2.6-4B-Loom": {
    "arch": "spark2_5",
+   "card": "loom-fun/bartowski-Spark-X2.6-4B-loom",
    "detail": "spark2_5 (Spark2_5ForCausalLM)",
    "file": "bartowski/Spark-X2.6-4B-GGUF@17682e38:Spark-X2.6-4B-Q4_K_M.gguf",
    "file_type": null,
@@ -2914,6 +2963,7 @@
   },
   "gemma-3-1b-it-Loom": {
    "arch": "gemma3",
+   "card": "loom-fun/ggml-org-gemma-3-1b-it-loom",
    "detail": "gemma3 (Gemma3ForCausalLM, +2)",
    "file": "ggml-org/gemma-3-1b-it-GGUF@f9c28bcd:gemma-3-1b-it-Q4_K_M.gguf",
    "file_type": null,
@@ -2930,6 +2980,7 @@
   },
   "gemma-4-12B-it-Loom": {
    "arch": "gemma4",
+   "card": "loom-fun/unsloth-gemma-4-12B-it-loom",
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-12B-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
@@ -2938,6 +2989,7 @@
   },
   "gemma-4-26B-A4B-it-Loom": {
    "arch": "gemma4",
+   "card": "loom-fun/lmstudio-community-gemma-4-26B-A4B-it-loom",
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "lmstudio-community/gemma-4-26B-A4B-it-GGUF@f6e67478:gemma-4-26B-A4B-it-Q4_K_M.gguf",
    "file_type": null,
@@ -2946,6 +2998,7 @@
   },
   "gemma-4-31B-it-Loom": {
    "arch": "gemma4",
+   "card": "loom-fun/unsloth-gemma-4-31B-it-loom",
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-31B-it-GGUF@c1ac76e9:gemma-4-31B-it-Q4_K_M.gguf",
    "file_type": null,
@@ -2954,6 +3007,7 @@
   },
   "gemma-4-E2B-it-Loom": {
    "arch": "gemma4",
+   "card": "loom-fun/unsloth-gemma-4-E2B-it-loom",
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-E2B-it-GGUF@0314792d:gemma-4-E2B-it-Q4_K_M.gguf",
    "file_type": null,
@@ -2962,6 +3016,7 @@
   },
   "gemma-4-E4B-it-Loom": {
    "arch": "gemma4",
+   "card": "loom-fun/unsloth-gemma-4-E4B-it-loom",
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-E4B-it-GGUF@bfc15c38:gemma-4-E4B-it-Q4_K_M.gguf",
    "file_type": null,
@@ -3007,6 +3062,7 @@
   },
   "gpt-oss-20b-Loom": {
    "arch": "gpt-oss",
+   "card": "loom-fun/unsloth-gpt-oss-20b-loom",
    "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
    "file": "unsloth/gpt-oss-20b-GGUF@d449b42d:gpt-oss-20b-Q4_K_M.gguf",
    "file_type": null,

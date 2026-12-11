@@ -648,7 +648,8 @@ while :; do
     sleep "$poll"
 done
 case $HELD in all) _devs="gpu npu" ;; *) _devs=$HELD ;; esac
-for _x in $_devs; do echo "${BOX_HOLD_WHO:-$(id -un)} $(date -u +%FT%TZ) $*" > "$D/box-$_x.who" 2>/dev/null; done
+_whol="${BOX_HOLD_WHO:-$(id -un)} $(date -u +%FT%TZ) $*"   # the label this ticket writes, so its end can tell ours from a newer one's
+for _x in $_devs; do printf '%s\n' "$_whol" > "$D/box-$_x.who" 2>/dev/null; done
 _hself="$$ $(starttime $$)"   # this ticket, as the re-entry check names it (box-holder-<dev>: pid + start time)
 for _x in $_devs; do printf '%s\n' "$_hself" > "$D/box-holder-$_x" 2>/dev/null; done
 case $HELD in gpu) exec 9>&- ;; npu) exec 8>&- ;; esac   # split: the other device's lock file is not held open
@@ -672,6 +673,11 @@ else
 fi
 rc=$?
 for _x in $_devs; do [ "$(cat "$D/box-holder-$_x" 2> /dev/null)" = "$_hself" ] && : > "$D/box-holder-$_x" 2> /dev/null; done   # ours only
+# Ours only: a label left behind by an ended ticket names a lane that no longer holds the box (12-11 09:10Z: .who read
+# `gufo ...` while `st-glm` held the lock), so anyone reading that file alone blames the wrong lane. Cleared while the lock
+# is still held, so no newer holder can have written it. shortcut: a SIGKILLed ticket still leaves its label, so a reader
+# must confirm against the lock (`box-hold status` does: it prints "holder <dev>: none").
+for _x in $_devs; do [ "$(cat "$D/box-$_x.who" 2> /dev/null)" = "$_whol" ] && : > "$D/box-$_x.who" 2> /dev/null; done
 # Leftovers (review cl-flm on #3600): `timeout` signals only the process it started, so a server the command forked keeps
 # the inherited lock descriptors (8/9) and the box stays locked after the ticket ends. Any process other than this one
 # and the queue's waiters (they hold the files open to poll) that still has a lock file open is this ticket's leftover:

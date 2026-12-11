@@ -95,10 +95,14 @@ BOX_HOLD_WAIT=1 sh "$BH" gpu true 2> "$T/err4"; rc=$?
 wait
 [ -z "$(ls "$T/locks/queue")" ] && ok "timed-out ticket left the queue" || bad "queue left: $(ls "$T/locks/queue")"
 
-# 5. rc + who
-BOX_HOLD_WHO=lane-x sh "$BH" npu sh -c 'exit 5'; rc=$?
+# 5. rc + who: the label names the holder while the ticket runs and is cleared when it ends (a stale label named a lane
+# that no longer held the box: 12-11 09:10Z, `.who` read `gufo ...` while `st-glm` held the lock)
+BOX_HOLD_WHO=lane-x sh "$BH" npu sh -c "cat '$T'/locks/box-gpu.who > '$T/who-during'; exit 5"; rc=$?
 [ "$rc" = 5 ] && ok "command rc passes through" || bad "rc $rc, wanted 5"
-grep -q "^lane-x " "$T/locks/box-gpu.who" && grep -q "^lane-x " "$T/locks/box-npu.who" && ok ".who files name the holder (both locks)" || bad "who: $(cat "$T"/locks/box-*.who)"
+grep -q "^lane-x " "$T/who-during" && ok ".who files name the holder (both locks)" || bad "who during: $(cat "$T/who-during")"
+if [ -s "$T/locks/box-gpu.who" ] || [ -s "$T/locks/box-npu.who" ]; then bad "stale .who after the ticket ended: $(tr '\n' ' ' < "$T/locks/box-gpu.who")"; else ok ".who cleared when the ticket ends (no stale label)"; fi
+BOX_HOLD_WHO=lane-y sh "$BH" npu sh -c "echo 'other-lane 2026-01-01T00:00:00Z foreign' > '$T/locks/box-gpu.who'"
+grep -q "^other-lane " "$T/locks/box-gpu.who" && ok "a label this ticket did not write is left alone" || bad "a foreign label was cleared: $(cat "$T/locks/box-gpu.who")"
 
 # 6. CI jumps the line, FIFO among CI
 : > "$T/order"; rm -rf "${T:?}/locks/box-ages"; : > "$T/locks/box-focus"; : > "$T/locks/box-running"; : > "$T/locks/box-focus-done"   # each ordering arm: no ages, no focus (v5/v6)

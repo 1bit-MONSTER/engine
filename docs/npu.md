@@ -2960,6 +2960,39 @@ is exactly what engine#3863's first work item removes. The 9 are a registry gap 
 census keys a config with no `architectures` on its `model_type`, and those nine declare a `model_type` that is
 not an HF class, so no row exists for them to be mapped by.
 
+### The community Q4NX repos, measured the same way (engine#3863)
+
+Same tool, same payload, the other half of the Q4NX population: **244 repos carry a `*.q4nx` file** (FastFlowLM 71,
+Atomic-Germ 79, OpenFlowLM 42, and 52 from 22 other authors — the three org listings plus HF model search for
+`NPU2`/`Q4NX`). 241 of their pack configs are readable; of the 168 that are not FastFlowLM's, **14 load on the released
+v2026.50 payload as published** — every one of them because it re-packs a shape the release already carries:
+
+`Atomic-Germ/Qwen3-0.6B`, `Qwen3-1.7B`, `Qwen3-1.7B-BASE`, `Qwen3-4B`, `Qwen3-4B-Instruct-2507`,
+`Qwen3-4B-Thinking-2507`, `DynaGuard-4B`; `OpenFlowLM/Qwen3-0.6B`, `Qwen3-1.7B`, `Qwen3-4B`, `Qwen3-4B-Instruct-2507`,
+`Qwen3-4B-Thinking-2507`; `julianmb/MiniCPM5-2B-NPU2`; `nova-shadowtail/Qwen3Guard-0.6B-Q4_1`.
+
+Ten of the 14 were served end to end on the NPU (one `box-hold npu` ticket each, `1bit serve -m <pack> --device npu`,
+greedy, the known-answer prompts) and the shipped set each log names is the pack's own shape. What the sweep found is
+worth keeping beside the numbers, because none of it is visible from a file listing:
+
+- **A matching shape is necessary, not sufficient.** `julianmb/MiniCPM5-2B-NPU2` declares `Qwen3ForCausalLM` at
+  `2048x6144x16x8`, so it loads on the 1.7B set (ready 7 s, 18 tok/s) and answers token salad — its config declares 42
+  layers and `vocab 130560`, and it ships `attn/dequant/layer/mm.xclbin`, i.e. it is a relabelled MiniCPM5. Serving is
+  what tells the two apart; the coverage table cannot.
+- **Two publishers, one arithmetic error.** Both `Qwen3-0.6B` packs answer `409` for `17*23` while both 1.7B and both
+  base-4B packs answer `391`, and both `Qwen3-4B-Instruct-2507` packs answer `401`. Same model, same wrong answer across
+  independent re-packs: that is the checkpoint, not the pack or the route.
+- **The `-Thinking-2507` packs are not split.** They publish their template only inside `tokenizer_config.json` (no
+  `chat_template.jinja` file); the route reads it (`template sha256=… (tokenizer_config.json)`), yet the reasoning arrives
+  in `content` with `reasoning_content` empty and `reasoning_tokens: 0`, unlike the FastFlowLM `-Thinking-2507` row
+  above. Recorded as evidence for the chat-template route (engine#2135's family), not as a fixed defect.
+- `Atomic-Germ/DynaGuard-4B` leaks a literal `</think>` into `content` with `enable_thinking: false`, and
+  `nova-shadowtail/Qwen3Guard-0.6B` answers in its guard format (`Safety: Safe / Categories: None`) — both are their
+  templates, not the route.
+
+The rest is the same wall as above: **57 community packs wait on 12 shapes** no sealed set covers, and
+`4096x12288x16x4` alone is 27 of the 314 pack directories across both sweeps.
+
 ### FastFlowLM's own containers, served as published: measured rows (engine#1786)
 
 The tables above answer "does the registry map this family". This one answers a different question for the packs

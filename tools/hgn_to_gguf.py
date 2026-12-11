@@ -1062,6 +1062,46 @@ def _join_row(first, second, name):
                 bytes=first["bytes"] + second["bytes"], join=(first, second), full_dims=list(dims))
 
 
+# A GGUF tensor's byte count by ggml type, because a draft file is a *copy* of two target tensors and copying the
+# wrong number of bytes silently takes the next tensor's along.  An earlier version fell back to one byte per element
+# for anything it did not know, so a Q4_K row (144 B per 256 values) was sized 1.78x too large: the lent `token_embd`
+# swallowed the next tensor's bytes and the last tensor ran off the end of the file, with nothing failing on the way
+# out.  One byte per element is right for no type at all; the table below is (bytes per block, values per block) and a
+# type that is not in it is refused by name rather than sized by a guess.
+GGUF_TYPE_BLOCKS = {
+    0: (4, 1),        # F32
+    1: (2, 1),        # F16
+    2: (18, 32),      # Q4_0
+    3: (20, 32),      # Q4_1
+    6: (22, 32),      # Q5_0
+    7: (24, 32),      # Q5_1
+    8: (34, 32),      # Q8_0
+    9: (36, 32),      # Q8_1
+    10: (84, 256),    # Q2_K
+    11: (110, 256),   # Q3_K
+    12: (144, 256),   # Q4_K
+    13: (176, 256),   # Q5_K
+    14: (210, 256),   # Q6_K
+    15: (292, 256),   # Q8_K
+    30: (2, 1),       # BF16
+}
+
+
+def gguf_type_bytes(gtype, elements):
+    """The bytes a GGUF tensor of `gtype` and `elements` values occupies on disk.
+
+    A type this tool cannot size is refused by name: a draft file copies these bytes verbatim, so a wrong count is a
+    file that is corrupt rather than one that is refused, and the caller cannot tell afterwards.
+    """
+    if gtype not in GGUF_TYPE_BLOCKS:
+        raise H.BadContainer(f"ggml type {gtype} is not one this tool can size, so it cannot be lent to a draft "
+                             f"file (known: {sorted(GGUF_TYPE_BLOCKS)})")
+    per_block, values = GGUF_TYPE_BLOCKS[gtype]
+    if elements % values:
+        raise H.BadContainer(f"ggml type {gtype}: {elements} values is not a whole number of {values}-value blocks")
+    return elements // values * per_block
+
+
 def _drafter_trunk(source):
     """The target's table, for the two rows a draft file also has to carry.
 
@@ -1079,8 +1119,7 @@ def _drafter_trunk(source):
             count = 1
             for d in dims:
                 count *= d
-            nbytes = ((count + Q8_0 - 1) // Q8_0) * Q8_0_BYTES if gtype == GGML_TYPE_Q8_0 else count * \
-                {GGUF_TYPE_F32: 4, GGML_TYPE_BF16: 2, GGML_TYPE_F16: 2}.get(gtype, 1)
+            nbytes = gguf_type_bytes(gtype, count)
             lent[name] = dict(name=name, dims=list(reversed(dims)), elements=count, dtype=-1,
                               bytes=nbytes, offset=0, raw=blob[data_at + offset:data_at + offset + nbytes],
                               raw_type=gtype)
@@ -1097,8 +1136,7 @@ def _drafter_trunk(source):
                 count = 1
                 for d in dims:
                     count *= d
-                nbytes = ((count + Q8_0 - 1) // Q8_0) * Q8_0_BYTES if gtype == GGML_TYPE_Q8_0 else count * \
-                    {GGUF_TYPE_F32: 4, GGML_TYPE_BF16: 2, GGML_TYPE_F16: 2}.get(gtype, 1)
+                nbytes = gguf_type_bytes(gtype, count)
                 # the head reverses `dims` on the way out, so a copy row stores them the way the GGUF had them
                 rows[name] = dict(name=name, dims=list(reversed(dims)), elements=count, dtype=-1, bytes=nbytes,
                                   offset=data_at + offset, copy=(source, data_at + offset, nbytes, gtype))
@@ -2555,6 +2593,43 @@ def self_test():
             raise AssertionError("a refused target row must not be lent")
 
 
+    def a_lent_row_is_sized_by_its_ggml_type():
+        """A draft file copies two target tensors byte for byte, so their sizes come from the ggml type's block
+        geometry and never from a guess.
+
+        Review on #4245 measured the guess: with one byte per element, a Q4_K row (144 B per 256 values) was sized
+        1.78x too large, so the lent `token_embd` swallowed the next tensor's bytes and the last one ran off the end
+        of the file -- a draft file that is wrong by construction and fails no check on the way out.
+        """
+        np = _numpy()
+        per_row = gguf_type_bytes(12, 4096)                     # Q4_K: 4096 values, 144 B per 256
+        assert per_row == 4096 // 256 * 144 == 2304, per_row
+        assert gguf_type_bytes(14, 4096) == 4096 // 256 * 210    # Q6_K
+        assert gguf_type_bytes(8, 4096) == 4096 // 32 * 34       # Q8_0
+        assert gguf_type_bytes(0, 4096) == 4096 * 4              # F32
+        try:
+            gguf_type_bytes(19, 4096)                            # IQ1_S: not in the table
+        except H.BadContainer as e:
+            assert "cannot be lent" in str(e) and "19" in str(e), str(e)
+        else:
+            raise AssertionError("a type the tool cannot size must be refused, not guessed at")
+        rows = [{"name": n, "dims": [16, 256], "elements": 4096, "dtype": -1, "bytes": per_row,
+                 "copy": ("mem", 0, per_row, 12)} for n in ("token_embd.weight", "output.weight")]
+        head, _ = _gguf_head({"version": 2}, rows, arch="qwen4exp",
+                            kv=[("general.architecture", GGUF_STRING, "qwen4exp"),
+                                ("qwen4exp.block_count", GGUF_UINT32, 41)])
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+            f.write(head)
+            f.write(bytes(range(256)) * (2 * per_row // 256))   # two distinguishable payloads
+            f.flush()
+            path = f.name
+        tmp.append(path)
+        lent = {r["name"]: r for r in _drafter_trunk(path)["trunk_rows"]}
+        for name in ("token_embd.weight", "output.weight"):
+            assert lent[name]["bytes"] == per_row, (name, lent[name]["bytes"])
+            assert lent[name]["raw_type"] == 12, lent[name]["raw_type"]
+            assert len(lent[name]["raw"]) == per_row, (name, len(lent[name]["raw"]))
+
     def metadata_survives_the_typed_writer():
         """A copied key keeps its type: an array stays an array of its element type and a string stays a
         string, which is what makes the tokenizer of a llama.cpp file readable at all."""
@@ -2791,6 +2866,7 @@ def self_test():
              ("a decoded fused payload is sliced on its values",
               a_decoded_fused_payload_is_sliced_on_its_values, False),
              ("a fused pair is cut at half of its own axis", a_fused_pair_is_cut_at_half_of_its_own_axis, False),
+             ("a lent row is sized by its ggml type", a_lent_row_is_sized_by_its_ggml_type, False),
              ("a target row leant from a GGUF goes through verbatim",
               a_target_row_leant_from_a_gguf_goes_through_verbatim, False),
              ("fp8g is E4M3 bytes under one scale", fp8_is_e4m3_scaled, False),

@@ -3118,6 +3118,13 @@ add_test(NAME model_picker COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_picker_tes
 # discipline (part -> sha256 -> rename, and a refusal that leaves neither a file nor a .part) is measured with no
 # model, no GPU and no network.
 add_test(NAME model_get COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_get_test.sh)
+# engine#4168: which int8 dot-product tier this CPU actually wins on, at a MoE expert's shape. Standalone (no ggml, no
+# model, no device); the self-test checks every available tier bit-exact against a scalar reference and that the reported
+# choice is the fastest MEASURED one. 77 = no AVX2 here, which is a skip rather than a pass.
+add_executable(cpu_tier_bench tools/cpu_tier_bench.cpp)
+add_test(NAME cpu_tier_bench_self COMMAND cpu_tier_bench --self-test --dims 512x2048)
+set_tests_properties(cpu_tier_bench_self PROPERTIES SKIP_RETURN_CODE 77)
+add_dependencies(onebit cpu_tier_bench)
 # engine#4058: `1bit models installed` reads <models>/models.json, the record `1bit-model-get` writes (which bucket this
 # machine carries, shipped vs fetched, and the repository/revision the bytes were verified against). No network, no
 # device: a fixture record in a temp dir, a malformed one, and a machine with none.

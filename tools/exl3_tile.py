@@ -254,15 +254,32 @@ def self_test():
     one("state 0 decodes to the codebook's bias end (-10.3828 * 0.006767 + ... is inside the range)",
         -3.5 < mul1_values([0])[0] < 0.0)
 
+    # engine BUG (BACKLOG, hermes-review 12-11): `flags` was keyed by the WHOLE token, so `--tile=3` stored
+    # {"--tile=3": "3"} and `flags.get("--tile")` was always None -- the flag was silently ignored and every run read
+    # tile 0. These arms pin the shape that made it invisible: the key is the flag, not the token.
+    one("flags: --tile=3 keys by the flag", parse_flags(["--tile=3"]) == {"--tile": "3"})
+    one("flags: flags.get('--tile') finds it", parse_flags(["--tile=3"]).get("--tile", "0") == "3")
+    one("flags: no flag means the default", parse_flags([]).get("--tile", "0") == "0")
+    one("flags: a path argument is not a flag", parse_flags(["a.safetensors"]).get("--tile", "0") == "0")
+
     print(f"\nexl3_tile self-test: {len(ok)}/{len(ok)} passed")
     return 0
+
+
+def parse_flags(argv):
+    """{flag: value} for the `--flag=value` tokens in argv; anything else is left to the caller.
+
+    Keyed by the FLAG ("--tile"), never by the whole token ("--tile=3"): keying by the token made every
+    `flags.get("--tile")` return None, so the option was accepted and ignored (BACKLOG, fixed 12-11).
+    """
+    return {a.split("=", 1)[0]: a.split("=", 1)[1] for a in argv if a.startswith("--") and "=" in a}
 
 
 def main(argv):
     if "--self-test" in argv[1:]:
         return self_test()
     args = [a for a in argv[1:] if not a.startswith("--")]
-    flags = {a: a.split("=", 1)[1] for a in argv[1:] if a.startswith("--") and "=" in a}
+    flags = parse_flags(argv[1:])
     if len(args) != 2:
         print(__doc__.strip().split("Usage:")[1].strip(), file=sys.stderr)
         return 2

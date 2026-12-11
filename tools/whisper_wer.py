@@ -99,8 +99,10 @@ def serve_arm(url, manifest, out_dir, model="", manifest_dir="."):
         if not os.path.exists(wav):
             print(f"  {m['id']}: no wav at {wav}", file=sys.stderr)
             continue
+        # `-w` so the HTTP status arrives with the body: `curl -sS` exits 0 on a 4xx/5xx, so without it a proxy's
+        # 502 page would be scored as a transcript and the run would report a WER over an error message.
         cmd = ["curl", "-sS", "-X", "POST", endpoint, "-F", f"file=@{wav};type=audio/wav",
-               "-F", "response_format=text"]
+               "-F", "response_format=text", "-w", "\n%{http_code}"]
         if model:
             cmd += ["-F", f"model={model}"]
         r = subprocess.run(cmd, capture_output=True, text=True)
@@ -108,13 +110,18 @@ def serve_arm(url, manifest, out_dir, model="", manifest_dir="."):
         if r.returncode != 0:
             print(f"  {m['id']}: curl failed ({r.returncode}): {r.stderr.strip()[:120]}", file=sys.stderr)
             continue
-        body = r.stdout
+        body, _, code = r.stdout.rpartition("\n")
+        if not code.strip().startswith("2"):
+            print(f"  {m['id']}: serve answered HTTP {code.strip()}: {body.strip()[:160]}", file=sys.stderr)
+            continue
         if body.lstrip().startswith("{"):        # a JSON error with response_format ignored
             try:
                 j = json.loads(body)
                 print(f"  {m['id']}: serve answered {j.get('error', j)}", file=sys.stderr)
                 continue
             except ValueError:
+                # Status was 2xx and the body merely begins with `{`, which a transcript legitimately can. It is the
+                # answer, so fall through and write it; silence here is the intended outcome, not a swallowed error.
                 pass
         with open(out, "w") as f:
             f.write(body)

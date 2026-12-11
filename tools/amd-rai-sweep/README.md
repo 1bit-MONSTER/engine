@@ -28,6 +28,7 @@ avoids them.
 | `run_onnx_image.py` | runs one pack's `*.onnx` on the CPU EP with the repo's own preprocessing; prints load/infer, shapes and the box's load average |
 | `run_whisper_onnx.py` | runs a Whisper pack's ONNX encoder+decoder pair, greedy decode, transcript, `RTF(compute)` vs `RTF(incl load)` |
 | `sweep_family.py` | per-repo loop: free-space floor → minimal download (with `.onnx.data` sidecars) → run → write the `result:<repo>` row → delete |
+| `check_packed_blob_layout.py` | where a 1.5-era pack's `*MatMulNBits_packed` blob keeps its scales: the subvolume reading (32 bf16 at +2,112 of each 2,176 B) against the per-68-byte-row reading, on the same bytes (engine#3862) |
 | `sweep_oga_packs.py` | the OGA NPU (LLM) half: classify every pack from its **file list** (which file holds the weights), then `1bit npu-pack info`/`import` one downloaded pack at a time and record what the importer says |
 
 ## What AMD's packs contain (measured, 2026-11-08)

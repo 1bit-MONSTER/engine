@@ -119,6 +119,17 @@ int main() {
           "a placement the budget cut short is not a measurement, even when it looks faster");
     check(probe_verdict(at(steps, 0.0), at(steps, 100.0), steps, true) == ProbeVerdict::kKeepStatic,
           "0 tok/s on the given plan is not a win to copy");
+    //    The declining arms on both sides of the boundary.
+    check(probe_verdict(at(steps, 100.0), at(steps, 100.0), steps, true) == ProbeVerdict::kKeepStatic,
+          "equal rates keep the static plan");
+    check(probe_verdict(at(steps, 110.0), at(steps, 100.0), steps, true) == ProbeVerdict::kKeepStatic,
+          "a static plan faster by more than the resolution keeps the static plan: the faster side decides");
+    check(probe_verdict(at(steps, 100.0), at(steps, 110.0), steps, true) == ProbeVerdict::kAdoptAlt,
+          "neither role is special: the same margin the other way adopts the inverse placement");
+    check(probe_verdict(at(0, 0.0), at(0, 0.0), steps, true) == ProbeVerdict::kNotMeasured,
+          "no steps timed on either side is not a measurement at all");
+    check(probe_verdict(at(steps, 100.0), at(0, 0.0), steps, true) == ProbeVerdict::kNotMeasured,
+          "an absent inverse measurement never decides, however the given plan measured");
 
     // 2. The pair is the unit: both orders are totalled, and only the totals' rate decides.
     check(probe_verdict(at(2 * steps, 100.0), at(2 * steps, 106.0), steps, true) == ProbeVerdict::kAdoptAlt,

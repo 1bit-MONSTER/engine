@@ -631,6 +631,70 @@ int main() {
         fs::remove_all(d);
     }
 
+    // ---- arm 5: an op whose DATA input is an initializer no earlier node loaded (fleet BACKLOG 12-11, cl-review) ----
+    // Whisper ties its output head to the embedding: `Transpose(model.decoder.embed_tokens.weight)` feeds the last
+    // MatMul, and the same table feeds the first Gather. In the export's own order the Gather runs first and loads
+    // the table into the run as a side effect, so the Transpose finds it. Sorted, the Transpose depends on nothing
+    // and runs first -- and it read its input as "a tensor an earlier node produced", so the real whisper pair
+    // failed at window 0 with "node input 'model.decoder.embed_tokens.weight' was never produced". This graph is
+    // that shape in four nodes, written with the Transpose FIRST (a valid order: its only input is an initializer),
+    // and driven for two steps with a cache, so it fails the same way without a model and without the sort.
+    {
+        const fs::path d = fs::temp_directory_path() /
+                           ("onnx_tiedhead_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(d);
+        auto raw_of = [](const std::vector<float>& v) {
+            return std::string(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(float));
+        };
+        const std::string init_t = pb::tensor("T", {4, 2}, 1, raw_of({0.5f, -1.0f, 2.0f, 0.25f, -0.75f, 1.5f, 0.125f, 3.0f}));
+        const std::string n_h = pb::node("Transpose", "n_h", {"T"}, {"Th"});           // the tied head: T^T, [2,4]
+        const std::string n_e = pb::node("Gather", "n_e", {"T", "input_ids"}, {"e"});  // the embedding: [1,4,2]
+        const std::string n_o = pb::node("MatMul", "n_o", {"e", "Th"}, {"out"});        // logits: [1,4,4]
+        const std::string head_first = pb::model({n_h, n_e, n_o}, {init_t});
+        const std::string gather_first = pb::model({n_e, n_h, n_o}, {init_t});
+        { std::ofstream o(d / "head_first.onnx", std::ios::binary); o << head_first; }
+        { std::ofstream o(d / "gather_first.onnx", std::ios::binary); o << gather_first; }
+
+        const int64_t toks_a[4] = {0, 1, 2, 3};
+        const int64_t toks_b[4] = {3, 2, 1, 0};
+        auto run2 = [&](const char* file, std::vector<float>* step2, std::string* why) {
+            onebit::npu::pack_import::OnnxGraphInfo g;
+            try {
+                g = onebit::npu::pack_import::parse_onnx_graph((d / file).string());
+            } catch (const std::exception& e) {
+                *why = std::string("parse: ") + e.what();
+                return false;
+            }
+            using onebit::npu::pack_import::run_decoder_graph;
+            onebit::npu::pack_import::DecoderStepCache sc;
+            onebit::npu::pack_import::AudioRunResult c1, c2, u2;
+            std::vector<int64_t> no_dims;
+            if (!run_decoder_graph(g, toks_a, 4, nullptr, no_dims, "out", &c1, why, &sc) ||
+                !run_decoder_graph(g, toks_b, 4, nullptr, no_dims, "out", &c2, why, &sc) ||
+                !run_decoder_graph(g, toks_b, 4, nullptr, no_dims, "out", &u2, why))
+                return false;
+            if (c2.data != u2.data) {
+                *why = "the cached step 2 differs from the uncached run";
+                return false;
+            }
+            *step2 = c2.data;
+            return true;
+        };
+        std::vector<float> want, got;
+        std::string why_g, why_h;
+        const bool ok_g = run2("gather_first.onnx", &want, &why_g);
+        const bool ok_h = run2("head_first.onnx", &got, &why_h);
+        check(ok_g, "the tied head in the export's order (Gather first) runs two cached steps: " + why_g);
+        check(ok_h, "the tied head with the Transpose first reads its initializer and runs two cached steps: " + why_h);
+        if (ok_g && ok_h) {
+            // logits[0][i][j] = T[tok_i] . T[j]; step 2's first token is 3, so element [0][0][3] is T[3] . T[3]
+            check(want.size() == 16 && want[3] == 0.125f * 0.125f + 3.0f * 3.0f,
+                  "the logits are T[tok] . T[j] (step 2, token 3 against row 3)");
+            check(got == want, "and the node order does not change a single logit");
+        }
+        fs::remove_all(d);
+    }
+
     fs::remove_all(f.dir);
     fs::remove_all(bad.dir);
     if (g_failures != 0) {

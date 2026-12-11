@@ -853,9 +853,15 @@ if(Python3_Interpreter_FOUND)
     # engine#3857 / backlog 12-11: the map is read from the PINNED fork's gguf-py, never from an installed
     # `gguf` wheel (an old wheel has no MODEL_ARCH.OPT and the failure used to read as a code defect). A
     # missing checkout is named here, before Python can fall back to site-packages.
+    # A fresh `git worktree` shares no submodules with the tree it was cut from, which is the commonest way to
+    # land here: the directory is empty, the probe then imports whatever `gguf` the interpreter happens to have,
+    # and the failure reads as a wrong wheel rather than an uninitialised submodule (BACKLOG 12-12: four attempts
+    # and ~20 minutes to review a one-file test PR).  Say so in the message, not only in the fix.
     if(NOT EXISTS ${_onebit_gguf_py}/gguf/__init__.py)
         message(FATAL_ERROR "engine#3857: ${_onebit_gguf_py} is missing; the HF->GGUF map needs the pinned "
-                            "llama.cpp. Run: git submodule update --init --depth 1 third_party/llama.cpp")
+                            "llama.cpp. A fresh `git worktree` always looks like this (submodules are "
+                            "not shared with the tree it was cut from). Run: git submodule update --init --depth 1 "
+                            "third_party/llama.cpp")
     endif()
     execute_process(
         COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${_onebit_gguf_py}"
@@ -863,7 +869,9 @@ if(Python3_Interpreter_FOUND)
                 --gguf-py ${_onebit_gguf_py} --out ${ONEBIT_HF2GGUF_MAP}
         RESULT_VARIABLE _hf2gguf_rc OUTPUT_VARIABLE _hf2gguf_out ERROR_VARIABLE _hf2gguf_err)
     if(NOT _hf2gguf_rc EQUAL 0)
-        message(FATAL_ERROR "engine#3857: cannot generate the HF->GGUF tensor map: ${_hf2gguf_out}${_hf2gguf_err}")
+        message(FATAL_ERROR "engine#3857: cannot generate the HF->GGUF tensor map with "
+                            "${Python3_EXECUTABLE} against ${ONEBIT_GGUF_PY} (the interpreter must be able to "
+                            "import that gguf-py, which needs numpy): ${_hf2gguf_out}${_hf2gguf_err}")
     endif()
     message(STATUS "${_hf2gguf_out}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS

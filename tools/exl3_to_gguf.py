@@ -244,7 +244,7 @@ def plan(facts):
             refused.append({"key": u["name"], "why": f"{u['dtype']} has no ggml type"})
             continue
         copied.append({"key": u["name"], "name": k, "dtype": u["dtype"], "bytes": u["bytes"],
-                       "shape": u["shape"], "at": u.get("at"), "disposition": "copy",
+                       "shape": u["shape"], "at": u.get("at"), "file": u.get("file"), "disposition": "copy",
                        "out_bytes": u["bytes"] if u["dtype"] != "F16" else u["bytes"]})
 
     out_total = sum(e["out_bytes"] for e in entries) + sum(c["out_bytes"] for c in copied)
@@ -310,10 +310,13 @@ class NotYet(BadPlan):
     """A model this writer will not produce yet, with the reason and how many tensors it would need."""
 
 
-def write_model(facts, p, reader, kv):
+def write_model(facts, p, readers, kv):
     """The GGUF bytes for a model whose weights are *all* copyable, and a refusal otherwise.
 
-    `reader(at, nbytes)` returns a tensor's stored bytes (a local file, a range request, a test fixture). The
+    `readers` is `{shard file name: reader(at, nbytes)}` -- **per shard**, because an EXL3 tensor's offset is an
+    offset in the file it came from: the 754 copy tensors of a 9-shard model carry offsets spanning 8.06 GB, which
+    is more than any one shard holds. A single callable is accepted only when the model is one file; otherwise it
+    is refused by name rather than left to read plausible ranges out of the wrong shard. The
     refusal is the point of this slice: a trellis tier needs the decode (the tile's matrix placement, `suh`/`svh`
     and the 128-point Hadamard, the transpose), so a file written now would load and be wrong. Writing only what
     is bit-exact means this function cannot produce a plausible-looking wrong model -- and the caller is told
@@ -326,6 +329,12 @@ def write_model(facts, p, reader, kv):
         raise NotYet("cannot write this model yet: " + ", ".join(f"{n} {d}" for d, n in sorted(blocked.items()))
                      + " tensors need the trellis decode, which is not settled (tile placement, suh/svh + "
                        "Hadamard, transpose)")
+    files = sorted({c.get("file") for c in p["copy"] if c.get("file")})
+    if not isinstance(readers, dict):
+        if len(files) > 1:
+            raise NotYet(f"{len(files)} shards, and this writer addresses one file: pass {{shard: reader}}, "
+                         f"because an offset belongs to the shard it came from")
+        readers = {files[0] if files else "": readers}
     tensors = []
     for c in p["copy"]:
         gtype = GGML_TYPES.get(c["dtype"])
@@ -333,7 +342,10 @@ def write_model(facts, p, reader, kv):
             raise NotYet(f"{c['name']}: {c['dtype']} has no ggml type")
         if c.get("at") is None:
             raise NotYet(f"{c['name']}: no payload offset, so it cannot be read")
-        blob = reader(c["at"], c["bytes"])
+        rd = readers.get(c.get("file") or "")
+        if rd is None:
+            raise NotYet(f"{c['name']}: no reader for shard {c.get('file')!r}")
+        blob = rd(c["at"], c["bytes"])
         if len(blob) != c["bytes"]:
             raise NotYet(f"{c['name']}: short read, {len(blob)} of {c['bytes']} bytes")
         tensors.append((c["name"], tuple(reversed(c["shape"])), gtype, blob))
@@ -471,7 +483,7 @@ def self_test():
         {"name": "model.language_model.layers.0.mlp.gate.weight", "dtype": "F16", "shape": [2, 1], "bytes": 4,
          "at": 64}])
     pc = plan(copy_only)
-    blob2 = write_model(copy_only, pc, lambda at, n: store[at][:n], kv_ok)
+    blob2 = write_model(copy_only, pc, {"": lambda at, n: store[at][:n]}, kv_ok)
     with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as fh:
         fh.write(blob2)
         path2 = fh.name
@@ -483,17 +495,34 @@ def self_test():
         and dims2.get("layers.0.mlp.gate.weight") == (1, 2))
     one("a 1-D tensor's dims are unchanged by the reversal", dims2.get("norm.weight") == (4,))
     try:
-        write_model(facts, p, lambda at, n: bytes(n), kv_ok)
+        write_model(facts, p, {"": lambda at, n: bytes(n)}, kv_ok)
         raise AssertionError("a model with trellis tiers was written")
     except NotYet as e:
         one("a model with any trellis tier is refused, naming the dispositions that blocked it",
             "decode" in str(e) and "fuse" in str(e))
     try:
-        write_model(copy_only, pc, lambda at, n: store[at][:n - 1], kv_ok)
+        write_model(copy_only, pc, {"": lambda at, n: store[at][:n - 1]}, kv_ok)
         raise AssertionError("a short read was accepted")
     except NotYet as e:
         ok.append("short read")
         print(f"  ok    a short read is refused ({str(e).split(':')[0]})")
+    # Two shards: each tensor is read through its OWN shard's reader, and one reader for two files is refused.
+    two = dict(facts, linears=[], unclassified=[
+        {"name": "model.language_model.norm.weight", "dtype": "F16", "shape": [4], "bytes": 12, "at": 0,
+         "file": "a-00001.safetensors"},
+        {"name": "model.language_model.layers.0.mlp.gate.weight", "dtype": "F16", "shape": [2, 1], "bytes": 4,
+         "at": 0, "file": "a-00002.safetensors"}])
+    p2 = plan(two)
+    seen = []
+    blob3 = write_model(two, p2, {"a-00001.safetensors": lambda at, n: (seen.append("a"), bytes(n))[1],
+                                  "a-00002.safetensors": lambda at, n: (seen.append("b"), bytes(n))[1]}, kv_ok)
+    one("each tensor is read through its own shard's reader, in name order",
+        sorted(seen) == ["a", "b"] and len(seen) == 2 and blob3[:4] == b"GGUF")
+    try:
+        write_model(two, p2, lambda at, n: bytes(n), kv_ok)
+        raise AssertionError("one reader was accepted for two shards")
+    except NotYet as e:
+        one("one reader for two shards is refused, naming why", "offset belongs to the shard" in str(e))
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))

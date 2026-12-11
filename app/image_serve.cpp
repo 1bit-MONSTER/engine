@@ -21,6 +21,9 @@
 
 #include "image_gen.h"
 #include "image_pack.h"
+#if defined(ONEBIT_NPU_HOST)
+#include "oga_pack.h"   // engine#3864: a vendor-compiled image pack is refused before this route picks a device
+#endif
 
 #include <nlohmann/json.hpp>
 #include <httplib.h>
@@ -141,6 +144,18 @@ bool maybe_serve_image(int argc, char** argv, int* rc) {
     // The device and numeric flags below belong to the IMAGE route only. An LLM `serve -m file.gguf
     // --device hrx` must fall through untouched: #4140's device sentence lives on that path.
     if (!info.is_image) return false;
+#if defined(ONEBIT_NPU_HOST)
+    // engine#3864: a vendor-compiled pack (`-amdnpu`, `-medusa`) keeps its weights inside another runtime's
+    // programs, and this route runs before serve's own directory dispatch -- so `serve -m <amdnpu pack>
+    // --device npu` was answered by the device check below ("image generation takes --device cpu|gpu|auto"),
+    // which reads as a flag problem when the answer is a different model. The structural refusal comes first,
+    // from the one place that knows the two layouts (app/oga_pack.cpp).
+    if (const std::string why = onebit::oga::vendor_pack_problem(model); !why.empty()) {
+        std::fprintf(stderr, "1bit serve: %s\n", why.c_str());
+        *rc = 1;
+        return true;
+    }
+#endif
     if (!port_s.empty() && !parse_int(port_s, &port)) {
         std::fprintf(stderr, "1bit serve: --port needs a non-negative integer\n");
         *rc = 2;

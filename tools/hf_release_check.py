@@ -1614,7 +1614,7 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(any(name == "format" for name, _ in BOX_COLUMNS), "and the format box has its own column")
     ok(reportable(q4n["boxes"]["format"]),
        "a failing format box is printed: %s" % q4n["boxes"]["format"])
-    ok(not reportable(q4["boxes"]["gguf"] if False else {"verdict": "waived", "applies": False}),
+    ok(not reportable({"verdict": "waived", "applies": False}),
        "a box that does not apply is not printed on every GGUF repo")
     ok(reportable({"verdict": "waived", "why": "no Loom card in the family"}),
        "a meaningful waiver still prints")

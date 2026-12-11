@@ -8510,7 +8510,14 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants, boo
         for (size_t i = 0; i < out.nodes.size(); ++i) {
             for (const auto& in : out.nodes[i].ins) {
                 const auto it = producer.find(in);
-                if (it == producer.end() || it->second == i) continue;   // graph input, initializer, or self
+                // Not a producer at all: a graph input or an initializer, which needs no ordering edge.
+                if (it == producer.end()) continue;
+                // A node reading its own output is NOT a legal edge: ONNX is SSA, so a value has exactly one producer
+                // and a node consuming its own output is a malformed graph (a Loop/Scan body is a separate GraphProto,
+                // not an edge inside one). Skipping it means such a graph is ordered as if the edge were absent and
+                // then refused by the executor if it really is unexecutable -- we prefer a specific downstream error
+                // to refusing a file an exporter produced slightly wrong.
+                if (it->second == i) continue;
                 consumers[it->second].push_back(i);
                 ++indeg[i];
             }
@@ -8528,11 +8535,21 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants, boo
                 if (--indeg[j] == 0) ready.push_back(j);
         }
         if (order.size() != out.nodes.size()) {
+            // Name the nodes that could not be ordered: they are the cycle (plus whatever hangs off it), which is what
+            // a reader needs to act on -- an index into `graph.node` is not.
             std::string at;
-            for (size_t i = 0; i < out.nodes.size(); ++i)
-                if (indeg[i] != 0) { at = out.nodes[i].op + (out.nodes[i].name.empty() ? "" : " (" + out.nodes[i].name + ")"); break; }
-            throw std::runtime_error(path + ": the graph is not a DAG -- a cycle survives the dependency sort, at a `" +
-                                     at + "` node, and the executor cannot order it");
+            size_t stuck = 0;
+            for (size_t i = 0; i < out.nodes.size(); ++i) {
+                if (indeg[i] == 0) continue;
+                ++stuck;
+                if (stuck <= 3)
+                    at += (at.empty() ? "" : ", ") + ("`" + out.nodes[i].op + "`" +
+                          (out.nodes[i].name.empty() ? "" : " (" + out.nodes[i].name + ")"));
+            }
+            if (stuck > 3) at += ", and " + std::to_string(stuck - 3) + " more";
+            throw std::runtime_error(path + ": the graph is not a DAG -- " + std::to_string(stuck) +
+                                     " node(s) survive the dependency sort (" + at +
+                                     "), so they are in a cycle or depend on one, and the executor cannot order them");
         }
         if (!std::is_sorted(order.begin(), order.end())) {
             std::vector<OnnxNodeInfo> sorted;

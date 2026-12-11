@@ -172,12 +172,15 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
         // which chunk: q4_1 by default, Q8 where --dtype8 names this tensor -- except on a type whose own
         // blocks are already the container's 4-bit parts, where 8 bits can only make it bigger (the
         // converter prints "already exact at 4 bits" and keeps q4_1 for exactly this case)
-        uint64_t chunk = q4nx::kTile;
-        if (!opt.dtype8.empty() && !q4nx::has_exact_split(src->type) &&
-            std::regex_search(item.q4nx_name, pattern)) {
-            chunk = q4nx::kChunkQ8;
-        }
-        out.dtype8 += chunk == q4nx::kChunkQ8 ? 1 : 0;
+        // the converter's rule has THREE conjuncts, and this had two: `kind != "bf16"` is the one that
+        // matters for a name like `embed_tokens` or a router, where the tensor is written bf16 whatever the
+        // pattern says. Without it the counter reported Q8 chunks that were never written (6 + 15 + 1 = 22
+        // for a 21-tensor model) while the bytes were right -- a wrong number in the one line a reviewer
+        // reads to check that a repack did what they asked.
+        const bool want_q8 = !opt.dtype8.empty() && item.kind != q4nx::Kind::bf16 &&
+                             !q4nx::has_exact_split(src->type) && std::regex_search(item.q4nx_name, pattern);
+        const uint64_t chunk = want_q8 ? q4nx::kChunkQ8 : q4nx::kTile;
+        out.dtype8 += want_q8 ? 1 : 0;
         q4nx::Encoded enc;
         std::string   why;
         if (!q4nx::encode_tensor(src->type, raw.data(), raw.size(), rows, cols, item.kind, chunk, enc, why)) {

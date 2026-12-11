@@ -192,6 +192,25 @@ def main(argv):
             check("Q8" in run_d8.stdout and ", 0 Q8" not in run_d8.stdout,
                   "the summary counts the Q8 chunks it wrote", run_d8.stdout.strip()[-120:])
 
+        # a pattern that only names bf16 tensors must write NO Q8 chunks -- the converter's rule has
+        # `kind != "bf16"` in it, and without that conjunct the summary counted chunks that were never
+        # written (the container was right, the number was not)
+        bf16_ref  = os.path.join(scratch, "ref_bf16")
+        bf16_mine = os.path.join(scratch, "mine_bf16")
+        conv_bf = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gguf_to_q4nx.py"), "pack",
+                                  gguf_path, bf16_ref, "--dtype8", "embed_tokens|norm"],
+                                 capture_output=True, text=True, env=env)
+        run_bf = subprocess.run([tool, gguf_path, bf16_mine, "--dtype8", "embed_tokens|norm"],
+                                capture_output=True, text=True)
+        check(conv_bf.returncode == 0 and run_bf.returncode == 0,
+              "both pack the bf16-only pattern", (run_bf.stderr or "")[-160:])
+        if conv_bf.returncode == 0 and run_bf.returncode == 0:
+            a = open(os.path.join(bf16_ref, "model.q4nx"), "rb").read()
+            b = open(os.path.join(bf16_mine, "model.q4nx"), "rb").read()
+            check(a == b, "the bf16-only pattern's container is byte-identical to the converter's")
+            check(", 0 Q8" in run_bf.stdout, "the summary says 0 Q8 when the pattern named only bf16 tensors",
+                  run_bf.stdout.strip()[-100:])
+
         # the subcommand's own argument handling, on the real binary: a review asked for the layout to be
         # refused at argv the way the converter's `choices` does, and a rule that only the tool obeys is a
         # rule the binary does not have

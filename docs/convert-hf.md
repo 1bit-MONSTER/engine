@@ -108,3 +108,22 @@ Building the reference for the comparison above needs one patch at the current p
 `convert_hf_to_gguf.py` dies with `ValueError: Can not map tensor 'h.0.attn.bias'`. Upstream returns
 before yielding; patching a copy of the tree (or fixing the submodule) is what makes the F16 reference
 file buildable.
+
+### gpt-oss: what converts today, and what does not
+
+`gpt_oss` is the first family whose tensors the pinned fork's name table cannot answer on its own: its
+experts are stored **stacked** (`mlp.experts.down_proj` is `[E, ff, hidden]`, `gate_up_proj` is
+`[E, hidden, 2*ff]`) and gate/up are fused with the two interleaved on the last axis. The converter
+splits them itself — transposing before the split, because `ffn_gate_exps`/`ffn_up_exps` read `dims[0]`
+as the *input* feature — and writes `attention.sliding_window`, which `src/models/openai-moe.cpp`
+requires (it reads the key with no default).
+
+The runtime does load it: the fork spells the architecture `LLM_ARCH_OPENAI_MOE` with the arch string
+`"gpt-oss"` (`src/llama-arch.cpp:147`), and `src/CMakeLists.txt` compiles `models/*.cpp`, so
+`llama_model_openai_moe` is in the binary. A `grep gpt_oss` over `src/` finds nothing and is misleading.
+
+**What does not convert yet:** the published `gpt-oss-20b`/`120b` checkpoints store their experts as
+**MXFP4 blocks plus scales** (`*_blocks` / `*_scales`, uint8), not as the exact-dtype tensors this
+split handles. Those need a repack (nibble layout, then one E8M0 scale per 32) that this converter
+does not yet do, so converting the published model is refused today rather than written wrong. A
+converted file from an exact-dtype export loads; the published one is the next step.

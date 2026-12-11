@@ -36,6 +36,7 @@ sampled subvolume are plausible, and the per-64-byte trailer reading is implausi
 """
 import argparse
 import json
+import math
 import os
 import struct
 import sys
@@ -86,7 +87,7 @@ def bf16_values(raw):
 
 
 def plausible(values):
-    return sum(1 for v in values if v == v and 1e-6 < abs(v) < 1.0)
+    return sum(1 for v in values if not math.isnan(v) and 1e-6 < abs(v) < 1.0)
 
 
 def check_blob(data, offset, length, N, K, block):
@@ -114,7 +115,7 @@ def check_blob(data, offset, length, N, K, block):
         scales = bf16_values(raw[base + SCALES_OFF: base + SCALES_OFF + 2 * SCALE_ROWS])
         found += plausible(scales)
         total += len(scales)
-        extremes += sum(1 for v in scales if v != v or abs(v) > 1e4 or (v != 0 and abs(v) < 1e-30))
+        extremes += sum(1 for v in scales if math.isnan(v) or abs(v) > 1e4 or (v != 0 and abs(v) < 1e-30))
     result["subvolume_scales_plausible"] = f"{found}/{total}"
     result["subvolume_extremes"] = extremes
     result["bias_subvolumes"] = bias
@@ -127,8 +128,8 @@ def check_blob(data, offset, length, N, K, block):
             break
         value = bf16_values(raw[base: base + 2])[0]
         total2 += 1
-        found2 += 1 if value == value and 1e-6 < abs(value) < 1.0 else 0
-        extremes2 += 1 if value != value or abs(value) > 1e4 or (value != 0 and abs(value) < 1e-30) else 0
+        found2 += 1 if not math.isnan(value) and 1e-6 < abs(value) < 1.0 else 0
+        extremes2 += 1 if math.isnan(value) or abs(value) > 1e4 or (value != 0 and abs(value) < 1e-30) else 0
     result["row_trailer_plausible"] = f"{found2}/{total2}"
     result["row_trailer_extremes"] = extremes2
     return result

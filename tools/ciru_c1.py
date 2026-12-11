@@ -40,6 +40,8 @@ F16 aux tensors are folded in and dropped, and every other tensor is copied byte
 mul-mat, so a repack is the cheap way to *run* one of these checkpoints; a C1 kernel is a separate step.
 """
 import argparse
+import base64
+import json
 import os
 import struct
 import subprocess
@@ -523,6 +525,37 @@ def self_test():
             wtensors, _, _ = parse_header(f.read(HEADER_READ))
         check("repacked k=2560 tensor keeps its dims as Q8_0",
               wtensors[name][0] == (2560, 2, 2) and wtensors[name][1] == 8, str(wtensors.get(name)))
+
+    # The publisher's own bytes (engine#3853: the CPU decode is the oracle a later kernel is checked against).
+    # A synthetic row proves this decoder is self-consistent; it cannot prove it agrees with the runtime that
+    # WROTE the format -- both sides of a round trip here are this file's own arithmetic. These two rows are
+    # real slices of the 20 GB trunk with the publisher's decode (`ggml-cuda/c1.cu`: w = r*(d*code + m))
+    # evaluated independently in the fixture generator, and the comparison is bit-exact on 64 weights of each
+    # width, so a nibble order, a d/m swap or a byte order that drifted is a named failure rather than a
+    # plausible-looking repack. Provenance is in the fixture's own `provenance` stanza.
+    fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "fixtures", "c1",
+                           "publisher_rows.json")
+    try:
+        with open(fixture) as fh:
+            published = json.load(fh)
+    except (OSError, ValueError) as exc:
+        check("the publisher's C1 fixture is readable", False, str(exc))
+        published = None
+    if published is not None:
+        for tag, width in (("46", "type 46 K=512"), ("45", "type 45 K=2048")):
+            case = published["rows"][tag]
+            row = base64.b64decode(case["row_b64"])
+            (r,) = struct.unpack("<e", base64.b64decode(case["r_b64"]))
+            table = np.frombuffer(base64.b64decode(case["table_b64"]), dtype="<f2").astype(np.float32)
+            got = dequant_row(row, case["k"], r, table.reshape(256, 2))[:len(case["ref_bits"])]
+            want = np.array([struct.unpack("<f", struct.pack("<I", v))[0] for v in case["ref_bits"]],
+                            dtype=np.float32)
+            bad = [(i, float(got[i]), float(want[i])) for i in range(want.size)
+                   if got[i].tobytes() != want[i].tobytes()]
+            check(f"a real {width} row decodes bit-identically to the publisher's values", not bad,
+                  f"{len(bad)} of {want.size} differ, first {bad[:3]}")
+            check(f"the {width} fixture row is the size ggml.c declares",
+                  len(row) == case["k"] // 2 + case["k"] // 16, f"{len(row)} bytes for k={case['k']}")
 
     print(f"ciru-c1 self-test: {checks - len(fails)}/{checks} arms passed")
     return 1 if fails else 0

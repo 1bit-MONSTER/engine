@@ -83,16 +83,21 @@ def plain_normalize(s):
     return " ".join(s.split())
 
 
-def serve_arm(url, manifest, out_dir, model=""):
-    """Fill an arm dir from a running `1bit serve`: one POST per manifest wav, the transcript to <id>.txt."""
+def serve_arm(url, manifest, out_dir, model="", manifest_dir="."):
+    """Fill an arm dir from a running `1bit serve`: one POST per manifest wav, the transcript to <id>.txt.
+
+    A manifest may name each wav (`wav`) or rely on the layout `whisper_ls_subset.py` writes, `wav/<id>.wav`
+    beside `manifest.json` -- which is the one this was written for and the one that has no `wav` key.
+    """
     os.makedirs(out_dir, exist_ok=True)
     endpoint = url.rstrip("/")
     if not endpoint.endswith("/v1/audio/transcriptions"):
         endpoint += "/v1/audio/transcriptions"
     done = 0
     for m in manifest:
-        wav = m.get("wav")
-        if not wav or not os.path.exists(wav):
+        wav = m.get("wav") or os.path.join(manifest_dir, "wav", m["id"] + ".wav")
+        if not os.path.exists(wav):
+            print(f"  {m['id']}: no wav at {wav}", file=sys.stderr)
             continue
         cmd = ["curl", "-sS", "-X", "POST", endpoint, "-F", f"file=@{wav};type=audio/wav",
                "-F", "response_format=text"]
@@ -155,7 +160,7 @@ def main():
 
     if a.serve:
         arm_dir = a.arm
-        n = serve_arm(a.serve, man, arm_dir, a.serve_model)
+        n = serve_arm(a.serve, man, arm_dir, a.serve_model, os.path.dirname(os.path.abspath(a.manifest)))
         print(f"served: {n} of {len(man)} utterance(s) -> {arm_dir}/")
 
     tdir = a.tokenizer or find_tokenizer()

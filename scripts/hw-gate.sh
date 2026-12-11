@@ -484,9 +484,9 @@ if [ "$SERVE_STEP" = 1 ]; then
     date +%s > "$out/t-$name-loaded"
     if [ "$dokat" = 1 ]; then
       if [ "$MODE" = record ]; then
-        # --drift-guard (engine#4185): the row's first case runs once more at the end of the same server session and a
-        # prompt-processing rate under half its opening reading fails the row, because a box that went slow inside a row
-        # used to be recorded as a number (433 tok/s -> 4.83 tok/s, one process, one placement, measured twice).
+        # --drift-guard (engine#4185): the row's first case runs TWICE more at the end of the same server session, and a
+        # prompt-processing or decode rate under half its opening reading fails the row, because a box that went slow
+        # inside a row used to be recorded as a number (433 tok/s -> 4.83 tok/s, one process, one placement, twice).
         python3 "$ROOT/tools/kat.py" run --url "http://127.0.0.1:$PORT" --repeat "$repeat" --drift-guard \
           --out "$GOLDEN/kat-$name.json" > "$out/kat-$name.txt" 2>&1 || rc=1
       else

@@ -249,12 +249,20 @@ that BF16 with the repo's `imatrix_unsloth.dat`.
 | `IQ4_XS` | 4.52 | 2.11 | 0.065458 | 90.22 % | 14.94 | 1628.1 | 58.7 |
 | `Q4_K_M` | 4.97 | 2.33 | 0.048628 | 91.19 % | 14.41 | 1952.0 | **69.8** |
 | `Q5_K_M` | 5.75 | 2.69 | 0.017583 | 94.49 % | 14.05 | 1652.4 | 54.9 |
-| **`Q6_K`** | **6.58** | 3.08 | **0.010423** | **95.91 %** | 14.05 | 1895.0 | 52.6 |
+| `Q6_K` | 6.58 | 3.08 | 0.010423 | **95.91 %** | 14.05 | 1895.0 | 52.6 |
 | `Q8_0` | 8.51 | 3.99 | 0.001664 | 98.32 % | 13.98 | 921.4 | 45.8 |
+
+The crossing is the **`Q6_K` row at 6.58 bpw (95.91 %)**; `Q5_K_M` at 5.75 bpw is the last arm under
+it (94.49 %), so the bar is bracketed by two measured arms, not inferred between 5.75 and 8.51.
 
 `pp512`/`tg128` are `llama-bench -ngl 99 -p 512 -n 128 -r 3` on HRX, one box-hold ticket after a
 warm-up pass. bpw is file bytes × 8 / 4,022,282,854; the large Qwen3 vocabulary pulls every rung above
 its nominal format (and `UD` is Unsloth's dynamic mix, so the two lowest are 3.05/3.33, not 2.7/3.06).
+**Do not read the two speed columns as a quant-format verdict.** Their spread between arms that differ
+only in type is HRX kernel coverage, not bits: `Q3_K_M` 1,002 vs `IQ3_S` 105 pp512 (the IQ3 prefill
+matcher is missing), and `Q6_K` 52.6 vs `Q4_K_M` 69.8 tg128 at 1.3x the bytes. On a shared box that
+drifts (engine#4109), a decode gap under ~20 % is not a file property; only the same-session pairs here
+are read.
 
 ### What the rows say
 

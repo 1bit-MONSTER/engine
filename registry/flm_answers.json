@@ -21,6 +21,11 @@
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
    "issue": 1780
   },
+  "Gemma4AssistantForCausalLM": {
+   "answer": "not served, and nothing to serve on its own: a 0.15 GiB mtp_weight.q4nx MTP assistant head with no decoder weights; gemma4-assistant is mapped for hrx only and the route has no gemma4 model type or kernels",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 1786
+  },
   "Gemma4ForConditionalGeneration": {
    "answer": "not served: gemma4 is mapped for hrx only; no gemma4 model type or kernels in the NPU route",
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
@@ -90,6 +95,11 @@
    "answer": "not served: a speech-recognition pack (audio encoder + text decoder); `qwen3vl`, hrx only, and the route claims text decoders only",
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
    "issue": 1783
+  },
+  "D1Model": {
+   "answer": "not served: an omni pack (model.q4nx + audio_weight.q4nx + vision_weight.q4nx, with vision_config, audio_encoder_config and the d1_* heads) whose class the registry maps to lfm2 for hrx only, while its config declares model_type lfm3; the route serves LFM2/LFM3 text decoders, not this decision model's audio and vision towers",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 1786
   },
   "DFlash2DraftModel": {
    "answer": "not served: a speculative drafter, not a standalone decoder; `dflash`, hrx only",

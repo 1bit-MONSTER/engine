@@ -134,7 +134,7 @@ def write_baseline(root, path=None):
                     break
                 header.append(line)
     except OSError:
-        pass
+        pass   # no file yet, or nothing readable: a fresh baseline gets only the default header below
     if not header:
         header = ["# std::ofstream writes that predate the ratchet: migrate one, then rerun --baseline so this shrinks.\n"]
     sites = ofstream_sites(root)
@@ -240,7 +240,8 @@ def self_test():
         with open(base, "w") as f:
             f.write("# Copyright 2099 someone\n# SPDX-License-Identifier: Apache-2.0\n")
         write_baseline(repo, base)
-        kept = open(base, encoding="utf-8").read()
+        with open(base, encoding="utf-8") as f:
+            kept = f.read()
         t("# Copyright 2099 someone" in kept and "y.c " in kept,
           "--baseline keeps the notice already at the top and re-adds every site")
         t(len(read_baseline(base)) == 1, "the reader skips the comment block and sees one site")

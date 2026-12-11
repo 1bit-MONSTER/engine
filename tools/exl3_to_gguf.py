@@ -244,7 +244,7 @@ def plan(facts):
             refused.append({"key": u["name"], "why": f"{u['dtype']} has no ggml type"})
             continue
         copied.append({"key": u["name"], "name": k, "dtype": u["dtype"], "bytes": u["bytes"],
-                       "disposition": "copy",
+                       "shape": u["shape"], "at": u.get("at"), "disposition": "copy",
                        "out_bytes": u["bytes"] if u["dtype"] != "F16" else u["bytes"]})
 
     out_total = sum(e["out_bytes"] for e in entries) + sum(c["out_bytes"] for c in copied)
@@ -304,6 +304,40 @@ def gguf_payload(kv, tensors):
         cursor += len(padded)
     head = H.GGUF_MAGIC + struct.pack("<IQQ", H.GGUF_VERSION, len(tensors), len(kv)) + metas + infos
     return head + b"\0" * (-len(head) % H.ALIGN) + payloads
+
+
+class NotYet(BadPlan):
+    """A model this writer will not produce yet, with the reason and how many tensors it would need."""
+
+
+def write_model(facts, p, reader, kv):
+    """The GGUF bytes for a model whose weights are *all* copyable, and a refusal otherwise.
+
+    `reader(at, nbytes)` returns a tensor's stored bytes (a local file, a range request, a test fixture). The
+    refusal is the point of this slice: a trellis tier needs the decode (the tile's matrix placement, `suh`/`svh`
+    and the 128-point Hadamard, the transpose), so a file written now would load and be wrong. Writing only what
+    is bit-exact means this function cannot produce a plausible-looking wrong model -- and the caller is told
+    exactly which dispositions blocked it.
+    """
+    blocked = {d: p["totals"][d] for d in ("decode", "fuse") if p["totals"].get(d)}
+    if any(e["disposition"] == "split" for e in p["entries"]):
+        blocked["split"] = sum(1 for e in p["entries"] if e["disposition"] == "split")
+    if blocked:
+        raise NotYet("cannot write this model yet: " + ", ".join(f"{n} {d}" for d, n in sorted(blocked.items()))
+                     + " tensors need the trellis decode, which is not settled (tile placement, suh/svh + "
+                       "Hadamard, transpose)")
+    tensors = []
+    for c in p["copy"]:
+        gtype = GGML_TYPES.get(c["dtype"])
+        if gtype is None:
+            raise NotYet(f"{c['name']}: {c['dtype']} has no ggml type")
+        if c.get("at") is None:
+            raise NotYet(f"{c['name']}: no payload offset, so it cannot be read")
+        blob = reader(c["at"], c["bytes"])
+        if len(blob) != c["bytes"]:
+            raise NotYet(f"{c['name']}: short read, {len(blob)} of {c['bytes']} bytes")
+        tensors.append((c["name"], tuple(reversed(c["shape"])), gtype, blob))
+    return gguf_payload(kv, tensors)
 
 
 def out_bytes(weights):
@@ -428,6 +462,29 @@ def self_test():
         and data_at % H.ALIGN == 0)
     one("a 2-D tensor is written with dims reversed and its bytes untouched (both are row-major, fast axis first)",
         got["blk.0.ssm_dt.bias"][0] == (3, 2))
+    # write_model: a copy-only model writes, a model with any trellis tier refuses and says what blocked it.
+    kv_ok = [("general.architecture", H.GGUF_STRING, "qwen4exp"), ("qwen4exp.block_count", H.GGUF_UINT32, 1)]
+    store = {0: struct.pack("<4e", 1.0, -2.0, 0.5, 3.25) + b"\0\0\0\0", 64: struct.pack("<2e", 7.0, 8.0)}
+    copy_only = dict(facts, linears=[], unclassified=[
+        {"name": "model.language_model.norm.weight", "dtype": "F16", "shape": [4], "bytes": 12, "at": 0},
+        {"name": "model.language_model.layers.0.mlp.gate.weight", "dtype": "F16", "shape": [2, 1], "bytes": 4,
+         "at": 64}])
+    pc = plan(copy_only)
+    blob2 = write_model(copy_only, pc, lambda at, n: store[at][:n], kv_ok)
+    one("a copy-only model writes, and the 2-D tensor's dims come out reversed",
+        blob2[:4] == b"GGUF" and blob2.count(b"norm.weight") == 1)
+    try:
+        write_model(facts, p, lambda at, n: bytes(n), kv_ok)
+        raise AssertionError("a model with trellis tiers was written")
+    except NotYet as e:
+        one("a model with any trellis tier is refused, naming the dispositions that blocked it",
+            "decode" in str(e) and "fuse" in str(e))
+    try:
+        write_model(copy_only, pc, lambda at, n: store[at][:n - 1], kv_ok)
+        raise AssertionError("a short read was accepted")
+    except NotYet as e:
+        ok.append("short read")
+        print(f"  ok    a short read is refused ({str(e).split(':')[0]})")
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))

@@ -439,8 +439,8 @@ def model_facts(paths, index=None):
             if key in groups:
                 raise BadModel(f"{key}: the same linear appears in more than one shard")
             groups[key] = group_facts(key, parts)
-        other.extend({"name": r["name"], "dtype": r["dtype"], "shape": r["shape"], "bytes": r["bytes"]}
-                     for r in o)
+        other.extend({"name": r["name"], "dtype": r["dtype"], "shape": r["shape"], "bytes": r["bytes"],
+                      "at": r["at"]} for r in o)
     facts = [groups[k] for k in sorted(groups)]
     quant_bytes = sum(f["trellis_bytes"] for f in facts)
     weights = sum(f["weights"] for f in facts)

@@ -158,18 +158,46 @@ fatal_line_in_log() {   # <log>
 repeat_pair_in_log() {   # <log>
     [ -f "$1" ] || return 2
     awk -v max="${HW_GATE_DRIFT_MAX:-2}" '
-        match($0, /prompt eval time = *[0-9.]+ ms \/ *[0-9]+ tokens *\( *[0-9.]+ ms per token, *[0-9.]+ tokens per second\)/) {
-            cell = substr($0, RSTART, RLENGTH)
+        # Both measurements the row asks for twice: the prompt evaluation and the generation. A collapse can be in
+        # either -- the 12-09 log in engine#4185 shows a decode-only one (271 -> 26 tok/s with a normal prefill), which
+        # a prompt-only pairing passes, so both are compared and the worse one decides.
+        function take(kind, cell, ntok, nsp,    tok, sp) {
             tok = cell; sub(/^.*\/ */, "", tok); sub(/ tokens.*/, "", tok)
             sp = cell; sub(/^.*, */, "", sp); sub(/ tokens per second.*/, "", sp)
-            if (tok ~ /^[0-9]+$/ && sp ~ /^[0-9]+\.[0-9]+$/) { ptok[++n] = tok + 0; pspeed[n] = sp + 0 }
+            if (tok ~ /^[0-9]+$/ && sp ~ /^[0-9]+\.[0-9]+$/) {
+                ++count[kind]; ktok[kind, count[kind]] = tok + 0; kspeed[kind, count[kind]] = sp + 0
+            }
+        }
+        match($0, /prompt eval time = *[0-9.]+ ms \/ *[0-9]+ tokens *\( *[0-9.]+ ms per token, *[0-9.]+ tokens per second\)/) {
+            take("prompt", substr($0, RSTART, RLENGTH)); next
+        }
+        match($0, /eval time = *[0-9.]+ ms \/ *[0-9]+ tokens *\( *[0-9.]+ ms per token, *[0-9.]+ tokens per second\)/) {
+            take("decode", substr($0, RSTART, RLENGTH)); next
         }
         END {
-            if (n < 2) exit 2
-            if (ptok[n] != ptok[n - 1]) exit 3          # two evaluations, but not the same prompt: the pair is absent
-            ratio = (pspeed[n] > 0) ? pspeed[n - 1] / pspeed[n] : 0
-            printf "same %d-token prompt: first %.2f tok/s / repeat %.2f tok/s, ratio %.2f (max %s)\n", ptok[n], pspeed[n - 1], pspeed[n], ratio, max
-            exit (ratio > max + 0) ? 1 : 0
+            worst = 0; verdict = 2; detail = ""; mismatched = ""
+            for (kind in count) {
+                n = count[kind]
+                if (n < 2) continue
+                if (ktok[kind, n] != ktok[kind, n - 1]) { mismatched = kind; continue }
+                ratio = (kspeed[kind, n] > 0) ? kspeed[kind, n - 1] / kspeed[kind, n] : 0
+                if (ratio > worst) {
+                    worst = ratio
+                    detail = sprintf("same %d-token %s: first %.2f tok/s / repeat %.2f tok/s, ratio %.2f (max %s)", \
+                                     ktok[kind, n], kind, kspeed[kind, n - 1], kspeed[kind, n], ratio, max)
+                }
+                verdict = (verdict == 1 || ratio > max + 0) ? 1 : 0
+            }
+            if (detail == "") {
+                # no comparable pair at all: a mismatched pair is "the pair we asked for is absent" (3), otherwise
+                # there was nothing to look at (2). The caller turns those into FAIL and SKIP respectively.
+                exit (mismatched != "") ? 3 : 2
+            }
+            print detail
+            # a drift in either measurement outranks a missing pair; a missing pair still outranks a pass, because the
+            # row asked for both and one of them never arrived.
+            if (verdict == 1) exit 1
+            exit (mismatched != "") ? 3 : 0
         }' "$1"
 }
 

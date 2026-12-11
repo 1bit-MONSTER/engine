@@ -48,7 +48,7 @@ ev() { # <task> <tokens> <tok/s>
 # 1. A same-prompt pair on a quiet row passes, and says what it compared.
 { ev 0 24 77.07; ev 1 24 78.66; } > "$tmp/steady.log"
 if out=$(scan "$tmp/steady.log"); then ok "a same-prompt pair within 2x passes"; else bad "a same-prompt pair within 2x passes (got: $out)"; fi
-case $out in *"24-token"*) ok "and the verdict names the prompt size it compared" ;; *) bad "and the verdict names the prompt size (got: $out)" ;; esac
+case $out in *"same "[0-9]*-token*) ok "and the verdict names the measurement and its size" ;; *) bad "and the verdict names the measurement and its size (got: $out)" ;; esac
 
 # 2. The issue's own numbers: the repeat is 16x slower. That is a drift, and both numbers are on the row.
 { ev 0 24 77.07; ev 1 24 4.83; } > "$tmp/drift.log"
@@ -63,6 +63,17 @@ case $out in *"77.07"*"4.83"*) ok "and the row carries both numbers (first / rep
 scan "$tmp/sizes.log" > /dev/null; rc=$?
 [ "$rc" = 3 ] && ok "two different prompt sizes are 'the pair is absent' (exit 3), not a drift and not a skip" || bad "two different prompt sizes are 'the pair is absent' (exit 3), got $rc"
 case $(bash "$gate" --scan-repeat "$tmp/sizes.log" 2>&1) in *drift*) bad "and the exit-3 case does not print a drift verdict" ;; *) ok "and the exit-3 case does not print a drift verdict" ;; esac
+
+# 3b. The decode half: engine#4185's 12-09 log shows a collapse that a prompt-only pairing cannot see (271 -> 26 tok/s
+#     with a normal prefill). Both measurements are compared now, and the worse one decides.
+{
+    printf '0.01.519.813 I slot print_timing: id 0 | task 0 | prompt eval time =     311.41 ms / 24 tokens ( 12.98 ms per token, 77.07 tokens per second)\n'
+    printf '0.01.519.815 I slot print_timing: id 0 | task 0 |        eval time =   1100.00 ms / 271 tokens (  4.06 ms per token, 246.36 tokens per second)\n'
+    printf '0.02.100.000 I slot print_timing: id 1 | task 1 | prompt eval time =     305.10 ms / 24 tokens ( 12.71 ms per token, 78.66 tokens per second)\n'
+    printf '0.02.100.002 I slot print_timing: id 1 | task 1 |        eval time =  10423.00 ms / 271 tokens ( 38.46 ms per token,  26.00 tokens per second)\n'
+} > "$tmp/decode-drift.log"
+if out=$(scan "$tmp/decode-drift.log"); then bad "a decode-only collapse reads as a drift"; else ok "a decode-only collapse reads as a drift"; fi
+case $out in *"246.36"*"26.00"*) ok "and the row carries both decode numbers" ;; *) bad "and the row carries both decode numbers (got: $out)" ;; esac
 
 # 4. One evaluation is "cannot judge", not a pass.
 { ev 0 24 77.07; } > "$tmp/one.log"

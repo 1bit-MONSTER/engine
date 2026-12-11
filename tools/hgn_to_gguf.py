@@ -2639,11 +2639,25 @@ def self_test():
         `--tile=N` had (a dict keyed by the whole token), which is why this is a check on the argv rather than a
         convention.
         """
+        import inspect
+        import re as _re
         assert main(["--self-test", "--bogus-flag"]) == 2
         assert main(["--self-test", "--drafter-from=x.gguf"]) == 2
         assert unknown_flags(["--self-test"]) == [], "the self-test flag itself must stay known"
-        assert unknown_flags(["--range", "--drafter=40", "--ref=a.gguf"]) == [], "the real flags must pass"
         assert unknown_flags(["--ranges", "--drafter=40"]) == ["--ranges"], "a flag is matched by name, not prefix"
+        # Two directions, because the list is a second source of truth for what `main` implements (review on
+        # #4281): every flag `main` tests is in KNOWN_FLAGS, and every entry is a flag `main` actually reads.
+        # A flag added in one place and not the other fails here -- which is the collision #4245 (#4245 adds
+        # --drafter-from) would otherwise land silently, whichever PR merges second.
+        tested = set(_re.findall(r'"(--[a-z][a-z0-9-]*)(?:=)?"', inspect.getsource(main)))
+        tested.discard("--")
+        assert tested <= set(KNOWN_FLAGS), ("main reads flags the list does not know: ",
+                                           sorted(tested - set(KNOWN_FLAGS)))
+        assert set(KNOWN_FLAGS) <= tested, ("listed but never read by main: ",
+                                            sorted(set(KNOWN_FLAGS) - tested))
+        for flag in KNOWN_FLAGS:                       # every entry, not three examples
+            assert unknown_flags([flag]) == [], flag
+            assert unknown_flags([flag + "=value"]) == [], (flag, "the =value form must be accepted too")
 
     def metadata_survives_the_typed_writer():
         """A copied key keeps its type: an array stays an array of its element type and a string stays a

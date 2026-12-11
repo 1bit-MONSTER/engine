@@ -14,6 +14,13 @@
 // limitations under the License.
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
+#include <exception>
+#include <map>
+#include <string>
+#include <vector>
+
 namespace onebit::moe {
 
 // How much faster one placement has to measure than the other before a probe this short is
@@ -50,5 +57,58 @@ ProbeVerdict probe_verdict(const ProbeRun& given, const ProbeRun& alt, int probe
 
 // `1bit moe-cache`: replays an expert trace through ExpertCache against the model file.
 int run_moe_cache(int argc, char** argv);
+
+// The prefill window pass (engine#4164): a LAYER-MAJOR prefill reads one layer's union of a window's experts
+// once, so the pass must acquire and release one layer at a time. Acquiring every layer before releasing any
+// made `fits` test the SUM over layers instead: measured on the shipped 48-layer Qwen3-Coder-30B-A3B with
+// `--window 64 --slots 1024` (default) it printed "one layer wants 128 experts ... the cache holds 1024" and
+// gave up, refusing a window that fits by 8x. `--window 1` is the per-token demand the decode path issues.
+//
+// A template, so a test can drive it with a fake cache (no model, no device, no reads) and assert what the fit
+// decision means: `Demand` is (begin, end) -> map<int, vector<int>>; `Cache` needs acquire/release/reset_stats.
+struct WindowPass {
+    size_t   prompt_tokens = 0;
+    int      window        = 0;
+    uint64_t windows       = 0;
+    uint64_t layer_windows = 0;
+    uint64_t union_sum     = 0;
+    uint64_t union_max     = 0;
+    bool     fits          = true;
+    std::string why;                 // the cache's own refusal, when it refused
+};
+
+template <class Demand, class Cache>
+WindowPass run_window_pass(size_t prompt_tokens, int window, int per_layer_slots, bool per_layer, Cache & cache,
+                           Demand demand_for) {
+    WindowPass pass;
+    pass.prompt_tokens = prompt_tokens;
+    pass.window        = window;
+    (void) per_layer_slots;
+    (void) per_layer;
+    cache.reset_stats();
+    for (size_t w0 = 0; w0 < prompt_tokens && pass.fits; w0 += size_t(window)) {
+        const size_t w1 = std::min(prompt_tokens, w0 + size_t(window));
+        ++pass.windows;
+        auto demand = demand_for(w0, w1);
+        for (auto & [l, experts] : demand) {   // what a layer-major pass reads, deduplicated
+            std::sort(experts.begin(), experts.end());
+            experts.erase(std::unique(experts.begin(), experts.end()), experts.end());
+            ++pass.layer_windows;
+            pass.union_sum += experts.size();
+            pass.union_max = std::max(pass.union_max, (uint64_t) experts.size());
+        }
+        try {
+            // one layer at a time -- acquire, read, release -- so `fits` answers "does one layer's union fit".
+            for (auto & [l, experts] : demand) {
+                cache.acquire(l, experts);
+                cache.release(l, experts);
+            }
+        } catch (const std::exception & e) {
+            pass.fits = false;
+            pass.why  = e.what();
+        }
+    }
+    return pass;
+}
 
 }  // namespace onebit::moe

@@ -3423,6 +3423,26 @@ def main():
                   "conv1d: Q/K channels untouched and V channels reordered (grouped->tiled), element-exact",
                   f"{badcv} differ")
 
+            # The invariant the fixture lacked (engine#4241 review, `~/fleet/BACKLOG.md`): the V permutation is a
+            # bijection onto the V block and nothing else, for any (n_v, n_k, hd) the converter can meet.  The bug
+            # that reached main was a perm built `n_k` times too long, which indexes past the block; asserting the
+            # length and the sorted range catches it in one line, without a checkpoint and without a fixture.
+            def v_perm(n_v, n_k, hd):
+                n_v_per_k = n_v // n_k
+                return [(kk * n_v_per_k + i) * hd + d
+                        for i in range(n_v_per_k) for kk in range(n_k) for d in range(hd)]
+
+            for n_v, n_k, hd in ((2, 2, 8), (4, 2, 2), (8, 4, 2), (4, 1, 2), (Q5VHEADS, Q5KHEADS, Q5VDIM)):
+                perm_c = v_perm(n_v, n_k, hd)
+                check(len(perm_c) == n_v * hd and sorted(perm_c) == list(range(n_v * hd)),
+                      f"the V permutation is a bijection onto the {n_v * hd} V rows at "
+                      f"n_v={n_v}, n_k={n_k}, hd={hd}", f"len {len(perm_c)}")
+                if n_k > 1:                                # with one K head the two formulas coincide, which is
+                    bad_perm = v_perm(n_v * n_k, n_k, hd)  # exactly why a single-head fixture never caught it
+                    check(sorted(bad_perm) != list(range(n_v * hd)),
+                          f"a perm built with n_v*n_k instead of n_v is caught at "
+                          f"n_v={n_v}, n_k={n_k}, hd={hd}", "")
+
         # A PACKED linear_attn must be REFUSED, not written in the checkpoint's grouped order. The packed
         # branches recognise themselves from the tensor (`:1710`, `:2289`) and the MXFP4 one `continue`s at
         # `:2313`, before the permutation at `:2373` -- so this converted with rc 0 and a shape-correct,

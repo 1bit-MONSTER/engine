@@ -151,7 +151,6 @@ def self_test_location():
     try:
         import onnx
         import numpy as np
-        from onnx import TensorProto, helper, numpy_helper
     except ImportError:
         print("skip the external-file arm: onnx/numpy are not installed")
         return 0
@@ -171,20 +170,20 @@ def self_test_location():
                 blob[base + SCALES_OFF + 2 * row: base + SCALES_OFF + 2 * row + 2] = b"\x00\x3f"
         with open(os.path.join(pack, "model.onnx.data"), "wb") as handle:
             handle.write(bytes(blob))
-        initializer = numpy_helper.from_array(np.zeros(1, dtype=np.uint8), name="layer/MatMulNBits_packed")
-        initializer.data_location = TensorProto.EXTERNAL
+        initializer = onnx.numpy_helper.from_array(np.zeros(1, dtype=np.uint8), name="layer/MatMulNBits_packed")
+        initializer.data_location = onnx.TensorProto.EXTERNAL
         initializer.ClearField("raw_data")
         for key, value in (("location", "model.onnx.data"), ("offset", "0"), ("length", str(len(blob)))):
             entry = initializer.external_data.add()
             entry.key, entry.value = key, value
-        node = helper.make_node("MatMulNBits", ["x", "", "", "", "", "layer/MatMulNBits_packed"], ["y"])
+        node = onnx.helper.make_node("MatMulNBits", ["x", "", "", "", "", "layer/MatMulNBits_packed"], ["y"])
         for key, value in (("K", K), ("N", N), ("bits", 4), ("block_size", block)):
-            node.attribute.append(helper.make_attribute(key, value))
-        graph = helper.make_graph(
+            node.attribute.append(onnx.helper.make_attribute(key, value))
+        graph = onnx.helper.make_graph(
             [node], "g",
-            [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, K])],
-            [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, N])], [initializer])
-        onnx.save(helper.make_model(graph), os.path.join(pack, "model.onnx"))
+            [onnx.helper.make_tensor_value_info("x", onnx.TensorProto.FLOAT, [1, K])],
+            [onnx.helper.make_tensor_value_info("y", onnx.TensorProto.FLOAT, [1, N])], [initializer])
+        onnx.save(onnx.helper.make_model(graph), os.path.join(pack, "model.onnx"))
 
         blobs = packed_blobs(os.path.join(pack, "model.onnx"))
         checks = [

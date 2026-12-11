@@ -144,6 +144,12 @@ FUSED_QK = "self_attn.indexer.index_qk_proj"
 # q is 4 x 128 = 512 and k is 1 x 128 = 128, which is exactly the halogen split, and the 2560 side is `n_embd`.
 # The writer still owes the placement in ggml's {n_embd, ...} order (EXL3 stores the matrix transposed against it),
 # which is a writer detail, not a plan decision -- the plan splits on the 640 axis, 0..512 and 512..640.
+#
+# `QK_SPLIT` is **this** model's geometry, hardcoded: 4 indexer heads x 128 for q and 1 x 128 for k. It is not a
+# rule. `fused_qk_parts` returns None unless the payload's wide side is exactly 640, so a wider indexer
+# (`indexer_n_heads 8` -> q 1024) falls back to the refusal instead of being cut on the wrong boundary -- and
+# nobody should widen this tuple without re-deriving it from `indexer_n_heads x indexer_head_dim` for the model in
+# hand, because a wrong split corrupts a tensor silently.
 QK_SPLIT = (512, 640)
 
 

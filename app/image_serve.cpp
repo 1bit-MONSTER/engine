@@ -144,18 +144,6 @@ bool maybe_serve_image(int argc, char** argv, int* rc) {
     // The device and numeric flags below belong to the IMAGE route only. An LLM `serve -m file.gguf
     // --device hrx` must fall through untouched: #4140's device sentence lives on that path.
     if (!info.is_image) return false;
-#if defined(ONEBIT_NPU_HOST)
-    // engine#3864: a vendor-compiled pack (`-amdnpu`, `-medusa`) keeps its weights inside another runtime's
-    // programs, and this route runs before serve's own directory dispatch -- so `serve -m <amdnpu pack>
-    // --device npu` was answered by the device check below ("image generation takes --device cpu|gpu|auto"),
-    // which reads as a flag problem when the answer is a different model. The structural refusal comes first,
-    // from the one place that knows the two layouts (app/oga_pack.cpp).
-    if (const std::string why = onebit::oga::vendor_pack_problem(model); !why.empty()) {
-        std::fprintf(stderr, "1bit serve: %s\n", why.c_str());
-        *rc = 1;
-        return true;
-    }
-#endif
     if (!port_s.empty() && !parse_int(port_s, &port)) {
         std::fprintf(stderr, "1bit serve: --port needs a non-negative integer\n");
         *rc = 2;
@@ -173,6 +161,18 @@ bool maybe_serve_image(int argc, char** argv, int* rc) {
         if (device == "cpu")
             backend = "cpu";
         else if (device != "gpu" && device != "hip" && device != "auto") {
+#if defined(ONEBIT_NPU_HOST)
+            // engine#3864: a vendor-compiled pack (`-amdnpu`, `-medusa`) is why `npu` was asked for, and the answer
+            // is a different model rather than a different flag -- the structural refusal (app/oga_pack.cpp) says
+            // which family it is and what to serve instead. Any OTHER device mistake on a readable pack keeps this
+            // route's own sentence, and `serve -m <pack>` with no device still gets the image route's more specific
+            // "cannot generate … fetch <upstream>" refusal, which names the exact repository.
+            if (const std::string why = onebit::oga::vendor_pack_problem(model); !why.empty()) {
+                std::fprintf(stderr, "1bit serve: %s\n", why.c_str());
+                *rc = 1;
+                return true;
+            }
+#endif
             std::fprintf(stderr, "1bit serve: image generation takes --device cpu|gpu|auto (got %s)\n", device.c_str());
             *rc = 2;
             return true;

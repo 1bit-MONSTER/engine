@@ -31,7 +31,9 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 # engine#2858: a bench table is only comparable to another if both name the build they came from. The JSON must carry a
 # provenance stanza, and an unavailable value must be the explicit string "unknown" rather than an empty field a reader would
 # take for a value -- the same rule `recorded_at` learned the hard way. No server needed: this asserts the helper directly.
-python3 - "$here/../tools" "$here/.." <<'INNER'
+# The heredoc exits nonzero when an arm fails, and its status is the arm -- without `|| fail=1` the script printed that
+# FAIL and then printed PASS, rc 0 (measured: one arm forced to fail left the whole run green).
+python3 - "$here/../tools" "$here/.." <<'INNER' || fail=1
 import sys, subprocess
 sys.path.insert(0, sys.argv[1])
 import bench
@@ -65,7 +67,7 @@ INNER
 # first version of this stanza could only ever write "unknown" for it -- a second notion of provenance that never learned
 # anything. A build tree that carries `bench-stamp.txt` must have its `loom` read through, and a tree without one must still
 # say "unknown" rather than guessing. No server, no build: the stamp is three key=value lines.
-python3 - "$here/../tools" "$scratch" <<'INNER'
+python3 - "$here/../tools" "$scratch" <<'INNER' || fail=1
 import pathlib, sys
 sys.path.insert(0, sys.argv[1])
 import bench

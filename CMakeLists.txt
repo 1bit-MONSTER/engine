@@ -2877,6 +2877,34 @@ target_include_directories(audio_ops_test PRIVATE npu/forward/include)
 # census the host reference was written against. Skips (77) without a path.
 add_executable(onnx_graph_test tests/onnx_graph_test.cpp)
 target_link_libraries(onnx_graph_test PRIVATE onebit_npu)
+# engine#3864 (the audio verb): the parts a served transcription needs and the harness never did -- ids ->
+# text from the repo's own vocabulary, and (app/audio_verb.cpp) a wav in memory -> 16 kHz mono f32.
+add_library(onebit_whisper_text STATIC npu/whisper_text.cpp)
+target_include_directories(onebit_whisper_text PUBLIC ${CMAKE_SOURCE_DIR}/npu ${CMAKE_SOURCE_DIR}/npu/forward/include)
+target_link_libraries(onebit_whisper_text PUBLIC nlohmann_json::nlohmann_json)
+
+# engine#3864's front door: WAV bytes -> 16 kHz mono, and the multipart split cpp-httplib 0.62 does not expose.
+# Neither needs a model, so these arms run everywhere; the transcript itself is measured on the real pair.
+add_executable(audio_verb_test tests/audio_verb_test.cpp app/audio_verb.cpp)
+target_include_directories(audio_verb_test PRIVATE ${CMAKE_SOURCE_DIR}/app)
+target_link_libraries(audio_verb_test PRIVATE onebit_whisper_text onebit_npu nlohmann_json::nlohmann_json)
+# ci.yml builds `onebit` and nothing else from here, so a row that is not wired to it reports "Not Run"
+# (tools/ci/ci_targets_check.py fails on exactly that). Same route as oga_pack_test and onnx_genai_test.
+add_dependencies(onebit audio_verb_test whisper_text_test)
+add_test(NAME audio_verb COMMAND audio_verb_test)
+
+# engine#4158 review: the flag is served on ONE route, and every other route that starts its own server has to
+# refuse it by name. Model-free (the refusals happen before a model is opened), so CI runs it.
+add_test(NAME serve_audio_model_route COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_audio_model_route_test.sh
+         $<TARGET_FILE:onebit>)
+
+add_executable(whisper_text_test tests/whisper_text_test.cpp)
+target_link_libraries(whisper_text_test PRIVATE onebit_whisper_text)
+add_test(NAME whisper_text COMMAND whisper_text_test)
+if(WHISPER_TEXT_VOCAB)
+    set_tests_properties(whisper_text PROPERTIES ENVIRONMENT "ONEBIT_WHISPER_VOCAB=${WHISPER_TEXT_VOCAB}")
+endif()
+
 add_executable(whisper_transcribe tools/whisper_transcribe.cpp)
 target_include_directories(whisper_transcribe PRIVATE npu/forward/include)
 target_link_libraries(whisper_transcribe PRIVATE onebit_npu)
@@ -3463,7 +3491,8 @@ add_test(NAME oga_pack_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/oga_pack_serve_te
 # weight it cannot express. Host-only like npu-pack: it maps a graph and reads a JSON, no kernel.
 # It shares both readers instead of growing its own -- the graph from npu/onnx_graph.h, the GGUF names
 # from app/hf2gguf.cpp -- so the sources are the two files and nothing else.
-target_sources(onebit PRIVATE onnx/genai.cpp onnx/repack.cpp app/genai_pack.cpp)
+target_sources(onebit PRIVATE onnx/genai.cpp onnx/repack.cpp app/genai_pack.cpp app/audio_verb.cpp)
+target_link_libraries(onebit PRIVATE onebit_whisper_text)
 target_include_directories(onebit PRIVATE ${CMAKE_SOURCE_DIR}/onnx ${CMAKE_SOURCE_DIR}/app
                                           ${CMAKE_BINARY_DIR}/generated)
 add_executable(onnx_genai_test tests/onnx_genai_test.cpp onnx/genai.cpp onnx/repack.cpp app/hf2gguf.cpp)

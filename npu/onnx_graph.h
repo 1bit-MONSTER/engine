@@ -39,6 +39,17 @@ struct OnnxNodeInfo {
     std::map<std::string, int64_t> attrs;   // integer attributes only (axis, perm as a list is not an int attr)
     std::map<std::string, std::vector<int64_t>> attrs_list;   // `perm`, `pads`, `strides`, `dilations`
     std::map<std::string, float> attrs_float;                 // `alpha`, `epsilon` (as stored)
+    // engine#3864: TENSOR attributes, which two ops carry instead of a scalar -- `Constant`'s value and
+    // `ConstantOfShape`'s fill, i.e. whisper's -FLT_MAX mask. `raw` points into the same mapping an initializer's
+    // does (the attribute is part of the protobuf), so no storage has to be owned here. Declared inline because
+    // OnnxInit comes after this struct.
+    struct TensorAttr {
+        int dtype = 0;                  // TensorProto.DataType
+        std::vector<int64_t> dims;
+        const uint8_t* raw = nullptr;
+        size_t raw_len = 0;
+    };
+    std::map<std::string, TensorAttr> attrs_tensor;
 };
 
 // One initializer: its shape, dtype and where its bytes are (inline `raw_data`, or a side file via external_data).
@@ -68,6 +79,10 @@ struct OnnxGraphInfo {
 };
 
 // Throws std::runtime_error with the path and the protobuf complaint on a malformed file.
-OnnxGraphInfo parse_onnx_graph(const std::string& path);
+// engine#3864 review (on the shared reader): folding `Constant` nodes into initializers changes what EVERY
+// consumer of this function sees -- npu-pack, `1bit onnx-info`, the OGA importer -- and the RAI genre carries them
+// (a 1.9 pack's model.onnx is 4 nodes, one of them a Constant). So it is opt-in: the audio executor asks for it,
+// and a consumer that predates it keeps exactly the graph the file wrote.
+OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants = false);
 
 }  // namespace onebit::npu::pack_import

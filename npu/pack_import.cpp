@@ -8360,7 +8360,7 @@ bool selfcheck_head_ok(double corr, double rel) { return corr > kTieCorr && rel 
 // packs. The census walk above keeps only the MatMul family by design; this one keeps every node in graph order, which ONNX
 // guarantees is topological, plus the initializer names -- so an executor can tell "a weight" from "a graph input", and a
 // pack that breaks the ordering is refused by name instead of producing plausible activations.
-OnnxGraphInfo parse_onnx_graph(const std::string& path) {
+OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
     size_t size = 0;
     std::string why;
     const uint8_t* base = map_file(path, size, &why);
@@ -8430,6 +8430,7 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
     for (const auto* f : fields(g, 1)) {            // graph.node
         const auto node = pb(f->p, f->n);
         OnnxNodeInfo ni;
+        OnnxInit const_value;                       // engine#3864: a Constant's payload, if this node is one
         if (const auto* o = field1(node, 4)) ni.op = pb_str(*o);
         if (const auto* nm = field1(node, 3)) ni.name = pb_str(*nm);
         for (const auto* i : fields(node, 1)) ni.ins.push_back(pb_str(*i));
@@ -8449,6 +8450,40 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
             std::vector<int64_t> list;
             for (const auto* iv : fields(at, 8)) list.push_back(int64_t(iv->v));  // INTS
             if (!list.empty()) ni.attrs_list[key] = std::move(list);
+            if (key == "value") {   // TENSOR: Constant's value, ConstantOfShape's fill (engine#3864)
+                if (const auto* tv = field1(at, 5)) {
+                    const auto t = pb(tv->p, tv->n);
+                    OnnxNodeInfo::TensorAttr vt;
+                    if (const auto* dt = field1(t, 2)) vt.dtype = int(dt->v);
+                    for (const auto* d : fields(t, 1)) vt.dims.push_back(int64_t(d->v));
+                    if (const auto* rd = field1(t, 9)) {
+                        vt.raw = rd->p;
+                        vt.raw_len = rd->n;
+                    }
+                    ni.attrs_tensor[key] = vt;
+                    // ...and the same payload as an OnnxInit, for the fold below.
+                    const_value = OnnxInit{};
+                    const_value.dtype = vt.dtype;
+                    const_value.dims = vt.dims;
+                    const_value.raw = vt.raw;
+                    const_value.raw_len = vt.raw_len;
+                }
+            }
+        }
+        // engine#3864: a `Constant` node's output IS its `value` attribute, so a graph that puts values there is
+        // the same graph with them in its initializers -- which is what the executor already knows how to read.
+        // The OTHER Constant spellings (`value_int`, `value_ints`, `value_float`, `value_strings`) are not folded
+        // here: they carry a payload that would have to be owned, since `OnnxInit::raw` is a pointer into this
+        // mapping and an int built on the stack does not outlive the parse. They stay nodes, and the executor
+        // answers for them where it can read the attribute itself.
+        // The published Whisper exports do exactly this: whisper-tiny.en's encoder has 164 Constant nodes and
+        // 1152 bytes of payload in total (its weights are 67 initializers), and refusing the op refused the
+        // model. Folded here rather than taught to every op, so the executor stays a list of real operations.
+        if (fold_constants && ni.op == "Constant" && const_value.raw_len > 0 && !ni.outs.empty()) {
+            const_value.name = ni.outs[0];
+            out.initializers.push_back(const_value.name);
+            out.init_tensors.push_back(std::move(const_value));
+            continue;
         }
         out.nodes.push_back(std::move(ni));
     }

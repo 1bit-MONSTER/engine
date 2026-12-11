@@ -106,7 +106,16 @@ def fold(model):
         src = node.input[0]
         perm = [a.ints for a in node.attribute if a.name == "perm"]
         if not perm:
-            raise SystemExit(f"{src}: Transpose without a perm attribute cannot be folded")
+            # ONNX's default: an absent `perm` is the identity on a 1-D input and the REVERSE of the axes
+            # otherwise. Refusing it made `make-audio-pack.sh` unable to pack an export that writes its embedding
+            # transpose that way at all -- measured on `onnx-community/whisper-tiny.en`'s decoder, which failed
+            # with "model.decoder.embed_tokens.weight: Transpose without a perm attribute cannot be folded"
+            # (engine#3864). The rank comes from the initializer, so the fold is derivable, not guessed.
+            src_init = inits.get(src)
+            if src_init is None or len(src_init.dims) == 0:
+                raise SystemExit(f"{src}: Transpose without a perm attribute, and its input is not an initializer "
+                                 f"with a rank (so the reverse-axis default cannot be derived)")
+            perm = [list(reversed(range(len(src_init.dims))))]
         array = numpy_helper.to_array(inits[src])
         want = np.transpose(array, perm[0])
         key = (src, tuple(perm[0]))

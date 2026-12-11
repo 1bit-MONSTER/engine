@@ -25,7 +25,10 @@ set -uo pipefail
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$SRC/tools/make-audio-pack.sh
-python3 -c "import onnx, numpy" 2>/dev/null || { echo "SKIP: python onnx module not installed"; exit 77; }
+# engine#2366 review: probe what the tool USES. This repo ships an `onnx/` directory at its root, so from inside
+# the tree `import onnx` resolves to that namespace package and succeeds with no TensorProto in it -- the guard
+# passed and the first fixture build failed with "cannot import name 'TensorProto'". Ask for the symbol.
+python3 -c "from onnx import TensorProto; import numpy" 2>/dev/null || { echo "SKIP: python onnx module not installed"; exit 77; }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/packtest.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT

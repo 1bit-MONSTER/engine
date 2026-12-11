@@ -483,6 +483,14 @@ add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_
 # (engine#4166).
 add_test(NAME exl3_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_to_gguf.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# An EXL3 n-gram (PLE) table's rows, decoded from the ring codec (`ngram_codec.py`: word 0 an fp16 scale, then a
+# bitstream where position i's low K bits start at bit i*K, the state over the preceding positions mod dim, and the
+# mul1 codebook over it). `tools/exl3_ngram.py` derives the bitrate from the word count (1 + dim*K/16, dim 160 for
+# n-gram rows and 256 for token-embedding groups), decodes one row or a sample, and reports the statistics the
+# codebook is built for. Its self-test round-trips a row through a transcription of `pack_rows`, holds the
+# derivation at both widths, and refuses a ring that is not a whole number of symbols (engine#4166, for #4170).
+add_test(NAME exl3_ngram_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_ngram.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
 # 2026-11-09 and 2026-11-13 with no change in this tree. Offline, reads the tree only.

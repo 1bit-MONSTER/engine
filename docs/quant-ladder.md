@@ -21,7 +21,9 @@ they were built to test. On the dense qwen35 27B, **a plain `Q4_K_M` beats every
 quality, on bytes and on both speeds**: 0.020742 mean KLD against the best NVFP4 rung's 0.033189,
 15.66 GiB against 27.57 GiB for that rung, and 12.54 tok/s decode against 5.48. On Inkling-2-Mini the
 opposite shape appears: **8-bit experts are free, and the 4-bit attention and head cost 4.7x the KLD
-for no measurable speed**.
+for no measurable speed**. Ladder 3 was added on 2026-12-11 for a dense 4B served on both our routes,
+to place 4 bits against the 95 % same-top-1 bar: **no arm below 6.58 bpw clears it**, so the GPU sweet
+spot is `Q6_K`, not 4-bit.
 
 The pages this extends are [nvfp4-recipe.md](nvfp4-recipe.md) (the recipe, the rotation data and the
 general.file_type repair) and [models.md](models.md) (the rows the engine is checked against). Every
@@ -226,6 +228,70 @@ which component carries which format; the experts are MXFP8 throughout except wh
   harness arms are the same F16 layout, and the native byte difference between rungs is ≤ 9 %: what the
   4-bit components buy is nothing measurable, and what they cost is the KLD.
 
+## Ladder 3 — Qwen3-4B (dense): where 4 bits sits against the 95 % bar
+
+The same instrument, on a dense 4B model that is served on both the HRX and NPU routes; this one was
+built to answer "is 3 / 3.5 bpw better than 4, and where is the GPU sweet spot" rather than to test a
+format. Reference: `unsloth/Qwen3-4B-GGUF@22c9fc8a` `Qwen3-4B-BF16.gguf`, CPU `llama-perplexity
+-c 512 -b 2048 -ub 512 -t 16 -ngl 0 --chunks 64 --kl-divergence-base` on
+`/data/dev/cl-hf/zaya/wiki.test.raw` (1,290,590 B — the file the hw-gate base is made from), base
+**PPL 13.9492**, 16,320 scored positions (not the 4,080 of Ladders 1–2). Note that with
+`--kl-divergence-base` the reader uses the base file's chunk count (64) and ignores `--chunks`, so every
+arm is scored on the same set. Arms are Unsloth's published files except `IQ3_S`, quantized here from
+that BF16 with the repo's `imatrix_unsloth.dat`.
+
+| arm | bpw | size GiB | mean KLD | same top-1 | PPL | pp512 t/s | tg128 t/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `UD-IQ2_M` | 3.05 | 1.43 | 0.571018 | 70.37 % | 18.11 | 51.2 | 44.3 |
+| `UD-IQ3_XXS` | 3.33 | 1.56 | 0.350985 | 77.32 % | 15.84 | 306.1 | 36.0 |
+| `IQ3_S` | 3.78 | 1.77 | 0.171203 | 83.78 % | 14.60 | 104.8 | 16.6 |
+| `Q3_K_M` | 4.13 | 1.93 | 0.155402 | 84.75 % | 15.76 | 1001.7 | 58.2 |
+| `IQ4_XS` | 4.52 | 2.11 | 0.065458 | 90.22 % | 14.94 | 1628.1 | 58.7 |
+| `Q4_K_M` | 4.97 | 2.33 | 0.048628 | 91.19 % | 14.41 | 1952.0 | **69.8** |
+| `Q5_K_M` | 5.75 | 2.69 | 0.017583 | 94.49 % | 14.05 | 1652.4 | 54.9 |
+| `Q6_K` | 6.58 | 3.08 | 0.010423 | **95.91 %** | 14.05 | 1895.0 | 52.6 |
+| `Q8_0` | 8.51 | 3.99 | 0.001664 | 98.32 % | 13.98 | 921.4 | 45.8 |
+
+The crossing is the **`Q6_K` row at 6.58 bpw (95.91 %)**; `Q5_K_M` at 5.75 bpw is the last arm under
+it (94.49 %), so the bar is bracketed by two measured arms, not inferred between 5.75 and 8.51.
+
+`pp512`/`tg128` are `llama-bench -ngl 99 -p 512 -n 128 -r 3` on HRX, one box-hold ticket after a
+warm-up pass. bpw is file bytes × 8 / 4,022,282,854; the large Qwen3 vocabulary pulls every rung above
+its nominal format (and `UD` is Unsloth's dynamic mix, so the two lowest are 3.05/3.33, not 2.7/3.06).
+**Do not read the two speed columns as a quant-format verdict.** Their spread between arms that differ
+only in type is HRX kernel coverage, not bits: `Q3_K_M` 1,002 vs `IQ3_S` 105 pp512 (the IQ3 prefill
+matcher is missing), and `Q6_K` 52.6 vs `Q4_K_M` 69.8 tg128 at 1.3x the bytes. On a shared box that
+drifts (engine#4109), a decode gap under ~20 % is not a file property; only the same-session pairs here
+are read.
+
+### What the rows say
+
+- **The 95 % same-top-1 bar is crossed only at `Q6_K`, 6.58 bpw (95.91 %).** `Q5_K_M` is 94.49 ± 0.18,
+  `Q4_K_M` 91.19, `IQ4_XS` 90.22 — all below it. The Q8_0 ceiling is 98.32 %, so the bar is reachable;
+  it is the 4-bit rungs that are not. On this dense 4B the page's bar (owner, 2026-11-29) is not a
+  4-bit property: 4-bit lands 4–5 points under it.
+- **The speed winner is not the quality winner.** `Q4_K_M` decodes fastest (69.8 tok/s) and is the
+  best 4-bit row, but it misses the bar by 3.8 points; if the bar were 90 %, `Q4_K_M` would be the
+  answer. `Q6_K` is the fastest arm that clears 95 % (52.6 tg / 1,895 pp), so it is the GPU sweet spot
+  on this model and corpus.
+- **Sub-4 bits is not close.** `IQ3_S` (3.78) 83.8 %, `UD-IQ3_XXS` (3.33) 77.3 %, `UD-IQ2_M` (3.05)
+  70.4 % — each step down costs 6–13 points of top-1, not a point or two.
+- **Speed here is kernel coverage, not bits.** `Q4_K_M`/`Q5_K_M`/`Q6_K`/`IQ4_XS`/`Q3_K_M` have full
+  HRX prefill kernels (1,000–1,950 pp), while `IQ3_S` (105 pp) and `UD-IQ2_M` (51 pp) do not, and
+  `IQ3_S` decodes at 16.6 tok/s. A smaller file is not automatically a faster arm on this route.
+- **The NPU does not reverse it.** The 4-bit Q4NX `Qwen3-4B` pack decodes at 12.30 tok/s (3.29 GB →
+  40.5 GB/s effective); a true 3.0/3.5 bpw pack would project to ~26.9/~23.0 tok/s at that bandwidth,
+  but its quality is the 3.0–3.8 rows above (70–84 % top-1), far under 95 %. The bandwidth win is real
+  and unusable at the same gate.
+
+    # one arm, same flags as the rows above (quality), then HRX speed
+    llama-perplexity -m ARM.gguf -f wiki.test.raw -c 512 -b 2048 -ub 512 -t 16 -ngl 0 \
+        --chunks 64 --kl-divergence-base base-bf16-64x512.kld --kl-divergence
+    llama-bench -m ARM.gguf -ngl 99 -p 512 -n 128 -r 3 -t 16
+
+Files kept: base `.kld` and per-arm logs on `strixhalo` under `/data/dev/st-bpw/` (the arms themselves
+were deleted after measuring).
+
 ## Decisions
 
 1. **The 27B ships as `Q4_K_M`, MTP block at `Q6_K`**: 0.020742 mean KLD, 93.627 % top-1, 15.73 GiB,
@@ -244,6 +310,10 @@ which component carries which format; the experts are MXFP8 throughout except wh
    the shipped MXFP8+NVFP4+NVFP4 mixture at 4.69x its KLD.
 4. **Acceptance is not a drafter-block metric.** Read it against the body and head it was measured
    with; do not carry a percentage between arms.
+5. **Qwen3-4B: the 95 % sweet spot is `Q6_K`, not 4-bit.** `Q6_K` (6.58 bpw) is the fastest arm that
+   clears 95 % same-top-1 (95.91 %, 52.6 tg); `Q4_K_M` is the fastest decode (69.8 tg) but 91.19 %.
+   Nothing at 3–4 bpw is competitive (70–85 %), so the same gate that rejects the 27B's 4-bit rungs
+   rejects 3/3.5 bpw on the NPU before its bandwidth advantage can be spent.
 
 ## What the recipe tool could not express
 

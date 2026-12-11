@@ -1043,6 +1043,31 @@ def check(hf, repo, org, card_dir=None):
     return r
 
 
+def fetch_failed(repo, why):
+    """a row for a repo HF would not answer for: every box `cannot-tell`, the reason kept, nothing invented.
+
+    A sweep names many repos, so one unreadable one (a 404 on a non-model dir like `1bit-MONSTER/_tools`, a timeout)
+    must not abort the other 29 verdicts -- it used to, because the batch loop sat inside one try (fleet BACKLOG 12-11).
+    The row is `cannot-tell`, never a pass, so exit_code still reports 2 and the reason is printed beside it.
+    """
+    return {"repo": repo, "ok": False, "status": "cannot-tell", "unreachable": why,
+            "boxes": {name: {"verdict": "cannot-tell"} for name in
+                      ("licence", "base_model", "gguf", "loom", "measured", "sweet_spot")}}
+
+
+def check_all(hf, repos, org, card_dir=None):
+    """check every repo, giving an unreadable one a row instead of throwing the sweep away."""
+    results = []
+    for repo in repos:
+        try:
+            results.append(check(hf, repo, org, card_dir))
+        except urllib.error.HTTPError as e:
+            results.append(fetch_failed(repo, "HF answered HTTP %d" % e.code))
+        except (urllib.error.URLError, TimeoutError, ValueError) as e:
+            results.append(fetch_failed(repo, "cannot reach HF (%s)" % type(e).__name__))
+    return results
+
+
 def exit_code(results):
     bad = [r for r in results if r.get("status") in ("fail", "cannot-tell")]
     if not bad:
@@ -1190,6 +1215,20 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(good["boxes"]["gguf"]["verdict"] == "pass", "gguf + recipe passes: %s" % good["boxes"]["gguf"])
     ok(good["boxes"]["loom"]["verdict"] == "pass" and good["boxes"]["loom"]["nearest"] == "1bit-MONSTER/Qwen3.8-27B-loom",
        "card in the family is found: %s" % good["boxes"]["loom"])
+    # a batch naming one unreadable repo (a non-model dir in a drafts root answers 404) keeps the other verdicts
+    # (fleet BACKLOG 12-11: one HTTP error aborted the whole sweep, so an org audit returned nothing)
+    sweep = check_all(hf, ["1bit-MONSTER/Qwen3.8-27B-Q4_K_M-MTP-GGUF", "1bit-MONSTER/_tools"], "1bit-MONSTER")
+    first, last = (sweep + [{}, {}])[:2]
+    ok(len(sweep) == 2, "an unreadable repo in a batch still yields one row per repo: %d" % len(sweep))
+    ok(first.get("status") == "pass", "the readable repo is still judged: %s" % first.get("status"))
+    ok(last.get("status") == "cannot-tell" and "404" in (last.get("unreachable") or ""),
+       "the unreadable one says why: %s" % last.get("unreachable"))
+    ok(exit_code(sweep) == 2, "a sweep with one unreadable repo exits cannot-tell, not pass")
+    ok(exit_code(sweep[:1]) == 0, "and a sweep of readable repos alone still exits 0")
+    buf = io.StringIO()
+    report(sweep, out=buf)
+    ok("1bit-MONSTER/_tools" in buf.getvalue() and "1 pass" in buf.getvalue()
+       and "1 cannot-tell" in buf.getvalue(), "the report prints both rows and the count: %s" % buf.getvalue()[-90:].strip())
     ok(good["boxes"]["measured"]["verdict"] == "pass", "quality + speed rows pass: %s" % good["boxes"]["measured"])
     ok(good["boxes"]["measured"]["sweep"], "2k/32k/4-stream/MTP sweep seen")
     ok(good["boxes"]["sweet_spot"]["verdict"] == "pass", "ladder + criterion passes: %s" % good["boxes"]["sweet_spot"])
@@ -1654,17 +1693,12 @@ def main():
     if leaf:
         print("hf_release_check: " + leaf, file=sys.stderr)
         return 3
-    results = []
-    try:
-        for repo in a.repos:
-            results.append(check(hf, repo, a.org, a.card_dir))
-    except urllib.error.HTTPError as e:
-        print("hf_release_check: HF answered HTTP %d for %s -- cannot tell, not a pass" %
-              (e.code, e.filename or "a repo"), file=sys.stderr)
-        return 2
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        print("hf_release_check: cannot reach HF (%s) -- cannot tell, not a pass" % type(e).__name__, file=sys.stderr)
-        return 2
+    results = check_all(hf, a.repos, a.org, a.card_dir)
+    unreachable = [r for r in results if r.get("unreachable")]
+    if unreachable:
+        print("hf_release_check: HF could not be read for %d of %d repo(s) -- those rows are cannot-tell, not a pass: %s"
+              % (len(unreachable), len(results),
+                 ", ".join("%s (%s)" % (r["repo"], r["unreachable"]) for r in unreachable)), file=sys.stderr)
     unmatched = unmatched_card_dir(a.card_dir, results)
     if unmatched:
         print("hf_release_check: " + unmatched, file=sys.stderr)
@@ -1683,7 +1717,9 @@ def main():
             for r in results:
                 print("\n" + r["repo"])
                 print(json.dumps({k: v for k, v in r["boxes"].items()}, indent=1, ensure_ascii=False))
-        return rc
+        return rc if rc else (2 if unreachable else 0)
+    if unreachable:
+        return 2
     return 0 if all(r.get("status") in ("pass", "declined") for r in results) else exit_code(results)
 
 

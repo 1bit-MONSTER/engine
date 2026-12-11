@@ -253,6 +253,7 @@ def run_window(argv, root="/proc", sysdir="/sys/class/drm", hwmondir="/sys/class
     child = subprocess.Popen(argv)
     samples = []
     stop = threading.Event()
+    drops = []
 
     def sample():
         try:
@@ -261,8 +262,11 @@ def run_window(argv, root="/proc", sysdir="/sys/class/drm", hwmondir="/sys/class
                                       lambda p: cgroup_of(p, root))
             sclk, temp = read_clock(sysdir, hwmondir)
             samples.append((time.time() - started, foreign, sclk, temp))
-        except Exception:  # noqa: BLE001 - a /proc or sysfs read mid-teardown must not kill the run
-            pass
+        except Exception as e:  # noqa: BLE001 - a /proc or sysfs read mid-teardown must not kill the run
+            # Counted, not swallowed: a sample lost to a /proc or sysfs read is a sample that cannot say
+            # "clean", and the caller is entitled to know how many of its samples were dropped (engine#4109
+            # review: a witness that silently loses samples under-reports exactly what it exists to catch).
+            drops.append(f"{type(e).__name__}: {e}")
 
     def loop():
         while not stop.wait(interval):
@@ -300,6 +304,8 @@ def run_window(argv, root="/proc", sysdir="/sys/class/drm", hwmondir="/sys/class
         "sclk_mhz": [min(sclks), max(sclks)] if sclks else None,
         "temp_c": [min(temps), max(temps)] if temps else None,
         "rc": rc,
+        "dropped_samples": len(drops),
+        "dropped_reasons": sorted(set(drops)),
     }
     clock = ""
     if report["sclk_mhz"]:
@@ -325,12 +331,24 @@ def run_window(argv, root="/proc", sysdir="/sys/class/drm", hwmondir="/sys/class
               "witness attached", file=sys.stderr)
     else:
         what = "no compute holder" if not render else f"{len(render)} render-only holder(s)"
-        print(f"box-window: clean — {report['samples']} sample(s) over {report['seconds']} s, {what}{clock}",
+        lost = f", {len(drops)} dropped" if drops else ""
+        print(f"box-window: clean — {report['samples']} sample(s) over {report['seconds']} s, {what}{clock}{lost}",
               file=sys.stderr)
     if witness:
         with open(witness, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=1)
-    return (rc if rc else (3 if (seen or (strict_render and render)) else 0)), report
+    return exit_code(rc, bool(seen) or (strict_render and bool(render))), report
+
+
+def exit_code(rc, contaminated):
+    """A command that failed keeps its own status: a crash outranks a dirty window, and 3 must never mask it.
+
+    Contamination becomes the status only when the command itself succeeded (engine#4109 review asked for this
+    precedence to be explicit rather than implied by a ternary). The witness JSON carries both facts either way.
+    """
+    if rc:
+        return rc
+    return 3 if contaminated else 0
 
 
 def self_test():
@@ -504,6 +522,15 @@ def self_test():
         ok = rc == 0 and not rep["contaminated"]
         print(f"  {'ok  ' if ok else 'FAIL'}  a quiet window exits 0 and keeps the command's status"
               f"  (rc {rc})")
+        fails += 0 if ok else 1
+
+    # engine#4109 review: the rc-3 contract was implied by a ternary, so pin both directions. A dirty window on a
+    # successful command is 3; a command that failed keeps its own status even when the window was dirty, because a
+    # crash outranks a shared box and a silent 3 would hide it.
+    for rc, cont, want in ((0, True, 3), (0, False, 0), (7, True, 7), (1, False, 1)):
+        got = exit_code(rc, cont)
+        ok = got == want
+        print(f"  {'ok  ' if ok else 'FAIL'}  exit_code(rc={rc}, contaminated={cont}) -> {got} (wanted {want})")
         fails += 0 if ok else 1
 
     print(f"device_holders --self-test: {fails} failure(s)")

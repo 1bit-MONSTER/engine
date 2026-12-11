@@ -48,6 +48,11 @@ tools/bench.py -m Qwen3.8-27B-UD-Q4_K_XL.gguf \
   render-only holders to both, so the console and the record cannot disagree. A row taken beside
   another job is still a row, but you can see that it was not alone — two runs 25 minutes apart with
   identical counters were 2.2× apart on wall time because engine CI was sweeping the same iGPU
+  queue. The same rule applies to `tools/device_holders.py --run -- CMD`, which is the ticket-shaped
+  version of the witness: it exits 3 when the window was shared and the command succeeded, keeps the
+  command's own status when it did not (a crash outranks a dirty window, and a silent 3 would hide
+  it), and records `dropped_samples` so a witness that lost a `/proc` or sysfs read cannot pass a
+  window off as clean without saying how many samples it dropped.
   ([engine#4109](https://github.com/1bit-MONSTER/engine/issues/4109)).
   A graphics-only holder (a browser's render node, which every desktop process has open) is
   reported and not counted as contention; `--strict-render` counts it too.

@@ -165,11 +165,14 @@ int main() {
         FakeCache cache;
         cache.slots = 1024;
         const auto zero = run_window_pass(64, 0, cache, [](size_t, size_t) { return demand_of(1, 1, 1); });
-        check(zero.windows == 0 && zero.fits && zero.layer_windows == 0,
+        check(zero.windows == 0 && zero.layer_windows == 0,
               "window 0 returns at once: no window measured, nothing demanded, no spin");
+        check(!zero.fits && zero.why == "window must be at least 1",
+              "… and it refuses, the way the cache's own refusal reads");
         check(cache.acquires == 0 && cache.held.empty(), "… and it never touched the cache");
         const auto negative = run_window_pass(64, -1, cache, [](size_t, size_t) { return demand_of(1, 1, 1); });
-        check(negative.windows == 0 && negative.fits, "… and a negative window is the same early return");
+        check(negative.windows == 0 && !negative.fits && negative.why == zero.why,
+              "… and a negative window is the same early return, with the same sentence");
     }
 
     std::printf(failures == 0 ? "PASS: all prefill-window cases\n" : "FAIL: %d case(s)\n", failures);

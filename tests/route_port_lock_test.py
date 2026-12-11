@@ -118,6 +118,19 @@ EXE_BIND_RE = re.compile(r'bind_to_any_port|httplib::Server')
 
 def route_source(test):
     """The tests/*.cpp an executable test is built from, if that source binds a loopback port."""
+    return route_resolution(test)[0]
+
+
+def route_resolution(test):
+    """(source or None, how) for an executable test: (path, "target-name") when the source was found by guessing
+    `tests/<executable's basename>.cpp`, (None, "none") when it was not.
+
+    The guess is right for every row on main, and being right is not the same as being visible: a row whose target is
+    spelled otherwise (`foo_test` built from `tests/foo.cpp`) is skipped in silence, because the census has no way to
+    say "I found this by name" versus "I read this from the command". It is counted now (the stderr line in
+    `test_the_census_finds_the_route_tests`, and `--list`), so the coverage is a number a reader can see instead of an
+    inference they have to trust.
+    """
     for arg in test.get("command", []):
         if not isinstance(arg, str):
             continue
@@ -125,8 +138,8 @@ def route_source(test):
         if os.path.exists(src):
             with open(src, encoding="utf-8", errors="replace") as f:
                 if EXE_BIND_RE.search(f.read()):
-                    return src
-    return None
+                    return src, "target-name"
+    return None, "none"
 
 
 def lock_of(test):
@@ -147,15 +160,21 @@ NOT_A_ROUTE_ROW = {
 
 def route_rows(tests):
     """Every configured test that starts a loopback server, by name."""
+    return {name: path for name, (path, _how) in route_rows_and_how(tests).items()}
+
+
+def route_rows_and_how(tests):
+    """The same rows, with how each was found: "script" for a configured tests/*.sh, "target-name" for a C++ row whose
+    source was guessed from the executable's name."""
     found = {}
     for test in tests:
         script = route_script(test)
         if script and binds_a_port(script):
-            found[test["name"]] = script
+            found[test["name"]] = (script, "script")
             continue
-        src = route_source(test)          # engine#2504: a C++ route test is the same hazard
+        src, how = route_resolution(test)  # engine#2504: a C++ route test is the same hazard
         if src:
-            found[test["name"]] = src
+            found[test["name"]] = (src, how)
     return found
 
 
@@ -190,6 +209,15 @@ class RoutePortLockTest(unittest.TestCase):
         # engine#2826 follow-up: embed_serve bound a fixed 8247, which matches none of BIND_RE's shapes, so the census
         # was blind to it and it carried no lock. Named here so a revert to a fixed port fails by name instead of
         # shrinking the census below its floor.
+        for name, (_path, how) in sorted(route_rows_and_how(self.tests).items()):
+            if how == "target-name":
+                self.assertNotIn(name, self.unbuilt())
+        guessed = [name for name, (_p, how) in sorted(route_rows_and_how(self.tests).items()) if how == "target-name"]
+        if guessed:
+            # the reviewer's ask on engine#4255: a row found by guessing its source's name is coverage that is inferred,
+            # so it is a number here rather than a silence a reader has to trust
+            print(f"route_port_lock: {len(guessed)} of {len(found)} route row(s) resolved by target name "
+                  f"(tests/<exe>.cpp, a spelling guess, not a configured path): {', '.join(guessed)}", file=sys.stderr)
         _unbuilt = self.unbuilt()
         for name in ("pm_route", "print_backend", "smoke_serve", "embed_serve"):
             self.assertIn(name, found,
@@ -270,6 +298,17 @@ class RoutePortLockTest(unittest.TestCase):
         self.assertEqual(unbuilt_rows(synthetic), ["unbuilt_route"])
         self.assertEqual(route_rows([{"name": "u", "properties": []}]), {},
                          "a row ctest could not resolve is not evidence that it starts no server")
+        # engine#4255 review nit (b): a C++ row's source is found by guessing `tests/<exe>.cpp`, so the census has to
+        # say which rows rest on that guess rather than leave it inferred from the row's shape.
+        cpp = os.path.join(TESTS_DIR, "http_guard_test.cpp")
+        self.assertTrue(os.path.exists(cpp), f"{cpp} is the fixture C++ route test")
+        how = route_rows_and_how([{"name": "http_guard", "command": [os.path.join(BUILD_DIR, "http_guard_test")],
+                                   "properties": []},
+                                  {"name": "built_route", "command": [script], "properties": []}])
+        self.assertEqual(how.get("http_guard"), (cpp, "target-name"),
+                         "a C++ row is reported as found by target name: %r" % (how.get("http_guard"),))
+        self.assertEqual(how.get("built_route", (None, None))[1], "script",
+                         "a script row is reported as found from its configured command")
         # On the real tree: an unbuilt row that this census is RESPONSIBLE for (named in the must-find list or the
         # exemption list) must fail by name -- that is engine#2504 coming back. Every other unbuilt row is a lane's
         # partial build, not a census result: name the count once and carry on, because failing on all of them would
@@ -287,4 +326,9 @@ class RoutePortLockTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if "--list" in sys.argv[1:]:
+        # The counter as a command, for a reader who wants to see the census rather than a verdict about it.
+        for name, (path, how) in sorted(route_rows_and_how(configured_tests(CTEST, BUILD_DIR)).items()):
+            print(f"{name}\t{how}\t{path}")
+        sys.exit(0)
     unittest.main(argv=[sys.argv[0]])

@@ -45,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 import threading
 import time
 
@@ -60,7 +61,7 @@ TOKEN = re.compile(r"\bpid\s+([0-9]+)\b")
 def token_pid(path):
     """The pid a gpu-hold/npu-hold token names, or None when there is no token."""
     try:
-        text = open(path, encoding="utf-8").read()
+        text = Path(path).read_text(encoding="utf-8")
     except OSError:
         return None
     m = TOKEN.search(text)
@@ -90,7 +91,7 @@ def holders(root="/proc"):
         if not devs:
             continue
         try:
-            cmd = open(os.path.join(root, name, "cmdline"), "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
+            cmd = Path(root, name, "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
         except OSError:
             cmd = "?"
         out[pid] = (cmd, sorted(set(devs)))
@@ -105,7 +106,7 @@ def ancestry(pid, root="/proc"):
         seen.add(pid)
         chain.append(pid)
         try:
-            stat = open(os.path.join(root, str(pid), "stat"), encoding="utf-8").read()
+            stat = Path(root, str(pid), "stat").read_text(encoding="utf-8")
         except OSError:
             break
         # "pid (comm) state ppid …", comm may contain spaces and parens: split after the last ')'
@@ -115,7 +116,7 @@ def ancestry(pid, root="/proc"):
 
 def cgroup_of(pid, root="/proc"):
     try:
-        text = open(os.path.join(root, str(pid), "cgroup"), encoding="utf-8").read().strip()
+        text = Path(root, str(pid), "cgroup").read_text(encoding="utf-8").strip()
     except OSError:
         return ""
     return text.rsplit(":", 1)[-1]
@@ -176,7 +177,7 @@ def read_clock(sysdir="/sys/class/drm", hwmondir="/sys/class/hwmon"):
     sclk = None
     for f in glob.glob(os.path.join(sysdir, "card*/device/pp_dpm_sclk")):
         try:
-            text = open(f, encoding="utf-8").read()
+            text = Path(f).read_text(encoding="utf-8")
         except OSError:
             continue
         for line in text.splitlines():
@@ -196,7 +197,7 @@ def read_temp(sysdir="/sys/class/drm", hwmondir="/sys/class/hwmon"):
     """
     def read(f):
         try:
-            return int(open(f, encoding="utf-8").read().strip()) / 1000.0
+            return int(Path(f).read_text(encoding="utf-8").strip()) / 1000.0
         except (OSError, ValueError):
             return None
 
@@ -210,7 +211,7 @@ def read_temp(sysdir="/sys/class/drm", hwmondir="/sys/class/hwmon"):
     # a box that hangs the card's sensors off /sys/class/hwmon keeps them under name=amdgpu
     for f in glob.glob(os.path.join(hwmondir, "hwmon*/temp1_input")):
         try:
-            name = open(os.path.join(os.path.dirname(f), "name"), encoding="utf-8").read().strip()
+            name = Path(os.path.dirname(f), "name").read_text(encoding="utf-8").strip()
         except OSError:
             continue
         if name != "amdgpu":

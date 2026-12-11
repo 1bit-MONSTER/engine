@@ -996,8 +996,7 @@ def fetch_failed(repo, why):
     The row is `cannot-tell`, never a pass, so exit_code still reports 2 and the reason is printed beside it.
     """
     return {"repo": repo, "ok": False, "status": "cannot-tell", "unreachable": why,
-            "boxes": {name: {"verdict": "cannot-tell"} for name in
-                      ("licence", "base_model", "gguf", "loom", "measured", "sweet_spot")}}
+            "boxes": {name: {"verdict": "cannot-tell"} for name in BOX_NAMES}}
 
 
 def check_all(hf, repos, org, card_dir=None):
@@ -1020,17 +1019,27 @@ def exit_code(results):
     return 2 if all(r.get("status") == "cannot-tell" for r in bad) else 1
 
 
+# The box list, once. It was in three places (this one, `check()`'s dict, `report()`'s printer) and #4251 adds a
+# `format` box, so whichever side is edited second is a KeyError on a row the sweep already produced -- exactly the
+# failure the new `cannot-tell` row exists to avoid. One tuple, and the self-test asserts a real row's boxes match it.
+BOX_NAMES = ("licence", "base_model", "gguf", "loom", "measured", "sweet_spot")
+
+# ...and the table's columns are a deliberate SUBSET of it, with their short labels: a box added to BOX_NAMES gets its
+# detail line for free (the printer walks BOX_NAMES) and simply has no column until someone decides it deserves one.
+BOX_COLUMNS = (("licence", "lic"), ("base_model", "base"), ("gguf", "gguf"), ("loom", "loom"),
+               ("measured", "rows"), ("sweet_spot", "sweet"))
+
+
 def report(results, out=sys.stdout):
     w = max([len(r["repo"]) for r in results] + [4])
-    print("%-*s  %-6s %-6s %-6s %-6s %-6s %-6s %-9s" % (w, "repo", "lic", "base", "gguf", "loom", "rows", "sweet",
-                                                          "mirror"), file=out)
+    print("%-*s  %s %-9s" % (w, "repo", " ".join("%-6s" % lab for _, lab in BOX_COLUMNS), "mirror"), file=out)
     tag = {"pass": "ok", "fail": "FAIL", "cannot-tell": "?", "waived": "waiv", "unmeasured": "unm"}
     for r in results:
         b = r["boxes"]
         mir = "mirrored" if (r.get("mirror") or {}).get("ok") else "-"
-        print("%-*s  %-6s %-6s %-6s %-6s %-6s %-6s %-9s" % (
-            w, r["repo"], tag[b["licence"]["verdict"]], tag[b["base_model"]["verdict"]], tag[b["gguf"]["verdict"]],
-            tag[b["loom"]["verdict"]], tag[b["measured"]["verdict"]], tag[b["sweet_spot"]["verdict"]], mir), file=out)
+        print("%-*s  %s %-9s" % (
+            w, r["repo"], " ".join("%-6s" % tag[b.get(n, {}).get("verdict", "cannot-tell")] for n, _ in BOX_COLUMNS),
+            mir), file=out)
     print("", file=out)
     for r in results:
         rev = (r.get("revision") or "")[:12]
@@ -1054,7 +1063,11 @@ def report(results, out=sys.stdout):
             continue
         if mir and not mir.get("ok"):
             print("      %-10s %-11s %s" % ("mirror", "malformed", mir.get("why", "")), file=out)
-        for name in ("licence", "base_model", "gguf", "loom", "measured", "sweet_spot"):
+        if r.get("unreachable"):
+            # six blank rows said nothing an author could act on: the reason lives on the row, not on a box
+            print("      %-10s %-11s %s" % ("unreachable", "cannot-tell", r["unreachable"]), file=out)
+            continue
+        for name in BOX_NAMES:
             b = r["boxes"][name]
             if b.get("verdict") == "pass":
                 continue
@@ -1164,9 +1177,15 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(last.get("status") == "cannot-tell" and "404" in (last.get("unreachable") or ""),
        "the unreadable one says why: %s" % last.get("unreachable"))
     ok(exit_code(sweep) == 2, "a sweep with one unreadable repo exits cannot-tell, not pass")
+    # the box list exists once: a box added to a row without being added to BOX_NAMES is a KeyError at print time
+    # (#4251 adds `format`), so both a real row and the unreachable row must carry exactly BOX_NAMES
+    ok(set(good["boxes"]) == set(BOX_NAMES), "a judged row carries exactly BOX_NAMES: %s" % sorted(set(good["boxes"]) ^ set(BOX_NAMES)))
+    ok(set(last["boxes"]) == set(BOX_NAMES), "an unreachable row carries exactly BOX_NAMES: %s" % sorted(set(last["boxes"]) ^ set(BOX_NAMES)))
     ok(exit_code(sweep[:1]) == 0, "and a sweep of readable repos alone still exits 0")
     buf = io.StringIO()
     report(sweep, out=buf)
+    ok("unreachable cannot-tell" in buf.getvalue() and "licence    cannot-tell" not in buf.getvalue(),
+       "the unreadable row prints its reason once, not six blank boxes: %s" % buf.getvalue()[-120:].strip())
     ok("1bit-MONSTER/_tools" in buf.getvalue() and "1 pass" in buf.getvalue()
        and "1 cannot-tell" in buf.getvalue(), "the report prints both rows and the count: %s" % buf.getvalue()[-90:].strip())
     ok(good["boxes"]["measured"]["verdict"] == "pass", "quality + speed rows pass: %s" % good["boxes"]["measured"])
@@ -1614,7 +1633,7 @@ def main():
             for r in results:
                 print("\n" + r["repo"])
                 print(json.dumps({k: v for k, v in r["boxes"].items()}, indent=1, ensure_ascii=False))
-        return rc if rc else (2 if unreachable else 0)
+        return rc                      # exit_code already answers for an unreachable row (cannot-tell -> 2)
     if unreachable:
         return 2
     return 0 if all(r.get("status") in ("pass", "declined") for r in results) else exit_code(results)

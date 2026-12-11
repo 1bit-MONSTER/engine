@@ -28,6 +28,9 @@ half is a ratchet, not a wall: the tree still has sites from before the header, 
 records them and only a site that is not in it fails -- migrate one, run `--baseline`, and the file shrinks. The `fopen`
 half stays zero-tolerance, because #2057 migrated every one of them.
 
+Both halves walk **tracked** files (`git ls-files`), which is what CI sees: a site in a file that is not yet `git add`ed reads
+as clean, so run this after staging rather than before.
+
 A line may keep the call when it says why, on the same line: `// file-create-ok: <reason>` (a /proc
 pseudo-file, the Windows fallback, a test fixture). An empty reason does not count. Matches inside a // comment are
 ignored, so prose that quotes the call is fine.

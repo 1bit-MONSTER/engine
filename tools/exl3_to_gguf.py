@@ -363,6 +363,24 @@ def write_model(facts, p, readers, kv):
             raise NotYet(f"{len(files)} shards, and this writer addresses one file: pass {{shard: reader}}, "
                          f"because an offset belongs to the shard it came from")
         readers = {files[0] if files else "": readers}
+    # The lent metadata is the *reference's* geometry, so it is only sound if the plan agrees with it. A
+    # `blk.N.` tensor with N >= the reference's block_count would write a file that describes one model and
+    # holds another's layers, which no loader reports as anything but a crash later.
+    kv_by_key = {k: v for k, kind, v in kv if kind in (H.GGUF_UINT32, H.GGUF_UINT64)}
+    arch = next((v for k, _, v in kv if k == "general.architecture"), None)
+    blocks = kv_by_key.get(f"{arch}.block_count") if arch else None
+    if blocks is not None:
+        # Copy tensors keep the checkpoint's own spelling (`layers.N.…`) unless the map renamed them
+        # (`blk.N.…`), so both are read: the point is the highest layer index the plan would write.
+        used = []
+        for c in p["copy"]:
+            parts = c["name"].split(".")
+            for i, part in enumerate(parts[:-1]):
+                if part in ("layers", "blk") and parts[i + 1].isdigit():
+                    used.append(int(parts[i + 1]))
+        if used and max(used) >= blocks:
+            raise NotYet(f"the lent metadata says {blocks} blocks, the plan holds blk.{max(used)}: the reference "
+                         f"is not this model")
     tensors = []
     for c in p["copy"]:
         gtype = GGML_TYPES.get(c["dtype"])
@@ -565,6 +583,23 @@ def self_test():
     one("a reference GGUF lends its metadata block, minus the keys that describe the file",
         arch == "qwen4exp" and "qwen4exp.block_count" in keys and "general.file_type" not in keys
         and "general.name" not in keys)
+    # The lent block must agree with the plan: a layer past the reference's block_count is refused.
+    deep = dict(facts, linears=[], unclassified=[
+        {"name": "model.language_model.layers.5.mlp.gate.weight", "dtype": "F16", "shape": [2, 1], "bytes": 4,
+         "at": 0, "file": "a.safetensors"}])
+    pdeep = plan(deep)
+    try:
+        write_model(deep, pdeep, {"a.safetensors": lambda at, n: bytes(n)},
+                    [("general.architecture", H.GGUF_STRING, "qwen4exp"),
+                     ("qwen4exp.block_count", H.GGUF_UINT32, 4)])
+        raise AssertionError("a layer past the reference's block_count was written")
+    except NotYet as e:
+        one("a lent block_count that the plan exceeds is refused, naming both numbers",
+            "4 blocks" in str(e) and "blk.5" in str(e))
+    blob4 = write_model(deep, pdeep, {"a.safetensors": lambda at, n: bytes(n)},
+                        [("general.architecture", H.GGUF_STRING, "qwen4exp"),
+                         ("qwen4exp.block_count", H.GGUF_UINT32, 6)])
+    one("the same plan writes when the lent block_count covers it", blob4[:4] == b"GGUF")
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))

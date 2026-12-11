@@ -194,7 +194,9 @@ void usage() {
         "  --probe-budget MS   wall-clock cap on one placement's timed steps, both orders\n"
         "                      together (default 400); a placement that cannot finish its steps\n"
         "                      inside it is not a measurement, and a budget too small for the\n"
-        "                      second order leaves the probe unpaired, so the static plan runs\n");
+        "                      second order leaves the probe unpaired, so the static plan runs\n"
+        "  --window N          replay the prompt in windows of N tokens as prefill: each window\n"
+        "                      demands its per-layer expert union once (N = 1 is the per-token path)\n");
 }
 
 }  // namespace
@@ -210,7 +212,7 @@ int run_moe_cache(int argc, char** argv) {
     std::string model, trace, prefetch = "k";
     CacheOptions opt;
     double compute_ms = 20, attn_frac = 0.5;
-    int warm = 64, max_tokens = 1 << 30, lookahead = 1;
+    int warm = 64, max_tokens = 1 << 30, lookahead = 1, window = 0;
     bool placement_probe = true;
     int probe_tokens = 16;
     double probe_budget_ms = 400;
@@ -232,6 +234,7 @@ int run_moe_cache(int argc, char** argv) {
         else if (a == "--attn-frac") attn_frac = std::stod(next());
         else if (a == "--warm") warm = std::stoi(next());
         else if (a == "--tokens") max_tokens = std::stoi(next());
+        else if (a == "--window") window = std::stoi(next());
         else if (a == "--no-pin") opt.pin = false;
         else if (a == "--no-placement-probe") placement_probe = false;
         else if (a == "--probe-tokens") probe_tokens = std::stoi(next());
@@ -246,6 +249,63 @@ int run_moe_cache(int argc, char** argv) {
 
     const GgufIndex index = GgufIndex::open(model);
     const auto tokens = load_trace(trace);
+
+    if (window > 0) {
+        ExpertCache cache(index, opt);
+        const int n_moe = (int) index.experts.size();
+        double expert_bytes = 0;
+        for (const auto& [l, parts] : index.experts) expert_bytes += index.expert_bytes(l);
+        std::printf("%s: %d MoE layers, %d experts, %.2f MiB per expert on average; %d slots, %.1f GiB pinned (largest slot %.2f MiB)%s\n",
+                    model.c_str(), n_moe, index.n_expert, expert_bytes / n_moe / 1048576.0, cache.slots(),
+                    cache.pinned_bytes() / double(1u << 30), cache.slot_bytes() / 1048576.0, opt.per_layer ? ", per layer" : ", shared");
+
+        // Prefill replay. A streamed prefill reads the union of a window's experts per layer once
+        // (the layer-major pass), not one token's worth at a time; --window 1 is the per-token
+        // demand the decode loop below measures.
+        size_t first_decode = 0;
+        while (first_decode < tokens.size() && !tokens[first_decode].decode) ++first_decode;
+        if (first_decode == 0) throw std::runtime_error("--window needs prompt tokens in the trace");
+        const int per_layer_slots = opt.per_layer ? std::max(1, opt.slots / n_moe) : opt.slots;
+        cache.reset_stats();
+        uint64_t windows = 0, layer_windows = 0, union_sum = 0, union_max = 0;
+        bool fits = true;
+        for (size_t w0 = 0; w0 < first_decode && fits; w0 += size_t(window)) {
+            const size_t w1 = std::min(first_decode, w0 + size_t(window));
+            ++windows;
+            std::map<int, std::vector<int>> demand;
+            for (size_t i = w0; i < w1; ++i)
+                for (const auto& [l, experts] : tokens[i].routes)
+                    if (index.experts.count(l)) demand[l].insert(demand[l].end(), experts.begin(), experts.end());
+            for (auto& [l, experts] : demand) {  // what a layer-major pass reads, deduplicated
+                std::sort(experts.begin(), experts.end());
+                experts.erase(std::unique(experts.begin(), experts.end()), experts.end());
+                ++layer_windows;
+                union_sum += experts.size();
+                union_max = std::max(union_max, (uint64_t) experts.size());
+            }
+            try {
+                for (auto& [l, experts] : demand) cache.acquire(l, experts);
+                for (auto& [l, experts] : demand) cache.release(l, experts);
+            } catch (const std::exception& e) {
+                std::printf("does not fit: %s\n  (one layer wants %llu experts in a window; the cache holds "
+                            "%d%s)\n", e.what(), (unsigned long long) union_max, per_layer_slots,
+                            opt.per_layer ? " per layer" : " over all layers");
+                fits = false;
+            }
+        }
+        const CacheStats st = cache.stats();
+        const double acc = double(st.hits + st.prefetch_hits + st.misses);
+        std::printf("prefill %zu tokens in %llu windows of %d%s: %llu demands over %llu layer-windows, "
+                    "union %.1f per layer-window, max %llu\n",
+                    first_decode, (unsigned long long) windows, window, fits ? "" : " (stopped at the first that does not fit)",
+                    (unsigned long long) acc, (unsigned long long) layer_windows,
+                    layer_windows ? double(union_sum) / double(layer_windows) : 0.0, (unsigned long long) union_max);
+        std::printf("  hits %.1f%%, demand misses %.1f%%; read %.2f GB (%.1f MiB per token)\n",
+                    acc ? 100 * st.hits / acc : 0.0, acc ? 100 * st.misses / acc : 0.0,
+                    st.bytes_read / double(1u << 30),
+                    first_decode ? st.bytes_read / double(first_decode) / 1048576.0 : 0.0);
+        return 0;
+    }
 
     auto header = [&](const Run& r) {
         double expert_bytes = 0;

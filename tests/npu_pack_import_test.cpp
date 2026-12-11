@@ -5342,6 +5342,79 @@ void test_copy_text_artifacts() {
     std::printf("  text copy: present files copied, absent ones skipped, a failed copy refused by name\n");
 }
 
+// engine#4176: the #4130/#4132 refusal must not fire on a genre that has a Token `.fconst`.
+//
+// Measured on main (e2a48822): `SmolLM2-135M-Instruct_rai_1.9.0_npu` imported 273 tensors before #4132 and exited 3
+// after, and `Llama-3.2-1B_rai_1.9.0_npu` the same, because a SHIPPING 1.9 pack satisfies every conjunct of that
+// guard -- its matmuls carry no real initializer (the weights are in the `.fconst` tail, so `graph_real_weights` is 0),
+// and its MLP is an `SSMLP` node. The guard's own comment assumed "a raw-.fconst pack has no graph at all", which is
+// true of the block-32 fixtures and false of a real 1.9 pack.
+//
+// Two arms on the same graph, differing only in whether the Token `.fconst` is there: with it the refusal must be
+// silent (the pack has a route to its weights), without it the refusal must fire (that is the 1.5-era VitisAI genre,
+// #4130). Crafted rather than downloaded, so it runs everywhere.
+void test_fconst_is_a_route_to_the_weights(const std::string& root) {
+    const auto ssmlp_node = [](const char* name) {
+        std::string n;
+        pb::str(n, 1, name);
+        pb::str(n, 4, "SSMLP");
+        const std::pair<const char*, int64_t> attrs[] = {{"gate_K", 128}, {"gate_N", 256},
+                                                         {"down_K", 256}, {"down_N", 128}};
+        for (const auto& [k, v] : attrs) {
+            std::string a;
+            pb::str(a, 1, k);
+            pb::ints(a, 3, v);
+            pb::tag(n, 5, 2);
+            pb::varint(n, a.size());
+            n += a;
+        }
+        return n;
+    };
+    const int H = 128, L = 2, V = 64;
+    const auto build = [&](const char* tag, bool with_fconst) {
+        const fs::path dir = fs::path(root) / tag;
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        std::string data(size_t(V) * size_t(H) * 2, '\0');
+        put_file((dir / "model.onnx.data").string(), data);
+        put_file((dir / "config.json").string(),
+                 std::string(R"({"model_type":"llama","hidden_size":128,"intermediate_size":256,"num_hidden_layers":)"
+                             R"(2,"num_attention_heads":2,"num_key_value_heads":1,"head_dim":64,"vocab_size":64,)"
+                             R"("rope_theta":10000.0,"rms_norm_eps":1e-06})"));
+        put_file((dir / "genai_config.json").string(), "{}");
+        // A 1.9-shaped graph: the embedding as a real external initializer, the head as the `.empty` placeholder whose
+        // bytes are elsewhere, and the MLP behind an SSMLP node -- i.e. zero reachable layer weights in the graph.
+        put_file((dir / "model.onnx").string(),
+                 pb::model({pb::tensor("model.embed_tokens.weight", {V, H}, "model.onnx.data", 0,
+                                       uint64_t(V) * uint64_t(H) * 2),
+                            pb::placeholder("lm_head.weight.MatMulNBits.qweight")},
+                           {ssmlp_node("/model/layers.0/x")}));
+        if (with_fconst)
+            put_file((dir / "dd_metastate_Llm_Token_Token_crafted.fconst").string(),
+                     std::string(size_t(256), '\0'));   // presence is what the guard asks; the bytes are the import's
+        return dir.string();
+    };
+    const std::string with = build("fconst-route", true);
+    const std::string without = build("no-fconst-route", false);
+
+    const auto has_layer_refusal = [](const std::string& dir) {
+        for (const std::string& why : pi::plan(dir).refused())
+            if (why.find("no layer weight is reachable") != std::string::npos) return true;
+        return false;
+    };
+    check(!has_layer_refusal(with),
+          "a 1.9-shaped pack WITH a Token .fconst is not refused: the .fconst is a route to its layer weights");
+    check(has_layer_refusal(without),
+          "the same pack WITHOUT the .fconst is still refused (the 1.5-era genre, #4130) -- the guard keeps its teeth");
+    // And the geometry that makes both arms reach the guard at all, asserted so a fixture change cannot pass silently.
+    const pi::Plan p = pi::plan(without);
+    check(p.graph_ssmlp > 0 && p.graph_matmuls == 0 && p.graph_real_weights == 0,
+          "the arm's premise: an SSMLP graph with no matmuls and no real graph weights (" +
+              std::to_string(p.graph_ssmlp) + " SSMLP node(s))");
+    fs::remove_all(with);
+    fs::remove_all(without);
+}
+
 void test_text_artifacts(const std::string& root) {
     const fs::path dir = fs::path(root) / "text-artifacts";
     fs::remove_all(dir);
@@ -7992,6 +8065,7 @@ int main(int argc, char** argv) {
         test_final_norm_envelope(golden_dir.empty() ? "." : golden_dir);
         test_import_fp32_params(golden_dir.empty() ? "." : golden_dir);
         test_text_artifacts(golden_dir.empty() ? "." : golden_dir);
+        test_fconst_is_a_route_to_the_weights(golden_dir.empty() ? "." : golden_dir);
         test_copy_text_artifacts();
         test_kernel_set_refusal();
         test_weight_layout();

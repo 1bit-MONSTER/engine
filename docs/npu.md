@@ -1533,10 +1533,28 @@ places nothing names the obvious way (engine#3862).** `config.json` is `{}` and 
 
 - **Attention and head:** the `MatMulNBits` node's weight, scales and zero-point inputs are **empty strings**, and the
   packed blob is the node's **sixth** input — one flat `uint8` initializer per projection,
-  `…/attn/qkv_proj/MatMulNBits_packed`, at `N × (K/128 + 1) × 68` bytes, the same 68-byte row-per-128-K-block the
-  `.packed` genre above uses.
+  `…/attn/qkv_proj/MatMulNBits_packed`, at `N × (K/128 + 1) × 68` bytes, which is the same byte count as
+  `N/64 × 2 × (K/128 + 1) × 2,176`, the subvolume geometry the `.packed` genre above uses (`68 × 32 = 2,176`).
+
+  **The two are the same length and not the same fields** — worth stating because the per-row phrasing reads like a
+  layout, and a decoder written from it decodes quants as scales (engine#3862). The fields are the 2,176-byte
+  subvolume's: 2,048 B of g128 int4 quants, 16 B of zero points at +2,048, 32 bf16 scales at +2,112, with an all-zero
+  bias pair at `index % (2*(K/128+1)) == 0,1`. Measured on `Llama-3.2-1B-Instruct-…-ryzen-strix` with
+  `tools/amd-rai-sweep/check_packed_blob_layout.py`: 81 of 81 blobs satisfy both length rules and every weight
+  subvolume's 32 scales are plausible floats, while the per-68-byte-row reading of the same bytes yields 0–3 plausible
+  values per 64 sampled.
 - **MLP:** there is no `MatMulNBits` node for it. The FFN is one `SSMLP` node whose attributes state `gate_K/N`,
   `up_K/N`, `down_K/N` and whose input list names the three blobs (`…/mlp/{gate,up,down}_proj/MatMulNBits_packed`).
+
+**A pack that declares layers but reaches no layer weight is refused, and a pack with a Token `.fconst` is not
+(engine#4132, engine#4176).** The refusal exists because a VitisAI graph can name nodes our reader cannot follow and
+still parse: the import then wrote the embedding alone and exited 0, so a serve ran a model with no layer weights and
+one stdout line as the only trace. It is a *plan*-level guard — `dims.layers > 0 && graph_matmuls == 0 &&
+graph_real_weights == 0 && graph_ssmlp > 0 && no Token .fconst` — so `info` reports it in `incomplete` and `import`
+exits 3 through the existing refusal path. The `.fconst` conjunct is the part that was wrong first (engine#4176): a
+shipping 1.9 pack has an `SSMLP` graph *and* the Token `.fconst` that carries its weights, so every conjunct above is
+true of it while it imports perfectly (273 tensors on `SmolLM2-135M-Instruct_rai_1.9.0_npu`). The `.fconst` is a route
+to the weights, so the guard asks whether one exists.
 
 On `amd/Llama-3.2-1B-Instruct-awq-g128-int4-asym-bf16-onnx-ryzen-strix` this reads 81 blobs and writes **148 tensors
 (1.45 GB)**: seven projections and two norms for each of 16 layers, the head, the embedding and the final norm, with the
@@ -2908,6 +2926,8 @@ pack declares (a config with no `architectures` declares its `model_type`):
 | `Lfm3ForCausalLM` | LFM3-1.7B | not served: `lfm3`, hrx only (the first table above) | this section |
 | `Inkling2LoopForConditionalGeneration` | Inkling-2-Mini (2026-11-24 pack) | not served: `inkling2_loop`, hrx only; the route has no model type or kernels for the family | engine#3335 |
 | `Qwen4MoeForConditionalGeneration` | Qwen4-35B-A3B (2026-12-07 pack) | not served: `qwen4exp`, hrx only; the route has no qwen4 MoE model type or kernels | engine#3863 |
+| `DSparkDraftModel` | LFM3-1.7B-DSpark (2026-12-09 pack, `dspark_weight.q4nx` 0.22 GiB) | not served: a speculative drafter, not a decoder — block size 8, a markov confidence head and aux hidden states read from the target; mapped to `dflash`, hrx only | this section |
+| `CohereAsrV2ForConditionalGeneration` | Cohere-Transcribe-2.0-Nano (2026-12-09 repo, **no `*.q4nx` file**: `model.safetensors` only) | not served: a speech-to-text pack (24-layer mel encoder, 128 mel bins, subsampling 8, 4-layer text decoder), an ASR family the pin does not register; the route's ASR path runs ONNX Whisper graphs, so there is nothing here for it to load | this section |
 
 `FastFlowLM/smolvla-NPU2` is answered by its repo id (`repos` in the same file): it has no config and no `*.q4nx`
 file, so there is no architecture to key on and nothing for the route to load. `FastFlowLM/MiniCPM-V-4.7-1B` is
@@ -2915,6 +2935,81 @@ answered the same way, for a different reason: its architecture is knowable, but
 (`bf16/`, `mxint8/`, `q8_0/`), and the listing carries the root's config alone — so the class-level answer above is
 unreachable for it and the row names the layout instead. One of the org's 76 repos is laid out that way, so the
 answer is a repo row rather than a rule that fetches a subdirectory's config on every run.
+
+### Which Q4NX sizes a stock release serves (engine#3863)
+
+The tables above answer a question about a *family*. A published Q4NX pack also has to be the right *size*: the
+fast lane and the dx route choose their kernels by shape, `<hidden>x<ffn>x<heads>x<kv_heads>` with K on the 256
+grid and N on the 512 grid `tools/npu_plan.py` writes a plan on, and a shape with no sealed set in the payload
+does not load -- it fails by naming the shape (`no dx kernels for shape 4096x12288x32x8`), not by saying the
+release does not cover that size. `tools/q4nx_coverage.py` answers the size question from the pack's own
+`config.json` (no weights, no device, no network):
+
+    tools/q4nx_coverage.py --packs <a directory of pack directories> --kernels <payload>/npu/kernels --markdown
+
+Measured 2026-12-10 against the v2026.50 payload (`1bit-engine-2026.50-linux-x86_64.tar.zst`, sha256
+`edcc022f…`, five sealed sets) and the FastFlowLM org's 71 repos that ship a `*.q4nx` file (73 pack directories:
+`MiniCPM-V-4.7-1B` carries three variants of its own):
+
+| | count |
+|---|---|
+| distinct shapes those packs ask for | **29** |
+| Q4NX shapes the payload carries a sealed set for | **3** (`1024x3072x16x8`, `2048x6144x16x8`, `2560x9728x32x8`; the other two sets are `-dx4k6`, for our Q4_K packs) |
+| packs served as published | **6** (`Qwen3-0.6B`, `Qwen3-1.7B`, `Qwen3-4B`, `-Instruct-2507`, `-Thinking-2507`, `Qwen3-VL-4B` text tower) |
+| packs on a family the route serves, with no set for their shape | **16**, in 9 shapes |
+| packs the registry names no class for (they declare a `model_type` only) | **9** (`qwen3_5_text` 4, `gemma3_text` 5) |
+| packs on a family the registry maps for another backend only | **28** |
+| MoE packs (the dense fast lane has no set for an expert stack) | **7** |
+| draft heads and components (no `model.q4nx`) | **6** |
+| a config with no text shape (Whisper) | **1** |
+
+The 16 are sizes, not families, so a set is the whole work: `4096x12288x32x8` (`Qwen3-8B`,
+`DeepSeek-R1-0528-Qwen3-8B`), `1024x3584x8x2` (`Qwen3.5-0.8B`, `D3-Edge`, `D3-Lite`), `5120x17408x24x4`
+(`Qwen3.8-27B`, `D3-Turbo`, `D3-Ultra`), `4096x12288x16x4` (`Qwen3.5-9B`, `D3-Flash`), `4096x14336x32x8`
+(`Llama-3.1-8B`, `Deepseek-R1-Distill-Llama-8B`), `2048x8192x32x8` (`Llama-3.2-1B`), `3072x8192x24x8`
+(`Llama-3.2-3B`), `2560x10752x20x4` (`Nanbeige4.1-3B`), `2048x11264x16x2` (`Qwen2.5-3B-Instruct`). Adding one is
+a kernel set built and signed (private, `addons/release-kernels.sh` names the shapes it ships) beside the shape
+in that list; nothing in the engine has to learn a size, which is why the table and the shape in the refusal are
+the engine's share of it.
+
+The 28 are the families the two tables above already answer; several of them *do* run on the per-op forward with
+a kernel directory built for their geometry (the `lfm2` and `hunyuan-dense` rows below), and the local build step
+is exactly what engine#3863's first work item removes. The 9 are a registry gap rather than a route answer: the
+census keys a config with no `architectures` on its `model_type`, and those nine declare a `model_type` that is
+not an HF class, so no row exists for them to be mapped by.
+
+### The community Q4NX repos, measured the same way (engine#3863)
+
+Same tool, same payload, the other half of the Q4NX population: **244 repos carry a `*.q4nx` file** (FastFlowLM 71,
+Atomic-Germ 79, OpenFlowLM 42, and 52 from 22 other authors — the three org listings plus HF model search for
+`NPU2`/`Q4NX`). 241 of their pack configs are readable; of the 168 that are not FastFlowLM's, **14 load on the released
+v2026.50 payload as published** — every one of them because it re-packs a shape the release already carries:
+
+`Atomic-Germ/Qwen3-0.6B`, `Qwen3-1.7B`, `Qwen3-1.7B-BASE`, `Qwen3-4B`, `Qwen3-4B-Instruct-2507`,
+`Qwen3-4B-Thinking-2507`, `DynaGuard-4B`; `OpenFlowLM/Qwen3-0.6B`, `Qwen3-1.7B`, `Qwen3-4B`, `Qwen3-4B-Instruct-2507`,
+`Qwen3-4B-Thinking-2507`; `julianmb/MiniCPM5-2B-NPU2`; `nova-shadowtail/Qwen3Guard-0.6B-Q4_1`.
+
+Ten of the 14 were served end to end on the NPU (one `box-hold npu` ticket each, `1bit serve -m <pack> --device npu`,
+greedy, the known-answer prompts) and the shipped set each log names is the pack's own shape. What the sweep found is
+worth keeping beside the numbers, because none of it is visible from a file listing:
+
+- **A matching shape is necessary, not sufficient.** `julianmb/MiniCPM5-2B-NPU2` declares `Qwen3ForCausalLM` at
+  `2048x6144x16x8`, so it loads on the 1.7B set (ready 7 s, 18 tok/s) and answers token salad — its config declares 42
+  layers and `vocab 130560`, and it ships `attn/dequant/layer/mm.xclbin`, i.e. it is a relabelled MiniCPM5. Serving is
+  what tells the two apart; the coverage table cannot.
+- **Two publishers, one arithmetic error.** Both `Qwen3-0.6B` packs answer `409` for `17*23` while both 1.7B and both
+  base-4B packs answer `391`, and both `Qwen3-4B-Instruct-2507` packs answer `401`. Same model, same wrong answer across
+  independent re-packs: that is the checkpoint, not the pack or the route.
+- **The `-Thinking-2507` packs are not split.** They publish their template only inside `tokenizer_config.json` (no
+  `chat_template.jinja` file); the route reads it (`template sha256=… (tokenizer_config.json)`), yet the reasoning arrives
+  in `content` with `reasoning_content` empty and `reasoning_tokens: 0`, unlike the FastFlowLM `-Thinking-2507` row
+  above. Recorded as evidence for the chat-template route (engine#2135's family), not as a fixed defect.
+- `Atomic-Germ/DynaGuard-4B` leaks a literal `</think>` into `content` with `enable_thinking: false`, and
+  `nova-shadowtail/Qwen3Guard-0.6B` answers in its guard format (`Safety: Safe / Categories: None`) — both are their
+  templates, not the route.
+
+The rest is the same wall as above: **57 community packs wait on 12 shapes** no sealed set covers, and
+`4096x12288x16x4` alone is 27 of the 314 pack directories across both sweeps.
 
 ### FastFlowLM's own containers, served as published: measured rows (engine#1786)
 

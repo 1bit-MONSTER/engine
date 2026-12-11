@@ -138,6 +138,13 @@ GGUF scorer, built on third_party/llama.cpp's ggml with HRX)
   Vendors GGML (third_party/ggmlc/third_party/ggml, not built by the engine), Copyright the ggml
   authors, License: MIT
 
+stable-diffusion.cpp (third_party/stable-diffusion.cpp; its image generation, built into `onebit`
+only with -DONEBIT_SD=ON)
+  https://github.com/leejet/stable-diffusion.cpp
+  Copyright (c) 2023 leejet
+  License: MIT. It carries its own ggml (third_party/stable-diffusion.cpp/ggml,
+  https://github.com/leejet/ggml), Copyright (c) 2023-2026 The ggml authors, License: MIT.
+
 Laya typed-decisions GGUF (Hugging Face mys/laya-typed-decisions-GGUF, pinned in
 config/laya.json; compiled by ggmlc from convaiinnovations/laya-typed-decisions)
   https://huggingface.co/mys/laya-typed-decisions-GGUF
@@ -325,3 +332,15 @@ halogen `.hgn` model containers (halogen, Peonist; https://github.com/peonist-ai
   from halogen's code; the layouts are reimplementations of a file format, written independently.
   License: none asserted by this repository over the format, which remains the format owner's; this entry credits
   the format and its author, who do not endorse this implementation.
+
+EXL3 quantised models (ExLlamaV3, turboderp-org; https://github.com/turboderp-org/exllamav3)
+  The weight format this engine reads the inventory and trellis tiles of in tools/exl3_inventory.py and
+  tools/exl3_tile.py, and the codec layout they name
+  (16x16 trellis tiles of 16*K uint16 words, the 3INST/mcg/mul1 codebooks by marker presence, fp16 side scales,
+  and the ngram/embedding ring codec).  The layout is implemented from the MIT-licensed reference implementation
+  (tag v1.7.1) read as a specification for interoperability; nothing is copied from it, and the tables it names
+  are re-derived from the format's own arithmetic (bitrate from the trellis width, codebook from the marker).
+  No ExLlamaV3 source code, kernel text or weights are copied, linked or redistributed here, and no EXL3 model is
+  shipped: the user reads a model they downloaded.
+  License: ExLlamaV3 is MIT (Copyright (c) 2025 Turboderp).  This entry credits the format and its author, who do
+  not endorse this implementation.

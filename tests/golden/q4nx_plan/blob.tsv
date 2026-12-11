@@ -1,0 +1,13 @@
+# engine#3848 item 3, step 3b: tools/gguf_to_q4nx.py blob_shape()/blob_bytes().
+# gguf name	dims	kind	chunk	recorded shape or !refusal	bytes or !
+token_embd.weight	1024,151936	bf16	5120	151936,1024	311164928
+output_norm.weight	1024	bf16	5120	1024	2048
+blk.0.attn_q.weight	1024,2048	tiles	5120	64,4,5120	1310720
+blk.0.ffn_down.weight	3072,1024	tiles	5120	32,12,5120	1966080
+blk.0.attn_q.weight	1024,2048	tiles	8704	64,4,8704	2228224
+blk.0.ffn_gate_exps.weight	1024,768,128	expert-tiles	5120	3072,4,5120	62914560
+blk.0.ffn_gate_exps.weight	1024,768,128	expert-tiles	8704	3072,4,8704	106954752
+blk.0.ffn_gate_inp.weight	1024,128	bf16	5120	128,1024	262144
+blk.0.attn_k.weight	1000,1024	tiles	5120	!1024 x 1000 is not a whole number of 32 x 256 tiles	!
+blk.0.attn_k.weight	1024,1000	tiles	5120	!1000 x 1024 is not a whole number of 32 x 256 tiles	!
+blk.0.ffn_gate_exps.weight	1024,768,129	expert-tiles	5120	3096,4,5120	63406080

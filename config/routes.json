@@ -1,0 +1,52 @@
+{
+ "about": "The whole-box route registry (engine#3888 step 5). One entry per route the owner direction names: what selects it, whether 1bit serve ships it, and the measured row that admitted it. Data only: app/loom_route.h reads config/loom-routes.json for the shipped GPU choice, and tools/census.py reports these entries with the census.",
+ "routes": [
+  {
+   "id": "llamacpp-hrx",
+   "device": "gpu",
+   "state": "default",
+   "selection": "Every .gguf the Loom table does not match runs on the pinned llama.cpp fork on HRX (libamdf).",
+   "evidence": "docs/loom-route.md; engine#3888 step-3 A/B: fork pp512 2321.40, tg128 44.20"
+  },
+  {
+   "id": "loom-gpu",
+   "device": "gpu",
+   "state": "routed",
+   "selection": "A config/loom-routes.json entry matches the checkpoint's sha256/size/name and its card is usable.",
+   "evidence": "docs/loom-route.md; tests/loom_route_test.cpp; 21 entries"
+  },
+  {
+   "id": "hrx-hip",
+   "device": "gpu",
+   "state": "measured",
+   "selection": "Not shipped: a ROCm-built llama.cpp on HRX's drop-in libamdhip64 through a shim.",
+   "evidence": "engine#3888 step-3 comment: 100.000% same top-1, KLD -0.000009, pp512 1320.12 vs 1293.49, tg128 45.71 vs 43.22; the fork is still 1.76x on prefill"
+  },
+  {
+   "id": "npu-own",
+   "device": "npu",
+   "state": "shipped",
+   "selection": "Our NPU runtime and kernels; Q4NX packs through --device npu.",
+   "evidence": "docs/npu.md; registry/census.json per_backend.npu"
+  },
+  {
+   "id": "loom-xdna",
+   "device": "npu",
+   "state": "opt-in",
+   "selection": "1bit serve --device auto|npu --embedding -m <Loom card> with ONEBIT_LOOM_EMBED=1; or the operator loom-serve --devices=devices.json deployment.",
+   "evidence": "engine#3888 step-2 operator row (cosines 0.999280673/0.999263627/0.998272268); step-5 1bit serve row: same cosines, 238.06 tok/s warm (115 tokens / 0.483 s)"
+  },
+  {
+   "id": "vulkan-hrx",
+   "device": "gpu",
+   "state": "blocked",
+   "selection": "Not routed: TARGET/058, no SPIR-V/Vulkan lowering for the Q4_K matvec.",
+   "evidence": "engine#3888 step-4 comment; Lemonade Vulkan comparator pp128 2169.21, tg64 77.88"
+  }
+ ],
+ "router": {
+  "shipped": "1bit serve: a usable Loom GPU entry takes loom-serve; otherwise the llama.cpp fork on HRX.",
+  "opt_in": "ONEBIT_LOOM_EMBED=1 with --embedding -m <Loom card directory> serves the card on xdna through loom-serve; disabled by default.",
+  "not_yet": "The HIP row is a measured fallback and the Vulkan row is blocked at TARGET/058; neither is a 1bit serve choice."
+ }
+}

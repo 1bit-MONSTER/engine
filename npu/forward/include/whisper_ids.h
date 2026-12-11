@@ -21,8 +21,13 @@
 // Measured on both packs against onnxruntime: argmax 50257 with 50359/50363 on large-v3, 400 with 50360/50364.
 //
 // Neither pack ships a tokenizer or generation_config, so the width (read from the decoder's declared output shape) is the only
-// fact available. A `.en` model (51864) is NOT covered: its prompt differs and nobody has measured it here, so it refuses rather
-// than guessing one of the two known layouts.
+// fact available.
+//
+// The ENGLISH-ONLY family (51864, one token below the multilingual 51865) has its own layout, pinned from
+// `onnx-community/whisper-tiny.en`, which ships the ids in its `added_tokens.json` next to `vocab.json`: sot 50257,
+// <|transcribe|> 50358, <|notimestamps|> 50362, and <|endoftext|> 50256 in the table itself. It carries no language token
+// and no task token that belong in a prompt -- the whole prompt is <|startoftranscript|><|notimestamps|> -- so `lang_en` is
+// -1 here, meaning "this family has no such token; do not emit it" (engine#3864).
 
 #pragma once
 
@@ -32,7 +37,7 @@ namespace onebit::audio {
 
 struct WhisperIds {
     int64_t sot = 50258;            // <|startoftranscript|>
-    int64_t lang_en = 50259;        // <|en|>
+    int64_t lang_en = 50259;        // <|en|>; -1 on the English-only family, which has none
     int64_t transcribe = 0;         // <|transcribe|>
     int64_t no_timestamps = 0;      // <|notimestamps|>
     int64_t eot = 50257;            // <|endoftext|>
@@ -48,8 +53,14 @@ inline bool whisper_ids_for_vocab(int64_t vocab, WhisperIds* out) {
     } else if (vocab == 51865) {   // v1/v2/small/medium, multilingual
         ids.transcribe = 50359;
         ids.no_timestamps = 50363;
+    } else if (vocab == 51864) {   // tiny/base/small/medium `.en`: no language token, prompt is sot + notimestamps
+        ids.sot = 50257;
+        ids.eot = 50256;
+        ids.lang_en = -1;
+        ids.transcribe = 50358;
+        ids.no_timestamps = 50362;
     } else {
-        return false;              // a `.en` vocabulary or an unknown family: refuse rather than guess
+        return false;              // an unknown family: refuse rather than guess
     }
     *out = ids;
     return true;

@@ -173,10 +173,12 @@ uint32_t element_size(const std::string& dtype) {
     if (dtype == "F16" || dtype == "BF16") return 2;
     // engine#3858: an FP8 checkpoint element is one byte. It is decoded (exactly) on the way
     // out, so everything downstream still sees f32.
-    // engine#3858 slice 5: both OCP FP8 storage types Quark emits are one byte and decode exactly.
+    // engine#3858 slices 5 and 6: both OCP FP8 storage types Quark emits, and its int8 weight-only one,
+    // are a single byte per value and decode exactly.
     if (dtype == "F8_E4M3" || dtype == "F8_E5M2") return 1;
+    if (dtype == "I8") return 1;
     throw std::runtime_error("checkpoint dtype " + dtype +
-                             " is not supported (F32, F16, BF16, F8_E4M3 and F8_E5M2 are)");
+                             " is not supported (F32, F16, BF16, F8_E4M3, F8_E5M2 and I8 are)");
 }
 
 // Bytes one tensor of `type` occupies: quantised types carry a block, not a uniform element.
@@ -258,13 +260,19 @@ float f16_to_f32(uint16_t h) {
         if (mant == 0) {
             u = sign;
         } else {
+            // engine#3857 (found by the conversion accuracy gate's first run on a real OPT
+            // checkpoint): the subnormal branch was one exponent low, so EVERY fp16 subnormal came
+            // out at half its value -- silently, since halving a 4e-05 bias is not a load failure.
+            // An fp16 subnormal is mant * 2^-24. Normalising it leaves m in [1024, 2048), i.e.
+            // 1.<m> * 2^(-14 - e), so the f32 biased exponent is 127 - 14 - e. (127 - 15 - e asks for
+            // 2^(-15-e), which is exactly half.) 3.88e-05 came back as 1.94e-05 on opt-125m.
             uint32_t m = mant;
             int32_t e = 0;
             while ((m & 0x400u) == 0) {
                 m <<= 1;
                 ++e;
             }
-            u = sign | static_cast<uint32_t>((127 - 15 - e) << 23) | ((m & 0x3ffu) << 13);
+            u = sign | static_cast<uint32_t>((127 - 14 - e) << 23) | ((m & 0x3ffu) << 13);
         }
     } else if (exp == 0x1fu) {
         u = sign | 0x7f800000u | (mant << 13);
@@ -389,11 +397,16 @@ uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t o
     // symmetric int4 checkpoint is z = 8, not 7.
     if (family == "ct") {
         // compressed-tensors adds 2^(bits-1) to every code before packing (helpers.py:
-        // `value = value.to(torch.int32) + offset`), so a code of 8 is zero and a symmetric export
-        // ships no zero-point tensor at all -- that implicit 8 is the whole zero point this decodes.
-        // Asymmetric exports (`weight_zero_point`, packed along its own dim 0) are refused at plan
-        // time rather than read with a convention this build has not verified against a real file.
-        return 8;
+        // `offset = 1 << (num_bits - 1); value = value.to(torch.int32) + offset`), so a code of 8 is zero
+        // and a SYMMETRIC export ships no zero-point tensor at all -- that implicit 8 is its whole zero
+        // point. An ASYMMETRIC export packs `weight_zero_point` through the same helper (base.py:
+        // `pack_to_int32(zero_point, num_bits, packed_dim=0)`), so its nibbles carry the same +8 and the
+        // two offsets cancel: x = (code - zp_nibble) * s, with no further correction. The stored shape is
+        // [ceil(out/8), groups] -- the packer transposes for packed_dim=0 and transposes back -- so the
+        // word is (j >> 3) * groups + g and the nibble is j & 7.
+        if (qz == nullptr) return 8;
+        const uint64_t zg = static_cast<uint64_t>(qz->shape[1]);
+        return (i32_at(qz, (j >> 3) * zg + group_row) >> (4 * (j & 7))) & 0x0fu;
     }
     const uint64_t slot = j & 7;
     const uint32_t nibble = family == "awq" ? static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1))
@@ -498,10 +511,38 @@ struct ArchTraits {
     bool ffn_is_4x = false;      // config.json has no intermediate_size: the MLP is 4x the embedding
     const char* eps_key = ".attention.layer_norm_rms_epsilon";
     const char* eps_json = "rms_norm_eps";
+    double eps_default = 0.0;    // when config.json omits eps_json (OPT's reference falls back to 1e-5)
     const char* ctx_json = "max_position_embeddings";
     const char* pre = "";       // tokenizer.ggml.pre
     bool default_add_bos = true;  // when tokenizer_config.json is absent: llama.cpp's SPM/WPM default
     bool bpe_keys = true;         // write tokenizer.ggml.clean_spaces / normalizer.nfc (the reference does)
+    // engine#3857 slice 11: GLM-4.6 (glm4_moe). Its NextN/MTP draft block is written as layers
+    // `num_hidden_layers` and up, i.e. 93 blocks on a 92-layer card, so neither tensor table names them and
+    // a converter that refuses unmapped names refuses the whole checkpoint. The reference drops them unless
+    // it was asked for the draft head (conversion/glm.py filter_tensors: `is_mtp and cls.no_mtp`).
+    bool drop_mtp = false;
+    // ... and its MoE carries keys qwen3moe's does not: the shared-expert count, how many leading layers are
+    // dense, sigmoid gating, a routed scaling factor and top-k normalisation (conversion/glm.py:151-190).
+    bool moe_kvs = false;
+    // Only the families whose converter writes expert_gating_func do: GLM does (SIGMOID), Deepseek does not
+    // (conversion/deepseek.py:319-390) -- writing it for both would put a key in a file the reference leaves
+    // to llama.cpp's default.
+    bool expert_sigmoid = false;
+    // engine#3857 slice 12: Deepseek's MLA (conversion/deepseek.py DeepseekV2Model). It runs as one KV head
+    // (key/value length are the compressed latents, not head_dim) and keeps K and V fused in `kv_b_proj`.
+    bool mla = false;
+    bool split_kv_b = false;
+    // engine#3857 slice 13: V3.2 adds a sparse-attention indexer: four tensors per block that only the
+    // "deepseek32" table names, plus its own head count / key length / top-k keys.
+    bool dsa_indexer = false;
+    // engine#3857 slice 12 review: choose tokenizer.ggml.pre by reading the pre-tokenizer RECIPE out of
+    // tokenizer.json, rather than from the arch or from the pin's hash table (which this build cannot use).
+    bool pre_from_recipe = false;
+    // GLM picks its special tokens by NAME out of the tokenizer's added vocab, not by the ids in
+    // config.json -- whose eos_token_id is an array of three (conversion/base.py _set_vocab_glm).
+    const char* tok_bos = nullptr;
+    const char* tok_eot = nullptr;
+    const char* tok_eom = nullptr;
 };
 
 ArchTraits traits_for(const std::string& arch) {
@@ -523,6 +564,63 @@ ArchTraits traits_for(const std::string& arch) {
         // (llama-vocab.cpp:2144), and its writer emits neither clean_spaces nor normalizer.nfc for gpt2.
         t.default_add_bos = false;
         t.bpe_keys = false;
+        return t;
+    }
+    // engine#3857: OPT (conversion/opt.py). A plain dense transformer -- no rope, LayerNorm rather than RMS,
+    // ordinary [out, in] Linears (no Conv1D) -- whose tokenizer IS gpt2's byte-level BPE
+    // (`get_vocab_base_pre` returns "gpt-2"), so the gpt2 vocab reader and pre-tokenizer apply unchanged.
+    if (arch == "opt") {
+        ArchTraits t;
+        t.rope = false;
+        t.kv_dims = false;
+        t.eps_key = ".attention.layer_norm_epsilon";
+        t.eps_json = "layer_norm_eps";
+        // a real OPT config may omit the key entirely (hf-internal-testing/tiny-random-OPTForCausalLM does),
+        // and conversion/opt.py's own fallback is 1e-5 -- writing 0.0 there would change the numerics.
+        t.eps_default = 1e-5;
+        t.ctx_json = "max_position_embeddings";
+        t.pre = "gpt-2";
+        t.bpe_keys = false;     // the reference writes neither clean_spaces nor normalizer.nfc for OPT
+        return t;
+    }
+    // engine#3857 slice 11: GLM-4.6 (conversion/glm.py Glm4MoeModel). Everything else is the default: RMS norm
+    // with `rms_norm_eps`, full rope at `rope_theta`, and `max_position_embeddings`.
+    if (arch == "glm4moe") {
+        ArchTraits t;
+        t.drop_mtp = true;
+        t.moe_kvs = true;
+        t.expert_sigmoid = true;
+        // Measured, not guessed: the pin picks `tokenizer.ggml.pre` by hashing a fixed check string through the
+        // checkpoint's own tokenizer (conversion/base.py get_vocab_base_pre). GLM-4.6's tokenizer.json hashes to
+        // a1336059…  -> that table's entry is "glm4" (conversion/base.py:1872).
+        t.pre = "glm4";
+        t.tok_bos = "[gMASK]";
+        t.tok_eot = "<|user|>";
+        t.tok_eom = "<|observation|>";
+        return t;
+    }
+    // engine#3857 slice 12: Deepseek V2/V3, the MLA families (conversion/deepseek.py DeepseekV2Model).
+    // V3.2 ("deepseek32") is the same converter with the sparse-attention indexer added
+    // (conversion/deepseek.py:506-522, `DeepseekV32Model`), so one branch covers both and only the indexer
+    // keys and the arch string differ between them.
+    if (arch == "deepseek2" || arch == "deepseek32") {
+        ArchTraits t;
+        t.drop_mtp = true;
+        t.moe_kvs = true;
+        t.mla = true;
+        t.split_kv_b = true;
+        t.dsa_indexer = (arch == "deepseek32");
+        // engine#3857 slice 12 review: llama.cpp REQUIRES `tokenizer.ggml.pre`, and a missing key is a behaviour:
+        // the loader warns and picks `LLAMA_VOCAB_PRE_TYPE_DEFAULT`, whose arm in the BPE constructor is
+        // src/llama-vocab.cpp:600 -- it installs the GENERIC regex set (`[\p{P}\$\+<=>^\~\|]+`, `'s|'t|…| ?\p{L}+|
+        // ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)`, `\p{N}+`, `[0-9][0-9][0-9]`). So the text is split by a splitter
+        // that is not Deepseek's -- no CJK range, no `\s+$`, digits in groups of three -- and the merges then see
+        // different strings. (An earlier revision of this comment said the regex list "stays empty"; that was
+        // wrong, and the difference matters: an empty list would merge whole lines, this one merges the wrong
+        // pieces.) The pin chooses the value by hashing the checkpoint's tokenizer, which this build cannot do
+        // (no BPE), so it reads the RECIPE out of tokenizer.json instead: see `pre_from_recipe` below, and
+        // `Options::pre` for the case where the recipe cannot tell two tokenizers apart.
+        t.pre_from_recipe = true;
         return t;
     }
     return ArchTraits{};
@@ -629,8 +727,12 @@ struct Tokenizer {
     std::vector<uint32_t> types;
     std::vector<std::string> merges;
     int64_t bos = -1, eos = -1, unk = -1, pad = -1;
+    // engine#3857 slice 11: llama.cpp reads end-of-turn / end-of-message separately (tokenizer.ggml.eot_token_id
+    // / eom_token_id), and GLM is the family that names them (conversion/base.py _set_vocab_glm).
+    int64_t eot = -1, eom = -1;
     bool add_bos = true, add_eos = false;
     bool from_vocab_json = false;  // built from vocab.json + merges.txt rather than tokenizer.json
+    bool pre_unrecognised = false;  // no recipe matched: the key is not written, and the caller says so
     std::string pre;
     std::string chat_template;
 };
@@ -651,7 +753,8 @@ bool looks_special(const std::string& t) {
     return wrapped("<|", "|>") || wrapped("<\xef\xbd\x9c", "\xef\xbd\x9c>") || wrapped("<unused", ">");
 }
 
-void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const std::string& arch) {
+void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const std::string& arch,
+                    const std::string& pre_override = std::string()) {
     const json tj = read_json(dir / "tokenizer.json", false);
     const json tc = read_json(dir / "tokenizer_config.json", false);
     std::map<int64_t, std::string> base;
@@ -711,10 +814,24 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
 
     int64_t want = base.rbegin()->first + 1;
     for (const Added& a : added) want = std::max(want, a.id + 1);
+    const int64_t id_max = want;  // one past the highest id the tokenizer itself names
     // config's vocab_size may reserve ids nothing names (Qwen3 reserves 267 of 151,936); the
     // reference fills those with [PAD<i>] and UNUSED, and a loader that sees a shorter table
     // would renumber nothing but would still disagree with the Python conversion byte for byte.
-    (void)json_num(cfg, "vocab_size", want);
+    //
+    // engine#3857 slice 11: it may only ever LENGTHEN the table. A config that says less than the
+    // tokenizer carries used to shrink it, and the assignment loop below then wrote past the end -- a
+    // heap corruption, not a refusal (measured: GLM-4.6's real 151,365-id tokenizer in a directory whose
+    // config still said vocab_size 9 aborted with `malloc(): invalid size`). A checkpoint whose two files
+    // disagree is now named and refused.
+    int64_t cfg_vocab = 0;
+    if (json_num(cfg, "vocab_size", cfg_vocab) && cfg_vocab > 0) {
+        if (cfg_vocab < id_max)
+            throw std::runtime_error("config.json says vocab_size " + std::to_string(cfg_vocab) +
+                                     " but the tokenizer names ids up to " + std::to_string(id_max - 1) +
+                                     "; refusing rather than writing a table the checkpoint does not have");
+        want = std::max(want, cfg_vocab);
+    }
     tok.tokens.assign(static_cast<size_t>(want), std::string());
     tok.types.assign(static_cast<size_t>(want), 5);  // UNUSED
     for (const auto& [id, token] : base) {
@@ -733,6 +850,15 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     auto id_from = [&](const char* cfg_key, const char* text_key) -> int64_t {
         int64_t v = -1;
         if (json_num(cfg, cfg_key, v)) return v;
+        // GLM-4.6 states `eos_token_id` as an ARRAY of three ids (151329, 151336, 151338): the first is the
+        // stop token, the other two are the eot/eom nobody can tell apart without their names, which is why
+        // traits.tok_eot/tok_eom resolve those by text below. Taking element [0] follows the reference
+        // (conversion/base.py `_set_vocab_glm`), and it is this export's convention rather than a property of
+        // the schema: an array whose first id is NOT the stop token would need a name here, so a family that
+        // ships one should state which element it means instead of inheriting the index.
+        if (cfg.is_object() && cfg.contains(cfg_key) && cfg[cfg_key].is_array() && !cfg[cfg_key].empty() &&
+            (cfg[cfg_key][0].is_number_unsigned() || cfg[cfg_key][0].is_number_integer()))
+            return cfg[cfg_key][0].get<int64_t>();
         if (tc.is_object() && tc.contains(text_key) && tc[text_key].is_string()) {
             const std::string text = tc[text_key].get<std::string>();
             for (size_t i = 0; i < tok.tokens.size(); ++i) {
@@ -750,9 +876,31 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     // the BPE family here, and its tokenizer_config.json -- which does exist -- has no add_bos_token key, so the
     // arch default has to apply on both branches rather than only when the file is missing.
     const ArchTraits traits = traits_for(arch);
-    tok.add_bos = traits.default_add_bos;
+    // engine#3857 slice 11: a family whose special tokens are known by NAME resolves them here. GLM-4.6's
+    // config.json carries no bos at all and an ambiguous eos array, while the added vocab names exactly what
+    // llama.cpp wants (bos [gMASK], eot <|user|>, eom <|observation|>; conversion/base.py:2640-2643). A name
+    // that is missing is a refusal rather than a guess, which is what the reference does too (it indexes
+    // get_added_vocab() and raises).
+    const auto id_of_name = [&](const char* text, const char* what) -> int64_t {
+        for (size_t i = 0; i < tok.tokens.size(); ++i) {
+            if (tok.tokens[i] == text) return static_cast<int64_t>(i);
+        }
+        throw std::runtime_error(arch + " selects its " + what + " token by name and \"" + text +
+                                 "\" is not in this checkpoint's vocabulary");
+    };
+    if (traits.tok_bos != nullptr) tok.bos = id_of_name(traits.tok_bos, "bos");
+    if (traits.tok_eot != nullptr) tok.eot = id_of_name(traits.tok_eot, "eot");
+    if (traits.tok_eom != nullptr) tok.eom = id_of_name(traits.tok_eom, "eom");
+    // engine#3859: a tokenizer_config.json that says `bos_token: null` has no BOS to add. The reference
+    // writer emits no `tokenizer.ggml.add_bos_token` key for these families and the loader leaves a BPE
+    // model without one (llama-vocab.cpp:2144), so claiming one prepends a token the reference never
+    // sees -- and then every comparison against it (perplexity, same-top-1) is answered about a
+    // different sequence. `bos_token: null` is such a declaration, not a missing field.
+    const bool declares_no_bos = tc.is_object() && tc.contains("bos_token") && tc["bos_token"].is_null();
+    tok.add_bos = declares_no_bos ? false : traits.default_add_bos;
     if (tc.is_object()) {
-        tok.add_bos = json_bool_default(tc, "add_bos_token", traits.default_add_bos);
+        tok.add_bos = json_bool_default(tc, "add_bos_token",
+                                        declares_no_bos ? false : traits.default_add_bos);
         tok.add_eos = json_bool_default(tc, "add_eos_token", false);
         if (tc.contains("chat_template")) {
             if (tc["chat_template"].is_string()) tok.chat_template = tc["chat_template"].get<std::string>();
@@ -761,11 +909,53 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
                 tok.chat_template = tc["chat_template"][0]["template"].get<std::string>();
         }
     }
+    // engine#3857 slice 12 review: llama.cpp needs `tokenizer.ggml.pre` and has two Deepseek recipes. The pin
+    // picks between them by hashing the checkpoint's own tokenizer; this build cannot run a BPE, so it reads
+    // the RECIPE instead -- the pre_tokenizer block of tokenizer.json. Measured on the published files:
+    //   V3 / V3.2  4 parts, Split "\p{N}{1,3}" first           -> llama.cpp's DEEPSEEK3_LLM table
+    //   V2 / Coder 7 parts, Splits "[\r\n]" ... "\s+$" ...     -> DEEPSEEK_LLM / DEEPSEEK_CODER table
+    // "deepseek-v3" and "joyai-llm" are the SAME regex table in src/llama-vocab.cpp:327-331, so the V3 recipe
+    // is safe to name as deepseek-v3 whatever the card calls it. V2 and Coder-V2 are structurally identical
+    // (verified against DeepSeek-V2-Lite and DeepSeek-Coder-V2-Lite-Instruct: 7 identical pretokenizers), and
+    // the two tables are NOT the same shape -- an earlier revision of this comment said they "differ only in
+    // clean_spaces", which is backwards: all three deepseek pre-types set `clean_spaces = false`
+    // (:2516, :2521, :2526), and what differs is the regex list:
+    //   DEEPSEEK_LLM   (:317)  "[\r\n]", " ?<latin ranges>+", " ?[!-/:-~…]+", "\s+$", "<CJK>+", "\p{N}+"
+    //   DEEPSEEK_CODER (:351)  "[\r\n]", " ?\p{L}+", " ?\p{P}+", "<CJK>+", "\p{N}"
+    // so a Coder checkpoint named deepseek-llm splits `_`, `\p{P}` runs and digits differently from its own
+    // tokenizer. That is why `Options::pre` exists: the recipe cannot tell them apart and the operator can.
+    if (traits.pre_from_recipe && !pre_override.empty()) {
+        tok.pre = pre_override;
+    } else if (traits.pre_from_recipe) {
+        bool v3 = false, v2 = false;
+        if (tj.is_object() && tj.contains("pre_tokenizer") && tj["pre_tokenizer"].is_object()) {
+            const json& pt = tj["pre_tokenizer"];
+            std::vector<const json*> parts;
+            if (pt.contains("pretokenizers") && pt["pretokenizers"].is_array()) {
+                for (const auto& p : pt["pretokenizers"]) parts.push_back(&p);
+            } else {
+                parts.push_back(&pt);
+            }
+            for (const json* p : parts) {
+                if (!p->is_object() || json_str(*p, "type") != "Split" || !p->contains("pattern")) continue;
+                const json& pat = (*p)["pattern"];
+                const std::string re = pat.is_object() ? json_str(pat, "Regex") : std::string();
+                if (re.find("\\p{N}{1,3}") != std::string::npos) v3 = true;
+                if (re == "\\s+$" || re == "[\\r\\n]") v2 = true;
+            }
+        }
+        if (v3) tok.pre = "deepseek-v3";
+        else if (v2) tok.pre = "deepseek-llm";
+        else tok.pre_unrecognised = true;  // reported on the conversion line, never silent
+    }
     // tokenizer.ggml.pre: qwen3 pretokenizes like qwen2; llama like llama-bpe when it is a Llama-3
     // vocab, else the plain llama splitter.
     // qwen2 and qwen3 share the qwen2 splitter (conversion/qwen.py: Qwen3Model derives from Qwen2Model).
     if (arch == "qwen3" || arch == "qwen2") tok.pre = "qwen2";
     else if (arch == "gpt2") tok.pre = "gpt-2";
+    // engine#3857 slice 11: measured, not guessed -- the pin picks this by hashing GLM-4.6's own tokenizer
+    // (conversion/base.py get_vocab_base_pre: a1336059… -> "glm4", base.py:1872).
+    else if (arch == "glm4moe") tok.pre = "glm4";
     else if (arch == "llama")
         tok.pre = std::find(tok.tokens.begin(), tok.tokens.end(), "<|begin_of_text|>") != tok.tokens.end() ? "llama-bpe"
                                                                                                           : "default";
@@ -782,6 +972,17 @@ struct Ctx {
     int64_t ctx_len = 0;
     // engine#3857: a MoE checkpoint. 0 experts means a dense checkpoint and none of these is written.
     int64_t n_expert = 0, n_expert_used = 0, moe_ffn = 0;
+    // engine#3857 slice 11: GLM-4.6's MoE shape and its partial rope, all read from config.json.
+    int64_t n_shared = 0, n_dense_first = 0, rope_dim = 0;
+    double routed_scale = 0.0;
+    bool norm_topk = false;
+    // engine#3857 slice 12: MLA (Deepseek V2/V3) -- the latent ranks and the three head dims the fused
+    // kv_b_proj is split by, plus yarn's log multiplier.
+    int64_t kv_lora = 0, q_lora = 0, qk_nope = 0, qk_rope = 0, v_head = 0;
+    int64_t n_kv_ckpt = 0;  // the checkpoint's own KV head count, which MLA's header must not carry
+    double yarn_log_mul = 0.0;
+    // engine#3857 slice 13: V3.2's sparse-attention indexer geometry.
+    int64_t idx_heads = 0, idx_key = 0, idx_topk = 0;
 };
 
 uint64_t space_available(const std::string& out) {
@@ -972,12 +1173,209 @@ ExpertTensor expert_tensor(const std::string& name) {
     return out;
 }
 
+// engine#3857 slice 11: the LAYER index of a name, i.e. the number after ".layers." (-1 when the name has no
+// such segment). `split_name().block` is the trailing number, which for `…experts.<E>.<proj>.weight` is the
+// expert, so a rule about layers must not use it.
+int64_t layer_index_of(const std::string& name) {
+    const size_t l = name.find(".layers.");
+    if (l == std::string::npos) return -1;
+    const size_t b = l + 8;  // ".layers."
+    const size_t d = name.find('.', b);
+    if (d == std::string::npos || d == b) return -1;
+    for (size_t i = b; i < d; ++i) {
+        if (name[i] < '0' || name[i] > '9') return -1;
+    }
+    return std::strtoll(name.substr(b, d - b).c_str(), nullptr, 10);
+}
+
 std::string canonical_dtype(const std::string& in) {
     if (in == "F16" || in == "F32" || in == "BF16") return in;
     if (in == "f32") return "F32";
     if (in == "f16") return "F16";
     if (in == "bf16") return "BF16";
     return in;
+}
+
+
+// engine#3857: a file written under a name nothing loads, renamed only once it is whole. Athrown
+// exception removes it; a signal leaves it, which is harmless because nothing loads that name.
+struct TmpFile {
+    std::string path, final_path;
+    bool keep = false;
+    ~TmpFile() {
+        if (keep) return;
+        std::error_code ec;
+        fs::remove(path, ec);
+    }
+};
+
+// engine#3859: the shapes a GGUF carries, from the checkpoint's config.json. `convert()` and the
+// repack writer (write_tensors, below) read them the same way, so they read them in one place.
+Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
+    Ctx c;
+    c.arch = arch;
+    const ArchTraits traits = traits_for(arch->arch);
+    c.cfg = cfg;
+    c.tcfg = read_json(dir / "tokenizer_config.json", false);
+    c.n_layer = json_int(cfg, "num_hidden_layers", json_int(cfg, "n_layer", 0));
+    c.hidden = json_int(cfg, "hidden_size", json_int(cfg, "n_embd", 0));
+    c.n_head = json_int(cfg, "num_attention_heads", json_int(cfg, "n_head", 0));
+    c.n_kv = json_int(cfg, "num_key_value_heads", c.n_head);
+    c.ffn = json_int(cfg, "intermediate_size", 0);
+    if (c.ffn <= 0) c.ffn = json_int(cfg, "ffn_dim", 0);   // engine#3857: OPT names the MLP width ffn_dim
+    // gpt2's config.json states no intermediate_size: the MLP is 4x the embedding (conversion/gpt2.py:23
+    // `add_feed_forward_length(4 * n_embd)`), so deriving it is the reference's own arithmetic.
+    if (c.ffn <= 0 && traits.ffn_is_4x && c.hidden > 0) c.ffn = 4 * c.hidden;
+    c.eps = json_num(cfg, traits.eps_json, traits.eps_default);
+    c.rope_theta = json_num(cfg, "rope_theta", 10000.0);
+    c.ctx_len = json_int(cfg, traits.ctx_json, 0);
+    c.head_dim = json_int(cfg, "head_dim", c.n_head > 0 ? c.hidden / c.n_head : 0);
+    c.n_expert = json_int(cfg, "num_experts", json_int(cfg, "num_local_experts", json_int(cfg, "n_routed_experts", 0)));
+    c.n_expert_used = json_int(cfg, "num_experts_per_tok", json_int(cfg, "moe_top_k", 0));
+    c.moe_ffn = json_int(cfg, "moe_intermediate_size", 0);
+    // engine#3857 slice 11: GLM-4.6's MoE keys and its partial rope (conversion/glm.py:151-190).
+    c.n_shared = json_int(cfg, "n_shared_experts", 0);
+    c.n_dense_first = json_int(cfg, "first_k_dense_replace", 0);
+    c.routed_scale = json_num(cfg, "routed_scaling_factor", 0.0);
+    c.norm_topk = json_bool_default(cfg, "norm_topk_prob", false);
+    // A partial rope rotates only part of each head (GLM-4.6: 0.5 x head_dim); llama.cpp reads it as
+    // `*.rope.dimension_count` and falls back to key_length when the key is absent.
+    const double partial = json_num(cfg, "partial_rotary_factor", 1.0);
+    if (partial > 0.0 && partial < 1.0) c.rope_dim = static_cast<int64_t>(c.head_dim * partial + 0.5);
+    // engine#3857 slice 12: MLA. Deepseek declares its latent ranks plus the three head dims that the fused
+    // kv_b_proj is split by (conversion/deepseek.py:340-362).
+    c.kv_lora = json_int(cfg, "kv_lora_rank", 0);
+    c.q_lora = json_int(cfg, "q_lora_rank", 0);
+    c.qk_nope = json_int(cfg, "qk_nope_head_dim", 0);
+    c.qk_rope = json_int(cfg, "qk_rope_head_dim", 0);
+    c.v_head = json_int(cfg, "v_head_dim", 0);
+    if (traits.mla) {
+        if (c.kv_lora <= 0 || c.qk_nope <= 0 || c.qk_rope <= 0 || c.v_head <= 0)
+            throw std::runtime_error("a deepseek2 (MLA) checkpoint must state kv_lora_rank, qk_nope_head_dim, "
+                                     "qk_rope_head_dim and v_head_dim; the fused kv_b_proj cannot be split without them");
+        // One KV head: llama.cpp decompresses the latents itself ("deepseek2 using MLA converts into MQA",
+        // conversion/deepseek.py:326), so the file must not claim the checkpoint's 128 KV heads.
+        c.n_kv = 1;
+        c.n_kv_ckpt = json_int(cfg, "num_key_value_heads", 0);
+        c.rope_dim = c.qk_rope;
+        if (cfg.contains("rope_scaling") && cfg["rope_scaling"].is_object())
+            c.yarn_log_mul = 0.1 * json_num(cfg["rope_scaling"], "mscale_all_dim", 0.0);
+    }
+    // engine#3857 slice 13: V3.2's indexer geometry (conversion/deepseek.py:516-521).
+    if (traits.dsa_indexer) {
+        c.idx_heads = json_int(cfg, "index_n_heads", 0);
+        c.idx_key = json_int(cfg, "index_head_dim", 0);
+        c.idx_topk = json_int(cfg, "index_topk", 0);
+        if (c.idx_heads <= 0 || c.idx_key <= 0 || c.idx_topk <= 0)
+            throw std::runtime_error("a deepseek32 (V3.2) checkpoint must state index_n_heads, index_head_dim and "
+                                     "index_topk; its per-block indexer tensors size themselves from them");
+    }
+    if (c.n_layer <= 0 || c.hidden <= 0 || c.n_head <= 0 || c.ffn <= 0 || c.head_dim <= 0) {
+        throw std::runtime_error("config.json is missing a shape this converter needs (num_hidden_layers, "
+                                "hidden_size, num_attention_heads, intermediate_size)");
+    }
+    return c;
+}
+
+// The metadata block (general.*, the arch's geometry, the tokenizer), serialized. `*kv_count` is what
+// the header states, and its size is part of the space preflight. One writer for both entry points: a
+// repack whose metadata differed from a conversion's would load nowhere.
+std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string& name, uint32_t file_type,
+                           uint64_t* kv_count) {
+    const Hf2GgufArch* arch = c.arch;
+    const ArchTraits traits = traits_for(arch->arch);
+    std::ostringstream kvs;
+    {
+        GgufWriter kw(kvs);
+        const std::string a = arch->arch;
+        kw.kv_str("general.architecture", a);
+        kw.kv_str("general.name", name);
+        kw.kv_u32("general.file_type", file_type);
+        kw.kv_u32("general.quantization_version", 2);
+        // llama.cpp's loader declares these U32 (llama-model.cpp: LLM_KV_* are TENSOR_DIM/COUNT defaults); a u64
+        // here loads nowhere: "key qwen3.context_length has wrong type u64 but expected type u32".
+        kw.kv_u32(a + ".block_count", static_cast<uint32_t>(c.n_layer));
+        kw.kv_u32(a + ".context_length", static_cast<uint32_t>(c.ctx_len > 0 ? c.ctx_len : 32768));
+        kw.kv_u32(a + ".embedding_length", static_cast<uint32_t>(c.hidden));
+        kw.kv_u32(a + ".feed_forward_length", static_cast<uint32_t>(c.ffn));
+        kw.kv_u32(a + ".attention.head_count", static_cast<uint32_t>(c.n_head));
+        if (traits.kv_dims) {
+            kw.kv_u32(a + ".attention.head_count_kv", static_cast<uint32_t>(c.n_kv));
+            // engine#3857 slice 12: MLA declares the COMPRESSED latent lengths where a dense model has
+            // head_dim, plus the decompressed MLA lengths next to them (conversion/deepseek.py:352-362).
+            kw.kv_u32(a + ".attention.key_length",
+                      static_cast<uint32_t>(traits.mla ? c.kv_lora + c.qk_rope : c.head_dim));
+            kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(traits.mla ? c.kv_lora : c.head_dim));
+            if (traits.mla) {
+                kw.kv_u32(a + ".attention.key_length_mla", static_cast<uint32_t>(c.qk_nope + c.qk_rope));
+                kw.kv_u32(a + ".attention.value_length_mla", static_cast<uint32_t>(c.v_head));
+                kw.kv_u32(a + ".attention.kv_lora_rank", static_cast<uint32_t>(c.kv_lora));
+                if (c.q_lora > 0) kw.kv_u32(a + ".attention.q_lora_rank", static_cast<uint32_t>(c.q_lora));
+            }
+        }
+        kw.kv_f32(a + traits.eps_key, static_cast<float>(c.eps));
+        if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
+        if (traits.rope && c.yarn_log_mul > 0.0)
+            kw.kv_f32(a + ".rope.scaling.yarn_log_multiplier", static_cast<float>(c.yarn_log_mul));
+        // engine#3857 slice 13: V3.2's sparse-attention indexer (conversion/deepseek.py:516-521).
+        if (traits.dsa_indexer) {
+            kw.kv_u32(a + ".attention.indexer.head_count", static_cast<uint32_t>(c.idx_heads));
+            kw.kv_u32(a + ".attention.indexer.key_length", static_cast<uint32_t>(c.idx_key));
+            kw.kv_u32(a + ".attention.indexer.top_k", static_cast<uint32_t>(c.idx_topk));
+        }
+        if (traits.rope && c.rope_dim > 0 && c.rope_dim != c.head_dim)
+            kw.kv_u32(a + ".rope.dimension_count", static_cast<uint32_t>(c.rope_dim));
+        if (c.n_expert > 0) {
+            if (c.n_expert_used <= 0 || c.moe_ffn <= 0)
+                throw std::runtime_error("a MoE checkpoint must state num_experts_per_tok and moe_intermediate_size");
+            kw.kv_u32(a + ".expert_count", static_cast<uint32_t>(c.n_expert));
+            kw.kv_u32(a + ".expert_used_count", static_cast<uint32_t>(c.n_expert_used));
+            kw.kv_u32(a + ".expert_feed_forward_length", static_cast<uint32_t>(c.moe_ffn));
+        }
+        // engine#3857 slice 11: GLM-4.6's own MoE keys (conversion/glm.py:157-190). Gated on the arch rather
+        // than on the keys being present, so a qwen3moe file keeps writing exactly what it wrote before.
+        if (traits.moe_kvs && c.n_expert > 0) {
+            if (c.n_shared > 0) kw.kv_u32(a + ".expert_shared_count", static_cast<uint32_t>(c.n_shared));
+            kw.kv_u32(a + ".leading_dense_block_count", static_cast<uint32_t>(c.n_dense_first));
+            // gguf-py ExpertGatingFuncType: 1 SOFTMAX, 2 SIGMOID, 4 SQRTSOFTPLUS. GLM-4.6 gates with sigmoid,
+            // and this is the family's documented value rather than a guess about the file: GLM-4.6's config.json
+            // carries no gating key at all (checked: n_routed_experts, n_shared_experts, num_experts_per_tok,
+            // norm_topk_prob, routed_scaling_factor are the whole MoE block), and the reference hardcodes it too --
+            // conversion/glm.py:171-172 `add_expert_gating_func(ExpertGatingFuncType.SIGMOID)` with the comment
+            // "sigmoid for GLM4_MOE". A NEW family must not copy this line: if its config names its gate
+            // (`scoring_func`/`expert_gating_func` in some exports), read it and refuse a value that has no
+            // ExpertGatingFuncType, or the model converts and then answers wrongly instead of refusing.
+            //
+            // engine#3857 slice 12: Deepseek is exactly that next family, and its converter writes NO such key
+            // (conversion/deepseek.py:319-390) -- llama.cpp's default stands. So the write is gated on the trait
+            // that means "this family hardcodes SIGMOID", which GLM sets and Deepseek does not.
+            if (traits.expert_sigmoid) kw.kv_u32(a + ".expert_gating_func", 2u);
+            if (c.routed_scale > 0.0) kw.kv_f32(a + ".expert_weights_scale", static_cast<float>(c.routed_scale));
+            kw.kv_bool(a + ".expert_weights_norm", c.norm_topk);
+        }
+        kw.kv_u32(a + ".vocab_size", static_cast<uint32_t>(tok.tokens.size()));
+        kw.kv_str("tokenizer.ggml.model", "gpt2");
+        kw.kv_strs("tokenizer.ggml.tokens", tok.tokens);
+        kw.kv_i32s("tokenizer.ggml.token_type", tok.types);
+        kw.kv_strs("tokenizer.ggml.merges", tok.merges);
+        kw.kv_u32("tokenizer.ggml.bos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.bos, 0)));
+        kw.kv_u32("tokenizer.ggml.eos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.eos, 0)));
+        // engine#3857 slice 11: the two ends llama.cpp separates from eos, when the family names them.
+        if (tok.eot >= 0) kw.kv_u32("tokenizer.ggml.eot_token_id", static_cast<uint32_t>(tok.eot));
+        if (tok.eom >= 0) kw.kv_u32("tokenizer.ggml.eom_token_id", static_cast<uint32_t>(tok.eom));
+        if (tok.unk >= 0) kw.kv_u32("tokenizer.ggml.unknown_token_id", static_cast<uint32_t>(tok.unk));
+        if (tok.pad >= 0) kw.kv_u32("tokenizer.ggml.padding_token_id", static_cast<uint32_t>(tok.pad));
+        kw.kv_bool("tokenizer.ggml.add_bos_token", tok.add_bos);
+        kw.kv_bool("tokenizer.ggml.add_eos_token", tok.add_eos);
+        if (!tok.from_vocab_json && traits.bpe_keys) {
+            kw.kv_bool("tokenizer.ggml.clean_spaces", false);
+            kw.kv_bool("tokenizer.ggml.normalizer.nfc", true);
+        }
+        if (!tok.pre.empty()) kw.kv_str("tokenizer.ggml.pre", tok.pre);
+        if (!tok.chat_template.empty()) kw.kv_str("tokenizer.chat_template", tok.chat_template);
+        if (kv_count != nullptr) *kv_count = kw.kv_count;
+    }
+    return kvs.str();
 }
 
 Result convert(const Options& opts) {
@@ -998,30 +1396,8 @@ Result convert(const Options& opts) {
                                  known_architectures());
     }
 
-    Ctx c;
-    c.arch = arch;
+    const Ctx c = read_ctx(dir, cfg, arch);
     const ArchTraits traits = traits_for(arch->arch);
-    c.cfg = cfg;
-    c.tcfg = read_json(dir / "tokenizer_config.json", false);
-    c.n_layer = json_int(cfg, "num_hidden_layers", json_int(cfg, "n_layer", 0));
-    c.hidden = json_int(cfg, "hidden_size", json_int(cfg, "n_embd", 0));
-    c.n_head = json_int(cfg, "num_attention_heads", json_int(cfg, "n_head", 0));
-    c.n_kv = json_int(cfg, "num_key_value_heads", c.n_head);
-    c.ffn = json_int(cfg, "intermediate_size", 0);
-    // gpt2's config.json states no intermediate_size: the MLP is 4x the embedding (conversion/gpt2.py:23
-    // `add_feed_forward_length(4 * n_embd)`), so deriving it is the reference's own arithmetic.
-    if (c.ffn <= 0 && traits.ffn_is_4x && c.hidden > 0) c.ffn = 4 * c.hidden;
-    c.eps = json_num(cfg, traits.eps_json, 0.0);
-    c.rope_theta = json_num(cfg, "rope_theta", 10000.0);
-    c.ctx_len = json_int(cfg, traits.ctx_json, 0);
-    c.head_dim = json_int(cfg, "head_dim", c.n_head > 0 ? c.hidden / c.n_head : 0);
-    c.n_expert = json_int(cfg, "num_experts", json_int(cfg, "num_local_experts", json_int(cfg, "n_routed_experts", 0)));
-    c.n_expert_used = json_int(cfg, "num_experts_per_tok", json_int(cfg, "moe_top_k", 0));
-    c.moe_ffn = json_int(cfg, "moe_intermediate_size", 0);
-    if (c.n_layer <= 0 || c.hidden <= 0 || c.n_head <= 0 || c.ffn <= 0 || c.head_dim <= 0) {
-        throw std::runtime_error("config.json is missing a shape this converter needs (num_hidden_layers, "
-                                "hidden_size, num_attention_heads, intermediate_size)");
-    }
 
     // tensors: the checkpoint's own, in name order per file, all files at once
     std::vector<std::unique_ptr<laya::Safetensors>> opened;
@@ -1043,7 +1419,7 @@ Result convert(const Options& opts) {
     for (auto& [name, ref] : tensors) ref.dtype = ref.t->dtype;
 
     Tokenizer tok;
-    load_tokenizer(dir, cfg, tok, arch->arch);
+    load_tokenizer(dir, cfg, tok, arch->arch, opts.pre);
 
     const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
     const std::string dtype = opts.dtype.empty() ? "bf16" : opts.dtype;
@@ -1079,10 +1455,13 @@ Result convert(const Options& opts) {
         const laya::Tensor* g_idx = nullptr;
         const laya::Tensor* shape_t = nullptr;  // compressed-tensors `weight_shape` (engine#3858 slice 3)
         std::string family;
+        bool quark_names = false;  // Quark's `weight`/`weight_scale`/`weight_zero_point` int4 (slice 7)
     };
     std::map<std::string, QuantRef> quant_of;
     // engine#3858 slice 4: MXFP4 weight name -> its E8M0 scale tensor.
     std::map<std::string, const laya::Tensor*> mxfp4_of;
+    // engine#3858 slice 6: an I8 weight's scalar zero point, keyed by the checkpoint's weight name.
+    std::map<std::string, const laya::Tensor*> zp_of;
     std::string quant_method;
     // engine#3858 slice 4 review: an MXFP4 weight is detected by SHAPE -- a U8 weight beside a U8 scale of
     // [out, in/32] -- and a packed int4 with the same block width has exactly that shape, so the shape alone
@@ -1154,6 +1533,57 @@ Result convert(const Options& opts) {
             consumed.insert(n);
             continue;
         }
+        // engine#3858 slice 9: Quark's hadamard MXFP4 export ships `*.input_rotation` I8 matrices beside the
+        // quantised weights -- the Hadamard rotation its quantiser applied to the input activations before
+        // quantising. A GGUF file has no op to re-apply it, so dropping these tensors would produce a model
+        // that loads and runs but computes different numbers. Named refusal instead of "no GGUF name".
+        if (ends_with(n, ".input_rotation")) {
+            uint64_t nrot = 0, rot_bytes = 0;
+            for (const auto& [nn, rr] : tensors) {
+                if (ends_with(nn, ".input_rotation")) { ++nrot; rot_bytes += rr.t->bytes; }
+            }
+            throw std::runtime_error(n + ": this export carries " + std::to_string(nrot) +
+                                     " input_rotation matrices (" + std::to_string(rot_bytes / 1024) + " KiB): "
+                                     "its weights were quantised AFTER a Hadamard rotation of the input "
+                                     "activations, so a runtime has to rotate each activation block before the "
+                                     "quantised matmuls. Measured on the published checkpoint, every one of "
+                                     "those matrices is the unnormalised Sylvester-Walsh-Hadamard H64 (entries "
+                                     "-1/+1, M M^T = 64 I) -- the family this engine folds under "
+                                     "prism.hadamard.* (third_party/llama.cpp/src/llama-hadamard.h) -- but this "
+                                     "converter does not emit those keys yet, so converting would silently drop "
+                                     "the rotation and give a model that runs and computes different numbers. "
+                                     "Refused rather than mis-decoded (engine#3858); folding the rotation into "
+                                     "the GGUF is the follow-up. Convert a non-rotated export meanwhile.");
+        }
+
+        // engine#3858 slice 7: Quark's `real_quantized` int4/uint4 export writes the SAME layout autoawq
+        // writes, under its own names: a plain `weight` that is I32 [in, out/8] (packed!), `weight_scale`
+        // [groups, out], and `weight_zero_point` [groups, out/8]. Its default `pack_method: reorder` is not
+        // a preshuffle: Pack_4_bits.pack applies order_map [0,2,4,6,1,3,5,7] within each group of eight
+        // along the packed axis -- nibble i holds logical element order_map[i] -- which is exactly the
+        // even/odd interleave this file already decodes for `awq`. So the family is "awq": only the names
+        // (and the zero point being the real unsigned zero, not GPTQ's z+1) are new.
+        if (quant_method == "quark" &&
+            (ends_with(n, ".weight") || ends_with(n, ".weight_scale") || ends_with(n, ".weight_zero_point"))) {
+            std::string base = n;
+            int slot = 0;   // 0 weight, 1 scale, 2 zero point
+            if (ends_with(n, ".weight_zero_point")) { base = n.substr(0, n.size() - 18); slot = 2; }
+            else if (ends_with(n, ".weight_scale")) { base = n.substr(0, n.size() - 13); slot = 1; }
+            else { base = n.substr(0, n.size() - 7); }
+            const auto wit = tensors.find(base + ".weight");
+            const bool packed = wit != tensors.end() && wit->second.t->dtype == "I32" &&
+                                wit->second.t->shape.size() == 2;
+            if (packed) {
+                QuantRef& q = quant_of[base + ".weight"];
+                q.family = "awq";
+                q.quark_names = true;
+                if (slot == 0) q.qweight = ref.t;                      // I32 [in, out/8]
+                else if (slot == 1) q.scales = ref.t;                  // F16/BF16 [groups, out]
+                else q.qzeros = ref.t;                                 // I32 [groups, out/8]
+                consumed.insert(n);
+                continue;
+            }
+        }
         // engine#3858 slice 2: a 4-bit weight-only Linear (AWQ, GPTQ) is stored as a packed
         // `qweight` beside `scales` and `qzeros` instead of a `weight`. The GGUF name belongs to
         // the dequantised weight, so the record is keyed by that weight's name.
@@ -1197,6 +1627,18 @@ Result convert(const Options& opts) {
             continue;
         }
         if (ends_with(n, "_zero_point")) {
+            // engine#3858 slice 6: Quark's int8 export carries a SCALAR `weight_zero_point` beside an I8
+            // weight (x = (q - zp) * s, zp one byte). That is not the packed int4 zero point, so it is
+            // collected here; a zero point with any other shape stays refused, as before.
+            const std::string base = n.substr(0, n.size() - std::strlen("_zero_point"));
+            const auto bit = tensors.find(base);
+            uint64_t zn = 1;
+            for (int64_t d : ref.t->shape) zn *= static_cast<uint64_t>(d);
+            if (bit != tensors.end() && bit->second.t->dtype == "I8" && zn == 1) {
+                zp_of[base] = ref.t;
+                consumed.insert(n);
+                continue;
+            }
             throw std::runtime_error("checkpoint tensor " + n +
                                      " is a compressed-tensors W4A16 zero point; this build decodes AWQ/GPTQ"
                                      " int4 only (engine#3858 slice 2, W4A16 is slice 3)");
@@ -1250,20 +1692,106 @@ Result convert(const Options& opts) {
         const laya::Tensor* scale = nullptr;  // null when the weight carries no scale
         uint64_t scale_n = 0;                 // 1 per tensor, or one per row
         const QuantRef* qr = nullptr;         // set for a packed-int4 weight (engine#3858 slice 2)
+        float zp = 0.0f;                      // I8's scalar zero point, applied inside decode (slice 6)
+        uint64_t skip_bytes = 0;              // leading rows dropped from the source (OPT's padded positions)
+        bool act_order = false;               // g_idx is not the identity, so group = g_idx[i] (slice 8)
         std::vector<char> owned;  // stacked expert bytes; when empty, `t` is the source
         bool transpose = false;   // gpt2's Conv1D: re-lay [in, out] as [out, in] (dims swapped at plan time)
     };
     std::vector<Planned> planned;
+    bool result_tensors_adjusted = false;   // a plan dropped source rows (OPT positions)
     std::map<std::pair<int64_t, std::string>, std::vector<std::pair<int64_t, const TensorRef*>>> experts;
     std::set<int64_t> router_blocks;
     std::map<int64_t, unsigned> map_exps;  // bit per projection that the map already stacked: 1 gate, 2 up, 4 down
     size_t ignored = 0;
+    // engine#3857 slice 11: the NextN/MTP block, counted so the conversion line can say how many tensors were
+    // dropped on purpose instead of leaving "some tensors were skipped" to be taken on faith.
+    size_t dropped_mtp = 0;
     for (const auto& [name_, ref] : tensors) {
         if (consumed.count(name_)) {
             ++ignored;  // folded into its weight, or an activation scale nothing static needs
             continue;
         }
         const SplitName split = split_name(name_);
+        // engine#3857 slice 11: GLM-4.6 writes its draft head as layers `num_hidden_layers` and up (93 blocks on
+        // a 92-layer card). Neither tensor table names those blocks, so without this rule the converter refuses
+        // the whole checkpoint; the reference drops them unless it was asked for the draft head
+        // (conversion/glm.py filter_tensors: `is_mtp and cls.no_mtp`). Dropping is only correct while the header
+        // says block_count = num_hidden_layers, which it does, and no `nextn_predict_layers` key is written.
+        //
+        // The index is the one after ".layers.", NOT split_name's `block`: for a per-expert name
+        // (`…layers.<L>.mlp.experts.<E>.down_proj.weight`) split_name's block is the EXPERT index, and dropping
+        // on that ate experts whose index was >= num_hidden_layers -- measured on the fixture (2 experts, 1
+        // layer: expert 1 vanished) and it would have taken experts 92..159 of all 160 on the real card.
+        if (traits.drop_mtp && layer_index_of(name_) >= c.n_layer) {
+            ++dropped_mtp;
+            continue;
+        }
+        // engine#3857 slice 12: Deepseek's MLA keeps K and V FUSED in `kv_b_proj` -- [n_kv*(v + qk_nope),
+        // kv_lora] -- while llama.cpp wants them apart, with k transposed (conversion/deepseek.py:424-443:
+        // `kv_b.view(n_kv, v + qk_nope, -1)`, split on that axis, `k_b.transpose(1, 2)`). One source tensor
+        // becomes two, both byte copies in the checkpoint's own type, so no value changes; the names still
+        // come from the fork's map (`…k_b_proj` -> blk.N.attn_k_b, `…v_b_proj` -> blk.N.attn_v_b).
+        if (traits.split_kv_b && ends_with(name_, ".self_attn.kv_b_proj.weight")) {
+            const laya::Tensor* t = ref.t;
+            const uint64_t nkv = static_cast<uint64_t>(c.n_kv_ckpt);
+            const uint64_t per = static_cast<uint64_t>(c.v_head + c.qk_nope);
+            if (nkv == 0)
+                throw std::runtime_error(name_ + ": MLA splits kv_b_proj over the checkpoint's KV heads, and "
+                                         "config.json states no num_key_value_heads");
+            if (t->shape.size() != 2 || static_cast<uint64_t>(t->shape[0]) != nkv * per)
+                throw std::runtime_error(name_ + ": MLA's kv_b_proj is [n_kv*(v_head+qk_nope), kv_lora] = [" +
+                                         std::to_string(nkv * per) + ", " + std::to_string(c.kv_lora) +
+                                         "] on config.json, but the tensor is [" +
+                                         std::to_string(t->shape.size() == 2 ? t->shape[0] : -1) + ", " +
+                                         std::to_string(t->shape.size() == 2 ? t->shape[1] : -1) + "]");
+            const uint64_t in = static_cast<uint64_t>(t->shape[1]);
+            if (in != static_cast<uint64_t>(c.kv_lora))
+                throw std::runtime_error(name_ + ": kv_b_proj's second dim is " + std::to_string(in) +
+                                         " but config.json says kv_lora_rank " + std::to_string(c.kv_lora));
+            const std::string in_dt = canonical_dtype(ref.dtype);
+            const uint64_t elem = element_size(in_dt);
+            std::vector<char> kb(static_cast<size_t>(nkv * in * static_cast<uint64_t>(c.qk_nope) * elem));
+            std::vector<char> vb(static_cast<size_t>(nkv * static_cast<uint64_t>(c.v_head) * in * elem));
+            const char* s = reinterpret_cast<const char*>(t->data);
+            // k: (h, d, i) with the head's non-rope dim innermost, after the reference's transpose(1, 2)
+            for (uint64_t h = 0; h < nkv; ++h)
+                for (uint64_t d = 0; d < static_cast<uint64_t>(c.qk_nope); ++d)
+                    for (uint64_t i = 0; i < in; ++i)
+                        std::memcpy(kb.data() + ((h * in + i) * static_cast<uint64_t>(c.qk_nope) + d) * elem,
+                                    s + ((h * per + d) * in + i) * elem, elem);
+            // v: (h, v, i), untouched
+            for (uint64_t h = 0; h < nkv; ++h)
+                for (uint64_t v = 0; v < static_cast<uint64_t>(c.v_head); ++v)
+                    for (uint64_t i = 0; i < in; ++i)
+                        std::memcpy(vb.data() + ((h * static_cast<uint64_t>(c.v_head) + v) * in + i) * elem,
+                                    s + ((h * per + static_cast<uint64_t>(c.qk_nope) + v) * in + i) * elem, elem);
+            const std::string hfb = "model.layers." + std::to_string(split.block) + ".self_attn.";
+            const std::string kb_name = gguf_name_for(arch->arch, hfb + "k_b_proj.weight");
+            const std::string vb_name = gguf_name_for(arch->arch, hfb + "v_b_proj.weight");
+            if (kb_name.empty() || vb_name.empty())
+                throw std::runtime_error(std::string("the ") + arch->arch + " map has no name for the split K/V of " + name_);
+            std::string sd = dtype == "same" ? in_dt : canonical_dtype(dtype);
+            if (quant == "q8_0") sd = "Q8_0";
+            for (const auto& [nm, dims, buf] :
+                 std::vector<std::tuple<std::string, std::vector<uint64_t>, const std::vector<char>*>>{
+                     {kb_name, {static_cast<uint64_t>(c.qk_nope), in, nkv}, &kb},
+                     {vb_name, {in, static_cast<uint64_t>(c.v_head), nkv}, &vb}}) {
+                if (sd == "Q8_0" && dims[0] % kQ8_0Block != 0)
+                    throw std::runtime_error(nm + " would need a Q8_0 row length that is a multiple of 32, and its "
+                                             "first dim is " + std::to_string(dims[0]) +
+                                             "; convert MLA with --dtype f16/bf16/f32 instead");
+                Planned p;
+                p.gguf_name = nm;
+                p.dims_rev = dims;
+                p.t = nullptr;  // the bytes are ours
+                p.in_dtype = in_dt;
+                p.out_dtype = sd;
+                p.owned = *buf;
+                planned.push_back(std::move(p));
+            }
+            continue;
+        }
         if (traits.mask_buffers &&
             (ends_with(name_, ".attn.bias") || ends_with(name_, ".attn.masked_bias"))) {
             ++ignored;  // gpt2's 1x1x1024x1024 causal mask (conversion/gpt2.py:31 drops it too)
@@ -1285,8 +1813,11 @@ Result convert(const Options& opts) {
             }
         }
         if (gguf_tmpl == nullptr) {
-            throw std::runtime_error("no GGUF name for checkpoint tensor " + name_ + " (" + arch->arch +
-                                     " map); refusing rather than dropping weights");
+            // engine#3857 slice 12 review: name the table AND its provenance. A missing row here is often a
+            // build with a different llama.cpp, not a converter defect, and the message has to say so.
+            throw std::runtime_error("no GGUF name for checkpoint tensor " + name_ + " (" + arch->arch + " map: " +
+                                     std::to_string(arch->map_len) + " rows from llama.cpp " + kHf2GgufMapPin +
+                                     "); refusing rather than dropping weights");
         }
         std::string out_name = expand(gguf_tmpl, split.block);
         // `*_exps` keeps the checkpoint's ".weight": the table's name is the loader's base name, and the loader
@@ -1365,11 +1896,17 @@ Result convert(const Options& opts) {
             scale_n = sn;
         }
 
+        if (ref.dtype == "I8" && scale == nullptr)
+            throw std::runtime_error(name_ + ": an int8 weight needs its weight_scale beside it; without one "
+                                     "the decode would be the raw integer, which is not the stored weight "
+                                     "(engine#3858 slice 6)");
+
         std::string out_dtype = dtype;
         if (quant == "q8_0" && narrowable) {
             out_dtype = "Q8_0";
         } else if (dtype == "same") {
-            out_dtype = (ref.dtype == "F8_E4M3" || ref.dtype == "F8_E5M2") ? "BF16" : ref.dtype;
+            out_dtype = (ref.dtype == "F8_E4M3" || ref.dtype == "F8_E5M2" || ref.dtype == "I8")
+                            ? "BF16" : ref.dtype;
         } else if (!narrowable || out_name.find("position_embd") != std::string::npos) {
             // llama.cpp keeps the position embedding in F32 at every --outtype (conversion/base.py: a POS_EMBD
             // tensor is not narrowed), so a file that narrowed it would score differently for no gain.
@@ -1384,6 +1921,34 @@ Result convert(const Options& opts) {
             throw std::runtime_error("Q8_0 blocks are 32 wide and " + name_ + " has " +
                                      std::to_string(in_features) + " input features; refusing rather than padding the weight");
         planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n, nullptr});
+        if (ref.dtype == "I8") {
+            // engine#3858 slice 6: one scalar zero point per tensor, so it is converted once here and
+            // subtracted inside decode. Quark always writes it for int8, but a missing one means 0.
+            const auto zit = zp_of.find(name_);
+            if (zit != zp_of.end()) {
+                const laya::Tensor* z = zit->second;
+                if (z->dtype == "I8") {
+                    planned.back().zp = static_cast<float>(static_cast<int8_t>(z->data[0]));
+                } else if (z->dtype == "F32") {
+                    float v; std::memcpy(&v, z->data, 4); planned.back().zp = v;
+                } else if (z->dtype == "I32") {
+                    int32_t v; std::memcpy(&v, z->data, 4); planned.back().zp = static_cast<float>(v);
+                } else {
+                    throw std::runtime_error(name_ + ": weight_zero_point has dtype " + z->dtype +
+                                             ", and an int8 zero point is I8 or I32");
+                }
+            }
+        }
+        // engine#3857 OPT: `model.decoder.embed_positions.weight` carries TWO padding rows (offset = 2)
+        // that the reference drops (conversion/opt.py:44 `data_torch[2:]`), so the runtime's 0-based
+        // positions line up with the GGUF rows. dims_rev is {hidden, positions}: drop rows, skip bytes.
+        if (arch->arch == "opt" && out_name.rfind("position_embd", 0) == 0 && dims_rev.size() == 2 &&
+            dims_rev[1] > 2) {
+            const uint64_t row_bytes = dims_rev[0] * element_size(ref.dtype);
+            planned.back().skip_bytes = 2 * row_bytes;
+            planned.back().dims_rev[1] -= 2;
+            result_tensors_adjusted = true;
+        }
         planned.back().transpose = conv1d;
     }
     if (quant == "mxfp4" && mxfp4_of.empty())
@@ -1404,7 +1969,8 @@ Result convert(const Options& opts) {
             }
         }
         if (gguf_tmpl == nullptr)
-            throw std::runtime_error("no GGUF name for checkpoint tensor " + wname + " (" + arch->arch + " map)");
+            throw std::runtime_error("no GGUF name for checkpoint tensor " + wname + " (" + arch->arch + " map: " +
+                                     std::to_string(arch->map_len) + " rows from llama.cpp " + kHf2GgufMapPin + ")");
         if (q.family.empty())
             throw std::runtime_error("checkpoint has " + wname + " but config.json declares no "
                                      "quantization_config.quant_method, so the packing cannot be known");
@@ -1444,6 +2010,21 @@ Result convert(const Options& opts) {
                                          "32-wide Q4_1 block; refusing rather than writing a block with one d/m "
                                          "for two groups (engine#3858 slice 3)");
         }
+        if (q.quark_names && q.qzeros == nullptr)
+            throw std::runtime_error(wname + ": a SYMMETRIC Quark int4 export stores two's complement codes with "
+                                     "no weight_zero_point; this build decodes the asymmetric (zero-point) layout "
+                                     "only (engine#3858 slice 7)");
+        // engine#3858 slice 7 review: `dtype: int4` is SIGNED -- Quark's unpack sign-extends when dtype is int4
+        // (`mask = unpacked & 0x08; unpacked[mask] |= 0xF0`) while this path reads every nibble as unsigned and
+        // subtracts the zero point, so an int4 checkpoint that carries weight_zero_point would decode 16 too
+        // high on every negative code. All nine surveyed repos are uint4, so nothing breaks today -- refusing
+        // keeps a future one from producing a plausible, wrong GGUF.
+        if (q.quark_names && q.qzeros != nullptr && declared_w_dtype == "int4")
+            throw std::runtime_error(wname + ": quantization_config declares weight dtype \"int4\" (two's "
+                                     "complement) beside a weight_zero_point; this build decodes Quark's UNSIGNED "
+                                     "uint4 layout, and reading signed codes that way is 16 too high on every "
+                                     "negative value. Refusing rather than writing a plausible wrong GGUF "
+                                     "(engine#3858 slice 7)");
         if (q.qweight == nullptr || q.scales == nullptr || (!ct && q.qzeros == nullptr))
             throw std::runtime_error("the packed weight " + wname + " is missing its " +
                                      (ct ? ".weight_scale" : (q.qweight ? (q.scales ? ".qzeros" : ".scales") : ".qweight")) +
@@ -1472,12 +2053,19 @@ Result convert(const Options& opts) {
                                      " inputs per group; refusing rather than trusting either");
         if (q.qzeros != nullptr) {
             if (ct) {
-                // Asymmetric packed int4: `weight_zero_point` is itself packed (packed_dim=0, along its
-                // own first dim), and a zero point of 8 added to the packer's own +8 offset is a
-                // convention this build has not verified against a real file. Refuse by name.
-                throw std::runtime_error(wname + ": this is an ASYMMETRIC compressed-tensors int4 weight "
-                                         "(weight_zero_point present); this build decodes the symmetric "
-                                         "pack-quantized layout only (engine#3858 slice 3)");
+                // engine#3858 slice 10: asymmetric pack-quantized. Measured on
+                // cyankiwi/gemma-4-31B-it-AWQ-4bit -- weight [out, in/8], scale [out, groups],
+                // weight_zero_point [ceil(out/8), groups] -- and confirmed against the writer:
+                // base.py packs the zero point with the same `pack_to_int32`, so both carry the +8
+                // offset and the decode is (code - zp) * s. Same orientation as the weight's rows:
+                // word (j >> 3) * groups + g, nibble j & 7.
+                if (static_cast<uint64_t>(q.qzeros->shape[0]) != (out_n + 7) / 8 ||
+                    static_cast<uint64_t>(q.qzeros->shape[1]) != groups)
+                    throw std::runtime_error(wname + ": weight_zero_point is " +
+                                             std::to_string(q.qzeros->shape[0]) + " x " +
+                                             std::to_string(q.qzeros->shape[1]) + " but the packed weight and "
+                                             "its scales imply " + std::to_string((out_n + 7) / 8) + " x " +
+                                             std::to_string(groups) + " (ceil(out/8) x groups)");
             } else if (static_cast<uint64_t>(q.qzeros->shape[0]) != groups ||
                        static_cast<uint64_t>(q.qzeros->shape[1]) != out_n / 8) {
                 throw std::runtime_error(wname + ": qzeros is not " + std::to_string(groups) + " x " +
@@ -1508,14 +2096,24 @@ Result convert(const Options& opts) {
         if (in % kQ4_1Block != 0 || group % kQ4_1Block != 0)
             throw std::runtime_error(wname + ": group_size " + std::to_string(group) + " and " +
                                      std::to_string(in) + " inputs must both be multiples of 32 for Q4_1");
+        // engine#3858 slice 8: act-order. GPTQ with desc_act writes `g_idx`, which says which group each
+        // INPUT belongs to; the columns themselves are already in model order, so the decode is exact when
+        // it reads the scale per column's own group. What such a file cannot be is a Q4_1/Q8_0 weight: a
+        // 32-wide block would need one (d, m) for several groups. So the flag is carried and the quantised
+        // targets are refused below, by name.
+        bool act_order = false;
         if (q.g_idx != nullptr) {
-            // act-order: an index's group is g_idx[i], which makes a 32-block span two groups and
-            // Q4_1 has one (d, m) per block. Refused unless the permutation is the identity.
+            uint64_t gn = 1;
+            for (int64_t d : q.g_idx->shape) gn *= static_cast<uint64_t>(d);
+            if (gn != in)
+                throw std::runtime_error(wname + ": g_idx holds " + std::to_string(gn) + " entries for " +
+                                         std::to_string(in) + " inputs");
             for (uint64_t i = 0; i < in; ++i) {
-                if (static_cast<uint64_t>(i32_at(q.g_idx, i)) != i / group)
-                    throw std::runtime_error(wname + ": act-order (g_idx is not the identity) reorders the "
-                                             "groups inside a 32-wide Q4_1 block; refusing rather than "
-                                             "writing a block with one d/m for two groups");
+                const int32_t gv = static_cast<int32_t>(i32_at(q.g_idx, i));
+                if (gv < 0 || static_cast<uint64_t>(gv) >= groups)
+                    throw std::runtime_error(wname + ": g_idx[" + std::to_string(i) + "] is " + std::to_string(gv) +
+                                             " but the scales describe " + std::to_string(groups) + " groups");
+                if (static_cast<uint64_t>(gv) != i / group) act_order = true;
             }
         }
         std::string out_name = expand(gguf_tmpl, split.block);
@@ -1526,8 +2124,16 @@ Result convert(const Options& opts) {
         if (out_dtype == "bf16") out_dtype = "BF16";
         if (out_dtype == "f16") out_dtype = "F16";
         if (out_dtype == "f32") out_dtype = "F32";
+        if (act_order && (out_dtype == "Q4_1" || out_dtype == "Q8_0"))
+            throw std::runtime_error(wname + ": act-order (g_idx) reorders which group each input reads, not " +
+                                     "the column order, so the decode is exact per column -- but a 32-wide " +
+                                     out_dtype + " block would need one scale for several groups. Two passes: " +
+                                     "`1bit convert-hf ... --dtype bf16` (exact per column), then `llama-quantize` " +
+                                     "on that GGUF for the quantised plan you wanted -- this converter has no " +
+                                     "one-pass route for act-order (engine#3858 slice 8)");
         std::vector<uint64_t> dims_rev{in, out_n};
         planned.push_back(Planned{out_name, dims_rev, q.qweight, "I32", out_dtype, nullptr, 0, &q});
+        planned.back().act_order = act_order;
     }
     // one 3-D tensor per projection, experts in index order: {hidden, ff, n_expert} in ggml's order
     for (auto& [key, list] : experts) {
@@ -1597,54 +2203,7 @@ Result convert(const Options& opts) {
     else if (dtype == "bf16" || dtype == "BF16") file_type = kFtypeBF16;
 
     uint64_t kv_total = 0;
-    std::ostringstream kvs;
-    {
-        GgufWriter kw(kvs);
-        const std::string a = arch->arch;
-        kw.kv_str("general.architecture", a);
-        kw.kv_str("general.name", name);
-        kw.kv_u32("general.file_type", file_type);
-        kw.kv_u32("general.quantization_version", 2);
-        // llama.cpp's loader declares these U32 (llama-model.cpp: LLM_KV_* are TENSOR_DIM/COUNT defaults); a u64
-        // here loads nowhere: "key qwen3.context_length has wrong type u64 but expected type u32".
-        kw.kv_u32(a + ".block_count", static_cast<uint32_t>(c.n_layer));
-        kw.kv_u32(a + ".context_length", static_cast<uint32_t>(c.ctx_len > 0 ? c.ctx_len : 32768));
-        kw.kv_u32(a + ".embedding_length", static_cast<uint32_t>(c.hidden));
-        kw.kv_u32(a + ".feed_forward_length", static_cast<uint32_t>(c.ffn));
-        kw.kv_u32(a + ".attention.head_count", static_cast<uint32_t>(c.n_head));
-        if (traits.kv_dims) {
-            kw.kv_u32(a + ".attention.head_count_kv", static_cast<uint32_t>(c.n_kv));
-            kw.kv_u32(a + ".attention.key_length", static_cast<uint32_t>(c.head_dim));
-            kw.kv_u32(a + ".attention.value_length", static_cast<uint32_t>(c.head_dim));
-        }
-        kw.kv_f32(a + traits.eps_key, static_cast<float>(c.eps));
-        if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
-        if (c.n_expert > 0) {
-            if (c.n_expert_used <= 0 || c.moe_ffn <= 0)
-                throw std::runtime_error("a MoE checkpoint must state num_experts_per_tok and moe_intermediate_size");
-            kw.kv_u32(a + ".expert_count", static_cast<uint32_t>(c.n_expert));
-            kw.kv_u32(a + ".expert_used_count", static_cast<uint32_t>(c.n_expert_used));
-            kw.kv_u32(a + ".expert_feed_forward_length", static_cast<uint32_t>(c.moe_ffn));
-        }
-        kw.kv_u32(a + ".vocab_size", static_cast<uint32_t>(tok.tokens.size()));
-        kw.kv_str("tokenizer.ggml.model", "gpt2");
-        kw.kv_strs("tokenizer.ggml.tokens", tok.tokens);
-        kw.kv_i32s("tokenizer.ggml.token_type", tok.types);
-        kw.kv_strs("tokenizer.ggml.merges", tok.merges);
-        kw.kv_u32("tokenizer.ggml.bos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.bos, 0)));
-        kw.kv_u32("tokenizer.ggml.eos_token_id", static_cast<uint32_t>(std::max<int64_t>(tok.eos, 0)));
-        if (tok.unk >= 0) kw.kv_u32("tokenizer.ggml.unknown_token_id", static_cast<uint32_t>(tok.unk));
-        if (tok.pad >= 0) kw.kv_u32("tokenizer.ggml.padding_token_id", static_cast<uint32_t>(tok.pad));
-        kw.kv_bool("tokenizer.ggml.add_bos_token", tok.add_bos);
-        kw.kv_bool("tokenizer.ggml.add_eos_token", tok.add_eos);
-        if (!tok.from_vocab_json && traits_for(a).bpe_keys) {
-            kw.kv_bool("tokenizer.ggml.clean_spaces", false);
-            kw.kv_bool("tokenizer.ggml.normalizer.nfc", true);
-        }
-        if (!tok.pre.empty()) kw.kv_str("tokenizer.ggml.pre", tok.pre);
-        if (!tok.chat_template.empty()) kw.kv_str("tokenizer.chat_template", tok.chat_template);
-        kv_total = kw.kv_count;
-    }
+    const std::string kvs = metadata_block(c, tok, name, file_type, &kv_total);
 
     // The tensor offsets are pure arithmetic over the plan, so they are computed before a file exists: the
     // header needs them, and their total is exactly how much data this conversion will write.
@@ -1662,7 +2221,7 @@ Result convert(const Options& opts) {
 
     // engine#3857: refuse before creating anything when the directory cannot hold the result. 96 bytes is the
     // per-tensor table entry (name, dims, type, offset) and 64 KiB covers magic, counts and slack.
-    const uint64_t header_bytes = kvs.str().size() + planned.size() * 96 + 65536;
+    const uint64_t header_bytes = kvs.size() + planned.size() * 96 + 65536;
     if (const std::string why =
             space_refusal(cursor + header_bytes, space_available(opts.out), quant, stale_temp_bytes(opts.out));
         !why.empty())
@@ -1671,15 +2230,7 @@ Result convert(const Options& opts) {
     // Written under a name nothing loads, and renamed only once the whole file is on disk: that name is what
     // protects the user from a half-written file. The destructor only adds that a thrown exception does not
     // leave the temp file behind; a signal does leave it, which is harmless because nothing loads that name.
-    struct TmpFile {
-        std::string path, final_path;
-        bool keep = false;
-        ~TmpFile() {
-            if (keep) return;
-            std::error_code ec;
-            fs::remove(path, ec);
-        }
-    } tmp{opts.out + ".tmp." + std::to_string(current_pid()), opts.out};
+    TmpFile tmp{opts.out + ".tmp." + std::to_string(current_pid()), opts.out};
 
     std::ofstream out(tmp.path, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + tmp.path);
@@ -1688,7 +2239,7 @@ Result convert(const Options& opts) {
     w.u32(kGgufVersion);
     w.u64(planned.size());
     w.u64(kv_total);
-    w.raw(kvs.str().data(), kvs.str().size());
+    w.raw(kvs.data(), kvs.size());
 
     // tensor infos, then the data (each tensor aligned to kAlignment, as the format asks)
     for (size_t i = 0; i < planned.size(); ++i) {
@@ -1700,6 +2251,8 @@ Result convert(const Options& opts) {
     Result result;
     result.arch = arch->arch;
     result.ignored = ignored;
+    result.dropped_mtp = dropped_mtp;
+    result.pre_unrecognised = tok.pre_unrecognised;
     for (size_t i = 0; i < planned.size(); ++i) {
         const Planned& p = planned[i];
         // A quantised and a packed-int4 tensor carry blocks, not uniform elements; tensor_bytes()
@@ -1736,10 +2289,12 @@ Result convert(const Options& opts) {
         const void* src = (permute || p.transpose) ? static_cast<const void*>(data.data())
                           : p.t != nullptr   ? static_cast<const void*>(p.t->data)
                                              : static_cast<const void*>(p.owned.data());
-        const size_t src_bytes = (permute || p.transpose)
-                                     ? data.size()
-                                     : (p.t != nullptr ? static_cast<size_t>(p.t->bytes) : p.owned.size());
+        const size_t src_bytes = ((permute || p.transpose)
+                                      ? data.size()
+                                      : (p.t != nullptr ? static_cast<size_t>(p.t->bytes) : p.owned.size())) -
+                                 static_cast<size_t>(p.skip_bytes);
         const char* s = static_cast<const char*>(src);
+        if (p.skip_bytes) s += p.skip_bytes;
 
         // engine#3858: one element of the checkpoint's own type as f32. FP8 stays exact; the
         // weight's scale is applied by the caller, per row.
@@ -1760,6 +2315,8 @@ Result convert(const Options& opts) {
                 return bf16_to_f32(h);
             }
             if (p.in_dtype == "F8_E5M2") return fp8_e5m2_to_f32(static_cast<uint8_t>(s[k]));
+            if (p.in_dtype == "I8")
+                return static_cast<float>(static_cast<int8_t>(s[k])) - p.zp;
             return fp8_e4m3_to_f32(static_cast<uint8_t>(s[k]));
         };
         auto scale_of_row = [&](uint64_t r) -> float {
@@ -1813,7 +2370,10 @@ Result convert(const Options& opts) {
             // --dtype none/q8_0-style targets: dequantise honestly, (q - z) * s, through f32.
             std::vector<char> out(static_cast<size_t>(in * out_n) * out_elem);
             for (uint64_t i = 0; i < in; ++i) {
-                const uint64_t g = i / group;
+                // slice 8: with act-order the group is per INPUT (g_idx[i]); the columns stay in model order.
+                const uint64_t g = q.g_idx != nullptr
+                                       ? static_cast<uint64_t>(static_cast<int32_t>(i32_at(q.g_idx, i)))
+                                       : i / group;
                 for (uint64_t j = 0; j < out_n; ++j) {
                     const uint32_t code = int4_weight(q.qweight, q.family, out_n, i, j);
                     const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
@@ -1976,6 +2536,114 @@ Result convert(const Options& opts) {
     fs::rename(tmp.path, tmp.final_path);
     tmp.keep = true;
     sync_parent(tmp.final_path);
+    return result;
+}
+
+
+// ------------------------------------------------------------------ engine#3859: the repack's writer
+//
+// `1bit onnx2gguf` decodes an ORT GenAI package's MatMulNBits weights itself and hands them over
+// already in their ggml type, so this entry point has no source file to stream from. Everything the
+// format needs -- the metadata block from config.json, the offsets, the space preflight, the
+// `.tmp.<pid>` file and the rename -- is the same code a conversion uses, which is why the two share
+// read_ctx()/metadata_block() and TmpFile rather than growing a second container writer.
+Result write_tensors(const Options& opts, const std::string& arch, std::vector<OutTensor> tensors,
+                     double rope_theta) {
+    const Hf2GgufArch* a = nullptr;
+    for (size_t i = 0; i < kHf2GgufArchCount; ++i) {
+        if (arch == kHf2GgufArches[i]->arch) a = kHf2GgufArches[i];
+    }
+    if (a == nullptr)
+        throw std::runtime_error("no tensor-name map for architecture " + arch + ": this build converts " +
+                                 known_architectures());
+    if (tensors.empty()) throw std::runtime_error("there are no tensors to write");
+
+    const fs::path dir = opts.dir;
+    const json cfg = read_json(dir / "config.json", true);
+    Ctx c = read_ctx(dir, cfg, a);
+    // engine#3859: a graph that carries its own cos_cache decides the rotary base, not config.json.
+    if (rope_theta > 0.0) c.rope_theta = rope_theta;
+    Tokenizer tok;
+    load_tokenizer(dir, cfg, tok, a->arch, opts.pre);
+
+    // What `general.file_type` says: the field is advisory (llama.cpp reads each tensor's own type),
+    // so it names the widest quantisation the file carries, Q8_0 over Q4_1.
+    bool any_q8 = false, any_q4 = false, any_bf16 = false, any_f16 = false;
+    std::set<std::string> seen;
+    std::vector<uint64_t> offsets(tensors.size(), 0);
+    uint64_t cursor = 0, data_bytes = 0;
+    for (size_t i = 0; i < tensors.size(); ++i) {
+        const OutTensor& t = tensors[i];
+        if (t.name.empty()) throw std::runtime_error("a tensor with no name reached the writer");
+        if (!seen.insert(t.name).second) throw std::runtime_error("two tensors are named " + t.name);
+        if (t.dims.empty()) throw std::runtime_error(t.name + ": a tensor with no dimensions");
+        const std::string& dt = t.dtype;
+        if (dt != "Q4_1" && dt != "Q8_0" && dt != "F32" && dt != "F16" && dt != "BF16")
+            throw std::runtime_error(t.name + ": \"" + dt + "\" is not a type this writer emits");
+        any_q8 = any_q8 || dt == "Q8_0";
+        any_q4 = any_q4 || dt == "Q4_1";
+        any_bf16 = any_bf16 || dt == "BF16";
+        any_f16 = any_f16 || dt == "F16";
+        uint64_t n_elem = 1;
+        for (uint64_t d : t.dims) n_elem *= d;
+        const uint64_t want = tensor_bytes(dt, n_elem, t.dims[0]);
+        if (t.bytes.size() != want)
+            throw std::runtime_error(t.name + ": " + std::to_string(t.bytes.size()) + " bytes of " + dt +
+                                     " but its dims are " + std::to_string(want) + " bytes");
+        offsets[i] = cursor;
+        cursor += want;
+        cursor = (cursor + kAlignment - 1) / kAlignment * kAlignment;
+        data_bytes += want;
+    }
+
+    uint32_t file_type = kFtypeF32;
+    if (any_q8) file_type = kFtypeQ8_0;
+    else if (any_q4) file_type = kFtypeQ4_1;
+    else if (any_bf16) file_type = kFtypeBF16;
+    else if (any_f16) file_type = kFtypeF16;
+
+    const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
+    uint64_t kv_total = 0;
+    const std::string kvs = metadata_block(c, tok, name, file_type, &kv_total);
+
+    const uint64_t header_bytes = kvs.size() + tensors.size() * 96 + 65536;
+    const std::string quant = any_q8 ? "q8_0" : "q4_1";
+    if (const std::string why =
+            space_refusal(cursor + header_bytes, space_available(opts.out), quant, stale_temp_bytes(opts.out));
+        !why.empty())
+        throw std::runtime_error("cannot write " + opts.out + ": " + why);
+
+    TmpFile tmp{opts.out + ".tmp." + std::to_string(current_pid()), opts.out};
+    std::ofstream out(tmp.path, std::ios::binary);
+    if (!out) throw std::runtime_error("cannot write " + tmp.path);
+    GgufWriter w(out);
+    w.u32(0x46554747u);  // "GGUF"
+    w.u32(kGgufVersion);
+    w.u64(tensors.size());
+    w.u64(kv_total);
+    w.raw(kvs.data(), kvs.size());
+    for (size_t i = 0; i < tensors.size(); ++i)
+        w.tensor_info(tensors[i].name, tensors[i].dims, ggml_type_for(tensors[i].dtype), offsets[i]);
+    w.pad_to_alignment();
+    for (const OutTensor& t : tensors) {
+        w.raw(t.bytes.data(), t.bytes.size());
+        w.pad_to_alignment();
+    }
+    out.flush();
+    if (!out) throw std::runtime_error("cannot write " + tmp.path + " (the disk is full?)");
+    out.close();
+    sync_file(tmp.path);
+    std::error_code ec;
+    fs::rename(tmp.path, tmp.final_path, ec);
+    if (ec) throw std::runtime_error("cannot rename " + tmp.path + " to " + tmp.final_path + ": " + ec.message());
+    sync_parent(tmp.final_path);
+    tmp.keep = true;
+
+    Result result;
+    result.arch = a->arch;
+    result.tensors = tensors.size();
+    result.data_bytes = data_bytes;
+    result.ignored = 0;
     return result;
 }
 

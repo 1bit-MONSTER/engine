@@ -1,0 +1,166 @@
+# engine#3848 item 3, step 3b: tools/gguf_to_q4nx.py planned() on whole models.
+# M model | I gguf name, dims (ne0,ne1[,ne2]) | O q4nx name, gguf name, kind | E refusal
+M	tied
+I	token_embd.weight	1024,151936
+I	output_norm.weight	1024
+I	blk.0.attn_norm.weight	1024
+I	blk.0.attn_q.weight	1024,2048
+I	blk.0.attn_k.weight	1024,1024
+I	blk.0.attn_v.weight	1024,1024
+I	blk.0.attn_output.weight	2048,1024
+I	blk.0.attn_q_norm.weight	128
+I	blk.0.attn_k_norm.weight	128
+I	blk.0.ffn_norm.weight	1024
+I	blk.0.ffn_gate.weight	1024,3072
+I	blk.0.ffn_up.weight	1024,3072
+I	blk.0.ffn_down.weight	3072,1024
+I	blk.1.attn_norm.weight	1024
+I	blk.1.attn_q.weight	1024,2048
+I	blk.1.attn_k.weight	1024,1024
+I	blk.1.attn_v.weight	1024,1024
+I	blk.1.attn_output.weight	2048,1024
+I	blk.1.attn_q_norm.weight	128
+I	blk.1.attn_k_norm.weight	128
+I	blk.1.ffn_norm.weight	1024
+I	blk.1.ffn_gate.weight	1024,3072
+I	blk.1.ffn_up.weight	1024,3072
+I	blk.1.ffn_down.weight	3072,1024
+O	model.embed_tokens.weight	token_embd.weight	bf16
+O	model.norm.weight	output_norm.weight	bf16
+O	model.layers.0.input_layernorm.weight	blk.0.attn_norm.weight	bf16
+O	model.layers.0.self_attn.q_proj.weight	blk.0.attn_q.weight	tiles
+O	model.layers.0.self_attn.k_proj.weight	blk.0.attn_k.weight	tiles
+O	model.layers.0.self_attn.v_proj.weight	blk.0.attn_v.weight	tiles
+O	model.layers.0.self_attn.o_proj.weight	blk.0.attn_output.weight	tiles
+O	model.layers.0.self_attn.q_norm.weight	blk.0.attn_q_norm.weight	bf16
+O	model.layers.0.self_attn.k_norm.weight	blk.0.attn_k_norm.weight	bf16
+O	model.layers.0.post_attention_layernorm.weight	blk.0.ffn_norm.weight	bf16
+O	model.layers.0.mlp.gate_proj.weight	blk.0.ffn_gate.weight	tiles
+O	model.layers.0.mlp.up_proj.weight	blk.0.ffn_up.weight	tiles
+O	model.layers.0.mlp.down_proj.weight	blk.0.ffn_down.weight	tiles
+O	model.layers.1.input_layernorm.weight	blk.1.attn_norm.weight	bf16
+O	model.layers.1.self_attn.q_proj.weight	blk.1.attn_q.weight	tiles
+O	model.layers.1.self_attn.k_proj.weight	blk.1.attn_k.weight	tiles
+O	model.layers.1.self_attn.v_proj.weight	blk.1.attn_v.weight	tiles
+O	model.layers.1.self_attn.o_proj.weight	blk.1.attn_output.weight	tiles
+O	model.layers.1.self_attn.q_norm.weight	blk.1.attn_q_norm.weight	bf16
+O	model.layers.1.self_attn.k_norm.weight	blk.1.attn_k_norm.weight	bf16
+O	model.layers.1.post_attention_layernorm.weight	blk.1.ffn_norm.weight	bf16
+O	model.layers.1.mlp.gate_proj.weight	blk.1.ffn_gate.weight	tiles
+O	model.layers.1.mlp.up_proj.weight	blk.1.ffn_up.weight	tiles
+O	model.layers.1.mlp.down_proj.weight	blk.1.ffn_down.weight	tiles
+O	lm_head.weight	token_embd.weight	tiles
+M	untied
+I	token_embd.weight	1024,151936
+I	output_norm.weight	1024
+I	blk.0.attn_norm.weight	1024
+I	blk.0.attn_q.weight	1024,2048
+I	blk.0.attn_k.weight	1024,1024
+I	blk.0.attn_v.weight	1024,1024
+I	blk.0.attn_output.weight	2048,1024
+I	blk.0.attn_q_norm.weight	128
+I	blk.0.attn_k_norm.weight	128
+I	blk.0.ffn_norm.weight	1024
+I	blk.0.ffn_gate.weight	1024,3072
+I	blk.0.ffn_up.weight	1024,3072
+I	blk.0.ffn_down.weight	3072,1024
+I	blk.1.attn_norm.weight	1024
+I	blk.1.attn_q.weight	1024,2048
+I	blk.1.attn_k.weight	1024,1024
+I	blk.1.attn_v.weight	1024,1024
+I	blk.1.attn_output.weight	2048,1024
+I	blk.1.attn_q_norm.weight	128
+I	blk.1.attn_k_norm.weight	128
+I	blk.1.ffn_norm.weight	1024
+I	blk.1.ffn_gate.weight	1024,3072
+I	blk.1.ffn_up.weight	1024,3072
+I	blk.1.ffn_down.weight	3072,1024
+I	output.weight	1024,151936
+O	model.embed_tokens.weight	token_embd.weight	bf16
+O	model.norm.weight	output_norm.weight	bf16
+O	model.layers.0.input_layernorm.weight	blk.0.attn_norm.weight	bf16
+O	model.layers.0.self_attn.q_proj.weight	blk.0.attn_q.weight	tiles
+O	model.layers.0.self_attn.k_proj.weight	blk.0.attn_k.weight	tiles
+O	model.layers.0.self_attn.v_proj.weight	blk.0.attn_v.weight	tiles
+O	model.layers.0.self_attn.o_proj.weight	blk.0.attn_output.weight	tiles
+O	model.layers.0.self_attn.q_norm.weight	blk.0.attn_q_norm.weight	bf16
+O	model.layers.0.self_attn.k_norm.weight	blk.0.attn_k_norm.weight	bf16
+O	model.layers.0.post_attention_layernorm.weight	blk.0.ffn_norm.weight	bf16
+O	model.layers.0.mlp.gate_proj.weight	blk.0.ffn_gate.weight	tiles
+O	model.layers.0.mlp.up_proj.weight	blk.0.ffn_up.weight	tiles
+O	model.layers.0.mlp.down_proj.weight	blk.0.ffn_down.weight	tiles
+O	model.layers.1.input_layernorm.weight	blk.1.attn_norm.weight	bf16
+O	model.layers.1.self_attn.q_proj.weight	blk.1.attn_q.weight	tiles
+O	model.layers.1.self_attn.k_proj.weight	blk.1.attn_k.weight	tiles
+O	model.layers.1.self_attn.v_proj.weight	blk.1.attn_v.weight	tiles
+O	model.layers.1.self_attn.o_proj.weight	blk.1.attn_output.weight	tiles
+O	model.layers.1.self_attn.q_norm.weight	blk.1.attn_q_norm.weight	bf16
+O	model.layers.1.self_attn.k_norm.weight	blk.1.attn_k_norm.weight	bf16
+O	model.layers.1.post_attention_layernorm.weight	blk.1.ffn_norm.weight	bf16
+O	model.layers.1.mlp.gate_proj.weight	blk.1.ffn_gate.weight	tiles
+O	model.layers.1.mlp.up_proj.weight	blk.1.ffn_up.weight	tiles
+O	model.layers.1.mlp.down_proj.weight	blk.1.ffn_down.weight	tiles
+O	lm_head.weight	output.weight	tiles
+M	moe
+I	token_embd.weight	1024,151936
+I	output_norm.weight	1024
+I	blk.0.attn_norm.weight	1024
+I	blk.0.attn_q.weight	1024,2048
+I	blk.0.attn_output.weight	2048,1024
+I	blk.0.ffn_norm.weight	1024
+I	blk.0.ffn_gate_inp.weight	1024,128
+I	blk.0.ffn_gate_inp_shexp.weight	1024,1
+I	blk.0.ffn_gate_exps.weight	1024,768,128
+I	blk.0.ffn_up_exps.weight	1024,768,128
+I	blk.0.ffn_down_exps.weight	768,1024,128
+I	blk.0.ffn_gate_shexp.weight	1024,768
+I	blk.0.ffn_up_shexp.weight	1024,768
+I	blk.0.ffn_down_shexp.weight	768,1024
+I	blk.1.attn_norm.weight	1024
+I	blk.1.attn_q.weight	1024,2048
+I	blk.1.attn_output.weight	2048,1024
+I	blk.1.ffn_norm.weight	1024
+I	blk.1.ffn_gate_inp.weight	1024,128
+I	blk.1.ffn_gate_inp_shexp.weight	1024,1
+I	blk.1.ffn_gate_exps.weight	1024,768,128
+I	blk.1.ffn_up_exps.weight	1024,768,128
+I	blk.1.ffn_down_exps.weight	768,1024,128
+I	blk.1.ffn_gate_shexp.weight	1024,768
+I	blk.1.ffn_up_shexp.weight	1024,768
+I	blk.1.ffn_down_shexp.weight	768,1024
+I	output.weight	1024,151936
+O	model.embed_tokens.weight	token_embd.weight	bf16
+O	model.norm.weight	output_norm.weight	bf16
+O	model.layers.0.input_layernorm.weight	blk.0.attn_norm.weight	bf16
+O	model.layers.0.self_attn.q_proj.weight	blk.0.attn_q.weight	tiles
+O	model.layers.0.self_attn.o_proj.weight	blk.0.attn_output.weight	tiles
+O	model.layers.0.post_attention_layernorm.weight	blk.0.ffn_norm.weight	bf16
+O	model.layers.0.mlp.gate.weight	blk.0.ffn_gate_inp.weight	bf16
+O	model.layers.0.mlp.shared_expert_gate.weight	blk.0.ffn_gate_inp_shexp.weight	bf16
+O	model.layers.0.mlp.experts.gate_proj.weight	blk.0.ffn_gate_exps.weight	expert-tiles
+O	model.layers.0.mlp.experts.up_proj.weight	blk.0.ffn_up_exps.weight	expert-tiles
+O	model.layers.0.mlp.experts.down_proj.weight	blk.0.ffn_down_exps.weight	expert-tiles
+O	model.layers.0.mlp.shared_expert.gate_proj.weight	blk.0.ffn_gate_shexp.weight	tiles
+O	model.layers.0.mlp.shared_expert.up_proj.weight	blk.0.ffn_up_shexp.weight	tiles
+O	model.layers.0.mlp.shared_expert.down_proj.weight	blk.0.ffn_down_shexp.weight	tiles
+O	model.layers.1.input_layernorm.weight	blk.1.attn_norm.weight	bf16
+O	model.layers.1.self_attn.q_proj.weight	blk.1.attn_q.weight	tiles
+O	model.layers.1.self_attn.o_proj.weight	blk.1.attn_output.weight	tiles
+O	model.layers.1.post_attention_layernorm.weight	blk.1.ffn_norm.weight	bf16
+O	model.layers.1.mlp.gate.weight	blk.1.ffn_gate_inp.weight	bf16
+O	model.layers.1.mlp.shared_expert_gate.weight	blk.1.ffn_gate_inp_shexp.weight	bf16
+O	model.layers.1.mlp.experts.gate_proj.weight	blk.1.ffn_gate_exps.weight	expert-tiles
+O	model.layers.1.mlp.experts.up_proj.weight	blk.1.ffn_up_exps.weight	expert-tiles
+O	model.layers.1.mlp.experts.down_proj.weight	blk.1.ffn_down_exps.weight	expert-tiles
+O	model.layers.1.mlp.shared_expert.gate_proj.weight	blk.1.ffn_gate_shexp.weight	tiles
+O	model.layers.1.mlp.shared_expert.up_proj.weight	blk.1.ffn_up_shexp.weight	tiles
+O	model.layers.1.mlp.shared_expert.down_proj.weight	blk.1.ffn_down_shexp.weight	tiles
+O	lm_head.weight	output.weight	tiles
+M	dense3d
+I	token_embd.weight	1024,151936
+I	blk.0.attn_q.weight	1024,2048,8
+E	blk.0.attn_q.weight: 3-D tensor 1024x2048x8 is not a routed expert stack (only ffn_down_exps, ffn_gate_exps, ffn_up_exps are); a dense 3-D weight cannot be tiled into 32 x 256 chunks
+M	badname
+I	token_embd.weight	1024,151936
+I	blk.0.ssm_a.weight	1024,1024
+E	no Q4NX name for blk.0.ssm_a.weight

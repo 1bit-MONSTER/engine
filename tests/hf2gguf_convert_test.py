@@ -27,6 +27,7 @@ idea of them. CPU only.
 
 import glob
 import json
+import re
 import math
 import os
 import struct
@@ -336,6 +337,221 @@ def fp8_wide_checkpoint(dirpath):
     _write_min_checkpoint(dirpath, tensors, WIDE_H, WIDE_V)
 
 
+# engine#3857 (found by the accuracy gate's first run on a real OPT checkpoint): an fp16 subnormal
+# is mant * 2^-24 -- exponent field 0, no implicit leading 1 -- and the f32 upcast wrote every one of
+# them at HALF that value, silently: halving a 3.9e-05 LayerNorm bias is not a load failure, it is 64
+# of 197 tensors differing from convert_hf_to_gguf.py by exactly 2x on opt-125m. The mantissas are
+# spread so no single one can be right by accident, 2^-14 (the smallest NORMAL, exponent field 1) is
+# the control that must not move, and one value is negative so a sign bug cannot hide either.
+F16_SUB_MANTISSAS = [1, 2, 3, 7, 255, 511, 512, 513, 1022, 1023]
+
+
+def f16_sub(mant, negative=False):
+    """The fp16 bit pattern of mant * 2^-24: exponent field 0, so the value is subnormal."""
+    return struct.pack("<H", (0x8000 if negative else 0) | mant)
+
+
+def f16_subnormal_checkpoint(dirpath):
+    """A checkpoint built of fp16 subnormals, with the smallest normal and a negative as controls."""
+    bits = [f16_sub(m) for m in F16_SUB_MANTISSAS]
+    want = [float(m) * 2.0 ** -24 for m in F16_SUB_MANTISSAS]
+    bits.append(f16(2.0 ** -14))
+    want.append(2.0 ** -14)
+    bits.append(f16_sub(513, negative=True))
+    want.append(-513.0 * 2.0 ** -24)
+    h = len(bits)
+    rows = 2
+    tensors = [("model.embed_tokens.weight", [rows, h], "F16",
+                b"".join(bits[(r * h + c) % h] for r in range(rows) for c in range(h))),
+               ("model.norm.weight", [h], "F16", b"".join(bits))]
+    _write_min_checkpoint(dirpath, tensors, h, h)
+    return want
+# engine#3857 slice 11: GLM-4.6 (`glm4_moe`). A plain GQA + MoE block: routed experts are ordinary
+# per-expert tensors (the converter stacks them, as it does for qwen3moe), the shared expert is one more set
+# of projections, the router carries GLM's `e_score_correction` bias, and -- the thing that made the whole
+# checkpoint unconvertible -- the NextN/draft head is written as a LAYER PAST `num_hidden_layers`
+# (`model.layers.92.*` on a 92-layer card). The vocab is 8 tokens because GLM's special tokens are chosen by
+# NAME, and a fixture that only carried "<|endoftext|>" could not tell the two mechanisms apart.
+G4H, G4HEADS, G4KD, G4KV, G4MFF, G4FFN, G4EXP, G4V = 16, 2, 8, 1, 4, 32, 2, 9
+
+# (name, id): [gMASK] is the bos, <|user|> the eot, <|observation|> the eom (conversion/base.py:2640-2643).
+G_SPECIAL = [("<|endoftext|>", 5), ("[gMASK]", 6), ("<|user|>", 7), ("<|observation|>", 8)]
+
+
+def glm4moe_checkpoint(dirpath, drop_gmask=False, mtp_block=True):
+    """One live block plus (by default) the NextN/MTP block at index 1 = num_hidden_layers."""
+    tensors = []
+
+    def add(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "F16", b"".join(f16(value(name, i)) for i in range(n))))
+
+    blocks = [0, 1] if mtp_block else [0]
+    for b in blocks:
+        p = f"model.layers.{b}."
+        add(p + "input_layernorm.weight", [G4H])
+        add(p + "post_attention_layernorm.weight", [G4H])
+        add(p + "self_attn.q_proj.weight", [G4H, G4H])
+        add(p + "self_attn.q_proj.bias", [G4H])
+        add(p + "self_attn.k_proj.weight", [G4KV * G4KD, G4H])
+        add(p + "self_attn.k_proj.bias", [G4KV * G4KD])
+        add(p + "self_attn.v_proj.weight", [G4KV * G4KD, G4H])
+        add(p + "self_attn.v_proj.bias", [G4KV * G4KD])
+        add(p + "self_attn.o_proj.weight", [G4H, G4HEADS * G4KD])
+        add(p + "self_attn.o_proj.bias", [G4H])
+        add(p + "self_attn.q_norm.weight", [G4KD])
+        add(p + "self_attn.k_norm.weight", [G4KD])
+        add(p + "mlp.gate.weight", [G4EXP, G4H])
+        add(p + "mlp.gate.e_score_correction_bias", [G4EXP])
+        for e in range(G4EXP):
+            ep = p + f"mlp.experts.{e}."
+            add(ep + "gate_proj.weight", [G4MFF, G4H])
+            add(ep + "up_proj.weight", [G4MFF, G4H])
+            add(ep + "down_proj.weight", [G4H, G4MFF])
+        add(p + "mlp.shared_experts.gate_proj.weight", [G4MFF, G4H])
+        add(p + "mlp.shared_experts.up_proj.weight", [G4MFF, G4H])
+        add(p + "mlp.shared_experts.down_proj.weight", [G4H, G4MFF])
+    add("model.embed_tokens.weight", [G4V, G4H])
+    add("model.norm.weight", [G4H])
+    add("lm_head.weight", [G4V, G4H])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(5)}          # t0..t4, ids 0-4
+    added = []
+    for name, i in G_SPECIAL:
+        if drop_gmask and name == "[gMASK]":
+            continue                                 # the refusal arm: the name traits asks for is absent
+        vocab[name] = i
+        added.append({"id": i, "content": name, "special": True})
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
+                   "added_tokens": added}, f)
+    # GLM-4.6's own tokenizer_config.json: no bos, eos <|endoftext|>, and no add_bos_token key.
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": None, "eos_token": "<|endoftext|>",
+                   "additional_special_tokens": ["[gMASK]", "<|user|>", "<|observation|>"]}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Glm4MoeForCausalLM"], "model_type": "glm4_moe",
+                   "num_hidden_layers": 1, "hidden_size": G4H, "num_attention_heads": G4HEADS,
+                   "num_key_value_heads": G4KV, "head_dim": G4KD, "intermediate_size": G4FFN,
+                   "moe_intermediate_size": G4MFF, "n_routed_experts": G4EXP, "n_shared_experts": 1,
+                   "num_experts_per_tok": 1, "first_k_dense_replace": 0, "routed_scaling_factor": 2.5,
+                   "norm_topk_prob": True, "partial_rotary_factor": 0.5, "rope_theta": 1000000,
+                   "rms_norm_eps": 1e-5, "max_position_embeddings": 128, "vocab_size": G4V,
+                   "eos_token_id": [5, 7, 8], "tie_word_embeddings": False}, f)
+    return dict(((n, d) for n, _s, _d, d in tensors))
+
+
+# engine#3857 slice 12: Deepseek V2/V3 (`deepseek2`) -- MLA. K and V do not exist as separate projections in
+# the checkpoint: they arrive FUSED in one `kv_b_proj` [n_kv*(v_head + qk_nope), kv_lora], and the reference
+# splits that axis and transposes K (conversion/deepseek.py:424-443). The router carries an
+# e_score_correction bias, and the draft/NextN head is a layer past num_hidden_layers, like GLM's.
+D4H, D4HEADS, D4KV, D4MFF, D4EXP, D4V = 16, 2, 1, 4, 2, 9
+D4KV_LORA, D4Q_LORA, D4NOPE, D4ROPE, D4VHEAD = 4, 8, 4, 2, 4
+
+
+def deepseek_checkpoint(dirpath, mtp_block=True, pre_kind: "str | None" = "v3", v32=False):
+    """One MLA/MoE block (plus the NextN block at index 1 = num_hidden_layers by default).
+
+    `pre_kind` writes the checkpoint's pre-tokenizer recipe, which the converter reads to name
+    `tokenizer.ggml.pre`: "v3" is the 4-part recipe the published V3/V3.2 tokenizers carry, "v2" the 7-part
+    one V2 and Coder-V2 carry, and None leaves the block out entirely.
+
+    `v32` turns it into a DeepseekV32ForCausalLM checkpoint: a different HF architecture and, in the pin, a
+    different GGUF architecture ("deepseek32") that also names four sparse-attention indexer tensors per
+    block (conversion/deepseek.py:506-522).
+    """
+    tensors = []
+
+    def add(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "F16", b"".join(f16(value(name, i)) for i in range(n))))
+
+    IDX_HEADS, IDX_KEY, IDX_TOPK = 2, 8, 4
+    for b in ([0, 1] if mtp_block else [0]):
+        p = f"model.layers.{b}."
+        add(p + "input_layernorm.weight", [D4H])
+        add(p + "post_attention_layernorm.weight", [D4H])
+        # MLA: q through a (q_a -> norm -> q_b) pair, kv through kv_a_with_mqa -> norm -> fused kv_b
+        add(p + "self_attn.q_a_proj.weight", [D4Q_LORA, D4H])
+        add(p + "self_attn.q_a_layernorm.weight", [D4Q_LORA])
+        add(p + "self_attn.q_b_proj.weight", [D4HEADS * (D4NOPE + D4ROPE), D4Q_LORA])
+        add(p + "self_attn.kv_a_proj_with_mqa.weight", [D4KV_LORA + D4ROPE, D4H])
+        add(p + "self_attn.kv_a_layernorm.weight", [D4KV_LORA])
+        add(p + "self_attn.kv_b_proj.weight", [D4KV * (D4VHEAD + D4NOPE), D4KV_LORA])
+        add(p + "self_attn.o_proj.weight", [D4H, D4HEADS * D4VHEAD])
+        if v32:
+            # the sparse-attention indexer: only "deepseek32"'s table names these
+            add(p + "self_attn.indexer.wk.weight", [IDX_KEY, D4H])
+            add(p + "self_attn.indexer.wq_b.weight", [IDX_HEADS * IDX_KEY, D4Q_LORA])
+            add(p + "self_attn.indexer.k_norm.weight", [IDX_KEY])
+            add(p + "self_attn.indexer.weights_proj.weight", [IDX_HEADS, D4H])
+        add(p + "mlp.gate.weight", [D4EXP, D4H])
+        add(p + "mlp.gate.e_score_correction_bias", [D4EXP])
+        for e in range(D4EXP):
+            ep = p + f"mlp.experts.{e}."
+            add(ep + "gate_proj.weight", [D4MFF, D4H])
+            add(ep + "up_proj.weight", [D4MFF, D4H])
+            add(ep + "down_proj.weight", [D4H, D4MFF])
+        add(p + "mlp.shared_experts.gate_proj.weight", [D4MFF, D4H])
+        add(p + "mlp.shared_experts.up_proj.weight", [D4MFF, D4H])
+        add(p + "mlp.shared_experts.down_proj.weight", [D4H, D4MFF])
+    add("model.embed_tokens.weight", [D4V, D4H])
+    add("model.norm.weight", [D4H])
+    add("lm_head.weight", [D4V, D4H])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(5)}
+    vocab["<|endoftext|>"] = 5
+    # The two recipes as the published files carry them, trimmed to the parts the converter discriminates on:
+    # V3's first Split is "\p{N}{1,3}", V2's are "[\r\n]" and "\s+$" (measured against DeepSeek-V3,
+    # DeepSeek-V2-Lite and DeepSeek-Coder-V2-Lite-Instruct).
+    def pre_block(kind):
+        if kind == "v3":
+            return {"type": "Sequence", "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": "\\p{N}{1,3}"}, "behavior": "Isolated", "invert": False},
+                {"type": "Split", "pattern": {"Regex": "[一-龥぀-ゟ゠-ヿ]+"}, "behavior": "Isolated", "invert": False},
+                {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": True, "use_regex": False}]}
+        if kind == "v2":
+            return {"type": "Sequence", "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": "[\\r\\n]"}, "behavior": "Isolated", "invert": False},
+                {"type": "Split", "pattern": {"Regex": "\\s+$"}, "behavior": "Isolated", "invert": False},
+                {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": True, "use_regex": False}]}
+        return None
+
+    tj = {"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
+          "added_tokens": [{"id": 5, "content": "<|endoftext|>", "special": True}]}
+    if pre_kind is not None:
+        tj["pre_tokenizer"] = pre_block(pre_kind)
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump(tj, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False,
+                   "chat_template": "{{ messages }}"}, f)
+    cfg = {"architectures": ["DeepseekV32ForCausalLM" if v32 else "DeepseekV3ForCausalLM"],
+           "model_type": "deepseek_v32" if v32 else "deepseek_v3",
+           "num_hidden_layers": 1, "hidden_size": D4H, "num_attention_heads": D4HEADS,
+           "num_key_value_heads": D4KV, "head_dim": D4H // D4HEADS, "intermediate_size": 32,
+           "moe_intermediate_size": D4MFF, "n_routed_experts": D4EXP, "n_shared_experts": 1,
+           "num_experts_per_tok": 1, "first_k_dense_replace": 0, "routed_scaling_factor": 1.5,
+           "norm_topk_prob": True, "kv_lora_rank": D4KV_LORA, "q_lora_rank": D4Q_LORA,
+           "qk_nope_head_dim": D4NOPE, "qk_rope_head_dim": D4ROPE, "v_head_dim": D4VHEAD,
+           "rope_theta": 10000.0, "rope_scaling": {"type": "yarn", "factor": 40,
+                                                   "mscale_all_dim": 2.0, "mscale": 1.0},
+           "rms_norm_eps": 1e-6, "max_position_embeddings": 128, "vocab_size": D4V,
+           "eos_token_id": 5, "tie_word_embeddings": False}
+    if v32:
+        cfg.update({"num_nextn_predict_layers": 1, "index_n_heads": IDX_HEADS,
+                    "index_head_dim": IDX_KEY, "index_topk": IDX_TOPK})
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump(cfg, f)
+    return dict(((n, d) for n, _s, _d, d in tensors))
+
+
 # engine#3858 slice 2: AWQ and GPTQ store a Linear as a packed int4 `qweight` plus `scales` and
 # `qzeros` instead of a `weight`. The two differ only in the packing axis (AWQ packs eight output
 # channels per int32 at one input index, GPTQ eight input indices at one output channel), so one
@@ -378,7 +594,7 @@ def _pack_i4(values, rows, cols, slot=None):
     return b"".join(out)
 
 
-def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None):
+def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None):
     """A qwen3 shape whose 2-D weights are packed int4, AWQ or GPTQ (and the matching config)."""
     tensors = []
 
@@ -428,6 +644,8 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None):
         add_packed(pre + "mlp.gate_proj.weight", I4H, I4FFN)
         add_packed(pre + "mlp.up_proj.weight", I4H, I4FFN)
         add_packed(pre + "mlp.down_proj.weight", I4FFN, I4H)
+    if extra:
+        add(*extra)
     write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
 
     vocab = {f"t{i}": i for i in range(8)}
@@ -485,6 +703,12 @@ def _ct_codes(i, j):
     return (i * 5 + j * 11) % 16
 
 
+def _ct_zp(g, j):
+    """The stored zero-point nibble. Both codes and the zero point carry the packer's +8 offset, so the
+    decode is (code - zp) * s with no further correction; a symmetric export stores nothing and means 8."""
+    return (g * 5 + j * 7 + 3) % 16
+
+
 def _ct_scale(j, g):
     return f16(0.01 * (1 + (j * 3 + g) % 5))
 
@@ -502,8 +726,88 @@ def _ct_pack_weights(out_n, in_n):
     return b"".join(struct.pack("<i", w - (1 << 32) if w >= (1 << 31) else w) for w in words)
 
 
+I8H, I8HEADS, I8KV, I8HD, I8FFN, I8V = 128, 2, 1, 64, 128, 32
+
+# engine#3858 slice 6: Quark's int8 weight-only export. Measured on
+# fxmarty/llama-tiny-w-int8-per-tensor: `weight` I8 [out, in] (one signed byte per value, NOT packed),
+# `weight_scale` F16 with an EMPTY shape (a scalar, per_tensor), and `weight_zero_point` I8 scalar.
+def i8_codes(i, j):
+    return (i * 7 + j * 11) % 251 - 125
+
+
+def i8_checkpoint(dirpath, per_channel=False, zp=None, drop_scale=False, zp_shape=None):
+    """A qwen3 shape whose 2-D weights are I8 with a scalar or per-row F16 scale."""
+    tensors = []
+
+    def add(name, shape, dtype, data):
+        tensors.append((name, shape, dtype, data))
+
+    def add_f16(name, shape, fn):
+        n = 1
+        for d in shape:
+            n *= d
+        add(name, shape, "F16", b"".join(f16(fn(i)) for i in range(n)))
+
+    def add_i8(name, rows, cols):
+        add(name, [rows, cols], "I8",
+            bytes((i8_codes(r, c)) & 0xFF for r in range(rows) for c in range(cols)))
+        if not drop_scale:
+            if per_channel:
+                add(name + "_scale", [rows], "F16", b"".join(f16(0.0025 * (1 + r % 7)) for r in range(rows)))
+            else:
+                add(name + "_scale", [], "F16", f16(0.0075))       # a 0-dim scalar, as Quark writes it
+        if zp is not None:
+            add(name + "_zero_point", zp_shape if zp_shape is not None else [], "I8",
+                bytes([zp & 0xFF]))
+
+    add_f16("model.embed_tokens.weight", [I8V, I8H], lambda i: 0.5)
+    for b in range(1):
+        pre = f"model.layers.{b}."
+        add_f16(pre + "input_layernorm.weight", [I8H], lambda i: 0.25)
+        add_f16(pre + "post_attention_layernorm.weight", [I8H], lambda i: 0.5)
+        for nm, rows, cols in (("self_attn.q_proj", I8HEADS * I8HD, I8H),
+                               ("self_attn.k_proj", I8KV * I8HD, I8H),
+                               ("self_attn.v_proj", I8KV * I8HD, I8H),
+                               ("self_attn.o_proj", I8H, I8HEADS * I8HD),
+                               ("mlp.gate_proj", I8H, I8FFN),
+                               ("mlp.up_proj", I8H, I8FFN),
+                               ("mlp.down_proj", I8FFN, I8H)):
+            add_i8(pre + nm + ".weight", rows, cols)
+        add_f16(pre + "self_attn.q_norm.weight", [I8HD], lambda i: 1.0)
+        add_f16(pre + "self_attn.k_norm.weight", [I8HD], lambda i: 1.0)
+    add_f16("model.norm.weight", [I8H], lambda i: 0.75)
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(8)}
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": 0, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                   "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": I8H,
+                   "num_attention_heads": I8HEADS, "num_key_value_heads": I8KV, "head_dim": I8HD,
+                   "intermediate_size": I8FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                   "max_position_embeddings": 64, "vocab_size": I8V,
+                   "quantization_config": {"quant_method": "quark",
+                                           "global_quant_config": {"weight": {
+                                               "dtype": "int8",
+                                               "qscheme": "per_channel" if per_channel else "per_tensor"}}}}, f)
+
+
+def i8_reference(rows, cols, per_channel=False, zp=0):
+    vals = []
+    for r in range(rows):
+        s = struct.unpack("<e", f16(0.0025 * (1 + r % 7)))[0] if per_channel else struct.unpack("<e", f16(0.0075))[0]
+        for c in range(cols):
+            vals.append((i8_codes(r, c) - zp) * s)
+    return vals
+
+
 def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quantized",
-                       symmetric=True, actorder=None, zero_point=False, bad_shape=False):
+                       symmetric=True, actorder=None, zero_point=False, bad_shape=False, extra=None,
+                       zp_bad_shape=False):
     """A qwen3 shape whose 2-D weights are compressed-tensors pack-quantized int4."""
     tensors = []
 
@@ -524,10 +828,22 @@ def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quant
             add(name + ".weight_scale", [out_n, groups], "F16",
                 b"".join(_ct_scale(j, g) for j in range(out_n) for g in range(groups)))
         if zero_point:
-            # packed along its own dim 0, i.e. [ceil(out/8), groups]; the values are irrelevant to the
-            # refusal test, the tensor's presence is the whole point.
-            add(name + ".weight_zero_point", [(out_n + 7) // 8, groups], "I32",
-                b"\x00\x00\x00\x00" * ((out_n + 7) // 8 * groups))
+            # base.py: pack_to_int32(zero_point, num_bits, packed_dim=0) -- transpose, pack along the
+            # last dim, transpose back -- so the stored shape is [ceil(out/8), groups] with output j in
+            # nibble j & 7 of word (j >> 3) * groups + g.
+            words = []
+            for jw in range((out_n + 7) // 8):
+                for g in range(groups):
+                    word = 0
+                    for k in range(8):
+                        j = jw * 8 + k
+                        if j >= out_n:
+                            continue
+                        word |= (_ct_zp(g, j) & 0xF) << (4 * k)
+                    words.append(word)
+            add(name + ".weight_zero_point", [(out_n + 7) // 8 + (1 if zp_bad_shape else 0), groups], "I32",
+                b"".join(struct.pack("<i", w - (1 << 32) if w >= (1 << 31) else w) for w in words)
+                + (b"\x00\x00\x00\x00" * groups if zp_bad_shape else b""))
         # (out, in) is what the exporter records; `bad_shape` writes a record the packed weight and its
         # scale disagree with, so the value check (not just the length check) is exercised.
         add(name + ".weight_shape", [2], "I64",
@@ -547,6 +863,8 @@ def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quant
         add_packed(pre + "mlp.gate_proj.weight", I4H, I4FFN)
         add_packed(pre + "mlp.up_proj.weight", I4H, I4FFN)
         add_packed(pre + "mlp.down_proj.weight", I4FFN, I4H)
+    if extra:
+        add(*extra)
     write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
 
     vocab = {f"t{i}": i for i in range(8)}
@@ -569,6 +887,17 @@ def ct_int4_checkpoint(dirpath, group=32, drop=None, num_bits=4, fmt="pack-quant
                                            "quantization_status": "compressed"}}, f)
 
 
+def ct_reference_asym(in_n, out_n, group):
+    """(code - zp) * s for an ASYMMETRIC pack-quantized export, in ggml order (row per output)."""
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            g = i // group
+            sc = struct.unpack("<e", _ct_scale(j, g))[0]
+            vals.append((_ct_codes(i, j) - _ct_zp(g, j)) * sc)
+    return vals
+
+
 def ct_reference(in_n, out_n, group):
     """(code - 8) * s in HF row-major order with `in` contiguous -- the symmetric zero point is the
     packer's own offset, so the value is (stored nibble - 8) * scale."""
@@ -577,6 +906,112 @@ def ct_reference(in_n, out_n, group):
         for i in range(in_n):
             g = i // group
             vals.append((_ct_codes(i, j) - 8) * struct.unpack("<e", _ct_scale(j, g))[0])
+    return vals
+
+
+# engine#3858 slice 7: Quark's `real_quantized` int4/uint4 export. Measured on
+# amd/DeepSeek-R1-Distill-Llama-8B-awq-asym-uint4-g128-lmhead: the weight is a packed I32 named plain
+# `weight` [in, out/8], `weight_scale` BF16 [groups, out], `weight_zero_point` I32 [groups, out/8], and
+# quantization_config says pack_method "reorder". Quark's Pack_4_bits.pack puts logical element
+# order_map[i] (order_map [0,2,4,6,1,3,5,7]) into nibble i of each group of eight along the packed axis.
+QUARK_ORDER = [0, 2, 4, 6, 1, 3, 5, 7]
+
+QH, QHEADS, QKV, QHD, QFFN, QV = 128, 2, 1, 64, 128, 32
+
+
+def quark_codes(i, j):
+    return (i * 5 + j * 11 + 3) % 16
+
+
+def quark_zero(g, j):
+    return (g * 3 + j * 2 + 1) % 16
+
+
+def quark_pack(words_rows):
+    """Pack one group of eight logical codes per int32 word with Quark's order_map."""
+    out = []
+    for row in words_rows:
+        for w in range(len(row) // 8):
+            word = 0
+            for k in range(8):
+                word |= (row[8 * w + QUARK_ORDER[k]] & 0xF) << (4 * k)
+            out.append(struct.pack("<i", word - (1 << 32) if word >= (1 << 31) else word))
+    return b"".join(out)
+
+
+def quark_int4_checkpoint(dirpath, group=32, symmetric=False, dtype="uint4"):
+    """A qwen3 shape whose 2-D weights are Quark-packed uint4 with names weight/weight_scale/weight_zero_point."""
+    tensors = []
+
+    def add(name, shape, dtype, data):
+        tensors.append((name, shape, dtype, data))
+
+    def add_f16(name, shape, fn):
+        n = 1
+        for d in shape:
+            n *= d
+        add(name, shape, "F16", b"".join(f16(fn(i)) for i in range(n)))
+
+    def qscale(g, j):
+        return f16(0.0025 * (1 + (g * 2 + j) % 5))
+
+    def add_int4(name, rows, cols):          # `name` ends in ".weight"; Quark writes base.weight_scale etc.
+        base = name[: -len(".weight")]
+        groups = rows // group
+        add(name, [rows, cols // 8], "I32",
+            quark_pack([[quark_codes(r, c) for c in range(cols)] for r in range(rows)]))
+        add(base + ".weight_scale", [groups, cols], "F16",
+            b"".join(qscale(g, j) for g in range(groups) for j in range(cols)))
+        if not symmetric:
+            add(base + ".weight_zero_point", [groups, cols // 8], "I32",
+                quark_pack([[quark_zero(g, c) for c in range(cols)] for g in range(groups)]))
+
+    add_f16("model.embed_tokens.weight", [QV, QH], lambda i: 0.5)
+    pre = "model.layers.0."
+    add_f16(pre + "input_layernorm.weight", [QH], lambda i: 0.25)
+    add_f16(pre + "post_attention_layernorm.weight", [QH], lambda i: 0.5)
+    for nm, rows, cols in (("self_attn.q_proj", QH, QHEADS * QHD), ("self_attn.k_proj", QH, QKV * QHD),
+                           ("self_attn.v_proj", QH, QKV * QHD), ("self_attn.o_proj", QHEADS * QHD, QH),
+                           ("mlp.gate_proj", QH, QFFN), ("mlp.up_proj", QH, QFFN),
+                           ("mlp.down_proj", QFFN, QH)):
+        add_int4(pre + nm + ".weight", rows, cols)
+    add_f16(pre + "self_attn.q_norm.weight", [QHD], lambda i: 1.0)
+    add_f16(pre + "self_attn.k_norm.weight", [QHD], lambda i: 1.0)
+    add_f16("model.norm.weight", [QH], lambda i: 0.75)
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(8)}
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": 0, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
+                   "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": QH,
+                   "num_attention_heads": QHEADS, "num_key_value_heads": QKV, "head_dim": QHD,
+                   "intermediate_size": QFFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
+                   "max_position_embeddings": 64, "vocab_size": QV,
+                   "quantization_config": {
+                       "quant_method": "quark",
+                       "global_quant_config": {"weight": {
+                           "dtype": dtype, "group_size": group, "qscheme": "per_group",
+                           "symmetric": symmetric, "ch_axis": 1}},
+                       "export": {"pack_method": "reorder", "weight_format": "real_quantized"}}}, f)
+
+
+def quark_reference(in_n, out_n, group, symmetric=False):
+    groups = in_n // group
+    s = {g: {j: struct.unpack("<e", f16(0.0025 * (1 + (g * 2 + j) % 5)))[0] for j in range(out_n)}
+         for g in range(groups)}
+    # ggml order: row per OUTPUT feature, `in` contiguous -- so j is the outer loop, not i. (The source
+    # tensor is [in, out/8] because Quark packs along the output axis; that is what the transpose means.)
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            g = i // group
+            z = 0 if symmetric else quark_zero(g, j)
+            vals.append((quark_codes(i, j) - z) * s[g][j])
     return vals
 
 
@@ -590,6 +1025,19 @@ def int4_reference(family, in_n, out_n, group):
             z = _zeros(g, j)
             s = struct.unpack("<e", _scale(g, j))[0]
             vals.append((q - z) * s)
+    return vals
+
+
+def int4_reference_gidx(family, in_n, out_n, group, gidx):
+    """(q - z) * s with the group of input i taken from g_idx (engine#3858 slice 8, act-order)."""
+    vals = []
+    for j in range(out_n):
+        for i in range(in_n):
+            g = gidx(i, group)
+            q = _codes(i, j)
+            z = _zeros(g, j)
+            sc = struct.unpack("<e", _scale(g, j))[0]
+            vals.append((q - z) * sc)
     return vals
 
 
@@ -819,6 +1267,68 @@ def gpt2_checkpoint(dirpath):
     return tensors
 
 
+# engine#3857: OPT (facebook/opt-125m's naming). A plain dense transformer -- ordinary [out, in] Linears, a
+# LayerNorm (not RMS), learned positions and no rope -- so it is a map entry plus the traits row and ONE
+# transform: the reference drops the first two rows of the learned position embedding (conversion/opt.py:44),
+# which is written max_position_embeddings + 2 rows to make the offset real.
+OH, OHEADS, OL, OFFN, OV, OPOS = 64, 4, 1, 32, 32, 16
+
+
+def opt_value(name, i):
+    """Distinct, exact-in-f16 per tensor, so a wrong row or a wrong width shows in a value check."""
+    if "embed_positions" in name:
+        return float(i) / 64.0          # row-major over (n_pos + 2) rows: row r is r/64 .. r/64 + 63/64
+    if "bias" in name:
+        return 0.0
+    if "norm" in name:
+        return 1.0
+    return 0.0625
+
+
+def opt_checkpoint(dirpath, drop_eps=False):
+    tensors = []
+
+    def add(name, shape, dtype="F16"):
+        n = 1
+        for d in shape:
+            n *= d
+        pack = f16 if dtype == "F16" else (lambda v: struct.pack("<f", v))
+        tensors.append((name, shape, dtype, b"".join(pack(opt_value(name, i)) for i in range(n))))
+
+    add("model.decoder.embed_tokens.weight", [OV, OH])
+    add("model.decoder.embed_positions.weight", [OPOS + 2, OH])      # two padding rows, as OPT ships them
+    add("model.decoder.final_layer_norm.weight", [OH])
+    add("model.decoder.final_layer_norm.bias", [OH])
+    for b in range(OL):
+        pp = f"model.decoder.layers.{b}."
+        for proj, rows in (("q_proj", OH), ("k_proj", OH), ("v_proj", OH), ("out_proj", OH)):
+            add(pp + f"self_attn.{proj}.weight", [rows, OH])
+            add(pp + f"self_attn.{proj}.bias", [rows])
+        add(pp + "self_attn_layer_norm.weight", [OH])
+        add(pp + "self_attn_layer_norm.bias", [OH])
+        add(pp + "fc1.weight", [OFFN, OH])
+        add(pp + "fc1.bias", [OFFN])
+        add(pp + "fc2.weight", [OH, OFFN])
+        add(pp + "fc2.bias", [OH])
+        add(pp + "final_layer_norm.weight", [OH])
+        add(pp + "final_layer_norm.bias", [OH])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(OV - 1)}
+    vocab["<|endoftext|>"] = OV - 1
+    with open(os.path.join(dirpath, "vocab.json"), "w") as f:
+        json.dump(vocab, f)
+    with open(os.path.join(dirpath, "merges.txt"), "w") as f:
+        f.write("#version: 0.2\nt0 t1\n")
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["OPTForCausalLM"], "hidden_size": OH, "ffn_dim": OFFN,
+                   "layer_norm_eps" if not drop_eps else "_unused_eps": 1e-05,
+                   "num_hidden_layers": OL, "num_attention_heads": OHEADS,
+                   "max_position_embeddings": OPOS, "vocab_size": OV,
+                   "word_embed_proj_dim": OH, "layer_norm_eps": 1e-05,
+                   "activation_function": "relu", "tie_word_embeddings": True}, f)
+
+
 def run(binary, args):
     return subprocess.run([binary, "convert-hf", *args], capture_output=True, text=True)
 
@@ -856,7 +1366,16 @@ def kv_types(path):
 # It needs ~1.9 GB of checkpoints, so it runs only when they are there:
 #   HF2GGUF_ORACLE=/path/with/{awq,gptq,parent}/
 ORACLE_STRIDE = 37          # a correlation does not need every element; a wrong map shows on a sample
+
+
 ORACLE_FLOOR = 0.95
+
+
+def safetensors_names(path):
+    """The tensor names in a safetensors header, without touching the data (headers are metadata only)."""
+    with open(path, "rb") as f:
+        n = struct.unpack("<Q", f.read(8))[0]
+        return set(json.loads(f.read(n)).keys())
 
 
 def read_safetensors_tensor(path, name):
@@ -1122,6 +1641,349 @@ def main():
         else:
             check(False, "qwen2 conversion", "see the rc above")
 
+        # engine#3857 slice 11: GLM-4.6. Three things at once, because they are the three that made this
+        # checkpoint unconvertible or silently wrong: the NextN/MTP block past num_hidden_layers, the MoE keys
+        # llama.cpp needs for sigmoid gating with a shared expert, and special tokens selected by name.
+        gdir = os.path.join(tmp, "glm4moe")
+        os.makedirs(gdir)
+        gsrc = glm4moe_checkpoint(gdir)
+        gout = os.path.join(tmp, "glm4moe.gguf")
+        gr = run(binary, [gdir, "--out", gout])
+        check(gr.returncode == 0, "a glm4moe checkpoint converts (rc 0)", gr.stderr.strip())
+        if gr.returncode == 0:
+            gf, gt = read(gout)
+            same(gf.get("general.architecture"), "glm4moe", "general.architecture is glm4moe")
+            # the MTP block: dropped, counted, and not claimed by the header
+            same(gf.get("glm4moe.block_count"), 1,
+                 "block_count is num_hidden_layers (1), not the 2 blocks on disk")
+            same([n for n in gt if n.startswith("blk.1.")], [],
+                 "the NextN/MTP block (model.layers.1.*) is not in the GGUF")
+            check("glm4moe.nextn_predict_layers" not in gf,
+                  "no nextn_predict_layers key: the draft block was dropped, not exported")
+            check("NextN/MTP block dropped" in gr.stdout,
+                  "the conversion line says the MTP block was dropped", gr.stdout.strip()[-80:])
+            # ... and HOW MANY, not just that it happened: a count on the line is what tells an operator that
+            # the draft head went and a layer did not. The fixture's MTP block is every `model.layers.1.` tensor.
+            _mtp_n = sum(1 for n in gsrc if n.startswith("model.layers.1."))
+            check(f"NextN/MTP block dropped ({_mtp_n} tensors)" in gr.stdout,
+                  f"the conversion line carries the count ({_mtp_n} tensors)", gr.stdout.strip()[-80:])
+            # the MoE keys conversion/glm.py:157-190 writes
+            same(gf.get("glm4moe.expert_count"), G4EXP, "expert_count is n_routed_experts (not experts + shared)")
+            same(gf.get("glm4moe.expert_used_count"), 1, "expert_used_count travels")
+            same(gf.get("glm4moe.expert_feed_forward_length"), G4MFF, "expert_feed_forward_length is moe_intermediate_size")
+            same(gf.get("glm4moe.expert_shared_count"), 1, "expert_shared_count is n_shared_experts")
+            same(gf.get("glm4moe.leading_dense_block_count"), 0, "leading_dense_block_count is first_k_dense_replace")
+            same(gf.get("glm4moe.expert_gating_func"), 2, "expert_gating_func is SIGMOID (2), not softmax")
+            check(abs(gf.get("glm4moe.expert_weights_scale", 0) - 2.5) < 1e-6,
+                  "expert_weights_scale is routed_scaling_factor", repr(gf.get("glm4moe.expert_weights_scale")))
+            same(gf.get("glm4moe.expert_weights_norm"), True, "expert_weights_norm is norm_topk_prob")
+            # partial rope: 0.5 x head_dim, which llama.cpp would otherwise read as the whole head
+            same(gf.get("glm4moe.rope.dimension_count"), G4KD // 2,
+                 "rope.dimension_count is head_dim x partial_rotary_factor (8 x 0.5 = 4)")
+            check(abs(gf.get("glm4moe.rope.freq_base", 0) - 1000000) < 1.0, "rope.freq_base is rope_theta")
+            # tokens: experts stacked in plane order, shared expert and router bias under the names the map uses
+            import numpy as np
+            same(tuple(int(x) for x in gt["blk.0.ffn_down_exps.weight"].shape), (G4MFF, G4H, G4EXP),
+                 "routed experts stack into ffn_down_exps (ff, hidden, n_expert)")
+            stack = np.asarray(gt["blk.0.ffn_down_exps.weight"].data)
+            vals = (np.frombuffer(stack.tobytes(), dtype=np.uint16).astype(np.uint32) << 16).view(np.float32) \
+                if stack.dtype == np.uint8 else np.frombuffer(stack.tobytes(), dtype=np.float16).astype(np.float32)
+            vals = vals.reshape(G4EXP, G4H, G4MFF)
+            for e in range(G4EXP):
+                want = np.frombuffer(gsrc[f"model.layers.0.mlp.experts.{e}.down_proj.weight"],
+                                     dtype=np.float16).astype(np.float32).reshape(G4H, G4MFF)
+                same(np.array_equal(vals[e], want), True,
+                     f"expert {e} of the routed stack is plane {e}, in ggml's order")
+            check("blk.0.ffn_gate_shexp.weight" in gt, "the shared expert keeps its own name (ffn_gate_shexp)")
+            # `…gate.e_score_correction_bias` ends in "_bias", not ".bias", so the fork's own map keeps the
+            # bare name -- the same name its Python converter writes.
+            check("blk.0.exp_probs_b" in gt, "the router's e_score_correction bias lands on exp_probs_b")
+            raw = bytes(memoryview(gt["blk.0.exp_probs_b"].data))
+            got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(G4EXP)]
+            want = [struct.unpack("<e", gsrc["model.layers.0.mlp.gate.e_score_correction_bias"][k * 2:k * 2 + 2])[0]
+                    for k in range(G4EXP)]
+            same(got, want, "the router bias keeps its values, in order")
+            check("blk.0.attn_q.bias" in gt, "GLM's attention biases travel (attention_bias is true)")
+            check("blk.0.attn_q_norm.weight" in gt and "blk.0.attn_k_norm.weight" in gt,
+                  "use_qk_norm's q/k norms travel")
+            # tokens by name: bos [gMASK], eot <|user|>, eom <|observation|>, and the eos ARRAY's first id
+            same(gf.get("tokenizer.ggml.pre"), "glm4", "tokenizer.ggml.pre is glm4 (measured hash, not guessed)")
+            same(gf.get("tokenizer.ggml.bos_token_id"), 6, "bos is [gMASK], resolved by name")
+            same(gf.get("tokenizer.ggml.eos_token_id"), 5, "eos is the first id of config.json's eos ARRAY")
+            same(gf.get("tokenizer.ggml.eot_token_id"), 7, "eot is <|user|>")
+            same(gf.get("tokenizer.ggml.eom_token_id"), 8, "eom is <|observation|>")
+            same(gf.get("tokenizer.ggml.add_bos_token"), False, "bos_token: null in tokenizer_config means no BOS is added")
+
+        # the same checkpoint with no MTP block on disk converts identically: the drop is a rule, not a count
+        g2 = os.path.join(tmp, "glm4moe-nomtp")
+        os.makedirs(g2)
+        glm4moe_checkpoint(g2, mtp_block=False)
+        g2out = os.path.join(tmp, "glm4moe-nomtp.gguf")
+        g2r = run(binary, [g2, "--out", g2out])
+        check(g2r.returncode == 0, "a glm4moe checkpoint with no MTP block converts (rc 0)", g2r.stderr.strip())
+        if g2r.returncode == 0:
+            check("NextN/MTP block dropped" not in g2r.stdout,
+                  "nothing is reported dropped when nothing was dropped", g2r.stdout.strip()[-80:])
+
+        # a missing special token is a refusal that names it, not a silent bos=0
+        g3 = os.path.join(tmp, "glm4moe-nogmask")
+        os.makedirs(g3)
+        glm4moe_checkpoint(g3, drop_gmask=True)
+        g3r = run(binary, [g3, "--out", os.path.join(tmp, "glm4moe-nogmask.gguf")])
+        check(g3r.returncode == 1 and "[gMASK]" in g3r.stderr,
+              "a glm4moe checkpoint without [gMASK] is refused, naming the token", g3r.stderr.strip())
+
+        # A real-file arm, opt-in like the other oracles. The fixture above proves the rules on a 9-token
+        # vocab; this proves them on GLM-4.6's own tokenizer.json -- 151,329 base tokens and 36 added ones,
+        # whose bos exists only under the name [gMASK] and whose eos is an array of three ids.
+        import shutil as _sh
+        glm_tok = os.environ.get("HF2GGUF_GLM_ORACLE", "")
+        if glm_tok and os.path.isdir(glm_tok):
+            gro = os.path.join(tmp, "glm4moe-realvocab")
+            os.makedirs(gro)
+            glm4moe_checkpoint(gro)
+            for fn in ("tokenizer.json", "tokenizer_config.json"):
+                _sh.copy(os.path.join(glm_tok, fn), os.path.join(gro, fn))
+            # The real card's config states vocab_size 151,552 for a tokenizer that names ids up to
+            # 151,364 (151,329 base + 36 added), i.e. 188 ids reserved and unnamed. The fixture's own
+            # config says 9, which the converter must now refuse rather than write past the end.
+            with open(os.path.join(gro, "config.json")) as f:
+                gc = json.load(f)
+            gc["vocab_size"] = 151552
+            with open(os.path.join(gro, "config.json"), "w") as f:
+                json.dump(gc, f)
+            groout = os.path.join(tmp, "glm4moe-realvocab.gguf")
+            grr = run(binary, [gro, "--out", groout])
+            check(grr.returncode == 0, "glm4moe converts with GLM-4.6's real tokenizer.json (rc 0)",
+                  grr.stderr.strip())
+            if grr.returncode == 0:
+                rf, _rt = read(groout)
+                same(rf.get("tokenizer.ggml.pre"), "glm4", "real vocab: tokenizer.ggml.pre is glm4")
+                same(rf.get("tokenizer.ggml.bos_token_id"), 151331, "real vocab: bos is [gMASK] = 151331")
+                same(rf.get("tokenizer.ggml.eot_token_id"), 151336, "real vocab: eot is <|user|> = 151336")
+                same(rf.get("tokenizer.ggml.eom_token_id"), 151338, "real vocab: eom is <|observation|> = 151338")
+                same(rf.get("glm4moe.vocab_size"), 151552, "real vocab: vocab_size is GLM-4.6's 151,552")
+            # and the mismatched pair (real tokenizer, the fixture's vocab_size 9) is a refusal, not a crash
+            gbad = os.path.join(tmp, "glm4moe-realvocab-badcfg")
+            os.makedirs(gbad)
+            glm4moe_checkpoint(gbad)
+            for fn in ("tokenizer.json", "tokenizer_config.json"):
+                _sh.copy(os.path.join(glm_tok, fn), os.path.join(gbad, fn))
+            gbadr = run(binary, [gbad, "--out", os.path.join(tmp, "grb.gguf")])
+            check(gbadr.returncode == 1 and "vocab_size 9" in gbadr.stderr,
+                  "a config.json whose vocab_size is below the tokenizer's ids is refused, not a crash",
+                  f"rc {gbadr.returncode}: {gbadr.stderr.strip()}")
+        else:
+            print("SKIP glm4moe oracle: set HF2GGUF_GLM_ORACLE=<dir with GLM-4.6's tokenizer.json> to convert "
+                  "with the real 151k-token vocab")
+
+        # engine#3857 slice 12: Deepseek V2/V3 (MLA). The load-bearing part is the SPLIT: the checkpoint has
+        # one `kv_b_proj` where llama.cpp wants `attn_k_b` (transposed) and `attn_v_b` apart.
+        ddir = os.path.join(tmp, "deepseek2")
+        os.makedirs(ddir)
+        dsrc = deepseek_checkpoint(ddir)
+        dout = os.path.join(tmp, "deepseek2.gguf")
+        # --dtype f32 so the split can be compared EXACTLY: an f16 source brought through bf16 would round,
+        # and a rounding would hide a wrong element index behind a tolerance.
+        dr = run(binary, [ddir, "--out", dout, "--dtype", "f32"])
+        check(dr.returncode == 0, "a deepseek2 checkpoint converts (rc 0)", dr.stderr.strip())
+        if dr.returncode == 0:
+            df, dt = read(dout)
+            same(df.get("general.architecture"), "deepseek2", "general.architecture is deepseek2")
+            same(df.get("deepseek2.block_count"), 1, "block_count is num_hidden_layers (1), not the 2 blocks on disk")
+            same([n for n in dt if n.startswith("blk.1.")], [], "the NextN/MTP block is not in the GGUF")
+            check("NextN/MTP block dropped" in dr.stdout, "the conversion line says the MTP block was dropped",
+                  dr.stdout.strip()[-80:])
+            # MLA geometry: one KV head, latent lengths instead of head_dim, plus the decompressed lengths
+            same(df.get("deepseek2.attention.head_count_kv"), 1,
+                 "head_count_kv is 1: MLA decompresses in llama.cpp, whatever the checkpoint's KV heads are")
+            same(df.get("deepseek2.attention.key_length"), D4KV_LORA + D4ROPE,
+                 "key_length is kv_lora_rank + qk_rope_head_dim")
+            same(df.get("deepseek2.attention.value_length"), D4KV_LORA, "value_length is kv_lora_rank")
+            same(df.get("deepseek2.attention.key_length_mla"), D4NOPE + D4ROPE,
+                 "key_length_mla is qk_nope_head_dim + qk_rope_head_dim")
+            same(df.get("deepseek2.attention.value_length_mla"), D4VHEAD, "value_length_mla is v_head_dim")
+            same(df.get("deepseek2.attention.kv_lora_rank"), D4KV_LORA, "kv_lora_rank travels")
+            same(df.get("deepseek2.attention.q_lora_rank"), D4Q_LORA, "q_lora_rank travels")
+            same(df.get("deepseek2.rope.dimension_count"), D4ROPE, "rope.dimension_count is qk_rope_head_dim")
+            check(abs(df.get("deepseek2.rope.scaling.yarn_log_multiplier", 0) - 0.2) < 1e-6,
+                  "yarn_log_multiplier is 0.1 x mscale_all_dim (0.1 x 2.0)",
+                  repr(df.get("deepseek2.rope.scaling.yarn_log_multiplier")))
+            # the split itself
+            check("blk.0.attn_kv_b.weight" not in dt, "the fused kv_b_proj is not written")
+            same(tuple(int(x) for x in dt["blk.0.attn_k_b.weight"].shape), (D4NOPE, D4KV_LORA, D4KV),
+                 "attn_k_b is (qk_nope, kv_lora, n_kv)")
+            same(tuple(int(x) for x in dt["blk.0.attn_v_b.weight"].shape), (D4KV_LORA, D4VHEAD, D4KV),
+                 "attn_v_b is (kv_lora, v_head, n_kv)")
+            import numpy as np
+            src_kb = np.frombuffer(dsrc["model.layers.0.self_attn.kv_b_proj.weight"], dtype=np.float16).astype(np.float32)
+            per = D4VHEAD + D4NOPE
+            got_k = np.frombuffer(bytes(memoryview(dt["blk.0.attn_k_b.weight"].data)), dtype=np.float32)
+            got_v = np.frombuffer(bytes(memoryview(dt["blk.0.attn_v_b.weight"].data)), dtype=np.float32)
+            want_k = np.array([src_kb[(h * per + d) * D4KV_LORA + i]
+                               for h in range(D4KV) for i in range(D4KV_LORA) for d in range(D4NOPE)], dtype=np.float32)
+            want_v = np.array([src_kb[(h * per + D4NOPE + v) * D4KV_LORA + i]
+                               for h in range(D4KV) for v in range(D4VHEAD) for i in range(D4KV_LORA)], dtype=np.float32)
+            same(bool(np.array_equal(got_k, want_k)), True,
+                 "attn_k_b holds kv_b_proj's K half TRANSPOSED, element for element")
+            same(bool(np.array_equal(got_v, want_v)), True, "attn_v_b holds kv_b_proj's V half, element for element")
+            # the MoE keys, and the one Deepseek's converter does NOT write
+            same(df.get("deepseek2.expert_count"), D4EXP, "expert_count is n_routed_experts")
+            same(df.get("deepseek2.expert_shared_count"), 1, "expert_shared_count travels")
+            same(df.get("deepseek2.leading_dense_block_count"), 0, "leading_dense_block_count travels")
+            check(abs(df.get("deepseek2.expert_weights_scale", 0) - 1.5) < 1e-6,
+                  "expert_weights_scale is routed_scaling_factor")
+            same(df.get("deepseek2.expert_weights_norm"), True, "expert_weights_norm is norm_topk_prob")
+            check("deepseek2.expert_gating_func" not in df,
+                  "no expert_gating_func: Deepseek's converter writes none, so the default stands")
+            # engine#3857 slice 12 review: the pre-tokenizer is NAMED from the recipe, never omitted. A missing
+            # key makes llama.cpp fall back to "default", whose BPE case has no regexes, so merges then cross
+            # whitespace (src/llama-vocab.cpp:2273). The V3 recipe is the DEEPSEEK3_LLM table.
+            same(df.get("tokenizer.ggml.pre"), "deepseek-v3",
+                 "the V3 pre-tokenizer recipe is named deepseek-v3")
+        else:
+            check(False, "deepseek2 conversion", "see the rc above")
+
+        # the V2 recipe is a different table, and the converter names it as such
+        dv2 = os.path.join(tmp, "deepseek2-v2pre")
+        os.makedirs(dv2)
+        deepseek_checkpoint(dv2, mtp_block=False, pre_kind="v2")
+        dv2out = os.path.join(tmp, "deepseek2-v2pre.gguf")
+        dr2 = run(binary, [dv2, "--out", dv2out])
+        check(dr2.returncode == 0, "a deepseek2 checkpoint with the V2 pre-tokenizer converts (rc 0)",
+              dr2.stderr.strip())
+        if dr2.returncode == 0:
+            f2, _t2 = read(dv2out)
+            same(f2.get("tokenizer.ggml.pre"), "deepseek-llm",
+                 "the V2 recipe is named deepseek-llm (a Coder-V2 base is structurally identical and needs "
+                 "--tokenizer-pre to say so)")
+
+        # ... and --tokenizer-pre is that way out: the recipe cannot tell V2 from Coder-V2 (byte-identical
+        # pre_tokenizer blocks), and the two llama.cpp tables split '_', \p{P} runs and digits differently.
+        dv2c = os.path.join(tmp, "deepseek2-coderpre")
+        os.makedirs(dv2c)
+        deepseek_checkpoint(dv2c, mtp_block=False, pre_kind="v2")
+        dv2cout = os.path.join(tmp, "deepseek2-coderpre.gguf")
+        dcr = run(binary, [dv2c, "--out", dv2cout, "--tokenizer-pre", "deepseek-coder"])
+        check(dcr.returncode == 0, "a deepseek2 checkpoint with --tokenizer-pre converts (rc 0)", dcr.stderr.strip())
+        if dcr.returncode == 0:
+            fc, _tc = read(dv2cout)
+            same(fc.get("tokenizer.ggml.pre"), "deepseek-coder",
+                 "--tokenizer-pre names the pre-tokenizer, overriding what the recipe inferred")
+
+        # the flag wins over the recipe even when the recipe is confident (V3 -> deepseek-v3 is only a default)
+        dv3o = os.path.join(tmp, "deepseek2-preoverride")
+        os.makedirs(dv3o)
+        deepseek_checkpoint(dv3o, mtp_block=False, pre_kind="v3")
+        dv3oout = os.path.join(tmp, "deepseek2-preoverride.gguf")
+        dor = run(binary, [dv3o, "--out", dv3oout, "--tokenizer-pre", "llama-bpe"])
+        check(dor.returncode == 0, "the flag converts a V3-recipe checkpoint too (rc 0)", dor.stderr.strip())
+        if dor.returncode == 0:
+            fo, _to = read(dv3oout)
+            same(fo.get("tokenizer.ggml.pre"), "llama-bpe",
+                 "the flag overrides even a confident recipe -- it is an operator's statement, not a hint")
+
+        # and a tokenizer with NO recognisable recipe writes no key -- but says so on the conversion line
+        dpre = os.path.join(tmp, "deepseek2-nopre")
+        os.makedirs(dpre)
+        deepseek_checkpoint(dpre, mtp_block=False, pre_kind=None)
+        dpreout = os.path.join(tmp, "deepseek2-nopre.gguf")
+        dpr = run(binary, [dpre, "--out", dpreout])
+        check(dpr.returncode == 0, "a deepseek2 checkpoint with no pre_tokenizer block still converts (rc 0)",
+              dpr.stderr.strip())
+        if dpr.returncode == 0:
+            fp, _tp = read(dpreout)
+            check("tokenizer.ggml.pre" not in fp, "no pre key is written when no recipe matches")
+            check("pre-tokenizer UNRECOGNISED" in dpr.stdout,
+                  "the conversion line says the pre-tokenizer was unrecognised", dpr.stdout.strip()[-100:])
+
+        # a checkpoint whose kv_b_proj does not match the MLA dims is refused, not sliced out of bounds
+        dbad = os.path.join(tmp, "deepseek2-badkv")
+        os.makedirs(dbad)
+        deepseek_checkpoint(dbad, mtp_block=False)
+        with open(os.path.join(dbad, "config.json")) as f:
+            dc = json.load(f)
+        dc["qk_nope_head_dim"] = D4NOPE + 1        # 5+4 = 9 per head, so [9, 4] != the tensor's [8, 4]
+        with open(os.path.join(dbad, "config.json"), "w") as f:
+            json.dump(dc, f)
+        dbadr = run(binary, [dbad, "--out", os.path.join(tmp, "dbad.gguf")])
+        check(dbadr.returncode == 1 and "kv_b_proj" in dbadr.stderr,
+              "a kv_b_proj that does not match n_kv*(v_head+qk_nope) is refused, naming the tensor",
+              dbadr.stderr.strip())
+
+        # opt-in: the tiny real Deepseek V3 checkpoint (27 tensors, MLA [512,512] kv_b_proj, 2 dense layers)
+        ds_oracle = os.environ.get("HF2GGUF_DS_ORACLE", "")
+        if ds_oracle and os.path.isdir(ds_oracle):
+            dso = os.path.join(tmp, "deepseek2-real.gguf")
+            dsr = run(binary, [ds_oracle, "--out", dso])
+            check(dsr.returncode == 0, "the tiny real DeepseekV3 checkpoint converts (rc 0)", dsr.stderr.strip())
+            if dsr.returncode == 0:
+                rdf, rdt = read(dso)
+                same(rdf.get("deepseek2.attention.head_count_kv"), 1, "real checkpoint: head_count_kv is 1")
+                same(tuple(int(x) for x in rdt["blk.0.attn_k_b.weight"].shape), (128, 512, 2),
+                     "real checkpoint: attn_k_b is (qk_nope 128, kv_lora 512, n_kv 2) from one [512,512] kv_b_proj")
+                same(tuple(int(x) for x in rdt["blk.0.attn_v_b.weight"].shape), (512, 128, 2),
+                     "real checkpoint: attn_v_b is (kv_lora 512, v_head 128, n_kv 2)")
+                same(rdf.get("deepseek2.attention.key_length"), 512 + 64, "real checkpoint: key_length is 512+64")
+        else:
+            print("SKIP deepseek2 oracle: set HF2GGUF_DS_ORACLE=<dir with tiny-random-DeepseekV3ForCausalLM> "
+                  "to convert a real MLA checkpoint")
+
+        # engine#3857 slice 13: V3.2 is its own GGUF architecture ("deepseek32") because it carries the
+        # sparse-attention indexer: four tensors per block that only that table names, plus three keys.
+        v32dir = os.path.join(tmp, "deepseek32")
+        os.makedirs(v32dir)
+        deepseek_checkpoint(v32dir, v32=True)
+        v32out = os.path.join(tmp, "deepseek32.gguf")
+        v32r = run(binary, [v32dir, "--out", v32out, "--dtype", "f32"])
+        check(v32r.returncode == 0, "a deepseek32 (V3.2) checkpoint converts (rc 0)", v32r.stderr.strip())
+        if v32r.returncode == 0:
+            vf, vt = read(v32out)
+            same(vf.get("general.architecture"), "deepseek32",
+                 "general.architecture is deepseek32, not deepseek2 (the pin keeps them apart)")
+            same(vf.get("deepseek32.block_count"), 1, "block_count is num_hidden_layers, not the 2 blocks on disk")
+            same([n for n in vt if n.startswith("blk.1.")], [], "the NextN/MTP block is not in the GGUF")
+            check("deepseek32.nextn_predict_layers" not in vf,
+                  "no nextn_predict_layers key: the draft block was dropped, not exported")
+            same(vf.get("deepseek32.attention.indexer.head_count"), 2, "indexer.head_count is index_n_heads")
+            same(vf.get("deepseek32.attention.indexer.key_length"), 8, "indexer.key_length is index_head_dim")
+            same(vf.get("deepseek32.attention.indexer.top_k"), 4, "indexer.top_k is index_topk")
+            # ggml order: dims[0] is the contiguous input feature, i.e. the checkpoint's LAST dim. Every
+            # indexer tensor here is deliberately non-square (two of them only by width), so an arm that
+            # passed on a square shape could not hide a transpose.
+            for gguf_name, shape in (("blk.0.indexer.attn_k.weight", (D4H, 8)),
+                                     ("blk.0.indexer.attn_q_b.weight", (D4Q_LORA, 16)),
+                                     ("blk.0.indexer.k_norm.weight", (8,)),
+                                     ("blk.0.indexer.proj.weight", (D4H, 2))):
+                check(gguf_name in vt, f"the indexer tensor {gguf_name} is written")
+                if gguf_name in vt:
+                    same(tuple(int(x) for x in vt[gguf_name].shape), shape,
+                         f"{gguf_name} is written in ggml's order")
+            # the MLA half is inherited, not re-derived: the same keys deepseek2 writes must be here
+            same(vf.get("deepseek32.attention.head_count_kv"), 1, "MLA's one KV head still applies")
+            same(vf.get("deepseek32.attention.kv_lora_rank"), D4KV_LORA, "kv_lora_rank travels")
+            check("blk.0.attn_k_b.weight" in vt and "blk.0.attn_v_b.weight" in vt,
+                  "the fused kv_b_proj is split here too")
+            check("deepseek32.expert_gating_func" not in vf, "still no expert_gating_func")
+            # the pre-tokenizer rule is inherited with the traits, and V3.2 ships the same 4-part recipe
+            same(vf.get("tokenizer.ggml.pre"), "deepseek-v3",
+                 "V3.2's 4-part recipe is named deepseek-v3, not omitted")
+        else:
+            check(False, "deepseek32 conversion", "see the rc above")
+
+        # a V3.2 checkpoint with no indexer geometry is refused by name, not converted with zeroed keys
+        v32bad = os.path.join(tmp, "deepseek32-noindex")
+        os.makedirs(v32bad)
+        deepseek_checkpoint(v32bad, mtp_block=False, v32=True)
+        with open(os.path.join(v32bad, "config.json")) as f:
+            vc = json.load(f)
+        del vc["index_topk"]
+        with open(os.path.join(v32bad, "config.json"), "w") as f:
+            json.dump(vc, f)
+        vbr = run(binary, [v32bad, "--out", os.path.join(tmp, "v32bad.gguf")])
+        check(vbr.returncode == 1 and "index_topk" in vbr.stderr,
+              "a deepseek32 checkpoint without index_topk is refused, naming the key", vbr.stderr.strip())
+
         # names: the fork's map, not ours
         want_names = {
             "token_embd.weight", "output_norm.weight", "output.weight",
@@ -1346,6 +2208,172 @@ def main():
             check(err <= bound, "F8_E5M2 -> Q8_0 is within the f16 scale/127 bound",
                   f"max err {err:.6g} > bound {bound:.6g}")
 
+        # engine#3857: the fp16 subnormal upcast, found by the accuracy gate's first run on a real
+        # checkpoint. Compared EXACTLY -- mant * 2^-24 is exact in f32, 2^-14 is exact, and the
+        # negative is exact -- so a branch that keeps one exponent too few (every value 2x small)
+        # cannot pass on any element, and the 2^-14 control fails if the normal path is disturbed
+        # instead. Both a 1-D tensor (the norm/attention biases that exposed it) and a 2-D one are
+        # checked, because they reach the upcast by different write paths.
+        sdir = os.path.join(tmp, "f16-subnormal")
+        os.makedirs(sdir)
+        swant = f16_subnormal_checkpoint(sdir)
+        sout = os.path.join(tmp, "f16-subnormal.gguf")
+        res = run(binary, [sdir, "--out", sout, "--dtype", "f32"])
+        check(res.returncode == 0, "a subnormal-only fp16 checkpoint converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _sf, st = read(sout)
+            bad = []
+            for gname in ("output_norm.weight", "token_embd.weight"):
+                raw = bytes(memoryview(st[gname].data))
+                for k in range(len(raw) // 4):
+                    got = struct.unpack("<f", raw[k * 4:k * 4 + 4])[0]
+                    want = swant[k % len(swant)]
+                    if got != want:
+                        bad.append((gname, k, got, want))
+            check(not bad, "every fp16 subnormal upcasts exactly to mant * 2^-24", str(bad[:4]))
+            raw = bytes(memoryview(st["output_norm.weight"].data))
+            same(struct.unpack("<f", raw[:4])[0], 2.0 ** -24,
+                 "1 * 2^-24 is the smallest subnormal, 5.96e-08 (not half of it)")
+            same(struct.unpack("<f", raw[40:44])[0], 2.0 ** -14,
+                 "the smallest NORMAL, 2^-14, is unchanged by the subnormal branch")
+            same(struct.unpack("<f", raw[44:48])[0], -513.0 * 2.0 ** -24,
+                 "a negative subnormal keeps its sign and its value")
+
+        # engine#3858 slice 6: Quark int8 weight-only. The layout is measured, not guessed: an I8 weight,
+        # a 0-dim F16 `weight_scale` (per_tensor) or one per row (per_channel), and a scalar I8
+        # `weight_zero_point`. x = (q - zp) * s, so the f32 arm is exact and says so.
+        for label, kw in (("per_tensor", dict()),
+                          ("per_channel", dict(per_channel=True)),
+                          ("per_tensor with a zero point", dict(zp=3))):
+            q8 = os.path.join(tmp, "int8-" + label.split()[0].replace("_", "-") + ("-zp" if "zero" in label else ""))
+            os.makedirs(q8)
+            i8_checkpoint(q8, **kw)
+            q8out = os.path.join(tmp, os.path.basename(q8) + ".gguf")
+            res = run(binary, [q8, "--out", q8out, "--dtype", "f32"])
+            check(res.returncode == 0, f"a quark int8 checkpoint ({label}) converts to f32 (rc 0)",
+                  res.stderr.strip())
+            if res.returncode != 0:
+                continue
+            _q8f, q8t = read(q8out)
+            zp = kw.get("zp", 0)
+            # review ask (pi-npuload): every arm asserted on a SQUARE tensor, so a `dims_rev` slip that wrote
+            # [out, in] would have left them byte-identical. attn_k/attn_v are the only non-square weights
+            # (out 64, in 128), so they carry both the shape and the value check now.
+            for gname, rows, cols in (("blk.0.attn_q.weight", I8HEADS * I8HD, I8H),
+                                      ("blk.0.ffn_down.weight", I8FFN, I8H),
+                                      ("blk.0.attn_k.weight", I8KV * I8HD, I8H),
+                                      ("blk.0.attn_v.weight", I8KV * I8HD, I8H)):
+                same([int(x) for x in q8t[gname].shape], [cols, rows], f"quark int8 ({label}): {gname} keeps [in, out]")
+                raw = bytes(memoryview(q8t[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(rows * cols)]
+                want = i8_reference(rows, cols, per_channel=kw.get("per_channel", False), zp=zp)
+                check(got == want, f"quark int8 ({label}): {gname} is exactly (q - zp) * s",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        # `--dtype same` on I8 has no I8 to keep, so it widens to BF16 (the FP8 rule), inside bf16's 2^-9.
+        i8b = os.path.join(tmp, "int8-same.gguf")
+        res = run(binary, [q8, "--out", i8b])
+        check(res.returncode == 0, "quark int8 with no --dtype converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _bf, bt = read(i8b)
+            same(bt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.BF16,
+                 "quark int8 widens to BF16")
+            raw = bytes(memoryview(bt["blk.0.attn_q.weight"].data))
+            rows, cols = I8HEADS * I8HD, I8H
+            got = [bf16_value(raw, k) for k in range(rows * cols)]
+            want = i8_reference(rows, cols, zp=3)
+            # BF16 keeps 7 explicit mantissa bits, so one rounding step is 2^-8 relative (half an ulp of
+            # the binade) -- 2^-9 was the E4M3 row's figure and is one step too tight here.
+            bound = max(abs(w) for w in want) * 2 ** -8 + 1e-9
+            err = max(abs(a - b) for a, b in zip(got, want))
+            check(err <= bound, "quark int8 -> BF16 is inside the bf16 half-ulp bound",
+                  f"max err {err:.6g} > {bound:.6g}")
+
+        # --quant q8_0 re-quantises int8 (the codes cannot be kept: Q8_0 has no zero point and a scalar
+        # scale is not a per-32-block one), so it is checked inside its own bound rather than exactly.
+        i8q = os.path.join(tmp, "int8-q8.gguf")
+        res = run(binary, [q8, "--out", i8q, "--quant", "q8_0"])
+        check(res.returncode == 0, "a quark int8 checkpoint converts with --quant q8_0 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _qf, qt = read(i8q)
+            same(qt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.Q8_0,
+                 "quark int8 with --quant q8_0 is stored as Q8_0")
+            raw = bytes(memoryview(qt["blk.0.attn_q.weight"].data))
+            got = dequantise_q8_0(raw, rows * cols)
+            want = i8_reference(rows, cols, zp=3)
+            bound = max(abs(w) for w in want) * 2 ** -7 + 1e-9
+            err = max(abs(a - b) for a, b in zip(got, want))
+            check(err <= bound, "quark int8 -> Q8_0 stays inside the amax/127 + f16 bound",
+                  f"max err {err:.6g} > {bound:.6g}")
+
+        # refusals by name: no scale (the raw integers are not the weight), and a zero point that is not
+        # the scalar int8 one (that is the packed W4A16 case, still refused).
+        for label, kw, expect in (
+                ("an int8 weight with no weight_scale", dict(drop_scale=True), "needs its weight_scale"),
+                ("a 2-element zero point", dict(zp=1, zp_shape=[2]), "W4A16 zero point")):
+            bd = os.path.join(tmp, "int8-bad-" + str(len(label)))
+            os.makedirs(bd)
+            i8_checkpoint(bd, **kw)
+            res = run(binary, [bd, "--out", os.path.join(tmp, "int8-bad.gguf"), "--dtype", "f32"])
+            check(res.returncode == 1 and expect in (res.stdout + res.stderr),
+                  f"quark int8: {label} is refused, naming the reason",
+                  (res.stdout + res.stderr).strip()[-200:])
+
+        # engine#3858 slice 7: Quark's real_quantized uint4 export -- the same layout autoawq writes, under
+        # Quark's names and packed with Quark's order_map. The f32 arm is what proves the nibble order: a
+        # reader that assumed ascending nibbles would still produce a plausible Q4_1 file.
+        qk = os.path.join(tmp, "quark-uint4")
+        os.makedirs(qk)
+        quark_int4_checkpoint(qk, group=32)
+        qkout = os.path.join(tmp, "quark-uint4.gguf")
+        res = run(binary, [qk, "--out", qkout, "--dtype", "f32"])
+        check(res.returncode == 0, "a quark uint4 (pack_method reorder) checkpoint converts to f32 (rc 0)",
+              res.stderr.strip())
+        if res.returncode == 0:
+            _kf, kt = read(qkout)
+            for gname, rows, cols in (("blk.0.attn_q.weight", QH, QHEADS * QHD),
+                                      ("blk.0.attn_k.weight", QH, QKV * QHD),
+                                      ("blk.0.ffn_down.weight", QFFN, QH)):
+                raw = bytes(memoryview(kt[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(rows * cols)]
+                want = quark_reference(rows, cols, 32)
+                check(got == want, f"quark uint4: {gname} is exactly (q - z) * s in Quark's nibble order",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        qkq = os.path.join(tmp, "quark-uint4-q4.gguf")
+        res = run(binary, [qk, "--out", qkq, "--quant", "q4_1"])
+        check(res.returncode == 0, "a quark uint4 checkpoint converts with --quant q4_1 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _qf, qt = read(qkq)
+            same(qt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.Q4_1,
+                 "quark uint4 with --quant q4_1 is stored as Q4_1 (codes kept)")
+            raw = bytes(memoryview(qt["blk.0.attn_q.weight"].data))
+            rows, cols = QH, QHEADS * QHD
+            got = dequantise_q4_1(raw, rows, cols)
+            want = quark_reference(rows, cols, 32)
+            bound = max(abs(w) for w in want) * 2 ** -10 + 1e-9
+            err = max(abs(a - b) for a, b in zip(got, want))
+            check(err <= bound, "quark uint4 -> Q4_1 dequantises to (q - z) * s", f"max err {err:.6g} > {bound:.6g}")
+
+        # engine#3858 slice 7 review: `dtype: int4` is signed (Quark's unpack sign-extends), so an int4 export
+        # that DOES carry a zero point would decode 16 too high on every negative code. Refused by name.
+        qint4 = os.path.join(tmp, "quark-int4-signed")
+        os.makedirs(qint4)
+        quark_int4_checkpoint(qint4, group=32, dtype="int4")
+        res = run(binary, [qint4, "--out", os.path.join(tmp, "qint4.gguf"), "--dtype", "f32"])
+        check(res.returncode == 1 and "two's complement" in (res.stdout + res.stderr),
+              "a signed int4 quark export with a zero point is refused, naming the sign",
+              (res.stdout + res.stderr).strip()[-200:])
+
+        # a symmetric Quark int4 export stores two's complement codes and no zero point: refused by name
+        qsym = os.path.join(tmp, "quark-uint4-sym")
+        os.makedirs(qsym)
+        quark_int4_checkpoint(qsym, group=32, symmetric=True)
+        res = run(binary, [qsym, "--out", os.path.join(tmp, "qsym.gguf"), "--dtype", "f32"])
+        check(res.returncode == 1 and "SYMMETRIC" in (res.stdout + res.stderr),
+              "quark: a symmetric int4 export is refused, naming why",
+              (res.stdout + res.stderr).strip()[-200:])
+
         # engine#3858 slice 2: a packed int4 checkpoint (AWQ, then GPTQ) kept as Q4_1, and the same
         # checkpoint dequantised to f32 -- the second is what proves the packing AXIS, because a
         # reader that has the two orientations swapped still produces a plausible Q4_1 file.
@@ -1438,16 +2466,98 @@ def main():
                 check(got == want, f"ct: {gname} is exactly (code - 8) * s",
                       f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
 
+        # engine#3858 slice 10: ASYMMETRIC pack-quantized. The layout is measured on
+        # cyankiwi/gemma-4-31B-it-AWQ-4bit (weight [out, in/8], scale [out, groups], weight_zero_point
+        # [ceil(out/8), groups]) and the arithmetic on the writer: base.py packs the zero point through the
+        # same pack_to_int32, so codes and zero points both carry the +8 offset and it cancels --
+        # x = (code - zp) * s. The f32 arm is exact; a decode that reused the symmetric implicit 8 would be
+        # off by (8 - zp) * s on every element.
+        adir = os.path.join(tmp, "ct-asym")
+        os.makedirs(adir)
+        ct_int4_checkpoint(adir, group=32, symmetric=False, zero_point=True)
+        aout = os.path.join(tmp, "ct-asym.gguf")
+        res = run(binary, [adir, "--out", aout, "--dtype", "f32"])
+        check(res.returncode == 0, "an asymmetric compressed-tensors checkpoint converts to f32 (rc 0)",
+              res.stderr.strip())
+        if res.returncode == 0:
+            _af, at = read(aout)
+            for gname, in_n, out_n in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                       ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                raw = bytes(memoryview(at[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(in_n * out_n)]
+                want = ct_reference_asym(in_n, out_n, 32)
+                check(got == want, f"ct asymmetric: {gname} is exactly (code - zp) * s",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        aq = os.path.join(tmp, "ct-asym-q4.gguf")
+        res = run(binary, [adir, "--out", aq, "--quant", "q4_1"])
+        check(res.returncode == 0, "the asymmetric checkpoint converts with --quant q4_1 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _aqf, aqt = read(aq)
+            same(aqt["blk.0.attn_q.weight"].tensor_type, gguf.GGMLQuantizationType.Q4_1,
+                 "ct asymmetric: attn_q is Q4_1 (codes kept, z in m)")
+            raw = bytes(memoryview(aqt["blk.0.attn_q.weight"].data))
+            got = dequantise_q4_1(raw, I4HEADS * I4HD, I4H)
+            want = ct_reference_asym(I4H, I4HEADS * I4HD, 32)
+            bound = max(abs(w) for w in want) * 2 ** -10 + 1e-9
+            err = max(abs(a - b) for a, b in zip(got, want))
+            check(err <= bound, "ct asymmetric -> Q4_1 dequantises to (code - zp) * s",
+                  f"max err {err:.6g} > {bound:.6g}")
+        # engine#3857: OPT. Three things a map entry cannot get right on its own -- the MLP width is ffn_dim,
+        # the norm is a LayerNorm with layer_norm_epsilon (no rope keys at all), and the learned position
+        # embedding ships two padding rows that the reference drops.
+        odir = os.path.join(tmp, "opt")
+        os.makedirs(odir)
+        opt_checkpoint(odir)
+        oout = os.path.join(tmp, "opt.gguf")
+        res = run(binary, [odir, "--out", oout, "--dtype", "f32"])
+        check(res.returncode == 0, "an OPT checkpoint converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            ofields, ot = read(oout)
+            same(ofields.get("general.architecture"), "opt", "opt: general.architecture is opt")
+            # stored as f32, so 1e-5 reads back as the nearest f32 rather than as the JSON literal
+            eps = ofields.get("opt.attention.layer_norm_epsilon")
+            check(isinstance(eps, float) and abs(eps - 1e-05) < 1e-12,
+                  "opt: the norm is layer_norm_epsilon, not an rms epsilon", repr(eps))
+            check("opt.rope.freq_base" not in ofields, "opt: no rope key is written (OPT has learned positions)")
+            # the MLP width is ffn_dim; intermediate_size is absent from OPT's config.json
+            same(tuple(int(x) for x in ot["blk.0.ffn_up.weight"].shape), (OH, OFFN), "opt: ffn_up is [hidden, ffn_dim]")
+            same(tuple(int(x) for x in ot["blk.0.ffn_down.weight"].shape), (OFFN, OH), "opt: ffn_down is [ffn_dim, hidden]")
+            # the two padding rows are dropped: OPOS rows survive, and row 0 is the source's row 2 (= 2/64)
+            same(tuple(int(x) for x in ot["position_embd.weight"].shape), (OH, OPOS),
+                 "opt: position_embd keeps max_position_embeddings rows, not two more")
+            praw = bytes(memoryview(ot["position_embd.weight"].data))
+            first = struct.unpack("<f", praw[0:4])[0]
+            second_row = struct.unpack("<f", praw[OH * 4:OH * 4 + 4])[0]
+            # each source row is 64 values of (row + col/64), so the slice shows up as 2.0 then 3.0
+            same(round(first, 6), 2.0, "opt: position 0 is the source's third row (the +2 offset was dropped)")
+            same(round(second_row, 6), 3.0, "opt: position 1 is the source's fourth row")
+            same(ofields.get("tokenizer.ggml.model"), "gpt2", "opt: vocab.json + merges.txt gives a gpt2 BPE")
+
+        # a real OPT config may omit layer_norm_eps (hf-internal-testing/tiny-random-OPTForCausalLM does):
+        # the reference falls back to 1e-5, so a 0.0 default would silently change the numerics.
+        onoeps = os.path.join(tmp, "opt-noeps")
+        os.makedirs(onoeps)
+        opt_checkpoint(onoeps, drop_eps=True)
+        oeo = os.path.join(tmp, "opt-noeps.gguf")
+        res = run(binary, [onoeps, "--out", oeo, "--dtype", "f32"])
+        check(res.returncode == 0, "an OPT checkpoint without layer_norm_eps converts (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            oef, _oet = read(oeo)
+            eps = oef.get("opt.attention.layer_norm_epsilon")
+            check(isinstance(eps, float) and abs(eps - 1e-05) < 1e-12,
+                  "opt: a missing layer_norm_eps falls back to 1e-5, not 0", repr(eps))
+
         # refusals, by name -- each one is a checkpoint shape a real export can produce
-        for what, kw, expect in (
-                ("an asymmetric export (weight_zero_point present)", dict(zero_point=True), "ASYMMETRIC"),
+        for ci, (what, kw, expect) in enumerate((
+                ("a zero point whose shape disagrees", dict(zero_point=True, zp_bad_shape=True), "ceil(out/8) x groups"),
                 ("num_bits 3", dict(num_bits=3), "num_bits 3"),
                 ("format gptq", dict(fmt="gptq"), "pack-quantized"),
                 ("actorder set", dict(actorder="weight"), "actorder"),
                 ("group 16", dict(group=16), "multiple"),
                 ("no weight_scale", dict(drop="weight_scale"), "weight_scale"),
-                ("a weight_shape the packed weight disagrees with", dict(bad_shape=True), "pre-pack shape is")):
-            rdir = os.path.join(tmp, "ct-refuse-" + what.split()[0].strip("(),"))
+                ("a weight_shape the packed weight disagrees with", dict(bad_shape=True), "pre-pack shape is"))):
+            rdir = os.path.join(tmp, f"ct-refuse-{ci}")   # the label's first word collides, the index does not
             os.makedirs(rdir)
             ct_int4_checkpoint(rdir, **kw)
             res = run(binary, [rdir, "--out", os.path.join(tmp, "ct-refuse.gguf"), "--quant", "q4_1"])
@@ -1562,6 +2672,18 @@ def main():
         check(res.returncode == 1 and "not MXFP4" in res.stderr,
               "--quant mxfp4 on a checkpoint with no U8 weight pair is refused", res.stderr.strip())
 
+        # engine#3858 slice 9: an export carrying `input_rotation` matrices is refused by name. Found by
+        # pointing the oracle below at amd-quark/internal-testing-qwen3_0.6b-mxfp4-hadamard, which carries 140
+        # I8 `input_rotation` matrices and used to fail with the generic "no GGUF name" error. The rotation is
+        # what is fatal, not the storage format -- this fixture is an AWQ-family int4 checkpoint.
+        rotdir = os.path.join(tmp, "rotated")
+        os.makedirs(rotdir)
+        int4_checkpoint(rotdir, group=64,
+                        extra=("model.layers.0.mlp.gate_proj.input_rotation", [64, 64], "I8", b"\x01" * (64 * 64)))
+        res = run(binary, [rotdir, "--out", os.path.join(tmp, "rot.gguf"), "--quant", "q4_1"])
+        check(res.returncode == 1 and "input_rotation matrices" in (res.stdout + res.stderr),
+              "an export with input_rotation matrices is refused by name, naming the rotation", (res.stdout + res.stderr).strip()[-200:])
+
         # engine#3858 review pattern: an oracle against the model's own fp16 parent, opt-in because the
         # pair is ~2 GB. HF2GGUF_MXFP4_ORACLE=<dir with mxfp4/ parent/>
         mxroot = os.environ.get("HF2GGUF_MXFP4_ORACLE")
@@ -1575,9 +2697,22 @@ def main():
             mxsrc = os.path.join(mxroot, "mxfp4")
             oout = os.path.join(tmp, "oracle-mxfp4.gguf")
             res = run(binary, [mxsrc, "--out", oout, "--dtype", "f32"])
-            check(res.returncode == 0, "oracle: the published Quark MXFP4 checkpoint converts (rc 0)",
-                  res.stderr.strip())
-            if res.returncode == 0:
+            # engine#3858 slice 9: amd-quark's published MXFP4 "hadamard" checkpoint carries 140 I8
+            # `input_rotation` matrices -- the rotation its quantiser applied to the activations before
+            # quantising. GGUF has no op to re-apply it, so the only honest outcome for that file is a named
+            # refusal; for a non-rotated export the decode is checked against the fp16 parent as before.
+            rotated = sorted(k for k in safetensors_names(os.path.join(mxsrc, "model.safetensors"))
+                             if k.endswith(".input_rotation"))
+            if rotated:
+                check(res.returncode == 1 and "input_rotation matrices" in (res.stdout + res.stderr),
+                      "oracle: an export with input_rotation matrices is refused by name, never silently decoded",
+                      (res.stdout + res.stderr).strip()[-240:])
+                print(f"     oracle: {len(rotated)} input_rotation tensors -> refused "
+                      f"(correct: GGUF/llama.cpp has no rotation op)")
+            else:
+                check(res.returncode == 0, "oracle: the published Quark MXFP4 checkpoint converts (rc 0)",
+                      res.stderr.strip())
+            if not rotated and res.returncode == 0:
                 _of, ot = read(oout)
                 for gname, hfname in (("blk.0.ffn_down.weight", "model.layers.0.mlp.down_proj.weight"),
                                       ("blk.0.ffn_gate.weight", "model.layers.0.mlp.gate_proj.weight"),
@@ -1598,13 +2733,35 @@ def main():
                     print(f"     mxfp4 {gname:28s} cosine {c:.4f} against the fp16 parent")
                     check(c >= ORACLE_FLOOR, f"oracle: mxfp4 {gname} tracks its fp16 parent", f"cosine {c:.3f}")
 
-        # refusals, by name
+        # engine#3858 slice 8: act-order (GPTQ desc_act). g_idx sends each INPUT to its own group, so the
+        # per-column decode is exact but a 32-wide quantised block cannot hold it.
         act = os.path.join(tmp, "int4-actorder")
         os.makedirs(act)
-        int4_checkpoint(act, group=64, g_idx=lambda i, g: i // g + 1)
+        act_gidx = lambda i, g: ((i // g) + (i // 32) % 2) % 2      # two groups over 128 inputs, not i // g
+        int4_checkpoint(act, group=64, g_idx=act_gidx)
         res = run(binary, [act, "--out", os.path.join(tmp, "act.gguf"), "--quant", "q4_1"])
-        check(res.returncode == 1 and "act-order" in res.stderr,
-              "act-order (a non-identity g_idx) is refused, naming the reason", res.stderr.strip())
+        check(res.returncode == 1 and "act-order" in res.stderr and "llama-quantize" in res.stderr,
+              "act-order with --quant q4_1 is refused, naming the reason and the two-pass route",
+              res.stderr.strip())
+        # the refusal says WHERE the reordering lives -- g_idx picks the group per input, the columns stay in
+        # model order. That is the sentence the old "g_idx is not the identity" refusal carried, and it is the
+        # one a reader needs to trust the exact-decode arm below.
+        check("reorders which group each input reads" in res.stderr,
+              "the refusal says the reordering is in the group each input reads, not the column order",
+              res.stderr.strip())
+
+        actout = os.path.join(tmp, "int4-actorder-f32.gguf")
+        res = run(binary, [act, "--out", actout, "--dtype", "f32"])
+        check(res.returncode == 0, "the same act-order checkpoint decodes with --dtype f32 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _af, at = read(actout)
+            for gname, rows, cols in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                      ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                raw = bytes(memoryview(at[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(rows * cols)]
+                want = int4_reference_gidx("awq", rows, cols, 64, act_gidx)
+                check(got == want, f"act-order: {gname} is exactly (q - g_idx[i]'s z) * s",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
 
         narrow = os.path.join(tmp, "int4-group16")
         os.makedirs(narrow)
@@ -1677,6 +2834,11 @@ def main():
         res = run(binary, [unmapped, "--out", out_unmapped])
         check(res.returncode == 1, "an unmapped tensor is refused, not dropped (rc 1)", str(res.returncode))
         check("model.layers.0.mystery.weight" in res.stderr, "the refusal names the tensor", res.stderr.strip())
+        # engine#3857 slice 12 review: the refusal also names the TABLE and its provenance. A reviewer hit
+        # seven red arms from a build whose generated map lacked a row the pin carries; if the message had
+        # said "N rows from llama.cpp <sha>" the mismatch would have been visible in one line.
+        check(re.search(r"map: \d+ rows from llama\.cpp [0-9a-f]{8}\b", res.stderr),
+              "the refusal names the map's size and the llama.cpp commit it came from", res.stderr.strip())
         check(not os.path.exists(out_unmapped), "a refusal writes no file")
 
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "x.gguf"), "--dtype", "q4_k"])

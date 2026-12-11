@@ -86,6 +86,7 @@
 #include "gguf_meta.h"
 #include "fa_default.h"   // the -fa serve adds when the user gave none (engine#3709)
 #include "q4nx_cache.h"
+#include "repack.h"  // onnx::repack: what serve runs once per GenAI package (engine#3859)
 #include "hrx_archs.h"
 #include "hrx_cwsr.h"
 #include "hrx_runtime.h"
@@ -119,6 +120,8 @@
 #endif
 
 #ifdef ONEBIT_NPU_HOST
+#include "audio_verb.h"    // engine#3864 AUDIO VERB: /v1/audio/transcriptions over a Whisper ONNX pair
+#include "genai_pack.h"  // engine#3859: an ORT GenAI package directory repacks itself on `serve -m`
 #include "oga_pack.h"  // engine#3860: a Ryzen AI OGA pack directory imports itself on `serve -m`
 #endif
 
@@ -219,6 +222,9 @@ namespace fs = std::filesystem;
 
 struct Options {
     std::string model, host = "127.0.0.1", device = "auto", alias;
+    // engine#3864 AUDIO VERB: the directory holding a Whisper ONNX pair + vocabulary. Empty means this serve
+    // has no speech-to-text, and /v1/audio/transcriptions says which flag to pass rather than 404ing.
+    std::string audio_model;
     int port = 8000, ctx_size = 0;
     std::string flash_attn;  // -fa on/off forwarded to the child llama-server
     std::string llama_server, hrx_libhsa;
@@ -2026,6 +2032,29 @@ loom::LoomRoutes load_loom_routes(const Options& o) {
     return t;
 }
 
+// The NPU embedding route is shipped disabled: `--embedding -m <Loom card>` takes loom-serve on
+// xdna only when this is set. Unset keeps the existing embedding route, so a shipped card path is
+// not silently treated as a Loom package.
+bool loom_embed_enabled() {
+    const char* e = std::getenv("ONEBIT_LOOM_EMBED");
+    return e && *e && std::string(e) != "0" && std::string(e) != "false";
+}
+
+// Resolve an `--embedding` model path to a Loom embedding card: a directory means its model.json,
+// and the card must name a model.id, an embedding service and one preset (app/loom_route.h).
+bool loom_embedding_card_path(const std::string& path, std::string& card, std::string& model_id, std::string& preset,
+                              std::string& why) {
+    std::error_code ec;
+    fs::path p = fs::path(path).lexically_normal();
+    if (fs::is_directory(p, ec)) p /= "model.json";
+    if (p.filename() != "model.json" || !fs::is_regular_file(p, ec)) {
+        why = path + " is not a model.json";
+        return false;
+    }
+    card = p.string();
+    return loom::loom_card_embedding(card, model_id, preset, why);
+}
+
 // What a matched entry cannot carry: the llama.cpp route's own options. The ones that change what is served
 // (another drafter, a projector, a role, expert streaming) keep the model on that route; the ones that only
 // tune llama-server are named and left out (the card sets context, rows and drafting itself).
@@ -3627,20 +3656,43 @@ int serve_child(const Options& given) {
         // the candidates are prepared above
     } else if (!o.role.empty()) {
         // The model is an embedding or reranking model (Lemonade loads them as models of their
-        // own): llama-server on the device asked for, in that role. An input is one pass, so
-        // the batch covers the context.
+        // own). The NPU Loom route is opt-in (ONEBIT_LOOM_EMBED=1) and only for --embedding: the
+        // card's own embedding service runs on loom-serve/xdna. Everything else stays llama-server
+        // on the device asked for, in that role; an input is one pass, so the batch covers the context.
         refuse_removed_device(o.device);
-        const std::string dev = o.device == "auto" ? rag_device() : o.device;
-        if (dev != "hrx" && dev != "cpu")
-            throw std::runtime_error("--" + o.role + " runs on llama-server devices (hrx, cpu), not " + dev);
-        if (!o.mtp.empty() || !o.dflash.empty())
-            throw std::runtime_error("--" + o.role + " does not combine with --mtp or --dflash");
-        Launch l = launch_for(o, dev, o.print_backend ? o.port : free_port());
-        const std::string batch = std::to_string(o.ctx_size > 0 ? o.ctx_size : 8192);
-        for (const std::string& a : {std::string("--") + o.role, std::string("-b"), batch, std::string("-ub"), batch})
-            l.argv.push_back(a);
-        l.device = dev + " " + o.role;
-        backends.push_back(std::move(l));
+        std::string card, card_id, card_preset, card_why;
+        const bool is_card = o.role == "embedding" &&
+                             loom_embedding_card_path(o.model, card, card_id, card_preset, card_why);
+        if (is_card && loom_embed_enabled() && o.device != "auto" && o.device != "npu")
+            throw std::runtime_error("a Loom embedding card runs on --device npu (or auto), not " + o.device);
+        const bool card_ok = is_card && loom_embed_enabled() && (o.device == "auto" || o.device == "npu");
+        if (card_ok) {
+            if (o.print_backend) return serve_only("--embedding of a Loom card runs loom-serve behind serve");
+            Launch l;
+            l.device = "npu embedding";
+            l.loom = true;
+            l.port = free_port();
+            l.loom_model = card_id;
+            l.ready_path = "/v1/status";
+            l.argv = {default_loom_serve(o), "--model=" + card, "--device=xdna://0?columns=8",
+                      loom_listen_arg(l.port), "--pool_backing=fixed", "--workers=4"};
+            if (!card_preset.empty()) l.argv.push_back("--preset=" + card_preset);
+            std::fprintf(stderr, "1bit serve: %s on npu (loom-serve card %s, model %s)\n", o.model.c_str(), card.c_str(),
+                         card_id.c_str());
+            backends.push_back(std::move(l));
+        } else {
+            const std::string dev = o.device == "auto" ? rag_device() : o.device;
+            if (dev != "hrx" && dev != "cpu")
+                throw std::runtime_error("--" + o.role + " runs on llama-server devices (hrx, cpu), not " + dev);
+            if (!o.mtp.empty() || !o.dflash.empty())
+                throw std::runtime_error("--" + o.role + " does not combine with --mtp or --dflash");
+            Launch l = launch_for(o, dev, o.print_backend ? o.port : free_port());
+            const std::string batch = std::to_string(o.ctx_size > 0 ? o.ctx_size : 8192);
+            for (const std::string& a : {std::string("--") + o.role, std::string("-b"), batch, std::string("-ub"), batch})
+                l.argv.push_back(a);
+            l.device = dev + " " + o.role;
+            backends.push_back(std::move(l));
+        }
     } else if (auto loom_launch = loom_launch_for(o, o.print_backend ? o.port : free_port())) {
         // the Loom GPU route: this model has an entry in config/loom-routes.json (it passed the gate)
         backends.push_back(std::move(*loom_launch));
@@ -4276,7 +4328,10 @@ int serve_child(const Options& given) {
                 r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
                 return;
             }
-            forward(backends[0].port, nullptr, -1, id, true, "", false, q, r);
+            if (backends[0].loom)
+                forward(backends[0].port, nullptr, -1, id, false, backends[0].loom_model, false, q, r);
+            else
+                forward(backends[0].port, nullptr, -1, id, true, "", false, q, r);
         };
         if (o.role == "embedding")
             for (const char* path : {"/v1/embeddings", "/embeddings"}) srv.Post(path, h);
@@ -4294,6 +4349,105 @@ int serve_child(const Options& given) {
         srv.Post("/v1/rerank", h);
         srv.Post("/rerank", h);
     }
+    // engine#3864 AUDIO VERB (owner said yes 12-10): POST /v1/audio/transcriptions, OpenAI's shape -- a multipart
+    // form with `file`, `model` and `response_format`. The model is opened ONCE, here, because that is the whole
+    // difference between this and `tools/whisper_transcribe`: the harness prices a load (two graph parses plus the
+    // vocabulary) into every run, and a served verb must not. Without --audio-model the route still answers, with
+    // the flag to pass: a 404 would send the caller looking at their URL.
+#ifdef ONEBIT_NPU_HOST
+    {
+        auto transcriber = std::make_shared<onebit::audio::Transcriber>();
+        bool have_audio = false;
+        if (!o.audio_model.empty()) {
+            onebit::audio::AudioModelFiles files;
+            std::string why;
+            if (!onebit::audio::find_audio_model(o.audio_model, &files, &why))
+                throw std::runtime_error("--audio-model: " + why);
+            const auto t0 = std::chrono::steady_clock::now();
+            if (!onebit::audio::Transcriber::open(files, transcriber.get(), &why))
+                throw std::runtime_error("--audio-model " + o.audio_model + ": " + why);
+            const double load_s =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            std::fprintf(stderr, "1bit serve: audio: Whisper from %s (%s), opened in %.3f s\n", o.audio_model.c_str(),
+                         transcriber->describe().c_str(), load_s);
+            have_audio = true;
+        }
+        auto audio = [transcriber, have_audio](const httplib::Request& q, httplib::Response& r) {
+            r.set_header("Access-Control-Allow-Origin", "*");
+            auto fail = [&](int status, const std::string& message) {
+                r.status = status;
+                r.set_content("{\"error\":{\"message\":" + json(message).dump() + "}}", "application/json");
+            };
+            if (!have_audio) {
+                fail(503,
+                     "this 1bit serve has no audio model: start it with --audio-model <dir> holding encoder_model.onnx, "
+                     "decoder_model.onnx and vocab.json (onnx-community/whisper-* publishes both under onnx/)");
+                return;
+            }
+            if (!q.is_multipart_form_data()) {
+                fail(400, "expected a multipart/form-data request with a `file` field holding a 16 kHz WAV");
+                return;
+            }
+            // The two things that can be answered without decoding -- the format and a request with no file -- are
+            // answered first: a `srt` refusal after a full window of encoder and decoder work is the same answer
+            // for a minute of CPU (engine#3864 review).
+            std::string format = q.form.has_field("response_format") ? q.form.get_field("response_format") : std::string();
+            if (format.empty()) format = q.get_param_value("response_format");   // ?response_format=text
+            if (format == "srt" || format == "vtt") {
+                // The decode is greedy with <|notimestamps|>, so there are no segment times to report. Saying that
+                // is the honest answer; inventing one timestamp per window would be a lie a caller could ship.
+                fail(400, "response_format " + format +
+                              " needs timestamps, and this decode runs with <|notimestamps|>: ask for json, text or "
+                              "verbose_json (a timestamped decode is a different prompt, not a formatting choice)");
+                return;
+            }
+            // cpp-httplib (the pin at CMakeLists.txt) parses the body into `Request::form`, so the parts are read
+            // from there; the 0.63+ `has_file`/`get_file_value` spellings on Request do not exist in it.
+            std::string why;
+            const std::string file = q.form.has_file("file") ? q.form.get_file("file").content : std::string();
+            if (file.empty()) {
+                fail(400, "the multipart request has no non-empty `file` field");
+                return;
+            }
+            std::vector<float> pcm;
+            if (!onebit::audio::wav_to_pcm16k(file, &pcm, &why)) {
+                fail(400, why);
+                return;
+            }
+            // OpenAI's `language`: the multilingual prompt carries the code as a token, so passing it through is
+            // the difference between transcribing French and translating it. This is the one refusal in the
+            // handler that is the CALLER's (unknown code, non-`en` on an English-only model), so it is resolved
+            // before the decode and answered 400; everything `run()` can fail on is this build's, and is a 500.
+            const std::string language =
+                q.form.has_field("language") ? q.form.get_field("language") : q.get_param_value("language");
+            std::vector<int64_t> prompt;
+            if (!transcriber->language_prompt(language, &prompt, &why)) {
+                fail(400, why);
+                return;
+            }
+            std::string text;
+            std::vector<int64_t> ids;
+            if (!transcriber->run(pcm, prompt, &text, &ids, &why)) {
+                fail(500, why);   // the encoder/decoder, or an op this build does not have
+                return;
+            }
+            const double duration = double(pcm.size()) / 16000.0;
+            if (format == "text") {
+                r.set_content(text, "text/plain; charset=utf-8");
+            } else if (format == "verbose_json") {
+                r.set_content(json({{"text", text}, {"task", "transcribe"},
+                                    {"language", language.empty() ? "en" : language}, {"duration", duration},
+                                    {"tokens", ids.size()}})
+                                  .dump(),
+                              "application/json");
+            } else {
+                r.set_content(json({{"text", text}}).dump(), "application/json");
+            }
+        };
+        for (const char* path : {"/v1/audio/transcriptions", "/audio/transcriptions"}) srv.Post(path, audio);
+    }
+#endif
+
 
     // --port 0 means "whatever the kernel gives me", and this is the only place that knows which port that was. cpp-httplib's
     // bind_to_port() answers bool; the port comes back from bind_to_any_port(), which is the same bind_internal(host, 0, ...)
@@ -5085,6 +5239,12 @@ void usage(FILE* out) {
                  "                                    router (cheap) or block (that layer's own mixer block; untested on\n"
                  "                                    device). Only with --moe-slots. Default off\n"
                  "                  [--mmproj MMPROJ.gguf]   images in chat messages (hrx, cpu)\n"
+                 "                  [--audio-model DIR]   speech to text: a Whisper ONNX pair + vocabulary in DIR\n"
+                 "                                    (encoder_model.onnx, decoder_model.onnx, vocab.json; the\n"
+                 "                                    published exports keep the two graphs under onnx/), served at\n"
+                 "                                    POST /v1/audio/transcriptions on this process's llama-server\n"
+                 "                                    route, so not with --device npu/--pm/--laya/--embed/--rerank.\n"
+                 "                                    Absent from a -DONEBIT_NPU_HOST=OFF build (docs/serve.md)\n"
 "                  [--lora ADAPTER.gguf]   a llama.cpp LoRA adapter on this GGUF base, e.g. one Unsloth\n"
 "                                    Studio saved (hrx, cpu); repeatable. Its tensors are checked against\n"
 "                                    the base first, so a wrong adapter is refused by name\n"
@@ -5100,6 +5260,8 @@ void usage(FILE* out) {
 
                  "                  [--embed MODEL.gguf] [--rerank MODEL.gguf]   RAG: /v1/embeddings and /v1/rerank\n"
                  "                  [--embedding | --reranking]   serve the model itself as an embedding or reranking model\n"
+                 "                  ONEBIT_LOOM_EMBED=1 with --embedding -m <Loom card directory>: serve the card on xdna\n"
+                 "                                    (disabled by default; docs/loom-route.md)\n"
                  "                  [--npu-opt KEY=VALUE ...]   an option for a private NPU route (docs/npu.md)\n"
                  "                  [--kernels DIR]   with -m <Ryzen AI OGA pack dir>: the full-ELF designs built for the\n"
                  "                  container the pack imports to (same setting as ONEBIT_NPU_KERNELS; docs/npu.md)\n"
@@ -5226,6 +5388,9 @@ int run_models(int argc, char** argv) {
                      "         so `1bit serve --allow-untested` may serve cards under it (stored in ONEBIT_LICENCE_STORE,\n"
                      "         default ~/.config/1bit/accepted-licences.json)\n"
                      "       1bit models licences   the licences accepted here\n"
+                     "       1bit models installed [--json] [--models-dir DIR]\n"
+                     "         what this machine carries, from <models>/models.json (the record 1bit-model-get writes):\n"
+                     "         bucket, `shipped` or `fetched`, where the bytes came from, and the file count/size\n"
                      "       1bit models plan [--select id[,id]] [--allow-untested] [--json] [--models-dir DIR]\n"
                      "                        [--data-mb N] [--used-mb N] [--room-mb]\n"
                      "         what would go on this machine and whether it fits: size, licence and gate per model, the\n"
@@ -5242,6 +5407,82 @@ int run_models(int argc, char** argv) {
         if (json_out) { std::printf("%s\n", j.dump(1).c_str()); return 0; }
         for (const auto& [k, v] : j["accepted"].items())
             std::printf("%s  accepted %s\n", k.c_str(), v.value("at", "?").c_str());
+        return 0;
+    }
+    // engine#4058: `<models>/models.json` is the per-stick record `1bit-model-get` writes: which buckets this machine
+    // carries, and for each whether the image shipped it or a fetch put it there, with the repository/revision the
+    // bytes were verified against. The appliance's `1bit-models-verify` prints its own lines from the same fields; the
+    // engine could not read the record at all, so the console's picker had nothing to join against.
+    if (sub == "installed") {
+        const std::string path = models_dir + "/models.json";
+        std::ifstream f(path);
+        if (!f) {
+            if (json_out) { std::printf("[]\n"); return 0; }
+            std::printf("1bit models installed: no record at %s (nothing has been fetched onto this machine, and the "
+                        "image's own models carry no record)\n", path.c_str());
+            return 0;
+        }
+        json doc;
+        try {
+            doc = json::parse(f);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "1bit models installed: %s is not readable JSON (%s)\n", path.c_str(), e.what());
+            return 1;
+        }
+        const json* models = doc.contains("models") && doc["models"].is_object() ? &doc["models"] : nullptr;
+        if (models == nullptr) {
+            std::fprintf(stderr, "1bit models installed: %s carries no `models` object, so it is not a record this "
+                                 "build can read\n", path.c_str());
+            return 1;
+        }
+        std::vector<std::string> shipped;
+        if (doc.contains("shipped") && doc["shipped"].is_array())
+            for (const auto& s : doc["shipped"])
+                if (s.is_string()) shipped.push_back(s.get<std::string>());
+        json out = json::array();
+        std::vector<std::string> names;
+        for (const auto& kv : models->items()) names.push_back(kv.key());
+        std::sort(names.begin(), names.end());
+        for (const auto& name : names) {
+            const json& files = (*models)[name];
+            // The origin phrase is the one `1bit-models-verify` prints: the repositories and revisions a fetch was told
+            // to use, the release's own revision, or the release alone.
+            std::set<std::string> repos, revs;
+            uint64_t bytes = 0, count = 0;
+            if (files.is_array())
+                for (const auto& f : files) {
+                    if (!f.is_object()) continue;
+                    ++count;
+                    bytes += f.value("size", uint64_t(0));
+                    const std::string repo = f.value("repo", std::string());
+                    const std::string rev = f.value("revision", std::string());
+                    if (!repo.empty() && !rev.empty()) repos.insert(repo + "@" + rev.substr(0, 12));
+                    else if (!rev.empty()) revs.insert(rev.substr(0, 12));
+                }
+            std::string origin;
+            if (!repos.empty()) {
+                origin = "hub ";
+                bool first = true;
+                for (const auto& r : repos) { origin += (first ? "" : ", ") + r; first = false; }
+            } else if (!revs.empty()) {
+                origin = "release@";
+                bool first = true;
+                for (const auto& r : revs) { origin += (first ? "" : ", ") + r; first = false; }
+            } else {
+                origin = "release";
+            }
+            const bool shipped_on_image = std::find(shipped.begin(), shipped.end(), name) != shipped.end();
+            if (json_out) {
+                out.push_back({{"name", name}, {"origin", origin}, {"shipped", shipped_on_image},
+                               {"files", count}, {"bytes", bytes}});
+                continue;
+            }
+            std::printf("%-32s %-10s %-40s %llu file(s), %.2f GB\n", name.c_str(),
+                        shipped_on_image ? "shipped" : "fetched", origin.c_str(),
+                        static_cast<unsigned long long>(count), double(bytes) / 1e9);
+        }
+        if (json_out) std::printf("%s\n", out.dump(1).c_str());
+        else if (names.empty()) std::printf("1bit models installed: %s names no model\n", path.c_str());
         return 0;
     }
     loom::LoomCommunity reg;
@@ -5491,6 +5732,7 @@ int run_serve(int argc, char** argv) {
         else if (a == "--embed") o.embed = next();
         else if (a == "--embedding" || a == "--embeddings") o.role = "embedding";
         else if (a == "--reranking") o.role = "reranking";
+        else if (a == "--audio-model") o.audio_model = next();
         else if (a == "--rerank") o.rerank = next();
         else if (a == "--npu-opt") o.npu_opts.push_back(next());
         else if (a == "--load-queue-ms") o.load_queue_ms = std::stoi(next());
@@ -5589,6 +5831,24 @@ int run_serve(int argc, char** argv) {
     if (!o.loras.empty() && o.device == "npu")
         throw std::runtime_error("--device npu takes no --lora: a llama.cpp LoRA adapter is applied by llama.cpp's own "
                                  "loader (--device hrx or cpu)");
+    // engine#3864 review: --audio-model is registered by serve_child, which serves a GGUF or onebp model on
+    // llama-server. An NPU pack directory, the RAG roles, --pm and --laya each start their own server in this
+    // process and return before that, so the flag would be accepted, open nothing, and leave
+    // /v1/audio/transcriptions a 404 -- the failure the route's own 503 exists to prevent. Refused by name, in the
+    // same place and for the same reason as the two lines above.
+    if (!o.audio_model.empty()) {
+        std::string route;
+        if (o.device == "npu") route = "--device npu";
+        else if (o.pm) route = "--pm";
+        else if (o.laya_auto || !o.laya_model.empty()) route = "--laya";
+        else if (!o.embed.empty()) route = "--embed";
+        else if (!o.rerank.empty()) route = "--rerank";
+        else if (o.device == "hybrid") route = "--device hybrid";
+        if (!route.empty())
+            throw std::runtime_error("--audio-model is served on the llama-server route, and " + route +
+                                     " runs its own server: use one or the other (--audio-model needs --device hrx or "
+                                     "cpu, docs/serve.md)");
+    }
     // A load names its GGUF's chat-template sha256 (and can refuse it): before every route below,
     // including --print-backend, which names what would load (docs/serve.md "Chat template").
     announce_template(o);
@@ -5688,6 +5948,13 @@ int run_serve(int argc, char** argv) {
             "and --dflash a DFlash draft model -- so serve the trunk (deepseek4, GGUF): it runs without drafting "
             "(engine#3850, docs/serve.md)");
     }
+    // The opt-in Loom embedding card is a directory, but it is not an NPU model directory: the
+    // card is served by loom-serve, and serve_child's role branch builds that launch. Dispatch it
+    // before the NPU-directory rules below (and before --print-backend's directory refusal).
+    if (o.role == "embedding" && loom_embed_enabled()) {
+        std::string card, card_id, card_preset, card_why;
+        if (loom_embedding_card_path(o.model, card, card_id, card_preset, card_why)) return serve_child(o);
+    }
     if (o.print_backend) {
         if (fs::is_directory(o.model)) return serve_only("an NPU model directory runs in serve's own process");
         if (o.device == "npu") return serve_only("--device npu runs in serve's own process");
@@ -5708,6 +5975,40 @@ int run_serve(int argc, char** argv) {
 #endif
         return embed_serve::serve_only(o.model, o.host, o.port, dev, o.alias);
     }
+#ifdef ONEBIT_NPU_HOST
+    // engine#3859: an ORT GenAI package (`genai_config.json` + the decoder graph it names) is a GGUF waiting
+    // to be made. `1bit onnx2gguf` is that step by hand; serve runs it once, into the model cache under the
+    // package's content hash, and hands the result to the GGUF route -- which is the only route it belongs
+    // on (hrx or cpu), and where the directory itself could never go. Set before the directory is classified.
+    if (genai::is_package(o.model)) {
+        // #4152 review: the refusal that knows a GGUF is not an NPU route lives inside the llama-server argv
+        // builder (npu_gguf_refusal), which runs AFTER this hook -- so `serve -m <package> --device npu` would
+        // spend minutes repacking, write the entry, sweep the cache (evicting the operator's own packs), and only
+        // then throw a message that says the model "is a GGUF" (true only because the repack just made it one).
+        // Refused here instead, by name, before anything is read or written; the argv builder's check stays as
+        // the backstop for a path that reaches it another way.
+        if (o.device == "npu")
+            throw std::runtime_error("--device npu serves a directory that is an NPU pack or an ONNX vision route; " +
+                                     fs::path(o.model).filename().string() +
+                                     " is an ORT GenAI text-generation package, which this repacks into a GGUF for "
+                                     "the llama.cpp devices -- pass --device hrx or cpu (nothing was repacked)");
+        const std::string package_name = fs::path(o.model).filename().string();
+        const genai::Cached cached = genai::repack_once(o.model, q4nx_cache_root(), [](const std::string& dir,
+                                                                                    const std::string& out) {
+            const onnx::repack::Report r = onnx::repack::repack(dir, out);
+            std::fprintf(stderr, "  %llu tensors, %llu Q4_1 + %llu Q8_0, %.1f MB\n",
+                         static_cast<unsigned long long>(r.tensors),
+                         static_cast<unsigned long long>(r.q4_weights + r.f16_weights),
+                         static_cast<unsigned long long>(r.q8_weights),
+                         static_cast<double>(r.bytes) / (1024.0 * 1024.0));
+        });
+        std::fprintf(stderr, "%s\n",
+                     (cached.repacked ? genai::repacked_line(package_name, cached)
+                                      : genai::reused_line(package_name, cached))
+                         .c_str());
+        o.model = cached.gguf;
+    }
+#endif
     if (fs::is_directory(o.model)) {
         if (!o.mmproj.empty()) throw std::runtime_error("--mmproj works on the llama.cpp devices (hrx, cpu)");
         if (o.device != "auto" && o.device != "npu")

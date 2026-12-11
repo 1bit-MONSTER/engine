@@ -171,6 +171,17 @@ hub("hf/shardone", [stated("w-00001-of-00002.gguf", 7, sha(st1))])
 b4 = served("hf/twobase", "q4/w.gguf", b"Q4-BYTES\n")
 b5 = served("hf/twobase", "q5/w.gguf", b"Q5-BYTES\n")
 hub("hf/twobase", [stated("q4/w.gguf", 9, sha(b4)), stated("q5/w.gguf", 9, sha(b5))])
+# a repository that holds a same-basename pair AND an unrelated shard set: the pair must not block the set (#4058 review)
+c1 = served("hf/mixed", "q4/w.gguf", b"MIX-Q4\n")
+c2 = served("hf/mixed", "q5/w.gguf", b"MIX-Q5\n")
+m1 = served("hf/mixed", "s-00001-of-00002.gguf", b"MIX-S1\n")
+m2 = served("hf/mixed", "s-00002-of-00002.gguf", b"MIX-S2\n")
+hub("hf/mixed", [stated("q4/w.gguf", 7, sha(c1)), stated("q5/w.gguf", 7, sha(c2)),
+                 stated("s-00001-of-00002.gguf", 7, sha(m1)), stated("s-00002-of-00002.gguf", 7, sha(m2))])
+# a transfer big enough to be killed mid-write: 3 MiB, so a server throttled to ~400 kB/s needs several seconds
+# (engine#4058: the .part has to survive a kill and the next run has to resume it)
+slowb = served("hf/slow", "big.gguf", bytes(range(256)) * (3 * 4096))
+hub("hf/slow", [stated("big.gguf", 3145728, sha(slowb))])
 # a listing the Hub would have to page (1000 entries is its ceiling) (engine#4058)
 hub("hf/huge", [stated("f%03d.gguf" % i, 8, "%064x" % i) for i in range(1000)])
 PY
@@ -225,11 +236,15 @@ check "a verified download exits 0" "$rc" 0
 has "it says the files were verified" "$out" "every file verified"
 
 # ── 1b. the per-stick record (engine#3868 item 2): what was installed, and the repository and revision it came from
-[ -f "$md/models.json" ] && ok "a model that installs is written to the per-stick record" ||
-    bad "a model that installs is written to the per-stick record"
-has "the record names the model" "$(cat "$md/models.json")" '"good"'
-has "and the repository its checkpoint came from" "$(cat "$md/models.json")" '"repo": "up/ckpt"'
-has "and the revision" "$(cat "$md/models.json")" '"revision": "rc"'
+[ -f "$md/models.json.added" ] && ok "a model that installs is written to the stick's record of what fetches added" ||
+    bad "a model that installs is written to the stick's record of what fetches added"
+has "the record names the model" "$(cat "$md/models.json.added")" '"good"'
+has "and the repository its checkpoint came from" "$(cat "$md/models.json.added")" '"repo": "up/ckpt"'
+has "and the revision" "$(cat "$md/models.json.added")" '"revision": "rc"'
+has "and the signed catalogue digest its bytes were verified against" "$(cat "$md/models.json.added")" \
+    "\"against\": \"$(cut -c1-64 "$work/models.json.sha256")\""
+[ -e "$md/models.json" ] && bad "and it writes no record the image did not write" ||
+    ok "and it writes no record the image did not write"
 check "the record is the only new thing in the models dir" "$(ls "$md" | grep -vc '^good$')" 1
 
 # the same record as text a shell can join on - what the console's model picker reads, in the words the verifier
@@ -276,9 +291,9 @@ check "a fetch onto a stick that already has a record keeps it" "$(ONEBIT_MODELS
 # ... and a fetch OF a bucket the image shipped takes it off that list: the bytes are the fetch's now, so a record that
 # still said `shipped` would name a repository and an image in the same entry
 run "$work/models.json" "$ship/models" o/lil-npu
-check "a fetch of a bucket the image shipped installs over it" "$rc:$(cut -f1 "$ship/models/models.json" > /dev/null; \
-    python3 -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))["shipped"]))' "$ship/models/models.json")" \
-    "0:['lil']"
+check "a fetch of a bucket the image shipped leaves the image's record alone" \
+    "$rc:$(python3 -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))["shipped"]))' "$ship/models/models.json")" \
+    "0:['lil', 'lil-npu']"
 check "... and the record then says fetched, with the fetch's origin" "$(ONEBIT_MODELS_DIR="$ship/models" \
     python3 "$get" --record 2>&1 | grep -F "lil-npu")" \
     "lil-npu$(printf '\t')hub up/card@r1, up/ckpt@rc, up/vision@rv$(printf '\t')fetched"
@@ -301,8 +316,8 @@ short=0
 for round in 1 2 3 4 5; do
     rmd=$work/md-race-$round
     race "$rmd" o/good o/via-card loom-fun/x x/clash
-    n=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["models"]))' "$rmd/models.json" \
-        2> /dev/null || echo 0)
+    n=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["models"]))' \
+        "$rmd/models.json.added" 2> /dev/null || echo 0)
     [ "$n" = 4 ] || short=$((short + 1))
 done
 check "four installs at once all reach the record, in each of five rounds" "$short" 0
@@ -330,11 +345,11 @@ python3 "$get" o/good > "$work/held-install.log" 2>&1 &
 under=$!
 sleep 1
 check "an install under the held lock is still waiting" "$(kill -0 "$under" 2> /dev/null && echo waiting || echo done)" waiting
-check "and it has written no record yet" "$([ -e "$rmd/models.json" ] && echo written || echo none)" none
+check "and it has written no record yet" "$([ -e "$rmd/models.json.added" ] && echo written || echo none)" none
 wait "$under"
 wait "$holder"
 check "it records once the lock is let go" \
-    "$(python3 -c 'import json, sys; print(sorted(json.load(open(sys.argv[1]))["models"]))' "$rmd/models.json" \
+    "$(python3 -c 'import json, sys; print(sorted(json.load(open(sys.argv[1]))["models"]))' "$rmd/models.json.added" \
         2> /dev/null)" "['good']"
 
 # ── 1d. an install killed while it writes the record: the record is the old one, byte for byte, because the new one is
@@ -343,33 +358,33 @@ check "it records once the lock is let go" \
 # that the dump takes long enough to be interrupted for certain, not by luck.
 rmd=$work/md-kill
 mkdir -p "$rmd"
-python3 - "$rmd/models.json" << 'SEED'
+python3 - "$rmd/models.json.added" << 'SEED'
 import json, sys
 models = {f"seed{i}": [{"name": "w.gguf", "sha256": "0" * 64, "size": 1}] for i in range(20000)}
 with open(sys.argv[1], "w") as fh:
     json.dump({"format": 1, "models": models}, fh, indent=1, sort_keys=True)
     fh.write("\n")
 SEED
-before=$(sha256sum "$rmd/models.json" | cut -d' ' -f1)
+before=$(sha256sum "$rmd/models.json.added" | cut -d' ' -f1)
 ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
 ONEBIT_MODELS_DIR="$rmd" ONEBIT_MODEL_BASE="http://127.0.0.1:$port" \
 ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
 python3 "$get" o/good > "$work/killed.log" 2>&1 &
 kpi=$!
 for _ in $(seq 300000); do                 # kill it in the window where the .part exists: that is inside the write
-    [ -e "$rmd/models.json.part" ] && break
+    [ -e "$rmd/models.json.added.part" ] && break
     kill -0 "$kpi" 2> /dev/null || break
 done
 kill -9 "$kpi" 2> /dev/null
 wait "$kpi" 2> /dev/null
 check "the install was killed with its .part half written" \
-    "$([ -e "$rmd/models.json.part" ] && echo in-the-write || echo not-in-the-write)" in-the-write
+    "$([ -e "$rmd/models.json.added.part" ] && echo in-the-write || echo not-in-the-write)" in-the-write
 check "and the record is byte for byte the one from before" \
-    "$(sha256sum "$rmd/models.json" | cut -d' ' -f1)" "$before"
+    "$(sha256sum "$rmd/models.json.added" | cut -d' ' -f1)" "$before"
 check "and the model it had fetched is on the stick" \
     "$([ -e "$rmd/good/parameter/renamed.gguf" ] && echo here || echo absent)" here
 check "and that model is not in the record, which never claimed it" \
-    "$(python3 -c 'import json, sys; print("good" in json.load(open(sys.argv[1]))["models"])' "$rmd/models.json")" False
+    "$(python3 -c 'import json, sys; print("good" in json.load(open(sys.argv[1]))["models"])' "$rmd/models.json.added")" False
 out=$(ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
     ONEBIT_MODELS_DIR="$rmd" ONEBIT_MODEL_BASE="http://127.0.0.1:$port" \
     ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" python3 "$get" o/good 2>&1)
@@ -377,9 +392,9 @@ rc=$?
 check "the next install of it succeeds" "$rc" 0
 check "and it records what the killed one could not" \
     "$(python3 -c 'import json, sys; m = json.load(open(sys.argv[1]))["models"]; print("good" in m, len(m))' \
-        "$rmd/models.json")" "True 20001"
+        "$rmd/models.json.added")" "True 20001"
 check "and leaves no half-written record behind" \
-    "$([ -e "$rmd/models.json.part" ] && echo left-over || echo gone)" gone
+    "$([ -e "$rmd/models.json.added.part" ] && echo left-over || echo gone)" gone
 
 # ── 2. a corrupted download is refused, named, and leaves nothing behind
 md=$work/md-bad
@@ -516,31 +531,128 @@ check "no file was fetched for any unverified manifest" "$after" "$before"
 # so the fixture server's request count does not move and nothing on the stick is repaired.
 mdv=$work/md-verify
 cp -a "$work/md-good" "$mdv"
+cp "$work/md-good/models.json.added" "$work/added-pristine.json"
 requests=$(grep -c 'GET ' "$work/server.log" 2> /dev/null || true)
+# engine#3868 signing (owner decision 2026-12-10): the record says what the IMAGE shipped, so only a record the release
+# key signed may say `shipped`. A stick whose record carries no signature - a dev build, a woof build - has its bytes
+# checked against the signed manifest all the same, and reads `unverifiable` rather than either `verified` or a failure.
 runv "$work/models.json" "$mdv"
-check "a complete model verifies" "$rc" 0
-has "it is called verified" "$out" "verified"
-has "with the files it matched" "$out" "good: 5 of 5 file(s) match"
-has "and the summary counts only what is here" "$out" \
-    "1 model(s) on this stick: 0 verified, 1 verified after the cut, 0 changed, 0 missing, 0 unverified"
+check "a stick whose record is not signed does not fail the verify" "$rc" 0
+has "and its bytes are still the manifest's" "$out" "good: 5 of 5 file(s) match"
+has "and it reads unverifiable, not verified" "$out" \
+    "unverifiable          good: 5 of 5 file(s) match"
+has "and says why the record cannot be checked" "$out" "there is no models.json"
+has "and the summary counts it apart" "$out" \
+    "1 model(s) on this stick: 0 verified, 0 verified after the cut, 0 changed, 0 missing, 0 unverified, 1 unverifiable"
 check "verify fetched nothing" "$(grep -c 'GET ' "$work/server.log" 2> /dev/null || true)" "$requests"
 has "it says where the record says the model came from" "$out" "recorded: hub up/card@r1, up/ckpt@rc, up/vision@rv"
-out_recorded=$(printf '%s\n' "$out" | sed -n 's/.*recorded: //p' | head -1)
+out_recorded=$(printf '%s\n' "$out" | sed -n 's/.*recorded: \(hub [^;]*\).*/\1/p' | head -1)
 check "the phrase the verifier prints is the whole of the line's tail" "$out_recorded" \
     "hub up/card@r1, up/ckpt@rc, up/vision@rv"
 check "and the fetch tool reads that same phrase back out of the record" "$(printf '%s' "$rec" | cut -f2)" \
     "$out_recorded"
-has "and says the record is not signed" "$out" "it is not signed, so it tells a model the image shipped from one"
-# a record nobody can read is not obeyed and not fatal: the states above stand on the signed manifest alone
+has "and the record file carries the catalogue digest its bytes were verified against" \
+    "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["against"])' "$mdv/models.json.added")" \
+    "$(cut -c1-64 "$work/models.json.sha256")"
+
+# the same stick, signed the way mkimage.sh signs it at the cut: now the record can be read, and what it says about a
+# model a fetch added is `added after the cut` - the fetch's own word, which is exactly what an unsigned delta is worth
+signrec() {   # signrec <models dir>: models.json.sha256 + its signature, as `mkimage.sh` writes them
+    ( cd "$1" && sha256sum models.json > models.json.sha256 ) || return 1
+    python3 -I "$py" sign "$1/models.json.sha256" --key "$work/seed" --key-id test-v1 --domain stick-record \
+        --out "$1/models.json.sha256.sig" > /dev/null 2>&1
+}
+# base_from_added <models dir> <shipped JSON list>: the image's own record, built from the fetch's entry so the two
+# files name the same files; a model it lists as shipped stops being an entry a fetch added
+base_from_added() {
+    python3 - "$1" "$2" "$3" << 'PY2'
+import json, sys
+d, shipped, pristine = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
+added = json.load(open(d + "/models.json.added"))
+models = added["models"] or json.load(open(pristine))["models"]
+doc = {"format": 1, "models": models, "shipped": shipped}
+json.dump(doc, open(d + "/models.json", "w"), indent=1, sort_keys=True)
+added["models"] = {k: v for k, v in added["models"].items() if k not in shipped}
+json.dump(added, open(d + "/models.json.added", "w"), indent=1, sort_keys=True)
+PY2
+}
+base_from_added "$mdv" '["good"]' "$work/added-pristine.json"
+signrec "$mdv"
+runv "$work/models.json" "$mdv"
+check "a signed record verifies the same bytes" "$rc" 0
+has "and the model the image shipped reads plain verified" "$out" "verified              good: 5 of 5 file(s) match"
+has "and the NOTE names the signature that says so" "$out" "carries the release key's signature"
+has "and the summary counts it as shipped" "$out" \
+    "1 model(s) on this stick: 1 verified, 0 verified after the cut, 0 changed, 0 missing, 0 unverified, 0 unverifiable"
+has "and still says where the appended entry says its bytes came from" "$out" \
+    "recorded: hub up/card@r1, up/ckpt@rc, up/vision@rv"
+check "the model is not called added after the cut" "$(printf '%s\n' "$out" | grep -c 'after the cut good:')" 0
+
+# the image shipped NOTHING (or shipped something else) and this model is here anyway: signed record, so the answer is
+# `verified after the cut` rather than a guess
+base_from_added "$mdv" '[]' "$work/added-pristine.json"
+signrec "$mdv"
+runv "$work/models.json" "$mdv"
+check "a model the signed record does not list as shipped still exits 0" "$rc" 0
+has "and it is called verified after the cut" "$out" "verified after the cut good: 5 of 5 file(s) match"
+has "and the summary counts it apart from the ones that shipped" "$out" \
+    "1 model(s) on this stick: 0 verified, 1 verified after the cut, 0 changed"
+
+# a signed record whose `shipped` list is absent cannot say which models the image carried, so it does not guess
+python3 - "$mdv/models.json" << 'OLD'
+import json, sys
+p = sys.argv[1]
+with open(p) as fh:
+    doc = json.load(fh)
+doc.pop("shipped", None)
+with open(p, "w") as fh:
+    json.dump(doc, fh)
+OLD
+signrec "$mdv"
+runv "$work/models.json" "$mdv"
+check "a signed record with no shipped list leaves the state alone" "$rc" 0
+check "a record that cannot say does not guess" "$(printf '%s\n' "$out" | grep -c 'after the cut good:')" 0
+has "and the model reads verified on the signed manifest alone" "$out" "verified              good: 5 of 5 file(s) match"
+
+# a record EDITED after the cut: its digest is no longer the line the release key signed, so the shipped list it now
+# carries is worth nothing - every model drops to unverifiable, and the tool says why instead of failing the stick
+base_from_added "$mdv" '["good"]' "$work/added-pristine.json"
+signrec "$mdv"
+python3 - "$mdv/models.json" << 'TAMPER'
+import json, sys
+p = sys.argv[1]
+with open(p) as fh:
+    doc = json.load(fh)
+doc["shipped"] = []
+with open(p, "w") as fh:
+    json.dump(doc, fh)
+TAMPER
+runv "$work/models.json" "$mdv"
+check "a record rewritten after the cut does not fail the verify" "$rc" 0
+has "and every model reads unverifiable" "$out" "unverifiable          good: 5 of 5 file(s) match"
+has "and it names the rewrite as the reason" "$out" "the record was rewritten after the cut"
+# a signature that is not this release key's is the same answer: broken, not trusted
+base_from_added "$mdv" '["good"]' "$work/added-pristine.json"
+signrec "$mdv"
+printf 'nonsense\n' > "$mdv/models.json.sha256.sig"
+runv "$work/models.json" "$mdv"
+check "a record signature that does not verify does not fail the verify" "$rc" 0
+has "and it reads unverifiable" "$out" "unverifiable          good: 5 of 5 file(s) match"
+
+# a record that is not JSON at all is not obeyed and not fatal: the states stand on the signed manifest alone
+base_from_added "$mdv" '["good"]' "$work/added-pristine.json"
 printf 'not json at all\n' > "$mdv/models.json"
+rm -f "$mdv/models.json.sha256" "$mdv/models.json.sha256.sig"
 runv "$work/models.json" "$mdv"
 check "an unreadable record does not fail the verify" "$rc" 0
 has "and the signed manifest still decides" "$out" "good: 5 of 5 file(s) match"
-has "and it says there is no record rather than guessing" "$out" "no per-stick record is here"
-cp -a "$work/md-good/models.json" "$mdv/models.json"      # arm 2 moved $md on: take the record from the install arm
+has "and it says the record cannot be vouched for rather than guessing" "$out" \
+    "is not a record this release can vouch for"
+
 # a record entry with neither a repository nor a revision is the release's own, not an unknown: the release catalogue put
 # the file there and there was nothing to fetch, so `recorded: release` is the answer, not "no origin recorded"
-python3 - "$mdv/models.json" << 'STRIP'
+cp "$work/added-pristine.json" "$mdv/models.json.added"
+python3 - "$mdv/models.json.added" << 'STRIP'
 import json, sys
 p = sys.argv[1]
 with open(p) as fh:
@@ -552,59 +664,18 @@ for files in doc["models"].values():
 with open(p, "w") as fh:
     json.dump(doc, fh)
 STRIP
+base_from_added "$mdv" '["good"]' "$work/added-pristine.json"
+signrec "$mdv"
 runv "$work/models.json" "$mdv"
 check "a record with no repository or revision still verifies" "$rc" 0
 has "and it says the release put these bytes here" "$out" "recorded: release"
 case $out in *"no origin recorded"*) bad "it never calls the origin unknown" ;;
     *) ok "it never calls the origin unknown" ;; esac
-cp -a "$work/md-good/models.json" "$mdv/models.json"
-# the record's own `shipped` list is the difference between "the image carried it" and "a fetch put it here after the
-# cut". Both are the release's bytes, so only the wording moves and the exit code does not: an appliance that fetched a
-# model the release names is not a broken appliance (engine#3868 step 3, the plan's own four states).
-python3 - "$mdv/models.json" << 'SHIP'
-import json, sys
-p = sys.argv[1]
-with open(p) as fh:
-    doc = json.load(fh)
-doc["shipped"] = []                       # the image carried nothing; this model arrived by fetch
-with open(p, "w") as fh:
-    json.dump(doc, fh)
-SHIP
-runv "$work/models.json" "$mdv"
-check "a model the record says was fetched after the cut still exits 0" "$rc" 0
-has "and it is called verified after the cut" "$out" "verified after the cut good: 5 of 5 file(s) match"
-has "and still says where its bytes came from" "$out" "recorded: hub up/card@r1, up/ckpt@rc, up/vision@rv"
-has "and the summary counts it apart from the ones that shipped" "$out" \
-    "1 model(s) on this stick: 0 verified, 1 verified after the cut, 0 changed"
-python3 - "$mdv/models.json" << 'SHIP'
-import json, sys
-p = sys.argv[1]
-with open(p) as fh:
-    doc = json.load(fh)
-doc["shipped"] = ["good"]                 # the image carried it: the same bytes, a different fact
-with open(p, "w") as fh:
-    json.dump(doc, fh)
-SHIP
-runv "$work/models.json" "$mdv"
-check "a model the record says the image shipped exits 0" "$rc" 0
-has "and it reads plain verified, not after the cut" "$out" "verified              good: 5 of 5 file(s) match"
-check "a shipped model is not called fetched" \
-    "$(printf '%s\n' "$out" | grep -c 'after the cut good:')" 0      # the row, not the summary's own label
-python3 - "$work/md-good/models.json" "$mdv/models.json" << 'OLD'
-import json, sys
-with open(sys.argv[1]) as fh:
-    doc = json.load(fh)
-doc.pop("shipped", None)                  # a record written before the image's build wrote the list
-with open(sys.argv[2], "w") as fh:
-    json.dump(doc, fh)
-OLD
-runv "$work/models.json" "$mdv"
-check "a record with no shipped list leaves the state alone" "$rc" 0
-check "a record that cannot say does not guess" \
-    "$(printf '%s\n' "$out" | grep -c 'after the cut good:')" 0
-# a record entry that is not a file object at all is not an origin and not a crash: the record is unsigned and
+
+# a record entry that is not a file object at all is not an origin and not a crash: the record is that
 # hand-editable, and this tool is the one that reports trust, so it drops the entry and says what it can (review of #4070)
-python3 - "$mdv/models.json" << 'JUNK'
+cp "$work/added-pristine.json" "$mdv/models.json.added"
+python3 - "$mdv/models.json.added" << 'JUNK'
 import json, sys
 p = sys.argv[1]
 with open(p) as fh:
@@ -613,11 +684,13 @@ doc["models"]["good"] = ["junk"]
 with open(p, "w") as fh:
     json.dump(doc, fh)
 JUNK
+base_from_added "$mdv" '["good"]' "$work/added-pristine.json"
+signrec "$mdv"
 runv "$work/models.json" "$mdv"
 check "a hand-edited record entry does not fail the verify" "$rc" 0
 has "and the manifest still decides" "$out" "good: 5 of 5 file(s) match"
 has "and the entry that is not a file reads as the release's own" "$out" "recorded: release"
-cp -a "$work/md-good/models.json" "$mdv/models.json"
+
 # the bytes are not the release's: `changed`, the file named, exit 1
 # same length as the pinned file, so the digest is what decides and not the size
 printf 'WEIGHTS-9999999999\n' > "$mdv/good/parameter/renamed.gguf"
@@ -656,7 +729,8 @@ runv "$work/models.json" "$mde"
 check "a stray file in a verified bucket exits 1" "$rc" 1
 has "it is called stray" "$out" "stray                 good: 5 of 5 file(s) match"
 has "and the file is named" "$out" "1 file(s) the manifest does not name here: parameter/renamed-00002-of-00003.gguf"
-has "and counted as its own state" "$out" "0 changed, 0 missing, 0 unverified, 1 with files the manifest does not name"
+has "and counted as its own state" "$out" \
+    "0 changed, 0 missing, 0 unverified, 0 unverifiable, 1 with files the manifest does not name"
 # a pinned file the manifest states no digest for cannot be called the release's bytes, and is not `changed` either
 mdu=$work/md-undig
 cp -a "$work/md-good" "$mdu"
@@ -757,19 +831,67 @@ has "it says a fragment is not loadable" "$out" "a shard on its own is not somet
 has "and names the absent shard" "$out" "w-00002-of-00002.gguf"
 check "and installs nothing" "$(ls "$work/md-shardone" 2> /dev/null | wc -l | tr -d ' ')" 0
 
-# ── 24. two GGUFs with one basename: refused by name with or without --file, and nothing installed (engine#4058)
+# ── 24. two GGUFs with one basename: refused when the run would install both, installed when --file names the one
+# wanted -- a bucket names a file, so the rule is about the files being installed, not about the repository
+# (engine#4058 review; measured on ggml-org/models-moved, where checking the whole listing first made every --file in
+# the repository uninstallable)
 run "$work/models.json" "$work/md-twobase" hf/twobase
-check "two GGUFs with one basename exit 4" "$rc" 4
+check "two GGUFs with one basename and no --file exit 4" "$rc" 4
 has "it says one name cannot be both" "$out" "one name cannot be both"
 check "and installs nothing" "$(ls "$work/md-twobase" 2> /dev/null | wc -l | tr -d ' ')" 0
 run "$work/models.json" "$work/md-twobase2" hf/twobase --file q4/w.gguf
-check "and the same holds when --file picks one of them" "$rc" 4
+check "--file naming one of them installs it" "$rc" 0
+check "and only that file" "$(ls "$work/md-twobase2/twobase" | tr '\n' ' ')" "w.gguf "
+check "with the bytes the user asked for" "$(cat "$work/md-twobase2/twobase/w.gguf")" "Q4-BYTES"
+# the real-Hub shape: a repository that holds two same-named GGUFs *and* an unrelated shard set. --file on the set
+# installs it; the collision is not this run's problem.
+run "$work/models.json" "$work/md-mixed" hf/mixed --file s-00001-of-00002.gguf
+check "a collision elsewhere does not block --file on an unrelated set" "$rc" 0
+check "and the whole set is installed" "$(ls "$work/md-mixed/mixed" | tr '\n' ' ')" "s-00001-of-00002.gguf s-00002-of-00002.gguf "
 
 # ── 25. a tree listing the Hub would page: refused by name, not read as a repository with no GGUF (engine#4058)
 run "$work/models.json" "$work/md-huge" hf/huge
 check "a full tree page exits 5" "$rc" 5
 has "it says the listing came back a full page" "$out" "came back a full page"
 check "and installs nothing" "$(ls "$work/md-huge" 2> /dev/null | wc -l | tr -d ' ')" 0
+
+# ── 26. a transfer killed mid-write: the .part survives, nothing is renamed into place, and the next run RESUMES it
+# against a server that answers Range with 206, which python3 -m http.server cannot do (engine#4058)
+port2=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+python3 "$here/range_server.py" --dir "$serve" --port "$port2" --bps 400000 > "$work/range.log" 2>&1 &
+rngsrv=$!
+i=0
+while [ $i -lt 100 ]; do grep -q "^READY" "$work/range.log" 2> /dev/null && break; i=$((i + 1)); sleep 0.1; done
+md=$work/md-slow
+setsid env ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
+    ONEBIT_MODELS_DIR="$md" ONEBIT_LICENCE_STORE="$work/licences.json" \
+    ONEBIT_MODEL_BASE="http://127.0.0.1:$port2" ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+    python3 "$get" hf/slow --file big.gguf > "$work/slow1.out" 2>&1 &
+toolpid=$!
+i=0
+partfile=$md/slow/big.gguf.part
+while [ $i -lt 300 ]; do
+    sz=$(stat -c %s "$partfile" 2> /dev/null || echo 0)
+    [ "$sz" -gt 100000 ] && break
+    i=$((i + 1)); sleep 0.1
+done
+kill -9 -"$toolpid" 2> /dev/null           # the whole group: the tool AND the curl it waits on
+wait "$toolpid" 2> /dev/null
+[ -e "$md/slow/big.gguf" ] && bad "a killed transfer leaves no final file" || ok "a killed transfer leaves no final file"
+part=$(stat -c %s "$partfile" 2> /dev/null || echo 0)
+if [ "$part" -gt 0 ] && [ "$part" -lt 3145728 ]; then ok "the .part survives the kill ($part of 3145728 bytes)"
+else bad "no partial .part after the kill (got $part)"; fi
+out=$(ONEBIT_MODELS_JSON="$work/models.json" ONEBIT_MODELS_SIG="$work/models.json.sha256.sig" \
+    ONEBIT_MODELS_DIR="$md" ONEBIT_LICENCE_STORE="$work/licences.json" \
+    ONEBIT_MODEL_BASE="http://127.0.0.1:$port2" ONEBIT_MODELS_VERIFIER="$py" ONEBIT_MODELS_PUB="$work/pub.hex" \
+    python3 "$get" hf/slow --file big.gguf 2>&1)
+rc=$?
+check "the run after the kill exits 0" "$rc" 0
+[ -e "$partfile" ] && bad "and removes the .part once verified" || ok "and removes the .part once verified"
+check "with the file's own bytes" "$(sha256sum "$md/slow/big.gguf" 2> /dev/null | cut -c1-64)" "$(sha256sum "$serve/hf/slow/resolve/$(printf 'f%.0s' $(seq 40))/big.gguf" | cut -c1-64)"
+has "the resumed request asked for a range, not the whole file again" "$(cat "$work/range.log")" "range=bytes="
+has "and the server answered it 206" "$(cat "$work/range.log")" "-> 206"
+kill "$rngsrv" 2> /dev/null
 
 echo
 # ── 22. a licence the registry does not put in PERMISSIVE (engine#3868 acceptance 5): the fetch is refused before any

@@ -139,27 +139,39 @@ fetch asks before it needs to; a third mark would be a second source for a fact 
 
 ## What this does not cover yet
 
-- **The per-stick record is unsigned provenance** (the rest of step 3): `1bit-model-get` now writes
-  `<models>/models.json` — for every model it installs, the files it landed with their sha256, size, repository and
-  revision — and `1bit-models-verify` adds `; recorded: hub <repo>@<rev>` to a `verified` or a `not from the release`
+- **The per-stick record is two files, and only one of them is signed** (step 3, owner decision 2026-12-10):
+  `mkimage.sh` writes `<models>/models.json` — every model the image *staged*, with paths and sizes and a `shipped`
+  list — and signs the digest of that file (`models.json.sha256` + `.sig`, `--domain stick-record`, the release key);
+  a fetch appends to `<models>/models.json.added` instead, which states for each model it put here the catalogued
+  digest it verified the bytes against (`against`) and never touches the signed file. Two files because the machine
+  that extends the record holds no release key: what it can honestly say is "I added these and here is the digest I
+  checked them against", and what only the cut can say is "the image carried these". Read together, a model named in
+  `models.json.added` is `verified after the cut`, a model the signed record lists as shipped is `verified`, and `1bit-models-verify` adds `; recorded: hub <repo>@<rev>` to a `verified` or a `not from the release`
   line when it finds one. `verified after the cut` is that distinction made a state: the same bytes the manifest pins,
   but the record says a fetch put them here rather than the image, so an inventory counts them apart and neither is an
   error. A record with no `shipped` list (an older stick) cannot say which, and leaves the model at plain `verified`.
   A recorded file with neither a repository nor a revision is `; recorded: release`: not a missing origin but the
   release's own catalogue, which put the file there without anything to fetch; an origin the record cannot state is
-  never printed as unknown, because nobody reading it can act on "unknown". It cannot be signed: an appliance holds no
-  release seed, so the machine that extends the record cannot vouch for it, and this is the question in "Open
-  questions" below. It therefore moves the wording and never the verdict — `verified after the cut` exits 0 exactly as
-  `verified` does, no state becomes a failure on a record's word, trust still comes from the signed manifest alone, and
-  an unreadable record is ignored, not obeyed. It is one file that every
-  install on the stick shares, so `1bit-model-get` holds `<models>`'s own lock across the read-modify-write and puts the
-  new copy in place with a rename: two installs at once cannot drop each other's entry, and a power cut cannot leave
-  half a record. `mkimage.sh` writes the other half: `1bit-model-get --record-staged`, run after the model copy and
-  before `mkfs.ext4`, records what the image actually staged (`<models>/<file>.gguf`, `<models>/<dir>/model.q4nx`) with
-  paths and sizes but no digests — the release manifest already states those, and this entry says what is *on* the
-  stick, not what to trust — and lists those buckets under `shipped`. That list is a claim about bytes, so a fetch of
-  the same bucket takes its name off it: the bytes are the fetch's now, and a record that kept both would name an image
-  and a repository in the same breath. The console's model picker reads all of it:
+  never printed as unknown, because nobody reading it can act on "unknown".
+  **The signature is checked by `1bit-models-verify`** against the release public key already on the stick
+  (`/etc/1bit/release-pub`): `models.json.sha256` must be the digest of the `models.json` present, and the `.sig` must
+  verify over that line with `--domain stick-record` — so a record edited after the cut, another key, and a signature
+  made for the catalogue or the release set all fail. A signature that does not check is **not a failure of the
+  stick**: every model drops to `unverifiable`, the line says why, and the exit code stays 0, because a record cannot
+  turn the release's bytes into a problem. A stick with no signature at all reads the same way — `unverifiable` — which
+  is what a dev build without `RELEASE_KEY` produces, and what every image cut before this existed reads as. The
+  wording moves; the verdict never does: `verified after the cut` exits 0 exactly as `verified` does, no state becomes
+  a failure on a record's word, and trust still comes from the signed manifest alone. An unreadable record is ignored,
+  not obeyed. Every install on the stick shares the appended file, so `1bit-model-get` holds `<models>`'s own lock
+  across the read-modify-write and puts the new copy in place with a rename: two installs at once cannot drop each
+  other's entry, and a power cut cannot leave half a record — the signed file it never writes at all.
+  `1bit-model-get --record-staged`, run by the build after the model copy and before `mkfs.ext4`, records what the
+  image actually staged (`<models>/<file>.gguf`, `<models>/<dir>/model.q4nx`) with paths and sizes but no digests —
+  the release manifest already states those, and this entry says what is *on* the stick, not what to trust — and lists
+  those buckets under `shipped`. That list is a claim about bytes, and the signature is what makes it one a verifier
+  can act on: a fetch of the same bucket leaves the signed list alone and wins at read time instead, because the bytes
+  on disk are the fetch's now, and overwriting a signed claim to say so would mean an appliance re-signing with a key
+  it does not have. The console's model picker reads all of it:
   `1bit-model-get --record` prints one `<bucket> TAB <origin> TAB <shipped|fetched>` line per model — text, because the
   menu is POSIX shell with no JSON parser — and a row takes its state from that third column when the record names the
   model, and says `(unrecorded)` for one the record does not name but the disk holds: a model the image carried and one
@@ -202,7 +214,16 @@ fetch asks before it needs to; a third mark would be a second source for a fact 
 *nothing fetched* (the fixture server's request count does not move); `--allow-unsigned` installs and prints its note;
 a manifest edited after signing exits 4 with both digests printed, and the flag does not help; another key, and a
 `stick-set` signature over the same digest, both exit 4; a signed document naming the manifest twice exits 4 as
-ambiguous; a missing release key and a verifier that cannot be imported both exit 4 naming what they looked for. A
+ambiguous; a missing release key and a verifier that cannot be imported both exit 4 naming what they looked for. The
+per-stick record, both halves: a fetch writes `models.json.added` with the catalogued digest it verified against and
+does not write `models.json` at all (even when it installs over a bucket the image shipped); the record's states are
+then measured as a table — unsigned and signed, listed as shipped or not, a rewritten record, a foreign signature, a
+signed record with no `shipped` list (which does not guess), an unreadable record (which is not obeyed and not fatal),
+a stripped origin (`recorded: release`) and a hand-edited entry — every one of which reads `unverifiable` rather than
+`verified` or a failure when the record cannot be vouched for; and `mkimage_record_test` measures the build's half by
+reading `mkimage.sh`: the record step once, inside the models branch, after the copy and before `mkfs.ext4`, its
+refusal, the digest written beside it, the `--domain stick-record` signature from the release key, and a build with no
+key saying `unverifiable`. A
 repository the user names: one GGUF with a stated digest installs and says the digest is the Hub's and not the
 release's; two GGUFs without `--file` exit 4 listing them, and `--file` installs only the one named; a `.gguf` with no
 stated digest exits 5 with nothing created; bytes that are not the stated digest exit 3 with no file left behind; a
@@ -238,9 +259,10 @@ refusal on a booted image.
 
 ## Open questions for the owner
 
-1. The per-stick record is written and read as unsigned provenance — is that enough, or should it be signed at
-   `mkimage.sh` time (where the key is) and re-signed only at the next stick build? Signing it at stick time covers
-   what shipped, not what was fetched since, and the appliance cannot sign at all.
+1. ~~The per-stick record is written and read as unsigned provenance~~ — **decided 2026-12-10**: signed at
+   `mkimage.sh` time, where the key is; a fetch appends to a second file rather than editing the signed one, so what
+   shipped stays provable and what was added later is stated by the machine that added it, with the catalogued digest
+   it checked. A stick with no key reads `unverifiable`.
 2. `--allow-unsigned` on `1bit-model-get`: keep it, or refuse even a missing signature and require a rebuild? It exists
    for hand-built images and fixtures; on a released image the trio is always there.
 3. Should the digest line live at `/usr/share/1bit/models.json.sha256` (beside the manifest, as now) or reuse the release

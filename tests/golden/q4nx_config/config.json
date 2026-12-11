@@ -1,0 +1,28 @@
+{
+  "architectures": [
+    "Qwen3ForCausalLM"
+  ],
+  "model_type": "qwen3",
+  "hidden_size": 16,
+  "intermediate_size": 32,
+  "num_hidden_layers": 2,
+  "num_attention_heads": 4,
+  "num_key_value_heads": 2,
+  "head_dim": 4,
+  "max_position_embeddings": 64,
+  "rms_norm_eps": 1e-06,
+  "rope_theta": 1000000.0,
+  "vocab_size": 8,
+  "bos_token_id": 1,
+  "eos_token_id": 2,
+  "tie_word_embeddings": true,
+  "torch_dtype": "bfloat16",
+  "hidden_act": "silu",
+  "q4nx_source": {
+    "converter": "tools/gguf_to_q4nx.py",
+    "gguf": "tiny-qwen3.gguf"
+  },
+  "add_bos_token": true,
+  "add_eos_token": false,
+  "q4nx_weight_layout": "rm"
+}

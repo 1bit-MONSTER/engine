@@ -325,10 +325,19 @@ void walk_graph(const uint8_t* p, size_t n, OnnxModel& m, const std::string& bra
             }
             // engine#3862: the 1.5-era spelling (`amd/*-awq-g128-int4-asym-bf16-onnx-ryzen-strix`, 14 of the 17 packs).
             // The weight, scales and zero-point inputs are EMPTY strings and the bytes are the node's SIXTH input: one
-            // flat uint8 initializer per projection, 68 B per 128-column block per row (64 B of g128 int4 + a bf16
-            // scale + a bf16 zero) -- exactly the stride `external_row_stride` measures. The empty weight made the
-            // guard below drop the node, which is why `info` printed 117 placed tensors and `import` wrote only the
-            // embedding for every one of them. Nothing is guessed: the blob is named by the graph itself.
+            // flat uint8 initializer per projection. The empty weight made the guard below drop the node, which is why
+            // `info` printed 117 placed tensors and `import` wrote only the embedding for every one of them. Nothing is
+            // guessed: the blob is named by the graph itself.
+            //
+            // engine#3862 review: the blob is a sequence of 2,176-byte SUBVOLUMES -- the phi-4 layout `kSubvBytes`
+            // documents further down (2,048 B of g128 int4 quants, 16 B of zero points at +2,048, 32 bf16 scales at
+            // +2,112) -- NOT "68 B per row per 128-column block". The two describe the same BYTES but not the same
+            // fields: a row of 1,156 B is 17 x 68 and also 2 x 17 x 2,176 / 64, so a length check cannot tell them
+            // apart, while a decoder that believes the per-row story reads codes where the scales are. Measured on
+            // `amd/Llama-3.2-1B-Instruct-...-ryzen-strix` (qkv blob, 3,551,232 B): the 32 bf16 scales at +2,112 of
+            // every subvolume sampled (224 of them) are plausible float scales (0.0288, 0.0552, 0.0762, ...) and the
+            // per-row 68-byte reading gives denormals; the same arithmetic in the other direction -- int4 codes read
+            // as f32/bf16 at +64 of a 68-byte block -- gives 1e38 magnitudes in 95 % of blocks.
             if (mm.weight.empty() && ins.size() >= 6 && !ins[5].empty()) {
                 if (const auto it6 = m.index.find(ins[5]); it6 != m.index.end()) {
                     mm.weight = ins[5];
@@ -3972,10 +3981,17 @@ std::vector<std::string> Plan::refused() const {
     // seen, rather than something being rejected -- so both `info` and `import` reported success: 195 tensors and 0
     // refusals, a container carrying one tensor, exit 0 (measured on the 1.5-era `*-onnx-ryzen-strix` layout, 631
     // `MatMulNBits` strings in a graph whose weights live in `model.data`). The graph is what separates that from a
-    // genuine embedding-only component pack, which declares no layers at all. `graph_external > 0` is what says a graph
-    // is a `com.amd:SSMLP` node: a raw-.fconst pack (the block-32 fixtures) has no graph at all, and a graph that fuses
-    // its MLP into SSMLP is the one genre whose projections this reader cannot reach.
-    if (dims.layers > 0 && graph_matmuls == 0 && graph_real_weights == 0 && graph_ssmlp > 0) {
+    // genuine embedding-only component pack, which declares no layers at all: an `SSMLP` node fuses the MLP of a graph
+    // whose projections this reader cannot reach.
+    //
+    // engine#4176: the first version of this guard forgot the OTHER route to a layer weight. A shipping 1.9 pack has a
+    // graph (with SSMLP in it) AND a Token `.fconst` that carries the weights, so "nothing in the graph" was true of it
+    // and the guard refused a genre that imports fine: `SmolLM2-135M-Instruct_rai_1.9.0_npu` imported 273 tensors before
+    // #4132 and exited 3 after, `Llama-3.2-1B_rai_1.9.0_npu` likewise. The refusal is about a pack with no reachable
+    // layer weight BY ANY ROUTE, so it now asks what `graph_weights` below already asks -- does the pack ship a Token
+    // `.fconst`? A pack without one (the 1.5-era VitisAI genre) is still refused, unchanged.
+    if (dims.layers > 0 && graph_matmuls == 0 && graph_real_weights == 0 && graph_ssmlp > 0 &&
+        find_token_fconst(dir).empty()) {
         out.push_back(
             "the pack declares " + std::to_string(dims.layers) +
             " layers but no layer weight is reachable in its graph (engine#3862, #4130): the 1.5-era layout keeps one "
@@ -5021,9 +5037,10 @@ Plan plan(const std::string& pack_dir_in) {
             }
             if (!w.location.empty() && ext_file.empty()) ext_file = w.location;
             // The external-data packs state one row per output row and one extra 128-K block at the end of each:
-            // length == N x (K/128 + 1) x 68, where 64 B is the 4-bit codes and the 4 B trailer is the block's
-            // scale pair. Verified on all 201 of phi-4's matmuls; counted here so `info` reports a measurement
-            // rather than an assumption, and a pack that does not fit it says so with numbers.
+            // length == N x (K/128 + 1) x 68. Verified on all 201 of phi-4's matmuls; counted here so `info` reports a
+            // measurement rather than an assumption, and a pack that does not fit it says so with numbers. This is a
+            // LENGTH identity only -- it equals N/64 x 2 x (K/128 + 1) x 2,176, the subvolume geometry -- so it says
+            // nothing about where a field sits; the fields are the subvolume's (`kSubvBytes` below), engine#3862.
             if (!w.location.empty() && mm.block == 128 && mm.bits == 4 && mm.K > 0 && mm.N > 0) {
                 p.graph_stride_of++;
                 if (int64_t(w.length) == mm.N * (mm.K / 128 + 1) * 68) p.graph_stride_ok++;
@@ -8343,7 +8360,7 @@ bool selfcheck_head_ok(double corr, double rel) { return corr > kTieCorr && rel 
 // packs. The census walk above keeps only the MatMul family by design; this one keeps every node in graph order, which ONNX
 // guarantees is topological, plus the initializer names -- so an executor can tell "a weight" from "a graph input", and a
 // pack that breaks the ordering is refused by name instead of producing plausible activations.
-OnnxGraphInfo parse_onnx_graph(const std::string& path) {
+OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
     size_t size = 0;
     std::string why;
     const uint8_t* base = map_file(path, size, &why);
@@ -8413,6 +8430,7 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
     for (const auto* f : fields(g, 1)) {            // graph.node
         const auto node = pb(f->p, f->n);
         OnnxNodeInfo ni;
+        OnnxInit const_value;                       // engine#3864: a Constant's payload, if this node is one
         if (const auto* o = field1(node, 4)) ni.op = pb_str(*o);
         if (const auto* nm = field1(node, 3)) ni.name = pb_str(*nm);
         for (const auto* i : fields(node, 1)) ni.ins.push_back(pb_str(*i));
@@ -8432,6 +8450,40 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path) {
             std::vector<int64_t> list;
             for (const auto* iv : fields(at, 8)) list.push_back(int64_t(iv->v));  // INTS
             if (!list.empty()) ni.attrs_list[key] = std::move(list);
+            if (key == "value") {   // TENSOR: Constant's value, ConstantOfShape's fill (engine#3864)
+                if (const auto* tv = field1(at, 5)) {
+                    const auto t = pb(tv->p, tv->n);
+                    OnnxNodeInfo::TensorAttr vt;
+                    if (const auto* dt = field1(t, 2)) vt.dtype = int(dt->v);
+                    for (const auto* d : fields(t, 1)) vt.dims.push_back(int64_t(d->v));
+                    if (const auto* rd = field1(t, 9)) {
+                        vt.raw = rd->p;
+                        vt.raw_len = rd->n;
+                    }
+                    ni.attrs_tensor[key] = vt;
+                    // ...and the same payload as an OnnxInit, for the fold below.
+                    const_value = OnnxInit{};
+                    const_value.dtype = vt.dtype;
+                    const_value.dims = vt.dims;
+                    const_value.raw = vt.raw;
+                    const_value.raw_len = vt.raw_len;
+                }
+            }
+        }
+        // engine#3864: a `Constant` node's output IS its `value` attribute, so a graph that puts values there is
+        // the same graph with them in its initializers -- which is what the executor already knows how to read.
+        // The OTHER Constant spellings (`value_int`, `value_ints`, `value_float`, `value_strings`) are not folded
+        // here: they carry a payload that would have to be owned, since `OnnxInit::raw` is a pointer into this
+        // mapping and an int built on the stack does not outlive the parse. They stay nodes, and the executor
+        // answers for them where it can read the attribute itself.
+        // The published Whisper exports do exactly this: whisper-tiny.en's encoder has 164 Constant nodes and
+        // 1152 bytes of payload in total (its weights are 67 initializers), and refusing the op refused the
+        // model. Folded here rather than taught to every op, so the executor stays a list of real operations.
+        if (fold_constants && ni.op == "Constant" && const_value.raw_len > 0 && !ni.outs.empty()) {
+            const_value.name = ni.outs[0];
+            out.initializers.push_back(const_value.name);
+            out.init_tensors.push_back(std::move(const_value));
+            continue;
         }
         out.nodes.push_back(std::move(ni));
     }

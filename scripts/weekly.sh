@@ -52,7 +52,7 @@ JOBS=${WEEKLY_JOBS:-4}
 export CMAKE_BUILD_PARALLEL_LEVEL=$JOBS
 # the submodules the packages are built from (laya only on its bump)
 # (not xdna-driver: it pins the amdxdna kernel driver, which the release does not build)
-SUBMODULES=(hrx-system llama.cpp lemonade tokenizers)
+SUBMODULES=(hrx-system llama.cpp lemonade tokenizers stable-diffusion.cpp)
 # the pinned HRX toolchain preflight fetches (scripts/fetch-rocm-sdk.sh, engine#713); empty when
 # the caller names its own with -DONEBIT_HRX_TOOLCHAIN in WEEKLY_CMAKE_ARGS
 HRX_TOOLCHAIN=

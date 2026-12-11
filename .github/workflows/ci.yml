@@ -156,6 +156,11 @@ jobs:
       # build without ever being compiled.
       - name: The llama.cpp sources the chat-template renderer compiles
         run: git submodule update --init --depth 1 third_party/llama.cpp
+      # engine#3864: image generation is compiled in when this submodule is present, so CI must present it --
+      # otherwise ONEBIT_SD defaults off and the adapter reaches a green build without ever being compiled.
+      # It carries its own ggml (a nested submodule), hence --recursive.
+      - name: The stable-diffusion.cpp sources the image lane compiles
+        run: git submodule update --init --recursive --depth 1 third_party/stable-diffusion.cpp
       - name: GGUF -> Q4NX repack, ternary -> Q4_0, MTP draft vocabulary
         run: |
           # Pinned, because the unversioned line resolved differently on different days: these are the versions

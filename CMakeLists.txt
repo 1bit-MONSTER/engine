@@ -160,7 +160,7 @@ target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
-                     app/hf2gguf.cpp)
+                     app/hf2gguf.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -291,6 +291,57 @@ if(ONEBIT_JINJA)
 else()
     message(STATUS "ONEBIT_JINJA=OFF — no chat-template renderer: the NPU chat route keeps ChatML (#963 option 1)")
 endif()
+# engine#3864: image generation, in-process. `third_party/stable-diffusion.cpp` (MIT) is the ggml
+# UNet/VAE/CLIP implementation this binary runs; the engine owns the pack recognition, the CLI and the
+# OpenAI route, not a second diffusion stack. The submodule is optional exactly as llama.cpp is: a tree
+# that never initialised it still builds and `1bit image` says the lane is not in this build.
+set(_onebit_sd_default OFF)
+if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/stable-diffusion.cpp/CMakeLists.txt)
+    set(_onebit_sd_default ON)
+endif()
+option(ONEBIT_SD "Build stable-diffusion.cpp in-process for image generation (engine#3864)" ${_onebit_sd_default})
+option(ONEBIT_SD_HIP "Build stable-diffusion.cpp's HIP backend for image generation (TheRock/ROCm; needs hip_DIR, AMDDeviceLibs_DIR, CMAKE_HIP_COMPILER)" OFF)
+if(ONEBIT_SD)
+    if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/stable-diffusion.cpp/ggml/CMakeLists.txt)
+        message(FATAL_ERROR "ONEBIT_SD=ON but third_party/stable-diffusion.cpp is not checked out recursively: "
+                            "git submodule update --init --recursive --depth 1 third_party/stable-diffusion.cpp")
+    endif()
+    # Library only: no sd-cli/sd-server, no image/video container I/O we do not use, no TLS, and no
+    # third-party install rules (the engine's own install targets stay as they are).
+    set(SD_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SD_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(SD_OPENSSL OFF CACHE BOOL "" FORCE)
+    set(SD_WEBP OFF CACHE BOOL "" FORCE)
+    set(SD_WEBM OFF CACHE BOOL "" FORCE)
+    set(SD_BUILD_PCH OFF CACHE BOOL "" FORCE)
+    if(ONEBIT_SD_HIP)
+        # The image lane on the GPU: sd.cpp's own ggml-hip, selected by the existing HRX/ROCm toolchain.
+        # CI and ordinary CPU builds leave this off; the default backend roster then has CPU only.
+        set(SD_HIPBLAS ON CACHE BOOL "" FORCE)
+        set(GGML_HIP ON CACHE BOOL "" FORCE)
+    endif()
+    set(CMAKE_SKIP_INSTALL_RULES TRUE)
+    add_subdirectory(third_party/stable-diffusion.cpp EXCLUDE_FROM_ALL)
+    unset(CMAKE_SKIP_INSTALL_RULES)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 16)
+        # Upstream 207065c's name_conversion.cpp uses std::set without including <set>, which libstdc++ 15
+        # pulled in transitively and 16 does not. One forced include, no source change in the submodule.
+        target_compile_options(stable-diffusion PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include;set>)
+    endif()
+    target_link_libraries(onebit PRIVATE stable-diffusion)
+    # stable-diffusion.cpp compiles stb_image_write with STB_IMAGE_WRITE_STATIC (TU-local), so `1bit image`
+    # gets its own exported instantiation of the same public-domain header.
+    target_sources(onebit PRIVATE ${CMAKE_SOURCE_DIR}/app/stb_image_write_impl.cpp)
+    target_compile_definitions(onebit PRIVATE ONEBIT_SD=1)
+    set(ONEBIT_SD_HIP_MSG "")
+    if(ONEBIT_SD_HIP)
+        set(ONEBIT_SD_HIP_MSG ", HIP backend")
+        target_compile_definitions(onebit PRIVATE ONEBIT_SD_HIP=1)
+    endif()
+    message(STATUS "ONEBIT_SD=ON — image generation in-process (third_party/stable-diffusion.cpp${ONEBIT_SD_HIP_MSG})")
+else()
+    message(STATUS "ONEBIT_SD=OFF — no image generation; '1bit image' refuses and names the submodule (#3864)")
+endif()
 if(ONEBIT_ORT)
     add_subdirectory(onnx)
     target_link_libraries(onebit PRIVATE onebit_ort_info onebit_ort_run)
@@ -369,11 +420,15 @@ add_test(NAME lemonade_coverage COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/lemona
 # each caught, so the reader is red before a pack that would have loaded is called good.
 add_test(NAME ciru_ple_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_ple.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-# The CIRU trunk is ggml types 45/46 (`c1_g16_k2048`/`c1_g16_k512`): a 4-bit code byte stream, one index byte per
-# 16 values, and two FP16 companion tensors (`<weight>.c1_rows`, `<weight>.c1_table`). `tools/ciru_c1.py` decodes
-# a row of it, and its self-test pins the row size against `ggml.c`'s `type_size`, the nibble order, the index
-# byte's role and the `LLAMA_C1_CENTERED` variant, so the decoder is red before a trunk that would have run is
-# called supported (engine#3853).
+# The CIRU trunk is a 4-bit code byte stream, one index byte per 16 values, and two FP16 companion tensors
+# (`<weight>.c1_rows`, `<weight>.c1_table`). Its family spans two numberings: the publisher's types 43-46
+# (`c1_g16_k2560`/`k640`/`k2048`/`k512`) versus this fork's 45/46 only (`ggml.h:439-440`; 43/44 are reserved with
+# that exact meaning at `ggml.h:433`), so a k=2560 trunk repacks to Q8_0 rather than ever running as C1 here. The
+# publisher picks the width from the layer's shape, not the model's name (`qwen4exp.cpp:498-499`: K2048/K512 only
+# when `n_embd` is 2048 and the expert width is 512), so all four are one layout. `tools/ciru_c1.py` decodes a row of it, and its
+# self-test pins the row size of every width against `ggml.c`'s `type_size`, the nibble order, the index byte's
+# role, the `LLAMA_C1_CENTERED` variant, and that a k=2560 tensor repacks by name instead of falling through the
+# byte-for-byte copy, so the decoder is red before a trunk that would have run is called supported (engine#3853).
 add_test(NAME ciru_c1_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_c1.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # A halogen `.hgn` container is refused by name (engine#3856), but its *tensor table* needs no reverse
@@ -395,6 +450,29 @@ add_test(NAME hgn_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/h
 # measured shape, reads the GGUF back, compares every payload with the container byte for byte, and checks that a
 # tensor with no twin stops the write (engine#3856, step 3).
 add_test(NAME hgn_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn_to_gguf.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# EXL3 (ExLlamaV3's quantised format, MIT) needs no container work: an EXL3 model is safetensors, so its whole
+# inventory is in the tables at the front of each shard -- the trellis shape carries the bitrate
+# (`K = dims[-1] / 16`, integer 1..8 or a half step only `mul1` can carry), and a codebook is named by which
+# one-int32 marker is present, absence meaning 3INST. `tools/exl3_inventory.py` reads that and refuses the
+# arithmetic that a decoder would otherwise get wrong: a half bitrate on a codebook with no half steps, two
+# markers, a trellis that is not whole 16x16 tiles, a span that is not dtype x elements, a payload chain with a
+# gap, an unknown dtype, a group with scales but no trellis. Its `--range` reader is the reason a 60 GB shard is
+# checkable at all: it requests the header region and refuses a server that answers 200, because that is a whole
+# shard in memory. Its self-test builds files in the format's shape, serves one from a local HTTP server that
+# honours `Range` and one that ignores it, and checks the `mul1` codebook against `hgn_to_gguf.ht_codebook` over
+# all 65536 trellis states, so the two formats' shared table cannot drift (engine#4166).
+add_test(NAME exl3_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_inventory.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# The converter's first primitive: one EXL3 trellis tile (256 weights at K bits) to the symbols the codebook is
+# indexed by. `tools/exl3_tile.py` transcribes `pack_trellis_kernel` (quant/pack.cu: 16 spans of 16 weights,
+# MSB-first inside a span, SWAP16 on every 32-bit pair before the store) and then unpacks it, so the reading has a
+# test that fails when it drifts: a wrong bit order or a missing pair swap still round-trips against itself,
+# which is why two cases pin literal word values instead. It also decodes the mul1 codebook and forms the
+# ring state (newest symbol in the low bits, the same convention as the format's embedding rows). What it does
+# NOT claim is bit equality with ExLlamaV3's kernel: that needs their unpack_trellis on the same bytes
+# (engine#4166).
+add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_tile.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
@@ -788,6 +866,11 @@ set_tests_properties(stage_node PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME grow_data COMMAND sh ${CMAKE_SOURCE_DIR}/tests/grow_data_test.sh)
 set_tests_properties(grow_data PROPERTIES SKIP_RETURN_CODE 77)
 add_python_test(npu_catalogue_filter_self ${CMAKE_SOURCE_DIR}/tools/npu_catalogue_filter.py --self-test)  # engine#3287
+# engine#3863: a family table cannot say which Q4NX *sizes* a payload serves -- a pack loads only when a sealed
+# set is named for its shape, and the failure otherwise is a shape in a load error. The arms are hermetic (packs
+# and a payload written into a temp dir), so they run wherever ctest does, and they compare the two padding grids
+# against tools/npu_plan.py's so the printed shape and the planned one cannot drift.
+add_python_test(q4nx_coverage_self ${CMAKE_SOURCE_DIR}/tools/q4nx_coverage.py --self-test)  # engine#3863
 add_test(NAME pstore_harvest COMMAND sh ${CMAKE_SOURCE_DIR}/tests/pstore_harvest_test.sh)
 # The crash store loads on every boot path (03onboard-efivars loads efi_pstore even when efivarfs was already mounted)
 # and the lockup sysctls panic without rebooting (owner, 4 Dec: "the OS better get logs installed").
@@ -1609,6 +1692,19 @@ add_executable(ple_shards_test tests/ple_shards_test.cpp app/ple_shards.cpp)
 add_executable(hf2gguf_map_test tests/hf2gguf_map_test.cpp app/hf2gguf.cpp)
 target_include_directories(hf2gguf_map_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(hf2gguf_map_test PRIVATE onebit_laya nlohmann_json::nlohmann_json)
+# engine#3864: the image reader behind `1bit image-info` -- structure, config geometry and safetensors headers.
+# Same shape as hf2gguf_map_test: host only, no device, and rides along with the one target CI builds.
+add_executable(image_pack_test tests/image_pack_test.cpp app/image_pack.cpp)
+target_include_directories(image_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(image_pack_test PRIVATE onebit_laya nlohmann_json::nlohmann_json)
+add_dependencies(onebit image_pack_test)
+add_test(NAME image_pack COMMAND image_pack_test)
+add_test(NAME image_info COMMAND ${CMAKE_SOURCE_DIR}/tests/image_info_test.sh)
+set_tests_properties(image_info PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
+add_test(NAME image_cli COMMAND ${CMAKE_SOURCE_DIR}/tests/image_cli_test.sh)
+set_tests_properties(image_cli PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
+add_test(NAME image_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/image_serve_test.sh)
+set_tests_properties(image_serve PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 # CI builds `onebit` and nothing else from here, so the table test rides along with it (ci_targets_check's
 # "make it a build dependency" route, the same as oga_pack_test).
 add_dependencies(onebit hf2gguf_map_test)
@@ -2679,6 +2775,53 @@ add_executable(npu_q4nx_test tests/npu_q4nx_test.cpp)
 target_include_directories(npu_q4nx_test PRIVATE app)
 target_link_libraries(npu_q4nx_test PRIVATE onebit_npu)
 add_test(NAME npu_q4nx COMMAND npu_q4nx_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx)
+# engine#3848 item 3: the Q8 encoder that turns GGUF f32 weights into (codes, scale). The golden is the tree's own
+# converter's output (tools/q4nx_pack.py), so this row is what lets a C++ repack be byte-compared against the Python
+# one instead of "looks right". No NPU library, like npu_pack_test above.
+add_executable(q4nx_encode_test tests/q4nx_encode_test.cpp npu/q4nx_encode.cpp)
+target_include_directories(q4nx_encode_test PRIVATE app npu)
+target_link_libraries(q4nx_encode_test PRIVATE onebit_npu)
+add_test(NAME q4nx_encode COMMAND q4nx_encode_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_encode)
+add_dependencies(onebit q4nx_encode_test)  # ci_targets: ctest ci.yml's build list does not name it either
+# engine#3848 item 3, step 2: config.json for a Q4NX container straight from the GGUF header, so a
+# repack needs no Python. `npu/q4nx_config.cpp` is gated on the converter's own output
+# (tests/golden/q4nx_config, made by make_golden.py), and it parses the header through
+# app/gguf_kv.h rather than ggml -- the engine does not build llama.cpp's ggml, and `app/gguf_meta.h`
+# exists for the same reason.
+add_executable(q4nx_config_test tests/q4nx_config_test.cpp npu/q4nx_config.cpp)
+target_include_directories(q4nx_config_test PRIVATE app npu ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(q4nx_config_test PRIVATE nlohmann_json::nlohmann_json)
+add_test(NAME q4nx_config COMMAND q4nx_config_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_config)
+add_dependencies(onebit q4nx_config_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3a: the GGUF -> Q4NX tensor-name map, the C++ twin of the converter's
+# `hf_name()`. Its golden is that function's answers for 175 names (every LAYER/TOP/MOE key at four
+# layer indices and two suffixes, plus the 14 shapes it refuses): a map that is wrong-but-plausible
+# repacks a weight under the wrong name and the container still loads, so this row is the gate, not a
+# formality. Pure strings -- no ggml, no NPU library, no model.
+add_executable(q4nx_names_test tests/q4nx_names_test.cpp npu/q4nx_names.cpp)
+target_include_directories(q4nx_names_test PRIVATE npu)
+add_test(NAME q4nx_names COMMAND q4nx_names_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_names)
+add_dependencies(onebit q4nx_names_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3c (front): the packer's front half -- GGUF blocks and f32 weights into the
+# (codes, scale, zero) the tiler takes. Gated on tools/q4nx_pack.py's own bytes: the parts for a 32 x 256
+# matrix, the TILED bytes through the existing `tile_q4_1` (so the two halves of encode() are gated
+# together), and the exact Q4_0/Q4_1 splits of blocks the gguf package quantised. The ordering under
+# test is that scale and zero are rounded to bf16 BEFORE the codes are computed, because the container
+# stores them that way.
+add_executable(q4nx_blocks_test tests/q4nx_blocks_test.cpp npu/q4nx_blocks.cpp)
+target_include_directories(q4nx_blocks_test PRIVATE app npu ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(q4nx_blocks_test PRIVATE onebit_npu)
+add_test(NAME q4nx_blocks COMMAND q4nx_blocks_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_blocks)
+add_dependencies(onebit q4nx_blocks_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3b: the planner -- which tensors a container holds, at what kind, and the
+# recorded blob shape for each. Two goldens from `planned()`/`blob_shape()`/`blob_bytes()`: five whole
+# models (tied, untied, a Qwen3MoE with router + expert stacks + shared expert, a dense 3-D refusal, an
+# unnameable tensor) and the per-kind blob shapes at both chunk sizes. The recorded shape counts rows
+# from ne1 and columns from ne0, which is exactly the thing a planner gets wrong silently.
+add_executable(q4nx_plan_test tests/q4nx_plan_test.cpp npu/q4nx_plan.cpp npu/q4nx_names.cpp)
+target_include_directories(q4nx_plan_test PRIVATE npu)
+add_test(NAME q4nx_plan COMMAND q4nx_plan_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_plan)
+add_dependencies(onebit q4nx_plan_test)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)
@@ -2741,6 +2884,34 @@ target_include_directories(audio_ops_test PRIVATE npu/forward/include)
 # census the host reference was written against. Skips (77) without a path.
 add_executable(onnx_graph_test tests/onnx_graph_test.cpp)
 target_link_libraries(onnx_graph_test PRIVATE onebit_npu)
+# engine#3864 (the audio verb): the parts a served transcription needs and the harness never did -- ids ->
+# text from the repo's own vocabulary, and (app/audio_verb.cpp) a wav in memory -> 16 kHz mono f32.
+add_library(onebit_whisper_text STATIC npu/whisper_text.cpp)
+target_include_directories(onebit_whisper_text PUBLIC ${CMAKE_SOURCE_DIR}/npu ${CMAKE_SOURCE_DIR}/npu/forward/include)
+target_link_libraries(onebit_whisper_text PUBLIC nlohmann_json::nlohmann_json)
+
+# engine#3864's front door: WAV bytes -> 16 kHz mono, and the multipart split cpp-httplib 0.62 does not expose.
+# Neither needs a model, so these arms run everywhere; the transcript itself is measured on the real pair.
+add_executable(audio_verb_test tests/audio_verb_test.cpp app/audio_verb.cpp)
+target_include_directories(audio_verb_test PRIVATE ${CMAKE_SOURCE_DIR}/app)
+target_link_libraries(audio_verb_test PRIVATE onebit_whisper_text onebit_npu nlohmann_json::nlohmann_json)
+# ci.yml builds `onebit` and nothing else from here, so a row that is not wired to it reports "Not Run"
+# (tools/ci/ci_targets_check.py fails on exactly that). Same route as oga_pack_test and onnx_genai_test.
+add_dependencies(onebit audio_verb_test whisper_text_test)
+add_test(NAME audio_verb COMMAND audio_verb_test)
+
+# engine#4158 review: the flag is served on ONE route, and every other route that starts its own server has to
+# refuse it by name. Model-free (the refusals happen before a model is opened), so CI runs it.
+add_test(NAME serve_audio_model_route COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_audio_model_route_test.sh
+         $<TARGET_FILE:onebit>)
+
+add_executable(whisper_text_test tests/whisper_text_test.cpp)
+target_link_libraries(whisper_text_test PRIVATE onebit_whisper_text)
+add_test(NAME whisper_text COMMAND whisper_text_test)
+if(WHISPER_TEXT_VOCAB)
+    set_tests_properties(whisper_text PROPERTIES ENVIRONMENT "ONEBIT_WHISPER_VOCAB=${WHISPER_TEXT_VOCAB}")
+endif()
+
 add_executable(whisper_transcribe tools/whisper_transcribe.cpp)
 target_include_directories(whisper_transcribe PRIVATE npu/forward/include)
 target_link_libraries(whisper_transcribe PRIVATE onebit_npu)
@@ -3002,6 +3173,17 @@ add_test(NAME model_picker COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_picker_tes
 # discipline (part -> sha256 -> rename, and a refusal that leaves neither a file nor a .part) is measured with no
 # model, no GPU and no network.
 add_test(NAME model_get COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_get_test.sh)
+# engine#4168: which int8 dot-product tier this CPU actually wins on, at a MoE expert's shape. Standalone (no ggml, no
+# model, no device); the self-test checks every available tier bit-exact against a scalar reference and that the reported
+# choice is the fastest MEASURED one. 77 = no AVX2 here, which is a skip rather than a pass.
+add_executable(cpu_tier_bench tools/cpu_tier_bench.cpp)
+add_test(NAME cpu_tier_bench_self COMMAND cpu_tier_bench --self-test --dims 512x2048)
+set_tests_properties(cpu_tier_bench_self PROPERTIES SKIP_RETURN_CODE 77)
+add_dependencies(onebit cpu_tier_bench)
+# engine#4058: `1bit models installed` reads <models>/models.json, the record `1bit-model-get` writes (which bucket this
+# machine carries, shipped vs fetched, and the repository/revision the bytes were verified against). No network, no
+# device: a fixture record in a temp dir, a malformed one, and a machine with none.
+add_test(NAME models_installed COMMAND sh ${CMAKE_SOURCE_DIR}/tests/models_installed_test.sh $<TARGET_FILE:onebit>)
 # RESOURCE_LOCK route_ports: tests/model_get_test.sh binds 127.0.0.1:0 for its fixture CDN, and the census
 # (tests/route_port_lock_test.py) requires the lock on every test that does - ctest -j would otherwise hand the
 # same port to another route test between the close and the child's bind (engine#1070, seen on engine#4031).
@@ -3078,6 +3260,14 @@ add_executable(spec_greedy_test tests/spec_greedy_test.cpp)
 target_include_directories(spec_greedy_test PRIVATE npu/forward/include)
 add_test(NAME spec_greedy COMMAND spec_greedy_test)
 add_dependencies(onebit spec_greedy_test)
+# Choosing the draft width per cycle from the acceptance table the round loop already keeps
+# (npu/forward/include/spec_width.h, engine#4036). Header-only and pure: counts and a cost curve in, a width out, so
+# every arm in the test is a hand-computed number and no device is involved. The wiring into npu/mtp/draft.h needs the
+# per-package cost curve measured on a device (the issue's second half) and is not in this change.
+add_executable(spec_width_test tests/spec_width_test.cpp)
+target_include_directories(spec_width_test PRIVATE npu/forward/include)
+add_test(NAME spec_width COMMAND spec_width_test)
+add_dependencies(onebit spec_width_test)
 add_executable(dflash_accept_test tests/dflash_accept_test.cpp)
 target_include_directories(dflash_accept_test PRIVATE npu/forward/include)
 add_test(NAME dflash_accept COMMAND dflash_accept_test)
@@ -3308,10 +3498,11 @@ add_test(NAME oga_pack_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/oga_pack_serve_te
 # weight it cannot express. Host-only like npu-pack: it maps a graph and reads a JSON, no kernel.
 # It shares both readers instead of growing its own -- the graph from npu/onnx_graph.h, the GGUF names
 # from app/hf2gguf.cpp -- so the sources are the two files and nothing else.
-target_sources(onebit PRIVATE onnx/genai.cpp)
+target_sources(onebit PRIVATE onnx/genai.cpp onnx/repack.cpp app/genai_pack.cpp app/audio_verb.cpp)
+target_link_libraries(onebit PRIVATE onebit_whisper_text)
 target_include_directories(onebit PRIVATE ${CMAKE_SOURCE_DIR}/onnx ${CMAKE_SOURCE_DIR}/app
                                           ${CMAKE_BINARY_DIR}/generated)
-add_executable(onnx_genai_test tests/onnx_genai_test.cpp onnx/genai.cpp app/hf2gguf.cpp)
+add_executable(onnx_genai_test tests/onnx_genai_test.cpp onnx/genai.cpp onnx/repack.cpp app/hf2gguf.cpp)
 target_include_directories(onnx_genai_test PRIVATE ${CMAKE_SOURCE_DIR}/onnx ${CMAKE_SOURCE_DIR}/app
                                                    ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(onnx_genai_test PRIVATE onebit_npu onebit_laya nlohmann_json::nlohmann_json)
@@ -3324,6 +3515,24 @@ add_test(NAME onnx_genai COMMAND onnx_genai_test)
 if(ONEBIT_ONNX_GENAI)
     set_tests_properties(onnx_genai PROPERTIES ENVIRONMENT "ONEBIT_ONNX_GENAI=${ONEBIT_ONNX_GENAI}")
 endif()
+# engine#3859: the write half -- the same fixture package repacked into a GGUF, then read back out of
+# that GGUF and checked against the package's own arithmetic (Q4_1's (d, m), Q8_0's code offsets, the
+# re-quantised arm, and a computed weight writing nothing).
+add_executable(onnx_repack_test tests/onnx_repack_test.cpp onnx/genai.cpp onnx/repack.cpp app/hf2gguf.cpp)
+target_include_directories(onnx_repack_test PRIVATE ${CMAKE_SOURCE_DIR}/onnx ${CMAKE_SOURCE_DIR}/app
+                                                   ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(onnx_repack_test PRIVATE onebit_npu onebit_laya nlohmann_json::nlohmann_json)
+target_compile_definitions(onnx_repack_test PRIVATE ONEBIT_NPU_HOST)
+add_dependencies(onebit onnx_repack_test)
+add_test(NAME onnx_repack COMMAND onnx_repack_test)
+# engine#3859's last step: `serve -m <package>` repacks once into the model cache and reuses it. The repacker
+# is injected, so this needs no package, no device and no runtime -- it holds the detection (and that an OGA
+# pack is NOT one), the cache key, the reuse, and that a refused package caches nothing.
+add_executable(genai_pack_test tests/genai_pack_test.cpp app/genai_pack.cpp)
+target_include_directories(genai_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(genai_pack_test PRIVATE onebit_npu onebit_q4nx_cache nlohmann_json::nlohmann_json)
+add_dependencies(onebit genai_pack_test)
+add_test(NAME genai_pack COMMAND genai_pack_test)
 endif()  # ONEBIT_NPU_HOST
 
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither

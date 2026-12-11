@@ -32,6 +32,10 @@ partition, and for each one the state a person can act on:
   stray                 every pinned file matches, but its directory holds files the manifest does not name (a stray
                         shard, a superseded quant, a leftover .part) - named and counted, because this is the
                         directory llama.cpp is pointed at
+  unverifiable          the bytes are the release's, but this stick's record of what it shipped carries no signature
+                        that holds, so whether they came on the image or were fetched onto it cannot be said - a stick
+                        built without the release key (a dev or woof build) reads this way, and it is reported, not
+                        failed: the bytes are still verified against the signed manifest
   ambiguous             two manifest entries carry this name, so the manifest cannot say which digests apply
   not from the release  a model the signed manifest does not name - a repository the user fetched, or an older stick
 
@@ -41,17 +45,25 @@ The summary line counts what is here.
 
 What a digest cannot say: whether a model was shipped on this stick or fetched onto it afterwards at the same
 digest. The bytes are the release's either way, so neither is a failure - but they are different facts about the
-appliance, so the per-stick record decides which wording is used. Two things write it: `mkimage.sh` records what the
-image staged under `shipped`, `1bit-model-get` records every model it installs with the repository and revision its
-bytes came from. A model the record names but does not call shipped reads `verified after the cut`; one it does call
-shipped, one it does not name, and every model when the record carries no shipped list at all (an older stick) read
-`verified`. The same record also puts the origin on the line - `recorded: hub <repo>@<rev>` - for a `verified`,
-`verified after the cut` or `not from the release` model. The record is not signed and cannot be (an appliance holds no
-release seed), so it is provenance only: it moves the wording and never the exit code, and where it is absent that is
-said once rather than guessed.
+appliance, so the per-stick record decides which wording is used, and that record is two files (engine#3868 signing,
+owner decision 2026-12-10). `models.json` is written once, by `mkimage.sh` at the cut, listing the models the image
+bakes in under `shipped`; its digest is signed there with the release key (`--domain stick-record`, the digest in
+`models.json.sha256`, the signature in `models.json.sha256.sig`) and baked into the image beside it. `models.json.added`
+is what fetches append to: unsigned, one entry per model `1bit-model-get` installed, each carrying the sha256 of the
+catalogue manifest its digests were verified against. So a model the added file names reads `verified after the cut`
+- the fetch's own word, exactly as strong as a signature over it would be; a model the signed record calls shipped
+reads `verified`; and one the record does not name reads `verified` with that said on the line, because the signed
+manifest still vouches for its bytes.
 
-Exit: 0 every model that is here is verified, before or after the cut (models not from the release do not fail: they
-      are reported),
+The signature is checked HERE, not trusted: `models.json.sha256` + `.sig` must verify against the release public key
+baked in the image, and the record's own sha256 must be the line that signature covers. An absent or unsupported key,
+or a record edited after the cut, drops every model from `verified` to `unverifiable` - never a pass, and never a
+failure of the stick: a record the appliance cannot check tells the reader nothing, and saying so is the honest
+outcome. The record also puts the origin on the line - `recorded: hub <repo>@<rev>` - and where the added entry names
+a catalogue digest other than the one carried now, the line says so.
+
+Exit: 0 every model that is here is verified, before or after the cut, or unverifiable (models not from the release
+      and sticks whose record cannot be checked do not fail: they are reported),
       1 anything else: changed, missing, unverified, stray or ambiguous,
       4 the manifest cannot be trusted (then nothing is checked against it)
 """
@@ -63,19 +75,67 @@ import sys
 
 
 def record(root):
-    """({model name: file entries}, the record's `shipped` list or None) from the per-stick record, or ({}, None) when
-    there is none: `1bit-model-get`'s own note of what it installed and where from, so a stick can tell a model its
-    image shipped from one fetched onto it later. `shipped` is None and not [] when the record does not carry the list:
-    a record written before the image's own build wrote it cannot say which models the image carried, and a caller must
-    not read that silence as "none did"."""
+    """({"shipped": {name: entries}, "shipped_list": [...], "added": {name: entries}, "against": hex}, why) - the
+    stick's record, as `mkimage.sh` signed it at the cut plus what fetches appended to `models.json.added`. `why` is
+    None when `models.json`'s signature holds (`signed`), or says why not: an absent signature is `unsigned` (a dev
+    stick), one that does not verify is `broken` (a record edited after the cut). `shipped_list` is None and not []
+    when the record does not carry the list: a record written before the image's own build wrote it cannot say which
+    models the image carried, and a caller must not read that silence as "none did".
+
+    Nothing here is trusted before it is checked: the record's digest must be the line `models.json.sha256` carries, and
+    that line must be the release key's (engine#3868 signing). What a fetch appended is read for provenance only - it is
+    unsigned by construction."""
+
+    def doc_at(path):
+        try:
+            with open(path) as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            return {}
+        return d if isinstance(d, dict) and isinstance(d.get("models"), dict) else {}
+
+    base = doc_at(os.path.join(root, "models.json"))
+    added = doc_at(os.path.join(root, "models.json.added"))
+    return {"shipped": base.get("models") or {},
+            "shipped_list": base.get("shipped") if isinstance(base.get("shipped"), list) else None,
+            "added": added.get("models") or {},
+            "against": added.get("against") if isinstance(added.get("against"), str) else None}
+
+
+def record_signature(get, root):
+    """("signed", key id) | ("unsigned", why) | ("broken", why) for <root>/models.json: its digest is the line its
+    `.sha256` names, and that line is the release key's. The rule is `1bit-model-get`'s own - same verifier module, same
+    public key, same `_sums_entry` - under the record's own domain, because a signature over one document must never be
+    readable as a signature over another (engine#3914 set that precedent for the stick's set)."""
+    base = os.path.join(root, "models.json")
+    sums, sig = base + ".sha256", base + ".sha256.sig"
+    if not os.path.exists(base):
+        return "unsigned", f"there is no {os.path.basename(base)}"
+    absent = [os.path.basename(x) for x in (sums, sig) if not os.path.exists(x)]
+    if absent:
+        return "unsigned", f"no {' or '.join(absent)}"
+    ver = get.verifier()
+    if ver is None:
+        return "unsigned", f"{get.VERIFIER} is not here, so the record's signature cannot be checked"
+    pub, why = get.release_pub()
+    if pub is None:
+        return "unsigned", why
     try:
-        with open(os.path.join(root, "models.json")) as fh:
-            doc = json.load(fh)
-    except (OSError, ValueError):
-        return {}, None
-    models = doc.get("models") if isinstance(doc, dict) else None
-    shipped = doc.get("shipped") if isinstance(doc.get("shipped"), list) else None
-    return (models if isinstance(models, dict) else {}), shipped
+        with open(sums, "rb") as fh:
+            raw = fh.read()
+    except OSError as e:
+        return "broken", f"cannot read {sums}: {e.strerror}"
+    ok, who = ver.verify_bytes(raw, sums, sig, pub, ver.STICK_RECORD_DOMAIN)
+    if not ok:
+        return "broken", who
+    want, why = ver._sums_entry(raw, os.path.basename(base))
+    if want is None:
+        return "broken", f"the signed {os.path.basename(sums)} {why}"
+    got = get.sha256_of(base)
+    if got != want:
+        return "broken", (f"{os.path.basename(base)} has sha256 {got[:16]}..., the signed "
+                          f"{os.path.basename(sums)} says {want[:16]}...: the record was rewritten after the cut")
+    return "signed", who
 
 
 def origin(files):
@@ -184,11 +244,26 @@ def main(argv):
     for ident, meta in models.items():
         by_name.setdefault(meta.get("name") or ident.split("/")[-1], []).append(ident)
     root = get.MODELS_DIR
-    rec, shipped = record(root)
+    rec = record(root)
+    base, added, shipped = rec["shipped"], rec["added"], rec["shipped_list"]
+    sig_state, sig_why = record_signature(get, root)
     here = sorted(d for d in os.listdir(root)) if os.path.isdir(root) else []
-    counts = {"verified": 0, "verified after the cut": 0, "changed": 0, "missing": 0, "unverified": 0, "stray": 0,
-              "ambiguous": 0, "not from the release": 0}
+    counts = {"verified": 0, "verified after the cut": 0, "changed": 0, "missing": 0, "unverified": 0,
+              "unverifiable": 0, "stray": 0, "ambiguous": 0, "not from the release": 0}
     failed = 0
+
+    def note(name):
+        """`; recorded: ...` for a model the record speaks about, in the words `1bit models verify` prints after it."""
+        entries = added.get(name) if isinstance(added.get(name), list) else None
+        if entries is None and isinstance(base.get(name), list):
+            entries = base[name]
+        if entries is None:
+            return ""
+        says = f"; recorded: {origin(entries)}"
+        if entries is added.get(name) and rec["against"] and rec["against"] != get.SIGNED_DIGEST:
+            says += f" from manifest {rec['against'][:12]}..."
+        return says
+
     for name in here:
         out = os.path.join(root, name)
         if not os.path.isdir(out):
@@ -196,9 +271,8 @@ def main(argv):
         idents = by_name.get(name)
         if not idents:
             counts["not from the release"] += 1
-            origin_says = f"; recorded: {origin(rec[name])}" if isinstance(rec.get(name), list) else ""
             print(f"not from the release  {name}: {files_here(out)} file(s); the signed manifest does not name it"
-                  f"{origin_says}")
+                  f"{note(name)}")
             continue
         if len(idents) > 1:
             counts["ambiguous"] += 1
@@ -207,31 +281,48 @@ def main(argv):
                   f"({', '.join(sorted(idents))}); which one is here cannot be told")
             continue
         state, detail = check(get, out, name, models[idents[0]])
-        # `verified` is where the record earns its keep: the same bytes whether the image shipped them or the user
-        # fetched them, so only a record can say which - and only as provenance, since it carries no signature. The
-        # state moves rather than the exit code: a model fetched after the cut at the release's own digest is still the
-        # release's bytes, and failing the stick over how they arrived would be a lie about trust.
-        if state == "verified" and isinstance(rec.get(name), list) and shipped is not None and name not in shipped:
-            state = "verified after the cut"
+        # The record decides the WORD for bytes that are the release's, and its signature decides whether that word is
+        # worth anything (engine#3868 signing): a fetch writes its own entry, so "added after the cut" is the fetch's
+        # own word and is read as such; "shipped" is only read from a record the release key signed. A stick whose
+        # record cannot be checked says `unverifiable` - never `verified`, because that would dress a claim nobody
+        # signed as one the release made, and never a failure, because the bytes are still the signed manifest's.
+        if state == "verified":
+            if sig_state != "signed":
+                state = "unverifiable"
+                detail += f"; the stick's record cannot be checked ({sig_why})"
+            elif name in added:
+                state = "verified after the cut"
+            elif shipped is None:
+                pass                    # a signed record with no shipped list cannot say, so it does not guess
+            elif name in shipped:
+                pass
+            elif name in base:
+                state = "verified after the cut"    # named and not shipped: a record an older fetch wrote
+            else:
+                detail += "; the record does not name it"
         counts[state] += 1
-        if not state.startswith("verified"):
+        if state not in ("verified", "verified after the cut", "unverifiable"):
             failed += 1
-        origin_says = (f"; recorded: {origin(rec[name])}"
-                       if state.startswith("verified") and isinstance(rec.get(name), list) else "")
+        origin_says = note(name) if state != "stray" else ""
         print(f"{state:<21} {name}: {detail}{origin_says}")
     total = sum(counts.values())
     print(f"{total} model(s) on this stick: {counts['verified']} verified, {counts['verified after the cut']} verified "
           f"after the cut, {counts['changed']} changed, "
-          f"{counts['missing']} missing, {counts['unverified']} unverified, {counts['stray']} with files the manifest "
-          f"does not name, {counts['ambiguous']} ambiguous, {counts['not from the release']} not from the release")
-    if rec:
-        print(f"NOTE {os.path.join(root, 'models.json')} records what `1bit-model-get` installed and where from; it is "
-              f"not signed, so it tells a model the image shipped from one fetched onto it after the cut, and does not "
-              f"vouch for the bytes above - the signed manifest does that.")
+          f"{counts['missing']} missing, {counts['unverified']} unverified, {counts['unverifiable']} unverifiable, "
+          f"{counts['stray']} with files the manifest does not name, {counts['ambiguous']} ambiguous, "
+          f"{counts['not from the release']} not from the release")
+    rec_path = os.path.join(root, "models.json")
+    if sig_state == "signed":
+        print(f"NOTE {rec_path} carries the release key's signature ({sig_why}) over the models this image shipped; "
+              f"{rec_path}.added is unsigned and names what a fetch added afterwards, so it tells those apart and "
+              f"vouches for neither - the signed manifest vouches for the bytes above.")
+    elif os.path.exists(rec_path) or os.path.exists(rec_path + ".added"):
+        print(f"NOTE {rec_path} is not a record this release can vouch for ({sig_why}), so a model whose bytes match "
+              f"reads `unverifiable`: the signed manifest still vouches for the bytes, and nothing here can say whether "
+              f"they came on the image or were fetched onto it. A stick built without RELEASE_KEY reads this way.")
     else:
-        print("NOTE no per-stick record is here, so a model fetched after the cut at the release's own digest reads "
-              "`verified`, the same as one that shipped here: both are the release's bytes, and only a record can "
-              "tell them apart.")
+        print("NOTE no per-stick record is here, so a model fetched after the cut at the release's own digest cannot be "
+              "told from one that shipped here: both are the release's bytes, and say so as `unverifiable`.")
     return 1 if failed else 0
 
 

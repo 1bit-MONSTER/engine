@@ -43,8 +43,12 @@ int onebit_ort_run_main(int argc, char** argv);
 #endif
 #ifdef ONEBIT_NPU_HOST
 #include "hf2gguf.h"       // 1bit convert-hf: a HF safetensors checkpoint -> GGUF (engine#3857)
+#include "image_pack.h"   // 1bit image-info: what an image pack carries and what to fetch (engine#3864)
+#include "image_gen.h"    // 1bit image: one image from readable diffusers weights, in-process (engine#3864)
+#include "image_serve.h"  // 1bit serve -m <image dir>: /v1/images/generations in-process (engine#3864)
 #include "q4nx_cache.h"
 #include "genai.h"        // 1bit onnx-info: an ORT GenAI package's repack plan (engine#3859)
+#include "repack.h"       // 1bit onnx2gguf: that plan, decoded into a GGUF (engine#3859)
 #include "pack_import.h"  // 1bit npu-pack: an OGA NPU pack -> a Q4NX model directory
 #include "vision_pack.h"  // 1bit npu-pack vision: a pack's vision component (engine#1788)
 #endif
@@ -104,8 +108,10 @@ void usage(FILE* out) {
                  "  npu-pack <info|import> <pack dir>  import a Ryzen AI OGA NPU pack (npu-pack --help)\n"
                  "  npu-pack vision <pack dir>         read a pack's vision component (vision_weight.q4nx)\n"
                  "  onnx-info <dir>             an ORT GenAI package's repack plan (onnx-info --help)\n"
+                 "  onnx2gguf <dir>             repack that package into a GGUF (onnx2gguf --help)\n"
 #endif
-                 "  comfy <workflow.json>       run a ComfyUI workflow with ComfyUI.cpp (docs/comfyui.md)\n"
+                 "  image <model> -p <text>    generate one image in-process (1bit image --help, engine#3864)\n"
+                 "  image-info <dir>            an image pack's components, geometry and the upstream weights to fetch (engine#3864)\n"
                  "  convert-hf <dir>            a Hugging Face BF16/FP16 safetensors checkpoint -> GGUF\n"
                  "                              (llama, qwen2, qwen3, qwen3moe; convert-hf --help)\n"
 #ifdef ONEBIT_LAYA
@@ -325,6 +331,10 @@ int main(int argc, char** argv) {
     }
     const std::string cmd = argv[1];
     if (cmd == "serve") {
+        // engine#3864: an image model takes the OpenAI image route in this process; every other model,
+        // including a GGUF path, falls through to run_serve exactly as before.
+        int image_rc = 0;
+        if (onebit::image::maybe_serve_image(argc - 2, argv + 2, &image_rc)) return image_rc;
         try {
             return onebit::run_serve(argc - 2, argv + 2);
         } catch (const std::exception& e) {
@@ -333,11 +343,13 @@ int main(int argc, char** argv) {
         }
     }
     if (cmd == "models") return onebit::run_models(argc - 2, argv + 2);
+    if (cmd == "image-info") return onebit::image::run_image_info(argc - 2, argv + 2);
+    if (cmd == "image") return onebit::image::run_image(argc - 2, argv + 2);
     if (cmd == "convert-hf") {
         // engine#3857: ahead-of-time conversion, so the GPU route can serve the format most
         // models on Hugging Face are published in. Pure CPU: no device is opened here.
         try {
-            std::string dir, out, dtype = "bf16", name, quant = "none";
+            std::string dir, out, dtype = "bf16", name, quant = "none", pre;
             for (int i = 0; i < argc - 2; ++i) {
                 const std::string a = argv[i + 2];
                 auto next = [&]() -> std::string {
@@ -350,9 +362,11 @@ int main(int argc, char** argv) {
                 else if (a == "--dtype") dtype = next();
                 else if (a == "--name") name = next();
                 else if (a == "--quant") quant = next();
+                else if (a == "--tokenizer-pre") pre = next();
                 else if (a == "--help" || a == "-h") {
                     std::printf("usage: 1bit convert-hf <checkpoint dir> [--out FILE.gguf] [--dtype bf16|f16|f32|same]\n"
                                 "                         [--quant none|auto|q8_0|q4_1|mxfp4] [--name NAME]\n"
+                                "                         [--tokenizer-pre NAME]\n"
                                 "\n"
                                 "  Writes <model>.gguf from a Hugging Face checkpoint directory (config.json +\n"
                                 "  *.safetensors). --dtype is the exact dtype to write; --quant q8_0 keeps the 2-D\n"
@@ -367,6 +381,10 @@ int main(int argc, char** argv) {
                                 "  (POSIX) and renamed at the end, so an interrupted conversion leaves nothing a loader would\n"
                                 "  read, and a conversion the directory cannot hold is refused before it starts\n"
                                 "  (the checkpoint stays on disk too, so the pair costs two of them).\n"
+                                "  --tokenizer-pre names llama.cpp's pre-tokenizer (tokenizer.ggml.pre) when the\n"
+                                "  checkpoint's own recipe cannot decide it. Deepseek V2 and Coder-V2 carry identical\n"
+                                "  pre_tokenizer blocks, so a Coder checkpoint converts as deepseek-llm unless this says\n"
+                                "  otherwise; without any pre-tokenizer llama.cpp splits with its generic rules.\n"
                                 "  architectures with a tensor-name map in this build: %s\n",
                                 onebit::hf2gguf::known_architectures().c_str());
                     return 0;
@@ -388,11 +406,24 @@ int main(int argc, char** argv) {
             opt.out = out;
             opt.dtype = dtype;
             opt.quant = quant;
+            opt.pre = pre;
             opt.name = name;
             const onebit::hf2gguf::Result r = onebit::hf2gguf::convert(opt);
-            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s)\n", opt.dir.c_str(), opt.out.c_str(),
+            // The count, not just the fact: "dropped" without a number asks the operator to trust the
+            // converter, and the number is the only thing that distinguishes "the draft head" from "a rule
+            // that ate a layer" (engine#3857 slice 11 review).
+            const std::string dropped_mtp = r.dropped_mtp
+                                                ? ", NextN/MTP block dropped (" + std::to_string(r.dropped_mtp) + " tensors)"
+                                                : std::string();
+            // engine#3857 slice 12 review: an unrecognised pre-tokenizer leaves no `tokenizer.ggml.pre`, and
+            // llama.cpp then merges across whitespace. That is never silent: it is on the line below.
+            const std::string pre_warn = r.pre_unrecognised
+                                             ? std::string(", pre-tokenizer UNRECOGNISED: no pre key, "
+                                                           "llama.cpp will degrade")
+                                             : std::string();
+            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s%s%s)\n", opt.dir.c_str(), opt.out.c_str(),
                         r.tensors, static_cast<double>(r.data_bytes) / (1024.0 * 1024.0), r.arch.c_str(),
-                        r.ignored ? ", some derived tensors dropped" : "");
+                        dropped_mtp.c_str(), pre_warn.c_str(), r.ignored ? ", some derived tensors dropped" : "");
             return 0;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "1bit convert-hf: %s\n", e.what());
@@ -429,6 +460,10 @@ int main(int argc, char** argv) {
         // engine#3859: an ORT GenAI package's repack plan, refused by name. Reads files and maps a
         // graph; no device, no ONNX Runtime (the ORT-linking path is `ort-run`, #647).
         return onebit::onnx::genai::run(argc - 1, argv + 1);
+    if (cmd == "onnx2gguf")
+        // engine#3859: the write. Decodes the package's MatMulNBits weights into Q4_1/Q8_0 and
+        // containerises them with the convert-hf writer; no device, no ONNX Runtime.
+        return onebit::onnx::repack::run(argc - 1, argv + 1);
 #endif
 #ifdef ONEBIT_NPU
     if (cmd == "unified") {

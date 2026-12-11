@@ -453,6 +453,47 @@ inline std::string loom_card_model_id(const std::string& card, std::string& why)
     return "";
 }
 
+// True when the card is an embedding card and names the one preset loom-serve should run: a
+// model.id, a service whose kind is "embedding", and exactly one preset for that service (or a
+// preset literally named "embedding"). A card with several embedding presets is refused rather
+// than guessed. |why| says what is missing.
+inline bool loom_card_embedding(const std::string& card, std::string& model_id, std::string& preset, std::string& why) {
+    std::ifstream in(card, std::ios::binary);
+    if (!in) { why = "cannot read " + card; return false; }
+    try {
+        const json j = json::parse(in);
+        if (!(j.contains("model") && j["model"].is_object() && j["model"].contains("id") &&
+              j["model"]["id"].is_string() && !j["model"]["id"].get<std::string>().empty())) {
+            why = card + " has no model.id";
+            return false;
+        }
+        model_id = j["model"]["id"].get<std::string>();
+        std::string service;
+        if (j.contains("services") && j["services"].is_object()) {
+            for (auto it = j["services"].begin(); it != j["services"].end(); ++it)
+                if (it.value().is_object() && it.value().value("kind", "") == "embedding") { service = it.key(); break; }
+        }
+        if (service.empty()) { why = card + " has no embedding service"; return false; }
+        std::vector<std::string> presets;
+        if (j.contains("presets") && j["presets"].is_object()) {
+            for (auto it = j["presets"].begin(); it != j["presets"].end(); ++it)
+                if (it.value().is_object() && it.value().value("service", "") == service) presets.push_back(it.key());
+        }
+        if (presets.size() == 1) {
+            preset = presets[0];
+        } else if (j.contains("presets") && j["presets"].is_object() && j["presets"].contains("embedding")) {
+            preset = "embedding";
+        } else {
+            why = card + " has no single embedding preset";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        why = card + " is not JSON: " + e.what();
+    }
+    return false;
+}
+
 // engine#3350: a card assembled on the appliance's data partition (1bit-loom-cards) names its weights in model.json
 // (`parameter/<file>`, origin `@checkpoint/<file>`) and links them into Lemonade's Hugging Face cache - but which
 // snapshot revision a pull lands in is only known after the pull (the catalogue pulls the repo's head: the Inkling card's

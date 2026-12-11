@@ -72,8 +72,12 @@ stamped = scratch / "stamped-tree"
 (stamped / "1bit").write_text("#!/bin/sh\n")
 (stamped / "bench-stamp.txt").write_text("engine=abc123def456\nloom=e095f1b3becf\nhost=box\nbuilt_at=2026-11-20T06:50:51Z\n")
 p = bench.provenance(str(stamped / "1bit"), repo="/tmp")
+# engine#4171: `bench.provenance()` reports the tree's RESOLVED path (it resolves the binary it was handed), so the
+# comparison has to resolve the scratch path too. Unresolved, this arm reads FAIL wherever $TMPDIR is a symlink --
+# strixhalo's `/tmp -> /initrd/mnt/tmpfs/tmp` is one -- for a provenance that is correct in every field it names, and
+# the suite's exit code follows that FAIL, so no lane on such a box could use a green run as a signal at all.
 ok = (p["loom_or_iree_rev"] == "e095f1b3becf" and p["stamp_built_at"] == "2026-11-20T06:50:51Z"
-      and p["stamp_tree"] == str(stamped))
+      and p["stamp_tree"] == str(stamped.resolve()))
 print("ok   the provenance carries the build tree's own lowering" if ok else
       "FAIL provenance ignored the tree's stamp: %r" % (p,))
 

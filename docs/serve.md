@@ -176,6 +176,29 @@ so it also works on its own with any OpenAI client.
 > the same model in the forms this engine does read: GGUF on `--device hrx` or `cpu`, or a Q4NX model directory
 > (`model.q4nx` plus `npu/`) on `--device npu` ([npu.md](npu.md)).
 >
+> **An EXL3 model is a directory of safetensors, and its format is published** (engine#4166). ExLlamaV3
+> (`turboderp-org/exllamav3`, MIT) stores each quantised linear as a 16-bit trellis plus f16 side scales and an
+> optional one-int32 codebook marker, and the bitrate is not written down at all: `K = trellis.shape[-1] / 16`
+> bits per weight, integer 1..8 or the half steps 1.5/2.5/3.5 that only the `mul1` codebook carries. So the
+> whole inventory is readable from the safetensors tables, which is what `tools/exl3_inventory.py` prints —
+> header only, by HTTP range request, no payload downloaded. On `doth4580/Qwen3.8-Flash-Next-EXL3-4.05bpw` that is
+> **9 shards, 75,587 quantised linears, 126,947,164,160 weights at 4.057 bpw, every one `mul1`** — a number the
+> repository's own name agrees with, derived here from the header alone (its README's "4.05 bpw average,
+> 4-bit experts, 6-bit head" is the same arithmetic: a weights-weighted mix of K=4 and K=6). The bitrate counts
+> **trellis bytes over weights**, which is the format's own K; the f16 side scales are a separate cost and the
+> tool prints both (486,182,912 B here, **4.087 bpw of file** in all) rather than folding them into a number a
+> reader would compare against K. The per-linear check is the format's
+> own arithmetic: a half-integer bitrate on a codebook that has no half steps, two markers at once, a trellis
+> that is not whole 16x16 tiles, or a marker that is not one int32 are each refused with the reason. Its PLE
+> table is a separate `ngram_embedding.safetensors` with its own ring codec (`1 + dim*K/16` int16 words a row,
+> 160-wide rows): the tool derives the ring from the word count, and on that model prints
+> **320,001,536 rows x 160 at K=6, 61 words a row, 39,040,187,392 B** — arithmetic from the header, and the same
+> 320,001,536-row table the `.hgn` container carries at 8 bits. No converter is wired into `1bit serve` yet — a `.hgn` refusal
+> above and a GGUF are still the routes — and this note is what a converter would be written against. The one
+> piece this engine already implements is the `mul1` codebook, which it decodes for halogen's `ht`:
+> `--codebook-check` reproduces it over all 65,536 trellis states, bit for bit, from the two independent
+> transcriptions.
+>
 > **A Strata pack (`.strata`, or one part of a split pack, `<pack>.strata.part-aa`) is refused by name, and a
 > pack under any other name by its `STRATA\0\1` magic** (engine#3854). strata-engine's packs are MIT, but a pack
 > keeps its expert weights in Strata's S_K codecs and its geometry is compiled into Strata's own engine rather
@@ -833,6 +856,10 @@ with `-b 4096 -ub 4096`: an image is decoded as one ubatch, which models that at
 bidirectionally (ZAYA1-VL, Gemma 3) need. Zyphra's Zamba2-VL and ZAYA1-VL-8B were checked on the
 removed Vulkan build ([vulkan.md at 0baf286](https://github.com/1bit-MONSTER/engine/blob/0baf286/docs/vulkan.md)). The NPU route takes no `--mmproj`.
 
+Image *generation* and AMD's image packs (`*-amdnpu`, `*_m1.0_npu`) are separate: what a pack carries,
+what `1bit image-info` reports, and why the vendor `dd/` weights are not executed are in
+[image.md](image.md).
+
 ## Greedy requests (`temperature 0`)
 
 A request with `temperature: 0` (or any negative temperature) leaves nothing to sample: serve forwards
@@ -1260,6 +1287,54 @@ The earlier measurements here (Vulkan and ROCm batching, and `--adaptive`, which
 with those builds (RFC #213 stage 3); see this page at
 [0baf286](https://github.com/1bit-MONSTER/engine/blob/0baf286/docs/serve.md#many-requests-at-once---parallel).
 `--adaptive` and `--long-model` are refused now ([above](#removed-devices-and-flags)).
+
+## Audio (`--audio-model`)
+
+`--audio-model DIR` serves `POST /v1/audio/transcriptions` — speech to text — on the same process that serves
+the chat model. `DIR` holds a Whisper ONNX pair and the vocabulary the repo ships:
+
+```
+DIR/onnx/encoder_model.onnx      (or DIR/encoder_model.onnx)
+DIR/onnx/decoder_model.onnx      (or DIR/decoder_model.onnx)
+DIR/vocab.json                    added_tokens.json beside it is read too, for the special ids
+```
+
+which is exactly what `onnx-community/whisper-*` publishes. The pair is opened **once**, when serve starts
+("1bit serve: audio: Whisper from … (vocab 51864, token window 128 positions, 80 mel bins, 50256 text tokens)"),
+not per request — the difference between this and `tools/whisper_transcribe`.
+
+```sh
+1bit serve -m Qwen3.8-27B-UD-Q4_K_XL.gguf --audio-model onnx-community/whisper-tiny.en
+curl -s -X POST http://127.0.0.1:8000/v1/audio/transcriptions \
+  -F file=@jfk.wav -F language=en -F response_format=text
+```
+
+OpenAI's shape: a multipart `file` (WAV, 16 kHz mono PCM 16/24/32-bit or float32; anything else is refused
+with the `ffmpeg` line to convert it), optional `language` (default `en`; a code the vocabulary does not carry
+is refused by name, and an English-only `.en` model refuses anything but `en`), and `response_format`
+`json` (default, `{"text": …}`), `text` or `verbose_json`. `srt` and `vtt` are refused **by name**: the decode
+runs with `<|notimestamps|>`, so there are no segment times to report, and inventing one per window would be a
+lie a caller could ship.
+
+Two boundaries worth knowing:
+
+- it is the **llama-server route's** verb, so `--device npu`, `--pm`, `--laya`, `--embed` and `--rerank` refuse
+  it by name — those start their own server, and a route registered nowhere would 404 on a flag that was
+  accepted;
+- a build with `-DONEBIT_NPU_HOST=OFF` has no audio route and does not recognise the flag's model at all
+  (`1bit onnx-info`, the ONNX reader and this verb are all in that lane).
+
+A published `onnx-community` export works. Its graphs are written differently from a pack's — the LayerNorm is
+spelled out as `ReduceMean/Sub/Pow/Sqrt/Div`, the `Reshape` targets are computed from `Shape`, and the attention
+mask is `ConstantOfShape(-FLT_MAX)` compared with `Less` — and the executor grew those ops for them (engine#3864).
+Measured on `whisper-tiny.en`, CPU route: the 11 s reference recording transcribes exactly, and on the LibriSpeech
+test-clean subset (305 utterances, 37.7 min, 6 227 words) the transcripts are **identical to onnxruntime's on 305 of
+305**, at **5.641 % WER** — the same word errors either way. What that costs is speed: roughly 45 min for that corpus
+against onnxruntime's ~7 min, because this route is the host executor (an NPU path for it is not in this build).
+
+An op the executor does not have is a `500` naming the node that stopped it; a request this build cannot honour — a
+non-WAV upload, a `-ar` it cannot use, a `language` code the model does not carry, `srt`/`vtt` — is a `400` saying
+which.
 
 ## RAG (`--embed`, `--rerank`)
 

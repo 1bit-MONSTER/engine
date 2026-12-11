@@ -111,8 +111,7 @@ def box_witness():
     carries the evidence of what else was on the queue, not a claim that it was quiet.
     """
     try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import device_holders as dh
+        dh = _device_holders()
 
         held = dh.holders()
         # ancestors of this process are our own bench (the serve child is ours too), so they are not
@@ -131,11 +130,24 @@ def box_witness():
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+_device_holders_module = None
+
+
+def _device_holders():
+    """`tools/device_holders.py`, imported once: the witness samples every few seconds and each import inserted the
+    tools directory on `sys.path` again (cl-review's caveat 2 -- a few hundred duplicate entries over a long round)."""
+    global _device_holders_module
+    if _device_holders_module is None:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import device_holders as dh
+
+        _device_holders_module = dh
+    return _device_holders_module
+
+
 def _sample_foreign():
     """Foreign holders of a GPU node right now, classified for the record (a compute node or a render node)."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import device_holders as dh
-
+    dh = _device_holders()
     held = dh.holders()
     foreign = dh.foreign_holders(held, dh.ancestry, os.getpid(), lambda p: dh.cgroup_of(p))
     return [{"pid": p, "cmd": c, "devs": d, "compute": any(dh.COMPUTE.match(x) for x in d)}
@@ -151,6 +163,9 @@ class RoundWitness:
     thread, for the duration of the round; the first sighting of a pid wins, so a long run of samples stays small.
 
     A sampler that dies is recorded (`samples_error`) and never fails a measurement that has already been paid for.
+    The two boundary samples run synchronously on the caller's thread, so they are the one unbounded part; their cost is
+    recorded (`sample_ms`, `max_sample_ms`) instead of silently inflating the wall time this feature exists to explain
+    (cl-review's caveat 1).
     """
 
     def __init__(self, interval=5.0, sampler=None):
@@ -158,19 +173,25 @@ class RoundWitness:
         self.sampler = sampler or _sample_foreign
         self.seen = {}            # pid -> holder, first sighting wins
         self.samples = 0
+        self.sample_ms = 0.0      # the last sample's cost, and the worst one: a slow box must not look like a slow config
+        self.max_sample_ms = 0.0
         self.error = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._thread = None
 
     def _sample(self):
+        t0 = time.monotonic()
         try:
             holders = self.sampler()
         except Exception as e:  # noqa: BLE001 - a witness that dies must not fail the measurement
             self.error = f"{type(e).__name__}: {e}"
             return
+        ms = (time.monotonic() - t0) * 1000.0
         with self._lock:
             self.samples += 1
+            self.sample_ms = ms
+            self.max_sample_ms = max(self.max_sample_ms, ms)
             for h in holders:
                 self.seen.setdefault(h["pid"], h)
 
@@ -194,7 +215,8 @@ class RoundWitness:
     def record(self):
         with self._lock:
             during = list(self.seen.values())
-        return {"during": during, "samples": self.samples, "samples_error": self.error}
+        return {"during": during, "samples": self.samples, "samples_error": self.error,
+                "sample_ms": round(self.sample_ms, 1), "max_sample_ms": round(self.max_sample_ms, 1)}
 
 
 def box_shared_of(results, configs, strict_render=False):
@@ -473,6 +495,16 @@ def self_test():
     # 8. a boundary holder still counts (the pre-existing record shape is not lost)
     results = {"base": {"witness": [{"round": 1, "before": {"foreign": [holder(5)]}, "after": {}}]}}
     check(5 in box_shared_of(results, [("base", [])]).get("base", {}), "a holder at a boundary still warns")
+
+    # 9. a slow box is visible: the sample's own cost is in the record, and the worst one survives
+    w = RoundWitness(interval=5, sampler=lambda: (time.sleep(0.02), [])[1])
+    with w:
+        pass
+    rec = w.record()
+    check(rec["max_sample_ms"] >= 20.0, "a slow sampler shows as max_sample_ms: %r" % rec["max_sample_ms"])
+    check(rec["sample_ms"] > 0.0, "the last sample's own cost is recorded: %r" % rec["sample_ms"])
+    check(RoundWitness(interval=5, sampler=lambda: []).record()["max_sample_ms"] == 0.0,
+          "a witness that never sampled reports 0 ms, not a missing key")
 
     print(f"bench self-test: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1

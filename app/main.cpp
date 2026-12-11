@@ -448,6 +448,8 @@ int main(int argc, char** argv) {
             const std::string a = argv[i];
             if (a == "--tokenizer" && i + 1 < argc) {
                 opt.tokenizer_dir = argv[++i];
+            } else if (a == "--dtype8" && i + 1 < argc) {
+                opt.dtype8 = argv[++i];
             } else if (a == "--weight-layout" && i + 1 < argc) {
                 // the converter's own choices (tools/gguf_to_q4nx.py: choices=("rm","b8")): this field
                 // tells forward-serve which kernel family to build for, so a typo has to fail here and
@@ -463,10 +465,13 @@ int main(int argc, char** argv) {
                 }
             } else if (a == "-h" || a == "--help") {
                 std::printf("usage: 1bit pack <model.gguf> <out dir> [--tokenizer DIR] [--weight-layout rm|b8]\n"
+                            "                     [--dtype8 REGEX]\n"
                             "  writes <out dir>/model.q4nx and config.json, and copies tokenizer.json and\n"
                             "  tokenizer_config.json from the GGUF's directory (or --tokenizer) when they are\n"
                             "  there: a directory without them is one `1bit forward-serve` refuses, and this\n"
-                            "  says so on stderr rather than reporting a success nobody can serve.\n");
+                            "  says so on stderr rather than reporting a success nobody can serve.\n"
+                            "  --dtype8 REGEX stores the tensors whose Q4NX name matches as Q8 chunks instead of\n"
+                            "  q4_1 (a tensor already exact at 4 bits keeps q4_1: 8 bits would only grow it).\n");
                 return 0;
             } else if (a[0] == '-') {
                 std::fprintf(stderr, "1bit pack: unknown argument %s\n", a.c_str());
@@ -491,9 +496,10 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "1bit pack: %s\n", err.c_str());
             return 1;
         }
-        std::printf("1bit pack: %s -> %s: %llu tensors (%llu exact, %llu requantised), %llu bytes\n",
+        std::printf("1bit pack: %s -> %s: %llu tensors (%llu exact, %llu requantised, %llu Q8), %llu bytes\n",
                     opt.gguf.c_str(), opt.out_dir.c_str(), static_cast<unsigned long long>(sum.tensors),
                     static_cast<unsigned long long>(sum.exact), static_cast<unsigned long long>(sum.requant),
+                    static_cast<unsigned long long>(sum.dtype8),
                     static_cast<unsigned long long>(sum.file_bytes));
         if (!sum.tokenizer_copied) {
             std::fprintf(stderr,

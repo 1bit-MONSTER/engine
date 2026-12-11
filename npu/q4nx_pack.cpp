@@ -21,6 +21,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <vector>
 
 #include "gguf_dequant.h"     // the type numbers and the block layout (bytes per element)
@@ -120,6 +121,18 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
         return false;
     }
 
+    // the pattern is validated before anything is read, so a bad regex is an argv-time refusal rather
+    // than an exception in the middle of a repack
+    std::regex pattern;
+    if (!opt.dtype8.empty()) {
+        try {
+            pattern = std::regex(opt.dtype8);
+        } catch (const std::regex_error & e) {
+            err = "dtype8 pattern '" + opt.dtype8 + "' is not a regular expression: " + e.what();
+            return false;
+        }
+    }
+
     std::vector<Q4nxBlob> blobs;
     blobs.reserve(items.size());
     for (const auto & item : items) {
@@ -156,11 +169,18 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
             return false;
         }
 
-        // which chunk: q4_1 everywhere, Q8 only where the caller asked (a run-time option, kept out of
-        // this slice: the engine's pack writes q4_1, as the converter does by default)
+        // which chunk: q4_1 by default, Q8 where --dtype8 names this tensor -- except on a type whose own
+        // blocks are already the container's 4-bit parts, where 8 bits can only make it bigger (the
+        // converter prints "already exact at 4 bits" and keeps q4_1 for exactly this case)
+        uint64_t chunk = q4nx::kTile;
+        if (!opt.dtype8.empty() && !q4nx::has_exact_split(src->type) &&
+            std::regex_search(item.q4nx_name, pattern)) {
+            chunk = q4nx::kChunkQ8;
+        }
+        out.dtype8 += chunk == q4nx::kChunkQ8 ? 1 : 0;
         q4nx::Encoded enc;
         std::string   why;
-        if (!q4nx::encode_tensor(src->type, raw.data(), raw.size(), rows, cols, item.kind, q4nx::kTile, enc, why)) {
+        if (!q4nx::encode_tensor(src->type, raw.data(), raw.size(), rows, cols, item.kind, chunk, enc, why)) {
             err = item.gguf_name + ": " + why;
             return false;
         }
@@ -171,7 +191,7 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
         blob.bytes = std::move(enc.bytes);
         // the recorded shape: the planner's own answer, so the container cannot disagree with the plan
         q4nx::Tensor planned_tensor{src->name, src->dims};
-        if (!q4nx::blob_shape(planned_tensor, item.kind, q4nx::kTile, blob.shape, why)) {
+        if (!q4nx::blob_shape(planned_tensor, item.kind, chunk, blob.shape, why)) {
             err = item.gguf_name + ": " + why;
             return false;
         }
@@ -181,7 +201,7 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
     }
 
     Q4nxPackResult res;
-    if (!write_container(opt.out_dir, blobs, basename(opt.gguf), res, err)) {
+    if (!write_container(opt.out_dir, blobs, basename(opt.gguf), opt.dtype8, res, err)) {
         return false;
     }
     out.tensors    = res.tensors;

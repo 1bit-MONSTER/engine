@@ -38,6 +38,10 @@ struct Q4nxPackOptions {
     std::string out_dir;          // where model.q4nx, config.json and the tokenizer files go
     std::string tokenizer_dir;    // where to look for tokenizer.json (default: the GGUF's directory)
     std::string weight_layout = "rm";
+    // `--dtype8 REGEX`: tensors whose Q4NX name matches are stored as Q8 chunks instead of q4_1. Empty
+    // means off. A tensor whose own type is already exact at 4 bits is NOT converted -- the converter
+    // prints "already exact at 4 bits" and keeps q4_1, because growing it can only lose.
+    std::string dtype8;
     bool        quiet = false;
 };
 
@@ -46,6 +50,7 @@ struct Q4nxPackSummary {
     uint64_t exact      = 0;   // tensors whose bytes are the file's own (a split, or a bf16 copy)
     uint64_t requant    = 0;   // tensors that went through quantize_q4_1 / the Q8 encoder
     uint64_t file_bytes = 0;
+    uint64_t dtype8     = 0;   // tensors stored as Q8 chunks because --dtype8 named them
     bool     tokenizer_copied = false;
 };
 

@@ -52,10 +52,13 @@ struct Q4nxPackResult {
 
 // Write `<out_dir>/model.q4nx` from the blobs, in the order given, plus the two metadata lines the
 // converter writes (format, source, converter). `source` is the GGUF's basename.
+// `dtype8` is the --dtype8 pattern when there was one: the converter records it so a round trip
+// (`tools/q4nx_to_gguf.py verify --roundtrip`) re-packs the same container. Empty = no such key.
 bool write_container(const std::string & out_dir, const std::vector<Q4nxBlob> & blobs,
-                     const std::string & source, Q4nxPackResult & result, std::string & err);
+                     const std::string & source, const std::string & dtype8, Q4nxPackResult & result,
+                     std::string & err);
 
 // The metadata block, exposed so a test can compare it without a file on disk.
-std::string container_metadata_json(const std::string & source);
+std::string container_metadata_json(const std::string & source, const std::string & dtype8 = std::string());
 
 }  // namespace onebit::npu

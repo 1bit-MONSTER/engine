@@ -63,13 +63,20 @@ std::string join_u64(const std::vector<uint64_t> & v) {
 
 }  // namespace
 
-std::string container_metadata_json(const std::string & source) {
-    return "{\"format\":\"q4nx\",\"source\":\"" + json_escape(source) +
-           "\",\"converter\":\"tools/gguf_to_q4nx.py\"}";
+std::string container_metadata_json(const std::string & source, const std::string & dtype8) {
+    std::string out = "{\"format\":\"q4nx\",\"source\":\"" + json_escape(source) +
+                      "\",\"converter\":\"tools/gguf_to_q4nx.py\"";
+    if (!dtype8.empty()) {
+        // the converter records the pattern (pack(): meta["dtype8"] = args.dtype8) so a round trip can
+        // re-pack the same container; the key order matters because the header is compared byte for byte
+        out += ",\"dtype8\":\"" + json_escape(dtype8) + "\"";
+    }
+    return out + "}";
 }
 
 bool write_container(const std::string & out_dir, const std::vector<Q4nxBlob> & blobs,
-                     const std::string & source, Q4nxPackResult & result, std::string & err) {
+                     const std::string & source, const std::string & dtype8, Q4nxPackResult & result,
+                     std::string & err) {
     result = Q4nxPackResult();
     if (blobs.empty()) {
         err = "write_container: no tensors";
@@ -93,7 +100,7 @@ bool write_container(const std::string & out_dir, const std::vector<Q4nxBlob> & 
                   (blobs[i].bf16 ? "BF16" : "I8") + "\",\"shape\":" + join_u64(blobs[i].shape) +
                   ",\"data_offsets\":[" + std::to_string(lo[i]) + "," + std::to_string(hi[i]) + "]}";
     }
-    header += ",\"__metadata__\":" + container_metadata_json(source) + "}";
+    header += ",\"__metadata__\":" + container_metadata_json(source, dtype8) + "}";
     const uint64_t pad = (kAlign - header.size() % kAlign) % kAlign;
     header.append(static_cast<size_t>(pad), ' ');
 

@@ -46,6 +46,12 @@ struct Encoded {
     bool                 exact = false;
 };
 
+// True for the types whose own blocks are already the container's 4-bit parts (Q4_0/Q4_1/Q4_K): a
+// tensor of one of those has nothing to gain from 8 bits, and `--dtype8` must not grow it. Exposed
+// because the packer has to decide that BEFORE it encodes (the converter prints "already exact at 4
+// bits" and keeps q4_1).
+bool has_exact_split(uint32_t ggml_type);
+
 // `raw`/`bytes` is the GGUF tensor's own data for `ggml_type`; `rows`/`cols` are the planner's geometry.
 bool encode_tensor(uint32_t ggml_type, const uint8_t * raw, size_t bytes, uint64_t rows, uint64_t cols,
                    Kind kind, uint64_t chunk, Encoded & out, std::string & err);

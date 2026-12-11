@@ -30,6 +30,12 @@ bool is_exact_type(uint32_t t) {
     return t == kTypeQ4_0 || t == kTypeQ4_1 || t == kTypeQ4_K;
 }
 
+}  // namespace
+
+bool has_exact_split(uint32_t ggml_type) { return is_exact_type(ggml_type); }
+
+namespace {
+
 bool split_exact(uint32_t t, const uint8_t * raw, size_t bytes, uint64_t rows, uint64_t cols, Parts & parts,
                  std::string & err) {
     std::vector<uint8_t> copy;

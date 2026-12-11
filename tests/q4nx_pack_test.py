@@ -170,6 +170,28 @@ def main(argv):
             check(a == b, "the b8 config.json is byte-identical to the converter's")
             check(b'"q4nx_weight_layout": "b8"' in b, "the layer-out flag is recorded, not silently defaulted")
 
+        # --dtype8: tensors whose Q4NX name matches go to Q8 chunks instead of q4_1, except a tensor whose
+        # own blocks are already exact at 4 bits (8 bits would only grow it). The converter's own rule, and
+        # the only observable difference is bytes -- so this is compared the same way as everything else.
+        d8_ref  = os.path.join(scratch, "ref_d8")
+        d8_mine = os.path.join(scratch, "mine_d8")
+        d8 = "ffn_down|lm_head"
+        conv_d8 = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gguf_to_q4nx.py"), "pack",
+                                  gguf_path, d8_ref, "--dtype8", d8],
+                                 capture_output=True, text=True, env=env)
+        check(conv_d8.returncode == 0, "the converter packs with --dtype8",
+              (conv_d8.stderr or conv_d8.stdout)[-200:])
+        run_d8 = subprocess.run([tool, gguf_path, d8_mine, "--dtype8", d8], capture_output=True, text=True)
+        check(run_d8.returncode == 0, "the C++ pipeline packs with --dtype8",
+              (run_d8.stderr or run_d8.stdout)[-200:])
+        if conv_d8.returncode == 0 and run_d8.returncode == 0:
+            a = open(os.path.join(d8_ref, "model.q4nx"), "rb").read()
+            b = open(os.path.join(d8_mine, "model.q4nx"), "rb").read()
+            check(a == b, "the --dtype8 container is byte-identical to the converter's",
+                  f"{len(b)} vs {len(a)} bytes")
+            check("Q8" in run_d8.stdout and ", 0 Q8" not in run_d8.stdout,
+                  "the summary counts the Q8 chunks it wrote", run_d8.stdout.strip()[-120:])
+
         # the subcommand's own argument handling, on the real binary: a review asked for the layout to be
         # refused at argv the way the converter's `choices` does, and a rule that only the tool obeys is a
         # rule the binary does not have

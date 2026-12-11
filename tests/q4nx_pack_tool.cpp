@@ -22,7 +22,7 @@
 
 int main(int argc, char ** argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: q4nx_pack_tool <in.gguf> <out dir> [--weight-layout rm|b8]\n");
+        fprintf(stderr, "usage: q4nx_pack_tool <in.gguf> <out dir> [--weight-layout rm|b8] [--dtype8 REGEX]\n");
         return 2;
     }
     onebit::npu::Q4nxPackOptions opt;
@@ -31,8 +31,11 @@ int main(int argc, char ** argv) {
     // the one option the converter has that changes a recorded field (`1bit pack` parses the same flag;
     // this keeps the row from depending on the CLI)
     for (int i = 3; i + 1 < argc; ++i) {
-        if (std::string(argv[i]) == "--weight-layout") {
+        const std::string a = argv[i];
+        if (a == "--weight-layout") {
             opt.weight_layout = argv[++i];
+        } else if (a == "--dtype8") {
+            opt.dtype8 = argv[++i];
         }
     }
     onebit::npu::Q4nxPackSummary sum;
@@ -41,9 +44,10 @@ int main(int argc, char ** argv) {
         fprintf(stderr, "q4nx_pack: %s\n", err.c_str());
         return 1;
     }
-    printf("q4nx_pack: %llu tensors (%llu exact, %llu requantised), %llu bytes, tokenizer=%s\n",
+    printf("q4nx_pack: %llu tensors (%llu exact, %llu requantised, %llu Q8), %llu bytes, tokenizer=%s\n",
            static_cast<unsigned long long>(sum.tensors), static_cast<unsigned long long>(sum.exact),
-           static_cast<unsigned long long>(sum.requant), static_cast<unsigned long long>(sum.file_bytes),
+           static_cast<unsigned long long>(sum.requant), static_cast<unsigned long long>(sum.dtype8),
+           static_cast<unsigned long long>(sum.file_bytes),
            sum.tokenizer_copied ? "copied" : "MISSING");
     return 0;
 }

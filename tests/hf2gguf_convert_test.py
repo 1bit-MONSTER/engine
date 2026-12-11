@@ -1291,6 +1291,93 @@ OSH, OSHEADS, OSKV, OSHD = 16, 2, 1, 8
 OSFF, OSE, OSV = 8, 2, 6
 
 
+def gptoss_mxfp4_checkpoint(dirpath, hidden=64, ff=32, ne=2):
+    """The PUBLISHED layout: experts as MXFP4 `*_blocks` (uint8, [E, n, m/32, 16]) + `*_scales`
+    (uint8, [E, n, m/32]), one E8M0 scale per 32 values -- what gpt-oss-20b/120b actually ship, as
+    opposed to the exact-dtype tensors the other gptoss fixture uses. Biases stay exact-dtype.
+    """
+    groups = hidden // 32
+    tensors = []
+
+    def f32(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "F32", b"".join(struct.pack("<f", value(name, i)) for i in range(n))))
+
+    def u8(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        # distinct bytes, and every nibble position different, so a transposed or double-interleaved
+        # write cannot pass by coincidence
+        tensors.append((name, shape, "U8", bytes((i * 37 + 11) & 0xFF for i in range(n))))
+
+    p = "model.layers.0."
+    f32(p + "input_layernorm.weight", [hidden])
+    f32(p + "post_attention_layernorm.weight", [hidden])
+    for proj, width in (("q_proj", 2 * 8), ("k_proj", 8), ("v_proj", 8), ("o_proj", hidden)):
+        f32(p + f"self_attn.{proj}.weight", [width, hidden])
+        f32(p + f"self_attn.{proj}.bias", [width])
+    f32(p + "self_attn.sinks", [2])
+    f32(p + "mlp.router.weight", [ne, hidden])
+    f32(p + "mlp.router.bias", [ne])
+    u8(p + "mlp.experts.gate_up_proj_blocks", [ne, 2 * ff, groups, 16])
+    u8(p + "mlp.experts.gate_up_proj_scales", [ne, 2 * ff, groups])
+    f32(p + "mlp.experts.gate_up_proj_bias", [ne, 2 * ff])
+    u8(p + "mlp.experts.down_proj_blocks", [ne, ff, groups, 16])
+    u8(p + "mlp.experts.down_proj_scales", [ne, ff, groups])
+    f32(p + "mlp.experts.down_proj_bias", [ne, hidden])
+    f32("model.embed_tokens.weight", [6, hidden])
+    f32("model.norm.weight", [hidden])
+    f32("lm_head.weight", [6, hidden])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(5)}
+    vocab["<|endoftext|>"] = 5
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
+                   "added_tokens": [{"id": 5, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False}, f)
+    yarn = {"beta_fast": 32.0, "beta_slow": 1.0, "factor": 32.0,
+            "original_max_position_embeddings": 64, "rope_type": "yarn", "truncate": False}
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["GptOssForCausalLM"], "model_type": "gpt_oss",
+                   "num_hidden_layers": 1, "hidden_size": hidden, "num_attention_heads": 2,
+                   "num_key_value_heads": 1, "head_dim": 8, "intermediate_size": ff,
+                   "num_local_experts": ne, "num_experts_per_tok": 1, "attention_bias": True,
+                   "sliding_window": 4, "layer_types": ["sliding_attention"], "rms_norm_eps": 1e-5,
+                   "max_position_embeddings": 64, "vocab_size": 6, "eos_token_id": 5,
+                   "tie_word_embeddings": False, "rope_theta": 150000.0, "rope_scaling": yarn,
+                   "rope_parameters": None,
+                   "quantization_config": {"quant_method": "mxfp4"}}, f)
+
+
+def raw_safetensors_bytes(path, name):
+    """One tensor's raw bytes out of a .safetensors file, whatever its dtype."""
+    with open(path, "rb") as f:
+        n = struct.unpack("<Q", f.read(8))[0]
+        head = json.loads(f.read(n))
+        start, end = head[name]["data_offsets"]
+        f.seek(8 + n + start)
+        return f.read(end - start)
+
+
+def mx_block_file_bytes(codes16, scale):
+    """The 17 bytes this converter's writer emits for one 32-value block.
+
+    Mirrors hf2gguf.cpp:2594-2601 -- and that transform was measured byte-identical to the reference's
+    `transform_nibble_layout`, which is why gpt-oss's codes can go in untouched.
+    """
+    out = [scale]
+    for t in range(16):
+        q1, q2 = codes16[t // 2], codes16[t // 2 + 8]
+        shift = 4 * (t & 1)
+        out.append(((q1 >> shift) & 0xF) | (((q2 >> shift) & 0xF) << 4))
+    return bytes(out)
+
+
 def gptoss_checkpoint(dirpath, drop_sinks=False, twice_ff=False, hidden=OSH, ff=OSFF, resaved=False):
     tensors = []
     OSH, OSFF = hidden, ff   # local shadow: the 32-wide variant needs a Q8_0-legal input width
@@ -3073,6 +3160,91 @@ def main():
             check(bad == 0,
                   f"all {OSE * OSH * OSFF * 3 + OSE * OSFF * 2 + OSE * OSH} split elements are the source "
                   "elements the reference picks (gate even, up odd, down transposed)", f"{bad} differ")
+
+
+        # engine#3857 slice 14, the MXFP4 half: the PUBLISHED gpt-oss layout (blocks + scales, one E8M0
+        # scale per 32). The arms below are byte-exact, because the repack is a permutation per block and a
+        # shape assertion cannot see a transposed or double-interleaved write.
+        mxdir = os.path.join(tmp, "gptoss-mxfp4")
+        os.makedirs(mxdir)
+        gptoss_mxfp4_checkpoint(mxdir)
+        mxout = os.path.join(tmp, "gptoss-mxfp4.gguf")
+        mxr = run(binary, [mxdir, "--out", mxout, "--dtype", "f32"])
+        check(mxr.returncode == 0, "a published-layout (MXFP4 blocks + scales) gpt-oss converts (rc 0)",
+              mxr.stderr.strip())
+        if mxr.returncode == 0:
+            mf, mt = read(mxout)
+            same(mf.get("general.architecture"), "gpt_oss", "the MXFP4 export is still arch gpt_oss")
+            src_mx = os.path.join(mxdir, "model.safetensors")
+            MXH, MXFF, MXNE, MXG = 64, 32, 2, 2
+            for nm, shape in (("blk.0.ffn_gate_exps.weight", (MXH, MXFF, MXNE)),
+                              ("blk.0.ffn_up_exps.weight", (MXH, MXFF, MXNE)),
+                              ("blk.0.ffn_down_exps.weight", (MXH, MXFF, MXNE))):
+                check(nm in mt, f"{nm} is written")
+                if nm in mt:
+                    same(tuple(int(x) for x in mt[nm].shape), shape, f"{nm} dims")
+            # the experts stay MXFP4 even though the rest of the file is f32 -- that is what the reference
+            # writes (modify_tensors returns early for _blocks/_scales), and it is bit-exact
+            # the tensor TYPE is what a loader branches on: MXFP4 is ggml type 39, and the experts must be
+            # MXFP4 even though the rest of this file is f32 (the reference writes them raw and skips them)
+            _grd = gguf.GGUFReader(mxout)
+            _ttypes = {t.name: int(t.tensor_type) for t in _grd.tensors}
+            same(_ttypes.get("blk.0.ffn_down_exps.weight"), 39, "the experts are MXFP4 (ggml type 39)")
+            same(_ttypes.get("blk.0.ffn_gate_exps.weight"), 39, "gate is MXFP4 too")
+            same(_ttypes.get("blk.0.attn_q.weight"), 0, "...while the dense weights are f32 as asked (type 0)")
+
+            gu_b = raw_safetensors_bytes(src_mx, "model.layers.0.mlp.experts.gate_up_proj_blocks")
+            gu_s = raw_safetensors_bytes(src_mx, "model.layers.0.mlp.experts.gate_up_proj_scales")
+            dn_b = raw_safetensors_bytes(src_mx, "model.layers.0.mlp.experts.down_proj_blocks")
+            dn_s = raw_safetensors_bytes(src_mx, "model.layers.0.mlp.experts.down_proj_scales")
+
+            def stack_bytes(blocks, scales, n_rows, want_parity=None):
+                """Per expert, the rows of the (E, n, G, 16) block tensor, contiguous, as file bytes."""
+                out = b""
+                for e in range(MXNE):
+                    for r in range(n_rows):
+                        row = r if want_parity is None else 2 * r + want_parity
+                        for g in range(MXG):
+                            b_off = ((e * (n_rows if want_parity is None else 2 * n_rows)) + row) * MXG * 16 + g * 16
+                            s_off = ((e * (n_rows if want_parity is None else 2 * n_rows)) + row) * MXG + g
+                            out += mx_block_file_bytes(blocks[b_off:b_off + 16], scales[s_off])
+                return out
+
+            def got_bytes(nm):
+                return bytes(memoryview(mt[nm].data))
+
+            check(got_bytes("blk.0.ffn_gate_exps.weight") == stack_bytes(gu_b, gu_s, MXFF, 0),
+                  "gate is the even rows of the stacked blocks, block-exact")
+            check(got_bytes("blk.0.ffn_up_exps.weight") == stack_bytes(gu_b, gu_s, MXFF, 1),
+                  "up is the odd rows, block-exact")
+            check(got_bytes("blk.0.ffn_down_exps.weight") == stack_bytes(dn_b, dn_s, MXFF),
+                  "down passes through, block-exact")
+            # and the whole tensor is 17 bytes per 32 values, which is what llama.cpp reads
+            same(len(got_bytes("blk.0.ffn_down_exps.weight")), MXNE * MXFF * MXG * 17,
+                 "the down tensor is exactly 17 bytes per 32-value block")
+
+        # the scales cannot arrive before their blocks, and a mismatched pair is refused by shape
+        mxbad = os.path.join(tmp, "gptoss-mxfp4-bad")
+        os.makedirs(mxbad)
+        gptoss_mxfp4_checkpoint(mxbad)
+        st_bad = os.path.join(mxbad, "model.safetensors")
+        with open(st_bad, "rb") as fh:
+            n = struct.unpack("<Q", fh.read(8))[0]
+            hdr = json.loads(fh.read(n))
+            body = fh.read()
+        rebuilt = []
+        for nm, meta in hdr.items():
+            off = meta["data_offsets"]
+            blob = body[off[0]:off[1]]
+            if nm.endswith("down_proj_scales"):
+                cnt = meta["shape"][0] * meta["shape"][1] * meta["shape"][2] - 1
+                blob = blob[:cnt]
+                meta = dict(meta, shape=[meta["shape"][0], meta["shape"][1], meta["shape"][2] - 1])
+            rebuilt.append((nm, meta["shape"], meta["dtype"], blob))
+        write_safetensors(st_bad, rebuilt)
+        mxbr = run(binary, [mxbad, "--out", os.path.join(tmp, "mxfp4-bad.gguf"), "--dtype", "f32"])
+        check(mxbr.returncode == 1 and "scales" in mxbr.stderr,
+              "scales that do not match their blocks are refused, naming them", mxbr.stderr.strip())
 
         # a stacked expert tensor has no byte-shuffling equivalent after a re-lay: a quantised target is refused
         osq = os.path.join(tmp, "gptoss-wide")

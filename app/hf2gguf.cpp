@@ -1784,6 +1784,10 @@ Result convert(const Options& opts) {
         uint64_t skip_bytes = 0;              // leading rows dropped from the source (OPT's padded positions)
         bool act_order = false;               // g_idx is not the identity, so group = g_idx[i] (slice 8)
         std::vector<char> owned;  // stacked expert bytes; when empty, `t` is the source
+        // engine#3857 slice 14: a stacked MXFP4 expert split (gate/up) has to materialise the SCALE stream as
+        // well as the codes, because both are interleaved on the same axis in the checkpoint. When empty,
+        // `scale` is the source.
+        std::vector<char> owned_scale;
         bool transpose = false;   // gpt2's Conv1D: re-lay [in, out] as [out, in] (dims swapped at plan time)
     };
     std::vector<Planned> planned;
@@ -1791,6 +1795,9 @@ Result convert(const Options& opts) {
     std::map<std::pair<int64_t, std::string>, std::vector<std::pair<int64_t, const TensorRef*>>> experts;
     std::set<int64_t> router_blocks;
     std::map<int64_t, unsigned> map_exps;  // bit per projection that the map already stacked: 1 gate, 2 up, 4 down
+    // engine#3857 slice 14: an MXFP4 stacked expert arrives as two tensors (`*_blocks`, then `*_scales`), so
+    // the first is held here until its pair shows up.
+    std::map<std::string, const TensorRef*> pending_mxfp4;
     size_t ignored = 0;
     // engine#3857 slice 11: the NextN/MTP block, counted so the conversion line can say how many tensors were
     // dropped on purpose instead of leaving "some tensors were skipped" to be taken on faith.
@@ -1905,6 +1912,97 @@ Result convert(const Options& opts) {
         // The transpose comes BEFORE the split for the weights, not after: splitting the last axis of
         // [E, hidden, 2ff] and then reversing would give (ff, hidden, E), while ffn_gate_exps/ffn_up_exps read
         // dims[0] as the INPUT feature -> (hidden, ff, E). down_exps is the mirror image: dims[0] is the ff axis.
+        // engine#3857 slice 14, the MXFP4 half: the PUBLISHED gpt-oss checkpoints do not carry exact-dtype
+        // experts at all -- they carry `*_blocks` (uint8, [E, n, m/32, 16]) and `*_scales` (uint8,
+        // [E, n, m/32]), one E8M0 scale per 32 values, and the reference repacks them straight into ggml
+        // MXFP4 (conversion/gpt_oss.py:49-82). Its `transform_nibble_layout` is byte-identical to this
+        // converter's own writer transform (measured on random blocks in both directions), so the codes go
+        // through the existing MXFP4 path untouched: what is needed here is pairing the two tensors and, for
+        // the fused gate/up, splitting BOTH streams on the same axis.
+        if (traits.stack_split) {
+            const std::string ex = "model.layers.{bid}.mlp.experts.";
+            const bool gu_blocks = split.base == ex + "gate_up_proj_blocks";
+            const bool gu_scales = split.base == ex + "gate_up_proj_scales";
+            const bool dn_blocks = split.base == ex + "down_proj_blocks";
+            const bool dn_scales = split.base == ex + "down_proj_scales";
+            if (gu_blocks || dn_blocks) {
+                pending_mxfp4[split.base] = &ref;
+                continue;
+            }
+            if (gu_scales || dn_scales) {
+                // "…down_proj_scales" -> "…down_proj", and the stash is keyed by "…down_proj_blocks"
+                const std::string stem = split.base.substr(0, split.base.size() - 7);
+                const std::string base = stem;
+                const auto pit = pending_mxfp4.find(stem + "_blocks");
+                if (pit == pending_mxfp4.end())
+                    throw std::runtime_error(name_ + ": the scales arrive before their *_blocks in this "
+                                                       "checkpoint; the repack needs both halves of every block");
+                const TensorRef& bref = *pit->second;
+                const auto& bs = bref.t->shape;
+                const auto& ss = ref.t->shape;
+                if (bs.size() != 4 || ss.size() != 3 || bs[3] != 16)
+                    throw std::runtime_error(name_ + ": a stacked MXFP4 expert must be blocks [E, n, groups, 16] "
+                                                       "and scales [E, n, groups]");
+                const uint64_t ne = static_cast<uint64_t>(bs[0]);
+                const uint64_t rows = static_cast<uint64_t>(bs[1]);
+                const uint64_t groups = static_cast<uint64_t>(bs[2]);
+                if (static_cast<uint64_t>(ss[0]) != ne || static_cast<uint64_t>(ss[1]) != rows ||
+                    static_cast<uint64_t>(ss[2]) != groups)
+                    throw std::runtime_error(name_ + ": its scales are " + std::to_string(ss[0]) + "x" +
+                                             std::to_string(ss[1]) + "x" + std::to_string(ss[2]) +
+                                             " but the blocks are " + std::to_string(ne) + "x" +
+                                             std::to_string(rows) + "x" + std::to_string(groups));
+                const uint64_t m = groups * kMxfp4Block;
+                const uint8_t* bd = bref.t->data;
+                const uint8_t* sd = ref.t->data;
+                const uint64_t row_codes = groups * 16;   // m/2 bytes
+                const uint64_t row_scales = groups;
+                const auto emit_mx = [&](const char* tensor, uint64_t n_out, std::vector<char> codes,
+                                         std::vector<char> scales, unsigned bit) {
+                    Planned p;
+                    p.gguf_name = expand(std::string("blk.{bid}.") + tensor, split.block);
+                    p.dims_rev = {m, n_out, ne};
+                    p.t = bref.t;
+                    p.in_dtype = "U8";
+                    p.out_dtype = "MXFP4";
+                    p.scale = ref.t;
+                    p.owned = std::move(codes);
+                    p.owned_scale = std::move(scales);
+                    planned.push_back(std::move(p));
+                    map_exps[split.block] |= bit;
+                };
+                if (!base.empty() && base == ex + "down_proj") {
+                    std::vector<char> codes(bd, bd + ne * rows * row_codes);
+                    std::vector<char> scales(sd, sd + ne * rows * row_scales);
+                    emit_mx("ffn_down_exps.weight", rows, std::move(codes), std::move(scales), 4u);
+                } else {
+                    // gate/up are interleaved on dim 1 of the STACKED tensor: even rows are gate, odd are up
+                    if (rows % 2 != 0)
+                        throw std::runtime_error(name_ + ": the fused gate_up axis is not even, so it cannot be "
+                                                           "split into gate and up");
+                    const uint64_t ff = rows / 2;
+                    std::vector<char> gcode(ne * ff * row_codes), ucode(ne * ff * row_codes);
+                    std::vector<char> gscale(ne * ff * row_scales), uscale(ne * ff * row_scales);
+                    for (uint64_t e = 0; e < ne; ++e)
+                        for (uint64_t f = 0; f < ff; ++f) {
+                            const uint64_t src_g = ((e * rows) + 2 * f) * row_codes;
+                            const uint64_t src_u = ((e * rows) + 2 * f + 1) * row_codes;
+                            const uint64_t dst = (e * ff + f) * row_codes;
+                            std::memcpy(gcode.data() + dst, bd + src_g, row_codes);
+                            std::memcpy(ucode.data() + dst, bd + src_u, row_codes);
+                            const uint64_t sg = ((e * rows) + 2 * f) * row_scales;
+                            const uint64_t su = ((e * rows) + 2 * f + 1) * row_scales;
+                            const uint64_t ds = (e * ff + f) * row_scales;
+                            std::memcpy(gscale.data() + ds, sd + sg, row_scales);
+                            std::memcpy(uscale.data() + ds, sd + su, row_scales);
+                        }
+                    emit_mx("ffn_gate_exps.weight", ff, std::move(gcode), std::move(gscale), 1u);
+                    emit_mx("ffn_up_exps.weight", ff, std::move(ucode), std::move(uscale), 2u);
+                }
+                continue;
+            }
+        }
+
         if (traits.stack_split) {
             const std::string ex = "model.layers.{bid}.mlp.experts.";
             const bool is_gu = split.base == ex + "gate_up_proj";
@@ -2598,10 +2696,17 @@ Result convert(const Options& opts) {
             // ggml's block byte t holds element t (low) and element t+16 (high). So the repack mixes
             // two of Quark's bytes into one and the E8M0 scale copies through unchanged -- the block
             // shape is the same 32, which is what makes --quant mxfp4 lossless.
-            const uint64_t out_n = dims.size() < 2 ? 1 : dims[1];
+            // engine#3857 slice 14: a stacked expert tensor arrives as (m, n, E); the packed layout is
+            // row-major over (E, n), so every trailing axis after dim 1 flattens into rows. For the 2-D
+            // Quark weights this loop is a no-op.
+            uint64_t out_n = dims.size() < 2 ? 1 : dims[1];
+            for (size_t k = 2; k < dims.size(); ++k) out_n *= dims[k];
             const uint64_t in_n = dims.empty() ? 1 : dims[0];
-            const uint8_t* w8 = p.t->data;
-            const uint8_t* s8 = p.scale->data;
+            // ... and the streams may be owned buffers rather than the source tensors, for the split case
+            const uint8_t* w8 = p.owned.empty() ? p.t->data
+                                                : reinterpret_cast<const uint8_t*>(p.owned.data());
+            const uint8_t* s8 = p.owned_scale.empty() ? p.scale->data
+                                                      : reinterpret_cast<const uint8_t*>(p.owned_scale.data());
             const uint64_t half_in = in_n / 2;
             const uint64_t blocks = in_n / kMxfp4Block;
             auto nibble = [](uint8_t byte, uint64_t which) -> uint8_t {

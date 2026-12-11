@@ -17,14 +17,15 @@
 
 #include "audio_exec.h"                 // run_audio_graph / run_decoder_graph / DecoderStepCache
 #include "forward/include/audio_mel.h"  // MelConfig, log_mel_spectrogram
+#include "forward/include/file_create.h"  // onebit_fopen_private_wb: 0600 dumps, no symlink follow
 #include "forward/include/whisper_ids.h"
 #include "onnx_graph.h"                 // parse_onnx_graph, OnnxGraphInfo
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdio>    // fwrite / fprintf on the 0600 dump files
 #include <filesystem>
-#include <fstream>
 #include <memory>
 
 namespace fs = std::filesystem;
@@ -320,10 +321,15 @@ bool Transcriber::run(const std::vector<float>& pcm16k, const std::vector<int64_
         // being guessed at. Little-endian f32; the mel is (bins, frames), the encoder output (d0 x d1 x d2).
         if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP")) {
             const std::string pre = std::string(dump) + "-w" + std::to_string(w);
-            std::ofstream f(pre + "-mel.bin", std::ios::binary);
-            if (f) f.write(reinterpret_cast<const char*>(mel.data()), std::streamsize(mel.size() * sizeof(float)));
-            std::ofstream d(pre + "-mel.dims");
-            d << i.cfg.bins << " " << i.cfg.frames << "\n";
+            // 0600 and never through a symlink (file_create.h): the path is built from an environment variable.
+            if (std::FILE* f = onebit_fopen_private_wb((pre + "-mel.bin").c_str())) {
+                std::fwrite(mel.data(), sizeof(float), mel.size(), f);
+                std::fclose(f);
+            }
+            if (std::FILE* d = onebit_fopen_private_wb((pre + "-mel.dims").c_str())) {
+                std::fprintf(d, "%d %d\n", int(i.cfg.bins), int(i.cfg.frames));
+                std::fclose(d);
+            }
         }
         AudioRunResult xa;
         if (!run_audio_graph(i.enc, mel.data(), i.cfg.bins, i.cfg.frames, "", &xa, why)) {
@@ -332,11 +338,15 @@ bool Transcriber::run(const std::vector<float>& pcm16k, const std::vector<int64_
         }
         if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP")) {
             const std::string pre = std::string(dump) + "-w" + std::to_string(w);
-            std::ofstream f(pre + "-xa.bin", std::ios::binary);
-            if (f) f.write(reinterpret_cast<const char*>(xa.data.data()), std::streamsize(xa.data.size() * sizeof(float)));
-            std::ofstream dd(pre + "-xa.dims");
-            for (int64_t dim : xa.dims) dd << dim << " ";
-            dd << "\n";
+            if (std::FILE* f = onebit_fopen_private_wb((pre + "-xa.bin").c_str())) {
+                std::fwrite(xa.data.data(), sizeof(float), xa.data.size(), f);
+                std::fclose(f);
+            }
+            if (std::FILE* dd = onebit_fopen_private_wb((pre + "-xa.dims").c_str())) {
+                for (int64_t dim : xa.dims) std::fprintf(dd, "%lld ", static_cast<long long>(dim));
+                std::fprintf(dd, "\n");
+                std::fclose(dd);
+            }
         }
         std::vector<int64_t> seq = prompt;
         DecoderStepCache dcache;

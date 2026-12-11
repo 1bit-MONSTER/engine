@@ -1008,6 +1008,15 @@ struct Ctx {
     // (gguf-py add_sliding_window), and its MoE has no dense sibling -- every layer is experts only -- so
     // `expert_feed_forward_length` comes from `intermediate_size` rather than `moe_intermediate_size`.
     int64_t sliding_window = 0;
+    // engine#3857 slice 14 review: rope SCALING. The published gpt-oss card carries a top-level
+    // `rope_theta: 150000` and `rope_scaling {rope_type: yarn, factor: 32,
+    // original_max_position_embeddings: 4096, beta_fast: 32, beta_slow: 1, truncate: false}`; without
+    // `rope.scaling.factor` the loader substitutes 1.0 and every position beyond the trained window is
+    // wrong -- silently (conversion/base.py:1675-1695 writes these for any scaling type).
+    std::string rope_type;      // "none" when the checkpoint asks for none
+    double rope_factor = 0.0, yarn_beta_fast = 0.0, yarn_beta_slow = 0.0;
+    int64_t rope_orig_ctx = 0;
+    int yarn_truncate = -1;     // -1 = the checkpoint does not say
 };
 
 uint64_t space_available(const std::string& out) {
@@ -1269,10 +1278,29 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
     if (traits.stack_split) {
         if (c.moe_ffn <= 0 && c.ffn > 0) c.moe_ffn = c.ffn;
         c.sliding_window = json_int(cfg, "sliding_window", 0);
-        if (cfg.contains("rope_parameters") && cfg["rope_parameters"].is_object()) {
-            const json& rp = cfg["rope_parameters"];
-            if (rp.contains("rope_theta")) c.rope_theta = json_num(rp, "rope_theta", c.rope_theta);
-        }
+    }
+    // engine#3857 slice 14 review: rope scaling, read from whichever object the checkpoint uses. MEASURED on
+    // openai/gpt-oss-20b/config.json: it carries a top-level `rope_theta: 150000` and a `rope_scaling` object
+    // ({rope_type yarn, factor 32, original_max_position_embeddings 4096, beta_fast 32, beta_slow 1,
+    // truncate false}) with `rope_parameters: null` -- an earlier revision of this code claimed the reverse,
+    // generalising from `hf-internal-testing/tiny-random-GptOssForCausalLM`, which is a transformers-5.x
+    // re-save that nests the same fields under `rope_parameters`. Both spellings are supported; the published
+    // one is the one that has to be right.
+    const json* rs = nullptr;
+    if (cfg.contains("rope_scaling") && cfg["rope_scaling"].is_object()) rs = &cfg["rope_scaling"];
+    else if (cfg.contains("rope_parameters") && cfg["rope_parameters"].is_object()) rs = &cfg["rope_parameters"];
+    if (rs != nullptr) {
+        c.rope_type = json_str(*rs, "rope_type");
+        if (c.rope_type.empty()) c.rope_type = json_str(*rs, "type");
+        if (c.rope_type == "default") c.rope_type.clear();
+        c.rope_factor = json_num(*rs, "factor", 0.0);
+        c.rope_orig_ctx = json_int(*rs, "original_max_position_embeddings", 0);
+        c.yarn_beta_fast = json_num(*rs, "beta_fast", 0.0);
+        c.yarn_beta_slow = json_num(*rs, "beta_slow", 0.0);
+        if (rs->contains("truncate") && (*rs)["truncate"].is_boolean())
+            c.yarn_truncate = (*rs)["truncate"].get<bool>() ? 1 : 0;
+        // the re-saved shape keeps `rope_theta` inside the same object
+        if (json_num(cfg, "rope_theta", 0.0) <= 0.0) c.rope_theta = json_num(*rs, "rope_theta", c.rope_theta);
     }
     // engine#3857 slice 11: GLM-4.6's MoE keys and its partial rope (conversion/glm.py:151-190).
     c.n_shared = json_int(cfg, "n_shared_experts", 0);
@@ -1356,6 +1384,22 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         }
         kw.kv_f32(a + traits.eps_key, static_cast<float>(c.eps));
         if (traits.rope) kw.kv_f32(a + ".rope.freq_base", static_cast<float>(c.rope_theta));
+        // engine#3857 slice 14 review: the scaling TYPE and FACTOR, which the reference writes for every type
+        // (conversion/base.py:1675-1695). Without the factor the loader uses 1.0 -- a 128k-trained yarn model
+        // then computes positions as if it had never been scaled, and does so silently.
+        if (traits.rope && !c.rope_type.empty()) {
+            kw.kv_str(a + ".rope.scaling.type", c.rope_type);
+            if (c.rope_factor > 0.0) kw.kv_f32(a + ".rope.scaling.factor", static_cast<float>(c.rope_factor));
+            if (c.rope_orig_ctx > 0)
+                kw.kv_u32(a + ".rope.scaling.original_context_length", static_cast<uint32_t>(c.rope_orig_ctx));
+            if (c.rope_type == "yarn") {
+                if (c.yarn_beta_fast > 0.0)
+                    kw.kv_f32(a + ".rope.scaling.yarn_beta_fast", static_cast<float>(c.yarn_beta_fast));
+                if (c.yarn_beta_slow > 0.0)
+                    kw.kv_f32(a + ".rope.scaling.yarn_beta_slow", static_cast<float>(c.yarn_beta_slow));
+                if (c.yarn_truncate >= 0) kw.kv_bool(a + ".rope.scaling.yarn_truncate", c.yarn_truncate != 0);
+            }
+        }
         if (traits.rope && c.yarn_log_mul > 0.0)
             kw.kv_f32(a + ".rope.scaling.yarn_log_multiplier", static_cast<float>(c.yarn_log_mul));
         // engine#3857 slice 13: V3.2's sparse-attention indexer (conversion/deepseek.py:516-521).

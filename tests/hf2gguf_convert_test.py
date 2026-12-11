@@ -1291,7 +1291,7 @@ OSH, OSHEADS, OSKV, OSHD = 16, 2, 1, 8
 OSFF, OSE, OSV = 8, 2, 6
 
 
-def gptoss_checkpoint(dirpath, drop_sinks=False, twice_ff=False, hidden=OSH, ff=OSFF):
+def gptoss_checkpoint(dirpath, drop_sinks=False, twice_ff=False, hidden=OSH, ff=OSFF, resaved=False):
     tensors = []
     OSH, OSFF = hidden, ff   # local shadow: the 32-wide variant needs a Q8_0-legal input width
 
@@ -1329,19 +1329,28 @@ def gptoss_checkpoint(dirpath, drop_sinks=False, twice_ff=False, hidden=OSH, ff=
                    "added_tokens": [{"id": OSV - 1, "content": "<|endoftext|>", "special": True}]}, f)
     with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
         json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False}, f)
-    # the real shape of openai/gpt-oss's config, shrunk: experts-only MLP, rope under `rope_parameters`
-    # (transformers 5.x nesting) and NO top-level rope_theta
+    # The PUBLISHED shape (measured on openai/gpt-oss-20b/config.json, shrunk): experts-only MLP, a
+    # TOP-LEVEL rope_theta and a `rope_scaling` object, with `rope_parameters` absent. `resaved=True` writes
+    # the transformers-5.x re-save instead, which nests the same fields under `rope_parameters` and drops
+    # the top-level theta -- that is the shape hf-internal-testing's tiny checkpoint carries, and the
+    # converter has to read both, but the published one is the one a user's file has.
+    yarn = {"beta_fast": 32.0, "beta_slow": 1.0, "factor": 32.0,
+            "original_max_position_embeddings": 64, "rope_type": "yarn", "truncate": False}
+    cfg = {"architectures": ["GptOssForCausalLM"], "model_type": "gpt_oss",
+           "num_hidden_layers": 1, "hidden_size": OSH, "num_attention_heads": OSHEADS,
+           "num_key_value_heads": OSKV, "head_dim": OSHD, "intermediate_size": OSFF,
+           "num_local_experts": OSE, "num_experts_per_tok": 1, "attention_bias": True,
+           "sliding_window": 4, "layer_types": ["sliding_attention"],
+           "rms_norm_eps": 1e-5, "max_position_embeddings": 64, "vocab_size": OSV,
+           "eos_token_id": OSV - 1, "tie_word_embeddings": False}
+    if resaved:
+        cfg["rope_parameters"] = dict(yarn, rope_theta=150000.0)
+    else:
+        cfg["rope_theta"] = 150000.0
+        cfg["rope_scaling"] = yarn
+        cfg["rope_parameters"] = None
     with open(os.path.join(dirpath, "config.json"), "w") as f:
-        json.dump({"architectures": ["GptOssForCausalLM"], "model_type": "gpt_oss",
-                   "num_hidden_layers": 1, "hidden_size": OSH, "num_attention_heads": OSHEADS,
-                   "num_key_value_heads": OSKV, "head_dim": OSHD, "intermediate_size": OSFF,
-                   "num_local_experts": OSE, "num_experts_per_tok": 1, "attention_bias": True,
-                   "sliding_window": 4, "layer_types": ["sliding_attention"],
-                   "rms_norm_eps": 1e-5, "max_position_embeddings": 64, "vocab_size": OSV,
-                   "eos_token_id": OSV - 1, "tie_word_embeddings": False,
-                   "rope_parameters": {"beta_fast": 32.0, "beta_slow": 1.0, "factor": 32.0,
-                                       "original_max_position_embeddings": 64, "rope_theta": 150000.0,
-                                       "rope_type": "yarn", "truncate": False}}, f)
+        json.dump(cfg, f)
 
 
 def opt_checkpoint(dirpath, drop_eps=False):
@@ -2989,7 +2998,30 @@ def main():
                   "rms eps", repr(of.get("gpt_oss.attention.layer_norm_rms_epsilon")))
             # the nesting that would otherwise convert a wrong model: no top-level rope_theta exists, so a
             # reader that only knows `rope_scaling` would silently write 10000 instead of 150000
-            same(of.get("gpt_oss.rope.freq_base"), 150000.0, "rope_theta is read from rope_parameters")
+            # the published card's shape: top-level rope_theta plus a rope_scaling object
+            same(of.get("gpt_oss.rope.freq_base"), 150000.0, "rope.freq_base is the card's top-level rope_theta")
+            # ... and the scaling itself, which the loader needs or it quietly uses factor 1.0
+            same(of.get("gpt_oss.rope.scaling.type"), "yarn", "rope.scaling.type is yarn")
+            same(of.get("gpt_oss.rope.scaling.factor"), 32.0, "rope.scaling.factor is the card's 32")
+            same(of.get("gpt_oss.rope.scaling.original_context_length"), 64,
+                 "rope.scaling.original_context_length is original_max_position_embeddings")
+            same(of.get("gpt_oss.rope.scaling.yarn_beta_fast"), 32.0, "yarn_beta_fast")
+            same(of.get("gpt_oss.rope.scaling.yarn_beta_slow"), 1.0, "yarn_beta_slow")
+            same(of.get("gpt_oss.rope.scaling.yarn_truncate"), False, "yarn_truncate")
+
+            # the transformers-5.x re-save nests the same fields under rope_parameters and drops the
+            # top-level theta; it must reach the same header
+            osre = os.path.join(tmp, "gptoss-resaved")
+            os.makedirs(osre)
+            gptoss_checkpoint(osre, resaved=True)
+            osreout = os.path.join(tmp, "gptoss-resaved.gguf")
+            osr2 = run(binary, [osre, "--out", osreout, "--dtype", "f32"])
+            check(osr2.returncode == 0, "the re-saved (rope_parameters) config converts (rc 0)", osr2.stderr.strip())
+            if osr2.returncode == 0:
+                rf2, _rt2 = read(osreout)
+                same(rf2.get("gpt_oss.rope.freq_base"), 150000.0,
+                     "the re-save's nested rope_theta is read too")
+                same(rf2.get("gpt_oss.rope.scaling.factor"), 32.0, "and its nested factor")
 
             # shapes, in ggml's order
             for name, shape in (("blk.0.ffn_gate_exps.weight", (OSH, OSFF, OSE)),

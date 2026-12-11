@@ -136,6 +136,42 @@ fatal_line_in_log() {   # <log>
   grep -m1 -nE 'failed to prepare command [0-9]+ kind=[A-Za-z]+|ggml_backend_sched_graph_compute_async failed|failed to compute graph|off = [0-9]+, n_batch = [0-9]+, ret = -[0-9]+|Context size has been exceeded\.|Compute error\.' "$1" 2>/dev/null
 }
 
+# engine#4185: a row can record a number while the box goes two orders of magnitude slow INSIDE that row (measured on
+# strixhalo twice: prompt processing at 433.42 tok/s and then 4.83 in one process, graphs reused unchanged).
+#
+# A statistic over a log full of mixed samples cannot see that: the four tried here and on the archived logs either
+# flagged healthy rows (8/45 and 17/45, the second set including 12 of 39 healthy) or missed this very case (1.42x on the
+# motivating log; 0/45 blind). tok/s is comparable only between samples of the SAME task. So the row asks its own
+# question twice: the last two prompt evaluations in a server log must be the same prompt (same token count) and within
+# a factor of each other. Measured on a quiet box, five repetitions of one prompt spread 1.1-2.6 %, and two processes
+# 1.5 %, so the default 2x is ~30x the honest spread.
+#
+# Returns 0 same-prompt pair within the factor (prints it), 1 the repeat is slower by more than HW_GATE_DRIFT_MAX,
+# 2 nothing to judge -- fewer than two prompt evaluations, or the last two are not the same token count. A row that
+# cannot be judged is a SKIP, never a PASS (engine#2522).
+repeat_pair_in_log() {   # <log>
+    [ -f "$1" ] || return 2
+    awk -v max="${HW_GATE_DRIFT_MAX:-2}" '
+        match($0, /prompt eval time = *[0-9.]+ ms \/ *[0-9]+ tokens *\( *[0-9.]+ ms per token, *[0-9.]+ tokens per second\)/) {
+            cell = substr($0, RSTART, RLENGTH)
+            tok = cell; sub(/^.*\/ */, "", tok); sub(/ tokens.*/, "", tok)
+            sp = cell; sub(/^.*, */, "", sp); sub(/ tokens per second.*/, "", sp)
+            if (tok ~ /^[0-9]+$/ && sp ~ /^[0-9]+\.[0-9]+$/) { ptok[++n] = tok + 0; pspeed[n] = sp + 0 }
+        }
+        END {
+            if (n < 2) exit 2
+            if (ptok[n] != ptok[n - 1]) exit 2          # not the same prompt: nothing to compare
+            ratio = (pspeed[n] > 0) ? pspeed[n - 1] / pspeed[n] : 0
+            printf "same %d-token prompt: first %.2f tok/s / repeat %.2f tok/s, ratio %.2f (max %s)\n", ptok[n], pspeed[n - 1], pspeed[n], ratio, max
+            exit (ratio > max + 0) ? 1 : 0
+        }' "$1"
+}
+
+if [ "${1:-}" = --scan-repeat ]; then   # internal: tests/hw_gate_drift_test.sh; before the GPU queue
+  repeat_pair_in_log "$2"
+  exit $?
+fi
+
 if [ "${1:-}" = --scan-log ]; then   # internal: tests/hw_gate_fatal_log_test.sh; before the GPU queue, takes no ticket
   if line=$(fatal_line_in_log "$2"); then echo "$line"; exit 1; fi
   exit 0
@@ -494,6 +530,14 @@ if [ "$SERVE_STEP" = 1 ]; then
     if [ "$needle" = 1 ]; then
       python3 "$ROOT/tests/hrx_long_prompt.py" --url "http://127.0.0.1:$PORT" > "$out/needle-$name.txt" 2>&1 || rc=$((rc | 4))
     fi
+    # engine#4185: the same prompt twice, back to back, so the row owns a like-for-like pair (engine#4185's design: a
+    # repeat of the first prompt is the only comparison tok/s supports). Deterministic content, temperature 0, same
+    # max_tokens, so the only difference the server can report is the speed.
+    for _ in 1 2; do
+      curl -sf "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d '{"messages":[{"role":"user","content":"Name three primary colors."}],"max_tokens":16,"temperature":0}' \
+        > /dev/null 2>&1 || true
+    done
     if [ "$doplace" = 1 ] && [ "$dokat" = 0 ] && [ "$needle" = 0 ]; then
       # placement alone: one chat request, so a prompt graph and decode graphs are scheduled too
       curl -sf "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
@@ -1158,6 +1202,16 @@ if has kat || has needle || has kld || has placement; then
         result "log $name" FAIL - "compute failure in the server log: $(printf '%s' "$line" | cut -c1-200)"
       else
         result "log $name" PASS - "no compute failure in the server log"
+      fi
+      # engine#4185: and the row must not record a number for a run that went slow inside itself. The row asks its own
+      # question twice (the same prompt, back to back, at the end of the loop); these two samples are the comparison.
+      if drift=$(repeat_pair_in_log "$OUT/server-$name.log"); then
+        result "drift $name" PASS - "$drift"
+      else
+        case $? in
+          1) result "drift $name" FAIL - "the box drifted mid-row: $drift" ;;
+          *) result "drift $name" SKIP - "fewer than two same-prompt evaluations in the server log (cannot judge)" ;;
+        esac
       fi
     fi
   done <<< "$MODEL_TABLE"

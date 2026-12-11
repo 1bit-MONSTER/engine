@@ -1396,6 +1396,10 @@ add_test(NAME hw_gate_kept_log COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_ke
 # the rule on synthetic logs: no device, no model, no ticket.
 add_test(NAME hw_gate_fatal_log COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_fatal_log_test.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME hw_gate_phase_rows COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_phase_rows_test.sh ${CMAKE_SOURCE_DIR})
+# engine#4185: a row must not record a number for a run that went 100x slow INSIDE it. The comparison is the same prompt
+# twice (measured: 1.1-2.6 % spread on a quiet box, so 2x is ~30x the honest noise). --scan-repeat drives the predicate
+# on synthetic server logs: no device, no ticket.
+add_test(NAME hw_gate_drift COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_drift_test.sh ${CMAKE_SOURCE_DIR})
 # engine#3030: an NPU-only phase set must not claim the GPU token. The gate claims ~/GPU-TOKEN for the whole run, which is
 # right when a GPU phase is named and wrong when only `npu`/`npuserve` are: measured 2026-11-20, `--phases npuserve` waited
 # 858 s behind GPU work and then held the GPU for an NPU-only test. A stub gpu-hold on PATH counts the calls, so this row

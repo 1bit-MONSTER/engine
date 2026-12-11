@@ -670,6 +670,20 @@ ArchTraits traits_for(const std::string& arch) {
 }
 
 // The four gpt2 projections that are Conv1D; `wte`/`wpe` are Embeddings and keep their layout.
+// engine#3857: the linear_attn tensors whose V heads are reordered grouped->tiled. A PACKED one
+// cannot use the element walk below: the reference has a SECOND implementation for it
+// (`_transform_nvfp4_weight`, conversion/qwen.py:520-560) that permutes codes AND scales on the
+// 16-column grid. The packed branches plan and `continue` before that walk, so without this check a
+// quantised checkpoint converts with rc 0 to a model whose V heads are in the checkpoint's order --
+// shape-valid, dtype-legal, and wrong. Refusing until that is ported is the honest answer.
+bool is_linear_v_reorder_target(const std::string& n) {
+    return ends_with(n, ".linear_attn.in_proj_qkv.weight") || ends_with(n, ".linear_attn.in_proj_z.weight") ||
+           ends_with(n, ".linear_attn.in_proj_a.weight")  || ends_with(n, ".linear_attn.in_proj_b.weight") ||
+           ends_with(n, ".linear_attn.A_log")             || ends_with(n, ".linear_attn.dt_bias") ||
+           ends_with(n, ".linear_attn.dt_proj.weight")    || ends_with(n, ".linear_attn.dt_proj.bias") ||
+           ends_with(n, ".linear_attn.conv1d.weight")     || ends_with(n, ".linear_attn.out_proj.weight");
+}
+
 bool is_conv1d_target(const std::string& gguf_name) {
     return gguf_name.find(".attn_qkv") != std::string::npos || gguf_name.find(".attn_output") != std::string::npos ||
            gguf_name.find(".ffn_up") != std::string::npos || gguf_name.find(".ffn_down") != std::string::npos;
@@ -2281,6 +2295,12 @@ Result convert(const Options& opts) {
         const auto mit = mxfp4_of.find(name_);
         if (mit != mxfp4_of.end()) {
             const laya::Tensor* sc = mit->second;
+            if (traits.mrope && c.lin_k_heads > 0 && c.lin_v_heads > 0 && c.lin_k_heads != c.lin_v_heads &&
+                is_linear_v_reorder_target(name_))
+                throw std::runtime_error(name_ + ": a PACKED (MXFP4) linear_attn tensor needs the grouped->tiled "
+                                         "V-head reorder, and that moves codes AND scales on the 16-column grid "
+                                         "(conversion/qwen.py:520-560), which is not ported; refusing rather than "
+                                         "writing the checkpoint's own order (engine#3857)");
             // The declaration, when the checkpoint carries one, is checked before the shape: an int4 packed
             // at the same block width is shape-identical to MXFP4, and repacking it as E2M1 would be a silent
             // mis-decode of every value.
@@ -2491,6 +2511,12 @@ Result convert(const Options& opts) {
         if (gguf_tmpl == nullptr)
             throw std::runtime_error("no GGUF name for checkpoint tensor " + wname + " (" + arch->arch + " map: " +
                                      std::to_string(arch->map_len) + " rows from llama.cpp " + kHf2GgufMapPin + ")");
+        if (traits.mrope && c.lin_k_heads > 0 && c.lin_v_heads > 0 && c.lin_k_heads != c.lin_v_heads &&
+            is_linear_v_reorder_target(wname))
+            throw std::runtime_error(wname + ": a PACKED linear_attn tensor needs the grouped->tiled V-head "
+                                     "reorder, and that moves codes AND scales on the 16-column grid "
+                                     "(conversion/qwen.py:520-560), which is not ported; refusing rather than "
+                                     "writing the checkpoint's own order (engine#3857)");
         if (q.family.empty())
             throw std::runtime_error("checkpoint has " + wname + " but config.json declares no "
                                      "quantization_config.quant_method, so the packing cannot be known");

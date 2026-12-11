@@ -1364,6 +1364,82 @@ def qwen35moe_checkpoint(dirpath, equal_heads=False):
                    "rope_parameters": {"rope_theta": 10000000.0, "mrope_section": [2, 2, 2, 2]}}, f)
 
 
+def qwen35moe_packed_checkpoint(dirpath):
+    """The same architecture with `linear_attn.in_proj_qkv` packed MXFP4-style: `...weight` U8
+    [out, in/2] plus `...weight_scale` U8 [out, in/32]. Hidden is 32 so the 32-wide blocks are whole.
+
+    This exists because the packed branches recognise themselves from the TENSOR, not from the map
+    (`app/hf2gguf.cpp:1710`, `:2289`), and the MXFP4 branch `continue`s at `:2313` -- BEFORE the
+    V-head permutation at `:2373`. The reference handles that case with a second implementation that
+    permutes codes AND scales on the 16-column grid (`conversion/qwen.py:520-560`). Until that is
+    ported the converter must refuse it: the shape is valid, so a silently un-reordered tensor is a
+    wrong model that loads.
+    """
+    H, KH, VH, KD, VD = 32, 2, 4, 4, 4
+    FF, NE, V = 16, 2, 6
+    qkv_rows = 2 * KH * KD + VH * VD
+    tensors = []
+
+    def f32(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "F32", b"".join(struct.pack("<f", 0.5) for _ in range(n))))
+
+    def u8(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "U8", bytes((i * 37 + 11) & 0xFF for i in range(n))))
+
+    p = "model.layers.0."
+    f32(p + "input_layernorm.weight", [H])
+    f32(p + "post_attention_layernorm.weight", [H])
+    u8(p + "linear_attn.in_proj_qkv.weight", [qkv_rows, H // 2])
+    u8(p + "linear_attn.in_proj_qkv.weight_scale", [qkv_rows, H // 32])
+    f32(p + "linear_attn.in_proj_z.weight", [VH * VD, H])
+    f32(p + "linear_attn.in_proj_a.weight", [VH, H])
+    f32(p + "linear_attn.in_proj_b.weight", [VH, H])
+    f32(p + "linear_attn.out_proj.weight", [H, VH * VD])
+    f32(p + "linear_attn.A_log", [VH])
+    f32(p + "linear_attn.dt_proj.weight", [VH, H])
+    f32(p + "linear_attn.dt_proj.bias", [VH])
+    f32(p + "linear_attn.conv1d.weight", [2 * KH * KD + VH * VD, 1, 4])
+    p2 = "model.layers.1."
+    f32(p2 + "input_layernorm.weight", [H])
+    f32(p2 + "post_attention_layernorm.weight", [H])
+    for proj, w in (("q_proj", 2 * 8), ("k_proj", 8), ("v_proj", 8), ("o_proj", H)):
+        f32(p2 + f"self_attn.{proj}.weight", [w, H])
+    for b in range(2):
+        q = f"model.layers.{b}."
+        f32(q + "mlp.router.weight", [NE, H])
+        f32(q + "mlp.experts.gate_up_proj", [NE, 2 * FF, H])
+        f32(q + "mlp.experts.down_proj", [NE, H, FF])
+    f32("model.embed_tokens.weight", [V, H])
+    f32("model.norm.weight", [H])
+    f32("lm_head.weight", [V, H])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(V - 1)}
+    vocab["<|endoftext|>"] = V - 1
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
+                   "added_tokens": [{"id": V - 1, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3_5MoeForCausalLM"], "model_type": "qwen3_5_moe",
+                   "num_hidden_layers": 2, "hidden_size": H, "num_attention_heads": 2,
+                   "num_key_value_heads": 1, "head_dim": 8, "intermediate_size": FF,
+                   "moe_intermediate_size": FF, "num_experts": NE, "num_experts_per_tok": 1,
+                   "linear_num_key_heads": KH, "linear_num_value_heads": VH,
+                   "linear_key_head_dim": KD, "linear_value_head_dim": VD,
+                   "rms_norm_eps": 1e-6, "max_position_embeddings": 64, "vocab_size": V,
+                   "eos_token_id": V - 1, "tie_word_embeddings": False,
+                   "layer_types": ["linear_attention", "full_attention"],
+                   "rope_parameters": {"rope_theta": 10000000.0, "mrope_section": [2, 2, 2, 2]}}, f)
+
+
 def gptoss_mxfp4_checkpoint(dirpath, hidden=64, ff=32, ne=2):
     """The PUBLISHED layout: experts as MXFP4 `*_blocks` (uint8, [E, n, m/32, 16]) + `*_scales`
     (uint8, [E, n, m/32]), one E8M0 scale per 32 values -- what gpt-oss-20b/120b actually ship, as
@@ -3346,6 +3422,24 @@ def main():
             check(badcv == 0,
                   "conv1d: Q/K channels untouched and V channels reordered (grouped->tiled), element-exact",
                   f"{badcv} differ")
+
+        # A PACKED linear_attn must be REFUSED, not written in the checkpoint's grouped order. The packed
+        # branches recognise themselves from the tensor (`:1710`, `:2289`) and the MXFP4 one `continue`s at
+        # `:2313`, before the permutation at `:2373` -- so this converted with rc 0 and a shape-correct,
+        # silently un-reordered `attn_qkv`. The reference permutes codes AND scales on the 16-column grid
+        # (`conversion/qwen.py:520-560`); until that is ported, refusing is the honest answer.
+        q5pdir = os.path.join(tmp, "qwen35moe-packed")
+        os.makedirs(q5pdir)
+        qwen35moe_packed_checkpoint(q5pdir)
+        q5pout = os.path.join(tmp, "qwen35moe-packed.gguf")
+        q5pr = run(binary, [q5pdir, "--out", q5pout, "--dtype", "f32"])
+        check(q5pr.returncode != 0,
+              "a PACKED linear_attn checkpoint is refused rather than converted in the checkpoint's order",
+              f"rc {q5pr.returncode}: it converted, so the V heads were never permuted")
+        err5p = (q5pr.stderr or "")
+        check("linear_attn" in err5p and ("packed" in err5p.lower() or "V head" in err5p),
+              "the packed refusal names the linear_attn V-head reorder",
+              err5p.strip()[:200])
 
         # the guard: equal head counts mean NO reorder at all -- the arm that proves the condition, not the
         # happy path. Same bytes in, same bytes out.

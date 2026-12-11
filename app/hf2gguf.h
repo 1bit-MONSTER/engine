@@ -39,6 +39,11 @@ struct Options {
     // engine#3858: "none" (default) writes an exact-dtype GGUF and decodes any quantised
     // weight on the way; "q8_0" keeps the 2-D weights quantised, blocking them at 32.
     std::string quant;
+    // engine#3857 slice 13 review: the pre-tokenizer llama.cpp should use, when the operator knows it and
+    // the recipe cannot say. V2 and Coder-V2 carry byte-identical pre_tokenizer blocks (the pin tells them
+    // apart by hashing, which this build cannot do), so without this a Coder checkpoint silently gets
+    // `deepseek-llm` and a splitter that treats `_`, digits and punctuation differently from its own.
+    std::string pre;
 };
 
 struct Result {
@@ -46,6 +51,8 @@ struct Result {
     size_t tensors = 0;       // tensors written
     uint64_t data_bytes = 0;  // bytes of tensor data (before alignment)
     size_t ignored = 0;       // checkpoint tensors skipped by name (rotary_emb.inv_freq etc.)
+    size_t dropped_mtp = 0;   // engine#3857 slice 11: the NextN/MTP block dropped deliberately (GLM-4.6)
+    bool pre_unrecognised = false;  // engine#3857 slice 12: no pre-tokenizer recipe matched, so no `pre` key
 };
 
 // Throws std::runtime_error with a plain reason (the caller prints it and exits 1):

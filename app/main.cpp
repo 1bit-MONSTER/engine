@@ -349,7 +349,7 @@ int main(int argc, char** argv) {
         // engine#3857: ahead-of-time conversion, so the GPU route can serve the format most
         // models on Hugging Face are published in. Pure CPU: no device is opened here.
         try {
-            std::string dir, out, dtype = "bf16", name, quant = "none";
+            std::string dir, out, dtype = "bf16", name, quant = "none", pre;
             for (int i = 0; i < argc - 2; ++i) {
                 const std::string a = argv[i + 2];
                 auto next = [&]() -> std::string {
@@ -362,9 +362,11 @@ int main(int argc, char** argv) {
                 else if (a == "--dtype") dtype = next();
                 else if (a == "--name") name = next();
                 else if (a == "--quant") quant = next();
+                else if (a == "--tokenizer-pre") pre = next();
                 else if (a == "--help" || a == "-h") {
                     std::printf("usage: 1bit convert-hf <checkpoint dir> [--out FILE.gguf] [--dtype bf16|f16|f32|same]\n"
                                 "                         [--quant none|auto|q8_0|q4_1|mxfp4] [--name NAME]\n"
+                                "                         [--tokenizer-pre NAME]\n"
                                 "\n"
                                 "  Writes <model>.gguf from a Hugging Face checkpoint directory (config.json +\n"
                                 "  *.safetensors). --dtype is the exact dtype to write; --quant q8_0 keeps the 2-D\n"
@@ -379,6 +381,10 @@ int main(int argc, char** argv) {
                                 "  (POSIX) and renamed at the end, so an interrupted conversion leaves nothing a loader would\n"
                                 "  read, and a conversion the directory cannot hold is refused before it starts\n"
                                 "  (the checkpoint stays on disk too, so the pair costs two of them).\n"
+                                "  --tokenizer-pre names llama.cpp's pre-tokenizer (tokenizer.ggml.pre) when the\n"
+                                "  checkpoint's own recipe cannot decide it. Deepseek V2 and Coder-V2 carry identical\n"
+                                "  pre_tokenizer blocks, so a Coder checkpoint converts as deepseek-llm unless this says\n"
+                                "  otherwise; without any pre-tokenizer llama.cpp splits with its generic rules.\n"
                                 "  architectures with a tensor-name map in this build: %s\n",
                                 onebit::hf2gguf::known_architectures().c_str());
                     return 0;
@@ -400,11 +406,24 @@ int main(int argc, char** argv) {
             opt.out = out;
             opt.dtype = dtype;
             opt.quant = quant;
+            opt.pre = pre;
             opt.name = name;
             const onebit::hf2gguf::Result r = onebit::hf2gguf::convert(opt);
-            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s)\n", opt.dir.c_str(), opt.out.c_str(),
+            // The count, not just the fact: "dropped" without a number asks the operator to trust the
+            // converter, and the number is the only thing that distinguishes "the draft head" from "a rule
+            // that ate a layer" (engine#3857 slice 11 review).
+            const std::string dropped_mtp = r.dropped_mtp
+                                                ? ", NextN/MTP block dropped (" + std::to_string(r.dropped_mtp) + " tensors)"
+                                                : std::string();
+            // engine#3857 slice 12 review: an unrecognised pre-tokenizer leaves no `tokenizer.ggml.pre`, and
+            // llama.cpp then merges across whitespace. That is never silent: it is on the line below.
+            const std::string pre_warn = r.pre_unrecognised
+                                             ? std::string(", pre-tokenizer UNRECOGNISED: no pre key, "
+                                                           "llama.cpp will degrade")
+                                             : std::string();
+            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s%s%s)\n", opt.dir.c_str(), opt.out.c_str(),
                         r.tensors, static_cast<double>(r.data_bytes) / (1024.0 * 1024.0), r.arch.c_str(),
-                        r.ignored ? ", some derived tensors dropped" : "");
+                        dropped_mtp.c_str(), pre_warn.c_str(), r.ignored ? ", some derived tensors dropped" : "");
             return 0;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "1bit convert-hf: %s\n", e.what());

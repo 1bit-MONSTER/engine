@@ -183,7 +183,8 @@ def main(argv):
     if a.self_test:
         return self_test()
     if a.diff_file:
-        text = open(a.diff_file, encoding="utf-8", errors="replace").read()
+        with open(a.diff_file, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
     else:
         text = diff_text_from(a.base)
         if text is None:

@@ -76,7 +76,7 @@ def main():
     for name, ty in (("q4_0", gguf.GGMLQuantizationType.Q4_0),
                      ("q4_1", gguf.GGMLQuantizationType.Q4_1),
                      ("q8_0", gguf.GGMLQuantizationType.Q8_0)):
-        blocks = quantize(small, ty).reshape(-1, 1)[:, 0] if False else quantize(small.reshape(1, -1), ty)
+        blocks = quantize(small.reshape(1, -1), ty)
         blocks = np.asarray(blocks).reshape(-1)[None, :] if blocks.ndim == 1 else blocks
         blocks = np.frombuffer(blocks.tobytes(), np.uint8)
         per_block = {"q4_0": 18, "q4_1": 20, "q8_0": 34}[name]

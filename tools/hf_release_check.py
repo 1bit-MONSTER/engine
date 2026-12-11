@@ -949,15 +949,33 @@ def check(hf, repo, org, card_dir=None):
     r["boxes"]["gguf"] = box
 
     # -- 3b the format box: the manifest that says what the non-GGUF bytes are ---------------------------
-    box = {"q4nx": q4nx}
+    # The manifest names differ by producer: a Loom package writes model.json/model.json.lock, an NPU bundle
+    # writes plan.json (format `1bit-npu-plan/1`, from tools/npu_plan.py). Any of them is a manifest; what has to
+    # be there is a sha256 for the container, because the plan alone only says how to shape the bytes, not which.
+    names = ("model.json.lock", "model.json", "plan.json")
+    here = (q4nx[0].rsplit("/", 1)[0] + "/") if (q4nx and "/" in q4nx[0]) else ""
+    manifests = [here + n for n in names if here + n in sibs] or [n for n in names if n in sibs]
+    box = {"q4nx": q4nx, "manifests": manifests}
     if not q4nx:
         box.update(verdict="waived", why="no .q4nx ships; the gguf box checks this repo's bytes")
-    elif "model.json.lock" not in sibs and "model.json" not in sibs:
-        box.update(verdict="fail", why="%s ships with no model.json/model.json.lock: nothing records the sha256 "
-                                        "these bytes must have" % q4nx[0])
+    elif not manifests:
+        box.update(verdict="fail", why="%s ships with no manifest (model.json, model.json.lock or plan.json): "
+                                        "nothing records which bytes these are" % q4nx[0])
     else:
-        box.update(verdict="pass", why="a Q4NX release carries its manifest (%s)" %
-                                       ("model.json.lock" if "model.json.lock" in sibs else "model.json"))
+        digested = []
+        for name in manifests:
+            try:
+                text = hf.text(repo, name)
+            except urllib.error.HTTPError:
+                continue
+            if re.search(r"\b[0-9a-fA-F]{64}\b", text):
+                digested.append(name)
+        if digested:
+            box.update(verdict="pass", why="the container is pinned by a sha256 in %s" % digested[0])
+        else:
+            box.update(verdict="fail", why="%s carries %s, but it records no sha256 for the container: the plan "
+                                            "says how to shape the bytes, not which bytes" %
+                                            (" ".join(manifests), "a manifest" if len(manifests) == 1 else "manifests"))
     r["boxes"]["format"] = box
 
     # -- 4 loom card in the family, or one of the two documented hatches --------------------------------
@@ -1147,12 +1165,12 @@ def exit_code(results):
 # The box list, once. It was in three places (this one, `check()`'s dict, `report()`'s printer) and #4251 adds a
 # `format` box, so whichever side is edited second is a KeyError on a row the sweep already produced -- exactly the
 # failure the new `cannot-tell` row exists to avoid. One tuple, and the self-test asserts a real row's boxes match it.
-BOX_NAMES = ("licence", "base_model", "gguf", "loom", "measured", "sweet_spot")
+BOX_NAMES = ("licence", "base_model", "gguf", "format", "loom", "measured", "sweet_spot")
 
 # ...and the table's columns are a deliberate SUBSET of it, with their short labels: a box added to BOX_NAMES gets its
 # detail line for free (the printer walks BOX_NAMES) and simply has no column until someone decides it deserves one.
-BOX_COLUMNS = (("licence", "lic"), ("base_model", "base"), ("gguf", "gguf"), ("loom", "loom"),
-               ("measured", "rows"), ("sweet_spot", "sweet"))
+BOX_COLUMNS = (("licence", "lic"), ("base_model", "base"), ("gguf", "gguf"), ("format", "fmt"),
+               ("loom", "loom"), ("measured", "rows"), ("sweet_spot", "sweet"))
 
 
 def report(results, out=sys.stdout):
@@ -1277,7 +1295,7 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                 raise urllib.error.HTTPError(repo, 404, "not found", {}, None)
             return self.models[repo].get("__readme", GGUF_README)
 
-    def model(lic, base, sibs, readme=GGUF_README, name=None, hashes=None):
+    def model(lic, base, sibs, readme=GGUF_README, name=None, hashes=None, files=None):
         hashes = hashes or {}
         sib = []
         for n in sibs:
@@ -1287,6 +1305,7 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
             sib.append(e)
         m = {"id": "x", "cardData": card(lic, name, base), "siblings": sib}
         m["__readme"] = readme
+        m["__files"] = files or {}
         return m
 
     base = {"1bit-MONSTER/Qwen3.8-27B-Q4_K_M-MTP-GGUF": model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"]),
@@ -1530,9 +1549,10 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "an upstream that will not load is cannot-tell, not a pass and not a fail: %s" % mgone["boxes"]["gguf"])
 
     # -- a release that ships no GGUF is checked by its own format box (owner decision 2026-12-11) ------------
+    lock = '{"format": "1bit-model-lock/1", "files": [{"origin": "model.q4nx", "sha256": "%s"}]}' % sha
     base["1bit-MONSTER/q4nx-NPU"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
                                           ["README.md", "LICENSE", "model.q4nx", "config.json", "model.json.lock"],
-                                          hashes={"model.q4nx": sha})
+                                          hashes={"model.q4nx": sha}, files={"model.json.lock": lock})
     q4 = check(hf, "1bit-MONSTER/q4nx-NPU", "1bit-MONSTER")
     ok(q4["boxes"]["gguf"]["verdict"] == "waived",
        "a Q4NX release's gguf box is waived, not failed: %s" % q4["boxes"]["gguf"])
@@ -1546,6 +1566,21 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(q4n["boxes"]["format"]["verdict"] == "fail",
        "a Q4NX release with no manifest fails the format box: %s" % q4n["boxes"]["format"])
     ok(q4n["status"] == "fail", "and the repo fails, so the waiver cannot hide a missing manifest")
+
+    # ZR1-1.5B-GGUF's bundle, live: an NPU plan.json that describes the shapes and records no sha256 (2026-12-11)
+    base["1bit-MONSTER/q4nx-PLANONLY"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                               ["README.md", "LICENSE", "npu-container-q8/model.q4nx",
+                                                "npu-container-q8/plan.json"],
+                                               hashes={"npu-container-q8/model.q4nx": sha},
+                                               files={"npu-container-q8/plan.json":
+                                                      '{"format": "1bit-npu-plan/1", "model": {"hidden": 1536}}'})
+    q4p = check(hf, "1bit-MONSTER/q4nx-PLANONLY", "1bit-MONSTER")
+    ok(q4p["boxes"]["format"]["verdict"] == "fail",
+       "a plan.json that records no sha256 does not pin the container: %s" % q4p["boxes"]["format"])
+    ok("shape the bytes, not which bytes" in q4p["boxes"]["format"]["why"],
+       "and the reason says the plan names shapes, not bytes: %s" % q4p["boxes"]["format"].get("why"))
+    ok(q4p["boxes"]["format"]["manifests"] == ["npu-container-q8/plan.json"],
+       "the plan is still reported as the manifest that exists")
 
     # -- `same_family` on a generic token: `flash` is not a family (engine#3724) ------------------------------
     ok(same_family("1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER/GLM-4.7-Flash-GGUF-loom") == ["glm"],

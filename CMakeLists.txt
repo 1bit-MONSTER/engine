@@ -460,6 +460,16 @@ add_test(NAME hgn_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn
 # all 65536 trellis states, so the two formats' shared table cannot drift (engine#4166).
 add_test(NAME exl3_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_inventory.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# The converter's first primitive: one EXL3 trellis tile (256 weights at K bits) to the symbols the codebook is
+# indexed by. `tools/exl3_tile.py` transcribes `pack_trellis_kernel` (quant/pack.cu: 16 spans of 16 weights,
+# MSB-first inside a span, SWAP16 on every 32-bit pair before the store) and then unpacks it, so the reading has a
+# test that fails when it drifts: a wrong bit order or a missing pair swap still round-trips against itself,
+# which is why two cases pin literal word values instead. It also decodes the mul1 codebook and forms the
+# ring state (newest symbol in the low bits, the same convention as the format's embedding rows). What it does
+# NOT claim is bit equality with ExLlamaV3's kernel: that needs their unpack_trellis on the same bytes
+# (engine#4166).
+add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_tile.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # Gantt "Kernel 7.4 readiness": the inputs written inline in workflows and build scripts (a container image, a
 # `uses:` ref, a raw download, a pip requirement) name a commit or a digest. CI's `ubuntu:26.04` changed digest between
 # 2026-11-09 and 2026-11-13 with no change in this tree. Offline, reads the tree only.

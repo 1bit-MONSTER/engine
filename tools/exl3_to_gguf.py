@@ -63,6 +63,9 @@ TORCH_TO_GGML = {"F32": 4, "BF16": 2, "F16": 2, "I64": 8, "I32": 4, "I16": 2}
 # head is the one case today: the fork has no GGUF names for this layout (its only `mtp` tensors are the
 # DFLASH-style `mtp_prefix_norm/down/up`, `third_party/llama.cpp/src/llama-arch.cpp:986-988`), and the head ships
 # as its own file in the halogen layout too.
+# `mtp.*` is all-or-nothing: the block's hyper-connection tensors (`mtp.hyper_connection_mixer.*`,
+# `mtp.layers.0.attn_hyper_connection.*`) *do* have generic names and would otherwise be copied into the GGUF, so
+# they are dropped with the rest of the head -- a half-mapped draft head is worse than none.
 DROPS = (("mtp.", "the MTP/draft head: no GGUF name for this layout in the fork, and it ships as its own file"),)
 
 
@@ -154,8 +157,10 @@ def plan(facts):
         key = f["key"]
         why = dropped(key)
         if why:
-            d = drops.setdefault(why, {"tensors": 0, "bytes": 0})
-            d["tensors"] += 1
+            # A linear and a plain tensor are different units: one linear is 4-5 checkpoint tensors (trellis,
+            # marker, two scales, maybe a bias), so counting both into one "tensors" figure misleads either way.
+            d = drops.setdefault(why, {"linears": 0, "tensors": 0, "bytes": 0})
+            d["linears"] += 1
             d["bytes"] += f["trellis_bytes"] + f["scales_bytes"]
             continue
         group = expert_group(key)
@@ -206,7 +211,7 @@ def plan(facts):
     for u in facts["unclassified"]:
         why = dropped(u["name"])
         if why:
-            d = drops.setdefault(why, {"tensors": 0, "bytes": 0})
+            d = drops.setdefault(why, {"linears": 0, "tensors": 0, "bytes": 0})
             d["tensors"] += 1
             d["bytes"] += u["bytes"]
             continue
@@ -230,13 +235,16 @@ def plan(facts):
             "fuse": sum(1 for e in entries if e["disposition"] == "fuse"),
             "copy": len(copied),
             "refused": len(refused),
-            "dropped": sum(d["tensors"] for d in drops.values()),
+            "dropped_linears": sum(d["linears"] for d in drops.values()),
+            "dropped_tensors": sum(d["tensors"] for d in drops.values()),
             "dropped_bytes": dropped_bytes,
             "groups_before": len(facts["linears"]),
             "tensors_after": len(entries) + len(copied),
             "weights": sum(e["weights"] for e in entries),
             "out_bytes": out_total,
             "source_bytes": facts["totals"]["payload_bytes"],
+            "shard_bytes": facts["totals"].get("shard_bytes"),
+            "files": len(facts.get("files") or []),
             # `payload` is every byte the shards hold; `source_bytes` is the part this plan converts, and the
             # difference is the dropped block plus any refused tensor. Printed together so the two tools cannot
             # look like they disagree about the same files.
@@ -310,7 +318,8 @@ def self_test():
             {"name": "model.language_model.layers.0.mlp.gate.weight", "dtype": "F16", "shape": [512, 2560],
              "bytes": 512 * 2560 * 2},
         ],
-        "totals": {"payload_bytes": 12345},
+        "totals": {"payload_bytes": 12345, "shard_bytes": 12345 + 4096},
+        "files": ["a.safetensors"],
     }
     p = plan(facts)
     one("two experts per projection become ONE fused tensor",
@@ -331,8 +340,9 @@ def self_test():
                unclassified=facts["unclassified"] + [{"name": "mtp.fc_hidden", "dtype": "F16", "shape": [8],
                                                       "bytes": 16}])
     pm = plan(mtp)
-    one("the MTP block is a named drop with a count, not a refusal",
-        pm["totals"]["dropped"] == 2 and not any(r["key"].startswith("mtp.") for r in pm["refused"]))
+    one("the MTP block is a named drop with a count in the right units, not a refusal",
+        pm["totals"]["dropped_linears"] == 1 and pm["totals"]["dropped_tensors"] == 1
+        and not any(r["key"].startswith("mtp.") for r in pm["refused"]))
     one("the dropped block's bytes are subtracted from the payload, so the two tools agree",
         pm["totals"]["converted_bytes"] == pm["totals"]["source_bytes"] - pm["totals"]["dropped_bytes"])
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
@@ -371,10 +381,15 @@ def main(argv):
     print(f"  {t['weights']} quantised weights in; {t['out_bytes']} B out at Q8_0")
     # The two tools must not look like they disagree about the same files: the shards' payload is every byte they
     # hold, and the plan converts part of it.
-    print(f"  payload {t['source_bytes']} B (everything the shards hold); {t['converted_bytes']} B of it converts"
-          + (f", {t['dropped_bytes']} B is the dropped block ({t['dropped']} tensors)" if t['dropped'] else ""))
+    # Two numbers, two meanings: the tensor spans the tables describe, and the files themselves (the difference is
+    # the header tables). A reader summing the shard list from the inventory must land on the second.
+    files = t.get("shard_bytes")
+    print(f"  payload {t['source_bytes']} B of tensor bytes"
+          + (f" (the {t['files']} files are {files} B; {files - t['source_bytes']} B of that is the header "
+             f"tables)" if files else "")
+          + f"; {t['converted_bytes']} B of the payload converts")
     for d in p["dropped"]:
-        print(f"  dropped: {d['tensors']} tensors, {d['bytes']} B -- {d['reason']}")
+        print(f"  dropped: {d['linears']} linears + {d['tensors']} tensors, {d['bytes']} B -- {d['reason']}")
     if p["refused"]:
         print(f"\n  refused ({len(p['refused'])}):")
         for r in p["refused"][:8]:

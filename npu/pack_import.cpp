@@ -5126,7 +5126,10 @@ Plan plan(const std::string& pack_dir_in) {
     // engine#3862 follow-up: a pack whose weights arrive through the `*MatMulNBits_packed` inputs has no
     // `<proj>.MatMulNBits.qweight` initializers to look for, so the per-tensor expectation panel below would label
     // every projection "the graph carries no ..." on a pack the external writer places in full.
-    const bool graph_weights = p.graph_real_weights > 0 && no_fconst && !p.packed_input_genre;
+    // engine#3862 review: this flag gates a lot more than the projection panel -- the norm refusal, the qk-norm pair
+    // test and the per-layer bias/reference checks all read it -- so the 1.5-era genre is handled WHERE the panel looks
+    // up its tensor names (`graph_weight_refusal` below), not by switching the genre off here.
+    const bool graph_weights = p.graph_real_weights > 0 && no_fconst;
     // The projections the graph carries as real initializers, by their own names (`.MatMulNBits.` marks one).
     std::set<std::string> graph_projs;
     if (graph_weights) {
@@ -5527,8 +5530,72 @@ Plan plan(const std::string& pack_dir_in) {
     // Genre A: those projections are not in a .fconst at all -- they are the graph's own initializers, so the
     // refusal says that and names the one it found rather than repeating a .fconst message that is untrue for
     // this pack. The reader that consumes them is the next item; nothing here claims they are importable.
+    // engine#3862 review: on the 1.5-era genre the weight is the `MatMulNBits` node's sixth input (and the SSMLP node's
+    // own inputs), named `<dir>/MatMulNBits_packed`, so `<proj>.MatMulNBits.qweight` can never match it. Instead of
+    // skipping the panel -- which would trade a false positive for a blind spot -- the lookup asks whether a packed blob
+    // THE WRITER PLACES covers this projection's role; a projection with no such blob is still refused, by name.
+    auto packed_covers = [&](const std::string& proj) -> int {   // 1 covered, 0 not covered, -1 not this genre
+        if (!p.packed_input_genre) return -1;
+        const char* role = nullptr;
+        if (proj.find("lm_head") != std::string::npos) role = "HEAD";
+        else if (proj.find("q_proj") != std::string::npos || proj.find("k_proj") != std::string::npos ||
+                 proj.find("v_proj") != std::string::npos || proj.find("qkv_proj") != std::string::npos) role = "QKV";
+        else if (proj.find("o_proj") != std::string::npos) role = "O";
+        else if (proj.find("gate_proj") != std::string::npos) role = "G";
+        else if (proj.find("up_proj") != std::string::npos) role = "U";
+        else if (proj.find("down_proj") != std::string::npos) role = "D";
+        if (role == nullptr) return -1;
+        for (const auto& mm : onnx.matmuls) {
+            const char* r = external_role_of(mm.weight);
+            if (r != nullptr && std::strcmp(r, role) == 0) return 1;
+        }
+        return 0;
+    };
+    // engine#3862 review (2): "a blob exists for this role" is PRESENCE, not SHAPE. A pack built with different head
+    // counts or widths than the config.json beside it would pass the presence check and report `incomplete = 0` -- the
+    // same class as the false positive, one level down. The node's own N/K attributes are the blob's geometry, so they
+    // can be compared with what the pack's config declares; a disagreement is refused with both numbers.
+    auto packed_shape_refusal = [&](const std::string& proj) -> std::string {
+        if (!p.packed_input_genre) return std::string();
+        const char* role = nullptr;
+        if (proj.find("lm_head") != std::string::npos) role = "HEAD";
+        else if (proj.find("q_proj") != std::string::npos || proj.find("k_proj") != std::string::npos ||
+                 proj.find("v_proj") != std::string::npos || proj.find("qkv_proj") != std::string::npos) role = "QKV";
+        else if (proj.find("o_proj") != std::string::npos) role = "O";
+        else if (proj.find("gate_proj") != std::string::npos) role = "G";
+        else if (proj.find("up_proj") != std::string::npos) role = "U";
+        else if (proj.find("down_proj") != std::string::npos) role = "D";
+        if (role == nullptr) return std::string();
+        const int hd = p.dims.head_dim ? p.dims.head_dim : (p.dims.heads ? p.dims.hidden / p.dims.heads : 0);
+        int want_n = 0, want_k = 0;
+        const std::string R(role);
+        if (R == "QKV") { want_k = p.dims.hidden; want_n = p.dims.heads * hd + 2 * p.dims.kv_heads * hd; }
+        else if (R == "O") { want_k = p.dims.heads * hd; want_n = p.dims.hidden; }
+        else if (R == "G" || R == "U") { want_k = p.dims.hidden; want_n = p.dims.intermediate; }
+        else if (R == "D") { want_k = p.dims.intermediate; want_n = p.dims.hidden; }
+        else if (R == "HEAD") { want_k = p.dims.hidden; want_n = p.dims.vocab; }
+        if (want_n <= 0 || want_k <= 0) return std::string();   // the config does not say; nothing to compare against
+        for (const auto& mm : onnx.matmuls) {
+            const char* r = external_role_of(mm.weight);
+            if (r == nullptr || std::strcmp(r, role) != 0) continue;
+            if (mm.N == want_n && mm.K == want_k) return std::string();
+            // The LM head is the one projection a pack may pad: compare its K and let N be >= the vocabulary.
+            if (R == "HEAD" && mm.K == want_k && mm.N >= want_n) return std::string();
+            return "the packed blob for this projection is N" + std::to_string(mm.N) + " K" + std::to_string(mm.K) +
+                   ", but the pack's config.json declares N" + std::to_string(want_n) + " K" + std::to_string(want_k) +
+                   " (" + proj + ")";
+        }
+        return std::string();
+    };
     auto graph_weight_refusal = [&](const std::string& proj) -> std::string {
         if (!graph_weights) return std::string();
+        if (packed_covers(proj) == 1) {
+            // the packed blob the writer places is the weight -- and its geometry has to be the one the config declares
+            if (const std::string why = packed_shape_refusal(proj); !why.empty()) return why;
+            return std::string();
+        }
+        if (packed_covers(proj) == 0)
+            return "the pack carries no packed blob for this projection (" + proj + ")";
         const auto it = graph_projs.find(proj);
         if (it == graph_projs.end())
             return "the graph carries no " + proj + ".MatMulNBits.qweight";

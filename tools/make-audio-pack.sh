@@ -51,7 +51,10 @@ encoder=$1; decoder=$2; shift 2
 sidecars=("$@")
 
 command -v python3 >/dev/null || { echo "error: python3 is required to fold the decoder" >&2; exit 1; }
-python3 -c "import onnx, numpy" 2>/dev/null || {
+# engine#2366 review: probe the SYMBOL, not the module name. The repo ships an `onnx/` directory at its root, so
+# from inside the tree `import onnx` resolves to that namespace package and succeeds -- the guard passed and the
+# fold then died with "cannot import name 'TensorProto'", which reads as a broken tool rather than a missing module.
+python3 -c "from onnx import TensorProto; import numpy" 2>/dev/null || {
     echo "error: the python 'onnx' module is required: without it the pack would be written unfurled," >&2
     echo "       and an unfurled pack pays a 26x transpose per transcription (engine#2366)." >&2
     echo "       install it (pip install onnx numpy) or fold the decoder yourself with:" >&2

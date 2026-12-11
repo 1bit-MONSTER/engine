@@ -1,7 +1,7 @@
 {
   "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
-  "reviewed": "2026-12-10",
-  "upstream_snapshot": "94be107ac2f2069d8751950487fa7c117242111f",
+  "reviewed": "2026-12-11",
+  "upstream_snapshot": "d3178706c44cca43ac5f4c37b60715f9aa254938",
   "classes": {
     "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
     "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
@@ -15,6 +15,12 @@
       "since": "",
       "commit": "",
       "why": "the table's placeholder entry, which names no model and has no llama_model_mapping case"
+    },
+    "bienenelfe1": {
+      "class": "renamed",
+      "since": "2026-12-11",
+      "commit": "d3178706c4",
+      "why": "upstream renamed kolibri1 to bienenelfe1: src/llama-arch.cpp:190 has LLM_ARCH_BIENENELFE1 \"bienenelfe1\", and :191 keeps LLM_ARCH_KOLIBRI1 \"kolibri1\" only as 'old name of bienenelfe1, kept to load old GGUFs'. Our fork accepts the old name (src/llama-arch.cpp:184, src/models/kolibri1.cpp) and not the new one, so a checkpoint written with the new name is refused at load; a pin bump that takes upstream's src/models/bienenelfe1.cpp closes it and keeps the alias"
     },
     "clef-omni": {
       "class": "needs-pin-bump",

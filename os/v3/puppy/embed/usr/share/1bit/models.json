@@ -6118,15 +6118,15 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
-     "sha256": "3558e4eb4c660dc3543de88b9e9ead76413966d438e4b8c93a1e6fcfda7fb61a",
-     "size": 13745
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
+     "sha256": "45b413ad2bb68b222cfbdc858f6f1a33ec75520e4db8b1a7b3cc7e2fa38a9d02",
+     "size": 14582
     },
     {
      "name": "program/control.loom",
      "path": "program/control.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "639ceb31c752578cdada241d2948893674434f7afc96cb690ef59a2a2310862c",
      "size": 153632
     },
@@ -6134,15 +6134,15 @@
      "name": "program/llm.loom",
      "path": "program/llm.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
-     "sha256": "e035f1c844027c31b9e35db92e069ade93705b199ccbe5def7712c24e3228e45",
-     "size": 3068222
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
+     "sha256": "cc4767269eecaa5bb12f95d84b0e34847d1ebc20980a3ad60173a3f411e0c6f8",
+     "size": 2913770
     },
     {
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "10f66023fdfa2ce59b81a308c509c757475ebd1ec7aa44965a3e0050e94377cf",
      "size": 7818
     },
@@ -6150,7 +6150,7 @@
      "name": "program/service.loom",
      "path": "program/service.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "5dcd083b26d98f39b3215f9f47b9acfaa08e62df406718cdb92aa0684323f7db",
      "size": 26042
     },
@@ -6158,7 +6158,7 @@
      "name": "program/storage.loom",
      "path": "program/storage.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "efa46a15c01447d115bc49a0ce08ccfd808d7ff2cdffebadab7a6fff8e8d0ec8",
      "size": 8943
     },
@@ -6166,7 +6166,7 @@
      "name": "program/vision_control.loom",
      "path": "program/vision_control.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "53296f6a96e35462a853b76aa5f74a0166e2b022f761b0d5bf18d3b35fd713fd",
      "size": 8829
     },
@@ -6174,7 +6174,7 @@
      "name": "program/vision_encoder.loom",
      "path": "program/vision_encoder.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "f859df3fcf3e49460095f8b3e7093bf2fa27434f57367773a0dd71057377d1a9",
      "size": 308962
     },
@@ -6182,7 +6182,7 @@
      "name": "program/vision_prepare.loom",
      "path": "program/vision_prepare.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "fbacd4baa4cbf20cc628d362b10e36ba8d1c78c8ee44aac40a5b445a5f7ee85c",
      "size": 1953
     },
@@ -6190,7 +6190,7 @@
      "name": "program/vision_stages.loom",
      "path": "program/vision_stages.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "32e72dabfa6fa82cf76907a2403938dec3d1bd59f808b376761d70af6f5fa8c3",
      "size": 1396
     },
@@ -6198,7 +6198,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "bc3c85152202ea9186bef74f279293b317df98648bfc84db9e8a919d174cfe05",
      "size": 16030258
     },
@@ -6206,7 +6206,7 @@
      "name": "weights.loom",
      "path": "weights.loom",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "fb3c96e131283f9f78f45b2fff79bd3b2e86f292e012f1f37d752e15edafc916",
      "size": 121
     },
@@ -6214,14 +6214,14 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "9e20cc6a43b69d23ede9c495b1cd0731c357418db4ae9422eeb046152a7f161b"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "7899a13ad6d9ab3708487ac29519d6bee871704e5b7da2d1223e474ebad6bcfe"
     },
     {
@@ -6244,7 +6244,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "janantos/translategemma-12b-it-loom",
-     "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb",
+     "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3",
      "sha256": "bc3c85152202ea9186bef74f279293b317df98648bfc84db9e8a919d174cfe05",
      "size": 16030258
     }
@@ -6256,7 +6256,7 @@
     "link": "https://huggingface.co/mradermacher/translategemma-12b-it-GGUF/blob/41d7c8aa650b26791225ad9d0597e674e680da96/README.md"
    },
    "name": "translategemma-12b-it-loom",
-   "revision": "ec9731f6d6428533af4f487f6931039b37dfbafb"
+   "revision": "fde7b52488caab3af2462a7c140f8eb25f9186a3"
   },
   "jcoleman42/gpt-oss-120b-MXFP4-loom": {
    "bytes": 63400627387,
@@ -68407,7 +68407,7 @@
      "name": "head_weights.loom",
      "path": "head_weights.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "c8e9c676425b637ab452cbe6a53527c4983c8bc0a3ea6cc4759945282fe9db5e",
      "size": 3850
     },
@@ -68415,7 +68415,7 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "b764826a56122c4af841ce3561c3a184bac9ba4328901f636e3e38f60c5edd14",
      "size": 70048
     },
@@ -68423,7 +68423,7 @@
      "name": "program/control.loom",
      "path": "program/control.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "ba44d6f5cc0d2dd0318a2455a5ecd03c2a5b9f04df2f06f2ee1e99ad9f448668",
      "size": 210230
     },
@@ -68431,15 +68431,15 @@
      "name": "program/llm.loom",
      "path": "program/llm.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
-     "sha256": "7b397ac4dfd657c41ea6ea65f6d552c47aaffca09a2135360ae098ffd485c3ac",
-     "size": 9710895
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
+     "sha256": "d37534144655b199794cb32881686bbff13f6c22e0d27769437f703bfbb644fc",
+     "size": 9711764
     },
     {
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "7b01c05900a429db0f8d7ac4fbe9c4f1ddaa6619df75f1d0706dcb7a780f9ab0",
      "size": 20642
     },
@@ -68447,7 +68447,7 @@
      "name": "program/service.loom",
      "path": "program/service.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "c4ce95ba0775317e8723cbb5aad545c6d073fa336d09f5ea28b2336222d01ca7",
      "size": 26473
     },
@@ -68455,7 +68455,7 @@
      "name": "program/storage.loom",
      "path": "program/storage.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "53491f9167aa61afb76044ccbe45420f3c83c03172e8a9150f46824d44bb8e0b",
      "size": 12933
     },
@@ -68463,7 +68463,7 @@
      "name": "program/vision_control.loom",
      "path": "program/vision_control.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "9c2ff0ca17e7d1f20197036e0cd4377785ec09d27565e7506f3d88967c38f2a2",
      "size": 8539
     },
@@ -68471,7 +68471,7 @@
      "name": "program/vision_encoder.loom",
      "path": "program/vision_encoder.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "74906d819ebf30fd1813001efc63982c97d5330f049f6927e45a1ec23bd7eabb",
      "size": 251150
     },
@@ -68479,7 +68479,7 @@
      "name": "program/vision_prepare.loom",
      "path": "program/vision_prepare.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "14ee1c788d8382471b0dbd8fbb71bb4ffe7bd493582740992ce77a54c827b49d",
      "size": 1814
     },
@@ -68487,7 +68487,7 @@
      "name": "program/vision_stages.loom",
      "path": "program/vision_stages.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "0aa463123aa20128c17c6659f1a4b4539727cca472addaa61825597b2fae7004",
      "size": 916
     },
@@ -68495,7 +68495,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "ee20a0ca8532087074711e292a9c7d12f8ef1229676e8259260187f93286b29d",
      "size": 9833560
     },
@@ -68503,7 +68503,7 @@
      "name": "weights.loom",
      "path": "weights.loom",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "d0b06c90f81cb6c45c7e9e0844b61b4725e2f0af45d22e88991c83bf66f50571",
      "size": 467996
     },
@@ -68511,14 +68511,14 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "e84caafbfd1fe3adac78fc34f74739e4cf41fd1a28dd484e9486baa2147cc784"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "9330b98a204b3b23bb58d061e876d0a9bf401f7d578a24c57d38e0715f0916f3"
     },
     {
@@ -68557,7 +68557,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-     "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea",
+     "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3",
      "sha256": "ee20a0ca8532087074711e292a9c7d12f8ef1229676e8259260187f93286b29d",
      "size": 9833560
     }
@@ -68569,7 +68569,7 @@
     "link": "https://huggingface.co/loom-fun/Qwen4-35B-A3B-GGUF/blob/900d704785a9c33062361bf7d773655f99d30fe6/README.md"
    },
    "name": "Qwen-Qwen4-35B-A3B-loom",
-   "revision": "c1525e8540e6ec8e87fcfcb6f78008121180a5ea"
+   "revision": "b3db17de10560f6b5001dbe9f8297e15a4773de3"
   },
   "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom": {
    "bytes": 39581980597,
@@ -68582,15 +68582,15 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
-     "sha256": "eb2d1f187cc18c01c2ceddaf21814b95de06e5a3afdd39e4762b411dfcbee42f",
-     "size": 8145
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
+     "sha256": "c6ccba764cf4501f1726e372789f438a7d9f500ddf70649bf2960247f084958b",
+     "size": 8294
     },
     {
      "name": "program/attention.loom",
      "path": "program/attention.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "53ded0ffe2c21affd092a2c60a1edbd54417c8a17a0d116932aea36247cd01fc",
      "size": 2437
     },
@@ -68598,7 +68598,7 @@
      "name": "program/config.loom",
      "path": "program/config.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "221f63f2dfcd3d171c46d27082b89a0620f72ca1e9566c8c774463692ce77e70",
      "size": 8188
     },
@@ -68606,7 +68606,7 @@
      "name": "program/dflash_propose.loom",
      "path": "program/dflash_propose.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "054c75951e9fb87dbee5821f827eaec6b4a8a954ff4abc2bcbe94d1e2d3e0ecf",
      "size": 37528
     },
@@ -68614,7 +68614,7 @@
      "name": "program/dflash_sketch_weights.loom",
      "path": "program/dflash_sketch_weights.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "f44d6229e6dfa9c10f5a0f89496ef246615b153cb835a2107add8796c936b6a2",
      "size": 1585
     },
@@ -68622,7 +68622,7 @@
      "name": "program/dflash_warm.loom",
      "path": "program/dflash_warm.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "7853c3f18bbe5204912d8a59f7d0b3e149b8041050ec88e6c81d25ab58ad560c",
      "size": 6975
     },
@@ -68630,7 +68630,7 @@
      "name": "program/dflash_weights.loom",
      "path": "program/dflash_weights.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "72736b89cb88fc950774fd02d19b3117eaac2bacfadc08b5838c239bc3f0f214",
      "size": 432
     },
@@ -68638,7 +68638,7 @@
      "name": "program/dispatch/capture.loom",
      "path": "program/dispatch/capture.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "074d747ef6adc8f6111e726e0eaf4a17a961c8e13a88c6d51cd35dadebc8f8f8",
      "size": 6030
     },
@@ -68646,7 +68646,7 @@
      "name": "program/dispatch/embedding.loom",
      "path": "program/dispatch/embedding.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "27f2d73ca053b7b35c6095ba61dd6f33c7480e836e05c0a4b5e3a47171394c25",
      "size": 644
     },
@@ -68654,7 +68654,7 @@
      "name": "program/dispatch/experts.loom",
      "path": "program/dispatch/experts.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "7a63d163e567495a7301a8496d7407b7e851e4e24c92cd7c6cb5250446e6c2b0",
      "size": 48547
     },
@@ -68662,7 +68662,7 @@
      "name": "program/dispatch/gdn.loom",
      "path": "program/dispatch/gdn.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "5072b938a14042484e9b3509f844d87e84249dd9477b1e81d26edb65d6567adb",
      "size": 37841
     },
@@ -68670,7 +68670,7 @@
      "name": "program/dispatch/gdn_fusion.loom",
      "path": "program/dispatch/gdn_fusion.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "15ca3982201326e1704d12d5bba689ed22f4b64f08fe970b8fd4966b1f3e018e",
      "size": 2462
     },
@@ -68678,7 +68678,7 @@
      "name": "program/dispatch/hyperconnection.loom",
      "path": "program/dispatch/hyperconnection.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "2350f750d49a69148e14652b11337fdea330e5e934bb8403670271782d44aa85",
      "size": 33961
     },
@@ -68686,7 +68686,7 @@
      "name": "program/dispatch/ple_consumer.loom",
      "path": "program/dispatch/ple_consumer.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "db7763d37a8222587720180570095931c2562f5d7e57ef45352feadebd6cf22b",
      "size": 2671
     },
@@ -68694,7 +68694,7 @@
      "name": "program/dispatch/ple_hash.loom",
      "path": "program/dispatch/ple_hash.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "47aea288990be00b3a6bc1c07e98a0125b7924e09461ba2900c6ac51c9efff47",
      "size": 1942
     },
@@ -68702,7 +68702,7 @@
      "name": "program/dispatch/ple_lookup.loom",
      "path": "program/dispatch/ple_lookup.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "06699fdaede3d1d4d5181c43c8266090a829e600c3fc1237298dc81b4b270f31",
      "size": 679
     },
@@ -68710,7 +68710,7 @@
      "name": "program/dispatch/projection.loom",
      "path": "program/dispatch/projection.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "b0159ea14163cf2cc4a028169ba063c0ebd2925b60a56be06afbc410791aed8a",
      "size": 21910
     },
@@ -68718,7 +68718,7 @@
      "name": "program/dispatch/qsa_split_attention.loom",
      "path": "program/dispatch/qsa_split_attention.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "a0a6c37dd1456abd8784f94dcedcd4b0e472b98faa1ad431d075954ddfc95ce9",
      "size": 5695
     },
@@ -68726,7 +68726,7 @@
      "name": "program/dispatch/routing.loom",
      "path": "program/dispatch/routing.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "3f0b78ec80e00b012559d5a78ddf6f358f6d9fc71840e8eef8e2bdaa5a72b296",
      "size": 14550
     },
@@ -68734,7 +68734,7 @@
      "name": "program/dispatch/vision.loom",
      "path": "program/dispatch/vision.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "a4c8db8e7913f9699a8ebbeefa401570db766d17bd7d233dcd4dfb8ec80eee76",
      "size": 19445
     },
@@ -68742,7 +68742,7 @@
      "name": "program/dispatch/weights_prepare.loom",
      "path": "program/dispatch/weights_prepare.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "5c59308461f4ea36c6698ef4c4934aef1543d97ffe8f33ba640682dea88a3dd5",
      "size": 1413
     },
@@ -68750,15 +68750,15 @@
      "name": "program/epoch.loom",
      "path": "program/epoch.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
-     "sha256": "db813b3cdc8bd42fcc8ca4246f414755e020d667c3d6dd133b578da20c4feedd",
-     "size": 36161
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
+     "sha256": "b100590614a1c106dfdeda0975cad6ad88c3118b9fb89c75836d8cac4363ff8a",
+     "size": 36336
     },
     {
      "name": "program/ffn.loom",
      "path": "program/ffn.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "1f0d9888ca188575b14b86288df29ef1503e24e9c16abddc4ed88b9f8cd94b48",
      "size": 3840
     },
@@ -68766,7 +68766,7 @@
      "name": "program/head.loom",
      "path": "program/head.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "f3c48d9873331a57c60de2fd1fc8806c7ae407a353cbb360860f17be27a571cd",
      "size": 62428
     },
@@ -68774,7 +68774,7 @@
      "name": "program/hybrid_router.loom",
      "path": "program/hybrid_router.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c44be7d84fd32f0f368cc78d76fd43f86f8416573e8b7e6a4139b257137a03d4",
      "size": 19955
     },
@@ -68782,7 +68782,7 @@
      "name": "program/hybrid_warm.loom",
      "path": "program/hybrid_warm.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "df51769dc4342818fd49edd3e8e3960c7a57956198b4a57fba3deebd1610b3ea",
      "size": 17554
     },
@@ -68790,7 +68790,7 @@
      "name": "program/identity.loom",
      "path": "program/identity.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "25bcd1efbb86eff61b12361c0d028f094cba57b5c6eeb936d7dcd70371297d63",
      "size": 258
     },
@@ -68798,7 +68798,7 @@
      "name": "program/kernel/dflash_attn_lds.loom",
      "path": "program/kernel/dflash_attn_lds.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "5a8bcd1e3a75ead32d61ef09f314e4c5e9296257177eb2a9ce3c5500cb43b17e",
      "size": 29661
     },
@@ -68806,7 +68806,7 @@
      "name": "program/kernel/dflash_ops.loom",
      "path": "program/kernel/dflash_ops.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "14415d68def3ed9b4578b3e831cf534452c12fc5bac7eef7e3020b783c59c8a4",
      "size": 76684
     },
@@ -68814,7 +68814,7 @@
      "name": "program/kernel/dflash_selector.loom",
      "path": "program/kernel/dflash_selector.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "152f20427f9b53ec7e9238606ddeba6f83110a305fb868ef53bf150a1a32d622",
      "size": 52531
     },
@@ -68822,7 +68822,7 @@
      "name": "program/kernel/dflash_sketch.loom",
      "path": "program/kernel/dflash_sketch.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "1f369a09df05075b5568a3a4578da7c77a639bb935a2767e1cab353bde60e823",
      "size": 72116
     },
@@ -68830,7 +68830,7 @@
      "name": "program/kernel/dflash_wmma_le8.loom",
      "path": "program/kernel/dflash_wmma_le8.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "23cb6aaca4ea5f474f5bbfa4134dc845689f250e26698ee8d2de7cec92588e55",
      "size": 62020
     },
@@ -68838,7 +68838,7 @@
      "name": "program/kernel/draft_vocab.loom",
      "path": "program/kernel/draft_vocab.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "90940dd20c5db0dbbbfa025871f77176ba8cd57c7e3ec880d32971416cc3cfe5",
      "size": 18716
     },
@@ -68846,7 +68846,7 @@
      "name": "program/kernel/embedding.loom",
      "path": "program/kernel/embedding.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "7f1d120101058d2c63096c90abb87222cdb94cd1172b3d97f7fd9fefe9253701",
      "size": 10352
     },
@@ -68854,7 +68854,7 @@
      "name": "program/kernel/experts.loom",
      "path": "program/kernel/experts.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "0d7f5d7d77a349165e143f2956aa5edfa6873983ec9bb52740e0876a3fa6a2e3",
      "size": 25847
     },
@@ -68862,7 +68862,7 @@
      "name": "program/kernel/f32_projection.loom",
      "path": "program/kernel/f32_projection.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "32fe4a17ff3a3488fd16ac755688561f42bf7ea47335abd03bcbbfd83912e13a",
      "size": 38077
     },
@@ -68870,7 +68870,7 @@
      "name": "program/kernel/gdn.loom",
      "path": "program/kernel/gdn.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c9ac39a9462a4fdf9bb086787f105cbb83fcf63066d2cdc9eb820f254ec4cfd9",
      "size": 33910
     },
@@ -68878,7 +68878,7 @@
      "name": "program/kernel/gdn_beta_alpha_q8.loom",
      "path": "program/kernel/gdn_beta_alpha_q8.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "93526e8f510ebc9c394670b22242ee4dcf238445ba170c8c6c3c88c2db8cdb18",
      "size": 8781
     },
@@ -68886,7 +68886,7 @@
      "name": "program/kernel/gdn_commit_fused.loom",
      "path": "program/kernel/gdn_commit_fused.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c54685fe423c4d2ca2ed073cf717a75edba3fc8a841dfbb50fdbe9eca11dc9b4",
      "size": 76015
     },
@@ -68894,7 +68894,7 @@
      "name": "program/kernel/gdn_decode.loom",
      "path": "program/kernel/gdn_decode.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "32674a83e26032ea46ae2994ab0547ed1c58d41b3e14631bc7126dfbb6c6a325",
      "size": 119063
     },
@@ -68902,7 +68902,7 @@
      "name": "program/kernel/gdn_fusion.loom",
      "path": "program/kernel/gdn_fusion.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "55200399096cda5a1600dff141f08565b22935fdfbad108bfe57975206c5ee0c",
      "size": 34966
     },
@@ -68910,7 +68910,7 @@
      "name": "program/kernel/gdn_window.loom",
      "path": "program/kernel/gdn_window.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "55618a08d7a96eade9756c7715b627a51764a2b252155dcb10e3336eb9c390ee",
      "size": 237738
     },
@@ -68918,7 +68918,7 @@
      "name": "program/kernel/head_q6_k.loom",
      "path": "program/kernel/head_q6_k.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "e951fe0b629243d91602ff7ddb645a239bb45619e602bbbff2d9b46ba6cbca34",
      "size": 66980
     },
@@ -68926,7 +68926,7 @@
      "name": "program/kernel/hyperconnection.loom",
      "path": "program/kernel/hyperconnection.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "657f23b98817862dcf387307fd61c0704813a9bd28f2547635f3bb31e5d1a10d",
      "size": 223096
     },
@@ -68934,7 +68934,7 @@
      "name": "program/kernel/hyperconnection_matrix.loom",
      "path": "program/kernel/hyperconnection_matrix.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "fa789e7285d6306df6dd947f3115bf7bab932e495c3888dda05c23e02f6d3854",
      "size": 193126
     },
@@ -68942,7 +68942,7 @@
      "name": "program/kernel/hyperconnection_s4.loom",
      "path": "program/kernel/hyperconnection_s4.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c12e007f91547d8e03b3c2fcb76446e32cdd8eabe1e3fb6ccadd137c0dd02f36",
      "size": 59798
     },
@@ -68950,7 +68950,7 @@
      "name": "program/kernel/last_layer.loom",
      "path": "program/kernel/last_layer.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "909dc919d46af75859a1c836e6d71ab028f486d75698582c827b878ad64d848b",
      "size": 13456
     },
@@ -68958,7 +68958,7 @@
      "name": "program/kernel/lookup.loom",
      "path": "program/kernel/lookup.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "3a606dcb45a1f6df1b555bb0abc17aeb6235f1b5bcb963c904fdfd2ae1a0884f",
      "size": 22536
     },
@@ -68966,7 +68966,7 @@
      "name": "program/kernel/lookup_cohort.loom",
      "path": "program/kernel/lookup_cohort.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c8fc55696bc5c2937a555b050d7d8b5eeefa144ffc1a26b92d287671ddd86e96",
      "size": 30527
     },
@@ -68974,7 +68974,7 @@
      "name": "program/kernel/mtp.loom",
      "path": "program/kernel/mtp.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "e6fa77adbd630c84ef2a6eb2d40323e96f0f252e35ec4c1a2a745afedaca5589",
      "size": 24973
     },
@@ -68982,7 +68982,7 @@
      "name": "program/kernel/mtp_compact_head.loom",
      "path": "program/kernel/mtp_compact_head.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "d34176fda31da0b0701fddaf8c3e52f82a04cf541f9276abbc72fca28272df53",
      "size": 137931
     },
@@ -68990,7 +68990,7 @@
      "name": "program/kernel/mtp_matrix.loom",
      "path": "program/kernel/mtp_matrix.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "b8aa5a41aa696c4adc71f7606cb08c9b22c758189416fc60de24fa7e0e7d6376",
      "size": 8884
     },
@@ -68998,7 +68998,7 @@
      "name": "program/kernel/mtp_state.loom",
      "path": "program/kernel/mtp_state.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "254298d6266248c0481097ff17243b37fb8432ed1a8a588dc28e7291fa5af139",
      "size": 16801
     },
@@ -69006,7 +69006,7 @@
      "name": "program/kernel/pages.loom",
      "path": "program/kernel/pages.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "0bbae23660f1f5bce5812688f6fce5391d98a911d370742d4b05c6da896e365b",
      "size": 12186
     },
@@ -69014,7 +69014,7 @@
      "name": "program/kernel/ple_cache.loom",
      "path": "program/kernel/ple_cache.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "9803343d8e4f2a808890f7278cf7dc5fc01a1a2d5986d0db33df5d46ef7acd30",
      "size": 9936
     },
@@ -69022,7 +69022,7 @@
      "name": "program/kernel/ple_cache_lookup.loom",
      "path": "program/kernel/ple_cache_lookup.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "b714b0c364e95ae4458583e10f4fd3bad8a05fbcccad1c2b90a01555d17863ef",
      "size": 4275
     },
@@ -69030,7 +69030,7 @@
      "name": "program/kernel/ple_consumer.loom",
      "path": "program/kernel/ple_consumer.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "154deb74436c9ceac1bf4cd144984a1f5f5715dafea46948ce4fb3595d86b1f8",
      "size": 30877
     },
@@ -69038,7 +69038,7 @@
      "name": "program/kernel/ple_hash.loom",
      "path": "program/kernel/ple_hash.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "8c289e5ce54e357c5183a58cd4a1629af3cf51c7b5c26eb7e90d13f18f7a795d",
      "size": 18923
     },
@@ -69046,7 +69046,7 @@
      "name": "program/kernel/ple_lookup.loom",
      "path": "program/kernel/ple_lookup.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "a85018d93deb3404167a043c5442e1e90305a9b0a84fbf37649d7e77979df7d5",
      "size": 3833
     },
@@ -69054,7 +69054,7 @@
      "name": "program/kernel/projection.loom",
      "path": "program/kernel/projection.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "ea86ad6e671353f03f7bc3f4085d27c52600e4c56cbc6ce4c53f5b7b5d9b3546",
      "size": 40530
     },
@@ -69062,7 +69062,7 @@
      "name": "program/kernel/projection_qkv.loom",
      "path": "program/kernel/projection_qkv.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "dabaeb956884422de9863260da2d263f39bdf96ddd65c3f46f8fd7c486246812",
      "size": 33300
     },
@@ -69070,7 +69070,7 @@
      "name": "program/kernel/q8.loom",
      "path": "program/kernel/q8.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "aa3ff5989a98c6d8a5ae31a6e6488973c82b1a074ef1e7fd7f1317d3129d224c",
      "size": 19372
     },
@@ -69078,7 +69078,7 @@
      "name": "program/kernel/q8_decode_sk8.loom",
      "path": "program/kernel/q8_decode_sk8.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "9ed5b3084ffc1816eb40ca2250582bb6071f01d8f1015a09910d4a5a44d6a5f3",
      "size": 106718
     },
@@ -69086,7 +69086,7 @@
      "name": "program/kernel/q8_matrix.loom",
      "path": "program/kernel/q8_matrix.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "3e2c3f0d768122a86532cf4e2783580a28a37da667386c0ceeb0dea9718dd157",
      "size": 20927
     },
@@ -69094,7 +69094,7 @@
      "name": "program/kernel/q8_matrix_pfmoe.loom",
      "path": "program/kernel/q8_matrix_pfmoe.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "bf13bb64b45ea4db5f29148b3c35ba83d8da72a224598228f0537aac5622d58e",
      "size": 29434
     },
@@ -69102,7 +69102,7 @@
      "name": "program/kernel/q8_projection.loom",
      "path": "program/kernel/q8_projection.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "aa83183b823ba80fe701550036be347127c64ab7defdd033053e5a327f7dbe0c",
      "size": 25705
     },
@@ -69110,7 +69110,7 @@
      "name": "program/kernel/qsa_attention.loom",
      "path": "program/kernel/qsa_attention.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "d2a61097c406c9dc9884848308fb373a772ac2dcbbc4a4ef09c8a2d084aa1076",
      "size": 11611
     },
@@ -69118,7 +69118,7 @@
      "name": "program/kernel/qsa_attention_decode.loom",
      "path": "program/kernel/qsa_attention_decode.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "f43a041164f703b2a5b1c99c6e3c1f1a53832183a6cc3e5c36225b17909c367a",
      "size": 95221
     },
@@ -69126,7 +69126,7 @@
      "name": "program/kernel/qsa_fused_qkv.loom",
      "path": "program/kernel/qsa_fused_qkv.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "94a9de9e221cec1caae303be5d5a29438bbb9fc052d995f44aeeef1c9b05fc4e",
      "size": 39846
     },
@@ -69134,7 +69134,7 @@
      "name": "program/kernel/qsa_indexer.loom",
      "path": "program/kernel/qsa_indexer.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "2f19f979aa406064fea90b65bcc19ef45f517bff3e1994c3de02f8587944e94c",
      "size": 83083
     },
@@ -69142,7 +69142,7 @@
      "name": "program/kernel/qsa_rotary.loom",
      "path": "program/kernel/qsa_rotary.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "218dde50b1172f9365705c592baabbcf0a586e166002578a20b7775b38e04123",
      "size": 4011
     },
@@ -69150,7 +69150,7 @@
      "name": "program/kernel/qsa_score_fused.loom",
      "path": "program/kernel/qsa_score_fused.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "8a99a61577cf51dc69e4d4ef04053ef5fc217d20f4dd9aec94d64b3e120d5d8a",
      "size": 178089
     },
@@ -69158,7 +69158,7 @@
      "name": "program/kernel/qsa_score_tiled.loom",
      "path": "program/kernel/qsa_score_tiled.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "646e8467d26a0a7ed29122f4829670bb1e9c9ef0433d618772cd570875e8c6e3",
      "size": 89282
     },
@@ -69166,7 +69166,7 @@
      "name": "program/kernel/qsa_select_decode.loom",
      "path": "program/kernel/qsa_select_decode.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "4d2a5933ad21ca65f22626c98685be68601ef872eb0e7ab28264d6d9d85ba14d",
      "size": 153433
     },
@@ -69174,7 +69174,7 @@
      "name": "program/kernel/qsa_selection.loom",
      "path": "program/kernel/qsa_selection.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "f4be371056c0206a12581f8e11fb39ec86fcf355bcdc4482948db07c25026bf8",
      "size": 114146
     },
@@ -69182,7 +69182,7 @@
      "name": "program/kernel/qsa_split_attention.loom",
      "path": "program/kernel/qsa_split_attention.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "47c3bbf2c421d4df93245807d22b7e59f85f66f5294cab47cb710627299fb286",
      "size": 181444
     },
@@ -69190,15 +69190,15 @@
      "name": "program/kernel/qsa_wmma_packed.loom",
      "path": "program/kernel/qsa_wmma_packed.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
-     "sha256": "c7b5a5ddc0e7ee5f83a0e0dd421f2932780f7a3b002b11df3e53afe52a1309ec",
-     "size": 191257
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
+     "sha256": "5918ab15df5653f19fddafe69f6025b6c279ffd0b5f4829d8657ca6bb3d3a401",
+     "size": 193419
     },
     {
      "name": "program/kernel/quantized.loom",
      "path": "program/kernel/quantized.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "da7f3da276eefbe81ec4cc7a88a9a48caffe0a4391481dc4561240dcf5a9c041",
      "size": 17053
     },
@@ -69206,7 +69206,7 @@
      "name": "program/kernel/qwen4_moe_decode_coal.loom",
      "path": "program/kernel/qwen4_moe_decode_coal.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "e45c0730043a30af1020e829a6a40524ebf4191a3641d827f9aefc4b37d0ac4e",
      "size": 9438
     },
@@ -69214,7 +69214,7 @@
      "name": "program/kernel/qwen4_moe_down_0ulp.loom",
      "path": "program/kernel/qwen4_moe_down_0ulp.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "ea7d71a85754941b5dca0eb89fc56c0c9e797e850dea53efdf2891cc49d5194a",
      "size": 48596
     },
@@ -69222,7 +69222,7 @@
      "name": "program/kernel/qwen4_moe_gate_0ulp.loom",
      "path": "program/kernel/qwen4_moe_gate_0ulp.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c013db3b751902394ce13b9506f93b13f732c311058dcf42c5f8f89d83e3d044",
      "size": 39046
     },
@@ -69230,7 +69230,7 @@
      "name": "program/kernel/qwen4_moe_prefill.loom",
      "path": "program/kernel/qwen4_moe_prefill.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "16c2f6a439915d1815c44298bfee692df09ccf8112a0492db5d298e3190d5d48",
      "size": 117097
     },
@@ -69238,7 +69238,7 @@
      "name": "program/kernel/qwen4_moe_s4_0ulp.loom",
      "path": "program/kernel/qwen4_moe_s4_0ulp.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "98588f65e89c6e7bf64ac13edc93b932b7b334ab26a0c5b4b9a17766af295c95",
      "size": 98469
     },
@@ -69246,7 +69246,7 @@
      "name": "program/kernel/qwen4_router_sk8.loom",
      "path": "program/kernel/qwen4_router_sk8.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "a3b78526390f5ee1566aebcb73a86c1b8aaf558ea748ef711495091b7150570e",
      "size": 87479
     },
@@ -69254,7 +69254,7 @@
      "name": "program/kernel/qwen4_shared_bf16_exact.loom",
      "path": "program/kernel/qwen4_shared_bf16_exact.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "8170e072bae422133fc81fe6e118e4f7b2f53040adde8d41e4910b410518fa5d",
      "size": 67397
     },
@@ -69262,7 +69262,7 @@
      "name": "program/kernel/routing.loom",
      "path": "program/kernel/routing.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "9c7dc0f6aa5543fb794a2a5f7471a96dcc30e0dfaadd4ed3d891f60de0fe7f78",
      "size": 34628
     },
@@ -69270,7 +69270,7 @@
      "name": "program/kernel/routing_matrix.loom",
      "path": "program/kernel/routing_matrix.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "a11c5f74be751144874bbfc2fed67b4e6e257d2e5ae9510cb9b1569327340c08",
      "size": 10427
     },
@@ -69278,7 +69278,7 @@
      "name": "program/kernel/speculation.loom",
      "path": "program/kernel/speculation.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "0e3eea7be7cfb6d3d8974b6d4d3f074a34b7c36c1425b372008ac5734187dfa1",
      "size": 24623
     },
@@ -69286,7 +69286,7 @@
      "name": "program/kernel/weights_prepare.loom",
      "path": "program/kernel/weights_prepare.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "cd2158c29925aff06adeba92c7d77635e8dd9ab0813addb008399aba8876f4b2",
      "size": 5770
     },
@@ -69294,7 +69294,7 @@
      "name": "program/kernel/work.loom",
      "path": "program/kernel/work.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "3f02d1dbead711dffd14339775afffd9b33ef1ada5242c999e2fed36f88f87bd",
      "size": 13170
     },
@@ -69302,7 +69302,7 @@
      "name": "program/last_layer.loom",
      "path": "program/last_layer.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c88e9c904b5231925fef0b7de60cb33a006c03e1815fb729bca1c31500c6de0f",
      "size": 13979
     },
@@ -69310,7 +69310,7 @@
      "name": "program/layer.loom",
      "path": "program/layer.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "4b5efedc2cccac4069357d55ce456bb18843d2ffd711370ae8bd8f4323316487",
      "size": 1824
     },
@@ -69318,7 +69318,7 @@
      "name": "program/mtp.loom",
      "path": "program/mtp.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "f74cd533862c66911795d7c1ecc38604208589169512b4a36fe867dc73013cdd",
      "size": 17533
     },
@@ -69326,7 +69326,7 @@
      "name": "program/mtp_compact_head_weights.loom",
      "path": "program/mtp_compact_head_weights.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "6dd3ba5dad253a7b03792c88bfb089b624ac99f2787087c8478c0b0c114bce0a",
      "size": 3293
     },
@@ -69334,7 +69334,7 @@
      "name": "program/ple_cache_layout.loom",
      "path": "program/ple_cache_layout.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "6e2635e793944e38142cc754cbc935433180d958d952811b999c1add06ecfc1c",
      "size": 6979
     },
@@ -69342,7 +69342,7 @@
      "name": "program/ple_control.loom",
      "path": "program/ple_control.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "3652026d256da4beed24df0db960a360e49ca8bc81bf404ee9a759e6e4784b21",
      "size": 14052
     },
@@ -69350,7 +69350,7 @@
      "name": "program/ple_epoch.loom",
      "path": "program/ple_epoch.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "ca8c3f3c5858f4c7b12a7494bd1527b9377c91e9a2836da3d8c3d2b1a14f6986",
      "size": 4038
     },
@@ -69358,7 +69358,7 @@
      "name": "program/ple_prepare.loom",
      "path": "program/ple_prepare.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "9eb73732e0ae21e80d4414a848e8c21188e5334735958d51c01480e226054362",
      "size": 6688
     },
@@ -69366,7 +69366,7 @@
      "name": "program/ple_residual.loom",
      "path": "program/ple_residual.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "63530f2f0ab90396507c97339cdc1f4a79c90aef2cbf3078a5bd277205b8863c",
      "size": 3780
     },
@@ -69374,7 +69374,7 @@
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c111d03eeaabfa0115f50fbbb32f03c875ac597bd6d8f847b4e8933176aebbc9",
      "size": 94948
     },
@@ -69382,7 +69382,7 @@
      "name": "program/propose.loom",
      "path": "program/propose.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "7d4edba84e3ef4622125a4436937e658bdc4832584596dc178ccd9747197ad90",
      "size": 15605
     },
@@ -69390,7 +69390,7 @@
      "name": "program/qsa_attention.loom",
      "path": "program/qsa_attention.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "3691024a8012596dd556371057b7460eacdad1a706c99efe5e048c81fbdbd434",
      "size": 53473
     },
@@ -69398,7 +69398,7 @@
      "name": "program/qsa_residual.loom",
      "path": "program/qsa_residual.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "18a32ad85c073ae536b784363092a43ebb087b0e9ee74000d8a87ae0e088d5aa",
      "size": 2923
     },
@@ -69406,15 +69406,15 @@
      "name": "program/shared/kernel/sequence/qwen3_8/accept.loom",
      "path": "program/shared/kernel/sequence/qwen3_8/accept.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
-     "sha256": "bcd1d307fe596e58feb9cecb52d689b8b9d5540b3acff7290bf3213ea73b9662",
-     "size": 14340
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
+     "sha256": "2a14e1c8ac330728d3a639ae35ce75e58a4ca8417208985b1ceb69aee294ae13",
+     "size": 14410
     },
     {
      "name": "program/shared/kernel/sequence/qwen3_8/mtp_proposal.loom",
      "path": "program/shared/kernel/sequence/qwen3_8/mtp_proposal.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "6213adfd3aa3138b8cb729b26c0da61c6a20252570101ca9d3f475d27b555146",
      "size": 15268
     },
@@ -69422,7 +69422,7 @@
      "name": "program/shared/motif/cache/cohort.loom",
      "path": "program/shared/motif/cache/cohort.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "38c18faaa9788b94dff7d0a5a00d1a7e4e46d3d1711b6683e3e75957b15cee37",
      "size": 6683
     },
@@ -69430,7 +69430,7 @@
      "name": "program/shared/motif/format/ggml/iq4_nl.loom",
      "path": "program/shared/motif/format/ggml/iq4_nl.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "09ec63875cd42b4baf3d582080f568d464e0908a7dbd6e50c4e2be19c25169b1",
      "size": 1951
     },
@@ -69438,7 +69438,7 @@
      "name": "program/shared/motif/format/ggml/q4_k.loom",
      "path": "program/shared/motif/format/ggml/q4_k.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "1974fb591273c0442ad55b6b475ebe9e8b8c8d0dc71294bff1dd8830c49640d3",
      "size": 11801
     },
@@ -69446,7 +69446,7 @@
      "name": "program/shared/motif/format/ggml/q5_k.loom",
      "path": "program/shared/motif/format/ggml/q5_k.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "97acf57389b15ef3bc3bab3ce71af0d9482263531ca128cde87c3b55ecccd46c",
      "size": 9177
     },
@@ -69454,7 +69454,7 @@
      "name": "program/shared/motif/format/ggml/q6_k.loom",
      "path": "program/shared/motif/format/ggml/q6_k.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "f49cd839da593024235ce395fb4f68b4db5c4dfa6f874448441ff5bf5f2b0c11",
      "size": 7881
     },
@@ -69462,7 +69462,7 @@
      "name": "program/shared/motif/format/ggml/q8_0.loom",
      "path": "program/shared/motif/format/ggml/q8_0.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "dee338d4faa5eb4d919caa066fd308455800bb715851c572eabaa7e3ac402631",
      "size": 3543
     },
@@ -69470,7 +69470,7 @@
      "name": "program/shared/motif/linear/ggml/q8_0_bf16_matrix.loom",
      "path": "program/shared/motif/linear/ggml/q8_0_bf16_matrix.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "d8fd82517a51435a41339dae9250cba1db0a5d20d0b1c3b3a4d0923c7c2d430d",
      "size": 65037
     },
@@ -69478,7 +69478,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/continuation.loom",
      "path": "program/shared/motif/sequence/qwen3_8/continuation.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "52383a80217ca1de0deb406ac0a7744efb75317daba54d1d14aeeb7609ee597f",
      "size": 17618
     },
@@ -69486,7 +69486,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/draft_vocabulary.loom",
      "path": "program/shared/motif/sequence/qwen3_8/draft_vocabulary.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "7f747c305f4f699502a2859ec94775d0104d711b43fe056e6351a78ad824d5c3",
      "size": 9390
     },
@@ -69494,7 +69494,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/feedback.loom",
      "path": "program/shared/motif/sequence/qwen3_8/feedback.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "3fff9f3bccc1da8a04a77c44879e4c2043fe7812bd61e0defe7e0de8360c981a",
      "size": 4797
     },
@@ -69502,7 +69502,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/input.loom",
      "path": "program/shared/motif/sequence/qwen3_8/input.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "c4ec2f00686a19243dfd4fd561a5cd03787c3d92f5c3812faf84c1742a87742b",
      "size": 4241
     },
@@ -69510,7 +69510,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/packet.loom",
      "path": "program/shared/motif/sequence/qwen3_8/packet.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "aebc6fe5feaa4ba3e5943145b5ab63b3db29d4b67eff218d25bd9a85a422e691",
      "size": 10162
     },
@@ -69518,7 +69518,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/span.loom",
      "path": "program/shared/motif/sequence/qwen3_8/span.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "6b327ba9e213087a2f96e01c22a16200477b82994d78890dedce8e0a8a576a7f",
      "size": 11491
     },
@@ -69526,7 +69526,7 @@
      "name": "program/shared/motif/tensor/gated_delta.loom",
      "path": "program/shared/motif/tensor/gated_delta.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "86c778fb9fbe3aa6d8ad72350991b39ddf79b37c5e7b72cd4336a1cc62759682",
      "size": 7702
     },
@@ -69534,7 +69534,7 @@
      "name": "program/shared/motif/tensor/matrix_publication.loom",
      "path": "program/shared/motif/tensor/matrix_publication.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "5d8bf98d5102585e3e46017162c9a9b6eadba11d5aab083fd96ed3dc4f62f516",
      "size": 3436
     },
@@ -69542,7 +69542,7 @@
      "name": "program/shared/motif/tensor/random.loom",
      "path": "program/shared/motif/tensor/random.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "ef2ff1cf0fd03cc975284bae8ebb1450a3480230ff1ceef5139c1d2c560f6b6d",
      "size": 3787
     },
@@ -69550,7 +69550,7 @@
      "name": "program/shared/motif/tensor/sampling.loom",
      "path": "program/shared/motif/tensor/sampling.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "d147efec7a2d778665407ed38898c764079eb426728ec4a8bef81ec0f7188a5e",
      "size": 22482
     },
@@ -69558,7 +69558,7 @@
      "name": "program/shared/motif/vision/qwen3_8/attention.loom",
      "path": "program/shared/motif/vision/qwen3_8/attention.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "2a54a997aaa9f876503489995a1f197609594925106e58641a642f702c4a6126",
      "size": 52113
     },
@@ -69566,7 +69566,7 @@
      "name": "program/shared/motif/vision/qwen3_8/ffn.loom",
      "path": "program/shared/motif/vision/qwen3_8/ffn.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "ea10277eb31882b878539ba17bb3e284e09424b97a8df72cde3c95cb90171040",
      "size": 31904
     },
@@ -69574,7 +69574,7 @@
      "name": "program/shared/motif/vision/qwen3_8/key_value.loom",
      "path": "program/shared/motif/vision/qwen3_8/key_value.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "ce364e950cf857658cad351f15ae1a45ca15df2385dfbced3fe40af7ec9470fa",
      "size": 34315
     },
@@ -69582,7 +69582,7 @@
      "name": "program/shared/motif/vision/qwen3_8/merger.loom",
      "path": "program/shared/motif/vision/qwen3_8/merger.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "e2a29230911bf12cba3d6bba1a3c293fdf6c5cf9b74a7280f849aaafc67375ba",
      "size": 26088
     },
@@ -69590,7 +69590,7 @@
      "name": "program/shared/motif/vision/qwen3_8/normalization.loom",
      "path": "program/shared/motif/vision/qwen3_8/normalization.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "e7316195f5c40a9ce7c9a813d98118c59811aa1b8d2b5e878a6cf1e9523ab080",
      "size": 13285
     },
@@ -69598,7 +69598,7 @@
      "name": "program/shared/motif/vision/qwen3_8/panels.loom",
      "path": "program/shared/motif/vision/qwen3_8/panels.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "555761969cb4a5c44bc7209f6ee68c79ffd6827d03d3e8e984ce0af710026798",
      "size": 4032
     },
@@ -69606,7 +69606,7 @@
      "name": "program/shared/motif/vision/qwen3_8/patch.loom",
      "path": "program/shared/motif/vision/qwen3_8/patch.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "6e05db2c8213c1655fdc0533b0c9b8a3923fe1018b3a81a1a8a9fe7a8e5b5551",
      "size": 17723
     },
@@ -69614,7 +69614,7 @@
      "name": "program/shared/motif/vision/qwen3_8/precision.loom",
      "path": "program/shared/motif/vision/qwen3_8/precision.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "ad79f0390060802c57d02c3cd8579b151047ae8e3c42d8d47a020a701d9ed3b9",
      "size": 6089
     },
@@ -69622,7 +69622,7 @@
      "name": "program/shared/motif/vision/qwen3_8/resize.loom",
      "path": "program/shared/motif/vision/qwen3_8/resize.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "396cdbfd2630f115de2ebbab9b6b83323eb0572d3ceb3756b35ce4615ac304a2",
      "size": 21219
     },
@@ -69630,7 +69630,7 @@
      "name": "program/shared/motif/vision/qwen3_8/workspace.loom",
      "path": "program/shared/motif/vision/qwen3_8/workspace.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "b1551695f477083c97d147a64db91c787745ceecd6734fdfbff559315b94d933",
      "size": 3979
     },
@@ -69638,7 +69638,7 @@
      "name": "program/shared/program/text/publication.h",
      "path": "program/shared/program/text/publication.h",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "b0daed695a786b992e66c2a06b24bc17cada14d342ca217dc368e3cc6b20870f",
      "size": 2329
     },
@@ -69646,15 +69646,15 @@
      "name": "program/shared/program/text/qwen3_8/chat.loom",
      "path": "program/shared/program/text/qwen3_8/chat.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
-     "sha256": "b98394cff23e9d3074f2719255e322d31019845c41f1b0e21d7f3077b623d311",
-     "size": 106504
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
+     "sha256": "62ee34636b4c7ef90e5a62dd0e18d7cb0f5afa8287948bd92db70ac1a548aca1",
+     "size": 107971
     },
     {
      "name": "program/shared/program/text/qwen3_8/chat_history.loom",
      "path": "program/shared/program/text/qwen3_8/chat_history.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "e8c73b3d3ca9c8d061c826825319c07dab3e9e8cfc8f2c886914b45903c4f5ed",
      "size": 15093
     },
@@ -69662,7 +69662,7 @@
      "name": "program/shared/program/text/qwen3_8/chat_media.loom",
      "path": "program/shared/program/text/qwen3_8/chat_media.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "9cee80326bc59c8dbe0ecb11f6df7ad3db4c7bc2ee7813ff842d23394b233fef",
      "size": 15741
     },
@@ -69670,7 +69670,7 @@
      "name": "program/shared/program/text/qwen3_8/encode.loom",
      "path": "program/shared/program/text/qwen3_8/encode.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "02163a455259035478e8a1e188785794b78816243a72a3aee0ed9061cadfeaed",
      "size": 34187
     },
@@ -69678,7 +69678,7 @@
      "name": "program/shared/program/text/qwen3_8/epoch.loom",
      "path": "program/shared/program/text/qwen3_8/epoch.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "399259d04386b96dec0d7200f82421d73ec500e23f9a7d2bfa7f401bd48ba06c",
      "size": 10689
     },
@@ -69686,7 +69686,7 @@
      "name": "program/shared/program/text/qwen3_8/epoch_target.loom",
      "path": "program/shared/program/text/qwen3_8/epoch_target.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "17f4c05df6cdd80e740059c7a191884b8d8435b44e992ee55883809641923135",
      "size": 1345
     },
@@ -69694,7 +69694,7 @@
      "name": "program/shared/program/text/qwen3_8/media.loom",
      "path": "program/shared/program/text/qwen3_8/media.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "9e2e3da917f2bff2cabaf964e526f63e338a455503b39952d9429a531f6faee2",
      "size": 14262
     },
@@ -69702,15 +69702,15 @@
      "name": "program/shared/program/text/qwen3_8/publish.cxx",
      "path": "program/shared/program/text/qwen3_8/publish.cxx",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
-     "sha256": "3aeca66522c6e3981ff8324dd7af3853e92784550e980da15bd60f7d3adb06c3",
-     "size": 8900
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
+     "sha256": "10b0fd1974f538559f9ef2c5e6fddd15b74d801fedce5e70563c2b5daae8c099",
+     "size": 9333
     },
     {
      "name": "program/shared/program/text/qwen3_8/speculation.loom",
      "path": "program/shared/program/text/qwen3_8/speculation.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "a4ed232aa8310bc72997afebef7344f7bcfe4216a521bb01a2dc1fed8dd4c773",
      "size": 8933
     },
@@ -69718,7 +69718,7 @@
      "name": "program/shared/program/text/qwen3_8/storage.loom",
      "path": "program/shared/program/text/qwen3_8/storage.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "cfe0675b79f272cf5e8927fba5c840bf9ab0b821d9db010012b294fe5dee362d",
      "size": 9863
     },
@@ -69726,7 +69726,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_control.loom",
      "path": "program/shared/program/text/qwen3_8/vision_control.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "e0c00c8085f6af8bbc36cc7a7b67ed7470f7a5ca3e217e73577fa4ab06fc3e20",
      "size": 10984
     },
@@ -69734,7 +69734,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_geometry.loom",
      "path": "program/shared/program/text/qwen3_8/vision_geometry.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "0a4b9483967192d10050eff4eeeb21059d2fdad20fbec427eefff8327919a0a4",
      "size": 10165
     },
@@ -69742,7 +69742,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_pixels.loom",
      "path": "program/shared/program/text/qwen3_8/vision_pixels.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "eaee8eb0aa966dc1bf06602535aac8694c8f81a1594ad7efaa6fffe462ec6b67",
      "size": 16987
     },
@@ -69750,7 +69750,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_prepare.loom",
      "path": "program/shared/program/text/qwen3_8/vision_prepare.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "01aab5015c007664f9d9e1d2c7c205cd4f3a7690b1e093efc1e4a6b9e117498f",
      "size": 3540
     },
@@ -69758,7 +69758,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_stages.loom",
      "path": "program/shared/program/text/qwen3_8/vision_stages.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "661fdc64cac8e55f07e86d2653566cd5f7301589d6f7435f8a39c7af73b84b20",
      "size": 1981
     },
@@ -69766,7 +69766,7 @@
      "name": "program/speculation.loom",
      "path": "program/speculation.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "01c0f774542d8d55a6662160b761a040d4f249f045b29ed678be447d741a7c26",
      "size": 13127
     },
@@ -69774,7 +69774,7 @@
      "name": "program/verify.loom",
      "path": "program/verify.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "055576b2682144cc71f8c284777fd004d79f374dae576fe6423d13b8a599b1cc",
      "size": 12760
     },
@@ -69782,7 +69782,7 @@
      "name": "program/vision_control.loom",
      "path": "program/vision_control.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "2d07cd23e35912fb527754c5e36891337dc603facbb5e8f972bd8fa3e3418389",
      "size": 2658
     },
@@ -69790,7 +69790,7 @@
      "name": "program/vision_prepare.loom",
      "path": "program/vision_prepare.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "478770ca87935245ce3b72561f5cabc51d4778ab32ec0f01addf94d64aaf94bf",
      "size": 1026
     },
@@ -69798,7 +69798,7 @@
      "name": "program/vision_projector.loom",
      "path": "program/vision_projector.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "fb1bdb91d9b2cd9e5f2e728173129d9dbc07faf19d777b01f0f9382a83a6ec05",
      "size": 11565
     },
@@ -69806,7 +69806,7 @@
      "name": "program/weights.loom",
      "path": "program/weights.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "fc5e870bdfcee02438b14a9944d31ab10d4d749603135f96806a4435d2091f08",
      "size": 6971
     },
@@ -69814,7 +69814,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "378d919ad285da71cdeb2c1785f5eafb160c23cf551c3d8da7f08982a86addde",
      "size": 12809301
     },
@@ -69822,21 +69822,21 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "94c1f00aa2eaa7c58348e1664b56ad4b7690b89557b8cd7cd1d15bcc93f2027b"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "1e55fcae5a06bea99e8335af01bbdad0928a379d81973cc3c156554a51a33f89"
     },
     {
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-     "revision": "2df96b9d51774416f3469da37713ee5880fdf18b",
+     "revision": "d538300c47d723158d3137398f89e2db868fa927",
      "sha256": "378d919ad285da71cdeb2c1785f5eafb160c23cf551c3d8da7f08982a86addde",
      "size": 12809301
     },
@@ -69888,7 +69888,7 @@
     "link": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/400b9113d44de8dfb8541a690aebbeaf8f597d3b/README.md"
    },
    "name": "Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-   "revision": "2df96b9d51774416f3469da37713ee5880fdf18b"
+   "revision": "d538300c47d723158d3137398f89e2db868fa927"
   },
   "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom": {
    "bytes": 55130948696,
@@ -69901,7 +69901,7 @@
      "name": "head_weights.loom",
      "path": "head_weights.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "ec51c8d1ad1bd7c7978d00db67acdb74e27f5c966cac70d75b063808dba87706",
      "size": 4398
     },
@@ -69909,7 +69909,7 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "2dc41c0a881e5599f88c652daff60df74654a6f481a7e2406b36dfd461cb5599",
      "size": 64882
     },
@@ -69917,7 +69917,7 @@
      "name": "program/control.loom",
      "path": "program/control.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "2d0e4808bb4509e331bc83c48fa172c692f7398e218f56859bba60f3cac623ea",
      "size": 210796
     },
@@ -69925,15 +69925,15 @@
      "name": "program/llm.loom",
      "path": "program/llm.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
-     "sha256": "3a76f58c2efcd930d92e06b79799be222414276e3b3a87ce10d54b8c402ae5c1",
-     "size": 7620644
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
+     "sha256": "7cc5410d9df469769f57d629d892d113683531cb298bd419db3b055c3167ccf1",
+     "size": 7621513
     },
     {
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "6bc4480aa9c6547bb63b08cdbd9bdd9b7859615f386eb0b3fac921255b61a550",
      "size": 20858
     },
@@ -69941,7 +69941,7 @@
      "name": "program/service.loom",
      "path": "program/service.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "c4ce95ba0775317e8723cbb5aad545c6d073fa336d09f5ea28b2336222d01ca7",
      "size": 26473
     },
@@ -69949,7 +69949,7 @@
      "name": "program/storage.loom",
      "path": "program/storage.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "53491f9167aa61afb76044ccbe45420f3c83c03172e8a9150f46824d44bb8e0b",
      "size": 12933
     },
@@ -69957,7 +69957,7 @@
      "name": "program/vision_control.loom",
      "path": "program/vision_control.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "9c2ff0ca17e7d1f20197036e0cd4377785ec09d27565e7506f3d88967c38f2a2",
      "size": 8539
     },
@@ -69965,7 +69965,7 @@
      "name": "program/vision_encoder.loom",
      "path": "program/vision_encoder.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "74906d819ebf30fd1813001efc63982c97d5330f049f6927e45a1ec23bd7eabb",
      "size": 251150
     },
@@ -69973,7 +69973,7 @@
      "name": "program/vision_prepare.loom",
      "path": "program/vision_prepare.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "14ee1c788d8382471b0dbd8fbb71bb4ffe7bd493582740992ce77a54c827b49d",
      "size": 1814
     },
@@ -69981,7 +69981,7 @@
      "name": "program/vision_stages.loom",
      "path": "program/vision_stages.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "0aa463123aa20128c17c6659f1a4b4539727cca472addaa61825597b2fae7004",
      "size": 916
     },
@@ -69989,7 +69989,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "ee20a0ca8532087074711e292a9c7d12f8ef1229676e8259260187f93286b29d",
      "size": 9833560
     },
@@ -69997,7 +69997,7 @@
      "name": "weights.loom",
      "path": "weights.loom",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "ae4f5d44e67ceca9f09c0bbb5d8a1920aa3a12a84f5896dfdda2f239d5fb93c9",
      "size": 466018
     },
@@ -70005,14 +70005,14 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "000c1be91a6f1fccbc8f66313d61bfbbf1a618407191e4cd786bda82e1e892fa"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "7670bb819d0418764197e0bf57c76ee548e2149c3906bc6b5da4583f551ac815"
     },
     {
@@ -70051,7 +70051,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-     "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e",
+     "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff",
      "sha256": "ee20a0ca8532087074711e292a9c7d12f8ef1229676e8259260187f93286b29d",
      "size": 9833560
     }
@@ -70063,7 +70063,7 @@
     "link": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/85a51187d937d87d799be9a10fa30732ee31432c/README.md"
    },
    "name": "Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-   "revision": "227d0f3e59870b8f486e38f5be71a9cdd53dd32e"
+   "revision": "b1efc99b5388c71e12b30bd069c2634aebba9bff"
   },
   "loom-fun/XHToken-Spark-X2.5-4B-loom": {
    "bytes": 2605625874,
@@ -78112,7 +78112,7 @@
   "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom": {
    "bytes": 65210119256,
    "card_json": {
-    "model.json": "62e495e2d25b238bc8a0ebb56b7bc426e5eddf5c31bdf6fce32a086dfe0d1777",
+    "model.json": "673bf1108efeb6a757372abd5942473e63c2c6927c5276c3b092de3738a35ca6",
     "model.json.lock": "b6575f76be1a122c0995b7e230773bc08b19711f129ecd672da89fe20be86e75"
    },
    "files": [
@@ -78120,7 +78120,7 @@
      "name": "head_weights.loom",
      "path": "head_weights.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "ec51c8d1ad1bd7c7978d00db67acdb74e27f5c966cac70d75b063808dba87706",
      "size": 4398
     },
@@ -78128,7 +78128,7 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "73b1632925c556e23b60c2473d555775b25bb9195d25fae8ba1b530b510b0ac4",
      "size": 64911
     },
@@ -78136,23 +78136,23 @@
      "name": "program/control.loom",
      "path": "program/control.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
-     "sha256": "5d5e4912a41534dc122e75751c125f7f05ce96280ace7ecda2c7f7988e9f09ca",
-     "size": 210796
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
+     "sha256": "6799fc31aff24e4fb6b80127a29325b1b60ecdb87e97b56bb3fa0656e6cbac0d",
+     "size": 212835
     },
     {
      "name": "program/llm.loom",
      "path": "program/llm.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
-     "sha256": "38d8d8220d2cc13214a70d16e08df6a38c631f591785855dd7d3b17bee6ff739",
-     "size": 7167362
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
+     "sha256": "cbe43b6fd9e5f5cb10468f51785a5b5e6023038e6e1c2e4164e705f926bf85c4",
+     "size": 7168231
     },
     {
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "6bc4480aa9c6547bb63b08cdbd9bdd9b7859615f386eb0b3fac921255b61a550",
      "size": 20858
     },
@@ -78160,7 +78160,7 @@
      "name": "program/service.loom",
      "path": "program/service.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "c4ce95ba0775317e8723cbb5aad545c6d073fa336d09f5ea28b2336222d01ca7",
      "size": 26473
     },
@@ -78168,7 +78168,7 @@
      "name": "program/storage.loom",
      "path": "program/storage.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "53491f9167aa61afb76044ccbe45420f3c83c03172e8a9150f46824d44bb8e0b",
      "size": 12933
     },
@@ -78176,7 +78176,7 @@
      "name": "program/vision_control.loom",
      "path": "program/vision_control.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "9c2ff0ca17e7d1f20197036e0cd4377785ec09d27565e7506f3d88967c38f2a2",
      "size": 8539
     },
@@ -78184,7 +78184,7 @@
      "name": "program/vision_encoder.loom",
      "path": "program/vision_encoder.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "74906d819ebf30fd1813001efc63982c97d5330f049f6927e45a1ec23bd7eabb",
      "size": 251150
     },
@@ -78192,7 +78192,7 @@
      "name": "program/vision_prepare.loom",
      "path": "program/vision_prepare.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "14ee1c788d8382471b0dbd8fbb71bb4ffe7bd493582740992ce77a54c827b49d",
      "size": 1814
     },
@@ -78200,7 +78200,7 @@
      "name": "program/vision_stages.loom",
      "path": "program/vision_stages.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "0aa463123aa20128c17c6659f1a4b4539727cca472addaa61825597b2fae7004",
      "size": 916
     },
@@ -78208,7 +78208,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "ee20a0ca8532087074711e292a9c7d12f8ef1229676e8259260187f93286b29d",
      "size": 9833560
     },
@@ -78216,7 +78216,7 @@
      "name": "weights.loom",
      "path": "weights.loom",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "71a4a78a12bc042333f8e5d3a9d1664a12f98f30c472bfabd38a608f25ee1a88",
      "size": 466888
     },
@@ -78224,14 +78224,14 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
-     "sha256": "62e495e2d25b238bc8a0ebb56b7bc426e5eddf5c31bdf6fce32a086dfe0d1777"
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
+     "sha256": "673bf1108efeb6a757372abd5942473e63c2c6927c5276c3b092de3738a35ca6"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "b6575f76be1a122c0995b7e230773bc08b19711f129ecd672da89fe20be86e75"
     },
     {
@@ -78270,7 +78270,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-     "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4",
+     "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1",
      "sha256": "ee20a0ca8532087074711e292a9c7d12f8ef1229676e8259260187f93286b29d",
      "size": 9833560
     }
@@ -78282,7 +78282,7 @@
     "link": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/85a51187d937d87d799be9a10fa30732ee31432c/README.md"
    },
    "name": "unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-   "revision": "3eb8479006d73064fc588fe17e702dab8ee476b4"
+   "revision": "153b5e39f88d33b02c5b5e202ea0849dddb5f1c1"
   },
   "loom-fun/unsloth-gemma-4-12B-it-loom": {
    "bytes": 7579403748,
@@ -81158,6 +81158,125 @@
    },
    "name": "caveling-2-mini-loom-dflash",
    "revision": "edcdf41873cd3c3b2d80fbe5103d01a155816e01"
+  },
+  "rubixhacker/nanbeige4.3-3b-loom": {
+   "bytes": 3307593632,
+   "card_json": {
+    "model.json": "3172affb20d610edb4170bb3852d0b41bb8b708136a193052b4634fd7d579f27",
+    "model.json.lock": "caa37bd5d7e1a08b873e6fd04d08cc40080dddb4b8584de6a6b01ef4903064af"
+   },
+   "files": [
+    {
+     "name": "head_weights.loom",
+     "path": "head_weights.loom",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "e72b9056ab98faaa98aa905feddee180d73cc5aff74379d6c6b21ce31f0efe5e",
+     "size": 3845
+    },
+    {
+     "name": "llm_config.json",
+     "path": "llm_config.json",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "390c86a457d861797d2379f745767e3993f2a9428f2d6547bd74a063e8e546b3",
+     "size": 7467
+    },
+    {
+     "name": "program/control.loom",
+     "path": "program/control.loom",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "360dd6c25948919dc9c981c1f011e4650ccc0bee3d7628c359339edda48b6967",
+     "size": 179652
+    },
+    {
+     "name": "program/llm.loom",
+     "path": "program/llm.loom",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "3df13517efeda4270d9e1647700184b1f9358b722cd5cbc78ae6bfd3fc5ca116",
+     "size": 8888942
+    },
+    {
+     "name": "program/prepare.loom",
+     "path": "program/prepare.loom",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "48b04765308e12b8bd09e1d3dd85487b3e90d02b2bcea24df36d8eee3eff33ea",
+     "size": 16422
+    },
+    {
+     "name": "program/service.loom",
+     "path": "program/service.loom",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "c4ce95ba0775317e8723cbb5aad545c6d073fa336d09f5ea28b2336222d01ca7",
+     "size": 26473
+    },
+    {
+     "name": "program/storage.loom",
+     "path": "program/storage.loom",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "98b3e1d3a1854bae0e313978cf839fd8c79feeda8b7063209ce4c97f2b009fdb",
+     "size": 12921
+    },
+    {
+     "name": "tokenizer.json",
+     "path": "tokenizer.json",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "976515650a4b6a6af849b1873aedf3e221008282fbc0acd3a39814d7f35a3aa9",
+     "size": 8546525
+    },
+    {
+     "name": "weights.loom",
+     "path": "weights.loom",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "fb3c96e131283f9f78f45b2fff79bd3b2e86f292e012f1f37d752e15edafc916",
+     "size": 121
+    },
+    {
+     "name": "model.json",
+     "path": "model.json",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "3172affb20d610edb4170bb3852d0b41bb8b708136a193052b4634fd7d579f27"
+    },
+    {
+     "name": "model.json.lock",
+     "path": "model.json.lock",
+     "repo": "rubixhacker/nanbeige4.3-3b-loom",
+     "revision": "158e9ac2b8759ce35115398207c07544f99076df",
+     "sha256": "caa37bd5d7e1a08b873e6fd04d08cc40080dddb4b8584de6a6b01ef4903064af"
+    },
+    {
+     "name": "@checkpoint/Nanbeige4.3-3B-Q4_K_M.gguf",
+     "path": "Nanbeige4.3-3B-Q4_K_M.gguf",
+     "repo": "Nanbeige/Nanbeige4.3-3B-GGUF",
+     "revision": "fe50591c889c2beeb957f0bc39a9bec23783846f",
+     "sha256": "13e6af49c47760a4f05cb438ca6d0828ff351f937e9f3fd78ae87a54b23c67d8",
+     "size": 2793675360
+    },
+    {
+     "name": "@draft/Nanbeige4.3-3B-Dflash2-Q4_K_M.gguf",
+     "path": "Nanbeige4.3-3B-Dflash2-Q4_K_M.gguf",
+     "repo": null,
+     "revision": null,
+     "sha256": "f54c9c5eab425cf163e4a56292ed096581d0886be1f99d42cc199765a060fb7c",
+     "size": 513918272
+    }
+   ],
+   "licence": {
+    "accept_reason": null,
+    "key": null,
+    "label": "card mit / weights apache-2.0",
+    "link": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/blob/fe50591c889c2beeb957f0bc39a9bec23783846f/README.md"
+   },
+   "name": "nanbeige4.3-3b-loom",
+   "revision": "158e9ac2b8759ce35115398207c07544f99076df"
   },
   "sawansri/Qwen4-35B-A3B-loom": {
    "bytes": 39161801813,

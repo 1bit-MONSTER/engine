@@ -16,17 +16,25 @@
 // engine#3848 item 3, step 3d: the pipeline's entry point for the ctest row (`1bit pack` gets the same
 // call behind a subcommand; this keeps the row from depending on the CLI's argument parsing).
 #include <cstdio>
+#include <string>
 
 #include "q4nx_pack.h"
 
 int main(int argc, char ** argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: q4nx_pack_tool <in.gguf> <out dir>\n");
+        fprintf(stderr, "usage: q4nx_pack_tool <in.gguf> <out dir> [--weight-layout rm|b8]\n");
         return 2;
     }
     onebit::npu::Q4nxPackOptions opt;
     opt.gguf    = argv[1];
     opt.out_dir = argv[2];
+    // the one option the converter has that changes a recorded field (`1bit pack` parses the same flag;
+    // this keeps the row from depending on the CLI)
+    for (int i = 3; i + 1 < argc; ++i) {
+        if (std::string(argv[i]) == "--weight-layout") {
+            opt.weight_layout = argv[++i];
+        }
+    }
     onebit::npu::Q4nxPackSummary sum;
     std::string                  err;
     if (!onebit::npu::q4nx_pack(opt, sum, err)) {

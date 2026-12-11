@@ -149,6 +149,26 @@ def main(argv):
             return 1
         print("     ", run.stdout.strip())
 
+        # --weight-layout b8: the same blobs, a different recorded device layout. The converter writes
+        # it and the kernels are built for it, so the packer has to pass it through and record it, not
+        # decide it. Same comparison as above, on the second directory.
+        b8_ref  = os.path.join(scratch, "ref_b8")
+        b8_mine = os.path.join(scratch, "mine_b8")
+        conv_b8 = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gguf_to_q4nx.py"), "pack",
+                                  gguf_path, b8_ref, "--weight-layout", "b8"],
+                                 capture_output=True, text=True, env=env)
+        check(conv_b8.returncode == 0, "the converter packs the fixture with --weight-layout b8",
+              (conv_b8.stderr or conv_b8.stdout)[-200:])
+        run_b8 = subprocess.run([tool, gguf_path, b8_mine, "--weight-layout", "b8"],
+                                capture_output=True, text=True)
+        check(run_b8.returncode == 0, "the C++ pipeline packs with --weight-layout b8",
+              (run_b8.stderr or run_b8.stdout)[-200:])
+        if conv_b8.returncode == 0 and run_b8.returncode == 0:
+            a = open(os.path.join(b8_ref, "config.json"), "rb").read()
+            b = open(os.path.join(b8_mine, "config.json"), "rb").read()
+            check(a == b, "the b8 config.json is byte-identical to the converter's")
+            check(b'"q4nx_weight_layout": "b8"' in b, "the layer-out flag is recorded, not silently defaulted")
+
         # every file the two produced, compared byte for byte
         ref_files  = sorted(os.listdir(ref))
         mine_files = sorted(os.listdir(mine))

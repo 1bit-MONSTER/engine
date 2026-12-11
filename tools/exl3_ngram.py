@@ -29,6 +29,13 @@ halogen lane, published at 6 bits here. Its rows use a **ring** codec rather tha
 so a row's values are the `mul1` codebook over a sliding window of K-bit symbols, times one scale. 160-wide rows
 for the n-gram table (`ROW_DIM`), 256-wide groups for a quantised token-embedding table.
 
+**The codec is unconfirmed, and this tool must not read as if it were.** What is verified: the layout is transcribed
+from `ngram_codec.py`, the round trip is exact, and the decoded rows sit at the codebook's unit-rms operating point.
+What is *not* verified: that this is the publisher's element mapping. A reference check against unsloth's Q8_0
+`per_layer_token_embd.weight` gives corr 0.20-0.32 with per-row stds agreeing to ~10 % (engine#3866's issue trail,
+`~/fleet/BACKLOG.md` "EXL3 trellis decode"), so a plausible decode lands in the same range and the numbers here are
+**evidence of consistency, not of correctness** until a golden row settles it.
+
 This tool reads rows and reports what they are: it does **not** know the hash that selects a row (that is the
 model's n-gram map and the tokenizer's business), and it does not un-rotate -- the token-embedding variant applies a
 sign vector and a Hadamard before quantisation, which a reader must undo; the n-gram rows carry no rotation.
@@ -157,18 +164,21 @@ def row_count(tensors):
 
 
 def read_rows(source, chain, tensors, index, count):
+    """... returns (rows, first tensor name touched)."""
     """`count` rows from global row `index`, walking the shards as needed.
 
     One request per shard the range touches, so a run that stays inside one tensor costs one range request whatever
     its length.
     """
-    out = []
+    out, first = [], None
     g = index
     for t in tensors:
         rows_here = t["shape"][0]
         if g >= rows_here:
             g -= rows_here
             continue
+        if first is None:
+            first = t["name"]
         take = min(count - len(out), rows_here - g)
         row_bytes = 2 * t["shape"][1]
         at = chain["data_at"] + t["at"] + g * row_bytes
@@ -186,7 +196,7 @@ def read_rows(source, chain, tensors, index, count):
             break
     if len(out) != count:
         raise BadRing(f"row {index}+{count} runs past the table's {row_count(tensors)} rows")
-    return out
+    return out, first
 
 
 def stats_of(raw_rows, k):
@@ -302,9 +312,10 @@ def self_test():
         got[want] = round(json.loads(buf.getvalue())["scales_rms"], 3)
     one("shards are ordered naturally: row 2 is shard_2 (0.5), row 10 is shard_10 (2.5)",
         got == {2: 0.5, 3: 0.75, 10: 2.5})
-    one("a sharded table answers a row that lives in the second tensor",
+    one("a sharded table answers a row that lives in the second tensor, and names it",
         rc3 == 0 and json.loads(out3.getvalue())["table_rows"] == 4
-        and json.loads(out3.getvalue())["tensors"] == 2)
+        and json.loads(out3.getvalue())["tensors"] == 2
+        and json.loads(out3.getvalue())["tensor"].endswith("b"))
 
     print("\nexl3_ngram self-test: %d/%d passed" % (len(ok), len(ok)))
     return 0
@@ -329,16 +340,16 @@ def main(argv):
         total = row_count(tensors)
         if row < 0 or row >= total or row + count > total:
             raise BadRing(f"row {row}+{count} out of range, the table has {total} rows in {len(tensors)} tensor(s)")
-        raw = read_rows(source, chain, tensors, row, count)
+        raw, first = read_rows(source, chain, tensors, row, count)
         st = stats_of(raw, k)
     except (INV.BadModel, BadRing) as e:
         print(f"exl3_ngram: {e}", file=sys.stderr)
         return 2
     if "--json" in argv:
-        print(json.dumps(dict(tensor=tensors[0]["name"], tensors=len(tensors), table_rows=row_count(tensors),
+        print(json.dumps(dict(tensor=first, tensors=len(tensors), table_rows=row_count(tensors),
                               K=k, dim=dim, row=row, rows=count, **st), indent=1))
         return 0
-    print(f"{tensors[0]['name']}: {row_count(tensors)} rows x {tensors[0]['shape'][1]} words "
+    print(f"{first}: {row_count(tensors)} rows x {tensors[0]['shape'][1]} words "
           f"({len(tensors)} tensor(s)), K={k}, dim={dim}")
     print(f"  row {row}{f'..{row + count - 1}' if count > 1 else ''}: {st['values']} values, "
           f"mean {st['mean']:+.4f}, rms {st['rms']:.4f}, scale rms {st['scales_rms']:.5f}")

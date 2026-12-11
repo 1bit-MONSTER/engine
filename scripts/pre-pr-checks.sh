@@ -160,10 +160,13 @@ if [ "${1:-}" = "--self-test" ]; then
     tree=$(bash "$0" --list --tree-only 2>/dev/null | sed 's|^python3 ||')
     nfull=$(printf '%s\n' "$full" | grep -c .)
     ntree=$(printf '%s\n' "$tree" | grep -c .)
-    if [ "$nfull" = 26 ] && [ "$ntree" = 24 ]; then
+    # engine#4294: adding a row updates BOTH numbers here -- the count is the arm's whole point (a filter that drops a
+    # row silently is what it guards), so the number is written down rather than derived. 27/25 after the gitlink-title
+    # row joined submodule_pin_check.
+    if [ "$nfull" = 27 ] && [ "$ntree" = 25 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 26 / 24)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 27 / 25)"
         fails=$((fails + 1))
     fi
     if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 2 ] &&

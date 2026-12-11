@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# engine#4185: the gate must not record a number for a row that went 100x slow inside itself.
+#
+# The case, measured on strixhalo twice (2026-12-10): one process, one placement, `graphs reused` unchanged, prompt
+# processing at 433.42 tok/s and then 4.83. The #4113 pin bump was held for a day on a "100x regression" that was this.
+#
+# The comparison is the SAME PROMPT twice, because that is the only one tok/s supports. Measured on a quiet box, five
+# repetitions of one prompt spread 1.1-2.6 % and two processes 1.5 %, so the default 2x threshold is ~30x the honest
+# spread. Four statistics over mixed samples were tried first and each failed on the archived logs -- flagged healthy
+# rows (8/45, 17/45) or missed this case (1.42x, 0/45) -- which is why the predicate compares a same-size pair and
+# refuses to judge anything else.
+#
+# COVERAGE. This drives scripts/hw-gate.sh's --scan-repeat subcommand on synthetic logs. It does NOT exercise the row
+# wiring (two identical requests at the end of the per-model loop and the `drift <model>` row): that needs a served
+# model, so it stays with the device gate, as tests/hw_gate_fatal_log_test.sh says of its own row.
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+gate=$here/../scripts/hw-gate.sh
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/hw-gate-drift.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+fails=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+scan() { bash "$gate" --scan-repeat "$1"; }
+
+# one prompt evaluation, as llama-server prints it
+ev() { # <task> <tokens> <tok/s>
+    printf '0.01.519.813 I slot print_timing: id  0 | task %s | prompt eval time =     311.41 ms / %s tokens (   12.98 ms per token, %s tokens per second)\n' "$1" "$2" "$3"
+    printf '0.01.519.815 I slot print_timing: id  0 | task %s |        eval time =     145.00 ms /     3 tokens (   72.50 ms per token,    13.79 tokens per second)\n' "$1"
+}
+
+# 1. A same-prompt pair on a quiet row passes, and says what it compared.
+{ ev 0 24 77.07; ev 1 24 78.66; } > "$tmp/steady.log"
+if out=$(scan "$tmp/steady.log"); then ok "a same-prompt pair within 2x passes"; else bad "a same-prompt pair within 2x passes (got: $out)"; fi
+case $out in *"24-token"*) ok "and the verdict names the prompt size it compared" ;; *) bad "and the verdict names the prompt size (got: $out)" ;; esac
+
+# 2. The issue's own numbers: the repeat is 16x slower. That is a drift, and both numbers are on the row.
+{ ev 0 24 77.07; ev 1 24 4.83; } > "$tmp/drift.log"
+if out=$(scan "$tmp/drift.log"); then bad "a repeat 16x slower reads as a drift"; else ok "a repeat 16x slower reads as a drift"; fi
+case $out in *"77.07"*"4.83"*) ok "and the row carries both numbers (first / repeat)" ;; *) bad "and the row carries both numbers (got: $out)" ;; esac
+
+# 3. THE false positive this guard must not produce: a slower prompt that is also a DIFFERENT size. Comparing those is
+#    what made every log statistic fail (prefill is not decode, and a short prompt is not a long one).
+{ ev 0 24 77.07; ev 1 513 103.26; } > "$tmp/sizes.log"
+scan "$tmp/sizes.log" > /dev/null; rc=$?
+[ "$rc" = 2 ] && ok "two different prompt sizes cannot be judged (exit 2), not read as a drift" || bad "two different prompt sizes cannot be judged (exit 2), got $rc"
+
+# 4. One evaluation is "cannot judge", not a pass.
+{ ev 0 24 77.07; } > "$tmp/one.log"
+scan "$tmp/one.log" > /dev/null; rc=$?
+[ "$rc" = 2 ] && ok "one evaluation cannot be judged (exit 2)" || bad "one evaluation cannot be judged (exit 2), got $rc"
+
+# 5. A missing log is the same, not a crash.
+scan "$tmp/nope.log" > /dev/null; rc=$?
+[ "$rc" = 2 ] && ok "a missing log cannot be judged (exit 2)" || bad "a missing log cannot be judged (exit 2), got $rc"
+
+# 6. Generation speed is not part of the comparison: a row whose decode halves but whose prompt is steady passes, because
+#    only the prompt evaluation is like-for-like across the two requests.
+{ ev 0 24 77.07; printf '0.09.000.000 I slot print_timing: id 0 | task 9 | eval time = 9000.00 ms / 3 tokens (3000.00 ms per token, 0.33 tokens per second)\n'; ev 1 24 76.00; } > "$tmp/decode.log"
+if scan "$tmp/decode.log" > /dev/null; then ok "a slow decode sample does not fail the prompt comparison"; else bad "a slow decode sample does not fail the prompt comparison"; fi
+
+# 7. The threshold is the row's own knob, and the default is 2x.
+{ ev 0 24 300.00; ev 1 24 100.00; } > "$tmp/three-x.log"
+if scan "$tmp/three-x.log" > /dev/null; then bad "3x slower counts as drift at the default threshold"; else ok "3x slower counts as drift at the default threshold"; fi
+if HW_GATE_DRIFT_MAX=4 scan "$tmp/three-x.log" > /dev/null; then ok "and not at HW_GATE_DRIFT_MAX=4"; else bad "and not at HW_GATE_DRIFT_MAX=4"; fi
+
+if [ "$fails" = 0 ]; then echo "hw_gate_drift_test: ok"; exit 0; fi
+echo "hw_gate_drift_test: $fails FAILED"
+exit 1

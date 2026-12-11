@@ -5939,6 +5939,14 @@ int run_serve(int argc, char** argv) {
             "base model and not the pack. Serve the GGUF that osmos.json names (--device hrx or cpu), and pass the "
             "pack's Engram table with --ple (docs/serve.md)");
     }
+#ifdef ONEBIT_NPU_HOST
+    // engine#3864: a vendor-compiled image pack is refused by name and structure, before any route decides.
+    // AMD's `-amdnpu` diffusers layout keeps the UNet/VAE weights in `dd/*.fconst` programs another runtime
+    // executes, and the `-medusa` packs keep theirs in a `.xar`; no route here reads either. Named here rather than
+    // in the generic "expected an NPU model directory or a .gguf file" line, because the answer is a different
+    // model, not a different flag. (app/oga_pack.cpp is host-only, hence the guard.)
+    if (const std::string why = oga::vendor_pack_problem(o.model); !why.empty()) throw std::runtime_error(why);
+#endif
     if (dspark_head(o.model)) {
         // engine#3850: the head is a drafter, not a model. Naming the kind is the whole point -- handed to the
         // generic line below, this file reads as a model that failed to load.

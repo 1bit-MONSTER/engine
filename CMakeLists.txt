@@ -3559,6 +3559,10 @@ target_include_directories(genai_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMA
 target_link_libraries(genai_pack_test PRIVATE onebit_npu onebit_q4nx_cache nlohmann_json::nlohmann_json)
 add_dependencies(onebit genai_pack_test)
 add_test(NAME genai_pack COMMAND genai_pack_test)
+# engine#3864: a vendor-compiled image pack (`-amdnpu`, `-medusa`) is refused by name, in the same binary and
+# on the same detection, so the row belongs here beside the pack rows.
+add_test(NAME serve_vendor_pack_refusal COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_vendor_pack_refusal_test.sh)
+set_tests_properties(serve_vendor_pack_refusal PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 endif()  # ONEBIT_NPU_HOST
 
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither

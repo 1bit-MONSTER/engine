@@ -49,13 +49,21 @@ int main() {
     // A larger derivative of the v3 line keeps v3's layout; the whole point is that the ids are offsets into the vocabulary.
     check(whisper_ids_for_vocab(51890, &ids) && ids.transcribe == 50360, "a wider v3 derivative keeps v3's layout");
 
-    // A `.en` model (51864) is refused: its prompt differs and nobody measured it here. Guessing one of the two known layouts is
-    // how a wrong prompt looks right on English audio.
+    // A `.en` model (51864) has a layout of its own, pinned from `onnx-community/whisper-tiny.en`, which ships the ids in
+    // `added_tokens.json` beside `vocab.json`: sot 50257, <|transcribe|> 50358, <|notimestamps|> 50362, <|endoftext|> 50256
+    // in the table itself. It carries NO language token -- the whole prompt is <|startoftranscript|><|notimestamps|> -- so
+    // `lang_en` is -1, which is what tells a prompt builder not to emit one (engine#3864). This used to be refused, and a
+    // `.en` export then fell through to "no measured layout" for a family the model itself documents.
+    WhisperIds en;
+    check(whisper_ids_for_vocab(51864, &en), "51864 (.en): a layout exists");
+    check(en.sot == 50257 && en.eot == 50256, "51864: sot 50257, eot 50256 (one below the multilingual family)");
+    check(en.transcribe == 50358 && en.no_timestamps == 50362, "51864: transcribe 50358, notimestamps 50362");
+    check(en.lang_en == -1, "51864: no language token, -1, so a prompt builder emits none");
     WhisperIds untouched;
     untouched.transcribe = -1;
-    check(!whisper_ids_for_vocab(51864, &untouched), "51864 (.en): refused rather than guessed");
-    check(untouched.transcribe == -1, "... and the caller's struct is left untouched");
     check(!whisper_ids_for_vocab(0, &untouched), "vocabulary 0: refused");
+    check(untouched.transcribe == -1, "... and the caller's struct is left untouched");
+    check(!whisper_ids_for_vocab(40000, &untouched), "an unknown family is still refused");
     check(!whisper_ids_for_vocab(51865, nullptr), "a null output is refused, not dereferenced");
 
     // The two families must not agree on transcribe: that difference is the defect this header exists to prevent.

@@ -361,6 +361,18 @@ def self_test():
     chk(advisory_exit(EXIT_FINDING) == 0, "advisory: a finding is reported and exits 0, so it cannot block another lane's gate")
     chk(advisory_exit(EXIT_CANNOT_TELL) == 77, "advisory: cannot-tell is 77 (a skip), never 0")
     chk(advisory_exit(EXIT_CLEAN) == 0, "advisory: a clean run stays 0")
+    # The UTF-8 fix needs its own arm, because every other arm writes text files: a branch that touches a binary blob
+    # (an image, an ELF, a quantised weight) is the case that killed the whole check with UnicodeDecodeError, and it
+    # is the only case a text-only self-test would never produce. `run()` is where the decoding happens, so the arm
+    # calls it on a real git diff over a real blob and requires a verdict instead of an exception.
+    d3, g3 = repo({"a.txt": "text\n"})
+    # No NUL byte: git calls a blob with a NUL "binary" and prints "Binary files … differ" instead of the bytes, so
+    # a fixture with \x00 would pass without ever decoding anything. Invalid UTF-8 without a NUL is what git prints
+    # and what the real crash was (0xcb at byte 22988 of a diff).
+    pathlib.Path(d3.name, "blob.bin").write_bytes(b"\xcb\xffnot utf-8\n" * 64)
+    g3("add", "-A"); g3("commit", "-qm", "blob")
+    rc3, out3, _ = run("git", "diff", "-U0", "HEAD~1", "HEAD", cwd=d3.name)
+    chk(rc3 == 0 and isinstance(out3, str), "a diff over a binary blob returns text instead of raising (errors=replace)")
     # engine#3076: a rebased branch is a NON-FAST-FORWARD update of the remote-tracking ref, and a plain refspec refuses it, so
     # the tool answered cannot-tell on exactly the branches it exists to catch. Proved against a real (local) origin rather than
     # asserted: build one, force-push a branch, leave the tracking ref behind, and require the mirroring spec to work while the

@@ -97,6 +97,31 @@ upstream text encoder. `--size` (64..4096; use multiples of 8 so the latent grid
 `--cfg` (finite, in (0, 100]), `--method`, `--scheduler`, `--backend` and `--threads` are passed
 through; the same seed produces byte-identical pixels.
 
+### The OpenAI route
+
+The same model is served by the same `1bit serve` command when `-m` is an image directory; `serve`
+recognises it before the LLM route and answers `/health`, `/v1/models` and
+`POST /v1/images/generations` in this process. `--pack` works here too.
+
+```console
+$ 1bit serve -m sd-turbo-upstream --pack sd-turbo-amdnpu --port 8000
+1bit image-serve: sd-turbo-upstream on http://127.0.0.1:8000 (in-process, images only)
+
+$ curl -s localhost:8000/v1/images/generations -H 'content-type: application/json' \
+    -d '{"prompt":"a lovely cat","size":"512x512","steps":1,"seed":42,"cfg_scale":1.0}' \
+  | python3 -c 'import json,sys,base64; open("cat.png","wb").write(base64.b64decode(json.load(sys.stdin)["data"][0]["b64_json"]))'
+```
+
+The body takes `prompt` (required), `n` (only 1), `size` (`WxH`), `steps` (default 1), `seed`
+(default 42), `cfg_scale` (default 1.0) and `response_format` (only `b64_json`; there is no URL
+store). One generation runs at a time behind a mutex, the model is fixed at startup, and a request
+without an image lane in the build is a JSON 500 with that reason. `model` in the body is
+informational, as `serve` holds one model.
+
+Measured through the route on this box, CPU only: the real pack text encoder + upstream UNet/VAE,
+1 step, 512x512, seed 42 -> **42.1 s** round trip, 635,233 B PNG, decoded RGB sha256
+`78ce32c9…7a5b` — identical to the in-process `1bit image` run of the same assembly.
+
 Without the submodule the command is still there and says `this build has no image lane
 (ONEBIT_SD=OFF)`, so a tree that never initialised it builds and tests exactly as before.
 

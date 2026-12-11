@@ -55,8 +55,6 @@ check() { # what got want
 }
 work=$(mktemp -d); trap '[ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; rm -rf "$work"' EXIT
 
-[ -n "$bin" ] && echo "binary: $bin"
-
 
 # A tiny but valid safetensors table (one F32 tensor of four values).
 tiny_weights() {

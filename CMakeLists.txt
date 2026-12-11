@@ -2780,6 +2780,15 @@ target_include_directories(q4nx_config_test PRIVATE app npu ${CMAKE_SOURCE_DIR}/
 target_link_libraries(q4nx_config_test PRIVATE nlohmann_json::nlohmann_json)
 add_test(NAME q4nx_config COMMAND q4nx_config_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_config)
 add_dependencies(onebit q4nx_config_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3a: the GGUF -> Q4NX tensor-name map, the C++ twin of the converter's
+# `hf_name()`. Its golden is that function's answers for 175 names (every LAYER/TOP/MOE key at four
+# layer indices and two suffixes, plus the 14 shapes it refuses): a map that is wrong-but-plausible
+# repacks a weight under the wrong name and the container still loads, so this row is the gate, not a
+# formality. Pure strings -- no ggml, no NPU library, no model.
+add_executable(q4nx_names_test tests/q4nx_names_test.cpp npu/q4nx_names.cpp)
+target_include_directories(q4nx_names_test PRIVATE npu)
+add_test(NAME q4nx_names COMMAND q4nx_names_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_names)
+add_dependencies(onebit q4nx_names_test)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)

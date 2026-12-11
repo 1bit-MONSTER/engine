@@ -105,7 +105,10 @@ def shallow_guard(root, mode):
 
 
 def run(*a, cwd=None):
-    r = subprocess.run(a, capture_output=True, text=True, cwd=cwd)
+    # `errors="replace"`: this runs `git diff` over whatever the branch touches, and a repository that holds a
+    # binary file (an image, an ELF, a quantised blob) makes those bytes non-UTF-8. Strict decoding killed the whole
+    # check with UnicodeDecodeError on the first such path, which reads as "the checker broke", not as a verdict.
+    r = subprocess.run(a, capture_output=True, text=True, errors="replace", cwd=cwd)
     return r.returncode, r.stdout, r.stderr
 
 PAGE = 50
@@ -172,6 +175,10 @@ def stale_finding(repo_dir, branch, base="origin/main"):
     rc, o, _ = run("git", "diff", "-U0", base, merged_tree, cwd=repo_dir)
     if rc != 0:
         raise CannotTell(f"cannot diff {base} against the merged tree (git rc {rc})")
+    # A replaced line counts as removed, deliberately: the old text is gone from the merged tree, and main still
+    # carries it. (I tried excluding a deletion whose text reappears among the additions -- that is a move, not a
+    # modification -- but a rewrite changes the text, so the exclusion missed the case it was written for and the
+    # arm below caught it. Reverted, not worked around.)
     deleted = [l[1:] for l in o.splitlines() if l.startswith("-") and not l.startswith("---") and l[1:].strip()]
     rc, names, _ = run("git", "diff", "--name-only", base, merged_tree, cwd=repo_dir)
     files = [f for f in names.splitlines() if f.strip()]
@@ -193,7 +200,7 @@ def self_test():
     def repo(files):
         import tempfile
         d = tempfile.TemporaryDirectory()
-        g = lambda *a: subprocess.run(("git", *a), cwd=d.name, capture_output=True, text=True)
+        g = lambda *a: subprocess.run(("git", *a), cwd=d.name, capture_output=True, text=True, errors="replace")
         g("init", "-q"); g("symbolic-ref", "HEAD", "refs/heads/main")
         g("config", "user.email", "t@e"); g("config", "user.name", "t")
         for name, text in files.items():
@@ -358,6 +365,20 @@ def self_test():
     chk(advisory_exit(EXIT_FINDING) == 0, "advisory: a finding is reported and exits 0, so it cannot block another lane's gate")
     chk(advisory_exit(EXIT_CANNOT_TELL) == 77, "advisory: cannot-tell is 77 (a skip), never 0")
     chk(advisory_exit(EXIT_CLEAN) == 0, "advisory: a clean run stays 0")
+    # The UTF-8 fix needs its own arm, because every other arm writes text files: a branch that touches a binary blob
+    # (an image, an ELF, a quantised weight) is the case that killed the whole check with UnicodeDecodeError, and it
+    # is the only case a text-only self-test would never produce. `run()` is where the decoding happens, so the arm
+    # calls it on a real git diff over a real blob and requires a verdict instead of an exception.
+    d3, g3 = repo({"a.txt": "text\n"})
+    # No NUL byte: git calls a blob with a NUL "binary" and prints "Binary files … differ" instead of the bytes, so
+    # a fixture with \x00 would pass without ever decoding anything. Invalid UTF-8 without a NUL is what git prints
+    # and what the real crash was (0xcb at byte 22988 of a diff).
+    pathlib.Path(d3.name, "blob.bin").write_bytes(b"\xcb\xffnot utf-8\n" * 64)
+    g3("add", "-A"); g3("commit", "-qm", "blob")
+    rc3, out3, _ = run("git", "diff", "-U0", "HEAD~1", "HEAD", cwd=d3.name)
+    chk(rc3 == 0 and isinstance(out3, str), "a diff over a binary blob returns text instead of raising (errors=replace)")
+    chk("\ufffd" in out3, "the undecodable byte comes back replaced, not dropped -- the answer is still usable")
+
     # engine#3076: a rebased branch is a NON-FAST-FORWARD update of the remote-tracking ref, and a plain refspec refuses it, so
     # the tool answered cannot-tell on exactly the branches it exists to catch. Proved against a real (local) origin rather than
     # asserted: build one, force-push a branch, leave the tracking ref behind, and require the mirroring spec to work while the

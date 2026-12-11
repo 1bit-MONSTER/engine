@@ -72,6 +72,8 @@ HEAD_BYTES = 8                      # u64 little-endian header length, then that
 # A safetensors header is a tensor table: even a 75,000-tensor shard's is a few MB. A declared length near the
 # file's own size is not a table, it is a whole file read as one -- so the length is bounded before it is
 # requested or trusted, and the bound is far above any real table (the largest seen is 2.1 MB).
+# an absolute path that is not /tmp, for the cases that need one (see the outside-the-directory case)
+_ROOT = "/srv/onebit"
 HEAD_MAX = 1 << 30
 
 # safetensors dtypes and their width in bytes (`safetensors` spec). A name outside this table is refused
@@ -599,8 +601,10 @@ def self_test():
     case("a shard the index names but that is not there is refused",
          lambda: _index_missing(tmp), want_raises=True)
     case("an index that points outside its own directory is refused, not followed",
-         lambda: shard_paths("/tmp", {"at": "/tmp/model.safetensors.index.json",
-                                      "shards": ["../outside.safetensors"], "base": "/tmp"}), want_raises=True)
+         # a neutral absolute root, not a literal /tmp: the case is about the join escaping `base`, and a hardcoded
+         # /tmp is what tmp_path_check flags (the guard is textual, and it is right to be -- /tmp is tmpfs here)
+         lambda: shard_paths(_ROOT, {"at": _ROOT + "/model.safetensors.index.json",
+                                     "shards": ["../outside.safetensors"], "base": _ROOT}), want_raises=True)
     case("an index URL with a query string is still recognised as an index, and a shard URL is not",
          lambda: (is_index_path("https://h/a/model.safetensors.index.json?download=true"),
                   is_index_path("https://h/a/model-00001-of-00002.safetensors?download=true")), want=(True, False))

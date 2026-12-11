@@ -30,7 +30,10 @@ per-68-byte-row story reads quants where the scales are. This tool measures whic
 usage: check_packed_blob_layout.py <pack dir> [--limit N] [--json]
        check_packed_blob_layout.py --self-test
 
-Needs `onnx` (pip install onnx) to read the graph's initializer offsets; the pack itself is enough otherwise. Measured on
+The external data file is taken from each initializer's own `location` -- the 1.5-era packs name `model.data`, the 1.9
+`.packed` genre names `<graph>.onnx.data`, and a pack may carry both, so assuming one would silently measure the wrong
+file. Needs `onnx` (pip install onnx) to read the graph's initializer offsets; the pack itself is enough otherwise.
+Measured on
 `amd/Llama-3.2-1B-Instruct-...-ryzen-strix`: 81 of 81 blobs follow the subvolume rule, 100 % of the scales in every
 sampled subvolume are plausible, and the per-64-byte trailer reading is implausible in ~95 % of blocks.
 """
@@ -47,8 +50,13 @@ SCALES_OFF = 2112
 SCALE_ROWS = 32          # one scale per row of a half-tile
 
 
-def packed_blobs(model_onnx, external_file):
-    """{name: (offset, length, N, K, block)} for every `*_packed` initializer the graph carries."""
+def packed_blobs(model_onnx):
+    """{name: (location, offset, length, N, K, block)} for every `*_packed` initializer the graph carries.
+
+    The location is read from the initializer, not assumed: the 1.5-era packs name `model.data`, the 1.9 `.packed`
+    genre names `<graph>.onnx.data`, and a pack may carry both. Taking it from the graph is also the only version that
+    cannot silently measure the wrong file.
+    """
     import onnx  # optional dependency, imported here so --self-test needs nothing
 
     model = onnx.load(model_onnx, load_external_data=False)
@@ -57,9 +65,7 @@ def packed_blobs(model_onnx, external_file):
         if not tensor.external_data or not tensor.name.endswith("_packed"):
             continue
         ext = {entry.key: entry.value for entry in tensor.external_data}
-        if ext.get("location") != external_file:
-            continue
-        blobs[tensor.name] = (int(ext.get("offset", 0)), int(ext.get("length", 0)))
+        blobs[tensor.name] = (ext.get("location", ""), int(ext.get("offset", 0)), int(ext.get("length", 0)))
     geometry = {}
     for node in model.graph.node:
         attrs = {a.name: a.i for a in node.attribute if a.type == onnx.AttributeProto.INT}
@@ -71,9 +77,9 @@ def packed_blobs(model_onnx, external_file):
                     geometry[node.input[index]] = (attrs.get(role + "_N", 0), attrs.get(role + "_K", 0),
                                                    attrs.get(role + "_block_size", 128))
     out = {}
-    for name, (offset, length) in blobs.items():
+    for name, (location, offset, length) in blobs.items():
         N, K, block = geometry.get(name, (0, 0, 128))
-        out[name] = (offset, length, N, K, block)
+        out[name] = (location, offset, length, N, K, block)
     return out
 
 
@@ -135,6 +141,63 @@ def check_blob(data, offset, length, N, K, block):
     return result
 
 
+def self_test_location():
+    """The external file comes from the graph, not from a name.
+
+    The merged version of this tool opened `model.data` by name, so a pack whose blobs live in `<graph>.onnx.data` -- the
+    1.9 `.packed` genre -- reported "no *MatMulNBits_packed initializer" and measured nothing. This arm builds such a
+    pack (one `_packed` initializer whose `location` is `model.onnx.data`) and asserts the tool finds it there.
+    """
+    try:
+        import onnx
+        import numpy as np
+    except ImportError:
+        print("skip the external-file arm: onnx/numpy are not installed")
+        return 0
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as pack:
+        N, K, block = 64, 256, 128
+        per_tile = 2 * (K // block + 1)
+        subvolumes = (N // 64) * per_tile
+        blob = bytearray(subvolumes * SUBV_BYTES)
+        for index in range(subvolumes):
+            base = index * SUBV_BYTES
+            if index % per_tile < 2:
+                continue
+            blob[base: base + ZEROS_OFF] = b"\x11" * ZEROS_OFF
+            for row in range(SCALE_ROWS):
+                blob[base + SCALES_OFF + 2 * row: base + SCALES_OFF + 2 * row + 2] = b"\x00\x3f"
+        with open(os.path.join(pack, "model.onnx.data"), "wb") as handle:
+            handle.write(bytes(blob))
+        initializer = onnx.numpy_helper.from_array(np.zeros(1, dtype=np.uint8), name="layer/MatMulNBits_packed")
+        initializer.data_location = onnx.TensorProto.EXTERNAL
+        initializer.ClearField("raw_data")
+        for key, value in (("location", "model.onnx.data"), ("offset", "0"), ("length", str(len(blob)))):
+            entry = initializer.external_data.add()
+            entry.key, entry.value = key, value
+        node = onnx.helper.make_node("MatMulNBits", ["x", "", "", "", "", "layer/MatMulNBits_packed"], ["y"])
+        for key, value in (("K", K), ("N", N), ("bits", 4), ("block_size", block)):
+            node.attribute.append(onnx.helper.make_attribute(key, value))
+        graph = onnx.helper.make_graph(
+            [node], "g",
+            [onnx.helper.make_tensor_value_info("x", onnx.TensorProto.FLOAT, [1, K])],
+            [onnx.helper.make_tensor_value_info("y", onnx.TensorProto.FLOAT, [1, N])], [initializer])
+        onnx.save(onnx.helper.make_model(graph), os.path.join(pack, "model.onnx"))
+
+        blobs = packed_blobs(os.path.join(pack, "model.onnx"))
+        checks = [
+            ('a blob whose data is in model.onnx.data is found (rather than "no *_packed initializer")',
+             len(blobs) == 1),
+            ("and its location is the file the graph names",
+             next(iter(blobs.values()))[0] == "model.onnx.data" if blobs else False),
+        ]
+        failed = [name for name, ok in checks if not ok]
+        for name, ok in checks:
+            print(("ok   " if ok else "FAIL ") + name)
+        return 1 if failed else 0
+
+
 def self_test():
     """The two readings on one crafted blob: scales planted where the subvolume rule puts them."""
     N, K, block = 64, 256, 128
@@ -172,7 +235,7 @@ def main(argv):
     ap.add_argument("--self-test", action="store_true", help="check the two readings on a crafted blob")
     args = ap.parse_args(argv)
     if args.self_test:
-        return self_test()
+        return self_test() | self_test_location()
     if not args.pack:
         ap.error("a pack directory or --self-test is required")
     graph = os.path.join(args.pack, "model.onnx")
@@ -180,27 +243,37 @@ def main(argv):
         print(f"no model.onnx under {args.pack}", file=sys.stderr)
         return 2
     try:
-        blobs = packed_blobs(graph, "model.data")
+        blobs = packed_blobs(graph)
     except ImportError:
         print("this tool needs onnx (`pip install onnx`) to read the graph's initializer offsets", file=sys.stderr)
         return 2
     if not blobs:
-        print("no *MatMulNBits_packed initializer in model.data", file=sys.stderr)
+        print("no *MatMulNBits_packed initializer in this graph", file=sys.stderr)
         return 2
-    with open(os.path.join(args.pack, "model.data"), "rb") as handle:
-        data = handle.read()
+    files = {}
     rows = []
-    for name, (offset, length, N, K, block) in sorted(blobs.items()):
+    for name, (location, offset, length, N, K, block) in sorted(blobs.items()):
         if args.limit and len(rows) >= args.limit:
             break
-        row = {"blob": name}
+        path = os.path.join(args.pack, location)
+        if location not in files:
+            if not os.path.exists(path):
+                print(f"{name}: external data {location} is not in the pack; skipped", file=sys.stderr)
+                files[location] = None
+                continue
+            with open(path, "rb") as handle:
+                files[location] = handle.read()
+        data = files[location]
+        if data is None:
+            continue
+        row = {"blob": name, "external_data": location}
         row.update(check_blob(data, offset, length, N, K, block))
         rows.append(row)
     if args.json:
         print(json.dumps(rows, indent=1))
     else:
         for row in rows:
-            print(f"{row['blob']}\n  {row['bytes']} B  N={row['n']} K={row['k']} block={row['block']}"
+            print(f"{row['blob']}  [{row['external_data']}]\n  {row['bytes']} B  N={row['n']} K={row['k']} block={row['block']}"
                   f"  lengths agree: {row['rules_agree']}"
                   f"  subvolume scales plausible: {row['subvolume_scales_plausible']}"
                   f"  row-trailer plausible: {row['row_trailer_plausible']} (extremes {row['row_trailer_extremes']})")

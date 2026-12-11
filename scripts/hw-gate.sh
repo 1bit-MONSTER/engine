@@ -564,12 +564,16 @@ if [ "$SERVE_STEP" = 1 ]; then
     if [ "$needle" = 1 ]; then
       python3 "$ROOT/tests/hrx_long_prompt.py" --url "http://127.0.0.1:$PORT" > "$out/needle-$name.txt" 2>&1 || rc=$((rc | 4))
     fi
-    # engine#4185: the same prompt twice, back to back, so the row owns a like-for-like pair (engine#4185's design: a
-    # repeat of the first prompt is the only comparison tok/s supports). Deterministic content, temperature 0, same
-    # max_tokens, so the only difference the server can report is the speed.
+    # engine#4185: the same prompt twice, back to back, so the row owns a like-for-like pair (a repeat of one prompt is
+    # the only comparison tok/s supports). Deterministic content, temperature 0, same max_tokens, and -- the part that
+    # makes the pair like-for-like at all -- **cache_prompt false**: llama-server caches the prompt prefix by default, so
+    # without it the repeat is cache-served and reports 1 prompt token against the first call's 13 (measured on two
+    # builds, review of #4237), which the pair comparison can only read as "not the same prompt". It is the convention
+    # five times elsewhere in this tree (tools/kat.py, tests/hrx_long_prompt.py, tests/hrx_cpu_weight_parity.sh,
+    # tests/fake_prefill_provider.py) and this is the only pair that had omitted it.
     for _ in 1 2; do
       curl -sf "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
-        -d '{"messages":[{"role":"user","content":"Name three primary colors."}],"max_tokens":16,"temperature":0}' \
+        -d '{"messages":[{"role":"user","content":"Name three primary colors."}],"max_tokens":16,"temperature":0,"cache_prompt":false}' \
         > /dev/null 2>&1 || true
     done
     if [ "$doplace" = 1 ] && [ "$dokat" = 0 ] && [ "$needle" = 0 ]; then
@@ -1244,9 +1248,10 @@ if has kat || has needle || has kld || has placement; then
       else
         case $? in
           1) result "drift $name" FAIL - "the box drifted mid-row: $drift" ;;
-          # This row asked its prompt twice, so two evaluations that disagree in token count are a missing pair, not an
-          # absent measurement (engine#4185 review: the same distinction #4198 draws at the other end).
-          3) result "drift $name" FAIL - "the row asked its prompt twice and the last two prompt evaluations differ in token count, so its own pair is not in the log" ;;
+          # This row asked its prompt twice, so two evaluations that disagree in token count are not a like-for-like
+          # pair: the row cannot judge, and says why rather than accusing a request of vanishing (engine#4185 review --
+          # a cache-served repeat is the common cause, and the request DID land).
+          3) result "drift $name" FAIL - "the row asked its prompt twice and the last two prompt evaluations are not the same size, so the pair is not like-for-like (a cache-served repeat does this: the second call reports 1 prompt token against the first's 13)" ;;
           *) result "drift $name" SKIP - "fewer than two prompt evaluations in the server log (cannot judge)" ;;
         esac
       fi

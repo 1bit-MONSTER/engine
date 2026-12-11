@@ -75,6 +75,23 @@ case $(bash "$gate" --scan-repeat "$tmp/sizes.log" 2>&1) in *drift*) bad "and th
 if out=$(scan "$tmp/decode-drift.log"); then bad "a decode-only collapse reads as a drift"; else ok "a decode-only collapse reads as a drift"; fi
 case $out in *"246.36"*"26.00"*) ok "and the row carries both decode numbers" ;; *) bad "and the row carries both decode numbers (got: $out)" ;; esac
 
+# 3c. The cache trap (review of #4237): llama-server caches the prompt prefix by default, so a repeat that omits
+#     `cache_prompt: false` comes back with 1 prompt token against the first call's 13. That is not the same prompt, and
+#     the row must not read it as a like-for-like pair -- while the fixed row (cache_prompt false on both calls) logs two
+#     13-token evaluations and passes.
+{
+    printf '0.01.519.813 I slot print_timing: id 0 | task 0 | prompt eval time =   35.40 ms / 13 tokens (  2.72 ms per token, 366.70 tokens per second)\n'
+    printf '0.02.100.000 I slot print_timing: id 1 | task 1 | prompt eval time =   18.45 ms /  1 tokens ( 18.45 ms per token,  54.20 tokens per second)\n'
+} > "$tmp/cached.log"
+scan "$tmp/cached.log" > /dev/null; rc=$?
+[ "$rc" = 3 ] && ok "a cache-served repeat (13 then 1 tokens) is 'not like-for-like' (exit 3), not a drift" || bad "a cache-served repeat is exit 3, got $rc"
+case $(bash "$gate" --scan-repeat "$tmp/cached.log" 2>&1) in *"vanishing"*) bad "and the row does not claim the request vanished" ;; *) ok "and the row does not claim the request vanished" ;; esac
+{
+    printf '0.01.519.813 I slot print_timing: id 0 | task 0 | prompt eval time =   35.40 ms / 13 tokens (  2.72 ms per token, 366.70 tokens per second)\n'
+    printf '0.02.100.000 I slot print_timing: id 1 | task 1 | prompt eval time =   48.80 ms / 13 tokens (  3.75 ms per token, 266.20 tokens per second)\n'
+} > "$tmp/uncached.log"
+if out=$(scan "$tmp/uncached.log"); then ok "the fixed row's log (two 13-token evaluations) passes" ; else bad "the fixed row's log passes (got: $out)"; fi
+
 # 4. One evaluation is "cannot judge", not a pass.
 { ev 0 24 77.07; } > "$tmp/one.log"
 scan "$tmp/one.log" > /dev/null; rc=$?

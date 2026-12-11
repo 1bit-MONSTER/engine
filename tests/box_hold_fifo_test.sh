@@ -168,8 +168,11 @@ wait
 BOX_HOLD_PRIORITY=board BOX_HOLD_WHO=cl-lb-q38 sh "$BH" gpu sh -c "$(job B1 0.2)" 2> "$T/err13"; rc=$?
 [ "$rc" = 0 ] && grep -q "folded into lane runs" "$T/err13" && [ "$(cat "$T/order")" = B1 ] && ok "board asks queue a lane ticket (folded into lane runs, reported)" || bad "board fold: rc $rc [$(cat "$T/err13")]"
 # 14. v6: a lane ticket's command is capped
-s=$(date +%s); BOX_HOLD_LANE_MAX_S=1 BOX_HOLD_WHO=cl-cap sh "$BH" gpu sleep 5; rc=$?; d=$(( $(date +%s) - s ))
-[ "$rc" = 124 ] && [ "$d" -le 3 ] && ok "a lane ticket's command is capped at BOX_HOLD_LANE_MAX_S (rc 124 after ${d}s)" || bad "lane cap timeout: rc $rc after ${d}s"
+# The command outlives the cap by far (30 s against 1 s), so the bound below can be loose: a capped ticket ends in about a
+# second plus box-hold's own start-up, an uncapped one at 30 s. The old `sleep 5` / `-le 3` pair left 2 s between the
+# two, and under a loaded ctest -j start-up alone took 4-8 s (BACKLOG cl-review 12-11).
+s=$(date +%s); BOX_HOLD_LANE_MAX_S=1 BOX_HOLD_WHO=cl-cap sh "$BH" gpu sleep 30; rc=$?; d=$(( $(date +%s) - s ))
+[ "$rc" = 124 ] && [ "$d" -le 20 ] && ok "a lane ticket's command is capped at BOX_HOLD_LANE_MAX_S (rc 124 after ${d}s)" || bad "lane cap timeout: rc $rc after ${d}s"
 
 # 17-20: the lane cap
 printf 'cl-inkling-npu\n' > "$T/lanes"; export BOX_HOLD_LANES=$T/lanes
@@ -227,11 +230,14 @@ wait
 # 22. no stall on an older copy's lane waiter
 rm -f "$T/locks/box-last"; : > "$T/order"; rm -rf "${T:?}/locks/box-ages"; : > "$T/locks/box-focus"; : > "$T/locks/box-running"; : > "$T/locks/box-focus-done"   # each ordering arm: no ages, no focus (v5/v6)
 ci gpu sh -c "$(job C0 1)" & sleep 0.3
-sleep 6 & old=$!; st=$(sed 's/.*) //' "/proc/$old/stat" | cut -d' ' -f20)
+# The old waiter lives 30 s and the bound is 20 s: a stall can only end when that waiter dies, so a stalled C1 takes
+# ~30 s and a free one a few. With `sleep 6` and `-le 4` the two were 2 s apart, and under load a free C1 took 5-6 s
+# (BACKLOG cl-review 12-11; with the waiter kept 30 s, C1 measured 3.4-3.7 s at load ~20: no stall, just latency).
+sleep 30 & old=$!; st=$(sed 's/.*) //' "/proc/$old/stat" | cut -d' ' -f20)
 echo "cl-old-lane $(date -u +%FT%TZ) x" > "$T/locks/queue/1-$(printf '%012d' 2).$old.$st"   # live, no marker line
 ci gpu sh -c "$(job C1 0.2)" & c1=$!
 s=$(date +%s); wait "$c1"; d=$(( $(date +%s) - s ))
-[ "$(tr '\n' ' ' < "$T/order")" = "C0 C1 " ] && [ "$d" -le 4 ] && ok "an older copy's lane waiter is not preferred: the next CI ticket ran after ${d}s (no stall)" \
+[ "$(tr '\n' ' ' < "$T/order")" = "C0 C1 " ] && [ "$d" -le 20 ] && ok "an older copy's lane waiter is not preferred: the next CI ticket ran after ${d}s (no stall)" \
   || bad "stall on an unmarked lane waiter: $(tr '\n' ' ' < "$T/order") after ${d}s"
 kill "$old" 2> /dev/null; wait 2> /dev/null
 

@@ -461,28 +461,41 @@ def repo_detail(hf, repo, revision=None):
     return hf.json(q + ("&revision=" + urllib.parse.quote(revision, safe="") if revision else ""))
 
 
+def reportable(box):
+    """Does BOX get a line in the per-repo report? Not if it passed, and not if it never applied here
+    (`applies=False` is the format box on a GGUF release): a waiver on every repo would hide the real one."""
+    return box.get("verdict") != "pass" and box.get("applies", True)
+
+
 def mirror_file_match(hf, files, upstream, revision):
-    """([{'file','sha256','upstream_sha256'}], why) for FILES' sha256 against UPSTREAM@REVISION.
+    """([{'file','sha256','upstream_sha256'}], problems) for FILES' sha256 against UPSTREAM@REVISION.
 
     A declared mirror owes no quantizer command: what it owes is *the same bytes*. So box 3 compares hashes
     instead of asking how the file was made -- we did not make it. FILES is [(name, sha256)] from the repo's
-    own listing; a name upstream does not carry at that revision, or a hash that differs, is a fail: a mirror
-    we cannot match is not a mirror we can vouch for. None means the comparison could not be made at all.
+    own listing. PROBLEMS separates the three facts a mismatch can actually be, because they need different
+    verdicts: `differ` (both digests present, and different -- a fail), `absent` (upstream does not carry that
+    name at the revision -- a fail), and `nodigest` (one side has no sha256 at all, so nothing was compared --
+    cannot-tell; a git `blobId` is not a sha256 and never will match one). None means upstream would not load.
     """
     try:
         up = repo_detail(hf, upstream, revision)
     except urllib.error.HTTPError:
-        return None, "upstream %s@%s would not load, so the bytes cannot be compared" % (upstream, revision)
-    theirs = {s.get("rfilename"): ((s.get("lfs") or {}).get("sha256") or s.get("blobId"))
-              for s in up.get("siblings") or []}
-    rows, bad = [], []
+        return None, {"load": "upstream %s@%s would not load, so the bytes cannot be compared" % (upstream, revision)}
+    theirs = {}
+    for s in up.get("siblings") or []:
+        theirs[s.get("rfilename")] = (s.get("lfs") or {}).get("sha256") or s.get("blobId")
+    rows = []
+    problems = {"differ": [], "absent": [], "nodigest": []}
     for name, sha in files:
         other = theirs.get(name)
         rows.append({"file": name, "sha256": sha, "upstream_sha256": other})
-        if not sha or not other or sha != other:
-            bad.append(name)
-    return rows, ("" if not bad else "%d of %d file(s) do not match %s@%s by sha256: %s" %
-                  (len(bad), len(files), upstream, revision, ", ".join(bad[:3])))
+        if name not in theirs:
+            problems["absent"].append(name)
+        elif not sha or not other:
+            problems["nodigest"].append(name)
+        elif sha != other:
+            problems["differ"].append(name)
+    return rows, problems
 
 
 def base_names(detail):
@@ -912,14 +925,25 @@ def check(hf, repo, org, card_dir=None):
     if ggufs and mirror.get("ok"):
         # A declared mirror's obligation is that the bytes are upstream's, unchanged (owner decision 2026-12-11).
         # Bar is the same as a recipe's: name the exact bytes -- here by sha256 against the pinned revision.
-        rows, why = mirror_file_match(hf, [(s.get("rfilename"), (s.get("lfs") or {}).get("sha256"))
-                                           for s in sibs_meta if is_gguf(s.get("rfilename") or "")],
-                                      mirror["upstream"], mirror["revision"])
+        rows, problems = mirror_file_match(hf, [(s.get("rfilename"), (s.get("lfs") or {}).get("sha256"))
+                                                for s in sibs_meta if is_gguf(s.get("rfilename") or "")],
+                                           mirror["upstream"], mirror["revision"])
         box["mirror_files"] = rows
+        box["mirror_problems"] = problems
         if rows is None:
-            box.update(verdict="cannot-tell", why=why)
-        elif why:
-            box.update(verdict="fail", why=why)
+            box.update(verdict="cannot-tell", why=problems["load"])
+        elif problems["absent"]:
+            box.update(verdict="fail", why="%d file(s) are not in %s@%s at all: %s" %
+                                           (len(problems["absent"]), mirror["upstream"],
+                                            mirror["revision"][:10], ", ".join(problems["absent"][:3])))
+        elif problems["differ"]:
+            box.update(verdict="fail", why="%d of %d file(s) do not match %s@%s by sha256: %s" %
+                                           (len(problems["differ"]), len(rows), mirror["upstream"],
+                                            mirror["revision"][:10], ", ".join(problems["differ"][:3])))
+        elif problems["nodigest"]:
+            box.update(verdict="cannot-tell", why="%d file(s) have no sha256 to compare on one side "
+                                                  "(%s): nothing was compared" %
+                                                  (len(problems["nodigest"]), ", ".join(problems["nodigest"][:3])))
         elif not rows:
             box.update(verdict="cannot-tell", why="the file listing carries no sha256 for %s, so the mirror "
                                                  "comparison has nothing to compare" % ", ".join(ggufs[:3]))
@@ -957,7 +981,7 @@ def check(hf, repo, org, card_dir=None):
     manifests = [here + n for n in names if here + n in sibs] or [n for n in names if n in sibs]
     box = {"q4nx": q4nx, "manifests": manifests}
     if not q4nx:
-        box.update(verdict="waived", why="no .q4nx ships; the gguf box checks this repo's bytes")
+        box.update(verdict="waived", applies=False, why="no .q4nx ships; the gguf box checks this repo's bytes")
     elif not manifests:
         box.update(verdict="fail", why="%s ships with no manifest (model.json, model.json.lock or plan.json): "
                                         "nothing records which bytes these are" % q4nx[0])
@@ -1212,7 +1236,7 @@ def report(results, out=sys.stdout):
             continue
         for name in BOX_NAMES:
             b = r["boxes"][name]
-            if b.get("verdict") == "pass":
+            if b.get("verdict") == "pass" or not reportable(b):
                 continue
             print("      %-10s %-11s %s" % (name, b.get("verdict"), b.get("why", "")), file=out)
         if r.get("notes"):
@@ -1581,6 +1605,57 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "and the reason says the plan names shapes, not bytes: %s" % q4p["boxes"]["format"].get("why"))
     ok(q4p["boxes"]["format"]["manifests"] == ["npu-container-q8/plan.json"],
        "the plan is still reported as the manifest that exists")
+
+    # a box that fails a repo must be able to print why (review, 2026-12-11): `format` was invisible
+    # main had already pulled the box list into BOX_NAMES/BOX_COLUMNS by the time this rebased (#4251): the box
+    # must be in the list the printer walks AND have a column of its own, or a failing format box prints a row of
+    # green boxes with no cause -- the exact failure this fix was written for.
+    ok("format" in BOX_NAMES, "the report printer walks the format box")
+    ok(any(name == "format" for name, _ in BOX_COLUMNS), "and the format box has its own column")
+    ok(reportable(q4n["boxes"]["format"]),
+       "a failing format box is printed: %s" % q4n["boxes"]["format"])
+    ok(not reportable(q4["boxes"]["gguf"] if False else {"verdict": "waived", "applies": False}),
+       "a box that does not apply is not printed on every GGUF repo")
+    ok(reportable({"verdict": "waived", "why": "no Loom card in the family"}),
+       "a meaningful waiver still prints")
+
+    # the operator must be able to see, in the report, which box failed -- the table and the detail lines
+    buf_n = io.StringIO()
+    report([q4n], out=buf_n)
+    text_n = buf_n.getvalue()
+    ok("fmt" in text_n.splitlines()[0], "the table carries the format column: %s" % text_n.splitlines()[0].strip())
+    row_n = [l for l in text_n.splitlines() if l.startswith("1bit-MONSTER/q4nx-NOMANIFEST")][0]
+    ok(row_n.split()[4] == "FAIL", "and a failing format box shows FAIL in it: %s" % row_n.strip())
+    ok(any(l.strip().startswith("format") for l in text_n.splitlines()),
+       "and the detail lines name the box: %s" % text_n)
+    buf_g = io.StringIO()
+    report([q4], out=buf_g)
+    ok(not any("no .q4nx ships" in l for l in buf_g.getvalue().splitlines()),
+       "a GGUF repo does not print the not-applicable format waiver")
+    buf_p = io.StringIO()
+    report([q4], out=buf_p)
+    row_p = [l for l in buf_p.getvalue().splitlines() if l.startswith("1bit-MONSTER/q4nx-NPU")][0].split()
+    ok(row_p[4] == "ok" and row_p[5] == "FAIL",
+       "the fmt column is the format box, not a repeat of loom: %s" % " ".join(row_p))
+
+    # `nodigest` and `absent` are different facts from `differ`, and need different verdicts
+    base["1bit-MONSTER/phi-2-MIRROR-NOHASH"] = model("mit", ["microsoft/phi-2"], ["README.md", "LICENSE"],
+                                                     readme="# phi-2\n\n" + mir_line + "\n")
+    base["1bit-MONSTER/phi-2-MIRROR-NOHASH"]["siblings"].append({"rfilename": "phi-2.Q4_K_M.gguf", "blobId": "a" * 40})
+    mnh = check(hf, "1bit-MONSTER/phi-2-MIRROR-NOHASH", "1bit-MONSTER")
+    ok(mnh["boxes"]["gguf"]["verdict"] == "cannot-tell",
+       "a listing with no sha256 is cannot-tell, not a mismatch: %s" % mnh["boxes"]["gguf"])
+    ok("nothing was compared" in mnh["boxes"]["gguf"]["why"],
+       "and it says nothing was compared: %s" % mnh["boxes"]["gguf"].get("why"))
+
+    base["1bit-MONSTER/phi-2-MIRROR-ABSENT"] = model("mit", ["microsoft/phi-2"], ["README.md", "LICENSE", "gone.gguf"],
+                                                     readme="# phi-2\n\n" + mir_line + "\n",
+                                                     hashes={"gone.gguf": sha})
+    mab = check(hf, "1bit-MONSTER/phi-2-MIRROR-ABSENT", "1bit-MONSTER")
+    ok(mab["boxes"]["gguf"]["verdict"] == "fail",
+       "a file upstream does not carry is a fail: %s" % mab["boxes"]["gguf"])
+    ok("are not in" in mab["boxes"]["gguf"]["why"] or "is not in" in mab["boxes"]["gguf"]["why"],
+       "and it says the file is absent, not that it differs: %s" % mab["boxes"]["gguf"].get("why"))
 
     # -- `same_family` on a generic token: `flash` is not a family (engine#3724) ------------------------------
     ok(same_family("1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER/GLM-4.7-Flash-GGUF-loom") == ["glm"],

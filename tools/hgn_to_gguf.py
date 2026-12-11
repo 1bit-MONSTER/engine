@@ -101,6 +101,7 @@ head-only copy of the container answers it too.
     hgn_to_gguf.py FILE|URL --i4r-check [--name=N] [--expert=E] [--first=R]   # one un-rotated 128-row block
     hgn_to_gguf.py --self-test
 """
+import difflib
 import hashlib
 import json
 import math
@@ -2629,6 +2630,35 @@ def self_test():
             assert lent[name]["raw_type"] == 12, lent[name]["raw_type"]
             assert len(lent[name]["raw"]) == per_row, (name, len(lent[name]["raw"]))
 
+    def an_unknown_flag_is_refused_rather_than_dropped():
+        """A flag this tool does not answer to must stop the run, not be dropped.
+
+        Measured on 12-11: `--drafter-from=...` was passed to a tree that did not have the option yet.  The flag
+        vanished, the conversion ran without the two tensors it asked for, and printed `wrote 32 tensors` over a
+        file that could never load -- a smaller file that looks like success.  The same silence exl3_tile's
+        `--tile=N` had (a dict keyed by the whole token), which is why this is a check on the argv rather than a
+        convention.
+        """
+        import inspect
+        import re as _re
+        assert main(["--self-test", "--bogus-flag"]) == 2
+        assert main(["--self-test", "--drafter-from=x.gguf"]) == 2
+        assert unknown_flags(["--self-test"]) == [], "the self-test flag itself must stay known"
+        assert unknown_flags(["--ranges", "--drafter=40"]) == ["--ranges"], "a flag is matched by name, not prefix"
+        # Two directions, because the list is a second source of truth for what `main` implements (review on
+        # #4281): every flag `main` tests is in KNOWN_FLAGS, and every entry is a flag `main` actually reads.
+        # A flag added in one place and not the other fails here -- which is the collision #4245 (#4245 adds
+        # --drafter-from) would otherwise land silently, whichever PR merges second.
+        tested = set(_re.findall(r'"(--[a-z][a-z0-9-]*)(?:=)?"', inspect.getsource(main)))
+        tested.discard("--")
+        assert tested <= set(KNOWN_FLAGS), ("main reads flags the list does not know: ",
+                                           sorted(tested - set(KNOWN_FLAGS)))
+        assert set(KNOWN_FLAGS) <= tested, ("listed but never read by main: ",
+                                            sorted(set(KNOWN_FLAGS) - tested))
+        for flag in KNOWN_FLAGS:                       # every entry, not three examples
+            assert unknown_flags([flag]) == [], flag
+            assert unknown_flags([flag + "=value"]) == [], (flag, "the =value form must be accepted too")
+
     def metadata_survives_the_typed_writer():
         """A copied key keeps its type: an array stays an array of its element type and a string stays a
         string, which is what makes the tokenizer of a llama.cpp file readable at all."""
@@ -2832,6 +2862,7 @@ def self_test():
               the_two_ht_codebooks_are_pinned_on_all_65536_states, False),
              ("the ht codec_param is a tuple, not a tag", the_ht_qparam_is_a_tuple_not_a_tag, False),
              ("the ht codec_param reaches the tile decode", the_codec_param_reaches_the_tile_decode, False),
+             ("an unknown flag is refused rather than dropped", an_unknown_flag_is_refused_rather_than_dropped, False),
              ("the linear-attention head orders are each other's inverse", head_orders_invert, False),
              ("a value head is written where the reference has it", head_fix_puts_a_head_where_the_reference_has_it,
               False),
@@ -3601,9 +3632,37 @@ def head_order_check(source, gguf_urls, layer=None, use_range=True):
     return worst
 
 
+# Every flag this tool answers to, by name (the `=value` form included).  A flag that is not here is an error, not
+# a wish: on 12-11 `--drafter-from=...` was passed to a tree that did not have the option yet, was silently dropped,
+# and produced a *smaller* GGUF that looked like a successful conversion -- the same class of silence exl3_tile's
+# `--tile=N` had.  `test` guards it: an unknown flag exits 2 and names the nearest real one.
+KNOWN_FLAGS = ("--self-test", "--plan", "--verify", "--audit", "--convert", "--decode-check", "--ht-golden",
+               "--head-order-check", "--i4r-check", "--shape-check", "--range", "--allow-partial", "--resume",
+               "--for-llamacpp", "--jobs", "--name", "--expert", "--first", "--layer", "--ref", "--ple", "--drafter",
+               "--drafter-from")
+
+
+def unknown_flags(flags):
+    """The flags this tool does not answer to, in the order given."""
+    out = []
+    for flag in flags:
+        name = flag.split("=", 1)[0]
+        if name not in KNOWN_FLAGS:
+            out.append(name)
+    return out
+
+
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags = [a for a in argv[1:] if a.startswith("--")]
+    unknown = unknown_flags(flags)
+    if unknown:
+        for name in unknown:
+            near = difflib.get_close_matches(name, KNOWN_FLAGS, n=1, cutoff=0.6)
+            print(f"hgn_to_gguf: unknown flag {name}" + (f" (did you mean {near[0]}?)" if near else ""),
+                  file=sys.stderr)
+        print("hgn_to_gguf: refusing rather than converting with part of the command line dropped", file=sys.stderr)
+        return 2
     if "--self-test" in flags:
         return self_test()
     if not args:

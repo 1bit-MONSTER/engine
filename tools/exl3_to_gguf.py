@@ -306,6 +306,34 @@ def gguf_payload(kv, tensors):
     return head + b"\0" * (-len(head) % H.ALIGN) + payloads
 
 
+# Metadata that describes the *file* rather than the model, so a lent block must not carry it: the quantisation
+# type belongs to the file being written, and a provenance line from the reference would be a false claim about
+# this one.
+KV_NOT_LENT = ("general.quantization_version", "general.file_type", "general.quantized_by", "general.repo_url",
+               "general.tags", "general.name", "general.basename", "general.size_label")
+
+
+def read_gguf_kv(source, limit=1 << 26):
+    """A GGUF's metadata block as `[(key, kind, value)]`, read from a local file or by range request.
+
+    An EXL3 model carries no configuration (safetensors tables are names, dtypes and offsets), and a GGUF needs
+    a whole metadata block before a loader will look at it: the count of blocks, the head geometry, the tokenizer.
+    The halogen converter lent those keys from a reference file of the same model and so does this -- minus the
+    keys that describe a file rather than the model.
+    """
+    if source.startswith(("http://", "https://")):
+        raw = INV.fetch_range(source, 0, limit)[0]
+    else:
+        with open(source, "rb") as f:
+            raw = f.read(limit)
+    kv = H._parse_meta(raw)
+    out = [(k, kind, v) for k, kind, v in kv if k not in KV_NOT_LENT]
+    arch = next((v for k, _, v in out if k == "general.architecture"), None)
+    if arch is None:
+        raise BadPlan(f"{source}: no general.architecture to lend")
+    return out, arch
+
+
 class NotYet(BadPlan):
     """A model this writer will not produce yet, with the reason and how many tensors it would need."""
 
@@ -523,6 +551,20 @@ def self_test():
         raise AssertionError("one reader was accepted for two shards")
     except NotYet as e:
         one("one reader for two shards is refused, naming why", "offset belongs to the shard" in str(e))
+    ref_kv = [("general.architecture", H.GGUF_STRING, "qwen4exp"),
+              ("qwen4exp.block_count", H.GGUF_UINT32, 40),
+              ("general.file_type", H.GGUF_UINT32, 7),
+              ("general.name", H.GGUF_STRING, "a reference")]
+    import tempfile as _tf
+    with _tf.NamedTemporaryFile(suffix=".gguf", delete=False) as fh:
+        fh.write(gguf_payload(ref_kv, [("blk.0.attn_norm.weight", (4,), H.GGML_TYPE_F16, bytes(8))]))
+        ref_path = fh.name
+    lent, arch = read_gguf_kv(ref_path)
+    os.unlink(ref_path)
+    keys = [k for k, _, _ in lent]
+    one("a reference GGUF lends its metadata block, minus the keys that describe the file",
+        arch == "qwen4exp" and "qwen4exp.block_count" in keys and "general.file_type" not in keys
+        and "general.name" not in keys)
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))

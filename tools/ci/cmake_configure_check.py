@@ -144,10 +144,46 @@ def check(root, build_dir=None):
         detail = [ln for ln in out.splitlines() if "Error" in ln or "error" in ln][:6]
         for ln in detail:
             print("  " + ln, file=sys.stderr)
+        _, hint = interpreter_note(build_dir, out)
+        if hint:
+            print("cmake_configure_check: " + hint, file=sys.stderr)
         return 1
     finally:
         if tmp is not None:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+MODULE_ERROR = re.compile(r"ModuleNotFoundError: No module named '([^']+)'")
+
+
+def interpreter_note(build_dir, out):
+    """(interpreter, hint) when a failed configure died on a Python module, else (None, None).
+
+    `FindPython3` resolves whatever `python3` is first on PATH, and on a developer box that is regularly a uv or
+    conda shim with none of the tree's modules -- so the configure dies with `ModuleNotFoundError: No module named
+    'numpy'` and the message names the *module*, never the interpreter that lacks it.  That cost an hour on
+    12-11: the reader checked `python3 -c "import numpy"` by hand, got a working interpreter, and concluded the
+    box was fine, which it was -- for a different python.  The chosen interpreter is in the scratch build dir's
+    cache, so a failed run can say which one it was.
+    """
+    match = MODULE_ERROR.search(out or "")
+    if match is None:
+        return None, None
+    module = match.group(1)
+    chosen = None
+    cache = pathlib.Path(build_dir) / "CMakeCache.txt"
+    try:
+        for line in cache.read_text(errors="replace").splitlines():
+            key, _, value = line.partition("=")
+            if key.split(":", 1)[0].lstrip("_") == "Python3_EXECUTABLE" and value.strip():
+                chosen = value.strip()
+                break
+    except OSError:
+        chosen = None
+    where = chosen or "not in the build cache"
+    hint = ("this configure's python3 has no '%s' (%s): put an interpreter that has it first on PATH, or set "
+            "Python3_EXECUTABLE" % (module, where))
+    return chosen, hint
 
 
 def self_test():
@@ -185,6 +221,26 @@ def self_test():
     rc, out = configure(d, d / "build")
     chk("a valid CMakeLists.txt configures", rc, 0, out)
     shutil.rmtree(d, ignore_errors=True)
+
+    # 2b. A configure that dies on a Python module must name the interpreter it chose: the message says which
+    #     module is missing, and the reader's own `python3 -c "import numpy"` says the module is there -- because
+    #     it is a different python3 (measured on 12-11: FindPython3 resolved a uv shim early on PATH).
+    note_dir = pathlib.Path(tempfile.mkdtemp(prefix="cfgres-", dir=str(scratch_parent())))
+    (note_dir / "CMakeCache.txt").write_text(
+        "//Interpreter chosen by FindPython3\n"
+        "_Python3_EXECUTABLE:INTERNAL=/home/someone/.local/bin/python3.13\n")
+    got, hint = interpreter_note(note_dir, "CMake Error at CMakeLists.txt:841 (message):\n"
+                                          "  ModuleNotFoundError: No module named 'numpy'\n")
+    chk("a module failure names the interpreter that lacked it", got, "/home/someone/.local/bin/python3.13")
+    chk("  ... and the hint says where it came from", bool(hint and "python3.13" in hint and "numpy" in hint), True, hint or "")
+    chk("a failure that is not a module says nothing", interpreter_note(note_dir, "CMake Error: bad line")[1], None)
+    empty = pathlib.Path(tempfile.mkdtemp(prefix="cfgres-", dir=str(scratch_parent())))
+    chk("  ... and no cache still answers, saying so",
+        interpreter_note(empty, "ModuleNotFoundError: No module named 'numpy'")[1],
+        "this configure's python3 has no 'numpy' (not in the build cache): put an interpreter that has it first "
+        "on PATH, or set Python3_EXECUTABLE")
+    shutil.rmtree(note_dir, ignore_errors=True)
+    shutil.rmtree(empty, ignore_errors=True)
 
     # 3. absence is not a pass: no CMakeLists.txt is rc 2, and the caller says so rather than green.
     d = pathlib.Path(tempfile.mkdtemp(prefix="cfgres-", dir=str(pathlib.Path(os.path.expanduser("~")) / ".cache")))

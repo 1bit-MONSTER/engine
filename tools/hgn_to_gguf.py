@@ -285,8 +285,8 @@ LAYOUTS = {
 }
 
 REFUSALS = {
-    16: "ht with a qparam other than 4616: 4616 is the 4-bit trellis decoded here, 4614 the 3-bit one "
-        "(ht43 only) whose words are addressed differently",
+    16: "ht in a form this writer does not decode: it reads 4 bits per weight in the RDNA tile form with "
+        "codebook 2 (mul1) or 3 (pk16), and a codec_param that says anything else is refused by name",
     11: "q8s32: 8-bit in an arrangement this tool has not seen: halogen's checkpoints use 1056 B per 128 (8.25 "
         "B/element) and its GGUF repack uses the row-planar Q8_0 layout (1.0625 B/element), which converts; "
         "a payload that is neither is a third arrangement",
@@ -776,8 +776,9 @@ def _refusal(row):
         return None                             # a repack is the same bytes in ggml order, not a decode
     if row["dtype"] not in EXACT and row["dtype"] not in DECODES:
         return REFUSALS.get(row["dtype"], "unknown code")
-    if row["dtype"] == 16 and row["codec_param"] != HT_QPARAM:
-        return REFUSALS[16]
+    if row["dtype"] == 16 and not ht_supported(row["codec_param"]):
+        return (f"ht with codec_param {row['codec_param']}: this writer decodes 4 bits per weight in the RDNA "
+                f"tile form with codebook 2 (mul1) or 3 (pk16), and this is not one of those")
     return None
 
 
@@ -2345,6 +2346,94 @@ def self_test():
         out, refused = _llamacpp_rows([row("layers.2.mlp.experts.gate_up_proj.weight", [256, 1279, 2048])])
         assert not out and len(refused) == 1 and "do not halve" in refused[0][1], (out, refused)
 
+    def the_two_ht_codebooks_are_pinned_on_all_65536_states():
+        """`codec_param` packs the codebook, and the two codebooks a 4-bpw RDNA tile can carry are pinned here on
+        the whole 65536-state domain: mul1 to its shipped bytes (a regression pin -- this is the codebook every
+        conversion before the rule landed used), and pk16 to its own, with the two required to differ almost
+        everywhere so a future refactor cannot collapse one into the other."""
+        import hashlib
+        np = _numpy()
+        states = np.arange(65536, dtype=np.uint64)
+        mul1 = np.asarray(ht_codebook(states, 2), np.float32)
+        pk16 = np.asarray(ht_codebook(states, 3), np.float32)
+        assert mul1.shape == pk16.shape == (65536,), (mul1.shape, pk16.shape)
+        assert hashlib.sha256(mul1.tobytes()).hexdigest() == \
+            "533d7e19d43a60ddfee2a5e77279a3fdb33b652337f0768f84f441250e777e52", "mul1 moved"
+        assert hashlib.sha256(pk16.tobytes()).hexdigest() == \
+            "ade0660331911cce1d09f12e9d687a91092e28755a67308db6535ef8ebdb1b9c", "pk16 moved"
+        assert hashlib.sha256(np.asarray(ht_codebook(states), np.float32).tobytes()).hexdigest() == \
+            hashlib.sha256(mul1.tobytes()).hexdigest(), "the default codebook must stay mul1"
+        same = int(np.count_nonzero(mul1 == pk16))
+        # they collide where the two spreads happen to sum to the same four bytes -- 131 states of 65536, measured,
+        # so the two are emphatically not one map written twice.
+        assert same == 131, f"the two codebooks agree on {same} states, not the 131 measured"
+        # the fma is shared: both are f16((1024 + sum of four bytes) * 0x1eee + 0xc931), so a spread that differs
+        # in one byte moves the value by one step.  pk16's halves are separate products; mul1's is one 32-bit one.
+        assert ht_codebook(np.array([0], np.uint64), 3)[0] == ht_codebook(np.array([0], np.uint64), 2)[0]
+        try:
+            ht_codebook(states[:4], 4)
+        except H.BadContainer as e:
+            assert "not one this writer decodes" in str(e), str(e)
+        else:
+            raise AssertionError("a fourth codebook must be refused")
+
+    def the_ht_qparam_is_a_tuple_not_a_tag():
+        """The rule that decides whether a code 16 tensor converts: 4 bits per weight, the RDNA tile form, and a
+        codebook this writer decodes.  4616 and 4872 convert; 4614 (3 bpw) and an unknown codebook do not."""
+        assert ht_qparam(0x1208) == (4, 2, 1), ht_qparam(0x1208)      # 4616: the form every older file used
+        assert ht_qparam(0x1308) == (4, 3, 1), ht_qparam(0x1308)      # 4872: 4 bpw, pk16
+        assert ht_qparam(0x1206) == (3, 2, 1), ht_qparam(0x1206)      # 4614: 3 bpw, refused
+        assert ht_supported(0x1208) and ht_supported(0x1308)
+        assert not ht_supported(0x1206), "3 bits per weight is not decoded"
+        assert not ht_supported(0x0F08), "the non-RDNA tile form is not decoded"
+        assert not ht_supported(0x1A08), "codebook 10 is not decoded"
+        for qp, why in ((0x1206, "ht with codec_param 4614"), (0x1A08, "ht with codec_param 6664")):
+            row = {"name": "x.weight", "dims": [128, 128], "dtype": 16, "codec_param": qp,
+                   "elements": 16384, "bytes": 8192, "offset": 0}
+            got = _refusal(row)
+            assert got and why in got, (qp, got)
+        ok_row = {"name": "x.weight", "dims": [128, 128], "dtype": 16, "codec_param": 0x1308,
+                  "elements": 16384, "bytes": 8192, "offset": 0}
+        assert _refusal(ok_row) is None, _refusal(ok_row)
+
+    def the_codec_param_reaches_the_tile_decode():
+        """The codebook travels `codec_param` -> `ht_chunks` -> `ht_block` -> `ht_stored`: the same payload under
+        0x1308 must decode to pk16 values and not to mul1's.  This is the regression pin for the wiring, which is
+        where the codebook is lost silently -- a decode that never passes it looks exactly like a correct one until
+        it is correlated, and then it reads 0.0035 instead of 0.9967.
+
+        The end-to-end evidence on real weights is the correlation in the PR that added this (0.9966..0.9972 on
+        three tensors against a BF16 reference); what a repo test can pin is that the parameter is honoured.
+        """
+        np = _numpy()
+        tile = bytes.fromhex(GOLD_HT_TILE)
+        assert not np.array_equal(ht_tiles(tile, 2), ht_tiles(tile, 3)), "the two codebooks must differ on a tile"
+        k = 128                                           # one rotation block: ht_block rotates on the 128 grid
+        buf = tile * (8 * (k // 16))                      # a 128-row band of a k=128 tensor: 64 tiles of 256 values
+        su, sv = np.ones(k), np.ones(HT_BAND)
+        w2 = ht_block(buf, k, su, sv, 2)
+        w3 = ht_block(buf, k, su, sv, 3)
+        assert w2.shape == w3.shape == (HT_BAND, k), (w2.shape, w3.shape)
+        assert not np.array_equal(w2, w3), "ht_block ignored the codebook"
+        assert np.array_equal(ht_block(buf, k, su, sv), w2), "the default must stay mul1"
+        # and through the reader, which is the path a conversion uses: the row's codec_param decides
+        row = {"name": "layers.0.self_attn.k_proj.weight", "dims": [HT_BAND, k], "dtype": 16,
+               "elements": HT_BAND * k, "bytes": len(buf), "offset": 0, "codec_param": 0x1208}
+        by_name = {"layers.0.self_attn.k_proj.suh": {"dtype": 2, "offset": len(buf), "bytes": 2 * k},
+                   "layers.0.self_attn.k_proj.svh": {"dtype": 2, "offset": len(buf) + 2 * k,
+                                                     "bytes": 2 * HT_BAND}}
+        with tempfile.NamedTemporaryFile(suffix=".hgn", delete=False) as f:
+            f.write(buf + np.ones(k, "<f2").tobytes() + np.ones(HT_BAND, "<f2").tobytes())
+            f.flush()
+            path = f.name
+        tmp.append(path)
+        got2 = np.concatenate([b.ravel() for b in ht_chunks(path, row, by_name)])
+        got3 = np.concatenate([b.ravel() for b in ht_chunks(path, dict(row, codec_param=0x1308), by_name)])
+        assert got2.shape == got3.shape == (HT_BAND * k,), (got2.shape, got3.shape)
+        assert np.array_equal(got2.reshape(HT_BAND, k), w2), "the reader must pass the default codebook through"
+        assert np.array_equal(got3.reshape(HT_BAND, k), w3), "the reader must pass codebook 3 through"
+        assert not np.array_equal(got2, got3), "ht_chunks decoded both codec_params with one codebook"
+
     def metadata_survives_the_typed_writer():
         """A copied key keeps its type: an array stays an array of its element type and a string stays a
         string, which is what makes the tokenizer of a llama.cpp file readable at all."""
@@ -2544,6 +2633,10 @@ def self_test():
              ("an i4r tensor converts through its planes, un-rotated, as q8_0", an_i4r_tensor_converts_through_its_planes, False),
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
+             ("the two ht codebooks are pinned on all 65536 states",
+              the_two_ht_codebooks_are_pinned_on_all_65536_states, False),
+             ("the ht codec_param is a tuple, not a tag", the_ht_qparam_is_a_tuple_not_a_tag, False),
+             ("the ht codec_param reaches the tile decode", the_codec_param_reaches_the_tile_decode, False),
              ("the linear-attention head orders are each other's inverse", head_orders_invert, False),
              ("a value head is written where the reference has it", head_fix_puts_a_head_where_the_reference_has_it,
               False),
@@ -2651,25 +2744,60 @@ def i4r_plane_names(name):
     raise H.BadContainer(f"{name}: no sign planes known for this tensor")
 
 
-HT_QPARAM = 0x1208                            # 4616: 4 bits per weight; 0x1206 (4614) is the 3-bit form
+# An ht `codec_param` is a packed tuple, not a tag: bits 0..7 hold two bits per weight (8 -> 4 bpw), bits 8..11
+# the codebook, bit 12 the RDNA tile form.  4616 = 0x1208 is (4 bpw, mul1, rdna) and 4872 = 0x1308 is
+# (4 bpw, pk16, rdna) -- the same tile, band and lane layout, a different state-to-value map.  4614 = 0x1206 is
+# 3 bpw, which this writer does not decode.
 HT_TILE, HT_BAND = 128, 128                    # one 16x16 tile is 128 B; tiles are grouped in 128-row bands
+HT_CODEBOOKS = {2: "mul1", 3: "pk16"}          # the codebooks a 4-bpw RDNA tile can carry
 HT_GROUP = 16                                  # bands per range read: a band costs one round trip apiece
 _HT_MUL = struct.unpack("<e", struct.pack("<H", 0x1EEE))[0]     # 0.0067672729..., the f16 the kernel multiplies by
 _HT_ADD = struct.unpack("<e", struct.pack("<H", 0xC931))[0]     # -10.3828125
 
 
-def ht_codebook(states):
-    """A 16-bit trellis state to its codebook value: S is the sum of the four bytes of `state * 0x83dcd12d` mod
-    2^32, and the value is f16((1024 + S) * 0x1eee + 0xc931) -- one rounding, as the kernel's fma does."""
+def ht_qparam(param):
+    """`codec_param` -> (bits per weight, codebook id, RDNA tile form)."""
+    return (param & 0xFF) // 2, (param >> 8) & 0xF, (param >> 12) & 0x1
+
+
+def ht_supported(param):
+    """Whether this writer decodes the tensor: 4 bits per weight, the RDNA tile form, and a known codebook."""
+    per_weight, codebook, rdna = ht_qparam(param)
+    return per_weight == 4 and rdna == 1 and codebook in HT_CODEBOOKS
+
+
+def _ht_word(states, codebook):
+    """The 32-bit word a 16-bit trellis state spreads into.
+
+    `mul1` multiplies the whole state modulo 2^32.  `pk16` multiplies each 16-bit half of the state on its own,
+    so the two halves of the word are separate products rather than one 32-bit one -- that is the whole of the
+    difference between the two codebooks, and it is why the addressing above them does not change.
+    """
     np = _numpy()
-    y = (np.asarray(states, np.uint64) * np.uint64(0x83DCD12D)) & np.uint64(0xFFFFFFFF)
+    state = np.asarray(states, np.uint64) & np.uint64(0xFFFF)
+    if codebook == 2:
+        return (state * np.uint64(0x83DCD12D)) & np.uint64(0xFFFFFFFF)
+    if codebook == 3:
+        low = (state * np.uint64(0x8D27)) & np.uint64(0xFFFF)
+        high = (state * np.uint64(0xB27B)) & np.uint64(0xFFFF)
+        return low | (high << np.uint64(16))
+    raise H.BadContainer(f"ht codebook {codebook} is not one this writer decodes "
+                         f"({', '.join(f'{k} {v}' for k, v in sorted(HT_CODEBOOKS.items()))})")
+
+
+def ht_codebook(states, codebook=2):
+    """A 16-bit trellis state to its codebook value: S is the sum of the four bytes of the state's word, and the
+    value is f16((1024 + S) * 0x1eee + 0xc931) -- one rounding, as the kernel's fma does.  The word comes from
+    `_ht_word`, which is where the codebook enters."""
+    np = _numpy()
+    y = _ht_word(states, codebook)
     acc = np.zeros(y.shape, np.float64)
     for i in range(4):
         acc += ((y >> np.uint64(8 * i)) & np.uint64(255)).astype(np.float64)
     return ((1024.0 + acc) * _HT_MUL + _HT_ADD).astype(np.float16).astype(np.float32)
 
 
-def ht_tiles(buf):
+def ht_tiles(buf, codebook=2):
     """Each 128-byte tile (32 LE u32 words) to its 256 values in tile-stream order.
 
     Nibble n is `word[n // 8] >> (28 - 4 * (n % 8))` (MSB first inside a word) and state n is the last four
@@ -2680,10 +2808,10 @@ def ht_tiles(buf):
     words = np.frombuffer(buf, "<u4").reshape(-1, 32)
     nib = np.stack([(words >> (28 - 4 * j)) & 15 for j in range(8)], axis=2).reshape(-1, 256).astype(np.uint32)
     state = ((np.roll(nib, 3, 1) << 12) | (np.roll(nib, 2, 1) << 8) | (np.roll(nib, 1, 1) << 4) | nib)
-    return ht_codebook(state)
+    return ht_codebook(state, codebook)
 
 
-def ht_stored(buf, n, k):
+def ht_stored(buf, n, k, codebook=2):
     """The stored (rotated, unit-scale) matrix X[n, k] a tile range covers.
 
     Tiles arrive in 128-row bands: tile column `rem // 8` of band `t // (8*k/16)` holds that column's eight tile
@@ -2692,7 +2820,7 @@ def ht_stored(buf, n, k):
     """
     np = _numpy()
     kt = k // 16
-    v = ht_tiles(buf)
+    v = ht_tiles(buf, codebook)
     at = np.arange(256)
     lane, col = at // 8, at % 8
     tile = np.zeros((v.shape[0], 16, 16), np.float32)
@@ -2704,14 +2832,14 @@ def ht_stored(buf, n, k):
     return x.transpose(0, 2, 1, 3).reshape(n, k)
 
 
-def ht_block(buf, k, su, sv):
+def ht_block(buf, k, su, sv, codebook=2):
     """One 128-row band of an ht tensor -- `buf` is exactly that band's tiles -- un-rotated out of the basis.
 
     `W = diag(sv) . H128blk(N) . X . H128blk(K) . diag(su)`, the same weights-only form i4r needs; `su` is
     exactly +-1 and `sv` carries the row's sign and step, so there is no other scale. f64, rounded once.
     """
     np = _numpy()
-    x = ht_stored(buf, HT_BAND, k).astype(np.float64)
+    x = ht_stored(buf, HT_BAND, k, codebook).astype(np.float64)
     h = _h128()
     x = (x.reshape(HT_BAND, k // 128, 128) @ h).reshape(HT_BAND, k)      # along K, then along N, as the
     w = h @ x                                                          # reference does: the order decides
@@ -2748,6 +2876,7 @@ def ht_chunks(source, row, by_name, use_range=False, rows=None):
                                use_range=use_range), "<f2").astype(np.float64)
     if su.size != k or sv.size != n:
         raise H.BadContainer(f"{row['name']}: rotation vectors of {su.size}/{sv.size}, not {k}/{n}")
+    codebook = ht_qparam(row.get("codec_param", 0x1208))[1]      # a row built by hand is mul1
     per_band = 8 * (k // 16) * HT_TILE
     lo, hi = rows or (0, n)
     if lo % HT_BAND or hi % HT_BAND:
@@ -2759,7 +2888,7 @@ def ht_chunks(source, row, by_name, use_range=False, rows=None):
                       use_range=use_range)
         for b in range(bands):
             start = first + b * HT_BAND
-            yield ht_block(raw[b * per_band:(b + 1) * per_band], k, su, sv[start:start + HT_BAND])
+            yield ht_block(raw[b * per_band:(b + 1) * per_band], k, su, sv[start:start + HT_BAND], codebook)
 
 
 def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8, rows=None):
@@ -2923,7 +3052,7 @@ def ht_golden(source, use_range=True):
         side = by_name[su_name if key == "suh" else sv_name]
         got[key] = hashlib.sha256(_region(source, side["offset"], side["bytes"], use_range=use_range)).hexdigest()
         assert got[key] == want, f"{key} sha256 {got[key]} != {want}"
-    x = ht_stored(raw, *_rows_k(row["dims"]))
+    x = ht_stored(raw, *_rows_k(row["dims"]), ht_qparam(row.get("codec_param", 0x1208))[1])
     got["X"] = hashlib.sha256(np.ascontiguousarray(x, np.float32).tobytes()).hexdigest()
     w = np.concatenate(list(ht_chunks(source, row, by_name, use_range=use_range)))
     got["W"] = hashlib.sha256(np.ascontiguousarray(w, np.float32).tobytes()).hexdigest()

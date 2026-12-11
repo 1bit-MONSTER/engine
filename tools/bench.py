@@ -27,7 +27,7 @@ speed on three chat prompts (code, prose, short), greedy, as `serve` reports the
       --lock ~/.cache/lax-decode/box.lock --json out.json
 """
 import argparse
-import os, contextlib, fcntl, json, os, pathlib, shlex, signal, socket, statistics, subprocess, sys, time
+import os, contextlib, fcntl, json, os, pathlib, shlex, signal, socket, statistics, subprocess, sys, threading, time
 import urllib.error, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -131,6 +131,72 @@ def box_witness():
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+def _sample_foreign():
+    """Foreign holders of a GPU node right now, classified for the record (a compute node or a render node)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import device_holders as dh
+
+    held = dh.holders()
+    foreign = dh.foreign_holders(held, dh.ancestry, os.getpid(), lambda p: dh.cgroup_of(p))
+    return [{"pid": p, "cmd": c, "devs": d, "compute": any(dh.COMPUTE.match(x) for x in d)}
+            for p, c, d in foreign]
+
+
+class RoundWitness:
+    """Sample the box for the whole round, not only at its two ends (fleet BACKLOG 12-11).
+
+    A before/after pair says only "the box was shared at the boundaries". A CI job that sweeps the same iGPU for
+    90 s inside a 3-minute round is invisible to it — and that is exactly the shape engine#4109 measured: the
+    counters matched and the wall times differed 2.2x. The sampler the window witness already uses runs here, on a
+    thread, for the duration of the round; the first sighting of a pid wins, so a long run of samples stays small.
+
+    A sampler that dies is recorded (`samples_error`) and never fails a measurement that has already been paid for.
+    """
+
+    def __init__(self, interval=5.0, sampler=None):
+        self.interval = max(float(interval), 0.05)
+        self.sampler = sampler or _sample_foreign
+        self.seen = {}            # pid -> holder, first sighting wins
+        self.samples = 0
+        self.error = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._thread = None
+
+    def _sample(self):
+        try:
+            holders = self.sampler()
+        except Exception as e:  # noqa: BLE001 - a witness that dies must not fail the measurement
+            self.error = f"{type(e).__name__}: {e}"
+            return
+        with self._lock:
+            self.samples += 1
+            for h in holders:
+                self.seen.setdefault(h["pid"], h)
+
+    def _loop(self):
+        while not self._stop.wait(self.interval):
+            self._sample()
+
+    def __enter__(self):
+        self._sample()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=self.interval + 5)
+        self._sample()            # the round's last instant is part of its cover
+        return False
+
+    def record(self):
+        with self._lock:
+            during = list(self.seen.values())
+        return {"during": during, "samples": self.samples, "samples_error": self.error}
+
+
 def box_shared_of(results, configs, strict_render=False):
     """{config: {pid: holder}} — who else held the device at a round boundary, from every round's witness.
 
@@ -145,6 +211,11 @@ def box_shared_of(results, configs, strict_render=False):
             for side in ("before", "after"):
                 wit = w.get(side) or {}
                 for h in wit.get("foreign", []) + (wit.get("render_only", []) if strict_render else []):
+                    shared.setdefault(name, {}).setdefault(h["pid"], h)
+            # the same rule for the round's continuous cover: a compute holder always counts, a render-only one
+            # only when --strict-render asked for it
+            for h in w.get("during") or []:
+                if strict_render or h.get("compute"):
                     shared.setdefault(name, {}).setdefault(h["pid"], h)
     return shared
 
@@ -229,6 +300,8 @@ def provenance(binary=None, repo=None):
 
 
 def main():
+    if "--self-test" in sys.argv[1:]:
+        return self_test()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-m", "--model", required=True, help="the model every config serves")
     ap.add_argument("--config", action="append", required=True, metavar="NAME=ARGS",
@@ -246,6 +319,9 @@ def main():
     ap.add_argument("--load-timeout", type=int, default=900)
     ap.add_argument("--request-timeout", type=int, default=900)
     ap.add_argument("--log-dir", default="bench-logs")
+    ap.add_argument("--witness-interval", type=float, default=5.0,
+                    help="seconds between box samples inside a round; the JSON records the pids seen in "
+                         "`witness[].during`, not only the two boundary witnesses")
     ap.add_argument("--json", help="write every measurement here")
     args = ap.parse_args()
 
@@ -273,10 +349,16 @@ def main():
         for name, cfg_args in configs:
             print(f"round {rnd + 1}/{args.rounds}: {name} {shlex.join(cfg_args)}", file=sys.stderr)
             before = box_witness()
-            with serve(args, name, cfg_args, log_dir) as port:
-                for k, v in measure(port, args, prompt).items():
-                    results[name][k] += v
-            results[name]["witness"].append({"round": rnd + 1, "before": before, "after": box_witness()})
+            # the witness covers the ROUND, not its ends (fleet BACKLOG 12-11): a sweep that starts and finishes
+            # inside one round is invisible to a boundary pair, which is the shape engine#4109 measured. The sampler
+            # runs on its own thread, so it costs the measurement nothing but a /proc scan every interval.
+            watcher = RoundWitness(args.witness_interval)
+            with watcher:
+                with serve(args, name, cfg_args, log_dir) as port:
+                    for k, v in measure(port, args, prompt).items():
+                        results[name][k] += v
+            results[name]["witness"].append({"round": rnd + 1, "before": before, "after": box_witness(),
+                                             **watcher.record()})
 
     base = configs[0][0]
     cols = ["prompt"] + list(DECODE_PROMPTS)
@@ -294,16 +376,17 @@ def main():
         print(f"| {name} | " + " | ".join(cells) + " |")
     shared = box_shared_of(results, configs, args.strict_render)
     if shared:
-        print("\n**the box was shared while these rows ran** — a foreign compute holder was seen at a "
-              "round boundary; the row is evidence of a shared box, not of the config:", file=sys.stderr)
+        print("\n**the box was shared while these rows ran** — a foreign compute holder was seen while the round "
+              "ran (not only at its boundaries); the row is evidence of a shared box, not of the config:", file=sys.stderr)
         for name, holders in shared.items():
             for pid, h in holders.items():
                 print(f"  {name}: pid {pid} on {', '.join(h['devs'])}: {h['cmd'][:90]}", file=sys.stderr)
-        print("  (window witness: tools/device_holders.py --run -- …)", file=sys.stderr)
+        print(f"  (sampled every --witness-interval s; the same set is `witness[].during` in --json)", file=sys.stderr)
     if args.json:
         pathlib.Path(args.json).write_text(json.dumps({
             "model": args.model, "configs": {n: shlex.join(a) for n, a in configs}, "baseline": base,
             "rounds": args.rounds, "prompt_chars": len(prompt), "results": results,
+            "witness_interval_s": args.witness_interval,
             # the same holders the stderr warning listed: deduped by pid, and render-only included only
             # when --strict-render asked for it, so the JSON and the console cannot disagree
             "box_shared": {n: list(shared.get(n, {}).values()) for n, _ in configs},
@@ -320,5 +403,80 @@ def main():
         lock.close()
 
 
+def self_test():
+    """The round witness's arms: what it must catch, and what it must not turn into a warning.
+
+    Hermetic -- the sampler is injected, so no /proc, no GPU and no serve is involved.
+    """
+    ok = []
+
+    def check(cond, what):
+        ok.append(bool(cond))
+        if not cond:
+            print(f"FAIL: {what}")
+
+    def holder(pid, compute=True):
+        return {"pid": pid, "cmd": f"job{pid}", "devs": ["/dev/kfd" if compute else "/dev/dri/renderD128"],
+                "compute": compute}
+
+    # 1. a holder that appears only between the boundaries is in the record -- the bug this exists for
+    state = {"n": 0}
+
+    def mid_round():
+        state["n"] += 1
+        return [holder(4242)] if state["n"] == 2 else []
+
+    w = RoundWitness(interval=5, sampler=mid_round)
+    with w:
+        w._sample()
+    during = {h["pid"] for h in w.record()["during"]}
+    check(4242 in during, "a holder seen only inside a round is recorded (a boundary pair misses it)")
+
+    # 2. the boundaries themselves are sampled: enter and exit are two samples even with no thread tick
+    w = RoundWitness(interval=5, sampler=lambda: [])
+    with w:
+        pass
+    check(w.record()["samples"] >= 2, "the round's first and last instant are both sampled")
+
+    # 3. the same pid seen many times is one entry, and the first sighting wins
+    w = RoundWitness(interval=5, sampler=lambda: [holder(7), holder(7)])
+    with w:
+        w._sample()
+    rec = w.record()
+    check(len(rec["during"]) == 1 and rec["during"][0]["pid"] == 7, "a pid seen repeatedly is one holder")
+
+    # 4. a dying sampler is recorded, and the round still produces a record
+    def boom():
+        raise OSError("no /proc")
+
+    w = RoundWitness(interval=5, sampler=boom)
+    with w:
+        pass
+    rec = w.record()
+    check(rec["during"] == [] and "no /proc" in (rec["samples_error"] or ""),
+          "a sampler that dies is recorded as samples_error and yields no holder")
+
+    # 5. the interval has a floor, so a 0 cannot busy-loop a thread
+    check(RoundWitness(interval=0).interval == 0.05, "a zero interval is floored, not a busy loop")
+
+    # 6. a compute holder seen mid-round reaches the warning and the JSON
+    results = {"base": {"witness": [{"round": 1, "before": {}, "after": {}, "during": [holder(99)]}]}}
+    shared = box_shared_of(results, [("base", [])])
+    check(99 in shared.get("base", {}), "a compute holder seen only during the round warns")
+
+    # 7. a render-only holder is not a shared box unless it was asked for
+    results = {"base": {"witness": [{"round": 1, "before": {}, "after": {}, "during": [holder(98, False)]}]}}
+    check(not box_shared_of(results, [("base", [])]), "a render-only holder during the round is not a warning")
+    check(98 in box_shared_of(results, [("base", [])], strict_render=True).get("base", {}),
+          "and --strict-render counts it, the same rule as the boundary witness")
+
+    # 8. a boundary holder still counts (the pre-existing record shape is not lost)
+    results = {"base": {"witness": [{"round": 1, "before": {"foreign": [holder(5)]}, "after": {}}]}}
+    check(5 in box_shared_of(results, [("base", [])]).get("base", {}), "a holder at a boundary still warns")
+
+    print(f"bench self-test: {sum(ok)}/{len(ok)} passed")
+    return 0 if all(ok) else 1
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

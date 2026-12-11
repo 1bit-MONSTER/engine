@@ -2060,6 +2060,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(moe_placement_probe_test PRIVATE onebit_moe)
     add_test(NAME moe_placement_probe COMMAND moe_placement_probe_test)
     set_tests_properties(moe_placement_probe PROPERTIES TIMEOUT 60)
+    # ci.yml builds `onebit` plus the targets it names, so a test binary it does not name is compiled nowhere and the
+    # row never reaches ctest. Making it a build dependency of `onebit` is the route that needs no workflow edit
+    # (ci.yml is a `.github/` file); `ci_targets` reads add_dependencies and follows it (engine#1728).
+    add_dependencies(onebit moe_placement_probe_test)
 endif()
 
 # ── Step 4: Laya router (docs/laya.md) ───────────────────────────────────

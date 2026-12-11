@@ -163,7 +163,20 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
             cols = elements;
         } else if (src->dims.size() >= 2) {
             cols = src->dims[0];
-            rows = src->dims[1] * (item.kind == q4nx::Kind::expert_tiles ? src->dims[2] : 1);
+            if (item.kind == q4nx::Kind::expert_tiles) {
+                // the planner only calls a 3-D tensor an expert stack, so dims[2] exists -- but this read
+                // happens BEFORE blob_shape re-asks, and a repack that trusts an invariant it does not
+                // check is one refactor away from reading past the vector (audited by hand against the
+                // XTF-CodeAudit categories: boundary + truncation)
+                if (src->dims.size() != 3) {
+                    err = item.gguf_name + ": the planner called this an expert stack but it has " +
+                          std::to_string(src->dims.size()) + " dimensions";
+                    return false;
+                }
+                rows = src->dims[1] * src->dims[2];
+            } else {
+                rows = src->dims[1];
+            }
         } else {
             err = item.gguf_name + ": a tiled tensor needs two dimensions";
             return false;
@@ -181,6 +194,14 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
                              !q4nx::has_exact_split(src->type) && std::regex_search(item.q4nx_name, pattern);
         const uint64_t chunk = want_q8 ? q4nx::kChunkQ8 : q4nx::kTile;
         out.dtype8 += want_q8 ? 1 : 0;
+        // the containers' APIs take the geometry as `int` (npu/pack_import's Q4, q4nx_encode): no model this
+        // engine ships comes near that, but a silent narrowing here would repack a giant tensor as a
+        // smaller one rather than refuse it
+        if (rows > 0x7fffffffULL || cols > 0x7fffffffULL) {
+            err = item.gguf_name + ": " + std::to_string(rows) + " x " + std::to_string(cols) +
+                  " does not fit the container API's 32-bit geometry";
+            return false;
+        }
         q4nx::Encoded enc;
         std::string   why;
         if (!q4nx::encode_tensor(src->type, raw.data(), raw.size(), rows, cols, item.kind, chunk, enc, why)) {

@@ -24,11 +24,8 @@
 # source, the same way tests/serve_npu_gguf_refusal_test.sh does.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-bin=${ONEBIT_BIN:-}
-for c in "$here/../build/1bit" "$here/../build/bin/1bit" "$(command -v 1bit 2>/dev/null)"; do
-    [ -n "$bin" ] && break
-    [ -x "$c" ] && bin=$c
-done
+# Which binary this row tests, and whether it is this tree's build or an installed one (tests/lib/onebit_bin.sh).
+. "$here/lib/onebit_bin.sh"
 fails=0
 check() { # what got want
     if [ "$2" = "$3" ]; then printf 'ok      %s\n' "$1"; else printf 'FAIL    %s: got %s, want %s\n' "$1" "$2" "$3"; fails=$((fails+1)); fi

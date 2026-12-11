@@ -284,6 +284,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read          # reviewThreads is PR metadata; `contents: read` alone answers an empty list
+      checks: read                 # the wait below reads GET /commits/{sha}/check-runs, which a token without `checks`
+                                   # answers with 403 -- and a 403 here is not a slow analysis, it is no answer at all
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

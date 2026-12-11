@@ -45,9 +45,16 @@ int main(int argc, char** argv) {
         std::printf("SKIP: pass the encoder .onnx, or set ONEBIT_TEST_WHISPER to it\n");
         return 77;
     }
+    // engine#3865: `--sort` (or ONEBIT_TEST_SORT=1) orders the graph by data dependency, which is what a graph whose
+    // exporter emitted nodes in graph-output-first order needs (`amd/sesr`: producer at node 242, consumer at node 3).
+    // Off by default, matching the reader: this binary is how the measurement in the PR is reproduced, so the flag has
+    // to be reachable from here rather than only from the unit arm.
+    bool sort_nodes = std::getenv("ONEBIT_TEST_SORT") != nullptr;
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--sort") sort_nodes = true;
     onebit::npu::pack_import::OnnxGraphInfo g;
     try {
-        g = onebit::npu::pack_import::parse_onnx_graph(path);
+        g = onebit::npu::pack_import::parse_onnx_graph(path, /*fold_constants=*/false, sort_nodes);
     } catch (const std::exception& e) {
         std::printf("FAIL cannot parse %s: %s\n", path, e.what());
         return 1;
@@ -78,9 +85,9 @@ int main(int argc, char** argv) {
     // exactly two Convs, and a transformer block is MatMul/LayerNormalization/Gelu dominated.
     std::map<std::string, int> census;
     for (const auto& n : g.nodes) ++census[n.op];
-    std::printf("nodes %zu, initializers %zu (external %zu), graph input '%s', output '%s'\n", g.nodes.size(),
+    std::printf("nodes %zu, initializers %zu (external %zu), graph input '%s', output '%s'%s\n", g.nodes.size(),
                 g.initializers.size(), g.external.size(), g.inputs.empty() ? "" : g.inputs[0].c_str(),
-                g.outputs.empty() ? "" : g.outputs[0].c_str());
+                g.outputs.empty() ? "" : g.outputs[0].c_str(), sort_nodes ? "  [nodes sorted by dependency]" : "");
     for (const auto& kv : census) std::printf("  %-24s %d\n", kv.first.c_str(), kv.second);
 
     // The structure, read off the graph rather than assumed from the reference. Measured on whisper-small's encoder: 447

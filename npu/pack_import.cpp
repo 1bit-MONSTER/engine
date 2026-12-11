@@ -37,6 +37,8 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <deque>
+#include <unordered_map>
 #include <unistd.h>
 
 namespace onebit::npu::pack_import {
@@ -8434,10 +8436,14 @@ void sweep_fconst_scratch_dirs(const std::vector<std::string>& dirs, const std::
 bool selfcheck_head_ok(double corr, double rel) { return corr > kTieCorr && rel <= kSelfcheckRelMax; }
 
 // engine#1931: a full graph reader, for packs that are plain f32 graphs (the Whisper encoder) rather than quantised LLM
-// packs. The census walk above keeps only the MatMul family by design; this one keeps every node in graph order, which ONNX
-// guarantees is topological, plus the initializer names -- so an executor can tell "a weight" from "a graph input", and a
-// pack that breaks the ordering is refused by name instead of producing plausible activations.
-OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
+// packs. The census walk above keeps only the MatMul family by design; this one keeps every node, plus the initializer
+// names -- so an executor can tell "a weight" from "a graph input", and a pack whose ordering an op cannot resolve is
+// refused by name instead of producing plausible activations.
+// engine#3865: the nodes are in the FILE's order by default, and ONNX does not promise that order is topological -- a
+// sorted file is a property of the exporter (`amd/sesr` puts a producer at node 242 and its consumer at node 3). Pass
+// `sort_nodes` to get dependency order; the default is file order because a consumer that already depends on it (the
+// audio decode's step cache) must not be silently reordered.
+OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants, bool sort_nodes) {
     size_t size = 0;
     std::string why;
     const uint8_t* base = map_file(path, size, &why);
@@ -8563,6 +8569,75 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
             continue;
         }
         out.nodes.push_back(std::move(ni));
+    }
+    // engine#3865: ONNX does NOT require `graph.node` to be topologically sorted -- a sorted file is a property of the
+    // exporter, not a rule of the format -- and a real Quark QDQ graph is not sorted (`amd/sesr`: the `Transpose` that
+    // produces `Model::input_0_transpose` is node 242, the `QuantizeLinear` that consumes it is node 3). A reader that
+    // resolves inputs against "what it has already produced" rejects such a graph, so it has to be able to order one.
+    // OPT-IN (`sort_nodes`), and that is not caution for its own sake: the audio executor's decoder step cache keys off
+    // the file's own order, and turning this on for it changed which tensors it replayed at step 2 -- the transcription
+    // went from exact to "node input 'model.decoder.embed_tokens.weight' was never produced", measured end to end, with
+    // the same binary and model and only this flag flipped. So the capability is offered to a new consumer; the routes
+    // that work keep the order their exporter wrote.
+    // Kahn's algorithm with a FIFO ready queue: independent nodes keep their relative order, an already-sorted graph is
+    // left alone (the `is_sorted` guard makes that a no-op), and a cycle is refused by name rather than truncated.
+    if (sort_nodes) {
+        std::unordered_map<std::string, size_t> producer;
+        producer.reserve(out.nodes.size() * 2);
+        for (size_t i = 0; i < out.nodes.size(); ++i)
+            for (const auto& o : out.nodes[i].outs) producer.emplace(o, i);   // first producer wins
+        std::vector<std::vector<size_t>> consumers(out.nodes.size());
+        std::vector<size_t> indeg(out.nodes.size(), 0);
+        for (size_t i = 0; i < out.nodes.size(); ++i) {
+            for (const auto& in : out.nodes[i].ins) {
+                const auto it = producer.find(in);
+                // Not a producer at all: a graph input or an initializer, which needs no ordering edge.
+                if (it == producer.end()) continue;
+                // A node reading its own output is NOT a legal edge: ONNX is SSA, so a value has exactly one producer
+                // and a node consuming its own output is a malformed graph (a Loop/Scan body is a separate GraphProto,
+                // not an edge inside one). Skipping it means such a graph is ordered as if the edge were absent and
+                // then refused by the executor if it really is unexecutable -- we prefer a specific downstream error
+                // to refusing a file an exporter produced slightly wrong.
+                if (it->second == i) continue;
+                consumers[it->second].push_back(i);
+                ++indeg[i];
+            }
+        }
+        std::vector<size_t> order;
+        order.reserve(out.nodes.size());
+        std::deque<size_t> ready;
+        for (size_t i = 0; i < out.nodes.size(); ++i)
+            if (indeg[i] == 0) ready.push_back(i);
+        while (!ready.empty()) {
+            const size_t i = ready.front();
+            ready.pop_front();
+            order.push_back(i);
+            for (const size_t j : consumers[i])
+                if (--indeg[j] == 0) ready.push_back(j);
+        }
+        if (order.size() != out.nodes.size()) {
+            // Name the nodes that could not be ordered: they are the cycle (plus whatever hangs off it), which is what
+            // a reader needs to act on -- an index into `graph.node` is not.
+            std::string at;
+            size_t stuck = 0;
+            for (size_t i = 0; i < out.nodes.size(); ++i) {
+                if (indeg[i] == 0) continue;
+                ++stuck;
+                if (stuck <= 3)
+                    at += (at.empty() ? "" : ", ") + ("`" + out.nodes[i].op + "`" +
+                          (out.nodes[i].name.empty() ? "" : " (" + out.nodes[i].name + ")"));
+            }
+            if (stuck > 3) at += ", and " + std::to_string(stuck - 3) + " more";
+            throw std::runtime_error(path + ": the graph is not a DAG -- " + std::to_string(stuck) +
+                                     " node(s) survive the dependency sort (" + at +
+                                     "), so they are in a cycle or depend on one, and the executor cannot order them");
+        }
+        if (!std::is_sorted(order.begin(), order.end())) {
+            std::vector<OnnxNodeInfo> sorted;
+            sorted.reserve(order.size());
+            for (const size_t i : order) sorted.push_back(std::move(out.nodes[i]));
+            out.nodes = std::move(sorted);
+        }
     }
     // NOT unmapped: init_tensors[].raw points into this mapping, and the executor copies what it needs while it is alive.
     // shortcut: the mapping is released when the process exits; a long-lived caller that parses many graphs should own the

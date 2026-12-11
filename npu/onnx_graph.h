@@ -73,7 +73,11 @@ struct OnnxGraphInfo {
     std::vector<std::vector<int64_t>> input_dims;
     std::vector<std::string> outputs;   // graph outputs
     std::vector<std::vector<int64_t>> output_dims;   // parallel to `outputs`; a decoder's vocabulary is the last of these
-    std::vector<OnnxNodeInfo> nodes;    // graph order, which ONNX guarantees is topological
+    // engine#3865: the FILE's order, unless the reader was asked to sort (`parse_onnx_graph(..., sort_nodes)`), in which
+    // case it is topological. ONNX does NOT guarantee `graph.node` is sorted -- a sorted file is a property of the
+    // exporter, and `amd/sesr` is a real graph that is not. A consumer that resolves inputs as it walks this vector
+    // assumes topological order, so it must either ask for `sort_nodes` or handle the file order it is given.
+    std::vector<OnnxNodeInfo> nodes;
     std::vector<std::string> initializers;   // weight/bias names
     std::vector<std::string> external;       // initializers whose data is in a side file (location set)
 };
@@ -83,6 +87,10 @@ struct OnnxGraphInfo {
 // consumer of this function sees -- npu-pack, `1bit onnx-info`, the OGA importer -- and the RAI genre carries them
 // (a 1.9 pack's model.onnx is 4 nodes, one of them a Constant). So it is opt-in: the audio executor asks for it,
 // and a consumer that predates it keeps exactly the graph the file wrote.
-OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants = false);
+// `sort_nodes` is OPT-IN and off by default, the same way `fold_constants` is: ONNX does not promise `graph.node`
+// to be topologically sorted, so a reader has to be able to order one (engine#3865), but the audio executor's step
+// cache depends on the file's own order today -- turning the sort on for it changed which tensor it replayed at
+// step 2 and broke a route that worked, measured, not guessed. A new consumer asks for the sort; nobody is moved.
+OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants = false, bool sort_nodes = false);
 
 }  // namespace onebit::npu::pack_import

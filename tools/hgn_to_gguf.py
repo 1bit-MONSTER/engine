@@ -2695,6 +2695,35 @@ def self_test():
             ok, note = False, f" [{type(e).__name__}: {e}]"
         print(f"  {'ok  ' if ok else 'FAIL'}  {why}{note}")
         bad += not ok
+    # BACKLOG 12-11 (bug): the arm for the guard in `main`. An unknown option must be REFUSED by name; the
+    # bug was that it was dropped, so `--drafter-from=…` on a tree without that option converted anyway and
+    # exited 0 on a file that could never load. Two shapes: an option this tree does not have, and a word
+    # that is not an option at all.
+    class _Sink:
+        def __init__(self):
+            self.text = ""
+
+        def write(self, s):
+            self.text += s
+
+        def flush(self):
+            pass
+
+    _unknown_ok = True
+    _old_stderr = sys.stderr
+    try:
+        for _argv, _want in ((["hgn_to_gguf.py", "x.hgn", "--drafter-from=y.hgn", "--convert=out.gguf"], "--drafter-from"),
+                             (["hgn_to_gguf.py", "x.hgn", "--nonsense"], "--nonsense")):
+            _sink = _Sink()
+            sys.stderr = _sink
+            rc = main(_argv)
+            if rc != 2 or _want not in _sink.text:
+                _unknown_ok = False
+                print(f"  unknown option {_want} was not refused: rc {rc}, stderr {_sink.text.strip()[:80]!r}")
+    finally:
+        sys.stderr = _old_stderr
+    print(f"  {'ok  ' if _unknown_ok else 'FAIL'}  an unknown option is refused by name, not silently dropped")
+    bad += not _unknown_ok
     for path in tmp:
         try:
             os.unlink(path)
@@ -3406,6 +3435,24 @@ def head_order_check(source, gguf_urls, layer=None, use_range=True):
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags = [a for a in argv[1:] if a.startswith("--")]
+    # BACKLOG 12-11 (bug): an unknown flag used to be DROPPED. `--drafter-from=...` on a tree without that
+    # option produced a 32-tensor/924 MB GGUF instead of 34/2.0 GB, printed "wrote 32 tensors", exited 0 --
+    # and the file could never load. A converter that ignores a flag has answered a different question than
+    # the one it was asked, and nothing downstream can tell the difference. Refuse by name instead.
+    KNOWN_FLAGS = {
+        "--self-test", "--range", "--decode-check", "--convert", "--ref", "--ple", "--jobs", "--name",
+        "--ht-golden", "--head-order-check", "--layer", "--i4r-check", "--expert", "--first", "--verify",
+        "--audit", "--plan", "--for-llamacpp", "--shape-check", "--allow-partial", "--resume",
+    }
+    for flag in flags:
+        key = flag.partition("=")[0]
+        if key not in KNOWN_FLAGS:
+            print(f"hgn_to_gguf: unknown option {key}"
+                  + (" (this tree's hgn_to_gguf has no such option)" if "=" in flag else ""), file=sys.stderr)
+            print("usage: hgn_to_gguf.py FILE|URL (--convert=OUT.gguf | --verify | --audit | --plan | --decode-check) "
+                  "[--range] [--allow-partial] [--name=PATTERN] [--jobs=N] [--resume] "
+                  "[--head-order-check=GGUF_URL[,URL...] [--layer=N|all]]", file=sys.stderr)
+            return 2
     if "--self-test" in flags:
         return self_test()
     if not args:

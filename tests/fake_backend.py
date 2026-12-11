@@ -256,12 +256,15 @@ class H(BaseHTTPRequestHandler):
                        "predicted_per_second": 20.0 if not dslow else 2.0}
             # the slot the request was pinned to and whether it may reuse the slot's prompt
             # (what the hybrid handoff sets; tests/hybrid_route.sh reads them back)
-            self._json(200, {"id": "x", "model": "fake-backend-id", "choices": [dict(index=0, finish_reason="stop", **msg)],
-                             "timings": timings, "fake_id_slot": req.get("id_slot", -1),
-                             "fake_cache_prompt": req.get("cache_prompt", None),
-                             # the sampling fields serve forwards (tests/greedy_shortcut.sh)
-                             "fake_top_k": req.get("top_k", None),
-                             "fake_temperature": req.get("temperature", None)})
+            body = {"id": "x", "model": "fake-backend-id", "choices": [dict(index=0, finish_reason="stop", **msg)],
+                    "timings": timings, "fake_id_slot": req.get("id_slot", -1),
+                    "fake_cache_prompt": req.get("cache_prompt", None),
+                    "fake_top_k": req.get("top_k", None), "fake_temperature": req.get("temperature", None)}
+            # FAKE_NO_RATES=1: a backend that reports no timings and no usage, i.e. neither rate the drift guard compares
+            # (engine#4185 review, point 2: "asked for the guard, got no rate" must not record as a clean row)
+            if os.environ.get("FAKE_NO_RATES"):
+                body.pop("timings", None)
+            self._json(200, body)
             # "fake_exit": N: the backend exits with status N shortly after this reply, on its own
             # (a crashed backend; serve must notice and not wait its SIGTERM grace for a dead pid)
             if "fake_exit" in req:

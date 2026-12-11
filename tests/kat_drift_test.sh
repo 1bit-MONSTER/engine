@@ -67,4 +67,16 @@ check "and it fails the row by the rate that fell" '[[ "$out" == *"FAIL the box 
 check "exit status follows it too" '[ "$rc" -ne 0 ]'
 pkill -f "fake_backend.py --port $port" 2>/dev/null
 
+# 4. a backend that reports no rate at all: "asked for the guard, got no rate" must FAIL the row, not record it as clean
+# (engine#4185 review, point 2).
+port=$(start "FAKE_NO_RATES=1")
+sleep 1
+out=$(python3 "$here/../tools/kat.py" run --url "http://127.0.0.1:$port" --repeat 1 --no-cache-check --no-logprobs \
+      --drift-guard 2>&1)
+rc=$?
+echo "$out" | grep -E "^FAIL the drift guard" | head -1
+check "a guard with no rate to compare fails the row" '[[ "$out" == *"FAIL the drift guard was asked for but capital reported no rate at either end"* ]]'
+check "and does not record a clean row" '[ "$rc" -ne 0 ]'
+pkill -f "fake_backend.py --port $port" 2>/dev/null
+
 [ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

@@ -134,8 +134,13 @@ check "the JSON names the binary that was measured" \
 # engine#4109: every round also records what else held a compute queue, so a row carries the state of the
 # box it was taken on. The fake backend needs no GPU, so the honest expectation here is a witness that exists
 # and is well formed — not that the box was quiet.
+# The witness now also records what it cost to sample (`samples`, `sample_ms`, `max_sample_ms`, `samples_error`)
+# and the holders it saw DURING the round (`during`). This arm asked for exactly ["after","before","round"] until
+# 12-11, so it failed the moment those fields landed -- an exact-set assertion on a dict that grows is a red CI
+# job, not a check. It now requires the three it exists for to be present and asserts the sampling fields too:
+# `samples >= 2` is "the first and last instant were sampled", which is the cover this witness claims.
 check "each round carries a box witness" \
-    '[ "$(python3 -c "import json; r=json.load(open(\"$scratch/out.json\"))[\"results\"][\"b\"][\"witness\"]; print(len(r), sorted(r[0]) == [\"after\", \"before\", \"round\"], sorted(r[0][\"before\"]) == [\"foreign\", \"render_only\", \"sclk_mhz\", \"temp_c\"])")" = "2 True True" ]'
+    '[ "$(python3 -c "import json; w=json.load(open(\"$scratch/out.json\"))[\"results\"][\"b\"][\"witness\"]; k=w[0]; print(len(w), {\"after\",\"before\",\"round\",\"during\",\"samples\",\"sample_ms\",\"max_sample_ms\"} <= set(k), sorted(k[\"before\"]) == [\"foreign\",\"render_only\",\"sclk_mhz\",\"temp_c\"], k[\"samples\"] >= 2)")" = "2 True True True" ]'
 check "the JSON says whether the box was shared" \
     '[ "$(python3 -c "import json; print(\",\".join(json.load(open(\"$scratch/out.json\"))[\"box_shared\"]))")" = "a,b" ]'
 # A witness that died must not cost the run its JSON: `box_shared` is built from every round's witness, and

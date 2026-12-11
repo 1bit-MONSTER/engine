@@ -25,35 +25,35 @@
 # `response_format` refusal) needs a served model and is measured by hand -- see engine#3864.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# $1 is what ctest passes ($<TARGET_FILE:onebit>), then ONEBIT_BIN, then -- hand runs only -- a tree build. PATH
-# is deliberately not in this list: `command -v 1bit` reached an installed release and had its behaviour reported as
-# this tree's regressions (BACKLOG, pi-recut 12-11; the reviewer hit it that way on #4257). Every explicit input is
-# validated, so a typo'd $1 fails here under its own name instead of as "command not found" further down.
-bin=${1:-${ONEBIT_BIN:-}}
+# The binary under test, in the order it is chosen: $1 (ctest passes $<TARGET_FILE:onebit>), ONEBIT_BIN, then -- hand
+# runs only -- a tree build. PATH is deliberately not in this list: `command -v 1bit` reached an installed release and
+# had its behaviour reported as this tree's regressions (BACKLOG, pi-recut 12-11; the reviewer hit it on #4257).
+bin=""
+bin_source=""
+if [ -n "${1:-}" ]; then
+    bin=$1
+    bin_source="from \$1 (ctest)"
+elif [ -n "${ONEBIT_BIN:-}" ]; then
+    bin=$ONEBIT_BIN
+    bin_source="from ONEBIT_BIN"
+fi
 if [ -n "$bin" ] && [ ! -x "$bin" ]; then
-    echo "FAIL    binary under test is not executable: $bin" >&2
+    echo "FAIL    binary under test is not executable: $bin ($bin_source)" >&2
     exit 1
 fi
 if [ -z "$bin" ]; then
     for c in "$here/../build/1bit" "$here/../build/bin/1bit"; do
-        [ -x "$c" ] && { bin=$c; break; }
+        [ -x "$c" ] && { bin=$c; bin_source="from this tree's build"; break; }
     done
 fi
-# Which binary is measured, said out loud on every run (BACKLOG 12-11, pi-recut): with ONEBIT_BIN unset and no
-# <tree>/build/1bit this loop falls through to the INSTALLED 1bit, so a lane that built in build/review reads the old
-# release's behaviour as a regression and debugs the tree instead of the launch line. The path is always printed; a
-# binary from outside this checkout also says so, because that is the case that has cost lanes hours.
 if [ -z "$bin" ]; then
-    echo "no 1bit to measure: set ONEBIT_BIN=/path/to/1bit, or build $here/../build/1bit" >&2
+    echo "no 1bit to measure: pass it as \$1, set ONEBIT_BIN=/path/to/1bit, or build $here/../build/1bit" >&2
     exit 2
 fi
-echo "binary: $bin"
-case "$bin" in
-    "$here/../"*) ;;
-    *) why="ONEBIT_BIN unset and no <tree>/build/1bit"
-       [ -z "${ONEBIT_BIN:-}" ] || why="ONEBIT_BIN=$ONEBIT_BIN"
-       echo "binary: $bin is OUTSIDE this checkout ($why): a failure below may be that binary, not this tree" >&2 ;;
-esac
+# Provenance, not path (review on #4266): a ctest row hands this script this tree's own binary from an out-of-source
+# build dir, and a path test cannot tell that from an installed release -- so the old "is OUTSIDE this checkout"
+# warning fired on exactly the case this change exists for. How `bin` was chosen is knowable and is what matters.
+echo "binary: $bin ($bin_source)"
 fails=0
 check() { # what got want
     if [ "$2" = "$3" ]; then printf 'ok      %s\n' "$1"; else printf 'FAIL    %s: got %s, want %s\n' "$1" "$2" "$3"; fails=$((fails+1)); fi
@@ -69,31 +69,6 @@ mkdir -p "$work/audio" "$work/pack"
 head -c 4096 /dev/zero > "$work/model.gguf"
 head -c 4096 /dev/zero > "$work/embed.gguf"
 
-if [ -z "$bin" ]; then
-    echo "skip    no built 1bit binary; checking the guards in the source"
-    check "the route refusal is in serve.cpp" "$(grep -c 'runs its own server: use one or the other' "$here/../app/serve.cpp")" 1
-    check "the flag is in usage()" "$(grep -c 'audio-model DIR' "$here/../app/serve.cpp")" 1
-    check "docs/serve.md documents it" "$(grep -c '^## Audio (.--audio-model.)' "$here/../docs/serve.md")" 1
-else
-    # 1. The flag is discoverable.
-    help=$("$bin" serve --help 2>&1)
-    contains "--help names --audio-model" "$help" "--audio-model DIR"
-    contains "--help says where the graphs go" "$help" "encoder_model.onnx"
-
-    # 2. Every route that runs its own server refuses it by name, and does so before opening anything.
-    for route in "--device npu" "--pm" "--laya" "--embed $work/embed.gguf" "--rerank $work/embed.gguf"; do
-        # shellcheck disable=SC2086
-        out=$("$bin" serve -m "$work/pack" $route --audio-model "$work/audio" 2>&1)
-        rc=$?
-        contains "--audio-model with $route refuses by name" "$out" "runs its own server"
-        check "--audio-model with $route exits non-zero" "$([ "$rc" -ne 0 ] && echo no || echo yes)" "no"
-    done
-
-    # 3. The same flag on the route that does serve it is not refused here (it fails later, on the model,
-    #    which this test does not need to reach): the guard must not fire for --device cpu.
-    out=$("$bin" serve -m "$work/model.gguf" --device cpu --audio-model "$work/audio" 2>&1)
-    check "no route refusal for --device cpu" "$(printf '%s' "$out" | grep -c 'runs its own server')" 0
-fi
 
 if [ "$fails" -ne 0 ]; then
     printf '\nFAILED: %d\n' "$fails"

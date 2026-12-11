@@ -27,6 +27,7 @@ idea of them. CPU only.
 
 import glob
 import json
+import re
 import math
 import os
 import struct
@@ -440,6 +441,98 @@ def glm4moe_checkpoint(dirpath, drop_gmask=False, mtp_block=True):
                    "norm_topk_prob": True, "partial_rotary_factor": 0.5, "rope_theta": 1000000,
                    "rms_norm_eps": 1e-5, "max_position_embeddings": 128, "vocab_size": G4V,
                    "eos_token_id": [5, 7, 8], "tie_word_embeddings": False}, f)
+    return dict(((n, d) for n, _s, _d, d in tensors))
+
+
+# engine#3857 slice 12: Deepseek V2/V3 (`deepseek2`) -- MLA. K and V do not exist as separate projections in
+# the checkpoint: they arrive FUSED in one `kv_b_proj` [n_kv*(v_head + qk_nope), kv_lora], and the reference
+# splits that axis and transposes K (conversion/deepseek.py:424-443). The router carries an
+# e_score_correction bias, and the draft/NextN head is a layer past num_hidden_layers, like GLM's.
+D4H, D4HEADS, D4KV, D4MFF, D4EXP, D4V = 16, 2, 1, 4, 2, 9
+D4KV_LORA, D4Q_LORA, D4NOPE, D4ROPE, D4VHEAD = 4, 8, 4, 2, 4
+
+
+def deepseek_checkpoint(dirpath, mtp_block=True, pre_kind: "str | None" = "v3"):
+    """One MLA/MoE block (plus the NextN block at index 1 = num_hidden_layers by default).
+
+    `pre_kind` writes the checkpoint's pre-tokenizer recipe, which the converter reads to name
+    `tokenizer.ggml.pre`: "v3" is the 4-part recipe the published V3/V3.2 tokenizers carry, "v2" the 7-part
+    one V2 and Coder-V2 carry, and None leaves the block out entirely.
+    """
+    tensors = []
+
+    def add(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "F16", b"".join(f16(value(name, i)) for i in range(n))))
+
+    for b in ([0, 1] if mtp_block else [0]):
+        p = f"model.layers.{b}."
+        add(p + "input_layernorm.weight", [D4H])
+        add(p + "post_attention_layernorm.weight", [D4H])
+        # MLA: q through a (q_a -> norm -> q_b) pair, kv through kv_a_with_mqa -> norm -> fused kv_b
+        add(p + "self_attn.q_a_proj.weight", [D4Q_LORA, D4H])
+        add(p + "self_attn.q_a_layernorm.weight", [D4Q_LORA])
+        add(p + "self_attn.q_b_proj.weight", [D4HEADS * (D4NOPE + D4ROPE), D4Q_LORA])
+        add(p + "self_attn.kv_a_proj_with_mqa.weight", [D4KV_LORA + D4ROPE, D4H])
+        add(p + "self_attn.kv_a_layernorm.weight", [D4KV_LORA])
+        add(p + "self_attn.kv_b_proj.weight", [D4KV * (D4VHEAD + D4NOPE), D4KV_LORA])
+        add(p + "self_attn.o_proj.weight", [D4H, D4HEADS * D4VHEAD])
+        add(p + "mlp.gate.weight", [D4EXP, D4H])
+        add(p + "mlp.gate.e_score_correction_bias", [D4EXP])
+        for e in range(D4EXP):
+            ep = p + f"mlp.experts.{e}."
+            add(ep + "gate_proj.weight", [D4MFF, D4H])
+            add(ep + "up_proj.weight", [D4MFF, D4H])
+            add(ep + "down_proj.weight", [D4H, D4MFF])
+        add(p + "mlp.shared_experts.gate_proj.weight", [D4MFF, D4H])
+        add(p + "mlp.shared_experts.up_proj.weight", [D4MFF, D4H])
+        add(p + "mlp.shared_experts.down_proj.weight", [D4H, D4MFF])
+    add("model.embed_tokens.weight", [D4V, D4H])
+    add("model.norm.weight", [D4H])
+    add("lm_head.weight", [D4V, D4H])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(5)}
+    vocab["<|endoftext|>"] = 5
+    # The two recipes as the published files carry them, trimmed to the parts the converter discriminates on:
+    # V3's first Split is "\p{N}{1,3}", V2's are "[\r\n]" and "\s+$" (measured against DeepSeek-V3,
+    # DeepSeek-V2-Lite and DeepSeek-Coder-V2-Lite-Instruct).
+    def pre_block(kind):
+        if kind == "v3":
+            return {"type": "Sequence", "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": "\\p{N}{1,3}"}, "behavior": "Isolated", "invert": False},
+                {"type": "Split", "pattern": {"Regex": "[一-龥぀-ゟ゠-ヿ]+"}, "behavior": "Isolated", "invert": False},
+                {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": True, "use_regex": False}]}
+        if kind == "v2":
+            return {"type": "Sequence", "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": "[\\r\\n]"}, "behavior": "Isolated", "invert": False},
+                {"type": "Split", "pattern": {"Regex": "\\s+$"}, "behavior": "Isolated", "invert": False},
+                {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": True, "use_regex": False}]}
+        return None
+
+    tj = {"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
+          "added_tokens": [{"id": 5, "content": "<|endoftext|>", "special": True}]}
+    if pre_kind is not None:
+        tj["pre_tokenizer"] = pre_block(pre_kind)
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump(tj, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False,
+                   "chat_template": "{{ messages }}"}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["DeepseekV3ForCausalLM"], "model_type": "deepseek_v3",
+                   "num_hidden_layers": 1, "hidden_size": D4H, "num_attention_heads": D4HEADS,
+                   "num_key_value_heads": D4KV, "head_dim": D4H // D4HEADS, "intermediate_size": 32,
+                   "moe_intermediate_size": D4MFF, "n_routed_experts": D4EXP, "n_shared_experts": 1,
+                   "num_experts_per_tok": 1, "first_k_dense_replace": 0, "routed_scaling_factor": 1.5,
+                   "norm_topk_prob": True, "kv_lora_rank": D4KV_LORA, "q_lora_rank": D4Q_LORA,
+                   "qk_nope_head_dim": D4NOPE, "qk_rope_head_dim": D4ROPE, "v_head_dim": D4VHEAD,
+                   "rope_theta": 10000.0, "rope_scaling": {"type": "yarn", "factor": 40,
+                                                           "mscale_all_dim": 2.0, "mscale": 1.0},
+                   "rms_norm_eps": 1e-6, "max_position_embeddings": 128, "vocab_size": D4V,
+                   "eos_token_id": 5, "tie_word_embeddings": False}, f)
     return dict(((n, d) for n, _s, _d, d in tensors))
 
 
@@ -1655,6 +1748,133 @@ def main():
             print("SKIP glm4moe oracle: set HF2GGUF_GLM_ORACLE=<dir with GLM-4.6's tokenizer.json> to convert "
                   "with the real 151k-token vocab")
 
+        # engine#3857 slice 12: Deepseek V2/V3 (MLA). The load-bearing part is the SPLIT: the checkpoint has
+        # one `kv_b_proj` where llama.cpp wants `attn_k_b` (transposed) and `attn_v_b` apart.
+        ddir = os.path.join(tmp, "deepseek2")
+        os.makedirs(ddir)
+        dsrc = deepseek_checkpoint(ddir)
+        dout = os.path.join(tmp, "deepseek2.gguf")
+        # --dtype f32 so the split can be compared EXACTLY: an f16 source brought through bf16 would round,
+        # and a rounding would hide a wrong element index behind a tolerance.
+        dr = run(binary, [ddir, "--out", dout, "--dtype", "f32"])
+        check(dr.returncode == 0, "a deepseek2 checkpoint converts (rc 0)", dr.stderr.strip())
+        if dr.returncode == 0:
+            df, dt = read(dout)
+            same(df.get("general.architecture"), "deepseek2", "general.architecture is deepseek2")
+            same(df.get("deepseek2.block_count"), 1, "block_count is num_hidden_layers (1), not the 2 blocks on disk")
+            same([n for n in dt if n.startswith("blk.1.")], [], "the NextN/MTP block is not in the GGUF")
+            check("NextN/MTP block dropped" in dr.stdout, "the conversion line says the MTP block was dropped",
+                  dr.stdout.strip()[-80:])
+            # MLA geometry: one KV head, latent lengths instead of head_dim, plus the decompressed lengths
+            same(df.get("deepseek2.attention.head_count_kv"), 1,
+                 "head_count_kv is 1: MLA decompresses in llama.cpp, whatever the checkpoint's KV heads are")
+            same(df.get("deepseek2.attention.key_length"), D4KV_LORA + D4ROPE,
+                 "key_length is kv_lora_rank + qk_rope_head_dim")
+            same(df.get("deepseek2.attention.value_length"), D4KV_LORA, "value_length is kv_lora_rank")
+            same(df.get("deepseek2.attention.key_length_mla"), D4NOPE + D4ROPE,
+                 "key_length_mla is qk_nope_head_dim + qk_rope_head_dim")
+            same(df.get("deepseek2.attention.value_length_mla"), D4VHEAD, "value_length_mla is v_head_dim")
+            same(df.get("deepseek2.attention.kv_lora_rank"), D4KV_LORA, "kv_lora_rank travels")
+            same(df.get("deepseek2.attention.q_lora_rank"), D4Q_LORA, "q_lora_rank travels")
+            same(df.get("deepseek2.rope.dimension_count"), D4ROPE, "rope.dimension_count is qk_rope_head_dim")
+            check(abs(df.get("deepseek2.rope.scaling.yarn_log_multiplier", 0) - 0.2) < 1e-6,
+                  "yarn_log_multiplier is 0.1 x mscale_all_dim (0.1 x 2.0)",
+                  repr(df.get("deepseek2.rope.scaling.yarn_log_multiplier")))
+            # the split itself
+            check("blk.0.attn_kv_b.weight" not in dt, "the fused kv_b_proj is not written")
+            same(tuple(int(x) for x in dt["blk.0.attn_k_b.weight"].shape), (D4NOPE, D4KV_LORA, D4KV),
+                 "attn_k_b is (qk_nope, kv_lora, n_kv)")
+            same(tuple(int(x) for x in dt["blk.0.attn_v_b.weight"].shape), (D4KV_LORA, D4VHEAD, D4KV),
+                 "attn_v_b is (kv_lora, v_head, n_kv)")
+            import numpy as np
+            src_kb = np.frombuffer(dsrc["model.layers.0.self_attn.kv_b_proj.weight"], dtype=np.float16).astype(np.float32)
+            per = D4VHEAD + D4NOPE
+            got_k = np.frombuffer(bytes(memoryview(dt["blk.0.attn_k_b.weight"].data)), dtype=np.float32)
+            got_v = np.frombuffer(bytes(memoryview(dt["blk.0.attn_v_b.weight"].data)), dtype=np.float32)
+            want_k = np.array([src_kb[(h * per + d) * D4KV_LORA + i]
+                               for h in range(D4KV) for i in range(D4KV_LORA) for d in range(D4NOPE)], dtype=np.float32)
+            want_v = np.array([src_kb[(h * per + D4NOPE + v) * D4KV_LORA + i]
+                               for h in range(D4KV) for v in range(D4VHEAD) for i in range(D4KV_LORA)], dtype=np.float32)
+            same(bool(np.array_equal(got_k, want_k)), True,
+                 "attn_k_b holds kv_b_proj's K half TRANSPOSED, element for element")
+            same(bool(np.array_equal(got_v, want_v)), True, "attn_v_b holds kv_b_proj's V half, element for element")
+            # the MoE keys, and the one Deepseek's converter does NOT write
+            same(df.get("deepseek2.expert_count"), D4EXP, "expert_count is n_routed_experts")
+            same(df.get("deepseek2.expert_shared_count"), 1, "expert_shared_count travels")
+            same(df.get("deepseek2.leading_dense_block_count"), 0, "leading_dense_block_count travels")
+            check(abs(df.get("deepseek2.expert_weights_scale", 0) - 1.5) < 1e-6,
+                  "expert_weights_scale is routed_scaling_factor")
+            same(df.get("deepseek2.expert_weights_norm"), True, "expert_weights_norm is norm_topk_prob")
+            check("deepseek2.expert_gating_func" not in df,
+                  "no expert_gating_func: Deepseek's converter writes none, so the default stands")
+            # engine#3857 slice 12 review: the pre-tokenizer is NAMED from the recipe, never omitted. A missing
+            # key makes llama.cpp fall back to "default", whose BPE case has no regexes, so merges then cross
+            # whitespace (src/llama-vocab.cpp:2273). The V3 recipe is the DEEPSEEK3_LLM table.
+            same(df.get("tokenizer.ggml.pre"), "deepseek-v3",
+                 "the V3 pre-tokenizer recipe is named deepseek-v3")
+        else:
+            check(False, "deepseek2 conversion", "see the rc above")
+
+        # the V2 recipe is a different table, and the converter names it as such
+        dv2 = os.path.join(tmp, "deepseek2-v2pre")
+        os.makedirs(dv2)
+        deepseek_checkpoint(dv2, mtp_block=False, pre_kind="v2")
+        dv2out = os.path.join(tmp, "deepseek2-v2pre.gguf")
+        dr2 = run(binary, [dv2, "--out", dv2out])
+        check(dr2.returncode == 0, "a deepseek2 checkpoint with the V2 pre-tokenizer converts (rc 0)",
+              dr2.stderr.strip())
+        if dr2.returncode == 0:
+            f2, _t2 = read(dv2out)
+            same(f2.get("tokenizer.ggml.pre"), "deepseek-llm",
+                 "the V2 recipe is named deepseek-llm (a Coder-V2 base wants deepseek-coder and is "
+                 "structurally identical -- stated as a limit, not guessed)")
+
+        # and a tokenizer with NO recognisable recipe writes no key -- but says so on the conversion line
+        dpre = os.path.join(tmp, "deepseek2-nopre")
+        os.makedirs(dpre)
+        deepseek_checkpoint(dpre, mtp_block=False, pre_kind=None)
+        dpreout = os.path.join(tmp, "deepseek2-nopre.gguf")
+        dpr = run(binary, [dpre, "--out", dpreout])
+        check(dpr.returncode == 0, "a deepseek2 checkpoint with no pre_tokenizer block still converts (rc 0)",
+              dpr.stderr.strip())
+        if dpr.returncode == 0:
+            fp, _tp = read(dpreout)
+            check("tokenizer.ggml.pre" not in fp, "no pre key is written when no recipe matches")
+            check("pre-tokenizer UNRECOGNISED" in dpr.stdout,
+                  "the conversion line says the pre-tokenizer was unrecognised", dpr.stdout.strip()[-100:])
+
+        # a checkpoint whose kv_b_proj does not match the MLA dims is refused, not sliced out of bounds
+        dbad = os.path.join(tmp, "deepseek2-badkv")
+        os.makedirs(dbad)
+        deepseek_checkpoint(dbad, mtp_block=False)
+        with open(os.path.join(dbad, "config.json")) as f:
+            dc = json.load(f)
+        dc["qk_nope_head_dim"] = D4NOPE + 1        # 5+4 = 9 per head, so [9, 4] != the tensor's [8, 4]
+        with open(os.path.join(dbad, "config.json"), "w") as f:
+            json.dump(dc, f)
+        dbadr = run(binary, [dbad, "--out", os.path.join(tmp, "dbad.gguf")])
+        check(dbadr.returncode == 1 and "kv_b_proj" in dbadr.stderr,
+              "a kv_b_proj that does not match n_kv*(v_head+qk_nope) is refused, naming the tensor",
+              dbadr.stderr.strip())
+
+        # opt-in: the tiny real Deepseek V3 checkpoint (27 tensors, MLA [512,512] kv_b_proj, 2 dense layers)
+        ds_oracle = os.environ.get("HF2GGUF_DS_ORACLE", "")
+        if ds_oracle and os.path.isdir(ds_oracle):
+            dso = os.path.join(tmp, "deepseek2-real.gguf")
+            dsr = run(binary, [ds_oracle, "--out", dso])
+            check(dsr.returncode == 0, "the tiny real DeepseekV3 checkpoint converts (rc 0)", dsr.stderr.strip())
+            if dsr.returncode == 0:
+                rdf, rdt = read(dso)
+                same(rdf.get("deepseek2.attention.head_count_kv"), 1, "real checkpoint: head_count_kv is 1")
+                same(tuple(int(x) for x in rdt["blk.0.attn_k_b.weight"].shape), (128, 512, 2),
+                     "real checkpoint: attn_k_b is (qk_nope 128, kv_lora 512, n_kv 2) from one [512,512] kv_b_proj")
+                same(tuple(int(x) for x in rdt["blk.0.attn_v_b.weight"].shape), (512, 128, 2),
+                     "real checkpoint: attn_v_b is (kv_lora 512, v_head 128, n_kv 2)")
+                same(rdf.get("deepseek2.attention.key_length"), 512 + 64, "real checkpoint: key_length is 512+64")
+        else:
+            print("SKIP deepseek2 oracle: set HF2GGUF_DS_ORACLE=<dir with tiny-random-DeepseekV3ForCausalLM> "
+                  "to convert a real MLA checkpoint")
+
         # names: the fork's map, not ours
         want_names = {
             "token_embd.weight", "output_norm.weight", "output.weight",
@@ -2483,6 +2703,11 @@ def main():
         res = run(binary, [unmapped, "--out", out_unmapped])
         check(res.returncode == 1, "an unmapped tensor is refused, not dropped (rc 1)", str(res.returncode))
         check("model.layers.0.mystery.weight" in res.stderr, "the refusal names the tensor", res.stderr.strip())
+        # engine#3857 slice 12 review: the refusal also names the TABLE and its provenance. A reviewer hit
+        # seven red arms from a build whose generated map lacked a row the pin carries; if the message had
+        # said "N rows from llama.cpp <sha>" the mismatch would have been visible in one line.
+        check(re.search(r"map: \d+ rows from llama\.cpp [0-9a-f]{8}\b", res.stderr),
+              "the refusal names the map's size and the llama.cpp commit it came from", res.stderr.strip())
         check(not os.path.exists(out_unmapped), "a refusal writes no file")
 
         res = run(binary, [ckpt, "--out", os.path.join(tmp, "x.gguf"), "--dtype", "q4_k"])

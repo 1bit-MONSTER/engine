@@ -51,7 +51,8 @@ the report, not in an error. A repo it cannot judge exits 2, not 0: "could not l
     tools/hf_release_check.py --self-test
 
 Exit: 0 every repo passes, 1 a repo fails the gate (named, with the box), 2 cannot tell (no token, no network,
-a listing that did not load).
+a listing that did not load), 3 cannot tell about the drafts (`--card-dir` is one draft's directory, or resolved no
+draft at all, so every box would have been judged against the live cards).
 """
 from __future__ import annotations
 
@@ -634,8 +635,23 @@ def draft_card(card_dir, repo):
     return None, ""
 
 
+# short enough to survive a long path on line 1: the path is unbounded, the indented lines are not
+_DRAFT_HINT = "      pass the drafts root (<root>/<name>/README.md), not one draft's directory"
+
+
+def draft_leaf(card_dir):
+    """the message for a CARD_DIR that is itself one draft (it holds a README.md), or "".
+
+    Caught before HF is asked anything: it costs no request and cannot be confused with a repo's own verdict.
+    """
+    if not card_dir or not os.path.isfile(os.path.join(card_dir, "README.md")):
+        return ""
+    return ("--card-dir %s\n      is one draft's directory (it holds a README.md) -- cannot tell, not a pass\n%s"
+            % (card_dir, _DRAFT_HINT))
+
+
 def unmatched_card_dir(card_dir, results):
-    """the warning for a CARD_DIR that resolved no draft at all, or "".
+    """the message for a CARD_DIR that resolved no draft for ANY repo, or "".
 
     An unmatched repo falling back to its live card is deliberate: a sweep names many repos and the flag must not fail
     one it has nothing for. But when NO repo resolves, the flag pointed somewhere useless -- typically at one draft's
@@ -645,9 +661,20 @@ def unmatched_card_dir(card_dir, results):
     """
     if not card_dir or not results or any(r.get("card") for r in results):
         return ""
-    return ("--card-dir %s matched no draft for any of the %d repo(s), so every card was read from HF; point it at the "
-            "root of the drafts (<root>/<name>/README.md or <root>/<org>/<name>/README.md), not one draft's directory"
-            % (card_dir, len(results)))
+    return ("--card-dir %s\n      matched no draft for any repo (%d) -- every card was read from HF, so cannot tell\n%s"
+            % (card_dir, len(results), _DRAFT_HINT))
+
+
+def missing_drafts(card_dir, results):
+    """the repos that fell back to their live card while other repos in the same sweep found a draft.
+
+    A warning, never a failure: falling back is deliberate for a repo the caller has no draft for. But if the same flag
+    found drafts for other repos the caller plainly expected drafts, and a repo silently read live is a blind spot in
+    the before/after pair this flag exists to produce.
+    """
+    if not card_dir or not any(r.get("card") for r in results):
+        return []
+    return [r["repo"] for r in results if not r.get("card")]
 
 
 def draft_files(path):
@@ -1423,6 +1450,20 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                 leaf, [check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=leaf)]),
                "--card-dir: a directory holding no draft for any repo is reported, not silently judged from HF")
             ok(unmatched_card_dir(flat, []) == "", "--card-dir: no repos, no warning")
+            ok(draft_leaf(flat) == "" and "is one draft's directory" in draft_leaf(leaf),
+               "--card-dir: a directory that is itself one draft is refused before HF is asked")
+            ok(missing_drafts(flat, [check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER", card_dir=flat),
+                                          check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER",
+                                                card_dir=flat)]) == ["1bit-MONSTER/Qwen3.8-27B-MISLIC"],
+               "--card-dir: a repo read live beside a repo read from its draft is named, not silently accepted")
+            ok(missing_drafts(flat, [check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=flat)])
+               == [], "--card-dir: no blind-spot warning when no repo found a draft (that is the exit-3 case)")
+            # the path on line 1 is as long as the caller's directory; every line after it must fit a terminal
+            long = unmatched_card_dir(leaf, [{"repo": "1bit-MONSTER/A", "card": None}])
+            tail = long.splitlines()[1:]
+            ok(tail and max(len(x) for x in tail) <= 100,
+               "--card-dir: the refusal's explanation stays inside a terminal line (%d chars)"
+               % (max(len(x) for x in tail) if tail else 0))
         finally:
             shutil.rmtree(flat, ignore_errors=True)
     finally:
@@ -1482,6 +1523,10 @@ def main():
         print("hf_release_check: no HF_TOKEN/HUGGING_FACE_HUB_TOKEN and no `hf auth login` token; reads would be "
               "anonymous and rate-limited, so this is cannot-tell rather than a pass", file=sys.stderr)
         return 2
+    leaf = draft_leaf(a.card_dir)
+    if leaf:
+        print("hf_release_check: " + leaf, file=sys.stderr)
+        return 3
     results = []
     try:
         for repo in a.repos:
@@ -1495,8 +1540,14 @@ def main():
         return 2
     unmatched = unmatched_card_dir(a.card_dir, results)
     if unmatched:
-        print("hf_release_check: " + unmatched + " -- cannot tell, not a pass", file=sys.stderr)
+        print("hf_release_check: " + unmatched, file=sys.stderr)
         return 3
+    blind = missing_drafts(a.card_dir, results)
+    if blind:
+        # a warning, and no exit-code change: falling back is deliberate for a repo with no draft, but a repo read live
+        # beside repos read from drafts is a blind spot in the pair the caller is trying to produce
+        print("hf_release_check: --card-dir %s has no draft for %d of %d repo(s), read from HF: %s"
+              % (a.card_dir, len(blind), len(results), ", ".join(blind)), file=sys.stderr)
     if a.json:
         print(json.dumps({"repos": results}, indent=1, ensure_ascii=False))
     else:

@@ -292,12 +292,20 @@ else()
     message(STATUS "ONEBIT_JINJA=OFF — no chat-template renderer: the NPU chat route keeps ChatML (#963 option 1)")
 endif()
 # ── item 1 of engine#3848: the pinned fork linked in-process ─────────────────
-# "the single 1bit binary is the loader" (owner, 12-05): llama + ggml + ggml-hrx are linked here so a
-# model can be loaded and run in THIS process, instead of exec'ing llama-server as a child. The child
-# stays behind a debug flag until the in-process route replaces it.
+# "the single 1bit binary is the loader" (owner, 12-05): llama + ggml are linked here so a model can be
+# loaded and run in THIS process, instead of exec'ing llama-server as a child. The child stays behind a
+# debug flag until the in-process route replaces it.
 # The fork's own tools/tests/examples stay off: the engine needs the libraries, and its regression
 # gate is tests/, not llama.cpp's.
-option(ONEBIT_LLAMA_INPROC "Link the pinned llama.cpp fork (llama, ggml, ggml-hrx) into 1bit" ON)
+#
+# engine#4125 review, 12-12: this is the **CPU** ggml. `ggml-hrx` is NOT linked here, and `--ngl 999`
+# on this binary therefore runs every layer on the CPU -- measured on a box-hold ticket: 29 of 29 layers
+# "assigned to device CPU", no HRX device in the roster, with libggml-hrx.so only present in the
+# separate `build/hrx/llama/` tree that cmake/hrx.cmake builds for llama-server. The earlier comment and
+# option text here said "ggml-hrx", which was wrong. Serving in-process ON HRX needs the fork built
+# with its HIP ggml and *that* single ggml linked -- the same one-ggml constraint that decided the
+# stable-diffusion block below, not a flag on this one.
+option(ONEBIT_LLAMA_INPROC "Link the pinned llama.cpp fork (llama, ggml) into 1bit -- CPU only today" ON)
 if(ONEBIT_LLAMA_INPROC)
     if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/CMakeLists.txt)
         message(FATAL_ERROR "ONEBIT_LLAMA_INPROC=ON but third_party/llama.cpp is missing: "
@@ -311,7 +319,7 @@ if(ONEBIT_LLAMA_INPROC)
     target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp)
     target_link_libraries(onebit PRIVATE llama ggml)
     target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)
-    message(STATUS "ONEBIT_LLAMA_INPROC=ON — llama/ggml/ggml-hrx linked into 1bit (engine#3848)")
+    message(STATUS "ONEBIT_LLAMA_INPROC=ON — llama/ggml (CPU) linked into 1bit; HRX is not (engine#3848)")
 endif()
 
 # engine#3848 item 1 and engine#3864 build against ONE ggml, and it has to be the fork's.

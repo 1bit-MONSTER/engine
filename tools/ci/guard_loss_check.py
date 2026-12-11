@@ -73,7 +73,12 @@ SKIP_DIRS = ("third_party/", "docs/", "registry/", "tests/")
 
 
 def git(*args, cwd=None):
-    return subprocess.run(("git",) + args, cwd=cwd, capture_output=True, text=True)
+    # `errors="replace"`: this runs `git diff` over whatever the branch touches, and a branch that adds a golden
+    # blob, a quantised array or an ELF makes those bytes non-UTF-8.  A strict decode raises UnicodeDecodeError
+    # and takes the whole pre-pr row down for every lane while that PR is open -- the same fault
+    # pr_branch_stale_check.py had (fixed in #4230, `0xcb` at byte 22988 of a real diff).  Replaced bytes only
+    # make a guard line unreadable, which the row already reports as a loss, so the answer stays usable.
+    return subprocess.run(("git",) + args, cwd=cwd, capture_output=True, text=True, errors="replace")
 
 
 def removed_guards(diff_text):
@@ -219,7 +224,24 @@ def self_test():
     chk("a plain comment is not guard-shaped", guards_removed("+++ b/a.cpp\n-// the buffer is aligned\n"), [])
     chk("a comment that MENTIONS an assert is not a guard",
         guards_removed("+++ b/a.cpp\n-        // the case must reach a kernel or it asserts nothing\n"), [])
-    # engine#2436, measured on a real PR: a guard that moved into a helper is a rewrite, not a loss.
+    # A branch that adds a binary blob must not kill the row: `git diff` over those bytes is non-UTF-8, and a
+    # strict decode raises before any guard can be counted.  0xcb with no NUL, because git calls a blob with a NUL
+    # "binary" and prints a one-line notice instead of the bytes -- the crash needs the bytes to come through.
+    import subprocess as _sp, tempfile as _tf, pathlib as _pl
+    with _tf.TemporaryDirectory() as td:
+        def gb(*a):
+            return _sp.run(("git",) + a, cwd=td, capture_output=True, text=True)
+        gb("init", "-q"); gb("config", "user.email", "t@t"); gb("config", "user.name", "t")
+        _pl.Path(td, "a.txt").write_text("a\n")
+        gb("add", "-A"); gb("commit", "-qm", "base")
+        _pl.Path(td, "blob.bin").write_bytes(bytes([0xcb, 0xcb, 0xcb, 0x2e]))
+        gb("add", "-A"); gb("commit", "-qm", "a golden blob")
+        took = git("diff", "-U0", "HEAD~1", "HEAD", cwd=td)
+        chk("a diff over a binary blob returns text instead of raising",
+            took.returncode == 0 and isinstance(took.stdout, str), True)
+        chk("the undecodable byte comes back replaced, not dropped", "\ufffd" in took.stdout, True)
+
+    # A comment is not a guard
     # Built in a scratch repo because the answer comes from the head tree, not from a string.
     import subprocess, tempfile, os, pathlib
     with tempfile.TemporaryDirectory() as td:

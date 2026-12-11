@@ -2078,6 +2078,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(moe_prefill_windows_test tests/moe_prefill_windows_test.cpp)
     target_include_directories(moe_prefill_windows_test PRIVATE ${CMAKE_SOURCE_DIR})
     add_test(NAME moe_prefill_windows COMMAND moe_prefill_windows_test)
+    # A stride regression hangs rather than fails, so this row needs a clock as well as an assert.
+    set_tests_properties(moe_prefill_windows PROPERTIES TIMEOUT 60)
     add_dependencies(onebit moe_prefill_windows_test)
     set_tests_properties(moe_placement_probe PROPERTIES TIMEOUT 60)
     # ci.yml builds `onebit` plus the targets it names, so a test binary it does not name is compiled nowhere and the

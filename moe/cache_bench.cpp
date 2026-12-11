@@ -324,7 +324,7 @@ int run_moe_cache(int argc, char** argv) {
         const int per_layer_slots = opt.per_layer ? std::max(1, opt.slots / n_moe) : opt.slots;
         // engine#4164: the pass itself lives in moe/cache_bench.h so a test can drive it with a fake cache.
         const WindowPass pass = run_window_pass(
-            first_decode, window, per_layer_slots, opt.per_layer, cache,
+            first_decode, window, cache,
             [&](size_t w0, size_t w1) {
                 std::map<int, std::vector<int>> demand;
                 for (size_t i = w0; i < w1; ++i)

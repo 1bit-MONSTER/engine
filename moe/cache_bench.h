@@ -116,13 +116,18 @@ struct WindowPass {
 };
 
 template <class Demand, class Cache>
-WindowPass run_window_pass(size_t prompt_tokens, int window, int per_layer_slots, bool per_layer, Cache & cache,
-                           Demand demand_for) {
+WindowPass run_window_pass(size_t prompt_tokens, int window, Cache & cache, Demand demand_for) {
     WindowPass pass;
     pass.prompt_tokens = prompt_tokens;
     pass.window        = window;
-    (void) per_layer_slots;
-    (void) per_layer;
+    // The loop below advances by `window`, so a zero (or negative) window must return here rather than spin:
+    // the guard cannot live in the caller, because the second caller is a test and the third will be someone else.
+    // It refuses rather than reporting a pass, so the sentence reaches the caller the way the cache's own does.
+    if (window < 1) {
+        pass.fits = false;
+        pass.why  = "window must be at least 1";
+        return pass;
+    }
     cache.reset_stats();
     for (size_t w0 = 0; w0 < prompt_tokens && pass.fits; w0 += size_t(window)) {
         const size_t w1 = std::min(prompt_tokens, w0 + size_t(window));

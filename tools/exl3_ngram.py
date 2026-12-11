@@ -215,6 +215,27 @@ def self_test():
     except BadRing:
         one("a row whose ring is not a whole number of symbols is refused", True)
 
+    # The flags must reach the code: an arm that only exercises the codec left --row/--stats silently ignored.
+    import tempfile
+    d = tempfile.mkdtemp(prefix="exl3-ngram-")
+    rows = [pack_row([(i * 5 + r) & 0x3F for i in range(ROW_DIM)], 0.5, 6) for r in range(3)]
+    with open(os.path.join(d, "ngram_embedding.safetensors"), "wb") as fh:
+        n = len(rows[0])
+        header = {"t": {"dtype": "I16", "shape": [3, n // 2], "data_offsets": [0, 3 * n]}}
+        raw = json.dumps(header).encode()
+        fh.write(struct.pack("<Q", len(raw)) + raw + b"".join(rows))
+    import io as _io
+    import contextlib as _ctx
+    out = _io.StringIO()
+    with _ctx.redirect_stdout(out):
+        rc = main(["exl3_ngram.py", os.path.join(d, "ngram_embedding.safetensors"), "--row=1", "--stats=2"])
+    printed = out.getvalue()
+    one("--row and --stats reach the code (row 1..2 of 3, not row 0)", rc == 0 and "row 1..2:" in printed)
+    out2 = _io.StringIO()
+    with _ctx.redirect_stdout(out2):
+        main(["exl3_ngram.py", os.path.join(d, "ngram_embedding.safetensors"), "--json", "--row=1"])
+    one("--json carries the row it was asked for", json.loads(out2.getvalue())["row"] == 1)
+
     print("\nexl3_ngram self-test: %d/%d passed" % (len(ok), len(ok)))
     return 0
 
@@ -223,7 +244,9 @@ def main(argv):
     if "--self-test" in argv[1:]:
         return self_test()
     args = [a for a in argv[1:] if not a.startswith("--")]
-    flags = {a: a.split("=", 1)[1] for a in argv[1:] if a.startswith("--") and "=" in a}
+    # Keyed by the FLAG, not by the whole argument: the first version used the argument as the key ("--row=1"), so
+    # every documented flag was silently ignored and the tool always printed row 0.
+    flags = {a.split("=", 1)[0]: a.split("=", 1)[1] for a in argv[1:] if a.startswith("--") and "=" in a}
     if len(args) != 1:
         print(__doc__.strip().split("Usage:")[1].strip(), file=sys.stderr)
         return 2

@@ -76,13 +76,43 @@ def main():
         s.astype("<f4").tofile(os.path.join(HERE, f"{name}.split.scale.bin"))
         z.astype("<f4").tofile(os.path.join(HERE, f"{name}.split.zero.bin"))
 
+    # Q4_K: fill the block FIELDS (not a full encoder -- see below), then let the converter's own
+    # split_q4_k read them. 8 rows x 512 columns = two 256-wide blocks per row.
+    nk, kk = 8, 512
+    blocks = nk * (kk // 256)
+    raw_k = np.zeros((blocks, 144), np.uint8)
+    for i in range(blocks):
+        d = np.float16(0.01 * (1 + (i % 7)))       # a plausible f16 super-scale
+        dmin = np.float16(0.005 * (1 + (i % 5)))
+        raw_k[i, 0:2] = np.frombuffer(d.tobytes(), np.uint8)
+        raw_k[i, 2:4] = np.frombuffer(dmin.tobytes(), np.uint8)
+        raw_k[i, 4:16] = rng.integers(0, 256, 12, dtype=np.uint8)   # 6-bit scales/mins, packed
+        raw_k[i, 16:144] = rng.integers(0, 256, 128, dtype=np.uint8)  # 4-bit codes
+    raw_k.tofile(os.path.join(HERE, "q4_k.blocks.bin"))
+    codes_k, scale_k, zero_k = G.split_q4_k(raw_k.reshape(nk, kk // 256, 144), nk, kk)
+    codes_k.astype(np.uint8).tofile(os.path.join(HERE, "q4_k.split.codes.bin"))
+    scale_k.astype("<f4").tofile(os.path.join(HERE, "q4_k.split.scale.bin"))
+    zero_k.astype("<f4").tofile(os.path.join(HERE, "q4_k.split.zero.bin"))
+
+    # Soundness of those blocks as a Q4_K fixture: the converter's split must reconstruct exactly what
+    # gguf's own Q4_K dequantiser reads from the same bytes. If this fails the FIXTURE is wrong (or
+    # `split_q4_k` is), and every arm below would be gating nonsense.
+    from gguf.quants import dequantize
+    want = dequantize(raw_k.reshape(nk, kk // 256, 144), gguf.GGMLQuantizationType.Q4_K).reshape(nk, kk)
+    got = (codes_k.astype(np.float32).reshape(nk, kk // 32, 32) * scale_k[..., None] +
+           zero_k[..., None]).reshape(nk, kk)
+    err = float(np.abs(got - want).max())
+    assert err == 0.0, f"the Q4_K fixture does not decode to what gguf reads: max|err| {err}"
+
     with open(os.path.join(HERE, "meta.tsv"), "w") as f:
         f.write("# engine#3848 item 3, step 3c (front), made by make_golden.py\n")
         f.write(f"n\t{N}\nk\t{K}\n")
         f.write(f"q4_0_block_bytes\t{quantize(w, gguf.GGMLQuantizationType.Q4_0).nbytes // (N * (K // GROUP))}\n")
         f.write(f"q4_1_block_bytes\t{quantize(w, gguf.GGMLQuantizationType.Q4_1).nbytes // (N * (K // GROUP))}\n")
         f.write(f"tiles\t{P.tiles(codes, scale, zero).nbytes}\n")
-    print("wrote w.f32, q4_1.{codes,scale,zero,tiles}.bin, q4_{0,1}.blocks.bin, q4_{0,1}.split.*.bin, meta.tsv")
+        f.write(f"q4_k_n\t{nk}\nq4_k_k\t{kk}\nq4_k_block_bytes\t144\n")
+    print("wrote w.f32, q4_1.{codes,scale,zero,tiles}.bin, q4_{0,1}.blocks.bin, "
+          "q4_{0,1}.split.*.bin, q4_k.{blocks,split.*}.bin, meta.tsv")
 
 
 if __name__ == "__main__":

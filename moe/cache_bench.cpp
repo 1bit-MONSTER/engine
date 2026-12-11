@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -190,21 +191,76 @@ void usage() {
         "  --no-placement-probe  run the plan as given. The default probes it first: a few decode\n"
         "                      steps over the trace's own prompt, the plan against the same slot\n"
         "                      budget partitioned per layer, and the winner runs (engine#4000)\n"
-        "  --probe-tokens N    decode steps the probe times per placement (default 16)\n"
-        "  --probe-budget MS   wall-clock cap on one placement's timed steps, both orders\n"
-        "                      together (default 400); a placement that cannot finish its steps\n"
-        "                      inside it is not a measurement, and a budget too small for the\n"
-        "                      second order leaves the probe unpaired, so the static plan runs\n"
+        "  --probe-tokens N    decode steps the probe times per placement, split across its windows\n"
+        "                      (default 16); a probe too short to resolve anything shows in the audit\n"
+        "                      line's spread, it is not refused\n"
+        "  --probe-budget MS   wall-clock cap on one placement's timed steps, all its windows\n"
+        "                      together (default 400); a placement that cannot finish a window's\n"
+        "                      steps inside it stops the pairing, and fewer than three windows\n"
+        "                      leaves one run per arm, reported as unpaired: the static plan runs\n"
         "  --window N          replay the prompt in windows of N tokens as prefill: each window\n"
         "                      demands its per-layer expert union once (N = 1 is the per-token path)\n");
 }
 
 }  // namespace
 
-ProbeVerdict probe_verdict(const ProbeRun& given, const ProbeRun& alt, int probe_tokens, bool paired) {
+namespace {
+
+// 2σ_diff, split over `windows` paired windows: the margin a median of that many windows is held
+// to (defined below, with the paired rule that uses it).
+double probe_floor(int windows);
+
+}  // namespace
+
+ProbeVerdict probe_verdict(const ProbeRun& given, const ProbeRun& alt, int probe_tokens, bool paired, int windows) {
     if (given.tokens < probe_tokens || alt.tokens < probe_tokens) return ProbeVerdict::kNotMeasured;
     if (!paired) return ProbeVerdict::kKeepStatic;  // one order only: the second replay's warm cache is in it
-    if (given.tok_s() > 0 && alt.tok_s() > given.tok_s() * (1.0 + kProbeResolution)) return ProbeVerdict::kAdoptAlt;
+    const double floor = probe_floor(windows);
+    if (given.tok_s() > 0 && alt.tok_s() > given.tok_s() * (1.0 + floor)) return ProbeVerdict::kAdoptAlt;
+    return ProbeVerdict::kKeepStatic;
+}
+
+// 2σ_diff / √windows: one window is one run per arm, so it carries the whole σ_diff and gets all
+// of 0.11; three paired windows get 0.064, the default five get 0.049.
+namespace {
+
+double probe_floor(int windows) {
+    return kProbePairedResolution * std::sqrt(double(kProbeWindows) / double(std::max(1, windows)));
+}
+
+}  // namespace
+
+// The middle window's rate. An odd count of windows puts a measured sample in the middle, so one
+// outlier window -- a scheduler burp, a cold read -- moves the median by nothing.
+double ProbeWindows::median() const {
+    if (rates.empty()) return 0.0;
+    std::vector<double> v = rates;
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    return v[v.size() / 2];
+}
+
+// The median absolute deviation: how far a typical window sits from the median, in tok/s. A probe
+// the budget or another tenant cut short shows up here, and a reader comparing it with the margin
+// can see whether the decision rests on anything.
+double ProbeWindows::spread() const {
+    if (rates.empty()) return 0.0;
+    const double m = median();
+    std::vector<double> v;
+    v.reserve(rates.size());
+    for (double r : rates) v.push_back(std::abs(r - m));
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    return v[v.size() / 2];
+}
+
+// The paired rule: medians of an odd number of windows per arm, each window timing both
+// placements back to back. Drift shared inside a window moves both rates and cancels in the
+// comparison, so the floor shrinks with the window count (probe_floor).
+ProbeVerdict probe_verdict(const ProbeWindows& given, const ProbeWindows& alt, int window_tokens) {
+    if (given.tokens < window_tokens || alt.tokens < window_tokens) return ProbeVerdict::kNotMeasured;
+    const size_t n = std::min(given.rates.size(), alt.rates.size());
+    if (n < 3 || n % 2 == 0) return ProbeVerdict::kKeepStatic;  // no middle sample: not a paired median
+    const double g = given.median(), a = alt.median();
+    if (g > 0 && a > g * (1.0 + probe_floor((int) n))) return ProbeVerdict::kAdoptAlt;
     return ProbeVerdict::kKeepStatic;
 }
 
@@ -339,65 +395,93 @@ int run_moe_cache(int argc, char** argv) {
     // Replay order decides as much as placement does. Every replay pulls the trace's expert bytes
     // from the model file, so a replay that runs second finds the drive's cache holding what the
     // first one just read and looks faster by that cold-read cost -- on a real model a bias worth
-    // part of the 5 % margin, always in the direction of adoption, the risky direction. So the
-    // probe pays one untimed warm-up replay of the same window before any measurement, and then
-    // measures each placement in both orders (plan then inverse, inverse then plan), totalling
-    // the steps and seconds: every measured run starts from the same one-replay-old cache, and
-    // the two orders average whatever drift is left. The pair is the unit, so a --probe-budget
-    // too small for the second order cannot leave one placement measured twice and the other
-    // once: the probe reports the run as unpaired and keeps the static plan, because the one
-    // order it has is exactly the biased one.
+    // part of a margin, always in the direction of adoption, the risky direction. So the probe
+    // pays one untimed warm-up replay, and then PAIRS: kProbeWindows short windows per placement,
+    // alternating which placement runs first inside the window, decided on the medians of the
+    // per-window rates. Drift the box hands both arms in the same window -- another tenant, the
+    // page cache, thermal -- moves both medians together and cancels, where a single run per arm
+    // cannot tell it from placement; an odd window count puts a real measurement in the middle. The
+    // audit line prints each arm's median, its spread and the steps and slots it was measured at,
+    // so a shortened probe reads as a wide spread instead of looking like a coin toss.
+    //
+    // shortcut: nothing here refuses a --probe-tokens so small that every window's spread is wider
+    // than the effect being measured -- the spread is printed for a human, not enforced. Wiring
+    // this probe into `serve` needs a hard floor on the timed steps (and a refusal when the spread
+    // exceeds the margin) before it may pick a placement for a real server.
     Plan other = plan;
     other.opt.per_layer = !plan.opt.per_layer;
     const char* given_name = plan.opt.per_layer ? "per layer" : "shared";
     const char* alt_name = other.opt.per_layer ? "per layer" : "shared";
 
-    replay(index, tokens, plan, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);  // untimed warm-up
-    const Run given_1 = replay(index, tokens, plan, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);
-    const Run alt_1 = replay(index, tokens, other, compute_ms, attn_frac, warm, probe_tokens, probe_budget_ms);
-    std::printf("placement probe: %s %.2f tok/s (%d slots), %s %.2f tok/s (%d slots); %d and %d of %d decode "
-                "steps timed, %.2f s and %.2f s (budget %.0f ms each)\n",
-                given_name, given_1.tok_s, given_1.slots, alt_name, alt_1.tok_s, alt_1.slots, given_1.tokens,
-                alt_1.tokens, probe_tokens, given_1.seconds, alt_1.seconds, probe_budget_ms);
+    const int windows = kProbeWindows;                              // odd, >= 3
+    const int window_tokens = std::max(1, probe_tokens / windows);  // --probe-tokens, split across them
+    // What is left of a placement's cap; 0.001 rather than 0, which means "no deadline".
+    const auto left = [&](double spent) {
+        return probe_budget_ms > 0 ? std::max(probe_budget_ms - 1000.0 * spent, 0.001) : 0.0;
+    };
 
-    ProbeRun given{given_1.tokens, given_1.seconds}, alt{alt_1.tokens, alt_1.seconds};
-    Run alt_2, given_2;  // the inverse order; counted only if both of its runs finished
-    bool paired = false;
-    if (given.tokens >= probe_tokens && alt.tokens >= probe_tokens) {  // the first order was a measurement
-        // What the second order has left of each placement's cap; 0.001 rather than 0, which means "no deadline".
-        const auto left = [&](double spent) { return probe_budget_ms > 0 ? std::max(probe_budget_ms - 1000.0 * spent, 0.001) : 0.0; };
-        const double alt_left = left(alt.seconds);
-        const double given_left = left(given.seconds);
-        alt_2 = replay(index, tokens, other, compute_ms, attn_frac, warm, probe_tokens, alt_left);
-        given_2 = replay(index, tokens, plan, compute_ms, attn_frac, warm, probe_tokens, given_left);
-        paired = alt_2.tokens >= probe_tokens && given_2.tokens >= probe_tokens;
-        if (paired) {
-            alt += ProbeRun{alt_2.tokens, alt_2.seconds};
-            given += ProbeRun{given_2.tokens, given_2.seconds};
-        }
+    ProbeWindows given_series, alt_series;
+    Run given_1, alt_1;  // the first window: the pair the single-run fallback reports
+    double given_spent = 0, alt_spent = 0;
+    int done = 0;  // windows that timed every step on both arms
+    replay(index, tokens, plan, compute_ms, attn_frac, warm, window_tokens, left(0.0));  // untimed warm-up
+    for (int w = 0; w < windows; ++w) {
+        const bool plan_first = w % 2 == 0;  // the order alternates, so neither arm is always the second
+        const Run a = replay(index, tokens, plan_first ? plan : other, compute_ms, attn_frac, warm, window_tokens,
+                             left(plan_first ? given_spent : alt_spent));
+        const Run b = replay(index, tokens, plan_first ? other : plan, compute_ms, attn_frac, warm, window_tokens,
+                             left(plan_first ? alt_spent : given_spent));
+        given_spent += plan_first ? a.seconds : b.seconds;
+        alt_spent += plan_first ? b.seconds : a.seconds;
+        if (w == 0) { given_1 = plan_first ? a : b; alt_1 = plan_first ? b : a; }
+        if (a.tokens < window_tokens || b.tokens < window_tokens) break;  // the budget cut this window
+        const Run& g = plan_first ? a : b;
+        const Run& o = plan_first ? b : a;
+        given_series.rates.push_back(g.tok_s);
+        alt_series.rates.push_back(o.tok_s);
+        given_series.slots = g.slots;
+        alt_series.slots = o.slots;
+        given_series.tokens = done ? std::min(given_series.tokens, g.tokens) : g.tokens;
+        alt_series.tokens = done ? std::min(alt_series.tokens, o.tokens) : o.tokens;
+        ++done;
     }
 
-    const ProbeVerdict verdict = probe_verdict(given, alt, probe_tokens, paired);
+    if (done > 0) {
+        std::printf("placement probe: %d windows of %d decode steps, alternating which placement runs first: "
+                    "%s %.2f tok/s (median of %d, spread %.2f, %d slots), "
+                    "%s %.2f tok/s (median of %d, spread %.2f, %d slots)\n",
+                    done, window_tokens, given_name, given_series.median(), done, given_series.spread(),
+                    given_series.slots, alt_name, alt_series.median(), done, alt_series.spread(), alt_series.slots);
+    }
+
+    const ProbeVerdict verdict =
+        done == 0 ? ProbeVerdict::kNotMeasured
+                  : done < 3
+                        ? probe_verdict(ProbeRun{given_1.tokens, given_1.seconds}, ProbeRun{alt_1.tokens, alt_1.seconds},
+                                        window_tokens, false, 1)
+                        : probe_verdict(given_series, alt_series, window_tokens);
     Plan chosen = plan;
-    if (paired) {
-        std::printf("placement probe: both orders, %d steps: %s %.2f tok/s over %.2f s, %s %.2f tok/s over %.2f s\n",
-                    given.tokens, given_name, given.tok_s(), given.seconds, alt_name, alt.tok_s(), alt.seconds);
-    }
     if (verdict == ProbeVerdict::kNotMeasured) {
-        std::printf("placement probe: %d and %d of %d steps inside the budget: not a measurement, keeping the static plan, %s\n",
-                    given.tokens, alt.tokens, probe_tokens, given_name);
-    } else if (!paired) {
-        std::printf("placement probe: the second order got %d and %d of %d steps inside its budget: unpaired, keeping the static plan, %s\n",
-                    alt_2.tokens, given_2.tokens, probe_tokens, given_name);
+        std::printf("placement probe: %d and %d of %d decode steps timed in a window: not a measurement, keeping the static plan, %s\n",
+                    given_1.tokens, alt_1.tokens, window_tokens, given_name);
+    } else if (done < 3) {
+        // One run per arm is all the budget bought, and the order it has is the cold-read-biased
+        // one, so it does not decide; kProbeResolution is the floor that form would have to clear.
+        std::printf("placement probe: %d of %d windows inside the budget: one run per arm, unpaired, keeping the static plan, %s "
+                    "(%.1f %% at a %.0f %% single-run floor)\n",
+                    done, windows, given_name,
+                    given_1.tok_s > 0 ? 100.0 * (alt_1.tok_s / given_1.tok_s - 1.0) : 0.0, 100.0 * kProbeResolution);
     } else if (verdict == ProbeVerdict::kAdoptAlt) {
         chosen = other;
-        std::printf("placement probe: %s beats %s by %.1f %%, over the %.0f %% a probe this short resolves: running %s\n",
-                    alt_name, given_name, 100.0 * (alt.tok_s() / given.tok_s() - 1.0), 100.0 * kProbeResolution,
-                    alt_name);
+        std::printf("placement probe: %s beats %s by %.1f %% over the %.1f %% a median of %d windows resolves: running %s\n",
+                    alt_name, given_name, 100.0 * (alt_series.median() / given_series.median() - 1.0),
+                    100.0 * probe_floor(done), done, alt_name);
     } else {
-        std::printf("placement probe: %s does not beat %s by %.0f %% (%.1f %%): keeping the static plan, %s\n",
-                    alt_name, given_name, 100.0 * kProbeResolution,
-                    given.tok_s() > 0 ? 100.0 * (alt.tok_s() / given.tok_s() - 1.0) : 0.0, given_name);
+        std::printf("placement probe: %s does not beat %s by more than %.1f %% (median of %d windows, measured %.1f %%): "
+                    "keeping the static plan, %s\n",
+                    alt_name, given_name, 100.0 * probe_floor(done), done,
+                    given_series.median() > 0 ? 100.0 * (alt_series.median() / given_series.median() - 1.0) : 0.0,
+                    given_name);
     }
 
     const Run r = replay(index, tokens, chosen, compute_ms, attn_frac, warm, max_tokens, 0);

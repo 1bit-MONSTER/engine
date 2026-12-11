@@ -17,11 +17,16 @@
 //
 // The placement probe (engine#4000, moe/cache_bench.cpp): a short replay of the trace under
 // the caller's plan and under the inverted placement may choose the inverted one only when it
-// beats the plan by more than kProbeResolution; a placement the probe budget cut short is not a
-// measurement and the static plan stays; a comparison that got only one of the probe's two
-// orders is unpaired and cannot adopt either; --no-placement-probe leaves the plan alone. The
+// beats the plan by more than the probe can resolve; a placement the probe budget cut short is
+// not a measurement and the static plan stays; an even or too-short set of paired windows is
+// reported as unpaired and cannot adopt either; --no-placement-probe leaves the plan alone. The
 // decision is pinned on the measured numbers through probe_verdict() so no wall clock can make
 // it flake; the CLI arms run decode steps of a crafted GGUF trace, so they need no model.
+//
+// The probe pairs (engine#4000 review): kProbeWindows short windows per arm, alternating which
+// placement runs first, decided on the medians. The floor that guards a comparison is 2σ_diff,
+// not 2σ of a run: √2 × 4 % ≈ 5.7 %, so 0.11 for one run per arm and 0.11/√5 ≈ 0.049 for the
+// paired median of five. The cases below pin both.
 #include "cache_bench.h"
 
 #include <cstdio>
@@ -30,15 +35,18 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
 #include "tmp_root.h"   // engine#2029: scratch goes on disk, not in tmpfs
 
 namespace fs = std::filesystem;
+using onebit::moe::kProbePairedResolution;
 using onebit::moe::kProbeResolution;
 using onebit::moe::ProbeRun;
 using onebit::moe::ProbeVerdict;
+using onebit::moe::ProbeWindows;
 using onebit::moe::probe_verdict;
 using onebit::moe::run_moe_cache;
 
@@ -109,10 +117,20 @@ int main() {
     // 1. The decision rule itself, on the numbers a probe would measure (no clock involved).
     const int steps = 16;
     auto at = [](int tokens, double tok_s) { return ProbeRun{tokens, tok_s > 0 ? tokens / tok_s : 0.0}; };
+    // A paired arm: the rate each window measured, and the steps one window is asked for.
+    auto win = [](std::vector<double> rates, int tokens) {
+        ProbeWindows w;
+        w.rates = std::move(rates);
+        w.tokens = tokens;
+        w.slots = 4;
+        return w;
+    };
     check(probe_verdict(at(steps, 100.0), at(steps, 104.0), steps, true) == ProbeVerdict::kKeepStatic,
-          "a tie inside the 5 % resolution (104 vs 100 tok/s) keeps the static plan");
-    check(probe_verdict(at(steps, 100.0), at(steps, 100.0 * (1.0 + kProbeResolution)), steps, true) == ProbeVerdict::kKeepStatic,
-          "exactly at the resolution is not over it, so the static plan stays");
+          "a tie inside the paired resolution (104 vs 100 tok/s) keeps the static plan");
+    check(probe_verdict(at(steps, 100.0), at(steps, 100.0 * (1.0 + 0.98 * kProbePairedResolution)), steps, true) == ProbeVerdict::kKeepStatic,
+          "just inside the paired resolution (0.98 of it) is not over it, so the static plan stays");
+    check(probe_verdict(at(steps, 100.0), at(steps, 100.0 * (1.0 + 1.02 * kProbePairedResolution)), steps, true) == ProbeVerdict::kAdoptAlt,
+          "just outside the paired resolution (1.02 of it) is over it, so the inverse placement is adopted");
     check(probe_verdict(at(steps, 100.0), at(steps, 106.0), steps, true) == ProbeVerdict::kAdoptAlt,
           "the inverse placement over the resolution (106 vs 100 tok/s) is adopted");
     check(probe_verdict(at(steps - 1, 500.0), at(steps, 100.0), steps, false) == ProbeVerdict::kNotMeasured,
@@ -136,14 +154,30 @@ int main() {
           "a pair totalled over both orders adopts when the total rates are over the resolution");
     check(probe_verdict(at(2 * steps, 100.0), at(2 * steps, 104.0), steps, true) == ProbeVerdict::kKeepStatic,
           "a pair whose total rates are inside the resolution keeps the static plan");
-    check(probe_verdict(at(2 * steps, 100.0), at(2 * steps, 100.0 * (1.0 + kProbeResolution / 2)), steps, true) ==
-              ProbeVerdict::kKeepStatic,
-          "a mixed fast and slow order inside the totals' resolution does not adopt");
+    check(probe_verdict(win({100.0, 130.0, 100.0}, 4), win({104.0, 134.0, 104.0}, 4), 4) == ProbeVerdict::kKeepStatic,
+          "a mixed fast and slow window order inside the paired resolution does not adopt");
+
+    // 2b. Paired windows: drift both arms see moves both medians and cancels, leaving only the gap
+    //     the placements' own rates carry. The paired floor is 0.11/√5 ≈ 4.9 %, against the 11 % a
+    //     single run per arm needs.
+    check(probe_verdict(win({100.0, 150.0, 100.0}, 4), win({103.0, 154.0, 103.0}, 4), 4) == ProbeVerdict::kKeepStatic,
+          "drift both arms share (+50 % on the middle window) cancels: a 3 % gap keeps the static plan");
+    check(probe_verdict(win({100.0, 150.0, 100.0}, 4), win({115.0, 172.0, 115.0}, 4), 4) == ProbeVerdict::kAdoptAlt,
+          "the same drift with a real 15 % margin still adopts: the median ignores the shared spike");
+    check(win({100.0, 130.0, 140.0, 150.0, 160.0}, 4).median() == 140.0,
+          "an odd window count takes the middle sample (5 windows -> the third)");
+    check(win({100.0, 101.0, 130.0}, 4).spread() == 1.0,
+          "the spread is the median absolute deviation of the windows (1.0 about a median of 101)");
+    check(probe_verdict(win({100.0, 200.0}, 4), win({200.0, 400.0}, 4), 4) == ProbeVerdict::kKeepStatic,
+          "an even window count has no middle sample, so it does not decide");
+    check(probe_verdict(win({100.0, 100.0, 100.0}, 3), win({200.0, 200.0, 200.0}, 4), 4) == ProbeVerdict::kNotMeasured,
+          "a window cut short of its steps is not a measurement, however fast it looks");
 
     // 3. Unpaired: only one of the two orders finished, so the replay that ran second is still
     //    in the number and its warm cache points at adoption. No margin from it is trusted.
     check(probe_verdict(at(steps, 100.0), at(steps, 400.0), steps, false) == ProbeVerdict::kKeepStatic,
           "an unpaired run cannot adopt, however large the margin looks");
+    check(kProbeResolution == 0.11, "the single-run floor is 2σ_diff = 2 x √2 x 4 % ≈ 0.11, not one σ of a run");
 
     const fs::path root = ::onebit::test::tmp_root() / ("moe_placement_probe_test." + std::to_string(::getpid()));
     fs::remove_all(root);
@@ -171,7 +205,7 @@ int main() {
     }
 
     // 5. A budget too small to time the probe's steps is the "not a measurement" path: the first
-    //    token alone spends it, so both placements stop at 1 of 16 steps and the static plan stays.
+    //    token alone spends it, so each window stops at 1 of its 3 steps and the static plan stays.
     {
         auto args = base_args(model.string(), trace.string());
         args.push_back("--tokens");
@@ -185,32 +219,37 @@ int main() {
               "a probe the budget cut short keeps the static plan");
     }
 
-    // 6. A budget that fits one order but not the second: the probe reports the run as unpaired
-    //    and cannot adopt, because the one order it has is the one that ran first and cold.
+    // 6. A budget too small to buy three paired windows: the probe stops inside the windows, the
+    //    audit line reports one run per arm as unpaired with the 0.11 floor that form needs, and
+    //    nothing is adopted, because the one order it has is the one that ran first and cold.
     {
         auto args = base_args(model.string(), sixteen.string());
         args.push_back("--tokens");
         args.push_back("1");
         args.push_back("--compute-ms");
-        args.push_back("20");  // 8 steps ≈ 160 ms, so one placement fits 250 ms, the second gets ~90 ms
+        args.push_back("20");  // 3-step windows ≈ 60 ms, so 150 ms buys two windows and part of a third
         args.push_back("--probe-tokens");
-        args.push_back("8");
+        args.push_back("16");  // 16 / 5 windows -> 3 decode steps per window
         args.push_back("--probe-budget");
-        args.push_back("250");  // between one order and two, with ~1.5x headroom over a noisy box
+        args.push_back("150");
         const std::string out = capture(root, args);
         check(has(out, "unpaired, keeping the static plan, shared"),
-              "a budget that fits only one order reports an unpaired run and keeps the static plan");
+              "a budget too small for three windows reports one run per arm as unpaired and keeps the static plan");
+        check(has(out, "single-run floor"), "the unpaired line names the 0.11 floor a single run per arm would need");
         check(!has(out, "beats") && !has(out, "both orders"),
-              "an unpaired run prints neither an adoption nor a paired total");
+              "an unpaired run prints neither an adoption nor a paired median");
     }
 
-    // 7. A budget that fits both orders: the probe prints the totalled pair, then one decision.
+    // 7. A budget that fits every window: the probe prints the paired medians and their spreads,
+    //    then one decision.
     {
         auto args = base_args(model.string(), sixteen.string());
         args.push_back("--tokens");
         args.push_back("1");
         const std::string out = capture(root, args);
-        check(has(out, "placement probe: both orders, 32 steps:"), "a budget that fits both orders runs a paired probe");
+        check(has(out, "windows of 3 decode steps, alternating which placement runs first"),
+              "a budget that fits the windows runs a paired probe");
+        check(has(out, "median of 5, spread"), "the audit line prints a median and a spread per arm");
         check(has(out, "beats") || has(out, "does not beat"), "a paired probe still prints exactly one decision");
     }
 

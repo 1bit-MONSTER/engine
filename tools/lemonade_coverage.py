@@ -810,8 +810,9 @@ def status_label(entry, gates=None):
     by the gate too: `supported (gated)` only on a pass, `loom card, gate-fail` on a known failure, and
     `loom card, ungated` when there is no verdict -- the ruling's default.
 
-    A file is `repo@revision:path`, and for a Loom row that repo IS the card, so the gate is found offline
-    from the snapshot without re-resolving anything.
+    The row carries its own `card` (the catalogue's `checkpoint` for a Loom entry), which is the id the
+    registry keys on. The checkpoint repo a row resolves to is a DIFFERENT id and joins to the registry in
+    0 of 56 rows, so it cannot stand in for the card.
     """
     status = entry.get("status") or ""
     if entry.get("recipe") != "loom" or status != "supported":

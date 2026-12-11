@@ -439,8 +439,10 @@ def model_facts(paths, index=None):
             if key in groups:
                 raise BadModel(f"{key}: the same linear appears in more than one shard")
             groups[key] = group_facts(key, parts)
-        other.extend({"name": r["name"], "dtype": r["dtype"], "shape": r["shape"], "bytes": r["bytes"]}
-                     for r in o)
+        # `at` is an offset in THIS shard, so the shard name travels with it: a reader that is handed one offset
+        # and no file would read a plausible range out of the wrong shard, with nothing to catch it.
+        other.extend({"name": r["name"], "dtype": r["dtype"], "shape": r["shape"], "bytes": r["bytes"],
+                      "at": r["at"], "file": os.path.basename(path)} for r in o)
     facts = [groups[k] for k in sorted(groups)]
     quant_bytes = sum(f["trellis_bytes"] for f in facts)
     weights = sum(f["weights"] for f in facts)

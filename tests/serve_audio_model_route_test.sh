@@ -30,6 +30,21 @@ for c in "$here/../build/1bit" "$here/../build/bin/1bit" "$(command -v 1bit 2>/d
     [ -n "$bin" ] && break
     [ -x "$c" ] && bin=$c
 done
+# Which binary is measured, said out loud on every run (BACKLOG 12-11, pi-recut): with ONEBIT_BIN unset and no
+# <tree>/build/1bit this loop falls through to the INSTALLED 1bit, so a lane that built in build/review reads the old
+# release's behaviour as a regression and debugs the tree instead of the launch line. The path is always printed; a
+# binary from outside this checkout also says so, because that is the case that has cost lanes hours.
+if [ -z "$bin" ]; then
+    echo "no 1bit to measure: set ONEBIT_BIN=/path/to/1bit, or build $here/../build/1bit" >&2
+    exit 2
+fi
+echo "binary: $bin"
+case "$bin" in
+    "$here/../"*) ;;
+    *) why="ONEBIT_BIN unset and no <tree>/build/1bit"
+       [ -z "${ONEBIT_BIN:-}" ] || why="ONEBIT_BIN=$ONEBIT_BIN"
+       echo "binary: $bin is OUTSIDE this checkout ($why): a failure below may be that binary, not this tree" >&2 ;;
+esac
 fails=0
 check() { # what got want
     if [ "$2" = "$3" ]; then printf 'ok      %s\n' "$1"; else printf 'FAIL    %s: got %s, want %s\n' "$1" "$2" "$3"; fails=$((fails+1)); fi

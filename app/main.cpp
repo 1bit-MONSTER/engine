@@ -449,7 +449,18 @@ int main(int argc, char** argv) {
             if (a == "--tokenizer" && i + 1 < argc) {
                 opt.tokenizer_dir = argv[++i];
             } else if (a == "--weight-layout" && i + 1 < argc) {
+                // the converter's own choices (tools/gguf_to_q4nx.py: choices=("rm","b8")): this field
+                // tells forward-serve which kernel family to build for, so a typo has to fail here and
+                // not become metadata the runtime has to interpret
                 opt.weight_layout = argv[++i];
+                if (opt.weight_layout != "rm" && opt.weight_layout != "b8") {
+                    std::fprintf(stderr,
+                                 "1bit pack: --weight-layout must be rm or b8 (got '%s'): it records which "
+                                 "kernel family the codes are for, so a value no family implements would "
+                                 "be metadata the runtime cannot act on\n",
+                                 opt.weight_layout.c_str());
+                    return 2;
+                }
             } else if (a == "-h" || a == "--help") {
                 std::printf("usage: 1bit pack <model.gguf> <out dir> [--tokenizer DIR] [--weight-layout rm|b8]\n"
                             "  writes <out dir>/model.q4nx and config.json, and copies tokenizer.json and\n"
@@ -470,7 +481,8 @@ int main(int argc, char** argv) {
             }
         }
         if (opt.gguf.empty() || opt.out_dir.empty()) {
-            std::fprintf(stderr, "usage: 1bit pack <model.gguf> <out dir> [--tokenizer DIR]\n");
+            std::fprintf(stderr,
+                         "usage: 1bit pack <model.gguf> <out dir> [--tokenizer DIR] [--weight-layout rm|b8]\n");
             return 2;
         }
         onebit::npu::Q4nxPackSummary sum;

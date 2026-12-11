@@ -87,7 +87,13 @@ bool copy_file(const std::string & from, const std::string & to) {
 bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string & err) {
     out = Q4nxPackSummary();
     if (opt.gguf.empty() || opt.out_dir.empty()) {
-        err = "q4nx_pack: a source GGUF and an output directory are both required";
+        err = "a source GGUF and an output directory are both required";
+        return false;
+    }
+    // the value is recorded in config.json and tells forward-serve which kernel family to build for, so
+    // the API refuses a layout no family implements rather than only the CLI doing it
+    if (opt.weight_layout != "rm" && opt.weight_layout != "b8") {
+        err = "weight layout '" + opt.weight_layout + "' is neither rm nor b8";
         return false;
     }
 

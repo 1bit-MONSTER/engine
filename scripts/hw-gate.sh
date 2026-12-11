@@ -173,9 +173,27 @@ repeat_pair_in_log() {   # <log>
         }' "$1"
 }
 
+# The drift row's verdict from the pair's own exit code and text (engine#4185). Pure, so tests/hw_gate_drift_test.sh
+# can drive it: prints "<PASS|FAIL|SKIP><TAB><reason>" and the row above hands that straight to `result`. A row that
+# asked its own pair twice gets FAIL when the pair is absent (exit 3) -- an absent measurement it did NOT ask for is
+# a SKIP. That distinction is the whole point of the row, so it is a function with an arm instead of a case in a loop.
+drift_row_verdict() {  # <repeat_pair exit code> <the pair's text>
+  case ${1:-} in
+    0) printf 'PASS\t%s\n' "${2:-}" ;;
+    1) printf 'FAIL\tthe box drifted mid-row: %s\n' "${2:-}" ;;
+    3) printf 'FAIL\tthe row asked its prompt twice and the last two prompt evaluations differ in token count, so its own pair is not in the log\n' ;;
+    *) printf 'SKIP\tfewer than two prompt evaluations in the server log (cannot judge)\n' ;;
+  esac
+}
+
 if [ "${1:-}" = --scan-repeat ]; then   # internal: tests/hw_gate_drift_test.sh; before the GPU queue
   repeat_pair_in_log "$2"
   exit $?
+fi
+
+if [ "${1:-}" = --drift-verdict ]; then   # internal: tests/hw_gate_drift_test.sh; prints the row's verdict
+  drift_row_verdict "${2:-}" "${3:-}"
+  exit 0
 fi
 
 if [ "${1:-}" = --scan-log ]; then   # internal: tests/hw_gate_fatal_log_test.sh; before the GPU queue, takes no ticket
@@ -1216,17 +1234,13 @@ if has kat || has needle || has kld || has placement; then
       fi
       # engine#4185: and the row must not record a number for a run that went slow inside itself. The row asks its own
       # question twice (the same prompt, back to back, at the end of the loop); these two samples are the comparison.
-      if drift=$(repeat_pair_in_log "$OUT/server-$name.log"); then
-        result "drift $name" PASS - "$drift"
-      else
-        case $? in
-          1) result "drift $name" FAIL - "the box drifted mid-row: $drift" ;;
-          # This row asked its prompt twice, so two evaluations that disagree in token count are a missing pair, not an
-          # absent measurement (engine#4185 review: the same distinction #4198 draws at the other end).
-          3) result "drift $name" FAIL - "the row asked its prompt twice and the last two prompt evaluations differ in token count, so its own pair is not in the log" ;;
-          *) result "drift $name" SKIP - "fewer than two prompt evaluations in the server log (cannot judge)" ;;
-        esac
-      fi
+      drift=$(repeat_pair_in_log "$OUT/server-$name.log"); drift_rc=$?
+      # The verdict is drift_row_verdict's, not this loop's (engine#4185 review): the mapping is the row's whole claim,
+      # so it lives in one function with an arm, and an exit code the function does not name can only ever be a SKIP.
+      IFS=$(printf '\t') read -r drift_st drift_why <<EOF
+$(drift_row_verdict "$drift_rc" "$drift")
+EOF
+      result "drift $name" "$drift_st" - "$drift_why"
     fi
   done <<< "$MODEL_TABLE"
 fi

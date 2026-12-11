@@ -91,6 +91,20 @@ pin=$(grep -c '"temperature":0,"cache_prompt":false' "$gate")
 [ "$pin" = 1 ] && ok "the drift pair asks with cache_prompt:false, so both evaluations are the same prompt" \
                 || bad "hw-gate.sh asks the drift pair without \"cache_prompt\":false ($pin matching bodies); the repeat then reuses the cached prefix and the row cannot judge its own pair"
 
+# 4. The ROW's verdict, not only the scanner's exit (engine#4185 review): `drift_row_verdict` is what a reader of the
+#    table sees, and until this drove it, flipping its `FAIL` to `SKIP` left the suite green. Exit 3 has to be FAIL
+#    for a row that asked its own pair -- that is the sentence the change exists for.
+verdict() { "$here/../scripts/hw-gate.sh" --drift-verdict "$1" "$2"; }
+st=$(verdict 0 "same 13-token prompt: first 500.00 tok/s / repeat 500.00 tok/s, ratio 1.00 (max 2)" | cut -f1)
+[ "$st" = PASS ] && ok "the row's verdict for a quiet pair is PASS" || bad "the row's verdict for a quiet pair is PASS (got $st)"
+st=$(verdict 1 "ratio 100.00" | cut -f1); why=$(verdict 1 "ratio 100.00" | cut -f2)
+[ "$st" = FAIL ] && ok "the row's verdict for a drifting pair is FAIL" || bad "the row's verdict for a drifting pair is FAIL (got $st)"
+case $why in *"the box drifted mid-row"*) ok "… and the reason names the drift, not a failed judgement" ;; *) bad "… and the reason names the drift (got: $why)" ;; esac
+st=$(verdict 3 "" | cut -f1)
+[ "$st" = FAIL ] && ok "the row FAILS when the pair it asked for is absent (exit 3), it does not SKIP" || bad "exit 3 must be FAIL on the row (got $st)"
+st=$(verdict 2 "" | cut -f1)
+[ "$st" = SKIP ] && ok "a log with too few evaluations is still a SKIP, not a FAIL" || bad "a log with too few evaluations is a SKIP (got $st)"
+
 if [ "$fails" = 0 ]; then echo "hw_gate_drift_test: ok"; exit 0; fi
 echo "hw_gate_drift_test: $fails FAILED"
 exit 1

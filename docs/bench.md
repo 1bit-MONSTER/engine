@@ -40,6 +40,22 @@ tools/bench.py -m Qwen3.8-27B-UD-Q4_K_XL.gguf \
   that take the same lock (big model loads, other benchmarks) cannot overlap it.
 - **Best and median.** Each cell is the best and the median over all runs. The median is what
   the change is computed on.
+- **What else was on the device.** Every round records who else held a *compute* queue
+  (`/dev/kfd`, `/dev/accel*`), plus the sclk range and the card's own temperature (its hwmon, not
+  the CPU's Tctl that `max()` over every sensor used to return), before and after the measurement;
+  the `--json` carries them under `witness` and `box_shared`, and a shared round says so on stderr.
+  `box_shared` is deduped by pid and is the same set the warning printed: `--strict-render` adds
+  render-only holders to both, so the console and the record cannot disagree. A row taken beside
+  another job is still a row, but you can see that it was not alone — two runs 25 minutes apart with
+  identical counters were 2.2× apart on wall time because engine CI was sweeping the same iGPU
+  queue. The same rule applies to `tools/device_holders.py --run -- CMD`, which is the ticket-shaped
+  version of the witness: it exits 3 when the window was shared and the command succeeded, keeps the
+  command's own status when it did not (a crash outranks a dirty window, and a silent 3 would hide
+  it), and records `dropped_samples` so a witness that lost a `/proc` or sysfs read cannot pass a
+  window off as clean without saying how many samples it dropped.
+  ([engine#4109](https://github.com/1bit-MONSTER/engine/issues/4109)).
+  A graphics-only holder (a browser's render node, which every desktop process has open) is
+  reported and not counted as contention; `--strict-render` counts it too.
 
 ## The load mode is part of the measurement: `-lm mmap` versus `-lm none`
 

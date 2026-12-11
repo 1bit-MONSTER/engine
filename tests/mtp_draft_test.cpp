@@ -1150,6 +1150,25 @@ int main() {
         else
             check(on.stats.width_min == 1 && on.stats.width_decisions > 10, msg);
     }
+    // [18c] the ceiling, from the other side: with drafts priced at a tenth of a round the rule wants the widest round it
+    // can get, and `--spec-draft-k 2` must still be the answer. (An off-by-one here would put more rows in one verify
+    // batch than the kernels hold -- the thing k_cap exists for.)
+    {
+        ToyBase m(8);
+        PerfectHead ph;
+        Options o = base_opt;
+        o.k = 2;
+        o.adaptive_width = true;
+        o.width_cost.round = 10.0;
+        o.width_cost.draft = 1.0;
+        const Result r = onebit::npu::mtp::run(m, &ph, P, o);
+        char msg[200];
+        std::snprintf(msg, sizeof msg, "adaptive width: a rule that wants 8 stays at the --spec-draft-k ceiling (widths %d..%d, over=%d)",
+                      r.stats.width_min, r.stats.width_max, m.over_batch());
+        check(r.ok && same(r.tokens, ref.tokens) && r.stats.width_decisions > 0 && r.stats.width_max == 2 &&
+                  r.stats.width_min == 2 && m.over_batch() == 0,
+              msg);
+    }
     // [19] the window is the same denominator Stats keeps, so the rule cannot read a rate the report disagrees with:
     // rounds (nd, a) = (3,1) (2,2) (4,0) offer depths 0..2 three times, 3 once; accept depth 0 three times, 1 once.
     {

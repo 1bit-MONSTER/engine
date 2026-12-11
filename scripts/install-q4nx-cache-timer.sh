@@ -109,6 +109,14 @@ done
 
 if [ "${self:-0}" = 1 ]; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    # The dry run verifies the units with the host's `systemd-analyze`, and on a box with no user session that fails
+    # creating /run/systemd ("Permission denied"), so `q4nx_cache_timer_self` failed for a reason that has nothing to
+    # do with the script (BACKLOG, pi-recut 12-11). This self-test is documented as running "with stubs, so no systemd
+    # ... is touched": stub `systemd-analyze` too, so the arm measures the generator rather than the host.
+    mkdir -p "$tmp/stub"
+    printf '#!/bin/sh\nexit 0\n' > "$tmp/stub/systemd-analyze"
+    chmod +x "$tmp/stub/systemd-analyze"
+    PATH="$tmp/stub:$PATH"; export PATH
     fail=0
     ok() { printf 'ok   %s\n' "$1"; }
     bad() { printf 'FAIL %s\n' "$1"; fail=1; }

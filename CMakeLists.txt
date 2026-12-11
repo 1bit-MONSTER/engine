@@ -394,6 +394,12 @@ add_test(NAME config_pin_check COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ci/conf
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME config_pin_check_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ci/config_pin_check.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# BACKLOG line 7: this tree carries an `onnx/` directory, so a bare `import onnx` succeeds from inside the tree even with
+# the onnx package absent (a namespace package, onnx.__file__ is None) and every probe written that way reports onnx as
+# present. `onnx_probe --self-test` builds that exact directory in a temp dir and proves the symbol probe refuses it --
+# run from the SOURCE root, which is the working directory where the trap bites.
+add_test(NAME onnx_probe_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/onnx_probe.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # config/loom-cards.json (catalogue model -> loom-fun Loom card, pinned; docs/loom-route.md "Card map"): every
 # `exact` claim is re-checked against models/pins.json, every card pinned at a commit, every weights licence present.
 add_test(NAME loom_cards_check COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/loom_cards.py --check

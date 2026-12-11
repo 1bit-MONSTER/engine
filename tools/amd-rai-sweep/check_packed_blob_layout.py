@@ -44,6 +44,12 @@ import os
 import struct
 import sys
 
+# BACKLOG line 7: this tree carries an `onnx/` directory, so a bare `import onnx` succeeds here even when the onnx
+# package is not installed (a namespace package, onnx.__file__ is None) and the failure surfaces later as
+# "module 'onnx' has no attribute 'load'". Ask tools/onnx_probe.py, which requires the symbols this tool uses.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
+from onnx_probe import explain, have_onnx  # noqa: E402
+
 SUBV_BYTES = 2176        # 64 columns of K=128: 2,048 quants + 16 B zeros + 32 bf16 scales
 ZEROS_OFF = 2048
 SCALES_OFF = 2112
@@ -57,7 +63,9 @@ def packed_blobs(model_onnx):
     genre names `<graph>.onnx.data`, and a pack may carry both. Taking it from the graph is also the only version that
     cannot silently measure the wrong file.
     """
-    import onnx  # optional dependency, imported here so --self-test needs nothing
+    if not have_onnx():      # optional dependency, checked here so --self-test needs nothing
+        raise SystemExit(explain())
+    import onnx
 
     model = onnx.load(model_onnx, load_external_data=False)
     blobs = {}
@@ -148,11 +156,14 @@ def self_test_location():
     1.9 `.packed` genre -- reported "no *MatMulNBits_packed initializer" and measured nothing. This arm builds such a
     pack (one `_packed` initializer whose `location` is `model.onnx.data`) and asserts the tool finds it there.
     """
+    if not have_onnx():
+        print("skip the external-file arm: " + explain())
+        return 0
+    import onnx
     try:
-        import onnx
         import numpy as np
     except ImportError:
-        print("skip the external-file arm: onnx/numpy are not installed")
+        print("skip the external-file arm: numpy is not installed")
         return 0
     import tempfile
 

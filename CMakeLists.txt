@@ -1517,7 +1517,12 @@ endif()
 if(ONEBIT_SERVE_TEST_GGUF)
     add_test(NAME serve_lora
              COMMAND bash ${CMAKE_SOURCE_DIR}/tests/serve_lora_test.sh $<TARGET_FILE:onebit> ${ONEBIT_SERVE_TEST_GGUF} ${ONEBIT_SERVE_TEST_LORA} ${ONEBIT_SERVE_TEST_LLAMA_SERVER})
-    set_tests_properties(serve_lora PROPERTIES SKIP_RETURN_CODE 77)
+    # RESOURCE_LOCK route_ports: serve_lora_test.sh binds :0 to pick a port before it launches the
+    # server, so it has the same close-then-rebind window the other route rows have (engine#1070).
+    # It went unlocked because it is registered here, conditionally, and is not in _onebit_route_tests
+    # -- so the census only ever saw it in a configure that has the fixtures, which is not CI's
+    # (BACKLOG 12-11 bug: route_port_lock_test flags serve_lora because CI's configure differs).
+    set_tests_properties(serve_lora PROPERTIES SKIP_RETURN_CODE 77 RESOURCE_LOCK route_ports)
 endif()
 # The NPU route's <think> split into reasoning_content (app/think_split.h); header only, runs in CI.
 add_executable(think_split_test tests/think_split_test.cpp)

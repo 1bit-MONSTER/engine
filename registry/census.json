@@ -5,7 +5,8 @@
    "mapped": "the pinned backend's code accepts this HF architecture class (registry/architectures.json names a backend for it); it is a property of the ARCHITECTURE, so every model of a mapped class counts as mapped whether or not that model was ever run",
    "checked": "the architecture has a PASSING serve_e2e at the pin -- not that this model was run. It is the same per-architecture property, which is why the npu figure is essentially one architecture's model population rather than a count of models anyone exercised",
    "declined": "a human reviewed the class and deliberately did not map it (registry/significant.json, `watch: \"report\"`). Counted separately and excluded from top_unmapped: it is a recorded decision, not work remaining. The denominator is unchanged -- declined models are still `with_architecture`",
-   "with_architecture": "models whose HF card names an architecture this census can look up; models with no architecture are excluded from every percentage above"
+   "with_architecture": "models whose HF card names an architecture this census can look up; models with no architecture are excluded from every percentage above",
+   "routes": "the whole-box route registry (config/routes.json, engine#3888 step 5): one entry per route with its device and state. `state` is default/routed/shipped/operator/opt-in/measured/blocked, not a model count; the model counts above stay per backend"
   },
   "declined_models": 592,
   "declined_architectures": 37,
@@ -29,6 +30,37 @@
     "mapped_pct": 54.99,
     "checked_pct": 9.61
    }
+  },
+  "routes": {
+   "llamacpp-hrx": {
+    "device": "gpu",
+    "state": "default"
+   },
+   "loom-gpu": {
+    "device": "gpu",
+    "state": "routed"
+   },
+   "hrx-hip": {
+    "device": "gpu",
+    "state": "measured"
+   },
+   "npu-own": {
+    "device": "npu",
+    "state": "shipped"
+   },
+   "loom-xdna": {
+    "device": "npu",
+    "state": "opt-in"
+   },
+   "vulkan-hrx": {
+    "device": "gpu",
+    "state": "blocked"
+   }
+  },
+  "router": {
+   "shipped": "1bit serve: a usable Loom GPU entry takes loom-serve; otherwise the llama.cpp fork on HRX.",
+   "opt_in": "ONEBIT_LOOM_EMBED=1 with --embedding -m <Loom card directory> serves the card on xdna through loom-serve; disabled by default.",
+   "not_yet": "The HIP row is a measured fallback and the Vulkan row is blocked at TARGET/058; neither is a 1bit serve choice."
   },
   "top_unmapped": [
    {

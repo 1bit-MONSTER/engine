@@ -2028,6 +2028,29 @@ loom::LoomRoutes load_loom_routes(const Options& o) {
     return t;
 }
 
+// The NPU embedding route is shipped disabled: `--embedding -m <Loom card>` takes loom-serve on
+// xdna only when this is set. Unset keeps the existing embedding route, so a shipped card path is
+// not silently treated as a Loom package.
+bool loom_embed_enabled() {
+    const char* e = std::getenv("ONEBIT_LOOM_EMBED");
+    return e && *e && std::string(e) != "0" && std::string(e) != "false";
+}
+
+// Resolve an `--embedding` model path to a Loom embedding card: a directory means its model.json,
+// and the card must name a model.id, an embedding service and one preset (app/loom_route.h).
+bool loom_embedding_card_path(const std::string& path, std::string& card, std::string& model_id, std::string& preset,
+                              std::string& why) {
+    std::error_code ec;
+    fs::path p = fs::path(path).lexically_normal();
+    if (fs::is_directory(p, ec)) p /= "model.json";
+    if (p.filename() != "model.json" || !fs::is_regular_file(p, ec)) {
+        why = path + " is not a model.json";
+        return false;
+    }
+    card = p.string();
+    return loom::loom_card_embedding(card, model_id, preset, why);
+}
+
 // What a matched entry cannot carry: the llama.cpp route's own options. The ones that change what is served
 // (another drafter, a projector, a role, expert streaming) keep the model on that route; the ones that only
 // tune llama-server are named and left out (the card sets context, rows and drafting itself).
@@ -3629,20 +3652,43 @@ int serve_child(const Options& given) {
         // the candidates are prepared above
     } else if (!o.role.empty()) {
         // The model is an embedding or reranking model (Lemonade loads them as models of their
-        // own): llama-server on the device asked for, in that role. An input is one pass, so
-        // the batch covers the context.
+        // own). The NPU Loom route is opt-in (ONEBIT_LOOM_EMBED=1) and only for --embedding: the
+        // card's own embedding service runs on loom-serve/xdna. Everything else stays llama-server
+        // on the device asked for, in that role; an input is one pass, so the batch covers the context.
         refuse_removed_device(o.device);
-        const std::string dev = o.device == "auto" ? rag_device() : o.device;
-        if (dev != "hrx" && dev != "cpu")
-            throw std::runtime_error("--" + o.role + " runs on llama-server devices (hrx, cpu), not " + dev);
-        if (!o.mtp.empty() || !o.dflash.empty())
-            throw std::runtime_error("--" + o.role + " does not combine with --mtp or --dflash");
-        Launch l = launch_for(o, dev, o.print_backend ? o.port : free_port());
-        const std::string batch = std::to_string(o.ctx_size > 0 ? o.ctx_size : 8192);
-        for (const std::string& a : {std::string("--") + o.role, std::string("-b"), batch, std::string("-ub"), batch})
-            l.argv.push_back(a);
-        l.device = dev + " " + o.role;
-        backends.push_back(std::move(l));
+        std::string card, card_id, card_preset, card_why;
+        const bool is_card = o.role == "embedding" &&
+                             loom_embedding_card_path(o.model, card, card_id, card_preset, card_why);
+        if (is_card && loom_embed_enabled() && o.device != "auto" && o.device != "npu")
+            throw std::runtime_error("a Loom embedding card runs on --device npu (or auto), not " + o.device);
+        const bool card_ok = is_card && loom_embed_enabled() && (o.device == "auto" || o.device == "npu");
+        if (card_ok) {
+            if (o.print_backend) return serve_only("--embedding of a Loom card runs loom-serve behind serve");
+            Launch l;
+            l.device = "npu embedding";
+            l.loom = true;
+            l.port = free_port();
+            l.loom_model = card_id;
+            l.ready_path = "/v1/status";
+            l.argv = {default_loom_serve(o), "--model=" + card, "--device=xdna://0?columns=8",
+                      loom_listen_arg(l.port), "--pool_backing=fixed", "--workers=4"};
+            if (!card_preset.empty()) l.argv.push_back("--preset=" + card_preset);
+            std::fprintf(stderr, "1bit serve: %s on npu (loom-serve card %s, model %s)\n", o.model.c_str(), card.c_str(),
+                         card_id.c_str());
+            backends.push_back(std::move(l));
+        } else {
+            const std::string dev = o.device == "auto" ? rag_device() : o.device;
+            if (dev != "hrx" && dev != "cpu")
+                throw std::runtime_error("--" + o.role + " runs on llama-server devices (hrx, cpu), not " + dev);
+            if (!o.mtp.empty() || !o.dflash.empty())
+                throw std::runtime_error("--" + o.role + " does not combine with --mtp or --dflash");
+            Launch l = launch_for(o, dev, o.print_backend ? o.port : free_port());
+            const std::string batch = std::to_string(o.ctx_size > 0 ? o.ctx_size : 8192);
+            for (const std::string& a : {std::string("--") + o.role, std::string("-b"), batch, std::string("-ub"), batch})
+                l.argv.push_back(a);
+            l.device = dev + " " + o.role;
+            backends.push_back(std::move(l));
+        }
     } else if (auto loom_launch = loom_launch_for(o, o.print_backend ? o.port : free_port())) {
         // the Loom GPU route: this model has an entry in config/loom-routes.json (it passed the gate)
         backends.push_back(std::move(*loom_launch));
@@ -4278,7 +4324,10 @@ int serve_child(const Options& given) {
                 r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
                 return;
             }
-            forward(backends[0].port, nullptr, -1, id, true, "", false, q, r);
+            if (backends[0].loom)
+                forward(backends[0].port, nullptr, -1, id, false, backends[0].loom_model, false, q, r);
+            else
+                forward(backends[0].port, nullptr, -1, id, true, "", false, q, r);
         };
         if (o.role == "embedding")
             for (const char* path : {"/v1/embeddings", "/embeddings"}) srv.Post(path, h);
@@ -5102,6 +5151,8 @@ void usage(FILE* out) {
 
                  "                  [--embed MODEL.gguf] [--rerank MODEL.gguf]   RAG: /v1/embeddings and /v1/rerank\n"
                  "                  [--embedding | --reranking]   serve the model itself as an embedding or reranking model\n"
+                 "                  ONEBIT_LOOM_EMBED=1 with --embedding -m <Loom card directory>: serve the card on xdna\n"
+                 "                                    (disabled by default; docs/loom-route.md)\n"
                  "                  [--npu-opt KEY=VALUE ...]   an option for a private NPU route (docs/npu.md)\n"
                  "                  [--kernels DIR]   with -m <Ryzen AI OGA pack dir>: the full-ELF designs built for the\n"
                  "                  container the pack imports to (same setting as ONEBIT_NPU_KERNELS; docs/npu.md)\n"
@@ -5768,6 +5819,13 @@ int run_serve(int argc, char** argv) {
             "generate on its own. No flag here takes this kind of drafter yet -- --mtp is the trunk's own MTP head "
             "and --dflash a DFlash draft model -- so serve the trunk (deepseek4, GGUF): it runs without drafting "
             "(engine#3850, docs/serve.md)");
+    }
+    // The opt-in Loom embedding card is a directory, but it is not an NPU model directory: the
+    // card is served by loom-serve, and serve_child's role branch builds that launch. Dispatch it
+    // before the NPU-directory rules below (and before --print-backend's directory refusal).
+    if (o.role == "embedding" && loom_embed_enabled()) {
+        std::string card, card_id, card_preset, card_why;
+        if (loom_embedding_card_path(o.model, card, card_id, card_preset, card_why)) return serve_child(o);
     }
     if (o.print_backend) {
         if (fs::is_directory(o.model)) return serve_only("an NPU model directory runs in serve's own process");

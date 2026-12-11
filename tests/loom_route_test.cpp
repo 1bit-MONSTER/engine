@@ -308,6 +308,18 @@ int main() {
         check("a card that does not exist is refused", loom::loom_card_path(gone, dir.string()).empty());
         check("a missing card says so", loom::loom_card_model_id((dir / "none.json").string(), why).empty() &&
                                             why.find("cannot read") != std::string::npos);
+        std::ofstream(dir / "card" / "embed.json") << R"({"model":{"id":"Org/Embed-1"},)"
+            R"("services":{"embed":{"kind":"embedding","version":1}},)"
+            R"("presets":{"embedding":{"service":"embed"}}})";
+        std::string embed_id, embed_preset, embed_why;
+        check("an embedding card names its model and one preset",
+              loom::loom_card_embedding((dir / "card" / "embed.json").string(), embed_id, embed_preset, embed_why) &&
+                  embed_id == "Org/Embed-1" && embed_preset == "embedding");
+        std::ofstream(dir / "card" / "chat.json") << R"({"model":{"id":"Org/Chat-1"},)"
+            R"("services":{"chat":{"kind":"text"}},"presets":{"chat":{"service":"chat"}}})";
+        check("a chat card is not an embedding card",
+              !loom::loom_card_embedding((dir / "card" / "chat.json").string(), embed_id, embed_preset, embed_why) &&
+                  embed_why.find("no embedding service") != std::string::npos);
 
         // engine#3350: a card's parameter/ links follow the model serve was given (whatever snapshot the pull made)
         fs::create_directories(dir / "lc" / "parameter");

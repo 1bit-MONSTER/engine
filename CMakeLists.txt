@@ -420,11 +420,15 @@ add_test(NAME lemonade_coverage COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/lemona
 # each caught, so the reader is red before a pack that would have loaded is called good.
 add_test(NAME ciru_ple_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_ple.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-# The CIRU trunk is ggml types 45/46 (`c1_g16_k2048`/`c1_g16_k512`): a 4-bit code byte stream, one index byte per
-# 16 values, and two FP16 companion tensors (`<weight>.c1_rows`, `<weight>.c1_table`). `tools/ciru_c1.py` decodes
-# a row of it, and its self-test pins the row size against `ggml.c`'s `type_size`, the nibble order, the index
-# byte's role and the `LLAMA_C1_CENTERED` variant, so the decoder is red before a trunk that would have run is
-# called supported (engine#3853).
+# The CIRU trunk is a 4-bit code byte stream, one index byte per 16 values, and two FP16 companion tensors
+# (`<weight>.c1_rows`, `<weight>.c1_table`). Its family spans two numberings: the publisher's types 43-46
+# (`c1_g16_k2560`/`k640`/`k2048`/`k512`) versus this fork's 45/46 only (`ggml.h:439-440`; 43/44 are reserved with
+# that exact meaning at `ggml.h:433`), so a k=2560 trunk repacks to Q8_0 rather than ever running as C1 here. The
+# publisher picks the width from the layer's shape, not the model's name (`qwen4exp.cpp:498-499`: K2048/K512 only
+# when `n_embd` is 2048 and the expert width is 512), so all four are one layout. `tools/ciru_c1.py` decodes a row of it, and its
+# self-test pins the row size of every width against `ggml.c`'s `type_size`, the nibble order, the index byte's
+# role, the `LLAMA_C1_CENTERED` variant, and that a k=2560 tensor repacks by name instead of falling through the
+# byte-for-byte copy, so the decoder is red before a trunk that would have run is called supported (engine#3853).
 add_test(NAME ciru_c1_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ciru_c1.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # A halogen `.hgn` container is refused by name (engine#3856), but its *tensor table* needs no reverse

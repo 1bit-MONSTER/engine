@@ -266,40 +266,32 @@ int run_moe_cache(int argc, char** argv) {
         while (first_decode < tokens.size() && !tokens[first_decode].decode) ++first_decode;
         if (first_decode == 0) throw std::runtime_error("--window needs prompt tokens in the trace");
         const int per_layer_slots = opt.per_layer ? std::max(1, opt.slots / n_moe) : opt.slots;
-        cache.reset_stats();
-        uint64_t windows = 0, layer_windows = 0, union_sum = 0, union_max = 0;
-        bool fits = true;
-        for (size_t w0 = 0; w0 < first_decode && fits; w0 += size_t(window)) {
-            const size_t w1 = std::min(first_decode, w0 + size_t(window));
-            ++windows;
-            std::map<int, std::vector<int>> demand;
-            for (size_t i = w0; i < w1; ++i)
-                for (const auto& [l, experts] : tokens[i].routes)
-                    if (index.experts.count(l)) demand[l].insert(demand[l].end(), experts.begin(), experts.end());
-            for (auto& [l, experts] : demand) {  // what a layer-major pass reads, deduplicated
-                std::sort(experts.begin(), experts.end());
-                experts.erase(std::unique(experts.begin(), experts.end()), experts.end());
-                ++layer_windows;
-                union_sum += experts.size();
-                union_max = std::max(union_max, (uint64_t) experts.size());
-            }
-            try {
-                for (auto& [l, experts] : demand) cache.acquire(l, experts);
-                for (auto& [l, experts] : demand) cache.release(l, experts);
-            } catch (const std::exception& e) {
-                std::printf("does not fit: %s\n  (one layer wants %llu experts in a window; the cache holds "
-                            "%d%s)\n", e.what(), (unsigned long long) union_max, per_layer_slots,
-                            opt.per_layer ? " per layer" : " over all layers");
-                fits = false;
-            }
+        // engine#4164: the pass itself lives in moe/cache_bench.h so a test can drive it with a fake cache.
+        const WindowPass pass = run_window_pass(
+            first_decode, window, per_layer_slots, opt.per_layer, cache,
+            [&](size_t w0, size_t w1) {
+                std::map<int, std::vector<int>> demand;
+                for (size_t i = w0; i < w1; ++i)
+                    for (const auto& [l, experts] : tokens[i].routes)
+                        if (index.experts.count(l))
+                            demand[l].insert(demand[l].end(), experts.begin(), experts.end());
+                return demand;
+            });
+        const bool fits = pass.fits;
+        if (!fits) {
+            std::printf("does not fit: %s\n  (one layer wants %llu experts in a window; the cache holds "
+                        "%d%s)\n", pass.why.c_str(), (unsigned long long) pass.union_max, per_layer_slots,
+                        opt.per_layer ? " per layer" : " over all layers");
         }
         const CacheStats st = cache.stats();
         const double acc = double(st.hits + st.prefetch_hits + st.misses);
         std::printf("prefill %zu tokens in %llu windows of %d%s: %llu demands over %llu layer-windows, "
                     "union %.1f per layer-window, max %llu\n",
-                    first_decode, (unsigned long long) windows, window, fits ? "" : " (stopped at the first that does not fit)",
-                    (unsigned long long) acc, (unsigned long long) layer_windows,
-                    layer_windows ? double(union_sum) / double(layer_windows) : 0.0, (unsigned long long) union_max);
+                    first_decode, (unsigned long long) pass.windows, window,
+                    fits ? "" : " (stopped at the first that does not fit)",
+                    (unsigned long long) acc, (unsigned long long) pass.layer_windows,
+                    pass.layer_windows ? double(pass.union_sum) / double(pass.layer_windows) : 0.0,
+                    (unsigned long long) pass.union_max);
         std::printf("  hits %.1f%%, demand misses %.1f%%; read %.2f GB (%.1f MiB per token)\n",
                     acc ? 100 * st.hits / acc : 0.0, acc ? 100 * st.misses / acc : 0.0,
                     st.bytes_read / double(1u << 30),

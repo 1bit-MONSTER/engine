@@ -2068,6 +2068,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(moe_placement_probe_test tests/moe_placement_probe_test.cpp)
     target_link_libraries(moe_placement_probe_test PRIVATE onebit_moe)
     add_test(NAME moe_placement_probe COMMAND moe_placement_probe_test)
+    # The prefill window pass (moe/cache_bench.h, engine#4164 review): a layer-major prefill holds ONE layer's union
+    # at a time, so `fits` means "does a layer's union fit", not "does the sum over layers". Header-only and pure --
+    # a fake cache with N slots and synthetic routes -- so the arms need no model, no trace and no device.
+    add_executable(moe_prefill_windows_test tests/moe_prefill_windows_test.cpp)
+    target_include_directories(moe_prefill_windows_test PRIVATE ${CMAKE_SOURCE_DIR})
+    add_test(NAME moe_prefill_windows COMMAND moe_prefill_windows_test)
+    add_dependencies(onebit moe_prefill_windows_test)
     set_tests_properties(moe_placement_probe PROPERTIES TIMEOUT 60)
     # ci.yml builds `onebit` plus the targets it names, so a test binary it does not name is compiled nowhere and the
     # row never reaches ctest. Making it a build dependency of `onebit` is the route that needs no workflow edit

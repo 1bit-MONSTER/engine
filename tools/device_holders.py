@@ -367,11 +367,12 @@ def self_test():
     # The --run window (engine#4109). Pure pieces over a fake /proc and a fake sysfs: no device, no
     # ticket, and the answer must still be right — a witness that needs the box is no witness.
     import pathlib
+    import shutil
     import tempfile
 
     with tempfile.TemporaryDirectory() as d:
-        def mkph(pid, cmd, devs, ppid=1, cg="/app.slice/run-x.scope"):
-            base = pathlib.Path(d, "proc", str(pid))
+        def mkph(pid, cmd, devs, ppid=1, cg="/app.slice/run-x.scope", root=None):
+            base = pathlib.Path(root or os.path.join(d, "proc"), str(pid))
             (base / "fd").mkdir(parents=True)
             for i, dev in enumerate(devs):
                 os.symlink(dev, base / "fd" / str(3 + i))
@@ -460,6 +461,41 @@ def self_test():
         print(f"  {'ok  ' if ok else 'FAIL'}  --strict-render makes the same window fatal  (rc {rc})")
         fails += 0 if ok else 1
 
+        # A holder that appears AND GOES mid-run. Without this arm the mid-run thread is unproven: a static
+        # fake root satisfies every assertion above from the boundary samples alone, so deleting the
+        # sampler keeps the suite green (engine#4137 review). It has to vanish again before the last
+        # boundary sample, or the final sample catches it and the mutant survives.
+        late = os.path.join(d, "lateproc")
+        pathlib.Path(late, "fd").mkdir(parents=True)
+
+        def appear():
+            time.sleep(0.15)
+            mkph(700, "test-backend-ops -j 8", ["/dev/kfd"], root=late)
+            time.sleep(0.3)
+            shutil.rmtree(os.path.join(late, "700"), ignore_errors=True)
+
+        th = threading.Thread(target=appear)
+        th.start()
+        rc, rep = run_window(["sh", "-c", "sleep 0.8"], root=late,
+                             sysdir=os.path.join(d, "drm"), hwmondir=os.path.join(d, "hwmon"),
+                             interval=0.1)
+        th.join(timeout=5)
+        ok = rc == 3 and rep["contaminated"] and 700 in rep["foreign"]
+        print(f"  {'ok  ' if ok else 'FAIL'}  a holder that appears mid-run is caught by the sampler, not"
+              f" just at the boundaries  (rc {rc}, samples {rep['samples']}, foreign"
+              f" {sorted(rep['foreign'])})")
+        fails += 0 if ok else 1
+
+        for bad in ("0", "-1"):
+            try:
+                _positive(bad)
+                ok = False
+            except argparse.ArgumentTypeError:
+                ok = True
+            print(f"  {'ok  ' if ok else 'FAIL'}  --interval {bad} is refused instead of spinning a core"
+                  f" for the window")
+            fails += 0 if ok else 1
+
         empty = pathlib.Path(d, "empty")
         (empty / "fd").mkdir(parents=True)
         rc, rep = run_window(["sh", "-c", "sleep 0.3"], root=str(empty),
@@ -474,6 +510,15 @@ def self_test():
     return 1 if fails else 0
 
 
+def _positive(text):
+    """--interval must be > 0: 0 samples as fast as it can and burns a core beside the row it is
+    certifying, and a negative value returns from the wait immediately (engine#4137 review)."""
+    value = float(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be > 0 (got %s)" % text)
+    return value
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true")
@@ -481,7 +526,8 @@ def main(argv):
     ap.add_argument("--root", default="/proc")
     ap.add_argument("--strict-render", action="store_true",
                     help="treat a graphics-only holder (/dev/dri/renderD*) as contention too")
-    ap.add_argument("--interval", type=float, default=2.0, help="seconds between samples (default 2)")
+    ap.add_argument("--interval", type=_positive, default=2.0,
+                    help="seconds between samples (default 2); must be > 0")
     ap.add_argument("--witness", help="write the window report as JSON here")
     ap.add_argument("--sysfs", default="/sys/class/drm")
     ap.add_argument("--hwmon", default="/sys/class/hwmon")

@@ -2841,7 +2841,12 @@ void tile_q4_1_f32(const Q4& q, std::vector<uint8_t>& out, long long* param_inex
 // used as they are: w = (code_nibble - zp_nibble) * scale.
 // (the attention payload's offset is not a constant: it is `kNormOff + 2 x hidden`, i.e. just past the
 // block's input_layernorm weight -- see its two use sites)
-constexpr int64_t kSubvBytes = 2176;  // 64 columns of K=128: 2,048 quants + 64 zeros + 32 bf16 scales
+// 64 columns of K=128 = 2,048 quants + a 64-B zero-point FIELD (the reader uses its first 16 B: one nibble
+// per row pair, 32 rows -> zeros[r/2] for r in 0..31, so +2,064..+2,112 is padding, not zeros) + 32 bf16
+// scales at +2,112 (64 B). 2,048 + 64 + 64 = 2,176: the old one-liner said "64 zeros", which reads as 64
+// zero-points and only adds up if the scales field is forgotten (BACKLOG, pi-recut 12-11; docs/npu.md §7.13
+// states the 16 B the reader actually consumes).
+constexpr int64_t kSubvBytes = 2176;
 constexpr int64_t kZerosOff = 2048, kScalesOff = 2112;
 constexpr int kTileRows = 64, kSubvRows = 32, kKBlock = 128;
 // The MLP section writes gate and up as ONE tensor (rows interleaved in 32-column chunks) through the

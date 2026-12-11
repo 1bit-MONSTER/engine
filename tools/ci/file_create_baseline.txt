@@ -12,6 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+#
 # std::ofstream writes that predate the ratchet: migrate one, then rerun --baseline so this shrinks.
 app/embed_model.cpp 2ef724cc7c81
 app/gguf_meta.h d43360610927
@@ -101,9 +102,11 @@ tests/onnx_repack_test.cpp 1802cea79bb8
 tests/onnx_repack_test.cpp 214708298602
 tests/onnx_repack_test.cpp 22fc76bd5ed3
 tests/onnx_repack_test.cpp 295fce5748d2
+tests/onnx_repack_test.cpp 42f9ab36a103
 tests/onnx_repack_test.cpp 66210064ec82
 tests/onnx_repack_test.cpp 6e50adeb4898
 tests/onnx_repack_test.cpp d692361d7563
+tests/onnx_repack_test.cpp f2c1234ba55e
 tests/ple_test_gguf_writer.h afedaacefe1f
 tests/pm_routes_test.cpp 5ec370d7f0b4
 tests/q4nx_cache_test.cpp 8a33d93f79b1

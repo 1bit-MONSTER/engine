@@ -115,18 +115,31 @@ def ofstream_sites(root):
     return sorted(sites)
 
 
-def read_baseline():
+def read_baseline(path=None):
     try:
-        with open(BASELINE_PATH, encoding="utf-8") as f:
+        with open(path or BASELINE_PATH, encoding="utf-8") as f:
             return [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
     except OSError:
         return []
 
 
-def write_baseline(root):
+def write_baseline(root, path=None):
+    """Rewrite the ratchet, keeping whatever comment block already heads the file (the licence notice does)."""
+    path = path or BASELINE_PATH
+    header = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if not line.startswith("#"):
+                    break
+                header.append(line)
+    except OSError:
+        pass
+    if not header:
+        header = ["# std::ofstream writes that predate the ratchet: migrate one, then rerun --baseline so this shrinks.\n"]
     sites = ofstream_sites(root)
-    with open(BASELINE_PATH, "w", encoding="utf-8") as f:
-        f.write("# std::ofstream writes that predate the ratchet: migrate one, then rerun --baseline so this shrinks.\n")
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(header)
         for site in sites:
             f.write(site + "\n")
     print(f"file_create_check: baseline now lists {len(sites)} std::ofstream site(s)")
@@ -216,6 +229,21 @@ def self_test():
         with open(os.path.join(d, "x.c"), "w") as f:
             f.write('void f(const char* p) { FILE* o = onebit_fopen_private_wb(p); }\n')
         t(check(d) == 0, "--check passes once it uses the opener")
+    with tempfile.TemporaryDirectory() as d:
+        repo = os.path.join(d, "r")
+        os.makedirs(repo)
+        subprocess.run(["git", "-C", repo, "init", "-q"], check=True, capture_output=True)
+        with open(os.path.join(repo, "y.c"), "w") as f:
+            f.write('void g(const char* p) { std::ofstream o(p); }\n')   # a ratcheted site
+        subprocess.run(["git", "-C", repo, "add", "y.c"], check=True, capture_output=True)
+        base = os.path.join(d, "base.txt")
+        with open(base, "w") as f:
+            f.write("# Copyright 2099 someone\n# SPDX-License-Identifier: Apache-2.0\n")
+        write_baseline(repo, base)
+        kept = open(base, encoding="utf-8").read()
+        t("# Copyright 2099 someone" in kept and "y.c " in kept,
+          "--baseline keeps the notice already at the top and re-adds every site")
+        t(len(read_baseline(base)) == 1, "the reader skips the comment block and sees one site")
     print("file_create_check self-test:", "ok" if fails == 0 else f"{fails} failed")
     return 0 if fails == 0 else 1
 

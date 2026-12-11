@@ -13,5 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 *.gguf binary
+# engine#3848 item 3: the q4nx goldens are block bytes (four types have no text form at all). Git decides
+# "binary" by looking for a NUL in the first 8000 bytes, and a short golden -- a f16 block array, say --
+# can have none, so it is printed as text in `git diff`. Any tool that decodes that diff as UTF-8 then
+# dies on it: tools/ci/guard_loss_check.py did exactly that on this branch
+# (UnicodeDecodeError: byte 0xcb in position 22901) and reddened the build before a single test ran.
+tests/golden/**/*.bin binary
 engine/core/unicode_tables.inc linguist-generated=true
 tests/golden/**/cases.tsv linguist-generated=true

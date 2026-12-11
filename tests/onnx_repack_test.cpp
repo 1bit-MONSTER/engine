@@ -41,6 +41,8 @@
 #include <vector>
 
 #include "repack.h"
+#include "onnx_graph.h"
+#include "pack_import.h"
 
 namespace {
 
@@ -475,6 +477,55 @@ int main() {
     }
     check(threw, "a computed weight is refused by name");
     check(!fs::exists(bad_out), "and nothing is written");
+
+    // ---- arm 3: the reader orders an UNSORTED graph, and refuses a cycle by name (engine#3865) ------------
+    // ONNX does not require `graph.node` to be topologically sorted. A real Quark QDQ graph is not: `amd/sesr` puts the
+    // `Transpose` producing `Model::input_0_transpose` at node 242 and its consumer at node 3. Before this arm, the
+    // reader took file order as execution order, so such a graph was rejected ("... is not produced earlier").
+    {
+        const fs::path d = fs::temp_directory_path() /
+                           ("onnx_order_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(d);
+
+        // consumer FIRST in the file, producer second: `mid` is not available when the first node is read.
+        const std::string unsorted = pb::model({pb::node("Relu", "n1", {"mid"}, {"out"}),
+                                                pb::node("Relu", "n2", {"input_ids"}, {"mid"})},
+                                               {});
+        { std::ofstream o(d / "unsorted.onnx", std::ios::binary); o << unsorted; }
+        onebit::npu::pack_import::OnnxGraphInfo g;
+        bool parsed = true;
+        try {
+            g = onebit::npu::pack_import::parse_onnx_graph((d / "unsorted.onnx").string());
+        } catch (const std::exception& e) {
+            parsed = false;
+            std::printf("FAIL an unsorted graph parses: %s\n", e.what());
+            ++g_failures;
+        }
+        if (parsed) {
+            check_eq(static_cast<long long>(g.nodes.size()), 2ll, "both nodes survive the sort");
+            if (g.nodes.size() == 2) {
+                check(g.nodes[0].ins.size() == 1 && g.nodes[0].ins[0] == "input_ids",
+                      "the producer is ordered first, so its consumer can resolve it");
+                check(g.nodes[0].outs.size() == 1 && g.nodes[0].outs[0] == "mid", "and it is the node that makes `mid`");
+                check(g.nodes[1].ins.size() == 1 && g.nodes[1].ins[0] == "mid", "the consumer comes second");
+            }
+        }
+
+        // a cycle cannot be ordered: refused, and the message names the op rather than a node index.
+        const std::string cyclic = pb::model({pb::node("Relu", "a", {"y"}, {"x"}), pb::node("Relu", "b", {"x"}, {"y"})}, {});
+        { std::ofstream o(d / "cyclic.onnx", std::ios::binary); o << cyclic; }
+        bool cycle_refused = false;
+        std::string why;
+        try {
+            onebit::npu::pack_import::parse_onnx_graph((d / "cyclic.onnx").string());
+        } catch (const std::runtime_error& e) {
+            why = e.what();
+            cycle_refused = why.find("not a DAG") != std::string::npos && why.find("Relu") != std::string::npos;
+        }
+        check(cycle_refused, "a cyclic graph is refused as 'not a DAG', naming the op");
+        std::printf("  ordering: an unsorted graph comes back dependency-ordered, a cycle is refused by name\n");
+        fs::remove_all(d);
+    }
 
     fs::remove_all(f.dir);
     fs::remove_all(bad.dir);

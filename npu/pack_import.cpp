@@ -37,6 +37,8 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <deque>
+#include <unordered_map>
 #include <unistd.h>
 
 namespace onebit::npu::pack_import {
@@ -8486,6 +8488,55 @@ OnnxGraphInfo parse_onnx_graph(const std::string& path, bool fold_constants) {
             continue;
         }
         out.nodes.push_back(std::move(ni));
+    }
+    // engine#3865: ONNX does NOT require `graph.node` to be topologically sorted -- a sorted file is a property of the
+    // exporter, not a rule of the format -- and a real Quark QDQ graph is not sorted (`amd/sesr`: the `Transpose` that
+    // produces `Model::input_0_transpose` is node 242, the `QuantizeLinear` that consumes it is node 3). Every consumer
+    // of this struct walks `nodes` once, resolving inputs against what it has already produced, so file order IS
+    // assumed to be execution order: an unsorted graph is rejected ("input ... is not produced earlier"), or run with
+    // empty inputs. Sort by data dependency instead, so the contract is "a graph", not "a sorted graph".
+    // Kahn's algorithm with a FIFO ready queue: an already-sorted graph keeps its exact order (the `is_sorted` guard
+    // below makes that a no-op rather than a rewrite), and a cycle is refused by name rather than silently truncated.
+    {
+        std::unordered_map<std::string, size_t> producer;
+        producer.reserve(out.nodes.size() * 2);
+        for (size_t i = 0; i < out.nodes.size(); ++i)
+            for (const auto& o : out.nodes[i].outs) producer.emplace(o, i);   // first producer wins
+        std::vector<std::vector<size_t>> consumers(out.nodes.size());
+        std::vector<size_t> indeg(out.nodes.size(), 0);
+        for (size_t i = 0; i < out.nodes.size(); ++i) {
+            for (const auto& in : out.nodes[i].ins) {
+                const auto it = producer.find(in);
+                if (it == producer.end() || it->second == i) continue;   // graph input, initializer, or self
+                consumers[it->second].push_back(i);
+                ++indeg[i];
+            }
+        }
+        std::vector<size_t> order;
+        order.reserve(out.nodes.size());
+        std::deque<size_t> ready;
+        for (size_t i = 0; i < out.nodes.size(); ++i)
+            if (indeg[i] == 0) ready.push_back(i);
+        while (!ready.empty()) {
+            const size_t i = ready.front();
+            ready.pop_front();
+            order.push_back(i);
+            for (const size_t j : consumers[i])
+                if (--indeg[j] == 0) ready.push_back(j);
+        }
+        if (order.size() != out.nodes.size()) {
+            std::string at;
+            for (size_t i = 0; i < out.nodes.size(); ++i)
+                if (indeg[i] != 0) { at = out.nodes[i].op + (out.nodes[i].name.empty() ? "" : " (" + out.nodes[i].name + ")"); break; }
+            throw std::runtime_error(path + ": the graph is not a DAG -- a cycle survives the dependency sort, at a `" +
+                                     at + "` node, and the executor cannot order it");
+        }
+        if (!std::is_sorted(order.begin(), order.end())) {
+            std::vector<OnnxNodeInfo> sorted;
+            sorted.reserve(order.size());
+            for (const size_t i : order) sorted.push_back(std::move(out.nodes[i]));
+            out.nodes = std::move(sorted);
+        }
     }
     // NOT unmapped: init_tensors[].raw points into this mapping, and the executor copies what it needs while it is alive.
     // shortcut: the mapping is released when the process exits; a long-lived caller that parses many graphs should own the

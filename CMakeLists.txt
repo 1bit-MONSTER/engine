@@ -2806,6 +2806,15 @@ target_include_directories(q4nx_blocks_test PRIVATE app npu ${CMAKE_SOURCE_DIR}/
 target_link_libraries(q4nx_blocks_test PRIVATE onebit_npu)
 add_test(NAME q4nx_blocks COMMAND q4nx_blocks_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_blocks)
 add_dependencies(onebit q4nx_blocks_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3b: the planner -- which tensors a container holds, at what kind, and the
+# recorded blob shape for each. Two goldens from `planned()`/`blob_shape()`/`blob_bytes()`: five whole
+# models (tied, untied, a Qwen3MoE with router + expert stacks + shared expert, a dense 3-D refusal, an
+# unnameable tensor) and the per-kind blob shapes at both chunk sizes. The recorded shape counts rows
+# from ne1 and columns from ne0, which is exactly the thing a planner gets wrong silently.
+add_executable(q4nx_plan_test tests/q4nx_plan_test.cpp npu/q4nx_plan.cpp npu/q4nx_names.cpp)
+target_include_directories(q4nx_plan_test PRIVATE npu)
+add_test(NAME q4nx_plan COMMAND q4nx_plan_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_plan)
+add_dependencies(onebit q4nx_plan_test)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)

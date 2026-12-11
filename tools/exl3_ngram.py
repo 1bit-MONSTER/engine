@@ -121,38 +121,67 @@ def unpack_row(words_le, k):
 
 
 def read_table(source):
-    """The table's tensors, and the one that holds the rows (the largest int16 2-D tensor)."""
+    """The table's row tensors, in order, and the bitrate they share.
+
+    A PLE table can be **sharded into many tensors** -- `doth4580/Qwen3.8-Flash-Next-EXL3-3.05bpw` ships 128 of them
+    (`shard_0..127`, 2,500,012 rows each) -- so a row index is global: the tool walks the shards rather than
+    pretending the largest tensor is the table.
+    """
     if source.startswith(("http://", "https://")):
         rows, chain, _ = INV.read_container_range(source)
     else:
         rows, chain, _ = INV.read_container(source)
-    best = None
+    tensors = []
     for r in rows:
-        if r["dtype"] == "I16" and len(r["shape"]) == 2:
-            if best is None or r["bytes"] > best["bytes"]:
-                best = r
-    if best is None:
-        raise BadRing(f"{source}: no 2-D int16 tensor, so no ring rows")
-    kinds = bitrate_from_words(best["shape"][1])
-    if not kinds:
-        raise BadRing(f"{best['name']}: {best['shape'][1]} words a row is not 1 + dim*K/16 for dim 160 or 256")
-    return rows, chain, best, kinds
+        if r["dtype"] != "I16" or len(r["shape"]) != 2:
+            continue
+        if not bitrate_from_words(r["shape"][1]):
+            continue
+        tensors.append(r)
+    if not tensors:
+        raise BadRing(f"{source}: no 2-D int16 tensor whose row length is 1 + dim*K/16 for dim 160 or 256")
+    widths = {r["shape"][1] for r in tensors}
+    if len(widths) != 1:
+        raise BadRing(f"{source}: the ring tensors disagree about the row length ({sorted(widths)})")
+    kinds = bitrate_from_words(tensors[0]["shape"][1])
+    return rows, chain, sorted(tensors, key=lambda r: r["name"]), kinds
 
 
-def read_rows(source, chain, tensor, index, count):
-    """`count` rows starting at `index`, as raw bytes (one range request for a local block)."""
-    row_bytes = 2 * tensor["shape"][1]
-    at = chain["data_at"] + tensor["at"] + index * row_bytes
-    nbytes = row_bytes * count
-    if source.startswith(("http://", "https://")):
-        blob = INV.fetch_range(source, at, nbytes)[0]
-    else:
-        with open(source, "rb") as f:
-            f.seek(at)
-            blob = f.read(nbytes)
-    if len(blob) != nbytes:
-        raise BadRing(f"{tensor['name']}: short read, {len(blob)} of {nbytes} bytes")
-    return [blob[i * row_bytes:(i + 1) * row_bytes] for i in range(count)]
+def row_count(tensors):
+    return sum(t["shape"][0] for t in tensors)
+
+
+def read_rows(source, chain, tensors, index, count):
+    """`count` rows from global row `index`, walking the shards as needed.
+
+    One request per shard the range touches, so a run that stays inside one tensor costs one range request whatever
+    its length.
+    """
+    out = []
+    g = index
+    for t in tensors:
+        rows_here = t["shape"][0]
+        if g >= rows_here:
+            g -= rows_here
+            continue
+        take = min(count - len(out), rows_here - g)
+        row_bytes = 2 * t["shape"][1]
+        at = chain["data_at"] + t["at"] + g * row_bytes
+        nbytes = row_bytes * take
+        if source.startswith(("http://", "https://")):
+            blob = INV.fetch_range(source, at, nbytes)[0]
+        else:
+            with open(source, "rb") as f:
+                f.seek(at)
+                blob = f.read(nbytes)
+        if len(blob) != nbytes:
+            raise BadRing(f"{t['name']}: short read, {len(blob)} of {nbytes} bytes")
+        out.extend(blob[i * row_bytes:(i + 1) * row_bytes] for i in range(take))
+        if len(out) == count:
+            break
+    if len(out) != count:
+        raise BadRing(f"row {index}+{count} runs past the table's {row_count(tensors)} rows")
+    return out
 
 
 def stats_of(raw_rows, k):
@@ -235,6 +264,20 @@ def self_test():
     with _ctx.redirect_stdout(out2):
         main(["exl3_ngram.py", os.path.join(d, "ngram_embedding.safetensors"), "--json", "--row=1"])
     one("--json carries the row it was asked for", json.loads(out2.getvalue())["row"] == 1)
+    # A sharded table: the row index is global, so a row in the second tensor must be found in the second tensor.
+    with open(os.path.join(d, "ngram_embedding.safetensors"), "rb") as fh:
+        blob = fh.read()
+    n = len(rows[0])
+    raw = json.dumps({"a": {"dtype": "I16", "shape": [2, n // 2], "data_offsets": [0, 2 * n]},
+                      "b": {"dtype": "I16", "shape": [2, n // 2], "data_offsets": [2 * n, 4 * n]}}).encode()
+    with open(os.path.join(d, "ngram_embedding.safetensors"), "wb") as fh:
+        fh.write(struct.pack("<Q", len(raw)) + raw + b"".join(rows[:2]) + b"".join(rows[1:3]))
+    out3 = _io.StringIO()
+    with _ctx.redirect_stdout(out3):
+        rc3 = main(["exl3_ngram.py", os.path.join(d, "ngram_embedding.safetensors"), "--row=3", "--json"])
+    one("a sharded table answers a row that lives in the second tensor",
+        rc3 == 0 and json.loads(out3.getvalue())["table_rows"] == 4
+        and json.loads(out3.getvalue())["tensors"] == 2)
 
     print("\nexl3_ngram self-test: %d/%d passed" % (len(ok), len(ok)))
     return 0
@@ -252,21 +295,24 @@ def main(argv):
         return 2
     source = args[0]
     try:
-        rows, chain, best, kinds = read_table(source)
+        rows, chain, tensors, kinds = read_table(source)
         k, dim = kinds[0]
         row = int(flags.get("--row", "0"))
         count = int(flags.get("--stats", "0")) or 1
-        if row < 0 or row >= best["shape"][0]:
-            raise BadRing(f"{best['name']}: row {row} out of range, the table has {best['shape'][0]}")
-        raw = read_rows(source, chain, best, row, count)
+        total = row_count(tensors)
+        if row < 0 or row >= total or row + count > total:
+            raise BadRing(f"row {row}+{count} out of range, the table has {total} rows in {len(tensors)} tensor(s)")
+        raw = read_rows(source, chain, tensors, row, count)
         st = stats_of(raw, k)
     except (INV.BadModel, BadRing) as e:
         print(f"exl3_ngram: {e}", file=sys.stderr)
         return 2
     if "--json" in argv:
-        print(json.dumps(dict(tensor=best["name"], K=k, dim=dim, row=row, rows=count, **st), indent=1))
+        print(json.dumps(dict(tensor=tensors[0]["name"], tensors=len(tensors), table_rows=row_count(tensors),
+                              K=k, dim=dim, row=row, rows=count, **st), indent=1))
         return 0
-    print(f"{best['name']}: {best['shape'][0]} rows x {best['shape'][1]} words, K={k}, dim={dim}")
+    print(f"{tensors[0]['name']}: {row_count(tensors)} rows x {tensors[0]['shape'][1]} words "
+          f"({len(tensors)} tensor(s)), K={k}, dim={dim}")
     print(f"  row {row}{f'..{row + count - 1}' if count > 1 else ''}: {st['values']} values, "
           f"mean {st['mean']:+.4f}, rms {st['rms']:.4f}, scale rms {st['scales_rms']:.5f}")
     print(f"  first values: {st['first']}  (the codebook's own range is +-3.5; a row times its scale is the "

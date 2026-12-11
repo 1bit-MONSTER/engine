@@ -483,7 +483,8 @@ add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_
 # (engine#4166).
 add_test(NAME exl3_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_to_gguf.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-# An EXL3 n-gram (PLE) table's rows, decoded from the ring codec (`ngram_codec.py`: word 0 an fp16 scale, then a
+# An EXL3 n-gram (PLE) table's rows -- which may be up to 128 tensors, with a global row index across them --
+# decoded from the ring codec (`ngram_codec.py`: word 0 an fp16 scale, then a
 # bitstream where position i's low K bits start at bit i*K, the state over the preceding positions mod dim, and the
 # mul1 codebook over it). `tools/exl3_ngram.py` derives the bitrate from the word count (1 + dim*K/16, dim 160 for
 # n-gram rows and 256 for token-embedding groups), decodes one row or a sample, and reports the statistics the

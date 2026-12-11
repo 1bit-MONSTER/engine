@@ -90,6 +90,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SNAPSHOT = ROOT / "registry" / "lemonade-catalogue.json"
 BASELINE = ROOT / "registry" / "lemonade-coverage.json"
 REGISTRY = ROOT / "registry" / "architectures.json"
+LOOM_REGISTRY = ROOT / "registry" / "loom-community.json"
 CACHE = ROOT / ".cache" / "lemonade-coverage"
 
 GH_API = "https://api.github.com"
@@ -679,6 +680,11 @@ def resolve_entry(model_id, spec, fetcher, refresh=False):
         entry["detail"] = f"recipe {recipe} {note}" if note else f"recipe {recipe} does not serve a GGUF"
         return entry
     checkpoint = spec.get("checkpoint") or ""
+    if recipe == "loom" and checkpoint:
+        # the catalogue's `checkpoint` for a Loom entry IS the card (`loom-fun/<owner>-<model>-loom`), and the
+        # card is what registry/loom-community.json keys its #3158 gate verdict on. Keep it: the checkpoint
+        # repo the row resolves to is a different id and cannot be joined to the registry.
+        entry["card"] = checkpoint
     if not checkpoint and isinstance(spec.get("checkpoints"), dict):
         cps = spec["checkpoints"]
         # lemonade's other shape: {main, draft, mmproj}. `main` is the text model; the other two are a
@@ -780,27 +786,73 @@ def run(models, fetcher, accepted, gguf_of, only=None, recipes=None, refresh=Fal
     return out
 
 
-def summarise(entries):
+def loom_gates(path=None):
+    """{card repo id: "gate-pass" | "gate-fail" | "untested"} from registry/loom-community.json.
+
+    The owner's ruling (12-10) is that a Loom card counts as supported on the catalogue only when it has
+    passed the engine#3158 gate, and is "loom card, ungated" otherwise. That verdict lives in the registry,
+    not in the GGUF, so it is read here and never inferred from `sdk` (which says what a package was BUILT
+    for: `"loads": ["0.2.0", "0.3.0"]` is what decides loadability, and a 0.2.0 package does load on 0.3.0).
+    """
+    try:
+        data = json.loads(pathlib.Path(path or LOOM_REGISTRY).read_text())
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for e in data.get("entries") or []:
+        if isinstance(e, dict) and e.get("id"):
+            out[e["id"]] = (e.get("gate") or {}).get("status") or "untested"
+    return out
+
+
+def status_label(entry, gates=None):
+    """The status a report PRINTS. A Loom row is `supported` on its architecture alone, so it is labelled
+    by the gate too: `supported (gated)` only on a pass, `loom card, gate-fail` on a known failure, and
+    `loom card, ungated` when there is no verdict -- the ruling's default.
+
+    The row carries its own `card` (the catalogue's `checkpoint` for a Loom entry), which is the id the
+    registry keys on. The checkpoint repo a row resolves to is a DIFFERENT id and joins to the registry in
+    0 of 56 rows, so it cannot stand in for the card.
+    """
+    status = entry.get("status") or ""
+    if entry.get("recipe") != "loom" or status != "supported":
+        return status
+    gates = loom_gates() if gates is None else gates
+    card = entry.get("card") or ""
+    gate = gates.get(card) or "untested"
+    if gate == "gate-pass":
+        return "supported (gated)"
+    if gate == "gate-fail":
+        return "loom card, gate-fail"
+    return "loom card, ungated"
+
+
+def summarise(entries, gates=None):
+    gates = loom_gates() if gates is None else gates
     s = {}
     for e in entries:
-        s.setdefault(e["recipe"], {k: 0 for k in STATUSES})
-        s[e["recipe"]][e["status"]] = s[e["recipe"]].get(e["status"], 0) + 1
+        label = status_label(e, gates)
+        s.setdefault(e["recipe"], {})
+        s[e["recipe"]][label] = s[e["recipe"]].get(label, 0) + 1
     return s
 
 
-def summary_lines(entries):
+def summary_lines(entries, gates=None):
+    gates = loom_gates() if gates is None else gates
+    counted = summarise(entries, gates)
     lines = []
-    for recipe in sorted(summarise(entries)):
-        s = summarise(entries)[recipe]
+    for recipe in sorted(counted):
+        s = counted[recipe]
         total = sum(s.values())
         parts = ", ".join(f"{n} {k}" for k, n in s.items() if n)
         lines.append(f"{recipe}: {total} entries -- {parts}")
     return lines
 
 
-def table(entries):
+def table(entries, gates=None):
+    gates = loom_gates() if gates is None else gates
     head = ("ENTRY", "RECIPE", "STATUS", "ARCH", "FILE")
-    rows = [head] + [(e["id"][:38], e["recipe"], e["status"], e["arch"] or "-",
+    rows = [head] + [(e["id"][:38], e["recipe"], status_label(e, gates), e["arch"] or "-",
                       (e["file"] or e.get("detail") or "")[:70]) for e in entries]
     widths = tuple(max(len(str(r[i])) for r in rows) for i in range(len(head)))
     out = []
@@ -823,7 +875,7 @@ def snapshot_of(models, pin, entries):
         "pin": pin,
         "fetched": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "models": models,
-        "entries": {e["id"]: {k: e[k] for k in ("recipe", "status", "arch", "file", "file_type", "tensors", "detail")
+        "entries": {e["id"]: {k: e[k] for k in ("recipe", "status", "arch", "file", "file_type", "tensors", "detail", "card")
                               if k in e}
                     for e in entries},
     }
@@ -1210,9 +1262,25 @@ def self_test():
             return
         raise AssertionError("a cache miss offline must say so")
 
+    def arm_status_label():
+        gates = {"loom-fun/x-loom": "gate-pass", "loom-fun/y-loom": "gate-fail"}
+        eq(status_label({"recipe": "loom", "status": "supported", "card": "loom-fun/x-loom"}, gates),
+           "supported (gated)", "a passed gate says so")
+        eq(status_label({"recipe": "loom", "status": "supported", "card": "loom-fun/y-loom"}, gates),
+           "loom card, gate-fail", "a failed gate says so")
+        eq(status_label({"recipe": "loom", "status": "supported", "card": "loom-fun/z-loom"}, gates),
+           "loom card, ungated", "no verdict is the ruling's default")
+        eq(status_label({"recipe": "loom", "status": "supported"}, gates),
+           "loom card, ungated", "a row with no card id cannot be called gated")
+        eq(status_label({"recipe": "llamacpp", "status": "supported", "card": "loom-fun/x-loom"}, gates),
+           "supported", "the gate is a Loom-only question")
+        eq(status_label({"recipe": "loom", "status": "arch-not-accepted", "card": "loom-fun/x-loom"}, gates),
+           "arch-not-accepted", "a gate cannot promote a row the architecture already refused")
+        eq(loom_gates("/nonexistent/loom.json"), {}, "a missing registry labels nothing gated")
+
     arm_scratch = [arm_arch, arm_truncated, arm_not_gguf, arm_pick, arm_split, arm_classify,
                    arm_loom_model_json, arm_non_text_note, arm_supported_rows_are_resolvable, arm_diff,
-                   arm_accepted_self_expiring, arm_cache_roundtrip]
+                   arm_accepted_self_expiring, arm_cache_roundtrip, arm_status_label]
     for fn in arm_scratch:
         arm(fn.__name__.replace("arm_", ""), fn)
     print(f"lemonade_coverage self-test: {n - fails}/{n} arms passed")
@@ -1276,7 +1344,8 @@ def main(argv=None):
                        and (not args.only or any(s.lower() in k.lower() for s in args.only))]
             entries = [{"id": e["id"], "recipe": e.get("recipe", ""), "status": e.get("status", ""),
                         "arch": e.get("arch", ""), "file": e.get("file", ""), "detail": e.get("detail", ""),
-                        **({"tensors": e["tensors"]} if "tensors" in e else {})} for e in entries]
+                        **({"tensors": e["tensors"]} if "tensors" in e else {}),
+                        **({"card": e["card"]} if "card" in e else {})} for e in entries]
         print(table(entries))
         print()
         for line in summary_lines(entries):

@@ -610,11 +610,16 @@ ArchTraits traits_for(const std::string& arch) {
         t.mla = true;
         t.split_kv_b = true;
         t.dsa_indexer = (arch == "deepseek32");
-        // engine#3857 slice 12 review: llama.cpp REQUIRES `tokenizer.ggml.pre`. A missing key is not a
-        // conservative default: the loader warns and picks "default", whose BPE switch has no case, so the
-        // regex list stays empty and merges run across whitespace (src/llama-vocab.cpp:2273/:283). The pin
-        // chooses the value by hashing the checkpoint's tokenizer, which this build cannot do (no BPE) --
-        // so it reads the RECIPE out of tokenizer.json instead: see load_tokenizer's `pre_from_recipe`.
+        // engine#3857 slice 12 review: llama.cpp REQUIRES `tokenizer.ggml.pre`, and a missing key is a behaviour:
+        // the loader warns and picks `LLAMA_VOCAB_PRE_TYPE_DEFAULT`, whose arm in the BPE constructor is
+        // src/llama-vocab.cpp:600 -- it installs the GENERIC regex set (`[\p{P}\$\+<=>^\~\|]+`, `'s|'t|…| ?\p{L}+|
+        // ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)`, `\p{N}+`, `[0-9][0-9][0-9]`). So the text is split by a splitter
+        // that is not Deepseek's -- no CJK range, no `\s+$`, digits in groups of three -- and the merges then see
+        // different strings. (An earlier revision of this comment said the regex list "stays empty"; that was
+        // wrong, and the difference matters: an empty list would merge whole lines, this one merges the wrong
+        // pieces.) The pin chooses the value by hashing the checkpoint's tokenizer, which this build cannot do
+        // (no BPE), so it reads the RECIPE out of tokenizer.json instead: see `pre_from_recipe` below, and
+        // `Options::pre` for the case where the recipe cannot tell two tokenizers apart.
         t.pre_from_recipe = true;
         return t;
     }
@@ -748,7 +753,8 @@ bool looks_special(const std::string& t) {
     return wrapped("<|", "|>") || wrapped("<\xef\xbd\x9c", "\xef\xbd\x9c>") || wrapped("<unused", ">");
 }
 
-void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const std::string& arch) {
+void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const std::string& arch,
+                    const std::string& pre_override = std::string()) {
     const json tj = read_json(dir / "tokenizer.json", false);
     const json tc = read_json(dir / "tokenizer_config.json", false);
     std::map<int64_t, std::string> base;
@@ -908,12 +914,19 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     // the RECIPE instead -- the pre_tokenizer block of tokenizer.json. Measured on the published files:
     //   V3 / V3.2  4 parts, Split "\p{N}{1,3}" first           -> llama.cpp's DEEPSEEK3_LLM table
     //   V2 / Coder 7 parts, Splits "[\r\n]" ... "\s+$" ...     -> DEEPSEEK_LLM / DEEPSEEK_CODER table
-    // "deepseek-v3" and "joyai-llm" are the SAME regex table in src/llama-vocab.cpp:327-329, so the V3 recipe
+    // "deepseek-v3" and "joyai-llm" are the SAME regex table in src/llama-vocab.cpp:327-331, so the V3 recipe
     // is safe to name as deepseek-v3 whatever the card calls it. V2 and Coder-V2 are structurally identical
     // (verified against DeepSeek-V2-Lite and DeepSeek-Coder-V2-Lite-Instruct: 7 identical pretokenizers), and
-    // the tables differ only in clean_spaces -- so the V2 branch names deepseek-llm and a Coder base needs the
-    // operator to say so; that ambiguity is the pin's too, which is why it hashes instead.
-    if (traits.pre_from_recipe) {
+    // the two tables are NOT the same shape -- an earlier revision of this comment said they "differ only in
+    // clean_spaces", which is backwards: all three deepseek pre-types set `clean_spaces = false`
+    // (:2516, :2521, :2526), and what differs is the regex list:
+    //   DEEPSEEK_LLM   (:317)  "[\r\n]", " ?<latin ranges>+", " ?[!-/:-~…]+", "\s+$", "<CJK>+", "\p{N}+"
+    //   DEEPSEEK_CODER (:351)  "[\r\n]", " ?\p{L}+", " ?\p{P}+", "<CJK>+", "\p{N}"
+    // so a Coder checkpoint named deepseek-llm splits `_`, `\p{P}` runs and digits differently from its own
+    // tokenizer. That is why `Options::pre` exists: the recipe cannot tell them apart and the operator can.
+    if (traits.pre_from_recipe && !pre_override.empty()) {
+        tok.pre = pre_override;
+    } else if (traits.pre_from_recipe) {
         bool v3 = false, v2 = false;
         if (tj.is_object() && tj.contains("pre_tokenizer") && tj["pre_tokenizer"].is_object()) {
             const json& pt = tj["pre_tokenizer"];
@@ -1406,7 +1419,7 @@ Result convert(const Options& opts) {
     for (auto& [name, ref] : tensors) ref.dtype = ref.t->dtype;
 
     Tokenizer tok;
-    load_tokenizer(dir, cfg, tok, arch->arch);
+    load_tokenizer(dir, cfg, tok, arch->arch, opts.pre);
 
     const std::string name = opts.name.empty() ? dir.filename().string() : opts.name;
     const std::string dtype = opts.dtype.empty() ? "bf16" : opts.dtype;
@@ -2529,7 +2542,7 @@ Result write_tensors(const Options& opts, const std::string& arch, std::vector<O
     // engine#3859: a graph that carries its own cos_cache decides the rotary base, not config.json.
     if (rope_theta > 0.0) c.rope_theta = rope_theta;
     Tokenizer tok;
-    load_tokenizer(dir, cfg, tok, a->arch);
+    load_tokenizer(dir, cfg, tok, a->arch, opts.pre);
 
     // What `general.file_type` says: the field is advisory (llama.cpp reads each tensor's own type),
     // so it names the widest quantisation the file carries, Q8_0 over Q4_1.

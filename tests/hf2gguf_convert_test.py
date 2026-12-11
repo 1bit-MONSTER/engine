@@ -1842,8 +1842,33 @@ def main():
         if dr2.returncode == 0:
             f2, _t2 = read(dv2out)
             same(f2.get("tokenizer.ggml.pre"), "deepseek-llm",
-                 "the V2 recipe is named deepseek-llm (a Coder-V2 base wants deepseek-coder and is "
-                 "structurally identical -- stated as a limit, not guessed)")
+                 "the V2 recipe is named deepseek-llm (a Coder-V2 base is structurally identical and needs "
+                 "--tokenizer-pre to say so)")
+
+        # ... and --tokenizer-pre is that way out: the recipe cannot tell V2 from Coder-V2 (byte-identical
+        # pre_tokenizer blocks), and the two llama.cpp tables split '_', \p{P} runs and digits differently.
+        dv2c = os.path.join(tmp, "deepseek2-coderpre")
+        os.makedirs(dv2c)
+        deepseek_checkpoint(dv2c, mtp_block=False, pre_kind="v2")
+        dv2cout = os.path.join(tmp, "deepseek2-coderpre.gguf")
+        dcr = run(binary, [dv2c, "--out", dv2cout, "--tokenizer-pre", "deepseek-coder"])
+        check(dcr.returncode == 0, "a deepseek2 checkpoint with --tokenizer-pre converts (rc 0)", dcr.stderr.strip())
+        if dcr.returncode == 0:
+            fc, _tc = read(dv2cout)
+            same(fc.get("tokenizer.ggml.pre"), "deepseek-coder",
+                 "--tokenizer-pre names the pre-tokenizer, overriding what the recipe inferred")
+
+        # the flag wins over the recipe even when the recipe is confident (V3 -> deepseek-v3 is only a default)
+        dv3o = os.path.join(tmp, "deepseek2-preoverride")
+        os.makedirs(dv3o)
+        deepseek_checkpoint(dv3o, mtp_block=False, pre_kind="v3")
+        dv3oout = os.path.join(tmp, "deepseek2-preoverride.gguf")
+        dor = run(binary, [dv3o, "--out", dv3oout, "--tokenizer-pre", "llama-bpe"])
+        check(dor.returncode == 0, "the flag converts a V3-recipe checkpoint too (rc 0)", dor.stderr.strip())
+        if dor.returncode == 0:
+            fo, _to = read(dv3oout)
+            same(fo.get("tokenizer.ggml.pre"), "llama-bpe",
+                 "the flag overrides even a confident recipe -- it is an operator's statement, not a hint")
 
         # and a tokenizer with NO recognisable recipe writes no key -- but says so on the conversion line
         dpre = os.path.join(tmp, "deepseek2-nopre")

@@ -161,8 +161,36 @@ def do_check(repo, pr):
     if pend:
         print(f"PENDING review(s) {pend}: every lane's post to this PR will be rejected until they are cleared")
         print("  post with --as-comment (pr_review_queue reads comments too); the draft belongs to the lane that opened it")
-    print(f"verdicted at this head: {'yes' if verdicted_at(reviews + comments, head) else 'NO'}")
+    verdict_seen = verdicted_at(reviews + comments, head)
+    print(f"verdicted at this head: {'yes' if verdict_seen else 'NO'}")
+    if not verdict_seen:
+        note = declared_shape_note(head, reviews + comments)
+        if note:
+            for line in note:
+                print(f"  note: {line}")
     return 0
+
+
+def declared_shape_note(head, items):
+    """Why this gate answered NO although a human approved: the declared shape, and how to make it readable.
+
+    The fleet brief tells reviewers to write `**APPROVE at <sha8>**`.  This gate does not read that shape by design --
+    a merge gate that accepts prose can be approved by mistake -- so a lane that sees `NO` on a PR a human approved
+    reads it as a merge-watcher bug and re-pings the reviewer.  Measured 12-11: 23 open PRs were approved in that
+    shape and unreadable here.  Prints the shape it DID find; the verdict itself is unchanged.
+    """
+    try:
+        from pr_review_queue import declared_verdict          # the queue's reader: one vocabulary, not two readers
+    except Exception:                                          # not importable when run from elsewhere
+        return None
+    for item in items:
+        found = declared_verdict(item.get("body") or "")
+        if found and (head.startswith(found[1]) or found[1].startswith(head[:7])):
+            return [f"this head carries `{found[0]} at {found[1]}` in the declared reviewer shape, which this gate "
+                    f"does not read (deliberately: a merge gate that accepts prose can be approved by mistake)",
+                    f"to make it readable, post the verdict through `tools/ci/pr_verdict.py --post <repo> <pr> "
+                    f"VERDICT --verdict READY --as-comment`, or add a line `VERDICT at {head[:7]}: READY`"]
+    return None
 
 
 def do_post(repo, pr, body_file, verdict, dry_run, as_comment=False):
@@ -219,6 +247,15 @@ def self_test():
     assert first_line_sha("VERDICT: READY\nabcdef1 in the body") is None          # the trap: sha not in line 1
     assert verdict_in_first_line("abcdef1 CHANGES — no") == "CHANGES"
     assert verdict_in_first_line("abcdef1 maybe") is None
+
+    # The declared reviewer shape is NOT a gate verdict -- that is the point of it being separate -- but the gate must
+    # say so, or a lane reads `NO` on a human-approved PR as a merge-watcher bug (23 such PRs on 12-11).
+    note = declared_shape_note("abcdef1234567890", [{"body": "**APPROVE at abcdef1234**"}])
+    assert note and "does not read" in note[0] and "--as-comment" in note[1], note
+    assert declared_shape_note("abcdef1234567890", [{"body": "**APPROVE at 9999999999**"}]) is None, "other head"
+    assert declared_shape_note("abcdef1234567890", [{"body": "`APPROVE at abcdef1234`"}]) is None, "quoted form"
+    assert declared_shape_note("abcdef1234567890", [{"body": "VERDICT at abcdef1: READY"}]) is None, \
+        "a real gate verdict needs no note -- it was read"
 
     ok, why = classify("VERDICT at abcdef1: READY", H)
     assert ok, why

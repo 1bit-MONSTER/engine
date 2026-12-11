@@ -190,7 +190,15 @@ s=$(date +%s); BOX_HOLD_WHO="cl-inkling d" sh "$BH" gpu true 2> "$T/err17"; rc=$
 [ -z "$(grep -l 'cl-inkling d' "$T"/locks/queue/* 2> /dev/null)" ] && ok "  ... and it was never queued" || bad "the refused ticket is in the queue"
 BOX_HOLD_WHO="cl-inkling-npu x" sh "$BH" gpu true 2> "$T/err19a" & n1=$!
 BOX_HOLD_WHO="cl-hf y" sh "$BH" gpu true 2> "$T/err19b" & n2=$!
-sleep 0.4
+# Poll for the two waiters instead of sleeping a fixed 0.4 s: under a loaded ctest -j they have not registered yet and
+# the arm failed with "other lanes: []" on plain main (BACKLOG, pi-recut 12-11). The neighbouring arms already poll
+# for exactly this reason; a real cap or a broken queue still fails, because the poll only bounds how long we wait
+# before reading.
+nq=0; for _ in $(seq 1 50); do
+  nq=$(grep -l -e '^cl-inkling-npu ' -e '^cl-hf ' "$T"/locks/queue/* 2> /dev/null | wc -l)
+  [ "$nq" -ge 2 ] && break
+  sleep 0.1
+done
 for f in "$T"/locks/queue/*; do cat "$f"; done 2> /dev/null | grep -q '^cl-inkling-npu x' && grep -q '^cl-hf y' $(ls "$T"/locks/queue/* 2> /dev/null) /dev/null \
   && ok "other lanes queue normally, incl. a dashed lane name (cl-inkling-npu is not cl-inkling)" || bad "other lanes: [$(cat "$T/err19a" "$T/err19b")]"
 BOX_HOLD_PRIORITY=board BOX_HOLD_WHO=cl-lb-z sh "$BH" gpu true & sleep 0.3

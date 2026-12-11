@@ -187,8 +187,15 @@ s=$(date +%s); BOX_HOLD_WHO="cl-inkling d" sh "$BH" gpu true 2> "$T/err17"; rc=$
 [ -z "$(grep -l 'cl-inkling d' "$T"/locks/queue/* 2> /dev/null)" ] && ok "  ... and it was never queued" || bad "the refused ticket is in the queue"
 BOX_HOLD_WHO="cl-inkling-npu x" sh "$BH" gpu true 2> "$T/err19a" & n1=$!
 BOX_HOLD_WHO="cl-hf y" sh "$BH" gpu true 2> "$T/err19b" & n2=$!
-sleep 0.4
-for f in "$T"/locks/queue/*; do cat "$f"; done 2> /dev/null | grep -q '^cl-inkling-npu x' && grep -q '^cl-hf y' $(ls "$T"/locks/queue/* 2> /dev/null) /dev/null \
+# Poll for both tickets instead of a fixed 0.4 s (BACKLOG pi-recut 12-11): under a loaded ctest -j the two waiters had
+# not registered yet and the arm read an empty queue (`FAIL other lanes: []`, CI and strixhalo on plain main). Same shape
+# as arm 20's poll below. A capped lane is refused at once (exit 4, no ticket), so the timeout still fails a real cap.
+q19=no; for _ in $(seq 1 75); do
+  qs=$(cat "$T"/locks/queue/* 2> /dev/null)
+  printf '%s\n' "$qs" | grep -q '^cl-inkling-npu x' && printf '%s\n' "$qs" | grep -q '^cl-hf y' && { q19=yes; break; }
+  sleep 0.2
+done
+[ "$q19" = yes ] \
   && ok "other lanes queue normally, incl. a dashed lane name (cl-inkling-npu is not cl-inkling)" || bad "other lanes: [$(cat "$T/err19a" "$T/err19b")]"
 BOX_HOLD_PRIORITY=board BOX_HOLD_WHO=cl-lb-z sh "$BH" gpu true & sleep 0.3
 for i in 1 2 3 4; do BOX_HOLD_WHO="coder-llm" sh "$BH" gpu true & done

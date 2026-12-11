@@ -726,20 +726,24 @@ void test_external_1p5_genre(const std::string& root) {
     int64_t off = embed + norms;
     // The MatMulNBits spelling: weight, scales and zeros are EMPTY and the blob is input 6. The SSMLP node names its
     // three blobs among 21 inputs, at the positions the real packs use (8, 13, 18).
-    const auto write = [&](bool name_the_mlp) {
+    // engine#3862 review, point 3: a genre that reports nothing is indistinguishable from one with a blind spot, so the
+    // same fixture is also written WITHOUT one projection (o_proj: no blob, no node) -- nothing is unclaimed there, so
+    // the import is not what refuses it; the panel is, by name.
+    const auto write = [&](bool name_the_mlp, bool with_o = true) {
         off = embed + norms;
         std::vector<std::string> inits{pb::tensor("model.embed_tokens.weight", {V, H}, "model.data", 0, uint64_t(embed), 1)};
         inits.push_back(pb::tensor("model.layers.0.input_layernorm.weight", {H}, "model.data", uint64_t(embed),
                                    uint64_t(H * 4), 1));
         inits.push_back(pb::tensor("model.layers.0.post_attention_layernorm.weight", {H}, "model.data",
                                    uint64_t(embed + H * 4), uint64_t(H * 4), 1));
-        for (const auto& [name, len] : {std::pair<std::string, int64_t>{blob, qkv}, {oblob, o}, {gblob, gate},
-                                        {ublob, gate}, {dblob, down}}) {
+        std::vector<std::pair<std::string, int64_t>> blobs{{blob, qkv}, {gblob, gate}, {ublob, gate}, {dblob, down}};
+        if (with_o) blobs.insert(blobs.begin() + 1, {oblob, o});
+        for (const auto& [name, len] : blobs) {
             inits.push_back(pb::tensor(name, {len}, "model.data", uint64_t(off), uint64_t(len), 2));
             off += len;
         }
-        std::vector<std::string> nodes{pb::matmulnbits("qkv", {"x", "", "", "", "", blob}, H, NH * HD + 2 * NKV * HD, 4, 128),
-                                       pb::matmulnbits("o", {"y", "", "", "", "", oblob}, H, H, 4, 128)};
+        std::vector<std::string> nodes{pb::matmulnbits("qkv", {"x", "", "", "", "", blob}, H, NH * HD + 2 * NKV * HD, 4, 128)};
+        if (with_o) nodes.push_back(pb::matmulnbits("o", {"y", "", "", "", "", oblob}, H, H, 4, 128));
         std::string n;
         pb::str(n, 1, "act");
         pb::str(n, 1, "resid");
@@ -840,9 +844,20 @@ void test_external_1p5_genre(const std::string& root) {
         check(refused && what.find("MatMulNBits_packed") != std::string::npos,
               "1.5-era: and the refusal names the first blob the graph never claims");
     }
-    std::printf("1.5-era packed-input genre: 14 arms (5 blobs claimed through the sixth input and SSMLP, 7 roles + 2 "
-                "norms per layer in the container, no per-tensor refusal for what the writer places, 3 unclaimed "
-                "counted and refused)\n");
+    // A projection the pack genuinely does not carry is still refused by name (engine#3862 review, point 3).
+    write(true, /*with_o=*/false);
+    {
+        const auto planned = pi::plan(dir.string());
+        std::string named;
+        for (const auto& r : planned.refused())
+            if (r.find("o_proj") != std::string::npos) named = r;
+        check(!named.empty(), "1.5-era: a projection with no packed blob is still refused by name");
+        check(named.find("no packed blob") != std::string::npos,
+              "1.5-era: and the refusal says what is absent, not the .qweight spelling it never had (" + named + ")");
+    }
+    std::printf("1.5-era packed-input genre: 16 arms (5 blobs claimed through the sixth input and SSMLP, 7 roles + 2 "
+                "norms per layer in the container, no per-tensor refusal for what the writer places, a genuinely "
+                "absent projection refused by name, 3 unclaimed counted and refused)\n");
     fs::remove_all(dir);
 }
 

@@ -46,7 +46,6 @@ int onebit_ort_run_main(int argc, char** argv);
 #include "image_pack.h"   // 1bit image-info: what an image pack carries and what to fetch (engine#3864)
 #include "image_gen.h"    // 1bit image: one image from readable diffusers weights, in-process (engine#3864)
 #include "image_serve.h"  // 1bit serve -m <image dir>: /v1/images/generations in-process (engine#3864)
-
 #include "q4nx_cache.h"
 #include "genai.h"        // 1bit onnx-info: an ORT GenAI package's repack plan (engine#3859)
 #include "repack.h"       // 1bit onnx2gguf: that plan, decoded into a GGUF (engine#3859)

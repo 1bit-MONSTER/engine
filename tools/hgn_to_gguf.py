@@ -3638,7 +3638,8 @@ def head_order_check(source, gguf_urls, layer=None, use_range=True):
 # `--tile=N` had.  `test` guards it: an unknown flag exits 2 and names the nearest real one.
 KNOWN_FLAGS = ("--self-test", "--plan", "--verify", "--audit", "--convert", "--decode-check", "--ht-golden",
                "--head-order-check", "--i4r-check", "--shape-check", "--range", "--allow-partial", "--resume",
-               "--for-llamacpp", "--jobs", "--name", "--expert", "--first", "--layer", "--ref", "--ple", "--drafter")
+               "--for-llamacpp", "--jobs", "--name", "--expert", "--first", "--layer", "--ref", "--ple", "--drafter",
+               "--drafter-from")
 
 
 def unknown_flags(flags):

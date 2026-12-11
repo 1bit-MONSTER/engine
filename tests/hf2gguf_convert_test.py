@@ -1291,6 +1291,72 @@ OSH, OSHEADS, OSKV, OSHD = 16, 2, 1, 8
 OSFF, OSE, OSV = 8, 2, 6
 
 
+# engine#3857 slice 15: Qwen3.5-MoE. A hybrid -- one linear-attention layer, one full-attention layer -- whose
+# linear layers carry a V-head order ggml does not use (grouped -> tiled), and whose experts are stacked with
+# gate/up fused into one tensor split into CONTIGUOUS halves on dim -2.
+Q5H, Q5HEADS, Q5KV, Q5HD = 16, 2, 1, 8
+Q5FF, Q5E, Q5V = 8, 2, 6
+Q5KHEADS, Q5VHEADS, Q5KDIM, Q5VDIM = 1, 2, 4, 4
+
+
+def qwen35moe_checkpoint(dirpath, equal_heads=False):
+    tensors = []
+    vheads = Q5KHEADS if equal_heads else Q5VHEADS
+
+    def add(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "F32", b"".join(struct.pack("<f", value(name, i)) for i in range(n))))
+
+    for b in range(2):
+        p = f"model.layers.{b}."
+        add(p + "input_layernorm.weight", [Q5H])
+        add(p + "post_attention_layernorm.weight", [Q5H])
+        if b == 0:                       # the linear-attention layer
+            qkv = 2 * Q5KHEADS * Q5KDIM + vheads * Q5VDIM
+            add(p + "linear_attn.in_proj_qkv.weight", [qkv, Q5H])
+            add(p + "linear_attn.in_proj_z.weight", [vheads * Q5VDIM, Q5H])
+            add(p + "linear_attn.in_proj_a.weight", [vheads, Q5H])
+            add(p + "linear_attn.in_proj_b.weight", [vheads, Q5H])
+            add(p + "linear_attn.out_proj.weight", [Q5H, vheads * Q5VDIM])
+            add(p + "linear_attn.A_log", [vheads])
+            # NB: no `dt_bias` here. The pin's table spells that projection `linear_attn.dt_proj`
+            # (`tensor_mapping.py:1106-1107`, "qwen3next" / "qwen3.5 text"), and a fixture that invented
+            # `dt_bias` was refused by name -- which is the refusal working. Its reorder branch is therefore
+            # NOT exercised by these arms; the ones that are: qkv (V rows only), z, a/b, A_log, out_proj (cols).
+        else:                            # the full-attention layer
+            for proj, width in (("q_proj", Q5HEADS * Q5HD), ("k_proj", Q5KV * Q5HD),
+                                ("v_proj", Q5KV * Q5HD), ("o_proj", Q5H)):
+                add(p + f"self_attn.{proj}.weight", [width, Q5H])
+        add(p + "mlp.router.weight", [Q5E, Q5H])
+        add(p + "mlp.experts.gate_up_proj", [Q5E, 2 * Q5FF, Q5H])   # [E, 2*ff, n_embd]
+        add(p + "mlp.experts.down_proj", [Q5E, Q5H, Q5FF])          # [E, n_embd, ff]
+    add("model.embed_tokens.weight", [Q5V, Q5H])
+    add("model.norm.weight", [Q5H])
+    add("lm_head.weight", [Q5V, Q5H])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(Q5V - 1)}
+    vocab["<|endoftext|>"] = Q5V - 1
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
+                   "added_tokens": [{"id": Q5V - 1, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False}, f)
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["Qwen3_5MoeForCausalLM"], "model_type": "qwen3_5_moe",
+                   "num_hidden_layers": 2, "hidden_size": Q5H, "num_attention_heads": Q5HEADS,
+                   "num_key_value_heads": Q5KV, "head_dim": Q5HD, "intermediate_size": Q5FF,
+                   "moe_intermediate_size": Q5FF, "num_experts": Q5E, "num_experts_per_tok": 1,
+                   "linear_num_key_heads": Q5KHEADS, "linear_num_value_heads": vheads,
+                   "linear_key_head_dim": Q5KDIM, "linear_value_head_dim": Q5VDIM,
+                   "rms_norm_eps": 1e-6, "max_position_embeddings": 64, "vocab_size": Q5V,
+                   "eos_token_id": Q5V - 1, "tie_word_embeddings": False,
+                   "layer_types": ["linear_attention", "full_attention"],
+                   "rope_parameters": {"rope_theta": 10000000.0, "mrope_section": [2, 2, 2, 2]}}, f)
+
+
 def gptoss_mxfp4_checkpoint(dirpath, hidden=64, ff=32, ne=2):
     """The PUBLISHED layout: experts as MXFP4 `*_blocks` (uint8, [E, n, m/32, 16]) + `*_scales`
     (uint8, [E, n, m/32]), one E8M0 scale per 32 values -- what gpt-oss-20b/120b actually ship, as
@@ -3161,6 +3227,96 @@ def main():
                   f"all {OSE * OSH * OSFF * 3 + OSE * OSFF * 2 + OSE * OSH} split elements are the source "
                   "elements the reference picks (gate even, up odd, down transposed)", f"{bad} differ")
 
+
+
+        # engine#3857 slice 15: Qwen3.5-MoE -- hybrid attention, MRoPE sections, the linear-attention V-head
+        # reorder, and a stacked-expert split into CONTIGUOUS halves on dim -2 (not gpt-oss's interleave).
+        q5dir = os.path.join(tmp, "qwen35moe")
+        os.makedirs(q5dir)
+        qwen35moe_checkpoint(q5dir)
+        q5out = os.path.join(tmp, "qwen35moe.gguf")
+        q5r = run(binary, [q5dir, "--out", q5out, "--dtype", "f32"])
+        check(q5r.returncode == 0, "a qwen35moe checkpoint converts (rc 0)", q5r.stderr.strip())
+        if q5r.returncode == 0:
+            q5f, q5t = read(q5out)
+            same(q5f.get("general.architecture"), "qwen35moe", "general.architecture is qwen35moe")
+            same(q5f.get("qwen35moe.rope.dimension_sections"), [2, 2, 2, 2],
+                 "rope.dimension_sections is written from the checkpoint's mrope_section")
+            src5 = os.path.join(q5dir, "model.safetensors")
+            # the expert split: gate is the FIRST contiguous half of dim -2, up the second
+            gu = read_safetensors_tensor(src5, "model.layers.0.mlp.experts.gate_up_proj")
+            got_g = list(np.frombuffer(bytes(memoryview(q5t["blk.0.ffn_gate_exps.weight"].data)), dtype=np.float32))
+            got_u = list(np.frombuffer(bytes(memoryview(q5t["blk.0.ffn_up_exps.weight"].data)), dtype=np.float32))
+            same(tuple(int(x) for x in q5t["blk.0.ffn_gate_exps.weight"].shape), (Q5H, Q5FF, Q5E),
+                 "gate is (n_embd, ff, E) in ggml order")
+            bad = 0
+            for e in range(Q5E):
+                for r in range(2 * Q5FF):
+                    src_row = gu[(e * 2 * Q5FF + r) * Q5H:(e * 2 * Q5FF + r) * Q5H + Q5H]
+                    dst = got_g if r < Q5FF else got_u
+                    off = (e * Q5FF + (r % Q5FF)) * Q5H
+                    for h in range(Q5H):
+                        if dst[off + h] != src_row[h]:
+                            bad += 1
+            check(bad == 0, "gate/up are the two CONTIGUOUS halves of dim -2, element-exact", f"{bad} differ")
+
+            # the V-head reorder: grouped [n_k, n_v_per_k] -> tiled [n_v_per_k, n_k]
+            def perm_rows(n_v_per_k, hd):
+                out = []
+                for i in range(n_v_per_k):
+                    for kk in range(Q5KHEADS):
+                        out += [(kk * n_v_per_k + i) * hd + d for d in range(hd)]
+                return out
+
+            qkv_src = read_safetensors_tensor(src5, "model.layers.0.linear_attn.in_proj_qkv.weight")
+            qkv_got = list(np.frombuffer(bytes(memoryview(q5t["blk.0.attn_qkv.weight"].data)), dtype=np.float32))
+            qkrows = 2 * Q5KHEADS * Q5KDIM
+            perm = perm_rows(Q5VHEADS // Q5KHEADS, Q5VDIM)
+            badq = 0
+            for r in range(qkrows):
+                for h in range(Q5H):
+                    if qkv_got[r * Q5H + h] != qkv_src[r * Q5H + h]:
+                        badq += 1
+            for r in range(len(perm)):
+                for h in range(Q5H):
+                    if qkv_got[(qkrows + r) * Q5H + h] != qkv_src[(qkrows + perm[r]) * Q5H + h]:
+                        badq += 1
+            check(badq == 0,
+                  "in_proj_qkv: the Q/K rows are untouched and only the V rows are reordered (grouped->tiled)",
+                  f"{badq} differ")
+
+            # out_proj is reordered by COLUMNS, not rows
+            op_src = read_safetensors_tensor(src5, "model.layers.0.linear_attn.out_proj.weight")
+            # the map names this one `ssm_out` (tensor_mapping.py), not `linear_attn_out_proj`: the first
+            # version of this arm looked for a name that never exists and skipped silently, so the COLUMN
+            # reorder went unasserted while the suite stayed green. Assert the name first.
+            check("blk.0.ssm_out.weight" in q5t, "out_proj lands as blk.0.ssm_out.weight")
+            op_got = list(np.frombuffer(bytes(memoryview(q5t["blk.0.ssm_out.weight"].data)), dtype=np.float32)) \
+                if "blk.0.ssm_out.weight" in q5t else None
+            if op_got is not None:
+                badc = 0
+                for r in range(Q5H):
+                    for j in range(Q5VHEADS * Q5VDIM):
+                        if op_got[r * (Q5VHEADS * Q5VDIM) + j] != op_src[r * (Q5VHEADS * Q5VDIM) + perm[j]]:
+                            badc += 1
+                check(badc == 0, "out_proj is reordered by columns, element-exact", f"{badc} differ")
+
+        # the guard: equal head counts mean NO reorder at all -- the arm that proves the condition, not the
+        # happy path. Same bytes in, same bytes out.
+        q5edir = os.path.join(tmp, "qwen35moe-equal")
+        os.makedirs(q5edir)
+        qwen35moe_checkpoint(q5edir, equal_heads=True)
+        q5eout = os.path.join(tmp, "qwen35moe-equal.gguf")
+        q5er = run(binary, [q5edir, "--out", q5eout, "--dtype", "f32"])
+        check(q5er.returncode == 0, "a qwen35moe checkpoint with equal head counts converts (rc 0)",
+              q5er.stderr.strip())
+        if q5er.returncode == 0:
+            _e5f, e5t = read(q5eout)
+            src5e = os.path.join(q5edir, "model.safetensors")
+            qkv_src_e = read_safetensors_tensor(src5e, "model.layers.0.linear_attn.in_proj_qkv.weight")
+            qkv_got_e = list(np.frombuffer(bytes(memoryview(e5t["blk.0.attn_qkv.weight"].data)), dtype=np.float32))
+            check(qkv_got_e == qkv_src_e,
+                  "equal head counts leave the V rows in the checkpoint's order (no reorder)")
 
         # engine#3857 slice 14, the MXFP4 half: the PUBLISHED gpt-oss layout (blocks + scales, one E8M0
         # scale per 32). The arms below are byte-exact, because the repack is a permutation per block and a

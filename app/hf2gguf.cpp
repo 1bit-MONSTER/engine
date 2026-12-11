@@ -541,6 +541,13 @@ struct ArchTraits {
     // engine#3857 slice 14: gpt-oss stacks its experts on disk ([E, ...] tensors) and fuses gate+up, so the
     // three names per layer need a real transform rather than a map row (conversion/gpt_oss.py:93-123).
     bool stack_split = false;
+    // engine#3857 slice 15: Qwen3.5-MoE -- interleaved MRoPE (required) and the linear-attention V-head
+    // reorder. Its experts map to a FUSED `ffn_gate_up_exps`, so it is NOT stack_split.
+    bool mrope = false;
+    // engine#3857 slice 15: qwen35moe's experts are stacked AND gate/up are fused into one tensor, split into
+    // CONTIGUOUS HALVES on dim -2 (conversion/qwen.py:107-123). That is a third shape beside gpt-oss's
+    // interleaved-on-the-last-axis split, so it gets its own flag rather than reusing `stack_split`.
+    bool split_gate_up_halves = false;
     // GLM picks its special tokens by NAME out of the tokenizer's added vocab, not by the ids in
     // config.json -- whose eos_token_id is an array of three (conversion/base.py _set_vocab_glm).
     const char* tok_bos = nullptr;
@@ -642,6 +649,21 @@ ArchTraits traits_for(const std::string& arch) {
         t.default_add_bos = false;
         t.bpe_keys = false;
         t.stack_split = true;
+        return t;
+    }
+    // engine#3857 slice 15: Qwen3.5-MoE (conversion/qwen.py:813-816 Qwen3_5MoeTextModel). A hybrid -- some
+    // layers linear attention, the rest full -- and the linear ones carry a V-head order ggml does not use.
+    // Its experts map to a FUSED `ffn_gate_up_exps`, so no stacked split is needed here.
+    if (arch == "qwen35moe") {
+        ArchTraits t;
+        t.kv_dims = true;
+        t.rope = true;
+        t.eps_key = ".attention.layer_norm_rms_epsilon";
+        t.eps_json = "rms_norm_eps";
+        t.ctx_json = "max_position_embeddings";
+        t.pre = "qwen2";
+        t.mrope = true;
+        t.split_gate_up_halves = true;
         return t;
     }
     return ArchTraits{};
@@ -1017,6 +1039,13 @@ struct Ctx {
     double rope_factor = 0.0, yarn_beta_fast = 0.0, yarn_beta_slow = 0.0;
     int64_t rope_orig_ctx = 0;
     int yarn_truncate = -1;     // -1 = the checkpoint does not say
+    // engine#3857 slice 15: Qwen3.5-MoE's linear-attention layers. HF stores the V heads GROUPED by K head
+    // and ggml broadcasts them TILED, so linear_attn tensors are permuted when the two counts differ
+    // (conversion/qwen.py:618-674). Equal counts means nothing to do, and that arm matters.
+    int64_t lin_k_heads = 0, lin_v_heads = 0, lin_k_dim = 0, lin_v_dim = 0;
+    // MRoPE: `{arch}.rope.dimension_sections` is REQUIRED by llama.cpp's qwen35 loaders and the reference
+    // always writes it, defaulting to [11, 11, 10, 0] when the checkpoint omits it (qwen.py:676-689).
+    std::vector<uint32_t> mrope_sections;
 };
 
 uint64_t space_available(const std::string& out) {
@@ -1279,6 +1308,22 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
         if (c.moe_ffn <= 0 && c.ffn > 0) c.moe_ffn = c.ffn;
         c.sliding_window = json_int(cfg, "sliding_window", 0);
     }
+    // engine#3857 slice 15: Qwen3.5-MoE's linear-attention geometry and its MRoPE sections.
+    if (traits.mrope) {
+        c.lin_k_heads = json_int(cfg, "linear_num_key_heads", 0);
+        c.lin_v_heads = json_int(cfg, "linear_num_value_heads", 0);
+        c.lin_k_dim = json_int(cfg, "linear_key_head_dim", 0);
+        c.lin_v_dim = json_int(cfg, "linear_value_head_dim", 0);
+        const json* rp2 = nullptr;
+        if (cfg.contains("rope_parameters") && cfg["rope_parameters"].is_object()) rp2 = &cfg["rope_parameters"];
+        else if (cfg.contains("rope_scaling") && cfg["rope_scaling"].is_object()) rp2 = &cfg["rope_scaling"];
+        if (rp2 != nullptr && rp2->contains("mrope_section") && (*rp2)["mrope_section"].is_array())
+            for (const auto& v : (*rp2)["mrope_section"])
+                c.mrope_sections.push_back(static_cast<uint32_t>(v.is_number() ? v.get<int64_t>() : 0));
+        while (c.mrope_sections.size() < 4) c.mrope_sections.push_back(0);
+        if (c.mrope_sections[0] + c.mrope_sections[1] + c.mrope_sections[2] == 0)
+            c.mrope_sections = {11u, 11u, 10u, 0u};
+    }
     // engine#3857 slice 14 review: rope scaling, read from whichever object the checkpoint uses. MEASURED on
     // openai/gpt-oss-20b/config.json: it carries a top-level `rope_theta: 150000` and a `rope_scaling` object
     // ({rope_type yarn, factor 32, original_max_position_embeddings 4096, beta_fast 32, beta_slow 1,
@@ -1438,6 +1483,9 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
             if (c.routed_scale > 0.0) kw.kv_f32(a + ".expert_weights_scale", static_cast<float>(c.routed_scale));
             kw.kv_bool(a + ".expert_weights_norm", c.norm_topk);
         }
+        // engine#3857 slice 15: MRoPE sections. Required by the qwen35 loaders, not optional.
+        if (traits.mrope && !c.mrope_sections.empty())
+            kw.kv_u32s(a + ".rope.dimension_sections", c.mrope_sections);
         // engine#3857 slice 14: gpt-oss alternates sliding and full attention (`layer_types`), and
         // llama.cpp reads the window from this key (gguf-py add_sliding_window -> attention.sliding_window).
         if (c.sliding_window > 0) kw.kv_u32(a + ".attention.sliding_window", static_cast<uint32_t>(c.sliding_window));
@@ -1798,6 +1846,12 @@ Result convert(const Options& opts) {
     // engine#3857 slice 14: an MXFP4 stacked expert arrives as two tensors (`*_blocks`, then `*_scales`), so
     // the first is held here until its pair shows up.
     std::map<std::string, const TensorRef*> pending_mxfp4;
+    // element count of a ggml-order shape
+    const auto elems = [](const std::vector<uint64_t>& d) {
+        uint64_t n = 1;
+        for (uint64_t v : d) n *= v;
+        return n;
+    };
     size_t ignored = 0;
     // engine#3857 slice 11: the NextN/MTP block, counted so the conversion line can say how many tensors were
     // dropped on purpose instead of leaving "some tensors were skipped" to be taken on faith.
@@ -2098,6 +2152,86 @@ Result convert(const Options& opts) {
             }
         }
 
+        // engine#3857 slice 15: qwen35moe's stacked experts. The reference SPLITS `gate_up_proj` before the
+        // map ever sees it (conversion/qwen.py:107-123), and on a different axis from gpt-oss:
+        //   mlp.experts.gate_up_proj  [E, 2*ff, n_embd] -> gate [..., :ff, :] and up [..., ff:, :]
+        //                                                  CONTIGUOUS halves on dim -2, NO transpose
+        //   mlp.experts.down_proj     [E, n_embd, n_ff] -> renamed only
+        // ggml then reads the reversal: (n_embd, ff, E) for gate/up and (n_ff, n_embd, E) for down. Reusing
+        // gpt-oss's interleaved split here would pair each gate row with an up row -- wrong weights, right
+        // shapes, and nothing downstream would notice.
+        if (traits.split_gate_up_halves) {
+            const std::string ex = "model.layers.{bid}.mlp.experts.";
+            const bool gu = split.base == ex + "gate_up_proj";
+            const bool dn = split.base == ex + "down_proj";
+            if ((gu || dn) && split.suffix.empty()) {
+                const auto& sh = ref.t->shape;
+                const uint32_t esz = element_size(ref.dtype);
+                std::string od = dtype == "same" ? std::string("BF16") : dtype;
+                if (od == "bf16") od = "BF16";
+                else if (od == "f16") od = "F16";
+                else if (od == "f32") od = "F32";
+                if (od != "F32" && od != "F16" && od != "BF16")
+                    throw std::runtime_error(name_ + ": a stacked expert tensor is re-laid element by element, so "
+                                                          "--dtype must be f32/f16/bf16 (got " + od + ")");
+                if (sh.size() != 3) throw std::runtime_error(name_ + ": a stacked expert must be 3-D [E, a, b]");
+                const uint64_t ne = static_cast<uint64_t>(sh[0]);
+                const char* src = reinterpret_cast<const char*>(ref.t->data);
+                const auto emit_block = [&](const char* tensor, std::vector<uint64_t> dims, const char* from,
+                                            unsigned bit) {
+                    Planned p;
+                    p.gguf_name = expand(std::string("blk.{bid}.") + tensor, split.block);
+                    // size the buffer BEFORE moving `dims` into the plan: reading a moved-from vector gives
+                    // an empty shape, so `elems()` returned 1 and every `down` tensor was written 4 bytes long
+                    // while the header declared its full size -- the file came out short and gguf-py clipped
+                    // the last tensors. A use-after-move that produces a plausible small number, not a crash.
+                    const size_t n_bytes = static_cast<size_t>(elems(dims) * esz);
+                    p.dims_rev = std::move(dims);
+                    p.in_dtype = ref.dtype;
+                    p.out_dtype = od;
+                    p.owned.assign(from, from + n_bytes);
+                    planned.push_back(std::move(p));
+                    map_exps[split.block] |= bit;
+                };
+                if (dn) {
+                    // [E, n_embd, n_ff] -- a rename; the reversal is already what ggml wants
+                    const uint64_t n_embd = static_cast<uint64_t>(sh[1]);
+                    const uint64_t n_ff = static_cast<uint64_t>(sh[2]);
+                    emit_block("ffn_down_exps.weight", {n_ff, n_embd, ne}, src, 4u);
+                } else {
+                    const uint64_t two = static_cast<uint64_t>(sh[1]);
+                    const uint64_t n_embd = static_cast<uint64_t>(sh[2]);
+                    if (two % 2 != 0)
+                        throw std::runtime_error(name_ + ": the fused gate_up axis is not even "
+                                                           "(shape[-2] = " + std::to_string(two) + ")");
+                    const uint64_t n_ff = two / 2;
+                    const uint64_t slab = n_ff * n_embd;   // elements per expert, per half
+                    std::vector<char> gate(ne * slab * esz), up(ne * slab * esz);
+                    for (uint64_t e = 0; e < ne; ++e) {
+                        std::memcpy(gate.data() + e * slab * esz, src + (e * two) * n_embd * esz, slab * esz);
+                        std::memcpy(up.data() + e * slab * esz,
+                                    src + (e * two + n_ff) * n_embd * esz, slab * esz);
+                    }
+                    Planned pg;
+                    pg.gguf_name = expand("blk.{bid}.ffn_gate_exps.weight", split.block);
+                    pg.dims_rev = {n_embd, n_ff, ne};
+                    pg.in_dtype = ref.dtype;
+                    pg.out_dtype = od;
+                    pg.owned = std::move(gate);
+                    planned.push_back(std::move(pg));
+                    Planned pu;
+                    pu.gguf_name = expand("blk.{bid}.ffn_up_exps.weight", split.block);
+                    pu.dims_rev = {n_embd, n_ff, ne};
+                    pu.in_dtype = ref.dtype;
+                    pu.out_dtype = od;
+                    pu.owned = std::move(up);
+                    planned.push_back(std::move(pu));
+                    map_exps[split.block] |= 3u;
+                }
+                continue;
+            }
+        }
+
         const char* gguf_tmpl = nullptr;
         for (size_t i = 0; i < arch->map_len; ++i) {
             if (split.base == arch->map[i].hf) {
@@ -2214,6 +2348,86 @@ Result convert(const Options& opts) {
             throw std::runtime_error("Q8_0 blocks are 32 wide and " + name_ + " has " +
                                      std::to_string(in_features) + " input features; refusing rather than padding the weight");
         planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n, nullptr});
+        // engine#3857 slice 15: Qwen3.5-MoE's linear-attention V heads. HF stores them GROUPED by K head and
+        // ggml broadcasts them TILED, so the linear_attn tensors are permuted here -- same shape, same dtype,
+        // different order -- exactly where the reference does it (conversion/qwen.py:618-674). The guard is
+        // the reference's own: only when the two head counts differ, and only for `linear_attn.` tensors.
+        if (traits.mrope && c.lin_k_heads > 0 && c.lin_v_heads > 0 && c.lin_k_heads != c.lin_v_heads &&
+            name_.find("linear_attn.") != std::string::npos) {
+            // grouped -> tiled: [n_k, n_v_per_k, hd] -> [n_v_per_k, n_k, hd]; perm[i] is the OLD index that
+            // lands at new position i
+            const auto order = [&](uint64_t n_v_per_k, uint64_t hd) {
+                std::vector<uint64_t> perm;
+                perm.reserve(static_cast<size_t>(c.lin_k_heads * n_v_per_k * hd));
+                for (uint64_t i = 0; i < n_v_per_k; ++i)
+                    for (uint64_t kk = 0; kk < static_cast<uint64_t>(c.lin_k_heads); ++kk)
+                        for (uint64_t d = 0; d < hd; ++d)
+                            perm.push_back((kk * n_v_per_k + i) * hd + d);
+                return perm;
+            };
+            const uint64_t n_v = static_cast<uint64_t>(c.lin_v_heads);
+            const uint64_t vdim = static_cast<uint64_t>(c.lin_v_dim);
+            const uint64_t vperk = n_v / static_cast<uint64_t>(c.lin_k_heads);
+            const uint8_t* sdata = ref.t->data;
+            const uint32_t esz2 = element_size(ref.dtype);
+            const uint64_t total = dims_rev.empty() ? 0 : [&] {
+                uint64_t n = 1;
+                for (uint64_t d : dims_rev) n *= d;
+                return n;
+            }();
+            // the row width in the CHECKPOINT's own layout (its contiguous axis), i.e. ggml dims[0] -- and
+            // the ROW COUNT is total / row_len. Conflating the two wrote past the buffer for every tensor
+            // whose output axis is not its input axis (in_proj_a/b are [n_v, hidden]); it passed only for the
+            // square ones. That was a `malloc(): invalid size` at conversion, caught by the first fixture.
+            const uint64_t row_len = dims_rev.empty() ? 1 : dims_rev[0];
+            const uint64_t n_rows = row_len == 0 ? 0 : total / row_len;
+            std::vector<char> perm_bytes;
+            const auto permute_rows = [&](uint64_t first, uint64_t count, uint64_t hd) {
+                const std::vector<uint64_t> perm = order(count / hd, hd);
+                perm_bytes.assign(static_cast<size_t>(total * esz2), 0);
+                std::memcpy(perm_bytes.data(), sdata, static_cast<size_t>(total * esz2));
+                for (uint64_t r = 0; r < count; ++r)
+                    std::memcpy(perm_bytes.data() + (first + r) * row_len * esz2,
+                                sdata + (first + perm[r]) * row_len * esz2, row_len * esz2);
+            };
+            const auto permute_cols = [&](uint64_t hd) {
+                const std::vector<uint64_t> perm = order(n_v / static_cast<uint64_t>(c.lin_k_heads), hd);
+                perm_bytes.assign(static_cast<size_t>(total * esz2), 0);
+                const uint64_t rows = n_rows;
+                for (uint64_t r = 0; r < rows; ++r)
+                    for (uint64_t j = 0; j < row_len; ++j)
+                        std::memcpy(perm_bytes.data() + (r * row_len + j) * esz2,
+                                    sdata + (r * row_len + perm[j]) * esz2, esz2);
+            };
+            // the seven shapes the reference distinguishes, by tensor name
+            if (ends_with(name_, ".linear_attn.in_proj_qkv.weight")) {
+                const uint64_t qk = 2 * static_cast<uint64_t>(c.lin_k_heads) * static_cast<uint64_t>(c.lin_k_dim);
+                permute_rows(qk, n_rows - qk, vdim);
+            } else if (ends_with(name_, ".linear_attn.in_proj_z.weight")) {
+                permute_rows(0, n_rows, vdim);
+            } else if (ends_with(name_, ".linear_attn.in_proj_a.weight") ||
+                       ends_with(name_, ".linear_attn.in_proj_b.weight")) {
+                permute_rows(0, n_rows, 1);
+            } else if (ends_with(name_, ".linear_attn.A_log") || ends_with(name_, ".linear_attn.dt_bias")) {
+                permute_rows(0, n_rows, 1);
+            } else if (ends_with(name_, ".linear_attn.dt_proj.weight") ||
+                       ends_with(name_, ".linear_attn.dt_proj.bias")) {
+                permute_rows(0, n_rows, 1);
+            } else if (ends_with(name_, ".linear_attn.conv1d.weight")) {
+                const uint64_t qk = 2 * static_cast<uint64_t>(c.lin_k_heads) * static_cast<uint64_t>(c.lin_k_dim);
+                permute_rows(qk, n_rows - qk, vdim);
+            } else if (ends_with(name_, ".linear_attn.out_proj.weight")) {
+                permute_cols(vdim);
+            }
+            if (!perm_bytes.empty()) {
+                // The writer's source choice is `permute/transpose ? data : (p.t ? p.t->data : p.owned)`, so
+                // an `owned` buffer is only consulted when `t` is null. Leaving `t` set here meant the permuted
+                // bytes were built, stored, and then IGNORED -- the file would have held the checkpoint's own
+                // order and every arm would have disagreed. Clearing `t` is what makes `owned` the source.
+                planned.back().t = nullptr;
+                planned.back().owned = std::move(perm_bytes);
+            }
+        }
         if (ref.dtype == "I8") {
             // engine#3858 slice 6: one scalar zero point per tensor, so it is converted once here and
             // subtracted inside decode. Quark always writes it for int8, but a missing one means 0.

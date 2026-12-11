@@ -92,7 +92,8 @@ head-only copy of the container answers it too.
 
     hgn_to_gguf.py FILE|URL --convert=OUT.gguf [--range] [--allow-partial]
     hgn_to_gguf.py FILE|URL --convert=OUT.gguf --for-llamacpp --ref=REF.gguf   # a trunk, llama.cpp's names
-    hgn_to_gguf.py FILE|URL --convert=OUT.gguf --drafter=N --ref=REF.gguf      # an MTP head as block N
+    hgn_to_gguf.py FILE|URL --convert=OUT.gguf --drafter=N --ref=REF.gguf [--drafter-from=TARGET]
+                                                  # an MTP head as block N; TARGET lends token_embd/output
     hgn_to_gguf.py FILE|URL --plan [--range]       # what --convert would write, from the header alone
     hgn_to_gguf.py FILE|URL --verify [--range]     # compare the real bytes with what --convert writes
     hgn_to_gguf.py FILE|URL --audit [--range]      # every payload against the dtype geometry
@@ -573,6 +574,10 @@ def quantise_q8_0(values):
 def tensor_type(row):
     """The ggml type the GGUF declares: the bit-exact twin where ggml has one, bf16 where the payload has to be
     decoded (the store the format's own kernels write), and a refusal otherwise."""
+    if "copy" in row:                          # a GGUF tensor written through unchanged, type and bytes
+        return row["copy"][3]
+    if "raw" in row:                           # the same, held in the row because the target is a local file
+        return row["raw_type"]
     if "force" in row:
         return row["force"]
     if is_planar(row) or row["dtype"] in DECODES:
@@ -586,6 +591,10 @@ def tensor_type(row):
 def tensor_bytes(row):
     """The bytes the GGUF will hold for this row: the payload itself for an exact code, ggml Q8_0 blocks for a
     decoded code or a row-planar Q8_0 payload, which is the same bytes re-interleaved."""
+    if "copy" in row:                          # a GGUF tensor written through unchanged
+        return row["copy"][2]
+    if "raw" in row:
+        return len(row["raw"])
     if "force" in row:
         return row["elements"] * (4 if row["force"] == GGUF_TYPE_F32 else Q8_BLOCK_BYTES // Q8_BLOCK)
     if is_planar(row) or row["dtype"] in DECODES:
@@ -899,6 +908,12 @@ QWEN4EXP_DRAFTER_ROOT = {
 # first half of `eh_proj`, second half, the name they become: `[enorm(e) ; hnorm(h)]` -> eh_proj, e first.
 QWEN4EXP_DRAFTER_JOIN = ("mtp.fc_embedding.weight", "mtp.fc_hidden.weight", "nextn.eh_proj.weight")
 QWEN4EXP_DRAFTER_SKIP = ("mtp.spec_cost.",)
+# A draft file is loaded with `--spec-type draft-mtp -md`, and the loader checks the whole arch's tensor table
+# before it decides it only needs the head: measured on a real run, a head without these two is refused with
+# `check_tensor_dims: tensor 'token_embd.weight' not found`.  They are the target model's own rows, so they come
+# from the trunk's container, not from the head's.
+QWEN4EXP_DRAFTER_FROM = (("embed_tokens.weight", "token_embd.weight"),
+                         ("lm_head.weight", "output.weight"))
 # A codec's rotation vectors: the GGUF holds values, not the basis they were rotated into.
 QWEN4EXP_PLANE_SUFFIXES = (".suh", ".svh", ".su")
 # Fused payloads, split on the 128-row grid the codecs tile: one GGUF tensor per half, each a row range of the
@@ -1047,7 +1062,92 @@ def _join_row(first, second, name):
                 bytes=first["bytes"] + second["bytes"], join=(first, second), full_dims=list(dims))
 
 
-def _llamacpp_rows(rows, drafter=None):
+# A GGUF tensor's byte count by ggml type, because a draft file is a *copy* of two target tensors and copying the
+# wrong number of bytes silently takes the next tensor's along.  An earlier version fell back to one byte per element
+# for anything it did not know, so a Q4_K row (144 B per 256 values) was sized 1.78x too large: the lent `token_embd`
+# swallowed the next tensor's bytes and the last tensor ran off the end of the file, with nothing failing on the way
+# out.  One byte per element is right for no type at all; the table below is (bytes per block, values per block) and a
+# type that is not in it is refused by name rather than sized by a guess.
+GGUF_TYPE_BLOCKS = {
+    0: (4, 1),        # F32
+    1: (2, 1),        # F16
+    2: (18, 32),      # Q4_0
+    3: (20, 32),      # Q4_1
+    6: (22, 32),      # Q5_0
+    7: (24, 32),      # Q5_1
+    8: (34, 32),      # Q8_0
+    9: (36, 32),      # Q8_1
+    10: (84, 256),    # Q2_K
+    11: (110, 256),   # Q3_K
+    12: (144, 256),   # Q4_K
+    13: (176, 256),   # Q5_K
+    14: (210, 256),   # Q6_K
+    15: (292, 256),   # Q8_K
+    30: (2, 1),       # BF16
+}
+
+
+def gguf_type_bytes(gtype, elements):
+    """The bytes a GGUF tensor of `gtype` and `elements` values occupies on disk.
+
+    A type this tool cannot size is refused by name: a draft file copies these bytes verbatim, so a wrong count is a
+    file that is corrupt rather than one that is refused, and the caller cannot tell afterwards.
+    """
+    if gtype not in GGUF_TYPE_BLOCKS:
+        raise H.BadContainer(f"ggml type {gtype} is not one this tool can size, so it cannot be lent to a draft "
+                             f"file (known: {sorted(GGUF_TYPE_BLOCKS)})")
+    per_block, values = GGUF_TYPE_BLOCKS[gtype]
+    if elements % values:
+        raise H.BadContainer(f"ggml type {gtype}: {elements} values is not a whole number of {values}-value blocks")
+    return elements // values * per_block
+
+
+def _drafter_trunk(source):
+    """The target's table, for the two rows a draft file also has to carry.
+
+    A container gives rows the writer decodes; a GGUF gives the bytes verbatim, which is what makes this work
+    while the trunk container's own 4-bit weights are a code the writer refuses (halogen `0x1308`, engine#4170).
+    """
+    if not source:
+        return {}
+    if source.endswith(".gguf") and not source.startswith(("http://", "https://")):
+        infos, blob, data_at = read_gguf(source)
+        lent = {}
+        for name, dims, gtype, offset in infos:
+            if name not in ("token_embd.weight", "output.weight"):
+                continue
+            count = 1
+            for d in dims:
+                count *= d
+            nbytes = gguf_type_bytes(gtype, count)
+            lent[name] = dict(name=name, dims=list(reversed(dims)), elements=count, dtype=-1,
+                              bytes=nbytes, offset=0, raw=blob[data_at + offset:data_at + offset + nbytes],
+                              raw_type=gtype)
+        if len(lent) != 2:
+            raise H.BadContainer(f"{source}: no token_embd.weight and output.weight to lend a draft file")
+        return {"trunk_rows": list(lent.values()), "trunk_source": source}
+    if source.endswith(".gguf"):
+        infos, data_at = _gguf_table(source, want=1 << 30)
+        if not infos:
+            raise H.BadContainer(f"{source}: a draft file's target rows cannot come from a shard with no table")
+        rows = {}
+        for name, dims, gtype, offset in infos:
+            if name in ("token_embd.weight", "output.weight"):
+                count = 1
+                for d in dims:
+                    count *= d
+                nbytes = gguf_type_bytes(gtype, count)
+                # the head reverses `dims` on the way out, so a copy row stores them the way the GGUF had them
+                rows[name] = dict(name=name, dims=list(reversed(dims)), elements=count, dtype=-1, bytes=nbytes,
+                                  offset=data_at + offset, copy=(source, data_at + offset, nbytes, gtype))
+        if len(rows) != 2:
+            raise H.BadContainer(f"{source}: no token_embd.weight and output.weight to lend a draft file")
+        return {"trunk_rows": list(rows.values()), "trunk_source": source}
+    _, rows = _container(source, use_range=True)
+    return {"trunk_rows": rows, "trunk_source": source}
+
+
+def _llamacpp_rows(rows, drafter=None, trunk_rows=None, trunk_source=None):
     """The container's rows under their llama.cpp names, and what could not be named.  A one-dimensional row
     becomes f32, which is what the reference holds for those and what a 48-element row needs: Q8_0 blocks are 32
     wide.  Every other row keeps the type its payload implies, so a bit-exact code stays bit-exact.
@@ -1055,9 +1155,24 @@ def _llamacpp_rows(rows, drafter=None):
     `drafter=N` reads the draft head's container instead of a trunk: `mtp.layers.0.*` is block N's layer, the
     `mtp.<root>` rows are its `nextn.*` tensors, and the two `fc_*` halves become one `eh_proj`.  A container
     that carries no `mtp.` row is refused under that flag rather than converted as an empty file.
+
+    `trunk_rows` is the target container's table: a draft file also carries the target's `token_embd` and
+    `output`, because the loader checks the whole tensor table before it settles for the head alone.
     """
     out, refused = [], []
     by_name = {r["name"]: r for r in rows}
+    if drafter is not None and trunk_rows is not None:
+        have = {r["name"]: r for r in trunk_rows}
+        for source_name, target in QWEN4EXP_DRAFTER_FROM:
+            row = have.get(source_name) or have.get(target) or have.get(target + ".weight")  # a GGUF's own name
+            if row is None:
+                raise H.BadContainer(f"--drafter-from: the trunk container has no {source_name}, so the draft "
+                                     f"file cannot carry {target}")
+            if "copy" not in row and "raw" not in row and _refusal(row) is not None:
+                raise H.BadContainer(f"--drafter-from: the target's {source_name} is {_refusal(row)}, so this "
+                                     f"draft file would carry a garbage {target} -- lend it from a GGUF of the "
+                                     f"target instead")
+            out.append(dict(row, name=target, orig=source_name, source=trunk_source, use_range=True))
     if drafter is not None:
         joined = [n for n in QWEN4EXP_DRAFTER_JOIN[:2] if n in by_name]
         if not joined:
@@ -1162,7 +1277,7 @@ def check_shape(path, ref):
 
 
 def convert(source, out_path, use_range=False, allow_partial=False, chunk_experts=None, resume=False,
-            arch=None, ref=None, ple=None, drafter=None):
+            arch=None, ref=None, ple=None, drafter=None, drafter_from=None):
     """Write the container as a GGUF: exact codes are copied, decoded codes become Q8_0, and the sign planes an
     i4r tensor folded into itself are dropped (its values are un-rotated, so they no longer apply).
 
@@ -1171,6 +1286,8 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     """
     header, rows = _container(source, use_range)
     by_name = {r["name"]: r for r in rows}
+    if drafter_from:                            # the target's rows bring their own sign planes with them
+        by_name.update({r["name"]: r for r in _drafter_trunk(drafter_from)["trunk_rows"]})
     planes = set()
     for row in rows:
         planes.update(_plane_names(row))
@@ -1178,6 +1295,8 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
 
     def planes_present(rows):
         for row in rows:                        # checked before the head is written, so no partial file
+            if "copy" in row or "raw" in row:   # a GGUF tensor carries its own type and bytes; there is no code
+                continue
             for key in _plane_names(row):
                 if key not in by_name:
                     raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so "
@@ -1210,6 +1329,13 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         np = _numpy()
         src = row.get("source", source)
         use_src = row.get("use_range", use_range)
+        if row.get("raw") is not None:          # the same, from a local target file
+            out.write(row["raw"])
+            return
+        if row.get("copy"):                     # a target tensor the GGUF already holds: bytes and type verbatim
+            where, at, nbytes, _ = row["copy"]
+            out.write(_region(where, at, nbytes, use_range=where.startswith(("http://", "https://"))))
+            return
         if row.get("join"):                     # two payloads the loader wants as one weight, joined on ne0
             halves = []
             for part in row["join"]:
@@ -1289,7 +1415,7 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         # a draft head is block N of the target's schema and adds one nextn layer; a trunk says its own count
         kv = qwen4exp_kv(ref, blocks=drafter + 1 if drafter is not None else _block_count(written),
                          nextn=1 if drafter is not None else None)
-        written, unnamed = _llamacpp_rows(written, drafter=drafter)
+        written, unnamed = _llamacpp_rows(written, drafter=drafter, **_drafter_trunk(drafter_from))
         planes_present(written)                 # under their new names, where a split half still needs its planes
         for name, why in unnamed:
             print(f"not written: {name} -- {why}", file=sys.stderr)
@@ -1319,7 +1445,7 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     return 0 if not refused else 3
 
 
-def plan(source, use_range=False, arch=None, ref=None, ple=None, drafter=None):
+def plan(source, use_range=False, arch=None, ref=None, ple=None, drafter=None, drafter_from=None):
     """What `--convert` would write, from the header alone: per code, tensors, bytes in, bytes out, and the
     total.  A range request for the header and nothing else, so it answers "will this fit" before a 66 GB job."""
     header, rows = _container(source, use_range)
@@ -1328,7 +1454,7 @@ def plan(source, use_range=False, arch=None, ref=None, ple=None, drafter=None):
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
     if arch == "qwen4exp":                     # the loader's names, its fused pairs split, and the PLE table
-        named, refused_by_name = _llamacpp_rows(rows, drafter=drafter)
+        named, refused_by_name = _llamacpp_rows(rows, drafter=drafter, **_drafter_trunk(drafter_from))
         written = [(dict(r, bytes=r["bytes"] or 0) if r["name"] not in planes else None) for r in named]
         written = [r for r in written if r is not None]
         if ple:
@@ -2433,6 +2559,75 @@ def self_test():
         assert np.array_equal(got2.reshape(HT_BAND, k), w2), "the reader must pass the default codebook through"
         assert np.array_equal(got3.reshape(HT_BAND, k), w3), "the reader must pass codebook 3 through"
         assert not np.array_equal(got2, got3), "ht_chunks decoded both codec_params with one codebook"
+    def a_target_row_leant_from_a_gguf_goes_through_verbatim():
+        """A draft file also carries the target's `token_embd` and `output`, and from a GGUF they keep their type
+        and their bytes: the table is re-declared the way the head writes it (dims reversed), and a container that
+        cannot decode the same row is refused rather than lent a garbage one."""
+        head, _ = _gguf_head({"version": 2}, [{"name": "token_embd.weight", "dims": [4, 2048], "elements": 8192,
+                                              "dtype": 7, "bytes": payload_bytes(7, [4, 2048])},
+                                             {"name": "output.weight", "dims": [4, 2048], "elements": 8192,
+                                              "dtype": 7, "bytes": payload_bytes(7, [4, 2048])}],
+                            arch="qwen4exp", kv=[("general.architecture", GGUF_STRING, "qwen4exp"),
+                                                ("qwen4exp.block_count", GGUF_UINT32, 41)])
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+            f.write(head)
+            f.write(bytes(2 * q8_0_size(8192)))
+            f.flush()
+            path = f.name
+        tmp.append(path)
+        lent = _drafter_trunk(path)
+        rows = {r["name"]: r for r in lent["trunk_rows"]}
+        assert set(rows) == {"token_embd.weight", "output.weight"}, rows.keys()
+        assert rows["token_embd.weight"]["dims"] == [4, 2048], rows["token_embd.weight"]["dims"]
+        assert tensor_type(rows["token_embd.weight"]) == GGML_TYPE_Q8_0, tensor_type(rows["token_embd.weight"])
+        assert tensor_bytes(rows["token_embd.weight"]) == q8_0_size(8192), tensor_bytes(rows["token_embd.weight"])
+        # a container whose matching row is a code the writer refuses must not be lent at all.  0x1206 is 3 bits
+        # per weight -- 0x1308 was the example until the ht codebook rule landed and made it decodable (#4263).
+        bad = {"name": "embed_tokens.weight", "dims": [4, 2048], "dtype": 16, "codec_param": 0x1206, "elements": 8192,
+               "bytes": 4096, "offset": 0}
+        try:
+            _llamacpp_rows([], drafter=40, trunk_rows=[bad], trunk_source="trunk.hgn")
+        except H.BadContainer as e:
+            assert "would carry a garbage" in str(e), str(e)
+        else:
+            raise AssertionError("a refused target row must not be lent")
+
+
+    def a_lent_row_is_sized_by_its_ggml_type():
+        """A draft file copies two target tensors byte for byte, so their sizes come from the ggml type's block
+        geometry and never from a guess.
+
+        Review on #4245 measured the guess: with one byte per element, a Q4_K row (144 B per 256 values) was sized
+        1.78x too large, so the lent `token_embd` swallowed the next tensor's bytes and the last one ran off the end
+        of the file -- a draft file that is wrong by construction and fails no check on the way out.
+        """
+        per_row = gguf_type_bytes(12, 4096)                     # Q4_K: 4096 values, 144 B per 256
+        assert per_row == 4096 // 256 * 144 == 2304, per_row
+        assert gguf_type_bytes(14, 4096) == 4096 // 256 * 210    # Q6_K
+        assert gguf_type_bytes(8, 4096) == 4096 // 32 * 34       # Q8_0
+        assert gguf_type_bytes(0, 4096) == 4096 * 4              # F32
+        try:
+            gguf_type_bytes(19, 4096)                            # IQ1_S: not in the table
+        except H.BadContainer as e:
+            assert "cannot be lent" in str(e) and "19" in str(e), str(e)
+        else:
+            raise AssertionError("a type the tool cannot size must be refused, not guessed at")
+        rows = [{"name": n, "dims": [16, 256], "elements": 4096, "dtype": -1, "bytes": per_row,
+                 "copy": ("mem", 0, per_row, 12)} for n in ("token_embd.weight", "output.weight")]
+        head, _ = _gguf_head({"version": 2}, rows, arch="qwen4exp",
+                            kv=[("general.architecture", GGUF_STRING, "qwen4exp"),
+                                ("qwen4exp.block_count", GGUF_UINT32, 41)])
+        with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+            f.write(head)
+            f.write(bytes(range(256)) * (2 * per_row // 256))   # two distinguishable payloads
+            f.flush()
+            path = f.name
+        tmp.append(path)
+        lent = {r["name"]: r for r in _drafter_trunk(path)["trunk_rows"]}
+        for name in ("token_embd.weight", "output.weight"):
+            assert lent[name]["bytes"] == per_row, (name, lent[name]["bytes"])
+            assert lent[name]["raw_type"] == 12, lent[name]["raw_type"]
+            assert len(lent[name]["raw"]) == per_row, (name, len(lent[name]["raw"]))
 
     def metadata_survives_the_typed_writer():
         """A copied key keeps its type: an array stays an array of its element type and a string stays a
@@ -2670,6 +2865,9 @@ def self_test():
              ("a decoded fused payload is sliced on its values",
               a_decoded_fused_payload_is_sliced_on_its_values, False),
              ("a fused pair is cut at half of its own axis", a_fused_pair_is_cut_at_half_of_its_own_axis, False),
+             ("a lent row is sized by its ggml type", a_lent_row_is_sized_by_its_ggml_type, False),
+             ("a target row leant from a GGUF goes through verbatim",
+              a_target_row_leant_from_a_gguf_goes_through_verbatim, False),
              ("fp8g is E4M3 bytes under one scale", fp8_is_e4m3_scaled, False),
              ("an inventory of a split reference is the table to match",
               an_inventory_of_a_split_reference_is_the_table_to_match, False),
@@ -3424,6 +3622,8 @@ def main(argv):
             opt[key[2:]] = value
         elif key == "--drafter":
             opt["drafter"] = int(value)
+        elif key == "--drafter-from":
+            opt["drafter_from"] = value
     for flag in flags:
         if flag.startswith("--jobs="):
             global JOBS
@@ -3469,7 +3669,8 @@ def main(argv):
     if "--plan" in flags:
         return plan(args[0], use_range=use_range,
                     arch="qwen4exp" if ("--for-llamacpp" in flags or "drafter" in opt) else None,
-                    ref=opt.get("ref"), ple=opt.get("ple"), drafter=opt.get("drafter"))
+                    ref=opt.get("ref"), ple=opt.get("ple"), drafter=opt.get("drafter"),
+                    drafter_from=opt.get("drafter_from"))
     if "--shape-check" in flags or any(f.startswith("--shape-check=") for f in flags):
         ref = next(f.split("=", 1)[1] for f in flags if f.startswith("--shape-check="))
         report = check_shape(args[0], ref)
@@ -3489,7 +3690,8 @@ def main(argv):
     return convert(args[0], out, use_range=use_range, allow_partial="--allow-partial" in flags,
                    resume="--resume" in flags,
                    arch="qwen4exp" if ("--for-llamacpp" in flags or "drafter" in opt) else None,
-                   ref=opt.get("ref"), ple=opt.get("ple"), drafter=opt.get("drafter"))
+                   ref=opt.get("ref"), ple=opt.get("ple"), drafter=opt.get("drafter"),
+                   drafter_from=opt.get("drafter_from"))
 
 
 if __name__ == "__main__":

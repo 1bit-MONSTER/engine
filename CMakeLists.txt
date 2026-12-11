@@ -2835,6 +2835,14 @@ add_executable(q4nx_plan_test tests/q4nx_plan_test.cpp npu/q4nx_plan.cpp npu/q4n
 target_include_directories(q4nx_plan_test PRIVATE npu)
 add_test(NAME q4nx_plan COMMAND q4nx_plan_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_plan)
 add_dependencies(onebit q4nx_plan_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3c (middle): a GGUF tensor's bytes -> f32, for the types a repack meets
+# (the file this engine ships is F32 + Q4_K + Q6_K and nothing else). Gated bit for bit on
+# gguf.quants.dequantize for eight types, because a decoder that differs in the last mantissa bit has
+# read a different block layout, and a repack would then ship weights nobody measured.
+add_executable(q4nx_dequant_test tests/q4nx_dequant_test.cpp npu/gguf_dequant.cpp npu/q4nx_blocks.cpp)
+target_include_directories(q4nx_dequant_test PRIVATE npu)
+add_test(NAME q4nx_dequant COMMAND q4nx_dequant_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_dequant)
+add_dependencies(onebit q4nx_dequant_test)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)

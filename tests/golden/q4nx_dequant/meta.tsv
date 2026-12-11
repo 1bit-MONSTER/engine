@@ -1,0 +1,10 @@
+# engine#3848 item 3, step 3c (middle), made by make_golden.py from gguf.quants
+# name	ggml type	elements	block bytes	values
+f32	0	512	2048	512
+f16	1	512	1024	512
+bf16	30	512	1024	512
+q4_0	2	64	36	64
+q4_1	3	64	40	64
+q8_0	8	64	68	64
+q4_k	12	512	288	512
+q6_k	14	512	420	512

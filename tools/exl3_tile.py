@@ -291,8 +291,24 @@ def self_test():
         rc5, _ = run("--tile=x")
         one("a non-numeric tile is a usage answer, not a traceback", rc5 == 2)
 
+    # The parser on its own, so a wiring regression and a parser regression are told apart (the four arms below are from
+    # the duplicate PR #4268, whose `parse_flags()` shape this branch now carries).
+    one("flags: --tile=3 keys by the flag", parse_flags(["--tile=3"]) == {"--tile": "3"})
+    one("flags: flags.get('--tile') finds it", parse_flags(["--tile=3"]).get("--tile", "0") == "3")
+    one("flags: no flag means the default", parse_flags([]).get("--tile", "0") == "0")
+    one("flags: a path argument is not a flag", parse_flags(["a.safetensors"]).get("--tile", "0") == "0")
+
     print(f"\nexl3_tile self-test: {len(ok)}/{len(ok)} passed")
     return 0
+
+
+def parse_flags(argv):
+    """{flag: value} for the `--flag=value` tokens in argv; anything else is left to the caller.
+
+    Keyed by the FLAG ("--tile"), never by the whole token ("--tile=3"): keying by the token made every
+    `flags.get("--tile")` return None, so the option was accepted and ignored (BACKLOG, fixed 12-11).
+    """
+    return {a.split("=", 1)[0]: a.split("=", 1)[1] for a in argv if a.startswith("--") and "=" in a}
 
 
 def main(argv):
@@ -302,7 +318,7 @@ def main(argv):
     # Keyed by the flag name, not by the whole token: `{a: a.split("=", 1)[1] ...}` gives `{"--tile=2": "2"}`, so every
     # `flags.get("--tile")` missed and the tool decoded tile 0 for any request -- the same one-line bug #4229 fixed in
     # exl3_ngram.py, hidden here because the self-test drove `fetch_tile()` directly and never `main()`.
-    flags = {a.split("=", 1)[0]: a.split("=", 1)[1] for a in argv[1:] if a.startswith("--") and "=" in a}
+    flags = parse_flags(argv[1:])
     if len(args) != 2:
         print(__doc__.strip().split("Usage:")[1].strip(), file=sys.stderr)
         return 2

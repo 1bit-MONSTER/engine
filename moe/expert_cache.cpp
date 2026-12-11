@@ -243,7 +243,13 @@ std::vector<ExpertCache::Resident> ExpertCache::acquire(int layer, const std::ve
                     // layer or by prefetches still reading into it.  A prefetch is optional, so
                     // wait for one to land and take its slot instead of failing the demand
                     // acquire (engine#4103: --slots 512 --prefetch k threw here on a712092c).
-                    if (attempt >= 200) throw;  // ~10 s: nothing can become evictable
+                    // Wait only if something can actually change: a slot held by this layer's
+                    // own acquisitions is Ready/refs>0 and never becomes evictable inside this
+                    // acquire(), so a demand simply too big must still be refused at once.
+                    bool loading = false;
+                    for (int si2 : lru_[li]) loading = loading || slots_[si2].state != State::Ready;
+                    if (!loading) throw;        // nothing in flight: this demand cannot fit
+                    if (attempt >= 200) throw;  // ~10 s: nothing became evictable
                     ready_cv_.wait_for(lk, std::chrono::milliseconds(50), [&] {
                         for (int si2 : lru_[li])
                             if (slots_[si2].state == State::Ready && slots_[si2].refs == 0) return true;

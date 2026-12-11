@@ -2215,6 +2215,12 @@ def main():
         check(res.returncode == 1 and "act-order" in res.stderr and "llama-quantize" in res.stderr,
               "act-order with --quant q4_1 is refused, naming the reason and the two-pass route",
               res.stderr.strip())
+        # the refusal says WHERE the reordering lives -- g_idx picks the group per input, the columns stay in
+        # model order. That is the sentence the old "g_idx is not the identity" refusal carried, and it is the
+        # one a reader needs to trust the exact-decode arm below.
+        check("reorders which group each input reads" in res.stderr,
+              "the refusal says the reordering is in the group each input reads, not the column order",
+              res.stderr.strip())
 
         actout = os.path.join(tmp, "int4-actorder-f32.gguf")
         res = run(binary, [act, "--out", actout, "--dtype", "f32"])

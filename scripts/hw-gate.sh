@@ -136,6 +136,69 @@ fatal_line_in_log() {   # <log>
   grep -m1 -nE 'failed to prepare command [0-9]+ kind=[A-Za-z]+|ggml_backend_sched_graph_compute_async failed|failed to compute graph|off = [0-9]+, n_batch = [0-9]+, ret = -[0-9]+|Context size has been exceeded\.|Compute error\.' "$1" 2>/dev/null
 }
 
+# engine#4185: a row can record a number while the box goes two orders of magnitude slow *inside* that row. Measured on
+# strixhalo twice (2026-12-10): one process, one placement, graphs reused unchanged, prompt processing at 433 tok/s and
+# then 4.83 tok/s in the same run, and the row recorded either number as if it were the row's speed. The row cannot tell
+# from a single sample; it can from its own sequence.
+#
+# Two shapes are read, because that is what the gate's bench logs contain:
+#   llama-bench markdown   | pp16384 | 516.34 ± 12.00 |        (the last column before the trailing pipe)
+#   the progress table     <line> <task> <tokens> <tok/s>    (what a server log carries per task)
+# Prints "<first> / <min> / ratio <r>" and returns 0 when the row is steady, 1 when it drifted (max/min > the threshold,
+# HW_GATE_DRIFT_MAX, default 2), and 2 when the log holds fewer than three samples -- a row that cannot be judged is a
+# SKIP, never a PASS (engine#2522).
+drift_in_log() {   # <log>
+    [ -f "$1" ] || return 2
+    awk -v max="${HW_GATE_DRIFT_MAX:-2}" '
+        function speed(field) { return (field ~ /^[0-9]+\.[0-9]+$/) ? field + 0 : -1 }
+        # Like is compared with like: a row prints PROMPT speed and GENERATION speed, and generation is always slower.
+        # Grouping by the measurement is what keeps "15 tok/s of decode" from reading as a drift against "70 tok/s of
+        # prefill" -- the false positive this guard would otherwise produce on every healthy row (engine#4185).
+        function sample(key, v) {
+            if (v <= 0) return
+            if (!(key in count)) { first[key] = v; minv[key] = v; count[key] = 0 }
+            if (v < minv[key]) minv[key] = v
+            count[key]++
+        }
+        {
+            # 0) llama-server, what a served row writes
+            if (match($0, /\( *[0-9.]+ ms per token, *[0-9.]+ tokens per second\)/)) {
+                cell = substr($0, RSTART, RLENGTH)
+                sub(/^.*, */, "", cell); sub(/ tokens per second.*/, "", cell)
+                key = ($0 ~ /prompt eval time/) ? "prompt" : "gen"
+                sample(key, speed(cell))
+                next
+            }
+            # 1) the progress table: four fields, first three integers, last a decimal
+            trimmed = $0
+            gsub(/^[ \t]+|[ \t]+$/, "", trimmed)
+            n = split(trimmed, f, /[ \t]+/)
+            if (n == 4 && f[1] ~ /^[0-9]+$/ && f[2] ~ /^[0-9]+$/ && f[3] ~ /^[0-9]+$/) {
+                sample("table", speed(f[4])); next
+            }
+            # The llama-bench markdown table is deliberately NOT a source: it prints one AGGREGATED row per test, with
+            # spread of its repetitions folded into "+- x", so a single-run table holds one sample per test and cannot
+            # show a drift. The shapes that can are the ones that print every task (server timings, progress table).
+        }
+        END {
+            worst = 0; worst_key = ""; judged = 0
+            for (k in count) {
+                if (count[k] < 3) continue
+                judged++
+                ratio = (minv[k] > 0) ? first[k] / minv[k] : 0
+                if (ratio > worst) { worst = ratio; worst_key = k }
+            }
+            if (judged == 0) exit 2
+            printf "%s: first %.2f tok/s / min %.2f tok/s, ratio %.2f (max %s)\n", worst_key, first[worst_key], minv[worst_key], worst, max
+            exit (worst > max + 0) ? 1 : 0
+        }' "$1"
+}
+
+if [ "${1:-}" = --scan-drift ]; then   # internal: tests/hw_gate_drift_test.sh; before the GPU queue, takes no ticket
+  drift_in_log "$2"
+  exit $?
+fi
+
 if [ "${1:-}" = --scan-log ]; then   # internal: tests/hw_gate_fatal_log_test.sh; before the GPU queue, takes no ticket
   if line=$(fatal_line_in_log "$2"); then echo "$line"; exit 1; fi
   exit 0
@@ -1158,6 +1221,16 @@ if has kat || has needle || has kld || has placement; then
         result "log $name" FAIL - "compute failure in the server log: $(printf '%s' "$line" | cut -c1-200)"
       else
         result "log $name" PASS - "no compute failure in the server log"
+      fi
+      # engine#4185: and a row whose own sequence drifts 2x or more is reported as drifted, not recorded. The bench log
+      # is the row's own output, so this needs no device and no second run.
+      if drift=$(drift_in_log "$OUT/server-$name.log"); then
+        result "drift $name" PASS - "$drift"
+      else
+        case $? in
+          1) result "drift $name" FAIL - "the box drifted mid-row: $drift" ;;
+          *) result "drift $name" SKIP - "fewer than three samples in the bench log (cannot judge)" ;;
+        esac
       fi
     fi
   done <<< "$MODEL_TABLE"

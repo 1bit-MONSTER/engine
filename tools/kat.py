@@ -107,7 +107,11 @@ def ask(a, case, prompt=None, cache=False):
         top = [x.get("logprob") for x in (tk.get("top_logprobs") or [])]
         toks.append({"t": tk.get("token"), "lp": tk.get("logprob"), "top": top})
     usage = r.get("usage") or {}
-    return {"text": text, "tokens": toks, "prompt_tokens": usage.get("prompt_tokens"), "secs": time.time() - t}
+    # engine#4185: the server's own timings when it states them (llama-server does: prompt_per_second/predicted_per_second).
+    # A drift guard has to compare the same metric the row is quoted in, and prompt-processing rate is what collapses.
+    timings = r.get("timings") if isinstance(r.get("timings"), dict) else None
+    return {"text": text, "tokens": toks, "prompt_tokens": usage.get("prompt_tokens"), "secs": time.time() - t,
+            "timings": timings}
 
 
 def margin_at(run, i):
@@ -164,6 +168,18 @@ def compare(gold, cur):
             "mean_lp_delta": sum(deltas) / len(deltas) if deltas else 0.0, "same_text": gold["text"] == cur["text"]}
 
 
+def rate_of(run):
+    """Prompt-processing rate of one run, as the row quotes it: the server's own timings when it states them, else
+    prompt tokens over wall time. (engine#4185)"""
+    tm = run.get("timings") or {}
+    v = tm.get("prompt_per_second") if isinstance(tm, dict) else None
+    if isinstance(v, (int, float)) and v > 0:
+        return float(v)
+    if run.get("prompt_tokens") and run.get("secs"):
+        return float(run["prompt_tokens"]) / float(run["secs"])
+    return None
+
+
 def run(a, golden=None):
     try:
         urllib.request.urlopen(a.url.rstrip("/") + "/health", timeout=10).read()
@@ -171,8 +187,11 @@ def run(a, golden=None):
         print(f"kat: {a.url} not reachable ({e})")
         sys.exit(2)
     report = {"url": a.url, "repeat": a.repeat, "cases": [], "pass": True, "time": time.strftime("%FT%T%z")}
-    for case in cases(a.needle_words):
+    first_rates = []
+    for ci, case in enumerate(cases(a.needle_words)):
         runs = [ask(a, case) for _ in range(a.repeat)]
+        if ci == 0:
+            first_rates = [x for x in (rate_of(r) for r in runs) if x]   # the canary's baseline: this case's own runs
         fails, warns = [], []
         g = golden.get(case["name"]) if golden is not None else None
         # the release pin itself answers this case wrongly: hold it to the golden text instead
@@ -223,6 +242,23 @@ def run(a, golden=None):
             print(f"     - {f}")
         for w in warns:
             print(f"     ~ WARN {w}")
+
+    # engine#4185: the row's own canary. The FIRST case runs once more at the very end, and its rate is compared with the
+    # one it produced at the start of the same server session -- same prompt, same placement, seconds apart. A box that
+    # went two orders of magnitude slow inside the row (measured twice on strixhalo: 433 tok/s -> 4.83 tok/s, one
+    # process, one placement) fails here instead of being recorded as a row.
+    if a.drift_guard and first_rates:
+        case0 = cases(a.needle_words)[0]
+        repeat = ask(a, case0)
+        r_repeat = rate_of(repeat)
+        r_open = sorted(first_rates)[len(first_rates) // 2]      # median of the opening repeats
+        if r_repeat:
+            print(f"drift {report['cases'][0]['name']}: first {r_open:.1f} tok/s / repeat {r_repeat:.1f} tok/s")
+            report["drift"] = {"case": report["cases"][0]["name"], "first": r_open, "repeat": r_repeat}
+            if r_repeat < r_open / 2.0:
+                report["pass"] = False
+                print(f"FAIL the box drifted mid-row: {report['cases'][0]['name']} read {r_open:.1f} tok/s at the "
+                      f"start and {r_repeat:.1f} tok/s at the end (engine#4185)")
     return report
 
 
@@ -242,6 +278,9 @@ def main():
                    help="cache path: a divergence where the fresh run's top-2 logprob margin is above this fails")
     p.add_argument("--no-cache-check", action="store_true", help="skip the fresh-vs-cached comparison")
     p.add_argument("--out")
+    p.add_argument("--drift-guard", action="store_true",
+                   help="run the first case once more at the end and fail when its prompt-processing rate is under half "
+                        "what it was at the start (a box that drifted mid-row, engine#4185)")
     a = p.parse_args()
     golden = None
     if a.mode == "check":

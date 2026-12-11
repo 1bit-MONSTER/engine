@@ -729,20 +729,22 @@ void test_external_1p5_genre(const std::string& root) {
     // engine#3862 review, point 3: a genre that reports nothing is indistinguishable from one with a blind spot, so the
     // same fixture is also written WITHOUT one projection (o_proj: no blob, no node) -- nothing is unclaimed there, so
     // the import is not what refuses it; the panel is, by name.
-    const auto write = [&](bool name_the_mlp, bool with_o = true) {
+    const auto write = [&](bool name_the_mlp, bool with_o = true, bool with_qkv = true) {
         off = embed + norms;
         std::vector<std::string> inits{pb::tensor("model.embed_tokens.weight", {V, H}, "model.data", 0, uint64_t(embed), 1)};
         inits.push_back(pb::tensor("model.layers.0.input_layernorm.weight", {H}, "model.data", uint64_t(embed),
                                    uint64_t(H * 4), 1));
         inits.push_back(pb::tensor("model.layers.0.post_attention_layernorm.weight", {H}, "model.data",
                                    uint64_t(embed + H * 4), uint64_t(H * 4), 1));
-        std::vector<std::pair<std::string, int64_t>> blobs{{blob, qkv}, {gblob, gate}, {ublob, gate}, {dblob, down}};
+        std::vector<std::pair<std::string, int64_t>> blobs{{gblob, gate}, {ublob, gate}, {dblob, down}};
+        if (with_qkv) blobs.insert(blobs.begin(), {blob, qkv});
         if (with_o) blobs.insert(blobs.begin() + 1, {oblob, o});
         for (const auto& [name, len] : blobs) {
             inits.push_back(pb::tensor(name, {len}, "model.data", uint64_t(off), uint64_t(len), 2));
             off += len;
         }
-        std::vector<std::string> nodes{pb::matmulnbits("qkv", {"x", "", "", "", "", blob}, H, NH * HD + 2 * NKV * HD, 4, 128)};
+        std::vector<std::string> nodes;
+        if (with_qkv) nodes.push_back(pb::matmulnbits("qkv", {"x", "", "", "", "", blob}, H, NH * HD + 2 * NKV * HD, 4, 128));
         if (with_o) nodes.push_back(pb::matmulnbits("o", {"y", "", "", "", "", oblob}, H, H, 4, 128));
         std::string n;
         pb::str(n, 1, "act");
@@ -855,9 +857,45 @@ void test_external_1p5_genre(const std::string& root) {
         check(named.find("no packed blob") != std::string::npos,
               "1.5-era: and the refusal says what is absent, not the .qweight spelling it never had (" + named + ")");
     }
-    std::printf("1.5-era packed-input genre: 16 arms (5 blobs claimed through the sixth input and SSMLP, 7 roles + 2 "
+    // engine#3862 review (2), the fused role: with no QKV blob the role resolution must refuse each of q/k/v by name
+    // rather than swallow the group -- a half-written pack, the case that would hurt most in the field.
+    write(true, /*with_o=*/true, /*with_qkv=*/false);
+    {
+        const auto planned = pi::plan(dir.string());
+        int q = 0, k = 0, v = 0;
+        for (const auto& r : planned.refused()) {
+            if (r.find("q_proj") != std::string::npos) ++q;
+            if (r.find("k_proj") != std::string::npos) ++k;
+            if (r.find("v_proj") != std::string::npos) ++v;
+        }
+        check(q == 1 && k == 1 && v == 1,
+              "1.5-era: a missing fused QKV blob refuses each of q/k/v by name (" + std::to_string(q) + "/" +
+                  std::to_string(k) + "/" + std::to_string(v) + ")");
+    }
+    // engine#3862 review (1): presence is not SHAPE. The same pack with a config.json declaring different head counts
+    // must be refused with both geometries, not imported cleanly at `incomplete = 0`.
+    write(true);
+    {
+        std::ifstream in((dir / "config.json").string());
+        std::string cfg((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::string from = "\"num_attention_heads\":4";
+        const auto at = cfg.find(from);
+        check(at != std::string::npos, "1.5-era: the fixture's config states num_attention_heads (the mismatch arm needs it)");
+        if (at != std::string::npos) cfg.replace(at, from.size(), "\"num_attention_heads\": 8");
+        put_file((dir / "config.json").string(), cfg);
+        const auto planned = pi::plan(dir.string());
+        std::string why;
+        for (const auto& r : planned.refused())
+            if (r.find("but the pack's config.json declares") != std::string::npos) { why = r; break; }
+        check(!why.empty(), "1.5-era: a packed blob whose geometry disagrees with config.json is refused");
+        check(why.find("N512 K256") != std::string::npos && why.find("N768 K256") != std::string::npos,
+              "1.5-era: and the refusal carries both geometries (" + why + ")");
+    }
+    write(true);   // restore the valid pack
+    std::printf("1.5-era packed-input genre: 19 arms (5 blobs claimed through the sixth input and SSMLP, 7 roles + 2 "
                 "norms per layer in the container, no per-tensor refusal for what the writer places, a genuinely "
-                "absent projection refused by name, 3 unclaimed counted and refused)\n");
+                "absent projection refused by name, a missing fused QKV group and a blob/config geometry mismatch both "
+                "refused, 3 unclaimed counted and refused)\n");
     fs::remove_all(dir);
 }
 

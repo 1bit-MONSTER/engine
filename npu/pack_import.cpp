@@ -5551,9 +5551,49 @@ Plan plan(const std::string& pack_dir_in) {
         }
         return 0;
     };
+    // engine#3862 review (2): "a blob exists for this role" is PRESENCE, not SHAPE. A pack built with different head
+    // counts or widths than the config.json beside it would pass the presence check and report `incomplete = 0` -- the
+    // same class as the false positive, one level down. The node's own N/K attributes are the blob's geometry, so they
+    // can be compared with what the pack's config declares; a disagreement is refused with both numbers.
+    auto packed_shape_refusal = [&](const std::string& proj) -> std::string {
+        if (!p.packed_input_genre) return std::string();
+        const char* role = nullptr;
+        if (proj.find("lm_head") != std::string::npos) role = "HEAD";
+        else if (proj.find("q_proj") != std::string::npos || proj.find("k_proj") != std::string::npos ||
+                 proj.find("v_proj") != std::string::npos || proj.find("qkv_proj") != std::string::npos) role = "QKV";
+        else if (proj.find("o_proj") != std::string::npos) role = "O";
+        else if (proj.find("gate_proj") != std::string::npos) role = "G";
+        else if (proj.find("up_proj") != std::string::npos) role = "U";
+        else if (proj.find("down_proj") != std::string::npos) role = "D";
+        if (role == nullptr) return std::string();
+        const int hd = p.dims.head_dim ? p.dims.head_dim : (p.dims.heads ? p.dims.hidden / p.dims.heads : 0);
+        int want_n = 0, want_k = 0;
+        const std::string R(role);
+        if (R == "QKV") { want_k = p.dims.hidden; want_n = p.dims.heads * hd + 2 * p.dims.kv_heads * hd; }
+        else if (R == "O") { want_k = p.dims.heads * hd; want_n = p.dims.hidden; }
+        else if (R == "G" || R == "U") { want_k = p.dims.hidden; want_n = p.dims.intermediate; }
+        else if (R == "D") { want_k = p.dims.intermediate; want_n = p.dims.hidden; }
+        else if (R == "HEAD") { want_k = p.dims.hidden; want_n = p.dims.vocab; }
+        if (want_n <= 0 || want_k <= 0) return std::string();   // the config does not say; nothing to compare against
+        for (const auto& mm : onnx.matmuls) {
+            const char* r = external_role_of(mm.weight);
+            if (r == nullptr || std::strcmp(r, role) != 0) continue;
+            if (mm.N == want_n && mm.K == want_k) return std::string();
+            // The LM head is the one projection a pack may pad: compare its K and let N be >= the vocabulary.
+            if (R == "HEAD" && mm.K == want_k && mm.N >= want_n) return std::string();
+            return "the packed blob for this projection is N" + std::to_string(mm.N) + " K" + std::to_string(mm.K) +
+                   ", but the pack's config.json declares N" + std::to_string(want_n) + " K" + std::to_string(want_k) +
+                   " (" + proj + ")";
+        }
+        return std::string();
+    };
     auto graph_weight_refusal = [&](const std::string& proj) -> std::string {
         if (!graph_weights) return std::string();
-        if (packed_covers(proj) == 1) return std::string();          // the packed blob the writer places is the weight
+        if (packed_covers(proj) == 1) {
+            // the packed blob the writer places is the weight -- and its geometry has to be the one the config declares
+            if (const std::string why = packed_shape_refusal(proj); !why.empty()) return why;
+            return std::string();
+        }
         if (packed_covers(proj) == 0)
             return "the pack carries no packed blob for this projection (" + proj + ")";
         const auto it = graph_projs.find(proj);

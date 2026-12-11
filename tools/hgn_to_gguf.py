@@ -2601,7 +2601,6 @@ def self_test():
         1.78x too large, so the lent `token_embd` swallowed the next tensor's bytes and the last one ran off the end
         of the file -- a draft file that is wrong by construction and fails no check on the way out.
         """
-        np = _numpy()
         per_row = gguf_type_bytes(12, 4096)                     # Q4_K: 4096 values, 144 B per 256
         assert per_row == 4096 // 256 * 144 == 2304, per_row
         assert gguf_type_bytes(14, 4096) == 4096 // 256 * 210    # Q6_K

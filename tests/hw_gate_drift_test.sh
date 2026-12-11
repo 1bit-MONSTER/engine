@@ -83,6 +83,15 @@ if scan "$tmp/decode.log" > /dev/null; then ok "a slow decode sample does not fa
 if scan "$tmp/three-x.log" > /dev/null; then bad "3x slower counts as drift at the default threshold"; else ok "3x slower counts as drift at the default threshold"; fi
 if HW_GATE_DRIFT_MAX=4 scan "$tmp/three-x.log" > /dev/null; then ok "and not at HW_GATE_DRIFT_MAX=4"; else bad "and not at HW_GATE_DRIFT_MAX=4"; fi
 
+# 8. The pair's requests must not take the server's prompt cache (fleet BACKLOG 12-11): `llama-server` caches the prefix
+#    by default, so a repeat of the same prompt reports "prompt eval time = ... / 1 tokens" and the row's own pair is
+#    absent -- exit 3 on every healthy model, which is a row that can never measure anything. The pin is the field
+#    itself, on the request that asks for the pair, because a synthetic log cannot see how the gate asked.
+pin=$(grep -c '"temperature":0,"cache_prompt":false' "$gate")
+[ "$pin" = 1 ] && ok "the drift pair asks with cache_prompt:false, so both evaluations are the same prompt" \
+                || bad "hw-gate.sh asks the drift pair without \"cache_prompt\":false ($pin matching bodies); the repeat then reuses the cached prefix and the row cannot judge its own pair"
+
 if [ "$fails" = 0 ]; then echo "hw_gate_drift_test: ok"; exit 0; fi
 echo "hw_gate_drift_test: $fails FAILED"
 exit 1
+

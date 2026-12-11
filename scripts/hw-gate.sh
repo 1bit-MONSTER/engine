@@ -539,9 +539,14 @@ if [ "$SERVE_STEP" = 1 ]; then
     # engine#4185: the same prompt twice, back to back, so the row owns a like-for-like pair (engine#4185's design: a
     # repeat of the first prompt is the only comparison tok/s supports). Deterministic content, temperature 0, same
     # max_tokens, so the only difference the server can report is the speed.
+    # "cache_prompt":false is what makes that pair two evaluations of the same prompt: `llama-server` caches the prefix by
+    # default, so without it the repeat reports "prompt eval time = ... / 1 tokens" and repeat_pair_in_log sees 13 tokens
+    # then 1 -- exit 3, "the pair is absent", on every healthy model (fleet BACKLOG 12-11, measured on ryzen: 13 tokens /
+    # 366.7 tok/s then 1 / 54.2 cached, against 13 / 254.4 then 13 / 266.2 with the field). Same convention as
+    # tools/kat.py:93, tests/hrx_long_prompt.py:83. Pinned by tests/hw_gate_drift_test.sh arm 8.
     for _ in 1 2; do
       curl -sf "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
-        -d '{"messages":[{"role":"user","content":"Name three primary colors."}],"max_tokens":16,"temperature":0}' \
+        -d '{"messages":[{"role":"user","content":"Name three primary colors."}],"max_tokens":16,"temperature":0,"cache_prompt":false}' \
         > /dev/null 2>&1 || true
     done
     if [ "$doplace" = 1 ] && [ "$dokat" = 0 ] && [ "$needle" = 0 ]; then

@@ -164,8 +164,11 @@ int main(int argc, char ** argv) {
 
     // 3b. Q4_K: 8 rows x 512 columns, two 256-wide blocks per row. The two things that are easy to get
     // wrong are pinned by this arm rather than by a comment: the 6-bit scale/min pairs packed across a
-    // 12-byte field, and the codes being LOW-HIGH INTERLEAVED inside each 32-byte chunk (Q4_0/Q4_1 read
-    // all sixteen lows and then all sixteen highs; Q4_K does not).
+    // 12-byte field, and the code order inside a 32-byte chunk -- each chunk's 32 LOW nibbles land at
+    // c*64 + 0..31 and its 32 HIGH nibbles at c*64 + 32..63, i.e. the lows then the highs, which is NOT
+    // the Q4_0/Q4_1 walk (those read 16 lows then 16 highs per 32-column group, because their chunk is
+    // half as wide). My first split_q4_k interleaved low/high per byte and the golden caught it at code
+    // byte 1; a reader who "fixes" this file toward Q4_0's order should expect the golden to fail.
     {
         std::vector<uint8_t> blocks_k, want_c, want_s, want_z;
         if (!read_file(dir + "/q4_k.blocks.bin", blocks_k) || !read_file(dir + "/q4_k.split.codes.bin", want_c) ||

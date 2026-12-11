@@ -451,8 +451,13 @@ D4H, D4HEADS, D4KV, D4MFF, D4EXP, D4V = 16, 2, 1, 4, 2, 9
 D4KV_LORA, D4Q_LORA, D4NOPE, D4ROPE, D4VHEAD = 4, 8, 4, 2, 4
 
 
-def deepseek_checkpoint(dirpath, mtp_block=True):
-    """One MLA/MoE block (plus the NextN block at index 1 = num_hidden_layers by default)."""
+def deepseek_checkpoint(dirpath, mtp_block=True, pre_kind: "str | None" = "v3"):
+    """One MLA/MoE block (plus the NextN block at index 1 = num_hidden_layers by default).
+
+    `pre_kind` writes the checkpoint's pre-tokenizer recipe, which the converter reads to name
+    `tokenizer.ggml.pre`: "v3" is the 4-part recipe the published V3/V3.2 tokenizers carry, "v2" the 7-part
+    one V2 and Coder-V2 carry, and None leaves the block out entirely.
+    """
     tensors = []
 
     def add(name, shape):
@@ -490,9 +495,28 @@ def deepseek_checkpoint(dirpath, mtp_block=True):
 
     vocab = {f"t{i}": i for i in range(5)}
     vocab["<|endoftext|>"] = 5
+    # The two recipes as the published files carry them, trimmed to the parts the converter discriminates on:
+    # V3's first Split is "\p{N}{1,3}", V2's are "[\r\n]" and "\s+$" (measured against DeepSeek-V3,
+    # DeepSeek-V2-Lite and DeepSeek-Coder-V2-Lite-Instruct).
+    def pre_block(kind):
+        if kind == "v3":
+            return {"type": "Sequence", "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": "\\p{N}{1,3}"}, "behavior": "Isolated", "invert": False},
+                {"type": "Split", "pattern": {"Regex": "[一-龥぀-ゟ゠-ヿ]+"}, "behavior": "Isolated", "invert": False},
+                {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": True, "use_regex": False}]}
+        if kind == "v2":
+            return {"type": "Sequence", "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": "[\\r\\n]"}, "behavior": "Isolated", "invert": False},
+                {"type": "Split", "pattern": {"Regex": "\\s+$"}, "behavior": "Isolated", "invert": False},
+                {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": True, "use_regex": False}]}
+        return None
+
+    tj = {"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
+          "added_tokens": [{"id": 5, "content": "<|endoftext|>", "special": True}]}
+    if pre_kind is not None:
+        tj["pre_tokenizer"] = pre_block(pre_kind)
     with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
-        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
-                   "added_tokens": [{"id": 5, "content": "<|endoftext|>", "special": True}]}, f)
+        json.dump(tj, f)
     with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
         json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False,
                    "chat_template": "{{ messages }}"}, f)
@@ -1584,11 +1608,41 @@ def main():
             same(df.get("deepseek2.expert_weights_norm"), True, "expert_weights_norm is norm_topk_prob")
             check("deepseek2.expert_gating_func" not in df,
                   "no expert_gating_func: Deepseek's converter writes none, so the default stands")
-            check("tokenizer.ggml.pre" not in df,
-                  "no tokenizer.ggml.pre: the pin picks it by hashing, Deepseek ships two different "
-                  "pre-tokenizers, and a baked-in guess would be wrong for one of them")
+            # engine#3857 slice 12 review: the pre-tokenizer is NAMED from the recipe, never omitted. A missing
+            # key makes llama.cpp fall back to "default", whose BPE case has no regexes, so merges then cross
+            # whitespace (src/llama-vocab.cpp:2273). The V3 recipe is the DEEPSEEK3_LLM table.
+            same(df.get("tokenizer.ggml.pre"), "deepseek-v3",
+                 "the V3 pre-tokenizer recipe is named deepseek-v3")
         else:
             check(False, "deepseek2 conversion", "see the rc above")
+
+        # the V2 recipe is a different table, and the converter names it as such
+        dv2 = os.path.join(tmp, "deepseek2-v2pre")
+        os.makedirs(dv2)
+        deepseek_checkpoint(dv2, mtp_block=False, pre_kind="v2")
+        dv2out = os.path.join(tmp, "deepseek2-v2pre.gguf")
+        dr2 = run(binary, [dv2, "--out", dv2out])
+        check(dr2.returncode == 0, "a deepseek2 checkpoint with the V2 pre-tokenizer converts (rc 0)",
+              dr2.stderr.strip())
+        if dr2.returncode == 0:
+            f2, _t2 = read(dv2out)
+            same(f2.get("tokenizer.ggml.pre"), "deepseek-llm",
+                 "the V2 recipe is named deepseek-llm (a Coder-V2 base wants deepseek-coder and is "
+                 "structurally identical -- stated as a limit, not guessed)")
+
+        # and a tokenizer with NO recognisable recipe writes no key -- but says so on the conversion line
+        dpre = os.path.join(tmp, "deepseek2-nopre")
+        os.makedirs(dpre)
+        deepseek_checkpoint(dpre, mtp_block=False, pre_kind=None)
+        dpreout = os.path.join(tmp, "deepseek2-nopre.gguf")
+        dpr = run(binary, [dpre, "--out", dpreout])
+        check(dpr.returncode == 0, "a deepseek2 checkpoint with no pre_tokenizer block still converts (rc 0)",
+              dpr.stderr.strip())
+        if dpr.returncode == 0:
+            fp, _tp = read(dpreout)
+            check("tokenizer.ggml.pre" not in fp, "no pre key is written when no recipe matches")
+            check("pre-tokenizer UNRECOGNISED" in dpr.stdout,
+                  "the conversion line says the pre-tokenizer was unrecognised", dpr.stdout.strip()[-100:])
 
         # a checkpoint whose kv_b_proj does not match the MLA dims is refused, not sliced out of bounds
         dbad = os.path.join(tmp, "deepseek2-badkv")

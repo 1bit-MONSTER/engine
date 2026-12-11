@@ -526,6 +526,9 @@ struct ArchTraits {
     // (key/value length are the compressed latents, not head_dim) and keeps K and V fused in `kv_b_proj`.
     bool mla = false;
     bool split_kv_b = false;
+    // engine#3857 slice 12 review: choose tokenizer.ggml.pre by reading the pre-tokenizer RECIPE out of
+    // tokenizer.json, rather than from the arch or from the pin's hash table (which this build cannot use).
+    bool pre_from_recipe = false;
     // GLM picks its special tokens by NAME out of the tokenizer's added vocab, not by the ids in
     // config.json -- whose eos_token_id is an array of three (conversion/base.py _set_vocab_glm).
     const char* tok_bos = nullptr;
@@ -577,12 +580,12 @@ ArchTraits traits_for(const std::string& arch) {
         t.moe_kvs = true;
         t.mla = true;
         t.split_kv_b = true;
-        // Deliberately NO tokenizer.ggml.pre. The pin picks it by hashing the checkpoint's own tokenizer and
-        // REFUSES when the hash is unknown (conversion/base.py get_vocab_base_pre); Deepseek ships at least
-        // two different pre-tokenizers (the published V3 tokenizer.json hashes to fd975422…, which that table
-        // does not carry, while the tiny random checkpoint hashes to a "joyai-llm" row), so any value baked
-        // in per arch would be a guess for one of them. No key means llama.cpp's default, which is what an
-        // unrecognised tokenizer gets anyway.
+        // engine#3857 slice 12 review: llama.cpp REQUIRES `tokenizer.ggml.pre`. A missing key is not a
+        // conservative default: the loader warns and picks "default", whose BPE switch has no case, so the
+        // regex list stays empty and merges run across whitespace (src/llama-vocab.cpp:2273/:283). The pin
+        // chooses the value by hashing the checkpoint's tokenizer, which this build cannot do (no BPE) --
+        // so it reads the RECIPE out of tokenizer.json instead: see load_tokenizer's `pre_from_recipe`.
+        t.pre_from_recipe = true;
         return t;
     }
     return ArchTraits{};
@@ -694,6 +697,7 @@ struct Tokenizer {
     int64_t eot = -1, eom = -1;
     bool add_bos = true, add_eos = false;
     bool from_vocab_json = false;  // built from vocab.json + merges.txt rather than tokenizer.json
+    bool pre_unrecognised = false;  // no recipe matched: the key is not written, and the caller says so
     std::string pre;
     std::string chat_template;
 };
@@ -868,6 +872,38 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
                      tc["chat_template"][0].contains("template"))
                 tok.chat_template = tc["chat_template"][0]["template"].get<std::string>();
         }
+    }
+    // engine#3857 slice 12 review: llama.cpp needs `tokenizer.ggml.pre` and has two Deepseek recipes. The pin
+    // picks between them by hashing the checkpoint's own tokenizer; this build cannot run a BPE, so it reads
+    // the RECIPE instead -- the pre_tokenizer block of tokenizer.json. Measured on the published files:
+    //   V3 / V3.2  4 parts, Split "\p{N}{1,3}" first           -> llama.cpp's DEEPSEEK3_LLM table
+    //   V2 / Coder 7 parts, Splits "[\r\n]" ... "\s+$" ...     -> DEEPSEEK_LLM / DEEPSEEK_CODER table
+    // "deepseek-v3" and "joyai-llm" are the SAME regex table in src/llama-vocab.cpp:327-329, so the V3 recipe
+    // is safe to name as deepseek-v3 whatever the card calls it. V2 and Coder-V2 are structurally identical
+    // (verified against DeepSeek-V2-Lite and DeepSeek-Coder-V2-Lite-Instruct: 7 identical pretokenizers), and
+    // the tables differ only in clean_spaces -- so the V2 branch names deepseek-llm and a Coder base needs the
+    // operator to say so; that ambiguity is the pin's too, which is why it hashes instead.
+    if (traits.pre_from_recipe) {
+        bool v3 = false, v2 = false;
+        if (tj.is_object() && tj.contains("pre_tokenizer") && tj["pre_tokenizer"].is_object()) {
+            const json& pt = tj["pre_tokenizer"];
+            std::vector<const json*> parts;
+            if (pt.contains("pretokenizers") && pt["pretokenizers"].is_array()) {
+                for (const auto& p : pt["pretokenizers"]) parts.push_back(&p);
+            } else {
+                parts.push_back(&pt);
+            }
+            for (const json* p : parts) {
+                if (!p->is_object() || json_str(*p, "type") != "Split" || !p->contains("pattern")) continue;
+                const json& pat = (*p)["pattern"];
+                const std::string re = pat.is_object() ? json_str(pat, "Regex") : std::string();
+                if (re.find("\\p{N}{1,3}") != std::string::npos) v3 = true;
+                if (re == "\\s+$" || re == "[\\r\\n]") v2 = true;
+            }
+        }
+        if (v3) tok.pre = "deepseek-v3";
+        else if (v2) tok.pre = "deepseek-llm";
+        else tok.pre_unrecognised = true;  // reported on the conversion line, never silent
     }
     // tokenizer.ggml.pre: qwen3 pretokenizes like qwen2; llama like llama-bpe when it is a Llama-3
     // vocab, else the plain llama splitter.
@@ -2068,6 +2104,7 @@ Result convert(const Options& opts) {
     result.arch = arch->arch;
     result.ignored = ignored;
     result.dropped_mtp = dropped_mtp;
+    result.pre_unrecognised = tok.pre_unrecognised;
     for (size_t i = 0; i < planned.size(); ++i) {
         const Planned& p = planned[i];
         // A quantised and a packed-int4 tensor carry blocks, not uniform elements; tensor_bytes()

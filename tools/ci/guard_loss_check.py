@@ -73,7 +73,11 @@ SKIP_DIRS = ("third_party/", "docs/", "registry/", "tests/")
 
 
 def git(*args, cwd=None):
-    return subprocess.run(("git",) + args, cwd=cwd, capture_output=True, text=True)
+    # `errors="replace"`: `git diff` prints a blob's bytes when the blob has no NUL, and those bytes need not be UTF-8
+    # (a short golden, an f16 array, an ELF). Strict decoding raised UnicodeDecodeError and killed the whole check.
+    # U+FFFD is not ASCII, so a replaced byte can never complete a guard keyword; ASCII runs inside the blob are read
+    # as they would be in any text file. Same fix as #4230's stale-branch check.
+    return subprocess.run(("git",) + args, cwd=cwd, capture_output=True, text=True, errors="replace")
 
 
 def removed_guards(diff_text):
@@ -357,7 +361,24 @@ def self_test():
         rc_refusal = check(td5, "HEAD^", "HEAD")
     chk("a refusal alone is still rc 1 without the new flag", rc_refusal, 1)
 
-    print(f"guard_loss_check self-test: {'ok' if fail == 0 else str(fail) + ' failure(s)'}")
+    # 6. A BINARY FILE IN THE BRANCH (fleet BACKLOG, pi-glmacc on #4196/#4213): `git()` decoded `git diff` as strict
+    #    UTF-8, so a branch that adds a blob whose bytes are not UTF-8 killed the whole check with UnicodeDecodeError
+    #    instead of answering. Every arm above writes text, so only a real blob can reach the decode. No NUL byte on
+    #    purpose: git prints "Binary files ... differ" for a blob with a NUL and never shows its bytes, so a fixture with
+    #    \x00 would pass without the fix (the same reasoning as #4230's arm in pr_branch_stale_check.py).
+    td6 = scratch({"src/a.cpp": "int f(){ return 0; }\n"}, {})
+    pathlib.Path(td6, "src", "golden.bin").write_bytes(b"\xcb\xffnot utf-8\n" * 64)
+    subprocess.run(["git", "add", "-A"], cwd=td6, capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "blob"], cwd=td6, capture_output=True)
+    buf6 = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf6):
+            rc_blob = check(td6, "HEAD^", "HEAD")
+    except UnicodeDecodeError as e:
+        rc_blob = f"UnicodeDecodeError: {e}"
+    chk("a branch that adds a non-UTF-8 blob gets a verdict (rc 0), not a UnicodeDecodeError", rc_blob, 0)
+
+    print(f"guard_loss_check self-test:{'ok' if fail == 0 else str(fail) + ' failure(s)'}")
     return 0 if fail == 0 else 1
 
 

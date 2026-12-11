@@ -18,7 +18,9 @@
 # sleeper that holds a file open, forked into the background by the step, orphaned when the step's shell exits.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd); R=$here/scripts/gpu-step-reap
-t=$(mktemp -d); trap 'for p in $(pgrep -f "gpu-step-reap-sleeper-$$"); do pkill -KILL -P "$p"; kill -KILL "$p"; done 2> /dev/null; rm -rf "$t"' EXIT
+# Resolved (pwd -P): /proc/<pid>/fd links name the REAL path, so a fake device under a symlinked /tmp (strixhalo:
+# /tmp -> /initrd/mnt/tmpfs/tmp) never matched arm 8's "-> $KFD" and the escapee looked like it held nothing.
+t=$(cd "$(mktemp -d)" && pwd -P); trap 'for p in $(pgrep -f "gpu-step-reap-sleeper-$$"); do pkill -KILL -P "$p"; kill -KILL "$p"; done 2> /dev/null; rm -rf "$t"' EXIT
 bad=0; ok() { echo "ok   $*"; }; no() { echo "FAIL $*"; bad=$((bad + 1)); }
 # Match the SLEEPER ITSELF ("/bin/sh <dir>/gpu-step-reap-sleeper-<pid>-<x> <secs>"), anchored: the helper's own command
 # line also contains the marker (it is in the step it was given), and an unanchored `pgrep -f` saw "alive" before the
@@ -59,7 +61,16 @@ n=0; while ! alive e && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
 if ! alive e; then no "signalled helper: setup - the step's child never started within 20 s"
 else
     sleep 0.3   # the helper is in its wait loop with the trap set
-    kill -TERM "$hp"; wait "$hp"; rc=$?
+    kill -TERM "$hp"
+    # Bounded, not a bare `wait`: a helper whose reap never returns must FAIL this arm, not hang the suite. Measured
+    # 12-11 (BACKLOG, st-wholebox): the reap's subshell spun at 99.9 % CPU for 10 h on strixhalo, so the step's
+    # test-backend-ops kept /dev/kfd 4.6 h past its timeout. The reap here is a 1 s grace; 30 s is generous.
+    n=0; while kill -0 "$hp" 2> /dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    if kill -0 "$hp" 2> /dev/null; then
+        no "signalled helper: still running 30 s after TERM (its reap never returned), stderr: $(cat "$t/e6")"
+        for c in $(pgrep -P "$hp"); do kill -KILL "$c" 2> /dev/null; done; kill -KILL "$hp" 2> /dev/null
+    fi
+    wait "$hp"; rc=$?
     n=0; while alive e && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done   # the reap's grace is 1 s
     [ $rc = 143 ] && ! alive e && ! kill -0 "$hp" 2> /dev/null && grep -q "signalled; reaping" "$t/e6" \
         && ok "a signalled helper reaps the step's session, then exits 143" \

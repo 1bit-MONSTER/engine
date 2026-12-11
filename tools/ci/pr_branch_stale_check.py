@@ -105,7 +105,10 @@ def shallow_guard(root, mode):
 
 
 def run(*a, cwd=None):
-    r = subprocess.run(a, capture_output=True, text=True, cwd=cwd)
+    # `errors="replace"`: this runs `git diff` over whatever the branch touches, and a repository that holds a
+    # binary file (an image, an ELF, a quantised blob) makes those bytes non-UTF-8. Strict decoding killed the whole
+    # check with UnicodeDecodeError on the first such path, which reads as "the checker broke", not as a verdict.
+    r = subprocess.run(a, capture_output=True, text=True, errors="replace", cwd=cwd)
     return r.returncode, r.stdout, r.stderr
 
 PAGE = 50
@@ -193,7 +196,7 @@ def self_test():
     def repo(files):
         import tempfile
         d = tempfile.TemporaryDirectory()
-        g = lambda *a: subprocess.run(("git", *a), cwd=d.name, capture_output=True, text=True)
+        g = lambda *a: subprocess.run(("git", *a), cwd=d.name, capture_output=True, text=True, errors="replace")
         g("init", "-q"); g("symbolic-ref", "HEAD", "refs/heads/main")
         g("config", "user.email", "t@e"); g("config", "user.name", "t")
         for name, text in files.items():

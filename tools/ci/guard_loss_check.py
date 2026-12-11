@@ -73,7 +73,13 @@ SKIP_DIRS = ("third_party/", "docs/", "registry/", "tests/")
 
 
 def git(*args, cwd=None):
-    return subprocess.run(("git",) + args, cwd=cwd, capture_output=True, text=True)
+    # BACKLOG (st-glm 12-11): `text=True` alone decodes stdout as strict UTF-8, so a single non-UTF-8 byte anywhere
+    # in the diff (a latin-1 comment in a source file, a fixture with legacy bytes) killed the whole check with
+    # UnicodeDecodeError instead of judging it -- a crash wearing the tool's exit code. The tool only searches this
+    # text for ASCII keywords, so replacing an undecodable byte is information-neutral here; surrogateescape would
+    # keep the byte but then break stdout when the line is printed back.
+    return subprocess.run(("git",) + args, cwd=cwd, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
 
 
 def removed_guards(diff_text):
@@ -356,6 +362,26 @@ def self_test():
     with contextlib.redirect_stdout(buf5):
         rc_refusal = check(td5, "HEAD^", "HEAD")
     chk("a refusal alone is still rc 1 without the new flag", rc_refusal, 1)
+
+    # BACKLOG (st-glm 12-11): one non-UTF-8 byte in a diff used to kill the whole check with UnicodeDecodeError,
+    # because the git() helper decoded stdout as strict UTF-8. The tool greps this text for ASCII keywords, so the
+    # byte has to be neutral -- the lost refusal either side of it must still be found and named.
+    td_utf = tempfile.mkdtemp()
+    def g_utf(*a):
+        return subprocess.run(["git"] + list(a), cwd=td_utf, capture_output=True)
+    g_utf("init", "-q"); g_utf("config", "user.email", "t@t"); g_utf("config", "user.name", "t")
+    (pathlib.Path(td_utf) / "src").mkdir()
+    (pathlib.Path(td_utf) / "src/a.cpp").write_bytes(
+        b"int f(void*p, size_t n) { if (n % TENSOR_ALIGNMENT != 0) { return -1; } return 0; }\n")
+    g_utf("add", "-A"); g_utf("commit", "-qm", "base")
+    (pathlib.Path(td_utf) / "src/a.cpp").write_bytes(
+        b"int f(void*p, size_t n) { return 0; }\n// \xff\xfe legacy byte, not UTF-8\n")
+    g_utf("add", "-A"); g_utf("commit", "-qm", "head")
+    buf_utf = io.StringIO()
+    with contextlib.redirect_stdout(buf_utf):
+        rc_utf = check(td_utf, "HEAD^", "HEAD")
+    chk("a non-UTF-8 byte in the diff does not crash the check", rc_utf, 1)
+    chk("  ... and the lost refusal beside it is still named", "src/a.cpp" in buf_utf.getvalue(), True)
 
     print(f"guard_loss_check self-test: {'ok' if fail == 0 else str(fail) + ' failure(s)'}")
     return 0 if fail == 0 else 1

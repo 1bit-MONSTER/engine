@@ -1309,7 +1309,10 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                     audio::softmax_row(r.data.data() + row * size_t(nrm), int(nrm));
                 });
             } else if (n.op == "Transpose") {
-                const Tensor& a = need(n.ins[0]);
+                // `any_t`, not `need`: the operand can be an initializer. Whisper's tied output head is
+                // Transpose(embed_tokens.weight); in the export's order the Gather loads that table first, but a sorted
+                // graph runs the Transpose first, and `need` (produced tensors only) failed it at window 0 (BACKLOG 12-11).
+                const Tensor& a = any_t(n.ins[0]);
                 const auto it = n.attrs_list.find("perm");
                 std::vector<int64_t> perm;
                 if (it != n.attrs_list.end()) perm = it->second;

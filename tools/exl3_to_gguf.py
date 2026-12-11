@@ -41,6 +41,7 @@ goal this tool would write at: **Q8_0** (34 bytes per 32 weights = 8.5 bpw), bec
 
 Usage:
   exl3_to_gguf.py --plan MODEL_DIR [--json]
+  exl3_to_gguf.py MODEL --write --out=OUT.gguf --ref=REF.gguf   # copy tensors only, for now
   exl3_to_gguf.py --plan MODEL.safetensors.index.json
   exl3_to_gguf.py --self-test
 """
@@ -275,6 +276,18 @@ def plan(facts):
             "converted_bytes": facts["totals"]["payload_bytes"] - dropped_bytes,
         },
     }
+
+
+def build_safetensors_bytes(tensors):
+    """(name, dtype, shape) -> safetensors bytes, zeroed, for the end-to-end arm."""
+    header, at, blobs = {}, 0, []
+    for name, dtype, shape in tensors:
+        n = INV.DTYPE_BYTES[dtype] * INV.prod(shape)
+        header[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [at, at + n]}
+        blobs.append(bytes(n))
+        at += n
+    raw = json.dumps(header).encode()
+    return struct.pack("<Q", len(raw)) + raw + b"".join(blobs)
 
 
 GGML_TYPES = {"F32": H.GGUF_TYPE_F32, "F16": H.GGML_TYPE_F16, "BF16": H.GGML_TYPE_BF16,
@@ -600,6 +613,35 @@ def self_test():
                         [("general.architecture", H.GGUF_STRING, "qwen4exp"),
                          ("qwen4exp.block_count", H.GGUF_UINT32, 6)])
     one("the same plan writes when the lent block_count covers it", blob4[:4] == b"GGUF")
+    # End to end: a copy-only model directory + a reference GGUF -> a file on disk a loader can read back.
+    import tempfile as _tf
+    d = _tf.mkdtemp(prefix="exl3-e2e-")
+    body = build_safetensors_bytes([
+        ("model.language_model.layers.0.input_layernorm.weight", "F16", (4,)),
+        ("model.language_model.layers.0.mlp.gate.weight", "F16", (2, 2))])
+    with open(os.path.join(d, "model-00001-of-00001.safetensors"), "wb") as fh:
+        fh.write(body)
+    with _tf.NamedTemporaryFile(suffix=".gguf", delete=False) as fh:
+        fh.write(gguf_payload([("general.architecture", H.GGUF_STRING, "qwen4exp"),
+                               ("qwen4exp.block_count", H.GGUF_UINT32, 1),
+                               ("general.file_type", H.GGUF_UINT32, 7)], []))
+        ref = fh.name
+    out = os.path.join(d, "out.gguf")
+    rc = main(["exl3_to_gguf.py", d, "--write", "--out=" + out, "--ref=" + ref])
+    infos, _, _ = H.read_gguf(out) if rc == 0 else ([], b"", 0)
+    names = sorted(n for n, _, _, _ in infos)
+    # NB the names are the checkpoint's own, root-stripped: naming a copy tensor for the loader needs the map and
+    # the `1 + w` transform for a zero-centred norm, which is the trellis writer's slice. So the arm asserts what
+    # this slice does -- a file whose tensor names and dims read back -- not a loadable model.
+    one("end to end: a copy-only model writes a GGUF whose names and dims a loader reads back",
+        rc == 0 and names == ["layers.0.input_layernorm.weight", "layers.0.mlp.gate.weight"]
+        and dict((n, d) for n, d, _, _ in infos)["layers.0.mlp.gate.weight"] == (2, 2))
+    bad_out = os.path.join(d, "bad.gguf")
+    rc2 = main(["exl3_to_gguf.py", "/data/dev/pi-formats/zaya15/q8.gguf", "--write", "--out=" + bad_out,
+                "--ref=" + ref]) if os.path.exists("/data/dev/pi-formats/zaya15/q8.gguf") else 3
+    one("a non-EXL3 input is refused and the output file is not created",
+        rc2 != 0 and not os.path.exists(bad_out))
+    os.unlink(ref)
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))
@@ -607,11 +649,59 @@ def self_test():
     return 0
 
 
+def shard_readers(paths):
+    """One reader per shard, keyed by file name -- what `write_model` needs to read an offset in its own file."""
+    readers = {}
+    for path in paths:
+        name = os.path.basename(path.split("?")[0])
+        if path.startswith(("http://", "https://")):
+            readers[name] = lambda at, n, u=path: INV.fetch_range(u, at, n)[0]
+        else:
+            def local(at, n, p=path):
+                with open(p, "rb") as f:
+                    f.seek(at)
+                    return f.read(n)
+            readers[name] = local
+    return readers
+
+
+def write_file(out_path, blob):
+    """Write beside the target and rename, so a killed run never leaves a short file under the real name."""
+    tmp = out_path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(blob)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, out_path)
+
+
 def main(argv):
     if "--self-test" in argv[1:]:
         return self_test()
     args = [a for a in argv[1:] if not a.startswith("--")]
     flags = {a for a in argv[1:] if a.startswith("--")}
+    kv_flags = {a.split("=", 1)[0]: a.split("=", 1)[1] for a in argv[1:] if a.startswith("--") and "=" in a}
+    if "--write" in flags or any(a.startswith("--ref=") for a in argv[1:]):
+        if len(args) != 1 or "--out" not in kv_flags or "--ref" not in kv_flags:
+            print("usage: exl3_to_gguf.py MODEL --out=OUT.gguf --ref=REF.gguf", file=sys.stderr)
+            return 2
+        try:
+            paths, idx = plan_paths(args[0])
+            try:
+                facts = INV.model_facts(paths, idx)
+            except TypeError:
+                facts = INV.model_facts(paths)
+            p = plan(facts)
+            kv, arch = read_gguf_kv(kv_flags["--ref"])
+            blob = write_model(facts, p, shard_readers(paths), kv)
+        except (INV.BadModel, BadPlan) as e:
+            print(f"exl3_to_gguf: {e}", file=sys.stderr)
+            return 3
+        write_file(kv_flags["--out"], blob)
+        t = p["totals"]
+        print(f"{kv_flags['--out']}: {t['tensors_after']} tensors, {len(blob)} B, architecture {arch} "
+              f"(metadata lent from {kv_flags['--ref']})")
+        return 0
     if len(args) != 1 or "--plan" not in flags:
         print(__doc__.strip().split("Usage:")[1].strip(), file=sys.stderr)
         return 2

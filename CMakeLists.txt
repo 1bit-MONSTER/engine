@@ -1157,6 +1157,11 @@ set_tests_properties(pre_pr_checks_modes PROPERTIES WORKING_DIRECTORY ${CMAKE_SO
 # merges, and the PR page shows a clean additive diff while it would do so. Self-test wired because
 # tools/ci/tool_selftest_wired_check.py requires a tool that carries one to be named here.
 add_python_test(pr_branch_stale_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_branch_stale_check.py --self-test)
+# BACKLOG (hermes-review 12-11, bug line 6): `protect-main` sets `required_review_thread_resolution: true`, so a PR with every
+# check green and an APPROVE verdict sits at MERGEABLE/BLOCKED while an unresolved thread (#4213, #4137, #4125 at the time)
+# explains nothing. This row names the blocking threads; a tool that carries a self-test must be named here
+# (tools/ci/tool_selftest_wired_check.py).
+add_python_test(pr_review_threads_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_review_threads_check.py --self-test)
 # engine#2445 review: and the flag itself must be load-bearing -- a row that ran the tool but
 # dropped the child's status would stay green while both arms above went red. Measured with a
 # scratch tree whose test file exits 1 (status dropped -> 0 vs 0), and with the flag ignored.

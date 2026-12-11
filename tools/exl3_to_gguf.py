@@ -137,16 +137,22 @@ def expert_group(key):
 # slice does not do it: the plan says which of the two things a reader needs to know -- a capability we lack, on
 # a named axis -- rather than "no name".
 FUSED_QK = "self_attn.indexer.index_qk_proj"
-
-
+# The fork wants two tensors, `blk.N.indexer.q_proj` {n_embd, indexer.head_count * key_length} and
+# `blk.N.indexer.k_proj` {n_embd, key_length} (`qwen4exp.cpp:304-305`), and the halogen converter splits the same
+# projection as **640 = 512 + 128** on its 640-wide axis. This model's payload is 2560x640, so the 640 side is the
+# one that splits -- 512 + 128 is 4 x 128 + 128, the DSA indexer's shape -- and the 2560 side is `n_embd`, i.e. the
+# same matrix stored transposed relative to the GGUF. What this plan cannot settle from the tables is which of the
+# two 640-wide sides it is, and a split on the wrong axis corrupts the tensor silently, so it is a decision with
+# the numbers attached rather than a guess.
 def fused_qk_note(key, f):
-    """Why a fused QK projection is not planned yet, with the widths it would have to split on."""
+    """Why a fused QK projection is not planned yet, with the widths the decision needs."""
     if not (strip_root(key) or "").endswith(FUSED_QK):
         return ""
-    return (f": the fork names indexer.q_proj and indexer.k_proj separately, and this is one {f['out_features']}x"
-            f"{f['in_features']} payload. The halogen converter splits a 640-wide one as 512+128 on the 128-row grid"
-            f" (`QWEN4EXP_SPLIT`), which is a different axis and a different width -- so the split here is a"
-            f" decision, not a rename, and it is not planned yet")
+    return (f": the fork wants indexer.q_proj + indexer.k_proj ({f['in_features']} -> 512 + 128, the halogen "
+            f"converter's 640 = 512 + 128 split, i.e. 4 x 128 + 128), and this is one {f['out_features']}x"
+            f"{f['in_features']} payload stored transposed against the GGUF's {{n_embd, ...}} order. The split is a"
+            f" decision on which 640-wide side to cut, not a rename, and cutting the wrong one corrupts silently, so"
+            f" the plan names the numbers rather than guessing")
 
 
 def plan(facts):
@@ -345,6 +351,11 @@ def self_test():
         and not any(r["key"].startswith("mtp.") for r in pm["refused"]))
     one("the dropped block's bytes are subtracted from the payload, so the two tools agree",
         pm["totals"]["converted_bytes"] == pm["totals"]["source_bytes"] - pm["totals"]["dropped_bytes"])
+    qk = linear("model.language_model.layers.3.self_attn.indexer.index_qk_proj", out=2560, inn=640)
+    pq = plan(dict(facts, linears=[qk]))
+    one("a fused QK projection is refused with the split's own numbers",
+        len(pq["refused"]) == 1 and "512 + 128" in pq["refused"][0]["why"]
+        and "2560x640" in pq["refused"][0]["why"])
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))

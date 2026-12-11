@@ -29,7 +29,7 @@ and every file the two produced is compared byte for byte. A model this size can
 -- the fixture has bf16 tensors, exact F32 splits (none: F32 is re-quantised), re-quantise cases and a
 tied-vs-untied `output.weight`, which is what the pipeline branches on.
 
-usage: tests/q4nx_pack_test.py path/to/q4nx_pack_tool
+usage: tests/q4nx_pack_test.py path/to/q4nx_pack_tool [path/to/1bit]
        (needs gguf-py and numpy -- CI installs both; without them the row skips 77)
 """
 import os
@@ -107,6 +107,7 @@ def main(argv):
     tool = argv[1] if len(argv) > 1 else "build/q4nx_pack_tool"
     if not os.path.exists(tool):
         raise SystemExit(f"no {tool}: pass the path to q4nx_pack_tool")
+    binary = argv[2] if len(argv) > 2 else ""
     try:
         import numpy  # noqa: F401
     except ImportError:
@@ -168,6 +169,20 @@ def main(argv):
             b = open(os.path.join(b8_mine, "config.json"), "rb").read()
             check(a == b, "the b8 config.json is byte-identical to the converter's")
             check(b'"q4nx_weight_layout": "b8"' in b, "the layer-out flag is recorded, not silently defaulted")
+
+        # the subcommand's own argument handling, on the real binary: a review asked for the layout to be
+        # refused at argv the way the converter's `choices` does, and a rule that only the tool obeys is a
+        # rule the binary does not have
+        if binary and os.path.exists(binary):
+            bad = subprocess.run([binary, "pack", gguf_path, os.path.join(scratch, "bad"), "--weight-layout",
+                                  "b8x"], capture_output=True, text=True)
+            check(bad.returncode == 2, "1bit pack refuses --weight-layout b8x with rc 2",
+                  f"rc {bad.returncode}: {(bad.stderr or bad.stdout)[-160:]}")
+            check("rm or b8" in (bad.stderr + bad.stdout), "the refusal names both layouts",
+                  (bad.stderr or bad.stdout)[-160:])
+            short = subprocess.run([binary, "pack", gguf_path], capture_output=True, text=True)
+            check(short.returncode == 2 and "--weight-layout" in short.stderr,
+                  "the missing-positional usage lists --weight-layout too", (short.stderr or "")[-160:])
 
         # every file the two produced, compared byte for byte
         ref_files  = sorted(os.listdir(ref))

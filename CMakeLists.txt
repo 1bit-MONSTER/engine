@@ -2873,7 +2873,8 @@ target_include_directories(q4nx_pack_tool PRIVATE app npu ${CMAKE_SOURCE_DIR}/te
 target_link_libraries(q4nx_pack_tool PRIVATE onebit_npu nlohmann_json::nlohmann_json)
 if(Python3_Interpreter_FOUND)
     add_test(NAME q4nx_pack
-             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/q4nx_pack_test.py $<TARGET_FILE:q4nx_pack_tool>)
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/q4nx_pack_test.py
+                     $<TARGET_FILE:q4nx_pack_tool> $<TARGET_FILE:onebit>)
     set_tests_properties(q4nx_pack PROPERTIES SKIP_RETURN_CODE 77 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
 add_dependencies(onebit q4nx_pack_tool)  # ci_targets: ci.yml's build list does not name it either

@@ -267,6 +267,43 @@ PY2
 )
 check "an inline source stays inline" "$inline_verdict" "no-sidecar"
 
+# engine#2366: a `Transpose` with NO `perm` attribute is legal ONNX (identity on 1-D, the axes REVERSED otherwise),
+# and the fold used to refuse it -- which made `make-audio-pack.sh` unable to pack `onnx-community/whisper-tiny.en`
+# at all ("model.decoder.embed_tokens.weight: Transpose without a perm attribute cannot be folded"). The rank comes
+# from the initializer, so the default is derivable; this arm holds the derived perm and the shape it produces.
+python3 - "$tmp/noperm.onnx" <<'PY3' || { echo "FAIL could not build the no-perm fixture"; exit 1; }
+import sys
+import numpy as np
+import onnx
+from onnx import TensorProto, helper, numpy_helper
+
+w = numpy_helper.from_array(np.arange(12, dtype=np.float32).reshape(3, 4), "w")   # 3x4; reversed -> 4x3
+x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3])
+y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 4])
+g = helper.make_graph([helper.make_node("Transpose", ["w"], ["wt"]),      # no perm: ONNX reverses the axes
+                       helper.make_node("MatMul", ["x", "wt"], ["y"])], "g", [x], [y], [w])
+onnx.save(helper.make_model(g, opset_imports=[helper.make_opsetid("", 17)]), sys.argv[1])
+PY3
+python3 "$TOOL" "$tmp/noperm.onnx" "$tmp/noperm-out.onnx" >"$tmp/noperm.log" 2>&1 || { cat "$tmp/noperm.log"; fail=$((fail+1)); }
+check "a Transpose with no perm folds (ONNX default is the reverse)" "$(grep -c '^folded ' "$tmp/noperm.log")" 1
+noperm_shape=$(python3 - "$tmp/noperm-out.onnx" <<'PY3'
+import sys
+import onnx
+m = onnx.load(sys.argv[1])
+inits = {i.name: i for i in m.graph.initializer}
+mm = [n for n in m.graph.node if n.op_type == "MatMul"][0]
+t = inits.get(mm.input[1])
+print("x".join(str(d) for d in t.dims) if t is not None else "MISSING")
+PY3
+)
+check "and the folded weight is the reversed shape" "$noperm_shape" "4x3"
+check "the node is gone" "$(python3 - "$tmp/noperm-out.onnx" <<'PY3'
+import sys
+import onnx
+print(sum(1 for n in onnx.load(sys.argv[1]).graph.node if n.op_type == "Transpose"))
+PY3
+)" 0
+
 echo "---"
 if [ "$fail" -ne 0 ]; then echo "$fail failed"; exit 1; fi
 echo "fold_initializer_transpose: all checks ok"

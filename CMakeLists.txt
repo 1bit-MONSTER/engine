@@ -1157,6 +1157,10 @@ set_tests_properties(pre_pr_checks_modes PROPERTIES WORKING_DIRECTORY ${CMAKE_SO
 # merges, and the PR page shows a clean additive diff while it would do so. Self-test wired because
 # tools/ci/tool_selftest_wired_check.py requires a tool that carries one to be named here.
 add_python_test(pr_branch_stale_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_branch_stale_check.py --self-test)
+# orchestrator 12-11: a diff that moves a submodule gitlink must declare it in the PR title (`pins:`/`deps:`/`Bump`),
+# because an accidental `git submodule update` and a deliberate pin are the same one-line diff (#4283/#4285 both merged
+# that way). A tool that carries a self-test must be named here (tools/ci/tool_selftest_wired_check.py).
+add_python_test(pr_gitlink_title_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_gitlink_title_check.py --self-test)
 # BACKLOG (hermes-review 12-11, bug line 6): `protect-main` sets `required_review_thread_resolution: true`, so a PR with every
 # check green and an APPROVE verdict sits at MERGEABLE/BLOCKED while an unresolved thread (#4213, #4137, #4125 at the time)
 # explains nothing. This row names the blocking threads; a tool that carries a self-test must be named here

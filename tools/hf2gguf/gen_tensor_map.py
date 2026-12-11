@@ -46,6 +46,9 @@ ARCHES = {
     # Qwen2Model is deliberately NOT accepted, as LlamaModel is not for llama: the inner text model ships without
     # lm_head, and llama.cpp would silently tie output to token_embd and answer garbage instead of refusing.
     "qwen2": (("Qwen2ForCausalLM",), False),
+    # engine#3857 slice 14: gpt-oss. The table covers every name except the three stacked-expert ones,
+    # which no table can name -- the converter splits those (traits.stack_split) before it asks the map.
+    "gpt_oss": (("GptOssForCausalLM",), False),
     # engine#3857: OPT. No permute and no transpose (its projections are ordinary [out, in] Linears); the
     # traits_for("opt") row carries the LayerNorm key, the gpt2 pre-tokenizer and the no-rope fact, and the
     # writer drops the learned positions' two padding rows.

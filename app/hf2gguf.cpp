@@ -538,6 +538,9 @@ struct ArchTraits {
     // engine#3857 slice 12 review: choose tokenizer.ggml.pre by reading the pre-tokenizer RECIPE out of
     // tokenizer.json, rather than from the arch or from the pin's hash table (which this build cannot use).
     bool pre_from_recipe = false;
+    // engine#3857 slice 14: gpt-oss stacks its experts on disk ([E, ...] tensors) and fuses gate+up, so the
+    // three names per layer need a real transform rather than a map row (conversion/gpt_oss.py:93-123).
+    bool stack_split = false;
     // GLM picks its special tokens by NAME out of the tokenizer's added vocab, not by the ids in
     // config.json -- whose eos_token_id is an array of three (conversion/base.py _set_vocab_glm).
     const char* tok_bos = nullptr;
@@ -621,6 +624,24 @@ ArchTraits traits_for(const std::string& arch) {
         // (no BPE), so it reads the RECIPE out of tokenizer.json instead: see `pre_from_recipe` below, and
         // `Options::pre` for the case where the recipe cannot tell two tokenizers apart.
         t.pre_from_recipe = true;
+        return t;
+    }
+    // engine#3857 slice 14: gpt-oss (conversion/gpt_oss.py). A dense-shaped transformer whose MLP is
+    // experts-only and stored STACKED -- `mlp.experts.down_proj` is [E, ff, hidden] and `gate_up_proj` is
+    // [E, hidden, 2*ff] -- so this is the first family where the map alone cannot name its tensors.
+    // Its tokenizer is gpt2's byte-level BPE (`set_vocab` -> `_set_vocab_gpt2`), hence the gpt-2 pre, and its
+    // norm is RMS. rope is yarn under `rope_parameters` (handled in read_ctx).
+    if (arch == "gpt_oss") {
+        ArchTraits t;
+        t.kv_dims = true;
+        t.rope = true;
+        t.eps_key = ".attention.layer_norm_rms_epsilon";
+        t.eps_json = "rms_norm_eps";
+        t.ctx_json = "max_position_embeddings";
+        t.pre = "gpt-2";
+        t.default_add_bos = false;
+        t.bpe_keys = false;
+        t.stack_split = true;
         return t;
     }
     return ArchTraits{};
@@ -983,6 +1004,10 @@ struct Ctx {
     double yarn_log_mul = 0.0;
     // engine#3857 slice 13: V3.2's sparse-attention indexer geometry.
     int64_t idx_heads = 0, idx_key = 0, idx_topk = 0;
+    // engine#3857 slice 14: gpt-oss's sliding window. Written as `*.attention.sliding_window`
+    // (gguf-py add_sliding_window), and its MoE has no dense sibling -- every layer is experts only -- so
+    // `expert_feed_forward_length` comes from `intermediate_size` rather than `moe_intermediate_size`.
+    int64_t sliding_window = 0;
 };
 
 uint64_t space_available(const std::string& out) {
@@ -1233,6 +1258,22 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
     c.n_expert = json_int(cfg, "num_experts", json_int(cfg, "num_local_experts", json_int(cfg, "n_routed_experts", 0)));
     c.n_expert_used = json_int(cfg, "num_experts_per_tok", json_int(cfg, "moe_top_k", 0));
     c.moe_ffn = json_int(cfg, "moe_intermediate_size", 0);
+    // engine#3857 slice 14: gpt-oss (see traits.stack_split below). Two things differ from every family
+    // handled so far, both measured on openai/gpt-oss's own config.json:
+    //   * `intermediate_size` IS the expert width -- there is no dense MLP and no `moe_intermediate_size`,
+    //     so the MoE keys must take it from there or the generic MoE block throws "must state ...;
+    //     moe_intermediate_size" on a perfectly good checkpoint.
+    //   * rope lives under `rope_parameters` (transformers 5.x nesting), and there is NO top-level
+    //     `rope_theta` -- so a reader that only knows `rope_scaling` silently converts with theta 10000
+    //     instead of 150000, which is a wrong model rather than a refusal.
+    if (traits.stack_split) {
+        if (c.moe_ffn <= 0 && c.ffn > 0) c.moe_ffn = c.ffn;
+        c.sliding_window = json_int(cfg, "sliding_window", 0);
+        if (cfg.contains("rope_parameters") && cfg["rope_parameters"].is_object()) {
+            const json& rp = cfg["rope_parameters"];
+            if (rp.contains("rope_theta")) c.rope_theta = json_num(rp, "rope_theta", c.rope_theta);
+        }
+    }
     // engine#3857 slice 11: GLM-4.6's MoE keys and its partial rope (conversion/glm.py:151-190).
     c.n_shared = json_int(cfg, "n_shared_experts", 0);
     c.n_dense_first = json_int(cfg, "first_k_dense_replace", 0);
@@ -1353,6 +1394,9 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
             if (c.routed_scale > 0.0) kw.kv_f32(a + ".expert_weights_scale", static_cast<float>(c.routed_scale));
             kw.kv_bool(a + ".expert_weights_norm", c.norm_topk);
         }
+        // engine#3857 slice 14: gpt-oss alternates sliding and full attention (`layer_types`), and
+        // llama.cpp reads the window from this key (gguf-py add_sliding_window -> attention.sliding_window).
+        if (c.sliding_window > 0) kw.kv_u32(a + ".attention.sliding_window", static_cast<uint32_t>(c.sliding_window));
         kw.kv_u32(a + ".vocab_size", static_cast<uint32_t>(tok.tokens.size()));
         kw.kv_str("tokenizer.ggml.model", "gpt2");
         kw.kv_strs("tokenizer.ggml.tokens", tok.tokens);
@@ -1805,6 +1849,113 @@ Result convert(const Options& opts) {
             experts[{et.block, et.proj}].push_back({et.index, &ref});
             continue;
         }
+        // engine#3857 slice 14: gpt-oss stores its experts STACKED and fuses gate+up, so three names per
+        // layer have to be transformed before the map can be asked -- and one of them (`down_proj`) IS in the
+        // map, which is worse: it maps without the transpose and would write the wrong dims. The recipe is
+        // conversion/gpt_oss.py:93-123, measured against a real checkpoint's tensor list:
+        //   mlp.experts.gate_up_proj       [E, hidden, 2ff] -> transpose(-1,-2) -> [E, 2ff, hidden],
+        //                                  then [:, ::2, :] = gate and [:, 1::2, :] = up
+        //   mlp.experts.gate_up_proj_bias  [E, 2ff]         -> [..., ::2] / [..., 1::2], NO transpose
+        //   mlp.experts.down_proj          [E, ff, hidden]  -> transpose(-1,-2) -> [E, hidden, ff]
+        //   mlp.experts.down_proj_bias     [E, hidden]      -> renamed only
+        // The transpose comes BEFORE the split for the weights, not after: splitting the last axis of
+        // [E, hidden, 2ff] and then reversing would give (ff, hidden, E), while ffn_gate_exps/ffn_up_exps read
+        // dims[0] as the INPUT feature -> (hidden, ff, E). down_exps is the mirror image: dims[0] is the ff axis.
+        if (traits.stack_split) {
+            const std::string ex = "model.layers.{bid}.mlp.experts.";
+            const bool is_gu = split.base == ex + "gate_up_proj";
+            const bool is_gub = split.base == ex + "gate_up_proj_bias";
+            const bool is_dp = split.base == ex + "down_proj";
+            const bool is_dpb = split.base == ex + "down_proj_bias";
+            if ((is_gu || is_gub || is_dp || is_dpb) && split.suffix.empty()) {
+                const uint32_t esz = element_size(ref.dtype);
+                const auto& sh = ref.t->shape;
+                const bool three_d = is_gu || is_dp;
+                if (sh.size() != static_cast<size_t>(three_d ? 3 : 2))
+                    throw std::runtime_error(name_ + ": a stacked expert " +
+                                             std::string(three_d ? "weight must be 3-D [experts, a, b]"
+                                                                 : "bias must be 2-D [experts, n]"));
+                const uint64_t ne = static_cast<uint64_t>(sh[0]);
+                // the same dtype resolution the ordinary path uses, so a stacked split writes what the rest
+                // of the file writes -- minus a quantised target, which these are not (they are re-laid
+                // elements, not a repack, so a block quantisation cannot be handed to them)
+                std::string od = dtype == "same" ? std::string("BF16") : dtype;
+                // --quant outranks --dtype in the ordinary path too (see the `--quant` lines there). Leaving
+                // it out here wrote the experts as BF16 while the rest of the file and general.file_type said
+                // Q8_0 -- caught by the arm below, which was written to prove the refusal fires.
+                if (quant == "q4_1") od = "Q4_1";
+                else if (quant == "q8_0") od = "Q8_0";
+                if (od == "bf16") od = "BF16";
+                else if (od == "f16") od = "F16";
+                else if (od == "f32") od = "F32";
+                if (od != "F32" && od != "F16" && od != "BF16")
+                    throw std::runtime_error(name_ + ": a stacked expert tensor is re-laid element by element, so "
+                                                          "--dtype must be f32/f16/bf16 (got " + od + ")");
+                const char* base_src = reinterpret_cast<const char*>(ref.t->data);
+                const auto elem = [&](uint64_t idx) { return base_src + idx * esz; };
+                const auto emit = [&](const char* tensor, std::vector<uint64_t> dims, std::vector<char> bytes,
+                                      unsigned bit) {
+                    Planned p;
+                    p.gguf_name = expand(std::string("blk.{bid}.") + tensor, split.block);
+                    p.dims_rev = std::move(dims);
+                    p.in_dtype = ref.dtype;
+                    p.out_dtype = od;
+                    p.owned = std::move(bytes);
+                    planned.push_back(std::move(p));
+                    map_exps[split.block] |= bit;
+                };
+                if (is_gu) {
+                    const uint64_t hidden = static_cast<uint64_t>(sh[1]);
+                    const uint64_t two = static_cast<uint64_t>(sh[2]);  // 2 * ff, gate/up interleaved
+                    if (two % 2 != 0) throw std::runtime_error(name_ + ": the fused gate_up axis is not even");
+                    const uint64_t ff = two / 2;
+                    std::vector<char> gate(ne * ff * hidden * esz), up(ne * ff * hidden * esz);
+                    for (uint64_t e = 0; e < ne; ++e)
+                        for (uint64_t h = 0; h < hidden; ++h)
+                            for (uint64_t f = 0; f < ff; ++f) {
+                                const uint64_t src = (e * hidden + h) * two + 2 * f;
+                                const uint64_t dst = (e * ff + f) * hidden + h;
+                                std::memcpy(gate.data() + dst * esz, elem(src), esz);
+                                std::memcpy(up.data() + dst * esz, elem(src + 1), esz);
+                            }
+                    emit("ffn_gate_exps.weight", {hidden, ff, ne}, std::move(gate), 1u);
+                    emit("ffn_up_exps.weight", {hidden, ff, ne}, std::move(up), 2u);
+                } else if (is_dp) {
+                    const uint64_t ff = static_cast<uint64_t>(sh[1]);
+                    const uint64_t hidden = static_cast<uint64_t>(sh[2]);
+                    std::vector<char> down(ne * ff * hidden * esz);
+                    for (uint64_t e = 0; e < ne; ++e)
+                        for (uint64_t f = 0; f < ff; ++f)
+                            for (uint64_t h = 0; h < hidden; ++h) {
+                                const uint64_t src = (e * ff + f) * hidden + h;
+                                const uint64_t dst = (e * hidden + h) * ff + f;
+                                std::memcpy(down.data() + dst * esz, elem(src), esz);
+                            }
+                    emit("ffn_down_exps.weight", {ff, hidden, ne}, std::move(down), 4u);
+                } else if (is_gub) {
+                    const uint64_t two = static_cast<uint64_t>(sh[1]);
+                    if (two % 2 != 0) throw std::runtime_error(name_ + ": the fused gate_up bias axis is not even");
+                    const uint64_t ff = two / 2;
+                    std::vector<char> gate(ne * ff * esz), up(ne * ff * esz);
+                    for (uint64_t e = 0; e < ne; ++e)
+                        for (uint64_t f = 0; f < ff; ++f) {
+                            std::memcpy(gate.data() + (e * ff + f) * esz, elem(e * two + 2 * f), esz);
+                            std::memcpy(up.data() + (e * ff + f) * esz, elem(e * two + 2 * f + 1), esz);
+                        }
+                    emit("ffn_gate_exps.bias", {ff, ne}, std::move(gate), 1u);
+                    emit("ffn_up_exps.bias", {ff, ne}, std::move(up), 2u);
+                } else {  // is_dpb: a rename in ggml's order -- nothing moves
+                    const uint64_t hidden = static_cast<uint64_t>(sh[1]);
+                    std::vector<char> down(ne * hidden * esz);
+                    for (uint64_t e = 0; e < ne; ++e)
+                        for (uint64_t h = 0; h < hidden; ++h)
+                            std::memcpy(down.data() + (e * hidden + h) * esz, elem(e * hidden + h), esz);
+                    emit("ffn_down_exps.bias", {hidden, ne}, std::move(down), 4u);
+                }
+                continue;
+            }
+        }
+
         const char* gguf_tmpl = nullptr;
         for (size_t i = 0; i < arch->map_len; ++i) {
             if (split.base == arch->map[i].hf) {

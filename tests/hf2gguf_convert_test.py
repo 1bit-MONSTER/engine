@@ -1285,6 +1285,65 @@ def opt_value(name, i):
     return 0.0625
 
 
+# engine#3857 slice 14: gpt-oss. Experts are STACKED on disk ([E, ...]) and gate/up are fused into one
+# interleaved tensor, so this is the first family whose tensors the map cannot name on its own.
+OSH, OSHEADS, OSKV, OSHD = 16, 2, 1, 8
+OSFF, OSE, OSV = 8, 2, 6
+
+
+def gptoss_checkpoint(dirpath, drop_sinks=False, twice_ff=False, hidden=OSH, ff=OSFF):
+    tensors = []
+    OSH, OSFF = hidden, ff   # local shadow: the 32-wide variant needs a Q8_0-legal input width
+
+    def add(name, shape):
+        n = 1
+        for d in shape:
+            n *= d
+        tensors.append((name, shape, "F32", b"".join(struct.pack("<f", value(name, i)) for i in range(n))))
+
+    p = "model.layers.0."
+    add(p + "input_layernorm.weight", [OSH])
+    add(p + "post_attention_layernorm.weight", [OSH])
+    for proj, width in (("q_proj", OSHEADS * OSHD), ("k_proj", OSKV * OSHD),
+                        ("v_proj", OSKV * OSHD), ("o_proj", OSH)):
+        add(p + f"self_attn.{proj}.weight", [width, OSH])
+        add(p + f"self_attn.{proj}.bias", [width])
+    if not drop_sinks:
+        add(p + "self_attn.sinks", [OSHEADS])
+    add(p + "mlp.router.weight", [OSE, OSH])
+    add(p + "mlp.router.bias", [OSE])
+    # the interleave: [E, hidden, 2*ff] with gate at the even slots and up at the odd ones
+    add(p + "mlp.experts.gate_up_proj", [OSE, OSH, (2 if not twice_ff else 4) * OSFF])
+    add(p + "mlp.experts.gate_up_proj_bias", [OSE, (2 if not twice_ff else 4) * OSFF])
+    add(p + "mlp.experts.down_proj", [OSE, OSFF, OSH])
+    add(p + "mlp.experts.down_proj_bias", [OSE, OSH])
+    add("model.embed_tokens.weight", [OSV, OSH])
+    add("model.norm.weight", [OSH])
+    add("lm_head.weight", [OSV, OSH])
+    write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
+
+    vocab = {f"t{i}": i for i in range(OSV - 1)}
+    vocab["<|endoftext|>"] = OSV - 1
+    with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
+        json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1", "t1 t2"]},
+                   "added_tokens": [{"id": OSV - 1, "content": "<|endoftext|>", "special": True}]}, f)
+    with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
+        json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False}, f)
+    # the real shape of openai/gpt-oss's config, shrunk: experts-only MLP, rope under `rope_parameters`
+    # (transformers 5.x nesting) and NO top-level rope_theta
+    with open(os.path.join(dirpath, "config.json"), "w") as f:
+        json.dump({"architectures": ["GptOssForCausalLM"], "model_type": "gpt_oss",
+                   "num_hidden_layers": 1, "hidden_size": OSH, "num_attention_heads": OSHEADS,
+                   "num_key_value_heads": OSKV, "head_dim": OSHD, "intermediate_size": OSFF,
+                   "num_local_experts": OSE, "num_experts_per_tok": 1, "attention_bias": True,
+                   "sliding_window": 4, "layer_types": ["sliding_attention"],
+                   "rms_norm_eps": 1e-5, "max_position_embeddings": 64, "vocab_size": OSV,
+                   "eos_token_id": OSV - 1, "tie_word_embeddings": False,
+                   "rope_parameters": {"beta_fast": 32.0, "beta_slow": 1.0, "factor": 32.0,
+                                       "original_max_position_embeddings": 64, "rope_theta": 150000.0,
+                                       "rope_type": "yarn", "truncate": False}}, f)
+
+
 def opt_checkpoint(dirpath, drop_eps=False):
     tensors = []
 
@@ -2898,6 +2957,128 @@ def main():
                 same(got.shape, want.shape, "attn_qkv has c_attn's transposed shape")
                 same(bool(np.allclose(got, want, atol=1e-3)), True,
                      "attn_qkv holds c_attn transposed, element for element")
+
+        # engine#3857 slice 14: gpt-oss -- stacked experts, fused gate/up, sinks, sliding window, and rope
+        # under the newer `rope_parameters` nesting. Every transform is a pure permutation, so the arms below
+        # compare ELEMENTS, not shapes: a split that walked the wrong axis would still have the right shape.
+        osdir = os.path.join(tmp, "gptoss")
+        os.makedirs(osdir)
+        gptoss_checkpoint(osdir)
+        osout = os.path.join(tmp, "gptoss.gguf")
+        osr = run(binary, [osdir, "--out", osout, "--dtype", "f32"])
+        check(osr.returncode == 0, "a gpt-oss checkpoint converts (rc 0)", osr.stderr.strip())
+        if osr.returncode == 0:
+            of, ot = read(osout)
+            same(of.get("general.architecture"), "gpt_oss", "general.architecture is gpt_oss")
+            # the keys the reference writes (conversion/gpt_oss.py:128-131 + TextModel.set_gguf_parameters)
+            same(of.get("gpt_oss.block_count"), 1, "block_count")
+            same(of.get("gpt_oss.embedding_length"), OSH, "embedding_length is hidden_size")
+            same(of.get("gpt_oss.feed_forward_length"), OSFF, "feed_forward_length is intermediate_size")
+            same(of.get("gpt_oss.expert_count"), OSE, "expert_count is num_local_experts")
+            same(of.get("gpt_oss.expert_used_count"), 1, "expert_used_count is num_experts_per_tok")
+            same(of.get("gpt_oss.expert_feed_forward_length"), OSFF,
+                 "expert_feed_forward_length comes from intermediate_size: gpt-oss has no dense MLP and "
+                 "states no moe_intermediate_size, so the generic MoE block would otherwise refuse")
+            same(of.get("gpt_oss.attention.head_count"), OSHEADS, "head_count")
+            same(of.get("gpt_oss.attention.head_count_kv"), OSKV, "head_count_kv")
+            same(of.get("gpt_oss.attention.key_length"), OSHD, "key_length is the config's head_dim")
+            same(of.get("gpt_oss.attention.value_length"), OSHD, "value_length is head_dim")
+            same(of.get("gpt_oss.attention.sliding_window"), 4, "attention.sliding_window travels")
+            # f32 cannot hold 1e-5 exactly (9.9999997e-06), so this one compares with a tolerance
+            check(abs(of.get("gpt_oss.attention.layer_norm_rms_epsilon", 0.0) - 1e-5) < 1e-12,
+                  "rms eps", repr(of.get("gpt_oss.attention.layer_norm_rms_epsilon")))
+            # the nesting that would otherwise convert a wrong model: no top-level rope_theta exists, so a
+            # reader that only knows `rope_scaling` would silently write 10000 instead of 150000
+            same(of.get("gpt_oss.rope.freq_base"), 150000.0, "rope_theta is read from rope_parameters")
+
+            # shapes, in ggml's order
+            for name, shape in (("blk.0.ffn_gate_exps.weight", (OSH, OSFF, OSE)),
+                                ("blk.0.ffn_up_exps.weight", (OSH, OSFF, OSE)),
+                                ("blk.0.ffn_down_exps.weight", (OSFF, OSH, OSE)),
+                                ("blk.0.ffn_gate_exps.bias", (OSFF, OSE)),
+                                ("blk.0.ffn_up_exps.bias", (OSFF, OSE)),
+                                ("blk.0.ffn_down_exps.bias", (OSH, OSE)),
+                                ("blk.0.attn_sinks", (OSHEADS,))):
+                check(name in ot, f"{name} is written")
+                if name in ot:
+                    same(tuple(int(x) for x in ot[name].shape), shape, f"{name} dims")
+
+            src = os.path.join(osdir, "model.safetensors")
+            gu = read_safetensors_tensor(src, "model.layers.0.mlp.experts.gate_up_proj")
+            dp = read_safetensors_tensor(src, "model.layers.0.mlp.experts.down_proj")
+            gub = read_safetensors_tensor(src, "model.layers.0.mlp.experts.gate_up_proj_bias")
+            dpb = read_safetensors_tensor(src, "model.layers.0.mlp.experts.down_proj_bias")
+
+            def gvals(nm):
+                return list(np.frombuffer(bytes(memoryview(ot[nm].data)), dtype=np.float32))
+
+            gate, up = gvals("blk.0.ffn_gate_exps.weight"), gvals("blk.0.ffn_up_exps.weight")
+            down = gvals("blk.0.ffn_down_exps.weight")
+            gb, ub = gvals("blk.0.ffn_gate_exps.bias"), gvals("blk.0.ffn_up_exps.bias")
+            db = gvals("blk.0.ffn_down_exps.bias")
+            bad = 0
+            for e in range(OSE):
+                for h in range(OSH):
+                    for f in range(OSFF):
+                        s_idx = (e * OSH + h) * (2 * OSFF) + 2 * f
+                        d_idx = (e * OSFF + f) * OSH + h          # ggml (hidden, ff, E): h fastest
+                        if gate[d_idx] != gu[s_idx]:
+                            bad += 1
+                        if up[d_idx] != gu[s_idx + 1]:
+                            bad += 1
+                        d_dst = (e * OSH + h) * OSFF + f          # ggml (ff, hidden, E): f fastest
+                        if down[d_dst] != dp[(e * OSFF + f) * OSH + h]:
+                            bad += 1
+            for e in range(OSE):
+                for f in range(OSFF):
+                    if gb[e * OSFF + f] != gub[e * (2 * OSFF) + 2 * f]:
+                        bad += 1
+                    if ub[e * OSFF + f] != gub[e * (2 * OSFF) + 2 * f + 1]:
+                        bad += 1
+                for h in range(OSH):
+                    if db[e * OSH + h] != dpb[e * OSH + h]:
+                        bad += 1
+            check(bad == 0,
+                  f"all {OSE * OSH * OSFF * 3 + OSE * OSFF * 2 + OSE * OSH} split elements are the source "
+                  "elements the reference picks (gate even, up odd, down transposed)", f"{bad} differ")
+
+        # a stacked expert tensor has no byte-shuffling equivalent after a re-lay: a quantised target is refused
+        osq = os.path.join(tmp, "gptoss-wide")
+        os.makedirs(osq)
+        gptoss_checkpoint(osq, hidden=32, ff=32)   # 32 inputs: Q8_0 legal, so the refusal under test is mine
+        osqr = run(binary, [osq, "--out", os.path.join(tmp, "gptoss-q.gguf"), "--quant", "q8_0"])
+        check(osqr.returncode == 1 and "re-laid" in osqr.stderr,
+              "a stacked expert split with --quant q8_0 is refused, naming why", osqr.stderr.strip())
+
+        # an odd fused axis cannot be split into gate/up
+        osodd = os.path.join(tmp, "gptoss-odd")
+        os.makedirs(osodd)
+        gptoss_checkpoint(osodd)
+        with open(os.path.join(osodd, "config.json")) as f:
+            oc = json.load(f)
+        oc["intermediate_size"] = OSFF
+        with open(os.path.join(osodd, "config.json"), "w") as f:
+            json.dump(oc, f)
+        st_path = os.path.join(osodd, "model.safetensors")
+        # rewrite gate_up_proj with an odd last axis (2*ff+1), which no gate/up split can halve
+        head_tensors = []
+        with open(st_path, "rb") as fh:
+            n = struct.unpack("<Q", fh.read(8))[0]
+            hdr = json.loads(fh.read(n))
+            body = fh.read()
+        for nm, meta in hdr.items():
+            off = meta["data_offsets"]
+            blob = body[off[0]:off[1]]
+            if nm.endswith("mlp.experts.gate_up_proj"):
+                cnt = meta["shape"][0] * meta["shape"][1] * (meta["shape"][2] - 1)
+                blob = b"".join(struct.pack("<f", value(nm, i)) for i in range(cnt))
+                meta = dict(meta, shape=[meta["shape"][0], meta["shape"][1], meta["shape"][2] - 1])
+            head_tensors.append((nm, meta["shape"], "F32", blob))
+        write_safetensors(st_path, head_tensors)
+        osor = run(binary, [osodd, "--out", os.path.join(tmp, "gptoss-odd.gguf"), "--dtype", "f32"])
+        check(osor.returncode == 1 and "not even" in osor.stderr,
+              "a fused gate_up axis that is not even is refused, naming the axis", osor.stderr.strip())
+
 
         # review item 1 (second half): openai-community/gpt2 really does ship a tokenizer.json, so the same
         # no-BOS rule has to hold on the tokenizer.json path too -- and the two keys the reference does not

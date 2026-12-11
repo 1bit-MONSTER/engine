@@ -373,7 +373,9 @@ def write_model(facts, p, readers, kv):
     if p["totals"].get("refused"):
         first = p["refused"][0]
         raise NotYet(f"{p['totals']['refused']} tensor(s) are refused and their weights would be missing "
-                     f"(first: {first['key']} -- {first['why']})")
+                     f"(first: {first['key']} -- {first['why']}). What unblocks them is either a name in the "
+                     f"converter's map and the 1 + w norm transform, or the trellis decode for a codebook that has "
+                     f"none yet (#4166)")
     blocked = {d: p["totals"][d] for d in ("decode", "fuse") if p["totals"].get(d)}
     if any(e["disposition"] == "split" for e in p["entries"]):
         blocked["split"] = sum(1 for e in p["entries"] if e["disposition"] == "split")
@@ -672,8 +674,8 @@ def self_test():
         write_model(mcg_facts, pmcg, {"a.safetensors": lambda at, n: bytes(n)}, kv_ok)
         raise AssertionError("a model with a refused linear was written")
     except NotYet as e:
-        one("a refused tensor blocks the write, because its weight would be missing",
-            "refused" in str(e) and "missing" in str(e))
+        one("a refused tensor blocks the write, says how many, and says what would unblock it",
+            "refused" in str(e) and "missing" in str(e) and "unblocks" in str(e))
     one("Q8_0 is 34 bytes per 32 weights", out_bytes(32) == 34 and out_bytes(2560 * 640) == 2560 * 640 // 32 * 34)
     one("the plan's output total is its parts", p["totals"]["out_bytes"] ==
         sum(e["out_bytes"] for e in p["entries"]) + sum(c["out_bytes"] for c in p["copy"]))
@@ -771,7 +773,7 @@ def main(argv):
           + (f" (the {t['files']} files are {files} B; {files - t['source_bytes']} B of that is the header "
              f"tables)" if files else "")
           + f"; {t['converted_bytes']} B of the payload converts"
-          + (f" ({t['refused_bytes']} B is in refused tensors)" if t.get("refused_bytes") else ""))
+          + (f" ({t['refused_bytes']} B in {t['refused']} refused tensors)" if t.get("refused_bytes") else ""))
     for d in p["dropped"]:
         print(f"  dropped: {d['linears']} linears + {d['tensors']} tensors, {d['bytes']} B -- {d['reason']}")
     if p["refused"]:

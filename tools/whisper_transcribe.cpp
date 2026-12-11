@@ -296,10 +296,11 @@ int main(int argc, char** argv) {
     };
     OnnxGraphInfo enc, dec;
     try {
-        // sort_nodes OFF: a sorted decoder loses an initializer between steps on the real whisper pair; see the note in
-        // app/audio_verb.cpp. The fix for #4218 is `step_invariant_nodes`, which does not need the sort.
-        enc = parse_onnx_graph(enc_path, false, false);
-        dec = parse_onnx_graph(dec_path, false, false);
+        // sort_nodes ON for the same reason as app/audio_verb.cpp: the executor resolves a node's inputs in one pass, and
+        // engine#4287 removed the sorted-decoder initializer loss that kept this off (witness: the tied-head arm in
+        // tests/onnx_repack_test.cpp, two cached steps on a sorted graph, bit-identical logits).
+        enc = parse_onnx_graph(enc_path, false, true);
+        dec = parse_onnx_graph(dec_path, false, true);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "graph: %s\n", e.what());
         return 1;

@@ -38,7 +38,9 @@ name: hw-gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    # closed/superseded: the run in progress belongs to a PR that no longer needs a verdict. The
+    # concurrency group below cancels it; this run then skips (action == closed). BACKLOG 12-11 CI starvation.
+    types: [opened, synchronize, reopened, labeled, closed]
   workflow_dispatch:
     inputs:
       ref:
@@ -65,7 +67,7 @@ jobs:
   pin_moved:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     outputs:
       moved: ${{ steps.diff.outputs.moved }}
     steps:
@@ -110,7 +112,8 @@ jobs:
     if: |
       always() &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.action != 'closed' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
         (github.event.action != 'labeled' || github.event.label.name == 'hw-gate') &&
         (contains(github.event.pull_request.labels.*.name, 'hw-gate') ||
          startsWith(github.event.pull_request.head.ref, 'bump-hrx/') ||

@@ -50,7 +50,9 @@ name: hrx-build
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # closed/superseded: cancel the in-progress build for a PR that no longer needs it (BACKLOG 12-11
+    # CI starvation). The concurrency group cancels it; this run then skips (action == closed).
+    types: [opened, synchronize, reopened, closed]
     paths:
       - third_party/llama.cpp
       - third_party/hrx-system
@@ -68,10 +70,14 @@ permissions:
 
 jobs:
   hrx_build:
-    runs-on: [self-hosted, strixhalo, bench]
+    # A SEPARATE runner from the one hw_gate uses. The build (compile, no device) runs while hw_gate
+    # holds the box; only the ctest step below takes the box-hold gpu ticket for the device rows, so a
+    # long hw_gate can no longer queue every PR's hrx_build (BACKLOG 12-11 CI starvation).
+    runs-on: [self-hosted, strixhalo, bench-build]
     if: |
       github.event_name == 'workflow_dispatch' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event.action != 'closed' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     concurrency:
       group: hrx-build-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
@@ -106,7 +112,10 @@ jobs:
           git -c protocol.version=2 submodule update --init --depth 1 third_party/llama.cpp third_party/hrx-system
           git submodule status -- third_party/llama.cpp third_party/hrx-system
           # outside the checkout, which actions/checkout cleans: the tree persists across runs
-          echo "HRX_BUILD=$HOME/.cache/hrx-build/bench" >> "$GITHUB_ENV"
+          # A tree per runner. The bench tree was configured from the OLD runner's checkout
+          # ($HOME/actions-runner/_work/...), and CMake refuses a build dir whose source path differs, so the
+          # bench-build runner gets its own tree instead of sharing (or rewriting) the other runner's.
+          echo "HRX_BUILD=$HOME/.cache/hrx-build/bench-build" >> "$GITHUB_ENV"
 
       - name: Install the python the fork's -py test rows import
         run: |
@@ -143,8 +152,14 @@ jobs:
           ONEBIT_BUILD_ENGINE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          # Python3_EXECUTABLE is pinned: the install step above provisions the SYSTEM python3
+          # (/usr/bin/python3, python3-jinja2 + python3-numpy), while a fresh tree on the bench-build
+          # runner made find_package(Python3) pick ~/.local/bin/python3.13 (first on the runner PATH)
+          # and the gguf-py import died on `import numpy`. The first runner only escaped it because its
+          # long-lived tree's cache already had /usr/bin/python3 from an earlier configure.
           scripts/thermal-run.sh cmake -S . -B "$HRX_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DPython3_EXECUTABLE=/usr/bin/python3 \
             -DONEBIT_HRX=ON -DONEBIT_HRX_BUILD_TESTS=ON
 
       - name: Configure only (test registration, no compile)

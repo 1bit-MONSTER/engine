@@ -36,8 +36,11 @@ foreach(_dir IN LISTS SRC_DIRS)
     endif()
     file(GLOB _mods
          "${_dir}/libggml-cpu*.so*" "${_dir}/libggml-hrx*.so*" "${_dir}/libggml-base*.so*"
+         "${_dir}/libggml-vulkan*.so*"
          "${_dir}/libggml-cpu*.dylib" "${_dir}/libggml-hrx*.dylib" "${_dir}/libggml-base*.dylib"
-         "${_dir}/ggml-cpu*.dll" "${_dir}/ggml-hrx*.dll" "${_dir}/ggml-base*.dll")
+         "${_dir}/libggml-vulkan*.dylib"
+         "${_dir}/ggml-cpu*.dll" "${_dir}/ggml-hrx*.dll" "${_dir}/ggml-base*.dll"
+         "${_dir}/ggml-vulkan*.dll")
     foreach(_m IN LISTS _mods)
         get_filename_component(_name "${_m}" NAME)
         file(COPY "${_m}" DESTINATION "${DST_DIR}")

@@ -433,13 +433,19 @@ int main(int argc, char** argv) {
                                                 : std::string();
             // engine#3857 slice 12 review: an unrecognised pre-tokenizer leaves no `tokenizer.ggml.pre`, and
             // llama.cpp then merges across whitespace. That is never silent: it is on the line below.
+            // BACKLOG 12-12: a ConditionalGeneration wrapper carries a vision tower the map does not name; it is
+            // dropped by prefix, and the count is on the line for the same reason the MTP count is.
+            const std::string dropped_vision =
+                r.dropped_vision ? ", vision tower dropped (" + std::to_string(r.dropped_vision) + " tensors)"
+                                 : std::string();
             const std::string pre_warn = r.pre_unrecognised
                                              ? std::string(", pre-tokenizer UNRECOGNISED: no pre key, "
                                                            "llama.cpp will degrade")
                                              : std::string();
-            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s%s%s)\n", opt.dir.c_str(), opt.out.c_str(),
-                        r.tensors, static_cast<double>(r.data_bytes) / (1024.0 * 1024.0), r.arch.c_str(),
-                        dropped_mtp.c_str(), pre_warn.c_str(), r.ignored ? ", some derived tensors dropped" : "");
+            std::printf("1bit convert-hf: %s -> %s (%zu tensors, %.1f MB, %s%s%s%s%s)\n", opt.dir.c_str(),
+                        opt.out.c_str(), r.tensors, static_cast<double>(r.data_bytes) / (1024.0 * 1024.0),
+                        r.arch.c_str(), dropped_mtp.c_str(), dropped_vision.c_str(), pre_warn.c_str(),
+                        r.ignored ? ", some derived tensors dropped" : "");
             return 0;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "1bit convert-hf: %s\n", e.what());

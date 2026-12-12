@@ -48,11 +48,18 @@ ARCHES = {
     # Qwen2Model is deliberately NOT accepted, as LlamaModel is not for llama: the inner text model ships without
     # lm_head, and llama.cpp would silently tie output to token_embd and answer garbage instead of refusing.
     "qwen2": (("Qwen2ForCausalLM",), False),
-    # engine#3857 slice 15: Qwen3.5-MoE, text classes only: the ConditionalGeneration wrapper carries a
-    # vision tower this converter has no DROP for, so accepting it would only refuse its tensors later.
-    "qwen35moe": (("Qwen3_5MoeForCausalLM", "Qwen3_5MoEForCausalLM"), False),
+    # engine#3857 slice 15: Qwen3.5-MoE. The ConditionalGeneration wrapper carries a vision tower; it is dropped
+    # by PREFIX and counted (app/hf2gguf.cpp: ArchTraits::drop_vision), so a multimodal checkpoint converts to its
+    # text model instead of being refused -- the wrapper's text half is the same model, which is why the class is
+    # accepted here at all (BACKLOG, hermes-3858: "multimodal checkpoints of both families do not convert even
+    # though their text models do").
+    "qwen35moe": (("Qwen3_5MoeForCausalLM", "Qwen3_5MoEForCausalLM",
+                   "Qwen3_5MoeForConditionalGeneration", "Qwen3_5MoEForConditionalGeneration"), False),
     # engine#3857 slice 14: gpt-oss. The table covers every name except the three stacked-expert ones,
     # which no table can name -- the converter splits those (traits.stack_split) before it asks the map.
+    # NOT accepted yet: `GptOssForConditionalGeneration`. gpt-oss publishes text checkpoints and no wrapper whose
+    # tower naming has been seen here, so accepting the class would claim a DROP the prefix list has no evidence for
+    # (review of #4380: better "unsupported architecture" than "unrecognised tensor" a layer later).
     "gpt_oss": (("GptOssForCausalLM",), False),
     # engine#3857: OPT. No permute and no transpose (its projections are ordinary [out, in] Linears); the
     # traits_for("opt") row carries the LayerNorm key, the gpt2 pre-tokenizer and the no-rope fact, and the

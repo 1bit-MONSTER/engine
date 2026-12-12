@@ -521,6 +521,11 @@ struct ArchTraits {
     // a converter that refuses unmapped names refuses the whole checkpoint. The reference drops them unless
     // it was asked for the draft head (conversion/glm.py filter_tensors: `is_mtp and cls.no_mtp`).
     bool drop_mtp = false;
+    // engine#3857 (BACKLOG, hermes-3858): a `…ForConditionalGeneration` wrapper carries a vision tower the text
+    // map does not name. Dropping it by PREFIX is what lets a multimodal checkpoint convert to the text model it
+    // contains -- the same model, minus the tower -- and the count is reported so a reader sees what was left out
+    // rather than having to trust that nothing was.
+    bool drop_vision = false;
     // ... and its MoE carries keys qwen3moe's does not: the shared-expert count, how many leading layers are
     // dense, sigmoid gating, a routed scaling factor and top-k normalisation (conversion/glm.py:151-190).
     bool moe_kvs = false;
@@ -664,6 +669,7 @@ ArchTraits traits_for(const std::string& arch) {
         t.pre = "qwen2";
         t.mrope = true;
         t.split_gate_up_halves = true;
+        t.drop_vision = true;   // `…ForConditionalGeneration` wrapper: the vision tower is dropped and counted
         return t;
     }
     return ArchTraits{};
@@ -682,6 +688,24 @@ bool is_linear_v_reorder_target(const std::string& n) {
            ends_with(n, ".linear_attn.A_log")             || ends_with(n, ".linear_attn.dt_bias") ||
            ends_with(n, ".linear_attn.dt_proj.weight")    || ends_with(n, ".linear_attn.dt_proj.bias") ||
            ends_with(n, ".linear_attn.conv1d.weight")     || ends_with(n, ".linear_attn.out_proj.weight");
+}
+
+// engine#3857 (BACKLOG, hermes-3858): the tensors of a vision tower bolted onto a text model. They are dropped by
+// PREFIX and counted under ArchTraits::drop_vision, never silently: the map names no tower tensor, so before this
+// a `…ForConditionalGeneration` checkpoint was refused outright even though its text half is the same model.
+//
+// Provenance of the list, so the next reader does not read it as evidence: `model.visual.` is the ONE prefix exercised
+// by a fixture here (tests/hf2gguf_convert_test.py, the qwen35moe wrapper arm, and Qwen3.5-MoE's own reference filter
+// names its tower under `model.visual`). `visual.`, `vision_tower.`/`model.vision_tower.`, `multi_modal_projector.` and
+// `mlp1.` are LLaVA/InternVL spellings kept for the families this converter does not accept yet -- no checkpoint here
+// has been seen through them. A family whose tower is spelled otherwise gets "unsupported architecture" today and needs
+// its own prefix with its own fixture, which is why gpt-oss's wrapper class is not accepted in this build.
+bool is_vision_tower_tensor(const std::string& hf_name) {
+    static const char* kPrefixes[] = {"model.visual.", "visual.", "vision_tower.", "model.vision_tower.",
+                                      "multi_modal_projector.", "model.multi_modal_projector.", "mlp1."};
+    for (const char* p : kPrefixes)
+        if (hf_name.rfind(p, 0) == 0) return true;
+    return false;
 }
 
 bool is_conv1d_target(const std::string& gguf_name) {
@@ -1870,7 +1894,14 @@ Result convert(const Options& opts) {
     // engine#3857 slice 11: the NextN/MTP block, counted so the conversion line can say how many tensors were
     // dropped on purpose instead of leaving "some tensors were skipped" to be taken on faith.
     size_t dropped_mtp = 0;
+    // engine#3857: the vision tower of a ConditionalGeneration wrapper, counted like the MTP block above so the
+    // conversion line can say what was left out instead of leaving it to be inferred from the tensor count.
+    size_t dropped_vision = 0;
     for (const auto& [name_, ref] : tensors) {
+        if (traits.drop_vision && is_vision_tower_tensor(name_)) {
+            ++dropped_vision;
+            continue;
+        }
         if (consumed.count(name_)) {
             ++ignored;  // folded into its weight, or an activation scale nothing static needs
             continue;
@@ -2798,6 +2829,7 @@ Result convert(const Options& opts) {
     result.arch = arch->arch;
     result.ignored = ignored;
     result.dropped_mtp = dropped_mtp;
+    result.dropped_vision = dropped_vision;
     result.pre_unrecognised = tok.pre_unrecognised;
     for (size_t i = 0; i < planned.size(); ++i) {
         const Planned& p = planned[i];

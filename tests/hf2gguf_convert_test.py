@@ -1303,7 +1303,7 @@ Q5KHEADS, Q5VHEADS, Q5KDIM, Q5VDIM = 2, 4, 4, 4
 Q5KS = 4                               # the depthwise conv's kernel width (HF nn.Conv1d [conv_dim, 1, k])
 
 
-def qwen35moe_checkpoint(dirpath, equal_heads=False):
+def qwen35moe_checkpoint(dirpath, equal_heads=False, wrapper=False, tower=0):
     tensors = []
     vheads = Q5KHEADS if equal_heads else Q5VHEADS
 
@@ -1342,6 +1342,11 @@ def qwen35moe_checkpoint(dirpath, equal_heads=False):
     add("model.embed_tokens.weight", [Q5V, Q5H])
     add("model.norm.weight", [Q5H])
     add("lm_head.weight", [Q5V, Q5H])
+    # BACKLOG 12-12 (hermes-3858): a `…ForConditionalGeneration` wrapper bolts a vision tower onto the same text
+    # model. `tower` adds that many `model.visual.*` tensors; the converter must drop them by prefix and count them,
+    # not refuse the checkpoint (or, worse, shuffle them into the text map).
+    for i in range(tower):
+        add(f"model.visual.blocks.{i}.attn.qkv.weight", [4, 1])
     write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
 
     vocab = {f"t{i}": i for i in range(Q5V - 1)}
@@ -1352,7 +1357,8 @@ def qwen35moe_checkpoint(dirpath, equal_heads=False):
     with open(os.path.join(dirpath, "tokenizer_config.json"), "w") as f:
         json.dump({"bos_token": None, "eos_token": "<|endoftext|>", "add_bos_token": False}, f)
     with open(os.path.join(dirpath, "config.json"), "w") as f:
-        json.dump({"architectures": ["Qwen3_5MoeForCausalLM"], "model_type": "qwen3_5_moe",
+        json.dump({"architectures": ["Qwen3_5MoeForConditionalGeneration" if wrapper else "Qwen3_5MoeForCausalLM"],
+                   "model_type": "qwen3_5_moe",
                    "num_hidden_layers": 2, "hidden_size": Q5H, "num_attention_heads": Q5HEADS,
                    "num_key_value_heads": Q5KV, "head_dim": Q5HD, "intermediate_size": Q5FF,
                    "moe_intermediate_size": Q5FF, "num_experts": Q5E, "num_experts_per_tok": 1,
@@ -3311,6 +3317,49 @@ def main():
                   "elements the reference picks (gate even, up odd, down transposed)", f"{bad} differ")
 
 
+
+        # BACKLOG 12-12 (hermes-3858): a `…ForConditionalGeneration` wrapper carries a vision tower. It converts to
+        # the TEXT model it contains, with the tower dropped by prefix and counted on the conversion line -- before
+        # this the wrapper was refused outright even though its text half is the same model.
+        wdir = os.path.join(tmp, "qwen35moe-wrapper")
+        os.makedirs(wdir)
+        qwen35moe_checkpoint(wdir, wrapper=True, tower=2)
+        wout = os.path.join(tmp, "qwen35moe-wrapper.gguf")
+        wr = run(binary, [wdir, "--out", wout, "--dtype", "f32"])
+        check(wr.returncode == 0, "a ConditionalGeneration wrapper with a vision tower converts (rc 0)",
+              wr.stderr.strip())
+        if wr.returncode == 0:
+            both = (wr.stdout + wr.stderr)
+            check("vision tower dropped (2 tensors)" in both,
+                  "the conversion line says how many tower tensors were dropped",
+                  [ln for ln in both.splitlines() if "convert-hf:" in ln][:1])
+            wf, wt = read(wout)
+            same(wf.get("general.architecture"), "qwen35moe", "the wrapper converts to the text arch")
+            check(not any("visual" in n.lower() for n in wt),
+                  "no tower tensor reaches the GGUF", [n for n in wt if "visual" in n.lower()][:3])
+            # Not "a text model": the SAME one. A name-set comparison turns the PR body's claim into a measurement -- a
+            # prefix list that also swallowed a text tensor would show up here as a missing name. The plain-class
+            # conversion is done here, not borrowed from the block below, so this arm cannot pass by ordering.
+            plaindir = os.path.join(tmp, "qwen35moe-plain-for-wrapper")
+            os.makedirs(plaindir)
+            qwen35moe_checkpoint(plaindir)
+            plainout = os.path.join(tmp, "qwen35moe-plain-for-wrapper.gguf")
+            plr = run(binary, [plaindir, "--out", plainout, "--dtype", "f32"])
+            check(plr.returncode == 0, "the plain class converts for the comparison (rc 0)", plr.stderr.strip())
+            if plr.returncode == 0:
+                _pf, plain_t = read(plainout)
+                same(sorted(wt), sorted(plain_t),
+                     "the wrapper converts to exactly the plain class's tensor set (no text tensor dropped, no tower "
+                     "tensor kept)")
+            # ... and the same fixture WITHOUT a tower reports no drop, so the line is a measurement, not decoration
+            pdir = os.path.join(tmp, "qwen35moe-wrapper-notower")
+            os.makedirs(pdir)
+            qwen35moe_checkpoint(pdir, wrapper=True, tower=0)
+            pout = os.path.join(tmp, "qwen35moe-wrapper-notower.gguf")
+            pr = run(binary, [pdir, "--out", pout, "--dtype", "f32"])
+            check(pr.returncode == 0, "a wrapper with no tower still converts (rc 0)", pr.stderr.strip())
+            check("vision tower dropped" not in (pr.stdout + pr.stderr),
+                  "and its line claims no drop it did not do")
 
         # engine#3857 slice 15: Qwen3.5-MoE -- hybrid attention, MRoPE sections, the linear-attention V-head
         # reorder, and a stacked-expert split into CONTIGUOUS halves on dim -2 (not gpt-oss's interleave).

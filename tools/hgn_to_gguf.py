@@ -173,19 +173,13 @@ def head_fix_values(values, spec, rows, log_exp=False, row_name="a head-carrying
     holds container block `i`.
     """
     np = _numpy()
-    _, inv = linear_attn_head_order()
+    v0 = np.asarray(values, dtype="<f4")
+    # A vector's own length IS its value-head count (A_log, dt_bias); a matrix's head axis is checked below.
+    _, inv = head_order_for(int(v0.size) if spec == "vector" else HT_HEADS)
     v = np.asarray(values, dtype="<f4")
     if log_exp:                                   # llama.cpp stores A_log as -exp(A_log)
         v = -np.exp(v)
     if spec == "vector":
-        if v.size != HT_HEADS:
-            # A model whose value-head count is not this one's: qwen4-35b-a3b has 32 where the 27B family has 48, and
-            # the gather then ran off the end (IndexError: index 33 out of bounds for size 32) in the middle of a
-            # conversion.  Refused by name, because the head order is not a property this tool can guess: a wrong
-            # permutation writes a file that loads and computes wrong numbers, which is worse than a refusal.
-            raise H.BadContainer(f"{row_name}: {v.size} value heads where this writer's head order is stated for "
-                                 f"{HT_HEADS}; the order is per model (3k+v vs 2k+v grouping) and reordering by the "
-                                 f"wrong map silently permutes the weights")
         return v[np.asarray(inv)]
     axis, skip = spec
     v = v.reshape(rows, -1)
@@ -2087,6 +2081,28 @@ def self_test():
         said = buf.getvalue()
         assert "re-encoded as q8_0" in said, f"the tally must name q8_0, got {said[-200:]!r}"
         assert "decoded to bf16" not in said, f"the tally still claims bf16, got {said[-200:]!r}"
+    def head_order_follows_the_head_count():
+        """3 v per k for 48 heads (the 27B family), 2 v per k for 32 (qwen4-35b-a3b) -- one formula, measured.
+
+        The 32-head map is the one `layers.0.linear_attn.A_log` vs the reference's `blk.0.ssm_a` selected: 32/32
+        values within a relative 1e-6 and max|d| 6e-06, against 2/32 and |corr| <= 0.22 for 1, 3, 4, 8 and 16 per k.
+        A count that does not group 16 to a k-head is refused rather than indexed off the end.
+        """
+        np = _numpy()
+        assert head_order_for(48)[0][:4] == [0, 16, 32, 1], head_order_for(48)[0][:4]
+        assert head_order_for(32)[0][:4] == [0, 16, 1, 17], head_order_for(32)[0][:4]
+        perm32, inv32 = head_order_for(32)
+        assert [perm32[i] for i in inv32] == list(range(32)), "perm and inv must invert each other"
+        # the reorder is a permutation of the vector, so a fixed input keeps its multiset
+        v = np.arange(32, dtype="<f4")
+        assert sorted(head_fix_values(v, "vector", 1).tolist()) == v.tolist()
+        try:
+            head_order_for(30)
+        except H.BadContainer as e:
+            assert "30 value heads" in str(e), f"the refusal must give the count, got {e}"
+        else:
+            raise AssertionError("30 heads do not group 16 to a k-head and must be refused")
+
     def ht_planes_resolve_per_tensor_or_per_layer():
         """An expert stack takes its input plane from the layer (`<prefix>.su`), a plain tensor from its own `.suh`."""
         np = _numpy()
@@ -3030,6 +3046,8 @@ def self_test():
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
              ("a second writer is refused, not allowed to truncate", a_second_writer_is_refused_not_allowed_to_truncate, False),
              ("--audit names the store the writer emits, not bf16", audit_says_what_the_writer_actually_emits, False),
+             ("the head order follows the head count, 48 or 32, and refuses the rest",
+              head_order_follows_the_head_count, False),
              ("ht planes resolve per tensor or per layer, and a 3-D stack decodes",
               ht_planes_resolve_per_tensor_or_per_layer, False),
              ("the ht G5 vector only judges the container it came from", golden_applies_only_to_the_reference_container, False),
@@ -3451,6 +3469,31 @@ def decode_check(source, pattern, use_range=False):
 HT_HEADS = 48                                  # value heads of the linear-attention blocks, 128 wide each
 
 
+def head_order_for(heads):
+    """`perm` and its inverse for `heads` value heads, grouped `v_per_k` to a k-head.
+
+    The grouping is per model, not per family: the 27B family has 16 k-heads and 48 value heads (3 v per k, so
+    `perm[i] = 16 * (i % 3) + i // 3`), and qwen4-35b-a3b has 16 k-heads and 32 value heads (2 v per k,
+    `perm[i] = 16 * (i % 2) + i // 2`).  Both are the same formula with `v_per_k = heads // 16`; the 16 k-heads are
+    common to both, and `in_proj_qkv` says so -- 64 blocks of 128 = q 16 + k 16 + v 32 for qwen4, 80 for the 27B.
+
+    The 32-head map is measured, not derived: `layers.0.linear_attn.A_log` decoded and compared with the reference's
+    `blk.0.ssm_a` (which is -exp(A_log)) under each candidate -- 2 v per k gives max|d| 6.0e-06 and 32/32 within a
+    relative 1e-6, while 1, 3, 4, 8 and 16 per k give 2/32 and correlations from -0.17 to 0.22.  Same kind of
+    measurement that established the 48-head map.
+    """
+    k_heads = 16                                # k-heads, shared by both families measured so far
+    if heads % k_heads or heads // k_heads < 2:
+        raise H.BadContainer(f"{heads} value heads do not group {k_heads} to a k-head, so this writer's head order "
+                             f"does not describe them")
+    per_k = heads // k_heads
+    perm = [k_heads * (i % per_k) + i // per_k for i in range(heads)]
+    inv = [0] * heads
+    for i, j in enumerate(perm):
+        inv[j] = i
+    return perm, inv
+
+
 def linear_attn_head_order():
     """`perm` and its inverse for the 48 value heads: gguf block `perm[i]` holds halogen block `i`.
 
@@ -3471,11 +3514,7 @@ def linear_attn_head_order():
     file's order as it is.  Measured, not assumed -- an exact f32 tensor settles it: `dt_bias` matches unsloth's
     to the last bit under this map and is off by 7.66 without it.
     """
-    perm = [16 * (i % 3) + i // 3 for i in range(HT_HEADS)]
-    inv = [0] * HT_HEADS
-    for i, j in enumerate(perm):
-        inv[j] = i
-    return perm, inv
+    return head_order_for(HT_HEADS)
 
 
 def golden_applies(row):

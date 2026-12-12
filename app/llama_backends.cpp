@@ -18,6 +18,7 @@
 #include "llama_backends.h"
 
 #include "ggml-backend.h"
+#include "llama.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -101,5 +102,27 @@ void onebit_llama_load_out_of_tree_backends() {
 #else
 void onebit_llama_load_out_of_tree_backends() {}
 #endif
+
+void onebit_llama_backends_ready() {
+    llama_backend_init();  // idempotent in llama.cpp; a module can only be open once there is a registry
+    onebit_llama_load_out_of_tree_backends();
+}
+
+std::string onebit_llama_device_name(const char * needle) {
+    if (needle == nullptr || *needle == '\0') return {};
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        ggml_backend_dev_t d = ggml_backend_dev_get(i);
+        if (d == nullptr) continue;
+        const char * nm = ggml_backend_dev_name(d);
+        const char * de = ggml_backend_dev_description(d);
+        if ((nm != nullptr && std::strstr(nm, needle) != nullptr) ||
+            (de != nullptr && std::strstr(de, needle) != nullptr)) return nm != nullptr ? nm : std::string();
+    }
+    return {};
+}
+
+bool onebit_llama_has_device(const char * needle) {
+    return !onebit_llama_device_name(needle).empty();
+}
 
 }  // namespace onebit

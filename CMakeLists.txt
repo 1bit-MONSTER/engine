@@ -2109,6 +2109,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # row never reaches ctest. Making it a build dependency of `onebit` is the route that needs no workflow edit
     # (ci.yml is a `.github/` file); `ci_targets` reads add_dependencies and follows it (engine#1728).
     add_dependencies(onebit moe_placement_probe_test)
+    # engine#4103 / BACKLOG main-red: a demand acquire that finds every slot held by an in-flight
+    # prefetch must wait for it instead of aborting (a712092c made `--slots 512 --prefetch k` throw).
+    # One crafted MoE GGUF and a two-line trace; no model, no device.
+    add_executable(moe_cache_prefetch_wait_test tests/moe_cache_prefetch_wait_test.cpp)
+    target_link_libraries(moe_cache_prefetch_wait_test PRIVATE onebit_moe)
+    add_test(NAME moe_cache_prefetch_wait COMMAND moe_cache_prefetch_wait_test)
+    set_tests_properties(moe_cache_prefetch_wait PROPERTIES TIMEOUT 60)
+    add_dependencies(onebit moe_cache_prefetch_wait_test)
 endif()
 
 # ── Step 4: Laya router (docs/laya.md) ───────────────────────────────────

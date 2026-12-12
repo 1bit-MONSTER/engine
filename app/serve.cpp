@@ -1751,7 +1751,11 @@ static bool ggml_vulkan_module_present(std::string * where) {
 // to guess. A tree built WITHOUT DL has the backend linked in and nothing to name: the file's absence is the signal.
 static std::vector<std::string> hrx_backend_module_env(const std::string& server_path) {
     std::vector<std::string> out;
-    if (std::getenv("GGML_BACKEND_PATH") != nullptr) return out;  // an explicit path wins, as it does in-process
+    // An explicit path wins, as it does in-process -- but an EMPTY one is not a path: `GGML_BACKEND_PATH=` is how a
+    // wrapper clears a variable it does not want, and treating that as "the operator meant this" left the child with
+    // `invalid device: HRX0` (measured 12-13 on a harness that set it empty).
+    if (const char * explicit_path = std::getenv("GGML_BACKEND_PATH"); explicit_path != nullptr && *explicit_path != '\0')
+        return out;
     std::error_code ec;
     const fs::path beside = fs::path(server_path).parent_path() / "libggml-hrx.so";
     if (!fs::exists(beside, ec)) return out;
@@ -1765,6 +1769,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
     l.port = child_port;
     std::vector<std::string>& argv = l.argv;
     std::vector<std::string>& env = l.env;
+    std::vector<std::string>& env_override = l.env_override;  // owned values that must beat what the caller inherited
     std::string& set_model = l.set_model;
     if (o.ssd_streaming_removed) throw std::runtime_error("--ssd-streaming was removed with --device ds4 (2026-11-02)");
     if (o.npu_streams != 1 && device != "npu") throw std::runtime_error("--npu-streams works with --device npu");
@@ -1939,8 +1944,11 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         if (device == "hrx") {
             const std::string hsa = hrx_libhsa(o.hrx_libhsa);
             if (!hsa.empty()) env.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
+            // env_override, not env: merge_env() keeps the INHERITED value when the key is already present, so an empty
+            // or stale GGML_BACKEND_PATH= in the caller's environment would silently win over the module beside the
+            // server (measured 12-13: the child came back "invalid device: HRX0" with the file right there).
             for (const auto& e : hrx_backend_module_env(o.llama_server.empty() ? default_llama_server() : o.llama_server))
-                env.push_back(e);
+                env_override.push_back(e);
             announce_hrx_runtime(o);
             announce_cwsr_env(o);
             for (const auto& e : hrx_cwsr_env(o)) env.push_back(e);  // engine#315 (app/hrx_cwsr.h)
@@ -2797,7 +2805,7 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
         // the same ROCr the chat server gets, or the RAG server cannot open HRX0 ("invalid device: HRX0")
         if (const std::string hsa = hrx_libhsa(o.hrx_libhsa); !hsa.empty())
             l.env.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
-        for (const auto& e : hrx_backend_module_env(server)) l.env.push_back(e);
+        for (const auto& e : hrx_backend_module_env(server)) l.env_override.push_back(e);
         announce_hrx_runtime(o);
         announce_cwsr_env(o);
         for (const auto& e : hrx_cwsr_env(o)) l.env.push_back(e);  // engine#315 (app/hrx_cwsr.h)

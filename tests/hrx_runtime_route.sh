@@ -104,6 +104,10 @@ check "linked tree: nothing to name, so GGML_BACKEND_PATH is not invented" \
     '! grep -q "GGML_BACKEND_PATH" "$scratch/nomod.json"'
 GGML_BACKEND_PATH=/somewhere/else/libggml-x.so ONEBIT_HRX_NO_TRIO_OK=1 run "$scratch/usermod.json" --device hrx \
     --llama-server "$scratch/dl-tree/llama-server" --hrx-cwsr-placement off --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+GGML_BACKEND_PATH= ONEBIT_HRX_NO_TRIO_OK=1 run "$scratch/emptyenv.json" --device hrx \
+    --llama-server "$scratch/dl-tree/llama-server" --hrx-cwsr-placement off --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+check "an EMPTY GGML_BACKEND_PATH is not an explicit path: the child still gets the module beside it (measured 12-13: a harness that set it empty left the child with 'invalid device: HRX0')" \
+    'grep -q "$scratch/dl-tree/libggml-hrx.so" "$scratch/emptyenv.json"'
 check "an explicit GGML_BACKEND_PATH wins over the one beside the server" \
     'grep -q "/somewhere/else/libggml-x.so" "$scratch/usermod.json" && ! grep -q "$scratch/dl-tree" "$scratch/usermod.json"'
 

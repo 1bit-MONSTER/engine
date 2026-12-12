@@ -17,6 +17,7 @@
 
 #include "audio_exec.h"
 #include "forward/include/file_create.h"   // engine#3864: dumps take 0600 and refuse a symlink (file_create_check)
+#include "forward/include/dump_dir.h"      // engine#205-#208: the dump switch + count, and the fixed directory
 #include "audio_parallel.h"
 
 #include <cmath>
@@ -578,20 +579,18 @@ bool run_graph_impl(const OnnxGraphInfo& g, std::map<std::string, Tensor> t, con
                 // graph segfaults, the case this was added for.
                 if (node_times_flush) std::fputs(line, stdout);
             }
-            // engine#3864: ONEBIT_AUDIO_DUMP_NODES=<dir>[:<max>] writes each node's output (a little int32
-            // header then the payload) beside a one-line index, so a graph that runs but computes the wrong
-            // thing can be diffed against a reference executor's intermediates tensor by tensor. The only way to
-            // find WHICH op is wrong once every op is implemented.
-            if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP_NODES")) {
+            // engine#3864: ONEBIT_AUDIO_DUMP_NODES set (non-empty, not "0", optional ":<max>") writes each node's
+            // output (a little int32 header then the payload) beside a one-line index, so a graph that runs but
+            // computes the wrong thing can be diffed against a reference executor's intermediates tensor by tensor.
+            // The only way to find WHICH op is wrong once every op is implemented.
+            // engine#205-#208: the value is a switch plus a count, never a path. The files go to ./onebit-audio-dump/
+            // (dump_dir.h) and only the digits after the last ':' are read.
+            if (onebit_dump_on("ONEBIT_AUDIO_DUMP_NODES")) {
                 static size_t dumped = 0;
-                std::string dir = dump;
-                size_t max = 64;
-                const size_t colon = dir.rfind(':');
-                if (colon != std::string::npos) {
-                    max = size_t(std::atoi(dir.c_str() + colon + 1));
-                    dir = dir.substr(0, colon);
-                }
-                if (dumped < max) {
+                const size_t max = onebit_dump_max("ONEBIT_AUDIO_DUMP_NODES", 64);
+                const char* dump_path = onebit_dump_dir();
+                const std::string dir = dump_path != nullptr ? dump_path : std::string();
+                if (dump_path != nullptr && dumped < max) {
                     const int32_t kind = !res.i64.empty() ? 1 : (!res.b.empty() ? 2 : 0);
                     char stem[64];
                     std::snprintf(stem, sizeof stem, "/%05zu", dumped);

@@ -50,7 +50,9 @@ name: hrx-build
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # closed/superseded: cancel the in-progress build for a PR that no longer needs it (BACKLOG 12-11
+    # CI starvation). The concurrency group cancels it; this run then skips (action == closed).
+    types: [opened, synchronize, reopened, closed]
     paths:
       - third_party/llama.cpp
       - third_party/hrx-system
@@ -68,10 +70,14 @@ permissions:
 
 jobs:
   hrx_build:
-    runs-on: [self-hosted, strixhalo, bench]
+    # A SEPARATE runner from the one hw_gate uses. The build (compile, no device) runs while hw_gate
+    # holds the box; only the ctest step below takes the box-hold gpu ticket for the device rows, so a
+    # long hw_gate can no longer queue every PR's hrx_build (BACKLOG 12-11 CI starvation).
+    runs-on: [self-hosted, strixhalo, bench-build]
     if: |
       github.event_name == 'workflow_dispatch' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event.action != 'closed' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     concurrency:
       group: hrx-build-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true

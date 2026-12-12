@@ -766,7 +766,7 @@ when asked for any of these:
 
 | Asked for | What it was |
 |---|---|
-| `--device vulkan` | upstream llama.cpp's release on `Vulkan0` |
+| ~~`--device vulkan`~~ | **back since P3** (owner ruling 12-15 on RFC #213): upstream llama.cpp's release on `Vulkan0`, as a run-time `libggml-vulkan.so` module beside the binary (`-DONEBIT_LLAMA_VULKAN_DL=ON`). Explicit selection only; the default route order leaves it unranked until its measured row lands -- see [loom-route.md](loom-route.md) |
 | `--device rocm` | the ROCmFPX tree's ROCm build on `ROCm0` |
 | `--lean` | ROCmFPX's ROCmFP4 / ROCmI4 formats |
 | `--prefill-device hrx`, `--prefill-min-tokens` | Vulkan decode with the prompt prefilled on HRX0 over one shared KV cache |

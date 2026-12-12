@@ -842,9 +842,18 @@ endfunction()
 # configure instead of producing a wrong GGUF at run time.
 if(Python3_Interpreter_FOUND)
     set(ONEBIT_HF2GGUF_MAP ${CMAKE_BINARY_DIR}/generated/hf2gguf_map.inc)
+    set(_onebit_gguf_py ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py)
+    # engine#3857 / backlog 12-11: the map is read from the PINNED fork's gguf-py, never from an installed
+    # `gguf` wheel (an old wheel has no MODEL_ARCH.OPT and the failure used to read as a code defect). A
+    # missing checkout is named here, before Python can fall back to site-packages.
+    if(NOT EXISTS ${_onebit_gguf_py}/gguf/__init__.py)
+        message(FATAL_ERROR "engine#3857: ${_onebit_gguf_py} is missing; the HF->GGUF map needs the pinned "
+                            "llama.cpp. Run: git submodule update --init --depth 1 third_party/llama.cpp")
+    endif()
     execute_process(
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/hf2gguf/gen_tensor_map.py
-                --gguf-py ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py --out ${ONEBIT_HF2GGUF_MAP}
+        COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${_onebit_gguf_py}"
+                ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/hf2gguf/gen_tensor_map.py
+                --gguf-py ${_onebit_gguf_py} --out ${ONEBIT_HF2GGUF_MAP}
         RESULT_VARIABLE _hf2gguf_rc OUTPUT_VARIABLE _hf2gguf_out ERROR_VARIABLE _hf2gguf_err)
     if(NOT _hf2gguf_rc EQUAL 0)
         message(FATAL_ERROR "engine#3857: cannot generate the HF->GGUF tensor map: ${_hf2gguf_out}${_hf2gguf_err}")
@@ -2555,6 +2564,9 @@ add_test(NAME route_port_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/
     # second by name.  numpy + gguf-py, no model, no device.
     add_test(NAME check_q4nx_tile_order
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/check_q4nx_tile_order_test.py)
+    # backlog 12-11: the fixture needs the pinned fork's gguf-py and numpy; on a bare venv it is a skip, not
+    # a regression. The test itself exits 77 with the reason before it imports either.
+    set_tests_properties(check_q4nx_tile_order PROPERTIES SKIP_RETURN_CODE 77)
     # The other half of that gate: the plan's container.tile_order is a measurement read from the repack's
     # stamp, not a constant -- a plan written for a directory the repack refused would hand the loader the
     # one value it accepts, undoing that refusal.  Stdlib only: no model, no numpy, no device.

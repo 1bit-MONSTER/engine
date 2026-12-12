@@ -20,6 +20,11 @@ limitations under the License.
 Hugging Face checkpoint without the tensors ever all being resident. This page covers how to run it
 and how to show the result is right; the tensor-map rules behind it are in `docs/arch-gaps.md`.
 
+Configuring the tree needs `third_party/llama.cpp`: `cmake` generates the HF -> GGUF tensor-name map
+from that checkout's pinned `gguf-py`, and an installed `gguf` wheel is never used. A bare clone must
+run `git submodule update --init --depth 1 third_party/llama.cpp` before `cmake -S . -B build`; the
+configure error names the command when it is missing.
+
 ## Writing
 
 The writer streams one tensor at a time from a mapped source file, and it writes `<out>.tmp.<pid>`,

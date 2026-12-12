@@ -34,15 +34,39 @@ round-tripping every tile through them), which is the only way a test can make a
 
 usage: tests/check_q4nx_tile_order_test.py    (needs numpy + gguf-py; no model, no device)
 """
+import importlib.util
 import json
 import os
 import struct
 import sys
 import tempfile
+import types
 
-import numpy as np
+try:
+    import numpy as np
+except ModuleNotFoundError:
+    print("check_q4nx_tile_order_test: SKIP: numpy is not installed", file=sys.stderr)
+    sys.exit(77)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The GGUF reader must be the PINNED fork's, not an installed wheel (backlog 12-11: the ctest env had no
+# `gguf` at all, and an older wheel lacks the types this fixture writes). No checkout -> this row is a
+# skip (77), like the other box-dependent tests, instead of a red on a bare venv.
+GGUF_PY = os.path.join(HERE, os.pardir, "third_party", "llama.cpp", "gguf-py")
+if not os.path.isfile(os.path.join(GGUF_PY, "gguf", "__init__.py")):
+    print("check_q4nx_tile_order_test: SKIP: third_party/llama.cpp/gguf-py is not checked out "
+          "(git submodule update --init --depth 1 third_party/llama.cpp)", file=sys.stderr)
+    sys.exit(77)
+sys.path.insert(0, GGUF_PY)
+# gguf/metadata.py imports yaml at module level; this test never uses it, so hand it an empty module when
+# PyYAML is absent. `find_spec` checks availability without an unused import.
+if importlib.util.find_spec("yaml") is None:
+    sys.modules["yaml"] = types.ModuleType("yaml")
+import gguf  # noqa: E402
+if not os.path.realpath(gguf.__file__).startswith(os.path.realpath(GGUF_PY) + os.sep):
+    print(f"check_q4nx_tile_order_test: SKIP: imported gguf from {gguf.__file__}, not {GGUF_PY}", file=sys.stderr)
+    sys.exit(77)
+
 sys.path.insert(0, os.path.join(HERE, os.pardir, "tools"))
 import check_q4nx_dir as C       # noqa: E402
 import q4nx_diff as D            # noqa: E402

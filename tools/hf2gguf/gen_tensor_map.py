@@ -30,8 +30,10 @@ committed/built header is the map the pinned fork carries.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import sys
+from pathlib import Path
 
 # The fork's converter permutes q_proj/k_proj into GGUF layout for these arches
 # (conversion/llama.py:43 `undo_permute = True`, applied at :269). qwen3 goes
@@ -170,15 +172,31 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="compare with --out instead of writing it")
     args = ap.parse_args()
 
-    sys.path.insert(0, args.gguf_py)
+    gguf_py = Path(args.gguf_py)
+    # Never fall back to an installed wheel: the map is the PINNED fork's, and a wheel old enough to lack
+    # MODEL_ARCH.OPT used to surface as `AttributeError: OPT` deep in render() (engine#3857, backlog 12-11).
+    # A missing checkout is a setup error, and it says which command fixes it.
+    if not (gguf_py / "gguf" / "__init__.py").is_file():
+        raise SystemExit(
+            f"gen_tensor_map: {args.gguf_py} has no gguf/ package; the map is the pinned fork's schema and an "
+            "installed wheel can be older, so point --gguf-py at third_party/llama.cpp/gguf-py "
+            "(git submodule update --init --depth 1 third_party/llama.cpp)"
+        )
+    sys.path.insert(0, str(gguf_py))
     # gguf/metadata.py imports yaml at module level and nothing on this path calls it,
-    # so a build machine without PyYAML is fine: hand it an empty module.
-    try:
-        import yaml  # noqa: F401
-    except ModuleNotFoundError:
+    # so a build machine without PyYAML is fine: hand it an empty module. `find_spec` checks availability
+    # without an unused import.
+    if importlib.util.find_spec("yaml") is None:
         import types
         sys.modules["yaml"] = types.ModuleType("yaml")
     import gguf  # noqa: E402
+
+    imported = Path(gguf.__file__).resolve()
+    if gguf_py.resolve() not in imported.parents:
+        raise SystemExit(
+            f"gen_tensor_map: imported gguf from {imported}, not {gguf_py}; the map must come from the pinned "
+            "fork (unset PYTHONPATH or remove the installed gguf, or point --gguf-py at that checkout)"
+        )
 
     text = render(gguf, pin=submodule_pin(args.gguf_py))
     if args.check:

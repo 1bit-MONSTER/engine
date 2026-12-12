@@ -47,14 +47,17 @@ open_rows="tools/ci/duplicate_fixes_check.py tools/ci/pr_branch_stale_check.py"
 out=$(timeout 900 scripts/pre-pr-checks.sh --base "$bogus" --base-optional --tree-only 2>&1); rc=$?
 
 check "the run completes (rc=0) with no base and --base-optional" '[ $rc -eq 0 ]'
-# 6 is the six `--base` rows (the fifth, `ctest_row_name_check`, arrived with engine#3223; the sixth,
-# `pr_gitlink_title_check`, with orchestrator 12-11). The rows above that are facts about the MACHINE rather than about this
-# runner, and each says which: `loom_pin_check` is cannot-tell when no local clone carries the Loom pin and green when one
-# does (6), and `loom_coverage_check` is cannot-tell when the card trees are absent -- CI's normal state -- and green where
-# they exist (7).
-# Accepting the range keeps this arm's teeth on the rows it is actually about; a machine-dependent row must not be able to
-# satisfy it by itself.
-check "the summary counts them as cannot-tell, not as a pass" 'grep -qE "pre-pr-checks: .*, (6|7|8) could not be told" <<<"$out"'
+# The count is `base_rows` plus at most three MACHINE-dependent rows (`loom_pin_check`: no local clone carries the Loom pin;
+# `loom_coverage_check`: the card trees are absent, CI's normal state; and whichever of `lemonade_coverage`/`lemonade_pin`
+# cannot see what it needs on this box) -- so it is DERIVED here, not a literal. It was a literal once ("6|7|8") and drifted
+# to 9 the moment a sixth `--base` row landed (`pr_gitlink_title_check`, orchestrator 12-11): measured on main 12-13,
+# `pre-pr-checks: all 13 check(s) green, 3 skipped, 9 could not be told` against a `(6|7|8)` arm, so this row was red on a
+# change nobody made to it. `base_rows` is the list this file already keeps; the floor is every one of them reported
+# cannot-tell, the ceiling leaves the machine rows room. A machine-dependent row still cannot satisfy the arm by itself.
+n_base=$(printf '%s\n' $base_rows | grep -c .)
+n_told=$(sed -n 's/.*, \([0-9][0-9]*\) could not be told.*/\1/p' <<<"$out")
+check "the summary counts them as cannot-tell, not as a pass" \
+      '[ -n "$n_told" ] && [ "$n_told" -ge "$n_base" ] && [ "$n_told" -le "$((n_base + 3))" ]'
 check "the summary says how many open-PR rows it did not run" \
       'grep -q "pre-pr-checks: .*2 open-PR row(s) not run (--tree-only)" <<<"$out"'
 # engine#3138 review (cl-1077, whose #3137 the orchestrator closed as this PR's duplicate): the run path is a DIFFERENT

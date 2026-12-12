@@ -153,6 +153,16 @@ done
 if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
     check "--device vulkan with the module present is not refused as removed" \
           '! refused "--device vulkan was removed" plain --device vulkan'
+    # P3: and it must launch THIS binary's in-process surface, not an external llama-server (the module is resolved
+    # from the executable's own directory, so only `1bit` can open the copy that sits beside it). --print-backend is
+    # the device-free way to inspect that argv, which is why the vulkan device is a llama.cpp surface to it.
+    pb=$(timeout 20 "$bin" serve -m "$scratch/plain.gguf" --device vulkan --print-backend --port 0 2>&1)
+    # The argv carries the RESOLVED path (/proc/self/exe), so compare against that: a relative $bin -- CTest passes
+    # absolute, a person typing ./build/1bit does not -- made this arm fail spuriously (review on #4373, and the
+    # reviewer hit it twice before I did).
+    bin_real=$(realpath "$bin")
+    check "--device vulkan launches this binary's own llama-serve" '[[ "$pb" == *"llama-serve"* && "$pb" == *"$bin_real"* ]]'
+    check "  ... with the device ngl and no llama-server-only flag" '[[ "$pb" == *"\"--ngl\",\"999\""* ]] && [[ "$pb" != *"--cache-reuse"* ]]'
 else
     check "--device vulkan without the module names the build option, not a removal" \
           'refused "-DONEBIT_LLAMA_VULKAN_DL=ON" plain --device vulkan'

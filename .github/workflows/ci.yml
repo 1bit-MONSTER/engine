@@ -125,7 +125,12 @@ jobs:
           # would have undone #4334's pin. `pin_moved` (.github/workflows/hw-gate.yml) already compares this way.
           # A failed fetch fails the step (this shell runs with -e): for a required check, red is the safe direction.
           git fetch -q --no-tags --depth=1 origin "${{ github.base_ref }}"
-          python3 tools/check_pins.py "origin/${{ github.base_ref }}"
+          # rc 2 is the tool's "a pin moved and I could not compare it" -- failing closed, but a dashboards reader
+          # should see it apart from a backwards pin (a rename or a 404 is not a bad pin).
+          rc=0
+          python3 tools/check_pins.py "origin/${{ github.base_ref }}" || rc=$?
+          [ "$rc" = 2 ] && echo "::warning::a pin moved and could not be compared - cannot-tell, not a pass"
+          exit "$rc"
       # engine#2919 / #2926: **nothing in this repo built the pinned lemonade**, so a pin that does not compile
       # merged green. Measured 2026-11-20: `cad57fcaebb4` (47.1) inserted a `std::map about` member mid-struct and
       # the onebit backend's POSITIONAL initialiser kept the old arity; the error surfaces in `router.cpp`, one

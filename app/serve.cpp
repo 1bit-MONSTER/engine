@@ -1759,6 +1759,38 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         return l;
 #endif
     }
+    if (device == "vulkan") {
+        // P3 route 3 (owner ruling 12-15 on RFC #213): the one binary serves a GGUF on Vulkan through ITS OWN
+        // in-process surface, not through llama-server. That is not a shortcut -- it is the only arrangement that
+        // can work: ggml resolves backend modules from the EXECUTABLE's directory, so `libggml-vulkan.so` beside
+        // `1bit` is a module `1bit` opens and an external /opt/1bit-llama/llama-server cannot (it would need its own
+        // copy beside itself, which is a second packaging problem and not the one-binary design).
+        //
+        // Measured before it was written (12-16, 8060S): `1bit llama-serve --ngl 999` opens the module
+        // (`load_backend: loaded Vulkan backend from <dir>/libggml-vulkan.so`, `ggml_vulkan: 0 = Radeon 8060S …
+        // KHR_coopmat`) and decodes 206.5 tok/s against 75.5 on `--ngl 0`, so this arm starts the code that already
+        // produced the route's measured row.
+        //
+        // It returns early on purpose: llama-serve is not llama-server, and passing it llama-server's flags (-np,
+        // -ctk, -ot, recipe settings) would be refused by its own parser at startup. Anything the operator asked for
+        // that this surface cannot honour should be a refusal here, not a child that dies with a usage line.
+        std::string self;
+#if defined(__linux__)
+        std::error_code ec;
+        self = fs::read_symlink("/proc/self/exe", ec).string();
+        if (ec || self.empty()) throw std::runtime_error("--device vulkan: cannot find this binary (/proc/self/exe)");
+#else
+        throw std::runtime_error("--device vulkan: the in-process Vulkan route is a Linux route (it starts this binary)");
+#endif
+        // The flags this surface actually takes, and the same ngl the measurement used. --ctx is explicit because
+        // llama-serve's default is its own, and a route that answered with a different context than the CPU route
+        // would make the two rows incomparable.
+        argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
+                "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
+        if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
+        l.ready_path = "/health";
+        return l;
+    }
     if (device == "hrx" || device == "cpu") {
         // --device cpu: llama-server with no GPU layers (what --device auto falls back to where
         // HRX has no route for a request, and in a build without HRX)
@@ -3158,7 +3190,11 @@ static json warmup_requests(bool speculative) {
 // Lemonade's name through --alias. env holds only what the caller's environment does not set
 // already, so a value the user set still wins, as it does under serve.
 int print_backend(const Options& o, const Launch& l) {
-    const bool llama = l.device.rfind("hrx", 0) == 0 || l.device.rfind("cpu", 0) == 0;
+    // P3 route 3: the vulkan device IS a llama.cpp surface -- our own in-process one (llama-serve), which is why
+    // --print-backend must be able to show it: it is the one place a route's child argv can be inspected without a
+    // device, and a route that cannot be inspected is a route nobody can debug from a ticket.
+    const bool llama = l.device.rfind("hrx", 0) == 0 || l.device.rfind("cpu", 0) == 0 ||
+                       l.device.rfind("vulkan", 0) == 0;
     if (!llama) return serve_only("--device " + l.device + " is not a llama-server");
     std::vector<std::string> argv = l.argv;
     auto has = [&argv](const char* flag) { return std::find(argv.begin(), argv.end(), flag) != argv.end(); };
@@ -3166,7 +3202,10 @@ int print_backend(const Options& o, const Launch& l) {
     // serve's proxy reused nothing between requests; the backend can shift a cached prefix into
     // place when a conversation's history changes in the middle (chunks of at least 256 tokens).
     // A recipe's own --cache-reuse wins; recurrent models ignore it (llama.cpp checks can_shift).
-    if (o.role.empty() && !has("--cache-reuse")) argv.insert(argv.end(), {"--cache-reuse", "256"});
+    // ... but not for the in-process surface: llama-serve has no --cache-reuse, and handing it one would kill the
+    // child at startup with its usage line. The vulkan arm's flags are the surface's own, by construction.
+    if (o.role.empty() && l.device.rfind("vulkan", 0) != 0 && !has("--cache-reuse"))
+        argv.insert(argv.end(), {"--cache-reuse", "256"});
     json env = json::object();
     for (const std::string& e : l.env) {
         const auto eq = e.find('=');

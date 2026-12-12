@@ -15,7 +15,7 @@
 # limitations under the License.
 """hf_release_check.py -- does a published Hugging Face repo meet the publishing gate (docs/publishing-gate.md)?
 
-The gate is five boxes, each one an artefact rather than a promise:
+The gate is six boxes, each one an artefact rather than a promise:
 
   1. licence      the base model's licence tag says what is required; the repo must declare the same licence and
                   carry the licence file Apache-2.0 4(a) (or the Qwen Community License notice) obliges it to ship.
@@ -26,13 +26,21 @@ The gate is five boxes, each one an artefact rather than a promise:
                    Two tiers of provenance for box 3 (owner ruling, 2026-12-11):
                      * a MIRROR is held to bytes -- every .gguf must match upstream at the pinned revision by
                        sha256, because a mirror that does not match is not a mirror;
-                     * OUR OWN CONVERSION is held to the card: it must name the source repo @ revision where the
-                       card names one, and it must carry measured behaviour evidence -- same-top-1 vs full
-                       precision, >= 95 %, the owner's quality bar, on the card. A conversion that names no
-                       measured top-1 is HELD BACK rather than re-converted: turning our own bytes into a
-                       byte-proof means a GPU re-quantisation and a new set of published digests, which is a
-                       publishing decision, not a checker one. Do not "fix" this back into a single byte rule:
-                       the tiers exist because we can re-derive a mirror's bytes but not our own history.
+                     * OUR OWN CONVERSION is held to the card's recipe: quantizer command + source sha256 in the
+                       README, or a `model.json.lock` pin naming repo + revision + sha256. The measured bar
+                       (same-top-1 vs full precision, >= 95 %, the owner's quality bar) is box 5's, NOT this
+                       box's: a conversion whose card carries no measured row is red on `measured`, and that is
+                       deliberately not turned into a demand to re-quantise -- re-deriving our own bytes means a
+                       GPU re-quantisation and a new set of published digests, a publishing decision, not a
+                       checker one. Do not "fix" this back into a single byte rule: the tiers exist because we
+                       can re-derive a mirror's bytes but not our own history.
+
+  3b. format      what a repo ships instead of GGUF. `model.q4nx` is a container, so a manifest must record which
+                  bytes it is -- `model.json`, `model.json.lock` or `plan.json` (the NPU bundle's format), and that
+                  manifest must carry a sha256 for the container. A plan.json that says how to shape the bytes but
+                  not which bytes they are is the failure this box exists for: its presence alone is not
+                  provenance. Waived, not failed, on a repo whose bytes are GGUF (`applies=False`), so it never
+                  prints a box it does not have.
 
   4. loom         a Loom card in the same model family (a repo carrying model.json + model.json.lock), or one of
                   the two documented hatches: `no-loom-yet: <arch> -- #issue` (no Loom path exists for this
@@ -1371,6 +1379,15 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     # the box list exists once: a box added to a row without being added to BOX_NAMES is a KeyError at print time
     # (#4251 adds `format`), so both a real row and the unreachable row must carry exactly BOX_NAMES
     ok(set(good["boxes"]) == set(BOX_NAMES), "a judged row carries exactly BOX_NAMES: %s" % sorted(set(good["boxes"]) ^ set(BOX_NAMES)))
+    # and the header tells the operator what those boxes are. `format` shipped for an hour as a box the docstring
+    # never mentioned, while the docstring promised a "HELD BACK" verdict no code path produced -- both are the same
+    # drift, so assert the list and the prose against each other rather than trusting a reviewer to notice.
+    header = __doc__ or ""
+    for name in BOX_NAMES:
+        ok(re.search(r"\b%s\b" % name.replace("_", "[ _]"), header) is not None,
+           "the docstring names the %s box" % name)
+    ok("HELD BACK" not in header,
+       "the docstring does not promise a verdict the code has no branch for")
     ok(set(last["boxes"]) == set(BOX_NAMES), "an unreachable row carries exactly BOX_NAMES: %s" % sorted(set(last["boxes"]) ^ set(BOX_NAMES)))
     ok(exit_code(sweep[:1]) == 0, "and a sweep of readable repos alone still exits 0")
     buf = io.StringIO()

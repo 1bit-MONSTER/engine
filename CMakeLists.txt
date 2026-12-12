@@ -1325,6 +1325,12 @@ add_python_test(hf_tensor_self ${CMAKE_SOURCE_DIR}/tools/hf_tensor.py --self-tes
 # HF_TOKEN and the network, so the ctest row is the offline self-test -- one arm per box (licence obligation, broken
 # base_model chain, a GGUF with no recipe, a missing Loom card, a missing measured row, a sweet spot with no ladder).
 add_python_test(hf_release_check_self ${CMAKE_SOURCE_DIR}/tools/hf_release_check.py --self-test)
+# fleet BACKLOG 12-11: `tools/bench.py` witnessed the box at a round's two boundaries, so a CI sweep that started and
+# finished inside one round left no trace — the shape engine#4109 measured (equal counters, 2.2x wall time). The
+# witness now samples for the round's duration; this row holds the sampler's arms (a holder seen only mid-round is
+# recorded and warns, a dying sampler is recorded and does not fail the run, render-only keeps the --strict-render
+# rule) with an injected sampler, so it needs no /proc, GPU or serve.
+add_python_test(bench_witness_self ${CMAKE_SOURCE_DIR}/tools/bench.py --self-test)
 # tools/model_sweet_spots.py computes the per-model sweet spot (the smallest quant that clears the 95 % same-top
 # bar, confirmed by both neighbours) from a measured ladder. Its arms are the refusals that keep the registry
 # honest: no pick below the bar, no pick at the top of a ladder, no `unmeasured` family guessed at, and a `UD-`
@@ -1517,7 +1523,10 @@ endif()
 if(ONEBIT_SERVE_TEST_GGUF)
     add_test(NAME serve_lora
              COMMAND bash ${CMAKE_SOURCE_DIR}/tests/serve_lora_test.sh $<TARGET_FILE:onebit> ${ONEBIT_SERVE_TEST_GGUF} ${ONEBIT_SERVE_TEST_LORA} ${ONEBIT_SERVE_TEST_LLAMA_SERVER})
-    set_tests_properties(serve_lora PROPERTIES SKIP_RETURN_CODE 77)
+    # It starts a loopback server, so it holds the route-port lock like every other route row (#4255's census
+    # names it: "census the same rows everywhere, and lock serve_lora" -- the lock half never landed, and it is
+    # invisible in CI because this row is registered only when the model option is set).
+    set_tests_properties(serve_lora PROPERTIES RESOURCE_LOCK route_ports SKIP_RETURN_CODE 77)
 endif()
 # The NPU route's <think> split into reasoning_content (app/think_split.h); header only, runs in CI.
 add_executable(think_split_test tests/think_split_test.cpp)

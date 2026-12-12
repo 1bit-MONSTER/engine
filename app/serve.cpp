@@ -476,8 +476,13 @@ void refuse_removed_device(const std::string& device) {
     // earned). ROCm stays removed: no route in the one-binary plan asks for it.
     if (device == "vulkan") {
         if (!ggml_vulkan_backend_available())
-            throw std::runtime_error("--device vulkan: no ggml-vulkan module beside this binary (" +
-                                     std::string("build with -DONEBIT_LLAMA_VULKAN_DL=ON, P3)"));
+            // #4369's distinction, for the same reason: "there is no module" and "the module did not come up" are
+            // different problems with different fixes, and the second one is what a box without a Vulkan ICD gets.
+            throw std::runtime_error(!ggml_vulkan_module_present()
+                                         ? "--device vulkan: no ggml-vulkan module beside this binary (build with "
+                                           "-DONEBIT_LLAMA_VULKAN_DL=ON, P3)"
+                                         : "--device vulkan: the ggml-vulkan module is there but did not load (no "
+                                           "Vulkan ICD? `1bit llama-probe` prints the device roster)");
         return;
     }
     if (device == "rocm")

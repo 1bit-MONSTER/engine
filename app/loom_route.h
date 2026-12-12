@@ -1395,6 +1395,8 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
 struct RouteDecision {
     RouteKind kind = RouteKind::Cpu;
     std::string why;   // the winner, then every route skipped before it and why -- one line, no omissions
+    // The same facts as data, for a client that should not have to parse a sentence (GET /v1/route).
+    std::vector<std::pair<RouteKind, std::string>> skipped;
 };
 
 inline RouteDecision pick_route(const std::vector<RouteKind>& order, const RouteFacts& facts) {
@@ -1406,7 +1408,9 @@ inline RouteDecision pick_route(const std::vector<RouteKind>& order, const Route
             d.why  = std::string(route_kind_name(k)) + (skipped.empty() ? "" : " (skipped " + skipped + ")");
             return d;
         }
-        skipped += (skipped.empty() ? "" : ", ") + std::string(route_kind_name(k)) + ": " + route_unavailable_why(k, facts);
+        const std::string why = route_unavailable_why(k, facts);
+        d.skipped.emplace_back(k, why);
+        skipped += (skipped.empty() ? "" : ", ") + std::string(route_kind_name(k)) + ": " + why;
     }
     // parse_route_order guarantees a cpu route, and cpu is always available, so this is unreachable for an order
     // this header produced. A caller that built one by hand still gets the route that cannot fail, not an empty
@@ -1415,5 +1419,28 @@ inline RouteDecision pick_route(const std::vector<RouteKind>& order, const Route
     d.why  = std::string("cpu (skipped ") + skipped + ")";
     return d;
 }
+
+// GET /v1/route (owner 12-12, P1): which route serves this model, as data. The same facts the start-up line
+// prints, for a client that should not have to read stderr: the winner, the order asked for, every route skipped
+// before the winner with the reason, and whether the order was the built-in one or --route-order's.
+inline json route_decision_json(const std::vector<RouteKind>& order, const RouteFacts& facts, const RouteDecision& d,
+                                const std::string& requested) {
+    json out;
+    out["kind"]         = route_kind_name(d.kind);
+    out["why"]          = d.why;
+    out["order"]        = json::array();
+    out["requested"]    = requested.empty() ? std::string("default") : requested;
+    for (RouteKind k : order) out["order"].push_back(route_kind_name(k));
+    out["skipped"] = json::array();
+    for (const auto& [k, why] : d.skipped) out["skipped"].push_back({{"kind", route_kind_name(k)}, {"why", why}});
+    json avail = json::object();
+    avail["loom"]   = facts.loom;
+    avail["hip"]    = facts.hip;
+    avail["vulkan"] = facts.vulkan;
+    avail["cpu"]    = facts.cpu;
+    out["available"] = avail;
+    return out;
+}
+
 
 }  // namespace onebit::loom

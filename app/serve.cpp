@@ -3618,6 +3618,7 @@ int serve_child(const Options& given) {
         throw std::runtime_error("--pm-plan-* needs --pm: it configures the plan executor that --pm runs");
     }
     std::vector<Launch> backends;
+    nlohmann::json     route_json;   // GET /v1/route: the --route-order decision as data (owner 12-12, P1)
     // --laya / --laya-model with --device auto (RFC #186): Laya classifies each conversation
     // (code, prose, short, long_doc; laya/route.h) and the route policy (config/route-policy.json
     // or --route-policy) maps the class to one of the devices this build can run the .gguf on.
@@ -3764,6 +3765,7 @@ int serve_child(const Options& given) {
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
             route_chosen = d.kind;
+            route_json   = loom::route_decision_json(order, facts, d, o.route_order);
         }
         if (loom_launch && (!route_chosen || *route_chosen == loom::RouteKind::Loom)) {
             backends.push_back(std::move(*loom_launch));
@@ -4358,6 +4360,14 @@ int serve_child(const Options& given) {
             }
             r.set_content(backends[0].loom_props, "application/json");
         });
+    // GET /v1/route (owner 12-12, P1): which route serves this model, as data rather than a start-up line --
+    // the winner, the order asked for, every route skipped before it and why, and what this box can run. Empty
+    // when --route-order was not given: serve then uses the built-in order, which is what the field would say.
+    srv.Get("/v1/route", [&](const httplib::Request&, httplib::Response& r) {
+        r.set_content(route_json.empty() ? std::string(R"({"requested":"default","note":"serve used the built-in order (loom, hip, vulkan, cpu); --route-order reports the decision here"})")
+                                         : route_json.dump(),
+                      "application/json");
+    });
     // what only the engine sees (app/serve_metrics.h: GTT, Tctl, CPU fallbacks, program-cache
     // flushes, backend starts and watchdog kills; Lemonade already reports requests, TTFT and
     // tok/s), then the backend's own where it has them (llama-server runs with --metrics)

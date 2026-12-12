@@ -1369,6 +1369,25 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
             out.write(q8_blocks(_region(src, row["offset"], row["bytes"], use_range=use_src), row["dims"]))
             return
         if "slice" in row:                     # one half of a fused payload, cut on the 128-row grid
+            fd = row.get("full_dims")
+            if row["dtype"] in (16, 23) and fd and len(fd) == 3:
+                # A 3-D fused stack is cut PER EXPERT: [E, F, K] has E blocks of F rows, and the half is rows
+                # lo..hi *of each block*.  `slice` alone indexes the flattened row space, so the first half of
+                # expert 0's rows was written where every expert's half belonged -- measured on the real
+                # container as "blk.0.ffn_gate_exps.weight: wrote 1114112 bytes, the layout says 285212672"
+                # (285212672 = 256 experts x 512 rows x 2048 K x 1.0625 B, the whole half).
+                lo, hi = row["slice"]
+                experts, per_expert = fd[0], fd[1]
+                for e in range(experts):
+                    band = (e * per_expert + lo, e * per_expert + hi)
+                    if row["dtype"] == 23:
+                        chunks = i4r_chunks(src, row, by_name, use_range=use_src,
+                                            chunk_experts=chunk_experts, jobs=JOBS, rows=band)
+                    else:
+                        chunks = ht_chunks(src, row, by_name, use_range=use_src, rows=band)
+                    for values in chunks:
+                        out.write(quantise_q8_0(values))
+                return
             if row["dtype"] == 23:
                 chunks = i4r_chunks(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts,
                                     jobs=JOBS, rows=row["slice"])

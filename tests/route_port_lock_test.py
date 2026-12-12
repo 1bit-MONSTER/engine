@@ -256,11 +256,16 @@ class RoutePortLockTest(unittest.TestCase):
         """
         keep = os.path.join(TESTS_DIR, "route_port_lock_keep.txt")
         self.assertTrue(os.path.isfile(keep), f"{keep} is the one place the route-row set lives")
-        declared = {line.strip() for line in open(keep, encoding="utf-8")
-                    if line.strip() and not line.strip().startswith("#")}
+        # `with` on both reads: the repo's own code-quality gate failed the first version of this arm with
+        # "File is not always closed" (two threads on #4398), and it was right -- a generator inside a set literal keeps
+        # the handle open until the comprehension is collected.
+        with open(keep, encoding="utf-8") as f:
+            declared = {line.strip() for line in f
+                        if line.strip() and not line.strip().startswith("#")}
         generated = os.path.join(BUILD_DIR, "onebit_route_rows.txt")
         if os.path.isfile(generated):
-            declared |= {line.strip() for line in open(generated, encoding="utf-8") if line.strip()}
+            with open(generated, encoding="utf-8") as f:
+                declared |= {line.strip() for line in f if line.strip()}
         else:
             # A build directory from before this change has no generated list; say so rather than pass quietly.
             print(f"note: {generated} is absent, so only {keep} was checked", file=sys.stderr)

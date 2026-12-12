@@ -1571,7 +1571,10 @@ def audit(source):
         for name, got, want in c["bad"][:5]:
             print(f"     {name}: {got} bytes, the geometry says {want}")
     refused = total - exact - decoded
-    print(f"bit-exact: {exact} bytes ({100.0 * exact / total:.4f}%); decoded to bf16: {decoded} bytes "
+    # Not "decoded to bf16": `--convert` writes the decoded codes as Q8_0 (the module docstring says so, and `--plan`
+    # counts the q8_0 size), so naming bf16 here overstated the output's precision by 8 bits per element -- measured on
+    # both real containers (99.1033 % of the trunk, 100 % of the ngram sibling). The class is "decoded, then re-encoded".
+    print(f"bit-exact: {exact} bytes ({100.0 * exact / total:.4f}%); decoded and re-encoded as q8_0: {decoded} bytes "
           f"({100.0 * decoded / total:.4f}%); refused: {refused} bytes ({100.0 * refused / total:.4f}%)")
     bad = sum(len(c["bad"]) for c in per.values())
     if bad:
@@ -2027,6 +2030,19 @@ def self_test():
         said = buf.getvalue()
         assert rc == 1, f"a container with no side planes must return 1, got {rc}"
         assert "no layers.3.self_attn.k_proj.suh" in said, f"the message must name the plane, got {said!r}"
+
+    def audit_says_what_the_writer_actually_emits():
+        """The tally line must not claim bf16: `--convert` writes decoded codes as Q8_0, and the old wording named a
+        store the writer never emits -- measured on the trunk (99.1033 % of bytes) and the ngram sibling (100 %)."""
+        import contextlib
+        import io
+        path = synth([("embed_tokens.weight", 5, (200, 256), payload_bytes(5, (200, 256)), 0, 2)])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            audit(path)
+        said = buf.getvalue()
+        assert "re-encoded as q8_0" in said, f"the tally must name q8_0, got {said[-200:]!r}"
+        assert "decoded to bf16" not in said, f"the tally still claims bf16, got {said[-200:]!r}"
 
     def ht_golden_vector():
         np = _numpy()
@@ -2905,6 +2921,7 @@ def self_test():
              ("an i4r tensor converts through its planes, un-rotated, as q8_0", an_i4r_tensor_converts_through_its_planes, False),
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
+             ("--audit names the store the writer emits, not bf16", audit_says_what_the_writer_actually_emits, False),
              ("the ht G5 vector only judges the container it came from", golden_applies_only_to_the_reference_container, False),
              ("--ht-golden on a foreign container says so instead of crashing",
               ht_golden_says_wrong_container_instead_of_crashing, False),

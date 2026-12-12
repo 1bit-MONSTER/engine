@@ -29,7 +29,8 @@
 #include "q4nx_blob.h"        // encode_tensor
 #include "q4nx_config.h"      // q4nx_config_from_gguf (item 3 step 2)
 #include "q4nx_container.h"   // write_container
-#include "q4nx_names.h"       // part_of/is_router (through q4nx_plan)
+#include "q4nx_names.h"
+#include "q4nx_write.h"       // part_of/is_router (through q4nx_plan)
 #include "q4nx_plan.h"        // plan/blob_shape/Kind
 
 namespace onebit::npu {
@@ -70,17 +71,31 @@ std::string dirname_of(const std::string & path) {
     return slash == std::string::npos ? std::string(".") : path.substr(0, slash);
 }
 
+// The destination is the container `1bit q4nx-pack` was asked to write, so it is 0600 and never through
+// a symlink (q4nx_write.h, tools/ci/file_create_check.py). A read can stay a stream: the rule is about
+// creating files.
 bool copy_file(const std::string & from, const std::string & to) {
     std::ifstream in(from, std::ios::binary);
     if (!in) {
         return false;
     }
-    std::ofstream out(to, std::ios::binary | std::ios::trunc);
-    if (!out) {
+    std::FILE* out = open_write_0600(to);
+    if (out == nullptr) {
         return false;
     }
-    out << in.rdbuf();
-    return static_cast<bool>(out);
+    char   buf[65536];
+    bool   ok = true;
+    size_t n  = 0;
+    while ((n = static_cast<size_t>(in.read(buf, sizeof buf).gcount())) > 0) {
+        if (std::fwrite(buf, 1, n, out) != n) {
+            ok = false;
+            break;
+        }
+    }
+    if (in.bad()) {
+        ok = false;
+    }
+    return std::fclose(out) == 0 && ok;
 }
 
 }  // namespace
@@ -241,12 +256,16 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
         return false;
     }
     {
-        std::ofstream c(opt.out_dir + "/config.json", std::ios::binary | std::ios::trunc);
-        if (!c) {
+        std::FILE* c = open_write_0600(opt.out_dir + "/config.json");
+        if (c == nullptr) {
             err = "cannot write " + opt.out_dir + "/config.json";
             return false;
         }
-        c << cfg.json;
+        const bool wrote = std::fwrite(cfg.json.data(), 1, cfg.json.size(), c) == cfg.json.size();
+        if (!wrote || std::fclose(c) != 0) {
+            err = "cannot write " + opt.out_dir + "/config.json";
+            return false;
+        }
     }
 
     // the tokenizer: the converter copies it when the source directory has one and warns when it does

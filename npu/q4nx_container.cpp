@@ -15,6 +15,7 @@
 //
 // engine#3848 item 3, step 3d: the container writer, twin of the `model.q4nx` half of pack().
 #include "q4nx_container.h"
+#include "q4nx_write.h"
 
 #include <sys/stat.h>
 
@@ -112,8 +113,8 @@ bool write_container(const std::string & out_dir, const std::vector<Q4nxBlob> & 
         }
     }
     const std::string path = out_dir + "/model.q4nx";
-    std::ofstream     f(path, std::ios::binary | std::ios::trunc);
-    if (!f) {
+    std::FILE*        f    = open_write_0600(path);
+    if (f == nullptr) {
         err = "write_container: cannot write " + path;
         return false;
     }
@@ -122,24 +123,29 @@ bool write_container(const std::string & out_dir, const std::vector<Q4nxBlob> & 
     for (int i = 0; i < 8; ++i) {
         le[i] = static_cast<unsigned char>((len >> (8 * i)) & 0xff);
     }
-    f.write(reinterpret_cast<const char *>(le), 8);
-    f.write(header.data(), static_cast<std::streamsize>(header.size()));
+    std::fwrite(le, 1, 8, f);
+    std::fwrite(header.data(), 1, header.size(), f);
 
     // 3. the payload, at the offsets the table just published; the file is extended once so the pads
     // between blobs are zeros on disk without being written
     const uint64_t body = 8 + header.size();
-    f.seekp(static_cast<std::streamoff>(body + off - 1));
-    f.put('\0');
+    if (::fseeko(f, static_cast<off_t>(body + off - 1), SEEK_SET) != 0 || std::fputc('\0', f) == EOF) {
+        std::fclose(f);
+        err = "write_container: cannot extend " + path + " to " + std::to_string(body + off);
+        return false;
+    }
     for (size_t i = 0; i < blobs.size(); ++i) {
-        f.seekp(static_cast<std::streamoff>(body + lo[i]));
-        f.write(reinterpret_cast<const char *>(blobs[i].bytes.data()),
-                static_cast<std::streamsize>(blobs[i].bytes.size()));
-        if (!f) {
+        if (::fseeko(f, static_cast<off_t>(body + lo[i]), SEEK_SET) != 0 ||
+            std::fwrite(blobs[i].bytes.data(), 1, blobs[i].bytes.size(), f) != blobs[i].bytes.size()) {
+            std::fclose(f);
             err = "write_container: short write at " + blobs[i].name;
             return false;
         }
     }
-    f.close();
+    if (std::fclose(f) != 0) {
+        err = "write_container: cannot close " + path;
+        return false;
+    }
     result.header_bytes = header.size();
     result.file_bytes   = body + off;
     result.tensors      = blobs.size();

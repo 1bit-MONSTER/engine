@@ -1343,6 +1343,16 @@ int main() {
         check("route order: a CPU-only build ends on the CPU with all three skips on the line",
               d.kind == onebit::loom::RouteKind::Cpu && d.why.find("loom:") != std::string::npos &&
               d.why.find("hip:") != std::string::npos && d.why.find("vulkan:") != std::string::npos);
+        // #4375 review: the module FILE being there and a DEVICE registering are two facts. With one bool the skip
+        // line said "no ggml-vulkan module" while the refusal two lines away said "there but did not load" -- the
+        // same wrong-reason failure #4369 fixed for HRX.
+        f.vulkan_module = true; f.vulkan = false;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: a module that registered no device says that, not \"no module\"",
+              d.kind == onebit::loom::RouteKind::Cpu &&
+              d.why.find("registered no device") != std::string::npos &&
+              d.why.find("no ggml-vulkan module") == std::string::npos);
+        f.vulkan_module = false;
         {
             // GET /v1/route: the decision as data, so a client does not parse the start-up sentence
             onebit::loom::RouteFacts f2;

@@ -1363,7 +1363,8 @@ inline bool parse_route_order(const std::string& spec, std::vector<RouteKind>& o
 struct RouteFacts {
     bool loom   = false;  // a usable Loom route matches the model (its card is installed or fetchable)
     bool hip    = false;  // this build's llama-server has HRX, i.e. our HIP kernels through the HRX runtime
-    bool vulkan = false;  // a ggml-vulkan module is beside the binary, so the route CAN run (P3)
+    bool vulkan_module = false;  // the module FILE is beside the binary (it may still map to nothing)
+    bool vulkan = false;         // that module registered a Vulkan DEVICE, so the route CAN run (P3)
     // Owner ruling 12-15 10:00, RFC #213: explicit selection of Vulkan is allowed again. The DEFAULT order still
     // sends no traffic to it until its measured tok/s + same-top-1 row lands -- "each route is earned" -- so being
     // runnable is not the same as being ranked. The caller sets this when the operator named vulkan explicitly.
@@ -1387,7 +1388,13 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
         case RouteKind::Loom:   return f.loom   ? "" : "no usable Loom route matches this model";
         case RouteKind::Hip:    return f.hip    ? "" : "this build has no HRX server (ONEBIT_HRX, P2)";
         case RouteKind::Vulkan:
-            if (!f.vulkan) return "no ggml-vulkan module beside the binary (build with -DONEBIT_LLAMA_VULKAN_DL=ON, P3)";
+            if (!f.vulkan && !f.vulkan_module)
+                return "no ggml-vulkan module beside the binary (build with -DONEBIT_LLAMA_VULKAN_DL=ON, P3)";
+            if (!f.vulkan)
+                // #4375 review: one bool made the route line say "no module" while the refusal right above it said
+                // "there but did not load" -- the same wrong-reason failure #4369 fixed for HRX.
+                return "the ggml-vulkan module is beside the binary but registered no device (truncated copy, or no "
+                       "Vulkan ICD)";
             return f.vulkan_earned ? ""
                                    : "the Vulkan route is not earned for default traffic yet (no measured tok/s row; "
                                      "name it explicitly with --device vulkan to select it)";

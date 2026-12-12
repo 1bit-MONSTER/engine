@@ -24,11 +24,30 @@
 #ifndef ONEBIT_LLAMA_BACKENDS_H
 #define ONEBIT_LLAMA_BACKENDS_H
 
+#include <string>
+
 namespace onebit {
 
 // Registers libggml-hrx.so (and any other out-of-tree module) when the build is a dynamic-backend build and the
 // module is not already registered. No-op otherwise, so every caller can call it unconditionally.
 void onebit_llama_load_out_of_tree_backends();
+
+// P3 (#4375): a FILE beside the binary is not a registered DEVICE. `ggml_vulkan_module_present()` answers "is there
+// something to load"; the roster answers "did it load" -- the difference #4369 had to spell for HRX ("there but did
+// not load" instead of "missing"). Both idempotent.
+void onebit_llama_backends_ready();                // llama_backend_init() + the module beside the binary
+bool onebit_llama_has_device(const char * needle); // roster name or description contains `needle` ("Vulkan", "HRX")
+// The roster's own name for that device ("Vulkan0"), empty when nothing matches. llama-server takes THIS name on
+// --device; the route's word for it ("vulkan") is not a device name and the child would refuse it.
+std::string onebit_llama_device_name(const char * needle);
+
+// P3 (#4375 review, 12-17). Two things a route fact must not do: die on a module it is only ASKING about, and pay a
+// full backend init to answer. Mapping a truncated file faults in the loader (SIGBUS, measured rc 135 on a 4 KiB
+// copy), so the file is checked first -- magic, and that the section headers the loader walks are inside the file.
+// `onebit_llama_module_device` loads ONLY the named module and asks IT for devices: no llama_backend_init, so an
+// HRX build does not open libggml-hrx.so just to decide where a request would go.
+bool onebit_llama_module_sane(const std::string & path, std::string * why = nullptr);
+std::string onebit_llama_module_device(const std::string & path, const char * needle);  // "" = not registered
 
 }  // namespace onebit
 

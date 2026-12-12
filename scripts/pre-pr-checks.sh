@@ -358,8 +358,11 @@ checks=(
     # not look green (engine#2932).
     "tools/ci/pr_branch_stale_check.py --advisory"
     # a CONFLICTING PR gets NO pull_request workflow runs at all: there is no run to see, so an empty check list
-    # reads like "not started" rather than "impossible". Advisory for the same reason as the row above -- it reads
-    # the branch's PR, and one lane's dirty branch must not red another lane's gate. 1 -> warning (0), 2 -> 77.
+    # reads like "not started" rather than "impossible". BLOCKED is the same silence from the other side --
+    # `protect-main` sets `required_review_thread_resolution: true`, so one open review thread refuses the merge while
+    # every check stays green, and the row names the thread(s) instead of calling the PR clean. Advisory for the same
+    # reason as the row above -- it reads the branch's PR, and one lane's dirty branch must not red another lane's
+    # gate. 1 -> warning (0), 2 -> 77.
     "tools/ci/pr_conflict_check.py --advisory"
 )
 

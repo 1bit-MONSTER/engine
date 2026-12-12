@@ -1,15 +1,16 @@
 {
- "what": "Real C1_G16 slices of jcbtc/Qwen4-35B-A3B-CIRU-STRIX-IU4-v1.0.gguf, with the publisher's own decoded values.",
+ "what": "Real C1_G16 slices of ciruai/Qwen4-35B-A3B-CIRU-STRIX-IU4 vendor file Qwen4-35B-A3B-CIRU-STRIX-IU4-v1.0.gguf, with the publisher's own decoded values.",
  "provenance": {
-  "trunk": "jcbtc/Qwen4-35B-A3B-CIRU-STRIX-IU4-v1.0.gguf (20,390,797,248 B, GGUF v3)",
-  "source": "third_party/llama.cpp/tests/c1_fixture.h at pin 21d201d75 (fetched by HTTP range requests)",
+  "trunk": "ciruai/Qwen4-35B-A3B-CIRU-STRIX-IU4 :: Qwen4-35B-A3B-CIRU-STRIX-IU4-v1.0.gguf (20,390,797,248 B, GGUF v3, arch qwen4exp, 1261 tensors)",
+  "source": "third_party/llama.cpp/tests/c1_fixture.h at pin 21d201d75; its comment names the publisher as `jcbtc/...`, which does not resolve -- the repo above does",
   "rows": {
    "46": "blk.0.ffn_down_exps.weight type 46 [512,2048,256] row 0 expert 0: 288 B; .c1_rows F16 [2048,256]; .c1_table F16 [2,256,256] expert 0",
    "45": "blk.0.ffn_gate_exps.weight type 45 [2048,512,256] row 0 expert 0: 1152 B; companions likewise"
   },
   "ref": "the publisher's decode arithmetic (ggml-cuda/c1.cu: w = r * (d*code + m)) evaluated in the fixture generator; 64 weights per type as float32 bit patterns; `ref_bits` are the little-endian uint32 bit patterns of those float32 values",
   "license": "Apache-2.0 weights (the CIRU runtime that defines the format is MIT)",
-  "why_here": "tools/ciru_c1.py is what `repack` uses to write Q8_0 files people run, so its transcription is checked against the publisher's bytes in our CI, not only in the fork's"
+  "why_here": "tools/ciru_c1.py is what `repack` uses to write Q8_0 files people run, so its transcription is checked against the publisher's bytes in our CI, not only in the fork's",
+  "verified": "checked against the trunk's own header by HTTP range: data_start 11,029,952; blk.0.ffn_down_exps.weight type 46 (512,2048,256) at data+721,059,840 = 732,089,792; .c1_rows F16 (2048,256) at 883,084,736; .c1_table F16 (2,256,256) at 884,133,312; blk.0.ffn_gate_exps.weight type 45 (2048,512,256) at 885,181,888 -- all four match the offsets these rows were sliced from"
  },
  "rows": {
   "46": {

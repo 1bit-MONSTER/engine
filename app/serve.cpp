@@ -1776,6 +1776,27 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         return l;
 #endif
     }
+    if (device == "vulkan") {
+        // P3 step 3 (owner ruling 12-15 on RFC #213): route 3 is upstream llama.cpp's release, run on the box's
+        // Vulkan device through libggml-vulkan.so -- the same child shape as hrx, with upstream's own backend. The
+        // route's fact was measured by the route order (ggml_vulkan_backend_available); the DEVICE NAME comes from
+        // the roster, because llama-server takes "Vulkan0" and would refuse the route's word for it.
+        if (!ggml_vulkan_backend_available())
+            throw std::runtime_error("--device vulkan: no ggml-vulkan backend is registered (build with "
+                                     "-DONEBIT_LLAMA_VULKAN_DL=ON, P3)");
+        const std::string vk_dev = onebit::onebit_llama_device_name("Vulkan");
+        if (vk_dev.empty()) throw std::runtime_error("--device vulkan: the ggml-vulkan module registered no device");
+        // Upstream llama.cpp's own architecture coverage is wider than the fork's HRX one, so the HRX arch check is
+        // deliberately not applied here; what the fork refuses silently below the quality bar does not exist on this
+        // route at all (it runs upstream's kernels, not ours).
+        argv = {o.llama_server.empty() ? default_llama_server() : o.llama_server,
+                "-m", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port)};
+        argv.push_back("--metrics");
+        argv.insert(argv.end(), {"--device", vk_dev, "-ngl", "99", "--jinja"});
+        // No recipes: config/recipes.json is tuned for HRX flags (HRX_* env, its own cache layout). No HRX env either.
+        // Everything below that both llama-server routes share -- LoRA adapters, the PLE table, --mmproj, the chat
+        // template checks -- still runs, because this arm falls through rather than returning.
+    }
     if (device == "hrx" || device == "cpu") {
         // --device cpu: llama-server with no GPU layers (what --device auto falls back to where
         // HRX has no route for a request, and in a build without HRX)
@@ -1992,7 +2013,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         const std::vector<std::string> la = lora_argv(o);
         argv.insert(argv.end(), la.begin(), la.end());
     }
-    if (o.device == "hrx" || o.device == "cpu" || o.device == "auto") {
+    if (o.device == "hrx" || o.device == "cpu" || o.device == "auto" || o.device == "vulkan") {
         // engine#3852: -m carries the weights, --ple the table beside them (app/ple_shards.h): what the
         // caller named, or one sibling the model's own metadata says it needs, and a refusal -- never a
         // guess -- when two candidates cannot be told apart. The npu/hybrid refusal is up in launch_for,
@@ -3175,7 +3196,8 @@ static json warmup_requests(bool speculative) {
 // Lemonade's name through --alias. env holds only what the caller's environment does not set
 // already, so a value the user set still wins, as it does under serve.
 int print_backend(const Options& o, const Launch& l) {
-    const bool llama = l.device.rfind("hrx", 0) == 0 || l.device.rfind("cpu", 0) == 0;
+    const bool llama = l.device.rfind("hrx", 0) == 0 || l.device.rfind("cpu", 0) == 0 ||
+                       l.device.rfind("vulkan", 0) == 0;   // P3 route 3 is llama-server too
     if (!llama) return serve_only("--device " + l.device + " is not a llama-server");
     std::vector<std::string> argv = l.argv;
     auto has = [&argv](const char* flag) { return std::find(argv.begin(), argv.end(), flag) != argv.end(); };
@@ -3888,7 +3910,8 @@ int serve_child(const Options& given) {
         if (!backends.empty()) launches.push_back(&backends[0]);
         for (const auto& b : rag) launches.push_back(&b);
         for (const Launch* l : launches)
-            if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) admit::add_llama_server(need, l->argv);
+            if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0 ||
+                l->device.rfind("vulkan", 0) == 0) admit::add_llama_server(need, l->argv);
         const admit::Verdict v = admit::judge(need, box_memory);
         if (!need.parts.empty() && v.checked) {
             auto gib = [](uint64_t b) { char t[32]; std::snprintf(t, sizeof t, "%.2f", double(b) / double(admit::kGiB)); return std::string(t); };
@@ -4323,8 +4346,9 @@ int serve_child(const Options& given) {
     // The rest of llama-server's API, for the devices that run llama-server (Lemonade's
     // llamacpp backend, which the onebit recipe inherits, forwards these to us). They go to
     // the first backend; the NPU answers 501.
-    const bool llama = device == "hrx" || device == "cpu" || device == "hybrid" ||
-                       (laya && (backends[0].device == "hrx" || backends[0].device == "cpu"));
+    const bool llama = device == "hrx" || device == "cpu" || device == "hybrid" || device == "vulkan" ||
+                       (laya && (backends[0].device == "hrx" || backends[0].device == "cpu" ||
+                                 backends[0].device.rfind("vulkan", 0) == 0));
     auto unsupported = [&](const httplib::Request& q, httplib::Response& r) {
         r.status = 501;
         r.set_content(json{{"error", {{"message", q.path + " is not available on --device " + device},

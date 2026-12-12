@@ -108,6 +108,19 @@ void onebit_llama_backends_ready() {
     onebit_llama_load_out_of_tree_backends();
 }
 
+std::string onebit_llama_device_name(const char * needle) {
+    if (needle == nullptr || *needle == '\0') return {};
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        ggml_backend_dev_t d = ggml_backend_dev_get(i);
+        if (d == nullptr) continue;
+        const char * nm = ggml_backend_dev_name(d);
+        const char * de = ggml_backend_dev_description(d);
+        if ((nm != nullptr && std::strstr(nm, needle) != nullptr) ||
+            (de != nullptr && std::strstr(de, needle) != nullptr)) return nm != nullptr ? nm : std::string();
+    }
+    return {};
+}
+
 bool onebit_llama_has_device(const char * needle) {
     if (needle == nullptr || *needle == '\0') return false;
     for (size_t i = 0; i < ggml_backend_dev_count(); i++) {

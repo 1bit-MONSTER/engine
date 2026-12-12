@@ -24,6 +24,8 @@
 #ifndef ONEBIT_LLAMA_BACKENDS_H
 #define ONEBIT_LLAMA_BACKENDS_H
 
+#include <string>
+
 namespace onebit {
 
 // Registers libggml-hrx.so (and any other out-of-tree module) when the build is a dynamic-backend build and the
@@ -35,6 +37,9 @@ void onebit_llama_load_out_of_tree_backends();
 // spell for HRX ("say 'there but did not load' when the module is present, instead of 'missing'"). Both idempotent.
 void onebit_llama_backends_ready();                // llama_backend_init() + the module beside the binary
 bool onebit_llama_has_device(const char * needle); // roster name or description contains `needle` ("Vulkan", "HRX")
+// The roster's own name for that device ("Vulkan0"), empty when nothing matches. llama-server takes THIS name on
+// --device; the route's word for it ("vulkan") is not a device name and would be refused by the child.
+std::string onebit_llama_device_name(const char * needle);
 
 }  // namespace onebit
 

@@ -238,7 +238,7 @@ int main() {
         fs::create_directories(dir);
         const fs::path path = dir / "constant.onnx";
         {
-            std::ofstream f(path, std::ios::binary);
+            std::ofstream f(path, std::ios::binary);   // file-create-ok: a throwaway .onnx fixture in a temp dir; 0600/O_NOFOLLOW buy nothing here
             f.write(model.data(), std::streamsize(model.size()));
         }
         onebit::npu::pack_import::OnnxGraphInfo g;
@@ -282,7 +282,7 @@ int main() {
             put_field_bytes(model_int, 7, graph_int);
             const fs::path p2 = dir / "constant-int.onnx";
             {
-                std::ofstream f(p2, std::ios::binary);
+                std::ofstream f(p2, std::ios::binary);   // file-create-ok: a throwaway .onnx fixture in a temp dir; 0600/O_NOFOLLOW buy nothing here
                 f.write(model_int.data(), std::streamsize(model_int.size()));
             }
             const auto g2 = onebit::npu::pack_import::parse_onnx_graph(p2.string());
@@ -414,7 +414,7 @@ int main() {
         fs::create_directories(dir);
         const fs::path path = dir / "consumer-first.onnx";
         {
-            std::ofstream f(path, std::ios::binary);
+            std::ofstream f(path, std::ios::binary);   // file-create-ok: a throwaway .onnx fixture in a temp dir; 0600/O_NOFOLLOW buy nothing here
             f.write(model.data(), std::streamsize(model.size()));
         }
         const auto written = onebit::npu::pack_import::parse_onnx_graph(path.string(), /*fold_constants=*/false,

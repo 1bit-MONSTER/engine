@@ -1433,14 +1433,30 @@ inline json route_decision_json(const std::vector<RouteKind>& order, const Route
     for (RouteKind k : order) out["order"].push_back(route_kind_name(k));
     out["skipped"] = json::array();
     for (const auto& [k, why] : d.skipped) out["skipped"].push_back({{"kind", route_kind_name(k)}, {"why", why}});
-    json avail = json::object();
-    avail["loom"]   = facts.loom;
-    avail["hip"]    = facts.hip;
-    avail["vulkan"] = facts.vulkan;
-    avail["cpu"]    = facts.cpu;
-    out["available"] = avail;
+    out["available"] = json{{"loom", facts.loom}, {"hip", facts.hip}, {"vulkan", facts.vulkan}, {"cpu", facts.cpu}};
     return out;
 }
+
+// GET /v1/route when --route-order was NOT given (review, #4365): serve then chose a device without ranking it
+// (--device/--laya), so the endpoint must not name an order or a winner. One shape always -- kind is string|null,
+// order and skipped are arrays, available is an object or null -- so a client parses it once. `available` is
+// answered only when the caller actually computed the facts; otherwise it is null rather than four guesses.
+inline json route_unranked_json(const RouteFacts* facts) {
+    json out;
+    out["requested"] = "default";
+    out["kind"]      = nullptr;         // no route was ranked, so there is no winner to name
+    out["order"]     = json::array();   // nothing was walked
+    out["skipped"]   = json::array();
+    if (facts == nullptr) {
+        out["available"] = nullptr;
+    } else {
+        out["available"] = json{{"loom", facts->loom}, {"hip", facts->hip}, {"vulkan", facts->vulkan}, {"cpu", facts->cpu}};
+    }
+    out["note"] = "no --route-order was given: serve chose a device without ranking it (--device/--laya); the "
+                  "ranked decision exists only when --route-order is passed";
+    return out;
+}
+
 
 
 }  // namespace onebit::loom

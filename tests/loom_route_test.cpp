@@ -1365,6 +1365,21 @@ int main() {
             const json dflt = onebit::loom::route_decision_json(ord, f2, dec, "");
             check("route json: no --route-order reads as 'default', not as an empty string",
                   dflt["requested"] == "default");
+
+            // unranked (#4365 review): one shape always, no invented order, no winner named, availability answered
+            const json unranked = onebit::loom::route_unranked_json(&f2);
+            check("route json unranked: requested is default and kind is null, not 'cpu'",
+                  unranked["requested"] == "default" && unranked["kind"].is_null());
+            check("route json unranked: no order was walked and nothing was skipped",
+                  unranked["order"].is_array() && unranked["order"].empty() && unranked["skipped"].is_array() &&
+                  unranked["skipped"].empty());
+            check("route json unranked: available is the computed facts, not four guesses",
+                  unranked["available"].is_object() && unranked["available"]["hip"] == true &&
+                  unranked["available"]["loom"] == false);
+            check("route json unranked: the note names --route-order, the switch that would rank it",
+                  std::string(unranked["note"]).find("--route-order") != std::string::npos);
+            check("route json unranked: without facts, available is null rather than a guess",
+                  onebit::loom::route_unranked_json(nullptr)["available"].is_null());
         }
 
         check("route order: --route-order cpu,loom measures the CPU even where a Loom route exists",

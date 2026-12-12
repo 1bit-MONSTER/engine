@@ -3619,6 +3619,7 @@ int serve_child(const Options& given) {
     }
     std::vector<Launch> backends;
     nlohmann::json     route_json;   // GET /v1/route: the --route-order decision as data (owner 12-12, P1)
+    std::optional<loom::RouteFacts> route_facts;  // what the box can run, computed with or without the flag
     // --laya / --laya-model with --device auto (RFC #186): Laya classifies each conversation
     // (code, prose, short, long_doc; laya/route.h) and the route policy (config/route-policy.json
     // or --route-policy) maps the class to one of the devices this build can run the .gguf on.
@@ -3745,22 +3746,26 @@ int serve_child(const Options& given) {
         auto loom_launch = loom_launch_for(o, o.print_backend ? o.port : free_port());
         // --route-order (owner 12-12, P1): the one binary tries Loom, then HIP through HRX, then Vulkan, then the
         // CPU, and this flag restates the order so a route can be measured against another from the same binary.
-        // Facts come from what this box actually has: the Loom match above, the build's HRX server, no ggml-vulkan
-        // module anywhere yet, and a CPU that cannot fail. The winning route and every route skipped before it go
+        // Facts come from what this box actually has: the Loom match above, the build's HRX server, whether a
+        // ggml-vulkan module sits beside the binary (and whether the operator ranked it), and a CPU that cannot fail. The winning route and every route skipped before it go
         // on one line, so a fallback is auditable instead of inferred from the absence of a message.
         std::optional<loom::RouteKind> route_chosen;
+        // The facts are knowable without --route-order and GET /v1/route answers them in that case too (#4365
+        // review: `available` may be reported when it was computed, never as four guesses).
+        loom::RouteFacts facts;
+        facts.loom   = loom_launch.has_value();
+        facts.hip    = auto_gguf_device(o) == "hrx";
+        // P3 (owner ruling 12-15 10:00, RFC #213): the Vulkan fact is measured, not asserted. A ggml-vulkan module
+        // beside the binary means the route CAN run. It is NOT ranked for default traffic until its measured tok/s +
+        // same-top-1 row lands ("each route is earned"), so `vulkan_earned` follows the operator naming the route in
+        // --route-order, not the module's presence.
+        facts.vulkan        = ggml_vulkan_module_present();
+        facts.vulkan_earned = false;
+        route_facts  = facts;
         if (!o.route_order.empty()) {
             std::vector<loom::RouteKind> order;
             std::string route_err;
             if (!loom::parse_route_order(o.route_order, order, route_err)) throw std::runtime_error(route_err);
-            loom::RouteFacts facts;
-            facts.loom   = loom_launch.has_value();
-            facts.hip    = auto_gguf_device(o) == "hrx";
-            // P3 (owner ruling 12-15 10:00, RFC #213): the Vulkan fact is measured, not asserted. A ggml-vulkan
-            // module beside the binary means the route CAN run. It is NOT ranked for default traffic until its
-            // measured tok/s + same-top-1 row lands ("each route is earned", the brief), so `vulkan_earned` follows
-            // the operator naming the route in --route-order rather than the module's presence.
-            facts.vulkan        = ggml_vulkan_module_present();
             facts.vulkan_earned = std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
@@ -4364,9 +4369,14 @@ int serve_child(const Options& given) {
     // the winner, the order asked for, every route skipped before it and why, and what this box can run. Empty
     // when --route-order was not given: serve then uses the built-in order, which is what the field would say.
     srv.Get("/v1/route", [&](const httplib::Request&, httplib::Response& r) {
-        r.set_content(route_json.empty() ? std::string(R"({"requested":"default","note":"serve used the built-in order (loom, hip, vulkan, cpu); --route-order reports the decision here"})")
-                                         : route_json.dump(),
-                      "application/json");
+        if (route_json.empty()) {
+            // no --route-order: serve chose a device without ranking it (--device/--laya), so the field names no
+            // order and no winner -- kind null, not "cpu", because "unranked" and "ranked, cpu won" are different
+            // facts. available is still answered: it was computed above either way.
+            r.set_content(loom::route_unranked_json(route_facts ? &*route_facts : nullptr).dump(), "application/json");
+            return;
+        }
+        r.set_content(route_json.dump(), "application/json");
     });
     // what only the engine sees (app/serve_metrics.h: GTT, Tctl, CPU fallbacks, program-cache
     // flushes, backend starts and watchdog kills; Lemonade already reports requests, TTFT and

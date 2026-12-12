@@ -52,25 +52,43 @@ def title_allows(title):
 
 
 def gitlink_changes(diff_text):
-    """The paths whose file mode is a gitlink on either side of a `git diff --raw --no-abbrev` line.
+    """The paths whose file mode is a gitlink on either side of a diff, in RAW or in TEXT form.
 
-    The raw format is `:<src_mode> <dst_mode> <src_sha> <dst_sha> <status>\\t<path>`; a rename carries two paths, and
-    both are reported, because either name is one a reader will look at.
+    RAW (`git diff --raw`): `:<src_mode> <dst_mode> <src_sha> <dst_sha> <status>\\t<path>`. A rename carries two
+    paths and both are reported, because either name is one a reader will look at.
+
+    TEXT (`git diff`, the form a reviewer actually pastes, and the form the orchestrator's row names -- "a
+    'Subproject commit' change"): a gitlink shows up as `index <sha>..<sha> 160000` and as a `-/+Subproject commit`
+    pair under a `diff --git a/X b/X` header. Recognising only the raw form would answer CLEAN on a text diff that
+    carries exactly the change this check is for, which is the worst answer a check can give -- so both are read, and
+    the path comes from the `diff --git` header (git writes it whenever it writes those lines).
     """
     changed = []
+    text_path = None
     for line in diff_text.splitlines():
-        if not line.startswith(":"):
+        if line.startswith("diff --git "):
+            # `diff --git a/<path> b/<path>`: the two halves are equal unless the file was renamed, in which case a
+            # later `rename from/to` carries the truth; either half is a path a reader recognises.
+            parts = line[len("diff --git "):].split(" b/", 1)
+            text_path = parts[0].removeprefix("a/") if parts else None
             continue
-        head, _, paths = line.partition("\t")
-        fields = head[1:].split()
-        if len(fields) < 5:
+        if line.startswith(":"):
+            head, _, paths = line.partition("\t")
+            fields = head[1:].split()
+            if len(fields) < 5:
+                continue
+            src_mode, dst_mode = fields[0], fields[1]
+            if src_mode != GITLINK_MODE and dst_mode != GITLINK_MODE:
+                continue
+            for path in paths.split("\t"):
+                if path and path not in changed:
+                    changed.append(path)
             continue
-        src_mode, dst_mode = fields[0], fields[1]
-        if src_mode != GITLINK_MODE and dst_mode != GITLINK_MODE:
-            continue
-        for path in paths.split("\t"):
-            if path:
-                changed.append(path)
+        # The text forms, which only mean "gitlink" next to the header that named the path.
+        gitlink_line = (line[:1] in ("-", "+") and line[1:].startswith("Subproject commit ")) or \
+                       re.fullmatch(r"index [0-9a-f]+\.\.[0-9a-f]+ " + GITLINK_MODE, line) is not None
+        if gitlink_line and text_path and text_path not in changed:
+            changed.append(text_path)
     return changed
 
 
@@ -149,6 +167,34 @@ def mode_arms():
     # A rename carries two paths on one line; both are named.
     rename = ":%s %s %s %s R100\tthird_party/a\tthird_party/b\n" % (GITLINK_MODE, GITLINK_MODE, h, b)
     code, msg = check("origin/main", "tools: x", rename)
+    # The TEXT form is what a reviewer pastes and what the orchestrator's row names; recognising only the raw form
+    # would answer CLEAN on exactly the change this check exists for. Real `git diff` output, verbatim shape.
+    text_moved = (
+        "diff --git a/third_party/llama.cpp b/third_party/llama.cpp\n"
+        "index 1111111..2222222 160000\n"
+        "--- a/third_party/llama.cpp\n"
+        "+++ b/third_party/llama.cpp\n"
+        "@@ -1 +1 @@\n"
+        "-Subproject commit 1111111111111111111111111111111111111111\n"
+        "+Subproject commit 2222222222222222222222222222222222222222\n")
+    text_regular = (
+        "diff --git a/tools/x.py b/tools/x.py\n"
+        "index 3333333..4444444 100644\n"
+        "--- a/tools/x.py\n"
+        "+++ b/tools/x.py\n"
+        "@@ -1 +1 @@\n"
+        "-old\n"
+        "+new\n")
+    arms.append(("a TEXT diff that moves a submodule is refused under a plain title",
+                 check("origin/main", "tools: x", text_moved)[0] == EXIT_FINDING))
+    arms.append(("... and it names the path from the diff header",
+                 "third_party/llama.cpp" in check("origin/main", "tools: x", text_moved)[1]))
+    arms.append(("... and a declaring title passes it",
+                 check("origin/main", "pins: llama.cpp 2222222", text_moved)[0] == EXIT_CLEAN))
+    arms.append(("a TEXT diff of regular files only needs no title",
+                 check("origin/main", "tools: x", text_regular)[0] == EXIT_CLEAN))
+    arms.append(("the raw and text forms of one move name the same path",
+                 gitlink_changes(moved) == gitlink_changes(text_moved)))
     arms.append(("a rename names both paths", code == EXIT_FINDING and "third_party/a" in msg and "third_party/b" in msg))
     return arms
 

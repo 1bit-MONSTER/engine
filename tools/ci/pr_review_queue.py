@@ -40,9 +40,18 @@ import re
 import subprocess
 import sys
 
-DEFAULT_REPOS = ('engine', 'llama.cpp', 'gpu-kernels', 'npu-kernels', 'lemonade', 'site')
+DEFAULT_REPOS = ('engine', 'llama.cpp', 'gpu-kernels', 'npu-kernels', 'lemonade', 'site',
+                 # The owner's own repo, where loom-skills PRs land. It was in NO queue: this tool hard-coded OWNER for
+                 # every path, so a review-ready PR there could be green, self-reviewed and twice-asked-for and still
+                 # appear in no queue, no age report and no watcher (measured 12-12: loom-skills#22 sat 6 h that way).
+                 'bong-water-water-bong/loom-skills')
 OWNER = '1bit-MONSTER'
 PAGE = 100
+
+
+def slug(repo):
+    """`owner/repo` for a bare name (under OWNER) or as given. The queue is fleet-wide, not owner-wide."""
+    return repo if '/' in repo else f"{OWNER}/{repo}"
 
 
 def gh(path, paginate=False):
@@ -221,15 +230,15 @@ def queue(repos, min_age_hours=0.0, now_epoch=None):
     now_epoch = now_epoch if now_epoch is not None else datetime.datetime.now(datetime.timezone.utc).timestamp()
     out = []
     for repo in repos:
-        for pr in json.loads(gh(f'repos/{OWNER}/{repo}/pulls?state=open', paginate=True) or '[]'):
+        for pr in json.loads(gh(f'repos/{slug(repo)}/pulls?state=open', paginate=True) or '[]'):
             if pr.get('draft'):
                 continue
             head = (pr.get('head') or {}).get('sha', '')
             if not head:
                 continue
             # Both channels: a review body and an issue comment. Same list, because `reviewed_at` asks one question.
-            revs = json.loads(gh(f"repos/{OWNER}/{repo}/pulls/{pr['number']}/reviews", paginate=True) or '[]')
-            revs += json.loads(gh(f"repos/{OWNER}/{repo}/issues/{pr['number']}/comments", paginate=True) or '[]')
+            revs = json.loads(gh(f"repos/{slug(repo)}/pulls/{pr['number']}/reviews", paginate=True) or '[]')
+            revs += json.loads(gh(f"repos/{slug(repo)}/issues/{pr['number']}/comments", paginate=True) or '[]')
             if reviewed_at(revs, head[:7]):
                 continue
             created = datetime.datetime.fromisoformat(pr['created_at'].replace('Z', '+00:00')).timestamp()
@@ -316,6 +325,13 @@ def self_test():
         'a verdict with markdown decoration before it still counts')
     chk(True, reviewed_at([{'body': 'VERDICT: CHANGES at `abc1234`'}], 'abc1234'),
         'CHANGES is a verdict: the PR was reviewed, the answer was no')
+    # The repo list is fleet-wide, not owner-wide (12-12): every path was built as OWNER/<repo>, so a repo under a
+    # different owner could not be scanned at all and the owner's own loom-skills PRs were in no queue.
+    chk('1bit-MONSTER/engine', slug('engine'), 'a bare name is OWNER-scoped')
+    chk('bong-water-water-bong/loom-skills', slug('bong-water-water-bong/loom-skills'),
+        'an owner-qualified name is used as given')
+    chk(True, any('/' in r for r in DEFAULT_REPOS), "the defaults include a repo outside OWNER")
+    chk(True, 'bong-water-water-bong/loom-skills' in DEFAULT_REPOS, "and it is the owner's loom-skills repo")
     print(f"pr_review_queue --self-test: {'ok' if rc == 0 else 'FAIL'} ({arms[0]} arms)")
     return rc
 
@@ -328,13 +344,13 @@ def state(repos):
     """
     rows = []
     for repo in repos:
-        prs = json.loads(gh(f'repos/{OWNER}/{repo}/pulls?state=open&per_page={PAGE}', paginate=True) or '[]')
+        prs = json.loads(gh(f'repos/{slug(repo)}/pulls?state=open&per_page={PAGE}', paginate=True) or '[]')
         for pr in prs:
             if pr.get('draft'):
                 continue
             head = ((pr.get('head') or {}).get('sha') or '')[:7]   # verdicts name the 7-hex prefix
-            revs = json.loads(gh(f"repos/{OWNER}/{repo}/pulls/{pr['number']}/reviews", paginate=True) or '[]')
-            coms = json.loads(gh(f"repos/{OWNER}/{repo}/issues/{pr['number']}/comments", paginate=True) or '[]')
+            revs = json.loads(gh(f"repos/{slug(repo)}/pulls/{pr['number']}/reviews", paginate=True) or '[]')
+            coms = json.loads(gh(f"repos/{slug(repo)}/issues/{pr['number']}/comments", paginate=True) or '[]')
             newest = newest_verdict(revs, coms, head)
             rows.append({'repo': repo, 'number': pr['number'], 'head': head[:7],
                          'kind': newest[0] if newest else None,
@@ -421,12 +437,12 @@ def duplicates(repos):
     """
     rows = []
     for repo in repos:
-        prs = json.loads(gh(f'repos/{OWNER}/{repo}/pulls?state=open&per_page={PAGE}', paginate=True) or '[]')
+        prs = json.loads(gh(f'repos/{slug(repo)}/pulls?state=open&per_page={PAGE}', paginate=True) or '[]')
         per_pr = []
         for pr in prs:
             if pr.get('draft'):
                 continue
-            files = json.loads(gh(f"repos/{OWNER}/{repo}/pulls/{pr['number']}/files?per_page={PAGE}",
+            files = json.loads(gh(f"repos/{slug(repo)}/pulls/{pr['number']}/files?per_page={PAGE}",
                                   paginate=True) or '[]')
             paths = {f.get('filename') for f in files if f.get('filename')}
             added = {f.get('filename') for f in files if f.get('status') == 'added' and f.get('filename')}

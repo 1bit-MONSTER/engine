@@ -1,0 +1,3 @@
+{
+  "_doc": "Our own same-top-1 runs, the only behaviour evidence the gate accepts (owner ruling 2026-12-11 22:00 AST). Keyed by bare HF repo name: {top1: number, run: a log a reader can open, at: date}. A card that types a number is informational; a repo absent here has no evidence."
+}

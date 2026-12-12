@@ -19,6 +19,12 @@ The gate is six boxes, each one an artefact rather than a promise:
 
   1. licence      the base model's licence tag says what is required; the repo must declare the same licence and
                   carry the licence file Apache-2.0 4(a) (or the Qwen Community License notice) obliges it to ship.
+                  The file's TEXT is judged, not just its name (owner ruling, 2026-12-11): each family in LICENCES
+                  carries `marks`, the phrases that identify its text, so a repo declaring `mit` over an Apache
+                  text is a positive mismatch (fail) rather than a pass a file name bought. Text whose marks no
+                  family carries is cannot-tell -- never a pass, never a fail -- and a custom licence is made
+                  judgeable by registering its family (`license: other` + `license_name: <key>`, required file
+                  name, marks); unregistered, it stays red.
   2. base_model   metadata chain present and terminating at a source repo outside our org -- a quant of an
                   unknown parent is not a release.
   3. gguf         GGUF bytes in the repo, or a Loom card that pins a GGUF by repo + revision + sha256; and a
@@ -27,9 +33,16 @@ The gate is six boxes, each one an artefact rather than a promise:
                      * a MIRROR is held to bytes -- every .gguf must match upstream at the pinned revision by
                        sha256, because a mirror that does not match is not a mirror;
                      * OUR OWN CONVERSION is held to the card's recipe: quantizer command + source sha256 in the
-                       README, or a `model.json.lock` pin naming repo + revision + sha256. The measured bar
-                       (same-top-1 vs full precision, >= 95 %, the owner's quality bar) is box 5's, NOT this
-                       box's: a conversion whose card carries no measured row is red on `measured`, and that is
+                       README, or a `model.json.lock` pin naming repo + revision + sha256. Where the recipe cannot
+                       name the bytes, behaviour evidence stands in -- and it must be OURS, not the card's: a logged
+                       run of our own same-top-1 >= 95 % against full precision, recorded in
+                       `registry/quality-runs.json` as {repo: {top1, run, at}} with `run` naming a log a reader can
+                       open (owner ruling, 2026-12-11 22:00 AST: "a self-reported same-top-1 does not stand in for
+                       provenance; behaviour evidence counts only when WE measured it"). A number typed on the
+                       card is informational and is reported as such, never as evidence. An unmeasured row, or a
+                       run under the bar (ZAYA1 Q8_0 at 91.6 % is the worked case), is held back and never
+                       published. The card's number itself is box 5's, NOT this box's: a conversion whose card carries
+                       no measured row is red on `measured`, and that is
                        deliberately not turned into a demand to re-quantise -- re-deriving our own bytes means a
                        GPU re-quantisation and a new set of published digests, a publishing decision, not a
                        checker one. Do not "fix" this back into a single byte rule: the tiers exist because we
@@ -52,6 +65,8 @@ The gate is six boxes, each one an artefact rather than a promise:
                   carries our own quantisation recipe, the declaration still stands but is warned as a
                   contradiction (a recipe says we made the bytes, a mirror says we did not).
   5. measured     quality (KLD / same-top-1 against a reference named by path or sha, instrument and ISA stated;
+                  the same-top-1 must be a NUMBER >= 95 %, the owner's bar: a stated number below it fails with
+                  `held`, because a conversion under the bar is held back rather than published;
                   a sha only counts on a line that names the reference, so a build id is not a reference)
                   and speed (decode and prefill in tok/s) rows in the README -- NUMERIC rows, not rows that say
                   `unmeasured`; loom-skills#1724: `loom-card/3` has no `quality` block, so the README table is
@@ -96,22 +111,64 @@ DEPTH_LIMIT = 6
 # Community License 1.0 says ship the agreement and keep the notice. `family` is what a derived quant must
 # declare; `files` is what must exist in the repo for that family.
 LICENCES = {
-    "apache-2.0": {"family": "apache-2.0", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE-APACHE", "COPYING")},
-    "mit": {"family": "mit", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")},
-    "bsd-3-clause": {"family": "bsd-3-clause", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")},
-    "bsd-2-clause": {"family": "bsd-2-clause", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")},
-    "cc-by-4.0": {"family": "cc-by-4.0", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
-    "gemma": {"family": "gemma", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "USE_POLICY.md")},
-    "llama3.1": {"family": "llama3.1", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
-    "llama3.2": {"family": "llama3.2", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
-    "llama3.3": {"family": "llama3.3", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
-    "llama4": {"family": "llama4", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
-    "qwen-community-1.0": {"family": "qwen-community-1.0", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
-    "qwen-research": {"family": "qwen-research", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
-    "deepseek": {"family": "deepseek", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
+    # `marks` are the phrases that identify a licence's TEXT (all must appear, case-folded). They are what
+    # turns "a file named LICENSE exists" into "the file is the licence the card declares": a declared
+    # `mit` next to an Apache text is a positive mismatch and fails, while text this gate cannot name is
+    # cannot-tell -- never a pass, never a fail (owner ruling, 2026-12-11, engine#3723).
+    "apache-2.0": {"family": "apache-2.0", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE-APACHE", "COPYING"),
+                   "marks": ("apache license", "version 2.0")},
+    "mit": {"family": "mit", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"),
+            "marks": ("permission is hereby granted, free of charge",)},
+    "bsd-3-clause": {"family": "bsd-3-clause", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"),
+                     "marks": ("redistribution and use in source and binary forms", "neither the name")},
+    "bsd-2-clause": {"family": "bsd-2-clause", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"),
+                     "marks": ("redistribution and use in source and binary forms",)},
+    "cc-by-4.0": {"family": "cc-by-4.0", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                  "marks": ("creative commons attribution 4.0",)},
+    "gemma": {"family": "gemma", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt", "USE_POLICY.md"),
+              "marks": ("gemma terms of use",)},
+    "llama3.1": {"family": "llama3.1", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                 "marks": ("llama 3.1 community license",)},
+    "llama3.2": {"family": "llama3.2", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                 "marks": ("llama 3.2 community license",)},
+    "llama3.3": {"family": "llama3.3", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                 "marks": ("llama 3.3 community license",)},
+    "llama4": {"family": "llama4", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+               "marks": ("llama 4 community license",)},
+    "qwen-community-1.0": {"family": "qwen-community-1.0", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                           "marks": ("qwen community license",)},
+    "qwen-research": {"family": "qwen-research", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                      "marks": ("qwen research",)},
+    # The marks are a PHRASE of the text, not the company name: `("deepseek", "license")` matched DeepSeek-R1's own
+    # MIT LICENSE (1064 B, "MIT License / Copyright (c) 2023 DeepSeek / Permission is hereby granted ...") and failed a
+    # repo that correctly declares `mit` (review 2026-12-12). `DEEPSEEK LICENSE AGREEMENT` is the text's own heading.
+    "deepseek": {"family": "deepseek", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                 "marks": ("deepseek license agreement",)},
+    # -- registered custom families: a card declaring `license: other` + `license_name: <key>` lands on one of
+    # -- these, and passes box 1 only when its licence file is present AND its text is that licence. Until a
+    # -- family is registered here it stays red, so a new one is a one-line registration, not a special case.
+    "lfm1.0": {"family": "lfm1.0", "label": "LFM Open License v1.0",
+               "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+               "marks": ("lfm open license",)},
+    "nvidia-nemotron-open-model-license": {"family": "nvidia-open-model-license",
+                                           "label": "NVIDIA Open Model License (Nemotron naming)",
+                                           "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                                           "marks": ("nvidia open model license",)},
+    "nvidia-open-model-license": {"family": "nvidia-open-model-license",
+                                  "label": "NVIDIA Open Model License",
+                                  "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                                  "marks": ("nvidia open model license",)},
+    "apple-amlr": {"family": "apple-amlr", "label": "Apple Machine Learning Research licence",
+                   "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                   "marks": ("apple machine learning research",)},
     "other": {"family": None, "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
 }
 LICENCE_FILE_RE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|USE_POLICY)([-_.0-9A-Za-z]*)?(\.(md|txt|rst))?$", re.I)
+# A licence for a COMPONENT is not the model's licence: our Loom repos ship `LICENSE-programs.md` (MIT, for the
+# .loom programs) beside Apache-2.0 weights, and reading that as the model licence turned a true "no model
+# licence here" into a false "the file is the mit text, not apache-2.0" (measured 2026-12-11 over 109 repos).
+COMPONENT_LICENCE_RE = re.compile(r"^(LICEN[CS]E|COPYING)[-_.](programs?|code|software|tools?|scripts?|examples?|docs?)",
+                                  re.I)
 QUANT_TAGS = ("q4_k_m", "q4_k_xl", "q4_k_s", "q5_k_m", "q5_k", "q6_k", "q8_0", "q4_0", "iq4_xs", "iq3", "f16", "bf16",
               "mxfp4", "nvfp4", "mxfp8", "awq", "gptq")
 
@@ -132,8 +189,52 @@ def required_files(family):
     return (LICENCES.get(family) or {}).get("files") or ()
 
 
+def fingerprints():
+    """[(family, marks)] most specific first: bsd-3-clause carries bsd-2-clause's phrase as well."""
+    return sorted(((k, v["marks"]) for k, v in LICENCES.items() if v.get("marks")),
+                  key=lambda kv: -len(kv[1]))
+
+
+def fingerprint(text):
+    """the licence family TEXT is, or None when this gate cannot name it.
+
+    Markers, not a diff: a licence file is reformatted and re-wrapped by every vendor, but the phrases that
+    make it that licence survive. None is the honest answer for a text we have no marks for, and it is what
+    makes a custom licence cannot-tell instead of a false fail. The most specific family wins, so a 3-clause
+    BSD text is not read as 2-clause."""
+    low = (text or "").lower()
+    if len(low) < 200:
+        return None
+    hits = []
+    for fam, marks in fingerprints():
+        if all(m in low for m in marks):
+            # more marks = more specific; on a tie the family whose own phrase starts earliest wins, because a
+            # derivative licence carries the original's grant sentence further down: Qwen Community License 1.0
+            # repeats MIT's "permission is hereby granted" and was being read as MIT, failing a correct card.
+            hits.append((-len(marks), min(low.index(m) for m in marks), fam))
+    return min(hits)[2] if hits else None
+
+
+def licence_texts(hf, repo, files, card_dir):
+    """[(name, text)] for the licence files of REPO, read from the draft directory when they are drafts."""
+    out = []
+    for f in files:
+        name = f[8:] if f.startswith("(draft) ") else f
+        try:
+            if f.startswith("(draft) ") and card_dir and os.path.exists(os.path.join(card_dir, name)):
+                with open(os.path.join(card_dir, name), encoding="utf-8", errors="replace") as fh:
+                    out.append((f, fh.read()))
+            elif not f.startswith("(draft) "):
+                out.append((f, hf.text(repo, name)))
+        except Exception:  # a licence file that will not load is cannot-tell, not a fail
+            continue
+    return out
+
+
 def licence_files(siblings):
-    return [s for s in siblings if LICENCE_FILE_RE.match(os.path.basename(s))]
+    """the repo's MODEL licence files -- a component's licence (`LICENSE-programs.md`) is not one of them."""
+    return [s for s in siblings if LICENCE_FILE_RE.match(os.path.basename(s))
+            and not COMPONENT_LICENCE_RE.match(os.path.basename(s))]
 
 
 def is_gguf(path):
@@ -249,6 +350,73 @@ def reference_named(text):
                 if REFERENCE_NOT_A_REF.search(sentence[:m.start()]):
                     continue
                 return m.group(0)
+    return None
+
+
+TOPP1_BAR = 95.0  # the owner's quality bar (2026-12-11): same-top-1 vs full precision, or held back
+# Our own measured runs, keyed by bare repo name: {repo: {top1, run, at}}. A card's typed number is not evidence
+# (owner ruling 2026-12-11 22:00 AST); only a run we logged is. Absent or unreadable file = no runs = no evidence,
+# which fails closed rather than silently promoting every card that types a number.
+QUALITY_RUNS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
+                                 "registry", "quality-runs.json")
+_quality_runs: dict[str, dict] | None = None
+
+
+def quality_runs() -> dict[str, dict]:
+    global _quality_runs
+    if _quality_runs is None:
+        try:
+            with open(QUALITY_RUNS_PATH, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = {}
+        _quality_runs = {k: v for k, v in data.items()
+                         if isinstance(v, dict) and not k.startswith("_")}
+    return _quality_runs
+
+
+def set_quality_runs(runs: dict[str, dict] | None) -> None:
+    """Replace the loaded runs (the self-test's fixtures); None re-reads the file on next use."""
+    global _quality_runs
+    _quality_runs = runs
+
+
+def our_run(repo: str) -> dict | None:
+    """The recorded run for this repo, matched on the bare name or the full `org/name`."""
+    runs = quality_runs()
+    return runs.get(repo.split("/")[-1]) or runs.get(repo)
+# `93.627 ± 0.382 %` is a mean and its uncertainty: the MEAN is the number followed by `±`, so a cell is read
+# left to right for the first number followed by `±` or `%` -- reading `0.382 %` instead cost a 93.6 % card a
+# 0.4 % verdict (measured 2026-12-11).
+TOPP1_PCT = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:±|%)")
+TOPP1_FRACTION = re.compile(r"(?<![\d.])(0\.\d+)(?![\d.])")
+
+
+def same_top1_pct(text):
+    """the percentage a card's own same-top-1 row states, or None when it states no number.
+
+    A number is what makes it behaviour evidence: `97.8 %` passes the bar, `91.6 %` is held back, and a row
+    that says `same top-1 | unmeasured` has not measured anything (box 5 catches that as a missing row).
+    Only a number next to a `%` counts -- a row like `KLD 0.00672, same top-1 92.641 %` must read 92.641, and
+    a KLD is not a top-1 just because it sits in the same cell. A bare fraction (0.978) is read as a
+    percentage only when the row has no `%` at all."""
+    for line in (text or "").splitlines():
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) < 3 or not re.search(r"top[- ]?1|same top", cells[1], re.I):
+            continue
+        body = cells[2:]
+        for cell in body:
+            if UNMEASURED_CELL.search(cell):
+                continue
+            m = TOPP1_PCT.search(cell)
+            if m:
+                return float(m.group(1))
+        for cell in body:
+            if UNMEASURED_CELL.search(cell) or "%" in cell:
+                continue
+            m = TOPP1_FRACTION.search(cell)
+            if m:
+                return float(m.group(1)) * 100.0
     return None
 
 
@@ -740,7 +908,9 @@ def draft_card(card_dir, repo):
 
 
 # short enough to survive a long path on line 1: the path is unbounded, the indented lines are not
-_DRAFT_HINT = "      pass the drafts root (<root>/<name>/README.md), not one draft's directory"
+_DRAFT_HINT = ("      pass the drafts root (<root>/<name>/README.md), not one draft's directory\n"
+               "      a draft is the directory holding its README.md; a bare LICENSE is not a draft\n"
+               "      (the files beside that README -- LICENSE, ... -- are judged with it)")
 
 
 # a card opens with the front matter HF reads its cardData from; a drafts root's own index README does not
@@ -889,19 +1059,40 @@ def check(hf, repo, org, card_dir=None):
         files = ["(draft) " + n for n in drafted]
     box: dict[str, object] = {"required": (required or {}).get("licence"), "family": (required or {}).get("family"),
            "declared": declared, "files": files}
+    want = (required or {}).get("family")
     if not required:
         box.update(verdict="cannot-tell", why="no base licence reached through the chain")
-    elif required.get("family") == "other" and not required.get("licence", "").startswith("other:"):
+    elif want == "other" and not required.get("licence", "").startswith("other:"):
         box.update(verdict="cannot-tell", why="base declares a bare `other` licence with no license_name")
-    elif declared_fam != required.get("family"):
-        box.update(verdict="fail", why="declares %r; the base requires %r" % (declared, required.get("licence")))
+    elif declared_fam != want:
+        # name BOTH families: `declares 'other:lfm1.0'; the base requires 'other:lfm1.0'` was unreadable when a
+        # card wrote the combined `license: other:lfm1.0` instead of `other` + `license_name`, because the two
+        # strings matched while the families did not (measured 2026-12-11)
+        box.update(verdict="fail", why="declares %r (family %r); the base requires %r (family %r)"
+                                   % (declared, declared_fam, required.get("licence"), want))
     elif not files:
         box.update(verdict="fail", why="%s requires a licence file (%s); none is present" %
-                                     (required.get("licence"), ", ".join(required_files(required.get("family"))) or "LICENSE"))
-    elif required.get("family") == "qwen-community-1.0" and not re.search(r"qwen community|qwen-community", readme, re.I):
-        box.update(verdict="fail", why="Qwen Community License 1.0 requires the notice on the card; the README never names it")
+                                     (required.get("licence"), ", ".join(required_files(want)) or "LICENSE"))
     else:
-        box.update(verdict="pass")
+        # the file's TEXT, not just its name: a repo declaring `mit` over an Apache text is the failure this
+        # box exists for. A positive mismatch fails; text the gate cannot name is cannot-tell, never a pass.
+        texts = licence_texts(hf, r["repo"], files, r["card"])
+        named = [(n, fam) for n, fam in ((n, fingerprint(t)) for n, t in texts) if fam]
+        named_fams = {fam for _, fam in named}
+        if named:
+            box["licence_text"] = sorted(named_fams)[0]
+        if want in LICENCES and LICENCES[want].get("marks") and texts and not named:
+            box.update(verdict="cannot-tell",
+                       why="the licence file's text is not one this gate names (%s); register its marks in "
+                           "LICENCES to judge it" % ", ".join(n for n, _ in texts))
+        elif named_fams and want not in named_fams:
+            box.update(verdict="fail",
+                       why="the licence file is the %s text, not %s: a different known licence is a mismatch, "
+                           "not an unnamed one" % (sorted(named_fams)[0], required.get("licence")))
+        elif want == "qwen-community-1.0" and not re.search(r"qwen community|qwen-community", readme, re.I):
+            box.update(verdict="fail", why="Qwen Community License 1.0 requires the notice on the card; the README never names it")
+        else:
+            box.update(verdict="pass")
     r["boxes"]["licence"] = box
 
     # -- 2 base_model chain ----------------------------------------------------------------------------
@@ -942,7 +1133,25 @@ def check(hf, repo, org, card_dir=None):
             r["notes"].append("model.json.lock present but unreadable")
     recipe = bool(re.search(r"llama-quantize|quantize(?:_gguf)?\.py|convert_hf_to_gguf|tensor-type", readme, re.I))
     source_sha = bool(re.search(r"source sha256|sha256[^\n]{0,40}source", readme, re.I))
-    box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "recipe": recipe, "source_sha256": source_sha}
+
+    card_top1 = same_top1_pct(readme)      # what the card says: informational, never evidence
+    run = our_run(r["repo"])               # what WE measured: the only thing that counts as evidence
+
+    def why_no_evidence() -> str:
+        """What the fail says about behaviour evidence: a run under the bar, a card's number, or neither."""
+        if run is None:
+            if card_top1 is not None:
+                return ("the card's same-top-1 %.2f %% is informational: no run of ours records one"
+                        % card_top1)
+            return "no run of ours records a same-top-1 at or above the %.0f %% bar" % TOPP1_BAR
+        return ("our run %s measured same-top-1 %.2f %%, under the %.0f %% bar"
+                % (run.get("run"), float(run["top1"]), TOPP1_BAR))
+
+    def behaviour_evidence():
+        """Tier 2 provenance: a run of our own at or above the bar witnesses the bytes. A card's number does not."""
+        return run is not None and float(run.get("top1", -1)) >= TOPP1_BAR
+    box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "recipe": recipe, "source_sha256": source_sha,
+                              "card_top1": card_top1, "our_run": run.get("run") if run else None}
     mirror = r.get("mirror") or {}
     if ggufs and mirror.get("ok"):
         # A declared mirror's obligation is that the bytes are upstream's, unchanged (owner decision 2026-12-11).
@@ -974,9 +1183,16 @@ def check(hf, repo, org, card_dir=None):
                                            (len(rows), mirror["upstream"], mirror["revision"][:10]))
     elif ggufs and recipe and source_sha:
         box.update(verdict="pass", why="GGUF bytes + quantizer command + source sha256")
+    elif ggufs and behaviour_evidence():
+        # Tier 2: where the recipe cannot name the bytes, OUR OWN logged run carries it. The card's typed number is
+        # informational (owner ruling 2026-12-11 22:00 AST) and is kept below for display only.
+        box.update(verdict="pass", behaviour_evidence=True,
+                   why="%s; behaviour evidence: our run %s measured same-top-1 %.2f %% against full precision" %
+                       ("the recipe does not name the bytes it quantised" if recipe
+                        else "no recipe is recorded for these bytes", run.get("run"), float(run["top1"])))
     elif ggufs and recipe:
         box.update(verdict="fail", why="GGUF bytes + quantizer command, but no source sha256: the recipe does not say "
-                                       "which bytes it quantised")
+                                       "which bytes it quantised; " + why_no_evidence())
     elif pinned:
         # A Loom package does not quantise; it must name the exact bytes it reads. model.json.lock records
         # repo + revision + sha256, which is the same chain a recipe gives, one hop out.
@@ -985,7 +1201,8 @@ def check(hf, repo, org, card_dir=None):
         else:
             box.update(verdict="fail", why="model.json.lock pins a GGUF without repo + revision + sha256")
     elif ggufs:
-        box.update(verdict="fail", why="GGUF bytes but no recorded recipe (no quantizer command, no source sha256)")
+        box.update(verdict="fail", why="GGUF bytes but no recorded recipe (no quantizer command, no source sha256) "
+                                       "and no behaviour evidence: " + why_no_evidence())
     elif q4nx:
         # A release that ships no GGUF is not a failed GGUF release (owner decision 2026-12-11): the gguf box does
         # not apply, and the format box is what checks the bytes it does ship.
@@ -1091,8 +1308,14 @@ def check(hf, repo, org, card_dir=None):
                  and ev["speed_instrument"] and ev["device"])
     prefill_ok = rows["prefill"] > 0 or bool(rows["admitted"].get("prefill"))
     missing = [k for k, ok in (("quality", quality_ok), ("decode", decode_ok), ("prefill", prefill_ok)) if not ok]
+    top1 = same_top1_pct(readme)
+    box["same_top1_pct"] = top1
     if not readme:
         box.update(verdict="cannot-tell", why="README did not load")
+    elif top1 is not None and top1 < TOPP1_BAR:
+        box.update(verdict="fail", held=True,
+                   why="the card's same-top-1 is %.1f %%, under the %.0f %% bar (owner ruling 2026-12-11): a "
+                       "conversion under the bar is held back, not published" % (top1, TOPP1_BAR))
     elif not missing:
         box.update(verdict="pass")
     else:
@@ -1298,7 +1521,7 @@ Base: Qwen/Qwen3.8-27B (Apache-2.0).
 | metric | value |
 |---|---|
 | Mean KLD | 0.020 |
-| Same top-1 | 93.6 % |
+| Same top-1 | 97.4 % |
 llama-perplexity --kl-divergence against ref-base-bf16.kld (sha256 22ab9aac), gfx1151, CPU only.
 ## Speed
 | test | result |
@@ -1391,6 +1614,12 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
            "the docstring names the %s box" % name)
     ok("HELD BACK" not in header,
        "the docstring does not promise a verdict the code has no branch for")
+    # ...but the held-back RULE is now a branch (owner ruling 2026-12-11: under the 95 % bar is not published), so
+    # the prose and the branch are asserted against each other the same way
+    with open(__file__, encoding="utf-8") as fh:
+        source = fh.read()
+    ok("held back" in header and "held=True" in source,
+       "the docstring's held-back rule has a branch in box 5 that sets held")
     ok(set(last["boxes"]) == set(BOX_NAMES), "an unreachable row carries exactly BOX_NAMES: %s" % sorted(set(last["boxes"]) ^ set(BOX_NAMES)))
     ok(exit_code(sweep[:1]) == 0, "and a sweep of readable repos alone still exits 0")
     buf = io.StringIO()
@@ -1428,6 +1657,55 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
 
     noc = check(hf, "1bit-MONSTER/Qwen3.8-27B-NORECIPE", "1bit-MONSTER")
     ok(noc["boxes"]["gguf"]["verdict"] == "fail", "bytes with no recipe fail gguf")
+
+    # -- box 3 tier 2: behaviour evidence where the recipe cannot name its bytes (owner decision 2026-12-11) -------
+    nosrc = "\n".join(l for l in GGUF_README.replace("source sha256 abc", "an imatrix and a 1024-token "
+                                                                    "calibration set").splitlines()
+                      if "same top-1" not in l.lower())
+    ok("source sha256" not in nosrc.lower(), "the fixture recipe really drops the source sha256")
+    tier = "\n\n| metric | value |\n|---|---|\n| same top-1 | %s |\n"
+    base["1bit-MONSTER/TOP1HIGH"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                          readme=nosrc + tier % "97.99 %")
+    base["1bit-MONSTER/TOP1LOW"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                         readme=nosrc + tier % "90.50 %")
+    base["1bit-MONSTER/TOP1NONE"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                          readme=nosrc)
+    # no run of ours, but the card types the winning number: the case the ruling is about
+    base["1bit-MONSTER/TOPT1CARDONLY"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                               ["README.md", "LICENSE", "M-Q4_K_M.gguf"], readme=nosrc + tier % "97.99 %")
+    # Behaviour evidence is OUR run, not the card's number (owner ruling 2026-12-11 22:00 AST): a typed 97.99 %
+    # stands for nothing until we have measured it, so the fixture records runs for two repos and none for the others.
+    set_quality_runs({"TOP1HIGH": {"top1": 97.99, "run": "runs/2026-12-12-top1high.log", "at": "2026-12-12"},
+                      "TOP1LOW": {"top1": 90.50, "run": "runs/2026-12-12-top1low.log", "at": "2026-12-12"}})
+    hi = check(hf, "1bit-MONSTER/TOP1HIGH", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(hi["verdict"] == "pass" and hi.get("behaviour_evidence") is True,
+       "a recipe with no source sha256 passes on OUR logged same-top-1 at the bar: %s" % hi)
+    ok("our run runs/2026-12-12-top1high.log" in hi["why"] and "97.99" in hi["why"],
+       "...and the pass names the run and the number it measured: %s" % hi["why"])
+    lo = check(hf, "1bit-MONSTER/TOP1LOW", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(lo["verdict"] == "fail", "...a run under the bar does not: %s" % lo)
+    ok("90.50" in lo["why"] and "95 %" in lo["why"], "...and the fail names the number and the bar: %s" % lo["why"])
+    none = check(hf, "1bit-MONSTER/TOP1NONE", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(none["verdict"] == "fail", "a card that states no number is held back: %s" % none)
+    ok("no run of ours records a same-top-1" in none["why"],
+       "...and says it is a missing run, not a bad card: %s"
+       % none["why"])
+    # the card's own number must never stand in for provenance, however high it is
+    cardonly = check(hf, "1bit-MONSTER/TOPT1CARDONLY", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(cardonly["verdict"] == "fail", "a typed 97.99 %% on the card, with no run of ours, does not pass: %s" % cardonly)
+    ok("informational" in cardonly["why"] and "97.99" in cardonly["why"],
+       "...and the box says the card's number is informational: %s" % cardonly["why"])
+    ok(cardonly.get("card_top1") == 97.99 and cardonly.get("our_run") is None,
+       "...while still carrying the card's number for display: %s" % cardonly)
+    # the tier must not rescue a repo whose bytes are unexplained without a recipe either
+    base["1bit-MONSTER/NORECIPE-TOP1"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                               ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                               readme="# M\nA model, no recipe.\n" + tier % "97.99 %")
+    nrt = check(hf, "1bit-MONSTER/NORECIPE-TOP1", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(nrt["verdict"] == "fail", "tier 2 does not witness bytes with no recipe and only a typed number: %s" % nrt)
+    ok("no recorded recipe" in nrt["why"] and "informational" in nrt["why"],
+       "...and the fail names both what is missing and that the card's number is informational: %s" % nrt["why"])
+    set_quality_runs(None)
 
     # -- the `no-loom-yet` hatch: documented since the gate landed, implemented 2026-12-01 (engine#3724) --------
     nolo = GGUF_README + ("\ngate:\n  loom: no-loom-yet: qwen4exp (the checkpoint registers a block type the Loom\n"
@@ -1723,7 +2001,7 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     # -- rows that say the opposite are not evidence (engine#3723, defect 4) ---------------------------------
     no_ladder = GGUF_README.split("## Ladder")[0] + "## How\nllama-quantize, source sha256 abc.\n"
     adm = no_ladder.replace("| Mean KLD | 0.020 |", "| Mean KLD | unmeasured |") \
-                   .replace("| Same top-1 | 93.6 % |", "| Same top-1 | reference-unrecorded |") \
+                   .replace("| Same top-1 | 97.4 % |", "| Same top-1 | reference-unrecorded |") \
                    .replace("| prefill pp512 | 560 tok/s |", "| prefill pp512 | unmeasured |")
     base["1bit-MONSTER/Qwen3.8-27B-ADMITS"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
                                                     ["README.md", "LICENSE", "M-Q4_K_M.gguf"], adm)
@@ -1734,6 +2012,68 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "the admitting rows are not counted as numeric rows")
     ok(len(ad["boxes"]["measured"]["numeric_rows"]["admissions"]) == 3,
        "the admissions are listed, so the refusal is legible")
+    # the owner's bar (2026-12-11): behaviour evidence is a NUMBER >= 95 %, so a sub-bar card is held back
+    ok(same_top1_pct("| Same top-1 | 97.4 % |") == 97.4, "same_top1_pct reads a percentage row")
+    ok(same_top1_pct("| Same top-1 | 0.978 |") == 97.8, "same_top1_pct reads a fraction as a percentage")
+    ok(same_top1_pct("| Same top-1 token | **93.627 ± 0.382 %** |") == 93.627,
+       "same_top1_pct reads the mean of a `±` pair, not the uncertainty")
+    ok(same_top1_pct("| same top-1 | **96.740 ± 0.278 %** (KLD 0.007205) |") == 96.74,
+       "same_top1_pct ignores a KLD sitting beside the top-1 in the same cell")
+    ok(same_top1_pct("| Same top-1 | unmeasured |") is None, "same_top1_pct reads no number from an admission")
+    ok(same_top1_pct("| Mean KLD | 0.041 |") is None, "same_top1_pct ignores a row that is not the top-1 row")
+    # end to end: the fixture card's own row moved under the bar is a fail with `held`
+    hf.models["1bit-MONSTER/Qwen3.8-27B-BELOWBAR"] = model(
+        "apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+        readme=GGUF_README.replace("| Same top-1 | 97.4 % |", "| Same top-1 | 91.6 % |"))
+    sub = check(hf, "1bit-MONSTER/Qwen3.8-27B-BELOWBAR", "1bit-MONSTER")
+    ok(sub["boxes"]["measured"]["verdict"] == "fail" and sub["boxes"]["measured"].get("held"),
+       "a card under the 95 % same-top-1 bar is held back: " + str(sub["boxes"]["measured"]))
+    ok("91.6" in sub["boxes"]["measured"]["why"], "the held reason names the measured number")
+
+    # the licence TEXT decides box 1 (owner ruling 2026-12-11): a positive mismatch fails, unnamed text is
+    # cannot-tell, and a custom family registered in LICENCES can pass
+    PAD = "  " + "the remainder of this licence, in prose, at uninteresting length. " * 6
+    apache_txt = "Apache License\nVersion 2.0, January 2004\n" + PAD
+    mit_txt = "Permission is hereby granted, free of charge, to any person obtaining a copy\n" + PAD
+    bsd3_txt = "Redistribution and use in source and binary forms, with or without modification\n" + PAD + \
+               "\nNeither the name of the copyright holder nor the names of its contributors\n"
+    lfm_txt = "LFM Open License v1.0\n" + PAD
+    ok(fingerprint(apache_txt) == "apache-2.0", "an Apache text fingerprints as apache-2.0")
+    ok(fingerprint(mit_txt) == "mit", "an MIT text fingerprints as mit")
+    ok(fingerprint(bsd3_txt) == "bsd-3-clause", "a 3-clause BSD text is not read as 2-clause")
+    ok(fingerprint("proprietary terms we have no marks for\n" + PAD) is None, "an unregistered text fingerprints as None")
+    hf.models["LFM/LFM2-1.2B"] = {"id": "LFM/LFM2-1.2B", "cardData": card("other", "lfm1.0"),
+                                  "siblings": [{"rfilename": "README.md"}]}
+    hf.models["1bit-MONSTER/Qwen3.8-27B-MIXLIC"] = model(
+        "apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+        files={"LICENSE": mit_txt})
+    mix = check(hf, "1bit-MONSTER/Qwen3.8-27B-MIXLIC", "1bit-MONSTER")
+    ok(mix["boxes"]["licence"]["verdict"] == "fail",
+       "an Apache requirement met by a different known licence fails: " + str(mix["boxes"]["licence"]))
+    hf.models["1bit-MONSTER/Qwen3.8-27B-PROGRAMS"] = model(
+        "apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE-programs.md", "M-Q4_K_M.gguf"],
+        files={"LICENSE-programs.md": mit_txt})
+    prog = check(hf, "1bit-MONSTER/Qwen3.8-27B-PROGRAMS", "1bit-MONSTER")
+    ok(prog["boxes"]["licence"]["verdict"] == "fail" and "none is present" in prog["boxes"]["licence"]["why"],
+       "a component licence is not read as the model licence: " + str(prog["boxes"]["licence"]))
+    hf.models["1bit-MONSTER/Qwen3.8-27B-LFMLIC"] = model(
+        "other", ["LFM/LFM2-1.2B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+        name="lfm1.0", files={"LICENSE": lfm_txt})
+    lfml = check(hf, "1bit-MONSTER/Qwen3.8-27B-LFMLIC", "1bit-MONSTER")
+    ok(lfml["boxes"]["licence"]["verdict"] == "pass",
+       "a registered custom family with its own text passes: " + str(lfml["boxes"]["licence"]))
+    hf.models["1bit-MONSTER/Qwen3.8-27B-LFMLIC2"] = model(
+        "other", ["LFM/LFM2-1.2B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+        name="lfm1.0", files={"LICENSE": apache_txt})
+    lfml2 = check(hf, "1bit-MONSTER/Qwen3.8-27B-LFMLIC2", "1bit-MONSTER")
+    ok(lfml2["boxes"]["licence"]["verdict"] == "fail",
+       "an LFM card shipping Apache text fails: " + str(lfml2["boxes"]["licence"]))
+    hf.models["1bit-MONSTER/Qwen3.8-27B-UNKLIC"] = model(
+        "other", ["LFM/LFM2-1.2B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+        name="lfm1.0", files={"LICENSE": "proprietary terms we have no marks for\n" + PAD})
+    unk = check(hf, "1bit-MONSTER/Qwen3.8-27B-UNKLIC", "1bit-MONSTER")
+    ok(unk["boxes"]["licence"]["verdict"] == "cannot-tell",
+       "text with no registered marks is cannot-tell, not a fail: " + str(unk["boxes"]["licence"]))
     ok(reference_named("| Same top-1 | reference-unrecorded |") is None,
        "the word `reference` alone is not a named reference")
     ok(reference_named("against ref-mini-f32factors-512x16.kld") == "ref-mini-f32factors-512x16.kld",
@@ -1912,9 +2252,12 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                                          check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=flat)])
                == "", "--card-dir: no warning while at least one repo matched a draft")
             leaf = os.path.join(flat, "Qwen3.8-27B-NOLIC")
-            ok("matched no draft" in unmatched_card_dir(
-                leaf, [check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=leaf)]),
+            unmatched = unmatched_card_dir(
+                leaf, [check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=leaf)])
+            ok("matched no draft" in unmatched,
                "--card-dir: a directory holding no draft for any repo is reported, not silently judged from HF")
+            ok("holding its README.md" in unmatched,
+               "--card-dir: the refusal says a draft is the directory holding its README.md")
             ok(unmatched_card_dir(flat, []) == "", "--card-dir: no repos, no warning")
             onecard = os.path.join(flat, "onecard")
             os.makedirs(onecard)
@@ -2048,7 +2391,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("repos", nargs="*", help="HF repo ids, e.g. 1bit-MONSTER/Qwen3.8-27B-UD-Q4_K_XL-MTP")
     ap.add_argument("--check", action="store_true", help="run the gate (the default when repos are given)")
-    ap.add_argument("--org", default="1bit-MONSTER", help="our org; a card is looked for here (default 1bit-MONSTER)")
+    ap.add_argument("--org", default="1bit-MONSTER",
+                    help="our org; a card is looked for here (default 1bit-MONSTER). It does NOT enumerate:"
+                         " name the repo ids yourself, e.g. from the HF models API")
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     ap.add_argument("--verbose", action="store_true", help="print every box, not just the failures")
     ap.add_argument("--card-dir", help="root of local card drafts: <root>/<repo>/README.md is checked instead of the "
@@ -2060,7 +2405,8 @@ def main():
     if a.self_test:
         return self_test()
     if not a.repos:
-        ap.error("name at least one repo id (or --self-test)")
+        ap.error("name at least one repo id (or --self-test); --org names our org for card lookup, it does "
+                 "not enumerate one")
     hf = HF()
     if not hf.token:
         print("hf_release_check: no HF_TOKEN/HUGGING_FACE_HUB_TOKEN and no `hf auth login` token; reads would be "

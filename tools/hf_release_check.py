@@ -201,10 +201,14 @@ def fingerprint(text):
     low = (text or "").lower()
     if len(low) < 200:
         return None
+    hits = []
     for fam, marks in fingerprints():
         if all(m in low for m in marks):
-            return fam
-    return None
+            # more marks = more specific; on a tie the family whose own phrase starts earliest wins, because a
+            # derivative licence carries the original's grant sentence further down: Qwen Community License 1.0
+            # repeats MIT's "permission is hereby granted" and was being read as MIT, failing a correct card.
+            hits.append((-len(marks), min(low.index(m) for m in marks), fam))
+    return min(hits)[2] if hits else None
 
 
 def licence_texts(hf, repo, files, card_dir):
@@ -1637,6 +1641,16 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                 "Section I: PREAMBLE\nLarge generative AI models permit the generation of text. " * 6)
     ok(fingerprint(ds_model) == "deepseek", "the DeepSeek model licence still fingerprints as deepseek: %r"
                                             % fingerprint(ds_model))
+    # a derivative licence that repeats MIT's grant sentence must not be read as MIT (Qwen Community License 1.0)
+    qcl = ("Qwen Community License 1.0\n\nCopyright (c) 2026 Qwen\n\n"
+           "By using this model, you agree to the terms below.\n\n"
+           "1. Permission is hereby granted, free of charge, to any person obtaining a copy of this software and\n"
+           "associated documentation files (the \"Software\"), to deal in the Software without restriction, including\n"
+           "without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n"
+           "copies of the Software.\n2. You must not use the model to train another model.\n")
+    ok(fingerprint(qcl) == "qwen-community-1.0",
+       "a licence that repeats MIT's grant sentence is not MIT -- the family's own phrase starts first: %r"
+       % fingerprint(qcl))
     ok(hi["verdict"] == "pass" and hi.get("behaviour_evidence") is True,
        "a recipe with no source sha256 passes on a same-top-1 at the bar: %s" % hi)
     ok("behaviour evidence" in hi["why"] and "97.99" in hi["why"],

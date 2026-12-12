@@ -238,7 +238,7 @@ int main() {
         fs::create_directories(dir);
         const fs::path path = dir / "constant.onnx";
         {
-            std::ofstream f(path, std::ios::binary);
+            std::ofstream f(path, std::ios::binary);   // file-create-ok: the test's own fixture in a temp dir it made, removed at the end; never a real model or a symlink
             f.write(model.data(), std::streamsize(model.size()));
         }
         onebit::npu::pack_import::OnnxGraphInfo g;
@@ -414,7 +414,7 @@ int main() {
         fs::create_directories(dir);
         const fs::path path = dir / "consumer-first.onnx";
         {
-            std::ofstream f(path, std::ios::binary);
+            std::ofstream f(path, std::ios::binary);   // file-create-ok: the test's own fixture in a temp dir it made, removed at the end; never a real model or a symlink
             f.write(model.data(), std::streamsize(model.size()));
         }
         const auto written = onebit::npu::pack_import::parse_onnx_graph(path.string(), /*fold_constants=*/false,

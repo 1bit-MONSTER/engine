@@ -1325,6 +1325,12 @@ add_python_test(hf_tensor_self ${CMAKE_SOURCE_DIR}/tools/hf_tensor.py --self-tes
 # HF_TOKEN and the network, so the ctest row is the offline self-test -- one arm per box (licence obligation, broken
 # base_model chain, a GGUF with no recipe, a missing Loom card, a missing measured row, a sweet spot with no ladder).
 add_python_test(hf_release_check_self ${CMAKE_SOURCE_DIR}/tools/hf_release_check.py --self-test)
+# fleet BACKLOG 12-11: `tools/bench.py` witnessed the box at a round's two boundaries, so a CI sweep that started and
+# finished inside one round left no trace — the shape engine#4109 measured (equal counters, 2.2x wall time). The
+# witness now samples for the round's duration; this row holds the sampler's arms (a holder seen only mid-round is
+# recorded and warns, a dying sampler is recorded and does not fail the run, render-only keeps the --strict-render
+# rule) with an injected sampler, so it needs no /proc, GPU or serve.
+add_python_test(bench_witness_self ${CMAKE_SOURCE_DIR}/tools/bench.py --self-test)
 # tools/model_sweet_spots.py computes the per-model sweet spot (the smallest quant that clears the 95 % same-top
 # bar, confirmed by both neighbours) from a measured ladder. Its arms are the refusals that keep the registry
 # honest: no pick below the bar, no pick at the top of a ladder, no `unmeasured` family guessed at, and a `UD-`

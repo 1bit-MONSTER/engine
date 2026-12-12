@@ -1813,7 +1813,11 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // The default route for a GGUF: this process, no child. argv is a description for --print-backend and for the
         // one line serve logs, not something to exec (Launch::inproc).
         Launch l;
-        l.device = device + " in-process";
+        // The device stays what the route chose: `llama` in serve_child keys off this string to decide which routes this
+        // device implements, and "cpu in-process" made every sibling route fall to the blanket "not available on --device"
+        // 501 instead of the one that names the flag (measured 12-13). The in-process fact is `l.inproc`, and the start-up
+        // line says it in words.
+        l.device = device;
         l.port = child_port;
         l.inproc = true;
         l.argv = {"1bit", "in-process", o.model};
@@ -4516,7 +4520,21 @@ int serve_child(const Options& given) {
         r.set_content(json{{"error", {{"message", q.path + " is not available on --device " + device},
                                       {"type", "not_implemented"}}}}.dump(), "application/json");
     };
+    // P2 (owner 12-13 16:00): with the in-process default there is no child behind these routes, and forwarding to an
+    // unbound port answered 502 "backend did not answer" -- a message that names neither the child nor the one flag that
+    // would serve the request (review, 12-13). A route the server chose not to implement says so, and says how.
+    auto child_only = [&](const httplib::Request& q, httplib::Response& r) {
+        if (!backends.empty() && backends[0].inproc) {
+            r.status = 501;
+            r.set_content(json{{"error", {{"message", q.path + " needs the llama-server child (--llama-child): the "
+                                                      "in-process route does not implement it"},
+                                          {"type", "not_implemented"}}}}.dump(), "application/json");
+            return true;
+        }
+        return false;
+    };
     auto first = [&](const httplib::Request& q, httplib::Response& r) {
+        if (child_only(q, r)) return;
         if (!ready) {
             r.status = 503;
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
@@ -4530,6 +4548,7 @@ int serve_child(const Options& given) {
         relay(backends[0].port, q, r);
     };
     auto first_json = [&](const httplib::Request& q, httplib::Response& r) {
+        if (child_only(q, r)) return;
         if (!ready) {
             r.status = 503;
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");

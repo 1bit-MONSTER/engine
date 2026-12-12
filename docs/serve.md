@@ -273,8 +273,9 @@ One model per process:
 
 "llama-server devices" means `hrx` and `cpu`. These routes go to the llama-server behind the model
 when that child is running (`--llama-child`, or a feature from the list above); with the in-process
-default the completion routes are answered here and `/slots`, `/props` and `/tokenize` ask for the
-child. This is how Lemonade's llamacpp backend reaches them (the `onebit` recipe inherits it). On
+default the completion routes are answered here and `/slots`, `/props`, `/tokenize` and
+`/v1/responses` answer **501 naming `--llama-child`** rather than forwarding to a child that is not
+running. This is how Lemonade's llamacpp backend reaches them (the `onebit` recipe inherits it). On
 `npu` they answer 501.
 
 The chat route refuses a control token typed into a message, on a non-Loom backend (engine#3997). A control

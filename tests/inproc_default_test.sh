@@ -65,6 +65,14 @@ else
     body=$(curl -s -m 60 -X POST "http://127.0.0.1:$port/v1/chat/completions" -H 'content-type: application/json' \
                 -d '{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0}')
     check "the default route answers chat with the split payload" 'case "$body" in *"\"content\""*) true;; *) false;; esac'
+# the sibling routes the child implements: with no child running they must SAY SO and name the flag, not answer a
+# dead-port "backend did not answer" (review, 12-13: /slots forwarded to an unbound port and 502'd)
+body=$(curl -s -m 10 -w '\n%{http_code}' "http://127.0.0.1:$port/slots")
+code=$(echo "$body" | tail -1)
+check "GET /slots on the in-process route is a 501 naming --llama-child" \
+    '[ "$code" = 501 ] && echo "$body" | grep -q -- "--llama-child"'
+code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/tokenize" -d '{}')
+check "POST /tokenize on the in-process route is a 501 too" '[ "$code" = 501 ]'
 fi
 kill -9 $p1 2>/dev/null; wait $p1 2>/dev/null; p1=
 

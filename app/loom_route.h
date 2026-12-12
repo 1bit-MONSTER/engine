@@ -407,6 +407,10 @@ inline const LoomRoute* name_skipped_loom_route(const LoomRoutes& t, const std::
     std::error_code ec;
     const uint64_t size = std::filesystem::file_size(model_path, ec);
     if (ec) return nullptr;
+    // Size only, and that is the most this line can honestly say: it is what a renamed file DOES change (the sha),
+    // so the sha is the one key it cannot use. Two different checkpoints of byte-identical size in one directory would
+    // both fit it, and the note would name the wrong one -- it can make the sentence wrong, never the match, because
+    // match_loom_route() still requires gguf_sha256.
     for (const LoomRoute& r : t.routes) {
         if (r.models.empty() || r.sha256.empty() || r.size != size) continue;
         bool named = false;
@@ -1392,9 +1396,17 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
     return "";
 }
 
+// The availability object both route bodies publish. Built in one place so a new route kind cannot be added to
+// one shape and forgotten in the other (review, #4365).
+inline json available_json(const RouteFacts& facts) {
+    return json{{"loom", facts.loom}, {"hip", facts.hip}, {"vulkan", facts.vulkan}, {"cpu", facts.cpu}};
+}
+
 struct RouteDecision {
     RouteKind kind = RouteKind::Cpu;
     std::string why;   // the winner, then every route skipped before it and why -- one line, no omissions
+    // The same facts as data, for a client that should not have to parse a sentence (GET /v1/route).
+    std::vector<std::pair<RouteKind, std::string>> skipped;
 };
 
 inline RouteDecision pick_route(const std::vector<RouteKind>& order, const RouteFacts& facts) {
@@ -1406,7 +1418,9 @@ inline RouteDecision pick_route(const std::vector<RouteKind>& order, const Route
             d.why  = std::string(route_kind_name(k)) + (skipped.empty() ? "" : " (skipped " + skipped + ")");
             return d;
         }
-        skipped += (skipped.empty() ? "" : ", ") + std::string(route_kind_name(k)) + ": " + route_unavailable_why(k, facts);
+        const std::string why = route_unavailable_why(k, facts);
+        d.skipped.emplace_back(k, why);
+        skipped += (skipped.empty() ? "" : ", ") + std::string(route_kind_name(k)) + ": " + why;
     }
     // parse_route_order guarantees a cpu route, and cpu is always available, so this is unreachable for an order
     // this header produced. A caller that built one by hand still gets the route that cannot fail, not an empty
@@ -1415,5 +1429,44 @@ inline RouteDecision pick_route(const std::vector<RouteKind>& order, const Route
     d.why  = std::string("cpu (skipped ") + skipped + ")";
     return d;
 }
+
+// GET /v1/route (owner 12-12, P1): which route serves this model, as data. The same facts the start-up line
+// prints, for a client that should not have to read stderr: the winner, the order asked for, every route skipped
+// before the winner with the reason, and whether the order was the built-in one or --route-order's.
+inline json route_decision_json(const std::vector<RouteKind>& order, const RouteFacts& facts, const RouteDecision& d,
+                                const std::string& requested) {
+    json out;
+    out["kind"]         = route_kind_name(d.kind);
+    out["why"]          = d.why;
+    out["order"]        = json::array();
+    out["requested"]    = requested.empty() ? std::string("default") : requested;
+    for (RouteKind k : order) out["order"].push_back(route_kind_name(k));
+    out["skipped"] = json::array();
+    for (const auto& [k, why] : d.skipped) out["skipped"].push_back({{"kind", route_kind_name(k)}, {"why", why}});
+    out["available"] = available_json(facts);
+    return out;
+}
+
+// GET /v1/route when --route-order was NOT given (review, #4365): serve then chose a device without ranking it
+// (--device/--laya), so the endpoint must not name an order or a winner. One shape always -- kind is string|null,
+// order and skipped are arrays, available is an object or null -- so a client parses it once. `available` is
+// answered only when the caller actually computed the facts; otherwise it is null rather than four guesses.
+inline json route_unranked_json(const RouteFacts* facts) {
+    json out;
+    out["requested"] = "default";
+    out["kind"]      = nullptr;         // no route was ranked, so there is no winner to name
+    out["order"]     = json::array();   // nothing was walked
+    out["skipped"]   = json::array();
+    if (facts == nullptr) {
+        out["available"] = nullptr;
+    } else {
+        out["available"] = available_json(*facts);
+    }
+    out["note"] = "no --route-order was given: serve chose a device without ranking it (--device/--laya); the "
+                  "ranked decision exists only when --route-order is passed";
+    return out;
+}
+
+
 
 }  // namespace onebit::loom

@@ -50,6 +50,20 @@ every route it skipped, with the reason, on one line:
              explicitly with --device vulkan to select it))
 ```
 
+`GET /v1/route` reports the same decision as data, so a client does not read stderr to find out which route served
+a model — the winner, the order asked for, every route skipped before it with its reason, and what the box can run:
+
+```json
+{"kind":"cpu","requested":"loom,cpu","order":["loom","cpu"],
+ "skipped":[{"kind":"loom","why":"no usable Loom route matches this model"}],
+ "why":"cpu (skipped loom: no usable Loom route matches this model)",
+ "available":{"cpu":true,"hip":false,"loom":false,"vulkan":false}}
+```
+
+`requested` is `default` and `kind` is `null` when `--route-order` was not given: serve then chose a device
+without ranking it (`--device`/`--laya`), and there is no decision to report as data. `available` is still
+answered (it is computed either way); `order` and `skipped` are empty, and `note` names the switch that would rank it.
+
 Measured on strixhalo (12-12, Qwen3-0.6B-Q4_K_M, 200 tokens at temperature 0, three runs each, the median):
 
 | `--route-order` | route | seconds | tok/s |

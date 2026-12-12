@@ -155,10 +155,12 @@ def config(pack):
 
 def embedding(pack, vocab, hidden):
     """`model.embed_tokens.weight` as f16 [V, H], from model.onnx.data via its external_data record."""
-    try:
-        import onnx
-    except ImportError:
-        return None, "onnx is not installed"
+    # BACKLOG line 7: `import onnx` alone succeeds against this tree's own `onnx/` directory, so the old probe said
+    # onnx was present and the next line raised AttributeError instead of returning the honest message.
+    from onnx_probe import have_onnx, why_not
+    if not have_onnx():
+        return None, why_not()
+    import onnx
     path = os.path.join(pack, "model.onnx")
     if not os.path.exists(path):
         return None, "no model.onnx"
@@ -182,10 +184,10 @@ def embedding(pack, vocab, hidden):
 
 def head_block(pack):
     """`(decl, unchecked)`: the head's declaration, or None with the reason its block size could not be checked."""
-    try:
-        import onnx  # noqa: F401
-    except ImportError:
-        return None, "onnx is not importable"
+    from onnx_probe import have_onnx, why_not
+    if not have_onnx():          # BACKLOG line 7: a bare `import onnx` succeeds against this tree's `onnx/` directory
+        return None, why_not()
+    import onnx  # noqa: F401
     if not os.path.exists(os.path.join(pack, "model.onnx")):
         return None, "no model.onnx"
     decl = head_decl(pack)
@@ -199,10 +201,10 @@ def head_decl(pack):
     every subgraph and matches the op-type prefix.  A pack may declare different block sizes per op; the head's is what
     decides whether this tool's block-128 tile decoder applies to it.
     """
-    try:
-        import onnx
-    except ImportError:
+    from onnx_probe import have_onnx
+    if not have_onnx():          # BACKLOG line 7: see head_block()
         return None
+    import onnx
     path = os.path.join(pack, "model.onnx")
     if not os.path.exists(path):
         return None

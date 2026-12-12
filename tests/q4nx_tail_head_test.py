@@ -45,15 +45,15 @@ import sys
 
 import numpy as np
 
-try:
-    import onnx  # noqa: F401
-    HAVE_ONNX = True
-except ImportError:
-    HAVE_ONNX = False
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 import q4nx_tail_head as T  # noqa: E402
+# BACKLOG line 7: `import onnx` from inside this tree resolves to the repo's own `onnx/` directory (a namespace
+# package, onnx.__file__ is None), so the old probe passed on a box where onnx is not installed at all and every arm
+# below failed with "cannot import name ..." instead of skipping. Ask for the symbols the arms use.
+from onnx_probe import have_onnx  # noqa: E402
+
+HAVE_ONNX = have_onnx()
 
 GOLDEN = os.path.join(HERE, "golden", "oga_attn_tile")
 

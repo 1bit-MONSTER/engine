@@ -336,7 +336,6 @@ def main(argv):
             ):
                 body = {"messages": [{"role": "user", "content": "hi"}]}
                 body.update(bad_body)
-                status, _, got = small.request("/v1/chat/completions", body) and (None, None, None)
                 status, _, raw = small.request("/v1/chat/completions", body)
                 check(status == 400, f"a wrong type is a 400: {label}",
                       f"status {status} body {raw[:120]!r}")

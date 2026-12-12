@@ -3042,7 +3042,14 @@ add_executable(q4nx_blob_test tests/q4nx_blob_test.cpp npu/q4nx_blob.cpp npu/q4n
 target_include_directories(q4nx_blob_test PRIVATE app npu ${CMAKE_SOURCE_DIR}/tests)
 target_link_libraries(q4nx_blob_test PRIVATE onebit_npu)
 add_test(NAME q4nx_blob COMMAND q4nx_blob_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_blob)
-add_dependencies(onebit q4nx_blob_test)  # ci_targets: ci.yml's build list does not name it either
+add_dependencies(onebit q4nx_blob_test)
+# engine#3847 / ONE-BINARY P3: the Vulkan route's first step is a DL module that builds and loads. The row is a
+# smoke test (skip when the module was not built), so it costs nothing on a tree without ONEBIT_LLAMA_VULKAN.
+add_test(NAME ggml_vulkan_module
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/ggml_vulkan_module_test.py
+                 ${CMAKE_BINARY_DIR}/hrx/llama/bin/libggml-vulkan.so)
+set_tests_properties(ggml_vulkan_module PROPERTIES SKIP_RETURN_CODE 77)
+  # ci_targets: ci.yml's build list does not name it either
 # engine#3848 item 3, step 3d: the whole pipeline -- GGUF -> plan -> encode -> container -> config.
 # The row's gate is the converter itself: tests/q4nx_pack_test.py writes a 288-vocabulary, 256-wide
 # llama-arch GGUF (tile-divisible, so the whole Python pack() runs on it), packs it with

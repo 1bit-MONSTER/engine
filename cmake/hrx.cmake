@@ -277,6 +277,23 @@ else()
     set(_hrx_native ON)
 endif()
 
+# engine#3847 / ONE-BINARY P3 (Vulkan): the one binary must be able to load a Vulkan backend beside it, so the
+# option exists to build `ggml-vulkan` as a ggml MODULE -- but it is OFF by default because it costs the shader
+# build (glslc compiles the whole family) and because the DL pair rule applies: ggml refuses GGML_NATIVE with
+# GGML_BACKEND_DL (ggml-cpu/CMakeLists.txt:417), measured here -- `-DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON` fails
+# to configure with NATIVE on and configures cleanly with it off. The module then builds and loads:
+#   bin/libggml-vulkan.so (41.5 MB), `dlopen` ok, exports `ggml_backend_init` (ryzen, RADV 9070 XT, 12-12).
+option(ONEBIT_LLAMA_VULKAN "Build the fork's Vulkan backend as a ggml module beside 1bit (needs DL)" OFF)
+if(ONEBIT_LLAMA_VULKAN)
+    set(_hrx_vulkan ON)
+    set(_hrx_native OFF)   # the DL/NATIVE pair rule, the same one ONEBIT_LLAMA_HRX_DL trips
+    if(NOT ONEBIT_LLAMA_HRX_DL)
+        set(_hrx_backend_dl ON)   # a module needs GGML_BACKEND_DL; Vulkan without DL would link it in instead
+    endif()
+else()
+    set(_hrx_vulkan OFF)
+endif()
+
 ExternalProject_Add(llama_hrx
     SOURCE_DIR ${CMAKE_SOURCE_DIR}/third_party/llama.cpp
     BINARY_DIR ${CMAKE_BINARY_DIR}/hrx/llama
@@ -290,7 +307,7 @@ ExternalProject_Add(llama_hrx
         # HRX tree to build it as a ggml module (`ggml-hrx` as MODULE_LIBRARY exporting `ggml_backend_init`, and the
         # fork guards for its analyze-graph tool and its test block, llama.cpp#619). ggml refuses GGML_NATIVE with
         # DL, so the pair moves together; the default tree keeps the linked-backend build it always had.
-        -DGGML_HRX=ON -DGGML_VULKAN=OFF -DGGML_CUDA=OFF -DGGML_HIP=OFF -DGGML_CPU=ON
+        -DGGML_HRX=ON -DGGML_VULKAN=${_hrx_vulkan} -DGGML_CUDA=OFF -DGGML_HIP=OFF -DGGML_CPU=ON
         -DGGML_NATIVE=${_hrx_native} -DGGML_BACKEND_DL=${_hrx_backend_dl}
         -DGGML_HRX_HIP_COMPILER=${ONEBIT_HRX_HIP_COMPILER}
         "-DGGML_HRX_HIP_FLAGS=${ONEBIT_HRX_HIP_FLAGS}"

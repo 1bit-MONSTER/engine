@@ -174,13 +174,20 @@ def evaluate(root, require=()):
     if led is None:
         return {"rc": 2, "why": why_l}
     ack_missing, ack_dropped = led
-    missing, dropped = drift(accepted, upstream)
+    missing_all, dropped = drift(accepted, upstream)
+    # `(unknown)` is upstream's table placeholder, not an architecture (the `placeholder` class in CLASSES and in
+    # the ledger). Counting it made every quoted "N architectures newer than the pin" one too high -- BACKLOG
+    # 12-12 measured 18 where 17 are real -- so it is reported apart from the count. `stale` is judged against the
+    # UNFILTERED set, or an acknowledged placeholder would look like an entry whose drift has gone away.
+    placeholders = [a for a in missing_all if ack_missing.get(a, {}).get("class") == "placeholder"]
+    missing = [a for a in missing_all if a not in placeholders]
     new_missing = [a for a in missing if a not in ack_missing]
     new_dropped = [a for a in dropped if a not in ack_dropped]
-    stale = sorted([a for a in ack_missing if a not in missing])
+    stale = sorted([a for a in ack_missing if a not in missing_all])
     stale += sorted([a for a in ack_dropped if a not in dropped])
     absent = sorted(a for a in require if a not in accepted)
     return {"rc": 1 if (new_missing or new_dropped or stale or absent) else 0, "required_absent": absent,
+            "placeholders": placeholders,
             "accepted": sorted(accepted), "upstream": sorted(upstream), "commit": commit,
             "missing": missing, "dropped": dropped, "ack_missing": ack_missing, "ack_dropped": ack_dropped,
             "new_missing": new_missing, "new_dropped": new_dropped, "stale": stale}
@@ -194,6 +201,9 @@ def render(r, strict=False):
            f"(snapshot at {r['commit'][:12] or 'an unnamed commit'})"]
     if r["missing"]:
         out.append(f"  upstream architectures not accepted ({len(r['missing'])}): " + ", ".join(r["missing"]))
+    if r.get("placeholders"):
+        out.append(f"  the count excludes {len(r['placeholders'])} table placeholder(s): "
+                   + ", ".join(r["placeholders"]))
     if r["dropped"]:
         out.append(f"  accepted architectures upstream does not list ({len(r['dropped'])}): "
                    + ", ".join(r["dropped"]))
@@ -301,6 +311,19 @@ def self_test():
         r = evaluate(tmp)
         ok(r["rc"] == 0 and not r["missing"] and not r["dropped"], "arm 1: equal sets pass")
         ok("no unacknowledged drift" in "\n".join(render(r)), "arm 1: the pass says so")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # `(unknown)` is upstream's table placeholder, not an architecture: acknowledged as such, it must leave the
+        # count that issues quote (BACKLOG 12-12 measured 18 where 17 are real) while still being named.
+        setup(tmp, {"llama"}, {"llama", "(unknown)"},
+              ack_missing={"(unknown)": {"class": "placeholder", "why": "names no model"}})
+        r = evaluate(tmp)
+        ok(r["placeholders"] == ["(unknown)"] and not r["missing"],
+           "arm 1b: a placeholder is not counted as an architecture we lack")
+        out = "\n".join(render(r))
+        ok("excludes 1 table placeholder(s): (unknown)" in out,
+           "arm 1b: the render says what the count excludes, so the number quoted is the real one")
+        ok(r["rc"] == 0, "arm 1b: an acknowledged placeholder is not drift")
 
     with tempfile.TemporaryDirectory() as tmp:
         setup(tmp, {"llama"}, {"llama", "qwen3"})

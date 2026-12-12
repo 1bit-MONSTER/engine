@@ -590,6 +590,12 @@ add_test(NAME kernel_pin COMMAND bash ${CMAKE_SOURCE_DIR}/tests/kernel_pin_test.
 # engine#3088: the 1bit kernel's device-table rows (third_party/patches/linux; the YMTC PC41Q's dmapool_align_512) and
 # os/v3/puppy/kernel-quirks-check.sh, which mk-huge-kernel.sh runs on a kernel stage. Offline, fixture stages.
 add_test(NAME kernel_quirks COMMAND bash ${CMAKE_SOURCE_DIR}/tests/kernel_quirks_test.sh ${CMAKE_SOURCE_DIR})
+# ONE-BINARY-WHOLE-BOX P0 (BACKLOG, st-bpw 12-12, the "release" blocker): `ONEBIT_HRX` and `ONEBIT_NPU` must stay
+# default-OFF (a plain `cmake` cannot need TheRock/HRX submodules or the private NPU runtime) while the appliance sets
+# them by hand in scripts/weekly.sh -- so the release's feature set rides on a shell line. This row checks both
+# directions: every -DONEBIT_* the appliance passes is a declared option (an unknown one is a silent cache no-op), the
+# hand-set ones are still there, and the two that must stay OFF still are. Text only, runs anywhere.
+add_test(NAME release_appliance_options COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_appliance_options_test.sh ${CMAKE_SOURCE_DIR})
 # os/v3/puppy/sfs-writable-check.sh, which mk-huge-kernel.sh runs on the zdrv: a group/other-writable path (the rc4 zdrv's
 # 0775 modules updates/ dir) is refused. Offline, fixture SFSs; skips (77) without squashfs-tools.
 add_test(NAME sfs_writable_check COMMAND bash ${CMAKE_SOURCE_DIR}/tests/sfs_writable_check_test.sh ${CMAKE_SOURCE_DIR})

@@ -27,9 +27,9 @@
 # summary keeps the count so a green line cannot hide one (the reason `tools/ci/tmp_path_check.py`
 # prints its excluded files instead of excluding them silently).
 #
-# Adding a row means editing the table AND the two self-tests that count it
-# (`tests/pre_pr_checks_self.sh`, `tests/pre_pr_checks_modes_test.sh`): they assert 26 and 24 by
-# literal, so a row without them fails CI on the number rather than on the check.
+# Adding a row means editing the table AND the two self-tests that count it (this file's `--self-test`
+# and `tests/pre_pr_checks_modes_test.sh`): they assert the full/tree counts by literal (28/25 today),
+# so a row without them fails CI on the number rather than on the check.
 #
 # Deliberate: a NEW file must be `git add`ed first. Three of these rows read the index or the tracked
 # tree, so an unadded file is invisible to them and the run reads green -- the same trap that made
@@ -161,20 +161,20 @@ if [ "${1:-}" = "--self-test" ]; then
     nfull=$(printf '%s\n' "$full" | grep -c .)
     ntree=$(printf '%s\n' "$tree" | grep -c .)
     # engine#4294: adding a row updates BOTH numbers here -- the count is the arm's whole point (a filter that drops a
-    # row silently is what it guards), so the number is written down rather than derived. 27/25 after the gitlink-title
-    # row joined submodule_pin_check.
-    if [ "$nfull" = 27 ] && [ "$ntree" = 25 ]; then
+    # row silently is what it guards), so the number is written down rather than derived. 28/25 after the gitlink-title
+    # row and the CONFLICTING-PR row joined; both new rows are open-PR rows, so the tree count stays 25.
+    if [ "$nfull" = 28 ] && [ "$ntree" = 25 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 27 / 25)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 28 / 25)"
         fails=$((fails + 1))
     fi
-    if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 2 ] &&
-       [ "$(printf '%s\n' "$tree" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 0 ] &&
-       diff <(printf '%s\n' "$full" | grep -vE 'duplicate_fixes_check|pr_branch_stale_check') <(printf '%s\n' "$tree") >/dev/null; then
-        echo "  [PASS] --tree-only drops exactly the two open-PR rows and keeps the rest in order"
+    if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check|pr_conflict_check')" = 3 ] &&
+       [ "$(printf '%s\n' "$tree" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check|pr_conflict_check')" = 0 ] &&
+       diff <(printf '%s\n' "$full" | grep -vE 'duplicate_fixes_check|pr_branch_stale_check|pr_conflict_check') <(printf '%s\n' "$tree") >/dev/null; then
+        echo "  [PASS] --tree-only drops exactly the three open-PR rows and keeps the rest in order"
     else
-        echo "  [FAIL] --tree-only did not drop exactly the two open-PR rows (or reordered the rest)"
+        echo "  [FAIL] --tree-only did not drop exactly the three open-PR rows (or reordered the rest)"
         fails=$((fails + 1))
     fi
     echo "pre-pr-checks self-test: $((8-fails))/8 arms passed"
@@ -350,6 +350,10 @@ checks=(
     # cannot-tell (unreadable list, truncated page, unfetchable ref) and becomes a skip: a gate that cannot look must
     # not look green (engine#2932).
     "tools/ci/pr_branch_stale_check.py --advisory"
+    # a CONFLICTING PR gets NO pull_request workflow runs at all: there is no run to see, so an empty check list
+    # reads like "not started" rather than "impossible". Advisory for the same reason as the row above -- it reads
+    # the branch's PR, and one lane's dirty branch must not red another lane's gate. 1 -> warning (0), 2 -> 77.
+    "tools/ci/pr_conflict_check.py --advisory"
 )
 
 # The page and this list drift apart, and it has happened twice in one night: the page said the runner "runs the first six"
@@ -380,6 +384,7 @@ fi
 open_pr_rows=(
     "tools/ci/duplicate_fixes_check.py --gate"
     "tools/ci/pr_branch_stale_check.py --advisory"
+    "tools/ci/pr_conflict_check.py --advisory"
 )
 tree_only_skipped=0
 if [ "$tree_only" = 1 ]; then

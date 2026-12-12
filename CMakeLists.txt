@@ -1208,6 +1208,8 @@ add_python_test(pr_gitlink_title_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_gitl
 # explains nothing. This row names the blocking threads; a tool that carries a self-test must be named here
 # (tools/ci/tool_selftest_wired_check.py).
 add_python_test(pr_review_threads_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_review_threads_check.py --self-test)
+# a CONFLICTING PR gets no pull_request runs; the row warns about the empty check list and its states are table-tested.
+add_python_test(pr_conflict_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_conflict_check.py --self-test)
 # engine#2445 review: and the flag itself must be load-bearing -- a row that ran the tool but
 # dropped the child's status would stay green while both arms above went red. Measured with a
 # scratch tree whose test file exits 1 (status dropped -> 0 vs 0), and with the flag ignored.

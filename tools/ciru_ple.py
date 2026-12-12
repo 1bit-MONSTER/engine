@@ -288,6 +288,78 @@ def cmd_rows(args):
     return 0
 
 
+def _kv_u32(key, value):
+    """One UINT32 metadata entry (type 4), the only KV a one-tensor GGUF needs."""
+    return struct.pack("<Q", len(key)) + key.encode() + struct.pack("<II", 4, value)
+
+
+def gguf_one_tensor_head(name, dims, ttype, alignment=32):
+    """The v3 header of a GGUF carrying exactly one tensor at data offset 0, padded to the alignment it declares."""
+    head = bytearray(b"GGUF" + struct.pack("<IQQ", 3, 1, 1))       # v3, 1 tensor, 1 KV
+    head += _kv_u32("general.alignment", alignment)
+    head += struct.pack("<Q", len(name)) + name.encode() + struct.pack("<I", len(dims))
+    head += struct.pack(f"<{len(dims)}Q", *dims) + struct.pack("<IQ", ttype, 0)
+    head += bytes((alignment - len(head) % alignment) % alignment)
+    return bytes(head)
+
+
+def cmd_to_gguf(args):
+    """The sidecar's rows as a one-tensor GGUF: the `per_layer_token_embd.weight` the trunk is missing.
+
+    The fork appends an extra shard whose only tensor is that name and lets it override the model's own table
+    (`llama-model-loader.cpp`, `allow_override_tensor`), so this file is what a repacked C1 trunk needs to load.
+    Each page's 4,000-byte region is 29 rows of 136 bytes = one ggml Q8_0 row of 128 values, so the source is the
+    tensor's data with 96-byte trailers interleaved; this writes the data and drops the trailers, and requantises
+    nothing. The row width is read out of the page, not taken from a flag: a `--head-dim` the rows cannot support
+    would declare one width and carry another, and a loader would refuse it far from this command.
+    """
+    src = payload_path(args.path)
+    size = os.path.getsize(src)
+    if size % PAGE:
+        raise Bad(f"{src}: {size} bytes is not a whole number of {PAGE}-byte pages")
+    pages = size // PAGE
+    if pages < 1:
+        raise Bad(f"{src}: no pages")
+    with open(src, "rb") as f:
+        f.seek(0)
+        first = parse_page(f.read(PAGE))
+        f.seek((pages - 1) * PAGE)
+        last = parse_page(f.read(PAGE))
+    n_rows = (pages - 1) * ROWS + last["rows_used"]
+    row_bytes = first["row_bytes"]
+    if row_bytes != last["row_bytes"] or row_bytes != ROW:
+        raise Bad(f"row_bytes is {row_bytes} on page 0 and {last['row_bytes']} on the last page, not {ROW}")
+    # One Q8_0 block is 32 values in 34 bytes, so the width is a property of the page, not an option.
+    if row_bytes % 34:
+        raise Bad(f"row_bytes {row_bytes} is not a whole number of 34-byte Q8_0 blocks")
+    head_dim = row_bytes // 34 * 32
+    if args.head_dim is not None and args.head_dim != head_dim:
+        raise Bad(f"--head-dim {args.head_dim} disagrees with the pages: {row_bytes} byte rows are "
+                  f"{head_dim} values, not {args.head_dim}")
+    head = gguf_one_tensor_head(args.name, (head_dim, n_rows), 8)      # 8 = Q8_0
+    tmp = args.out + ".part"
+    written = 0
+    with open(tmp, "wb") as o:
+        o.write(head)
+        for index, buf in iter_pages(src):
+            page = parse_page(buf)
+            if not args.no_verify:
+                problems = page_problems(index, page)
+                if problems:
+                    raise Bad(f"page {index}: {problems[0]}")
+            rows = page["rows"][:page["rows_used"] * page["row_bytes"]]
+            o.write(rows)
+            written += len(rows)
+        o.flush()
+        os.fsync(o.fileno())
+    if written != n_rows * row_bytes:
+        os.remove(tmp)
+        raise Bad(f"wrote {written} row bytes, expected {n_rows * row_bytes}")
+    os.replace(tmp, args.out)
+    print(f"{args.out}: 1 tensor '{args.name}' ({head_dim}, {n_rows}) q8_0, {written} row bytes")
+    return 0
+
+
 def make_page(index, rows_used=ROWS, fill=0x11, reserved=b"\0" * 32, row=None):
     """One page in the documented layout, for the self-test."""
     region = bytearray(REGION)
@@ -428,6 +500,72 @@ def self_test():
         check_that(rc == 1 and "scale is NaN" in say.getvalue(),
                    "check-pack: a NaN scale in a page that verifies is rc 1 and is named")
 
+    # to-gguf: the sidecar's rows as the one tensor the fork appends as an extra shard. Two pages, the second
+    # carrying the last row count, so the row arithmetic (pages-1)*ROWS + rows_used is pinned, not assumed.
+    with tempfile.TemporaryDirectory() as d:
+        pack = os.path.join(d, "ple")
+        os.makedirs(pack)
+        pages = [make_page(0, fill=0x11), make_page(1, rows_used=3, fill=0x22)]
+        with open(os.path.join(pack, PAYLOAD), "wb") as f:
+            f.write(b"".join(pages))
+        out = os.path.join(d, "ple.gguf")
+
+        def _to_gguf(src, dest):
+            """(rc, why): an arm that raises has to fail by name, not abort the run."""
+            try:
+                return cmd_to_gguf(argparse.Namespace(path=src, out=dest, head_dim=None,
+                                                     name="per_layer_token_embd.weight",
+                                                     no_verify=False)), ""
+            except Bad as exc:
+                return None, str(exc)
+
+        rc, why = _to_gguf(pack, out)
+        check_that(rc == 0, f"to-gguf: a two-page sidecar becomes one GGUF{'' if rc == 0 else ' -- ' + why}")
+        if rc == 0:
+            with open(out, "rb") as fh:
+                blob = fh.read()
+            check_that(blob[:4] == b"GGUF", "to-gguf: the output starts with the GGUF magic")
+            version, n_tensors, _ = struct.unpack_from("<IQQ", blob, 4)
+            check_that((version, n_tensors) == (3, 1), f"to-gguf: v3 with one tensor ({version}, {n_tensors})")
+            off = 24
+            (klen,) = struct.unpack_from("<Q", blob, off); off += 8 + klen + 8
+            (nlen,) = struct.unpack_from("<Q", blob, off); name = blob[off + 8:off + 8 + nlen].decode()
+            off += 8 + nlen
+            (n_dims,) = struct.unpack_from("<I", blob, off); off += 4
+            dims = struct.unpack_from(f"<{n_dims}Q", blob, off); off += 8 * n_dims
+            ttype, toff = struct.unpack_from("<IQ", blob, off); off += 12
+            check_that(name == "per_layer_token_embd.weight" and dims == (128, 32) and ttype == 8 and toff == 0,
+                       f"to-gguf: the tensor is the PLE table as q8_0 ({name}, {dims}, {ttype}, {toff})")
+            data = blob[off + (32 - off % 32) % 32:]
+            want = pages[0][:ROWS * ROW] + pages[1][:3 * ROW]
+            check_that(data == want, "to-gguf: every row byte copied and no trailer kept")
+            check_that(len(data) == 32 * ROW, f"to-gguf: the data is rows x 136 bytes ({len(data)})")
+        with open(os.path.join(pack, PAYLOAD), "r+b") as f:
+            f.seek(PAGE + 40)
+            f.write(b"\x7f")
+        rc, why = _to_gguf(pack, out + "2")
+        check_that(rc is None and not os.path.exists(out + "2"),
+                   f"to-gguf: a page that fails its own hash is refused and leaves no output ({why})")
+        # The width is a property of the page (136-byte rows = 128 Q8_0 values), so a flag that disagrees must
+        # refuse rather than declare one width and carry another -- that file loads nowhere and fails far away.
+        with open(os.path.join(pack, PAYLOAD), "r+b") as f:
+            f.seek(PAGE + 40)
+            f.write(pages[1][40:41])
+        rc, why = _to_gguf(pack, out + "3")
+        check_that(rc == 0, f"to-gguf: the repaired page packs again ({why})")
+        rc, why = _to_gguf(pack, out + "4")
+        check_that(rc == 0 and os.path.exists(out + "4"),
+                   f"to-gguf: with no flag the width comes from the pages ({why})")
+        for bad_dim in (100, 256):
+            try:
+                cmd_to_gguf(argparse.Namespace(path=pack, out=out + "5", head_dim=bad_dim,
+                                               name="per_layer_token_embd.weight", no_verify=True))
+                refused, why = False, "wrote a file"
+            except Bad as exc:
+                refused, why = True, str(exc)
+            check_that(refused and not os.path.exists(out + "5"),
+                       f"to-gguf: --head-dim {bad_dim} is refused, not written ({why})")
+
     for c in checks:
         print(("ok   " if c not in fails else "FAIL ") + c)
     print(f"ciru_ple: {len(checks) - len(fails)}/{len(checks)} passed")
@@ -453,6 +591,13 @@ def main(argv=None):
     r.add_argument("--page", type=int, default=0)
     r.add_argument("--json", action="store_true")
     r.add_argument("--force", action="store_true", help="decode even if the page fails verification")
+    g = sub.add_parser("to-gguf", help="the sidecar's rows as a one-tensor GGUF (per_layer_token_embd.weight, q8_0)")
+    g.add_argument("path", help="the pack dir, or its ple/ sidecar dir")
+    g.add_argument("out", help="the .gguf to write")
+    g.add_argument("--head-dim", type=int, default=None,
+                   help="assert the values per row (default: read from the pages, which is what the loader needs)")
+    g.add_argument("--name", default="per_layer_token_embd.weight", help="the tensor name the loader looks for")
+    g.add_argument("--no-verify", action="store_true", help="skip the per-page sha256 (a corrupt page then lands in the table)")
     args = ap.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -463,6 +608,8 @@ def main(argv=None):
             return cmd_verify(args)
         if args.cmd == "rows":
             return cmd_rows(args)
+        if args.cmd == "to-gguf":
+            return cmd_to_gguf(args)
     except Bad as e:
         print(f"ciru_ple: {e}", file=sys.stderr)
         return 2

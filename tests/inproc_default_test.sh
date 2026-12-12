@@ -92,6 +92,23 @@ kill -9 $p2 2>/dev/null; wait $p2 2>/dev/null; p2=
 # a flag nobody can find is a flag that does not exist: the help has to name it, next to the default it replaces
 check "--help documents --llama-child" '"$bin" serve --help 2>&1 | grep -q -- "--llama-child"'
 
+# "the child is the fallback" has to mean a load the in-process path cannot do, not just a flag it cannot honour: a
+# header-only GGUF is the case that found it in build (`smoke_serve`, 12-13). The route must fall back, print why, and
+# then actually DISPATCH to the child -- the first version cleared nothing and answered 503 "model is loading" forever.
+python3 - "$scratch" <<'GGUF'
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = s("general.architecture") + struct.pack("<I", 8) + s("llama")
+open(f"{sys.argv[1]}/header-only.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
+GGUF
+"$bin" serve -m "$scratch/header-only.gguf" --device cpu --port 0 >"$scratch/fallback.log" 2>&1 &
+pf=$!
+sleep 3
+check "a file the in-process loader refuses falls back to the child, and says why" \
+    'grep -q "in-process load failed" "$scratch/fallback.log" && grep -q "falling back to the llama-server child" "$scratch/fallback.log"'
+check "and the fallback is not logged as an in-process route" '! grep -q "served in this process" "$scratch/fallback.log"'
+kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
+
 # a child-only feature must be named rather than silently served differently
 "$bin" serve -m "$model" --device cpu --parallel 4 --port 0 >"$scratch/childonly.log" 2>&1 &
 p3=$!

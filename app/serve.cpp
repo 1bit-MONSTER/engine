@@ -4805,17 +4805,31 @@ int serve_child(const Options& given) {
     };
     if (!laya) {
         for (size_t k = 0; k < backends.size(); ++k) {
-            const auto& b = backends[k];
+            auto& b = backends[k];  // mutable: the fall-back below clears `inproc`, or dispatch would keep answering from
+                                    // the route that just failed to load (measured 12-13: 503 "model is loading" forever)
             std::fprintf(stderr, "1bit serve: %s on %s (%s)\n", id.c_str(), b.device.c_str(), b.argv[0].c_str());
             if (b.inproc) {
                 // P2 default: the model lives in this process. `ngl` follows the device the route chose: 999 asks the
                 // loader for every layer the backend takes, which is what the child's `-ngl 99` did.
                 inproc_cfg cfg{ o.model.c_str(), id.c_str(), 999, o.ctx_size > 0 ? o.ctx_size : 4096 };
                 std::string err;
-                if (!onebit_llama_inproc_open(cfg, err))
-                    throw std::runtime_error("in-process load failed: " + err);
-                std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "
-                                     "llama-server path)\n", id.c_str());
+                if (onebit_llama_inproc_open(cfg, err)) {
+                    std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "
+                                         "llama-server path)\n", id.c_str());
+                    continue;
+                }
+                // "the child is the fallback" has to mean this: a file the in-process loader refuses -- a header-only or
+                // partial GGUF is the case that found it (build's `smoke_serve`, 12-13) -- is served by the child rather
+                // than refused, and the reason is printed so the difference is visible instead of mysterious.
+                std::fprintf(stderr, "1bit serve: in-process load failed (%s); falling back to the llama-server child\n",
+                             err.c_str());
+                Options o_child = o;
+                o_child.llama_child = true;
+                const Launch fb = launch_for(o_child, b.device, b.port);
+                std::fprintf(stderr, "1bit serve: %s on %s (%s), fallback\n", id.c_str(), fb.device.c_str(),
+                             fb.argv.empty() ? "?" : fb.argv[0].c_str());
+                b.inproc = false;   // dispatch must go to the child now, not to the model that is not in this process
+                children.push_back(start_child(fb, line_for(k)));
                 continue;
             }
             children.push_back(start_child(b, line_for(k)));

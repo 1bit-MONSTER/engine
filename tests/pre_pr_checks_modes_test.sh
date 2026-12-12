@@ -88,7 +88,9 @@ out_sh_full=""
 if command -v gh > /dev/null && gh auth status > /dev/null 2>&1; then
     out_sh_full=$(PATH="$stub/bin:$PATH" timeout 900 scripts/pre-pr-checks.sh --base origin/main --base-optional 2>&1)
 else
-    echo "skip   (no `gh` auth here: the shallow run that names the open-PR row cannot reach the queue)"
+    # No backticks here: this string is double-quoted, so ``gh`` would be a command substitution and a runner without
+    # `gh` prints "gh: command not found" above the real failure (measured on #4376's red build, 2026-12-12).
+    echo "skip   (no gh auth here: the shallow run that names the open-PR row cannot reach the queue)"
 fi
 rm -rf "$stub"
 check "a shallow clone's summary says the rows could not be told BECAUSE the clone is shallow" \

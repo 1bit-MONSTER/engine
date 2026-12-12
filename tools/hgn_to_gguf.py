@@ -2075,6 +2075,37 @@ def self_test():
         else:
             raise AssertionError("30 heads do not group 16 to a k-head and must be refused")
 
+    def an_expert_stack_may_take_one_input_plane_per_expert():
+        """down_proj's `.suh` is [E, K] while gate_up's `.su` is [K]: both are real, and a band must not straddle two.
+
+        Measured on the real container: `blk.0.ffn_down_exps.weight` refused with "rotation vectors of 131072/524288,
+        not 512/524288" -- 256 experts x 512, which is one plane per expert, not a wrong-sized plane.
+        """
+        np = _numpy()
+        name = "layers.0.mlp.experts.down_proj.weight"
+        dims = (4, 128, 256)                          # E=4, R=128, K=256
+        path = synth([(name, 16, dims, payload_bytes(16, dims), 0, 0x1208),
+                      (name.replace(".weight", ".suh"), 2, (4, 256), payload_bytes(2, (4, 256)), 0, 0),
+                      (name.replace(".weight", ".svh"), 2, (4, 128), payload_bytes(2, (4, 128)), 0, 0)])
+        _, rows = _container(path, False)
+        by = {r["name"]: r for r in rows}
+        got = np.concatenate(list(ht_chunks(path, by[name], by)))
+        assert got.shape == (4 * 128, 256), f"got {got.shape}"
+        # E=4, R=96: 384 rows is on the 128 grid, but 96 rows per expert is not, so a band would cross two experts'
+        # planes: refused, by name, rather than decoded with the wrong input basis
+        bad = (4, 96, 256)
+        path2 = synth([(name, 16, bad, payload_bytes(16, bad), 0, 0x1208),
+                       (name.replace(".weight", ".suh"), 2, (4, 256), payload_bytes(2, (4, 256)), 0, 0),
+                       (name.replace(".weight", ".svh"), 2, (4, 96), payload_bytes(2, (4, 96)), 0, 0)])
+        _, rows2 = _container(path2, False)
+        by2 = {r["name"]: r for r in rows2}
+        try:
+            list(ht_chunks(path2, by2[name], by2))
+        except H.BadContainer as e:
+            assert "straddle" in str(e), f"the refusal must say why, got {e}"
+        else:
+            raise AssertionError("a band crossing two experts' planes must be refused")
+
     def ht_planes_resolve_per_tensor_or_per_layer():
         """An expert stack takes its input plane from the layer (`<prefix>.su`), a plain tensor from its own `.suh`."""
         np = _numpy()
@@ -2980,6 +3011,8 @@ def self_test():
              ("--audit names the store the writer emits, not bf16", audit_says_what_the_writer_actually_emits, False),
              ("the head order follows the head count, 48 or 32, and refuses the rest",
               head_order_follows_the_head_count, False),
+             ("an expert stack may carry one input plane per expert",
+              an_expert_stack_may_take_one_input_plane_per_expert, False),
              ("ht planes resolve per tensor or per layer, and a 3-D stack decodes",
               ht_planes_resolve_per_tensor_or_per_layer, False),
              ("the ht G5 vector only judges the container it came from", golden_applies_only_to_the_reference_container, False),
@@ -3265,8 +3298,16 @@ def ht_chunks(source, row, by_name, use_range=False, rows=None):
                                use_range=use_range), "<f2").astype(np.float64)
     sv = np.frombuffer(_region(source, by_name[sv_name]["offset"], by_name[sv_name]["bytes"],
                                use_range=use_range), "<f2").astype(np.float64)
-    if su.size != k or sv.size != n:
-        raise H.BadContainer(f"{row['name']}: rotation vectors of {su.size}/{sv.size}, not {k}/{n}")
+    # A 3-D expert stack's input plane comes in two shapes, and both are real: shared by the whole stack (gate_up:
+    # `.su` [K], one input basis for every expert) or one per expert (down_proj: `.suh` [E, K], 131072 for E=256 and
+    # K=512).  The output plane is always one entry per row.
+    per_expert_su = len(dims) == 3 and su.size == dims[0] * k and su.size != k
+    if not (su.size == k or per_expert_su) or sv.size != n:
+        raise H.BadContainer(f"{row['name']}: rotation vectors of {su.size}/{sv.size}, not {k}/{n}"
+                             f"{'' if len(dims) != 3 else f' (or {dims[0] * k} for one plane per expert)'}")
+    if per_expert_su and dims[1] % HT_BAND:
+        raise H.BadContainer(f"{row['name']}: {dims[1]} rows per expert is not on the {HT_BAND} band grid, so a band "
+                             f"would straddle two experts' input planes")
     codebook = ht_qparam(row.get("codec_param", 0x1208))[1]      # a row built by hand is mul1
     per_band = 8 * (k // 16) * HT_TILE
     lo, hi = rows or (0, n)
@@ -3279,7 +3320,8 @@ def ht_chunks(source, row, by_name, use_range=False, rows=None):
                       use_range=use_range)
         for b in range(bands):
             start = first + b * HT_BAND
-            yield ht_block(raw[b * per_band:(b + 1) * per_band], k, su, sv[start:start + HT_BAND], codebook)
+            su_b = su[(start // dims[1]) * k:(start // dims[1] + 1) * k] if per_expert_su else su
+            yield ht_block(raw[b * per_band:(b + 1) * per_band], k, su_b, sv[start:start + HT_BAND], codebook)
 
 
 def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8, rows=None):

@@ -47,11 +47,16 @@ struct GgufTensorInfo {
     std::string name;
     std::vector<uint64_t> dims;  // ne[0], ne[1], ... -- exactly as the file stores them
     uint32_t type = 0;
+    uint64_t offset = 0;          // from the data section, which is `data_start` in the file
 };
 
 struct GgufHeader {
     std::vector<std::pair<std::string, GgufValue>> kv;  // file order, which is the order a writer sees
     std::vector<GgufTensorInfo> tensors;
+    // engine#3848 item 3: where the tensor DATA starts -- the header padded up to `general.alignment`
+    // (32 unless the file says otherwise). A repack reads the tensors, so it needs this and the per-
+    // tensor offsets above; the readers that only ask "which tensors does this file have" ignore both.
+    uint64_t data_start = 0;
 
     const GgufValue* find(const std::string& key) const {
         for (const auto& p : kv)
@@ -162,8 +167,18 @@ inline bool gguf_read_header(const std::string& path, GgufHeader* out) {
             if (!rd(&t.dims[d], 8)) return false;
         uint64_t off = 0;
         if (!rd(&t.type, 4) || !rd(&off, 8)) return false;
+        t.offset = off;
         out->tensors.push_back(std::move(t));
     }
+    // the data section begins at the next alignment boundary after the directory, and `alignment` is a
+    // u32 key in the file's own metadata (gguf spec: general.alignment, default 32)
+    uint64_t alignment = 32;
+    if (const GgufValue* a = out->find("general.alignment")) {
+        if (a->kind == GgufValue::INT && a->i > 0 && a->i <= 4096) alignment = static_cast<uint64_t>(a->i);
+    }
+    const std::streamoff here = f.tellg();
+    if (here < 0) return false;
+    out->data_start = (static_cast<uint64_t>(here) + alignment - 1) / alignment * alignment;
     return true;
 }
 

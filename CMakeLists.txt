@@ -315,6 +315,23 @@ if(ONEBIT_LLAMA_INPROC)
     set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
     set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    # engine#3848 item 1's GPU half, measured on a box-hold ticket: the HRX backend is a ggml BACKEND MODULE, and
+    # ggml only loads modules when it is built for it -- with DL off `--ngl 999` places 29/29 layers on the CPU and
+    # `GGML_BACKEND_PATH` does nothing; with DL on the same binary loads `libggml-hrx.so` and places 29/29 on HRX0
+    # (res/tglm-item1/hrx-dl/ticket.log, 1.0 s to listen, all four endpoints answering).
+    #
+    # It is an OPTION and not a default, for two measured reasons: `GGML_BACKEND_DL` makes `ggml-cpu` a module too,
+    # so the binary only works when the modules sit beside it (the appliance does that for llama-server; a bare
+    # build tree puts them in build/bin) -- on by default would break every row that runs
+    # `$<TARGET_FILE:onebit>` from build/. And `GGML_NATIVE` must go off with it (ggml-cpu/CMakeLists.txt:417
+    # refuses the pair), trading a native CPU build for a generic one. The other half is fork PR llama.cpp#619,
+    # without which an HRX tree cannot build DL-on at all (its analyze-graph tool and its test block both LINK the
+    # backend).
+    option(ONEBIT_LLAMA_HRX_DL "Build the in-process fork for dynamic backends, so HRX is loadable at run time" OFF)
+    if(ONEBIT_LLAMA_HRX_DL)
+        set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+        set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
     target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp)
     target_link_libraries(onebit PRIVATE llama ggml)

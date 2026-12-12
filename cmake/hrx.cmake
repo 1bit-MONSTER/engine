@@ -269,6 +269,14 @@ if(ONEBIT_HRX_BUILD_TESTS)
     set(_hrx_test_targets test-hrx-ops hrx-ops-test)
 endif()
 
+if(ONEBIT_LLAMA_HRX_DL)
+    set(_hrx_backend_dl ON)
+    set(_hrx_native OFF)
+else()
+    set(_hrx_backend_dl OFF)
+    set(_hrx_native ON)
+endif()
+
 ExternalProject_Add(llama_hrx
     SOURCE_DIR ${CMAKE_SOURCE_DIR}/third_party/llama.cpp
     BINARY_DIR ${CMAKE_BINARY_DIR}/hrx/llama
@@ -278,7 +286,12 @@ ExternalProject_Add(llama_hrx
         -DCMAKE_C_COMPILER=${ONEBIT_HRX_TOOLCHAIN}/bin/amdclang
         -DCMAKE_CXX_COMPILER=${ONEBIT_HRX_TOOLCHAIN}/bin/amdclang++
         -DHRX_SOURCE_DIR=${CMAKE_SOURCE_DIR}/third_party/hrx-system
-        -DGGML_HRX=ON -DGGML_VULKAN=OFF -DGGML_CUDA=OFF -DGGML_HIP=OFF -DGGML_NATIVE=ON -DGGML_CPU=ON
+        # engine#3848 item 1: with ONEBIT_LLAMA_HRX_DL the engine loads this backend at RUN TIME, which needs the
+        # HRX tree to build it as a ggml module (`ggml-hrx` as MODULE_LIBRARY exporting `ggml_backend_init`, and the
+        # fork guards for its analyze-graph tool and its test block, llama.cpp#619). ggml refuses GGML_NATIVE with
+        # DL, so the pair moves together; the default tree keeps the linked-backend build it always had.
+        -DGGML_HRX=ON -DGGML_VULKAN=OFF -DGGML_CUDA=OFF -DGGML_HIP=OFF -DGGML_CPU=ON
+        -DGGML_NATIVE=${_hrx_native} -DGGML_BACKEND_DL=${_hrx_backend_dl}
         -DGGML_HRX_HIP_COMPILER=${ONEBIT_HRX_HIP_COMPILER}
         "-DGGML_HRX_HIP_FLAGS=${ONEBIT_HRX_HIP_FLAGS}"
         -DLLAMA_BUILD_SERVER=ON -DLLAMA_CURL=OFF

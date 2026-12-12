@@ -65,6 +65,12 @@ else
     body=$(curl -s -m 60 -X POST "http://127.0.0.1:$port/v1/chat/completions" -H 'content-type: application/json' \
                 -d '{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0}')
     check "the default route answers chat with the split payload" 'case "$body" in *"\"content\""*) true;; *) false;; esac'
+# --print-backend's whole purpose is to hand a CALLER (Lemonade's onebit recipe) a command it can exec, so it must print
+# the child's plan even under the in-process default -- an "1bit in-process model.gguf" argv is a plan nobody can run.
+plan=$(env -u GGML_BACKEND_PATH "$bin" serve -m "$model" --device cpu --print-backend 2>/dev/null)
+check "--print-backend still prints a runnable llama-server plan by default" \
+    'echo "$plan" | grep -q "llama-server" && ! echo "$plan" | grep -q "in-process"'  
+
 # the sibling routes the child implements: with no child running they must SAY SO and name the flag, not answer a
 # dead-port "backend did not answer" (review, 12-13: /slots forwarded to an unbound port and 502'd)
 body=$(curl -s -m 10 -w '\n%{http_code}' "http://127.0.0.1:$port/slots")

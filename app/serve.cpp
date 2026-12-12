@@ -1789,6 +1789,10 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     return false;
 #else
     if (o.llama_child) { why_not = "--llama-child"; return false; }
+    // --print-backend exists to hand a CALLER the command it will start (Lemonade's onebit recipe, one HTTP hop) -- the
+    // in-process route has no such command, so those modes keep asking the child's question. Printing an in-process
+    // descriptor instead would be a plan nobody can exec, which is the failure these rows caught (build, 12-13).
+    if (o.print_backend || o.print_backend_env) { why_not = "--print-backend"; return false; }
     if (device != "hrx" && device != "cpu") { why_not = "--device " + device; return false; }
     if (!o.ple.empty() || !o.ple_sidecar.empty()) { why_not = "PLE (--ple/--ple-sidecar) is the child's"; return false; }
     if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }

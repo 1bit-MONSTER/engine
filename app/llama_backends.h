@@ -41,6 +41,14 @@ bool onebit_llama_has_device(const char * needle); // roster name or description
 // --device; the route's word for it ("vulkan") is not a device name and the child would refuse it.
 std::string onebit_llama_device_name(const char * needle);
 
+// P3 (#4375 review, 12-17). Two things a route fact must not do: die on a module it is only ASKING about, and pay a
+// full backend init to answer. Mapping a truncated file faults in the loader (SIGBUS, measured rc 135 on a 4 KiB
+// copy), so the file is checked first -- magic, and that the section headers the loader walks are inside the file.
+// `onebit_llama_module_device` loads ONLY the named module and asks IT for devices: no llama_backend_init, so an
+// HRX build does not open libggml-hrx.so just to decide where a request would go.
+bool onebit_llama_module_sane(const std::string & path, std::string * why = nullptr);
+std::string onebit_llama_module_device(const std::string & path, const char * needle);  // "" = not registered
+
 }  // namespace onebit
 
 #endif  // ONEBIT_LLAMA_BACKENDS_H

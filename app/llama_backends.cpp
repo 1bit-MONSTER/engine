@@ -63,6 +63,53 @@ bool backend_registered(const char * needle) {
     return false;
 }
 
+bool onebit_llama_module_sane(const std::string & path, std::string * why) {
+    std::FILE * f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) { if (why) *why = "cannot be opened"; return false; }
+    unsigned char eh[64];
+    const size_t got = std::fread(eh, 1, sizeof(eh), f);
+    long size = -1;
+    if (std::fseek(f, 0, SEEK_END) == 0) size = std::ftell(f);
+    std::fclose(f);
+    if (got < sizeof(eh) || eh[0] != 0x7f || eh[1] != 'E' || eh[2] != 'L' || eh[3] != 'F') {
+        if (why) *why = "is not an ELF file";
+        return false;
+    }
+    const bool is64 = eh[4] == 2;
+    unsigned long long off = 0, ent = 0, num = 0;
+    if (is64) {
+        std::memcpy(&off, eh + 40, 8); std::memcpy(&ent, eh + 58, 2); std::memcpy(&num, eh + 60, 2);
+    } else {
+        unsigned int o32 = 0; std::memcpy(&o32, eh + 32, 4); off = o32;
+        unsigned short a = 0, b = 0; std::memcpy(&a, eh + 46, 2); std::memcpy(&b, eh + 48, 2); ent = a; num = b;
+    }
+    if (num == 0 || ent == 0) return true;  // no section table to fault on; the loader decides
+    const unsigned long long need = off + num * ent;
+    if (size >= 0 && (unsigned long long) size < need) {
+        if (why) *why = "is truncated (" + std::to_string((long long) size) + " bytes, its section table ends at " +
+                         std::to_string((long long) need) + ")";
+        return false;
+    }
+    return true;
+}
+
+std::string onebit_llama_module_device(const std::string & path, const char * needle) {
+    if (needle == nullptr || *needle == '\0') return {};
+    if (!onebit_llama_module_sane(path)) return {};
+    ggml_backend_reg_t reg = ggml_backend_load(path.c_str());
+    if (reg == nullptr) return {};
+    std::string found;
+    for (size_t i = 0; i < ggml_backend_reg_dev_count(reg) && found.empty(); i++) {
+        ggml_backend_dev_t d = ggml_backend_reg_dev_get(reg, i);
+        if (d == nullptr) continue;
+        const char * nm = ggml_backend_dev_name(d);
+        const char * de = ggml_backend_dev_description(d);
+        if ((nm != nullptr && std::strstr(nm, needle) != nullptr) ||
+            (de != nullptr && std::strstr(de, needle) != nullptr)) found = nm != nullptr ? nm : "";
+    }
+    return found;
+}
+
 void onebit_llama_load_out_of_tree_backends() {
     if (backend_registered("HRX")) return;  // GGML_BACKEND_PATH or an earlier open already did it
     const std::string dir = exe_dir();

@@ -466,7 +466,7 @@ std::string default_llama_server() {
 // The devices this engine no longer has (RFC #213 stage 3, 2026-10-01: HRX + NPU only, zero
 // Vulkan, zero ROCm; the core strip, 2026-10-04: no ZINC). Asked for by name, serve says so
 // instead of failing somewhere later.
-static bool ggml_vulkan_module_present();    // defined beside launch_for; declared here for the device refusal
+static bool ggml_vulkan_module_present(std::string * where = nullptr);  // defined beside launch_for; names the file
 static bool ggml_vulkan_backend_available(); // the module is there AND registered a device (P3, #4375)
 
 void refuse_removed_device(const std::string& device) {
@@ -475,14 +475,20 @@ void refuse_removed_device(const std::string& device) {
     // DEFAULT route order still sends nothing to it until its measured tok/s + same-top-1 row lands (each route is
     // earned). ROCm stays removed: no route in the one-binary plan asks for it.
     if (device == "vulkan") {
-        if (!ggml_vulkan_backend_available())
-            // #4369's distinction, for the same reason: "there is no module" and "the module did not come up" are
-            // different problems with different fixes, and the second is what a box without a Vulkan ICD gets.
-            throw std::runtime_error(!ggml_vulkan_module_present()
-                                         ? "--device vulkan: no ggml-vulkan module beside this binary (build with "
-                                           "-DONEBIT_LLAMA_VULKAN_DL=ON, P3)"
-                                         : "--device vulkan: the ggml-vulkan module is there but did not load (no "
-                                           "Vulkan ICD? `1bit llama-probe` prints the device roster)");
+        if (!ggml_vulkan_backend_available()) {
+            // #4369's distinction, for the same reason: "no module", "a module that cannot even be mapped" and "a
+            // module that mapped but registered no device" are three problems with three fixes (#4375 review).
+            std::string where, why;
+            if (!ggml_vulkan_module_present(&where))
+                throw std::runtime_error("--device vulkan: no ggml-vulkan module beside this binary (build with "
+                                         "-DONEBIT_LLAMA_VULKAN_DL=ON, P3)");
+            if (!onebit::onebit_llama_module_sane(where, &why))
+                throw std::runtime_error("--device vulkan: the ggml-vulkan module beside this binary " + why +
+                                         " -- a half-copied module faults the loader, so it is checked before it is "
+                                         "opened; reinstall it");
+            throw std::runtime_error("--device vulkan: the ggml-vulkan module is there but registered no device (no "
+                                     "Vulkan ICD? `1bit llama-probe` prints the device roster)");
+        }
         return;
     }
     if (device == "rocm")
@@ -1715,19 +1721,26 @@ void check_lora_adapters(const Options& o) {
 // question the HRX message asks -- "did it register" -- and not "is there a file". Cheap when there is no module (the
 // filesystem answer short-circuits), and llama_backend_init is idempotent when there is one.
 static bool ggml_vulkan_backend_available() {
-    if (!ggml_vulkan_module_present()) return false;
-    onebit::onebit_llama_backends_ready();
-    return onebit::onebit_llama_has_device("Vulkan");
+    std::string where;
+    if (!ggml_vulkan_module_present(&where)) return false;
+    // Only the Vulkan module, and only its own registry: llama_backend_init() would also open libggml-hrx.so in an
+    // HRX-DL build and create a Vulkan instance to answer a question about where a request WOULD go (#4375 review).
+    return !onebit::onebit_llama_module_device(where, "Vulkan").empty();
 }
 
-static bool ggml_vulkan_module_present() {
+static bool ggml_vulkan_module_present(std::string * where) {
     std::error_code ec;
     const char* env = std::getenv("GGML_BACKEND_PATH");
-    if (env != nullptr && *env != '\0' && fs::exists(env, ec)) return true;
+    if (env != nullptr && *env != '\0' && fs::exists(env, ec)) {
+        if (where != nullptr) *where = env;
+        return true;
+    }
     const fs::path self = fs::read_symlink("/proc/self/exe", ec);
     if (ec || self.empty()) return false;
     const fs::path beside = self.parent_path() / "libggml-vulkan.so";
-    return fs::exists(beside, ec);
+    if (!fs::exists(beside, ec)) return false;
+    if (where != nullptr) *where = beside.string();
+    return true;
 }
 
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
@@ -3821,6 +3834,7 @@ int serve_child(const Options& given) {
         // beside the binary means the route CAN run. It is NOT ranked for default traffic until its measured tok/s +
         // same-top-1 row lands ("each route is earned"), so `vulkan_earned` follows the operator naming the route in
         // --route-order, not the module's presence.
+        facts.vulkan_module = ggml_vulkan_module_present();
         facts.vulkan        = ggml_vulkan_backend_available();
         facts.vulkan_earned = false;
         route_facts  = facts;

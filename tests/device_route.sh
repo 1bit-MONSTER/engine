@@ -163,6 +163,17 @@ if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
     bin_real=$(realpath "$bin")
     check "--device vulkan launches this binary's own llama-serve" '[[ "$pb" == *"llama-serve"* && "$pb" == *"$bin_real"* ]]'
     check "  ... with the device ngl and no llama-server-only flag" '[[ "$pb" == *"\"--ngl\",\"999\""* ]] && [[ "$pb" != *"--cache-reuse"* ]]'
+    # #4375 review, measured on the head before it: a half-copied module (an interrupted cp or package step) made
+    # `serve` die on SIGBUS (rc 135) inside route selection, before any message could print. The file is now checked
+    # before it is opened, so the arm that matters is "refused, not mapped".
+    tdir="$scratch/trunc"; mkdir -p "$tdir"
+    cp "$bin" "$tdir/1bit"
+    head -c 4096 "$(dirname "$bin")/libggml-vulkan.so" > "$tdir/libggml-vulkan.so"
+    trc=0
+    timeout 60 "$tdir/1bit" serve -m "$scratch/plain.gguf" --device vulkan --print-backend --port 0 \
+        >"$tdir/log" 2>&1 || trc=$?
+    check "a truncated module is refused instead of mapped (no SIGBUS)" \
+          '[ "$trc" -ne 135 ] && grep -q "is truncated" "$tdir/log"'
 else
     check "--device vulkan without the module names the build option, not a removal" \
           'refused "-DONEBIT_LLAMA_VULKAN_DL=ON" plain --device vulkan'

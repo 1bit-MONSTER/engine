@@ -68,23 +68,21 @@ static int mkdir_p(const char* path) {
     return mkdir(buf, 0700) == 0 || errno == EEXIST;
 }
 
+// Act on the path once each, never stat() it and then act on the answer: a check followed by a use is a
+// race, and CodeQL is right that the two can disagree.  opendir() succeeding is the only evidence of a
+// directory this needs, and a path that is not one falls through to unlink().
 static void rm_rf(const char* path) {
-    struct stat st;
-    if (lstat(path, &st) != 0) return;
-    if (S_ISDIR(st.st_mode)) {
-        DIR* d = opendir(path);
-        if (d != NULL) {
-            struct dirent* e;
-            while ((e = readdir(d)) != NULL) {
-                if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-                char sub[4096];
-                snprintf(sub, sizeof sub, "%s/%s", path, e->d_name);
-                rm_rf(sub);
-            }
-            closedir(d);
+    DIR* d = opendir(path);
+    if (d != NULL) {
+        struct dirent* e;
+        while ((e = readdir(d)) != NULL) {
+            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+            char sub[4096];
+            snprintf(sub, sizeof sub, "%s/%s", path, e->d_name);
+            rm_rf(sub);
         }
-        rmdir(path);
-        return;
+        closedir(d);
+        if (rmdir(path) == 0) return;
     }
     unlink(path);
 }

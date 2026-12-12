@@ -4821,6 +4821,10 @@ int serve_child(const Options& given) {
                 // "the child is the fallback" has to mean this: a file the in-process loader refuses -- a header-only or
                 // partial GGUF is the case that found it (build's `smoke_serve`, 12-13) -- is served by the child rather
                 // than refused, and the reason is printed so the difference is visible instead of mysterious.
+                //
+                // `b.port` is load-bearing: it is the free_port() the in-process route never bound, and the child must
+                // bind exactly that number because `forward()` dials it. Do not "clean up" the unused port on the
+                // in-process Launch without moving this too (review, 12-13).
                 std::fprintf(stderr, "1bit serve: in-process load failed (%s); falling back to the llama-server child\n",
                              err.c_str());
                 Options o_child = o;

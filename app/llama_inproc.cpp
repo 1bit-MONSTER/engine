@@ -319,6 +319,11 @@ bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
     close_locked();
     const bool ok = load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,
                          cfg.n_ctx, err);
+    // A FAILED load can leave a context behind: `load()` builds one before it knows the file is unusable, and this path
+    // used to keep it -- while serve's fallback then started the child on the same weights, i.e. two copies resident at
+    // once (the double-residency shape that OOM'd this box on 12-11, engine#4330). Unwind it here, where the failure is
+    // known, rather than trusting every future early return in load() to do it (review, 12-13).
+    if (!ok) close_locked();
     g.loaded.store(ok, std::memory_order_release);
     return ok;
 }

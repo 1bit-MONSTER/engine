@@ -107,6 +107,15 @@ sleep 3
 check "a file the in-process loader refuses falls back to the child, and says why" \
     'grep -q "in-process load failed" "$scratch/fallback.log" && grep -q "falling back to the llama-server child" "$scratch/fallback.log"'
 check "and the fallback is not logged as an in-process route" '! grep -q "served in this process" "$scratch/fallback.log"'
+# The DISPATCH, not the log (review, 12-13): the regression was "503 model is loading forever", which a grep cannot catch.
+# A header-only GGUF cannot be served by EITHER route -- the child refuses it too (`key not found in model:
+# llama.context_length`) -- so the separating signal is what serve does next: stuck dispatch keeps the process up and
+# answers 503 for ever, correct dispatch hands the file to the child, the child's load fails, and serve exits naming the
+# child's own error. That is testable, and it is the difference the reviewer asked for.
+exited=no
+for _ in $(seq 1 40); do kill -0 $pf 2>/dev/null || { exited=yes; break; }; sleep 0.5; done
+check "dispatch followed the fallback and serve exits on the child's load failure (not 503 for ever)" \
+    '[ "$exited" = yes ] && grep -q "failed to load model" "$scratch/fallback.log"'
 kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
 
 # a child-only feature must be named rather than silently served differently

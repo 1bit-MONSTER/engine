@@ -15,6 +15,7 @@
 #include "q4nx_device.h"
 
 #include "file_map.h"
+#include "forward/include/file_create.h"   // 0600, never through a symlink: these two write the container and its config
 #include "model.h"
 #include "q4nx.h"
 #include "q4nx_cache_sweep.h"
@@ -96,13 +97,16 @@ json read_table(const std::string& path, uint64_t& base) {
 void write_table(const std::string& path, const json& table, const std::vector<uint8_t>& blob) {
     std::string header = table.dump();
     header.append((64 - header.size() % 64) % 64, ' ');
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    // 0600 and O_NOFOLLOW (forward/include/file_create.h): this is the container's weights, at a predictable name
+    // inside a cache directory, so it is a dump and takes the private opener rather than ofstream's 0666 & ~umask.
+    FILE* f = onebit_fopen_private_wb(path.c_str());
     if (!f) throw std::runtime_error("cannot write " + path);
     const uint64_t n = header.size();
-    f.write(reinterpret_cast<const char*>(&n), 8);
-    f.write(header.data(), std::streamsize(header.size()));
-    f.write(reinterpret_cast<const char*>(blob.data()), std::streamsize(blob.size()));
-    if (!f) throw std::runtime_error("short write into " + path);
+    bool wrote = fwrite(&n, 1, sizeof n, f) == sizeof n;
+    wrote = wrote && fwrite(header.data(), 1, header.size(), f) == header.size();
+    wrote = wrote && (blob.empty() || fwrite(blob.data(), 1, blob.size(), f) == blob.size());
+    const bool closed = fclose(f) == 0;
+    if (!wrote || !closed) throw std::runtime_error("short write into " + path);
 }
 
 // What the device-form conversion changes: an I8 tensor whose last dimension is the imported
@@ -368,16 +372,21 @@ DeviceForm device_form(const std::string& model_path, const std::string& cache_d
         if (ec) throw std::runtime_error("cannot copy config.json: " + ec.message());
     }
     {
-        std::ofstream f(tmp + "/device_form.json", std::ios::trunc);
-        f << json{{"format", 1},
-                  {"source", source},
-                  {"model_bytes", int64_t(file_bytes)},
-                  {"model_mtime", mtime},
-                  {"tensors", tensors},
-                  {"tiles", tiles},
-                  {"tile_bytes", int64_t(kTileBytes)}}
-                 .dump();
+        const std::string body = json{{"format", 1},
+                                      {"source", source},
+                                      {"model_bytes", int64_t(file_bytes)},
+                                      {"model_mtime", mtime},
+                                      {"tensors", tensors},
+                                      {"tiles", tiles},
+                                      {"tile_bytes", int64_t(kTileBytes)}}
+                                     .dump();
+        // 0600 and O_NOFOLLOW, matching the packer (npu/q4nx_pack.cpp): a later serve reads this back, but it is
+        // ours and it is created at a predictable name in a directory another process can reach.
+        FILE* f = onebit_fopen_private_wb((tmp + "/device_form.json").c_str());
         if (!f) throw std::runtime_error("cannot write " + tmp + "/device_form.json");
+        const bool wrote = fwrite(body.data(), 1, body.size(), f) == body.size();
+        const bool closed = fclose(f) == 0;
+        if (!wrote || !closed) throw std::runtime_error("cannot write " + tmp + "/device_form.json");
     }
     fs::create_directories(root, ec);
     fs::rename(tmp, dir, ec);

@@ -1751,7 +1751,11 @@ static bool ggml_vulkan_module_present(std::string * where) {
 // to guess. A tree built WITHOUT DL has the backend linked in and nothing to name: the file's absence is the signal.
 static std::vector<std::string> hrx_backend_module_env(const std::string& server_path) {
     std::vector<std::string> out;
-    if (std::getenv("GGML_BACKEND_PATH") != nullptr) return out;  // an explicit path wins, as it does in-process
+    // An explicit path wins, as it does in-process -- but an EMPTY one is not a path: `GGML_BACKEND_PATH=` is how a
+    // wrapper clears a variable it does not want, and treating that as "the operator meant this" left the child with
+    // `invalid device: HRX0` (measured 12-13 on a harness that set it empty).
+    if (const char * explicit_path = std::getenv("GGML_BACKEND_PATH"); explicit_path != nullptr && *explicit_path != '\0')
+        return out;
     std::error_code ec;
     const fs::path beside = fs::path(server_path).parent_path() / "libggml-hrx.so";
     if (!fs::exists(beside, ec)) return out;
@@ -1765,6 +1769,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
     l.port = child_port;
     std::vector<std::string>& argv = l.argv;
     std::vector<std::string>& env = l.env;
+    std::vector<std::string>& env_override = l.env_override;  // owned values that must beat what the caller inherited
     std::string& set_model = l.set_model;
     if (o.ssd_streaming_removed) throw std::runtime_error("--ssd-streaming was removed with --device ds4 (2026-11-02)");
     if (o.npu_streams != 1 && device != "npu") throw std::runtime_error("--npu-streams works with --device npu");
@@ -1937,12 +1942,24 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #endif
         }
         if (device == "hrx") {
+            // env_override for the same reason as the module below: `pick_hrx_libhsa` takes --hrx-libhsa FIRST and the
+            // environment second (app/hrx_runtime.h), so serve has already decided -- and a stale inherited value that
+            // won the merge would make the log's "HSA runtime <path>" line name one file while the child opened another
+            // (review, 12-13: the same bug as GGML_BACKEND_PATH, two lines up).
             const std::string hsa = hrx_libhsa(o.hrx_libhsa);
-            if (!hsa.empty()) env.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
+            if (!hsa.empty()) env_override.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
+            // env_override, not env: merge_env() keeps the INHERITED value when the key is already present, so an empty
+            // or stale GGML_BACKEND_PATH= in the caller's environment would silently win over the module beside the
+            // server (measured 12-13: the child came back "invalid device: HRX0" with the file right there).
             for (const auto& e : hrx_backend_module_env(o.llama_server.empty() ? default_llama_server() : o.llama_server))
-                env.push_back(e);
+                env_override.push_back(e);
             announce_hrx_runtime(o);
             announce_cwsr_env(o);
+            // The CWSR trio deliberately stays on `env` (inherited value wins): app/hrx_cwsr.h:29-36 documents the rule
+            // as "a variable the user set still wins, as for every serve variable", and decide_cwsr_placement() has
+            // already consulted this environment before emitting anything -- so the entry it produces is the one the
+            // user did not set, and letting the inherited value win is the documented behaviour rather than an accident
+            // that merely looks like the two lines above it (review, 12-13).
             for (const auto& e : hrx_cwsr_env(o)) env.push_back(e);  // engine#315 (app/hrx_cwsr.h)
             // engine #390 (docs/serve.md, "Off-HRX placement"): the backend's placement observer
             // prints one line per graph when GGML_HRX_REPORT is set, and refuses the graph with
@@ -2796,8 +2813,8 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
                   std::string("--") + role};
         // the same ROCr the chat server gets, or the RAG server cannot open HRX0 ("invalid device: HRX0")
         if (const std::string hsa = hrx_libhsa(o.hrx_libhsa); !hsa.empty())
-            l.env.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
-        for (const auto& e : hrx_backend_module_env(server)) l.env.push_back(e);
+            l.env_override.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
+        for (const auto& e : hrx_backend_module_env(server)) l.env_override.push_back(e);
         announce_hrx_runtime(o);
         announce_cwsr_env(o);
         for (const auto& e : hrx_cwsr_env(o)) l.env.push_back(e);  // engine#315 (app/hrx_cwsr.h)
@@ -3262,13 +3279,21 @@ int print_backend(const Options& o, const Launch& l) {
     if (o.role.empty() && l.device.rfind("vulkan", 0) != 0 && !has("--cache-reuse"))
         argv.insert(argv.end(), {"--cache-reuse", "256"});
     json env = json::object();
+    // A value the user set wins for the entries serve merely *offers* -- and the entries serve OWNS (`env_override`,
+    // the same channel Child uses) are added afterwards so the plan a caller starts the backend from matches what the
+    // child would really get. Before this, the HSA path needed a special case here (engine#3314) precisely because it
+    // was pushed as an offer while being serve's own decision; with it in env_override the rule is one line for every
+    // owned variable, including the HRX module beside the server.
     for (const std::string& e : l.env) {
         const auto eq = e.find('=');
         if (eq == std::string::npos) continue;
         const std::string key = e.substr(0, eq);
-        // a value the user set wins, except the HSA runtime when --hrx-libhsa named one (engine#3314)
-        const bool owned = key == "IREE_HAL_AMDGPU_LIBHSA_PATH" && !o.hrx_libhsa.empty();
-        if (owned || !std::getenv(key.c_str())) env[key] = e.substr(eq + 1);
+        if (!std::getenv(key.c_str())) env[key] = e.substr(eq + 1);
+    }
+    for (const std::string& e : l.env_override) {
+        const auto eq = e.find('=');
+        if (eq == std::string::npos) continue;
+        env[e.substr(0, eq)] = e.substr(eq + 1);
     }
     if (o.print_backend_env) {
         // --print-backend-env: the same environment as NAME=VALUE lines, for a caller that starts the

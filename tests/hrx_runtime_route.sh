@@ -104,6 +104,35 @@ check "linked tree: nothing to name, so GGML_BACKEND_PATH is not invented" \
     '! grep -q "GGML_BACKEND_PATH" "$scratch/nomod.json"'
 GGML_BACKEND_PATH=/somewhere/else/libggml-x.so ONEBIT_HRX_NO_TRIO_OK=1 run "$scratch/usermod.json" --device hrx \
     --llama-server "$scratch/dl-tree/llama-server" --hrx-cwsr-placement off --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+# The HSA path is serve's own choice when --hrx-libhsa names one (pick_hrx_libhsa takes the option first), so an
+# inherited stale value must not win the merge -- the log would name one runtime and the child would open another.
+mkdir -p "$scratch/stale"
+printf 'a stale runtime from somewhere else\n' > "$scratch/stale/libhsa-runtime64.so.1"
+IREE_HAL_AMDGPU_LIBHSA_PATH=$scratch/stale/libhsa-runtime64.so.1 ONEBIT_HRX_NO_TRIO_OK=1 \
+    run "$scratch/stalehsa.json" --device hrx --hrx-cwsr-placement off --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+check "an inherited stale IREE_HAL_AMDGPU_LIBHSA_PATH does not beat --hrx-libhsa" \
+    'grep -q "$scratch/fake-libhsa-runtime64.so.1" "$scratch/stalehsa.json" && ! grep -q "stale" "$scratch/stalehsa.json"'
+
+# The CWSR trio is the opposite direction on purpose (app/hrx_cwsr.h:29-36: "a variable the user set still wins, as
+# for every serve variable"), and WHICH line it produces depends on the build: with the HRX_ALLOW_NO_SVM gate the
+# decision appends "kept from the environment"; without the gate it refuses and names the gate. The arm asserts
+# whichever this build does, rather than pinning one shape and failing on the other.
+if "$bin" serve -m "$scratch/plain.gguf" --device hrx --hrx-cwsr-placement on --print-backend >/dev/null 2>&1; then
+    HSA_USE_SVM=1 ONEBIT_HRX_NO_TRIO_OK=1 \
+        run "$scratch/cwsruser.json" --device hrx --hrx-cwsr-placement on --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+    check "with the gate: a CWSR variable the user set is kept (documented precedence)" \
+        'grep -q "kept from the environment" "$scratch/cwsruser.json.log"'
+else
+    HSA_USE_SVM=1 ONEBIT_HRX_NO_TRIO_OK=1 \
+        run "$scratch/cwsruser.json" --device hrx --hrx-cwsr-placement on --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+    check "without the gate: the on-request is refused by naming the gate" \
+        'grep -q "no HRX_ALLOW_NO_SVM gate" "$scratch/cwsruser.json.log"'
+fi
+
+GGML_BACKEND_PATH= ONEBIT_HRX_NO_TRIO_OK=1 run "$scratch/emptyenv.json" --device hrx \
+    --llama-server "$scratch/dl-tree/llama-server" --hrx-cwsr-placement off --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+check "an EMPTY GGML_BACKEND_PATH is not an explicit path: the child still gets the module beside it (measured 12-13: a harness that set it empty left the child with 'invalid device: HRX0')" \
+    'grep -q "$scratch/dl-tree/libggml-hrx.so" "$scratch/emptyenv.json"'
 check "an explicit GGML_BACKEND_PATH wins over the one beside the server" \
     'grep -q "/somewhere/else/libggml-x.so" "$scratch/usermod.json" && ! grep -q "$scratch/dl-tree" "$scratch/usermod.json"'
 

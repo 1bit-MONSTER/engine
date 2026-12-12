@@ -122,9 +122,14 @@ wait
 
 # 8. CI and release alternate
 reset
-L cl-h H 1 & sleep 0.3                                                         # a holder, so all three queue
-ci gpu sh -c "$(job C1 0.2)" & sleep 0.15; ci gpu sh -c "$(job C2 0.2)" & sleep 0.15
-REL "cl-hrxtest #3580 r1" R1 0.2 & sleep 0.15
+L cl-h H 1 & until_true 'grep -qx H "$T/order"'                               # a holder, so all three queue
+# Poll for each ticket to BE in the queue instead of sleeping a fixed 0.15 s between launches. On a loaded CI runner
+# C2 had not registered when R1 arrived, so the observed order was "H C2 R1 C1" and the arm failed on a scheduling
+# artefact rather than on the rule it tests (BACKLOG, st-media 12-11, "release starved by CI: H C2 R1 C1").
+# The order this arm asks about is the one it sets up -- C1, then R1, then C2 -- so each wait makes that order exact.
+ci gpu sh -c "$(job C1 0.2)" & until_true '[ "$(klass 0-c-)" -ge 1 ]'
+REL "cl-hrxtest #3580 r1" R1 0.2 & until_true '[ "$(klass 0-r-)" -ge 1 ]'
+ci gpu sh -c "$(job C2 0.2)" & until_true '[ "$(klass 0-c-)" -ge 2 ]'
 wait
 [ "$(order)" = "H C1 R1 C2 " ] && ok "CI and release alternate: $(order) (a release ticket waits for at most one CI ticket)" || bad "release starved by CI: $(order)"
 

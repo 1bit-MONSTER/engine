@@ -35,10 +35,14 @@ Usage:
 """
 
 import argparse
+import os
 import json
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pr_review_threads_check as threads_check  # noqa: E402 - after the sys.path insert, deliberately
 
 DEFAULT_REPOS = ('engine', 'llama.cpp', 'gpu-kernels', 'npu-kernels', 'lemonade', 'site',
                  # The owner's own repo, where loom-skills PRs land. It was in NO queue: this tool hard-coded OWNER for
@@ -64,41 +68,33 @@ def gh_graphql(query, variables):
     return subprocess.run(args, capture_output=True, text=True).stdout
 
 
-THREADS_QUERY = ('query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){'
-                 'pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage}'
-                 'nodes{isResolved}}}}}')
+def _graphql_via_gh(payload, _token=None):
+    """`pr_review_threads_check.fetch`'s signature, backed by `gh api graphql`.
 
-
-def parse_unresolved(payload):
-    """How many review threads are unresolved, or None when the answer cannot be read.
-
-    None is not zero: an unreachable API or a shape this does not know must never read as "no unresolved threads",
-    because that is exactly the silent state this reports.
+    The query, its short-page guard and the `unresolved()` predicate belong to `tools/ci/pr_review_threads_check.py`, which
+    `pr_conflict_check.py` already imports for exactly this reason ("shared rather than re-derived"). This module keeps no
+    copy of its own: two copies of one query is how the pre-pr row and the merge watcher end up disagreeing about the same PR.
     """
-    try:
-        threads = payload['data']['repository']['pullRequest']['reviewThreads']
-        nodes = threads['nodes']
-        more = (threads.get('pageInfo') or {}).get('hasNextPage')
-    except (KeyError, TypeError):
-        return None
-    if not isinstance(nodes, list):
-        return None
-    count = sum(1 for n in nodes if isinstance(n, dict) and n.get('isResolved') is False)
-    # `first:100` under-counts a PR with more threads than that. A count is only usable if it is the whole count, so a
-    # truncated answer is CANNOT TELL -- the same rule as an unreadable one, in the same direction.
-    if more is True:
-        return None
-    return count
+    args = ['gh', 'api', 'graphql', '-f', f'query={threads_check.QUERY}']
+    for k, v in payload.items():
+        args += ['-F', f'{k}={v}']
+    out = subprocess.run(args, capture_output=True, text=True).stdout
+    return json.loads(out or '{}')
 
 
 def unresolved_review_threads(repo, number):
-    """GitHub's own count of unresolved review threads on one PR (None when it cannot be read)."""
-    owner, name = split_repo(repo)
-    out = gh_graphql(THREADS_QUERY, {'owner': owner, 'name': name, 'number': number})
+    """The count of open review threads, or None when it cannot be told (never 0).
+
+    `read_threads` raises `CannotTell` for the shapes that must not read as clean: a short page (`totalCount` bigger than
+    the nodes returned), a repository/token the API will not answer for, GraphQL errors.
+    """
     try:
-        return parse_unresolved(json.loads(out or '{}'))
-    except json.JSONDecodeError:
+        nodes = threads_check.read_threads(number, slug(repo), token="", call=_graphql_via_gh)
+    except threads_check.CannotTell:
         return None
+    except (json.JSONDecodeError, ValueError):
+        return None
+    return len(threads_check.unresolved(nodes))
 
 
 def thread_marker(kind, unresolved, mergeable_state=None):
@@ -406,14 +402,23 @@ def self_test():
         'an owner-qualified name is used as given')
     chk(True, any('/' in r for r in DEFAULT_REPOS), "the defaults include a repo outside OWNER")
     chk(True, 'bong-water-water-bong/loom-skills' in DEFAULT_REPOS, "and it is the owner's loom-skills repo")
-    # The silent block (BACKLOG, hermes-review 12-11): an APPROVE at the head plus ONE unresolved review thread is a
-    # BLOCKED merge, and two PRs waited hours on exactly that with nothing in the fleet saying so.
-    chk(1, parse_unresolved({'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': [
-        {'isResolved': True}, {'isResolved': False}]}}}}}), 'one unresolved thread is counted, resolved ones are not')
-    chk(0, parse_unresolved({'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': []}}}}}),
-        'no threads is zero, not unknown')
-    chk(None, parse_unresolved({}), 'an unreadable answer is None, never 0: cannot-tell is not "no unresolved threads"')
-    chk(None, parse_unresolved({'data': {'repository': None}}), 'a null repository is None too')
+    # The silent block (BACKLOG, hermes-review 12-11): an approved PR with an open review thread is a merge that waits,
+    # and two PRs waited hours on exactly that with nothing in the fleet saying so. The QUERY is not this module's any
+    # more -- pr_review_threads_check owns it -- so these arms drive the shared reader through a fake call().
+    def _count(nodes, total=None):
+        payload = {'data': {'repository': {'pullRequest': {'reviewThreads': {
+            'totalCount': total if total is not None else len(nodes), 'nodes': nodes}}}}}
+        try:
+            got = threads_check.read_threads(1, '1bit-MONSTER/engine', token='', call=lambda p, t: payload)
+        except threads_check.CannotTell:
+            return None
+        return len(threads_check.unresolved(got))
+
+    chk(1, _count([{'isResolved': True}, {'isResolved': False}]),
+        'one open thread is counted, resolved ones are not')
+    chk(0, _count([]), 'no threads is zero, not unknown')
+    chk(None, _count([{'isResolved': False}], total=40),
+        'a short page is cannot-tell: a partial count is not a count (and the guard is the shared one)')
     chk(' (1 open review thread -- resolve it before asking for a merge)',
         thread_marker('READY', 1),
         'a verdict plus one open thread is named, without claiming a mechanism the tool did not check')
@@ -423,13 +428,6 @@ def self_test():
     chk('', thread_marker(None, 3), 'no verdict means the queue row already carries the PR: no duplicate marker')
     chk(' (open review threads: CANNOT TELL)', thread_marker('READY', None),
         'an unread count is declared as cannot-tell beside a verdict')
-    # `first:100` under-counts; a truncated page is CANNOT TELL, not a number that looks safe.
-    truncated = {'data': {'repository': {'pullRequest': {'reviewThreads': {
-        'pageInfo': {'hasNextPage': True}, 'nodes': [{'isResolved': False}]}}}}}
-    chk(None, parse_unresolved(truncated), 'a page with hasNextPage is None: a partial count is not a count')
-    complete = {'data': {'repository': {'pullRequest': {'reviewThreads': {
-        'pageInfo': {'hasNextPage': False}, 'nodes': [{'isResolved': False}, {'isResolved': True}]}}}}}
-    chk(1, parse_unresolved(complete), 'a complete page counts the open ones')
     chk(True, blocks_merge({'kind': 'READY', 'unresolved': 1}), 'the predicate decides from the count, not from a string')
     chk(False, blocks_merge({'kind': 'READY', 'unresolved': 0}), '... and an open count of zero is not a block')
     chk(False, blocks_merge({'kind': None, 'unresolved': 2}), '... nor is a PR with no verdict')

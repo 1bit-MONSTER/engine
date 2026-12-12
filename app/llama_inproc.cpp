@@ -25,6 +25,7 @@
 #include "llama_inproc.h"
 
 #include "llama_backends.h"
+#include "llama_reasoning.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -412,18 +413,26 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
             const int  ct      = st.completion_tokens;
             gen_free(st);
 
+            // The child path splits a thinking model's output into reasoning_content + content (owner 12-13 15:00:
+            // one binary must not change what a client sees). A model with no think block takes this path unchanged.
+            const onebit::ReasonedText split = onebit::split_reasoning(text);
+            json message = {{"role", "assistant"}, {"content", split.content}};
+            if (!split.reasoning.empty()) message["reasoning_content"] = split.reasoning;
+            // cached_tokens is reported truthfully: this server clears its memory before every request, so it reuses
+            // nothing and the count is 0 -- the field is present because clients read it to decide whether to re-send.
             res.set_content(
                 dumps(json{{"id", id},
                      {"object", "chat.completion"},
                      {"created", created},
                      {"model", g.name},
                      {"choices", json::array({{{"index", 0},
-                                               {"message", {{"role", "assistant"}, {"content", text}}},
+                                               {"message", message},
                                                // 'stop' only when the model emitted its own end token
                                                {"finish_reason", hit_eog ? "stop" : "length"}}})},
                      {"usage", {{"prompt_tokens", pt},
                                 {"completion_tokens", ct},
-                                {"total_tokens", pt + ct}}}}),
+                                {"total_tokens", pt + ct},
+                                {"prompt_tokens_details", {{"cached_tokens", 0}}}}}}),
                 "application/json");
         }
         return;
@@ -435,6 +444,10 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         std::unique_lock<std::mutex> lock;
         gen                          st{};
         bool                         sent_role = false;
+        // Reasoning split for a STREAM (owner 12-13 15:00: the same split the non-streaming response does, or the two
+        // would disagree). phase 0 = not decided yet, 1 = inside the think block, 2 = in the answer.
+        int                          phase = 0;
+        std::string                  pending;
         explicit sse_state(std::unique_lock<std::mutex> && lk) : lock(std::move(lk)) {}
     };
 
@@ -474,7 +487,58 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
 
             std::string piece, err;
             if (gen_step(g, state->st, piece, err)) {
-                return send(chunk({{"content", piece}}, json(nullptr)));
+                state->pending += piece;
+                auto emit_reasoning = [&](const std::string & r) { return send(chunk({{"reasoning_content", r}}, json(nullptr))); };
+                auto emit_content   = [&](const std::string & c) { return send(chunk({{"content", c}}, json(nullptr))); };
+
+                if (state->phase == 0) {
+                    // Enough seen to decide? Leading whitespace is skipped, exactly as split_reasoning() does for the
+                    // one-shot body, and the decision waits while the buffer could still become "<think>".
+                    size_t at = 0;
+                    while (at < state->pending.size() && std::strchr(" \t\r\n", state->pending[at]) != nullptr) at++;
+                    const std::string rest = state->pending.substr(at);
+                    if (rest.size() < 7 && std::string("<think>").compare(0, rest.size(), rest) == 0) return true;
+                    if (rest.rfind("<think>", 0) == 0) {
+                        state->phase = 1;
+                        state->pending = rest.substr(7);
+                        // the newline the template puts after <think> is not part of what the child hands the client
+                        while (!state->pending.empty() &&
+                               std::strchr(" \t\r\n", state->pending[0]) != nullptr) state->pending.erase(0, 1);
+                    } else {
+                        state->phase = 2;
+                        state->pending = state->pending;  // everything buffered is content
+                    }
+                }
+                if (state->phase == 1) {
+                    const size_t close = state->pending.find("</think>");
+                    if (close != std::string::npos) {
+                        const std::string r = state->pending.substr(0, close);
+                        state->pending = state->pending.substr(close + 8);
+                        state->phase = 2;
+                        if (!r.empty() && !emit_reasoning(r)) return false;
+                    } else {
+                        // hold back a tail that could still be part of "</think>"
+                        const size_t hold = 7;
+                        if (state->pending.size() > hold) {
+                            const std::string r = state->pending.substr(0, state->pending.size() - hold);
+                            state->pending.erase(0, state->pending.size() - hold);
+                            return emit_reasoning(r);
+                        }
+                        return true;
+                    }
+                }
+                if (!state->pending.empty()) {
+                    const std::string c = state->pending;
+                    state->pending.clear();
+                    return emit_content(c);
+                }
+                return true;
+            }
+            if (!state->pending.empty()) {
+                // nothing left to generate but a held-back tail: flush it as content, the phase it ended in
+                const std::string tail = state->pending;
+                state->pending.clear();
+                send(chunk(state->phase == 1 ? json{{"reasoning_content", tail}} : json{{"content", tail}}, json(nullptr)));
             }
 
             if (!err.empty()) {
@@ -639,7 +703,9 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
                                                      {"finish_reason", hit_eog ? "stop" : "length"}}})},
                            {"usage", {{"prompt_tokens", pt},
                                       {"completion_tokens", ct},
-                                      {"total_tokens", pt + ct}}}}),
+                                      {"total_tokens", pt + ct},
+                                      // truthful: memory is cleared per request, so nothing is ever reused
+                                      {"prompt_tokens_details", {{"cached_tokens", 0}}}}}}),
                 "application/json");
             return;
         }

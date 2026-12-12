@@ -1933,6 +1933,13 @@ add_dependencies(npu_sampling_test q4nx_state_planes_test)
 add_executable(q4nx_gdn_ring_test tests/q4nx_gdn_ring_test.cpp)
 target_include_directories(q4nx_gdn_ring_test PRIVATE npu/forward/include)
 add_test(NAME q4nx_gdn_ring COMMAND q4nx_gdn_ring_test)
+# engine#3847 / P2: the reasoning split a thinking model's output gets, as a pure function -- the child path's
+# llama-server answers message.content="" + reasoning_content, and one binary must not change what a client sees
+# (owner 12-13 15:00). Header only, no model, no device.
+add_executable(llama_reasoning_test tests/llama_reasoning_test.cpp)
+target_include_directories(llama_reasoning_test PRIVATE app)
+add_test(NAME llama_reasoning COMMAND llama_reasoning_test)
+add_dependencies(npu_sampling_test llama_reasoning_test)
 # P2: a DL build has no embedded backends, so "the modules are beside the binary" is a runtime fact that nothing else
 # asserts -- and its failure mode is silent (every layer on CPU, every endpoint green). This row is host-only: it checks
 # that the build actually placed them where the binary looks. It skips in a non-DL build, where an empty list is correct.

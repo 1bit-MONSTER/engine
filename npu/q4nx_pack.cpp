@@ -27,6 +27,7 @@
 #include "gguf_dequant.h"     // the type numbers and the block layout (bytes per element)
 #include "gguf_kv.h"          // the header reader (kv pairs, tensor table, data_start)
 #include "q4nx_blob.h"        // encode_tensor
+#include "forward/include/file_create.h"   // 0600, never through a symlink: these hold weights and the serve's config
 #include "q4nx_config.h"      // q4nx_config_from_gguf (item 3 step 2)
 #include "q4nx_container.h"   // write_container
 #include "q4nx_names.h"       // part_of/is_router (through q4nx_plan)
@@ -75,12 +76,25 @@ bool copy_file(const std::string & from, const std::string & to) {
     if (!in) {
         return false;
     }
-    std::ofstream out(to, std::ios::binary | std::ios::trunc);
-    if (!out) {
+    // 0600 and O_NOFOLLOW (file_create.h): what is copied here is a weight file or the tokenizer beside it.
+    std::FILE * out = onebit_fopen_private_wb(to.c_str());
+    if (out == nullptr) {
         return false;
     }
-    out << in.rdbuf();
-    return static_cast<bool>(out);
+    std::vector<char> buf(1u << 16);
+    bool              ok = true;
+    while (in) {
+        in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        const std::streamsize got = in.gcount();
+        if (got > 0 && std::fwrite(buf.data(), 1, static_cast<size_t>(got), out) != static_cast<size_t>(got)) {
+            ok = false;
+            break;
+        }
+    }
+    if (std::fclose(out) != 0) {
+        ok = false;
+    }
+    return ok && !in.bad();
 }
 
 }  // namespace
@@ -241,12 +255,19 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
         return false;
     }
     {
-        std::ofstream c(opt.out_dir + "/config.json", std::ios::binary | std::ios::trunc);
-        if (!c) {
+        // 0600 and O_NOFOLLOW: the serve reads this back, but it is ours and it is created at a predictable
+        // name -- file_create.h's rule for anything that is not a shared cache.
+        std::FILE * c = onebit_fopen_private_wb((opt.out_dir + "/config.json").c_str());
+        if (c == nullptr) {
             err = "cannot write " + opt.out_dir + "/config.json";
             return false;
         }
-        c << cfg.json;
+        const bool wrote = std::fwrite(cfg.json.data(), 1, cfg.json.size(), c) == cfg.json.size() &&
+                           std::fclose(c) == 0;
+        if (!wrote) {
+            err = "cannot write " + opt.out_dir + "/config.json";
+            return false;
+        }
     }
 
     // the tokenizer: the converter copies it when the source directory has one and warns when it does

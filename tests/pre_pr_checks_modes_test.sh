@@ -85,7 +85,16 @@ rm -rf "$stub"
 check "a shallow clone's summary says the rows could not be told BECAUSE the clone is shallow" \
       'grep -q "clone is SHALLOW" <<<"$out_sh"'
 check "and it names the flag that fetches the history" 'grep -q -- "--fetch-base" <<<"$out_sh"'
-check "the same run on a full clone prints no such line" '! grep -q "clone is SHALLOW" <<<"$out"'
+# The control is THIS clone, and it is not always full: `actions/checkout` defaults to depth 1, so the build job's own run is shallow --
+# measured the hard way, this arm FAILED in CI (2026-12-12, `pre_pr_checks_modes`, 59 s) while passing on a full local clone. That is the
+# property under test and not a defect in it, so assert the property in whichever direction this clone makes available: the line appears
+# exactly when the clone really is shallow. The shim arms above prove the mechanism either way.
+if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    check "a really-shallow clone prints the line with no shim at all (CI's depth-1 checkout)" \
+          'grep -q "clone is SHALLOW" <<<"$out"'
+else
+    check "the same run on a full clone prints no such line" '! grep -q "clone is SHALLOW" <<<"$out"'
+fi
 check "the shallow line does not turn a cannot-tell into a pass or a skip" \
       '[ "$(printf "%s\n" "$out_sh" | sed -n "s/.*, \([0-9][0-9]*\) could not be told.*/\1/p")" -ge "$n_base" ] && [ "$(printf "%s\n" "$out_sh" | sed -n "s/.*, \([0-9][0-9]*\) could not be told.*/\1/p")" -le "$((n_base + 3))" ]'
 # engine#3142 review (cl-review's mutant): the arms above are all about the OPEN-PR rows, so a `continue` that swallows

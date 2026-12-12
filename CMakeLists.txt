@@ -2899,6 +2899,49 @@ add_executable(q4nx_plan_test tests/q4nx_plan_test.cpp npu/q4nx_plan.cpp npu/q4n
 target_include_directories(q4nx_plan_test PRIVATE npu)
 add_test(NAME q4nx_plan COMMAND q4nx_plan_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_plan)
 add_dependencies(onebit q4nx_plan_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3c (middle): a GGUF tensor's bytes -> f32, for the types a repack meets
+# (the file this engine ships is F32 + Q4_K + Q6_K and nothing else). Gated bit for bit on
+# gguf.quants.dequantize for eight types, because a decoder that differs in the last mantissa bit has
+# read a different block layout, and a repack would then ship weights nobody measured.
+add_executable(q4nx_dequant_test tests/q4nx_dequant_test.cpp npu/gguf_dequant.cpp npu/q4nx_blocks.cpp)
+target_include_directories(q4nx_dequant_test PRIVATE npu)
+add_test(NAME q4nx_dequant COMMAND q4nx_dequant_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_dequant)
+add_dependencies(onebit q4nx_dequant_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3c (back): one planned tensor -> the bytes its blob holds, i.e. the
+# converter's `encode()`. This is where the earlier slices meet (split, dequantiser, re-quantiser, tiler,
+# Q8 encoder), so the golden is ten cases through that one function: bf16, exact tiles, re-quantised
+# tiles, an expert stack and Q8 chunks -- compared byte for byte, plus the converter's own `exact` flag.
+add_executable(q4nx_blob_test tests/q4nx_blob_test.cpp npu/q4nx_blob.cpp npu/q4nx_blocks.cpp
+               npu/gguf_dequant.cpp npu/q4nx_encode.cpp npu/q4nx_plan.cpp
+               npu/q4nx_names.cpp)
+target_include_directories(q4nx_blob_test PRIVATE app npu ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(q4nx_blob_test PRIVATE onebit_npu)
+add_test(NAME q4nx_blob COMMAND q4nx_blob_test ${CMAKE_SOURCE_DIR}/tests/golden/q4nx_blob)
+add_dependencies(onebit q4nx_blob_test)  # ci_targets: ci.yml's build list does not name it either
+# engine#3848 item 3, step 3d: the whole pipeline -- GGUF -> plan -> encode -> container -> config.
+# The row's gate is the converter itself: tests/q4nx_pack_test.py writes a 288-vocabulary, 256-wide
+# llama-arch GGUF (tile-divisible, so the whole Python pack() runs on it), packs it with
+# tools/gguf_to_q4nx.py, then runs this binary on the same file and diffs model.q4nx and config.json
+# byte for byte. gguf-py + numpy are what CI installs; without them the row skips (77).
+# engine#3848 item 3, step 3d: the pipeline in the BINARY, not only in a test tool -- `1bit pack` is the
+# subcommand the issue is about (a GGUF -> a Q4NX directory with no python and no converter checkout).
+target_sources(onebit PRIVATE npu/q4nx_pack.cpp npu/q4nx_container.cpp npu/q4nx_blob.cpp
+               npu/gguf_dequant.cpp npu/q4nx_plan.cpp npu/q4nx_names.cpp npu/q4nx_blocks.cpp
+               npu/q4nx_config.cpp npu/q4nx_encode.cpp)
+add_executable(q4nx_pack_tool tests/q4nx_pack_tool.cpp npu/q4nx_pack.cpp npu/q4nx_blob.cpp
+               npu/q4nx_blocks.cpp npu/gguf_dequant.cpp npu/q4nx_encode.cpp npu/q4nx_plan.cpp
+               npu/q4nx_names.cpp npu/q4nx_container.cpp npu/q4nx_config.cpp)
+target_include_directories(q4nx_pack_tool PRIVATE app npu ${CMAKE_SOURCE_DIR}/tests)
+# onebit_npu supplies the tiler (tile_q4_1) and f32_to_bf16/bf16_to_f32 -- the same objects the engine
+# uses, not a second copy of either
+target_link_libraries(q4nx_pack_tool PRIVATE onebit_npu nlohmann_json::nlohmann_json)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME q4nx_pack
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/q4nx_pack_test.py
+                     $<TARGET_FILE:q4nx_pack_tool> $<TARGET_FILE:onebit>)
+    set_tests_properties(q4nx_pack PROPERTIES SKIP_RETURN_CODE 77 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
+add_dependencies(onebit q4nx_pack_tool)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
 # Listed explicitly like npu_pack_test above so the test needs no NPU library to build.
 add_executable(q4nx_vision_pos_test tests/q4nx_vision_pos_test.cpp npu/forward/src/q4nx_vision_pos.cpp)

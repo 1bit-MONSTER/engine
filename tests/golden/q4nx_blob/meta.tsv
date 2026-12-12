@@ -1,0 +1,12 @@
+# engine#3848 item 3, step 3c (back), made by calling tools/gguf_to_q4nx.py encode()
+# name	ggml type	shape0	shape1	kind	chunk	exact	bytes
+bf16_f32	0	1	256	bf16	5120	1	512
+bf16_bf16	30	64	256	bf16	5120	1	32768
+tiles_q4_0	2	64	256	tiles	5120	1	10240
+tiles_q4_1	3	64	256	tiles	5120	1	10240
+tiles_q4_k	12	64	256	tiles	5120	1	10240
+tiles_f32	0	64	256	tiles	5120	0	10240
+tiles_q6_k	14	64	256	tiles	5120	0	10240
+expert_tiles_q4_k	12	128	256	expert-tiles	5120	1	20480
+q8_f32	0	64	256	tiles	8704	0	17408
+q8_q6_k	14	64	256	tiles	8704	0	17408

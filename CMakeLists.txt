@@ -968,6 +968,9 @@ if(Python3_Interpreter_FOUND)
                  ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py/gguf/tensor_mapping.py)
 endif()
 add_python_test(census_counters_self ${CMAKE_SOURCE_DIR}/tools/ci/census_counters_check.py --self-test)
+# A config pin is not a gitlink, so the submodule walk cannot see it and a stale branch can revert one invisibly
+# (BACKLOG 12-12). The arms are the parse and the verdict -- the compare API is exercised by the required step.
+add_python_test(check_pins_self ${CMAKE_SOURCE_DIR}/tools/check_pins.py --self-test)
 # engine#3237: the release ships signed-manifest NPU kernel sets, and `tools/npu_set_scheme.py` decides which set
 # an image carries -- it was the one release-path tool with no arms at all (`--self-test` was not a verb, and the
 # `check` verb needs a staged set plus a release key). The arms are hermetic: two schemes and the three failure

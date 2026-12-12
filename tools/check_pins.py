@@ -40,6 +40,36 @@ HRX_PATH = "third_party/hrx-system"
 # the pin (engine#4067).
 HOLD_FILES = ("config/hrx-system-hold.config", "config/llama-mirror-hold.config")
 
+# Pins that are NOT gitlinks, so the submodule walk above cannot see them and a stale branch can revert one of
+# these invisibly (BACKLOG 12-12, from the #4345 review): the private kernels the release compiles in, and the
+# Lemonade fork commit the README badge reports. Both are 40-hex values in a file the bump edits by hand, which is
+# exactly the shape `git diff` shows and nothing checks. Each entry is (path, repo, regex whose group 1 is the pin).
+FILE_PINS = (
+    ("config/gpu-kernels.config", "1bit-MONSTER/gpu-kernels", r"^sha=([0-9a-f]{40})\s*$"),
+    ("config/lemonade-pin.json", "1bit-MONSTER/lemonade", r'"fork"\s*:\s*"([0-9a-f]{40})"'),
+)
+
+
+def file_pin(text, pattern):
+    """The pinned 40-hex value in a config file's text, or None when the file does not name one.
+
+    A file that names nothing is a lifted pin, like a hold file; a malformed one is left to the checker that owns
+    the file's shape (`config_pin_check.py`, `lemonade_pin_check.py`), so this does not duplicate their rules.
+    """
+    m = re.search(pattern, text or "", re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def pin_move_error(path, old, new, status):
+    """None when a non-gitlink pin moved forward, else the sentence to print.
+
+    Same rule as the gitlinks: forward is allowed, backwards or sideways drops commits the engine already shipped.
+    """
+    if status in ("ahead", "identical"):
+        return None
+    return (f"{path}: {old[:9]} -> {new[:9]} is {status}: a config pin moved backwards or sideways, which reverts "
+            f"work the base already has")
+
 
 def hold_shape_error(path):
     """None when the hold file is readable by the readers, else what is wrong with it.
@@ -60,6 +90,12 @@ def hold_shape_error(path):
             f"line to lift the hold.")
 
 HRX_VALIDATED_PIN = "config/hrx-long-prompt-validated-pin.config"
+
+
+def git_show(ref_path):
+    """"<ref>:<path>" as text, or None when either side of that is missing (a file the base does not have)."""
+    r = subprocess.run(["git", "show", ref_path], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
 
 
 def git(*args):
@@ -115,6 +151,8 @@ def main():
     if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
         print(__doc__)
         return 0
+    if len(sys.argv) == 2 and sys.argv[1] == "--self-test":
+        return self_test()
     if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
@@ -176,10 +214,63 @@ def main():
         if branch_error:
             print(f"FAIL {branch_error}")
             bad += 1
+    for path, repo, pattern in FILE_PINS:
+        before, after = git_show(f"{base}:{path}"), git_show(f"HEAD:{path}")
+        if before is None or after is None:
+            print(f"skip {path}: not in both the base and HEAD")
+            continue
+        old, new = file_pin(before, pattern), file_pin(after, pattern)
+        if not old or not new or old == new:
+            continue
+        try:
+            status = compare(repo, old, new)["status"]
+        except urllib.error.HTTPError as e:
+            print(f"skip {path}: cannot compare in {repo} (HTTP {e.code})")
+            continue
+        error = pin_move_error(path, old, new, status)
+        if error:
+            print(f"FAIL {error}")
+            bad += 1
+        else:
+            print(f"ok   {path}: {old[:9]} -> {new[:9]} is {status}")
     if bad:
         print("a pin moved backwards or sideways: point it at a commit that contains the old one "
               "(git submodule update --remote), or label the PR \"pin rollback\" if that is intended")
     return 1 if bad else 0
+
+
+def self_test():
+    """The file-pin rules, on strings: what the parse accepts and what a move is allowed to be.
+
+    The network half (the compare API) is exercised by the required step on every pin bump; what can be wrong
+    silently is the parsing and the verdict, and both are pure functions.
+    """
+    fails = 0
+
+    def chk(what, got, want):
+        nonlocal fails
+        if got == want:
+            print(f"  ok    {what}")
+        else:
+            print(f"  FAIL  {what}: got {got!r}, want {want!r}")
+            fails += 1
+
+    kernels = open("config/gpu-kernels.config", encoding="utf-8").read() if os.path.exists("config/gpu-kernels.config") else ""
+    lemonade = open("config/lemonade-pin.json", encoding="utf-8").read() if os.path.exists("config/lemonade-pin.json") else ""
+    kpat = next(p for f, _, p in FILE_PINS if f == "config/gpu-kernels.config")
+    lpat = next(p for f, _, p in FILE_PINS if f == "config/lemonade-pin.json")
+    chk("the kernels pin is read out of its config", bool(file_pin(kernels, kpat)), True)
+    chk("the lemonade fork pin is read out of its json", bool(file_pin(lemonade, lpat)), True)
+    chk("a file that names no pin reads as none", file_pin("# only comments\n", kpat), None)
+    chk("a short sha is not read as a pin", file_pin("sha=abc1234\n", kpat), None)
+    old, new = "a" * 40, "b" * 40
+    chk("a forward move is allowed", pin_move_error("config/x", old, new, "ahead"), None)
+    chk("an unchanged pin is not a move", pin_move_error("config/x", old, new, "identical"), None)
+    for status in ("behind", "diverged"):
+        got = pin_move_error("config/gpu-kernels.config", old, new, status) or ""
+        chk(f"a {status} move is refused, naming the file", "config/gpu-kernels.config" in got and status in got, True)
+    print(f"check_pins self-test: {'ok' if not fails else str(fails) + ' failure(s)'}")
+    return 0 if not fails else 1
 
 
 if __name__ == "__main__":

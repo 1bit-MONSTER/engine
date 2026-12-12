@@ -72,15 +72,27 @@ void onebit_llama_load_out_of_tree_backends() {
         if (dir.empty()) continue;
         cands.push_back(dir + "/" + d + "/libggml-hrx.so");
     }
+    // "Not there" and "there but unusable" are different problems with different fixes, and reporting the second as
+    // the first sends an operator looking for a file that is already in place (review, 12-13). A wrong pin, an ABI
+    // mismatch or a truncated copy all land here, and the dlopen failure behind them is the only clue there is.
+    std::string present_but_failed;
     for (const std::string & c : cands) {
         if (::access(c.c_str(), R_OK) != 0) continue;
         if (ggml_backend_load(c.c_str()) != nullptr) {
             std::fprintf(stderr, "1bit: loaded the HRX backend module from %s\n", c.c_str());
             return;
         }
+        if (present_but_failed.empty()) present_but_failed = c;
     }
-    // Not fatal: a CPU-only box has no module and must keep working. The model line records where the layers
-    // landed, which is the check that catches a silent CPU run.
+    // Not fatal either way: a CPU-only box has no module and must keep working. The model line records where the
+    // layers landed, which is the check that catches a silent CPU run.
+    if (!present_but_failed.empty()) {
+        std::fprintf(stderr,
+                     "1bit: %s is there but did not load (wrong pin, ABI mismatch or a truncated copy -- the dlopen "
+                     "error above says which); HRX stays unloaded, so the layers will land on the CPU\n",
+                     present_but_failed.c_str());
+        return;
+    }
     std::fprintf(stderr, "1bit: no libggml-hrx.so beside %s (HRX stays unloaded; "
                          "set ONEBIT_HRX_BACKEND to point at one)\n",
                  dir.empty() ? "the binary" : dir.c_str());

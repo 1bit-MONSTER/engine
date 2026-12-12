@@ -1989,9 +1989,12 @@ endif()
 option(ONEBIT_HRX "Build the HRX llama-server and wire it into Lemonade" OFF)
 set(ONEBIT_GPU_PRIVATE "" CACHE PATH "A gpu-kernels checkout whose addons/hip-hrx HIP kernels are built into the HRX llama.cpp (needs ONEBIT_HRX)")
 # engine#2836: the fork registers 43 `test-hrx-*` ctest rows and nothing built or ran them, because the
-# ExternalProject built three targets by name. OFF by default -- a lane build must not pay for 43 extra
-# binaries -- and hrx-build.yml turns it on for the one job that runs them.
-option(ONEBIT_HRX_BUILD_TESTS "Configure the HRX llama.cpp with LLAMA_BUILD_TESTS, so its test-hrx-* rows exist" OFF)
+# ExternalProject built three targets by name. P0 (ONE-BINARY-WHOLE-BOX, 12-12): ON by default now. It is
+# INERT when ONEBIT_HRX=OFF (cmake/hrx.cmake is the only reader, and it is included inside if(ONEBIT_HRX)),
+# so a plain build does not change; in an HRX build it adds the two fork suite targets (`test-hrx-ops`,
+# `hrx-ops-test`) to BUILD_COMMAND -- the cost is build time and disk on HRX builds, named rather than
+# hidden, and -DONEBIT_HRX_BUILD_TESTS=OFF skips them. hrx-build.yml already passed it ON.
+option(ONEBIT_HRX_BUILD_TESTS "Configure the HRX llama.cpp with LLAMA_BUILD_TESTS, so its test-hrx-* rows exist" ON)
 if(ONEBIT_GPU_PRIVATE AND NOT ONEBIT_HRX)
     message(FATAL_ERROR "ONEBIT_GPU_PRIVATE needs ONEBIT_HRX=ON")
 endif()

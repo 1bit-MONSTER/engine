@@ -181,7 +181,10 @@ rc=0
 python3 "$ROOT/tools/ci/ctest_known_fail.py" --log ctest.log --root "$ROOT" \
     --outputs "$OUTPUTS" --no-device "$NO_DEVICE" || rc=$?
 if [ "$rc" != 0 ]; then
+    # NOT `tail`: --output-on-failure prints each failing row's block inline, at its position in the log, so an early
+    # failure sits in the part a tail drops (measured on a 121-row run: marker at line 4 of 253, absent from the last
+    # 200). Take the failing rows wherever they are -- 25 lines each is one row's output plus the separator.
     echo "=== the failing rows, with their own output (engine#4083) ==="
-    tail -n 200 ctest.log
+    grep -A25 -- '\*\*\*Failed' ctest.log | head -n 200
 fi
 exit "$rc"

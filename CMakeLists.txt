@@ -4455,11 +4455,21 @@ endif()
 # onebit_npu_private, which holds register_private_addon() (npu/private_route.h) and brings
 # its own options and tests.
 # P2: `cmake --install` is a second path with the same silent failure as the tarball -- an installed DL build must carry
-# its modules beside `1bit`. The build-tree copy itself is inside the ONEBIT_HRX block below (moved there by #4358, and by
-# this branch out of `if(ONEBIT_HRX)` so a DL-only build places them too); this is the install half.
+# its modules beside `1bit`. The build-tree copy is a POST_BUILD of `onebit` (top level, outside any other option), so this
+# only has to describe WHERE they go.
+#
+# `libggml*.so*`, not `libggml*.so`: in a real ggml build tree those names are a symlink chain
+# (`libggml-base.so -> libggml-base.so.0 -> libggml-base.so.0.28.0`), and `install(DIRECTORY ... FILES_MATCHING PATTERN
+# "libggml*.so")` matches only the first link -- install ships a dangling symlink and the installed backends cannot load
+# (review, 12-12). The trailing `*` takes the versioned files with it, so the chain resolves.
 if(ONEBIT_LLAMA_HRX_DL)
-    install(FILES "${CMAKE_BINARY_DIR}/libggml-hrx.so" DESTINATION bin OPTIONAL)
-    install(DIRECTORY "${CMAKE_BINARY_DIR}/bin/" DESTINATION bin FILES_MATCHING PATTERN "libggml*.so")
+    install(DIRECTORY "${CMAKE_BINARY_DIR}/bin/" DESTINATION bin FILES_MATCHING PATTERN "libggml*.so*")
+    # The HRX module comes from the tree that built it, not from the copy beside the binary: that copy carries a real
+    # `libggml-hrx.so` next to a VERSIONED sibling from an earlier build, so installing the copied directory can pair a
+    # current unversioned module with a stale versioned one. Here both are the same build.
+    if(TARGET llama_hrx)
+        install(DIRECTORY "${CMAKE_BINARY_DIR}/hrx/llama/bin/" DESTINATION bin FILES_MATCHING PATTERN "libggml-hrx*.so*")
+    endif()
 endif()
 
 include(cmake/npu-accel.cmake)   # llama-npu-server (ONEBIT_NPU_ACCEL), before the add-on so it can see the option

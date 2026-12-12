@@ -47,7 +47,9 @@ int mel_bins_from_encoder(const std::string& path, std::string* why) {
     using namespace onebit::npu::pack_import;
     OnnxGraphInfo g;
     try {
-        g = parse_onnx_graph(path);
+        // sort_nodes ON, like the routes that execute this graph (app/audio_verb.cpp): the executor resolves inputs in one
+        // pass, and engine#4287 removed the sorted-decoder initializer loss (why the order was kept off before).
+        g = parse_onnx_graph(path, false, true);
     } catch (const std::exception& e) {
         if (why != nullptr) *why = e.what();
         return 0;

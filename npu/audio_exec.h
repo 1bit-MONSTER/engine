@@ -107,6 +107,24 @@ bool run_decoder_graph(const OnnxGraphInfo& g, const int64_t* tokens, int64_t n_
                        const std::vector<int64_t>& xa_dims, const std::string& out_name, AudioRunResult* out,
                        std::string* why);
 
+// The decoder's step-invariant nodes (engine#1783), as a function of the GRAPH and not of the file's node order.
+//
+// A node is invariant when every input is an initializer, a graph input other than `variant_input` (the token window),
+// or another invariant node's output; a node with no inputs (e.g. `Constant`) is invariant. `frontier` holds the
+// invariant outputs that a variant node or the fetch reads -- the tensors a step cache keeps.
+//
+// The set is computed to a FIXPOINT. A single forward pass marked a node only when its producer happened to appear
+// earlier in `graph.node`, so a decoder whose exporter wrote a consumer before its producer (engine#4218: the
+// `embed_tokens` Gather before the Transpose, and `sort_nodes` changed which tensors step 2 replayed) got a different
+// invariant set, and therefore a different cache, from the same graph written in another order. The fixpoint makes the
+// answer a property of the dataflow, which is what the cache actually depends on.
+struct StepInvariant {
+    std::vector<char> node;               // node[i] = 1: node i is step-invariant
+    std::vector<std::string> frontier;    // sorted; invariant node outputs a variant node or the fetch reads
+};
+StepInvariant step_invariant_nodes(const OnnxGraphInfo& g, const std::string& variant_input,
+                                   const std::string& want_out);
+
 // engine#1783: what stays the same across a decoder's steps. A greedy decode runs the whole decoder graph once per token
 // with a new token window and the SAME encoder output, so every node whose inputs are initializers, constants or the
 // encoder output -- above all every layer's cross-attention key and value projections, 1500 x 768 x 768 each -- computes

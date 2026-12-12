@@ -657,10 +657,11 @@ int main() {
 
         const int64_t toks_a[4] = {0, 1, 2, 3};
         const int64_t toks_b[4] = {3, 2, 1, 0};
-        auto run2 = [&](const char* file, std::vector<float>* step2, std::string* why) {
+        auto run2 = [&](const char* file, bool sort, std::vector<float>* step2, std::string* why) {
             onebit::npu::pack_import::OnnxGraphInfo g;
             try {
-                g = onebit::npu::pack_import::parse_onnx_graph((d / file).string());
+                g = onebit::npu::pack_import::parse_onnx_graph((d / file).string(), /*fold_constants=*/false,
+                                                               /*sort_nodes=*/sort);
             } catch (const std::exception& e) {
                 *why = std::string("parse: ") + e.what();
                 return false;
@@ -682,8 +683,8 @@ int main() {
         };
         std::vector<float> want, got;
         std::string why_g, why_h;
-        const bool ok_g = run2("gather_first.onnx", &want, &why_g);
-        const bool ok_h = run2("head_first.onnx", &got, &why_h);
+        const bool ok_g = run2("gather_first.onnx", false, &want, &why_g);
+        const bool ok_h = run2("head_first.onnx", false, &got, &why_h);
         check(ok_g, "the tied head in the export's order (Gather first) runs two cached steps: " + why_g);
         check(ok_h, "the tied head with the Transpose first reads its initializer and runs two cached steps: " + why_h);
         if (ok_g && ok_h) {
@@ -691,6 +692,20 @@ int main() {
             check(want.size() == 16 && want[3] == 0.125f * 0.125f + 3.0f * 3.0f,
                   "the logits are T[tok] . T[j] (step 2, token 3 against row 3)");
             check(got == want, "and the node order does not change a single logit");
+        }
+        // engine#4287 + engine#4257: the SORTED graph, which is what the audio routes ask for. #4287 made
+        // `Transpose` read an initializer operand, so a sorted decoder keeps this shape working; this arm is the
+        // two-step witness the routes' `sort_nodes` needs -- sorted, cached for two steps, and the same logits as
+        // the file-order run, for both exports.
+        std::vector<float> want_s, got_s;
+        std::string why_gs, why_hs;
+        const bool ok_gs = run2("gather_first.onnx", true, &want_s, &why_gs);
+        const bool ok_hs = run2("head_first.onnx", true, &got_s, &why_hs);
+        check(ok_gs, "a sorted graph runs two cached steps: " + why_gs);
+        check(ok_hs, "a sorted graph written Transpose-first runs two cached steps too: " + why_hs);
+        if (ok_gs && ok_hs && ok_g) {
+            check(want_s == want, "and the sort does not change a single logit of the export-order run");
+            check(got_s == want, "nor of the Transpose-first one");
         }
         fs::remove_all(d);
     }

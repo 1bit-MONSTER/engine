@@ -19,6 +19,18 @@ limitations under the License.
 The engine runs inside Lemonade ([lemonade.md](lemonade.md)) as a backend, the way Lemonade runs
 `llama-server`. Lemonade runs `1bit serve`, and for a GGUF it starts the `llama-server` that serve
 names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
+
+> **Since 12-13 a GGUF on `hrx`/`cpu` is served in this process** (engine#3847, one binary): the
+> model is loaded here and `/v1/chat/completions`, `/v1/completions` and `/completion` are answered by
+> the same handlers `1bit llama-serve` registers, so the two entry points cannot answer differently.
+> `--llama-child` restores the llama-server child for one release, and the features only the child
+> implements select it on their own, printing why: `--lora`/`--lora-scaled`, `--mmproj`, `--mtp`,
+> `--role`, PLE (`--ple`/`--ple-sidecar`), MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`),
+> RAG (`--embed`/`--rerank`), `--parallel` above 1, and a DFlash drafter. The measured basis: on
+> Qwen3-0.6B both routes answer the **same 135 characters of reasoning and the same content, field for
+> field**, with the child's only edge being its prompt-prefix cache (warm 0.094 s vs 0.107 s).
+> Child-only still, therefore `--llama-child`: `GET /slots`, `GET /props`, the backend half of
+> `GET /metrics`, and `/tokenize`-family routes where they are proxy-only.
 On HRX the whole graph runs on the GPU or the model does not load: 43 of 43 configurations in the
 2026-10-20 census had 0 nodes off HRX. `1bit serve` exposes nothing but an OpenAI-compatible API,
 so it also works on its own with any OpenAI client.
@@ -259,9 +271,11 @@ One model per process:
 | `GET /slots`, `POST /slots/<id>?action=…`, `GET /props` | llama-server devices; slot save and restore answer 501 (llama-server runs without `--slot-save-path`). On the Loom route, `/slots` answers 501 and `/props` answers from the card loom-serve was started with: `loom.{card,preset,model,execution,draft_depth}` and `speculative.n_max` (the preset's `draft_depth`, 0 when it does not draft), engine#3743 |
 | `GET /metrics` | Prometheus text: the engine's own series (GTT, Tctl, CPU fallbacks, program-cache flushes, starts, watchdog kills) on every child-process device, then the backend's own ([below](#metrics)) |
 
-"llama-server devices" means `hrx` and `cpu`. These routes go to the llama-server
-behind the model, which is how Lemonade's llamacpp backend reaches them (the `onebit` recipe
-inherits it). On `npu` they answer 501.
+"llama-server devices" means `hrx` and `cpu`. These routes go to the llama-server behind the model
+when that child is running (`--llama-child`, or a feature from the list above); with the in-process
+default the completion routes are answered here and `/slots`, `/props` and `/tokenize` ask for the
+child. This is how Lemonade's llamacpp backend reaches them (the `onebit` recipe inherits it). On
+`npu` they answer 501.
 
 The chat route refuses a control token typed into a message, on a non-Loom backend (engine#3997). A control
 token is any string the model's tokenizer turns into one, `<|im_end|>` for ChatML: one inside the text of a

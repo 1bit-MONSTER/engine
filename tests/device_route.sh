@@ -143,9 +143,20 @@ if [ $hrx = 1 ]; then
 fi
 run "$scratch/deltacpu.json" delta --parallel 4 --device cpu
 check "--device cpu keeps --parallel 4 on a gated delta-net model" '[ "$(after "$scratch/deltacpu.json" -np)" = 4 ]'
-for dev in vulkan rocm zinc mlx; do
+for dev in rocm zinc mlx; do
     check "--device $dev is refused as removed" 'refused "--device $dev was removed" plain --device $dev'
 done
+# P3 (owner ruling 12-15 on RFC #213): Vulkan is selectable again, so it must NOT be refused as removed. Which
+# message an operator gets depends on the tree, and each arm is deterministic in its own: a build with the module
+# beside the binary gets past this check (the launch arm is the follow-up, so it stops at the .gguf gate), and a
+# build without one is told the option that makes it, not that the device is gone.
+if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
+    check "--device vulkan with the module present is not refused as removed" \
+          '! refused "--device vulkan was removed" plain --device vulkan'
+else
+    check "--device vulkan without the module names the build option, not a removal" \
+          'refused "-DONEBIT_LLAMA_VULKAN_DL=ON" plain --device vulkan'
+fi
 # engine#3883: CUDA and Metal are the roadmap, not removed -- so the sentence must say "not in this build",
 # name the build flag, and point at the issue, instead of leaving an operator with a usage line.
 for dev in cuda metal; do

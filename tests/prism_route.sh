@@ -20,7 +20,8 @@
 #   - --device cpu refuses it (only the HRX route is checked for these files),
 #   - a file in PrismML's ternary types goes to HRX0 too (llama.cpp #62), with or without
 #     prism.hadamard keys, and --device cpu refuses it with the converter's name,
-#   - --device vulkan is refused as removed (RFC #213 stage 3),
+#   - --device vulkan is selectable again (P3, owner ruling 12-15 on RFC #213): without the module the refusal
+#     names -DONEBIT_LLAMA_VULKAN_DL=ON, and with it the device check passes,
 #   - a plain file with --device auto still goes to HRX0 with HRX, else to the CPU.
 #
 # usage: tests/prism_route.sh path/to/1bit
@@ -78,7 +79,13 @@ check "--device cpu refuses a Hadamard-folded file" '[[ "$refused" == *"Hadamard
 refused=$("$bin" serve -m "$scratch/bonsai-pq2_0-plain.gguf" --device cpu --port 1 --llama-server "$scratch/backend.py" 2>&1)
 check "--device cpu refuses PrismML ternary types with the converter's name" '[[ "$refused" == *"ternary_to_q4_0.py"* ]]'
 refused=$("$bin" serve -m "$scratch/bonsai-q4_0.gguf" --device vulkan --port 1 --llama-server "$scratch/backend.py" 2>&1)
-check "--device vulkan is refused as removed" '[[ "$refused" == *"--device vulkan was removed"* ]]'
+# P3 (owner ruling 12-15 on RFC #213): Vulkan is selectable again. A tree without the module beside the binary is told
+# the build option; a tree with it gets past the device check entirely (the .gguf launch arm is the follow-up).
+if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
+    check "--device vulkan with the module present is not refused as removed" '[[ "$refused" != *"--device vulkan was removed"* ]]'
+else
+    check "--device vulkan without the module names the build option, not a removal" '[[ "$refused" == *"-DONEBIT_LLAMA_VULKAN_DL=ON"* ]]'
+fi
 
 run() {  # <model> <record>: serve with --device auto until the backend has recorded its start
     # --port 0: the kernel picks and serve reports it; this test reads its result from the backend's record file, so

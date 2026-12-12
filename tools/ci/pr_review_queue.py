@@ -104,6 +104,26 @@ VERDICT_KIND = re.compile(
     r'^(?![^A-Za-z0-9]*`[^`]*VERDICT)[^A-Za-z0-9]*VERDICT\b[^\n]*' +
     '|' + r'^[0-9a-f]{7,40}[ \t]+(?:VERDICT[ \t]+)?(?:' + _KINDS + r')\b[^\n]*', re.MULTILINE)
 
+# The THIRD shape, and the one the fleet brief actually tells reviewers to write: `**APPROVE at abc1234**` -- the kind
+# first, then " at ", then the head, wrapped in bold.  Measured 12-11: 25 open PRs sat on this queue as "no verdict"
+# while their reviewers had approved them in exactly that shape, and `tools/ci/pr_verdict.py --check` answered
+# `verdicted at this head: NO` for three of mine that carried `**APPROVE at <sha8>**`.  A shape the queue cannot read
+# is not a convention; the review then gets repeated by the next lane, which is the cost this file exists to avoid.
+# The kind must not sit inside an inline code span (a lane quoting the format is not a verdict -- the same rule the
+# two shapes above already carry), so the backticks before it on the line are counted, not guessed at.
+_KIND_AT = re.compile(
+    r'^[^A-Za-z0-9\n]*(?P<kind>' + _KINDS + r')\b[ \t]+at[ \t]+`?(?P<sha>[0-9a-f]{7,40})', re.MULTILINE)
+
+
+def declared_verdict(body):
+    """(kind, sha) for the first `KIND at <sha>` line whose kind is not inside a code span, else None."""
+    text = body or ''
+    for m in _KIND_AT.finditer(text):
+        line_start = text.rfind('\n', 0, m.start()) + 1
+        if text[line_start:m.start('kind')].count('`') % 2 == 0:
+            return m.group('kind'), m.group('sha')
+    return None
+
 
 def verdict_kind(body):
     """'READY' / 'CHANGES' / None from a verdict line.
@@ -114,20 +134,31 @@ def verdict_kind(body):
     """
     found = VERDICT_KIND.search(body or '')
     if not found:
-        return None
+        declared = declared_verdict(body)
+        if declared is None:
+            return None
+        return _kind_of(declared[0])
     # `VERDICT` is the marker word, not a kind: drop it rather than skipping the first token, because in the sha-first
     # shape the first token IS the kind (`79e7b2e READY`).
     words = [w for w in re.findall(r'[A-Z][A-Z_-]+', found.group(0)) if w != 'VERDICT']
     for word in words:
-        if word in ('READY', 'APPROVE', 'APPROVED'):
-            return 'READY'
-        # `NEEDS-CHANGE`, `CHANGES-REQUESTED`, `NOT-READY`: a lane writes the verdict in prose as often as in the
-        # two canonical words, and treating those as "no verdict" makes the newest RECOGNISED verdict win -- which
-        # is how engine#2397 read as READY here while its newest line said `VERDICT: NEEDS-CHANGE at this head`.
-        if word in ('CHANGES', 'CHANGES_REQUESTED', 'CHANGES-REQUESTED', 'CHANGE', 'NEEDS-CHANGE', 'NEEDS-CHANGES',
-                    'REQUEST-CHANGES', 'NOT-READY'):
-            return 'CHANGES'
+        kind = _kind_of(word)
+        if kind is not None:
+            return kind
     return 'OTHER'   # a verdict line whose kind this does not know: say so, never fall through to an older READY
+
+
+def _kind_of(word):
+    """'READY' / 'CHANGES' / None -- one vocabulary, used by every shape so the readers cannot disagree."""
+    if word in ('READY', 'APPROVE', 'APPROVED'):
+        return 'READY'
+    # `NEEDS-CHANGE`, `CHANGES-REQUESTED`, `NOT-READY`: a lane writes the verdict in prose as often as in the two
+    # canonical words, and treating those as "no verdict" makes the newest RECOGNISED verdict win -- which is how
+    # engine#2397 read as READY here while its newest line said `VERDICT: NEEDS-CHANGE at this head`.
+    if word in ('CHANGES', 'CHANGES_REQUESTED', 'CHANGES-REQUESTED', 'CHANGE', 'NEEDS-CHANGE', 'NEEDS-CHANGES',
+                'REQUEST-CHANGES', 'NOT-READY'):
+        return 'CHANGES'
+    return None
 
 
 def newest_verdict(reviews, comments, head):
@@ -178,6 +209,9 @@ def reviewed_at(reviews, head):
         body = r.get('body') or ''
         if head in body and VERDICT_LINE.search(body):
             return True
+        declared = declared_verdict(body)
+        if declared is not None and (head.startswith(declared[1]) or declared[1].startswith(head)):
+            return True
     return False
 
 
@@ -225,6 +259,23 @@ def self_test():
         'a verdict naming a longer sha of the same head counts too')
     chk(False, reviewed_at([{'body': 'VERDICT: READY at `9999999`'}], 'abc1234'),
         'a verdict at a DIFFERENT head does not count: that is the case the queue exists for')
+    # The declared shape (12-11): `**APPROVE at <sha8>**` is what the fleet brief tells reviewers to write, and it was
+    # invisible here -- 25 open PRs were listed as "no verdict" while carrying exactly this.
+    chk(True, reviewed_at([{'body': '**APPROVE at abc1234**'}], 'abc1234'),
+        'the declared shape **APPROVE at <sha>** counts')
+    chk(True, reviewed_at([{'body': '**APPROVE at abc1234** - and a correction to my own numbers.'}], 'abc1234'),
+        '... including with prose after it')
+    chk(True, reviewed_at([{'body': '**APPROVE at abc1234f00**\nReviewer: cl-review, using `engineering:code-review`'}],
+                          'abc1234'),
+        '... and when a LATER code span on the line names a skill')
+    chk(True, reviewed_at([{'body': '**CHANGES at abc1234**'}], 'abc1234'), '**CHANGES at <sha>** counts too')
+    chk(False, reviewed_at([{'body': '`APPROVE at abc1234` -- the format a lane quotes'}], 'abc1234'),
+        'the same shape inside a code span is a quotation, not a verdict')
+    chk(False, reviewed_at([{'body': '**APPROVE at 9999999**'}], 'abc1234'),
+        'the declared shape at a different head does not count')
+    chk('READY', verdict_kind('**APPROVE at abc1234**'), 'verdict_kind reads the declared shape')
+    chk('CHANGES', verdict_kind('**CHANGES at abc1234**'), '... and its CHANGES form')
+    chk(None, verdict_kind('`APPROVE at abc1234`'), '... but not a quoted one')
     # The 07:13Z crash, reproduced from the shape that caused it: an error object where a list belongs. A guard that
     # cannot fail is not a guard, so this drives `gh` itself (a stubbed binary) rather than a hand-built list.
     import tempfile as _tf, os as _os

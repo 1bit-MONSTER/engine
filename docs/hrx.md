@@ -1951,6 +1951,32 @@ evictions: Qwen3-Coder-30B (2113-token prompt, partial alignment 256) went from 
 
 ## Not yet
 
+- **Vulkan as a run-time-loadable module (the one-binary route's first step).** `cmake/hrx.cmake` passes
+  `-DGGML_VULKAN=OFF` for the separate HRX server, so the route the one-binary plan names third had no artifact beside
+  `1bit` to load. `-DONEBIT_LLAMA_VULKAN_DL=ON` builds the in-process fork the way that route needs it
+  (`GGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF`), producing `libggml-vulkan.so` as a ggml backend **module**;
+  `cmake/copy_ggml_modules.cmake` then puts it beside the binary, because ggml resolves modules from the executable's
+  directory and not from `bin/` (measured: modules left in `build/bin` gave `1bit llama-probe` → `ggml devices (0)`, with
+  no error to say why).
+
+  Measured on strixhalo's 8060S (RADV STRIX_HALO, Mesa 26.0.8, Vulkan 1.4.335) under a box-hold ticket, from the smoke row:
+
+  ```
+  ok   module: build/libggml-vulkan.so
+  ok   binary does not link libvulkan (ldd), so the roster below came from the module
+  ok   roster: ggml_vulkan: Found 1 Vulkan devices:
+  ```
+
+  `ldd build/1bit` showing no `libvulkan` is the part that matters: the device in that roster came from opening the
+  module at run time rather than from a linkage. Two rows keep that honest: `tests/vulkan_module_smoke_test.sh` (beside
+  the binary, no link, a device in the roster — needs the GPU, skips 77 otherwise) and `tests/ggml_vulkan_module_test.py`
+  (dlopen plus the `ggml_backend_init` ABI, no device, so a CPU-only CI image runs it). Both skip in a tree that did not
+  build the option.
+
+  **It routes nothing.** Turning Vulkan into a route `serve` chooses is the routing work (P1/P2) plus a measured row
+  (tok/s and same-top-1 ≥ 95 %) against the HIP route on the same box; this only proves the module builds, loads and
+  names a device, which both halves of the phase need first.
+
 - **IQ4_NL / IQ4_XS on HRX ([llama.cpp #41](https://github.com/1bit-MONSTER/llama.cpp/pull/41), done).**
   AMD's IQ4 nibble packers remapped every table index (XOR 12) for a lowering that does not apply on
   gfx1151, in `motifs/dequant.loom` and again in the Q5_K/IQ4_XS prefill kernel, so IQ4 was declined

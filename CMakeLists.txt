@@ -491,6 +491,12 @@ add_test(NAME ggml_modules_beside_binary
 add_test(NAME vulkan_module_smoke
          COMMAND bash ${CMAKE_SOURCE_DIR}/tests/vulkan_module_smoke_test.sh $<TARGET_FILE:onebit>)
 set_tests_properties(vulkan_module_smoke PROPERTIES SKIP_RETURN_CODE 77)
+# The portable half of the same question, folded in from the two Vulkan-first PRs that land as #4362: does the module
+# dlopen and does it export the ABI ggml's loader resolves? No device, no shader compile -- so a CPU-only CI image runs
+# this where the smoke row can only skip. Both rows skip (77) in a tree that did not build the option.
+add_test(NAME ggml_vulkan_module
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/ggml_vulkan_module_test.py $<TARGET_FILE_DIR:onebit>/libggml-vulkan.so)
+set_tests_properties(ggml_vulkan_module PROPERTIES SKIP_RETURN_CODE 77)
 # engine#3911: an HRX backend that cannot publish compute code stays ready and answers 500; serve must
 # quarantine the JIT cache's entries and start that backend once more cold (no GPU: fake backend).
 add_test(NAME jit_cache_quarantine COMMAND ${CMAKE_SOURCE_DIR}/tests/jit_cache_quarantine_test.sh $<TARGET_FILE:onebit>)

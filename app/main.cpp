@@ -54,6 +54,14 @@ int onebit_ort_run_main(int argc, char** argv);
 #include "pack_import.h"  // 1bit npu-pack: an OGA NPU pack -> a Q4NX model directory
 #include "vision_pack.h"  // 1bit npu-pack vision: a pack's vision component (engine#1788)
 #endif
+// These two do not need the NPU host: what gates them is the option that compiles their .cpp files
+// (CMakeLists.txt's ONEBIT_LLAMA_INPROC), and the subcommands below are gated on the same macro. Including
+// them under ONEBIT_NPU_HOST meant `-DONEBIT_NPU_HOST=OFF -DONEBIT_LLAMA_INPROC=ON` called
+// onebit_llama_probe_main() with no declaration at all (review, 12-10).
+#ifdef ONEBIT_LLAMA_INPROC
+#include "llama_inproc.h"  // 1bit llama-serve: the OpenAI surface from in-process llama.cpp (engine#3848)
+#include "llama_probe.h"  // 1bit llama-probe: the linked llama.cpp fork (engine#3848)
+#endif
 #ifdef ONEBIT_NPU
 #include "forward_serve.h"
 #include "generate.h"
@@ -122,6 +130,11 @@ void usage(FILE* out) {
 #endif
 #ifdef ONEBIT_MOE
                  "  moe-cache [options]         replay an expert trace through the MoE expert cache\n"
+#endif
+#ifdef ONEBIT_LLAMA_INPROC
+                 "  llama-probe [model.gguf]    the linked llama.cpp: ggml device roster, then load a GGUF\n"
+                 "  llama-serve --model M.gguf  OpenAI surface served from llama.cpp in this process\n"
+                 "                              in THIS process (engine#3848)\n"
 #endif
 #ifdef ONEBIT_ORT
                  "  ort-info                    the ONNX Runtime this binary links (pin, EP roster)\n"
@@ -598,6 +611,14 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "1bit moe-cache: %s\n", e.what());
             return 1;
         }
+    }
+#endif
+#ifdef ONEBIT_LLAMA_INPROC
+    if (cmd == "llama-probe") {
+        return onebit_llama_probe_main(argc - 2, argv + 2);
+    }
+    if (cmd == "llama-serve") {
+        return onebit_llama_serve_main(argc - 2, argv + 2);
     }
 #endif
 #ifdef ONEBIT_ORT

@@ -291,6 +291,47 @@ if(ONEBIT_JINJA)
 else()
     message(STATUS "ONEBIT_JINJA=OFF — no chat-template renderer: the NPU chat route keeps ChatML (#963 option 1)")
 endif()
+# ── item 1 of engine#3848: the pinned fork linked in-process ─────────────────
+# "the single 1bit binary is the loader" (owner, 12-05): llama + ggml are linked here so a model can be
+# loaded and run in THIS process, instead of exec'ing llama-server as a child. The child stays behind a
+# debug flag until the in-process route replaces it.
+# The fork's own tools/tests/examples stay off: the engine needs the libraries, and its regression
+# gate is tests/, not llama.cpp's.
+#
+# engine#4125 review, 12-12: this is the **CPU** ggml. `ggml-hrx` is NOT linked here, and `--ngl 999`
+# on this binary therefore runs every layer on the CPU -- measured on a box-hold ticket: 29 of 29 layers
+# "assigned to device CPU", no HRX device in the roster, with libggml-hrx.so only present in the
+# separate `build/hrx/llama/` tree that cmake/hrx.cmake builds for llama-server. The earlier comment and
+# option text here said "ggml-hrx", which was wrong. Serving in-process ON HRX needs the fork built
+# with its HIP ggml and *that* single ggml linked -- the same one-ggml constraint that decided the
+# stable-diffusion block below, not a flag on this one.
+option(ONEBIT_LLAMA_INPROC "Link the pinned llama.cpp fork (llama, ggml) into 1bit -- CPU only today" ON)
+if(ONEBIT_LLAMA_INPROC)
+    if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/CMakeLists.txt)
+        message(FATAL_ERROR "ONEBIT_LLAMA_INPROC=ON but third_party/llama.cpp is missing: "
+                            "git submodule update --init third_party/llama.cpp")
+    endif()
+    set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
+    target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp)
+    target_link_libraries(onebit PRIVATE llama ggml)
+    target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)
+    message(STATUS "ONEBIT_LLAMA_INPROC=ON — llama/ggml (CPU) linked into 1bit; HRX is not (engine#3848)")
+endif()
+
+# engine#3848 item 1 and engine#3864 build against ONE ggml, and it has to be the fork's.
+# Both llama.cpp and stable-diffusion.cpp carry their own ggml, and both guard the add with
+# `if (NOT TARGET ggml)`: whichever is added first wins and the other silently compiles
+# against it. SD first (the order #4155 landed in) meant the fork compiled against SD's
+# upstream ggml and died on `ggml_mul_mat_set_prec` -- a fork-only op -- which is how this
+# CI went red (12-11). Two ggml copies could not be linked into one binary anyway: the
+# symbols are the same. So the fork is added first and SD is told the ggml under it is not
+# its patched one, which turns off SD's INT8 tensorwise/convrot paths (SD prints the
+# warning itself). That is a quality/perf trade in the image lane, made deliberately: the
+# alternative is no in-process llama at all.
 # engine#3864: image generation, in-process. `third_party/stable-diffusion.cpp` (MIT) is the ggml
 # UNet/VAE/CLIP implementation this binary runs; the engine owns the pack recognition, the CLI and the
 # OpenAI route, not a second diffusion stack. The submodule is optional exactly as llama.cpp is: a tree
@@ -308,6 +349,14 @@ if(ONEBIT_SD)
     endif()
     # Library only: no sd-cli/sd-server, no image/video container I/O we do not use, no TLS, and no
     # third-party install rules (the engine's own install targets stay as they are).
+    if(ONEBIT_LLAMA_INPROC)
+        # The `ggml` target already exists (the pinned fork's, added above), so SD's cmake/ggml.cmake
+        # skips its own copy and SD compiles against the fork's. Point it at its own ggml source for the
+        # private headers it includes, and turn its patched-ggml paths off -- they call ops the fork does
+        # not have, and the same symbols cannot be linked twice (see the note above the block).
+        set(SD_USE_UPSTREAM_GGML ON CACHE BOOL "" FORCE)
+        set(SD_GGML_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third_party/stable-diffusion.cpp/ggml" CACHE PATH "" FORCE)
+    endif()
     set(SD_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(SD_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     set(SD_OPENSSL OFF CACHE BOOL "" FORCE)
@@ -342,6 +391,7 @@ if(ONEBIT_SD)
 else()
     message(STATUS "ONEBIT_SD=OFF — no image generation; '1bit image' refuses and names the submodule (#3864)")
 endif()
+
 if(ONEBIT_ORT)
     add_subdirectory(onnx)
     target_link_libraries(onebit PRIVATE onebit_ort_info onebit_ort_run)
@@ -844,6 +894,19 @@ function(add_python_test name)
         message(STATUS "ctest: not registering ${name} (no Python3 interpreter)")
     endif()
 endfunction()
+# engine#3848 item 1 (review, 12-10): the in-process surface had 660 lines and no ctest row, so no CI leg ever
+# opened /health, /v1/models or /v1/chat/completions. The row builds its OWN model -- a two-layer
+# llama-architecture GGUF with a byte-token vocabulary, ~420 KB in a temp dir -- so it needs no checkpoint on
+# disk and no device (the server runs --ngl 0). It also holds the two crashes fixed beside it: an invalid-UTF-8
+# dump() that killed the process, and a prompt past the batch cap, which GGML_ABORTed in llama_decode.
+# Registered here, after find_package(Python3) and the add_python_test above, and only in a build that has the
+# subcommand. No add_dependencies: the row is a script, not a target.
+if(ONEBIT_LLAMA_INPROC)
+    add_python_test(llama_inproc ${CMAKE_SOURCE_DIR}/tests/llama_inproc_test.py $<TARGET_FILE:onebit>)
+    if(TEST llama_inproc)
+        set_tests_properties(llama_inproc PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
+    endif()
+endif()
 # engine#1864: the ordering rule itself, checked on the file (no configure, no build): every ${Python3_EXECUTABLE} use has
 # to follow the find_package above. The nine that did not ran through their exec bit, and a mode-only rewrite of one
 # script turned the row into BAD_COMMAND.

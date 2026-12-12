@@ -1,0 +1,571 @@
+// Copyright 2026 bong-water-water-bong
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// engine#3848 item 1, serve half: the OpenAI surface answered from llama.cpp in this process.
+//
+// Why this file exists: today `1bit serve --backend llama` exec's `llama-server` as a child
+// (app/serve.cpp:863-908). The single binary has to be the loader *and* the server (owner, 12-05),
+// so the model, context and sampler chain live in this process and the HTTP surface is served from
+// them: /health, /v1/models, /v1/chat/completions (one-shot and SSE).
+//
+// Deliberately one context behind one mutex — one request at a time. Real concurrency is item 3 and it
+// needs a slot/context story; faking it here would bake the wrong shape into the diff.
+
+#include "llama_inproc.h"
+
+#include <httplib.h>
+#include <nlohmann/json.hpp>
+
+#include "llama.h"
+#include "ggml-backend.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+using json = nlohmann::json;
+
+namespace {
+
+struct inproc {
+    llama_model       * model   = nullptr;
+    llama_context     * ctx     = nullptr;
+    const llama_vocab * vocab   = nullptr;
+    std::string         name;
+    int                 n_ctx   = 0;
+    int                 n_batch = 0;   // what one llama_decode accepts; a prompt goes in as ONE batch
+    std::mutex          mu;
+};
+
+inproc g;
+
+std::string detok(const llama_vocab * vocab, llama_token tok) {
+    char buf[256];
+    // `special=false`, matching llama-server's text surface: a control token that is not the model's EOG
+    // would otherwise put `<|…|>` bytes into `content` (review note, 12-12).
+    int n = llama_token_to_piece(vocab, tok, buf, sizeof(buf), 0, /*special*/ false);
+    if (n < 0) {  // buffer too small: llama.cpp returns the needed size negated
+        std::string big(static_cast<size_t>(-n) + 1, '\0');
+        if (llama_token_to_piece(vocab, tok, big.data(), static_cast<int>(big.size()), 0, false) > 0) {
+            return big;
+        }
+        return {};
+    }
+    return std::string(buf, static_cast<size_t>(n));
+}
+
+// A generation in progress. Split out from the request handler so the same steps drive a one-shot
+// response and an SSE stream instead of two copies of the decode loop.
+// `gen` OWNS its sampler chain: the SSE abort path (client disconnects) never runs the completion
+// path's free, only the releaser, so a raw pointer leaked one chain per abandoned stream (review,
+// 12-12). A unique_ptr with llama_sampler_free as the deleter frees it wherever `gen` is destroyed --
+// completion, error, or the stream state's destructor when httplib stops calling the provider.
+struct sampler_deleter {
+    void operator()(llama_sampler * p) const {
+        if (p != nullptr) {
+            llama_sampler_free(p);
+        }
+    }
+};
+
+struct gen {
+    std::unique_ptr<llama_sampler, sampler_deleter> smpl;
+    bool            finished          = false;   // EOG seen, or n_predict reached
+    bool            hit_eog           = false;   // 'stop' vs 'length' in finish_reason
+    int             n_predict         = 0;       // resolved against the prompt; -1 becomes "as many as fit"
+    int             prompt_tokens     = 0;
+    int             completion_tokens = 0;
+};
+
+void gen_free(gen & s) { s.smpl.reset(); }
+
+bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temperature, int top_k,
+               float top_p, gen & st, std::string & err) {
+    std::vector<llama_token> tokens(prompt.size() + 8);
+    int n = llama_tokenize(s.vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), tokens.data(),
+                           static_cast<int32_t>(tokens.size()), /*add_special*/ true,
+                           /*parse_special*/ true);
+    if (n < 0) {
+        tokens.resize(static_cast<size_t>(-n));
+        n = llama_tokenize(s.vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), tokens.data(),
+                           static_cast<int32_t>(tokens.size()), true, true);
+    }
+    if (n <= 0) {
+        err = "prompt produced no tokens";
+        return false;
+    }
+    tokens.resize(static_cast<size_t>(n));
+
+    // OpenAI spells "no limit" as max_tokens -1: fill what the context has left rather than return an
+    // empty completion (review, 12-10).
+    if (n_predict < 0) {
+        n_predict = std::max(1, s.n_ctx - static_cast<int>(tokens.size()));
+    }
+    // The prompt goes in as one llama_batch: the pinned fork asserts `n_tokens_all <= cparams.n_batch`
+    // (llama-context.cpp), and GGML_ABORT is not NDEBUG-gated, so a prompt over the cap used to kill the
+    // process instead of answering 4xx. load() sizes n_batch for the context; this is the guard for a
+    // request that still does not fit.
+    if (static_cast<int>(tokens.size()) > s.n_batch) {
+        err = "prompt (" + std::to_string(tokens.size()) + " tokens) exceeds the batch size " +
+              std::to_string(s.n_batch) + "; raise --ctx or shorten the conversation";
+        return false;
+    }
+    if (static_cast<int>(tokens.size()) + n_predict > s.n_ctx) {
+        err = "prompt (" + std::to_string(tokens.size()) + " tokens) + n_predict (" +
+              std::to_string(n_predict) + ") exceeds n_ctx " + std::to_string(s.n_ctx);
+        return false;
+    }
+
+    // the request is the whole conversation: no session state to keep
+    llama_memory_clear(llama_get_memory(s.ctx), true);
+
+    st = gen{};
+    st.n_predict     = n_predict;
+    st.prompt_tokens = static_cast<int>(tokens.size());
+
+    llama_sampler_chain_params sp = llama_sampler_chain_default_params();
+    st.smpl.reset(llama_sampler_chain_init(sp));
+    if (temperature <= 0.0f) {
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_greedy());
+    } else {
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_top_k(top_k));
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_top_p(top_p, 1));
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_temp(temperature));
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    }
+
+    llama_batch batch = llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size()));
+    if (llama_decode(s.ctx, batch) != 0) {
+        err = "llama_decode failed on the prompt";
+        gen_free(st);
+        return false;
+    }
+    return true;
+}
+
+// Produce one token. Returns false when the generation is over; the caller reads st.hit_eog and err.
+// The limit is st.n_predict, resolved in gen_start against the prompt.
+bool gen_step(inproc & s, gen & st, std::string & piece, std::string & err) {
+    if (st.finished) {
+        return false;
+    }
+    if (st.completion_tokens >= st.n_predict) {
+        st.finished = true;  // 'length'
+        return false;
+    }
+
+    llama_token tok = llama_sampler_sample(st.smpl.get(), s.ctx, -1);
+    if (llama_vocab_is_eog(s.vocab, tok)) {
+        st.finished = true;
+        st.hit_eog  = true;
+        return false;
+    }
+    llama_sampler_accept(st.smpl.get(), tok);
+    piece = detok(s.vocab, tok);
+    ++st.completion_tokens;
+
+    // feed the token now so the next call samples from the updated state
+    llama_batch batch = llama_batch_get_one(&tok, 1);
+    if (llama_decode(s.ctx, batch) != 0) {
+        err = "llama_decode failed at token " + std::to_string(st.completion_tokens);
+        st.finished = true;
+        return false;
+    }
+    return true;
+}
+
+// Model output is bytes, not text: one token piece can be half a UTF-8 sequence, and nlohmann's dump()
+// THROWS on an invalid string (type_error.316) -- which terminated the process on the first non-ASCII
+// token, on both the one-shot and the SSE path (found by tests/llama_inproc_test.py, 12-10). Replace:
+// the client gets U+FFFD for a lone continuation byte instead of a dead server.
+std::string dumps(const json & j) {
+    return j.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+std::string entry_id(const char * prefix) {
+    static std::atomic<unsigned long> n{0};
+    return std::string(prefix) + std::to_string(++n);
+}
+
+bool load(inproc & s, const std::string & path, const std::string & alias, int ngl, int n_ctx,
+          std::string & err) {
+    llama_model_params mp = llama_model_default_params();
+    mp.n_gpu_layers = ngl;
+    s.model = llama_model_load_from_file(path.c_str(), mp);
+    if (s.model == nullptr) {
+        err = "llama_model_load_from_file failed: " + path;
+        return false;
+    }
+
+    llama_context_params cp = llama_context_default_params();
+    cp.n_ctx   = static_cast<uint32_t>(n_ctx);
+    // A prompt is ONE llama_batch here, and llama_decode asserts n_tokens <= n_batch: sizing the batch at a
+    // fixed 2048 meant any conversation past 2048 tokens aborted the process on the shipped --ctx 4096
+    // (review, 12-10). Item 3 revisits the batch for real concurrency; until then it tracks the context.
+    cp.n_batch = std::max<int>(2048, n_ctx);
+    cp.no_perf = true;
+    s.ctx = llama_init_from_model(s.model, cp);
+    if (s.ctx == nullptr) {
+        // the model is already loaded and nothing else holds it: the caller's retry would leak it
+        llama_model_free(s.model);
+        s.model = nullptr;
+        err = "llama_init_from_model failed";
+        return false;
+    }
+
+    s.vocab   = llama_model_get_vocab(s.model);
+    s.n_ctx   = static_cast<int>(llama_n_ctx(s.ctx));
+    // ASK THE CONTEXT, not the params: llama-context.cpp clamps what it keeps to min(n_ctx, n_batch), so
+    // `--ctx 1024` gets an effective batch of 1024 no matter what was requested -- and a guard reading
+    // cp.n_batch would pass a 1500-token prompt that then aborts in llama_decode (review, 12-11).
+    s.n_batch = static_cast<int>(llama_n_batch(s.ctx));
+    s.name    = alias.empty() ? "inproc" : alias;
+    return true;
+}
+
+// Build the prompt with the model's own template, so the tuning matches the GGUF. Falls back to a
+// plain transcript when the GGUF has no template llama.cpp knows.
+std::string make_prompt(const json & msgs) {
+    std::vector<llama_chat_message> chat;
+    std::vector<std::string>        keep;
+    keep.reserve(msgs.size() * 2);
+    for (const auto & m : msgs) {
+        keep.push_back(m.value("role", "user"));
+        keep.push_back(m.value("content", ""));
+        chat.push_back({keep[keep.size() - 2].c_str(), keep[keep.size() - 1].c_str()});
+    }
+
+    const char * tmpl = llama_model_chat_template(g.model, nullptr);
+    int32_t need = llama_chat_apply_template(tmpl, chat.data(), chat.size(), /*add_ass*/ true, nullptr, 0);
+    if (need >= 0) {
+        std::string prompt(static_cast<size_t>(need) + 1, '\0');
+        int32_t got = llama_chat_apply_template(tmpl, chat.data(), chat.size(), true, prompt.data(),
+                                                static_cast<int32_t>(prompt.size()));
+        if (got > 0) {
+            prompt.resize(static_cast<size_t>(got));
+            return prompt;
+        }
+    }
+
+    std::string prompt;
+    for (const auto & m : msgs) {
+        prompt += m.value("role", "user") + std::string(": ") + m.value("content", "") + "\n";
+    }
+    prompt += "assistant:";
+    return prompt;
+}
+
+}  // namespace
+
+// ---- the API app/serve.cpp can call (item 2) -------------------------------------------------------
+
+namespace {
+
+// close() without taking the lock: open() holds it across its own close-then-load, and taking it twice
+// would deadlock (std::mutex is not recursive).
+void close_locked() {
+    if (g.ctx != nullptr) {
+        llama_free(g.ctx);
+        g.ctx = nullptr;
+    }
+    if (g.model != nullptr) {
+        llama_model_free(g.model);
+        g.model = nullptr;
+    }
+    g.vocab   = nullptr;
+    g.n_ctx   = 0;
+    g.n_batch = 0;
+    g.name.clear();
+}
+
+}  // namespace
+
+bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
+    if (cfg.model == nullptr) {
+        err = "no model given";
+        return false;
+    }
+    llama_backend_init();  // idempotent in llama.cpp
+    std::lock_guard<std::mutex> lk(g.mu);
+    close_locked();
+    return load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,
+                cfg.n_ctx, err);
+}
+
+void onebit_llama_inproc_close() {
+    std::lock_guard<std::mutex> lk(g.mu);
+    close_locked();
+}
+
+// Under the same lock as a reload: `ready()` reading g.ctx bare is a data race the moment anything reloads
+// while llama-serve's thread pool is answering (review, 12-10).
+bool onebit_llama_inproc_ready() {
+    std::lock_guard<std::mutex> lk(g.mu);
+    return g.ctx != nullptr && g.model != nullptr;
+}
+
+void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & res) {
+    auto fail = [&](int code, const std::string & msg) {
+        res.status = code;
+        res.set_content(
+            dumps(json{{"error", {{"message", msg}, {"type", "invalid_request_error"}}}}),
+            "application/json");
+    };
+
+    if (!onebit_llama_inproc_ready()) {
+        return fail(503, "no model is loaded in this process");
+    }
+
+    // Parsing AND extraction are inside the try: nlohmann's `value()`/`get<T>()` THROW `type_error` when a
+    // field has another type, and nothing here installs an httplib exception handler, so a single
+    // `{"max_tokens": "8"}` used to reach std::terminate from a worker thread and take the server down
+    // (review, 12-12). A wrong type is a request error, the same 400 as every other guard below.
+    json body;
+    int  n_predict   = 256;
+    float temperature = 0.0f;
+    int   top_k       = 40;
+    float top_p       = 0.95f;
+    bool  stream      = false;
+    try {
+        body = json::parse(req.body);
+        if (!body.contains("messages") || !body["messages"].is_array()) {
+            return fail(400, "messages[] is required");
+        }
+        if (body.contains("max_tokens")) {
+            n_predict = body["max_tokens"].get<int>();
+        }
+        if (body.contains("temperature")) {
+            temperature = body["temperature"].get<float>();
+        }
+        if (body.contains("top_k")) {
+            top_k = body["top_k"].get<int>();
+        }
+        if (body.contains("top_p")) {
+            top_p = body["top_p"].get<float>();
+        }
+        if (body.contains("stream")) {
+            stream = body["stream"].get<bool>();
+        }
+    } catch (const std::exception & e) {
+        return fail(400, e.what());
+    }
+
+    const json & msgs = body["messages"];
+    const long long created  = static_cast<long long>(std::time(nullptr));  // OpenAI sends a unix time, not 0
+    // -1 is the OpenAI spelling of "no limit" and is resolved against the prompt in gen_start; 0 asks for
+    // no tokens at all, which is a request error rather than an empty completion (review, 12-10).
+    if (n_predict == 0) {
+        return fail(400, "max_tokens must be positive, or -1 for no limit");
+    }
+    const std::string id = entry_id("chatcmpl-inproc-");
+
+    if (!stream) {
+        std::string text, piece, err;
+        gen st;
+        {
+            std::lock_guard<std::mutex> lk(g.mu);
+            // the prompt is built HERE, under the lock: `make_prompt` reads `g.model` through
+            // `llama_model_chat_template`, and open()/close() free it under this mutex (review, 12-12).
+            const std::string prompt = make_prompt(msgs);
+            if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, st, err)) {
+                return fail(400, err);
+            }
+            while (gen_step(g, st, piece, err)) {
+                text += piece;
+            }
+            if (!err.empty()) {
+                gen_free(st);
+                return fail(500, err);
+            }
+            const bool hit_eog = st.hit_eog;
+            const int  pt      = st.prompt_tokens;
+            const int  ct      = st.completion_tokens;
+            gen_free(st);
+
+            res.set_content(
+                dumps(json{{"id", id},
+                     {"object", "chat.completion"},
+                     {"created", created},
+                     {"model", g.name},
+                     {"choices", json::array({{{"index", 0},
+                                               {"message", {{"role", "assistant"}, {"content", text}}},
+                                               // 'stop' only when the model emitted its own end token
+                                               {"finish_reason", hit_eog ? "stop" : "length"}}})},
+                     {"usage", {{"prompt_tokens", pt},
+                                {"completion_tokens", ct},
+                                {"total_tokens", pt + ct}}}}),
+                "application/json");
+        }
+        return;
+    }
+
+    // SSE. The context is held for the whole stream: the lock is taken here and released when the last
+    // reference to the state dies, i.e. when the response finishes or the client goes away.
+    struct sse_state {
+        std::unique_lock<std::mutex> lock;
+        gen                          st{};
+        bool                         sent_role = false;
+        explicit sse_state(std::unique_lock<std::mutex> && lk) : lock(std::move(lk)) {}
+    };
+
+    auto        state = std::make_shared<sse_state>(std::unique_lock<std::mutex>(g.mu));
+    std::string err;
+    // same rule as the one-shot branch: `make_prompt` touches g.model, and the lock is already held by
+    // the stream state here, so the prompt is built inside it rather than before it
+    const std::string prompt = make_prompt(msgs);
+    if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, state->st, err)) {
+        state->lock.unlock();
+        return fail(400, err);
+    }
+
+    res.set_chunked_content_provider(
+        "text/event-stream",
+        [state, id, created](size_t, httplib::DataSink & sink) {
+            auto send = [&sink](const json & j) {
+                const std::string chunk = "data: " + dumps(j) + "\n\n";
+                return sink.write(chunk.c_str(), chunk.size());
+            };
+            // finish is a json, not a const char*: a null char* becomes std::string(nullptr) inside
+            // nlohmann and terminates the process (it did, on the first SSE attempt).
+            auto chunk = [&](const json & delta, const json & finish) {
+                return json{{"id", id},
+                            {"object", "chat.completion.chunk"},
+                            {"created", created},
+                            {"model", g.name},
+                            {"choices", json::array({{{"index", 0},
+                                                      {"delta", delta},
+                                                      {"finish_reason", finish}}})}};
+            };
+
+            if (!state->sent_role) {
+                state->sent_role = true;
+                return send(chunk({{"role", "assistant"}}, json(nullptr)));
+            }
+
+            std::string piece, err;
+            if (gen_step(g, state->st, piece, err)) {
+                return send(chunk({{"content", piece}}, json(nullptr)));
+            }
+
+            if (!err.empty()) {
+                send(json{{"error", {{"message", err}, {"type", "server_error"}}}});
+            } else {
+                send(chunk(json::object(), state->st.hit_eog ? "stop" : "length"));
+            }
+            const char * done = "data: [DONE]\n\n";
+            sink.write(done, std::strlen(done));
+            gen_free(state->st);
+            sink.done();
+            return true;
+        },
+        [state](bool) { /* resource releaser: the context lock unlocks with the state */ });
+}
+
+// ---- the subcommand -------------------------------------------------------------------------------
+
+int onebit_llama_serve_main(int argc, char ** argv) {
+    const char * model_path = nullptr;
+    std::string  alias;
+    int          ngl   = 999;
+    int          n_ctx = 4096;
+    int          port  = 8081;
+    std::string  host  = "127.0.0.1";
+
+    for (int i = 0; i < argc; ++i) {  // main.cpp hands us argv+2: argv[0] is the first option
+        const char * a = argv[i];
+        auto next = [&](const char * what) -> const char * {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "1bit llama-serve: %s needs a value\n", what);
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if      (!std::strcmp(a, "--model")) model_path = next("--model");
+        else if (!std::strcmp(a, "--alias")) alias      = next("--alias");
+        else if (!std::strcmp(a, "--ngl"))   ngl        = std::atoi(next("--ngl"));
+        else if (!std::strcmp(a, "--ctx"))   n_ctx      = std::atoi(next("--ctx"));
+        else if (!std::strcmp(a, "--port"))  port       = std::atoi(next("--port"));
+        else if (!std::strcmp(a, "--host"))  host       = next("--host");
+        else if (!std::strcmp(a, "-h") || !std::strcmp(a, "--help")) {
+            std::printf("usage: 1bit llama-serve --model M.gguf [--alias NAME] [--ngl N] [--ctx N]"
+                        " [--host H] [--port P]\n");
+            return 0;
+        } else {
+            std::fprintf(stderr, "1bit llama-serve: unknown argument %s\n", a);
+            return 2;
+        }
+    }
+    if (model_path == nullptr) {
+        std::fprintf(stderr, "1bit llama-serve: --model is required\n");
+        return 2;
+    }
+
+    std::string err;
+    inproc_cfg  cfg{model_path, alias.c_str(), ngl, n_ctx};
+    if (!onebit_llama_inproc_open(cfg, err)) {
+        std::fprintf(stderr, "1bit llama-serve: %s\n", err.c_str());
+        return 1;
+    }
+
+    char desc[256] = {0};
+    llama_model_desc(g.model, desc, sizeof(desc));
+    std::printf("1bit llama-serve: %s | n_ctx=%d ngl=%d | %s:%d\n", desc, g.n_ctx, ngl, host.c_str(), port);
+
+    httplib::Server svr;
+
+    svr.Get("/health", [](const httplib::Request &, httplib::Response & res) {
+        res.set_content(R"({"status":"ok"})", "application/json");
+    });
+
+    svr.Get("/v1/models", [](const httplib::Request &, httplib::Response & res) {
+        const long long created = static_cast<long long>(std::time(nullptr));
+        json body = {{"object", "list"},
+                     {"data", json::array({{{"id", g.name}, {"object", "model"},
+                                            {"owned_by", "1bit-inproc"}, {"created", created}}})}};
+        res.set_content(dumps(body), "application/json");
+    });
+
+    svr.Post("/v1/chat/completions", onebit_llama_inproc_chat);
+
+    // --port 0: the kernel picks and we print what it picked, so a test (or any caller) never has to pick a
+    // port and release it before the server takes it (engine#1485's rule for `1bit serve`).
+    if (port == 0) {
+        const int bound = svr.bind_to_any_port(host.c_str());
+        if (bound <= 0) {
+            std::fprintf(stderr, "1bit llama-serve: cannot bind %s:0\n", host.c_str());
+            return 1;
+        }
+        std::printf("1bit llama-serve: listening on http://%s:%d (in-process, no child)\n", host.c_str(), bound);
+        std::fflush(stdout);
+        if (!svr.listen_after_bind()) {
+            std::fprintf(stderr, "1bit llama-serve: failed while serving on %s:%d\n", host.c_str(), bound);
+            return 1;
+        }
+        return 0;
+    }
+    std::printf("1bit llama-serve: listening on http://%s:%d (in-process, no child)\n", host.c_str(), port);
+    std::fflush(stdout);
+    if (!svr.listen(host.c_str(), port)) {
+        std::fprintf(stderr, "1bit llama-serve: cannot bind %s:%d\n", host.c_str(), port);
+        return 1;
+    }
+    return 0;
+}

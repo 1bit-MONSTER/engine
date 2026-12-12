@@ -1,0 +1,51 @@
+// Copyright 2026 bong-water-water-bong
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+#pragma once
+
+// engine#3848 item 1, serve half: answer the OpenAI surface from llama.cpp *in this process*.
+// The load half is `llama-probe` (app/llama_probe.cpp); this is the loop that used to be a
+// `llama-server` child exec'd from app/serve.cpp:863.
+//
+// Two users, one loop: `1bit llama-serve` wires these to its own httplib routes today, and item 2 (moving
+// app/serve.cpp's llama route off its child) calls onebit_llama_inproc_chat() from serve's existing
+// handler instead of forward()-ing to a port. Keep that split: load/close/ready here, HTTP only there.
+//
+// Scope held deliberately small so the slice is reviewable: one context, one request at a time
+// (mutex), non-streaming and SSE chat completions. Concurrency (#3848 item 3) comes later.
+
+namespace httplib {
+struct Request;
+struct Response;
+}  // namespace httplib
+
+#include <string>
+
+struct inproc_cfg {
+    const char * model = nullptr;   // a .gguf
+    const char * alias = nullptr;   // what /v1/models calls it; empty -> "inproc"
+    int          ngl   = 999;       // llama.cpp n_gpu_layers: 999 = every layer the device takes
+    int          n_ctx = 4096;
+};
+
+// Load (or reload) the model this process will serve. Safe to call once; returns false with `err` set.
+bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err);
+void onebit_llama_inproc_close();
+bool onebit_llama_inproc_ready();
+
+// Answer one /v1/chat/completions request, streaming or not, from the open model.
+// Writes an OpenAI-shaped error body (with status) when the request or the decode fails.
+void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & res);
+
+int onebit_llama_serve_main(int argc, char ** argv);

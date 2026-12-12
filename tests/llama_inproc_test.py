@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""`1bit llama-serve`: the OpenAI surface, answered from llama.cpp in this process (engine#3848 item 1).
+
+The whole point of the in-process route is that no child, no port handshake and no external model is
+needed to exercise it, so this test builds its own model: a two-layer llama-architecture GGUF with a
+259-token vocabulary (three specials plus the 256 byte tokens, so any byte of any prompt tokenizes) and
+seeded weights.  That is 420 KB of fixture instead of a downloaded checkpoint, and it means the rows
+below run in CI where no model is on disk.
+
+What each arm is for:
+
+  * the surface itself: /health, /v1/models, a one-shot chat, an SSE chat ending in [DONE];
+  * `created` is a unix time, not 0 (a client that keys a cache or an expiry on it gets the epoch);
+  * model output that is not valid UTF-8 must not take the server down -- nlohmann's dump() throws on
+    an invalid string, and the first non-ASCII token used to terminate the process;
+  * the two request errors: a prompt + max_tokens over n_ctx, and a body with no messages[];
+  * `max_tokens: -1` (the OpenAI spelling of "no limit") decodes instead of returning an empty
+    completion with finish_reason "length";
+  * a prompt over 2048 tokens on the shipped --ctx 4096: a prompt is ONE llama_batch here, and
+    llama_decode asserts n_tokens <= n_batch, which GGML_ABORTs the process -- not a 4xx, not a
+    NDEBUG-gated assert.  This arm is the regression for that (review, 12-10);
+  * the same on --ctx 1024, where the context CLAMPS the batch to the context size: the guard has to
+    read llama_n_batch(s.ctx) and not the requested value, or a 1500-token prompt walks past it and
+    aborts (review, 12-11).
+
+usage: tests/llama_inproc_test.py path/to/1bit
+       (numpy + gguf-py; no model on disk, no device: the server runs with --ngl 0)
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+try:
+    import numpy as np
+except ImportError:                    # CI installs numpy (ci.yml); a bare host skips rather than fails
+    print("skip: numpy is not installed")
+    sys.exit(77)
+# CI installs gguf from PyPI (engine's ci.yml); a tree that has the pinned fork has gguf-py under it, so
+# the row also runs on a host where nothing was pip-installed.
+try:
+    import gguf  # noqa: F401
+except ImportError:
+    sys.path.insert(0, os.path.join(HERE, os.pardir, "third_party", "llama.cpp", "gguf-py"))
+    try:
+        import gguf  # noqa: F401
+    except ImportError:
+        print("skip: no gguf module and no third_party/llama.cpp/gguf-py")
+        sys.exit(77)
+
+from gguf import GGUFWriter, TokenType  # noqa: E402
+
+FAIL = []
+
+
+def check(ok, what, why=""):
+    if ok:
+        print("ok  ", what)
+        return
+    FAIL.append(what)
+    print("FAIL", what, ("  -- " + why) if why else "")
+
+
+# --- the fixture ------------------------------------------------------------------------------------
+# Two layers, 64-wide, 4 heads of 16, and the smallest vocabulary that can tokenize anything: SPM with
+# the 256 byte tokens llama.cpp falls back to for any character it has no token for.  Weights are seeded,
+# so the decoded text is arbitrary -- every row below is about the surface and the guards, not the text.
+N_LAYER, N_EMBD, N_HEAD, N_HEAD_KV, N_FF, N_ROT = 2, 64, 4, 4, 128, 16
+TOKENS = ["<unk>", "<s>", "</s>"] + ["<0x%02X>" % i for i in range(256)]
+TOKEN_TYPES = [TokenType.UNKNOWN, TokenType.CONTROL, TokenType.CONTROL] + [TokenType.BYTE] * 256
+N_VOCAB = len(TOKENS)
+CHAT_TEMPLATE = ("{% for m in messages %}{{ m['role'] }}: {{ m['content'] }}\n"
+                 "{% endfor %}assistant:")
+
+
+def write_model(path, seed=7):
+    rng = np.random.default_rng(seed)
+    w = GGUFWriter(path, "llama")
+    w.add_name("tiny-inproc")
+    w.add_context_length(512)
+    w.add_embedding_length(N_EMBD)
+    w.add_block_count(N_LAYER)
+    w.add_feed_forward_length(N_FF)
+    w.add_head_count(N_HEAD)
+    w.add_head_count_kv(N_HEAD_KV)
+    w.add_layer_norm_rms_eps(1e-5)
+    w.add_rope_dimension_count(N_ROT)
+    w.add_tokenizer_model("llama")
+    w.add_token_list(TOKENS)
+    w.add_token_types(TOKEN_TYPES)
+    w.add_token_scores([0.0] * N_VOCAB)
+    w.add_bos_token_id(1)
+    w.add_eos_token_id(2)
+    w.add_unk_token_id(0)
+    w.add_chat_template(CHAT_TEMPLATE)
+
+    def rand(*shape, scale=0.02):
+        return (rng.standard_normal(shape) * scale).astype(np.float32)
+
+    # gguf-py writes a tensor's numpy shape reversed, so shape[-1] is the file's ne0: a weight of
+    # {ne0, ne1} is written as (ne1, ne0). Norm weights are 1.0 so the fixture cannot overflow.
+    w.add_tensor("token_embd.weight", rand(N_VOCAB, N_EMBD))
+    w.add_tensor("output_norm.weight", np.ones(N_EMBD, np.float32))
+    w.add_tensor("output.weight", rand(N_VOCAB, N_EMBD))
+    for i in range(N_LAYER):
+        w.add_tensor(f"blk.{i}.attn_norm.weight", np.ones(N_EMBD, np.float32))
+        w.add_tensor(f"blk.{i}.attn_q.weight", rand(N_EMBD, N_EMBD))
+        # llama.cpp's shapes: {n_embd, n_embd_head * n_head} for q, {n_embd, n_rot * n_head_kv} for k/v
+        w.add_tensor(f"blk.{i}.attn_k.weight", rand(N_ROT * N_HEAD_KV, N_EMBD))
+        w.add_tensor(f"blk.{i}.attn_v.weight", rand(N_ROT * N_HEAD_KV, N_EMBD))
+        w.add_tensor(f"blk.{i}.attn_output.weight", rand(N_EMBD, N_EMBD))
+        w.add_tensor(f"blk.{i}.ffn_norm.weight", np.ones(N_EMBD, np.float32))
+        w.add_tensor(f"blk.{i}.ffn_gate.weight", rand(N_FF, N_EMBD))
+        w.add_tensor(f"blk.{i}.ffn_up.weight", rand(N_FF, N_EMBD))
+        w.add_tensor(f"blk.{i}.ffn_down.weight", rand(N_EMBD, N_FF))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+
+
+# --- the server -------------------------------------------------------------------------------------
+
+class Server:
+    """`1bit llama-serve --port 0`: the kernel picks the port and the server prints it, so nothing here
+    picks a port and releases it before the server can take it (the rule engine#1485 set for `serve`)."""
+
+    def __init__(self, binary, model, ctx, alias):
+        self.port = None
+        self.proc = subprocess.Popen(
+            [binary, "llama-serve", "--model", model, "--ngl", "0", "--ctx", str(ctx),
+             "--port", "0", "--alias", alias],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            line = self.proc.stdout.readline()
+            if line == "":                       # exited before it listened
+                break
+            if "listening on http://" in line:
+                self.port = int(line.rsplit(":", 1)[1].split()[0])
+                break
+        if self.port is None:
+            self.stop()
+            raise SystemExit("1bit llama-serve never printed a port")
+
+    def alive(self):
+        return self.proc.poll() is None
+
+    def request(self, path, body=None, timeout=180):
+        """(status, headers, raw bytes) over a plain socket: no dependency, and SSE can be read as it
+        arrives instead of after the stream closes."""
+        payload = b"" if body is None else json.dumps(body).encode()
+        method = "GET" if body is None else "POST"
+        head = [f"{method} {path} HTTP/1.1", "Host: 127.0.0.1", "Connection: close"]
+        if body is not None:
+            head += ["Content-Type: application/json", f"Content-Length: {len(payload)}"]
+        try:
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=timeout)
+        except OSError:
+            # the server is gone (it crashed on an earlier arm): report it as status 0 so the arm fails
+            # by name instead of the whole run dying on a traceback
+            return 0, {}, b""
+        try:
+            sock.sendall(("\r\n".join(head) + "\r\n\r\n").encode() + payload)
+            chunks = []
+            while True:
+                got = sock.recv(65536)
+                if not got:
+                    break
+                chunks.append(got)
+        finally:
+            sock.close()
+        raw = b"".join(chunks)
+        header, _, rest = raw.partition(b"\r\n\r\n")
+        lines = header.decode("latin-1").split("\r\n")
+        if len(lines[0].split()) < 2:      # the server died before it could answer
+            return 0, {}, b""
+        status = int(lines[0].split()[1])
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        if headers.get("transfer-encoding", "").lower() == "chunked":
+            rest = dechunk(rest)
+        return status, headers, rest
+
+    def stop(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+
+
+def dechunk(raw):
+    out, i = b"", 0
+    while i < len(raw):
+        j = raw.find(b"\r\n", i)
+        if j < 0:
+            break
+        n = int(raw[i:j].split(b";")[0], 16)
+        if n == 0:
+            break
+        i = j + 2
+        out += raw[i:i + n]
+        i += n + 2
+    return out
+
+
+def chat(server, **body):
+    body.setdefault("messages", [{"role": "user", "content": "hi"}])
+    status, headers, raw = server.request("/v1/chat/completions", body)
+    try:
+        return status, headers, json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return status, headers, {"__raw__": raw}
+
+
+def sse_events(server, body):
+    body.setdefault("messages", [{"role": "user", "content": "hi"}])
+    status, headers, raw = server.request("/v1/chat/completions", dict(body, stream=True))
+    return status, headers, raw.decode("utf-8", "replace")
+
+
+def main(argv):
+    binary = argv[1] if len(argv) > 1 else "build/1bit"
+    if not os.path.exists(binary):
+        raise SystemExit(f"no {binary}: pass the path to the built 1bit")
+
+    scratch = tempfile.mkdtemp(prefix="llama-inproc-")
+    model = os.path.join(scratch, "tiny-inproc.gguf")
+    try:
+        write_model(model)
+        small = Server(binary, model, 512, "tiny-inproc")
+        try:
+            # 1. the surface
+            status, _, raw = small.request("/health")
+            check(status == 200, "/health answers 200", f"status {status}")
+            check(raw.strip() == b'{"status":"ok"}', "/health says ok", raw[:80].decode("latin-1"))
+
+            now = int(time.time())
+            status, _, body = small.request("/v1/models")
+            data = body and json.loads(body).get("data", [])
+            check(status == 200 and bool(data), "/v1/models answers 200 with one model",
+                  f"status {status} body {body[:120]!r}")
+            if data:
+                entry = data[0]
+                check(entry.get("id") == "tiny-inproc", "/v1/models names the --alias given",
+                      f"id {entry.get('id')!r}")
+                check(entry.get("object") == "model", "/v1/models entry is an object: model",
+                      f"object {entry.get('object')!r}")
+                check(abs(int(entry.get("created", 0)) - now) < 600,
+                      "/v1/models `created` is a unix time, not 0",
+                      f"created {entry.get('created')!r}")
+
+            # 2. one-shot completion
+            status, headers, body = chat(small, max_tokens=8)
+            choice = (body.get("choices") or [{}])[0]
+            usage = body.get("usage") or {}
+            check(status == 200 and body.get("object") == "chat.completion",
+                  "one-shot chat answers 200 chat.completion", f"status {status} body {str(body)[:120]}")
+            check(headers.get("content-type", "").startswith("application/json"),
+                  "one-shot chat is application/json", headers.get("content-type", ""))
+            check(abs(int(body.get("created", 0)) - now) < 600,
+                  "one-shot `created` is a unix time, not 0", f"created {body.get('created')!r}")
+            check((choice.get("message") or {}).get("role") == "assistant",
+                  "one-shot message role is assistant", f"choice {choice!r}")
+            check(usage.get("prompt_tokens", 0) > 0,
+                  "one-shot usage counts the prompt tokens", f"usage {usage!r}")
+            check(usage.get("completion_tokens", 0) <= 8,
+                  "one-shot obeys max_tokens", f"usage {usage!r}")
+            check(choice.get("finish_reason") in ("stop", "length"),
+                  "one-shot finish_reason is stop or length", f"finish {choice.get('finish_reason')!r}")
+            # the seeded model emits arbitrary bytes, which is the point: one of these answers is not
+            # valid UTF-8, and dumping it used to throw (nlohmann type_error.316) and kill the process
+            check(small.alive(), "one-shot with non-UTF-8 model output leaves the server up",
+                  f"exit code {small.proc.returncode}")
+
+            # 3. SSE
+            status, headers, text = sse_events(small, {"max_tokens": 4})
+            events = [ln[len("data: "):] for ln in text.split("\n") if ln.startswith("data: ")]
+            check(status == 200 and headers.get("content-type", "").startswith("text/event-stream"),
+                  "SSE chat answers 200 text/event-stream",
+                  f"status {status} type {headers.get('content-type', '')}")
+            check(bool(events) and events[-1].strip() == "[DONE]",
+                  "SSE stream ends with data: [DONE]", f"last event {events[-1][:60] if events else None!r}")
+            deltas = []
+            created_seen = []
+            for ev in events[:-1]:
+                try:
+                    parsed = json.loads(ev)
+                except json.JSONDecodeError:
+                    check(False, "every SSE event is JSON", f"event {ev[:60]!r}")
+                    continue
+                deltas.append(((parsed.get("choices") or [{}])[0].get("delta") or {}))
+                if "created" in parsed:
+                    created_seen.append(parsed["created"])
+            check(bool(created_seen) and all(abs(int(c) - now) < 600 for c in created_seen),
+                  "every SSE chunk's `created` is a unix time, not 0", f"created {created_seen[:3]!r}")
+            check(bool(deltas) and deltas[0].get("role") == "assistant",
+                  "SSE starts with the assistant role delta", f"first delta {deltas[0] if deltas else None!r}")
+            check(any("content" in d for d in deltas), "SSE carries at least one content delta",
+                  f"{len(deltas)} deltas")
+
+            # 3b. WRONG TYPES are requests errors, not crashes (review, 12-12): nlohmann's value()/get<T>()
+            # throw type_error, and nothing installs an httplib exception handler, so one POST used to reach
+            # std::terminate from a worker thread.
+            for bad_body, label in (
+                ({"max_tokens": "8"}, "max_tokens as a string"),
+                ({"stream": 1}, "stream as a number"),
+                ({"temperature": None}, "temperature as null"),
+                ({"top_p": "high"}, "top_p as a string"),
+            ):
+                body = {"messages": [{"role": "user", "content": "hi"}]}
+                body.update(bad_body)
+                status, _, got = small.request("/v1/chat/completions", body) and (None, None, None)
+                status, _, raw = small.request("/v1/chat/completions", body)
+                check(status == 400, f"a wrong type is a 400: {label}",
+                      f"status {status} body {raw[:120]!r}")
+            check(small.alive(), "the server survives a wrong-typed body", f"exit code {small.proc.returncode}")
+
+            # 4. the request errors
+            status, _, body = chat(small, max_tokens=100000)
+            msg = (body.get("error") or {}).get("message", "")
+            check(status == 400 and "n_ctx" in msg,
+                  "prompt + max_tokens over n_ctx is a 400 naming n_ctx", f"status {status} body {body!r}")
+            status, _, raw = small.request("/v1/chat/completions", {"max_tokens": 4})
+            check(status == 400 and b"messages[]" in raw,
+                  "a body with no messages[] is a 400 naming messages[]", f"status {status} {raw[:80]!r}")
+            status, _, body = chat(small, max_tokens=0)
+            check(status == 400, "max_tokens 0 is a 400, not an empty completion",
+                  f"status {status} body {body!r}")
+
+            # 5. max_tokens: -1 means "no limit": it must decode, not return finish_reason length with 0
+            status, _, body = chat(small, max_tokens=-1)
+            usage = body.get("usage") or {}
+            check(status == 200 and usage.get("completion_tokens", 0) > 0,
+                  "max_tokens -1 decodes instead of returning an empty completion",
+                  f"status {status} usage {usage!r}")
+        finally:
+            small.stop()
+
+        # 6. the batch cap. --ctx 4096 is the shipped default and the prompt below is ~2600 tokens: a
+        # prompt is one llama_batch, so before the fix this aborted in llama_decode (GGML_ASSERT
+        # n_tokens_all <= cparams.n_batch) instead of answering.
+        big = Server(binary, model, 4096, "tiny-inproc")
+        try:
+            prompt = "x " * 650
+            status, _, body = chat(big, messages=[{"role": "user", "content": prompt}], max_tokens=2)
+            usage = body.get("usage") or {}
+            check(status == 200 and usage.get("prompt_tokens", 0) > 2048,
+                  "a prompt over 2048 tokens on --ctx 4096 answers instead of aborting",
+                  f"status {status} prompt_tokens {usage.get('prompt_tokens')} body {str(body)[:120]}")
+            check(big.alive(), "the server survives the long prompt",
+                  f"exit code {big.proc.returncode}")
+        finally:
+            big.stop()
+
+        # 7. the context CLAMPS the batch: llama-context.cpp keeps min(n_ctx, n_batch), so on --ctx 1024 the
+        # effective batch is 1024 however large the request was. A guard reading the REQUESTED value (2048
+        # here) thinks a 1523-token prompt fits and falls through to the n_ctx message -- so this arm asks
+        # for one thing only: the refusal must be the BATCH one and it must name the effective batch.
+        #
+        # What this arm deliberately does not claim: that the pre-fix binary aborts. It cannot, on this
+        # sizing -- n_batch is sized >= n_ctx, so the effective batch equals n_ctx and the n_ctx guard sits
+        # in front of any prompt past it. The abort needs a batch smaller than the context, which is what
+        # item 3's concurrency work may introduce; this row will then be the one that catches it.
+        narrow = Server(binary, model, 1024, "tiny-inproc")
+        try:
+            status, _, body = chat(narrow, messages=[{"role": "user", "content": "x " * 375}], max_tokens=2)
+            msg = (body.get("error") or {}).get("message", "")
+            usage = body.get("usage") or {}
+            check(status == 400 and "batch size" in msg,
+                  "a prompt over the clamped batch on --ctx 1024 is a 400 naming the batch",
+                  f"status {status} prompt_tokens {usage.get('prompt_tokens')} body {str(body)[:140]}")
+            m = re.search(r"batch size (\d+)", msg)
+            check(m is not None and m.group(1) == "1024",
+                  "the refusal names the effective batch (1024), not the requested one (2048)", msg)
+            check(narrow.alive(), "the server survives a prompt past the clamped batch",
+                  f"exit code {narrow.proc.returncode}")
+        finally:
+            narrow.stop()
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+    print()
+    if FAIL:
+        print(f"{len(FAIL)} FAILED")
+        return 1
+    print("all arms passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

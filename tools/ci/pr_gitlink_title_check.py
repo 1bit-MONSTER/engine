@@ -93,9 +93,13 @@ def gitlink_changes(diff_text):
 
 
 def read_title(explicit):
-    """The title to judge: `--title`, else the open PR's title for this branch, else None (cannot tell)."""
+    """The title to judge: `--title`, else $PR_TITLE (CI passes the event's title), else the open PR's title for this
+    branch, else None (cannot tell)."""
     if explicit is not None:
         return explicit
+    env_title = os.environ.get("PR_TITLE", "").strip()
+    if env_title:
+        return env_title
     try:
         out = subprocess.run(["gh", "pr", "view", "--json", "title", "--jq", ".title"],
                              capture_output=True, text=True, check=True).stdout.strip()
@@ -161,6 +165,22 @@ def mode_arms():
     arms.append(("the refusal names the path and the title",
                  "third_party/llama.cpp" in check("origin/main", "tools: x", moved)[1]
                  and "pins:" in check("origin/main", "tools: x", moved)[1]))
+    # BACKLOG (pi-recut 12-11, CI gap): CI checks out a DETACHED merge commit and sets no token on the ctest step, so
+    # `gh pr view` finds no PR there even with credentials -- measured rc 2 ("no title to judge it by") both ways on
+    # #4293's head. The workflow hands the event's title over as PR_TITLE; --title still wins over it.
+    saved = os.environ.get("PR_TITLE")
+    try:
+        os.environ["PR_TITLE"] = "pins: llama.cpp 24bdbcd86"
+        arms.append(("PR_TITLE is the title when --title is absent", read_title(None) == "pins: llama.cpp 24bdbcd86"))
+        arms.append(("--title wins over PR_TITLE", read_title("tools: x") == "tools: x"))
+        os.environ["PR_TITLE"] = "   "
+        arms.append(("a blank PR_TITLE is not a title", (read_title(None) or "").strip() != ""
+                     or read_title(None) is None))
+    finally:
+        if saved is None:
+            os.environ.pop("PR_TITLE", None)
+        else:
+            os.environ["PR_TITLE"] = saved
     # `pins and needles` must not pass as a declaration: the colon is the prefix rule.
     arms.append(("a title that merely starts with the word is not a declaration",
                  check("origin/main", "pins and needles: a fix", moved)[0] == EXIT_FINDING))

@@ -139,7 +139,11 @@ check "  under auto too, saying where it goes" 'refused "moves to HRX" plain --m
 if [ $hrx = 1 ]; then
     run "$scratch/delta.json" delta --parallel 4
     check "--parallel 4 on a gated delta-net model under auto: HRX0 with one slot" '[ "$(after "$scratch/delta.json" --device)" = HRX0 ] && [ "$(after "$scratch/delta.json" -np)" = 1 ]'
-    check "  and a warning that says why" 'grep -q "one gated delta-net sequence at a time" "$scratch/delta.json.log"'
+    # The words are serve_child's own (app/serve.cpp, the `delta_net_arch` clamp). #3127 reworded that warning from "one
+    # gated delta-net sequence at a time" to the clamp-is-the-limiter sentence and this arm kept the old phrase, so it
+    # failed on every HRX run while the clamp itself worked (BACKLOG 12-12, pi-recut). Match a literal piece of the
+    # current message -- the part that says what happened and why -- not a paraphrase of it.
+    check "  and a warning that says why" 'grep -q "HRX0 is served with one slot (the gated delta-net" "$scratch/delta.json.log"'
 fi
 run "$scratch/deltacpu.json" delta --parallel 4 --device cpu
 check "--device cpu keeps --parallel 4 on a gated delta-net model" '[ "$(after "$scratch/deltacpu.json" -np)" = 4 ]'

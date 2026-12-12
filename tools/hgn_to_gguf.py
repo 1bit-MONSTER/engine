@@ -161,7 +161,7 @@ def head_fix_of(row):
     return spec if head_axis % width == 0 and head_axis // width == skip + HT_HEADS else None
 
 
-def head_fix_values(values, spec, rows, log_exp=False):
+def head_fix_values(values, spec, rows, log_exp=False, row_name="a head-carrying tensor"):
     """`values` reordered from the container's 3k+v head order to the reference's 16v+k, one head at a time.
 
     `rows` is how many rows the flat payload is cut into (`elements / dims[-1]`), because the head axis is a
@@ -177,6 +177,14 @@ def head_fix_values(values, spec, rows, log_exp=False):
     if log_exp:                                   # llama.cpp stores A_log as -exp(A_log)
         v = -np.exp(v)
     if spec == "vector":
+        if v.size != HT_HEADS:
+            # A model whose value-head count is not this one's: qwen4-35b-a3b has 32 where the 27B family has 48, and
+            # the gather then ran off the end (IndexError: index 33 out of bounds for size 32) in the middle of a
+            # conversion.  Refused by name, because the head order is not a property this tool can guess: a wrong
+            # permutation writes a file that loads and computes wrong numbers, which is worse than a refusal.
+            raise H.BadContainer(f"{row_name}: {v.size} value heads where this writer's head order is stated for "
+                                 f"{HT_HEADS}; the order is per model (3k+v vs 2k+v grouping) and reordering by the "
+                                 f"wrong map silently permutes the weights")
         return v[np.asarray(inv)]
     axis, skip = spec
     v = v.reshape(rows, -1)
@@ -1410,7 +1418,8 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         use_src = row.get("use_range", use_range)
         rows = -(-row["elements"] // row["dims"][-1])
         values = head_fix_values(_values(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts),
-                                 spec, rows, log_exp=row["name"].endswith("ssm_a"))
+                                 spec, rows, log_exp=row["name"].endswith("ssm_a"),
+                                 row_name=f"{row['name']} ({row.get('gguf_name', row['name'])})")
         if row.get("force") == GGUF_TYPE_F32:
             out.write(np.asarray(values, dtype="<f4").tobytes())
             return

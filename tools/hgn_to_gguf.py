@@ -1299,7 +1299,14 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         for row in rows:                        # checked before the head is written, so no partial file
             if "copy" in row or "raw" in row:   # a GGUF tensor carries its own type and bytes; there is no code
                 continue
-            for key in _plane_names(row):
+            if row["dtype"] == 16:              # resolved per tensor or per layer; see plane_candidates
+                orig = row.get("orig", row["name"])
+                for key in ("suh", "svh"):
+                    if resolve_plane(orig, by_name, key) is None:
+                        tried = ", ".join(plane_candidates(orig, key))
+                        raise H.BadContainer(f"{row['name']}: its rotation plane is not in the container (tried "
+                                             f"{tried}), so its values cannot be un-rotated")
+            for key in _plane_names(row) if row["dtype"] != 16 else ():
                 if key not in by_name:
                     raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so "
                                          f"its values cannot be un-rotated")
@@ -2071,6 +2078,30 @@ def self_test():
         said = buf.getvalue()
         assert "re-encoded as q8_0" in said, f"the tally must name q8_0, got {said[-200:]!r}"
         assert "decoded to bf16" not in said, f"the tally still claims bf16, got {said[-200:]!r}"
+    def ht_planes_resolve_per_tensor_or_per_layer():
+        """An expert stack takes its input plane from the layer (`<prefix>.su`), a plain tensor from its own `.suh`."""
+        np = _numpy()
+        name = "layers.0.mlp.experts.gate_up_proj.weight"
+        dims = (4, 128, 256)                        # 4 experts, 128 rows each, K=256
+        path = synth([(name, 16, dims, payload_bytes(16, dims), 0, 0x1208),
+                      (name.replace(".weight", ".svh"), 2, (4, 128), payload_bytes(2, (4, 128)), 0, 0),
+                      ("layers.0.mlp.experts.su", 2, (256,), payload_bytes(2, (256,)), 0, 0)])
+        _, rows = _container(path, False)
+        by = {r["name"]: r for r in rows}
+        assert resolve_plane(name, by, "suh") == "layers.0.mlp.experts.su"
+        got = np.concatenate(list(ht_chunks(path, by[name], by)))
+        assert got.shape == (4 * 128, 256), f"a 3-D ht tensor is E*R rows of K, got {got.shape}"
+        # and with neither plane present the refusal names both places it looked
+        path2 = synth([(name, 16, dims, payload_bytes(16, dims), 0, 0x1208)])
+        _, rows2 = _container(path2, False)
+        by2 = {r["name"]: r for r in rows2}
+        assert resolve_plane(name, by2, "suh") is None
+        try:
+            list(ht_chunks(path2, by2[name], by2))
+        except H.BadContainer as e:
+            assert "gate_up_proj.suh" in str(e) and "experts.su" in str(e), f"the refusal must name both, got {e}"
+        else:
+            raise AssertionError("an ht tensor with no plane must be refused")
 
     def a_second_writer_is_refused_not_allowed_to_truncate():
         """Two conversions into one output path: the second must refuse, because `open("wb")` destroys the first.
@@ -2990,6 +3021,8 @@ def self_test():
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
              ("a second writer is refused, not allowed to truncate", a_second_writer_is_refused_not_allowed_to_truncate, False),
              ("--audit names the store the writer emits, not bf16", audit_says_what_the_writer_actually_emits, False),
+             ("ht planes resolve per tensor or per layer, and a 3-D stack decodes",
+              ht_planes_resolve_per_tensor_or_per_layer, False),
              ("the ht G5 vector only judges the container it came from", golden_applies_only_to_the_reference_container, False),
              ("--ht-golden on a foreign container says so instead of crashing",
               ht_golden_says_wrong_container_instead_of_crashing, False),
@@ -3216,24 +3249,58 @@ def ht_plane_names(name):
     return name.replace(".weight", ".suh"), name.replace(".weight", ".svh")
 
 
+def plane_candidates(name, key):
+    """Where an ht tensor's rotation plane may live, in the order the container's writer produces it.
+
+    Per tensor first (`<tensor>.suh` / `<tensor>.svh`), then -- for the INPUT side only -- the layer-shared
+    `<prefix>.su`: the plane of a whole expert stack, because every expert of a layer takes the same input basis.
+    Measured on qwen4-35b-a3b-ht4: `layers.0.mlp.experts.gate_up_proj.weight` [256, 1024, 2048] has no `.suh`, and
+    `layers.0.mlp.experts.su` is [2048] of f16 +-1 values -- one plane for 256 experts -- while `down_proj`
+    [256, 2048, 512] carries its own `.suh` [256, 512] (per expert, so it cannot be shared).  Without this the
+    conversion stopped on the real container at layer 0.
+    """
+    stem = name.replace(".weight", "")
+    out = [f"{stem}.{key}"]
+    if key == "suh":
+        parts = name.split(".")
+        if len(parts) >= 3:
+            out.append(".".join(parts[:-2]) + ".su")
+    return out
+
+
+def resolve_plane(name, by_name, key):
+    """The name holding `key` for this tensor, or None (`plane_candidates` says what was tried)."""
+    for cand in plane_candidates(name, key):
+        if cand in by_name:
+            return cand
+    return None
+
+
 def ht_chunks(source, row, by_name, use_range=False, rows=None):
     """A whole ht tensor, one 128-row band at a time, un-rotated: band a's tiles are contiguous in the payload,
     so each fetch is (8*k/16) 128-byte tiles and nothing else.  Bands are fetched `HT_GROUP` at a time: a
     range read costs one round trip whatever its length (measured 0.75 s for a 327 KB band of a 5120-wide
     tensor against 0.9 s for sixteen of them), and a dense trunk has 136 bands in one matrix."""
     np = _numpy()
-    n, k = _rows_k(row.get("full_dims", row["dims"]))
-    if len(row.get("full_dims", row["dims"])) != 2:
-        raise H.BadContainer(f"{row['name']}: ht tensor with {len(row['dims'])} dims")
+    dims = tuple(row.get("full_dims", row["dims"]))
+    # A 3-D ht tensor is a stacked expert matrix: [E, R, K] is E*R rows of K, and its `svh` carries one scale per
+    # (expert, row) -- [256, 1024] for the gate_up stack measured above.  Flattening is exact because the payload is
+    # row-major over the same rows, so the band reads stay contiguous.
+    n, k = _rows_k(dims)
+    if len(dims) not in (2, 3):
+        raise H.BadContainer(f"{row['name']}: ht tensor with {len(dims)} dims")
     if n % HT_BAND or k % HT_BAND:
         raise H.BadContainer(f"{row['name']}: ht tensor {n}x{k} is not on the 128 grid")
-    su_name, sv_name = ht_plane_names(row.get("orig", row["name"]))
-    for key in (su_name, sv_name):
-        if key not in by_name:
-            raise H.BadContainer(f"{row['name']}: its rotation vector {key} is not in the container, so its "
-                                 f"values cannot be un-rotated")
-        if by_name[key]["dtype"] != 2:
-            raise H.BadContainer(f"{row['name']}: {key} is dtype {by_name[key]['dtype']}, not the f16 vector "
+    orig = row.get("orig", row["name"])
+    su_name = resolve_plane(orig, by_name, "suh")
+    sv_name = resolve_plane(orig, by_name, "svh")
+    for key, got in (("suh", su_name), ("svh", sv_name)):
+        if got is None:
+            tried = ", ".join(plane_candidates(orig, key))
+            raise H.BadContainer(f"{row['name']}: its rotation plane is not in the container (tried {tried}), so "
+                                 f"its values cannot be un-rotated")
+        if by_name[got]["dtype"] != 2:
+            raise H.BadContainer(f"{row['name']}: {got} is dtype {by_name[got]['dtype']}, not the f16 vector "
                                  f"the layout describes")
     su = np.frombuffer(_region(source, by_name[su_name]["offset"], by_name[su_name]["bytes"],
                                use_range=use_range), "<f2").astype(np.float64)

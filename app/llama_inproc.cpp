@@ -484,6 +484,122 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         [state](bool) { /* resource releaser: the context lock unlocks with the state */ });
 }
 
+// /completion (llama.cpp) and /v1/completions (OpenAI). The prompt is used AS GIVEN: llama.cpp's handlers
+// tokenize it with `tokenize_mixed` and no chat template (tools/server/server-common.cpp:992), which is exactly
+// what `gen_start()` already does, so these two routes differ from /v1/chat/completions in their request and
+// response shapes only -- not in how the model is driven. That is also why retiring the child path (serve_child,
+// app/serve.cpp:3514) needs them: the in-process surface is a strict subset without them (engine#3847).
+//
+// `stream: true` is REFUSED with a message rather than ignored. llama.cpp streams both routes; this server does
+// not yet, and answering a streaming request with one JSON body is the difference a client only discovers after
+// it has been switched over.
+static void completion_common(const httplib::Request & req, httplib::Response & res, bool openai) {
+    auto fail = [&](int code, const std::string & msg) {
+        res.status = code;
+        res.set_content(
+            dumps(json{{"error", {{"message", msg}, {"type", "invalid_request_error"}}}}),
+            "application/json");
+    };
+    if (!onebit_llama_inproc_ready()) {
+        return fail(503, "no model is loaded in this process");
+    }
+
+    // Parsing and extraction inside the try, for the reason /v1/chat/completions documents: a wrong type THROWS
+    // and nothing installs an httplib handler, so it would terminate the process from a worker thread.
+    json  body;
+    std::string prompt;
+    int   n_predict   = 128;
+    float temperature = 0.0f;
+    int   top_k       = 40;
+    float top_p       = 0.95f;
+    try {
+        body = json::parse(req.body);
+        if (!body.contains("prompt")) {
+            return fail(400, "prompt is required");
+        }
+        if (!body["prompt"].is_string()) {
+            // llama.cpp accepts a list and answers one choice per prompt; this server holds ONE context behind one
+            // mutex, so it would have to serialise them and number the choices. Refusing says so instead of
+            // quietly answering the first, which is the silent-difference failure this lane keeps removing.
+            return fail(400, "prompt must be a string: this server answers one prompt per request");
+        }
+        prompt = body["prompt"].get<std::string>();
+        if (openai) {
+            if (body.contains("max_tokens")) n_predict = body["max_tokens"].get<int>();
+        } else {
+            if (body.contains("n_predict")) n_predict = body["n_predict"].get<int>();
+        }
+        if (body.contains("temperature")) temperature = body["temperature"].get<float>();
+        if (body.contains("top_k"))       top_k       = body["top_k"].get<int>();
+        if (body.contains("top_p"))       top_p       = body["top_p"].get<float>();
+        if (body.contains("stream") && body["stream"].get<bool>()) {
+            return fail(400, "stream is not supported on this route yet (one JSON body, no SSE); "
+                             "use /v1/chat/completions for a streamed answer");
+        }
+    } catch (const std::exception & e) {
+        return fail(400, e.what());
+    }
+    if (n_predict == 0) {
+        return fail(400, "max_tokens must be positive, or -1 for no limit");
+    }
+
+    const long long created = static_cast<long long>(std::time(nullptr));
+    const std::string id    = entry_id(openai ? "cmpl-inproc-" : "cmpl-legacy-inproc-");
+    std::string text, piece, err;
+    gen st;
+    {
+        std::lock_guard<std::mutex> lk(g.mu);
+        if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, st, err)) {
+            return fail(400, err);
+        }
+        while (gen_step(g, st, piece, err)) {
+            text += piece;
+        }
+        if (!err.empty()) {
+            gen_free(st);
+            return fail(500, err);
+        }
+        const bool hit_eog = st.hit_eog;
+        const int  pt      = st.prompt_tokens;
+        const int  ct      = st.completion_tokens;
+        gen_free(st);
+
+        if (openai) {
+            res.set_content(
+                dumps(json{{"id", id},
+                           {"object", "text_completion"},
+                           {"created", created},
+                           {"model", g.name},
+                           {"choices", json::array({{{"index", 0},
+                                                     {"text", text},
+                                                     {"logprobs", nullptr},
+                                                     {"finish_reason", hit_eog ? "stop" : "length"}}})},
+                           {"usage", {{"prompt_tokens", pt},
+                                      {"completion_tokens", ct},
+                                      {"total_tokens", pt + ct}}}}),
+                "application/json");
+            return;
+        }
+        // llama.cpp's own shape. It emits more than this (per-token timings, `prompt` echo, `stopping_word`,
+        // `probs`/`logprobs`); what is here is the subset clients read, plus the counters, and the omission is
+        // named rather than passed off as parity.
+        res.set_content(dumps(json{{"content", text},
+                                   {"stop", hit_eog},
+                                   {"model", g.name},
+                                   {"tokens_predicted", ct},
+                                   {"tokens_evaluated", pt},
+                                   {"truncated", false},
+                                   {"id_slot", 0},
+                                   {"generation_settings",
+                                    {{"n_predict", n_predict},
+                                     {"temperature", temperature},
+                                     {"top_k", top_k},
+                                     {"top_p", top_p}}},
+                                   {"timings", {{"prompt_n", pt}, {"predicted_n", ct}}}}),
+                        "application/json");
+    }
+}
+
 // ---- the subcommand -------------------------------------------------------------------------------
 
 int onebit_llama_serve_main(int argc, char ** argv) {
@@ -540,6 +656,11 @@ int onebit_llama_serve_main(int argc, char ** argv) {
         res.set_content(R"({"status":"ok"})", "application/json");
     });
 
+    // engine#3847 / P2: serve_child answers /v1/health as well, and several probes prefer it to /health.
+    svr.Get("/v1/health", [](const httplib::Request &, httplib::Response & res) {
+        res.set_content(R"({"status":"ok"})", "application/json");
+    });
+
     svr.Get("/v1/models", [](const httplib::Request &, httplib::Response & res) {
         const long long created = static_cast<long long>(std::time(nullptr));
         json body = {{"object", "list"},
@@ -549,6 +670,12 @@ int onebit_llama_serve_main(int argc, char ** argv) {
     });
 
     svr.Post("/v1/chat/completions", onebit_llama_inproc_chat);
+    svr.Post("/v1/completions", [](const httplib::Request & req, httplib::Response & res) {
+        completion_common(req, res, /*openai=*/true);
+    });
+    svr.Post("/completion", [](const httplib::Request & req, httplib::Response & res) {
+        completion_common(req, res, /*openai=*/false);
+    });
 
     // --port 0: the kernel picks and we print what it picked, so a test (or any caller) never has to pick a
     // port and release it before the server takes it (engine#1485's rule for `1bit serve`).

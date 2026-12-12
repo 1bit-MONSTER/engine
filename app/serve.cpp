@@ -1782,9 +1782,15 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #else
         throw std::runtime_error("--device vulkan: the in-process Vulkan route is a Linux route (it starts this binary)");
 #endif
-        // The flags this surface actually takes, and the same ngl the measurement used. --ctx is explicit because
-        // llama-serve's default is its own, and a route that answered with a different context than the CPU route
-        // would make the two rows incomparable.
+        // The flags this surface actually takes, and the same ngl the measurement used.
+        //
+        // --ctx here is a CONSERVATIVE DEFAULT, and the comment immediately above it used to claim more than that
+        // (review on #4373, and the reviewer was right): the CPU and HRX children get the context serve resolves for
+        // them -- the model's own ctx, capped by app/mem_admit.h's default_ctx against this machine -- while this arm
+        // passed a literal 4096, so with no --ctx-size the same command line means different contexts per route. 4096
+        // stays because it cannot OOM a graph-program cache on a box whose model may advertise a huge context; the
+        // follow-up is to run this arm's argv through admit::default_ctx like the others, so "no --ctx-size" means
+        // the same thing on every route instead of "small on Vulkan".
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
                 "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});

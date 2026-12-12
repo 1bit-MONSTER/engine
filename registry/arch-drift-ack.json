@@ -22,12 +22,6 @@
       "commit": "d3178706c4",
       "why": "upstream renamed kolibri1 to bienenelfe1: src/llama-arch.cpp:190 has LLM_ARCH_BIENENELFE1 \"bienenelfe1\", and :191 keeps LLM_ARCH_KOLIBRI1 \"kolibri1\" only as 'old name of bienenelfe1, kept to load old GGUFs'. Our fork accepts the old name (src/llama-arch.cpp:184, src/models/kolibri1.cpp) and not the new one, so a checkpoint written with the new name is refused at load; a pin bump that takes upstream's src/models/bienenelfe1.cpp closes it and keeps the alias"
     },
-    "clef-omni": {
-      "class": "needs-pin-bump",
-      "since": "2026-12-01",
-      "commit": "94be107ac2",
-      "why": "96-line text builder over the clef stack plus a deepstack VLM path and expert_weights_scale; 0 new tensors, 0 new KV keys -- port is small, but it is a vision-language graph and no text-only checkpoint exists to prove a load"
-    },
     "clip": {
       "class": "non-text",
       "since": "2025-10-15",

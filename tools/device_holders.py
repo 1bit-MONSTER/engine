@@ -134,7 +134,61 @@ def service(cgroup):
     return found[-1] if found else None
 
 
-def verdict(held, tokens, chain_of, cgroup_fn, exempt=("1bit-canonical.service", "coder-llm.service")):
+BOX_LOCKS = "/tmp/box-locks"
+
+
+def box_who_text(directory=BOX_LOCKS, devices=("gpu", "npu")):
+    """The `box-<dev>.who` files, concatenated: the tickets CI takes through `box-hold` are written there."""
+    out = []
+    for dev in devices:
+        try:
+            out.append(pathlib.Path(directory, f"box-{dev}.who").read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    return "\n".join(out)
+
+
+def ci_ticket(pid, chain_of, env_of, who_text):
+    """Why a GitHub-runner process is inside a ticket, or None when it is not.
+
+    A CI job is not a lane: it writes its ticket to `box-<dev>.who` through `box-hold` (the `hw-gate` line reads
+    `hw-gate run 48940114280 pid 2976354 …`), and it never writes a `GPU-TOKEN`.  Until 12-12 this check treated
+    every runner process as unticketed, so `hw_gate` - which does hold a ticket - reddened the row whenever it ran,
+    which is most of the day: a check that is always red is one nobody reads.
+
+    The exemption is deliberately NARROW, per the owner's rule: a runner process is inside a ticket only while the
+    `.who` text names *that* run - its `GITHUB_RUN_ID`, or a box-hold holder pid among its ancestors.  Anything else
+    on the bench without a ticket stays red, CI or not.
+    """
+    env = env_of(pid)
+    if env.get("GITHUB_ACTIONS") != "true" and not env.get("GITHUB_RUN_ID") and not env.get("RUNNER_TRACKING_ID"):
+        return None
+    run_id = (env.get("GITHUB_RUN_ID") or "").strip()
+    named = set(re.findall(r"\brun[ =](\d{6,})", who_text or ""))
+    holders = {int(m) for m in re.findall(r"\bpid[ =](\d+)", who_text or "")}
+    if run_id and run_id in named:
+        return f"a CI run ({run_id}) whose box-hold ticket is in box-*.who"
+    if holders & set(chain_of(pid)):
+        return "a CI process under a box-hold holder pid named in box-*.who"
+    return None
+
+
+def env_of(pid, root="/proc"):
+    """{name: value} from /proc/<pid>/environ; empty when it is not readable (another user, or gone)."""
+    try:
+        raw = pathlib.Path(root, str(pid), "environ").read_bytes()
+    except OSError:
+        return {}
+    env = {}
+    for item in raw.split(b"\0"):
+        name, sep, value = item.partition(b"=")
+        if sep:
+            env[name.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
+    return env
+
+
+def verdict(held, tokens, chain_of, cgroup_fn, exempt=("1bit-canonical.service", "coder-llm.service"),
+            env_fn=None, who_text=""):
     """[(pid, cmd, devs, reason)] for holders that are NOT inside a ticket and NOT a permanent service."""
     bad = []
     tset = {t for t in tokens if t}
@@ -147,6 +201,12 @@ def verdict(held, tokens, chain_of, cgroup_fn, exempt=("1bit-canonical.service",
         why = f"no token names any of {chain_of(pid)[:3]}" if tset else "no ticket is held at all"
         if svc:
             why += f"; cgroup is {svc}, not an exempt service"
+        if env_fn is not None:
+            ticket = ci_ticket(pid, chain_of, env_fn, who_text)
+            if ticket:
+                continue
+            if env_fn(pid).get("GITHUB_ACTIONS") == "true":
+                why += "; a CI process, but box-*.who does not name its run"
         bad.append((pid, cmd, devs, why))
     return bad
 
@@ -155,7 +215,8 @@ def check(root="/proc", home=None):
     home = home or os.path.expanduser("~")
     tokens = [token_pid(os.path.join(home, "GPU-TOKEN")), token_pid(os.path.join(home, "NPU-TOKEN"))]
     held = holders(root)
-    bad = verdict(held, tokens, lambda p: ancestry(p, root), lambda p: cgroup_of(p, root))
+    bad = verdict(held, tokens, lambda p: ancestry(p, root), lambda p: cgroup_of(p, root),
+                  env_fn=lambda p: env_of(p, root), who_text=box_who_text())
     label = ", ".join(str(t) for t in tokens if t) or "none"
     if not bad:
         print(f"device_holders: {len(held)} holder(s), every one inside a ticket (token pid {label})")
@@ -383,6 +444,37 @@ def self_test():
     case("an NPU-only holder (/dev/accel) is seen too",
          {587217: ("1bit forward-serve", ["/dev/accel/accel0"])}, [], lambda p: [587217, 1],
          lambda p: "/app.slice/thermal-run-1.scope", 1)
+    # The CI exemption (owner rule 12-12): a runner process is inside a ticket ONLY while box-*.who names that
+    # run. Before this, every `hw_gate` run read as unticketed - the row was red whenever the gate ran, and a row
+    # that is always red is one nobody reads.
+    who = "hw-gate run 48940114280 pid 2976354 2026-12-12T06:11:24Z timeout -k 5 2700 sh -c ...\n"
+    ci = lambda p: {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "48940114280"} if p == 100 else {}
+    other = lambda p: {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "99999999"} if p == 100 else {}
+    plain = lambda p: {}
+    v = lambda env, txt, chain=lambda p: [100, 2976354, 1]: verdict(
+        {100: ("test-backend-ops -b HRX0", ["/dev/kfd"])}, [], chain, lambda p: "/", env_fn=env, who_text=txt)
+    if len(v(ci, who)) != 0:
+        fails += 1; print("  FAIL  a CI process named by box-*.who is inside its ticket")
+    else:
+        print("  ok    a CI process named by box-*.who is inside its ticket")
+    for what, env, txt, chain in (
+            ("a CI process whose run the .who names someone ELSE", other, who, lambda p: [100, 1]),
+            ("a CI process with no .who at all", ci, "", lambda p: [100, 1]),
+            ("a CI process under no holder pid named in .who", ci, "root 2026-12-12T06:09:57Z bash x.sh\n", lambda p: [100, 1]),
+            ("a NON-CI process, .who or not", plain, who, lambda p: [100, 2976354, 1])):
+        got = v(env, txt, chain)
+        if len(got) != 1:
+            fails += 1; print(f"  FAIL  {what} stays red")
+        elif env is ci and "box-*.who does not name its run" not in got[0][3]:
+            fails += 1; print(f"  FAIL  {what}: the reason should name the missing .who entry ({got[0][3]})")
+        else:
+            print(f"  ok    {what} stays red")
+    # ... and the ancestor form, which is how box-hold actually records a CI ticket: the holder pid in .who
+    if len(v(ci, "hw-gate run 111 pid 2976354 ", lambda p: [100, 2976354, 1])) != 0:
+        fails += 1; print("  FAIL  a CI process under the .who holder pid is inside its ticket")
+    else:
+        print("  ok    a CI process under the .who holder pid is inside its ticket")
+
     # The --run window (engine#4109). Pure pieces over a fake /proc and a fake sysfs: no device, no
     # ticket, and the answer must still be right — a witness that needs the box is no witness.
     import shutil

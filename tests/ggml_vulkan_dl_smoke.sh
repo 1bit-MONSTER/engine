@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# ggml_vulkan_dl_smoke.sh [--build-dir DIR] -- the Vulkan route's first step, measured (ONE-BINARY-WHOLE-BOX P3).
+# ggml_vulkan_dl_smoke.sh [--build-dir DIR] [--jobs N] [--llama-src DIR] -- the Vulkan route's first step (P3).
 #
 # The one-binary plan asks for every GPU backend to be a run-time-loadable module beside `1bit`
 # (`GGML_BACKEND_DL`), and BACKLOG (st-bpw 12-12, P3) names the Vulkan route's first step exactly: "a DL module that
@@ -38,11 +38,15 @@ root=$(cd "$here/.." && pwd)
 llama_src="${LLAMA_SRC:-$root/third_party/llama.cpp}"
 build_dir=""
 scratch=""
+# `nproc` by default, but ggml-vulkan.cpp is one very large translation unit (a cc1plus on it sits at a couple of GB),
+# so a box under a RAM window wants fewer. The default is not a cap -- this is an opt-in row, and the caller knows the box.
+jobs="${GGML_VULKAN_SMOKE_JOBS:-$(nproc)}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --build-dir) build_dir="${2:?--build-dir needs a directory}"; shift 2 ;;
         --llama-src) llama_src="${2:?--llama-src needs a directory}"; shift 2 ;;
+        --jobs) jobs="${2:?--jobs needs a number}"; shift 2 ;;
         -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "ggml_vulkan_dl_smoke: unknown argument $1" >&2; exit 2 ;;
     esac
@@ -77,7 +81,7 @@ if ! cmake -S "$llama_src" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release \
     echo "ggml_vulkan_dl_smoke: FAIL  configure" >&2
     exit 1
 fi
-if ! cmake --build "$build_dir" -j"$(nproc)" --target llama-bench > "$build_dir.build.log" 2>&1; then
+if ! cmake --build "$build_dir" -j"$jobs" --target llama-bench > "$build_dir.build.log" 2>&1; then
     tail -5 "$build_dir.build.log" >&2
     echo "ggml_vulkan_dl_smoke: FAIL  build llama-bench" >&2
     exit 1

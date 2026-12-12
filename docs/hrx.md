@@ -1964,7 +1964,9 @@ evictions: Qwen3-Coder-30B (2113-token prompt, partial alignment 256) went from 
   ```
 
   `tests/ggml_vulkan_dl_smoke.sh` is that as a row (`ONEBIT_VULKAN_SMOKE=ON`; ~2.5 min cold, 1.4 s on a warm
-  tree, SKIP 77 with the reason when the box has no device, no `glslc` or no headers). It routes nothing: turning
+  tree, SKIP 77 with the reason when the box has no device, no `glslc` or no headers). It builds at `-j$(nproc)`
+  unless told otherwise: `ggml-vulkan.cpp` is one very large translation unit, so on a box under a memory window
+  pass `--jobs 2` (or `GGML_VULKAN_SMOKE_JOBS`). It routes nothing: turning
   Vulkan into the engine's own build option is the in-process (`ONEBIT_LLAMA_HRX_DL`) work, and this row only
   proves the module builds, loads and names a device — the prerequisite both routes share.
 

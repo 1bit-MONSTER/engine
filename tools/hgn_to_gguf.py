@@ -1026,16 +1026,40 @@ def qwen4exp_kv(source, blocks=None, nextn=None):
           if key.startswith((*QWEN4EXP_KV_KEEP, f"{arch}.")) and not key.startswith(QWEN4EXP_KV_DROP)]
     if blocks is None:
         return kv
+    ref_blocks = next((value for key, _, value in kv if key == f"{arch}.block_count"), None)
     out = []
     for key, kind, value in kv:
         if key == f"{arch}.nextn_predict_layers":
             continue
-        out.append((key, kind, blocks) if key == f"{arch}.block_count" else (key, kind, value))
+        if key == f"{arch}.block_count":
+            out.append((key, kind, blocks))
+            continue
+        out.append((key, kind, _retire_reference_blocks(key, value, blocks, ref_blocks)))
     if not any(key == f"{arch}.block_count" for key, _, _ in out):
         out.append((f"{arch}.block_count", GGUF_UINT32, blocks))
     if nextn is not None:                       # a draft head is a file of its own, and the loader must know
         out.append((f"{arch}.nextn_predict_layers", GGUF_UINT32, nextn))
     return out
+
+
+def _retire_reference_blocks(key, value, blocks, ref_blocks):
+    """A per-layer array from the reference, cut to the blocks this file actually has.
+
+    qwen4-35b-a3b's reference GGUF ships **41** blocks -- the draft head is block 41 -- and per-layer arrays with one
+    entry each, `qwen4exp.attention.compress_ratios` included. The container's trunk is **40** blocks (the head is a file
+    of its own here), so the reference's arrays must lose that trailing entry: measured, the first converted file carried
+    block_count 40 with 41 ratios and llama.cpp refused it with
+
+        key qwen4exp.attention.compress_ratios has wrong array length; expected 40, got 41
+
+    Only an exact `ref_blocks`-long list is cut: anything else is left alone rather than guessed at, because a per-head
+    array that happens to be the same length must not be truncated by a rule about layers.
+    """
+    if blocks is None or ref_blocks is None or blocks == ref_blocks:
+        return value
+    if isinstance(value, list) and len(value) == ref_blocks:
+        return value[:blocks]
+    return value
 
 
 def _slice_row(row, name, lo, hi):
@@ -2208,6 +2232,21 @@ def self_test():
         finally:
             os.close(fd2)
 
+    def a_reference_array_loses_the_draft_head_block():
+        """The reference's 41-long per-layer arrays must be cut to the container's 40 blocks.
+
+        Measured: the first converted qwen4 file carried block_count 40 and 41 compress_ratios, and llama.cpp refused it
+        ("expected 40, got 41").  A list that is not exactly ref_blocks long is left alone -- a per-head array of the
+        same length must not be truncated by a rule about layers.
+        """
+        value = [0, 0, 0, 4] * 10 + [4]                # 41 entries, the reference's shape
+        assert len(value) == 41
+        cut = _retire_reference_blocks("qwen4exp.attention.compress_ratios", value, 40, 41)
+        assert len(cut) == 40 and cut == value[:40], f"expected the last entry dropped, got {len(cut)}"
+        assert _retire_reference_blocks("k", value, 41, 41) is value, "same block count: untouched"
+        assert _retire_reference_blocks("k", [1, 2, 3], 40, 41) == [1, 2, 3], "a different length is not cut"
+        assert _retire_reference_blocks("k", 7, 40, 41) == 7, "a scalar is not a per-layer array"
+
     def ht_golden_vector():
         np = _numpy()
         want = np.array([bits for _, bits in GOLD_HT_STATES], np.uint16)
@@ -3086,6 +3125,7 @@ def self_test():
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
              ("a second writer is refused, not allowed to truncate", a_second_writer_is_refused_not_allowed_to_truncate, False),
+             ("a reference array loses the draft head block", a_reference_array_loses_the_draft_head_block, False),
              ("--audit names the store the writer emits, not bf16", audit_says_what_the_writer_actually_emits, False),
              ("the head order follows the head count, 48 or 32, and refuses the rest",
               head_order_follows_the_head_count, False),

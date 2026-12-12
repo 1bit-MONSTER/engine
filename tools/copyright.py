@@ -83,6 +83,9 @@ LINE_STYLES = [
       "moving_ref_baseline.txt",
       # engine#4295: the std::ofstream ratchet's baseline, same shape and the same reason -- '#'-comment data.
       "file_create_baseline.txt",
+      # engine#1070 (review of #4255): the route-row declaration CMakeLists.txt reads. Same shape again -- '#'-comment
+      # data, no extension style, and the header it would be asked for is the notice at the top of the file.
+      "route_port_lock_keep.txt",
             "hrx_f16_narrowing.txt",
             # engine#2186: the accumulator baseline of `tools/ci/hrx_f16_narrowing.py --write`, same shape and the same
             # reason -- data, `.txt` has no comment style of its own, and the notice is already at the top of the file.

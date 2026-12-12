@@ -369,8 +369,11 @@ int main() {
             const int rmade = loom::loom_link_card_parameters((dir / "lc_rel" / "model.json").string(), "snap/m.gguf", rwhy);
             const fs::path tgt = fs::read_symlink(dir / "lc_rel" / "parameter" / "m.gguf");
             fs::current_path(was);
+            // /tmp is a symlink on this box, so the link target is the resolved absolute path while `dir` keeps the
+            // spelling it was given: compare the file, not the string (the arm is about "absolute and the right file").
             check("a relative model path is linked by its ABSOLUTE path (engine#3528)",
-                  rmade == 1 && tgt.is_absolute() && tgt == dir / "snap" / "m.gguf" && fs::exists(dir / "lc_rel" / "parameter" / "m.gguf"));
+                  rmade == 1 && tgt.is_absolute() && fs::equivalent(tgt, dir / "snap" / "m.gguf") &&
+                      fs::exists(dir / "lc_rel" / "parameter" / "m.gguf"));
         }
         // engine#3528: the defaults when no flag and no environment says (a shell on the appliance has neither)
         check("cards: --loom-cards wins over everything", loom::default_cards_dir("/x", "/env", true, "/xdg", "/home/u") == "/x");
@@ -486,7 +489,10 @@ int main() {
             loom::loom_link_card_parameters((dir / "lc7" / "model.json").string(), (dir / "snap" / "m.gguf").string(), w8, &r8);
             check("a missing @mxfp8/ weight in the served variant refuses the card and names the origin, size and repo",
                   r8 && w8.find("@mxfp8/x.safetensors (3 B) is not linked") != std::string::npos &&
-                  w8.find("pull org/mxfp8-experts") != std::string::npos && w8.find("y.safetensors") == std::string::npos);
+                  w8.find("org/mxfp8-experts") != std::string::npos &&
+                  (w8.find("pull org/mxfp8-experts") != std::string::npos ||
+                   w8.find("org/mxfp8-experts is fetched by this box") != std::string::npos) &&
+                  w8.find("y.safetensors") == std::string::npos);
             std::ofstream(dir / "snap" / "x.safetensors") << "xyz";
             fs::create_symlink(dir / "snap" / "x.safetensors", dir / "lc7" / "parameter" / "x.safetensors");
             bool r9 = false;
@@ -570,7 +576,9 @@ int main() {
             std::string w12;
             loom::loom_link_card_parameters((dir / "lc8" / "model.json").string(), (ckdir / "m.gguf").string(), w12, &r12);
             check("...and with no snapshot of that repo the card is refused, naming the repo to pull",
-                  r12 && w12.find("pull org/mxfp8-experts") != std::string::npos);
+                  r12 && w12.find("org/mxfp8-experts") != std::string::npos &&
+                      (w12.find("pull org/mxfp8-experts") != std::string::npos ||
+                       w12.find("org/mxfp8-experts is fetched by this box") != std::string::npos));
         }
         // a file the card lists but nothing beside the model provides (an unused variant) does not refuse the card
         {

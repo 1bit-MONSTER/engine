@@ -63,9 +63,13 @@ jobs:
       - name: Configure the fork with CUDA
         run: |
           set -euo pipefail
+          # The NVIDIA apt package installs nvcc under /usr/local/cuda-12.6/bin but does not put it on a
+          # non-login shell's PATH, so enable_language(CUDA) would say "No CMAKE_CUDA_COMPILER could be found"
+          # even though find_package(CUDAToolkit) succeeds. Name it explicitly.
           cmake -S third_party/llama.cpp -B build-cuda -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_NATIVE=OFF \
             -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF \
+            -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.6/bin/nvcc \
             -DCMAKE_CUDA_ARCHITECTURES=80
 
       - name: Build llama-server (compile only, no device)

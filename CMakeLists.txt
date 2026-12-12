@@ -2679,6 +2679,13 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME fork_ctest_row COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fork_ctest_row_test.py)
     set_tests_properties(fork_ctest_row PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+    # engine#3848 / P2 (#4356): the out-of-tree backend registration is one line in two files, and both halves of it
+    # fail silently -- a path that never calls it prints a roster with no HRX0 (the probe did, while serve did not),
+    # and a call placed before `llama_backend_init()` suppresses the CPU backend instead. Source-only, no compiler
+    # and no device, ~5 ms; three fixtures (call before init, no call, comment-only mention) must fail.
+    add_test(NAME llama_backends_order COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/llama_backends_order_test.py)
+    set_tests_properties(llama_backends_order PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
     # Source-only, no build and no device, ~0.1 s: a warm-up is a POST the server makes to itself, so a path it never
     # registered 404s and a field its parser never reads runs at the default limit -- and neither shows up on stdout
     # anyone greps. engine#2853: `/completion` was that path for two warm-ups until #2855 registered it;

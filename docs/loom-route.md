@@ -29,8 +29,14 @@ model is decided per model by a route table, `config/loom-routes.json`:
 The one binary tries every route on the box in one priority order (owner 12-12, `briefs/ONE-BINARY-WHOLE-BOX.md`):
 **Loom, then our HIP kernels through HRX, then Vulkan/llama.cpp, then the CPU**. Availability is a fact of the
 box, so a route it cannot run is skipped, not assumed away: no matching Loom route, a build without the HRX
-server (`ONEBIT_HRX`, P2), a build without a `ggml-vulkan` module (every shipped one: `hrx.cmake` forces
-`GGML_VULKAN=OFF`, P3). The CPU is the route that cannot fail, and an order without it is refused.
+server (`ONEBIT_HRX`, P2), a build with no `ggml-vulkan` module beside the binary (P3: `-DONEBIT_LLAMA_VULKAN_DL=ON`
+builds one, and several shipped builds do not). The CPU is the route that cannot fail, and an order without it is
+refused.
+
+Vulkan has a second fact as well, from the owner's 12-15 ruling on RFC #213: **runnable is not ranked.** Explicit
+selection is allowed again (`--device vulkan`, or naming it in `--route-order`), while the default order sends no
+traffic to it until its measured tok/s and same-top-1 row lands -- "each route is earned". The skip line says which
+of the two it is, so an operator can tell a build without the module from a route that simply has not been earned.
 
 `--route-order loom,hip,vulkan,cpu` restates the order (with `--device auto`), so one binary can measure one
 route against another; the order before it is unchanged when the flag is absent. Serve prints the winner and
@@ -39,7 +45,9 @@ every route it skipped, with the reason, on one line:
 ```
 1bit serve: route order loom,hip,vulkan,cpu -> loom
 1bit serve: route order loom,hip,vulkan,cpu -> cpu (skipped loom: no usable Loom route matches this model,
-             hip: this build has no HRX server (ONEBIT_HRX, P2), vulkan: this build has no ggml-vulkan module)
+             hip: this build has no HRX server (ONEBIT_HRX, P2),
+             vulkan: the Vulkan route is not earned for default traffic yet (no measured tok/s row; name it
+             explicitly with --device vulkan to select it))
 ```
 
 Measured on strixhalo (12-12, Qwen3-0.6B-Q4_K_M, 200 tokens at temperature 0, three runs each, the median):

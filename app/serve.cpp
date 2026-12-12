@@ -465,8 +465,20 @@ std::string default_llama_server() {
 // The devices this engine no longer has (RFC #213 stage 3, 2026-10-01: HRX + NPU only, zero
 // Vulkan, zero ROCm; the core strip, 2026-10-04: no ZINC). Asked for by name, serve says so
 // instead of failing somewhere later.
+static bool ggml_vulkan_module_present();   // defined beside launch_for; declared here for the device refusal
+
 void refuse_removed_device(const std::string& device) {
-    if (device == "vulkan" || device == "rocm")
+    // RFC #213 (2026-10-01) removed the Vulkan route when the engine built no Vulkan llama.cpp. P3 reverses that for
+    // route 3 only, and the owner ruled it on 12-15 10:00: explicit `--device vulkan` is allowed again, while the
+    // DEFAULT route order still sends nothing to it until its measured tok/s + same-top-1 row lands (each route is
+    // earned). ROCm stays removed: no route in the one-binary plan asks for it.
+    if (device == "vulkan") {
+        if (!ggml_vulkan_module_present())
+            throw std::runtime_error("--device vulkan: no ggml-vulkan module beside this binary (" +
+                                     std::string("build with -DONEBIT_LLAMA_VULKAN_DL=ON, P3)"));
+        return;
+    }
+    if (device == "rocm")
         throw std::runtime_error("--device " + device + " was removed: the engine's GPU route is HRX (--device hrx, or auto), "
                                  "and it builds no Vulkan or ROCm llama.cpp (RFC #213). Lemonade's own llamacpp backend "
                                  "serves Vulkan and ROCm (docs/lemonade.md)");
@@ -1685,6 +1697,20 @@ void check_lora_adapters(const Options& o) {
         std::fprintf(stderr, "1bit serve: --lora %s: %zu tensor pair(s) match %s, scale %g\n",
                      l.path.c_str(), targets.size(), o.model.c_str(), static_cast<double>(l.scale));
     }
+}
+
+// P3 (owner ruling 12-15 10:00, RFC #213): is a ggml-vulkan backend MODULE reachable from this binary? ggml
+// resolves modules from the executable's own directory (`ggml_backend_load_best` -> `ggml_get_executable_path`),
+// and `GGML_BACKEND_PATH` names one directly. This asks the same two places that the loader will use, without
+// opening the module -- so `facts.vulkan` is a fact about this install rather than a constant about shipped builds.
+static bool ggml_vulkan_module_present() {
+    std::error_code ec;
+    const char* env = std::getenv("GGML_BACKEND_PATH");
+    if (env != nullptr && *env != '\0' && fs::exists(env, ec)) return true;
+    const fs::path self = fs::read_symlink("/proc/self/exe", ec);
+    if (ec || self.empty()) return false;
+    const fs::path beside = self.parent_path() / "libggml-vulkan.so";
+    return fs::exists(beside, ec);
 }
 
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
@@ -3735,7 +3761,12 @@ int serve_child(const Options& given) {
             loom::RouteFacts facts;
             facts.loom   = loom_launch.has_value();
             facts.hip    = auto_gguf_device(o) == "hrx";
-            facts.vulkan = false;  // hrx.cmake forces GGML_VULKAN=OFF in every shipped build (P3)
+            // P3 (owner ruling 12-15 10:00, RFC #213): the Vulkan fact is measured, not asserted. A ggml-vulkan
+            // module beside the binary means the route CAN run. It is NOT ranked for default traffic until its
+            // measured tok/s + same-top-1 row lands ("each route is earned", the brief), so `vulkan_earned` follows
+            // the operator naming the route in --route-order rather than the module's presence.
+            facts.vulkan        = ggml_vulkan_module_present();
+            facts.vulkan_earned = std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
             route_chosen = d.kind;

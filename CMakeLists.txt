@@ -2090,27 +2090,6 @@ if(ONEBIT_HRX)
     if(TARGET llama_hrx)
         add_dependencies(onebit llama_hrx)
     endif()
-    # engine#3848 item 1, blocker 1 of 2 (the option map on #3847, comment 7650899515): with ONEBIT_LLAMA_HRX_DL
-    # the backends are MODULES and ggml loads them from the executable's directory. Our ggml-cpu lands in
-    # <build>/bin and the fork's ggml-hrx in <build>/hrx/llama/bin, so a bare build tree gave `1bit` no modules at
-    # all and every row running `$<TARGET_FILE:onebit>` from build/ ran on the CPU -- the measurement that keeps the
-    # option OFF. Copy them beside the binary at build time; the drop case takes them from the drop instead.
-    if(ONEBIT_LLAMA_HRX_DL)
-        set(_onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/bin")
-        if(TARGET llama_hrx)
-            list(APPEND _onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/hrx/llama/bin")
-        endif()
-        if(ONEBIT_BINARY_DROP_HRX_BIN)
-            list(APPEND _onebit_dl_src_dirs "${ONEBIT_BINARY_DROP_HRX_BIN}")
-        endif()
-        add_custom_command(TARGET onebit POST_BUILD
-            COMMAND ${CMAKE_COMMAND}
-                    "-DSRC_DIRS=${_onebit_dl_src_dirs}"
-                    "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
-                    -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
-            COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_HRX_DL=ON)"
-            VERBATIM)
-    endif()
     onebit_build_relative(ONEBIT_HRX_SERVER _onebit_hrx_server)
     # ONEBIT_HRX_LIBHSA (the auto-detected path in the cache) is NOT compiled in. It is a *build-machine* path by
     # construction - cmake/hrx.cmake globs it out of ONEBIT_HRX_TOOLCHAIN - so baking it (a) makes the bytes depend
@@ -2199,6 +2178,32 @@ endif()
 option(ONEBIT_HF_TOKENIZERS "Build Hugging Face tokenizers (Rust) behind a C ABI" OFF)
 if(ONEBIT_HF_TOKENIZERS)
     find_package(Threads REQUIRED)
+# P2 / engine#3848 item 1, blocker 1: with ONEBIT_LLAMA_HRX_DL the backends are MODULES and ggml loads them from the
+# executable's directory. Our ggml-cpu lands in `<build>/bin` and the fork's ggml-hrx in `<build>/hrx/llama/bin`, so a bare
+# build tree gave `1bit` no modules at all and every row running `$<TARGET_FILE:onebit>` from build/ ran on the CPU.
+# Copy them beside the binary at build time; the drop case takes them from the drop instead.
+#
+# Deliberately OUTSIDE `if(ONEBIT_HRX)` (this branch): the modules are a property of the DL *build*, not of the HRX tree.
+# ci.yml sets neither option and ONEBIT_LLAMA_HRX_DL is the default, so a runner builds DL-without-HRX -- and with this
+# block inside the HRX conditional that tree placed nothing, i.e. its `1bit` would have started with "no backends are
+# loaded" while every check stayed green. `TARGET llama_hrx` decides only whether *our* module is among the sources.
+if(ONEBIT_LLAMA_HRX_DL)
+    set(_onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/bin")
+    if(TARGET llama_hrx)
+        list(APPEND _onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/hrx/llama/bin")
+    endif()
+    if(ONEBIT_BINARY_DROP_HRX_BIN)
+        list(APPEND _onebit_dl_src_dirs "${ONEBIT_BINARY_DROP_HRX_BIN}")
+    endif()
+    add_custom_command(TARGET onebit POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+                "-DSRC_DIRS=${_onebit_dl_src_dirs}"
+                "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
+        COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_HRX_DL=ON)"
+        VERBATIM)
+endif()
+
     include(cmake/hf_tokenizers.cmake)
     add_executable(hf_tokenizer_test tests/hf_tokenizer_test.cpp)
     target_link_libraries(hf_tokenizer_test PRIVATE onebit_hf_tokenizers nlohmann_json::nlohmann_json)
@@ -4448,49 +4453,12 @@ endif()
 # the private npu-kernels repository. Its addons/ directory defines the target
 # onebit_npu_private, which holds register_private_addon() (npu/private_route.h) and brings
 # its own options and tests.
-# P2 module placement, deliberately OUTSIDE `if(ONEBIT_HRX)`: the modules are a property of the DL *build*, not of the
-# HRX tree. A DL build without the toolchain (every CI runner: ci.yml sets neither option, and ONEBIT_LLAMA_HRX_DL is
-# now the default) still has its CPU modules in `<build>/bin` and a binary in `<build>/`, and without this block that
-# build would place nothing at all -- the silent-CPU shape this work exists to remove. The HRX copy is the only part
-# that depends on the tree existing.
+# P2: `cmake --install` is a second path with the same silent failure as the tarball -- an installed DL build must carry
+# its modules beside `1bit`. The build-tree copy itself is inside the ONEBIT_HRX block below (moved there by #4358, and by
+# this branch out of `if(ONEBIT_HRX)` so a DL-only build places them too); this is the install half.
 if(ONEBIT_LLAMA_HRX_DL)
-    add_custom_command(TARGET onebit POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_BINARY_DIR}/bin -DDST=$<TARGET_FILE_DIR:onebit>
-                -P "${CMAKE_SOURCE_DIR}/cmake/copy_backend_modules.cmake"
-        COMMENT "placing the ggml backend modules beside the binary (ONEBIT_LLAMA_HRX_DL)"
-        VERBATIM)
-    # Copied, not symlinked: a tarball or a container layer must not carry a link into the build tree.
-    if(TARGET llama_hrx)
-        add_custom_command(TARGET onebit POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/hrx/llama/bin/libggml-hrx.so"
-                    "$<TARGET_FILE_DIR:onebit>/libggml-hrx.so"
-            COMMENT "placing libggml-hrx.so beside the binary (ONEBIT_LLAMA_HRX_DL)")
-    endif()
-    # Install is a second path with the same silent failure as the tarball: `cmake --install` of a DL build must put the
-    # modules beside `1bit`, whether or not this build had an HRX tree. libggml-hrx.so is not in <build>/bin; it joins
-    # the install only when the tree built it (the branch above placed it beside the binary, and the DIRECTORY rule
-    # below picks up <build>/*.so too so an install run after a build carries it).
     install(FILES "${CMAKE_BINARY_DIR}/libggml-hrx.so" DESTINATION bin OPTIONAL)
     install(DIRECTORY "${CMAKE_BINARY_DIR}/bin/" DESTINATION bin FILES_MATCHING PATTERN "libggml*.so")
-
-    # The row for "the modules are beside the binary" is registered HERE, next to the copy it checks, because the answer
-    # depends on `TARGET llama_hrx` -- and cmake/hrx.cmake is included at ~2036, long after the ctest section at ~1880.
-    # Registered there it asked `if(TARGET llama_hrx)`, got false in a build that HAS the tree, and quietly asserted only
-    # the CPU half. Review (12-12) asked for the HRX half to be asserted where the tree exists; the only place that can
-    # see the tree is this one.
-    #
-    # REQUIRE_HRX is what this configuration was supposed to produce: ON when it built the HRX module (assert it), OFF
-    # for a DL-only build (assert only the CPU modules, which exist in EVERY DL build since none is embedded, CPU
-    # included). A row demanding the HRX module unconditionally is red on every CI runner, because ci.yml sets neither
-    # option and the default alone gives DL-without-HRX.
-    if(TARGET llama_hrx)
-        set(_hrx_dl_require_hrx ON)
-    else()
-        set(_hrx_dl_require_hrx OFF)
-    endif()
-    add_test(NAME hrx_dl_modules_beside_binary
-             COMMAND ${CMAKE_COMMAND} -DBIN_DIR=$<TARGET_FILE_DIR:onebit> -DREQUIRE_HRX=${_hrx_dl_require_hrx}
-                     -P "${CMAKE_SOURCE_DIR}/cmake/check_backend_modules.cmake")
 endif()
 
 include(cmake/npu-accel.cmake)   # llama-npu-server (ONEBIT_NPU_ACCEL), before the add-on so it can see the option

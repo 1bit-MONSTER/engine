@@ -445,6 +445,12 @@ set_tests_properties(serve_npu_gguf_refusal PROPERTIES ENVIRONMENT "ONEBIT_BIN=$
 # last, PATH never, a non-executable refused, nothing found exits 2 instead of skipping -- so it is pinned on a fake
 # tree: no build, no model, no GPU.
 add_test(NAME onebit_bin_resolution COMMAND ${CMAKE_SOURCE_DIR}/tests/onebit_bin_helper_test.sh)
+# engine#3848 item 1, blocker 1 of 2 (the option map on #3847): with ONEBIT_LLAMA_HRX_DL the backends are modules
+# and ggml loads them from the executable's directory, so cmake/copy_ggml_modules.cmake puts them beside `1bit` at
+# build time. Pinned on fake directories: no HRX build, no toolchain, no GPU.
+add_test(NAME ggml_modules_beside_binary
+         COMMAND bash ${CMAKE_SOURCE_DIR}/tests/ggml_modules_beside_binary_test.sh
+                 ${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake ${CMAKE_COMMAND})
 # engine#3911: an HRX backend that cannot publish compute code stays ready and answers 500; serve must
 # quarantine the JIT cache's entries and start that backend once more cold (no GPU: fake backend).
 add_test(NAME jit_cache_quarantine COMMAND ${CMAKE_SOURCE_DIR}/tests/jit_cache_quarantine_test.sh $<TARGET_FILE:onebit>)
@@ -2003,6 +2009,27 @@ if(ONEBIT_HRX)
     # A drop build has no llama_hrx target: the prebuilt server and its libraries come from the drop.
     if(TARGET llama_hrx)
         add_dependencies(onebit llama_hrx)
+    endif()
+    # engine#3848 item 1, blocker 1 of 2 (the option map on #3847, comment 7650899515): with ONEBIT_LLAMA_HRX_DL
+    # the backends are MODULES and ggml loads them from the executable's directory. Our ggml-cpu lands in
+    # <build>/bin and the fork's ggml-hrx in <build>/hrx/llama/bin, so a bare build tree gave `1bit` no modules at
+    # all and every row running `$<TARGET_FILE:onebit>` from build/ ran on the CPU -- the measurement that keeps the
+    # option OFF. Copy them beside the binary at build time; the drop case takes them from the drop instead.
+    if(ONEBIT_LLAMA_HRX_DL)
+        set(_onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/bin")
+        if(TARGET llama_hrx)
+            list(APPEND _onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/hrx/llama/bin")
+        endif()
+        if(ONEBIT_BINARY_DROP_HRX_BIN)
+            list(APPEND _onebit_dl_src_dirs "${ONEBIT_BINARY_DROP_HRX_BIN}")
+        endif()
+        add_custom_command(TARGET onebit POST_BUILD
+            COMMAND ${CMAKE_COMMAND}
+                    "-DSRC_DIRS=${_onebit_dl_src_dirs}"
+                    "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
+                    -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
+            COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_HRX_DL=ON)"
+            VERBATIM)
     endif()
     onebit_build_relative(ONEBIT_HRX_SERVER _onebit_hrx_server)
     # ONEBIT_HRX_LIBHSA (the auto-detected path in the cache) is NOT compiled in. It is a *build-machine* path by

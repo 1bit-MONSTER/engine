@@ -3,9 +3,9 @@
  "upstream": {
   "repo": "ggml-org/llama.cpp",
   "branch": "master",
-  "commit": "d3178706c44cca43ac5f4c37b60715f9aa254938",
+  "commit": "a48159cd9903ccaaa585f393ec086a0a921d89b5",
   "source": "src/llama-arch.cpp",
-  "sampled": "2026-12-11"
+  "sampled": "2026-12-12"
  },
  "architectures": [
   "clip",
@@ -100,6 +100,7 @@
   "bitnet",
   "t5",
   "t5encoder",
+  "cohere_asr_v2",
   "jais",
   "jais2",
   "nemotron",

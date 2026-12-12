@@ -1718,6 +1718,13 @@ def read_gguf(path):
 # f32 words it must decode to.  Group 0 of `layers.0.mlp.shared_expert_gate.weight` (q4c, [1, 2560]):
 # G5 of HALOGEN-FORMAT-SPEC.md: `layers.3.self_attn.k_proj.weight` [512, 2560], qparam 4616, 655360 B.
 GOLD_HT_NAME = "layers.3.self_attn.k_proj.weight"
+# The geometry the G5 constants below were read from. The NAME alone is not an identity: `layers.3.self_attn.k_proj.weight`
+# exists in every transformer container, with different dims and a different qparam -- qwen4-35b-a3b-ht4 has it as
+# [512, 2048], qparam 4872, 524288 B. Applying the spec's vector to that container crashed on the side-plane sha256
+# (measured 2026-12-13), which reads as a broken tool rather than as "wrong container for this vector".
+GOLD_HT_DIMS = (512, 2560)
+GOLD_HT_BYTES = 655360
+GOLD_HT_QP = 4616
 GOLD_HT_STATES = [(0x0000, 0xC2E8), (0x0001, 0x3921), (0x1234, 0xB89E), (0x8000, 0xBAF2), (0xFFFF, 0xB936)]
 GOLD_HT_TILE = ("3a43a7ef2d85a9e62968900176bd3d53799a1ebcc3a805a7e28a1a10f5f8f7c532dd0bb020af09f2"
                 "045e5a529d74f41feb9dca700b1c0d415fbeec2ea4d02882b864bcd3841f8fb5b2ca005f33599406"
@@ -1980,6 +1987,34 @@ def self_test():
             raise AssertionError("a 48-byte budget closed a 700-byte metadata walk")
         infos, data_at = _gguf_table(url, want=64)     # so the caller grows it and reads the table
         assert infos == [] and data_at == len(head), (infos, data_at, len(head))
+
+    def golden_applies_only_to_the_reference_container():
+        # The G5 vector is one tensor of one container. The same NAME in another model is a different geometry, and on
+        # qwen4-35b-a3b-ht4 this used to die on the side-plane sha256 -- a traceback, which reads as a broken tool
+        # rather than "wrong container for this vector" (measured 2026-12-13 on the real 18 GB container).
+        assert golden_applies({"dims": [512, 2560], "bytes": GOLD_HT_BYTES, "codec_param": GOLD_HT_QP})[0], \
+            "the G5 reference geometry must be judged"
+        ok, why = golden_applies({"dims": [512, 2048], "bytes": 524288, "codec_param": 4872})
+        assert not ok and "512, 2048" in why, f"a narrower k_proj must be refused by name, got {ok} {why!r}"
+        ok, why = golden_applies({"dims": [512, 2560], "bytes": 524288, "codec_param": GOLD_HT_QP})
+        assert not ok and "524288" in why, f"a truncated tensor must be refused, got {ok} {why!r}"
+        ok, why = golden_applies({"dims": [512, 2560], "bytes": GOLD_HT_BYTES, "codec_param": 4872})
+        assert not ok and "4872" in why, f"another qparam must be refused, got {ok} {why!r}"
+
+    def ht_golden_says_wrong_container_instead_of_crashing():
+        """The wiring, not just the predicate: `--ht-golden` on a container that has the tensor at another geometry must
+        print the reason and return 1.  Before this it died on the side-plane sha256 with a traceback (measured on
+        qwen4-35b-a3b-ht4: [512, 2048], qparam 4872, where the spec's vector is [512, 2560], qparam 4616)."""
+        import contextlib
+        import io
+        path = synth([(GOLD_HT_NAME, 16, (512, 2048), payload_bytes(16, (512, 2048)), 0, 4872)])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = ht_golden(path, use_range=False)
+        said = buf.getvalue()
+        assert rc == 1, f"a foreign container must return 1, got {rc}: {said!r}"
+        assert "not this container" in said, f"the message must say why, got {said!r}"
+        assert "512, 2048" in said, f"the message must name the shape it saw, got {said!r}"
 
     def ht_golden_vector():
         np = _numpy()
@@ -2858,6 +2893,9 @@ def self_test():
              ("an i4r tensor converts through its planes, un-rotated, as q8_0", an_i4r_tensor_converts_through_its_planes, False),
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
+             ("the ht G5 vector only judges the container it came from", golden_applies_only_to_the_reference_container, False),
+             ("--ht-golden on a foreign container says so instead of crashing",
+              ht_golden_says_wrong_container_instead_of_crashing, False),
              ("the two ht codebooks are pinned on all 65536 states",
               the_two_ht_codebooks_are_pinned_on_all_65536_states, False),
              ("the ht codec_param is a tuple, not a tag", the_ht_qparam_is_a_tuple_not_a_tag, False),
@@ -3266,6 +3304,26 @@ def linear_attn_head_order():
     return perm, inv
 
 
+def golden_applies(row):
+    """(bool, why). Is this row the tensor the G5 constants were read from?
+
+    The vector is one tensor of one container; a different model has the same tensor NAME at a different geometry. The
+    caller reports a mismatch as "this container is not the spec's reference", which is a fact about the file, not a
+    failure of the decode -- so it must not be an assertion, and it must not be silently skipped either.
+    """
+    dims = tuple(row.get("dims") or ())
+    if dims != GOLD_HT_DIMS:
+        return False, f"{GOLD_HT_NAME} is {list(dims)}, the G5 vector's is {list(GOLD_HT_DIMS)}"
+    if row.get("bytes") != GOLD_HT_BYTES:
+        return False, f"{GOLD_HT_NAME} is {row.get('bytes')} B, the G5 vector's is {GOLD_HT_BYTES} B"
+    qp = row.get("codec_param")
+    if qp is not None and qp != GOLD_HT_QP:
+        # Compare the stored value, not a decoded field of it: ht_qparam() returns the (mt, bits, ...) tuple, and an
+        # earlier draft compared tuple[0] == 4616, which is false for every container including the reference one.
+        return False, f"{GOLD_HT_NAME} carries qparam {qp}, the G5 vector's is {GOLD_HT_QP}"
+    return True, ""
+
+
 def ht_golden(source, use_range=True):
     """G5 of the format spec, on the real container: `layers.3.self_attn.k_proj.weight` from its payload and its
     two rotation vectors to X and W, checked against the reference's sha256s and its sum."""
@@ -3273,14 +3331,24 @@ def ht_golden(source, use_range=True):
     np = _numpy()
     header, rows = _container(source, use_range)
     by_name = {r["name"]: r for r in rows}
+    if GOLD_HT_NAME not in by_name:
+        print(f"ht G5: this container has no {GOLD_HT_NAME}, so the spec's vector cannot judge it")
+        return 1
     row = by_name[GOLD_HT_NAME]
+    applies, why = golden_applies(row)
+    if not applies:
+        print(f"ht G5: not this container -- {why}. The vector is G5's reference container, so this file is unjudged, "
+              f"not wrong; --audit and --verify are what check an arbitrary container.")
+        return 1
     raw = _region(source, row["offset"], row["bytes"], use_range=use_range)
     got = {"payload": hashlib.sha256(raw).hexdigest()}
     su_name, sv_name = ht_plane_names(GOLD_HT_NAME)
     for key, want in (("suh", GOLD_HT_SUH), ("svh", GOLD_HT_SVH)):
         side = by_name[su_name if key == "suh" else sv_name]
         got[key] = hashlib.sha256(_region(source, side["offset"], side["bytes"], use_range=use_range)).hexdigest()
-        assert got[key] == want, f"{key} sha256 {got[key]} != {want}"
+        if got[key] != want:
+            print(f"  FAIL  {key}: {got[key]} != {want}")
+            return 1
     x = ht_stored(raw, *_rows_k(row["dims"]), ht_qparam(row.get("codec_param", 0x1208))[1])
     got["X"] = hashlib.sha256(np.ascontiguousarray(x, np.float32).tobytes()).hexdigest()
     w = np.concatenate(list(ht_chunks(source, row, by_name, use_range=use_range)))

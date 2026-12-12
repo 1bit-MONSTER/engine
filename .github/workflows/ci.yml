@@ -116,10 +116,16 @@ jobs:
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'pin rollback')
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          git fetch -q --depth=1 origin "$BASE"
-          python3 tools/check_pins.py "$BASE"
+          # Compare against the base BRANCH as it is now, not `pull_request.base.sha`. That field is frozen at the
+          # event that triggered the run, so a branch that fell behind an unrelated pin bump passes this required
+          # check and then reverts the newer pin on merge. Measured on engine#4339: its `base.sha` is 8721bb60f,
+          # where `check_pins.py` says `ok third_party/llama.cpp: 24bdbcd86 -> 4e725cd4c is ahead`, while
+          # `origin/main` (1ab03ae4) says `FAIL third_party/lemonade: f7b9b6847 -> cacc2bbed is behind` -- the PR
+          # would have undone #4334's pin. `pin_moved` (.github/workflows/hw-gate.yml) already compares this way.
+          # A failed fetch fails the step (this shell runs with -e): for a required check, red is the safe direction.
+          git fetch -q --no-tags --depth=1 origin "${{ github.base_ref }}"
+          python3 tools/check_pins.py "origin/${{ github.base_ref }}"
       # engine#2919 / #2926: **nothing in this repo built the pinned lemonade**, so a pin that does not compile
       # merged green. Measured 2026-11-20: `cad57fcaebb4` (47.1) inserted a `std::map about` member mid-struct and
       # the onebit backend's POSITIONAL initialiser kept the old arity; the error surfaces in `router.cpp`, one

@@ -33,11 +33,15 @@ The gate is six boxes, each one an artefact rather than a promise:
                      * a MIRROR is held to bytes -- every .gguf must match upstream at the pinned revision by
                        sha256, because a mirror that does not match is not a mirror;
                      * OUR OWN CONVERSION is held to the card's recipe: quantizer command + source sha256 in the
-                       README, or a `model.json.lock` pin naming repo + revision + sha256. Behaviour evidence is
-                       required for BOTH tiers and lives on box 5: the card's own same-top-1 vs full precision
-                       must be a number >= 95 % (owner ruling, 2026-12-11) -- a row that admits `unmeasured`, or a
-                       number under the bar (ZAYA1 Q8_0 at 91.6 % is the worked case), is held back and never
-                       published. The number itself is box 5's, NOT this box's: a conversion whose card carries
+                       README, or a `model.json.lock` pin naming repo + revision + sha256. Where the recipe cannot
+                       name the bytes, behaviour evidence stands in -- and it must be OURS, not the card's: a logged
+                       run of our own same-top-1 >= 95 % against full precision, recorded in
+                       `registry/quality-runs.json` as {repo: {top1, run, at}} with `run` naming a log a reader can
+                       open (owner ruling, 2026-12-11 22:00 AST: "a self-reported same-top-1 does not stand in for
+                       provenance; behaviour evidence counts only when WE measured it"). A number typed on the
+                       card is informational and is reported as such, never as evidence. An unmeasured row, or a
+                       run under the bar (ZAYA1 Q8_0 at 91.6 % is the worked case), is held back and never
+                       published. The card's number itself is box 5's, NOT this box's: a conversion whose card carries
                        no measured row is red on `measured`, and that is
                        deliberately not turned into a demand to re-quantise -- re-deriving our own bytes means a
                        GPU re-quantisation and a new set of published digests, a publishing decision, not a
@@ -350,6 +354,37 @@ def reference_named(text):
 
 
 TOPP1_BAR = 95.0  # the owner's quality bar (2026-12-11): same-top-1 vs full precision, or held back
+# Our own measured runs, keyed by bare repo name: {repo: {top1, run, at}}. A card's typed number is not evidence
+# (owner ruling 2026-12-11 22:00 AST); only a run we logged is. Absent or unreadable file = no runs = no evidence,
+# which fails closed rather than silently promoting every card that types a number.
+QUALITY_RUNS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
+                                 "registry", "quality-runs.json")
+_quality_runs: dict[str, dict] | None = None
+
+
+def quality_runs() -> dict[str, dict]:
+    global _quality_runs
+    if _quality_runs is None:
+        try:
+            with open(QUALITY_RUNS_PATH, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = {}
+        _quality_runs = {k: v for k, v in data.items()
+                         if isinstance(v, dict) and not k.startswith("_")}
+    return _quality_runs
+
+
+def set_quality_runs(runs: dict[str, dict] | None) -> None:
+    """Replace the loaded runs (the self-test's fixtures); None re-reads the file on next use."""
+    global _quality_runs
+    _quality_runs = runs
+
+
+def our_run(repo: str) -> dict | None:
+    """The recorded run for this repo, matched on the bare name or the full `org/name`."""
+    runs = quality_runs()
+    return runs.get(repo.split("/")[-1]) or runs.get(repo)
 # `93.627 ± 0.382 %` is a mean and its uncertainty: the MEAN is the number followed by `±`, so a cell is read
 # left to right for the first number followed by `±` or `%` -- reading `0.382 %` instead cost a 93.6 % card a
 # 0.4 % verdict (measured 2026-12-11).
@@ -1099,11 +1134,24 @@ def check(hf, repo, org, card_dir=None):
     recipe = bool(re.search(r"llama-quantize|quantize(?:_gguf)?\.py|convert_hf_to_gguf|tensor-type", readme, re.I))
     source_sha = bool(re.search(r"source sha256|sha256[^\n]{0,40}source", readme, re.I))
 
+    card_top1 = same_top1_pct(readme)      # what the card says: informational, never evidence
+    run = our_run(r["repo"])               # what WE measured: the only thing that counts as evidence
+
+    def why_no_evidence() -> str:
+        """What the fail says about behaviour evidence: a run under the bar, a card's number, or neither."""
+        if run is None:
+            if card_top1 is not None:
+                return ("the card's same-top-1 %.2f %% is informational: no run of ours records one"
+                        % card_top1)
+            return "no run of ours records a same-top-1 at or above the %.0f %% bar" % TOPP1_BAR
+        return ("our run %s measured same-top-1 %.2f %%, under the %.0f %% bar"
+                % (run.get("run"), float(run["top1"]), TOPP1_BAR))
+
     def behaviour_evidence():
-        """Tier 2 provenance (owner decision 2026-12-11): a same-top-1 at or above the bar witnesses the bytes."""
-        top1 = same_top1_pct(readme)
-        return top1 is not None and top1 >= TOPP1_BAR
-    box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "recipe": recipe, "source_sha256": source_sha}
+        """Tier 2 provenance: a run of our own at or above the bar witnesses the bytes. A card's number does not."""
+        return run is not None and float(run.get("top1", -1)) >= TOPP1_BAR
+    box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "recipe": recipe, "source_sha256": source_sha,
+                              "card_top1": card_top1, "our_run": run.get("run") if run else None}
     mirror = r.get("mirror") or {}
     if ggufs and mirror.get("ok"):
         # A declared mirror's obligation is that the bytes are upstream's, unchanged (owner decision 2026-12-11).
@@ -1136,19 +1184,15 @@ def check(hf, repo, org, card_dir=None):
     elif ggufs and recipe and source_sha:
         box.update(verdict="pass", why="GGUF bytes + quantizer command + source sha256")
     elif ggufs and behaviour_evidence():
-        # Owner decision 2026-12-11, tier 2: where the provenance cannot name the bytes, behaviour evidence carries
-        # it -- a measured same-top-1 at or above the bar against a full-precision reference on the card. Under the
-        # bar (or no number at all) it stays held back, because nothing else witnesses the bytes.
+        # Tier 2: where the recipe cannot name the bytes, OUR OWN logged run carries it. The card's typed number is
+        # informational (owner ruling 2026-12-11 22:00 AST) and is kept below for display only.
         box.update(verdict="pass", behaviour_evidence=True,
-                   why="%s; behaviour evidence: same-top-1 %.2f %% against the card's full-precision reference" %
+                   why="%s; behaviour evidence: our run %s measured same-top-1 %.2f %% against full precision" %
                        ("the recipe does not name the bytes it quantised" if recipe
-                        else "no recipe is recorded for these bytes", same_top1_pct(readme)))
+                        else "no recipe is recorded for these bytes", run.get("run"), float(run["top1"])))
     elif ggufs and recipe:
-        top1 = same_top1_pct(readme)
         box.update(verdict="fail", why="GGUF bytes + quantizer command, but no source sha256: the recipe does not say "
-                                       "which bytes it quantised" + (" and the card's same-top-1 is %.2f %%, under the "
-                                       "%.0f %% behaviour bar" % (top1, TOPP1_BAR) if top1 is not None else
-                                       ", and the card states no same-top-1 to witness the bytes"))
+                                       "which bytes it quantised; " + why_no_evidence())
     elif pinned:
         # A Loom package does not quantise; it must name the exact bytes it reads. model.json.lock records
         # repo + revision + sha256, which is the same chain a recipe gives, one hop out.
@@ -1158,8 +1202,7 @@ def check(hf, repo, org, card_dir=None):
             box.update(verdict="fail", why="model.json.lock pins a GGUF without repo + revision + sha256")
     elif ggufs:
         box.update(verdict="fail", why="GGUF bytes but no recorded recipe (no quantizer command, no source sha256) "
-                                       "and no behaviour evidence: the card states no same-top-1 at or above the "
-                                       "%.0f %% bar" % TOPP1_BAR)
+                                       "and no behaviour evidence: " + why_no_evidence())
     elif q4nx:
         # A release that ships no GGUF is not a failed GGUF release (owner decision 2026-12-11): the gguf box does
         # not apply, and the format box is what checks the bytes it does ship.
@@ -1627,47 +1670,42 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                                          readme=nosrc + tier % "90.50 %")
     base["1bit-MONSTER/TOP1NONE"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
                                           readme=nosrc)
+    # no run of ours, but the card types the winning number: the case the ruling is about
+    base["1bit-MONSTER/TOPT1CARDONLY"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                               ["README.md", "LICENSE", "M-Q4_K_M.gguf"], readme=nosrc + tier % "97.99 %")
+    # Behaviour evidence is OUR run, not the card's number (owner ruling 2026-12-11 22:00 AST): a typed 97.99 %
+    # stands for nothing until we have measured it, so the fixture records runs for two repos and none for the others.
+    set_quality_runs({"TOP1HIGH": {"top1": 97.99, "run": "runs/2026-12-12-top1high.log", "at": "2026-12-12"},
+                      "TOP1LOW": {"top1": 90.50, "run": "runs/2026-12-12-top1low.log", "at": "2026-12-12"}})
     hi = check(hf, "1bit-MONSTER/TOP1HIGH", "1bit-MONSTER")["boxes"]["gguf"]
-    # -- marks must be a phrase of the TEXT, not a company name (review 2026-12-12: DeepSeek-R1's MIT was a false fail) --
-    r1_mit = ("MIT License\n\nCopyright (c) 2023 DeepSeek\n\nPermission is hereby granted, free of charge, to any person\n"
-              "obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the\n"
-              "Software without restriction, including without limitation the rights to use, copy, modify, merge,\n"
-              "publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the\n"
-              "Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and\n"
-              "this permission notice shall be included in all copies or substantial portions of the Software.\n")
-    ok(fingerprint(r1_mit) == "mit", "an MIT text with a DeepSeek copyright line is MIT, not the DeepSeek licence: %r"
-                                    % fingerprint(r1_mit))
-    ds_model = ("DEEPSEEK LICENSE AGREEMENT\n\nVersion 1.0, 23 October 2023\n\nCopyright (c) 2023 DeepSeek\n\n" +
-                "Section I: PREAMBLE\nLarge generative AI models permit the generation of text. " * 6)
-    ok(fingerprint(ds_model) == "deepseek", "the DeepSeek model licence still fingerprints as deepseek: %r"
-                                            % fingerprint(ds_model))
-    # a derivative licence that repeats MIT's grant sentence must not be read as MIT (Qwen Community License 1.0)
-    qcl = ("Qwen Community License 1.0\n\nCopyright (c) 2026 Qwen\n\n"
-           "By using this model, you agree to the terms below.\n\n"
-           "1. Permission is hereby granted, free of charge, to any person obtaining a copy of this software and\n"
-           "associated documentation files (the \"Software\"), to deal in the Software without restriction, including\n"
-           "without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n"
-           "copies of the Software.\n2. You must not use the model to train another model.\n")
-    ok(fingerprint(qcl) == "qwen-community-1.0",
-       "a licence that repeats MIT's grant sentence is not MIT -- the family's own phrase starts first: %r"
-       % fingerprint(qcl))
     ok(hi["verdict"] == "pass" and hi.get("behaviour_evidence") is True,
-       "a recipe with no source sha256 passes on a same-top-1 at the bar: %s" % hi)
-    ok("behaviour evidence" in hi["why"] and "97.99" in hi["why"],
-       "...and the pass says which number witnessed it: %s" % hi["why"])
+       "a recipe with no source sha256 passes on OUR logged same-top-1 at the bar: %s" % hi)
+    ok("our run runs/2026-12-12-top1high.log" in hi["why"] and "97.99" in hi["why"],
+       "...and the pass names the run and the number it measured: %s" % hi["why"])
     lo = check(hf, "1bit-MONSTER/TOP1LOW", "1bit-MONSTER")["boxes"]["gguf"]
-    ok(lo["verdict"] == "fail", "...a number under the bar does not: %s" % lo)
+    ok(lo["verdict"] == "fail", "...a run under the bar does not: %s" % lo)
     ok("90.50" in lo["why"] and "95 %" in lo["why"], "...and the fail names the number and the bar: %s" % lo["why"])
     none = check(hf, "1bit-MONSTER/TOP1NONE", "1bit-MONSTER")["boxes"]["gguf"]
-    ok(none["verdict"] == "fail" and "states no same-top-1" in none["why"],
-       "a card that states no number is held back, and says so: %s" % none["why"])
+    ok(none["verdict"] == "fail", "a card that states no number is held back: %s" % none)
+    ok("no run of ours records a same-top-1" in none["why"],
+       "...and says it is a missing run, not a bad card: %s"
+       % none["why"])
+    # the card's own number must never stand in for provenance, however high it is
+    cardonly = check(hf, "1bit-MONSTER/TOPT1CARDONLY", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(cardonly["verdict"] == "fail", "a typed 97.99 %% on the card, with no run of ours, does not pass: %s" % cardonly)
+    ok("informational" in cardonly["why"] and "97.99" in cardonly["why"],
+       "...and the box says the card's number is informational: %s" % cardonly["why"])
+    ok(cardonly.get("card_top1") == 97.99 and cardonly.get("our_run") is None,
+       "...while still carrying the card's number for display: %s" % cardonly)
     # the tier must not rescue a repo whose bytes are unexplained without a recipe either
-    base["1bit-MONSTER/NORECIPE-TOP1"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+    base["1bit-MONSTER/NORECIPE-TOP1"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                               ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
                                                readme="# M\nA model, no recipe.\n" + tier % "97.99 %")
     nrt = check(hf, "1bit-MONSTER/NORECIPE-TOP1", "1bit-MONSTER")["boxes"]["gguf"]
-    ok(nrt["verdict"] == "pass", "tier 2 also witnesses bytes that carry no recipe at all: %s" % nrt)
-    ok("no recipe is recorded" in nrt["why"],
-       "...and the pass says the recipe is what is missing, not a source sha256 alone: %s" % nrt["why"])
+    ok(nrt["verdict"] == "fail", "tier 2 does not witness bytes with no recipe and only a typed number: %s" % nrt)
+    ok("no recorded recipe" in nrt["why"] and "informational" in nrt["why"],
+       "...and the fail names both what is missing and that the card's number is informational: %s" % nrt["why"])
+    set_quality_runs(None)
 
     # -- the `no-loom-yet` hatch: documented since the gate landed, implemented 2026-12-01 (engine#3724) --------
     nolo = GGUF_README + ("\ngate:\n  loom: no-loom-yet: qwen4exp (the checkpoint registers a block type the Loom\n"

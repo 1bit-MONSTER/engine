@@ -666,6 +666,10 @@ add_test(NAME kernel_quirks COMMAND bash ${CMAKE_SOURCE_DIR}/tests/kernel_quirks
 # directions: every -DONEBIT_* the appliance passes is a declared option (an unknown one is a silent cache no-op), the
 # hand-set ones are still there, and the two that must stay OFF still are. Text only, runs anywhere.
 add_test(NAME release_appliance_options COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_appliance_options_test.sh ${CMAKE_SOURCE_DIR})
+# BACKLOG 364 (hermes-review 12-12): a refused command must not announce a route. The pair is present and no route
+# line precedes it -- the arm this row exists for, so the announce stays downstream of every combination refusal.
+add_test(NAME serve_route_order_refusal
+         COMMAND bash ${CMAKE_SOURCE_DIR}/tests/serve_route_order_refusal_test.sh $<TARGET_FILE:onebit>)
 # os/v3/puppy/sfs-writable-check.sh, which mk-huge-kernel.sh runs on the zdrv: a group/other-writable path (the rc4 zdrv's
 # 0775 modules updates/ dir) is refused. Offline, fixture SFSs; skips (77) without squashfs-tools.
 add_test(NAME sfs_writable_check COMMAND bash ${CMAKE_SOURCE_DIR}/tests/sfs_writable_check_test.sh ${CMAKE_SOURCE_DIR})

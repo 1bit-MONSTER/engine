@@ -327,15 +327,38 @@ if(ONEBIT_LLAMA_INPROC)
     # refuses the pair), trading a native CPU build for a generic one. The other half is fork PR llama.cpp#619,
     # without which an HRX tree cannot build DL-on at all (its analyze-graph tool and its test block both LINK the
     # backend).
-    option(ONEBIT_LLAMA_HRX_DL "Build the in-process fork for dynamic backends, so HRX is loadable at run time" OFF)
+    # P2 (owner 12-12 07:50): "make ONEBIT_LLAMA_HRX_DL the default". The default lives in one line so the flip is
+    # reviewable on its own; it goes ON once the two measured blockers are solved *and* proved by a 29/29 device run.
+    set(_onebit_hrx_dl_default ON)
+    option(ONEBIT_LLAMA_HRX_DL "Build the in-process fork for dynamic backends, so HRX is loadable at run time" ${_onebit_hrx_dl_default})
     if(ONEBIT_LLAMA_HRX_DL)
         set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+        # GGML_NATIVE cannot be used with DL (ggml-cpu/CMakeLists.txt:417 says so and names the replacement), so the
+        # native build is traded for ggml's own answer: per-microarchitecture CPU modules chosen at RUN TIME from the
+        # host's features. That is also the better shape to ship -- `-march=native` builds are illegal-instruction
+        # bombs on any other machine, and this single binary is meant to run on whatever box it lands on.
         set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+        set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
+        # NOT forcing ONEBIT_HRX: that tree needs the HRX toolchain and its submodules, which a CI runner does not
+        # have, and this option is the *default* now -- a default that cannot configure off-box is not a default.
+        # Without the HRX tree the build is still a DL build with its CPU modules; it simply has no HRX module to
+        # place, so `1bit` runs whatever the box can supply, which is the whole point of the one-binary shape.
+        if(ONEBIT_HRX)
+            message(STATUS "ONEBIT_LLAMA_HRX_DL=ON with ONEBIT_HRX=ON: libggml-hrx.so is placed beside the binary")
+        else()
+            message(STATUS "ONEBIT_LLAMA_HRX_DL=ON with ONEBIT_HRX=OFF: dynamic CPU backends only, no HRX module in this build")
+        endif()
     endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
-    target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp)
+    target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp app/llama_backends.cpp)
     target_link_libraries(onebit PRIVATE llama ggml)
     target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)
+    if(ONEBIT_LLAMA_HRX_DL)
+        # app/llama_inproc.cpp loads libggml-hrx.so from beside the executable: llama.cpp's loader has no "hrx" in its
+        # name list, so without this the module is only reachable through GGML_BACKEND_PATH (measured 12-12: module
+        # beside the binary, variable unset -> all 29 layers on CPU, every endpoint still green).
+        target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_HRX_DL=1)
+    endif()
     message(STATUS "ONEBIT_LLAMA_INPROC=ON — llama/ggml (CPU) linked into 1bit; HRX is not (engine#3848)")
 endif()
 
@@ -1847,6 +1870,13 @@ add_dependencies(npu_sampling_test q4nx_state_planes_test)
 add_executable(q4nx_gdn_ring_test tests/q4nx_gdn_ring_test.cpp)
 target_include_directories(q4nx_gdn_ring_test PRIVATE npu/forward/include)
 add_test(NAME q4nx_gdn_ring COMMAND q4nx_gdn_ring_test)
+# P2: a DL build has no embedded backends, so "the modules are beside the binary" is a runtime fact that nothing else
+# asserts -- and its failure mode is silent (every layer on CPU, every endpoint green). This row is host-only: it checks
+# that the build actually placed them where the binary looks. It skips in a non-DL build, where an empty list is correct.
+if(ONEBIT_LLAMA_HRX_DL)
+    add_test(NAME hrx_dl_modules_beside_binary
+             COMMAND ${CMAKE_COMMAND} -DBIN_DIR=$<TARGET_FILE_DIR:onebit> -P "${CMAKE_SOURCE_DIR}/cmake/check_backend_modules.cmake")
+endif()
 add_dependencies(npu_sampling_test q4nx_gdn_ring_test)  # ci.yml's build list does not name it; same reason as above
 
 # general.architecture from a GGUF header (app/gguf_meta.h), which routes fork-only
@@ -2002,6 +2032,26 @@ if(ONEBIT_HRX)
         add_dependencies(onebit llama_hrx)
     endif()
     onebit_build_relative(ONEBIT_HRX_SERVER _onebit_hrx_server)
+    # P2: with the dynamic-backend option the HRX tree's `ggml-hrx` is a MODULE, and the binary loads it from
+    # beside itself (app/llama_inproc.cpp), so it has to BE beside itself in every layout we run from -- the build
+    # tree most of all, where every CI row runs `$<TARGET_FILE:onebit>` and `build/hrx/llama/bin/` is not on any
+    # search path. Copied, not symlinked: a tarball or a container layer must not carry a link into the build tree.
+    if(ONEBIT_LLAMA_HRX_DL)
+        # Every module beside the binary, from the two directories the fork writes them to: <build>/bin holds the
+        # in-tree backends and the CPU variants (the fork's own RUNTIME output dir), the HRX tree holds ours.
+        if(TARGET llama_hrx)
+            add_custom_command(TARGET onebit POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/hrx/llama/bin/libggml-hrx.so"
+                        "$<TARGET_FILE_DIR:onebit>/libggml-hrx.so"
+                COMMENT "placing libggml-hrx.so beside the binary (ONEBIT_LLAMA_HRX_DL)")
+        endif()
+        add_custom_command(TARGET onebit POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_BINARY_DIR}/bin -DDST=$<TARGET_FILE_DIR:onebit>
+                    -P "${CMAKE_SOURCE_DIR}/cmake/copy_backend_modules.cmake"
+            COMMENT "placing the ggml backend modules beside the binary (ONEBIT_LLAMA_HRX_DL)"
+            VERBATIM)
+        install(DIRECTORY "${CMAKE_BINARY_DIR}/bin/" DESTINATION bin FILES_MATCHING PATTERN "libggml*.so")
+    endif()
     # ONEBIT_HRX_LIBHSA (the auto-detected path in the cache) is NOT compiled in. It is a *build-machine* path by
     # construction - cmake/hrx.cmake globs it out of ONEBIT_HRX_TOOLCHAIN - so baking it (a) makes the bytes depend
     # on where the build ran, (b) writes the builder's tree into a public tarball (the c33 roll of 2026-11-08 failed

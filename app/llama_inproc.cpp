@@ -24,6 +24,8 @@
 
 #include "llama_inproc.h"
 
+#include "llama_backends.h"
+
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
@@ -33,6 +35,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <unistd.h>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -298,12 +301,14 @@ void close_locked() {
 
 }  // namespace
 
+
 bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
     if (cfg.model == nullptr) {
         err = "no model given";
         return false;
     }
     llama_backend_init();  // idempotent in llama.cpp
+    onebit::onebit_llama_load_out_of_tree_backends();  // after backend_init: see llama_backends.h
     std::lock_guard<std::mutex> lk(g.mu);
     close_locked();
     return load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,

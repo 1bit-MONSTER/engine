@@ -1464,13 +1464,27 @@ check("the upstream verdict is known when the report prints it (UPSTREAM HAS IT,
       "UPSTREAM HAS IT" in text and "could not tell" not in text)
 check("…and a pin-behind class with no arch-drift-ack entry still alerts", rc == 1 and "!! UNCOVERED NimbusMind" in text)
 
-# a pin-behind class whose model_type arch-drift-ack.json records as needs-pin-bump is reported, not alerted
+# a pin-behind class whose model_type arch-drift-ack.json records as needs-pin-bump is reported, not alerted.
+# This example used to name a live entry (`ergo`, then `clef-omni`), and both retired as their pins arrived -- which is
+# the ledger working: it must shrink when a family arrives. A test that names one therefore breaks on good news, so it
+# owns its fixture now. The key keeps a hyphen, because the model side folds hyphens to underscores before comparing.
 _ack = cw.pin_bump_acks()
-# `ergo` was this example until the 2026-12-09 pin bump mapped it, and the ledger has to shrink when a family
-# arrives, so the example is now the one backport still behind: clef-omni.
-check("arch-drift-ack.json's needs-pin-bump entries are read (clef-omni is one)", "clef-omni" in _ack)
-clef = [typed("acme/clef-omni-tiny-random", "ClefOmniForConditionalGeneration", "clef-omni"),
-        typed("x/clef-omni-2", "ClefOmniForConditionalGeneration", "clef-omni")]
+with open(os.path.join(ROOT, "registry", "arch-drift-ack.json")) as f:
+    _ledger = json.load(f)
+check("arch-drift-ack.json's needs-pin-bump entries are read (the loader agrees with the file, whatever is in it)",
+      _ack == {k: v for k, v in (_ledger.get("upstream_not_accepted") or {}).items()
+               if isinstance(v, dict) and v.get("class") == "needs-pin-bump"})
+_ack_fixture = os.path.join(tempfile.mkdtemp(prefix="ack-fixture-"), "arch-drift-ack.json")
+with open(_ack_fixture, "w") as f:
+    json.dump({"upstream_snapshot": "0" * 40, "upstream_not_accepted": {
+        "fixture-bump": {"class": "needs-pin-bump", "since": "2026-01-01", "commit": "0000000000",
+                         "why": "a fixture entry, so this test does not depend on a real family being behind"}}}, f)
+_real_ack_path = cw.ARCH_DRIFT_ACK_PATH
+cw.ARCH_DRIFT_ACK_PATH = _ack_fixture
+check("…and a needs-pin-bump entry from the ledger file it is pointed at is read (fixture-bump)",
+      "fixture-bump" in cw.pin_bump_acks())
+clef = [typed("acme/fixture-bump-tiny-random", "FixtureBumpForConditionalLM", "fixture-bump"),
+        typed("x/fixture-bump-2", "FixtureBumpForConditionalLM", "fixture-bump")]
 
 
 def text_with_verdict(models, verdict):
@@ -1484,13 +1498,14 @@ def text_with_verdict(models, verdict):
 
 rc, text = text_with_verdict(clef, "pin-behind")
 check("an acknowledged pin-behind class is reported (PIN-BEHIND), exit 0",
-      rc == 0 and "PIN-BEHIND ClefOmniForConditionalGeneration" in text and "!! UNCOVERED" not in text)
+      rc == 0 and "PIN-BEHIND FixtureBumpForConditionalLM" in text and "!! UNCOVERED" not in text)
 rc, text = text_with_verdict(clef, "unknown")
-check("…but an unknown upstream verdict still alerts", rc == 1 and "!! UNCOVERED ClefOmniForConditionalGeneration" in text)
+check("…but an unknown upstream verdict still alerts", rc == 1 and "!! UNCOVERED FixtureBumpForConditionalLM" in text)
 rc, text = text_with_verdict(clef, "upstream")
 check("…and so does a class upstream does not convert", rc == 1)
-rc, text = text_with_verdict(clef[:1] + [typed("x/odd", "ClefOmniForConditionalGeneration", "clef-omni-v2")], "pin-behind")
+rc, text = text_with_verdict(clef[:1] + [typed("x/odd", "FixtureBumpForConditionalLM", "fixture-bump-v2")], "pin-behind")
 check("…and so does a class whose models disagree on model_type", rc == 1)
+cw.ARCH_DRIFT_ACK_PATH = _real_ack_path
 
 print("\nall checks passed")
 # engine#2966: the single exit gate used to sit mid-file, so the sections after it could not fail the build.

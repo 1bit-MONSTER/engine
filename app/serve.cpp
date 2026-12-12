@@ -5896,6 +5896,7 @@ int run_serve(int argc, char** argv) {
         else if (a == "--lemonade-url") o.lemonade_url = next();
         else if (a == "-h" || a == "--help") { usage(stdout); return 0; }
         else throw std::runtime_error("unknown option " + a);
+
     }
     // --flash is a name for two settings, so that the profile is one word and its parts stay visible: a 1024-token
     // context and the pinned shared prefix. It refuses what contradicts it instead of quietly winning or losing.

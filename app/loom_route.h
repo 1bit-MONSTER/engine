@@ -407,6 +407,10 @@ inline const LoomRoute* name_skipped_loom_route(const LoomRoutes& t, const std::
     std::error_code ec;
     const uint64_t size = std::filesystem::file_size(model_path, ec);
     if (ec) return nullptr;
+    // Size only, and that is the most this line can honestly say: it is what a renamed file DOES change (the sha),
+    // so the sha is the one key it cannot use. Two different checkpoints of byte-identical size in one directory would
+    // both fit it, and the note would name the wrong one -- it can make the sentence wrong, never the match, because
+    // match_loom_route() still requires gguf_sha256.
     for (const LoomRoute& r : t.routes) {
         if (r.models.empty() || r.sha256.empty() || r.size != size) continue;
         bool named = false;
@@ -1392,6 +1396,12 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
     return "";
 }
 
+// The availability object both route bodies publish. Built in one place so a new route kind cannot be added to
+// one shape and forgotten in the other (review, #4365).
+inline json available_json(const RouteFacts& facts) {
+    return json{{"loom", facts.loom}, {"hip", facts.hip}, {"vulkan", facts.vulkan}, {"cpu", facts.cpu}};
+}
+
 struct RouteDecision {
     RouteKind kind = RouteKind::Cpu;
     std::string why;   // the winner, then every route skipped before it and why -- one line, no omissions
@@ -1433,7 +1443,7 @@ inline json route_decision_json(const std::vector<RouteKind>& order, const Route
     for (RouteKind k : order) out["order"].push_back(route_kind_name(k));
     out["skipped"] = json::array();
     for (const auto& [k, why] : d.skipped) out["skipped"].push_back({{"kind", route_kind_name(k)}, {"why", why}});
-    out["available"] = json{{"loom", facts.loom}, {"hip", facts.hip}, {"vulkan", facts.vulkan}, {"cpu", facts.cpu}};
+    out["available"] = available_json(facts);
     return out;
 }
 
@@ -1450,7 +1460,7 @@ inline json route_unranked_json(const RouteFacts* facts) {
     if (facts == nullptr) {
         out["available"] = nullptr;
     } else {
-        out["available"] = json{{"loom", facts->loom}, {"hip", facts->hip}, {"vulkan", facts->vulkan}, {"cpu", facts->cpu}};
+        out["available"] = available_json(*facts);
     }
     out["note"] = "no --route-order was given: serve chose a device without ranking it (--device/--laya); the "
                   "ranked decision exists only when --route-order is passed";

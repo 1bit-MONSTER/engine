@@ -3693,8 +3693,10 @@ int serve_child(const Options& given) {
                 throw std::runtime_error("--" + o.role + " does not combine with --mtp or --dflash");
             Launch l = launch_for(o, dev, o.print_backend ? o.port : free_port());
             const std::string batch = std::to_string(o.ctx_size > 0 ? o.ctx_size : 8192);
-            for (const std::string& a : {std::string("--") + o.role, std::string("-b"), batch, std::string("-ub"), batch})
-                l.argv.push_back(a);
+            // A decision model takes no llama.cpp flag: the backend reads <arch>.decision.type off the GGUF and opens
+            // /v1/systemone by itself (tools/server/server-decision.cpp), so only the pooled roles pass their name on.
+            if (o.role != "systemone") l.argv.push_back("--" + o.role);
+            for (const std::string& a : {std::string("-b"), batch, std::string("-ub"), batch}) l.argv.push_back(a);
             l.device = dev + " " + o.role;
             backends.push_back(std::move(l));
         }
@@ -4340,6 +4342,8 @@ int serve_child(const Options& given) {
         };
         if (o.role == "embedding")
             for (const char* path : {"/v1/embeddings", "/embeddings"}) srv.Post(path, h);
+        else if (o.role == "systemone")
+            for (const char* path : {"/v1/systemone", "/systemone"}) srv.Post(path, h);
         else
             for (const char* path : {"/v1/rerank", "/rerank", "/v1/reranking", "/reranking"}) srv.Post(path, h);
     }
@@ -4625,8 +4629,9 @@ int serve_child(const Options& given) {
         if (i < backends.size() && backends[i].port == 0) backends[i].port = children[i]->port();
     }
     // one synthetic request per backend, now that it is ready: the first client request would otherwise pay
-    // the one-time per-shape cost (see warm_backend)
-    if (!laya) {
+    // the one-time per-shape cost (see warm_backend). A decision model has no /completion to warm: it answers
+    // /v1/systemone only and rejects a chat request with 501, which showed up as a failed warm-up on engine#3741.
+    if (!laya && o.role != "systemone") {
         for (size_t i = 0; i < children.size() && i < backends.size(); i++) {
             warm_backend(children[i]->port(), on_device(backends[i]), backends[i].mtp);
         }
@@ -5737,6 +5742,9 @@ int run_serve(int argc, char** argv) {
         else if (a == "--embed") o.embed = next();
         else if (a == "--embedding" || a == "--embeddings") o.role = "embedding";
         else if (a == "--reranking") o.role = "reranking";
+        // engine#3741: a decision model (modern-bert + <arch>.decision.type, Laya/Julia-1) answers
+        // /v1/systemone; the backend detects the model itself, so this names the role, not a flag.
+        else if (a == "--systemone") o.role = "systemone";
         else if (a == "--audio-model") o.audio_model = next();
         else if (a == "--rerank") o.rerank = next();
         else if (a == "--npu-opt") o.npu_opts.push_back(next());

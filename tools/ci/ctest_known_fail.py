@@ -805,7 +805,13 @@ def main(argv=None):
     if not log_path.exists():
         print(f"ctest_known_fail: cannot tell: no log at {args.log}", file=sys.stderr)
         return 2
-    text = log_path.read_text()
+    # A ctest log is a DUMP OF A TEST'S OUTPUT, so it is not UTF-8 by construction: a tokenizer row writes
+    # the invalid byte `\xff` inside its own "Valid strings:" listing, and a strict decode then killed this
+    # ratchet with `UnicodeDecodeError: 0xff in position 258864` on the runner's own LastTest.log (measured
+    # 2026-12-12) -- the tool refused to read the one file it exists to read, and the job failed for a reason
+    # no author could attribute. `errors="replace"` keeps every ASCII token the parser matches on and cannot
+    # change a verdict: the rows are matched by name, and a name is ASCII by construction (ctest writes them).
+    text = log_path.read_text(errors="replace")
     known = baseline(root)
     last = None
     if args.outputs is not None:

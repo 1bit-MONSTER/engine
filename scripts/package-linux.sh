@@ -56,6 +56,15 @@ put() {
 }
 
 cp -a "$build/1bit" "$stage/"
+# P2 (owner 12-12 07:50): with GGML_BACKEND_DL -- the default now -- the binary carries NO backend, CPU included: every
+# backend is a module it loads from beside itself. The build places them in <build>/ (copied there by CMakeLists.txt) and
+# this is the step that puts them in the tarball at the same path relative to 1bit, which is where app/built_path.h and
+# ggml's loader look once the build tree is gone. Omitting them would ship a binary that starts with "no backends are
+# loaded" -- and pack-check.sh would still pass, because it checks the ELF's own dependencies, not the modules.
+for so in "$build"/libggml*.so; do
+    [ -f "$so" ] || continue
+    cp -a "$so" "$stage/"
+done
 put hrx/llama/bin llama-server llama-bench llama-perplexity
 # pyxrt for 1bit OS (docs/npu-iron-air.md): AMD's mlir-aie / IRON and mlir-air Python host code on the NPU runtime,
 # python/pyxrt.<abi>.so, when the build made it (ONEBIT_NPU with the runtime's sources and pybind11)

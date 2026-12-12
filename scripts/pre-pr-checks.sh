@@ -216,9 +216,16 @@ cd "$top" || { echo "pre-pr-checks: cannot enter $top" >&2; exit 2; }
 # refuses those four rows with its own sentence, and `--base-optional` still reports them as cannot-tell rather than as
 # passes. `--filter=blob:none` is deliberately NOT used: measured at +15 MB but 9.8 s, i.e. six seconds spent to save
 # eighteen megabytes on a runner where wall time is the scarce resource.
-if [ "$list_only" = 0 ] && [ -n "$fetch_base" ] && ! git rev-parse --verify -q "$base^{commit}" >/dev/null; then
+#
+# BACKLOG 12-12 (bug): the condition below used to ask only whether the base REF resolves, and CI is the case where that
+# is true while the history is not: `actions/checkout` is depth 1 and ci.yml fetches the base with `--depth=1` (enough
+# for the `touches` decision, not for a merge-base). So the block was skipped on every CI run and the four loss rows
+# answered `cannot tell` there -- honest, counted, and never a measurement, on the rows that caught last week's
+# incidents. Ask the question the rows themselves ask: can the distance to the base be COMPUTED?
+if [ "$list_only" = 0 ] && [ -n "$fetch_base" ] && \
+   { ! git rev-parse --verify -q "$base^{commit}" >/dev/null || ! git merge-base "$base" HEAD >/dev/null 2>&1; }; then
     if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
-        printf 'pre-pr-checks: --fetch-base: %s does not resolve in this shallow clone, fetching history so the four loss rows can measure\n' "$base" >&2
+        printf 'pre-pr-checks: --fetch-base: %s is in this shallow clone but its history is not, fetching so the four loss rows can measure\n' "$base" >&2
         if git fetch --unshallow --no-tags origin >/dev/null 2>&1; then
             printf 'pre-pr-checks: --fetch-base: fetched (measured on engine: +33 MB, 3.89 s)\n' >&2
         else

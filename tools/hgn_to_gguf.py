@@ -1444,7 +1444,13 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     # destroyed 34 GB of completed work, silently).  flock is per invocation and cannot see another process's intent, so
     # the lock is taken on the OUTPUT, which is the thing that must not have two owners.
     lock_path = out_path + ".lock"
-    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError as e:
+        # A neighbouring failure deserves the same sentence as the busy one: a read-only directory, a missing parent or
+        # ENOSPC must not arrive as a traceback beside a polite refusal.
+        raise H.BadContainer(f"{out_path}: cannot open the lock file {lock_path} ({e.strerror}), so a second writer "
+                             f"could not be detected")
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -1457,11 +1463,11 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                 out.truncate(at)
             n = write_gguf_streamed(out, header, written, payload, start=start, at=at, arch=arch, kv=kv)
     finally:
+        # The lock FILE outlives the run, on purpose: an flock is held by the open file description, so closing the
+        # descriptor releases it and the zero-byte name left behind cannot read as "someone is writing". Deleting it is
+        # the racy version -- between the close and the unlink another writer can lock the same inode, and a third then
+        # creates a NEW inode at the same path and locks that, which is two writers again.
         os.close(lock_fd)
-        try:
-            os.unlink(lock_path)               # a stale lock file would read as "someone is writing" forever
-        except OSError:
-            pass
     print(f"wrote {n} tensors to {out_path} ({os.path.getsize(out_path)} bytes)")
     return 0 if not refused else 3
 
@@ -2084,8 +2090,17 @@ def self_test():
             raise AssertionError("a second writer into the same output must be refused")
         finally:
             os.close(fd)
-        convert(path, out)                                      # released: it converts, and cleans its lock up
-        assert os.path.getsize(out) > 0 and not os.path.exists(lock), "the lock file must not outlive the run"
+        assert not os.path.exists(out) or os.path.getsize(out) == 0, "a refused writer must not have touched the output"
+        convert(path, out)                                      # released: it converts
+        assert os.path.getsize(out) > 0, "the output must be written once the lock is free"
+        # The file outlives the run on purpose (an flock lives in the open file description): deleting it is the racy
+        # version, so its continued existence is asserted, and the thing the next run needs is that the lock is FREE.
+        assert os.path.exists(lock), "the lock file must outlive the run -- deleting it is the racy version"
+        fd2 = os.open(lock, os.O_CREAT | os.O_RDWR)
+        try:
+            fcntl.flock(fd2, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd2)
 
     def ht_golden_vector():
         np = _numpy()

@@ -284,6 +284,7 @@ struct Options {
     // The Loom GPU route (app/loom_route.h, docs/loom-route.md): --loom-routes FILE replaces the built-in table
     // (config/loom-routes.json), --loom-serve PATH (or ONEBIT_LOOM_SERVE) names the server, --loom-cards DIR (or
     // ONEBIT_LOOM_CARDS) is where a relative card resolves, --no-loom (or ONEBIT_NO_LOOM=1) keeps the llama.cpp route
+    std::string route_order;             // --route-order loom,hip,vulkan,cpu (docs/serve.md, P1 "Loom first")
     std::string loom_routes, loom_serve, loom_cards;
     bool no_loom = false;
     // engine#3840: --allow-untested[=ID,...] (or ONEBIT_LOOM_ALLOW_UNTESTED) serves an UNTESTED community Loom card
@@ -1948,6 +1949,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         const std::vector<std::string> la = lora_argv(o);
         argv.insert(argv.end(), la.begin(), la.end());
     }
+    if (!o.route_order.empty() && o.device != "auto") {
+        // Two knobs that answer the same question cannot both be honoured: --device names the route, --route-order
+        // ranks them. Refuse instead of picking one silently, the way every other serve flag that cannot combine does.
+        throw std::runtime_error("--route-order ranks the routes, so it works with --device auto (the default); --device " +
+                                 o.device + " already names one");
+    }
     if (o.device == "hrx" || o.device == "cpu" || o.device == "auto") {
         // engine#3852: -m carries the weights, --ple the table beside them (app/ple_shards.h): what the
         // caller named, or one sibling the model's own metadata says it needs, and a refusal -- never a
@@ -2701,6 +2708,18 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
 // model directory routes to npu in run_serve. The GPU route is HRX (RFC #213 stage 3: no
 // Vulkan, no ROCm; no ZINC since the core strip), with the CPU beside it; a build without HRX
 // (CI, Windows) offers the CPU only. A candidate's backend starts only when the policy picks it.
+// The llama-server device a route in the order runs on (P1). Vulkan maps to the device name the fork's
+// llama-server knows; no shipped build has the module, so pick_route only reaches it if a build grows one.
+std::string route_device(loom::RouteKind k) {
+    switch (k) {
+        case loom::RouteKind::Hip:    return "hrx";
+        case loom::RouteKind::Vulkan: return "vulkan";
+        case loom::RouteKind::Cpu:    return "cpu";
+        case loom::RouteKind::Loom:   break;
+    }
+    return "cpu";
+}
+
 std::vector<std::string> gguf_devices() {
     std::vector<std::string> devices;
 #if defined(ONEBIT_HRX_SERVER) && !defined(_WIN32)
@@ -3700,12 +3719,34 @@ int serve_child(const Options& given) {
             l.device = dev + " " + o.role;
             backends.push_back(std::move(l));
         }
-    } else if (auto loom_launch = loom_launch_for(o, o.print_backend ? o.port : free_port())) {
-        // the Loom GPU route: this model has an entry in config/loom-routes.json (it passed the gate)
-        backends.push_back(std::move(*loom_launch));
     } else {
-        backends.push_back(launch_for(o, o.device == "auto" ? auto_gguf_device(o) : o.device,
-                                      o.print_backend ? o.port : free_port()));
+        // the Loom GPU route: this model has an entry in config/loom-routes.json (it passed the gate)
+        auto loom_launch = loom_launch_for(o, o.print_backend ? o.port : free_port());
+        // --route-order (owner 12-12, P1): the one binary tries Loom, then HIP through HRX, then Vulkan, then the
+        // CPU, and this flag restates the order so a route can be measured against another from the same binary.
+        // Facts come from what this box actually has: the Loom match above, the build's HRX server, no ggml-vulkan
+        // module anywhere yet, and a CPU that cannot fail. The winning route and every route skipped before it go
+        // on one line, so a fallback is auditable instead of inferred from the absence of a message.
+        std::optional<loom::RouteKind> route_chosen;
+        if (!o.route_order.empty()) {
+            std::vector<loom::RouteKind> order;
+            std::string route_err;
+            if (!loom::parse_route_order(o.route_order, order, route_err)) throw std::runtime_error(route_err);
+            loom::RouteFacts facts;
+            facts.loom   = loom_launch.has_value();
+            facts.hip    = auto_gguf_device(o) == "hrx";
+            facts.vulkan = false;  // hrx.cmake forces GGML_VULKAN=OFF in every shipped build (P3)
+            const loom::RouteDecision d = loom::pick_route(order, facts);
+            std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
+            route_chosen = d.kind;
+        }
+        if (loom_launch && (!route_chosen || *route_chosen == loom::RouteKind::Loom)) {
+            backends.push_back(std::move(*loom_launch));
+        } else {
+            const std::string dev = route_chosen ? route_device(*route_chosen)
+                                                 : (o.device == "auto" ? auto_gguf_device(o) : o.device);
+            backends.push_back(launch_for(o, dev, o.print_backend ? o.port : free_port()));
+        }
     }
     const std::string device = laya ? "laya" : backends[0].device;
     const bool drop_model = backends[0].drop_model;
@@ -5769,6 +5810,8 @@ int run_serve(int argc, char** argv) {
         else if (a == "--laya-models") o.laya_models = next();
         else if (a == "--recipes") o.recipes = next();
         else if (a == "--no-recipes") o.no_recipes = true;
+        else if (a == "--route-order") o.route_order = next();
+        else if (a.rfind("--route-order=", 0) == 0) o.route_order = a.substr(14);
         else if (a == "--loom-routes") o.loom_routes = next();
         else if (a == "--loom-serve") o.loom_serve = next();
         else if (a == "--loom-cards") o.loom_cards = next();

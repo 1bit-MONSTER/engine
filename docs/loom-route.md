@@ -24,6 +24,31 @@ model is decided per model by a route table, `config/loom-routes.json`:
 - a model with an entry is served by `loom-serve`, with the entry's Loom card;
 - every other model takes the llama.cpp route exactly as before (the fallback).
 
+### The route order, and `--route-order`
+
+The one binary tries every route on the box in one priority order (owner 12-12, `briefs/ONE-BINARY-WHOLE-BOX.md`):
+**Loom, then our HIP kernels through HRX, then Vulkan/llama.cpp, then the CPU**. Availability is a fact of the
+box, so a route it cannot run is skipped, not assumed away: no matching Loom route, a build without the HRX
+server (`ONEBIT_HRX`, P2), a build without a `ggml-vulkan` module (every shipped one: `hrx.cmake` forces
+`GGML_VULKAN=OFF`, P3). The CPU is the route that cannot fail, and an order without it is refused.
+
+`--route-order loom,hip,vulkan,cpu` restates the order (with `--device auto`), so one binary can measure one
+route against another; the order before it is unchanged when the flag is absent. Serve prints the winner and
+every route it skipped, with the reason, on one line:
+
+```
+1bit serve: route order loom,hip,vulkan,cpu -> loom
+1bit serve: route order loom,hip,vulkan,cpu -> cpu (skipped loom: no usable Loom route matches this model,
+             hip: this build has no HRX server (ONEBIT_HRX, P2), vulkan: this build has no ggml-vulkan module)
+```
+
+Measured on strixhalo (12-12, Qwen3-0.6B-Q4_K_M, 200 tokens at temperature 0, three runs each, the median):
+
+| `--route-order` | route | seconds | tok/s |
+| --- | --- | --- | --- |
+| `loom,hip,vulkan,cpu` | loom | 1.26 | 159 |
+| `cpu` | cpu (llama-server) | 1.88 | 106 |
+
 The shipped table holds only models that passed the gate below (each entry's `gate` links its rows):
 
 | entry | card (published) | gate |

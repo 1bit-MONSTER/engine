@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "forward/include/file_create.h"  // 0600 + O_NOFOLLOW: the fixture writes below (file_create_check)
 #include "audio_verb.h"
 #include "onnx_graph.h"   // engine#3864: the Constant->initializer fold
 #include "audio_exec.h"   // engine#4218: step_invariant_nodes
@@ -238,8 +239,13 @@ int main() {
         fs::create_directories(dir);
         const fs::path path = dir / "constant.onnx";
         {
-            std::ofstream f(path, std::ios::binary);
-            f.write(model.data(), std::streamsize(model.size()));
+            // 0600 with O_NOFOLLOW rather than std::ofstream: tools/ci/file_create_check.py refuses a 0666,
+            // symlink-following create anywhere in the tree, and `build` is the ruleset's required check.
+            std::FILE * f = onebit_fopen_private_wb(path.string().c_str());
+            if (f != nullptr) {
+                std::fwrite(model.data(), 1, model.size(), f);
+                std::fclose(f);
+            }
         }
         onebit::npu::pack_import::OnnxGraphInfo g;
         bool threw = false;
@@ -414,8 +420,13 @@ int main() {
         fs::create_directories(dir);
         const fs::path path = dir / "consumer-first.onnx";
         {
-            std::ofstream f(path, std::ios::binary);
-            f.write(model.data(), std::streamsize(model.size()));
+            // 0600 with O_NOFOLLOW rather than std::ofstream: tools/ci/file_create_check.py refuses a 0666,
+            // symlink-following create anywhere in the tree, and `build` is the ruleset's required check.
+            std::FILE * f = onebit_fopen_private_wb(path.string().c_str());
+            if (f != nullptr) {
+                std::fwrite(model.data(), 1, model.size(), f);
+                std::fclose(f);
+            }
         }
         const auto written = onebit::npu::pack_import::parse_onnx_graph(path.string(), /*fold_constants=*/false,
                                                                         /*sort_nodes=*/false);

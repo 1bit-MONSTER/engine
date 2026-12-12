@@ -63,6 +63,50 @@ bool backend_registered(const char * needle) {
     return false;
 }
 
+void onebit_llama_load_out_of_tree_backends() {
+    if (backend_registered("HRX")) return;  // GGML_BACKEND_PATH or an earlier open already did it
+    const std::string dir = exe_dir();
+    const char * dirs[] = {".", "../lib", "lib"};
+    std::vector<std::string> cands;
+    if (const char * explicit_path = std::getenv("ONEBIT_HRX_BACKEND")) cands.emplace_back(explicit_path);
+    for (const char * d : dirs) {
+        if (dir.empty()) continue;
+        cands.push_back(dir + "/" + d + "/libggml-hrx.so");
+    }
+    // "Not there" and "there but unusable" are different problems with different fixes, and reporting the second as
+    // the first sends an operator looking for a file that is already in place (review, 12-13). A wrong pin, an ABI
+    // mismatch or a truncated copy all land here, and the dlopen failure behind them is the only clue there is.
+    std::string present_but_failed;
+    for (const std::string & c : cands) {
+        if (::access(c.c_str(), R_OK) != 0) continue;
+        if (ggml_backend_load(c.c_str()) != nullptr) {
+            std::fprintf(stderr, "1bit: loaded the HRX backend module from %s\n", c.c_str());
+            return;
+        }
+        if (present_but_failed.empty()) present_but_failed = c;
+    }
+    // Not fatal either way: a CPU-only box has no module and must keep working. The model line records where the
+    // layers landed, which is the check that catches a silent CPU run.
+    if (!present_but_failed.empty()) {
+        std::fprintf(stderr,
+                     "1bit: %s is there but did not load (wrong pin, ABI mismatch or a truncated copy -- the dlopen "
+                     "error above says which); HRX stays unloaded, so the layers will land on the CPU\n",
+                     present_but_failed.c_str());
+        return;
+    }
+    std::fprintf(stderr, "1bit: no libggml-hrx.so beside %s (HRX stays unloaded; "
+                         "set ONEBIT_HRX_BACKEND to point at one)\n",
+                 dir.empty() ? "the binary" : dir.c_str());
+}
+
+#else
+void onebit_llama_load_out_of_tree_backends() {}
+#endif
+
+// P3 (#4375 review, 18:09): these two live OUTSIDE the ONEBIT_LLAMA_HRX_DL guard on purpose. They touch no llama
+// symbol -- they open an ELF, check it, and ask the module for its devices -- and serve.cpp calls them in every
+// build, so keeping them inside the guard linked only with the option ON (main's default) and broke OFF, which is
+// the configuration the option exists to offer.
 bool onebit_llama_module_sane(const std::string & path, std::string * why) {
     std::FILE * f = std::fopen(path.c_str(), "rb");
     if (f == nullptr) { if (why) *why = "cannot be opened"; return false; }
@@ -109,46 +153,6 @@ std::string onebit_llama_module_device(const std::string & path, const char * ne
     }
     return found;
 }
-
-void onebit_llama_load_out_of_tree_backends() {
-    if (backend_registered("HRX")) return;  // GGML_BACKEND_PATH or an earlier open already did it
-    const std::string dir = exe_dir();
-    const char * dirs[] = {".", "../lib", "lib"};
-    std::vector<std::string> cands;
-    if (const char * explicit_path = std::getenv("ONEBIT_HRX_BACKEND")) cands.emplace_back(explicit_path);
-    for (const char * d : dirs) {
-        if (dir.empty()) continue;
-        cands.push_back(dir + "/" + d + "/libggml-hrx.so");
-    }
-    // "Not there" and "there but unusable" are different problems with different fixes, and reporting the second as
-    // the first sends an operator looking for a file that is already in place (review, 12-13). A wrong pin, an ABI
-    // mismatch or a truncated copy all land here, and the dlopen failure behind them is the only clue there is.
-    std::string present_but_failed;
-    for (const std::string & c : cands) {
-        if (::access(c.c_str(), R_OK) != 0) continue;
-        if (ggml_backend_load(c.c_str()) != nullptr) {
-            std::fprintf(stderr, "1bit: loaded the HRX backend module from %s\n", c.c_str());
-            return;
-        }
-        if (present_but_failed.empty()) present_but_failed = c;
-    }
-    // Not fatal either way: a CPU-only box has no module and must keep working. The model line records where the
-    // layers landed, which is the check that catches a silent CPU run.
-    if (!present_but_failed.empty()) {
-        std::fprintf(stderr,
-                     "1bit: %s is there but did not load (wrong pin, ABI mismatch or a truncated copy -- the dlopen "
-                     "error above says which); HRX stays unloaded, so the layers will land on the CPU\n",
-                     present_but_failed.c_str());
-        return;
-    }
-    std::fprintf(stderr, "1bit: no libggml-hrx.so beside %s (HRX stays unloaded; "
-                         "set ONEBIT_HRX_BACKEND to point at one)\n",
-                 dir.empty() ? "the binary" : dir.c_str());
-}
-
-#else
-void onebit_llama_load_out_of_tree_backends() {}
-#endif
 
 void onebit_llama_backends_ready() {
     llama_backend_init();  // idempotent in llama.cpp; a module can only be open once there is a registry

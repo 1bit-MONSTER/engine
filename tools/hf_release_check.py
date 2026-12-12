@@ -717,7 +717,10 @@ def walk_chain(hf, repo, org, bases=None):
             continue
         lic, fam = norm_licence(d.get("cardData") or {})
         node = {"repo": name, "parent": parent, "licence": lic, "family": fam,
-                "ours": name.split("/")[0] == org, "mirror": bool(re.search(r"-gguf$|-quants?$", name, re.I))}
+                "ours": name.split("/")[0] == org, "mirror": bool(re.search(r"-gguf$|-quants?$", name, re.I)),
+                # whether the node's OWN claim has a file behind it: a `license:` field with no licence file is
+                # a claim, not a licence, and box 1 must not fail our cited text against a claim (ruling 12-12)
+                "licence_files": licence_files([s.get("rfilename", "") for s in (d.get("siblings") or [])])}
         chain.append(node)
         parents = base_names(d)
         if not parents:
@@ -1059,6 +1062,9 @@ def check(hf, repo, org, card_dir=None):
         files = ["(draft) " + n for n in drafted]
     box: dict[str, object] = {"required": (required or {}).get("licence"), "family": (required or {}).get("family"),
            "declared": declared, "files": files}
+    # licence_texts() joins a `(draft) <name>` against the DRAFT DIRECTORY, not the draft's README path: passing
+    # r["card"] here meant the text of every draft's licence was never read (measured 2026-12-12, engine#3723)
+    card_root = os.path.dirname(r["card"]) if r["card"] else None
     want = (required or {}).get("family")
     if not required:
         box.update(verdict="cannot-tell", why="no base licence reached through the chain")
@@ -1068,15 +1074,29 @@ def check(hf, repo, org, card_dir=None):
         # name BOTH families: `declares 'other:lfm1.0'; the base requires 'other:lfm1.0'` was unreadable when a
         # card wrote the combined `license: other:lfm1.0` instead of `other` + `license_name`, because the two
         # strings matched while the families did not (measured 2026-12-11)
-        box.update(verdict="fail", why="declares %r (family %r); the base requires %r (family %r)"
-                                   % (declared, declared_fam, required.get("licence"), want))
+        # Our declaration is byte-cited (the repo's own licence file has a text this gate names, and it is the
+        # family we declare) and the base's conflicting `license:` has NO file behind it. Then the conflict is
+        # between our cited text and a bare claim, and the gate cannot say which text the files actually carry --
+        # cannot-tell, not fail (orchestrator ruling 2026-12-12, engine#3723). Fail stays for a known text that
+        # mismatches a BACKED requirement. Measured case: `qwen2.5-vl-3b-instruct-loom` declares the upstream's real
+        # `qwen-research` LICENSE while `ggml-org/...-GGUF` claims apache-2.0 and ships no file.
+        cited = sorted({fam for fam in ((fingerprint(t) for _, t in licence_texts(hf, r["repo"], files, card_root)))
+                        if fam})
+        if cited == [declared_fam] and required.get("licence_files") == []:
+            box.update(verdict="cannot-tell",
+                       why="declares %r and this repo's licence text names %s, while the base requires %r "
+                           "(family %r) with no licence file behind that claim, so the gate cannot say which text "
+                           "is right" % (declared, declared_fam, required.get("licence"), want))
+        else:
+            box.update(verdict="fail", why="declares %r (family %r); the base requires %r (family %r)"
+                                       % (declared, declared_fam, required.get("licence"), want))
     elif not files:
         box.update(verdict="fail", why="%s requires a licence file (%s); none is present" %
                                      (required.get("licence"), ", ".join(required_files(want)) or "LICENSE"))
     else:
         # the file's TEXT, not just its name: a repo declaring `mit` over an Apache text is the failure this
         # box exists for. A positive mismatch fails; text the gate cannot name is cannot-tell, never a pass.
-        texts = licence_texts(hf, r["repo"], files, r["card"])
+        texts = licence_texts(hf, r["repo"], files, card_root)
         named = [(n, fam) for n, fam in ((n, fingerprint(t)) for n, t in texts) if fam]
         named_fams = {fam for _, fam in named}
         if named:
@@ -2044,6 +2064,31 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(fingerprint("proprietary terms we have no marks for\n" + PAD) is None, "an unregistered text fingerprints as None")
     hf.models["LFM/LFM2-1.2B"] = {"id": "LFM/LFM2-1.2B", "cardData": card("other", "lfm1.0"),
                                   "siblings": [{"rfilename": "README.md"}]}
+    # a base whose `license:` field has no file behind it cannot beat our cited text (ruling 2026-12-12): the
+    # conflict is between a claim and a text, so the gate says cannot-tell instead of failing the correct card
+    qwen_research_txt = "Qwen RESEARCH LICENSE AGREEMENT\n" + PAD
+    ok(fingerprint(qwen_research_txt) == "qwen-research", "a Qwen research text fingerprints as qwen-research")
+    hf.models["ggml-org/Qwen3.8-27B-GGUF"] = {"id": "ggml-org/Qwen3.8-27B-GGUF", "cardData": card("apache-2.0"),
+                                             "siblings": [{"rfilename": "README.md"}]}
+    hf.models["1bit-MONSTER/Qwen3.8-27B-UNBACKED"] = model(
+        "other", ["ggml-org/Qwen3.8-27B-GGUF"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+        name="qwen-research", files={"LICENSE": qwen_research_txt})
+    unbacked = check(hf, "1bit-MONSTER/Qwen3.8-27B-UNBACKED", "1bit-MONSTER")
+    ok(unbacked["boxes"]["licence"]["verdict"] == "cannot-tell",
+       "a cited text against an unbacked base claim is cannot-tell: " + str(unbacked["boxes"]["licence"]))
+    ok("no licence file behind that claim" in (unbacked["boxes"]["licence"].get("why") or ""),
+       "the reason says the base claim has no file: " + str(unbacked["boxes"]["licence"].get("why")))
+    # ...but a BACKED base claim still fails our different known text, or the branch above would be a free pass
+    hf.models["Qwen/Qwen3.8-27B-BACKED"] = {"id": "Qwen/Qwen3.8-27B-BACKED", "cardData": card("apache-2.0"),
+                                            "siblings": [{"rfilename": "README.md"}, {"rfilename": "LICENSE"}],
+                                            "__files": {"LICENSE": apache_txt}}
+    hf.models["1bit-MONSTER/Qwen3.8-27B-BACKEDCARD"] = model(
+        "other", ["Qwen/Qwen3.8-27B-BACKED"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+        name="qwen-research", files={"LICENSE": qwen_research_txt})
+    backed = check(hf, "1bit-MONSTER/Qwen3.8-27B-BACKEDCARD", "1bit-MONSTER")
+    ok(backed["boxes"]["licence"]["verdict"] == "fail",
+       "a backed base claim still fails a different cited text: " + str(backed["boxes"]["licence"]))
+
     hf.models["1bit-MONSTER/Qwen3.8-27B-MIXLIC"] = model(
         "apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
         files={"LICENSE": mit_txt})
@@ -2217,8 +2262,10 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
         os.makedirs(dcd)
         with open(os.path.join(dcd, "README.md"), "w", encoding="utf-8") as f:
             f.write(GGUF_README + "\ngate:\n  loom: no-loom-yet: qwen4exp -- no Loom path for this block type -- #3491\n")
+        # the draft's licence TEXT is read now (it was not until 2026-12-12), so the fixture has to be a real
+        # licence text: a one-line "Apache License 2.0" is not one this gate names, and correctly reads cannot-tell
         with open(os.path.join(dcd, "LICENSE"), "w", encoding="utf-8") as f:
-            f.write("Apache License 2.0\n")
+            f.write(apache_txt)
         live_nolic = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER")
         drafted = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLIC", "1bit-MONSTER", card_dir=td)
         ok(live_nolic["boxes"]["licence"]["verdict"] == "fail" and drafted["boxes"]["licence"]["verdict"] == "pass",

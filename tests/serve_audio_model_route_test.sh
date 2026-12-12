@@ -28,32 +28,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The binary under test, in the order it is chosen: $1 (ctest passes $<TARGET_FILE:onebit>), ONEBIT_BIN, then -- hand
 # runs only -- a tree build. PATH is deliberately not in this list: `command -v 1bit` reached an installed release and
 # had its behaviour reported as this tree's regressions (BACKLOG, pi-recut 12-11; the reviewer hit it on #4257).
-bin=""
-bin_source=""
-if [ -n "${1:-}" ]; then
-    bin=$1
-    bin_source="from \$1 (ctest)"
-elif [ -n "${ONEBIT_BIN:-}" ]; then
-    bin=$ONEBIT_BIN
-    bin_source="from ONEBIT_BIN"
-fi
-if [ -n "$bin" ] && [ ! -x "$bin" ]; then
-    echo "FAIL    binary under test is not executable: $bin ($bin_source)" >&2
-    exit 1
-fi
-if [ -z "$bin" ]; then
-    for c in "$here/../build/1bit" "$here/../build/bin/1bit"; do
-        [ -x "$c" ] && { bin=$c; bin_source="from this tree's build"; break; }
-    done
-fi
-if [ -z "$bin" ]; then
-    echo "no 1bit to measure: pass it as \$1, set ONEBIT_BIN=/path/to/1bit, or build $here/../build/1bit" >&2
-    exit 2
-fi
-# Provenance, not path (review on #4266): a ctest row hands this script this tree's own binary from an out-of-source
-# build dir, and a path test cannot tell that from an installed release -- so the old "is OUTSIDE this checkout"
-# warning fired on exactly the case this change exists for. How `bin` was chosen is knowable and is what matters.
-echo "binary: $bin ($bin_source)"
+. "$here/lib/onebit_bin.sh"   # BACKLOG 12-11: one copy of "which 1bit does this measure?"
+onebit_resolve "${1:-}" "$here"
 fails=0
 check() { # what got want
     if [ "$2" = "$3" ]; then printf 'ok      %s\n' "$1"; else printf 'FAIL    %s: got %s, want %s\n' "$1" "$2" "$3"; fails=$((fails+1)); fi

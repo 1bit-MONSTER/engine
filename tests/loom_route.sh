@@ -183,6 +183,21 @@ check "a llama.cpp-route option (--mtp) keeps the model there, and says so" \
     '[[ "$out" == *"but --mtp is a llama.cpp-route option: serving on the llama.cpp route"* ]]'
 out=$("$bin" serve -m "$scratch/plain.gguf" --loom-routes "$scratch/by-name.json" "${loom[@]}" --print-backend 2>&1)
 check "--print-backend on the Loom route says serve must stay in the path" '[[ "$out" == *"loom is not a llama-server"* ]]'
+# BACKLOG (pi-glmacc 12-13): a matched route with no loom-serve installed launched the bare name, the child exited 127
+# and serve never came up. It now keeps the llama.cpp route and names what it looked for.
+nols=(--llama-server "$here/fake_backend.py" --loom-cards "$scratch/cards")
+mkdir -p "$scratch/nolsbin" "$scratch/lsbin" && cp "$here/fake_loom_serve.py" "$scratch/lsbin/loom-serve"
+out=$(env -u ONEBIT_LOOM_SERVE PATH="$scratch/nolsbin:/usr/bin:/bin" "$bin" serve -m "$scratch/plain.gguf" \
+    --loom-routes "$scratch/by-name.json" "${nols[@]}" --print-backend 2>&1)
+check "no loom-serve beside the binary or on PATH: the match falls back, and says why" \
+    '[[ "$out" == *"loom route plain-by-name matches "*"but loom-serve is not installed"*"serving on the llama.cpp route"* ]] && [[ "$out" != *"loom is not a llama-server"* ]]'
+out=$(env -u ONEBIT_LOOM_SERVE PATH="$scratch/lsbin:/usr/bin:/bin" "$bin" serve -m "$scratch/plain.gguf" \
+    --loom-routes "$scratch/by-name.json" "${nols[@]}" --print-backend 2>&1)
+check "a loom-serve on PATH still takes the Loom route" '[[ "$out" == *"loom is not a llama-server"* ]]'
+out=$("$bin" serve -m "$scratch/plain.gguf" --loom-routes "$scratch/by-name.json" "${nols[@]}" \
+    --loom-serve "$scratch/absent-loom-serve" --print-backend 2>&1)
+check "a --loom-serve that does not exist falls back, and names the path" \
+    '[[ "$out" == *"$scratch/absent-loom-serve"*"serving on the llama.cpp route"* ]] && [[ "$out" != *"loom is not a llama-server"* ]]'
 echo '{"routes": [{"id": "x", "card": "q", "match": {"model": ["plain"]}}]}' >"$scratch/bad.json"
 out=$("$bin" serve -m "$scratch/plain.gguf" --port 0 --loom-routes "$scratch/bad.json" "${loom[@]}" 2>&1); rc=$?
 check "a malformed table stops serve with the reason (rc $rc)" '[ "$rc" != 0 ] && [[ "$out" == *"\"gate\" is required"* ]]'

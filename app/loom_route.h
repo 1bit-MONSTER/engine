@@ -1201,6 +1201,33 @@ inline std::string default_loom_serve_path(const std::string& flag, const char* 
     return "loom-serve";
 }
 
+// Whether `exe` (default_loom_serve_path's answer) can be started: a name with a '/' is used as given, a bare name is
+// looked up on `path_env` the way execvp does (an empty entry is the current directory). A matched route whose
+// loom-serve is not there used to be launched anyway: the child exited 127 and serve never came up, so serve asks
+// this first and keeps the llama.cpp route. `why` names what was looked for.
+inline bool loom_serve_runnable(const std::string& exe, const char* path_env, std::string& why) {
+    auto runnable = [](const std::string& p) {
+        struct stat st {};
+        return ::stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && ::access(p.c_str(), X_OK) == 0;
+    };
+    if (exe.find('/') != std::string::npos) {
+        if (runnable(exe)) return true;
+        why = exe + " is not an executable file";
+        return false;
+    }
+    const std::string path = path_env ? path_env : "";
+    for (size_t b = 0; path_env;) {
+        const size_t e = path.find(':', b);
+        const std::string dir = path.substr(b, e == std::string::npos ? std::string::npos : e - b);
+        if (runnable((dir.empty() ? std::string(".") : dir) + "/" + exe)) return true;
+        if (e == std::string::npos) break;
+        b = e + 1;
+    }
+    why = exe + " is not installed (not beside this binary as loom/" + exe + ", not on PATH; --loom-serve or "
+          "ONEBIT_LOOM_SERVE names one)";
+    return false;
+}
+
 // engine#3875: loom-serve does not see a client that hung up until the prefill chunk or graph it is running
 // finishes, so an abandoned full-context prompt keeps the GPU slot for minutes (9 community cards, 6 of them default
 // routes, did not cancel within 60 s). Serve closes its own upstream connection, then gives loom-serve this many

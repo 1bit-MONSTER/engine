@@ -71,6 +71,58 @@ check "each open-PR row is announced with the tree-only reason" '[ "$announced" 
 check "every announced row is counted in the summary (printed == counted)" '[ -n "$noted" ] && [ "$announced" -eq "$noted" ]'
 check "the open-PR rows are not claimed as ordinary skips" \
       '! grep -qE "^skip +(tools/ci/(duplicate_fixes_check|pr_branch_stale_check)\.py) +(nothing compared|SKIPPED)" <<<"$out"'
+# BACKLOG 12-12 (pi-npupacks): a lane that ran `git fetch --depth=1` in a working tree lost four rows to `cannot tell`, and the summary
+# never said why or what to do -- `--fetch-base` went unused and the count only came back after a manual `git fetch --unshallow`. The
+# shallow clone is simulated by a `git` shim answering only `rev-parse --is-shallow-repository` and delegating everything else, so this
+# costs one extra --tree-only run and no fixture repository; the control is the run already in `$out`, which is a full clone.
+stub=$(mktemp -d)
+mkdir -p "$stub/bin"
+printf '#!/usr/bin/env bash\nif [ "$1" = rev-parse ] && [ "$2" = --is-shallow-repository ]; then echo true; exit 0; fi\nexec %s "$@"\n' \
+       "$(command -v git)" > "$stub/bin/git"
+chmod +x "$stub/bin/git"
+out_sh=$(PATH="$stub/bin:$PATH" timeout 900 scripts/pre-pr-checks.sh --base "$bogus" --base-optional --tree-only 2>&1)
+# The row whose own sentence says it is shallow only runs without --tree-only (it is one of the three open-PR rows the mode drops), so
+# this second shallow run is the only way to pin that the line names it. It reads the open-PR queue, so it is skipped where `gh` cannot
+# authenticate rather than turned into a red; CI always has the token.
+out_sh_full=""
+if command -v gh > /dev/null && gh auth status > /dev/null 2>&1; then
+    out_sh_full=$(PATH="$stub/bin:$PATH" timeout 900 scripts/pre-pr-checks.sh --base origin/main --base-optional 2>&1)
+else
+    echo "skip   (no `gh` auth here: the shallow run that names the open-PR row cannot reach the queue)"
+fi
+rm -rf "$stub"
+check "a shallow clone's summary says the rows could not be told BECAUSE the clone is shallow" \
+      'grep -q "clone is SHALLOW" <<<"$out_sh"'
+check "and it names the flag that fetches the history" 'grep -q -- "--fetch-base" <<<"$out_sh"'
+# The #4361 review: the first cut named EVERY cannot-tell row, so it blamed `loom_pin` (no hrx-system clone), `loom_coverage` (no card
+# tree) and `cmake_configure` (submodule not checked out) -- three rows `--fetch-base` cannot answer, and the same three a FULL clone
+# reports. The line must name only rows whose own sentence is about shallowness or an absent base.
+check "the shallow line does NOT blame the rows history cannot fix (loom_pin / loom_coverage / cmake_configure)" \
+      '! grep "clone is SHALLOW" <<<"$out_sh" | grep -qE "loom_pin|loom_coverage|cmake_configure"'
+check "and it names the rows the absent base stopped, which --fetch-base answers" \
+      'grep "clone is SHALLOW" <<<"$out_sh" | grep -q "branch_stale_check"'
+if [ -n "$out_sh_full" ]; then
+    check "the row whose own sentence says SHALLOW is the one named when it runs (pr_branch_stale_check)" \
+          'grep "clone is SHALLOW" <<<"$out_sh_full" | grep -q "pr_branch_stale_check"'
+    check "and that line still does not blame the three machine rows" \
+          '! grep "clone is SHALLOW" <<<"$out_sh_full" | grep -qE "loom_pin|loom_coverage|cmake_configure"'
+fi
+# The control is THIS clone, and it is not always full: `actions/checkout` defaults to depth 1, so the build job's own run is shallow --
+# measured the hard way, this arm FAILED in CI (2026-12-12, `pre_pr_checks_modes`, 59 s) while passing on a full local clone. That is the
+# property under test and not a defect in it, so assert the property in whichever direction this clone makes available: the line appears
+# exactly when the clone really is shallow. The shim arms above prove the mechanism either way.
+if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    check "a really-shallow clone prints the line with no shim at all (CI's depth-1 checkout)" \
+          'grep -q "clone is SHALLOW" <<<"$out"'
+    # and the #4361 review's point, asserted where it actually bites: CI's own shallow run must not blame the three rows
+    # that are cannot-tell for reasons history cannot fix.
+    check "and CI's own shallow line does not blame loom_pin / loom_coverage / cmake_configure" \
+          '! grep "clone is SHALLOW" <<<"$out" | grep -qE "loom_pin|loom_coverage|cmake_configure"'
+else
+    check "the same run on a full clone prints no such line" '! grep -q "clone is SHALLOW" <<<"$out"'
+fi
+check "the shallow line does not turn a cannot-tell into a pass or a skip" \
+      '[ "$(printf "%s\n" "$out_sh" | sed -n "s/.*, \([0-9][0-9]*\) could not be told.*/\1/p")" -ge "$n_base" ] && [ "$(printf "%s\n" "$out_sh" | sed -n "s/.*, \([0-9][0-9]*\) could not be told.*/\1/p")" -le "$((n_base + 3))" ]'
 # engine#3142 review (cl-review's mutant): the arms above are all about the OPEN-PR rows, so a `continue` that swallows
 # the open-PR row AND the next one leaves every one of them green -- it was measured: 7 green where the tree gives 8,
 # announced == noted still true, rc 0. So pin the other direction too: every row `--list --tree-only` names must appear

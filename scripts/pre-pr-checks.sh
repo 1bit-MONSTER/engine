@@ -225,7 +225,7 @@ cd "$top" || { echo "pre-pr-checks: cannot enter $top" >&2; exit 2; }
 if [ "$list_only" = 0 ] && [ -n "$fetch_base" ] && \
    { ! git rev-parse --verify -q "$base^{commit}" >/dev/null || ! git merge-base "$base" HEAD >/dev/null 2>&1; }; then
     if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
-        printf 'pre-pr-checks: --fetch-base: %s is in this shallow clone but its history is not, fetching so the four loss rows can measure\n' "$base" >&2
+        printf 'pre-pr-checks: --fetch-base: cannot measure the distance to %s in this shallow clone, fetching so the four loss rows can measure\n' "$base" >&2
         if git fetch --unshallow --no-tags origin >/dev/null 2>&1; then
             printf 'pre-pr-checks: --fetch-base: fetched (measured on engine: +33 MB, 3.89 s)\n' >&2
         else

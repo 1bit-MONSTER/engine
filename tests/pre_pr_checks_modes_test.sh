@@ -187,7 +187,10 @@ check "...and no row ran, and no summary was printed" \
 # behavioural version needs a clone of this repository with a `main` branch on its remote, which a unit test cannot have
 # without the network. (A local `--depth 1` clone of a worktree does NOT substitute: measured, its remote has no `main`
 # branch, so `--unshallow` can never produce `origin/main` and the arm would pass for the wrong reason.)
-fetch_line=$(grep -n 'fetch-base: %s does not resolve in this shallow clone' scripts/pre-pr-checks.sh | head -1 | cut -d: -f1)
+# The anchor is the ANNOUNCEMENT, not a sentence of it: the message covers two arms (the base ref is missing,
+# and the base ref resolves while its history does not -- BACKLOG 12-12), so pinning the whole sentence made a
+# wording change look like a reordering. This is still the source-order check the arm is about.
+fetch_line=$(grep -nE 'fetch-base: .*shallow clone' scripts/pre-pr-checks.sh | head -1 | cut -d: -f1)
 touches_line=$(grep -n '^if ! touches=' scripts/pre-pr-checks.sh | head -1 | cut -d: -f1)
 check "--fetch-base is placed before the strict-warnings decision (order is the fix)" \
       '[ -n "$fetch_line" ] && [ -n "$touches_line" ] && [ "$fetch_line" -lt "$touches_line" ]'

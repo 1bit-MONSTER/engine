@@ -2071,3 +2071,48 @@ equivalent to wait for.
 
 **Demand.** One uploader, one repo, hours old at review time: the row is `watch: report` with nothing
 scheduled, and the dequant path is a demand-gated item, deliberately not one of engine#3866's 18.
+
+## 2026-12-12: `DSpineDraftModel` — a Qwen3 block drafter with a selected-prefix code bridge, not a DFlash2 tail (engine#4323)
+
+`urakozz/Qwen3.8-27B-DSpine-b16-W4A16-g64-AutoRound` (repo created 2026-12-12, 0 downloads, apache-2.0,
+AutoRound W4A16 g64, base `tencent/Qwen3.8-27B-DSpine-b16`). Its `config.json` says `architectures:
+["DSpineDraftModel"]` with `model_type: qwen3`, five layers, `block_size: 16`, `hidden_size` 5120, 32 heads
+over 8 KV, `head_dim` 128, `intermediate_size` 17408, `draft_vocab_size` 248320 (the target's vocabulary) and
+`num_target_layers: 64` — and then a bridge the drafter family we serve does not have:
+
+```
+dflash_config.selected_prefix_code_bridge      {code_size 1024, rank 512, kappa 10}
+dflash_config.selected_prefix_decode_mode      serial
+dflash_config.selected_prefix_feature_layers   [1, 2, 3, 4, 5]
+dflash_config.selected_prefix_feature_teacher_layers [1, 2, 3]
+dflash_config.selected_prefix_last_write_refine {kind exact_sender, head_topk 16}
+dflash_config.target_layer_ids                 [1, 16, 31, 46, 61]
+code_bridge_second_pass                        {mode serial_table, first_exact 4, head_topk 16}
+```
+
+The 137-tensor `model.safetensors` is five plain Qwen3 blocks in AutoRound W4A16 (`qweight` / `qzeros` /
+`scales`, with `q_norm` and `k_norm` per layer), an `fc`, `hidden_norm`, `norm`, **no token embedding and no
+output head** — and six bridge tensors no writer names:
+
+```
+selected_prefix_bridge.early_read_weights      selected_prefix_bridge.gate.{weight,bias}
+selected_prefix_bridge.feature_write_weights   selected_prefix_bridge.predecessor_gate.weight
+selected_prefix_bridge.prev.weight             selected_prefix_bridge.read_weight
+```
+
+`serial_tables.safetensors` is the second-pass table, a second file in the repo.
+
+**Why it is not an alias.** The pinned converter registers exactly two drafters — `@ModelBase.register(
+"DFlashDraftModel", "DFlash2DraftModel")` at `conversion/qwen.py:819` — and `selected_prefix` appears nowhere
+in `conversion/` or `src/` at the pin. It is also not the DFlash2 skeleton: that class has
+`candidate_selector.*` and `attention_conv.*` and its config carries `conv_kernel_size` and `selector_rank`,
+none of which this checkpoint or its `dflash_config` has. The quantization is not the obstacle:
+`conversion/base.py:374` already dequantizes `qweight`/`qzeros`/`scales` from `quantization_config`.
+
+**What real support requires:** GGUF keys and writers for the six bridge tensors and the second-pass table, a
+loader group that reads them, a graph tap of the target's post-norm hidden at the named `target_layer_ids`,
+and an acceptance-rate gate rather than same-top-1.
+
+**Demand.** One uploader, one repo, created the day it was reviewed, no GGUF repack: the row is
+`watch: report` with nothing scheduled, and the converter work is a demand-gated item, deliberately not one of
+engine#3866's 18.

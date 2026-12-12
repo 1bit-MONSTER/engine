@@ -56,6 +56,12 @@ def main():
     # F32 / F16 / BF16: 512 values, encoded and read back (the rounding is the assertion)
     base = (rng.standard_normal(512) * 0.37).astype(np.float32)
     base[0], base[1], base[2] = 0.0, -1.0, 3.4028235e38  # zeros, negatives and a saturated value
+    # engine#3848 review: the f16 arm covered normals, 0, -1 and an inf (FLT_MAX casts to +inf) and NOT a
+    # subnormal -- the textbook bug in a hand-rolled fp16 decoder, and the one a future "simplification" of
+    # `f16_at` would reintroduce with every other value still passing. The smallest subnormal (2^-24) and the
+    # largest one pin both ends; both are exactly representable in f32, so the f32/F16/BF16 arms all get them.
+    base[3] = float(np.float16(5.96e-08))    # 2^-24, the smallest f16 subnormal
+    base[4] = float(np.float16(6.09e-05))    # the largest f16 subnormal
     for name, ty, np_ty in (("f32", gguf.GGMLQuantizationType.F32, np.float32),
                             ("f16", gguf.GGMLQuantizationType.F16, np.float16),
                             ("bf16", gguf.GGMLQuantizationType.BF16, None)):
@@ -81,8 +87,20 @@ def main():
         blocks = np.frombuffer(blocks.tobytes(), np.uint8)
         per_block = {"q4_0": 18, "q4_1": 20, "q8_0": 34}[name]
         blocks = blocks.reshape(-1, per_block)
+
+        # engine#3848 review: a block whose scale is ZERO never came out of `quantize()` on a normal draw, and
+        # it is the case that separates `y = d * code` from anything that divides by the scale or normalises by
+        # it. Built by hand (the Q4_K/Q6_K arms already do this): d = 0, codes left non-zero on purpose, and for
+        # q4_1 a non-zero `m` so the block must decode to exactly m rather than to 0 or to a division by zero.
+        zero = np.zeros(per_block, np.uint8)
+        zero[0:2] = np.frombuffer(np.float16(0.0).tobytes(), np.uint8)          # d = 0
+        body = np.frombuffer(rng.integers(0, 256, per_block - 2, dtype=np.uint8).tobytes(), np.uint8)
+        zero[2:] = body
+        if name == "q4_1":
+            zero[2:4] = np.frombuffer(np.float16(0.5).tobytes(), np.uint8)      # m = 0.5, d stays 0
+        blocks = np.vstack([blocks, zero[None, :]])
         values = dequantize(blocks, ty).reshape(-1)
-        write(name, int(ty), small.size, blocks, values)
+        write(name, int(ty), blocks.size // per_block * 32, blocks, values)
 
     # Q4_K / Q6_K: fields filled directly (see the docstring), 2 blocks of 256 values
     n_k = 512

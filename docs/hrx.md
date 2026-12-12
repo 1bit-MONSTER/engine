@@ -1951,6 +1951,23 @@ evictions: Qwen3-Coder-30B (2113-token prompt, partial alignment 256) went from 
 
 ## Not yet
 
+- **Vulkan as a run-time-loadable module (the one-binary route's first step).** `cmake/hrx.cmake` passes
+  `-DGGML_VULKAN=OFF` for the separate HRX server, and nothing beside `1bit` was a Vulkan module, so the route
+  named in the one-binary plan had no artifact to load. The pinned fork's `ggml-vulkan` does build that way:
+  `-DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF` produces `libggml-vulkan.so`, and through
+  `GGML_BACKEND_PATH` the loader reports
+
+  ```
+  load_backend: loaded Vulkan backend from <dir>/libggml-vulkan.so
+  ggml_vulkan: 0 = Radeon 8060S Graphics (RADV STRIX_HALO) (radv) | uma: 1 | fp16: 1 | bf16: 0 | fp4: 0 |
+                 warp size: 64 | shared memory: 65536 | int dot: 1 | matrix cores: KHR_coopmat
+  ```
+
+  `tests/ggml_vulkan_dl_smoke.sh` is that as a row (`ONEBIT_VULKAN_SMOKE=ON`; ~2.5 min cold, 1.4 s on a warm
+  tree, SKIP 77 with the reason when the box has no device, no `glslc` or no headers). It routes nothing: turning
+  Vulkan into the engine's own build option is the in-process (`ONEBIT_LLAMA_HRX_DL`) work, and this row only
+  proves the module builds, loads and names a device — the prerequisite both routes share.
+
 - **IQ4_NL / IQ4_XS on HRX ([llama.cpp #41](https://github.com/1bit-MONSTER/llama.cpp/pull/41), done).**
   AMD's IQ4 nibble packers remapped every table index (XOR 12) for a lowering that does not apply on
   gfx1151, in `motifs/dequant.loom` and again in the Q5_K/IQ4_XS prefill kernel, so IQ4 was declined

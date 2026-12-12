@@ -590,6 +590,13 @@ add_test(NAME kernel_pin COMMAND bash ${CMAKE_SOURCE_DIR}/tests/kernel_pin_test.
 # engine#3088: the 1bit kernel's device-table rows (third_party/patches/linux; the YMTC PC41Q's dmapool_align_512) and
 # os/v3/puppy/kernel-quirks-check.sh, which mk-huge-kernel.sh runs on a kernel stage. Offline, fixture stages.
 add_test(NAME kernel_quirks COMMAND bash ${CMAKE_SOURCE_DIR}/tests/kernel_quirks_test.sh ${CMAKE_SOURCE_DIR})
+if(ONEBIT_VULKAN_SMOKE)
+  # The module is a build product of this configure, so it lives under the build dir and is reused on the next run
+  # (a second run is 2 s, not a second build). SKIP_RETURN_CODE 77: the box, not the tree, decides.
+  add_test(NAME ggml_vulkan_dl_smoke COMMAND bash ${CMAKE_SOURCE_DIR}/tests/ggml_vulkan_dl_smoke.sh
+           --build-dir ${CMAKE_BINARY_DIR}/vulkan-dl-smoke)
+  set_tests_properties(ggml_vulkan_dl_smoke PROPERTIES SKIP_RETURN_CODE 77 LABELS "gpu;one-binary")
+endif()
 # os/v3/puppy/sfs-writable-check.sh, which mk-huge-kernel.sh runs on the zdrv: a group/other-writable path (the rc4 zdrv's
 # 0775 modules updates/ dir) is refused. Offline, fixture SFSs; skips (77) without squashfs-tools.
 add_test(NAME sfs_writable_check COMMAND bash ${CMAKE_SOURCE_DIR}/tests/sfs_writable_check_test.sh ${CMAKE_SOURCE_DIR})
@@ -2001,6 +2008,15 @@ set(ONEBIT_GPU_PRIVATE "" CACHE PATH "A gpu-kernels checkout whose addons/hip-hr
 # `hrx-ops-test`) to BUILD_COMMAND -- the cost is build time and disk on HRX builds, named rather than
 # hidden, and -DONEBIT_HRX_BUILD_TESTS=OFF skips them. hrx-build.yml already passed it ON.
 option(ONEBIT_HRX_BUILD_TESTS "Configure the HRX llama.cpp with LLAMA_BUILD_TESTS, so its test-hrx-* rows exist" ON)
+# ONE-BINARY-WHOLE-BOX P3 (BACKLOG, st-bpw 12-12): the Vulkan route's first step is "a DL module that builds and
+# loads, with a smoke row". tests/ggml_vulkan_dl_smoke.sh IS that row -- it builds the pinned fork's ggml-vulkan with
+# GGML_BACKEND_DL, loads it through GGML_BACKEND_PATH the way `1bit` will, and requires the loader to name the module and
+# the driver to name a device. Measured on strixhalo (Radeon 8060S, RADV): builds in ~2.5 min cold, 2 s on a warm tree.
+#
+# OFF by default because it is a build of its own: the default suite is 290 rows and CI should not pay minutes per run
+# for a route that does not carry traffic yet. Turn it ON on a box with a Vulkan device, where the row either passes or
+# SKIPs (77) with the reason -- no device, no glslc, no headers, or no llama.cpp tree.
+option(ONEBIT_VULKAN_SMOKE "Add the ggml-vulkan DL-module smoke row (builds the fork's Vulkan module; needs a device)" OFF)
 if(ONEBIT_GPU_PRIVATE AND NOT ONEBIT_HRX)
     message(FATAL_ERROR "ONEBIT_GPU_PRIVATE needs ONEBIT_HRX=ON")
 endif()

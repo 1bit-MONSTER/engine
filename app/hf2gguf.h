@@ -52,6 +52,7 @@ struct Result {
     uint64_t data_bytes = 0;  // bytes of tensor data (before alignment)
     size_t ignored = 0;       // checkpoint tensors skipped by name (rotary_emb.inv_freq etc.)
     size_t dropped_mtp = 0;   // engine#3857 slice 11: the NextN/MTP block dropped deliberately (GLM-4.6)
+    size_t dropped_vision = 0;  // BACKLOG 12-12: a ConditionalGeneration wrapper's vision tower, dropped by prefix
     bool pre_unrecognised = false;  // engine#3857 slice 12: no pre-tokenizer recipe matched, so no `pre` key
 };
 

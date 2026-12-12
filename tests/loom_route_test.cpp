@@ -1291,5 +1291,53 @@ int main() {
     }
 
     std::printf("%s\n", failures ? "FAIL" : "PASS");
+    // the one binary's route order (app/loom_route.h, P1 "Loom first"): the order, what an order that cannot be
+    // read refuses, and the skip reasons that make a fallback auditable.
+    {
+        std::vector<onebit::loom::RouteKind> order;
+        std::string err;
+        check("route order: the default order is the owner's, Loom first",
+              onebit::loom::parse_route_order("", order, err) && order.size() == 4 &&
+              order[0] == onebit::loom::RouteKind::Loom && order[1] == onebit::loom::RouteKind::Hip &&
+              order[2] == onebit::loom::RouteKind::Vulkan && order[3] == onebit::loom::RouteKind::Cpu);
+        check("route order: 'auto' is the default order, so a wrapper can pass it unconditionally",
+              onebit::loom::parse_route_order("auto", order, err) && order.size() == 4);
+        check("route order: whitespace around commas is read as the order, not as a route name",
+              onebit::loom::parse_route_order(" loom , cpu ", order, err) && order.size() == 2 &&
+              order[0] == onebit::loom::RouteKind::Loom && order[1] == onebit::loom::RouteKind::Cpu);
+        check("route order: an unknown route is refused by name",
+              !onebit::loom::parse_route_order("loom,cuda,cpu", order, err) && err.find("cuda") != std::string::npos);
+        check("route order: a repeated route is refused",
+              !onebit::loom::parse_route_order("loom,cpu,cpu", order, err) && err.find("twice") != std::string::npos);
+        check("route order: an order that can exhaust itself (no cpu) is refused",
+              !onebit::loom::parse_route_order("loom,hip", order, err) && err.find("cannot fail") != std::string::npos);
+        check("route order: an empty element is refused, not skipped",
+              !onebit::loom::parse_route_order("loom,,cpu", order, err) && err.find("empty") != std::string::npos);
+
+        onebit::loom::RouteFacts f;
+        f.loom = true; f.hip = true; f.cpu = true; f.vulkan = false;
+        auto d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: Loom wins when a route matches, and names nothing it skipped",
+              d.kind == onebit::loom::RouteKind::Loom && d.why == "loom");
+        f.loom = false;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: no Loom route falls to HIP, saying Loom was skipped and why",
+              d.kind == onebit::loom::RouteKind::Hip && d.why.find("loom: no usable Loom route") != std::string::npos);
+        f.hip = false;
+        f.vulkan = true;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: Vulkan ranks below HIP and above the CPU",
+              d.kind == onebit::loom::RouteKind::Vulkan && d.why.find("hip:") != std::string::npos);
+        f.vulkan = false;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: a CPU-only build ends on the CPU with all three skips on the line",
+              d.kind == onebit::loom::RouteKind::Cpu && d.why.find("loom:") != std::string::npos &&
+              d.why.find("hip:") != std::string::npos && d.why.find("vulkan:") != std::string::npos);
+        check("route order: --route-order cpu,loom measures the CPU even where a Loom route exists",
+              onebit::loom::parse_route_order("cpu,loom", order, err) &&
+              onebit::loom::pick_route(order, onebit::loom::RouteFacts{true, true, true, true}).kind ==
+                  onebit::loom::RouteKind::Cpu);
+    }
+
     return failures ? 1 : 0;
 }

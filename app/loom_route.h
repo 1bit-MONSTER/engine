@@ -1285,4 +1285,127 @@ inline LoomHoldVerdict loom_hold(const nlohmann::json& page, double x_age, const
     return v;
 }
 
+
+// ---------------------------------------------------------------------------------------------------
+// The one binary's route order (owner 12-12, briefs/ONE-BINARY-WHOLE-BOX.md; P1 "Loom first").
+//
+// One binary serves every model on the box: it picks the first route in the priority order that this box can
+// actually run. The order is the owner's -- Loom, then HIP kernels through HRX, then Vulkan/llama.cpp, then
+// the CPU -- and `--route-order` restates it so a lane can measure one route against another without a
+// second binary. Availability is a fact of the box (a card installed, a build with the HRX server, a
+// ggml-vulkan module), never an assumption of the order: a route the box cannot run is skipped with the
+// reason on the same line that names the winner, which is what makes a fallback auditable.
+//
+// Pure by construction (order spec + facts in, decision out) so tests/loom_route_test.cpp pins the order and
+// the skip reasons without a GPU.
+
+enum class RouteKind { Loom, Hip, Vulkan, Cpu };
+
+inline const char* route_kind_name(RouteKind k) {
+    switch (k) {
+        case RouteKind::Loom:   return "loom";
+        case RouteKind::Hip:    return "hip";
+        case RouteKind::Vulkan: return "vulkan";
+        case RouteKind::Cpu:    return "cpu";
+    }
+    return "?";
+}
+
+// What every build tries when --route-order is not given. Vulkan is in the order although no build can run it
+// yet (hrx.cmake forces GGML_VULKAN=OFF, P3): leaving it out would let a future module arrive unranked, and
+// pick_route skips it with a reason today instead of silently pretending the order was shorter.
+inline const std::vector<RouteKind>& default_route_order() {
+    static const std::vector<RouteKind> order = {RouteKind::Loom, RouteKind::Hip, RouteKind::Vulkan, RouteKind::Cpu};
+    return order;
+}
+
+inline bool route_kind_from_name(const std::string& name, RouteKind& out) {
+    for (RouteKind k : default_route_order()) {
+        if (name == route_kind_name(k)) { out = k; return true; }
+    }
+    return false;
+}
+
+// `--route-order loom,hip,vulkan,cpu` (whitespace around commas allowed; empty or "auto" = the default order).
+// A repeated route, an unknown name, or a list without `cpu` is an error: CPU is the route that cannot fail,
+// so an order that can exhaust itself is not an order, and a duplicate is a spec that cannot be read as intent.
+inline bool parse_route_order(const std::string& spec, std::vector<RouteKind>& out, std::string& err) {
+    out.clear();
+    err.clear();
+    std::string trimmed;
+    for (char c : spec) if (!std::isspace(static_cast<unsigned char>(c))) trimmed += c;
+    if (trimmed.empty() || trimmed == "auto") { out = default_route_order(); return true; }
+    size_t pos = 0;
+    while (pos <= trimmed.size()) {
+        const size_t comma = trimmed.find(',', pos);
+        const std::string one = trimmed.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        RouteKind k;
+        if (one.empty()) { err = "--route-order: empty route in '" + spec + "'"; return false; }
+        if (!route_kind_from_name(one, k)) { err = "--route-order: unknown route '" + one + "' (loom, hip, vulkan, cpu)"; return false; }
+        for (RouteKind seen : out) {
+            if (seen == k) { err = "--route-order: '" + one + "' appears twice"; return false; }
+        }
+        out.push_back(k);
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+    }
+    bool has_cpu = false;
+    for (RouteKind k : out) has_cpu = has_cpu || k == RouteKind::Cpu;
+    if (!has_cpu) { err = "--route-order: the order ends without cpu, and cpu is the route that cannot fail"; return false; }
+    return true;
+}
+
+// What this box can run, measured by the caller before the order is applied.
+struct RouteFacts {
+    bool loom   = false;  // a usable Loom route matches the model (its card is installed or fetchable)
+    bool hip    = false;  // this build's llama-server has HRX, i.e. our HIP kernels through the HRX runtime
+    bool vulkan = false;  // a ggml-vulkan module beside the binary could take it (no shipped build has one yet)
+    bool cpu    = true;   // the fork's CPU path is always there
+};
+
+inline bool route_available(RouteKind k, const RouteFacts& f) {
+    switch (k) {
+        case RouteKind::Loom:   return f.loom;
+        case RouteKind::Hip:    return f.hip;
+        case RouteKind::Vulkan: return f.vulkan;
+        case RouteKind::Cpu:    return f.cpu;
+    }
+    return false;
+}
+
+// The reason a route is not the one in use, in the words the operator needs to see: what the box lacks.
+inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
+    switch (k) {
+        case RouteKind::Loom:   return f.loom   ? "" : "no usable Loom route matches this model";
+        case RouteKind::Hip:    return f.hip    ? "" : "this build has no HRX server (ONEBIT_HRX, P2)";
+        case RouteKind::Vulkan: return f.vulkan ? "" : "this build has no ggml-vulkan module (hrx.cmake forces GGML_VULKAN=OFF, P3)";
+        case RouteKind::Cpu:    return "";
+    }
+    return "";
+}
+
+struct RouteDecision {
+    RouteKind kind = RouteKind::Cpu;
+    std::string why;   // the winner, then every route skipped before it and why -- one line, no omissions
+};
+
+inline RouteDecision pick_route(const std::vector<RouteKind>& order, const RouteFacts& facts) {
+    RouteDecision d;
+    std::string skipped;
+    for (RouteKind k : order) {
+        if (route_available(k, facts)) {
+            d.kind = k;
+            d.why  = std::string(route_kind_name(k)) + (skipped.empty() ? "" : " (skipped " + skipped + ")");
+            return d;
+        }
+        skipped += (skipped.empty() ? "" : ", ") + std::string(route_kind_name(k)) + ": " + route_unavailable_why(k, facts);
+    }
+    // parse_route_order guarantees a cpu route, and cpu is always available, so this is unreachable for an order
+    // this header produced. A caller that built one by hand still gets the route that cannot fail, not an empty
+    // optional: "no route at all" is never a true statement about a box that can run the CPU.
+    d.kind = RouteKind::Cpu;
+    d.why  = std::string("cpu (skipped ") + skipped + ")";
+    return d;
+}
+
 }  // namespace onebit::loom

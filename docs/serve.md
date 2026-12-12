@@ -32,7 +32,7 @@ so it also works on its own with any OpenAI client.
 
 ```sh
 1bit serve -m <model> [--port 8000] [--host 127.0.0.1]
-           [--device auto|npu|hrx|hybrid|cpu] [--ctx-size N] [--alias NAME]
+           [--device auto|npu|hrx|hybrid|cpu] [--route-order loom,hip,vulkan,cpu] [--ctx-size N] [--alias NAME]
            [--llama-server PATH] [--hrx-libhsa PATH]
            [--prefill-provider PATH]      --device hybrid: NPU prefill, HRX decode (docs/hybrid.md)
            [--hrx-cwsr-placement=auto|on|off]
@@ -756,6 +756,20 @@ or `GGML_HRX_STRICT` in the environment wins over what serve passes. `tests/hrx_
 the default and opt-out environments with no GPU, and `tests/print_backend.sh` (ctest
 `print_backend`) the plan's `env`. The [hardware gate](hw-gate.md) fails any gate model with a node
 off HRX.
+
+### The route order: `--route-order`
+
+The one binary tries every route this box can run in one priority order -- Loom, our HIP kernels through HRX,
+Vulkan, the CPU -- and `--route-order` restates it so a route can be measured against another from the same
+binary (`loom, hip, vulkan, cpu`; `auto` is the built-in order; the flag requires `--device auto`, because
+`--device` already names a route). Serve prints the winner and every route it skipped, with the reason, on one
+line, and `GET /v1/route` returns the same decision as data: the winner (`kind`), the order asked for, each
+skipped route with its own reason, and what the box can actually run. Without the flag, `kind` is `null` -- no
+route was ranked, so none is named.
+
+Runnable is not ranked: a `ggml-vulkan` module beside the binary means route 3 *can* run, and the default order
+still sends it no traffic until its measured tok/s and same-top-1 row lands ("each route is earned"). The full
+rule, the gate and the current rows are in [loom-route.md](loom-route.md).
 
 ### Removed devices and flags
 

@@ -74,9 +74,13 @@ def gate_match(line):
     """
     m = GATE_RE.match(line)
     if m:
-        return m.group(1), m.group(2).upper()
-    a = GATE_AT_RE.match(line.strip())
-    if a and line.count("`", 0, a.start(1)) % 2 == 0:
+        return m.group(1), m.group(2)
+    # ONE string for the match and the backtick count (review of #4308): the first version matched the stripped
+    # text and counted backticks in the unstripped one, so two spaces of indentation turned a bold-wrapped code
+    # span -- a lane quoting the format -- into a merge-eligible APPROVE.
+    stripped = line.strip()
+    a = GATE_AT_RE.match(stripped)
+    if a and stripped.count("`", 0, a.start(1)) % 2 == 0:
         kind = a.group(1).upper()
         return a.group(2), ("READY" if kind == "APPROVE" else kind)
     return None
@@ -143,13 +147,12 @@ def verdicted_at(reviews_and_comments, head):
     # Mirrors the gate: any line of the body that is a gate-readable verdict about this head. (A reply that QUOTES such a
     # line counts here exactly as it does for the gate -- which is the reason not to quote one.)
     for x in reviews_and_comments:
-        body = x.get("body") or ""
-        for m in GATE_RE_LINES.finditer(body):
-            if head.startswith(m.group(1)) or m.group(1).startswith(head[:7]):
-                return True
-        for m in GATE_AT_RE_LINES.finditer(body):
-            sha = m.group(2)
-            if head.startswith(sha) or sha.startswith(head[:7]):
+        # Line by line through gate_match, so BOTH shapes carry the code-span rule (review of #4308): the first
+        # version scanned the declared shape with a bare regex here, so a comment QUOTING the format verdicted the
+        # head while `pr_review_queue.declared_verdict` said nobody had reviewed it.
+        for line in (x.get("body") or "").splitlines():
+            g = gate_match(line)
+            if g and (head.startswith(g[0]) or g[0].startswith(head[:7])):
                 return True
     return False
 
@@ -310,6 +313,12 @@ def self_test():
     assert not verdicted_at([{"body": "APPROVE at 87 % coverage, no head"}], H), "no sha, no verdict"
     assert gate_match("**APPROVE at `abcdef1`**") == ("abcdef1", "READY"), "APPROVE normalises to READY"
     assert gate_match("VERDICT at abcdef1: READY") == ("abcdef1", "READY"), "the canonical form still parses"
+    # The two holes the review of #4308 reproduced, as arms.
+    assert gate_match("**`APPROVE at abcdef1`**") is None, "a bold-wrapped code span is a quotation"
+    assert gate_match("  **`APPROVE at abcdef1`**") is None, "and two spaces of indent do not change that"
+    assert not verdicted_at([{"body": "`**APPROVE at abcdef1`** -- the format"}], H), \
+        "quoting the declared format is not a verdict about the head"
+    assert verdicted_at([{"body": "  **APPROVE at `abcdef1`**"}], H), "but an indented real verdict still counts"
     assert not verdicted_at([{"body": "READY — no head here"}], H)
     assert not verdicted_at([{"body": "abcdef1 looks fine"}], H)
     # the --as-comment fallback is read back from the ISSUE-comment list, same shape

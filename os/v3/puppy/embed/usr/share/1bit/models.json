@@ -2260,7 +2260,7 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "70f0587a788ffdf3b57ed37ce24806a053b3988fc823dcadb2f6e1b0c24732e7",
      "size": 4509
     },
@@ -2268,7 +2268,7 @@
      "name": "program/control.loom",
      "path": "program/control.loom",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "f9aab1d333c6dd1714fc3ebf3dd227b79a3e3d1fc925d35b26dd5ffe867bc0bd",
      "size": 136247
     },
@@ -2276,7 +2276,7 @@
      "name": "program/llm.loom",
      "path": "program/llm.loom",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "6cf49eecd48ac1379d09633d9a24160b988028674c064d7ac690a7b5a3eacb24",
      "size": 2685885
     },
@@ -2284,7 +2284,7 @@
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "2e7ef6ecf707947a348dd0f531d482fa558e777736e9799f35034c4363edd90e",
      "size": 7822
     },
@@ -2292,7 +2292,7 @@
      "name": "program/service.loom",
      "path": "program/service.loom",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "5dcd083b26d98f39b3215f9f47b9acfaa08e62df406718cdb92aa0684323f7db",
      "size": 26042
     },
@@ -2300,7 +2300,7 @@
      "name": "program/storage.loom",
      "path": "program/storage.loom",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "9bc543d7492e1b1eef524cd212a5fcdf10bde24354d663a82f2358ec2baf733f",
      "size": 8943
     },
@@ -2308,7 +2308,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "ad83c7d70c8052f7d54fe6cf810b209aa23d3fdc2059714f1f16321f73a44bcf",
      "size": 16073445
     },
@@ -2316,7 +2316,7 @@
      "name": "weights.loom",
      "path": "weights.loom",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "fb3c96e131283f9f78f45b2fff79bd3b2e86f292e012f1f37d752e15edafc916",
      "size": 121
     },
@@ -2324,14 +2324,14 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "3d883e9d894ab5fdeef08c0d5efbcef5423dcf1b0e7a27f2e20694f414d6ef4f"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "d6a7b6939ffdea269de49544c98da9f199058091429ea6466ab7fd21c756ddc0"
     },
     {
@@ -2346,19 +2346,19 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
-     "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477",
+     "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88",
      "sha256": "ad83c7d70c8052f7d54fe6cf810b209aa23d3fdc2059714f1f16321f73a44bcf",
      "size": 16073445
     }
    ],
    "licence": {
-    "accept_reason": "weights licence gemma is not in PERMISSIVE",
+    "accept_reason": "card licence gemma is not in PERMISSIVE; weights licence gemma is not in PERMISSIVE",
     "key": "gemma",
-    "label": "card mit / weights gemma",
+    "label": "card gemma / weights gemma",
     "link": "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/blob/d0976223747697cb51e056d85c532013931fe52e/README.md"
    },
    "name": "gemma-3-4b-it-loom",
-   "revision": "59edf6a38c3dcce2e5d54251deb16e4f931f0477"
+   "revision": "e095c41a2b4c3a96a873206d16c48803a3338d88"
   },
   "1bit-MONSTER/lfm2.5-24b-a2b-loom": {
    "bytes": 14885251565,
@@ -5661,6 +5661,2181 @@
    },
    "name": "qwen3.8-27b-loom-retired",
    "revision": "7bd212fcd10adab2a073a717080c9cb2352251f3"
+  },
+  "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom": {
+   "bytes": 115043622231,
+   "card_json": {
+    "model.json": "c714cdb8cafe57326d9b0a7d9804f60cfe100f4558c0097fd57e098152999099",
+    "model.json.lock": "a38efa5821988d0a03c7e71d9b5a5233e0851831522321d54311b11ddaec5181"
+   },
+   "files": [
+    {
+     "name": "llm_config.json",
+     "path": "llm_config.json",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "0d7bf1e6c245984a0467143c87800154766e0be48784f3fb8ea2abc7223fd2f8",
+     "size": 7878
+    },
+    {
+     "name": "program/attention.loom",
+     "path": "program/attention.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "dec80b1eb8e3c12bf3c9f4925695f8de46fa4cb50768edc160273a735b3373d8",
+     "size": 2431
+    },
+    {
+     "name": "program/config.loom",
+     "path": "program/config.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "645c467242ad2495a00d731f446df432514d69ad07a5c1981258502e5d18a4f6",
+     "size": 8775
+    },
+    {
+     "name": "program/dispatch/capture.loom",
+     "path": "program/dispatch/capture.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "1af6a1250fb1163374e06092fca487a52f151ea61cc067254702597b0595b823",
+     "size": 1697
+    },
+    {
+     "name": "program/dispatch/embedding.loom",
+     "path": "program/dispatch/embedding.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "99a42508fec722ab2659cd7af138f1b975ecc969320d3d0af86d4b8ac3c4e504",
+     "size": 815
+    },
+    {
+     "name": "program/dispatch/experts.loom",
+     "path": "program/dispatch/experts.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "cd061b13cf021b57a5443df471f40ee0a45c82dd71fe1eb59d82e0692254be73",
+     "size": 26897
+    },
+    {
+     "name": "program/dispatch/gdn.loom",
+     "path": "program/dispatch/gdn.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "f62cb1a43358d86be388fd0df84d9ff2918b89eb1dff55be820dd4e910d06e5c",
+     "size": 18034
+    },
+    {
+     "name": "program/dispatch/gdn_fusion.loom",
+     "path": "program/dispatch/gdn_fusion.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "baf78190f1100ff5ce1387959b0ccb5fa6fccc9fbb6379be4bee5aae80c9294c",
+     "size": 2463
+    },
+    {
+     "name": "program/dispatch/hyperconnection.loom",
+     "path": "program/dispatch/hyperconnection.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "fec10b4cfe97d851264fd59ed3826919c101bb40d6869d3f6db3393b44994fe0",
+     "size": 30528
+    },
+    {
+     "name": "program/dispatch/ple_consumer.loom",
+     "path": "program/dispatch/ple_consumer.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "a2c15edf75f1555448f4eec9bacdde07078c61742a1c96691281aa013579c183",
+     "size": 2642
+    },
+    {
+     "name": "program/dispatch/ple_hash.loom",
+     "path": "program/dispatch/ple_hash.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "47aea288990be00b3a6bc1c07e98a0125b7924e09461ba2900c6ac51c9efff47",
+     "size": 1942
+    },
+    {
+     "name": "program/dispatch/ple_lookup.loom",
+     "path": "program/dispatch/ple_lookup.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "39c8e1cdc7fb82c3abd4f4ff87ee0703f41daeee85f8d3a28fab41da207857be",
+     "size": 679
+    },
+    {
+     "name": "program/dispatch/projection.loom",
+     "path": "program/dispatch/projection.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "b9e1eb1821d3223beb6f417650c8947635fab7c8bbb316b490f19c798f4131f0",
+     "size": 7649
+    },
+    {
+     "name": "program/dispatch/qsa_split_attention.loom",
+     "path": "program/dispatch/qsa_split_attention.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "fddd35ab3f09cafb920990469e2d51c08993e434fda4a6e1777c2fc4093f7435",
+     "size": 1498
+    },
+    {
+     "name": "program/dispatch/routing.loom",
+     "path": "program/dispatch/routing.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "b898c47ad1754a4dc52ca206483b4acccef0ed42cadebb635380965644889b88",
+     "size": 8871
+    },
+    {
+     "name": "program/dispatch/vision.loom",
+     "path": "program/dispatch/vision.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "cd344d2cb9efcfc43d0c23b4d34e44166ec1b24addd1f4c555a3635c0223519a",
+     "size": 19445
+    },
+    {
+     "name": "program/dispatch/weights_prepare.loom",
+     "path": "program/dispatch/weights_prepare.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "c0de0925e170037aa9174804c620999d653ccb459edee009d8048bbc51a430d9",
+     "size": 1413
+    },
+    {
+     "name": "program/epoch.loom",
+     "path": "program/epoch.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "ab34ad4bcabe00116d188b461a5458081977f2cbba93bf95d79f8efb94b6237c",
+     "size": 21220
+    },
+    {
+     "name": "program/ffn.loom",
+     "path": "program/ffn.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "333bade4ff55eac51217f7d3b0830d513318bb697c5be967cca227c68967c53a",
+     "size": 3834
+    },
+    {
+     "name": "program/head.loom",
+     "path": "program/head.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "7c8a9bd7e9960d4dcb17ab774da4b3e222e11bd7116e9110f7d16c6ecf0da595",
+     "size": 27767
+    },
+    {
+     "name": "program/identity.loom",
+     "path": "program/identity.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "99302b84ffedc17859d4b1f404b3278ef5ae2837aa0343f035eff1ab1cd0f2a2",
+     "size": 287
+    },
+    {
+     "name": "program/kernel/draft_vocab.loom",
+     "path": "program/kernel/draft_vocab.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "c2e8b8bb8feb81d1231acaa89d53c158ae04f69f4dd590c7b7b3edb1ab685a5c",
+     "size": 18373
+    },
+    {
+     "name": "program/kernel/embedding.loom",
+     "path": "program/kernel/embedding.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "6e3f6ec75d2676d55c3061b3070d8ab45e28c5bef854fee01abd30e011e124fb",
+     "size": 9038
+    },
+    {
+     "name": "program/kernel/expert_block.loom",
+     "path": "program/kernel/expert_block.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "23441d66edb6aadd980bfea87c1089bf8622dbf16087e32e49e6f1dbca8d8f34",
+     "size": 46353
+    },
+    {
+     "name": "program/kernel/expert_buckets.loom",
+     "path": "program/kernel/expert_buckets.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "f24fb914a22709c5960fc3ae8b1aa2c83485cf3d37aa852c1728a3e07f539065",
+     "size": 22898
+    },
+    {
+     "name": "program/kernel/expert_down.loom",
+     "path": "program/kernel/expert_down.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "1aa27305e682019e85a012ac886165486b14e777cd3a5b4b8959a179fec0201a",
+     "size": 44822
+    },
+    {
+     "name": "program/kernel/expert_matrix.loom",
+     "path": "program/kernel/expert_matrix.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "45e0a829faed54cddbcb1437d0232d6e054d4b4ceabb318392c73a2b2d13ac20",
+     "size": 39707
+    },
+    {
+     "name": "program/kernel/experts.loom",
+     "path": "program/kernel/experts.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "2c5ceaa481952af930867f2ddabe45ce505a880ec4767024e4f2901b1b3f39b4",
+     "size": 26844
+    },
+    {
+     "name": "program/kernel/f32_projection.loom",
+     "path": "program/kernel/f32_projection.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "a79073880198a69ace090a1aa59e888f1316eeadf2f0de17c12713263b82c55c",
+     "size": 17362
+    },
+    {
+     "name": "program/kernel/gdn.loom",
+     "path": "program/kernel/gdn.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "02b7a62dd714e5d74cd42141602bc0a890699c7cbebf60c40c0c63ce04d12c3b",
+     "size": 25534
+    },
+    {
+     "name": "program/kernel/gdn_decode.loom",
+     "path": "program/kernel/gdn_decode.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "79dc7eb0fc3b9ad281f2be2a814709ac8d5ff5f91c9009665e65f27d43f074f9",
+     "size": 26266
+    },
+    {
+     "name": "program/kernel/gdn_fusion.loom",
+     "path": "program/kernel/gdn_fusion.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "4e0dc92da7ebdec4b2d520def3b18f139e11190e841f2f5efc73d09e9e3324ba",
+     "size": 36450
+    },
+    {
+     "name": "program/kernel/gdn_window.loom",
+     "path": "program/kernel/gdn_window.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "17b87ab2c8cf927bf1a8288e2b388db58ac9c7b12697a9a3d081c9504f6a5b2a",
+     "size": 25807
+    },
+    {
+     "name": "program/kernel/hyperconnection.loom",
+     "path": "program/kernel/hyperconnection.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "fc1bde701056be15c9a031b4663a2f991cf88ec93603ddd1ebd9bd12399cb836",
+     "size": 117274
+    },
+    {
+     "name": "program/kernel/hyperconnection_matrix.loom",
+     "path": "program/kernel/hyperconnection_matrix.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "679545af374716d4cf8406394c46d1797005e8959829b75d06cc9cce02693077",
+     "size": 54152
+    },
+    {
+     "name": "program/kernel/last_layer.loom",
+     "path": "program/kernel/last_layer.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "4beb319782cc2990be507b8961b62c69307798756b494d33133592eaed56c3b8",
+     "size": 12889
+    },
+    {
+     "name": "program/kernel/lookup.loom",
+     "path": "program/kernel/lookup.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "ebdb3051ab37c0c824af6d07debaeed1b7717b15582c0a0bc31804f34b323d35",
+     "size": 20491
+    },
+    {
+     "name": "program/kernel/lookup_cohort.loom",
+     "path": "program/kernel/lookup_cohort.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "b5ffa4a0539bf10f0d5e1fa297bf3e21a87e1dff58cd715315efe5c20655420c",
+     "size": 17484
+    },
+    {
+     "name": "program/kernel/mtp.loom",
+     "path": "program/kernel/mtp.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "f6cb18ddbeb7e6c1bf54afc546280859cab4dcf74037a0db7c7c086926b3e10b",
+     "size": 13044
+    },
+    {
+     "name": "program/kernel/mtp_matrix.loom",
+     "path": "program/kernel/mtp_matrix.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "aee11c2d3bf30a10da718bc67acd0e59e12682eea90ea27d3a8a4a4676881577",
+     "size": 8884
+    },
+    {
+     "name": "program/kernel/mtp_state.loom",
+     "path": "program/kernel/mtp_state.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "5eca4a60edb5ac3983d9ea2ff11d9451fad93817832bd82d596c48571cc9067b",
+     "size": 16194
+    },
+    {
+     "name": "program/kernel/pages.loom",
+     "path": "program/kernel/pages.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "298393d268a15333c1084ac3a204e581b28356c5993afcaaba54b25af58ad95d",
+     "size": 11721
+    },
+    {
+     "name": "program/kernel/ple_cache.loom",
+     "path": "program/kernel/ple_cache.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "328ad5c17c56fdae031c8fb6c1333e5ce36e86c4257b4413d7b1feaad67de470",
+     "size": 9936
+    },
+    {
+     "name": "program/kernel/ple_cache_lookup.loom",
+     "path": "program/kernel/ple_cache_lookup.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "4459a9fcb634213a1eebbc493fb7acaf64194ca2e1b3d19538ff35490d2a28f9",
+     "size": 4275
+    },
+    {
+     "name": "program/kernel/ple_consumer.loom",
+     "path": "program/kernel/ple_consumer.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "9cb214dc67314c3d8d5a7b3e506eab0aba88509ff285477e3fc918730d35bd3f",
+     "size": 19007
+    },
+    {
+     "name": "program/kernel/ple_hash.loom",
+     "path": "program/kernel/ple_hash.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "d616b5d80ef267b8698053aab924663955ef5d77a2c2666524d501021a9064f2",
+     "size": 18166
+    },
+    {
+     "name": "program/kernel/ple_lookup.loom",
+     "path": "program/kernel/ple_lookup.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "314fd244f011d69852f3ee5e104d0c03b504c6fcbe685151442c52a951e5b233",
+     "size": 3833
+    },
+    {
+     "name": "program/kernel/projection.loom",
+     "path": "program/kernel/projection.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "28869f87c7f2cbd8fdcd1bac5b46560e385b92c307d62bedefcf67f92fa510df",
+     "size": 14553
+    },
+    {
+     "name": "program/kernel/projection_qkv.loom",
+     "path": "program/kernel/projection_qkv.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "132eda6f61b06e6b767bbed30462de4815bfaa35194aa7706ebcdbd7b98959a0",
+     "size": 15071
+    },
+    {
+     "name": "program/kernel/q8.loom",
+     "path": "program/kernel/q8.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "c96c515f1d2a65464f83510033786879be46f9a3204c2d923a3d4e7c371166ed",
+     "size": 19321
+    },
+    {
+     "name": "program/kernel/q8_matrix.loom",
+     "path": "program/kernel/q8_matrix.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "7f95794ff1c81978d7f071e304f159131931c48c3e8ea682dfa07385af3ea7b4",
+     "size": 19764
+    },
+    {
+     "name": "program/kernel/q8_projection.loom",
+     "path": "program/kernel/q8_projection.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "669362f230d5939397831a3b27647d53956df3f8c96a4e581a13739338271259",
+     "size": 10256
+    },
+    {
+     "name": "program/kernel/qsa_attention.loom",
+     "path": "program/kernel/qsa_attention.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "82c1f7ccffa6e43f15af7dedff7472e3823de5b0777a61afc565239951e4b85f",
+     "size": 11262
+    },
+    {
+     "name": "program/kernel/qsa_cohorts.loom",
+     "path": "program/kernel/qsa_cohorts.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "0f6a3d3a187e5f45ef7fa3df49f865acddfd5ee3feee2bd03f7ec47506660be8",
+     "size": 22336
+    },
+    {
+     "name": "program/kernel/qsa_indexer.loom",
+     "path": "program/kernel/qsa_indexer.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "c8a8764cc6209db3323f9aba4997c1d1d4cb3011b68a0fafaecdc5490fc5f385",
+     "size": 50545
+    },
+    {
+     "name": "program/kernel/qsa_matrix.loom",
+     "path": "program/kernel/qsa_matrix.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "fad7e1b1aa3dae3eeef7a6214a09bf5de89546cf547e8c961a8e11802cdb48d2",
+     "size": 47095
+    },
+    {
+     "name": "program/kernel/qsa_rotary.loom",
+     "path": "program/kernel/qsa_rotary.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "218dde50b1172f9365705c592baabbcf0a586e166002578a20b7775b38e04123",
+     "size": 4011
+    },
+    {
+     "name": "program/kernel/qsa_score_tiled.loom",
+     "path": "program/kernel/qsa_score_tiled.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "8505c6f179c33bab4f43eeb7a9544d6754cf31f9260d315c1225518a9205baa5",
+     "size": 17415
+    },
+    {
+     "name": "program/kernel/qsa_selection.loom",
+     "path": "program/kernel/qsa_selection.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "ab3f3d7c7485e2d199aa1d7d477b42b1836b1135fb0678b077b8a96f7af7ae04",
+     "size": 32714
+    },
+    {
+     "name": "program/kernel/qsa_split_attention.loom",
+     "path": "program/kernel/qsa_split_attention.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "da14a7f7619db9caaa877dfc52f84be0bfe0e48d80cf7a306362c8a507631741",
+     "size": 20299
+    },
+    {
+     "name": "program/kernel/quantized.loom",
+     "path": "program/kernel/quantized.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "da7f3da276eefbe81ec4cc7a88a9a48caffe0a4391481dc4561240dcf5a9c041",
+     "size": 17053
+    },
+    {
+     "name": "program/kernel/routing.loom",
+     "path": "program/kernel/routing.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "fd3064cac1e9d40fa67376d3a4cd1fa1e16865778b207367901a219dbde656a7",
+     "size": 19408
+    },
+    {
+     "name": "program/kernel/routing_matrix.loom",
+     "path": "program/kernel/routing_matrix.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "bfca4be3dee5c31c86afd1184100d0e5cca9992f95aae67bc001a597f4b148e6",
+     "size": 10427
+    },
+    {
+     "name": "program/kernel/speculation.loom",
+     "path": "program/kernel/speculation.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e514cf312dd5ab97e210fe150bb7ee159082f0b95650ca7d509f6deabe2a1631",
+     "size": 11673
+    },
+    {
+     "name": "program/kernel/weights_prepare.loom",
+     "path": "program/kernel/weights_prepare.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "b5cedd8c59ae27459b4ffe9069c9605a6fb06f67502004edef0c91168116fcda",
+     "size": 5771
+    },
+    {
+     "name": "program/kernel/work.loom",
+     "path": "program/kernel/work.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "733db65b2cd54248ebc32f9375d2d8ff159f70a6a4b4b08548adebaafd03e1b2",
+     "size": 7444
+    },
+    {
+     "name": "program/last_layer.loom",
+     "path": "program/last_layer.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "908d6a1ea162b3aeafa743a7d029fd032d08a53d88f9426a7a7a568f2e3ee420",
+     "size": 11759
+    },
+    {
+     "name": "program/layer.loom",
+     "path": "program/layer.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "cecb4ffc78ed7540382f9ff179fe5acf34f31593e98d5226191c3041112ecff9",
+     "size": 1824
+    },
+    {
+     "name": "program/mtp.loom",
+     "path": "program/mtp.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "5b7b3a2a8f5d4012a27f35f293a9732b7c6acedd97692d2435f8a889c301e46d",
+     "size": 13449
+    },
+    {
+     "name": "program/ple_cache_layout.loom",
+     "path": "program/ple_cache_layout.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "a452cba0b89835da06863eb4043847b761d4a0fb6cb6b4f627ff20499073378b",
+     "size": 2709
+    },
+    {
+     "name": "program/ple_control.loom",
+     "path": "program/ple_control.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "f1373dbca4ba62c70fc70c09ed4e35222ae2dcd2f63cf9a37ea16844df3b5af1",
+     "size": 9083
+    },
+    {
+     "name": "program/ple_epoch.loom",
+     "path": "program/ple_epoch.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "d28cf78cf157ae38926c3eddcba555e34863951d4f5ed546f43faeb6b9f30fbe",
+     "size": 4008
+    },
+    {
+     "name": "program/ple_prepare.loom",
+     "path": "program/ple_prepare.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "f40480da62a452763f2dce07fe0f473192844dfa28f34f6cc782bf386d2a6ed5",
+     "size": 5125
+    },
+    {
+     "name": "program/ple_residual.loom",
+     "path": "program/ple_residual.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "5e11c2efbafb794d3968ac4a76fb1125376c376b9243b657f9eb8ab6dc266a03",
+     "size": 5110
+    },
+    {
+     "name": "program/prepare.loom",
+     "path": "program/prepare.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "0acbc0832f0abc1d15b688f79b0cded5364f4dd238f41c713e0ab141d83a9bea",
+     "size": 34782
+    },
+    {
+     "name": "program/propose.loom",
+     "path": "program/propose.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "f41e01847deebcb40a4303c7506efa42572679bcfd0a465201c55b7c3e2b8958",
+     "size": 14162
+    },
+    {
+     "name": "program/qsa_attention.loom",
+     "path": "program/qsa_attention.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e2a18af3753d061bc8e02147c112d19348df6de581b969fe8862b9593d2b4806",
+     "size": 29030
+    },
+    {
+     "name": "program/qsa_residual.loom",
+     "path": "program/qsa_residual.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e3d2224b9782a7f3d08c01bf5f3a82069d5e5092fd3f05d18ec75289a45548c3",
+     "size": 2863
+    },
+    {
+     "name": "program/shared/kernel/sequence/qwen3_8/accept.loom",
+     "path": "program/shared/kernel/sequence/qwen3_8/accept.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "1fa1eb07cd79edc9880be7644ca1bd9079ce26614e801605c3e1a245e7914d7d",
+     "size": 14106
+    },
+    {
+     "name": "program/shared/kernel/sequence/qwen3_8/mtp_proposal.loom",
+     "path": "program/shared/kernel/sequence/qwen3_8/mtp_proposal.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "6213adfd3aa3138b8cb729b26c0da61c6a20252570101ca9d3f475d27b555146",
+     "size": 15268
+    },
+    {
+     "name": "program/shared/motif/cache/cohort.loom",
+     "path": "program/shared/motif/cache/cohort.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "38c18faaa9788b94dff7d0a5a00d1a7e4e46d3d1711b6683e3e75957b15cee37",
+     "size": 6683
+    },
+    {
+     "name": "program/shared/motif/format/ggml/iq4_nl.loom",
+     "path": "program/shared/motif/format/ggml/iq4_nl.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "09ec63875cd42b4baf3d582080f568d464e0908a7dbd6e50c4e2be19c25169b1",
+     "size": 1951
+    },
+    {
+     "name": "program/shared/motif/format/ggml/q4_k.loom",
+     "path": "program/shared/motif/format/ggml/q4_k.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "1974fb591273c0442ad55b6b475ebe9e8b8c8d0dc71294bff1dd8830c49640d3",
+     "size": 11801
+    },
+    {
+     "name": "program/shared/motif/format/ggml/q5_1.loom",
+     "path": "program/shared/motif/format/ggml/q5_1.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "295d579541955ef40245785c85f3ee9a5aeeebc7f310228d481d0ae8bf1ae492",
+     "size": 4240
+    },
+    {
+     "name": "program/shared/motif/format/ggml/q5_k.loom",
+     "path": "program/shared/motif/format/ggml/q5_k.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "97acf57389b15ef3bc3bab3ce71af0d9482263531ca128cde87c3b55ecccd46c",
+     "size": 9177
+    },
+    {
+     "name": "program/shared/motif/format/ggml/q8_0.loom",
+     "path": "program/shared/motif/format/ggml/q8_0.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "dee338d4faa5eb4d919caa066fd308455800bb715851c572eabaa7e3ac402631",
+     "size": 3543
+    },
+    {
+     "name": "program/shared/motif/linear/ggml/q8_0_bf16_matrix.loom",
+     "path": "program/shared/motif/linear/ggml/q8_0_bf16_matrix.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "af61462b8dd96cbc1340f4f8ecf4b1fe24b82e74e716f45f10b1d94161960520",
+     "size": 39359
+    },
+    {
+     "name": "program/shared/motif/sequence/qwen3_8/continuation.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/continuation.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "baaf509fe73fd27ec290084b6b411640f704afcc148d7541742d026aa8cc067f",
+     "size": 17834
+    },
+    {
+     "name": "program/shared/motif/sequence/qwen3_8/draft_vocabulary.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/draft_vocabulary.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "7f747c305f4f699502a2859ec94775d0104d711b43fe056e6351a78ad824d5c3",
+     "size": 9390
+    },
+    {
+     "name": "program/shared/motif/sequence/qwen3_8/feedback.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/feedback.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "3fff9f3bccc1da8a04a77c44879e4c2043fe7812bd61e0defe7e0de8360c981a",
+     "size": 4797
+    },
+    {
+     "name": "program/shared/motif/sequence/qwen3_8/input.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/input.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "c4ec2f00686a19243dfd4fd561a5cd03787c3d92f5c3812faf84c1742a87742b",
+     "size": 4241
+    },
+    {
+     "name": "program/shared/motif/sequence/qwen3_8/packet.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/packet.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "aebc6fe5feaa4ba3e5943145b5ab63b3db29d4b67eff218d25bd9a85a422e691",
+     "size": 10162
+    },
+    {
+     "name": "program/shared/motif/sequence/qwen3_8/span.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/span.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "6b327ba9e213087a2f96e01c22a16200477b82994d78890dedce8e0a8a576a7f",
+     "size": 11491
+    },
+    {
+     "name": "program/shared/motif/tensor/gated_delta.loom",
+     "path": "program/shared/motif/tensor/gated_delta.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "af0b0110504d7f0e6504d6bb1d148f881566c2b7bf5d79435462c9f03273cf86",
+     "size": 2176
+    },
+    {
+     "name": "program/shared/motif/tensor/matrix_publication.loom",
+     "path": "program/shared/motif/tensor/matrix_publication.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "5d8bf98d5102585e3e46017162c9a9b6eadba11d5aab083fd96ed3dc4f62f516",
+     "size": 3436
+    },
+    {
+     "name": "program/shared/motif/tensor/random.loom",
+     "path": "program/shared/motif/tensor/random.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "ef2ff1cf0fd03cc975284bae8ebb1450a3480230ff1ceef5139c1d2c560f6b6d",
+     "size": 3787
+    },
+    {
+     "name": "program/shared/motif/tensor/sampling.loom",
+     "path": "program/shared/motif/tensor/sampling.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e12ae76d6566a844fa54aedf09a64eae17ba9cfaca5054d16b3b4d328a0c31e1",
+     "size": 22267
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/attention.loom",
+     "path": "program/shared/motif/vision/qwen3_8/attention.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "2a54a997aaa9f876503489995a1f197609594925106e58641a642f702c4a6126",
+     "size": 52113
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/ffn.loom",
+     "path": "program/shared/motif/vision/qwen3_8/ffn.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "ea10277eb31882b878539ba17bb3e284e09424b97a8df72cde3c95cb90171040",
+     "size": 31904
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/key_value.loom",
+     "path": "program/shared/motif/vision/qwen3_8/key_value.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "ce364e950cf857658cad351f15ae1a45ca15df2385dfbced3fe40af7ec9470fa",
+     "size": 34315
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/merger.loom",
+     "path": "program/shared/motif/vision/qwen3_8/merger.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e2a29230911bf12cba3d6bba1a3c293fdf6c5cf9b74a7280f849aaafc67375ba",
+     "size": 26088
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/normalization.loom",
+     "path": "program/shared/motif/vision/qwen3_8/normalization.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e7316195f5c40a9ce7c9a813d98118c59811aa1b8d2b5e878a6cf1e9523ab080",
+     "size": 13285
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/panels.loom",
+     "path": "program/shared/motif/vision/qwen3_8/panels.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "555761969cb4a5c44bc7209f6ee68c79ffd6827d03d3e8e984ce0af710026798",
+     "size": 4032
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/patch.loom",
+     "path": "program/shared/motif/vision/qwen3_8/patch.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "6e05db2c8213c1655fdc0533b0c9b8a3923fe1018b3a81a1a8a9fe7a8e5b5551",
+     "size": 17723
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/precision.loom",
+     "path": "program/shared/motif/vision/qwen3_8/precision.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "ad79f0390060802c57d02c3cd8579b151047ae8e3c42d8d47a020a701d9ed3b9",
+     "size": 6089
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/resize.loom",
+     "path": "program/shared/motif/vision/qwen3_8/resize.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "3c2155d9a694a7e4ed49d6e0d8a834a5c9e5f11e2b6cad3b0ed80a5377cab5e4",
+     "size": 20160
+    },
+    {
+     "name": "program/shared/motif/vision/qwen3_8/workspace.loom",
+     "path": "program/shared/motif/vision/qwen3_8/workspace.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "b1551695f477083c97d147a64db91c787745ceecd6734fdfbff559315b94d933",
+     "size": 3979
+    },
+    {
+     "name": "program/shared/program/text/publication.h",
+     "path": "program/shared/program/text/publication.h",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "b0daed695a786b992e66c2a06b24bc17cada14d342ca217dc368e3cc6b20870f",
+     "size": 2329
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/chat.loom",
+     "path": "program/shared/program/text/qwen3_8/chat.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "338ec1be2b192799b4ec8e006e8cf3867047021720e8d3faffae088833fb4923",
+     "size": 89369
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/chat_history.loom",
+     "path": "program/shared/program/text/qwen3_8/chat_history.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e8c73b3d3ca9c8d061c826825319c07dab3e9e8cfc8f2c886914b45903c4f5ed",
+     "size": 15093
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/chat_media.loom",
+     "path": "program/shared/program/text/qwen3_8/chat_media.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "9cee80326bc59c8dbe0ecb11f6df7ad3db4c7bc2ee7813ff842d23394b233fef",
+     "size": 15741
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/encode.loom",
+     "path": "program/shared/program/text/qwen3_8/encode.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "bd3e4d7aa2db2ef1f4a7e23c147506cf43d4cea9879a8cd7d38bc953c73ea52a",
+     "size": 22868
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/epoch.loom",
+     "path": "program/shared/program/text/qwen3_8/epoch.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "191dfadb42c6f67375ca296d1a25b61e7219e31f81dcf58dc46545a0d9172923",
+     "size": 9532
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/epoch_target.loom",
+     "path": "program/shared/program/text/qwen3_8/epoch_target.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "2c283dbc3487e1a5e7f5f72a0528f58ad44346d4e2c7732fe0c0665ab86766bb",
+     "size": 1326
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/media.loom",
+     "path": "program/shared/program/text/qwen3_8/media.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "9e2e3da917f2bff2cabaf964e526f63e338a455503b39952d9429a531f6faee2",
+     "size": 14262
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/publish.cxx",
+     "path": "program/shared/program/text/qwen3_8/publish.cxx",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "c34431565f494a901676fb45c354fa28009054aefdd790358d9d50f6e3161bb9",
+     "size": 7215
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/speculation.loom",
+     "path": "program/shared/program/text/qwen3_8/speculation.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "a4ed232aa8310bc72997afebef7344f7bcfe4216a521bb01a2dc1fed8dd4c773",
+     "size": 8933
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/storage.loom",
+     "path": "program/shared/program/text/qwen3_8/storage.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "cfe0675b79f272cf5e8927fba5c840bf9ab0b821d9db010012b294fe5dee362d",
+     "size": 9863
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/vision_control.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_control.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e0c00c8085f6af8bbc36cc7a7b67ed7470f7a5ca3e217e73577fa4ab06fc3e20",
+     "size": 10984
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/vision_geometry.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_geometry.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "0a4b9483967192d10050eff4eeeb21059d2fdad20fbec427eefff8327919a0a4",
+     "size": 10165
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/vision_pixels.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_pixels.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "2614ab82022b7512f7897d35ca63e1a7d942ae30cf1483075fe4a53b271b1c9f",
+     "size": 17024
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/vision_prepare.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_prepare.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "01aab5015c007664f9d9e1d2c7c205cd4f3a7690b1e093efc1e4a6b9e117498f",
+     "size": 3540
+    },
+    {
+     "name": "program/shared/program/text/qwen3_8/vision_stages.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_stages.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "661fdc64cac8e55f07e86d2653566cd5f7301589d6f7435f8a39c7af73b84b20",
+     "size": 1981
+    },
+    {
+     "name": "program/speculation.loom",
+     "path": "program/speculation.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "6198a211c420770666ccda7e636335efe960bfafa0994ab75b2c62495df61c69",
+     "size": 8077
+    },
+    {
+     "name": "program/verify.loom",
+     "path": "program/verify.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "ddee51170eeb72a14aea9f378c04b2d87432fe3b329519dbeb10bc8e5db60248",
+     "size": 5960
+    },
+    {
+     "name": "program/vision_control.loom",
+     "path": "program/vision_control.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "e56e51e416c180d7164263539ce9a21c145ee598ac44d49dc61b6e0960cf37e9",
+     "size": 2658
+    },
+    {
+     "name": "program/vision_prepare.loom",
+     "path": "program/vision_prepare.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "8ed878e3803953da0316d055ae9f49cbae2fc8bd93c3cfd1312bea50536d5261",
+     "size": 1026
+    },
+    {
+     "name": "program/vision_projector.loom",
+     "path": "program/vision_projector.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "c4bcb7cad21aa32d538406ae7171cf3835197e5a2d8578619e49034b080fb531",
+     "size": 11565
+    },
+    {
+     "name": "program/weights.loom",
+     "path": "program/weights.loom",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "a1558ffbb4acfff3a2a0cf96adfe581b50ddd1e4c6898c83865a9cd676d99719",
+     "size": 6032
+    },
+    {
+     "name": "model.json",
+     "path": "model.json",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "c714cdb8cafe57326d9b0a7d9804f60cfe100f4558c0097fd57e098152999099"
+    },
+    {
+     "name": "model.json.lock",
+     "path": "model.json.lock",
+     "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+     "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de",
+     "sha256": "a38efa5821988d0a03c7e71d9b5a5233e0851831522321d54311b11ddaec5181"
+    },
+    {
+     "name": "@checkpoint/tokenizer.json",
+     "path": "tokenizer.json",
+     "repo": "johnlockejrr/orcarouter-Qwen3.8-Flash-Next-Uncensored-GGUF",
+     "revision": "102f547df3047fa5e1bd04799df83fb514cea0e2",
+     "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+     "size": 12809320
+    },
+    {
+     "name": "@quantized/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00001-of-00005.gguf",
+     "path": "Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00001-of-00005.gguf",
+     "repo": null,
+     "revision": null,
+     "sha256": "1bbfa52d79e87397f7a613e3c7d1f53a35fdea4c790a20748ab148d56fd608f2",
+     "size": 3366292224
+    },
+    {
+     "name": "@quantized/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00002-of-00005.gguf",
+     "path": "Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00002-of-00005.gguf",
+     "repo": null,
+     "revision": null,
+     "sha256": "120eeea85e2a0f57f4dc1734dfa4ebe3ac8c192adcc765e8a85397aa8f5e6cbe",
+     "size": 28800138432
+    },
+    {
+     "name": "@quantized/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00003-of-00005.gguf",
+     "path": "Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00003-of-00005.gguf",
+     "repo": null,
+     "revision": null,
+     "sha256": "e0b94c30687d2c2ee4d784f4130bff130e61f4f0bc5aec79b158ea8ee4dd729b",
+     "size": 28745238432
+    },
+    {
+     "name": "@quantized/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00004-of-00005.gguf",
+     "path": "Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00004-of-00005.gguf",
+     "repo": null,
+     "revision": null,
+     "sha256": "305f75f937b81caa369723c495dec42c7ec7b0fa290a5f65944019d76f095ea9",
+     "size": 28714887584
+    },
+    {
+     "name": "@quantized/Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00005-of-00005.gguf",
+     "path": "Qwen3.8-Flash-Next-Uncensored-UD-Q4_K_XL-00005-of-00005.gguf",
+     "repo": null,
+     "revision": null,
+     "sha256": "170a00af465afc4807840f9b4b3ec742b8466ac53dd1864b05818cadd1372224",
+     "size": 21708097792
+    },
+    {
+     "name": "@quantized/mmproj-Qwen3.8-Flash-Next-Uncensored-F16.gguf",
+     "path": "mmproj-Qwen3.8-Flash-Next-Uncensored-F16.gguf",
+     "repo": null,
+     "revision": null,
+     "sha256": "f0f352a97a62a057f3aecdb597cac664762cea2ca23f7b16ec92eee28c5572d9",
+     "size": 907543296
+    },
+    {
+     "name": "@drafter/parameter/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+     "path": "parameter/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
+     "repo": "loom-fun/unsloth-Qwen3.8-Flash-Next-loom",
+     "revision": "400d4b0f9bd1b8b0a00ca8c9f0c38386de68b8c6",
+     "sha256": "5ff54097406a905cf3a724c709124ceb0e3e10235ee862298969e91c96fa96e6",
+     "size": 2786568256
+    },
+    {
+     "name": "@document/program/ple_prepare.loom",
+     "path": "program/ple_prepare.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "f40480da62a452763f2dce07fe0f473192844dfa28f34f6cc782bf386d2a6ed5",
+     "size": 5125
+    },
+    {
+     "name": "@document/program/weights.loom",
+     "path": "program/weights.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "a1558ffbb4acfff3a2a0cf96adfe581b50ddd1e4c6898c83865a9cd676d99719",
+     "size": 6032
+    },
+    {
+     "name": "@document/program/prepare.loom",
+     "path": "program/prepare.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "0acbc0832f0abc1d15b688f79b0cded5364f4dd238f41c713e0ab141d83a9bea",
+     "size": 34782
+    },
+    {
+     "name": "@document/program/weights.loom",
+     "path": "program/weights.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "a1558ffbb4acfff3a2a0cf96adfe581b50ddd1e4c6898c83865a9cd676d99719",
+     "size": 6032
+    },
+    {
+     "name": "@document/llm_config.json",
+     "path": "llm_config.json",
+     "repo": null,
+     "revision": null,
+     "sha256": "0d7bf1e6c245984a0467143c87800154766e0be48784f3fb8ea2abc7223fd2f8",
+     "size": 7878
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/chat.loom",
+     "path": "program/shared/program/text/qwen3_8/chat.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "338ec1be2b192799b4ec8e006e8cf3867047021720e8d3faffae088833fb4923",
+     "size": 89369
+    },
+    {
+     "name": "@document/program/identity.loom",
+     "path": "program/identity.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "99302b84ffedc17859d4b1f404b3278ef5ae2837aa0343f035eff1ab1cd0f2a2",
+     "size": 287
+    },
+    {
+     "name": "@document/program/vision_prepare.loom",
+     "path": "program/vision_prepare.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "8ed878e3803953da0316d055ae9f49cbae2fc8bd93c3cfd1312bea50536d5261",
+     "size": 1026
+    },
+    {
+     "name": "@document/program/weights.loom",
+     "path": "program/weights.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "a1558ffbb4acfff3a2a0cf96adfe581b50ddd1e4c6898c83865a9cd676d99719",
+     "size": 6032
+    },
+    {
+     "name": "@document/program/vision_control.loom",
+     "path": "program/vision_control.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e56e51e416c180d7164263539ce9a21c145ee598ac44d49dc61b6e0960cf37e9",
+     "size": 2658
+    },
+    {
+     "name": "@document/program/attention.loom",
+     "path": "program/attention.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "dec80b1eb8e3c12bf3c9f4925695f8de46fa4cb50768edc160273a735b3373d8",
+     "size": 2431
+    },
+    {
+     "name": "@document/program/epoch.loom",
+     "path": "program/epoch.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "ab34ad4bcabe00116d188b461a5458081977f2cbba93bf95d79f8efb94b6237c",
+     "size": 21220
+    },
+    {
+     "name": "@document/program/ffn.loom",
+     "path": "program/ffn.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "333bade4ff55eac51217f7d3b0830d513318bb697c5be967cca227c68967c53a",
+     "size": 3834
+    },
+    {
+     "name": "@document/program/head.loom",
+     "path": "program/head.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "7c8a9bd7e9960d4dcb17ab774da4b3e222e11bd7116e9110f7d16c6ecf0da595",
+     "size": 27767
+    },
+    {
+     "name": "@document/program/last_layer.loom",
+     "path": "program/last_layer.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "908d6a1ea162b3aeafa743a7d029fd032d08a53d88f9426a7a7a568f2e3ee420",
+     "size": 11759
+    },
+    {
+     "name": "@document/program/layer.loom",
+     "path": "program/layer.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "cecb4ffc78ed7540382f9ff179fe5acf34f31593e98d5226191c3041112ecff9",
+     "size": 1824
+    },
+    {
+     "name": "@document/program/mtp.loom",
+     "path": "program/mtp.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "5b7b3a2a8f5d4012a27f35f293a9732b7c6acedd97692d2435f8a889c301e46d",
+     "size": 13449
+    },
+    {
+     "name": "@document/program/ple_epoch.loom",
+     "path": "program/ple_epoch.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "d28cf78cf157ae38926c3eddcba555e34863951d4f5ed546f43faeb6b9f30fbe",
+     "size": 4008
+    },
+    {
+     "name": "@document/program/ple_residual.loom",
+     "path": "program/ple_residual.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "5e11c2efbafb794d3968ac4a76fb1125376c376b9243b657f9eb8ab6dc266a03",
+     "size": 5110
+    },
+    {
+     "name": "@document/program/propose.loom",
+     "path": "program/propose.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "f41e01847deebcb40a4303c7506efa42572679bcfd0a465201c55b7c3e2b8958",
+     "size": 14162
+    },
+    {
+     "name": "@document/program/qsa_attention.loom",
+     "path": "program/qsa_attention.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e2a18af3753d061bc8e02147c112d19348df6de581b969fe8862b9593d2b4806",
+     "size": 29030
+    },
+    {
+     "name": "@document/program/qsa_residual.loom",
+     "path": "program/qsa_residual.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e3d2224b9782a7f3d08c01bf5f3a82069d5e5092fd3f05d18ec75289a45548c3",
+     "size": 2863
+    },
+    {
+     "name": "@document/program/speculation.loom",
+     "path": "program/speculation.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "6198a211c420770666ccda7e636335efe960bfafa0994ab75b2c62495df61c69",
+     "size": 8077
+    },
+    {
+     "name": "@document/program/verify.loom",
+     "path": "program/verify.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "ddee51170eeb72a14aea9f378c04b2d87432fe3b329519dbeb10bc8e5db60248",
+     "size": 5960
+    },
+    {
+     "name": "@document/program/ple_control.loom",
+     "path": "program/ple_control.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "f1373dbca4ba62c70fc70c09ed4e35222ae2dcd2f63cf9a37ea16844df3b5af1",
+     "size": 9083
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/encode.loom",
+     "path": "program/shared/program/text/qwen3_8/encode.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "bd3e4d7aa2db2ef1f4a7e23c147506cf43d4cea9879a8cd7d38bc953c73ea52a",
+     "size": 22868
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/epoch.loom",
+     "path": "program/shared/program/text/qwen3_8/epoch.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "191dfadb42c6f67375ca296d1a25b61e7219e31f81dcf58dc46545a0d9172923",
+     "size": 9532
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/publish.cxx",
+     "path": "program/shared/program/text/qwen3_8/publish.cxx",
+     "repo": null,
+     "revision": null,
+     "sha256": "c34431565f494a901676fb45c354fa28009054aefdd790358d9d50f6e3161bb9",
+     "size": 7215
+    },
+    {
+     "name": "@document/program/shared/program/text/publication.h",
+     "path": "program/shared/program/text/publication.h",
+     "repo": null,
+     "revision": null,
+     "sha256": "b0daed695a786b992e66c2a06b24bc17cada14d342ca217dc368e3cc6b20870f",
+     "size": 2329
+    },
+    {
+     "name": "@document/program/vision_projector.loom",
+     "path": "program/vision_projector.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "c4bcb7cad21aa32d538406ae7171cf3835197e5a2d8578619e49034b080fb531",
+     "size": 11565
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/vision_pixels.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_pixels.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "2614ab82022b7512f7897d35ca63e1a7d942ae30cf1483075fe4a53b271b1c9f",
+     "size": 17024
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/vision_stages.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_stages.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "661fdc64cac8e55f07e86d2653566cd5f7301589d6f7435f8a39c7af73b84b20",
+     "size": 1981
+    },
+    {
+     "name": "@document/program/ple_cache_layout.loom",
+     "path": "program/ple_cache_layout.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "a452cba0b89835da06863eb4043847b761d4a0fb6cb6b4f627ff20499073378b",
+     "size": 2709
+    },
+    {
+     "name": "@document/program/shared/motif/sequence/qwen3_8/packet.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/packet.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "aebc6fe5feaa4ba3e5943145b5ab63b3db29d4b67eff218d25bd9a85a422e691",
+     "size": 10162
+    },
+    {
+     "name": "@document/program/shared/motif/sequence/qwen3_8/feedback.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/feedback.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "3fff9f3bccc1da8a04a77c44879e4c2043fe7812bd61e0defe7e0de8360c981a",
+     "size": 4797
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/epoch_target.loom",
+     "path": "program/shared/program/text/qwen3_8/epoch_target.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "2c283dbc3487e1a5e7f5f72a0528f58ad44346d4e2c7732fe0c0665ab86766bb",
+     "size": 1326
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/speculation.loom",
+     "path": "program/shared/program/text/qwen3_8/speculation.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "a4ed232aa8310bc72997afebef7344f7bcfe4216a521bb01a2dc1fed8dd4c773",
+     "size": 8933
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/storage.loom",
+     "path": "program/shared/program/text/qwen3_8/storage.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "cfe0675b79f272cf5e8927fba5c840bf9ab0b821d9db010012b294fe5dee362d",
+     "size": 9863
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/chat_history.loom",
+     "path": "program/shared/program/text/qwen3_8/chat_history.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e8c73b3d3ca9c8d061c826825319c07dab3e9e8cfc8f2c886914b45903c4f5ed",
+     "size": 15093
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/chat_media.loom",
+     "path": "program/shared/program/text/qwen3_8/chat_media.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "9cee80326bc59c8dbe0ecb11f6df7ad3db4c7bc2ee7813ff842d23394b233fef",
+     "size": 15741
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/vision_geometry.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_geometry.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "0a4b9483967192d10050eff4eeeb21059d2fdad20fbec427eefff8327919a0a4",
+     "size": 10165
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/vision_prepare.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_prepare.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "01aab5015c007664f9d9e1d2c7c205cd4f3a7690b1e093efc1e4a6b9e117498f",
+     "size": 3540
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/vision_control.loom",
+     "path": "program/shared/program/text/qwen3_8/vision_control.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e0c00c8085f6af8bbc36cc7a7b67ed7470f7a5ca3e217e73577fa4ab06fc3e20",
+     "size": 10984
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/workspace.loom",
+     "path": "program/shared/motif/vision/qwen3_8/workspace.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "b1551695f477083c97d147a64db91c787745ceecd6734fdfbff559315b94d933",
+     "size": 3979
+    },
+    {
+     "name": "@document/program/config.loom",
+     "path": "program/config.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "645c467242ad2495a00d731f446df432514d69ad07a5c1981258502e5d18a4f6",
+     "size": 8775
+    },
+    {
+     "name": "@document/program/shared/kernel/sequence/qwen3_8/accept.loom",
+     "path": "program/shared/kernel/sequence/qwen3_8/accept.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "1fa1eb07cd79edc9880be7644ca1bd9079ce26614e801605c3e1a245e7914d7d",
+     "size": 14106
+    },
+    {
+     "name": "@document/program/shared/kernel/sequence/qwen3_8/mtp_proposal.loom",
+     "path": "program/shared/kernel/sequence/qwen3_8/mtp_proposal.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "6213adfd3aa3138b8cb729b26c0da61c6a20252570101ca9d3f475d27b555146",
+     "size": 15268
+    },
+    {
+     "name": "@document/program/dispatch/embedding.loom",
+     "path": "program/dispatch/embedding.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "99a42508fec722ab2659cd7af138f1b975ecc969320d3d0af86d4b8ac3c4e504",
+     "size": 815
+    },
+    {
+     "name": "@document/program/dispatch/experts.loom",
+     "path": "program/dispatch/experts.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "cd061b13cf021b57a5443df471f40ee0a45c82dd71fe1eb59d82e0692254be73",
+     "size": 26897
+    },
+    {
+     "name": "@document/program/dispatch/gdn.loom",
+     "path": "program/dispatch/gdn.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "f62cb1a43358d86be388fd0df84d9ff2918b89eb1dff55be820dd4e910d06e5c",
+     "size": 18034
+    },
+    {
+     "name": "@document/program/dispatch/gdn_fusion.loom",
+     "path": "program/dispatch/gdn_fusion.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "baf78190f1100ff5ce1387959b0ccb5fa6fccc9fbb6379be4bee5aae80c9294c",
+     "size": 2463
+    },
+    {
+     "name": "@document/program/dispatch/hyperconnection.loom",
+     "path": "program/dispatch/hyperconnection.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "fec10b4cfe97d851264fd59ed3826919c101bb40d6869d3f6db3393b44994fe0",
+     "size": 30528
+    },
+    {
+     "name": "@document/program/dispatch/ple_consumer.loom",
+     "path": "program/dispatch/ple_consumer.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "a2c15edf75f1555448f4eec9bacdde07078c61742a1c96691281aa013579c183",
+     "size": 2642
+    },
+    {
+     "name": "@document/program/dispatch/ple_hash.loom",
+     "path": "program/dispatch/ple_hash.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "47aea288990be00b3a6bc1c07e98a0125b7924e09461ba2900c6ac51c9efff47",
+     "size": 1942
+    },
+    {
+     "name": "@document/program/dispatch/ple_lookup.loom",
+     "path": "program/dispatch/ple_lookup.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "39c8e1cdc7fb82c3abd4f4ff87ee0703f41daeee85f8d3a28fab41da207857be",
+     "size": 679
+    },
+    {
+     "name": "@document/program/dispatch/projection.loom",
+     "path": "program/dispatch/projection.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "b9e1eb1821d3223beb6f417650c8947635fab7c8bbb316b490f19c798f4131f0",
+     "size": 7649
+    },
+    {
+     "name": "@document/program/dispatch/qsa_split_attention.loom",
+     "path": "program/dispatch/qsa_split_attention.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "fddd35ab3f09cafb920990469e2d51c08993e434fda4a6e1777c2fc4093f7435",
+     "size": 1498
+    },
+    {
+     "name": "@document/program/dispatch/routing.loom",
+     "path": "program/dispatch/routing.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "b898c47ad1754a4dc52ca206483b4acccef0ed42cadebb635380965644889b88",
+     "size": 8871
+    },
+    {
+     "name": "@document/program/dispatch/weights_prepare.loom",
+     "path": "program/dispatch/weights_prepare.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "c0de0925e170037aa9174804c620999d653ccb459edee009d8048bbc51a430d9",
+     "size": 1413
+    },
+    {
+     "name": "@document/program/dispatch/capture.loom",
+     "path": "program/dispatch/capture.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "1af6a1250fb1163374e06092fca487a52f151ea61cc067254702597b0595b823",
+     "size": 1697
+    },
+    {
+     "name": "@document/program/kernel/draft_vocab.loom",
+     "path": "program/kernel/draft_vocab.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "c2e8b8bb8feb81d1231acaa89d53c158ae04f69f4dd590c7b7b3edb1ab685a5c",
+     "size": 18373
+    },
+    {
+     "name": "@document/program/kernel/embedding.loom",
+     "path": "program/kernel/embedding.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "6e3f6ec75d2676d55c3061b3070d8ab45e28c5bef854fee01abd30e011e124fb",
+     "size": 9038
+    },
+    {
+     "name": "@document/program/kernel/expert_block.loom",
+     "path": "program/kernel/expert_block.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "23441d66edb6aadd980bfea87c1089bf8622dbf16087e32e49e6f1dbca8d8f34",
+     "size": 46353
+    },
+    {
+     "name": "@document/program/kernel/expert_buckets.loom",
+     "path": "program/kernel/expert_buckets.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "f24fb914a22709c5960fc3ae8b1aa2c83485cf3d37aa852c1728a3e07f539065",
+     "size": 22898
+    },
+    {
+     "name": "@document/program/kernel/expert_down.loom",
+     "path": "program/kernel/expert_down.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "1aa27305e682019e85a012ac886165486b14e777cd3a5b4b8959a179fec0201a",
+     "size": 44822
+    },
+    {
+     "name": "@document/program/kernel/expert_matrix.loom",
+     "path": "program/kernel/expert_matrix.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "45e0a829faed54cddbcb1437d0232d6e054d4b4ceabb318392c73a2b2d13ac20",
+     "size": 39707
+    },
+    {
+     "name": "@document/program/kernel/experts.loom",
+     "path": "program/kernel/experts.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "2c5ceaa481952af930867f2ddabe45ce505a880ec4767024e4f2901b1b3f39b4",
+     "size": 26844
+    },
+    {
+     "name": "@document/program/kernel/f32_projection.loom",
+     "path": "program/kernel/f32_projection.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "a79073880198a69ace090a1aa59e888f1316eeadf2f0de17c12713263b82c55c",
+     "size": 17362
+    },
+    {
+     "name": "@document/program/kernel/gdn.loom",
+     "path": "program/kernel/gdn.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "02b7a62dd714e5d74cd42141602bc0a890699c7cbebf60c40c0c63ce04d12c3b",
+     "size": 25534
+    },
+    {
+     "name": "@document/program/kernel/gdn_decode.loom",
+     "path": "program/kernel/gdn_decode.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "79dc7eb0fc3b9ad281f2be2a814709ac8d5ff5f91c9009665e65f27d43f074f9",
+     "size": 26266
+    },
+    {
+     "name": "@document/program/kernel/gdn_fusion.loom",
+     "path": "program/kernel/gdn_fusion.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "4e0dc92da7ebdec4b2d520def3b18f139e11190e841f2f5efc73d09e9e3324ba",
+     "size": 36450
+    },
+    {
+     "name": "@document/program/kernel/gdn_window.loom",
+     "path": "program/kernel/gdn_window.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "17b87ab2c8cf927bf1a8288e2b388db58ac9c7b12697a9a3d081c9504f6a5b2a",
+     "size": 25807
+    },
+    {
+     "name": "@document/program/kernel/hyperconnection.loom",
+     "path": "program/kernel/hyperconnection.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "fc1bde701056be15c9a031b4663a2f991cf88ec93603ddd1ebd9bd12399cb836",
+     "size": 117274
+    },
+    {
+     "name": "@document/program/kernel/hyperconnection_matrix.loom",
+     "path": "program/kernel/hyperconnection_matrix.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "679545af374716d4cf8406394c46d1797005e8959829b75d06cc9cce02693077",
+     "size": 54152
+    },
+    {
+     "name": "@document/program/kernel/last_layer.loom",
+     "path": "program/kernel/last_layer.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "4beb319782cc2990be507b8961b62c69307798756b494d33133592eaed56c3b8",
+     "size": 12889
+    },
+    {
+     "name": "@document/program/kernel/lookup.loom",
+     "path": "program/kernel/lookup.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "ebdb3051ab37c0c824af6d07debaeed1b7717b15582c0a0bc31804f34b323d35",
+     "size": 20491
+    },
+    {
+     "name": "@document/program/kernel/lookup_cohort.loom",
+     "path": "program/kernel/lookup_cohort.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "b5ffa4a0539bf10f0d5e1fa297bf3e21a87e1dff58cd715315efe5c20655420c",
+     "size": 17484
+    },
+    {
+     "name": "@document/program/kernel/mtp.loom",
+     "path": "program/kernel/mtp.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "f6cb18ddbeb7e6c1bf54afc546280859cab4dcf74037a0db7c7c086926b3e10b",
+     "size": 13044
+    },
+    {
+     "name": "@document/program/kernel/mtp_matrix.loom",
+     "path": "program/kernel/mtp_matrix.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "aee11c2d3bf30a10da718bc67acd0e59e12682eea90ea27d3a8a4a4676881577",
+     "size": 8884
+    },
+    {
+     "name": "@document/program/kernel/mtp_state.loom",
+     "path": "program/kernel/mtp_state.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "5eca4a60edb5ac3983d9ea2ff11d9451fad93817832bd82d596c48571cc9067b",
+     "size": 16194
+    },
+    {
+     "name": "@document/program/kernel/pages.loom",
+     "path": "program/kernel/pages.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "298393d268a15333c1084ac3a204e581b28356c5993afcaaba54b25af58ad95d",
+     "size": 11721
+    },
+    {
+     "name": "@document/program/kernel/ple_consumer.loom",
+     "path": "program/kernel/ple_consumer.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "9cb214dc67314c3d8d5a7b3e506eab0aba88509ff285477e3fc918730d35bd3f",
+     "size": 19007
+    },
+    {
+     "name": "@document/program/kernel/ple_hash.loom",
+     "path": "program/kernel/ple_hash.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "d616b5d80ef267b8698053aab924663955ef5d77a2c2666524d501021a9064f2",
+     "size": 18166
+    },
+    {
+     "name": "@document/program/kernel/ple_lookup.loom",
+     "path": "program/kernel/ple_lookup.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "314fd244f011d69852f3ee5e104d0c03b504c6fcbe685151442c52a951e5b233",
+     "size": 3833
+    },
+    {
+     "name": "@document/program/kernel/projection.loom",
+     "path": "program/kernel/projection.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "28869f87c7f2cbd8fdcd1bac5b46560e385b92c307d62bedefcf67f92fa510df",
+     "size": 14553
+    },
+    {
+     "name": "@document/program/kernel/projection_qkv.loom",
+     "path": "program/kernel/projection_qkv.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "132eda6f61b06e6b767bbed30462de4815bfaa35194aa7706ebcdbd7b98959a0",
+     "size": 15071
+    },
+    {
+     "name": "@document/program/kernel/q8.loom",
+     "path": "program/kernel/q8.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "c96c515f1d2a65464f83510033786879be46f9a3204c2d923a3d4e7c371166ed",
+     "size": 19321
+    },
+    {
+     "name": "@document/program/kernel/q8_matrix.loom",
+     "path": "program/kernel/q8_matrix.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "7f95794ff1c81978d7f071e304f159131931c48c3e8ea682dfa07385af3ea7b4",
+     "size": 19764
+    },
+    {
+     "name": "@document/program/kernel/q8_projection.loom",
+     "path": "program/kernel/q8_projection.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "669362f230d5939397831a3b27647d53956df3f8c96a4e581a13739338271259",
+     "size": 10256
+    },
+    {
+     "name": "@document/program/kernel/qsa_attention.loom",
+     "path": "program/kernel/qsa_attention.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "82c1f7ccffa6e43f15af7dedff7472e3823de5b0777a61afc565239951e4b85f",
+     "size": 11262
+    },
+    {
+     "name": "@document/program/kernel/qsa_cohorts.loom",
+     "path": "program/kernel/qsa_cohorts.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "0f6a3d3a187e5f45ef7fa3df49f865acddfd5ee3feee2bd03f7ec47506660be8",
+     "size": 22336
+    },
+    {
+     "name": "@document/program/kernel/qsa_indexer.loom",
+     "path": "program/kernel/qsa_indexer.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "c8a8764cc6209db3323f9aba4997c1d1d4cb3011b68a0fafaecdc5490fc5f385",
+     "size": 50545
+    },
+    {
+     "name": "@document/program/kernel/qsa_matrix.loom",
+     "path": "program/kernel/qsa_matrix.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "fad7e1b1aa3dae3eeef7a6214a09bf5de89546cf547e8c961a8e11802cdb48d2",
+     "size": 47095
+    },
+    {
+     "name": "@document/program/kernel/qsa_rotary.loom",
+     "path": "program/kernel/qsa_rotary.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "218dde50b1172f9365705c592baabbcf0a586e166002578a20b7775b38e04123",
+     "size": 4011
+    },
+    {
+     "name": "@document/program/kernel/qsa_score_tiled.loom",
+     "path": "program/kernel/qsa_score_tiled.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "8505c6f179c33bab4f43eeb7a9544d6754cf31f9260d315c1225518a9205baa5",
+     "size": 17415
+    },
+    {
+     "name": "@document/program/kernel/qsa_selection.loom",
+     "path": "program/kernel/qsa_selection.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "ab3f3d7c7485e2d199aa1d7d477b42b1836b1135fb0678b077b8a96f7af7ae04",
+     "size": 32714
+    },
+    {
+     "name": "@document/program/kernel/qsa_split_attention.loom",
+     "path": "program/kernel/qsa_split_attention.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "da14a7f7619db9caaa877dfc52f84be0bfe0e48d80cf7a306362c8a507631741",
+     "size": 20299
+    },
+    {
+     "name": "@document/program/kernel/quantized.loom",
+     "path": "program/kernel/quantized.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "da7f3da276eefbe81ec4cc7a88a9a48caffe0a4391481dc4561240dcf5a9c041",
+     "size": 17053
+    },
+    {
+     "name": "@document/program/kernel/routing.loom",
+     "path": "program/kernel/routing.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "fd3064cac1e9d40fa67376d3a4cd1fa1e16865778b207367901a219dbde656a7",
+     "size": 19408
+    },
+    {
+     "name": "@document/program/kernel/routing_matrix.loom",
+     "path": "program/kernel/routing_matrix.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "bfca4be3dee5c31c86afd1184100d0e5cca9992f95aae67bc001a597f4b148e6",
+     "size": 10427
+    },
+    {
+     "name": "@document/program/kernel/speculation.loom",
+     "path": "program/kernel/speculation.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e514cf312dd5ab97e210fe150bb7ee159082f0b95650ca7d509f6deabe2a1631",
+     "size": 11673
+    },
+    {
+     "name": "@document/program/kernel/weights_prepare.loom",
+     "path": "program/kernel/weights_prepare.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "b5cedd8c59ae27459b4ffe9069c9605a6fb06f67502004edef0c91168116fcda",
+     "size": 5771
+    },
+    {
+     "name": "@document/program/kernel/work.loom",
+     "path": "program/kernel/work.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "733db65b2cd54248ebc32f9375d2d8ff159f70a6a4b4b08548adebaafd03e1b2",
+     "size": 7444
+    },
+    {
+     "name": "@document/program/kernel/ple_cache.loom",
+     "path": "program/kernel/ple_cache.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "328ad5c17c56fdae031c8fb6c1333e5ce36e86c4257b4413d7b1feaad67de470",
+     "size": 9936
+    },
+    {
+     "name": "@document/program/kernel/ple_cache_lookup.loom",
+     "path": "program/kernel/ple_cache_lookup.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "4459a9fcb634213a1eebbc493fb7acaf64194ca2e1b3d19538ff35490d2a28f9",
+     "size": 4275
+    },
+    {
+     "name": "@document/program/shared/motif/format/ggml/iq4_nl.loom",
+     "path": "program/shared/motif/format/ggml/iq4_nl.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "09ec63875cd42b4baf3d582080f568d464e0908a7dbd6e50c4e2be19c25169b1",
+     "size": 1951
+    },
+    {
+     "name": "@document/program/shared/motif/format/ggml/q4_k.loom",
+     "path": "program/shared/motif/format/ggml/q4_k.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "1974fb591273c0442ad55b6b475ebe9e8b8c8d0dc71294bff1dd8830c49640d3",
+     "size": 11801
+    },
+    {
+     "name": "@document/program/shared/motif/format/ggml/q5_1.loom",
+     "path": "program/shared/motif/format/ggml/q5_1.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "295d579541955ef40245785c85f3ee9a5aeeebc7f310228d481d0ae8bf1ae492",
+     "size": 4240
+    },
+    {
+     "name": "@document/program/shared/motif/format/ggml/q5_k.loom",
+     "path": "program/shared/motif/format/ggml/q5_k.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "97acf57389b15ef3bc3bab3ce71af0d9482263531ca128cde87c3b55ecccd46c",
+     "size": 9177
+    },
+    {
+     "name": "@document/program/shared/motif/format/ggml/q8_0.loom",
+     "path": "program/shared/motif/format/ggml/q8_0.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "dee338d4faa5eb4d919caa066fd308455800bb715851c572eabaa7e3ac402631",
+     "size": 3543
+    },
+    {
+     "name": "@document/program/shared/motif/sequence/qwen3_8/continuation.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/continuation.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "baaf509fe73fd27ec290084b6b411640f704afcc148d7541742d026aa8cc067f",
+     "size": 17834
+    },
+    {
+     "name": "@document/program/shared/motif/sequence/qwen3_8/input.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/input.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "c4ec2f00686a19243dfd4fd561a5cd03787c3d92f5c3812faf84c1742a87742b",
+     "size": 4241
+    },
+    {
+     "name": "@document/program/shared/motif/sequence/qwen3_8/span.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/span.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "6b327ba9e213087a2f96e01c22a16200477b82994d78890dedce8e0a8a576a7f",
+     "size": 11491
+    },
+    {
+     "name": "@document/program/shared/motif/tensor/random.loom",
+     "path": "program/shared/motif/tensor/random.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "ef2ff1cf0fd03cc975284bae8ebb1450a3480230ff1ceef5139c1d2c560f6b6d",
+     "size": 3787
+    },
+    {
+     "name": "@document/program/shared/motif/tensor/sampling.loom",
+     "path": "program/shared/motif/tensor/sampling.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e12ae76d6566a844fa54aedf09a64eae17ba9cfaca5054d16b3b4d328a0c31e1",
+     "size": 22267
+    },
+    {
+     "name": "@document/program/shared/program/text/qwen3_8/media.loom",
+     "path": "program/shared/program/text/qwen3_8/media.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "9e2e3da917f2bff2cabaf964e526f63e338a455503b39952d9429a531f6faee2",
+     "size": 14262
+    },
+    {
+     "name": "@document/program/shared/motif/linear/ggml/q8_0_bf16_matrix.loom",
+     "path": "program/shared/motif/linear/ggml/q8_0_bf16_matrix.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "af61462b8dd96cbc1340f4f8ecf4b1fe24b82e74e716f45f10b1d94161960520",
+     "size": 39359
+    },
+    {
+     "name": "@document/program/shared/motif/sequence/qwen3_8/draft_vocabulary.loom",
+     "path": "program/shared/motif/sequence/qwen3_8/draft_vocabulary.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "7f747c305f4f699502a2859ec94775d0104d711b43fe056e6351a78ad824d5c3",
+     "size": 9390
+    },
+    {
+     "name": "@document/program/shared/motif/tensor/gated_delta.loom",
+     "path": "program/shared/motif/tensor/gated_delta.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "af0b0110504d7f0e6504d6bb1d148f881566c2b7bf5d79435462c9f03273cf86",
+     "size": 2176
+    },
+    {
+     "name": "@document/program/shared/motif/tensor/matrix_publication.loom",
+     "path": "program/shared/motif/tensor/matrix_publication.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "5d8bf98d5102585e3e46017162c9a9b6eadba11d5aab083fd96ed3dc4f62f516",
+     "size": 3436
+    },
+    {
+     "name": "@document/program/shared/motif/cache/cohort.loom",
+     "path": "program/shared/motif/cache/cohort.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "38c18faaa9788b94dff7d0a5a00d1a7e4e46d3d1711b6683e3e75957b15cee37",
+     "size": 6683
+    },
+    {
+     "name": "@document/program/dispatch/vision.loom",
+     "path": "program/dispatch/vision.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "cd344d2cb9efcfc43d0c23b4d34e44166ec1b24addd1f4c555a3635c0223519a",
+     "size": 19445
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/attention.loom",
+     "path": "program/shared/motif/vision/qwen3_8/attention.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "2a54a997aaa9f876503489995a1f197609594925106e58641a642f702c4a6126",
+     "size": 52113
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/ffn.loom",
+     "path": "program/shared/motif/vision/qwen3_8/ffn.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "ea10277eb31882b878539ba17bb3e284e09424b97a8df72cde3c95cb90171040",
+     "size": 31904
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/key_value.loom",
+     "path": "program/shared/motif/vision/qwen3_8/key_value.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "ce364e950cf857658cad351f15ae1a45ca15df2385dfbced3fe40af7ec9470fa",
+     "size": 34315
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/merger.loom",
+     "path": "program/shared/motif/vision/qwen3_8/merger.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e2a29230911bf12cba3d6bba1a3c293fdf6c5cf9b74a7280f849aaafc67375ba",
+     "size": 26088
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/normalization.loom",
+     "path": "program/shared/motif/vision/qwen3_8/normalization.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "e7316195f5c40a9ce7c9a813d98118c59811aa1b8d2b5e878a6cf1e9523ab080",
+     "size": 13285
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/patch.loom",
+     "path": "program/shared/motif/vision/qwen3_8/patch.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "6e05db2c8213c1655fdc0533b0c9b8a3923fe1018b3a81a1a8a9fe7a8e5b5551",
+     "size": 17723
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/resize.loom",
+     "path": "program/shared/motif/vision/qwen3_8/resize.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "3c2155d9a694a7e4ed49d6e0d8a834a5c9e5f11e2b6cad3b0ed80a5377cab5e4",
+     "size": 20160
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/panels.loom",
+     "path": "program/shared/motif/vision/qwen3_8/panels.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "555761969cb4a5c44bc7209f6ee68c79ffd6827d03d3e8e984ce0af710026798",
+     "size": 4032
+    },
+    {
+     "name": "@document/program/shared/motif/vision/qwen3_8/precision.loom",
+     "path": "program/shared/motif/vision/qwen3_8/precision.loom",
+     "repo": null,
+     "revision": null,
+     "sha256": "ad79f0390060802c57d02c3cd8579b151047ae8e3c42d8d47a020a701d9ed3b9",
+     "size": 6089
+    }
+   ],
+   "licence": {
+    "accept_reason": null,
+    "key": null,
+    "label": "card mit / weights apache-2.0",
+    "link": "https://huggingface.co/johnlockejrr/orcarouter-Qwen3.8-Flash-Next-Uncensored-GGUF/blob/102f547df3047fa5e1bd04799df83fb514cea0e2/README.md"
+   },
+   "name": "orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
+   "revision": "a863de6d2ff6d23a3c1f5816f30617df34daf4de"
   },
   "Kilt4832/Vesper-26B-A4B-Nocturne-i1-Q4_K_M_hb16-loom": {
    "bytes": 17682008435,
@@ -79208,7 +81383,7 @@
      "name": "draft_weights.loom",
      "path": "draft_weights.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "3fc82bf122dd8a397a4a2028e85bd522b2e7eb167c4a4502e8f934dac630895f",
      "size": 5414
     },
@@ -79216,7 +81391,7 @@
      "name": "head_weights.loom",
      "path": "head_weights.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "746132fc59c158cd5d6b43a57275b023280675d97c1c477e1ec3b41ed7f66ded",
      "size": 3846
     },
@@ -79224,7 +81399,7 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "e4f2190025d05fa76fbc7bf7f0586a03dc7a809c5f56a0d49ee3a34be40a4d22",
      "size": 5956
     },
@@ -79232,7 +81407,7 @@
      "name": "program/control.loom",
      "path": "program/control.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "27af447fe62df7b58ba67d0aab248125a2b0182441bed5b4324fe2c6be4c9e98",
      "size": 345865
     },
@@ -79240,7 +81415,7 @@
      "name": "program/llm.loom",
      "path": "program/llm.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "fe42dc597726dee5f5d9ebbc63a87b73de4b98194fc731b048d7cd108706bed5",
      "size": 10203350
     },
@@ -79248,7 +81423,7 @@
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "30bb490cd5de09e7c31f298c7703d476b0de4df8e7589233d93f18bb2ceab063",
      "size": 29692
     },
@@ -79256,7 +81431,7 @@
      "name": "program/service.loom",
      "path": "program/service.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "ec22f697a46d4daa9048cc45ada665a5e129e4b89f9f25780c33f2c25848f5a2",
      "size": 26474
     },
@@ -79264,7 +81439,7 @@
      "name": "program/storage.loom",
      "path": "program/storage.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "e3434e90f5eb5211151a91a3710b56b2b23a88a0c83395e7071bf309617b2901",
      "size": 12749
     },
@@ -79272,7 +81447,7 @@
      "name": "program/vision_control.loom",
      "path": "program/vision_control.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "49eba21b9413167d0c293012732acdea2be1094d5e0af3cc8b86c48e8a50292b",
      "size": 8539
     },
@@ -79280,7 +81455,7 @@
      "name": "program/vision_encoder.loom",
      "path": "program/vision_encoder.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "5497992d2e1d6ff672375b463d5630884496c87eb7fde2586fe6ff5e25268a3a",
      "size": 295912
     },
@@ -79288,7 +81463,7 @@
      "name": "program/vision_prepare.loom",
      "path": "program/vision_prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "07eced7f2aad47107ab0f8f4f712d826a69684bad8ec429950c535a37019dc28",
      "size": 1804
     },
@@ -79296,7 +81471,7 @@
      "name": "program/vision_stages.loom",
      "path": "program/vision_stages.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "0aa463123aa20128c17c6659f1a4b4539727cca472addaa61825597b2fae7004",
      "size": 916
     },
@@ -79304,7 +81479,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "a45fdc4e7e66a035de236d2694742fed5645327051caace5f8312013a879f9b1",
      "size": 12242935
     },
@@ -79312,7 +81487,7 @@
      "name": "weights.loom",
      "path": "weights.loom",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "48e1cb8c664c4a78ab821ab6d985b354a4009f1e82439d82872a7771bb3fd984",
      "size": 103772
     },
@@ -79320,14 +81495,14 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "9f0a6aab9cdf286cbb4e49c1e469dceb8848e534abf6c060a009ba6fa609d7d1"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "31499b9e3e978aa1e5fdb082e2f5941032e24e6710f3263ce8f970393b0c66ee"
     },
     {
@@ -79366,7 +81541,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-     "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d",
+     "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932",
      "sha256": "a45fdc4e7e66a035de236d2694742fed5645327051caace5f8312013a879f9b1",
      "size": 12242935
     }
@@ -79378,7 +81553,7 @@
     "link": "https://huggingface.co/mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF/blob/1a49400bbd605ce02d56cba171058272e7ebaf5b/README.md"
    },
    "name": "Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
-   "revision": "d97f4a4dce3c258a9425c1660550166ae6f5e30d"
+   "revision": "a9707b17ac69d0c72a9f072b1bd62c0a79264932"
   },
   "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom": {
    "bytes": 21876449482,
@@ -79391,7 +81566,7 @@
      "name": "head_weights.loom",
      "path": "head_weights.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "3810cad78cd2841a8e5ea779a37324dcd8e9cfe1a3a7d4b53e931d97654e2579",
      "size": 3098
     },
@@ -79399,7 +81574,7 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "5b6dc53cb558b8ea53ef733efaa150bd6c2469784c1a1156a3e6f6c8ff150754",
      "size": 15126
     },
@@ -79407,7 +81582,7 @@
      "name": "program/control.loom",
      "path": "program/control.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "e9075943f5b2969364c424c5dc0e3e654200bc51c60ab5b8fefd4f62255f2ded",
      "size": 185026
     },
@@ -79415,7 +81590,7 @@
      "name": "program/llm.loom",
      "path": "program/llm.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "2c3f0655c3e08d7df8f1e1787daa7727840c52e148f84e85e2bf7f37ae0bb011",
      "size": 4208820
     },
@@ -79423,7 +81598,7 @@
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "62a6aa80a8d5bd2f16a613aff485d1d44e8815be61b50662565f60db48193ab4",
      "size": 16423
     },
@@ -79431,7 +81606,7 @@
      "name": "program/service.loom",
      "path": "program/service.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "c4ce95ba0775317e8723cbb5aad545c6d073fa336d09f5ea28b2336222d01ca7",
      "size": 26473
     },
@@ -79439,7 +81614,7 @@
      "name": "program/storage.loom",
      "path": "program/storage.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "69ab78ebbf536ce741887077335fbf973694bac4957522fa70e265d87194c891",
      "size": 12742
     },
@@ -79447,7 +81622,7 @@
      "name": "program/vision_control.loom",
      "path": "program/vision_control.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "9c2ff0ca17e7d1f20197036e0cd4377785ec09d27565e7506f3d88967c38f2a2",
      "size": 8539
     },
@@ -79455,7 +81630,7 @@
      "name": "program/vision_encoder.loom",
      "path": "program/vision_encoder.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "923b14bad4fe563f7d3052a4795bd182035a7d2838daaa516a31fd556e71977e",
      "size": 297030
     },
@@ -79463,7 +81638,7 @@
      "name": "program/vision_prepare.loom",
      "path": "program/vision_prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "14ee1c788d8382471b0dbd8fbb71bb4ffe7bd493582740992ce77a54c827b49d",
      "size": 1814
     },
@@ -79471,7 +81646,7 @@
      "name": "program/vision_stages.loom",
      "path": "program/vision_stages.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "0aa463123aa20128c17c6659f1a4b4539727cca472addaa61825597b2fae7004",
      "size": 916
     },
@@ -79479,7 +81654,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "cf360f770fae77c3e5e783bce81eb01aebda1627cdc38736b4a0d30f8c5f4fe7",
      "size": 9832586
     },
@@ -79487,7 +81662,7 @@
      "name": "weights.loom",
      "path": "weights.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "fb3c96e131283f9f78f45b2fff79bd3b2e86f292e012f1f37d752e15edafc916",
      "size": 121
     },
@@ -79495,14 +81670,14 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "0c019a1deb40c184d249264c2354a12ba4009c32371ea7f3d82f9c8e04e1f661"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "8d32afa7af0cf31b95b3004e3861fc900de74b696f5c6a52ed6be608110bdcaa"
     },
     {
@@ -79533,7 +81708,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-     "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f",
+     "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1",
      "sha256": "cf360f770fae77c3e5e783bce81eb01aebda1627cdc38736b4a0d30f8c5f4fe7",
      "size": 9832586
     }
@@ -79545,7 +81720,7 @@
     "link": "https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF/blob/fea2048c38233de2861f15f76142191ec7dc1f51/README.md"
    },
    "name": "Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
-   "revision": "dc836f2d2f3a69ab86e1de00b54751ef32301c0f"
+   "revision": "28bed12764bca2f6d354f223cd5d232a60415bf1"
   },
   "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom": {
    "bytes": 115041576808,
@@ -79558,7 +81733,7 @@
      "name": "llm_config.json",
      "path": "llm_config.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "81fc5e8c0b2d15535bab26d9bd381b71214c8622df182db14cba43a783dc66bc",
      "size": 7810
     },
@@ -79566,7 +81741,7 @@
      "name": "program/attention.loom",
      "path": "program/attention.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "dec80b1eb8e3c12bf3c9f4925695f8de46fa4cb50768edc160273a735b3373d8",
      "size": 2431
     },
@@ -79574,7 +81749,7 @@
      "name": "program/config.loom",
      "path": "program/config.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "645c467242ad2495a00d731f446df432514d69ad07a5c1981258502e5d18a4f6",
      "size": 8775
     },
@@ -79582,7 +81757,7 @@
      "name": "program/dispatch/capture.loom",
      "path": "program/dispatch/capture.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "1af6a1250fb1163374e06092fca487a52f151ea61cc067254702597b0595b823",
      "size": 1697
     },
@@ -79590,7 +81765,7 @@
      "name": "program/dispatch/embedding.loom",
      "path": "program/dispatch/embedding.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "99a42508fec722ab2659cd7af138f1b975ecc969320d3d0af86d4b8ac3c4e504",
      "size": 815
     },
@@ -79598,7 +81773,7 @@
      "name": "program/dispatch/experts.loom",
      "path": "program/dispatch/experts.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "cd061b13cf021b57a5443df471f40ee0a45c82dd71fe1eb59d82e0692254be73",
      "size": 26897
     },
@@ -79606,7 +81781,7 @@
      "name": "program/dispatch/gdn.loom",
      "path": "program/dispatch/gdn.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "f62cb1a43358d86be388fd0df84d9ff2918b89eb1dff55be820dd4e910d06e5c",
      "size": 18034
     },
@@ -79614,7 +81789,7 @@
      "name": "program/dispatch/gdn_fusion.loom",
      "path": "program/dispatch/gdn_fusion.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "baf78190f1100ff5ce1387959b0ccb5fa6fccc9fbb6379be4bee5aae80c9294c",
      "size": 2463
     },
@@ -79622,7 +81797,7 @@
      "name": "program/dispatch/hyperconnection.loom",
      "path": "program/dispatch/hyperconnection.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "fec10b4cfe97d851264fd59ed3826919c101bb40d6869d3f6db3393b44994fe0",
      "size": 30528
     },
@@ -79630,7 +81805,7 @@
      "name": "program/dispatch/ple_consumer.loom",
      "path": "program/dispatch/ple_consumer.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "a2c15edf75f1555448f4eec9bacdde07078c61742a1c96691281aa013579c183",
      "size": 2642
     },
@@ -79638,7 +81813,7 @@
      "name": "program/dispatch/ple_hash.loom",
      "path": "program/dispatch/ple_hash.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "47aea288990be00b3a6bc1c07e98a0125b7924e09461ba2900c6ac51c9efff47",
      "size": 1942
     },
@@ -79646,7 +81821,7 @@
      "name": "program/dispatch/ple_lookup.loom",
      "path": "program/dispatch/ple_lookup.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "39c8e1cdc7fb82c3abd4f4ff87ee0703f41daeee85f8d3a28fab41da207857be",
      "size": 679
     },
@@ -79654,7 +81829,7 @@
      "name": "program/dispatch/projection.loom",
      "path": "program/dispatch/projection.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "b9e1eb1821d3223beb6f417650c8947635fab7c8bbb316b490f19c798f4131f0",
      "size": 7649
     },
@@ -79662,7 +81837,7 @@
      "name": "program/dispatch/qsa_split_attention.loom",
      "path": "program/dispatch/qsa_split_attention.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "fddd35ab3f09cafb920990469e2d51c08993e434fda4a6e1777c2fc4093f7435",
      "size": 1498
     },
@@ -79670,7 +81845,7 @@
      "name": "program/dispatch/routing.loom",
      "path": "program/dispatch/routing.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "b898c47ad1754a4dc52ca206483b4acccef0ed42cadebb635380965644889b88",
      "size": 8871
     },
@@ -79678,7 +81853,7 @@
      "name": "program/dispatch/vision.loom",
      "path": "program/dispatch/vision.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "cd344d2cb9efcfc43d0c23b4d34e44166ec1b24addd1f4c555a3635c0223519a",
      "size": 19445
     },
@@ -79686,7 +81861,7 @@
      "name": "program/dispatch/weights_prepare.loom",
      "path": "program/dispatch/weights_prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "c0de0925e170037aa9174804c620999d653ccb459edee009d8048bbc51a430d9",
      "size": 1413
     },
@@ -79694,7 +81869,7 @@
      "name": "program/epoch.loom",
      "path": "program/epoch.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "ab34ad4bcabe00116d188b461a5458081977f2cbba93bf95d79f8efb94b6237c",
      "size": 21220
     },
@@ -79702,7 +81877,7 @@
      "name": "program/ffn.loom",
      "path": "program/ffn.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "333bade4ff55eac51217f7d3b0830d513318bb697c5be967cca227c68967c53a",
      "size": 3834
     },
@@ -79710,7 +81885,7 @@
      "name": "program/head.loom",
      "path": "program/head.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "7c8a9bd7e9960d4dcb17ab774da4b3e222e11bd7116e9110f7d16c6ecf0da595",
      "size": 27767
     },
@@ -79718,7 +81893,7 @@
      "name": "program/identity.loom",
      "path": "program/identity.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "99302b84ffedc17859d4b1f404b3278ef5ae2837aa0343f035eff1ab1cd0f2a2",
      "size": 287
     },
@@ -79726,7 +81901,7 @@
      "name": "program/kernel/draft_vocab.loom",
      "path": "program/kernel/draft_vocab.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "c2e8b8bb8feb81d1231acaa89d53c158ae04f69f4dd590c7b7b3edb1ab685a5c",
      "size": 18373
     },
@@ -79734,7 +81909,7 @@
      "name": "program/kernel/embedding.loom",
      "path": "program/kernel/embedding.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "6e3f6ec75d2676d55c3061b3070d8ab45e28c5bef854fee01abd30e011e124fb",
      "size": 9038
     },
@@ -79742,7 +81917,7 @@
      "name": "program/kernel/expert_block.loom",
      "path": "program/kernel/expert_block.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "23441d66edb6aadd980bfea87c1089bf8622dbf16087e32e49e6f1dbca8d8f34",
      "size": 46353
     },
@@ -79750,7 +81925,7 @@
      "name": "program/kernel/expert_buckets.loom",
      "path": "program/kernel/expert_buckets.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "f24fb914a22709c5960fc3ae8b1aa2c83485cf3d37aa852c1728a3e07f539065",
      "size": 22898
     },
@@ -79758,7 +81933,7 @@
      "name": "program/kernel/expert_down.loom",
      "path": "program/kernel/expert_down.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "1aa27305e682019e85a012ac886165486b14e777cd3a5b4b8959a179fec0201a",
      "size": 44822
     },
@@ -79766,7 +81941,7 @@
      "name": "program/kernel/expert_matrix.loom",
      "path": "program/kernel/expert_matrix.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "45e0a829faed54cddbcb1437d0232d6e054d4b4ceabb318392c73a2b2d13ac20",
      "size": 39707
     },
@@ -79774,7 +81949,7 @@
      "name": "program/kernel/experts.loom",
      "path": "program/kernel/experts.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "2c5ceaa481952af930867f2ddabe45ce505a880ec4767024e4f2901b1b3f39b4",
      "size": 26844
     },
@@ -79782,7 +81957,7 @@
      "name": "program/kernel/f32_projection.loom",
      "path": "program/kernel/f32_projection.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "a79073880198a69ace090a1aa59e888f1316eeadf2f0de17c12713263b82c55c",
      "size": 17362
     },
@@ -79790,7 +81965,7 @@
      "name": "program/kernel/gdn.loom",
      "path": "program/kernel/gdn.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "02b7a62dd714e5d74cd42141602bc0a890699c7cbebf60c40c0c63ce04d12c3b",
      "size": 25534
     },
@@ -79798,7 +81973,7 @@
      "name": "program/kernel/gdn_decode.loom",
      "path": "program/kernel/gdn_decode.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "79dc7eb0fc3b9ad281f2be2a814709ac8d5ff5f91c9009665e65f27d43f074f9",
      "size": 26266
     },
@@ -79806,7 +81981,7 @@
      "name": "program/kernel/gdn_fusion.loom",
      "path": "program/kernel/gdn_fusion.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "4e0dc92da7ebdec4b2d520def3b18f139e11190e841f2f5efc73d09e9e3324ba",
      "size": 36450
     },
@@ -79814,7 +81989,7 @@
      "name": "program/kernel/gdn_window.loom",
      "path": "program/kernel/gdn_window.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "17b87ab2c8cf927bf1a8288e2b388db58ac9c7b12697a9a3d081c9504f6a5b2a",
      "size": 25807
     },
@@ -79822,7 +81997,7 @@
      "name": "program/kernel/hyperconnection.loom",
      "path": "program/kernel/hyperconnection.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "fc1bde701056be15c9a031b4663a2f991cf88ec93603ddd1ebd9bd12399cb836",
      "size": 117274
     },
@@ -79830,7 +82005,7 @@
      "name": "program/kernel/hyperconnection_matrix.loom",
      "path": "program/kernel/hyperconnection_matrix.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "679545af374716d4cf8406394c46d1797005e8959829b75d06cc9cce02693077",
      "size": 54152
     },
@@ -79838,7 +82013,7 @@
      "name": "program/kernel/last_layer.loom",
      "path": "program/kernel/last_layer.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "4beb319782cc2990be507b8961b62c69307798756b494d33133592eaed56c3b8",
      "size": 12889
     },
@@ -79846,7 +82021,7 @@
      "name": "program/kernel/lookup.loom",
      "path": "program/kernel/lookup.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "ebdb3051ab37c0c824af6d07debaeed1b7717b15582c0a0bc31804f34b323d35",
      "size": 20491
     },
@@ -79854,7 +82029,7 @@
      "name": "program/kernel/lookup_cohort.loom",
      "path": "program/kernel/lookup_cohort.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "b5ffa4a0539bf10f0d5e1fa297bf3e21a87e1dff58cd715315efe5c20655420c",
      "size": 17484
     },
@@ -79862,7 +82037,7 @@
      "name": "program/kernel/mtp.loom",
      "path": "program/kernel/mtp.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "f6cb18ddbeb7e6c1bf54afc546280859cab4dcf74037a0db7c7c086926b3e10b",
      "size": 13044
     },
@@ -79870,7 +82045,7 @@
      "name": "program/kernel/mtp_matrix.loom",
      "path": "program/kernel/mtp_matrix.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "aee11c2d3bf30a10da718bc67acd0e59e12682eea90ea27d3a8a4a4676881577",
      "size": 8884
     },
@@ -79878,7 +82053,7 @@
      "name": "program/kernel/mtp_state.loom",
      "path": "program/kernel/mtp_state.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "5eca4a60edb5ac3983d9ea2ff11d9451fad93817832bd82d596c48571cc9067b",
      "size": 16194
     },
@@ -79886,7 +82061,7 @@
      "name": "program/kernel/pages.loom",
      "path": "program/kernel/pages.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "298393d268a15333c1084ac3a204e581b28356c5993afcaaba54b25af58ad95d",
      "size": 11721
     },
@@ -79894,7 +82069,7 @@
      "name": "program/kernel/ple_cache.loom",
      "path": "program/kernel/ple_cache.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "328ad5c17c56fdae031c8fb6c1333e5ce36e86c4257b4413d7b1feaad67de470",
      "size": 9936
     },
@@ -79902,7 +82077,7 @@
      "name": "program/kernel/ple_cache_lookup.loom",
      "path": "program/kernel/ple_cache_lookup.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "4459a9fcb634213a1eebbc493fb7acaf64194ca2e1b3d19538ff35490d2a28f9",
      "size": 4275
     },
@@ -79910,7 +82085,7 @@
      "name": "program/kernel/ple_consumer.loom",
      "path": "program/kernel/ple_consumer.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "9cb214dc67314c3d8d5a7b3e506eab0aba88509ff285477e3fc918730d35bd3f",
      "size": 19007
     },
@@ -79918,7 +82093,7 @@
      "name": "program/kernel/ple_hash.loom",
      "path": "program/kernel/ple_hash.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "d616b5d80ef267b8698053aab924663955ef5d77a2c2666524d501021a9064f2",
      "size": 18166
     },
@@ -79926,7 +82101,7 @@
      "name": "program/kernel/ple_lookup.loom",
      "path": "program/kernel/ple_lookup.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "314fd244f011d69852f3ee5e104d0c03b504c6fcbe685151442c52a951e5b233",
      "size": 3833
     },
@@ -79934,7 +82109,7 @@
      "name": "program/kernel/projection.loom",
      "path": "program/kernel/projection.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "28869f87c7f2cbd8fdcd1bac5b46560e385b92c307d62bedefcf67f92fa510df",
      "size": 14553
     },
@@ -79942,7 +82117,7 @@
      "name": "program/kernel/projection_qkv.loom",
      "path": "program/kernel/projection_qkv.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "132eda6f61b06e6b767bbed30462de4815bfaa35194aa7706ebcdbd7b98959a0",
      "size": 15071
     },
@@ -79950,7 +82125,7 @@
      "name": "program/kernel/q8.loom",
      "path": "program/kernel/q8.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "c96c515f1d2a65464f83510033786879be46f9a3204c2d923a3d4e7c371166ed",
      "size": 19321
     },
@@ -79958,7 +82133,7 @@
      "name": "program/kernel/q8_matrix.loom",
      "path": "program/kernel/q8_matrix.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "7f95794ff1c81978d7f071e304f159131931c48c3e8ea682dfa07385af3ea7b4",
      "size": 19764
     },
@@ -79966,7 +82141,7 @@
      "name": "program/kernel/q8_projection.loom",
      "path": "program/kernel/q8_projection.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "669362f230d5939397831a3b27647d53956df3f8c96a4e581a13739338271259",
      "size": 10256
     },
@@ -79974,7 +82149,7 @@
      "name": "program/kernel/qsa_attention.loom",
      "path": "program/kernel/qsa_attention.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "82c1f7ccffa6e43f15af7dedff7472e3823de5b0777a61afc565239951e4b85f",
      "size": 11262
     },
@@ -79982,7 +82157,7 @@
      "name": "program/kernel/qsa_cohorts.loom",
      "path": "program/kernel/qsa_cohorts.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "0f6a3d3a187e5f45ef7fa3df49f865acddfd5ee3feee2bd03f7ec47506660be8",
      "size": 22336
     },
@@ -79990,7 +82165,7 @@
      "name": "program/kernel/qsa_indexer.loom",
      "path": "program/kernel/qsa_indexer.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "c8a8764cc6209db3323f9aba4997c1d1d4cb3011b68a0fafaecdc5490fc5f385",
      "size": 50545
     },
@@ -79998,7 +82173,7 @@
      "name": "program/kernel/qsa_matrix.loom",
      "path": "program/kernel/qsa_matrix.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "fad7e1b1aa3dae3eeef7a6214a09bf5de89546cf547e8c961a8e11802cdb48d2",
      "size": 47095
     },
@@ -80006,7 +82181,7 @@
      "name": "program/kernel/qsa_rotary.loom",
      "path": "program/kernel/qsa_rotary.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "218dde50b1172f9365705c592baabbcf0a586e166002578a20b7775b38e04123",
      "size": 4011
     },
@@ -80014,7 +82189,7 @@
      "name": "program/kernel/qsa_score_tiled.loom",
      "path": "program/kernel/qsa_score_tiled.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "8505c6f179c33bab4f43eeb7a9544d6754cf31f9260d315c1225518a9205baa5",
      "size": 17415
     },
@@ -80022,7 +82197,7 @@
      "name": "program/kernel/qsa_selection.loom",
      "path": "program/kernel/qsa_selection.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "ab3f3d7c7485e2d199aa1d7d477b42b1836b1135fb0678b077b8a96f7af7ae04",
      "size": 32714
     },
@@ -80030,7 +82205,7 @@
      "name": "program/kernel/qsa_split_attention.loom",
      "path": "program/kernel/qsa_split_attention.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "da14a7f7619db9caaa877dfc52f84be0bfe0e48d80cf7a306362c8a507631741",
      "size": 20299
     },
@@ -80038,7 +82213,7 @@
      "name": "program/kernel/quantized.loom",
      "path": "program/kernel/quantized.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "da7f3da276eefbe81ec4cc7a88a9a48caffe0a4391481dc4561240dcf5a9c041",
      "size": 17053
     },
@@ -80046,7 +82221,7 @@
      "name": "program/kernel/routing.loom",
      "path": "program/kernel/routing.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "fd3064cac1e9d40fa67376d3a4cd1fa1e16865778b207367901a219dbde656a7",
      "size": 19408
     },
@@ -80054,7 +82229,7 @@
      "name": "program/kernel/routing_matrix.loom",
      "path": "program/kernel/routing_matrix.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "bfca4be3dee5c31c86afd1184100d0e5cca9992f95aae67bc001a597f4b148e6",
      "size": 10427
     },
@@ -80062,7 +82237,7 @@
      "name": "program/kernel/speculation.loom",
      "path": "program/kernel/speculation.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e514cf312dd5ab97e210fe150bb7ee159082f0b95650ca7d509f6deabe2a1631",
      "size": 11673
     },
@@ -80070,7 +82245,7 @@
      "name": "program/kernel/weights_prepare.loom",
      "path": "program/kernel/weights_prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "b5cedd8c59ae27459b4ffe9069c9605a6fb06f67502004edef0c91168116fcda",
      "size": 5771
     },
@@ -80078,7 +82253,7 @@
      "name": "program/kernel/work.loom",
      "path": "program/kernel/work.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "733db65b2cd54248ebc32f9375d2d8ff159f70a6a4b4b08548adebaafd03e1b2",
      "size": 7444
     },
@@ -80086,7 +82261,7 @@
      "name": "program/last_layer.loom",
      "path": "program/last_layer.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "908d6a1ea162b3aeafa743a7d029fd032d08a53d88f9426a7a7a568f2e3ee420",
      "size": 11759
     },
@@ -80094,7 +82269,7 @@
      "name": "program/layer.loom",
      "path": "program/layer.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "cecb4ffc78ed7540382f9ff179fe5acf34f31593e98d5226191c3041112ecff9",
      "size": 1824
     },
@@ -80102,7 +82277,7 @@
      "name": "program/mtp.loom",
      "path": "program/mtp.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "5b7b3a2a8f5d4012a27f35f293a9732b7c6acedd97692d2435f8a889c301e46d",
      "size": 13449
     },
@@ -80110,7 +82285,7 @@
      "name": "program/ple_cache_layout.loom",
      "path": "program/ple_cache_layout.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "a452cba0b89835da06863eb4043847b761d4a0fb6cb6b4f627ff20499073378b",
      "size": 2709
     },
@@ -80118,7 +82293,7 @@
      "name": "program/ple_control.loom",
      "path": "program/ple_control.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "f1373dbca4ba62c70fc70c09ed4e35222ae2dcd2f63cf9a37ea16844df3b5af1",
      "size": 9083
     },
@@ -80126,7 +82301,7 @@
      "name": "program/ple_epoch.loom",
      "path": "program/ple_epoch.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "d28cf78cf157ae38926c3eddcba555e34863951d4f5ed546f43faeb6b9f30fbe",
      "size": 4008
     },
@@ -80134,7 +82309,7 @@
      "name": "program/ple_prepare.loom",
      "path": "program/ple_prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "f40480da62a452763f2dce07fe0f473192844dfa28f34f6cc782bf386d2a6ed5",
      "size": 5125
     },
@@ -80142,7 +82317,7 @@
      "name": "program/ple_residual.loom",
      "path": "program/ple_residual.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "5e11c2efbafb794d3968ac4a76fb1125376c376b9243b657f9eb8ab6dc266a03",
      "size": 5110
     },
@@ -80150,7 +82325,7 @@
      "name": "program/prepare.loom",
      "path": "program/prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "0acbc0832f0abc1d15b688f79b0cded5364f4dd238f41c713e0ab141d83a9bea",
      "size": 34782
     },
@@ -80158,7 +82333,7 @@
      "name": "program/propose.loom",
      "path": "program/propose.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "f41e01847deebcb40a4303c7506efa42572679bcfd0a465201c55b7c3e2b8958",
      "size": 14162
     },
@@ -80166,7 +82341,7 @@
      "name": "program/qsa_attention.loom",
      "path": "program/qsa_attention.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e2a18af3753d061bc8e02147c112d19348df6de581b969fe8862b9593d2b4806",
      "size": 29030
     },
@@ -80174,7 +82349,7 @@
      "name": "program/qsa_residual.loom",
      "path": "program/qsa_residual.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e3d2224b9782a7f3d08c01bf5f3a82069d5e5092fd3f05d18ec75289a45548c3",
      "size": 2863
     },
@@ -80182,7 +82357,7 @@
      "name": "program/shared/kernel/sequence/qwen3_8/accept.loom",
      "path": "program/shared/kernel/sequence/qwen3_8/accept.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "1fa1eb07cd79edc9880be7644ca1bd9079ce26614e801605c3e1a245e7914d7d",
      "size": 14106
     },
@@ -80190,7 +82365,7 @@
      "name": "program/shared/kernel/sequence/qwen3_8/mtp_proposal.loom",
      "path": "program/shared/kernel/sequence/qwen3_8/mtp_proposal.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "6213adfd3aa3138b8cb729b26c0da61c6a20252570101ca9d3f475d27b555146",
      "size": 15268
     },
@@ -80198,7 +82373,7 @@
      "name": "program/shared/motif/cache/cohort.loom",
      "path": "program/shared/motif/cache/cohort.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "38c18faaa9788b94dff7d0a5a00d1a7e4e46d3d1711b6683e3e75957b15cee37",
      "size": 6683
     },
@@ -80206,7 +82381,7 @@
      "name": "program/shared/motif/format/ggml/iq4_nl.loom",
      "path": "program/shared/motif/format/ggml/iq4_nl.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "09ec63875cd42b4baf3d582080f568d464e0908a7dbd6e50c4e2be19c25169b1",
      "size": 1951
     },
@@ -80214,7 +82389,7 @@
      "name": "program/shared/motif/format/ggml/q4_k.loom",
      "path": "program/shared/motif/format/ggml/q4_k.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "1974fb591273c0442ad55b6b475ebe9e8b8c8d0dc71294bff1dd8830c49640d3",
      "size": 11801
     },
@@ -80222,7 +82397,7 @@
      "name": "program/shared/motif/format/ggml/q5_1.loom",
      "path": "program/shared/motif/format/ggml/q5_1.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "295d579541955ef40245785c85f3ee9a5aeeebc7f310228d481d0ae8bf1ae492",
      "size": 4240
     },
@@ -80230,7 +82405,7 @@
      "name": "program/shared/motif/format/ggml/q5_k.loom",
      "path": "program/shared/motif/format/ggml/q5_k.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "97acf57389b15ef3bc3bab3ce71af0d9482263531ca128cde87c3b55ecccd46c",
      "size": 9177
     },
@@ -80238,7 +82413,7 @@
      "name": "program/shared/motif/format/ggml/q8_0.loom",
      "path": "program/shared/motif/format/ggml/q8_0.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "dee338d4faa5eb4d919caa066fd308455800bb715851c572eabaa7e3ac402631",
      "size": 3543
     },
@@ -80246,7 +82421,7 @@
      "name": "program/shared/motif/linear/ggml/q8_0_bf16_matrix.loom",
      "path": "program/shared/motif/linear/ggml/q8_0_bf16_matrix.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "af61462b8dd96cbc1340f4f8ecf4b1fe24b82e74e716f45f10b1d94161960520",
      "size": 39359
     },
@@ -80254,7 +82429,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/continuation.loom",
      "path": "program/shared/motif/sequence/qwen3_8/continuation.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "baaf509fe73fd27ec290084b6b411640f704afcc148d7541742d026aa8cc067f",
      "size": 17834
     },
@@ -80262,7 +82437,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/draft_vocabulary.loom",
      "path": "program/shared/motif/sequence/qwen3_8/draft_vocabulary.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "7f747c305f4f699502a2859ec94775d0104d711b43fe056e6351a78ad824d5c3",
      "size": 9390
     },
@@ -80270,7 +82445,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/feedback.loom",
      "path": "program/shared/motif/sequence/qwen3_8/feedback.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "3fff9f3bccc1da8a04a77c44879e4c2043fe7812bd61e0defe7e0de8360c981a",
      "size": 4797
     },
@@ -80278,7 +82453,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/input.loom",
      "path": "program/shared/motif/sequence/qwen3_8/input.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "c4ec2f00686a19243dfd4fd561a5cd03787c3d92f5c3812faf84c1742a87742b",
      "size": 4241
     },
@@ -80286,7 +82461,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/packet.loom",
      "path": "program/shared/motif/sequence/qwen3_8/packet.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "aebc6fe5feaa4ba3e5943145b5ab63b3db29d4b67eff218d25bd9a85a422e691",
      "size": 10162
     },
@@ -80294,7 +82469,7 @@
      "name": "program/shared/motif/sequence/qwen3_8/span.loom",
      "path": "program/shared/motif/sequence/qwen3_8/span.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "6b327ba9e213087a2f96e01c22a16200477b82994d78890dedce8e0a8a576a7f",
      "size": 11491
     },
@@ -80302,7 +82477,7 @@
      "name": "program/shared/motif/tensor/gated_delta.loom",
      "path": "program/shared/motif/tensor/gated_delta.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "af0b0110504d7f0e6504d6bb1d148f881566c2b7bf5d79435462c9f03273cf86",
      "size": 2176
     },
@@ -80310,7 +82485,7 @@
      "name": "program/shared/motif/tensor/matrix_publication.loom",
      "path": "program/shared/motif/tensor/matrix_publication.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "5d8bf98d5102585e3e46017162c9a9b6eadba11d5aab083fd96ed3dc4f62f516",
      "size": 3436
     },
@@ -80318,7 +82493,7 @@
      "name": "program/shared/motif/tensor/random.loom",
      "path": "program/shared/motif/tensor/random.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "ef2ff1cf0fd03cc975284bae8ebb1450a3480230ff1ceef5139c1d2c560f6b6d",
      "size": 3787
     },
@@ -80326,7 +82501,7 @@
      "name": "program/shared/motif/tensor/sampling.loom",
      "path": "program/shared/motif/tensor/sampling.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e12ae76d6566a844fa54aedf09a64eae17ba9cfaca5054d16b3b4d328a0c31e1",
      "size": 22267
     },
@@ -80334,7 +82509,7 @@
      "name": "program/shared/motif/vision/qwen3_8/attention.loom",
      "path": "program/shared/motif/vision/qwen3_8/attention.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "2a54a997aaa9f876503489995a1f197609594925106e58641a642f702c4a6126",
      "size": 52113
     },
@@ -80342,7 +82517,7 @@
      "name": "program/shared/motif/vision/qwen3_8/ffn.loom",
      "path": "program/shared/motif/vision/qwen3_8/ffn.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "ea10277eb31882b878539ba17bb3e284e09424b97a8df72cde3c95cb90171040",
      "size": 31904
     },
@@ -80350,7 +82525,7 @@
      "name": "program/shared/motif/vision/qwen3_8/key_value.loom",
      "path": "program/shared/motif/vision/qwen3_8/key_value.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "ce364e950cf857658cad351f15ae1a45ca15df2385dfbced3fe40af7ec9470fa",
      "size": 34315
     },
@@ -80358,7 +82533,7 @@
      "name": "program/shared/motif/vision/qwen3_8/merger.loom",
      "path": "program/shared/motif/vision/qwen3_8/merger.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e2a29230911bf12cba3d6bba1a3c293fdf6c5cf9b74a7280f849aaafc67375ba",
      "size": 26088
     },
@@ -80366,7 +82541,7 @@
      "name": "program/shared/motif/vision/qwen3_8/normalization.loom",
      "path": "program/shared/motif/vision/qwen3_8/normalization.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e7316195f5c40a9ce7c9a813d98118c59811aa1b8d2b5e878a6cf1e9523ab080",
      "size": 13285
     },
@@ -80374,7 +82549,7 @@
      "name": "program/shared/motif/vision/qwen3_8/panels.loom",
      "path": "program/shared/motif/vision/qwen3_8/panels.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "555761969cb4a5c44bc7209f6ee68c79ffd6827d03d3e8e984ce0af710026798",
      "size": 4032
     },
@@ -80382,7 +82557,7 @@
      "name": "program/shared/motif/vision/qwen3_8/patch.loom",
      "path": "program/shared/motif/vision/qwen3_8/patch.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "6e05db2c8213c1655fdc0533b0c9b8a3923fe1018b3a81a1a8a9fe7a8e5b5551",
      "size": 17723
     },
@@ -80390,7 +82565,7 @@
      "name": "program/shared/motif/vision/qwen3_8/precision.loom",
      "path": "program/shared/motif/vision/qwen3_8/precision.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "ad79f0390060802c57d02c3cd8579b151047ae8e3c42d8d47a020a701d9ed3b9",
      "size": 6089
     },
@@ -80398,7 +82573,7 @@
      "name": "program/shared/motif/vision/qwen3_8/resize.loom",
      "path": "program/shared/motif/vision/qwen3_8/resize.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "3c2155d9a694a7e4ed49d6e0d8a834a5c9e5f11e2b6cad3b0ed80a5377cab5e4",
      "size": 20160
     },
@@ -80406,7 +82581,7 @@
      "name": "program/shared/motif/vision/qwen3_8/workspace.loom",
      "path": "program/shared/motif/vision/qwen3_8/workspace.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "b1551695f477083c97d147a64db91c787745ceecd6734fdfbff559315b94d933",
      "size": 3979
     },
@@ -80414,7 +82589,7 @@
      "name": "program/shared/program/text/publication.h",
      "path": "program/shared/program/text/publication.h",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "b0daed695a786b992e66c2a06b24bc17cada14d342ca217dc368e3cc6b20870f",
      "size": 2329
     },
@@ -80422,7 +82597,7 @@
      "name": "program/shared/program/text/qwen3_8/chat.loom",
      "path": "program/shared/program/text/qwen3_8/chat.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "9c1e14b92da45a67dddd3fe35dba8d302ebb3280aeb5599b99b8640d87d5f6fe",
      "size": 85848
     },
@@ -80430,7 +82605,7 @@
      "name": "program/shared/program/text/qwen3_8/chat_history.loom",
      "path": "program/shared/program/text/qwen3_8/chat_history.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e8c73b3d3ca9c8d061c826825319c07dab3e9e8cfc8f2c886914b45903c4f5ed",
      "size": 15093
     },
@@ -80438,7 +82613,7 @@
      "name": "program/shared/program/text/qwen3_8/chat_media.loom",
      "path": "program/shared/program/text/qwen3_8/chat_media.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "9cee80326bc59c8dbe0ecb11f6df7ad3db4c7bc2ee7813ff842d23394b233fef",
      "size": 15741
     },
@@ -80446,7 +82621,7 @@
      "name": "program/shared/program/text/qwen3_8/encode.loom",
      "path": "program/shared/program/text/qwen3_8/encode.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "bd3e4d7aa2db2ef1f4a7e23c147506cf43d4cea9879a8cd7d38bc953c73ea52a",
      "size": 22868
     },
@@ -80454,7 +82629,7 @@
      "name": "program/shared/program/text/qwen3_8/epoch.loom",
      "path": "program/shared/program/text/qwen3_8/epoch.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "191dfadb42c6f67375ca296d1a25b61e7219e31f81dcf58dc46545a0d9172923",
      "size": 9532
     },
@@ -80462,7 +82637,7 @@
      "name": "program/shared/program/text/qwen3_8/epoch_target.loom",
      "path": "program/shared/program/text/qwen3_8/epoch_target.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "2c283dbc3487e1a5e7f5f72a0528f58ad44346d4e2c7732fe0c0665ab86766bb",
      "size": 1326
     },
@@ -80470,7 +82645,7 @@
      "name": "program/shared/program/text/qwen3_8/media.loom",
      "path": "program/shared/program/text/qwen3_8/media.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "9e2e3da917f2bff2cabaf964e526f63e338a455503b39952d9429a531f6faee2",
      "size": 14262
     },
@@ -80478,7 +82653,7 @@
      "name": "program/shared/program/text/qwen3_8/publish.cxx",
      "path": "program/shared/program/text/qwen3_8/publish.cxx",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "c34431565f494a901676fb45c354fa28009054aefdd790358d9d50f6e3161bb9",
      "size": 7215
     },
@@ -80486,7 +82661,7 @@
      "name": "program/shared/program/text/qwen3_8/speculation.loom",
      "path": "program/shared/program/text/qwen3_8/speculation.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "a4ed232aa8310bc72997afebef7344f7bcfe4216a521bb01a2dc1fed8dd4c773",
      "size": 8933
     },
@@ -80494,7 +82669,7 @@
      "name": "program/shared/program/text/qwen3_8/storage.loom",
      "path": "program/shared/program/text/qwen3_8/storage.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "cfe0675b79f272cf5e8927fba5c840bf9ab0b821d9db010012b294fe5dee362d",
      "size": 9863
     },
@@ -80502,7 +82677,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_control.loom",
      "path": "program/shared/program/text/qwen3_8/vision_control.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e0c00c8085f6af8bbc36cc7a7b67ed7470f7a5ca3e217e73577fa4ab06fc3e20",
      "size": 10984
     },
@@ -80510,7 +82685,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_geometry.loom",
      "path": "program/shared/program/text/qwen3_8/vision_geometry.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "0a4b9483967192d10050eff4eeeb21059d2fdad20fbec427eefff8327919a0a4",
      "size": 10165
     },
@@ -80518,7 +82693,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_pixels.loom",
      "path": "program/shared/program/text/qwen3_8/vision_pixels.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "2614ab82022b7512f7897d35ca63e1a7d942ae30cf1483075fe4a53b271b1c9f",
      "size": 17024
     },
@@ -80526,7 +82701,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_prepare.loom",
      "path": "program/shared/program/text/qwen3_8/vision_prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "01aab5015c007664f9d9e1d2c7c205cd4f3a7690b1e093efc1e4a6b9e117498f",
      "size": 3540
     },
@@ -80534,7 +82709,7 @@
      "name": "program/shared/program/text/qwen3_8/vision_stages.loom",
      "path": "program/shared/program/text/qwen3_8/vision_stages.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "661fdc64cac8e55f07e86d2653566cd5f7301589d6f7435f8a39c7af73b84b20",
      "size": 1981
     },
@@ -80542,7 +82717,7 @@
      "name": "program/speculation.loom",
      "path": "program/speculation.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "6198a211c420770666ccda7e636335efe960bfafa0994ab75b2c62495df61c69",
      "size": 8077
     },
@@ -80550,7 +82725,7 @@
      "name": "program/verify.loom",
      "path": "program/verify.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "ddee51170eeb72a14aea9f378c04b2d87432fe3b329519dbeb10bc8e5db60248",
      "size": 5960
     },
@@ -80558,7 +82733,7 @@
      "name": "program/vision_control.loom",
      "path": "program/vision_control.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "e56e51e416c180d7164263539ce9a21c145ee598ac44d49dc61b6e0960cf37e9",
      "size": 2658
     },
@@ -80566,7 +82741,7 @@
      "name": "program/vision_prepare.loom",
      "path": "program/vision_prepare.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "8ed878e3803953da0316d055ae9f49cbae2fc8bd93c3cfd1312bea50536d5261",
      "size": 1026
     },
@@ -80574,7 +82749,7 @@
      "name": "program/vision_projector.loom",
      "path": "program/vision_projector.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "c4bcb7cad21aa32d538406ae7171cf3835197e5a2d8578619e49034b080fb531",
      "size": 11565
     },
@@ -80582,7 +82757,7 @@
      "name": "program/weights.loom",
      "path": "program/weights.loom",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "a1558ffbb4acfff3a2a0cf96adfe581b50ddd1e4c6898c83865a9cd676d99719",
      "size": 6032
     },
@@ -80590,7 +82765,7 @@
      "name": "tokenizer.json",
      "path": "tokenizer.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
      "size": 12809320
     },
@@ -80598,14 +82773,14 @@
      "name": "model.json",
      "path": "model.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "440932ed561991db96317517b4582f6f632917415b6791050455030664a7b9d9"
     },
     {
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-     "revision": "87d2187a30dc877e495bec5aa02537e6b989c011",
+     "revision": "32e728c2669b01585bf22a1085013436d26f6d8a",
      "sha256": "aa57033f22218c231ba6c16618d14d2c3067a17dc478699b31912914ce94bd98"
     },
     {
@@ -80672,7 +82847,7 @@
     "link": "https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF/blob/5d1221ef64e3351580df5dc297ea25d3a89b399c/README.md"
    },
    "name": "Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
-   "revision": "87d2187a30dc877e495bec5aa02537e6b989c011"
+   "revision": "32e728c2669b01585bf22a1085013436d26f6d8a"
   },
   "roundhouse-is/Ternary-Bonsai-2.5-27B-loom": {
    "bytes": 8853158360,

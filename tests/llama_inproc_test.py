@@ -374,9 +374,17 @@ def main(argv):
             except Exception:
                 return st, {}
         try:
-            status, _, raw = small2.request("/v1/health")
-            check(status == 200 and raw.strip() == b'{"status":"ok"}',
-                  "/v1/health answers like /health", f"status {status} body {raw[:80]!r}")
+            # The PROPERTY, not the constant (review, 12-13): "answers like /health" has to stay true when the state
+            # changes, so compare the two surfaces instead of pinning a body that a model-less server would also return.
+            # The 503 "loading" branch is unreachable from here -- there is no route that unloads the model, and a server
+            # started without one exits -- so what is asserted is the property plus the live state.
+            sh, _, rawh = small2.request("/health")
+            sv, _, rawv = small2.request("/v1/health")
+            check(sh == 200 and sv == sh and rawv == rawh,
+                  "/v1/health answers exactly like /health", f"/health {sh} {rawh[:60]!r} /v1/health {sv} {rawv[:60]!r}")
+            check(rawv.strip() == b'{"status":"ok"}',
+                  "/health is ok while a model is loaded (the 503 loading state is the other branch of one handler)",
+                  f"body {rawv[:60]!r}")
             status, body = post("/v1/completions", {"prompt": "2 + 2 =", "max_tokens": 4, "temperature": 0})
             check(status == 200 and body.get("object") == "text_completion",
                   "/v1/completions answers an OpenAI text_completion", f"status {status} body {str(body)[:120]}")
@@ -400,6 +408,48 @@ def main(argv):
             msg = (body.get("error") or {}).get("message", "")
             check(status == 400 and "one prompt per request" in msg,
                   "a prompt ARRAY is refused rather than answering only the first", f"{status} {msg!r}")
+            # `stop` is HONOURED, not dropped (review, 12-13). The arm cannot assume what the toy model writes, so it
+            # derives the stop string from a greedy run of the SAME prompt: temperature 0 makes that reproducible, and a
+            # stop at the first character must then produce an empty answer that says it stopped. Comparing against the
+            # model's own output is what keeps this a test of the mechanism rather than of the fixture.
+            status, ref = post("/completion", {"prompt": "2 + 2 =", "n_predict": 12, "temperature": 0})
+            ref_text = ref.get("content") or ""
+            check(status == 200 and bool(ref_text),
+                  "a greedy run produces text for the stop arm to key on", f"status {status} text {ref_text!r}")
+            if ref_text:
+                first = ref_text[0]
+                status, body = post("/completion", {"prompt": "2 + 2 =", "n_predict": 12,
+                                                    "temperature": 0, "stop": [first]})
+                check(status == 200 and body.get("content") == "" and body.get("stop") is True,
+                      "a stop string ends the answer at its first occurrence and is not returned in it",
+                      f"status {status} content {body.get('content')!r} stop {body.get('stop')!r}")
+                status, body = post("/v1/completions", {"prompt": "2 + 2 =", "max_tokens": 12,
+                                                       "temperature": 0, "stop": [first]})
+                choice = (body.get("choices") or [{}])[0]
+                check(status == 200 and choice.get("finish_reason") == "stop",
+                      "a stop string is finish_reason stop on the OpenAI shape", f"{choice!r}")
+            # Fields that would CHANGE the answer are refused with a message, not silently dropped -- the same rule as
+            # stream and the prompt array. cache_prompt is the exception: it can only cost speed here (the memory is
+            # cleared per request), so it is accepted, and that asymmetry is deliberate.
+            for payload, needle, label in (
+                ({"prompt": "x", "grammar": 'root ::= "a"'}, "grammar", "grammar"),
+                ({"prompt": "x", "json_schema": {"type": "object"}}, "json_schema", "json_schema"),
+                ({"prompt": "x", "repeat_penalty": 1.2}, "repeat_penalty", "repeat_penalty"),
+                ({"prompt": "x", "n_probs": 1}, "n_probs", "n_probs"),
+                ({"prompt": "x", "n_keep": 4}, "n_keep", "n_keep"),
+                ({"prompt": "x", "slot_id": 3}, "slot_id", "slot_id"),
+            ):
+                status, body = post("/v1/completions", payload)
+                msg = (body.get("error") or {}).get("message", "")
+                check(status == 400 and needle in msg,
+                      f"{label} is refused with a message rather than silently ignored", f"{status} {msg[:60]!r}")
+            status, _ = post("/v1/completions", {"prompt": "2 + 2 =", "max_tokens": 2, "cache_prompt": True})
+            check(status == 200, "cache_prompt is accepted (it can only cost speed here, never change the answer)",
+                  f"status {status}")
+            status, body = post("/completion", {"prompt": "x", "n_predict": 0})
+            msg = (body.get("error") or {}).get("message", "")
+            check(status == 400 and msg.startswith("n_predict"),
+                  "the zero-limit message names n_predict on /completion, the field that route has", f"{msg[:60]!r}")
             # the wrong-typed arm, on a route added after review: same lesson, same crash class as 3b.
             status, _, raw = small2.request("/completion", {"prompt": "x", "n_predict": "8"})
             check(status == 400, "a wrong-typed n_predict is a 400 on /completion", f"status {status} {raw[:80]!r}")

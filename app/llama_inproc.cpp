@@ -56,6 +56,10 @@ struct inproc {
     int                 n_ctx   = 0;
     int                 n_batch = 0;   // what one llama_decode accepts; a prompt goes in as ONE batch
     std::mutex          mu;
+    // READABLE WITHOUT THE LOCK (review, 12-13): /health must answer while a generation holds g.mu, so the state a
+    // readiness probe needs cannot be read through that mutex -- a probe that blocks for a 128-token completion is a
+    // probe that times out and restarts a healthy server. Set on a successful load, cleared in close_locked().
+    std::atomic<bool>   loaded{false};
 };
 
 inproc g;
@@ -101,7 +105,7 @@ struct gen {
 void gen_free(gen & s) { s.smpl.reset(); }
 
 bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temperature, int top_k,
-               float top_p, gen & st, std::string & err) {
+               float top_p, gen & st, std::string & err, uint32_t seed = LLAMA_DEFAULT_SEED) {
     std::vector<llama_token> tokens(prompt.size() + 8);
     int n = llama_tokenize(s.vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), tokens.data(),
                            static_cast<int32_t>(tokens.size()), /*add_special*/ true,
@@ -152,7 +156,7 @@ bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temp
         llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_top_k(top_k));
         llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_top_p(top_p, 1));
         llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_temp(temperature));
-        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_dist(seed));
     }
 
     llama_batch batch = llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size()));
@@ -297,6 +301,7 @@ void close_locked() {
     g.n_ctx   = 0;
     g.n_batch = 0;
     g.name.clear();
+    g.loaded.store(false, std::memory_order_release);
 }
 
 }  // namespace
@@ -311,8 +316,10 @@ bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
     onebit::onebit_llama_load_out_of_tree_backends();  // after backend_init: see llama_backends.h
     std::lock_guard<std::mutex> lk(g.mu);
     close_locked();
-    return load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,
-                cfg.n_ctx, err);
+    const bool ok = load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,
+                         cfg.n_ctx, err);
+    g.loaded.store(ok, std::memory_order_release);
+    return ok;
 }
 
 void onebit_llama_inproc_close() {
@@ -512,6 +519,8 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
     float temperature = 0.0f;
     int   top_k       = 40;
     float top_p       = 0.95f;
+    std::vector<std::string> stops;
+    uint32_t seed = LLAMA_DEFAULT_SEED;
     try {
         body = json::parse(req.body);
         if (!body.contains("prompt")) {
@@ -532,6 +541,45 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
         if (body.contains("temperature")) temperature = body["temperature"].get<float>();
         if (body.contains("top_k"))       top_k       = body["top_k"].get<int>();
         if (body.contains("top_p"))       top_p       = body["top_p"].get<float>();
+        // `stop` is HONOURED (below), not ignored: llama.cpp stops on it, and a client that sends "stop": ["\n"] and
+        // gets a full n_predict answer with finish_reason "stop" has been told nothing. String or array, up to 4, as
+        // llama.cpp takes it.
+        if (body.contains("stop") && !body["stop"].is_null()) {
+            if (body["stop"].is_string()) {
+                stops.push_back(body["stop"].get<std::string>());
+            } else if (body["stop"].is_array()) {
+                for (const json & one : body["stop"]) {
+                    if (!one.is_string()) return fail(400, "stop[] entries must be strings");
+                    stops.push_back(one.get<std::string>());
+                }
+            } else {
+                return fail(400, "stop must be a string or an array of strings");
+            }
+            if (stops.size() > 4) return fail(400, "at most 4 stop strings, as llama.cpp accepts");
+            for (const std::string & one : stops) {
+                if (one.empty()) return fail(400, "an empty stop string stops immediately; drop it");
+            }
+        }
+        if (body.contains("seed")) seed = body["seed"].get<uint32_t>();
+        // Fields the child honours that would CHANGE what comes back if they were silently dropped. Refusing is the
+        // same rule this route already applies to `stream` and to a prompt array: answering a different request without
+        // saying so is the difference a client only finds after it has been switched over (review, 12-13).
+        if (body.contains("grammar") && !body["grammar"].is_null())
+            return fail(400, "grammar is not supported on this route yet (it would constrain sampling; send it to the "
+                             "child path until it is implemented here)");
+        if (body.contains("json_schema") && !body["json_schema"].is_null())
+            return fail(400, "json_schema is not supported on this route yet (see grammar)");
+        if (body.contains("n_probs") && body["n_probs"].get<int>() > 0)
+            return fail(400, "n_probs is not supported on this route yet (no logprobs are returned)");
+        if (body.contains("n_keep") && body["n_keep"].get<int>() != 0)
+            return fail(400, "n_keep is not supported on this route yet (each request re-evaluates its whole prompt)");
+        if (body.contains("slot_id") && body["slot_id"].get<int>() != 0)
+            return fail(400, "slot_id: this server has one context, so only slot 0 exists");
+        if (body.contains("repeat_penalty") && body["repeat_penalty"].get<float>() != 1.0f)
+            return fail(400, "repeat_penalty is not supported on this route yet: it changes the sampled token, so "
+                             "ignoring it would answer a different request");
+        // Accepted and inert, and named rather than dropped: `cache_prompt` asks for prefix reuse, and this server clears
+        // the memory before every request, so honouring it is impossible and ignoring it cannot change the ANSWER.
         if (body.contains("stream") && body["stream"].get<bool>()) {
             return fail(400, "stream is not supported on this route yet (one JSON body, no SSE); "
                              "use /v1/chat/completions for a streamed answer");
@@ -540,7 +588,9 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
         return fail(400, e.what());
     }
     if (n_predict == 0) {
-        return fail(400, "max_tokens must be positive, or -1 for no limit");
+        // the field's own name per route: /completion takes n_predict, the OpenAI shape takes max_tokens (review, 12-13)
+        return fail(400, std::string(openai ? "max_tokens" : "n_predict") +
+                             " must be positive, or -1 for no limit");
     }
 
     const long long created = static_cast<long long>(std::time(nullptr));
@@ -549,17 +599,30 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
     gen st;
     {
         std::lock_guard<std::mutex> lk(g.mu);
-        if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, st, err)) {
+        if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, st, err, seed)) {
             return fail(400, err);
         }
+        bool hit_stop = false;
         while (gen_step(g, st, piece, err)) {
             text += piece;
+            // A stop string ends the answer where it appears, as the child does -- and it is cut from the text, because
+            // llama.cpp does not return the stopping sequence.
+            size_t cut = std::string::npos;
+            for (const std::string & one : stops) {
+                const size_t at = text.find(one);
+                if (at != std::string::npos && (cut == std::string::npos || at < cut)) cut = at;
+            }
+            if (cut != std::string::npos) {
+                text.resize(cut);
+                hit_stop = true;
+                break;
+            }
         }
         if (!err.empty()) {
             gen_free(st);
             return fail(500, err);
         }
-        const bool hit_eog = st.hit_eog;
+        const bool hit_eog = st.hit_eog || hit_stop;
         const int  pt      = st.prompt_tokens;
         const int  ct      = st.completion_tokens;
         gen_free(st);
@@ -652,14 +715,23 @@ int onebit_llama_serve_main(int argc, char ** argv) {
 
     httplib::Server svr;
 
-    svr.Get("/health", [](const httplib::Request &, httplib::Response & res) {
+    // The child path's health is state, not a constant: while loading it is 503 "loading", and a dead backend child is
+    // 503 "error". A probe pointed at this server must not get 200 in states where the child says 503 -- that is a
+    // supervisor that stops restarting a wedged process (review, 12-13). One handler for both routes so they cannot
+    // drift, and it reads `loaded` rather than `ready()`: ready() takes g.mu, which a generation holds.
+    auto health = [](const httplib::Request &, httplib::Response & res) {
+        if (!g.loaded.load(std::memory_order_acquire)) {
+            res.status = 503;
+            res.set_content(R"({"status":"loading"})", "application/json");
+            return;
+        }
         res.set_content(R"({"status":"ok"})", "application/json");
-    });
+    };
+    svr.Get("/health", health);
 
-    // engine#3847 / P2: serve_child answers /v1/health as well, and several probes prefer it to /health.
-    svr.Get("/v1/health", [](const httplib::Request &, httplib::Response & res) {
-        res.set_content(R"({"status":"ok"})", "application/json");
-    });
+    // engine#3847 / P2: serve_child answers /v1/health as well, and several probes prefer it to /health. Same handler,
+    // so "answers like /health" is true by construction rather than by two copies of a constant.
+    svr.Get("/v1/health", health);
 
     svr.Get("/v1/models", [](const httplib::Request &, httplib::Response & res) {
         const long long created = static_cast<long long>(std::time(nullptr));

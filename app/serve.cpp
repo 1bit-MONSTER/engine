@@ -886,7 +886,12 @@ public:
         if (pid_ == 0) {
             // The kernel ends the child when `1bit serve` dies for any reason,
             // SIGKILL included, so a backend is never left running on its own.
-            ::prctl(PR_SET_PDEATHSIG, SIGTERM);
+            // SIGKILL, not SIGTERM: this only fires when serve is already dead, so its stop path (SIGTERM, a
+            // grace, then SIGKILL) cannot run, and a llama-server stuck in HRX code publication ignores SIGTERM --
+            // one SIGKILLed serve left such a backend holding ~37 GiB of GTT for 23 min with no ticket, and the
+            // next GPU job failed POOL_EXHAUSTED (BACKLOG cl-3849 12-12; tests/serve_backend_orphan_test.sh).
+            // The backend keeps no state that a SIGTERM would flush.
+            ::prctl(PR_SET_PDEATHSIG, SIGKILL);
             if (::getppid() != parent) ::_exit(127);  // parent already gone
             if (tee) ::dup2(err[1], 2);
             ::execvpe(args[0], args.data(), envp.data());

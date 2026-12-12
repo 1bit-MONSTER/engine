@@ -262,8 +262,10 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
             err = "cannot write " + opt.out_dir + "/config.json";
             return false;
         }
-        const bool wrote = std::fwrite(cfg.json.data(), 1, cfg.json.size(), c) == cfg.json.size() &&
-                           std::fclose(c) == 0;
+        bool wrote = std::fwrite(cfg.json.data(), 1, cfg.json.size(), c) == cfg.json.size();
+        // fclose unconditionally: a short-circuit on the write leaked the FILE* and never flushed the
+        // partial config (BACKLOG 12-12; #4316 review).
+        if (std::fclose(c) != 0) wrote = false;
         if (!wrote) {
             err = "cannot write " + opt.out_dir + "/config.json";
             return false;

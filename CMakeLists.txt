@@ -1254,6 +1254,12 @@ add_python_test(hrx2kineto_self ${CMAKE_SOURCE_DIR}/tools/hyperloom/hrx2kineto.p
 # tools/ci/unreferenced_tests.txt carries the deliberate exclusions WITH their reasons, so the list can shrink.
 add_python_test(tests_referenced ${CMAKE_SOURCE_DIR}/tools/ci/tests_referenced_check.py --check --root ${CMAKE_SOURCE_DIR})
 add_python_test(tests_referenced_self ${CMAKE_SOURCE_DIR}/tools/ci/tests_referenced_check.py --self-test)
+# engine#4266: tests_referenced_check asks whether a shell test is RUN; none of the loss checks ask whether it still
+# ASSERTS. serve_audio_model_route_test.sh reached main (8482d5ee) with its whole body deleted and printed "all arms
+# ok" with fails=0 for /bin/true. A file that defines an assertion helper (its body bumps a failure counter or prints
+# FAIL) and calls none of them is the shape, reported by name.
+add_python_test(vacuous_test ${CMAKE_SOURCE_DIR}/tools/ci/vacuous_test_check.py --check --root ${CMAKE_SOURCE_DIR})
+add_python_test(vacuous_test_self ${CMAKE_SOURCE_DIR}/tools/ci/vacuous_test_check.py --self-test)
 # engine#2445: the tree must CONFIGURE, not just parse as text -- a rebase resolution left one line ending
 # `…_test.py)ms)` and every text check stayed green while CI's Configure step failed in 63 s.
 add_python_test(cmake_configure_check_self ${CMAKE_SOURCE_DIR}/tools/ci/cmake_configure_check.py --self-test)

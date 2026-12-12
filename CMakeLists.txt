@@ -2399,8 +2399,9 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/ci/npu_decl_check.py --check --root ${CMAKE_SOURCE_DIR})
     add_test(NAME npu_decl_check_self
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/ci/npu_decl_check.py --self-test)
-    # engine#2057: no fopen(..., "w"/"a") in the tree without a stated reason -- CodeQL's world-writable class, kept fixed
-    # by a check rather than by the next scan. Source text only: no build, no device.
+    # engine#2057: no fopen(..., "w"/"a") or std::ofstream in the tree without a stated reason -- CodeQL's
+    # world-writable class, kept fixed by a check rather than by the next scan. std::ofstream is a ratchet:
+    # tools/ci/file_create_baseline.txt lists the sites that predate it. Source text only: no build, no device.
     add_test(NAME file_create_check
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/ci/file_create_check.py --check --root ${CMAKE_SOURCE_DIR})
     add_test(NAME file_create_check_self

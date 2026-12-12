@@ -1,0 +1,118 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# std::ofstream writes that predate the ratchet: migrate one, then rerun --baseline so this shrinks.
+app/embed_model.cpp 2ef724cc7c81
+app/gguf_meta.h d43360610927
+app/hf2gguf.cpp 2d6a12d77c17
+app/hf2gguf.cpp 2d6a12d77c17
+app/image_gen.cpp 7698170e2d9c
+app/image_pack.cpp 77933deb4378
+app/laya_first.cpp 17bf60db20a5
+app/loom_community.h 24404dd3d2a6
+app/pm_plan.cpp 4654b52c73c7
+app/route_eval.cpp 62fdf656f7ca
+app/route_eval.cpp 8059674a3103
+app/route_eval.cpp c8684538ea9c
+app/serve_hybrid.h 23d043d7165f
+app/serve_hybrid.h 658aeff276c3
+app/serve_hybrid.h 658aeff276c3
+app/serve_metrics.h 22f60c2a3de3
+app/unified.cpp 57a7a99fa650
+laya/scorer.cpp 5fb263e67bb1
+npu/flm_head_import.cpp 4c0ba4c4dbf6
+npu/flm_head_import.cpp fd1ddb9eb7fa
+npu/forward/minicpm_image_probe.cpp 1c16f62a193f
+npu/pack_import.cpp 2c33838c306b
+npu/pack_import.cpp 586b1dcc7095
+npu/pack_import.cpp 5c84bee27e40
+npu/pack_import.cpp 68b7baa87d0c
+npu/pack_import.cpp 8f6dfeeb2242
+npu/pack_import.cpp 94813ae294d3
+npu/pack_import.cpp 9b28c66c66bc
+npu/pack_import.cpp a45d3bfbdb3c
+npu/pack_import.cpp b04f686f7bce
+npu/pack_import.cpp dd580e70822e
+npu/q4nx_device.cpp afedaacefe1f
+npu/q4nx_device.cpp ee3dff5fe90f
+tests/audio_verb_test.cpp 88c9192afb15
+tests/audio_verb_test.cpp 8e38bca759b6
+tests/decision_test.cpp 41bbd387a1c1
+tests/decision_test.cpp 88c9192afb15
+tests/dflash_draft_test.cpp 684937e1fc77
+tests/embed_wordpiece_test.cpp 41bbd387a1c1
+tests/gguf_meta_test.cpp 88c9192afb15
+tests/hrx_runtime_test.cpp 7455ada04360
+tests/hrx_runtime_test.cpp afedaacefe1f
+tests/image_pack_test.cpp d6001a870375
+tests/laya_bounds_test.cpp 30065d29ad85
+tests/laya_bounds_test.cpp 37bbe78c4acb
+tests/laya_bounds_test.cpp 52d82e0a7f2d
+tests/laya_bounds_test.cpp 88c9192afb15
+tests/laya_bounds_test.cpp baac067fcad5
+tests/laya_bounds_test.cpp ed25fa7fcb9e
+tests/mem_admit_test.cpp 88c9192afb15
+tests/models_plan_test.cpp e61ddff7798a
+tests/moe_placement_probe_test.cpp 125d5995609b
+tests/npu_flm_head_import_test.cpp afedaacefe1f
+tests/npu_model_bounds_test.cpp ae3f1bbe6e29
+tests/npu_moe_test.cpp ae3f1bbe6e29
+tests/npu_moe_test.cpp f9424e5ee056
+tests/npu_pack_import_test.cpp 3c935249d6d0
+tests/npu_pack_import_test.cpp 78b368475cb8
+tests/npu_pack_import_test.cpp 92161d3fec7b
+tests/npu_pack_import_test.cpp 99f6b7dc2ac3
+tests/npu_pack_import_test.cpp 9a6ac79eff2e
+tests/npu_pack_import_test.cpp a1436e7278b9
+tests/npu_pack_import_test.cpp a1436e7278b9
+tests/npu_pack_import_test.cpp d6001a870375
+tests/npu_pack_import_test.cpp d6001a870375
+tests/npu_pack_import_test.cpp d87b26ce8208
+tests/npu_pack_import_test.cpp e7303a0161d9
+tests/npu_pack_import_test.cpp f5b9a30b7cc9
+tests/npu_plan_test.cpp 1062d78f6d51
+tests/npu_plan_test.cpp afedaacefe1f
+tests/npu_stop_tokens_test.cpp 41bbd387a1c1
+tests/npu_target_caps_test.cpp 1062d78f6d51
+tests/npu_vision_pack_test.cpp 24a385c529cb
+tests/npu_vision_pack_test.cpp 79dc775fb1d2
+tests/npu_vision_pack_test.cpp 79dc775fb1d2
+tests/npu_vision_pack_test.cpp afedaacefe1f
+tests/npu_vision_tower_test.cpp c215af392f08
+tests/npu_vision_tower_test.cpp e211f6fd296e
+tests/oga_pack_fixture.h afedaacefe1f
+tests/oga_pack_test.cpp 6c5e465ebd8e
+tests/onnx_genai_test.cpp 09ba8255bb57
+tests/onnx_inline_lifetime_test.cpp d6001a870375
+tests/onnx_repack_test.cpp 11a60799f633
+tests/onnx_repack_test.cpp 17b95e5f4226
+tests/onnx_repack_test.cpp 1802cea79bb8
+tests/onnx_repack_test.cpp 214708298602
+tests/onnx_repack_test.cpp 22fc76bd5ed3
+tests/onnx_repack_test.cpp 295fce5748d2
+tests/onnx_repack_test.cpp 42f9ab36a103
+tests/onnx_repack_test.cpp 66210064ec82
+tests/onnx_repack_test.cpp 6e50adeb4898
+tests/onnx_repack_test.cpp d692361d7563
+tests/onnx_repack_test.cpp f2c1234ba55e
+tests/ple_test_gguf_writer.h afedaacefe1f
+tests/pm_routes_test.cpp 5ec370d7f0b4
+tests/q4nx_cache_test.cpp 8a33d93f79b1
+tests/q4nx_cache_test.cpp bd420de4e858
+tests/q4nx_config_test.cpp 88c9192afb15
+tests/q4nx_config_test.cpp e0ba087e22af
+tests/whisper_text_test.cpp e5df2e0d0bbc
+tools/mtp_acceptance.cpp c993a1d37def
+tools/npu-arena/runner/runner.cpp 3f6dd7712ab3

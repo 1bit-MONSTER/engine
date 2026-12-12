@@ -254,6 +254,12 @@ jobs:
         # are product code in app/ and npu/ reached only by device rows that skip here; and npu_device_lock is
         # device-free by design (a forked flock on a temp file). ctest honours RESOURCE_LOCK under -j, so the port
         # tests serialise against each other and nothing else does.
+        env:
+          # pre_pr_checks_tree runs tools/ci/pr_gitlink_title_check.py, which judges a gitlink move by the PR title. This
+          # checkout is a detached merge commit and the step has no token, so `gh pr view` finds nothing and the row could
+          # only answer "cannot tell" (BACKLOG, pi-recut 12-11). An env value, not `${{ }}` in the script, so a title is
+          # data and never shell. Empty on a push to main, where there is no PR and no gitlink diff to judge.
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set +e
           ctest --test-dir build -j 4 --output-on-failure --timeout 600 > build/ctest.log 2>&1

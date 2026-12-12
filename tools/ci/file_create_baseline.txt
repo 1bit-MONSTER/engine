@@ -48,6 +48,7 @@ npu/pack_import.cpp dd580e70822e
 npu/q4nx_device.cpp afedaacefe1f
 npu/q4nx_device.cpp ee3dff5fe90f
 tests/audio_verb_test.cpp 88c9192afb15
+tests/audio_verb_test.cpp 88c9192afb15
 tests/audio_verb_test.cpp 8e38bca759b6
 tests/decision_test.cpp 41bbd387a1c1
 tests/decision_test.cpp 88c9192afb15

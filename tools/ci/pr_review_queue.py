@@ -49,6 +49,61 @@ OWNER = '1bit-MONSTER'
 PAGE = 100
 
 
+def split_repo(repo):
+    """('owner', 'name') for a bare name (under OWNER) or an owner-qualified one."""
+    full = slug(repo)
+    owner, _, name = full.partition('/')
+    return owner, name
+
+
+def gh_graphql(query, variables):
+    """One GraphQL call through `gh api graphql`, or "" when it cannot be made."""
+    args = ['gh', 'api', 'graphql', '-f', f'query={query}']
+    for k, v in variables.items():
+        args += ['-F', f'{k}={v}']
+    return subprocess.run(args, capture_output=True, text=True).stdout
+
+
+THREADS_QUERY = ('query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){'
+                 'pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}}}}}')
+
+
+def parse_unresolved(payload):
+    """How many review threads are unresolved, or None when the answer cannot be read.
+
+    None is not zero: an unreachable API or a shape this does not know must never read as "no unresolved threads",
+    because that is exactly the silent state this reports.
+    """
+    try:
+        nodes = payload['data']['repository']['pullRequest']['reviewThreads']['nodes']
+    except (KeyError, TypeError):
+        return None
+    if not isinstance(nodes, list):
+        return None
+    return sum(1 for n in nodes if isinstance(n, dict) and n.get('isResolved') is False)
+
+
+def unresolved_review_threads(repo, number):
+    """GitHub's own count of unresolved review threads on one PR (None when it cannot be read)."""
+    owner, name = split_repo(repo)
+    out = gh_graphql(THREADS_QUERY, {'owner': owner, 'name': name, 'number': number})
+    try:
+        return parse_unresolved(json.loads(out or '{}'))
+    except json.JSONDecodeError:
+        return None
+
+
+def thread_marker(kind, unresolved):
+    """The flag a lane needs: a verdict at the head plus an unresolved thread is a BLOCKED merge, not a ready one."""
+    if kind is None:
+        return ''
+    if unresolved is None:
+        return ' (unresolved review threads: CANNOT TELL)'
+    if unresolved == 0:
+        return ''
+    return f' (merge blocked by {unresolved} unresolved review thread{"s" if unresolved != 1 else ""})'
+
+
 def slug(repo):
     """`owner/repo` for a bare name (under OWNER) or as given. The queue is fleet-wide, not owner-wide."""
     return repo if '/' in repo else f"{OWNER}/{repo}"
@@ -332,6 +387,20 @@ def self_test():
         'an owner-qualified name is used as given')
     chk(True, any('/' in r for r in DEFAULT_REPOS), "the defaults include a repo outside OWNER")
     chk(True, 'bong-water-water-bong/loom-skills' in DEFAULT_REPOS, "and it is the owner's loom-skills repo")
+    # The silent block (BACKLOG, hermes-review 12-11): an APPROVE at the head plus ONE unresolved review thread is a
+    # BLOCKED merge, and two PRs waited hours on exactly that with nothing in the fleet saying so.
+    chk(1, parse_unresolved({'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': [
+        {'isResolved': True}, {'isResolved': False}]}}}}}), 'one unresolved thread is counted, resolved ones are not')
+    chk(0, parse_unresolved({'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': []}}}}}),
+        'no threads is zero, not unknown')
+    chk(None, parse_unresolved({}), 'an unreadable answer is None, never 0: cannot-tell is not "no unresolved threads"')
+    chk(None, parse_unresolved({'data': {'repository': None}}), 'a null repository is None too')
+    chk(' (merge blocked by 1 unresolved review thread)',
+        thread_marker('READY', 1), 'a verdict plus one unresolved thread is named as a blocked merge')
+    chk('', thread_marker('READY', 0), 'a verdict with no unresolved thread says nothing')
+    chk('', thread_marker(None, 3), 'no verdict means the queue row already carries the PR: no duplicate marker')
+    chk(' (unresolved review threads: CANNOT TELL)', thread_marker('READY', None),
+        'an unread count is declared as cannot-tell beside a verdict')
     print(f"pr_review_queue --self-test: {'ok' if rc == 0 else 'FAIL'} ({arms[0]} arms)")
     return rc
 
@@ -352,9 +421,14 @@ def state(repos):
             revs = json.loads(gh(f"repos/{slug(repo)}/pulls/{pr['number']}/reviews", paginate=True) or '[]')
             coms = json.loads(gh(f"repos/{slug(repo)}/issues/{pr['number']}/comments", paginate=True) or '[]')
             newest = newest_verdict(revs, coms, head)
+            # engine BUG (BACKLOG, hermes-review 12-11): an approved PR with one unresolved review thread sits BLOCKED,
+            # and nothing in this fleet said so — two PRs waited hours on exactly that. The count is None when it cannot
+            # be read, never 0: "cannot tell" is not "no unresolved threads".
+            unresolved = unresolved_review_threads(repo, pr['number'])
             rows.append({'repo': repo, 'number': pr['number'], 'head': head[:7],
                          'kind': newest[0] if newest else None,
                          'at': newest[1] if newest else None,
+                         'unresolved': unresolved,
                          'title': (pr.get('title') or '')[:60]})
     return rows
 
@@ -539,12 +613,21 @@ def main(argv):
         if a.json:
             print(json.dumps(rows, indent=1))
             return 0
+        blocked = []
         for row in rows:
             kind = row['kind'] or 'none'
+            marker = thread_marker(row['kind'], row.get('unresolved'))
+            if 'merge blocked by' in marker:
+                blocked.append(row)
             print(f"  {row['repo']:12} #{row['number']:<5} head={row['head']}  newest={kind:8} "
-                  f"{row['at'] or '-':20}  {row['title']}")
+                  f"{row['at'] or '-':20}  {row['title']}{marker}")
         held = [row for row in rows if row['kind'] == 'CHANGES']
         print(f"pr_review_queue --state: {len(rows)} open PR(s), {len(held)} whose newest verdict is CHANGES")
+        if blocked:
+            # The whole point of this row: an unresolved review thread blocks a merge silently, so say which ones.
+            named = ', '.join(f"#{r['number']}" for r in blocked)
+            print(f"pr_review_queue --state: {len(blocked)} verdicted PR(s) whose MERGE IS BLOCKED by an unresolved "
+                  f"review thread: {named} (resolve the thread with resolveReviewThread, or the PR cannot go CLEAN)")
         return 0
     try:
         q = queue(a.repos, a.min_age_hours)

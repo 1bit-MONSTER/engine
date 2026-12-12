@@ -134,7 +134,10 @@ def service(cgroup):
     return found[-1] if found else None
 
 
-BOX_LOCKS = "/tmp/box-locks"
+# box-hold's own directory, honouring its override the way box-hold itself does (`D=${BOX_HOLD_DIR:-/tmp/box-locks}`):
+# this reads the CI ticket files and writes nothing, which is why the tree's /tmp-literal check counts it as a
+# recogniser rather than a site.
+BOX_LOCKS = os.environ.get("BOX_HOLD_DIR", "/tmp/box-locks")
 
 
 def box_who_text(directory=BOX_LOCKS, devices=("gpu", "npu")):

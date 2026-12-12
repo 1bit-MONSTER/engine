@@ -72,7 +72,10 @@ SELF = "tools/ci/tmp_path_check.py"
 # the check doing its job, not an obstacle.)
 # scripts/pack-check.sh is the same kind: build_path_strings refuses a packed file that names a mktemp staging tree
 # (/tmp/tmp.*), so the pattern is the check's input; it writes nothing under /tmp.
-RECOGNISERS = ("tools/check-installed-rpath.py", "scripts/pack-check.sh")
+# `tools/device_holders.py` is the same shape: it READS box-hold's ticket directory (`$BOX_HOLD_DIR`, default
+# `/tmp/box-locks/box-<dev>.who`) to tell a CI process that took a ticket from one that did not, and it writes
+# nothing there. Naming the path is the job; without it the check cannot see a CI ticket at all.
+RECOGNISERS = ("tools/check-installed-rpath.py", "scripts/pack-check.sh", "tools/device_holders.py")
 
 # Test files are excluded: a test that writes to a temp dir it created is not the defect, and the fixtures would
 # otherwise have to be baselined too.

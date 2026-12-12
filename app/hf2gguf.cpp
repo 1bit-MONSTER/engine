@@ -654,7 +654,6 @@ ArchTraits traits_for(const std::string& arch) {
         t.default_add_bos = false;
         t.bpe_keys = false;
         t.stack_split = true;
-        t.drop_vision = true;   // `GptOssForConditionalGeneration`: the vision tower is dropped and counted
         return t;
     }
     // engine#3857 slice 15: Qwen3.5-MoE (conversion/qwen.py:813-816 Qwen3_5MoeTextModel). A hybrid -- some
@@ -694,6 +693,13 @@ bool is_linear_v_reorder_target(const std::string& n) {
 // engine#3857 (BACKLOG, hermes-3858): the tensors of a vision tower bolted onto a text model. They are dropped by
 // PREFIX and counted under ArchTraits::drop_vision, never silently: the map names no tower tensor, so before this
 // a `…ForConditionalGeneration` checkpoint was refused outright even though its text half is the same model.
+//
+// Provenance of the list, so the next reader does not read it as evidence: `model.visual.` is the ONE prefix exercised
+// by a fixture here (tests/hf2gguf_convert_test.py, the qwen35moe wrapper arm, and Qwen3.5-MoE's own reference filter
+// names its tower under `model.visual`). `visual.`, `vision_tower.`/`model.vision_tower.`, `multi_modal_projector.` and
+// `mlp1.` are LLaVA/InternVL spellings kept for the families this converter does not accept yet -- no checkpoint here
+// has been seen through them. A family whose tower is spelled otherwise gets "unsupported architecture" today and needs
+// its own prefix with its own fixture, which is why gpt-oss's wrapper class is not accepted in this build.
 bool is_vision_tower_tensor(const std::string& hf_name) {
     static const char* kPrefixes[] = {"model.visual.", "visual.", "vision_tower.", "model.vision_tower.",
                                       "multi_modal_projector.", "model.multi_modal_projector.", "mlp1."};

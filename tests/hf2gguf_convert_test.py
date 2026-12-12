@@ -3337,8 +3337,20 @@ def main():
             same(wf.get("general.architecture"), "qwen35moe", "the wrapper converts to the text arch")
             check(not any("visual" in n.lower() for n in wt),
                   "no tower tensor reaches the GGUF", [n for n in wt if "visual" in n.lower()][:3])
-            check("blk.0.ssm_conv1d.weight" in wt and "blk.1.attn_q.weight" in wt,
-                  "the text model is the same one the plain class converts (linear-attn block 0, full-attn block 1)")
+            # Not "a text model": the SAME one. A name-set comparison turns the PR body's claim into a measurement -- a
+            # prefix list that also swallowed a text tensor would show up here as a missing name. The plain-class
+            # conversion is done here, not borrowed from the block below, so this arm cannot pass by ordering.
+            plaindir = os.path.join(tmp, "qwen35moe-plain-for-wrapper")
+            os.makedirs(plaindir)
+            qwen35moe_checkpoint(plaindir)
+            plainout = os.path.join(tmp, "qwen35moe-plain-for-wrapper.gguf")
+            plr = run(binary, [plaindir, "--out", plainout, "--dtype", "f32"])
+            check(plr.returncode == 0, "the plain class converts for the comparison (rc 0)", plr.stderr.strip())
+            if plr.returncode == 0:
+                _pf, plain_t = read(plainout)
+                same(sorted(wt), sorted(plain_t),
+                     "the wrapper converts to exactly the plain class's tensor set (no text tensor dropped, no tower "
+                     "tensor kept)")
             # ... and the same fixture WITHOUT a tower reports no drop, so the line is a measurement, not decoration
             pdir = os.path.join(tmp, "qwen35moe-wrapper-notower")
             os.makedirs(pdir)

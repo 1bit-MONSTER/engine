@@ -57,8 +57,10 @@ ARCHES = {
                    "Qwen3_5MoeForConditionalGeneration", "Qwen3_5MoEForConditionalGeneration"), False),
     # engine#3857 slice 14: gpt-oss. The table covers every name except the three stacked-expert ones,
     # which no table can name -- the converter splits those (traits.stack_split) before it asks the map.
-    # ... and its own ConditionalGeneration wrapper, same deal: the tower is dropped by prefix and counted.
-    "gpt_oss": (("GptOssForCausalLM", "GptOssForConditionalGeneration"), False),
+    # NOT accepted yet: `GptOssForConditionalGeneration`. gpt-oss publishes text checkpoints and no wrapper whose
+    # tower naming has been seen here, so accepting the class would claim a DROP the prefix list has no evidence for
+    # (review of #4380: better "unsupported architecture" than "unrecognised tensor" a layer later).
+    "gpt_oss": (("GptOssForCausalLM",), False),
     # engine#3857: OPT. No permute and no transpose (its projections are ordinary [out, in] Linears); the
     # traits_for("opt") row carries the LayerNorm key, the gpt2 pre-tokenizer and the no-rope fact, and the
     # writer drops the learned positions' two padding rows.

@@ -373,6 +373,11 @@ add_test(NAME serve_hangup COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_hangup_test.s
 add_test(NAME serve_npu_gguf_refusal COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_npu_gguf_refusal_test.sh
          $<TARGET_FILE:onebit>)
 set_tests_properties(serve_npu_gguf_refusal PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>" SKIP_RETURN_CODE 77)
+# BACKLOG 12-11: `tests/lib/onebit_bin.sh` is the single copy of "which 1bit does this test measure?" for the six
+# suites that run a built binary. Its answers are contract -- a ctest-supplied $1 wins, ONEBIT_BIN next, a tree build
+# last, PATH never, a non-executable refused, nothing found exits 2 instead of skipping -- so it is pinned on a fake
+# tree: no build, no model, no GPU.
+add_test(NAME onebit_bin_resolution COMMAND ${CMAKE_SOURCE_DIR}/tests/onebit_bin_helper_test.sh)
 # engine#3911: an HRX backend that cannot publish compute code stays ready and answers 500; serve must
 # quarantine the JIT cache's entries and start that backend once more cold (no GPU: fake backend).
 add_test(NAME jit_cache_quarantine COMMAND ${CMAKE_SOURCE_DIR}/tests/jit_cache_quarantine_test.sh $<TARGET_FILE:onebit>)

@@ -1792,6 +1792,14 @@ cmake -B build -G Ninja -DONEBIT_HRX=ON          # -DONEBIT_HRX_TOOLCHAIN=<dir> 
 cmake --build build --target onebit
 ```
 
+- **What the build costs by default.** `ONEBIT_HRX_BUILD_TESTS` defaults **ON** (`CMakeLists.txt:2083`, P0 of the one-binary
+  brief), so this recipe also builds the fork's own suites — `test-hrx-ops` and `hrx-ops-test` — inside the `llama_hrx`
+  sub-build. That is deliberate (it is the cheapest safe flip on the option map) and `-DONEBIT_HRX_BUILD_TESTS=OFF`
+  restores the older, faster shape when you are only trying to get `1bit` built. CI pays nothing new: `hrx-build.yml`
+  already passed the flag explicitly, and `hrx-pins-guard.yml` does not configure an HRX build at all — it syntax-checks
+  `loom-jit.cpp`. So the cost lands on lane trees, which is why it is written here next to the command rather than only
+  in the option's comment.
+
 - **The toolchain.** The build compiles with TheRock's ROCm SDK at one pinned version and one GPU
   target, `config/hrx-toolchain.config` (engine#713): `scripts/fetch-rocm-sdk.sh` installs
   `rocm[libraries,devel,device-gfx1151]` at that version from the nightly wheel index into

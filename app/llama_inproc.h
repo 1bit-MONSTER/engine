@@ -48,4 +48,8 @@ bool onebit_llama_inproc_ready();
 // Writes an OpenAI-shaped error body (with status) when the request or the decode fails.
 void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & res);
 
+// The two completion shapes on the same open model: /v1/completions (OpenAI) and /completion (llama.cpp). serve's
+// in-process route registers them exactly as `1bit llama-serve` does, so a client sees the same payload on both.
+void onebit_llama_inproc_completion(const httplib::Request & req, httplib::Response & res, bool openai);
+
 int onebit_llama_serve_main(int argc, char ** argv);

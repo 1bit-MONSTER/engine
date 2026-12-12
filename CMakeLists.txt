@@ -1939,6 +1939,13 @@ add_test(NAME q4nx_gdn_ring COMMAND q4nx_gdn_ring_test)
 add_executable(llama_reasoning_test tests/llama_reasoning_test.cpp)
 target_include_directories(llama_reasoning_test PRIVATE app)
 add_test(NAME llama_reasoning COMMAND llama_reasoning_test)
+# engine#3847 / P2 (owner 12-13 16:00): the GGUF route serves from this process by default, with the llama-server child
+# behind --llama-child for one release. Needs a real GGUF (the in-process loader checks metadata a header-only fixture
+# lacks), so it skips (77) without one; ONEBIT_INPROC_TEST_GGUF names it in CI.
+if(ONEBIT_LLAMA_INPROC)
+    add_test(NAME inproc_default COMMAND bash ${CMAKE_SOURCE_DIR}/tests/inproc_default_test.sh $<TARGET_FILE:onebit>)
+    set_tests_properties(inproc_default PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 add_dependencies(npu_sampling_test llama_reasoning_test)
 # P2: a DL build has no embedded backends, so "the modules are beside the binary" is a runtime fact that nothing else
 # asserts -- and its failure mode is silent (every layer on CPU, every endpoint green). This row is host-only: it checks

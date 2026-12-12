@@ -729,6 +729,12 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
     }
 }
 
+// serve's in-process route calls these (app/serve.cpp): one implementation for both entry points, so `1bit serve` and
+// `1bit llama-serve` cannot answer differently.
+void onebit_llama_inproc_completion(const httplib::Request & req, httplib::Response & res, bool openai) {
+    completion_common(req, res, openai);
+}
+
 // ---- the subcommand -------------------------------------------------------------------------------
 
 int onebit_llama_serve_main(int argc, char ** argv) {

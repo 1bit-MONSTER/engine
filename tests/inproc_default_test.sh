@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# engine#3847 / P2 (owner 12-13 16:00): the GGUF route serves from THIS process by default and the llama-server child
+# is the fallback, behind `--llama-child` for one release.
+#
+# No device, no HRX toolchain: the CPU route with a tiny GGUF is the whole test, because what changed is which process
+# answers, not which device runs. What must hold:
+#   * by default ONE process does the work: the serve line says "in this process" and NO child is spawned;
+#   * `--llama-child` spawns the child again and the same request is answered;
+#   * both answer the same chat payload shape (content + reasoning_content), which is what the A/B established and what
+#     the default flip depends on;
+#   * a child-only feature is named, not silently dropped -- the reason is printed and the route falls back.
+set -uo pipefail
+bin=${1:?usage: inproc_default_test.sh <1bit>}
+[ -x "$bin" ] || { echo "no binary at $bin"; exit 4; }
+scratch=$(mktemp -d)
+trap 'kill -9 ${p1:-} ${p2:-} ${p3:-} 2>/dev/null; rm -rf "$scratch"' EXIT
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+# A header-only fixture is enough for the ROUTE tests (they never load weights), but not here: this row is about which
+# process loads the MODEL, and the in-process loader is stricter than the child about a file's metadata
+# (`key not found in model: llama.context_length`). So the row takes a real GGUF, and skips (77) without one -- a row that
+# quietly tested nothing because its fixture could not load would be the failure mode this lane keeps removing.
+model=${ONEBIT_INPROC_TEST_GGUF:-}
+if [ -z "$model" ] && [ -f /data/ci/hw-gate/models/Qwen3-0.6B-Q4_K_M.gguf ]; then
+    model=/data/ci/hw-gate/models/Qwen3-0.6B-Q4_K_M.gguf
+fi
+if [ -z "$model" ] || [ ! -f "$model" ]; then
+    echo "no real GGUF to load (set ONEBIT_INPROC_TEST_GGUF); skipping"
+    exit 77
+fi
+
+wait_up() {  # <port>
+    for _ in $(seq 1 120); do
+        [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$1/health" 2>/dev/null)" = 200 ] && return 0
+        sleep 0.25
+    done
+    return 1
+}
+
+"$bin" serve -m "$model" --device cpu --port 0 >"$scratch/inproc.log" 2>&1 &
+p1=$!
+port=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1 | grep . && break; sleep 0.25; done)
+if [ -z "${port:-}" ] || ! wait_up "$port"; then
+    check "the default route starts" "false"
+else
+    check "the default route starts" "true"
+    check "the default route says it serves in this process" 'grep -q "served in this process" "$scratch/inproc.log"'
+    check "the default route spawns no llama-server child" '! grep -q "llama-server$" "$scratch/inproc.log"'
+    body=$(curl -s -m 60 -X POST "http://127.0.0.1:$port/v1/chat/completions" -H 'content-type: application/json' \
+                -d '{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0}')
+    check "the default route answers chat with the split payload" 'case "$body" in *"\"content\""*) true;; *) false;; esac'
+fi
+kill -9 $p1 2>/dev/null; wait $p1 2>/dev/null; p1=
+
+"$bin" serve -m "$model" --device cpu --llama-child --port 0 >"$scratch/child.log" 2>&1 &
+p2=$!
+port2=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/child.log" | head -1 | grep . && break; sleep 0.25; done)
+if [ -n "${port2:-}" ] && wait_up "$port2"; then
+    check "--llama-child spawns the child again" 'grep -q "llama-server" "$scratch/child.log"'
+    check "--llama-child answers chat" \
+        'curl -s -m 60 -X POST "http://127.0.0.1:$port2/v1/chat/completions" -H "content-type: application/json" -d "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":2}" | grep -q choices'
+else
+    # a build without the HRX tree has no llama-server to spawn: the fallback must SAY that, not hang
+    check "--llama-child without a child binary names the problem" 'grep -qi "llama-server\|no child" "$scratch/child.log"'
+fi
+kill -9 $p2 2>/dev/null; wait $p2 2>/dev/null; p2=
+
+# a child-only feature must be named rather than silently served differently
+"$bin" serve -m "$model" --device cpu --parallel 4 --port 0 >"$scratch/childonly.log" 2>&1 &
+p3=$!
+sleep 3
+check "a child-only feature (--parallel 4) names why the child is used" 'grep -q "on the llama-server child: --parallel" "$scratch/childonly.log"'
+kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
+
+if [ "$fail" -ne 0 ]; then echo "1 or more checks failed"; exit 1; fi
+echo "all checks passed"

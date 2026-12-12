@@ -97,6 +97,9 @@
 #include "laya_checkpoint.h"
 #include "loom_route.h"
 #include "llama_backends.h"   // P3: the Vulkan fact is the roster, not a file
+#if defined(ONEBIT_LLAMA_INPROC)
+#include "llama_inproc.h"     // P2: the GGUF route serves from this process by default (owner 12-13 16:00)
+#endif
 #include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
 #include "loom_community.h"  // untested community Loom cards behind --allow-untested (engine#3840)
 #include "models_plan.h"     // what goes on the stick and whether it fits (engine#3868, part 2)
@@ -323,6 +326,11 @@ struct Options {
     StrictDevice strict = StrictDevice::Default;
     bool placement_report = false;       // --placement-report: ask the backend for its off-HRX op counts
     bool print_backend = false;          // --print-backend: print the llama-server command and exit (Lemonade one hop)
+    // engine#3847 / P2 (owner 12-13 16:00): the GGUF routes serve from THIS process by default, and the HRX
+    // llama-server child is the fallback -- `--llama-child` asks for it, for one release, because the child is what
+    // every measured expectation of the old surface was taken against. Features that only the child implements
+    // (hybrid KV share, PLE, MoE streaming, RAG, laya tables, >1 slot) select it on their own and say why.
+    bool llama_child = false;
     bool print_backend_env = false;      // --print-backend-env: only its environment, NAME=VALUE lines (lemonade-hrx)
     WatchdogConfig watchdog;             // --watchdog SECS, --watchdog-prompt-tps N (app/serve_watchdog.h)
     CwsrPlacement cwsr_placement = CwsrPlacement::Auto;  // --hrx-cwsr-placement (app/hrx_cwsr.h, engine#315)
@@ -1388,6 +1396,9 @@ struct Launch {
     std::string device;
     int port = 0;
     std::vector<std::string> argv, env;
+    // true: this backend runs in THIS process (onebit_llama_inproc_open), not as a child. argv/env are then a
+    // description for --print-backend rather than something to exec.
+    bool inproc = false;
     bool drop_model = false;
     std::string set_model;
     bool mtp = false;
@@ -1763,7 +1774,46 @@ static std::vector<std::string> hrx_backend_module_env(const std::string& server
     return out;
 }
 
+// P2 (owner 12-13 16:00): can this request be served from THIS process, or does it need the llama-server child?
+//
+// The measured answer is "yes" for a plain GGUF on hrx/cpu: the payload comparison on main (`Qwen3-0.6B`, both routes on
+// HRX0) is field-for-field identical, down to the 135 characters of reasoning, with the child's only edge being its
+// prompt-prefix cache (warm 0.094 s vs 0.107 s) -- a cache, not a different answer (engine#3847).
+//
+// Everything else still needs the child, and says so rather than silently behaving differently: a child-only feature
+// the caller asked for wins and the route falls back with a printed reason. The list is the argv the child gets and
+// this process has no equivalent for.
+static bool inproc_route_possible(const Options& o, const std::string& device, std::string& why_not) {
+#if !defined(ONEBIT_LLAMA_INPROC)
+    why_not = "this build has no in-process llama (ONEBIT_LLAMA_INPROC=OFF)";
+    return false;
+#else
+    if (o.llama_child) { why_not = "--llama-child"; return false; }
+    if (device != "hrx" && device != "cpu") { why_not = "--device " + device; return false; }
+    if (!o.ple.empty() || !o.ple_sidecar.empty()) { why_not = "PLE (--ple/--ple-sidecar) is the child's"; return false; }
+    if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
+    if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
+    if (o.parallel > 1) { why_not = "--parallel > 1 is the child's"; return false; }
+    if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's"; return false; }
+    return true;
+#endif
+}
+
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
+    std::string why_not;
+    if (inproc_route_possible(o, device, why_not)) {
+        // The default route for a GGUF: this process, no child. argv is a description for --print-backend and for the
+        // one line serve logs, not something to exec (Launch::inproc).
+        Launch l;
+        l.device = device + " in-process";
+        l.port = child_port;
+        l.inproc = true;
+        l.argv = {"1bit", "in-process", o.model};
+        return l;
+    }
+    if (!o.llama_child && !why_not.empty() && why_not != "--llama-child" &&
+        (device == "hrx" || device == "cpu"))
+        std::fprintf(stderr, "1bit serve: %s on the llama-server child: %s\n", o.model.c_str(), why_not.c_str());
     Launch l;
     l.device = device;
     l.port = child_port;
@@ -4095,6 +4145,11 @@ int serve_child(const Options& given) {
             std::lock_guard<std::mutex> lock(wedged_mu);
             if (!wedged.empty()) return fail("backend wedged: " + wedged);
         }
+        // P2 default (owner 12-13 16:00): when the model is THIS process there is no child to probe, and "ok" has to
+        // mean the model is loaded -- the rule #4388 gave `1bit llama-serve`, and the reason it exists: a supervisor
+        // must not get 200 from a server that answers 503 on every request.
+        for (const auto& b : backends)
+            if (b.inproc && !onebit_llama_inproc_ready()) return fail("in-process model is not loaded");
         std::vector<std::pair<int, std::string>> probes;  // port, health route
         {
             // a laya backend starting holds start_mu for as long as it loads: do not wait on it
@@ -4392,6 +4447,16 @@ int serve_child(const Options& given) {
         }
         const bool req_stream = request_is_stream(q.body);
         const auto t_req = std::chrono::steady_clock::now();
+        if (backends[pick].inproc) {
+            // P2 default (owner 12-13 16:00): the same handlers `1bit llama-serve` registers, so the two entry points
+            // cannot answer differently -- one implementation, two callers.
+            const auto t_in = std::chrono::steady_clock::now();
+            if (q.path == "/v1/chat/completions") onebit_llama_inproc_chat(q, r);
+            else if (q.path == "/v1/completions") onebit_llama_inproc_completion(q, r, /*openai=*/true);
+            else onebit_llama_inproc_completion(q, r, /*openai=*/false);
+            log_request_line(q.path, backends[pick], r, t_in, "in-process", request_is_stream(q.body));
+            return;
+        }
         if (backends[pick].loom) {
             // loom-serve serves chat completions only (hrx-loom 0.1.0 has no text-completion endpoint)
             if (q.path != "/v1/chat/completions") {
@@ -4712,6 +4777,17 @@ int serve_child(const Options& given) {
         for (size_t k = 0; k < backends.size(); ++k) {
             const auto& b = backends[k];
             std::fprintf(stderr, "1bit serve: %s on %s (%s)\n", id.c_str(), b.device.c_str(), b.argv[0].c_str());
+            if (b.inproc) {
+                // P2 default: the model lives in this process. `ngl` follows the device the route chose: 999 asks the
+                // loader for every layer the backend takes, which is what the child's `-ngl 99` did.
+                inproc_cfg cfg{ o.model.c_str(), id.c_str(), 999, o.ctx_size > 0 ? o.ctx_size : 4096 };
+                std::string err;
+                if (!onebit_llama_inproc_open(cfg, err))
+                    throw std::runtime_error("in-process load failed: " + err);
+                std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "
+                                     "llama-server path)\n", id.c_str());
+                continue;
+            }
             children.push_back(start_child(b, line_for(k)));
         }
     }
@@ -6010,6 +6086,7 @@ int run_serve(int argc, char** argv) {
         }
         else if (a == "--placement-report") o.placement_report = true;
         else if (a == "--print-backend") o.print_backend = true;
+        else if (a == "--llama-child") o.llama_child = true;
         else if (a == "--print-backend-env") o.print_backend = o.print_backend_env = true;
         else if (a == "--watchdog") o.watchdog.secs = std::stod(next());
         else if (a == "--watchdog-prompt-tps") o.watchdog.prompt_tps = std::stod(next());

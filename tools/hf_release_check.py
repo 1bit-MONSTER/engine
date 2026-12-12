@@ -502,7 +502,10 @@ def mirror_file_match(hf, files, upstream, revision):
         return None, {"load": "upstream %s@%s would not load, so the bytes cannot be compared" % (upstream, revision)}
     theirs = {}
     for s in up.get("siblings") or []:
-        theirs[s.get("rfilename")] = (s.get("lfs") or {}).get("sha256") or s.get("blobId")
+        # a `blobId` is a git object id, not a sha256, and never matches one -- keeping it here made the
+        # comparison below report `differ` (a fail) for a comparison that never happened; `None` lands in
+        # `nodigest` (cannot-tell), which is what the docstring above promises.
+        theirs[s.get("rfilename")] = (s.get("lfs") or {}).get("sha256")
     rows = []
     problems = {"differ": [], "absent": [], "nodigest": []}
     for name, sha in files:
@@ -1675,6 +1678,22 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "a listing with no sha256 is cannot-tell, not a mismatch: %s" % mnh["boxes"]["gguf"])
     ok("nothing was compared" in mnh["boxes"]["gguf"]["why"],
        "and it says nothing was compared: %s" % mnh["boxes"]["gguf"].get("why"))
+
+    # The mixed case the arm above does not reach: WE carry a sha256 and upstream carries the file as a plain
+    # git blob (no LFS). A `blobId` is not a sha256, so there is nothing to compare -- cannot-tell, not a mismatch.
+    upblob = mir_line.replace("TheBloke/phi-2-GGUF@", "TheBloke/phi-2-GGUF-BLOBONLY@")
+    base["TheBloke/phi-2-GGUF-BLOBONLY"] = model("mit", ["microsoft/phi-2"], ["README.md", "phi-2.Q4_K_M.gguf"],
+                                                 readme="# phi-2\n")
+    base["TheBloke/phi-2-GGUF-BLOBONLY"]["siblings"][-1]["blobId"] = "b" * 40
+    base["1bit-MONSTER/phi-2-MIRROR-UPBLOB"] = model("mit", ["microsoft/phi-2"],
+                                                     ["README.md", "LICENSE", "phi-2.Q4_K_M.gguf"],
+                                                     readme="# phi-2\n\n" + upblob + "\n",
+                                                     hashes={"phi-2.Q4_K_M.gguf": sha})
+    mub = check(hf, "1bit-MONSTER/phi-2-MIRROR-UPBLOB", "1bit-MONSTER")
+    ok(mub["boxes"]["gguf"]["verdict"] == "cannot-tell",
+       "an upstream git blobId is not a digest: cannot-tell, not a mismatch: %s" % mub["boxes"]["gguf"])
+    ok("nothing was compared" in (mub["boxes"]["gguf"].get("why") or ""),
+       "and it says nothing was compared: %s" % mub["boxes"]["gguf"].get("why"))
 
     base["1bit-MONSTER/phi-2-MIRROR-ABSENT"] = model("mit", ["microsoft/phi-2"], ["README.md", "LICENSE", "gone.gguf"],
                                                      readme="# phi-2\n\n" + mir_line + "\n",

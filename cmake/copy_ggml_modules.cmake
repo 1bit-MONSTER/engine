@@ -34,13 +34,14 @@ foreach(_dir IN LISTS SRC_DIRS)
     if(NOT IS_DIRECTORY "${_dir}")
         continue()
     endif()
+    # Every ggml MODULE, not a list of the families that existed when this was written. The literal list was
+    # cpu, hrx and base; a fourth family (vulkan, cuda, hip -- the routes the one-binary plan names) built into the
+    # same directory was silently left behind, which is the failure this whole file exists to prevent, one level
+    # down: a module that builds, is not placed, and is not loaded, discovered on a GPU in someone else's ticket.
+    # `libggml-*` is exactly the module namespace: ggml's loader itself (`libggml.so`) has no hyphen and is not
+    # matched, and neither is any other library that happens to be in the directory.
     file(GLOB _mods
-         "${_dir}/libggml-cpu*.so*" "${_dir}/libggml-hrx*.so*" "${_dir}/libggml-base*.so*"
-         "${_dir}/libggml-vulkan*.so*"
-         "${_dir}/libggml-cpu*.dylib" "${_dir}/libggml-hrx*.dylib" "${_dir}/libggml-base*.dylib"
-         "${_dir}/libggml-vulkan*.dylib"
-         "${_dir}/ggml-cpu*.dll" "${_dir}/ggml-hrx*.dll" "${_dir}/ggml-base*.dll"
-         "${_dir}/ggml-vulkan*.dll")
+         "${_dir}/libggml-*.so*" "${_dir}/libggml-*.dylib" "${_dir}/ggml-*.dll")
     foreach(_m IN LISTS _mods)
         get_filename_component(_name "${_m}" NAME)
         file(COPY "${_m}" DESTINATION "${DST_DIR}")
@@ -55,6 +56,8 @@ if(_found EQUAL 0)
         "modules the binary loads at run time")
 endif()
 
+# A symlink chain (`libggml-cpu.so -> .so.0 -> .so.0.28.0`) matches three times and copies three files; that is what
+# the run-time loader wants, so the names are listed, not collapsed.
 list(REMOVE_DUPLICATES _copied)
 list(SORT _copied)
 message(STATUS "ONEBIT_LLAMA_HRX_DL: ${_found} module file(s) beside 1bit: ${_copied}")

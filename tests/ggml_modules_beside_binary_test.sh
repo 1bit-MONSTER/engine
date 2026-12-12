@@ -19,6 +19,12 @@
 # build, no toolchain, no GPU. The three answers that matter are (1) modules from every source dir land in the
 # destination, version suffixes included, (2) a non-module in the same directory is not copied, (3) a build that
 # produced no modules fails loudly instead of handing a CPU-only binary to a GPU ticket.
+#
+# BACKLOG (pi-npuload 12-13): "the ggml-module copy list is three families; the next backend family will be built and
+# not placed." It was cpu, hrx and base by name, so the fourth family -- vulkan, cuda, hip, the routes the one-binary
+# plan actually names -- would have repeated the very failure this file guards, one level down. (4) a module whose
+# family the script has never seen must be placed too: the fixture below is `libggml-vulkan.so`, and the glob is
+# `libggml-*` so the arm keeps passing for whatever family is next.
 set -uo pipefail
 script=$1            # cmake/copy_ggml_modules.cmake
 cmake=${2:-cmake}
@@ -28,6 +34,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 mkdir -p "$tmp/bin" "$tmp/hrx/bin" "$tmp/drop" "$tmp/dst" "$tmp/empty"
 : > "$tmp/bin/libggml-cpu.so"
 : > "$tmp/bin/libggml-base.so.0.18.0"
+: > "$tmp/bin/libggml-vulkan.so"                    # a family the copy step has never been told about
 : > "$tmp/bin/serve-helper"                       # not a module: must not travel
 : > "$tmp/hrx/bin/libggml-hrx.so"
 : > "$tmp/bin/libggml-vulkan.so"                  # route 3 (one-binary P3): the Vulkan backend module
@@ -49,4 +56,4 @@ grep -q "no ggml backend modules" "$tmp/empty.out" || fail "the failure does not
 if "$cmake" "-DSRC_DIRS=$tmp/bin" -P "$script" > /dev/null 2>&1; then
     fail "DST_DIR is required"
 fi
-echo "ok: ggml modules land beside the binary, non-modules stay put, an empty source fails"
+echo "ok: ggml modules land beside the binary (any family), non-modules stay put, an empty source fails"

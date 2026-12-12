@@ -245,6 +245,47 @@ class RoutePortLockTest(unittest.TestCase):
         self.assertGreaterEqual(len(found), 5,
                                 "fewer route tests found than the suite has: " + ", ".join(sorted(found)))
 
+    def test_every_configured_route_row_is_declared_in_the_one_place(self):
+        """The set of hand-registered route rows lives in ONE file (tests/route_port_lock_keep.txt).
+
+        engine#1070's review: the set used to live in three places -- this census's comment, the conditional
+        `add_test`/`set_tests_properties` calls, and `_onebit_route_tests` -- so a new row's omission had three chances to be
+        missed. CMake reads the file now, and the helper writes the rows it registers into
+        `onebit_route_rows.txt`, so "declared" is the union of two machine-readable lists and a row that is in neither
+        fails here by name.
+        """
+        keep = os.path.join(TESTS_DIR, "route_port_lock_keep.txt")
+        self.assertTrue(os.path.isfile(keep), f"{keep} is the one place the route-row set lives")
+        # `with` on both reads: the repo's own code-quality gate failed the first version of this arm with
+        # "File is not always closed" (two threads on #4398), and it was right -- a generator inside a set literal keeps
+        # the handle open until the comprehension is collected.
+        with open(keep, encoding="utf-8") as f:
+            declared = {line.strip() for line in f
+                        if line.strip() and not line.strip().startswith("#")}
+        generated = os.path.join(BUILD_DIR, "onebit_route_rows.txt")
+        if os.path.isfile(generated):
+            with open(generated, encoding="utf-8") as f:
+                declared |= {line.strip() for line in f if line.strip()}
+        else:
+            # A build directory from before this change has no generated list; say so rather than pass quietly.
+            print(f"note: {generated} is absent, so only {keep} was checked", file=sys.stderr)
+        configured = {test["name"] for test in self.tests}
+        found = set(self.census()) - set(NOT_A_ROUTE_ROW)   # an exemption is a claim it is not a route row at all
+        undeclared = sorted(found - declared)
+        self.assertEqual(undeclared, [],
+                         f"these route rows hold the lock but are in neither {os.path.basename(keep)} nor the helper's "
+                         f"generated list: {undeclared} -- add them to the one file")
+        # Declared but not configured is legitimate (a row behind an option); declared and configured must hold the lock.
+        by_name = {test["name"]: test for test in self.tests}
+        for name in sorted(declared & configured):
+            self.assertEqual(lock_of(by_name[name]), "route_ports",
+                             f"{name} is declared as a route row in {os.path.basename(keep)} but CMake did not give it "
+                             f"RESOURCE_LOCK route_ports")
+        absent = sorted(declared - configured)
+        if absent:
+            print(f"note: {len(absent)} declared row(s) are not configured in this build: {', '.join(absent)}",
+                  file=sys.stderr)
+
     def test_the_not_a_route_row_list_does_not_rot(self):
         # An exemption is a claim that the row cannot collide with another route row; it has to keep being true or
         # the exemption is just a hole. A name here that the census no longer finds means the reason changed.

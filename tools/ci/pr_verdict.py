@@ -52,7 +52,38 @@ HEAD_RE = re.compile(r"\b([0-9a-f]{7,40})\b")
 # of a line, nothing before it -- no `## ` heading, no state before the sha. A body this tool accepts must be one the
 # gate counts, or the tool is one more way to post an invisible verdict (review of #2620).
 GATE_RE = re.compile(r"^VERDICT at `?([0-9a-f]{7,40})`?:?\s*(READY|CHANGES|NOT READY)")
+# engine#3848 (orchestrator 2026-12-11 ~22:00 AST, "the standard is `**APPROVE at <sha8>**` as the comment's first
+# line (the merge watcher reads it)"): the gate also accepts the shape the reviewers actually post, so the two readers
+# of one convention stop disagreeing. The head is still required and still captured, so a line that says "APPROVE at
+# 87 % coverage" or "approved at 12:30" is not a verdict; the bold markers are optional because some lanes post plain.
+# Same semantics as `pr_review_queue._KIND_AT` (which reads the declared shape for the queue, engine#3848 12-11): the
+# kind must START the line apart from decoration (`**`, `-`, spaces), the head follows the word "at", and a kind inside
+# an inline code span is a QUOTATION, not a verdict -- counted backticks, not guessed, exactly as that file does it.
+GATE_AT_RE = re.compile(r"^[^A-Za-z0-9\n]*(APPROVE|CHANGES|NOT READY|READY)\b[ \t]+at[ \t]+`?([0-9a-f]{7,40})",
+                        re.MULTILINE)
 GATE_RE_LINES = re.compile(GATE_RE.pattern, re.M)
+GATE_AT_RE_LINES = re.compile(GATE_AT_RE.pattern, re.M)
+
+
+def gate_match(line):
+    """(sha, kind) from a gate-readable verdict line in EITHER shape, else None.
+
+    `VERDICT at <sha>: READY` (the canonical form this tool writes) and `**APPROVE at <sha>**` (the standard the fleet
+    tells reviewers to post). One function so `first_line_sha`, `verdicted_at` and `--post`'s own validation cannot drift
+    apart -- they each used `GATE_RE.match` before, which is how the second shape stayed invisible to all three.
+    """
+    m = GATE_RE.match(line)
+    if m:
+        return m.group(1), m.group(2)
+    # ONE string for the match and the backtick count (review of #4308): the first version matched the stripped
+    # text and counted backticks in the unstripped one, so two spaces of indentation turned a bold-wrapped code
+    # span -- a lane quoting the format -- into a merge-eligible APPROVE.
+    stripped = line.strip()
+    a = GATE_AT_RE.match(stripped)
+    if a and stripped.count("`", 0, a.start(1)) % 2 == 0:
+        kind = a.group(1).upper()
+        return a.group(2), ("READY" if kind == "APPROVE" else kind)
+    return None
 # NOT READY first: it contains READY, so a substring test in any other order reads it as READY (review of #2607).
 VERDICTS = ("NOT READY", "READY", "CHANGES")
 
@@ -61,9 +92,9 @@ def first_line_sha(body):
     """The head a verdict is about: the sha of a gate-readable FIRST line (`VERDICT at <sha>: ...`), else any 7-40 hex
     run in that line (so a malformed line can still be told apart from a stale one)."""
     first = body.splitlines()[0] if body.strip() else ""
-    m = GATE_RE.match(first)
-    if m:
-        return m.group(1)
+    g = gate_match(first)
+    if g:
+        return g[0]
     m = HEAD_RE.search(first)
     return m.group(1) if m else None
 
@@ -93,11 +124,11 @@ def classify(body, head, verdict=None):
     if verdict_in_first_line(body) is None:
         return False, f"the first line names no verdict ({', '.join(VERDICTS)}); a reader cannot tell what it says"
     first = body.splitlines()[0]
-    g = GATE_RE.match(first)
+    g = gate_match(first)
     if g is None:
-        return False, ("the first line is not `VERDICT at <sha>: READY|CHANGES|NOT READY`, the only form the merge gate "
-                       "reads (~/lb/verdict_sweep.py STRICT): no heading, nothing before VERDICT, the state after the sha")
-    said = g.group(2)
+        return False, ("the first line is neither `VERDICT at <sha>: READY|CHANGES|NOT READY` nor the fleet standard "
+                       "`**APPROVE at <sha8>**` (or `**CHANGES at <sha8>**`): the gate reads those two shapes only")
+    said = g[1]
     if verdict is not None and said != verdict:
         return False, f"the first line says {said}, the VERDICT argument is {verdict}"
     return True, "ok"
@@ -116,8 +147,12 @@ def verdicted_at(reviews_and_comments, head):
     # Mirrors the gate: any line of the body that is a gate-readable verdict about this head. (A reply that QUOTES such a
     # line counts here exactly as it does for the gate -- which is the reason not to quote one.)
     for x in reviews_and_comments:
-        for m in GATE_RE_LINES.finditer(x.get("body") or ""):
-            if head.startswith(m.group(1)) or m.group(1).startswith(head[:7]):
+        # Line by line through gate_match, so BOTH shapes carry the code-span rule (review of #4308): the first
+        # version scanned the declared shape with a bare regex here, so a comment QUOTING the format verdicted the
+        # head while `pr_review_queue.declared_verdict` said nobody had reviewed it.
+        for line in (x.get("body") or "").splitlines():
+            g = gate_match(line)
+            if g and (head.startswith(g[0]) or g[0].startswith(head[:7])):
                 return True
     return False
 
@@ -271,6 +306,19 @@ def self_test():
     assert pending_ids([{"id": 1, "state": "PENDING"}, {"id": 2, "state": "COMMENTED"}]) == [1]
     assert pending_ids([{"id": 3, "state": "COMMENTED"}]) == []
     assert verdicted_at([{"body": "VERDICT at abcdef1: READY"}], H)
+    # The fleet standard (orchestrator 2026-12-11 ~22:00 AST): the shape reviewers post.
+    assert verdicted_at([{"body": "**APPROVE at `abcdef1`**  the reason"}], H), "the bold APPROVE-at shape counts"
+    assert verdicted_at([{"body": "**CHANGES at `abcdef1`**  the reason"}], H), "bold CHANGES-at counts too (a verdict)"
+    assert not verdicted_at([{"body": "**APPROVE at `9999999`**"}], H), "the shape at another head does not count"
+    assert not verdicted_at([{"body": "APPROVE at 87 % coverage, no head"}], H), "no sha, no verdict"
+    assert gate_match("**APPROVE at `abcdef1`**") == ("abcdef1", "READY"), "APPROVE normalises to READY"
+    assert gate_match("VERDICT at abcdef1: READY") == ("abcdef1", "READY"), "the canonical form still parses"
+    # The two holes the review of #4308 reproduced, as arms.
+    assert gate_match("**`APPROVE at abcdef1`**") is None, "a bold-wrapped code span is a quotation"
+    assert gate_match("  **`APPROVE at abcdef1`**") is None, "and two spaces of indent do not change that"
+    assert not verdicted_at([{"body": "`**APPROVE at abcdef1`** -- the format"}], H), \
+        "quoting the declared format is not a verdict about the head"
+    assert verdicted_at([{"body": "  **APPROVE at `abcdef1`**"}], H), "but an indented real verdict still counts"
     assert not verdicted_at([{"body": "READY — no head here"}], H)
     assert not verdicted_at([{"body": "abcdef1 looks fine"}], H)
     # the --as-comment fallback is read back from the ISSUE-comment list, same shape

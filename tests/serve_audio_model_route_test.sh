@@ -45,6 +45,28 @@ mkdir -p "$work/audio" "$work/pack"
 head -c 4096 /dev/zero > "$work/model.gguf"
 head -c 4096 /dev/zero > "$work/embed.gguf"
 
+# engine#4266 merged this row with its assertion body deleted (`8482d5ee`: zero `check`/`contains` calls in
+# this file), so it printed "all arms ok" with `fails=0` for any binary it was handed. Every arm below is a
+# refusal at parse time, before a model is touched: still no Whisper pair, no device.
+#
+# 1. The flag is discoverable.
+help=$("$bin" serve --help 2>&1)
+contains "--help names --audio-model" "$help" "--audio-model DIR"
+contains "--help says where the graphs go" "$help" "encoder_model.onnx"
+
+# 2. Every route that runs its own server refuses it by name, and does so before opening anything.
+for route in "--device npu" "--pm" "--laya" "--embed $work/embed.gguf" "--rerank $work/embed.gguf"; do
+    # shellcheck disable=SC2086
+    out=$("$bin" serve -m "$work/pack" $route --audio-model "$work/audio" 2>&1)
+    rc=$?
+    contains "--audio-model with $route refuses by name" "$out" "runs its own server"
+    check "--audio-model with $route exits non-zero" "$([ "$rc" -ne 0 ] && echo no || echo yes)" "no"
+done
+
+# 3. The same flag on the route that does serve it is not refused here (it fails later, on the model, which this
+#    test does not need to reach): the guard must not fire for --device cpu.
+out=$("$bin" serve -m "$work/model.gguf" --device cpu --audio-model "$work/audio" 2>&1)
+check "no route refusal for --device cpu" "$(printf '%s' "$out" | grep -c 'runs its own server')" 0
 
 if [ "$fails" -ne 0 ]; then
     printf '\nFAILED: %d\n' "$fails"

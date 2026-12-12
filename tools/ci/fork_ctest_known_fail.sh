@@ -167,7 +167,21 @@ rm -f "$OUTPUTS"
 # The inner ctest runs WITHOUT the opt-in (so a tree that does contain this row skips it instead of re-entering) and
 # under an outer `timeout` (a wedged suite must not outlive the row). ONEBIT_FORK_CTEST_DEPTH stays exported: if some
 # other path reaches this script again, it refuses with rc 2 rather than recursing.
-env -u ONEBIT_FORK_CTEST timeout 1500 ctest -j 4 --timeout 600 -E '^(hrx-ops-test|test-hrx-ops|test-hrx-ops-loom|test-testing-suite-skip)$' 2>&1 | tee ctest.log || true
+# engine#4083: --output-on-failure, because a ratchet that says "NEW failure" without the row's own output is a
+# dead end -- the arch test failed in hrx_build run 48951932416 after 125.88 s and the log said only that it was new,
+# so the honest entry in ctest_known_fail.txt had to read "the cause is not measured". ctest prints a test's output only
+# when asked, and this pipe was swallowing it.
+env -u ONEBIT_FORK_CTEST timeout 1500 ctest -j 4 --timeout 600 --output-on-failure \
+    -E '^(hrx-ops-test|test-hrx-ops|test-hrx-ops-loom|test-testing-suite-skip)$' 2>&1 | tee ctest.log || true
 
-exec python3 "$ROOT/tools/ci/ctest_known_fail.py" --log ctest.log --root "$ROOT" \
-    --outputs "$OUTPUTS" --no-device "$NO_DEVICE"
+# The ratchet's verdict is still its own exit code (and its own summary lines: the caller greps them). This only makes
+# the evidence reachable in the job log when it is not zero, so the NEXT person to see a red row does not have to
+# re-derive the failure from scratch -- which is what cost this one two wrong explanations.
+rc=0
+python3 "$ROOT/tools/ci/ctest_known_fail.py" --log ctest.log --root "$ROOT" \
+    --outputs "$OUTPUTS" --no-device "$NO_DEVICE" || rc=$?
+if [ "$rc" != 0 ]; then
+    echo "=== the failing rows, with their own output (engine#4083) ==="
+    tail -n 200 ctest.log
+fi
+exit "$rc"

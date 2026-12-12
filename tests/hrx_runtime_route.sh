@@ -34,7 +34,7 @@ trap 'kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; rm -rf "$scratch"' EXIT
 pid=
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-unset HSA_USE_SVM HSA_USERPTR_FOR_PAGED_MEM HRX_ALLOW_NO_SVM IREE_HAL_AMDGPU_LIBHSA_PATH
+unset HSA_USE_SVM HSA_USERPTR_FOR_PAGED_MEM HRX_ALLOW_NO_SVM IREE_HAL_AMDGPU_LIBHSA_PATH GGML_BACKEND_PATH
 
 # A GGUF serve accepts without a tokenizer or weights (the cwsr route test's fixture).
 python3 - "$scratch" <<'PY'
@@ -54,7 +54,11 @@ import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 argv = sys.argv[1:]
 port = int(argv[argv.index("--port") + 1])
-open(os.environ["RECORD"], "w").write(json.dumps({"libhsa": os.environ.get("IREE_HAL_AMDGPU_LIBHSA_PATH", "")}))
+rec = {"libhsa": os.environ.get("IREE_HAL_AMDGPU_LIBHSA_PATH", "")}
+# only when set: the arms that compare the whole record assert the runtime line and nothing else
+if os.environ.get("GGML_BACKEND_PATH"):
+    rec["backend_path"] = os.environ["GGML_BACKEND_PATH"]
+open(os.environ["RECORD"], "w").write(json.dumps(rec))
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -79,6 +83,29 @@ run() {  # <record> [serve args]: the backend's env, as JSON, in <record>; serve
     kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 }
 env_is() { [ "$(cat "$1" 2>/dev/null)" = "$2" ]; }
+
+# engine#3848 item 1 / P2: with ONEBIT_LLAMA_HRX_DL the HRX tree builds ggml-hrx as a MODULE, so its llama-server has
+# no embedded backend -- and ggml's loader has no "hrx" in its name list, so the child died on its own command line with
+# `invalid device: HRX0` (measured 12-13 on `1bit serve --device hrx`). serve now names the module that sits beside that
+# server. Fake pair, no GPU: a server path in a directory that does or does not hold libggml-hrx.so.
+mkdir -p "$scratch/dl-tree" "$scratch/plain-tree"
+cp "$scratch/backend.py" "$scratch/dl-tree/llama-server"
+cp "$scratch/backend.py" "$scratch/plain-tree/llama-server"
+: > "$scratch/dl-tree/libggml-hrx.so"
+ONEBIT_HRX_NO_TRIO_OK=1 run "$scratch/dlmod.json" --device hrx --llama-server "$scratch/dl-tree/llama-server" \
+    --hrx-cwsr-placement off --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+check "DL tree: the child is told which module is its backend" \
+    'grep -q "backend_path" "$scratch/dlmod.json"'
+check "DL tree: and the path is the module beside that server" \
+    'grep -q "$scratch/dl-tree/libggml-hrx.so" "$scratch/dlmod.json"'
+ONEBIT_HRX_NO_TRIO_OK=1 run "$scratch/nomod.json" --device hrx --llama-server "$scratch/plain-tree/llama-server" \
+    --hrx-cwsr-placement off --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+check "linked tree: nothing to name, so GGML_BACKEND_PATH is not invented" \
+    '! grep -q "GGML_BACKEND_PATH" "$scratch/nomod.json"'
+GGML_BACKEND_PATH=/somewhere/else/libggml-x.so ONEBIT_HRX_NO_TRIO_OK=1 run "$scratch/usermod.json" --device hrx \
+    --llama-server "$scratch/dl-tree/llama-server" --hrx-cwsr-placement off --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1"
+check "an explicit GGML_BACKEND_PATH wins over the one beside the server" \
+    'grep -q "/somewhere/else/libggml-x.so" "$scratch/usermod.json" && ! grep -q "$scratch/dl-tree" "$scratch/usermod.json"'
 
 # --hrx-cwsr-placement off with the acknowledgement keeps this test out of engine#715's refusal, in
 # builds with and without the HRX_ALLOW_NO_SVM gate; it is the CWSR variable test, not this one.

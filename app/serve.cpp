@@ -1713,6 +1713,22 @@ static bool ggml_vulkan_module_present() {
     return fs::exists(beside, ec);
 }
 
+// engine#3848 item 1 / P2: with ONEBIT_LLAMA_HRX_DL the HRX tree builds `ggml-hrx` as a ggml MODULE, so the
+// llama-server in that tree carries no embedded backend -- and ggml's loader has no "hrx" in its name list (the same
+// gap app/llama_backends.h names for the in-process loader), so the child dies on its own command line with
+// `error while handling argument "--device": invalid device: HRX0` (measured 12-13 on `1bit serve --device hrx`).
+// The module sits beside that server, in the tree that built it, so name it explicitly rather than leaving the child
+// to guess. A tree built WITHOUT DL has the backend linked in and nothing to name: the file's absence is the signal.
+static std::vector<std::string> hrx_backend_module_env(const std::string& server_path) {
+    std::vector<std::string> out;
+    if (std::getenv("GGML_BACKEND_PATH") != nullptr) return out;  // an explicit path wins, as it does in-process
+    std::error_code ec;
+    const fs::path beside = fs::path(server_path).parent_path() / "libggml-hrx.so";
+    if (!fs::exists(beside, ec)) return out;
+    out.push_back("GGML_BACKEND_PATH=" + beside.string());
+    return out;
+}
+
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
     Launch l;
     l.device = device;
@@ -1893,6 +1909,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         if (device == "hrx") {
             const std::string hsa = hrx_libhsa(o.hrx_libhsa);
             if (!hsa.empty()) env.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
+            for (const auto& e : hrx_backend_module_env(o.llama_server.empty() ? default_llama_server() : o.llama_server))
+                env.push_back(e);
             announce_hrx_runtime(o);
             announce_cwsr_env(o);
             for (const auto& e : hrx_cwsr_env(o)) env.push_back(e);  // engine#315 (app/hrx_cwsr.h)
@@ -2749,6 +2767,7 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
         // the same ROCr the chat server gets, or the RAG server cannot open HRX0 ("invalid device: HRX0")
         if (const std::string hsa = hrx_libhsa(o.hrx_libhsa); !hsa.empty())
             l.env.push_back("IREE_HAL_AMDGPU_LIBHSA_PATH=" + hsa);
+        for (const auto& e : hrx_backend_module_env(server)) l.env.push_back(e);
         announce_hrx_runtime(o);
         announce_cwsr_env(o);
         for (const auto& e : hrx_cwsr_env(o)) l.env.push_back(e);  // engine#315 (app/hrx_cwsr.h)

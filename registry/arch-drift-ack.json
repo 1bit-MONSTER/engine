@@ -1,7 +1,7 @@
 {
   "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
-  "reviewed": "2026-12-11",
-  "upstream_snapshot": "d3178706c44cca43ac5f4c37b60715f9aa254938",
+  "reviewed": "2026-12-12",
+  "upstream_snapshot": "a48159cd9903ccaaa585f393ec086a0a921d89b5",
   "classes": {
     "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
     "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
@@ -33,6 +33,12 @@
       "since": "2025-10-15",
       "commit": "3e3cb19f6",
       "why": "vision/projector graph only (the LLM_ARCH_NAMES entry says so); runtime_archs() deliberately excludes it"
+    },
+    "cohere_asr_v2": {
+      "class": "non-text",
+      "since": "2026-12-12",
+      "commit": "a48159cd9903ccaaa585f393ec086a0a921d89b5",
+      "why": "Cohere's ASR v2 speech-recognition graph (upstream llama-arch.cpp:102, grouped with T5/BITNET/GEMMA3N/CLEF in the non-decoder switches at :1626 and :1669): an audio transcription architecture, not a text decoder a chat route serves. The fork's upstream base predates it; accepting it is a pin move, serving it is an audio route, neither is a census refresh."
     },
     "kokoro": {
       "class": "non-text",

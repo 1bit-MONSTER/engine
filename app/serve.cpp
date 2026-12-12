@@ -188,6 +188,7 @@
 extern char** environ;
 #endif
 
+
 namespace onebit {
 
 namespace {

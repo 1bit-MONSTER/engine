@@ -65,7 +65,8 @@ Q8_0 = 8
 # refused by name rather than guessed: a repack that copies the wrong number of bytes corrupts silently.
 CHUNK = 8 << 20
 PLAIN_TYPES = {0: (1, 4), 1: (1, 2), 2: (32, 18), 3: (32, 20), 6: (32, 22), 7: (32, 24), 8: (32, 34),
-               10: (256, 84), 11: (256, 110), 12: (256, 144), 13: (256, 176), 14: (256, 210), 15: (256, 292)}
+               10: (256, 84), 11: (256, 110), 12: (256, 144), 13: (256, 176), 14: (256, 210), 15: (256, 292),
+               30: (1, 2)}   # bf16: the publisher's trunk carries one (0.03 GB) and it copies through untouched
 F16 = np.float16
 GGUF_ALIGN = 32
 HEADER_READ = 1 << 26   # 64 MiB; the publisher's 20 GB trunk parses within 11 MB
@@ -233,7 +234,7 @@ def cmd_row(path, name, row, expert, centered):
     return 0
 
 
-def write_test_gguf(path, aux=True, alignment=64, k=512, ttype=46):
+def write_test_gguf(path, aux=True, alignment=64, k=512, ttype=46, extra=None):
     """A minimal v3 GGUF with hand-computable C1 values: k=512 type 46 by default, 2 rows, 2 experts.
 
     Codes are all 0x21 (q = 1 then 2), every index byte is 5, `table[5] = (2.0, 0.5)` and the multipliers are
@@ -249,6 +250,7 @@ def write_test_gguf(path, aux=True, alignment=64, k=512, ttype=46):
         scales = np.array([0.125, 0.5, 0.25, 2.0], dtype=F16).tobytes()   # ne0-fastest: expert*rows + row
         tensors += [("blk.0.ffn_up_exps.c1_rows", (rows, experts), 1, scales),
                     ("blk.0.ffn_up_exps.c1_table", (2, 256, experts), 1, table.tobytes())]
+    tensors += list(extra or [])
     head = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), 1))
     head += struct.pack("<Q", 17) + b"general.alignment" + struct.pack("<II", 4, alignment)
     offsets, cursor = [], 0
@@ -276,10 +278,15 @@ def _kv_end(buf):
     return off
 
 
-def _plain_bytes(dims, ttype):
+def _plain_layout(ttype):
+    """(block elements, bytes per block) for a type this repack copies through, or a named refusal."""
     if ttype not in PLAIN_TYPES:
         raise Bad(f"type {ttype} is not a type this repack copies through ({sorted(PLAIN_TYPES)})")
-    block, size = PLAIN_TYPES[ttype]
+    return PLAIN_TYPES[ttype]
+
+
+def _plain_bytes(dims, ttype):
+    block, size = _plain_layout(ttype)
     elements = 1
     for d in dims:
         elements *= d
@@ -317,7 +324,7 @@ def _payload_bytes(dims, ttype):
     elements = 1
     for d in dims:
         elements *= d
-    block, size = PLAIN_TYPES[Q8_0] if ttype == Q8_0 else PLAIN_TYPES[ttype]
+    block, size = _plain_layout(ttype)
     if elements % block:
         raise Bad(f"{elements} elements is not a multiple of type {ttype}'s block {block}")
     return elements // block * size
@@ -476,6 +483,35 @@ def self_test():
         check("repack keeps the dims and writes Q8_0", ptensors[name][0] == (512, 2, 2) and ptensors[name][1] == 8,
               str(ptensors.get(name)))
         check("repack pads to the alignment it declares", palign == 64 and pdata % 64 == 0, f"{palign} {pdata}")
+        # The publisher's trunk carries one bf16 tensor (type 30) beside the C1 experts, so a repack that
+        # refuses it -- or copies it with the wrong stride -- cannot produce a loadable file at all.
+        bf = np.array([1.5, -2.25, 0.0, 65504.0], dtype="<f2").tobytes()
+        with_bf16 = os.path.join(tmp, "with-bf16.gguf")
+        write_test_gguf(with_bf16, extra=[("blk.0.attn_v.weight", (4, 1, 1), 30, bf)])
+        bf_out = os.path.join(tmp, "with-bf16-packed.gguf")
+        out, rc = run_cli(["repack", with_bf16, bf_out])
+        check("repack copies a bf16 tensor through instead of refusing the trunk", rc == 0, out.strip()[-160:])
+        with open(bf_out, "rb") as f:
+            btensors, bdata, _ = parse_header(f.read(HEADER_READ))
+            kept = btensors.get("blk.0.attn_v.weight")
+            same = None
+            if kept is not None:
+                f.seek(bdata + kept[2])
+                same = f.read(len(bf))
+        check("the bf16 tensor keeps its type, dims and bytes", kept == ((4, 1, 1), 30, kept[2]) and same == bf,
+              f"{kept} {same!r} != {bf!r}")
+        # A type this tool does not copy has to name itself, not raise a bare KeyError: the first real trunk
+        # (bf16, type 30) failed as `ciru-c1: 30`, which says nothing about what was wrong.
+        for unknown in (99, 4):
+            try:
+                _payload_bytes((4, 1, 1), unknown)
+                named = None
+            except Bad as exc:
+                named = str(exc)
+            except KeyError:
+                named = "KeyError"
+            check(f"an uncopied type ({unknown}) is refused by name", named is not None
+                  and named != "KeyError" and f"type {unknown} " in named, str(named))
         with open(hand, "rb") as f:
             htensors, hdata, _ = parse_header(f.read(HEADER_READ))
             base = name[:name.rfind(".")]

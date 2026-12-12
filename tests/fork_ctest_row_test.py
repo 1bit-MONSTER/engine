@@ -134,8 +134,18 @@ def stub_ctest(case, body, printed=None, outputs=True):
     rows.update(printed or {})
     (bin_dir / "last.txt").write_text(last_test_log(rows))
     write = f"mkdir -p Testing/Temporary && cp {bin_dir / 'last.txt'} Testing/Temporary/LastTest.log\n" if outputs else ""
+    # Like the real ctest, a failing row's output reaches stdout ONLY under --output-on-failure. The stub records its
+    # argv as well, so an arm can tell "the flag was passed" from "the block happened to be printed anyway" -- the
+    # distinction engine#4347's change needed and had no arm for (a dropped flag or a dropped `tee` passed every row).
+    blocks = bin_dir / "blocks.txt"
+    blocks.write_text("".join(f"{name} output:\n{text}" for name, text in rows.items()))
     ctest = bin_dir / "ctest"
-    ctest.write_text(f"#!/bin/sh\ncat {bin_dir / 'log.txt'}\n{write}exit 8\n")
+    ctest.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" > {bin_dir / "argv.txt"}\n'
+        f"cat {bin_dir / 'log.txt'}\n"
+        f'for a in "$@"; do [ "$a" = --output-on-failure ] && cat {blocks}; done\n'
+        f"{write}exit 8\n")
     ctest.chmod(0o755)
     return str(bin_dir)
 
@@ -354,6 +364,33 @@ def main():
         p = run(root, build, {"ONEBIT_FORK_CTEST": "1", "ONEBIT_FORK_CTEST_NO_DEVICE": "maybe"})
         ok(p.returncode == 2 and "ONEBIT_FORK_CTEST_NO_DEVICE" in p.stderr,
            "a policy that is neither fail nor skip is refused (2)", f"rc {p.returncode}: {p.stderr.strip()[-200:]}")
+
+        # 15. THE FAILING ROW'S OWN OUTPUT (engine#4083 measure, engine#4347 fix, no arm until now). A ratchet that says
+        #     "NEW failure" without the row's output is a dead end: the arch test failed inside hrx_build after 125.88 s
+        #     and the log said only that it was new, so the honest baseline entry had to read "the cause is not measured".
+        #     The fix passes --output-on-failure and tees to ctest.log. Dropping either would have passed every arm in
+        #     this file, which is why the stub now models the flag and records its argv.
+        case_out, root_o, build_o = pinned_case(tmp, "row-output")
+        marker = "MARKER-THE-FAILING-ROWS-OWN-OUTPUT"
+        body_out = ("The following tests FAILED:\n"
+                    "\t 20 - test-brand-new (SEGV)\n"
+                    "Errors while running CTest\n"
+                    "99% tests passed, 1 tests failed out of 112\n")
+        stub_out = stub_ctest(case_out, body_out, printed={"test-brand-new": marker + "\n"})
+        p = run(root_o, build_o, {"ONEBIT_FORK_CTEST": "1", "stub": stub_out})
+        argv_file = pathlib.Path(stub_out, "argv.txt")
+        argv = argv_file.read_text() if argv_file.exists() else ""
+        ok("--output-on-failure" in argv,
+           "ctest is asked for the failing row's output, not just its name",
+           (argv.strip()[:200] or "no argv recorded"))
+        log_file = build_o / "hrx" / "llama" / "ctest.log"
+        log = log_file.read_text() if log_file.exists() else ""
+        ok(marker in log,
+           "and that output survives to ctest.log, where a red row can be read",
+           ("ctest.log missing" if not log else log[-160:].replace("\n", " | ")))
+        ok(p.returncode == 1 and marker in (p.stdout + p.stderr),
+           "and reaches the job log too, so the ratchet's own message carries it",
+           f"rc {p.returncode}: {(p.stdout + p.stderr).strip()[-200:]}")
 
     print("fork_ctest_row: ok" if not fails else f"fork_ctest_row: {fails} failure(s)")
     return 0 if not fails else 1

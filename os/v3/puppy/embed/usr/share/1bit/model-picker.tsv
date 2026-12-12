@@ -1,7 +1,7 @@
 # id	name	bytes	licence	link	gate	accept
-# 581 entries from registry/loom-community.json (tools/model_picker_tsv.py)
+# 582 entries from registry/loom-community.json (tools/model_picker_tsv.py)
 1bit-MONSTER/Flint-v1.1-GGUF-loom	Flint-v1.1-GGUF-loom	25110958381	card mit / weights apache-2.0	https://huggingface.co/unsloth/flint-v1.1-GGUF/blob/3a53d35c54c9cc25c24d535df4d262e10ab04b33/README.md	untested	-
-1bit-MONSTER/gemma-3-4b-it-loom	gemma-3-4b-it-loom	2505831301	card mit / weights gemma	https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/blob/d0976223747697cb51e056d85c532013931fe52e/README.md	untested	weights licence gemma is not in PERMISSIVE
+1bit-MONSTER/gemma-3-4b-it-loom	gemma-3-4b-it-loom	2505831301	card gemma / weights gemma	https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/blob/d0976223747697cb51e056d85c532013931fe52e/README.md	untested	card licence gemma is not in PERMISSIVE; weights licence gemma is not in PERMISSIVE
 1bit-MONSTER/Inkling-2-Mini-loom	Inkling-2-Mini-loom	18044282231	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/blob/8078d149286eec7193795413b9e0643da6d11fa1/README.md	untested	-
 1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom	Inkling-2-Mini-NVFP4-MXFP8-loom	22248549887	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/blob/8078d149286eec7193795413b9e0643da6d11fa1/README.md	gate-pass	-
 1bit-MONSTER/lfm2.5-24b-a2b-loom	lfm2.5-24b-a2b-loom	14885251565	card mit / weights other:lfm1.0	https://huggingface.co/unsloth/LFM2.5-24B-A2B-GGUF/blob/aacc77834f6aa568c93b4dbd6d295059736be98c/README.md	untested	weights licence other:lfm1.0 is not in PERMISSIVE
@@ -37,6 +37,7 @@
 1bit-MONSTER/qwen3.8-27b-loom-retired	qwen3.8-27b-loom-retired	17669240824	card mit / weights apache-2.0	https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/blob/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/README.md	untested	-
 1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom	Qwen4-35B-A3B-UD-Q4_K_XL-loom	39161801813	card apache-2.0 / weights apache-2.0	https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c/README.md	gate-pass	-
 donicrosby/Qwen4-35B-A3B-Uncensored-loom	Qwen4-35B-A3B-Uncensored-loom	38209484440	card mit / weights apache-2.0	https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF/blob/81a0b3d826fcfb27cdc3a04ee91df94218a451d7/README.md	untested	-
+Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom	orcarouter-Qwen3.8-Flash-Next-Uncensored-loom	115043622231	card mit / weights apache-2.0	https://huggingface.co/johnlockejrr/orcarouter-Qwen3.8-Flash-Next-Uncensored-GGUF/blob/102f547df3047fa5e1bd04799df83fb514cea0e2/README.md	untested	-
 janantos/translategemma-12b-it-loom	translategemma-12b-it-loom	8171025010	card mit / weights gemma	https://huggingface.co/mradermacher/translategemma-12b-it-GGUF/blob/41d7c8aa650b26791225ad9d0597e674e680da96/README.md	untested	weights licence gemma is not in PERMISSIVE
 jcoleman42/gpt-oss-120b-MXFP4-loom	gpt-oss-120b-MXFP4-loom	63400627387	card apache-2.0 / weights apache-2.0	https://huggingface.co/ggml-org/gpt-oss-120b-GGUF/blob/f59990363fbbb67f01bce03e5e7bf0929e3e320b/README.md	untested	-
 jeremyfowers/Qwen-Qwen4-35B-A3B-loom	Qwen-Qwen4-35B-A3B-loom	40216290360	card mit / weights apache-2.0	https://huggingface.co/loom-fun/Qwen4-35B-A3B-GGUF/blob/900d704785a9c33062361bf7d773655f99d30fe6/README.md	untested	-

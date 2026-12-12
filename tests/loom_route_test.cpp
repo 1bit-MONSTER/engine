@@ -459,7 +459,9 @@ int main() {
             loom::loom_link_card_parameters((dir / "lc7" / "model.json").string(), (dir / "snap" / "m.gguf").string(), w8, &r8);
             check("a missing @mxfp8/ weight in the served variant refuses the card and names the origin, size and repo",
                   r8 && w8.find("@mxfp8/x.safetensors (3 B) is not linked") != std::string::npos &&
-                  w8.find("pull org/mxfp8-experts") != std::string::npos && w8.find("y.safetensors") == std::string::npos);
+                  // the repo is named in BOTH hint branches ("pull <repo>" and the companion-fetcher one), so assert the
+                  // repo and not the wording: this box may or may not have /usr/local/bin/1bit-loom-companions
+                  w8.find("org/mxfp8-experts") != std::string::npos && w8.find("y.safetensors") == std::string::npos);
             std::ofstream(dir / "snap" / "x.safetensors") << "xyz";
             fs::create_symlink(dir / "snap" / "x.safetensors", dir / "lc7" / "parameter" / "x.safetensors");
             bool r9 = false;
@@ -543,7 +545,7 @@ int main() {
             std::string w12;
             loom::loom_link_card_parameters((dir / "lc8" / "model.json").string(), (ckdir / "m.gguf").string(), w12, &r12);
             check("...and with no snapshot of that repo the card is refused, naming the repo to pull",
-                  r12 && w12.find("pull org/mxfp8-experts") != std::string::npos);
+                  r12 && w12.find("org/mxfp8-experts") != std::string::npos);
         }
         // a file the card lists but nothing beside the model provides (an unused variant) does not refuse the card
         {

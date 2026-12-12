@@ -96,6 +96,7 @@
 #include "pm.h"
 #include "laya_checkpoint.h"
 #include "loom_route.h"
+#include "llama_backends.h"   // P3: the Vulkan fact is the roster, not a file
 #include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
 #include "loom_community.h"  // untested community Loom cards behind --allow-untested (engine#3840)
 #include "models_plan.h"     // what goes on the stick and whether it fits (engine#3868, part 2)
@@ -466,6 +467,7 @@ std::string default_llama_server() {
 // Vulkan, zero ROCm; the core strip, 2026-10-04: no ZINC). Asked for by name, serve says so
 // instead of failing somewhere later.
 static bool ggml_vulkan_module_present();   // defined beside launch_for; declared here for the device refusal
+static bool ggml_vulkan_backend_available();  // the module is there AND it registered a device (P3, #4375)
 
 void refuse_removed_device(const std::string& device) {
     // RFC #213 (2026-10-01) removed the Vulkan route when the engine built no Vulkan llama.cpp. P3 reverses that for
@@ -473,7 +475,7 @@ void refuse_removed_device(const std::string& device) {
     // DEFAULT route order still sends nothing to it until its measured tok/s + same-top-1 row lands (each route is
     // earned). ROCm stays removed: no route in the one-binary plan asks for it.
     if (device == "vulkan") {
-        if (!ggml_vulkan_module_present())
+        if (!ggml_vulkan_backend_available())
             throw std::runtime_error("--device vulkan: no ggml-vulkan module beside this binary (" +
                                      std::string("build with -DONEBIT_LLAMA_VULKAN_DL=ON, P3)"));
         return;
@@ -1711,6 +1713,16 @@ static bool ggml_vulkan_module_present() {
     if (ec || self.empty()) return false;
     const fs::path beside = self.parent_path() / "libggml-vulkan.so";
     return fs::exists(beside, ec);
+}
+
+// #4367 asks the filesystem; a file can be beside the binary and still not come up (a box with no Vulkan ICD, a
+// module built against a newer glibc loader). #4369 had to name exactly that gap for HRX, so route 3's fact asks the
+// same question the HRX message asks -- "did it register" -- and not "is there a file". Cheap when there is no module
+// (the filesystem answer short-circuits), and llama_backend_init is idempotent when there is one.
+static bool ggml_vulkan_backend_available() {
+    if (!ggml_vulkan_module_present()) return false;
+    onebit::onebit_llama_backends_ready();
+    return onebit::onebit_llama_has_device("Vulkan");
 }
 
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
@@ -3759,7 +3771,7 @@ int serve_child(const Options& given) {
             // module beside the binary means the route CAN run. It is NOT ranked for default traffic until its
             // measured tok/s + same-top-1 row lands ("each route is earned", the brief), so `vulkan_earned` follows
             // the operator naming the route in --route-order rather than the module's presence.
-            facts.vulkan        = ggml_vulkan_module_present();
+            facts.vulkan        = ggml_vulkan_backend_available();
             facts.vulkan_earned = std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());

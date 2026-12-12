@@ -30,6 +30,12 @@ namespace onebit {
 // module is not already registered. No-op otherwise, so every caller can call it unconditionally.
 void onebit_llama_load_out_of_tree_backends();
 
+// P3 (#4375, on #4367's fact): a FILE beside the binary is not a registered DEVICE. `ggml_vulkan_module_present()` in
+// serve answers "is there something to load"; the roster answers "did it load", which is the difference #4369 had to
+// spell for HRX ("say 'there but did not load' when the module is present, instead of 'missing'"). Both idempotent.
+void onebit_llama_backends_ready();                // llama_backend_init() + the module beside the binary
+bool onebit_llama_has_device(const char * needle); // roster name or description contains `needle` ("Vulkan", "HRX")
+
 }  // namespace onebit
 
 #endif  // ONEBIT_LLAMA_BACKENDS_H

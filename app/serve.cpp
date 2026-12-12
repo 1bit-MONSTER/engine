@@ -1949,12 +1949,6 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         const std::vector<std::string> la = lora_argv(o);
         argv.insert(argv.end(), la.begin(), la.end());
     }
-    if (!o.route_order.empty() && o.device != "auto") {
-        // Two knobs that answer the same question cannot both be honoured: --device names the route, --route-order
-        // ranks them. Refuse instead of picking one silently, the way every other serve flag that cannot combine does.
-        throw std::runtime_error("--route-order ranks the routes, so it works with --device auto (the default); --device " +
-                                 o.device + " already names one");
-    }
     if (o.device == "hrx" || o.device == "cpu" || o.device == "auto") {
         // engine#3852: -m carries the weights, --ple the table beside them (app/ple_shards.h): what the
         // caller named, or one sibling the model's own metadata says it needs, and a refusal -- never a
@@ -5875,6 +5869,13 @@ int run_serve(int argc, char** argv) {
         throw std::runtime_error("--watchdog and --watchdog-prompt-tps take a number >= 0 (0 turns it off)");
     if (o.strict == StrictDevice::On && (o.device == "cpu" || o.device == "npu"))
         throw std::runtime_error("--strict-device needs --device hrx or auto: it refuses a graph that is not all on HRX");
+    // BACKLOG 364 (hermes-review 12-12): this refusal used to live in launch_for(), which runs AFTER the caller
+    // printed its route decision -- so a command that never ran still left `1bit serve: route order X -> Y` in the
+    // log. Two knobs that answer the same question cannot both be honoured (--device names the route, --route-order
+    // ranks them); it belongs with the other combination refusals, where nothing has been announced yet.
+    if (!o.route_order.empty() && o.device != "auto")
+        throw std::runtime_error("--route-order ranks the routes, so it works with --device auto (the default); --device " +
+                                 o.device + " already names one");
     refuse_removed_device(o.device);
     // engine#3853 review: the external PLE table is read by llama.cpp's qwen4exp loader. The NPU lane has no
     // reader for it, and ignoring the flag there would serve a model whose embedding table nobody loaded.

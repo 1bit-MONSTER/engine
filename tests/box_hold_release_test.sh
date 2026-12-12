@@ -49,6 +49,10 @@ REL() { BOX_HOLD_PRIORITY=release BOX_HOLD_WHO="$1" sh "$BH" gpu sh -c "$(job "$
 reset() { : > "$T/order"; : > "$T/err"; rm -f "$T/overlap"; mkdir -p "$T/locks"; for f in box-focus box-running box-focus-done box-last; do : > "$T/locks/$f"; done; rm -rf "${T:?}/locks/box-ages" 2> /dev/null; }
 order() { tr '\n' ' ' < "$T/order"; }
 klass() { ls "$T/locks/queue" | awk -v p="$1" 'index($0, p) == 1' | wc -l; }   # queued tickets with a name prefix
+# CI tickets are `0-<number>` -- box-hold's own classifier is `0-r-` release, `0-b-` board, `1-` lane, everything else
+# under `0-` CI. A `klass 0-c-` poll therefore matches nothing and is a 10 s sleep with extra steps, which is what the
+# first version of this fix was (caught in review).
+ci_queued() { ls "$T/locks/queue" 2>/dev/null | awk '/^0-[0-9]/' | wc -l; }
 
 # 1 + 2. order
 reset
@@ -122,9 +126,14 @@ wait
 
 # 8. CI and release alternate
 reset
-L cl-h H 1 & sleep 0.3                                                         # a holder, so all three queue
-ci gpu sh -c "$(job C1 0.2)" & sleep 0.15; ci gpu sh -c "$(job C2 0.2)" & sleep 0.15
-REL "cl-hrxtest #3580 r1" R1 0.2 & sleep 0.15
+L cl-h H 1 & until_true 'grep -qx H "$T/order"'                               # a holder, so all three queue
+# Poll for each ticket to BE in the queue instead of sleeping a fixed 0.15 s between launches. On a loaded CI runner
+# C2 had not registered when R1 arrived, so the observed order was "H C2 R1 C1" and the arm failed on a scheduling
+# artefact rather than on the rule it tests (BACKLOG, st-media 12-11, "release starved by CI: H C2 R1 C1").
+# The order this arm asks about is the one it sets up -- C1, then R1, then C2 -- so each wait makes that order exact.
+ci gpu sh -c "$(job C1 0.2)" & until_true '[ "$(ci_queued)" -ge 1 ]' || bad "C1 never queued (poll timed out)"
+REL "cl-hrxtest #3580 r1" R1 0.2 & until_true '[ "$(klass 0-r-)" -ge 1 ]' || bad "R1 never queued (poll timed out)"
+ci gpu sh -c "$(job C2 0.2)" & until_true '[ "$(ci_queued)" -ge 2 ]' || bad "C2 never queued (poll timed out)"
 wait
 [ "$(order)" = "H C1 R1 C2 " ] && ok "CI and release alternate: $(order) (a release ticket waits for at most one CI ticket)" || bad "release starved by CI: $(order)"
 

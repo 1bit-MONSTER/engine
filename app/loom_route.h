@@ -1359,7 +1359,11 @@ inline bool parse_route_order(const std::string& spec, std::vector<RouteKind>& o
 struct RouteFacts {
     bool loom   = false;  // a usable Loom route matches the model (its card is installed or fetchable)
     bool hip    = false;  // this build's llama-server has HRX, i.e. our HIP kernels through the HRX runtime
-    bool vulkan = false;  // a ggml-vulkan module beside the binary could take it (no shipped build has one yet)
+    bool vulkan = false;  // a ggml-vulkan module is beside the binary, so the route CAN run (P3)
+    // Owner ruling 12-15 10:00, RFC #213: explicit selection of Vulkan is allowed again. The DEFAULT order still
+    // sends no traffic to it until its measured tok/s + same-top-1 row lands -- "each route is earned" -- so being
+    // runnable is not the same as being ranked. The caller sets this when the operator named vulkan explicitly.
+    bool vulkan_earned = false;
     bool cpu    = true;   // the fork's CPU path is always there
 };
 
@@ -1367,7 +1371,7 @@ inline bool route_available(RouteKind k, const RouteFacts& f) {
     switch (k) {
         case RouteKind::Loom:   return f.loom;
         case RouteKind::Hip:    return f.hip;
-        case RouteKind::Vulkan: return f.vulkan;
+        case RouteKind::Vulkan: return f.vulkan && f.vulkan_earned;
         case RouteKind::Cpu:    return f.cpu;
     }
     return false;
@@ -1378,7 +1382,11 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
     switch (k) {
         case RouteKind::Loom:   return f.loom   ? "" : "no usable Loom route matches this model";
         case RouteKind::Hip:    return f.hip    ? "" : "this build has no HRX server (ONEBIT_HRX, P2)";
-        case RouteKind::Vulkan: return f.vulkan ? "" : "this build has no ggml-vulkan module (hrx.cmake forces GGML_VULKAN=OFF, P3)";
+        case RouteKind::Vulkan:
+            if (!f.vulkan) return "no ggml-vulkan module beside the binary (build with -DONEBIT_LLAMA_VULKAN_DL=ON, P3)";
+            return f.vulkan_earned ? ""
+                                   : "the Vulkan route is not earned for default traffic yet (no measured tok/s row; "
+                                     "name it explicitly with --device vulkan to select it)";
         case RouteKind::Cpu:    return "";
     }
     return "";

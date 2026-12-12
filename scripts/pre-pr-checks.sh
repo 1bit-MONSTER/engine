@@ -443,6 +443,8 @@ if ! git rev-parse --verify -q "$base^{commit}" >/dev/null; then
 fi
 
 ok=0; failed=0; skipped=0; untold=0; detail=""
+shallow_rows=""       # rows whose OWN sentence names the shallow clone, in whatever bucket they land
+base_missing_rows=""  # rows the absent base stopped, which is the other thing --fetch-base answers
 tree_note=""
 [ "$tree_only_skipped" -gt 0 ] && tree_note=", $tree_only_skipped open-PR row(s) not run (--tree-only)"
 
@@ -456,7 +458,8 @@ if [ -n "$base_missing" ]; then
             *" --base $base"*)
                 printf 'cannot-tell  %-34s --base %s does not resolve in this checkout, so this row cannot look\n' \
                     "${c%% *}" "$base"
-                untold=$((untold + 1)) ;;
+                untold=$((untold + 1)) 
+                base_missing_rows="$base_missing_rows ${c%% *}" ;;
             *) kept+=("$c") ;;
         esac
     done
@@ -466,6 +469,11 @@ fi
 for c in "${checks[@]}"; do
     name=${c%% *}
     out=$(python3 $c 2>&1); rc=$?
+    # A shallow clone is the cause of a row only when the ROW says so (#4361 review): `pr_branch_stale_check`'s
+    # shallow_problem() writes "SHALLOW clone" in its own sentence and lands in the skip bucket, while `loom_pin`,
+    # `loom_coverage` and `cmake_configure` are cannot-tell for reasons history cannot fix -- no hrx-system clone, no card
+    # tree, no submodule. Counting every cannot-tell row (the first cut) blamed three rows `--fetch-base` cannot answer.
+    case "$out" in *"SHALLOW clone"*) shallow_rows="$shallow_rows ${name}" ;; esac
     last=$(printf '%s\n' "$out" | grep -v '^$' | tail -1)
     if [ $rc -eq 0 ]; then
         # `submodule_pin_check --check` exits 0 having compared NOTHING when submodules are declared but
@@ -496,13 +504,17 @@ for c in "${checks[@]}"; do
 done
 
 echo
-# BACKLOG 12-12 (pi-npupacks): a lane that ran `git fetch --depth=1` in a WORKING tree lost the rows that ask about distance to the base --
-# `branch_stale_check` and `pr_branch_stale_check` said `cannot tell` in the middle of the list, and the summary said `N could not be told`
-# without saying why or what to do, so the flag that exists for it (`--fetch-base`) went unused: measured 22 -> 26 green after a manual
-# `git fetch --unshallow`. The tools already refuse to call that a pass (#3076, #3106); what was missing is the summary naming the cause.
-# One line, only when it is true and only when it cost something -- a full clone prints nothing, so this cannot become noise.
-if [ "$untold" -gt 0 ] && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
-    printf 'pre-pr-checks: this clone is SHALLOW, so %d row(s) could not be told (distance to the base is not knowable here): `--fetch-base` fetches the history and turns them into measurements\n' "$untold"
+# BACKLOG 12-12 (pi-npupacks): a lane that ran `git fetch --depth=1` in a WORKING tree lost rows that ask about distance to the base, and the
+# summary said `N could not be told` without naming the cause or the cure, so `--fetch-base` went unused (their 22 -> 26, measured).
+# What it names is the rows whose OWN sentence is about shallowness, plus the rows an absent base stopped -- both are what
+# `--fetch-base` answers. NOT every cannot-tell row: `loom_pin`, `loom_coverage` and `cmake_configure` refuse for reasons history cannot
+# fix, and the first cut of this line blamed them, which was the review on #4361. Printed only when the clone is shallow and it cost
+# something, so a full clone cannot print it.
+if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    named=$(printf '%s' "$shallow_rows$base_missing_rows" | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')
+    if [ -n "$named" ]; then
+        printf 'pre-pr-checks: this clone is SHALLOW, so these row(s) could not look: %s-- `--fetch-base` fetches the history and turns them into measurements\n' "$(printf '%s' "$named" | sed 's/ $/ /')"
+    fi
 fi
 if [ $failed -gt 0 ]; then
     echo "pre-pr-checks: $failed failed, $ok ok, $skipped skipped, $untold could not be told${tree_note}"

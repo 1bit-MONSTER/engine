@@ -81,11 +81,20 @@ missing=$(comm -23 <(printf '%s\n' "$listed") <(printf '%s\n' "$seen") | tr '\n'
 check "every row --list --tree-only names actually ran (a swallowed row is not a clean run)" '[ -z "$missing" ]'
 # ...and the set comparison above is SELF-CONSISTENT with the code under test: a `continue` that swallows a row drops it
 # from `--list` too, so `listed` and `seen` shrink together and the two arms stay green. Measured: that mutant (cl-review's,
-# applied verbatim) made this file report `ok` while one check had vanished from the run. So the expected SIZE is a
-# literal, taken from the repository the way the runner's own self-test takes 28/25: a dropped row cannot hide behind a
-# second reading of the same broken function.
-check "--list --tree-only still names 25 rows (a literal, not a second reading of this code)" \
-      '[ "$(printf "%s\n" "$listed" | grep -c .)" -eq 25 ]'
+# applied verbatim) made this file report `ok` while one check had vanished from the run. So the expected SIZE cannot come
+# from this file's own reading of `--list`.
+#
+# It comes from the process that OWNS the number: `scripts/pre-pr-checks.sh --self-test` prints
+# `[PASS] --list <N> rows, --list --tree-only <M>`, and its own arm is the one that fails when a row is dropped or added
+# without the count moving. This file reads M and compares. That is not a second reading of the filter under test (the
+# runner's self-test enumerates `checks=()` itself), and it removes the SECOND place the number was written: it drifted
+# twice in two days -- #4294 moved it here, the two-new-rows PR moved it there -- and a row added later must not need two
+# edits. If the runner's self-test goes red, M is empty and this arm fails, which is the right direction: the file that
+# owns the count is the one to fix.
+want_tree=$(bash scripts/pre-pr-checks.sh --self-test 2>/dev/null |
+            sed -n 's/.*\[PASS\] --list [0-9][0-9]* rows, --list --tree-only \([0-9][0-9]*\).*/\1/p' | head -1)
+check "--list --tree-only names the ${want_tree:-?} rows the runner's own self-test says it will" \
+      '[ -n "$want_tree" ] && [ "$(printf "%s\n" "$listed" | grep -c .)" = "$want_tree" ]'
 # ...and the TOTAL, which is the arm #3145 arrived at independently 24 seconds after this branch (crediting it here
 # because its reasoning is the better statement of the same property, and it catches one thing mine does not): a filter
 # that drops a row it never announced changes this number and nothing else; a row that prints TWO lines changes it too.

@@ -102,6 +102,7 @@ head-only copy of the container answers it too.
     hgn_to_gguf.py --self-test
 """
 import difflib
+import fcntl
 import hashlib
 import json
 import math
@@ -1467,10 +1468,29 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         head, offsets = _gguf_head(header, written, arch=arch, kv=kv)
         start, at = resume_plan(out_path, head, offsets)
         print(f"resuming at tensor {start} of {len(written)}, {at} bytes on disk", file=sys.stderr)
-    with open(out_path, "r+b" if start else "wb") as out:
-        if start:
-            out.truncate(at)
-        n = write_gguf_streamed(out, header, written, payload, start=start, at=at, arch=arch, kv=kv)
+    # One writer per output.  Two conversions into the same path do not queue: the second opens "wb" and truncates
+    # whatever the first had written (measured the hard way -- a resume launched without --resume against a live run
+    # destroyed 34 GB of completed work, silently).  flock is per invocation and cannot see another process's intent, so
+    # the lock is taken on the OUTPUT, which is the thing that must not have two owners.
+    lock_path = out_path + ".lock"
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(lock_fd)
+        raise H.BadContainer(f"{out_path}: another conversion is writing this file ({lock_path} is locked). Wait for it, "
+                             f"or write to a different path -- this tool will not truncate a run in progress")
+    try:
+        with open(out_path, "r+b" if start else "wb") as out:
+            if start:
+                out.truncate(at)
+            n = write_gguf_streamed(out, header, written, payload, start=start, at=at, arch=arch, kv=kv)
+    finally:
+        os.close(lock_fd)
+        try:
+            os.unlink(lock_path)               # a stale lock file would read as "someone is writing" forever
+        except OSError:
+            pass
     print(f"wrote {n} tensors to {out_path} ({os.path.getsize(out_path)} bytes)")
     return 0 if not refused else 3
 
@@ -2149,6 +2169,29 @@ def self_test():
             assert "gate_up_proj.suh" in str(e) and "experts.su" in str(e), f"the refusal must name both, got {e}"
         else:
             raise AssertionError("an ht tensor with no plane must be refused")
+
+    def a_second_writer_is_refused_not_allowed_to_truncate():
+        """Two conversions into one output path: the second must refuse, because `open("wb")` destroys the first.
+
+        Measured the hard way on the real container: a resume launched without --resume against a live run truncated
+        34 GB of completed work, and nothing said so -- the tool simply started again at byte 0.
+        """
+        import fcntl
+        path = synth([("a.weight", 0, (4, 4), payload_bytes(0, (4, 4)), 0, 0)])
+        out = path.replace(".hgn", ".out.gguf")
+        lock = out + ".lock"
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)          # another conversion holds it
+        try:
+            convert(path, out)
+        except H.BadContainer as e:
+            assert "another conversion is writing this file" in str(e), f"the refusal must say why, got {e}"
+        else:
+            raise AssertionError("a second writer into the same output must be refused")
+        finally:
+            os.close(fd)
+        convert(path, out)                                      # released: it converts, and cleans its lock up
+        assert os.path.getsize(out) > 0 and not os.path.exists(lock), "the lock file must not outlive the run"
 
     def ht_golden_vector():
         np = _numpy()
@@ -3027,6 +3070,7 @@ def self_test():
              ("an i4r tensor converts through its planes, un-rotated, as q8_0", an_i4r_tensor_converts_through_its_planes, False),
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
+             ("a second writer is refused, not allowed to truncate", a_second_writer_is_refused_not_allowed_to_truncate, False),
              ("--audit names the store the writer emits, not bf16", audit_says_what_the_writer_actually_emits, False),
              ("the head order follows the head count, 48 or 32, and refuses the rest",
               head_order_follows_the_head_count, False),

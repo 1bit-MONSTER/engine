@@ -1,0 +1,28 @@
+# Every ctest row that picks a loopback port before launching holds RESOURCE_LOCK route_ports (engine#1070).
+#
+# This file is the ONE place the set lives. A row registered by hand needs one line here; the census
+# (tests/route_port_lock_test.py) reads this list and fails by name when a configured route row is missing from it, so an
+# omission has one chance to be missed instead of three (the census's comment, the conditional add_tests, and the
+# registration helper). Rows registered by `_onebit_route_tests()` are not listed: that function sets the lock for every
+# row it registers by construction, and the census still checks them.
+#
+# One name per line, `#` comments allowed. A name that is not configured in this build (a row behind an option) is
+# reported by the census as absent, not as drift.
+embed_serve
+http_guard
+lemond_onebit
+loom_companions
+model_get
+npu_serve_smoke_self
+npu_window11_wait
+pm_plan_route
+release_check_npu_fetch
+serve_client_hangup_cpu
+serve_context_limit_cpu
+serve_embed_vectors_cpu
+serve_lora
+webapp_proxy_hold_timeout
+webapp_update
+webapp_update_lan
+coder_llm_ticketed
+hw_gate_npuserve

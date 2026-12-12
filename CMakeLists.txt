@@ -487,7 +487,6 @@ add_test(NAME smoke_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/smoke_serve.sh $<TAR
 # route test. The census could not see it before because its port was a fixed 8247, not one of the shapes
 # tests/route_port_lock_test.py recognises; the script stopped hard-coding a port in the same commit.
 add_test(NAME embed_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/embed_serve.sh $<TARGET_FILE:onebit>)
-set_tests_properties(embed_serve PROPERTIES RESOURCE_LOCK route_ports)
 # serve takes a hung backend down (docs/serve.md, "When a backend hangs"): a fake backend, no GPU.
 add_test(NAME watchdog_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/watchdog_serve.sh $<TARGET_FILE:onebit>)
 # serve's GET /metrics (docs/serve.md, "Metrics"): a fake backend, no GPU.
@@ -687,7 +686,6 @@ add_test(NAME npu_window11_wait COMMAND bash ${CMAKE_SOURCE_DIR}/tests/npu_windo
 # route rows -- route_port_lock_test.py's BIND_RE matches `free_port` by design, and without the lock a concurrent route
 # test's server could be handed that number: the "never binds" arm would then see a stranger's /health and post the
 # fixture prompts at it. The guard is what caught this, not a reviewer.
-set_tests_properties(npu_window11_wait PROPERTIES RESOURCE_LOCK route_ports)
 # engine#2183: the lost-update class has a second medium. `registration_loss_check` covers what a branch removes
 # from the BUILD; this covers what it removes from the DOCS -- a rebase that resolved `docs/npu.md` by taking the
 # branch's side dropped a section that had merged that morning (#2314). Offline, git-only, no build input.
@@ -819,7 +817,6 @@ add_test(NAME lemond_onebit COMMAND ${CMAKE_SOURCE_DIR}/tests/lemond_onebit.sh)
 # RESOURCE_LOCK route_ports: the stub binds nothing, but the census (tests/route_port_lock_test.py) reads the
 # script and sees the fixed --port literal this row feeds the stub, so the row is a route row to it -- and the
 # lock costs nothing here (engine#3399).
-set_tests_properties(lemond_onebit PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME parallel_args COMMAND ${CMAKE_SOURCE_DIR}/tests/parallel_args.sh $<TARGET_FILE:onebit>)
 add_test(NAME recipes_route COMMAND ${CMAKE_SOURCE_DIR}/tests/recipes_route.sh $<TARGET_FILE:onebit>)
 # The match decisions of the recipe set serve ships (config/recipes.json), against the compiled default set: no
@@ -1106,15 +1103,13 @@ add_test(NAME heavy_wrapper COMMAND sh ${CMAKE_SOURCE_DIR}/tests/heavy_wrapper_t
 # silent (held) upstream inside the bound and past it. Seconds-long: the shipped 4500 s bound is scaled through the
 # proxy's own ONEBIT_WEBAPP_UPSTREAM_TIMEOUT.
 add_test(NAME loom_companions COMMAND sh ${CMAKE_SOURCE_DIR}/tests/loom_companions_test.sh)
-set_tests_properties(loom_companions PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME webapp_proxy_hold_timeout COMMAND sh ${CMAKE_SOURCE_DIR}/tests/webapp_proxy_hold_timeout_test.sh)
 add_test(NAME webapp_update COMMAND sh ${CMAKE_SOURCE_DIR}/tests/webapp_update_test.sh)
-set_tests_properties(webapp_update PROPERTIES SKIP_RETURN_CODE 77 RESOURCE_LOCK route_ports)
+set_tests_properties(webapp_update PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME webapp_update_lan COMMAND sh ${CMAKE_SOURCE_DIR}/tests/webapp_update_lan_test.sh)
-set_tests_properties(webapp_update_lan PROPERTIES SKIP_RETURN_CODE 77 RESOURCE_LOCK route_ports)
+set_tests_properties(webapp_update_lan PROPERTIES SKIP_RETURN_CODE 77)
 # RESOURCE_LOCK route_ports: the row starts a fake loopback upstream; the census reads the script and
 # requires the lock on anything that binds one (tests/route_port_lock_test.py).
-set_tests_properties(webapp_proxy_hold_timeout PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME laya_fetch COMMAND sh ${CMAKE_SOURCE_DIR}/tests/laya_fetch_test.sh)
 add_test(NAME loom_payload COMMAND sh ${CMAKE_SOURCE_DIR}/tests/loom_payload_test.sh)
 # the Loom tools every package ships as loom/ (scripts/stage-loom-tools.sh): staging, the empty-environment runs, an
@@ -1489,7 +1484,6 @@ add_test(NAME release_check_hrx_init_reason COMMAND bash ${CMAKE_SOURCE_DIR}/tes
 # engine#3959: --fetch pulls the small NPU pack, and the bench row pins --backend hrx so a swept failure cannot hide.
 add_test(NAME release_check_npu_fetch COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_check_npu_fetch_test.sh ${CMAKE_SOURCE_DIR}/os/mini/release-check.sh)
 # the stub records `--port <port>`, which the census reads as a route test: take the route lock like its siblings.
-set_tests_properties(release_check_npu_fetch PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME release_check_hold_cycle COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_check_hold_cycle_test.sh ${CMAKE_SOURCE_DIR}/os/mini/release-check.sh)
 # engine#3912: the lemonade-port row on the ruleset the shipped zz-onboard-ports writes (fake iptables), beside Puppy's
 # base ICMP chain
@@ -1615,7 +1609,6 @@ add_test(NAME pack_check COMMAND ${CMAKE_SOURCE_DIR}/tests/pack_check_test.sh)
 add_test(NAME hw_gate_npuserve COMMAND ${CMAKE_SOURCE_DIR}/tests/hw_gate_npuserve_test.sh)
 # Both start a loopback serve on a port picked by binding port 0 and releasing it, so they take the lock every
 # loopback-server test takes (tests/route_port_lock_test.py): two of them racing for one freed port is a flaky failure.
-set_tests_properties(hw_gate_npuserve npu_serve_smoke_self PROPERTIES RESOURCE_LOCK route_ports)
 add_test(NAME check_ci_runners COMMAND ${CMAKE_SOURCE_DIR}/tests/check_ci_runners_test.sh)
 # engine #1504: the hardware gate's build does not start below its memory floor, a memory-guard stop is not
 # resumed like a thermal stop, and the stopped compile (or GPU step) is really gone. A fake root with a stub
@@ -1749,7 +1742,7 @@ if(ONEBIT_SERVE_TEST_GGUF)
     # It starts a loopback server, so it holds the route-port lock like every other route row (#4255's census
     # names it: "census the same rows everywhere, and lock serve_lora" -- the lock half never landed, and it is
     # invisible in CI because this row is registered only when the model option is set).
-    set_tests_properties(serve_lora PROPERTIES RESOURCE_LOCK route_ports SKIP_RETURN_CODE 77)
+    set_tests_properties(serve_lora PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 # The NPU route's <think> split into reasoning_content (app/think_split.h); header only, runs in CI.
 add_executable(think_split_test tests/think_split_test.cpp)
@@ -1789,7 +1782,6 @@ add_test(NAME http_guard COMMAND http_guard_test)
 # like every other test that binds a port (tests/route_port_lock_test.py: "a new route test that forgets
 # the lock fails here by name, instead of flaking a later PR"). That check reads tests/*.sh only, so a
 # C++ route test is invisible to it -- this property is the lock it would have required had it seen it.
-set_tests_properties(http_guard PROPERTIES RESOURCE_LOCK route_ports)
 # The "the device is gone" classifiers of app/serve_watchdog.h: a backend's device-lost stderr line, and the
 # NPU runtime's failed-runlist message that makes `1bit unified` answer the request and exit non-zero. Header
 # only, no device, no model.
@@ -2180,14 +2172,14 @@ endif()
     add_test(NAME serve_client_hangup_cpu
              COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_client_hangup_test.sh $<TARGET_FILE:onebit>
                      "${ONEBIT_SERVE_TEST_GGUF}" cpu)
-    set_tests_properties(serve_client_hangup_cpu PROPERTIES SKIP_RETURN_CODE 77 RESOURCE_LOCK route_ports)
+    set_tests_properties(serve_client_hangup_cpu PROPERTIES SKIP_RETURN_CODE 77)
     # engine#1779 fault 2 (FLM 1.0.12: "Qwen3.5 answering `//////` after hitting the context limit"): a prompt that
     # fills the context is served, the next turn cannot fit, and the answer must be a refusal or a truncated-but-clean
     # reply - never one character repeated. Also `cpu`: the fault is in the request path's clamp, not in a kernel.
     add_test(NAME serve_context_limit_cpu
              COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_context_limit_test.sh $<TARGET_FILE:onebit>
                      "${ONEBIT_SERVE_TEST_GGUF}" cpu)
-    set_tests_properties(serve_context_limit_cpu PROPERTIES SKIP_RETURN_CODE 77 RESOURCE_LOCK route_ports)
+    set_tests_properties(serve_context_limit_cpu PROPERTIES SKIP_RETURN_CODE 77)
 # engine#1779 fault 3 ("wrong vectors from embed-gemma"): tested on the route where OUR code computes the vector -
 # `serve.cpp:2264 if (embed_serve::container(model))` serves a container directory in-process - not on the
 # `rag_launch()` proxy, where the numbers come from a delegated llama-server. Same registration rule as the two
@@ -2196,7 +2188,7 @@ set(ONEBIT_EMBED_TEST_CONTAINER "" CACHE PATH "1-bit encoder container (.embed d
 add_test(NAME serve_embed_vectors_cpu
          COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_embed_vectors_test.sh $<TARGET_FILE:onebit>
                  "${ONEBIT_EMBED_TEST_CONTAINER}" cpu)
-set_tests_properties(serve_embed_vectors_cpu PROPERTIES SKIP_RETURN_CODE 77 RESOURCE_LOCK route_ports)
+set_tests_properties(serve_embed_vectors_cpu PROPERTIES SKIP_RETURN_CODE 77)
 
 # ── DwarfStar is gone (owner 2026-11-01, removed 2026-11-02) ───────────────
 # `--device ds4` ran DwarfStar (third_party/ds4: antirez's CUDA kernels behind a HIP shim plus
@@ -2439,7 +2431,6 @@ add_dependencies(onebit zaya_plan_test)
 # spawn executor: no checkpoint, no device. RESOURCE_LOCK route_ports: the mocks and the serve under test
 # pick loopback ports (tests/route_port_lock_test.py reads this script and requires the lock).
 add_test(NAME pm_plan_route COMMAND ${CMAKE_SOURCE_DIR}/tests/pm_plan_route.sh $<TARGET_FILE:onebit>)
-set_tests_properties(pm_plan_route PROPERTIES RESOURCE_LOCK route_ports)
 # The decision record itself (app/route_log.h): the classified state a decision keeps, so a
 # /v1/route/decisions log can become `--eval` cases and fine-tune data (engine#1313, docs/laya-models.md
 # "Measuring and fine-tuning the router").  Header only: no checkpoint, no device.
@@ -3576,7 +3567,6 @@ add_test(NAME models_installed COMMAND sh ${CMAKE_SOURCE_DIR}/tests/models_insta
 # RESOURCE_LOCK route_ports: tests/model_get_test.sh binds 127.0.0.1:0 for its fixture CDN, and the census
 # (tests/route_port_lock_test.py) requires the lock on every test that does - ctest -j would otherwise hand the
 # same port to another route test between the close and the child's bind (engine#1070, seen on engine#4031).
-set_tests_properties(model_get PROPERTIES RESOURCE_LOCK route_ports)
 # engine#3868 step 3, the build's half: `--record-staged` is measured in model_get, and what this adds is the CALL in
 # mkimage.sh - a cut image that ships no `shipped` list reads exactly like a stick older than the record, so nothing
 # downstream could tell a broken build from an old stick. An image build needs root, mkfs and the release's SFS set, so
@@ -4580,12 +4570,34 @@ set(_onebit_route_tests
 # bind to require the lock for. Same shape as bench_selftest, so it is named here for the same reason.
 # hybrid_e2e is no longer here: it takes `serve --port 0` and reads the port back (this PR).
 list(APPEND _onebit_route_tests pm_laya_route hrx_cpu_weight_parity hybrid_kvshare_e2e)
+
+file(WRITE ${CMAKE_BINARY_DIR}/onebit_route_rows.txt "")
 foreach(_onebit_route_test IN LISTS _onebit_route_tests)
     if(TEST ${_onebit_route_test})
         set_tests_properties(${_onebit_route_test} PROPERTIES RESOURCE_LOCK route_ports)
+        # engine#1070 (review of #4255): the census unions this with tests/route_port_lock_keep.txt, so "declared" is
+        # the file plus every row this helper registered -- one place to add a hand-registered row, and no way for the
+        # helper's own rows to look undeclared.
+        file(APPEND ${CMAKE_BINARY_DIR}/onebit_route_rows.txt "${_onebit_route_test}\n")
     endif()
 endforeach()
 
 # engine#2455: the window runner self-test, which tests_referenced_check requires a runner for: the
 # claim is that its refusals hold, so it has to run somewhere other than by hand.
 add_test(NAME window_run_self COMMAND ${CMAKE_SOURCE_DIR}/scripts/window-run.sh --self-test)
+
+# engine#1070 (review of #4255): the hand-registered route rows live in ONE file, not in twenty conditional
+# `set_tests_properties` calls scattered through this file. A row registered by hand needs one line there, and the census
+# (tests/route_port_lock_test.py) fails by name when a configured route row is missing from it. Rows that `_onebit_route_tests`
+# registers keep their lock from the function itself, because every row it registers is a route row by construction.
+file(STRINGS ${CMAKE_SOURCE_DIR}/tests/route_port_lock_keep.txt _onebit_route_lock_rows)
+foreach(_onebit_row IN LISTS _onebit_route_lock_rows)
+    string(STRIP "${_onebit_row}" _onebit_row)
+    if(_onebit_row STREQUAL "" OR _onebit_row MATCHES "^#")
+        continue()
+    endif()
+    if(TEST ${_onebit_row})
+        set_tests_properties(${_onebit_row} PROPERTIES RESOURCE_LOCK route_ports)
+    endif()
+endforeach()
+unset(_onebit_route_lock_rows)

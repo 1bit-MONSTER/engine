@@ -697,6 +697,10 @@ add_test(NAME loom_route COMMAND ${CMAKE_SOURCE_DIR}/tests/loom_route.sh $<TARGE
 # engine#3875: a client that hangs up mid-prefill frees loom-serve's slot within ONEBIT_LOOM_CANCEL_SECS (serve
 # restarts the child); fake loom-serve with a 300 s prefill, no GPU
 add_test(NAME loom_cancel COMMAND ${CMAKE_SOURCE_DIR}/tests/loom_cancel.sh $<TARGET_FILE:onebit>)
+# BACKLOG (cl-3849 12-12): a backend that ignores SIGTERM (llama-server stuck in HRX code publication) still dies when
+# serve is SIGKILLed -- PR_SET_PDEATHSIG must be SIGKILL. Fake backend behind a SIGTERM-ignoring wrapper, no GPU.
+add_test(NAME serve_backend_orphan COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_backend_orphan_test.sh $<TARGET_FILE:onebit>)
+set_tests_properties(serve_backend_orphan PROPERTIES SKIP_RETURN_CODE 77)
 # os/mini/release-check.sh --self-test: the shipped release gate's own verdict rows, asserted (engine#1596). It needs no
 # build and no device - the subject is the row functions - so it is the one test here that takes no $<TARGET_FILE>, and
 # it is here because nothing else runs it: the rows had 128 assertions and no runner. It names no add_executable, so it

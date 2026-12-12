@@ -740,7 +740,9 @@ def draft_card(card_dir, repo):
 
 
 # short enough to survive a long path on line 1: the path is unbounded, the indented lines are not
-_DRAFT_HINT = "      pass the drafts root (<root>/<name>/README.md), not one draft's directory"
+_DRAFT_HINT = ("      pass the drafts root (<root>/<name>/README.md), not one draft's directory\n"
+               "      a draft is the directory holding its README.md; a bare LICENSE is not a draft\n"
+               "      (the files beside that README -- LICENSE, ... -- are judged with it)")
 
 
 # a card opens with the front matter HF reads its cardData from; a drafts root's own index README does not
@@ -1912,9 +1914,12 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                                          check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=flat)])
                == "", "--card-dir: no warning while at least one repo matched a draft")
             leaf = os.path.join(flat, "Qwen3.8-27B-NOLIC")
-            ok("matched no draft" in unmatched_card_dir(
-                leaf, [check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=leaf)]),
+            unmatched = unmatched_card_dir(
+                leaf, [check(hf, "1bit-MONSTER/Qwen3.8-27B-MISLIC", "1bit-MONSTER", card_dir=leaf)])
+            ok("matched no draft" in unmatched,
                "--card-dir: a directory holding no draft for any repo is reported, not silently judged from HF")
+            ok("holding its README.md" in unmatched,
+               "--card-dir: the refusal says a draft is the directory holding its README.md")
             ok(unmatched_card_dir(flat, []) == "", "--card-dir: no repos, no warning")
             onecard = os.path.join(flat, "onecard")
             os.makedirs(onecard)
@@ -2048,7 +2053,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("repos", nargs="*", help="HF repo ids, e.g. 1bit-MONSTER/Qwen3.8-27B-UD-Q4_K_XL-MTP")
     ap.add_argument("--check", action="store_true", help="run the gate (the default when repos are given)")
-    ap.add_argument("--org", default="1bit-MONSTER", help="our org; a card is looked for here (default 1bit-MONSTER)")
+    ap.add_argument("--org", default="1bit-MONSTER",
+                    help="our org; a card is looked for here (default 1bit-MONSTER). It does NOT enumerate:"
+                         " name the repo ids yourself, e.g. from the HF models API")
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     ap.add_argument("--verbose", action="store_true", help="print every box, not just the failures")
     ap.add_argument("--card-dir", help="root of local card drafts: <root>/<repo>/README.md is checked instead of the "
@@ -2060,7 +2067,8 @@ def main():
     if a.self_test:
         return self_test()
     if not a.repos:
-        ap.error("name at least one repo id (or --self-test)")
+        ap.error("name at least one repo id (or --self-test); --org names our org for card lookup, it does "
+                 "not enumerate one")
     hf = HF()
     if not hf.token:
         print("hf_release_check: no HF_TOKEN/HUGGING_FACE_HUB_TOKEN and no `hf auth login` token; reads would be "

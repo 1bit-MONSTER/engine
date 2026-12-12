@@ -125,6 +125,12 @@ def shell_assertions_removed(diff_text):
     counts = {}
     path = None
     for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            path = None                    # a new file: never charge its lines to the previous one
+            continue
+        if line.startswith("--- a/"):
+            path = line[6:]                # the old name: the only one a DELETED file has (`+++ /dev/null`)
+            continue
         if line.startswith("+++ b/"):
             path = line[6:]
             continue
@@ -263,6 +269,16 @@ def self_test():
         shell_assertions_removed('+++ b/tests/a_test.sh\n-check "x" 1 1\n+check "z" 1 1\n'), [])
     chk("a .sh outside tests/ is not a test row",
         shell_assertions_removed('+++ b/scripts/a.sh\n-check "x" 1 1\n'), [])
+    # A DELETED test is the largest assertion loss there is, and its header is `+++ /dev/null`: the path has to come
+    # from `--- a/`, and a new `diff --git` must forget the previous file, or the lines go to None (rc 0) or are
+    # charged to whatever file came before (measured at dec86fa3: an unrelated edit took 11 lines it never had).
+    deleted = ('diff --git a/tests/b_test.sh b/tests/b_test.sh\ndeleted file mode 100755\n'
+               '--- a/tests/b_test.sh\n+++ /dev/null\n-check "x" 1 1\n-contains "y" "z"\n')
+    chk("a DELETED shell test is flagged, under its own name",
+        shell_assertions_removed(deleted), [("tests/b_test.sh", 2, 0)])
+    chk("a deleted test after an edited one is charged to the deleted one, not the edit",
+        shell_assertions_removed('diff --git a/tests/a_test.sh b/tests/a_test.sh\n--- a/tests/a_test.sh\n'
+                                 '+++ b/tests/a_test.sh\n+# a comment\n' + deleted), [("tests/b_test.sh", 2, 0)])
     # a comment is not a guard
     chk("a plain comment is not guard-shaped", guards_removed("+++ b/a.cpp\n-// the buffer is aligned\n"), [])
     chk("a comment that MENTIONS an assert is not a guard",

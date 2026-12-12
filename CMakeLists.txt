@@ -1836,6 +1836,15 @@ add_test(NAME q4nx_state_planes COMMAND q4nx_state_planes_test)
 # ci.yml's build step lists every ctest target explicitly and this branch cannot edit that file (the push token has
 # no `workflow` scope), so as with mtp_draft_test the binary is pulled in as a dependency of a listed target.
 add_dependencies(npu_sampling_test q4nx_state_planes_test)
+# The lazy GDN rollback ring (npu/forward/include/q4nx_gdn_ring.h, RFC engine#4056 / docs/rfc/4042-lazy-gdn-rollback-ring.md):
+# 24 slots of (slot, rows, first_row) holding the rows q, k, v, g, b the recurrence consumed, replayed instead of
+# storing a 63.09 MiB state plane per draft round. Header only, no device, runs in CI. What it pins down is that a
+# replay is BIT-identical to the eager path, not merely close: 200 random verify cycles compared with memcmp, plus
+# the RFC's own arithmetic (which disagrees with itself by 16x about rows per slot -- see the test's block 1).
+add_executable(q4nx_gdn_ring_test tests/q4nx_gdn_ring_test.cpp)
+target_include_directories(q4nx_gdn_ring_test PRIVATE npu/forward/include)
+add_test(NAME q4nx_gdn_ring COMMAND q4nx_gdn_ring_test)
+add_dependencies(npu_sampling_test q4nx_gdn_ring_test)  # ci.yml's build list does not name it; same reason as above
 
 # general.architecture from a GGUF header (app/gguf_meta.h), which routes fork-only
 # architectures to our llama.cpp; header only, runs in CI.

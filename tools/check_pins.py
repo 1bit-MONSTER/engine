@@ -44,9 +44,14 @@ HOLD_FILES = ("config/hrx-system-hold.config", "config/llama-mirror-hold.config"
 # these invisibly (BACKLOG 12-12, from the #4345 review): the private kernels the release compiles in, and the
 # Lemonade fork commit the README badge reports. Both are 40-hex values in a file the bump edits by hand, which is
 # exactly the shape `git diff` shows and nothing checks. Each entry is (path, repo, regex whose group 1 is the pin).
+# A pin's REPOSITORY is part of the pin: `config/gpu-kernels.config` has moved between `gpu-kernels-private`
+# and `gpu-kernels` twice, and a hard-coded name would turn the row into a permanent skip at the next rename (the
+# commit a stale branch reverts to may not even be *in* the repo we assumed). So the file names its own repo where
+# it can (`repo=`), and only the file that cannot carries a constant. Entries are
+# (path, repo pattern or None, default repo, sha pattern); group 1 of each pattern is the value.
 FILE_PINS = (
-    ("config/gpu-kernels.config", "1bit-MONSTER/gpu-kernels", r"^sha=([0-9a-f]{40})\s*$"),
-    ("config/lemonade-pin.json", "1bit-MONSTER/lemonade", r'"fork"\s*:\s*"([0-9a-f]{40})"'),
+    ("config/gpu-kernels.config", r"^repo=(\S+)\s*$", None, r"^sha=([0-9a-f]{40})\s*$"),
+    ("config/lemonade-pin.json", None, "1bit-MONSTER/lemonade", r'"fork"\s*:\s*"([0-9a-f]{40})"'),
 )
 
 
@@ -58,6 +63,31 @@ def file_pin(text, pattern):
     """
     m = re.search(pattern, text or "", re.MULTILINE)
     return m.group(1) if m else None
+
+
+def file_repo(text, pattern, default=None):
+    """The repository a config file names (`repo=owner/name`), else `default`, else None."""
+    if pattern:
+        m = re.search(pattern, text or "", re.MULTILINE)
+        if m:
+            return m.group(1).strip().removesuffix(".git")
+    return default
+
+
+def file_pin_outcome(path, old, new, repo, status=None, http=None):
+    """(kind, sentence) for a moved file pin: ok / fail / cannot-tell.
+
+    A moved pin that **cannot be compared** is a cannot-tell, not a pass. Before this, an unresolvable compare
+    (HTTP 404 because the sha is not in the repo the file now names) printed `skip` and left the step green -- the
+    same "answers OK over a question it did not ask" shape #4345 closed for gitlinks.
+    """
+    if status is None:
+        return ("cannot-tell", f"{path}: {old[:9]} -> {new[:9]} could not be compared in {repo} "
+                               f"({http}): a moved pin that cannot be compared is not a pass")
+    error = pin_move_error(path, old, new, status)
+    if error:
+        return ("fail", error)
+    return ("ok", f"{path}: {old[:9]} -> {new[:9]} is {status}")
 
 
 def pin_move_error(path, old, new, status):
@@ -169,6 +199,7 @@ def main():
             "",
         )
     bad = 0
+    cannot = 0
     for hold in HOLD_FILES:
         shape_error = hold_shape_error(hold)
         if shape_error:
@@ -214,7 +245,7 @@ def main():
         if branch_error:
             print(f"FAIL {branch_error}")
             bad += 1
-    for path, repo, pattern in FILE_PINS:
+    for path, repo_pattern, default_repo, pattern in FILE_PINS:
         before, after = git_show(f"{base}:{path}"), git_show(f"HEAD:{path}")
         if before is None or after is None:
             print(f"skip {path}: not in both the base and HEAD")
@@ -222,21 +253,29 @@ def main():
         old, new = file_pin(before, pattern), file_pin(after, pattern)
         if not old or not new or old == new:
             continue
-        try:
-            status = compare(repo, old, new)["status"]
-        except urllib.error.HTTPError as e:
-            print(f"skip {path}: cannot compare in {repo} (HTTP {e.code})")
+        repo = file_repo(after, repo_pattern, default_repo) or file_repo(before, repo_pattern, default_repo)
+        if not repo:
+            print(f"cannot tell {path}: the file names no repository and none is known for it")
+            cannot += 1
             continue
-        error = pin_move_error(path, old, new, status)
-        if error:
-            print(f"FAIL {error}")
-            bad += 1
-        else:
-            print(f"ok   {path}: {old[:9]} -> {new[:9]} is {status}")
+        try:
+            kind, sentence = file_pin_outcome(path, old, new, repo, status=compare(repo, old, new)["status"])
+        except urllib.error.HTTPError as e:
+            kind, sentence = file_pin_outcome(path, old, new, repo, http=e.code)
+        print(f"{'FAIL' if kind == 'fail' else 'cannot tell' if kind == 'cannot-tell' else 'ok  '} {sentence}")
+        bad += kind == "fail"
+        cannot += kind == "cannot-tell"
     if bad:
         print("a pin moved backwards or sideways: point it at a commit that contains the old one "
               "(git submodule update --remote), or label the PR \"pin rollback\" if that is intended")
-    return 1 if bad else 0
+    if bad:
+        return 1
+    if cannot:
+        # The runner prints rc 2 as "could not be told" and apart from a pass: a moved pin this tool could not
+        # compare is a question it did not answer, not a pin it approved.
+        print("a pin moved and could not be compared: that is cannot-tell, not a pass (rc 2)")
+        return 2
+    return 0
 
 
 def self_test():
@@ -257,13 +296,31 @@ def self_test():
 
     kernels = open("config/gpu-kernels.config", encoding="utf-8").read() if os.path.exists("config/gpu-kernels.config") else ""
     lemonade = open("config/lemonade-pin.json", encoding="utf-8").read() if os.path.exists("config/lemonade-pin.json") else ""
-    kpat = next(p for f, _, p in FILE_PINS if f == "config/gpu-kernels.config")
-    lpat = next(p for f, _, p in FILE_PINS if f == "config/lemonade-pin.json")
+    kpat = next(p for f, _, _, p in FILE_PINS if f == "config/gpu-kernels.config")
+    lpat = next(p for f, _, _, p in FILE_PINS if f == "config/lemonade-pin.json")
     chk("the kernels pin is read out of its config", bool(file_pin(kernels, kpat)), True)
     chk("the lemonade fork pin is read out of its json", bool(file_pin(lemonade, lpat)), True)
     chk("a file that names no pin reads as none", file_pin("# only comments\n", kpat), None)
     chk("a short sha is not read as a pin", file_pin("sha=abc1234\n", kpat), None)
+    # A pin's repository is part of the pin: the kernels config has named two different repos, and resolving it from
+    # the file is what keeps a rename from turning the row into a permanent skip.
     old, new = "a" * 40, "b" * 40
+    krep = next(p for f, p, _, _ in FILE_PINS if f == "config/gpu-kernels.config")
+    ldef = next(d for f, _, d, _ in FILE_PINS if f == "config/lemonade-pin.json")
+    chk("the repository comes from the file", file_repo("repo=1bit-MONSTER/gpu-kernels\nsha=" + "a" * 40, krep),
+        "1bit-MONSTER/gpu-kernels")
+    chk("  ... and a .git suffix is not part of the name", file_repo("repo=1bit-MONSTER/x.git\n", krep), "1bit-MONSTER/x")
+    chk("a file with no repo line falls back to the constant", file_repo("sha=" + "a" * 40, krep, "fallback/repo"),
+        "fallback/repo")
+    chk("the lemonade file uses its constant", file_repo('{"fork": "x"}', None, ldef), ldef)
+    # The three outcomes of a moved pin, including the one that used to print `skip` and leave the step green.
+    chk("a moved pin that compares forward is ok",
+        file_pin_outcome("p", old, new, "o/r", status="ahead")[0], "ok")
+    chk("a moved pin that compares behind fails",
+        file_pin_outcome("p", old, new, "o/r", status="behind")[0], "fail")
+    kind, sentence = file_pin_outcome("config/gpu-kernels.config", old, new, "1bit-MONSTER/gpu-kernels", http=404)
+    chk("a moved pin it cannot compare is cannot-tell, not a pass", kind, "cannot-tell")
+    chk("  ... and the sentence says why", "404" in sentence and "not a pass" in sentence, True)
     chk("a forward move is allowed", pin_move_error("config/x", old, new, "ahead"), None)
     chk("an unchanged pin is not a move", pin_move_error("config/x", old, new, "identical"), None)
     for status in ("behind", "diverged"):

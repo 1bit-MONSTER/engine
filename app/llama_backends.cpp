@@ -1,0 +1,93 @@
+// Copyright 2026 bong-water-water-bong
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// llama_backends.cpp - see llama_backends.h for why this exists and why the call order matters.
+
+#include "llama_backends.h"
+
+#include "ggml-backend.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+namespace onebit {
+
+#if defined(ONEBIT_LLAMA_HRX_DL)
+
+// engine#3848 / P2: the HRX backend is OUR out-of-tree module, and llama.cpp's loader only knows the upstream
+// backend names (`ggml_backend_load_all()` walks a fixed list: blas, zendnn, cann, cuda, hip, metal, rpc, sycl,
+// vulkan, virtgpu, opencl, hexagon, musa, openvino, cpu), so `libggml-hrx.so` is found only through
+// `GGML_BACKEND_PATH`. Measured 12-12: with the module copied beside the binary and the variable unset, all 29
+// layers came up on CPU and every endpoint still answered -- the ticket passed and the device was never used.
+//
+// So the binary looks for its own module, relative to itself, which is what makes "every layout" work: the build
+// tree (`build/1bit` + `build/libggml-hrx.so`), an install (`bin/` + `bin/`), an appliance image, and a copy of
+// both into a temp dir. An explicit path still wins if someone asks for one.
+//
+// ORDER MATTERS: this runs AFTER llama_backend_init(), because that calls `ggml_backend_load_all()` only when no
+// backend is registered at all -- loading one module first would suppress the CPU backend and turn a DL build into
+// "no backends are loaded".
+std::string exe_dir() {
+    char buf[4096];
+    const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) return std::string();
+    buf[n] = '\0';
+    std::string p(buf);
+    const size_t slash = p.rfind('/');
+    return slash == std::string::npos ? std::string() : p.substr(0, slash);
+}
+
+bool backend_registered(const char * needle) {
+    for (size_t i = 0; i < ggml_backend_reg_count(); i++) {
+        ggml_backend_reg_t reg = ggml_backend_reg_get(i);
+        const char * nm = reg ? ggml_backend_reg_name(reg) : nullptr;
+        if (nm != nullptr && std::strstr(nm, needle) != nullptr) return true;
+    }
+    return false;
+}
+
+void onebit_llama_load_out_of_tree_backends() {
+    if (backend_registered("HRX")) return;  // GGML_BACKEND_PATH or an earlier open already did it
+    const std::string dir = exe_dir();
+    const char * dirs[] = {".", "../lib", "lib"};
+    std::vector<std::string> cands;
+    if (const char * explicit_path = std::getenv("ONEBIT_HRX_BACKEND")) cands.emplace_back(explicit_path);
+    for (const char * d : dirs) {
+        if (dir.empty()) continue;
+        cands.push_back(dir + "/" + d + "/libggml-hrx.so");
+    }
+    for (const std::string & c : cands) {
+        if (::access(c.c_str(), R_OK) != 0) continue;
+        if (ggml_backend_load(c.c_str()) != nullptr) {
+            std::fprintf(stderr, "1bit: loaded the HRX backend module from %s\n", c.c_str());
+            return;
+        }
+    }
+    // Not fatal: a CPU-only box has no module and must keep working. The model line records where the layers
+    // landed, which is the check that catches a silent CPU run.
+    std::fprintf(stderr, "1bit: no libggml-hrx.so beside %s (HRX stays unloaded; "
+                         "set ONEBIT_HRX_BACKEND to point at one)\n",
+                 dir.empty() ? "the binary" : dir.c_str());
+}
+
+#else
+void onebit_llama_load_out_of_tree_backends() {}
+#endif
+
+}  // namespace onebit

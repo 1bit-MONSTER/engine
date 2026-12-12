@@ -18,6 +18,7 @@
 // (which is where ggml-hrx has to appear) and, given a GGUF, loads it with llama.cpp's own loader --
 // in this process, no llama-server child, no python. Everything here is a public llama.h call, so the
 // command dies at link time if the fork's library is not really in the binary.
+#include "llama_backends.h"
 #include "llama_probe.h"
 
 #include "llama.h"
@@ -42,6 +43,7 @@ int onebit_llama_probe_main(int argc, char ** argv) {
     }
 
     llama_backend_init();
+    onebit::onebit_llama_load_out_of_tree_backends();  // P2: our module beside the binary, before the roster is printed
     std::printf("llama.cpp: %s\n", llama_print_system_info());
 
     const size_t n_dev = ggml_backend_dev_count();

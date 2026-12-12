@@ -370,7 +370,8 @@ add_test(NAME watchdog_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/watchdog_serve.sh
 # serve's GET /metrics (docs/serve.md, "Metrics"): a fake backend, no GPU.
 add_test(NAME serve_hangup COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_hangup_test.sh $<TARGET_FILE:onebit>)
 # engine#3958: a GGUF asked for the NPU is refused by name at once -- no repack attempt, no retry, no driver hint.
-add_test(NAME serve_npu_gguf_refusal COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_npu_gguf_refusal_test.sh)
+add_test(NAME serve_npu_gguf_refusal COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_npu_gguf_refusal_test.sh
+         $<TARGET_FILE:onebit>)
 set_tests_properties(serve_npu_gguf_refusal PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>" SKIP_RETURN_CODE 77)
 # engine#3911: an HRX backend that cannot publish compute code stays ready and answers 500; serve must
 # quarantine the JIT cache's entries and start that backend once more cold (no GPU: fake backend).
@@ -1750,11 +1751,11 @@ target_include_directories(image_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMA
 target_link_libraries(image_pack_test PRIVATE onebit_laya nlohmann_json::nlohmann_json)
 add_dependencies(onebit image_pack_test)
 add_test(NAME image_pack COMMAND image_pack_test)
-add_test(NAME image_info COMMAND ${CMAKE_SOURCE_DIR}/tests/image_info_test.sh)
+add_test(NAME image_info COMMAND ${CMAKE_SOURCE_DIR}/tests/image_info_test.sh $<TARGET_FILE:onebit>)
 set_tests_properties(image_info PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
-add_test(NAME image_cli COMMAND ${CMAKE_SOURCE_DIR}/tests/image_cli_test.sh)
+add_test(NAME image_cli COMMAND ${CMAKE_SOURCE_DIR}/tests/image_cli_test.sh $<TARGET_FILE:onebit>)
 set_tests_properties(image_cli PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
-add_test(NAME image_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/image_serve_test.sh)
+add_test(NAME image_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/image_serve_test.sh $<TARGET_FILE:onebit>)
 set_tests_properties(image_serve PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 # CI builds `onebit` and nothing else from here, so the table test rides along with it (ci_targets_check's
 # "make it a build dependency" route, the same as oga_pack_test).
@@ -3616,7 +3617,8 @@ add_dependencies(onebit genai_pack_test)
 add_test(NAME genai_pack COMMAND genai_pack_test)
 # engine#3864: a vendor-compiled image pack (`-amdnpu`, `-medusa`) is refused by name, in the same binary and
 # on the same detection, so the row belongs here beside the pack rows.
-add_test(NAME serve_vendor_pack_refusal COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_vendor_pack_refusal_test.sh)
+add_test(NAME serve_vendor_pack_refusal COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_vendor_pack_refusal_test.sh
+         $<TARGET_FILE:onebit>)
 set_tests_properties(serve_vendor_pack_refusal PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 endif()  # ONEBIT_NPU_HOST
 

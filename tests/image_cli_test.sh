@@ -19,39 +19,41 @@
 # name the missing lane, ONEBIT_SD=ON must reach the pack refusal and name the upstream repository.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-bin=${ONEBIT_BIN:-}
-for c in "$here/../build/1bit" "$here/../build/bin/1bit" "$(command -v 1bit 2>/dev/null)"; do
-    [ -n "$bin" ] && break
-    [ -x "$c" ] && bin=$c
-done
-# Which binary is measured, said out loud on every run (BACKLOG 12-11, pi-recut): with ONEBIT_BIN unset and no
-# <tree>/build/1bit this loop falls through to the INSTALLED 1bit, so a lane that built in build/review reads the old
-# release's behaviour as a regression and debugs the tree instead of the launch line. The path is always printed; a
-# binary from outside this checkout also says so, because that is the case that has cost lanes hours.
+# The binary under test, in the order it is chosen: $1 (ctest passes $<TARGET_FILE:onebit>), ONEBIT_BIN, then -- hand
+# runs only -- a tree build. PATH is deliberately not in this list: `command -v 1bit` reached an installed release and
+# had its behaviour reported as this tree's regressions (BACKLOG, pi-recut 12-11; the reviewer hit it on #4257).
+bin=""
+bin_source=""
+if [ -n "${1:-}" ]; then
+    bin=$1
+    bin_source="from \$1 (ctest)"
+elif [ -n "${ONEBIT_BIN:-}" ]; then
+    bin=$ONEBIT_BIN
+    bin_source="from ONEBIT_BIN"
+fi
+if [ -n "$bin" ] && [ ! -x "$bin" ]; then
+    echo "FAIL    binary under test is not executable: $bin ($bin_source)" >&2
+    exit 1
+fi
 if [ -z "$bin" ]; then
-    echo "no 1bit to measure: set ONEBIT_BIN=/path/to/1bit, or build $here/../build/1bit" >&2
+    for c in "$here/../build/1bit" "$here/../build/bin/1bit"; do
+        [ -x "$c" ] && { bin=$c; bin_source="from this tree's build"; break; }
+    done
+fi
+if [ -z "$bin" ]; then
+    echo "no 1bit to measure: pass it as \$1, set ONEBIT_BIN=/path/to/1bit, or build $here/../build/1bit" >&2
     exit 2
 fi
-echo "binary: $bin"
-case "$bin" in
-    "$here/../"*) ;;
-    *) why="ONEBIT_BIN unset and no <tree>/build/1bit"
-       [ -z "${ONEBIT_BIN:-}" ] || why="ONEBIT_BIN=$ONEBIT_BIN"
-       echo "binary: $bin is OUTSIDE this checkout ($why): a failure below may be that binary, not this tree" >&2 ;;
-esac
+# Provenance, not path (review on #4266): a ctest row hands this script this tree's own binary from an out-of-source
+# build dir, and a path test cannot tell that from an installed release -- so the old "is OUTSIDE this checkout"
+# warning fired on exactly the case this change exists for. How `bin` was chosen is knowable and is what matters.
+echo "binary: $bin ($bin_source)"
 fails=0
 check() { # what got want
     if [ "$2" = "$3" ]; then printf 'ok      %s\n' "$1"; else printf 'FAIL    %s: got %s, want %s\n' "$1" "$2" "$3"; fails=$((fails+1)); fi
 }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
-if [ -z "$bin" ]; then
-    echo "skip    no built 1bit binary; checking the command is wired"
-    check "image is dispatched" "$(grep -c 'cmd == "image"' "$here/../app/main.cpp")" 1
-    check "the adapter is in the onebit target" "$(grep -c 'app/image_gen.cpp' "$here/../CMakeLists.txt")" 1
-    [ "$fails" = 0 ] && { echo "all checks passed"; exit 0; }
-    echo "$fails failed"; exit 1
-fi
 
 out=$("$bin" image --help 2>&1); rc=$?
 check "image --help exits 0" "$rc" 0

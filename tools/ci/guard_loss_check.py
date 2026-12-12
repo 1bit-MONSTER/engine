@@ -40,8 +40,9 @@ which is how #2825's bundled removal read). Measured before this family existed:
 diagnostic lines were even candidates.
 
 Known blind spots, named rather than implied: GUARD_KEYWORDS and WARN_KEYWORDS are heuristics, so a
-guard or a diagnostic phrased outside them is invisible; SKIP_DIRS includes tests/, so a guard deleted
-from a test file is not reported (test asserts are usually fixtures, not the product's refusals - a
+guard or a diagnostic phrased outside them is invisible; SKIP_DIRS includes tests/ for the guard and
+diagnostic families (a REWRITTEN assertion is not a lost one), so those two see nothing in a test file; a
+shell test that loses assertion LINES outright is caught by its own family below (test asserts are usually fixtures, not the product's refusals - a
 
 judgement, not a proof); and a branch that predates a fix on main reverts it at merge without any diff
 here ever containing the line, which is a merge-tree shape this tool cannot see by construction.
@@ -108,6 +109,32 @@ def removed_guards(diff_text):
 def guards_removed(diff_text):
     """[(path, line)] for the refusal-shaped removals -- the ones that gate a run."""
     return [(p, b) for p, b, kind in removed_guards(diff_text) if kind == "refusal"]
+
+
+# engine 12-12 (#4266): a SHELL test's assertion is `check`/`contains`, and `SKIP_DIRS` keeps tests/ out of the
+# guard families below for a measured reason ("8 of 72 LOST hits were deliberate assertion REWRITES"). A rewrite keeps
+# an assertion; this family is for the other shape -- a merge that DELETES the assertion body and leaves a row that
+# prints "all arms ok" for any binary, `/bin/true` included. Measured on `8482d5ee` (#4266): nine assertion lines left
+# `tests/serve_audio_model_route_test.sh`, the file went to **0**, and every guard family here reported "0 lost".
+SHELL_ASSERTION = re.compile(r"^\s*(check|contains)\s")
+SHELL_TEST_PATH = re.compile(r"^tests/.*\.sh$")
+
+
+def shell_assertions_removed(diff_text):
+    """[(path, removed, added)] for shell tests that assert LESS at head than at base."""
+    counts = {}
+    path = None
+    for line in diff_text.splitlines():
+        if line.startswith("+++ b/"):
+            path = line[6:]
+            continue
+        if not path or not SHELL_TEST_PATH.match(path):
+            continue
+        if line.startswith("-") and not line.startswith("---") and SHELL_ASSERTION.match(line[1:]):
+            c = counts.setdefault(path, [0, 0]); c[0] += 1
+        elif line.startswith("+") and not line.startswith("+++") and SHELL_ASSERTION.match(line[1:]):
+            c = counts.setdefault(path, [0, 0]); c[1] += 1
+    return [(p, r, a) for p, (r, a) in sorted(counts.items()) if r > a]
 
 
 def identifiers(text):
@@ -191,11 +218,18 @@ def check(root, base, head, strict_warnings=False):
     # diagnostic lines deleted in this repo's history are deliberate (debug prints, a message that
     # moved), and a check that fails those is a check lanes learn to skip. `--strict-warnings`
     # exists for the PR class where a warning IS the product -- gpu-hold's queue messages.
+    drops = shell_assertions_removed(diff.stdout)
+    for path, removed, added in drops:
+        print(f"ASSERTION-LOSS {path}: {removed} assertion line(s) removed, {added} added "
+              f"-- a shell test that asserts less than it did is how #4266 merged a row that prints "
+              f"'all arms ok' for any binary")
     total = len(removed_guards(diff.stdout))
+    if drops:
+        print(f"guard_loss_check: {len(drops)} shell test(s) lost assertions")
     print(f"guard_loss_check: {total} removed guard-shaped line(s), "
           f"{len(lost)} lost, {len(moved)} rewritten, {len(warn_lost)} diagnostic(s) lost, "
           f"{len(warn_moved)} diagnostic(s) rewritten")
-    return 1 if (lost or (strict_warnings and warn_lost)) else 0
+    return 1 if (lost or drops or (strict_warnings and warn_lost)) else 0
 
 
 def self_test():
@@ -219,6 +253,16 @@ def self_test():
         len(guards_removed('+++ b/app/forward_serve.cpp\n'
                            '-            throw std::runtime_error("logprobs: served on /v1/chat/completions, not on /v1/completions");\n')),
         1)
+    # The shell-assertion family (#4266's shape): a test that DELETES its assertion body. Measured on 8482d5ee,
+    # where nine `check` lines left `tests/serve_audio_model_route_test.sh` and every guard family here said "0 lost".
+    chk("a shell test that deletes its assertions is flagged",
+        shell_assertions_removed('+++ b/tests/a_test.sh\n-check "x" 1 1\n-check "y" 1 1\n'), [("tests/a_test.sh", 2, 0)])
+    chk("a shell test that REWRITES one is not",
+        shell_assertions_removed('+++ b/tests/a_test.sh\n-check "x" 1 1\n+check "x" 2 2\n'), [])
+    chk("a shell test that deletes one and adds one is not", 
+        shell_assertions_removed('+++ b/tests/a_test.sh\n-check "x" 1 1\n+check "z" 1 1\n'), [])
+    chk("a .sh outside tests/ is not a test row",
+        shell_assertions_removed('+++ b/scripts/a.sh\n-check "x" 1 1\n'), [])
     # a comment is not a guard
     chk("a plain comment is not guard-shaped", guards_removed("+++ b/a.cpp\n-// the buffer is aligned\n"), [])
     chk("a comment that MENTIONS an assert is not a guard",

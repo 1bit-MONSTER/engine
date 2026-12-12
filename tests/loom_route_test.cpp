@@ -1360,6 +1360,18 @@ int main() {
                   j["skipped"][0]["why"] == "no usable Loom route matches this model");
             check("route json: availability is what the box said, not what the order hoped",
                   j["available"]["loom"] == false && j["available"]["hip"] == true && j["available"]["cpu"] == true);
+            {
+                // runnable is not ranked (owner ruling 12-15, RFC #213): the two Vulkan facts stay separable
+                onebit::loom::RouteFacts fv;
+                fv.vulkan = true;
+                fv.vulkan_earned = false;
+                const json av = onebit::loom::available_json(fv);
+                check("route json: a runnable Vulkan is not reported as earned",
+                      av["vulkan"] == true && av["vulkan_earned"] == false);
+                fv.vulkan_earned = true;
+                check("route json: an earned Vulkan says so, next to its runnability",
+                      onebit::loom::available_json(fv)["vulkan_earned"] == true);
+            }
             check("route json: the human line is still there for the log",
                   j["why"] == dec.why && std::string(j["why"]).find("hip") != std::string::npos);
             const json dflt = onebit::loom::route_decision_json(ord, f2, dec, "");

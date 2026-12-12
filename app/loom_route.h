@@ -1399,7 +1399,14 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
 // The availability object both route bodies publish. Built in one place so a new route kind cannot be added to
 // one shape and forgotten in the other (review, #4365).
 inline json available_json(const RouteFacts& facts) {
-    return json{{"loom", facts.loom}, {"hip", facts.hip}, {"vulkan", facts.vulkan}, {"cpu", facts.cpu}};
+    // vulkan_earned is reported next to vulkan rather than folded into it (owner ruling 12-15, RFC #213): a module
+    // beside the binary means the route CAN run, `earned` means this invocation ranked it. One boolean for both would
+    // let a client read "runnable" as "ranked for traffic", the distinction the default order exists to keep.
+    return json{{"loom", facts.loom},
+                {"hip", facts.hip},
+                {"vulkan", facts.vulkan},
+                {"vulkan_earned", facts.vulkan_earned},
+                {"cpu", facts.cpu}};
 }
 
 struct RouteDecision {

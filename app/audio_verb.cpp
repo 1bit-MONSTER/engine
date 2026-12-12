@@ -17,7 +17,7 @@
 
 #include "audio_exec.h"                 // run_audio_graph / run_decoder_graph / DecoderStepCache
 #include "forward/include/audio_mel.h"  // MelConfig, log_mel_spectrogram
-#include "forward/include/file_create.h"  // onebit_fopen_private_wb: 0600 dumps, no symlink follow
+#include "forward/include/dump_dir.h"  // engine#205-#208: the dump switch, the fixed directory, and the 0600 writer
 #include "forward/include/whisper_ids.h"
 #include "onnx_graph.h"                 // parse_onnx_graph, OnnxGraphInfo
 
@@ -324,37 +324,29 @@ bool Transcriber::run(const std::vector<float>& pcm16k, const std::vector<int64_
             *why = "the mel front end refused window " + std::to_string(w);
             return false;
         }
-        // engine#3864: ONEBIT_AUDIO_DUMP=<prefix> writes the mel window and the encoder output, so a transcript
-        // that is wrong can be compared against a reference (onnxruntime's CPU EP on the same pair) instead of
-        // being guessed at. Little-endian f32; the mel is (bins, frames), the encoder output (d0 x d1 x d2).
-        if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP")) {
-            const std::string pre = std::string(dump) + "-w" + std::to_string(w);
-            // 0600 and never through a symlink (file_create.h): the path is built from an environment variable.
-            if (std::FILE* f = onebit_fopen_private_wb((pre + "-mel.bin").c_str())) {
-                std::fwrite(mel.data(), sizeof(float), mel.size(), f);
-                std::fclose(f);
-            }
-            if (std::FILE* d = onebit_fopen_private_wb((pre + "-mel.dims").c_str())) {
-                std::fprintf(d, "%d %d\n", int(i.cfg.bins), int(i.cfg.frames));
-                std::fclose(d);
-            }
+        // engine#3864: ONEBIT_AUDIO_DUMP set (non-empty, not "0") writes the mel window and the encoder output, so a
+        // transcript that is wrong can be compared against a reference (onnxruntime's CPU EP on the same pair) instead
+        // of being guessed at. Little-endian f32; the mel is (bins, frames), the encoder output (d0 x d1 x d2).
+        // engine#205-#208: the value is a SWITCH and never a path. The files go to ./onebit-audio-dump/, created 0700
+        // (dump_dir.h); a directory that cannot be used skips the dump rather than failing a run. 0600 and no symlink
+        // follow still come from file_create.h.
+        const char* dump_dir = onebit_dump_on("ONEBIT_AUDIO_DUMP") ? onebit_dump_dir() : nullptr;
+        if (dump_dir != nullptr) {
+            onebit_dump_f32(dump_dir, int(w), "mel.bin", mel.data(), mel.size());
+            const std::string dims = std::to_string(int(i.cfg.bins)) + " " + std::to_string(int(i.cfg.frames)) + "\n";
+            onebit_dump_text(dump_dir, int(w), "mel.dims", dims.c_str());
         }
         AudioRunResult xa;
         if (!run_audio_graph(i.enc, mel.data(), i.cfg.bins, i.cfg.frames, "", &xa, why)) {
             *why = "encoder at window " + std::to_string(w) + ": " + *why;
             return false;
         }
-        if (const char* dump = std::getenv("ONEBIT_AUDIO_DUMP")) {
-            const std::string pre = std::string(dump) + "-w" + std::to_string(w);
-            if (std::FILE* f = onebit_fopen_private_wb((pre + "-xa.bin").c_str())) {
-                std::fwrite(xa.data.data(), sizeof(float), xa.data.size(), f);
-                std::fclose(f);
-            }
-            if (std::FILE* dd = onebit_fopen_private_wb((pre + "-xa.dims").c_str())) {
-                for (int64_t dim : xa.dims) std::fprintf(dd, "%lld ", static_cast<long long>(dim));
-                std::fprintf(dd, "\n");
-                std::fclose(dd);
-            }
+        if (dump_dir != nullptr) {
+            onebit_dump_f32(dump_dir, int(w), "xa.bin", xa.data.data(), xa.data.size());
+            std::string shape;
+            for (int64_t dim : xa.dims) shape += std::to_string(dim) + " ";
+            shape += "\n";
+            onebit_dump_text(dump_dir, int(w), "xa.dims", shape.c_str());
         }
         std::vector<int64_t> seq = prompt;
         DecoderStepCache dcache;

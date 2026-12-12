@@ -3190,6 +3190,16 @@ if(NOT WIN32)
     add_test(NAME file_create COMMAND file_create_test)
     add_dependencies(onebit file_create_test)
 endif()
+# npu/forward/include/dump_dir.h (engine#205-#208): the audio dump switches are on/off and every dump writes into one
+# fixed 0700 directory -- no value of ONEBIT_AUDIO_DUMP / ONEBIT_AUDIO_DUMP_NODES ever becomes a path, which is what
+# CodeQL reported as cpp/path-injection (app/audio_verb.cpp:333/337/349/353). Plain C, no model, no device: a revert to
+# using the value as a prefix has to fail here, because no model run can see the difference.
+if(NOT WIN32)
+    add_executable(dump_dir_test tests/dump_dir_test.c)
+    target_include_directories(dump_dir_test PRIVATE npu/forward/include)
+    add_test(NAME dump_dir COMMAND dump_dir_test)
+    add_dependencies(onebit dump_dir_test)
+endif()
 add_executable(ops_dump_test tests/ops_dump_test.cpp)
 target_include_directories(ops_dump_test PRIVATE npu/forward/include)
 add_test(NAME ops_dump COMMAND ops_dump_test)

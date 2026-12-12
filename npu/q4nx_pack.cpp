@@ -27,7 +27,7 @@
 #include "gguf_dequant.h"     // the type numbers and the block layout (bytes per element)
 #include "gguf_kv.h"          // the header reader (kv pairs, tensor table, data_start)
 #include "q4nx_blob.h"        // encode_tensor
-#include "file_create.h"      // 0600, never through a symlink: these hold weights and the serve's config
+#include "forward/include/file_create.h"   // 0600, never through a symlink: these hold weights and the serve's config
 #include "q4nx_config.h"      // q4nx_config_from_gguf (item 3 step 2)
 #include "q4nx_container.h"   // write_container
 #include "q4nx_names.h"       // part_of/is_router (through q4nx_plan)

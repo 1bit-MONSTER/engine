@@ -16,7 +16,7 @@
 // engine#3848 item 3, step 3d: the container writer, twin of the `model.q4nx` half of pack().
 #include "q4nx_container.h"
 
-#include "file_create.h"   // 0600, never through a symlink: a container holds weights (CodeQL cpp/world-writable-file-creation)
+#include "forward/include/file_create.h"   // 0600, never through a symlink: a container holds weights (CodeQL cpp/world-writable-file-creation)
 
 #include <sys/stat.h>
 

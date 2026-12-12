@@ -2417,8 +2417,21 @@ Result convert(const Options& opts) {
                 return perm;
             };
             const uint64_t n_v = static_cast<uint64_t>(c.lin_v_heads);
+            const uint64_t n_k = static_cast<uint64_t>(c.lin_k_heads);
             const uint64_t vdim = static_cast<uint64_t>(c.lin_v_dim);
-            const uint64_t vperk = n_v / static_cast<uint64_t>(c.lin_k_heads);
+            const uint64_t vperk = n_v / n_k;
+            // The permutation exists because HF stores V heads GROUPED by K head and ggml broadcasts them TILED;
+            // that only names a whole grid when every K head owns an integer number of V heads. Without this gate a
+            // checkpoint with `linear_num_value_heads % linear_num_key_heads != 0` narrowed `order()` to the
+            // truncated quotient (`count/hd/n_k`), and `permute_rows` then indexed `perm[r]` for `r` up to `n_v`:
+            // past the end of the vector when the head width is 1 (a real out-of-bounds read), and silently reading
+            // element indices out of the wrong row otherwise. Both are worse than refusing to convert. The q/k
+            // permutation above (`cannot permute q/k without a head count`) refuses in the same shape.
+            if (n_v % n_k != 0) {
+                throw std::runtime_error("linear_attn has " + std::to_string(n_v) + " value heads, which is not a "
+                                         "multiple of its " + std::to_string(n_k) + " key heads, so the grouped->tiled "
+                                         "permutation has no whole grid and the V tensors cannot be ordered");
+            }
             const uint8_t* sdata = ref.t->data;
             const uint32_t esz2 = element_size(ref.dtype);
             const uint64_t total = dims_rev.empty() ? 0 : [&] {
@@ -2448,6 +2461,12 @@ Result convert(const Options& opts) {
                 // block) and wrote a row order no checkpoint uses. Caught by giving the fixture K=2,V=4 and
                 // comparing elements; a shape check cannot see either failure.
                 const std::vector<uint64_t> perm = order(count / hd / static_cast<uint64_t>(c.lin_k_heads), hd);
+                // the grid gate above makes this unreachable for a real checkpoint; it is here so a future change to
+                // `order()` fails as a message instead of as an out-of-bounds read inside `perm[r]`
+                if (perm.size() < count) {
+                    throw std::runtime_error("linear_attn permutation covers " + std::to_string(perm.size()) + " of " +
+                                             std::to_string(count) + " rows");
+                }
                 perm_bytes.assign(static_cast<size_t>(total * esz2), 0);
                 std::memcpy(perm_bytes.data(), sdata, static_cast<size_t>(total * esz2));
                 for (uint64_t r = 0; r < count; ++r)
@@ -2455,7 +2474,11 @@ Result convert(const Options& opts) {
                                 sdata + (first + perm[r]) * item_w, item_w);
             };
             const auto permute_cols = [&](uint64_t hd) {
-                const std::vector<uint64_t> perm = order(n_v / static_cast<uint64_t>(c.lin_k_heads), hd);
+                const std::vector<uint64_t> perm = order(n_v / n_k, hd);
+                if (perm.size() < row_len) {
+                    throw std::runtime_error("linear_attn permutation covers " + std::to_string(perm.size()) + " of " +
+                                             std::to_string(row_len) + " columns");
+                }
                 perm_bytes.assign(static_cast<size_t>(total * esz2), 0);
                 const uint64_t rows = n_rows;
                 for (uint64_t r = 0; r < rows; ++r)

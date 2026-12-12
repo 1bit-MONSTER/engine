@@ -160,10 +160,13 @@ if [ "${1:-}" = "--self-test" ]; then
     tree=$(bash "$0" --list --tree-only 2>/dev/null | sed 's|^python3 ||')
     nfull=$(printf '%s\n' "$full" | grep -c .)
     ntree=$(printf '%s\n' "$tree" | grep -c .)
-    if [ "$nfull" = 26 ] && [ "$ntree" = 24 ]; then
+    # engine#4294: adding a row updates BOTH numbers here -- the count is the arm's whole point (a filter that drops a
+    # row silently is what it guards), so the number is written down rather than derived. 27/25 after the gitlink-title
+    # row joined submodule_pin_check.
+    if [ "$nfull" = 27 ] && [ "$ntree" = 25 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 26 / 24)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 27 / 25)"
         fails=$((fails + 1))
     fi
     if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check')" = 2 ] &&
@@ -264,6 +267,12 @@ checks=(
     "tools/ci/hw_gate_ops_row_check.py --check"
     "tools/ci/conflict_marker_check.py --check"
     "tools/ci/submodule_pin_check.py --check"
+    # orchestrator 12-11 (~17:50 AST, owner "agents are waiting"): two PRs merged with an accidental gitlink move inside a
+    # change about something else (pi-npusweep: #4283 and #4285 each carried a `third_party/*` bump the title never
+    # mentioned), and the reviewers read the diff as the change it claimed to be. A gitlink move is legitimate and one
+    # line, so the diff cannot tell intent from accident -- the title can: `pins:`, `deps:` or `Bump`. Answers 2 (cannot
+    # tell) when there is a gitlink move and no title to judge it by, never green.
+    "tools/ci/pr_gitlink_title_check.py --check --base $base"
     # config/lemonade-pin.json (the README's "Lemonade embedded" badge) names the fork commit third_party/lemonade pins;
     # a Lemonade bump that forgets it fails here, before the PR, not after the badge is wrong on main
     "tools/ci/lemonade_pin_check.py --check"

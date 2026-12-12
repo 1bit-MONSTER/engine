@@ -81,6 +81,9 @@ else
 fi
 kill -9 $p2 2>/dev/null; wait $p2 2>/dev/null; p2=
 
+# a flag nobody can find is a flag that does not exist: the help has to name it, next to the default it replaces
+check "--help documents --llama-child" '"$bin" serve --help 2>&1 | grep -q -- "--llama-child"'
+
 # a child-only feature must be named rather than silently served differently
 "$bin" serve -m "$model" --device cpu --parallel 4 --port 0 >"$scratch/childonly.log" 2>&1 &
 p3=$!

@@ -40,7 +40,7 @@ check() { if eval "$2"; then printf 'ok   %s\n' "$1"; else printf 'FAIL %s\n' "$
 
 bogus="origin/this-ref-does-not-exist"
 base_rows="tools/ci/registration_loss_check.py tools/ci/registry_loss_check.py tools/ci/branch_stale_check.py tools/ci/guard_loss_check.py tools/ci/ctest_row_name_check.py tools/ci/pr_gitlink_title_check.py"
-open_rows="tools/ci/duplicate_fixes_check.py tools/ci/pr_branch_stale_check.py"
+open_rows="tools/ci/duplicate_fixes_check.py tools/ci/pr_branch_stale_check.py tools/ci/pr_conflict_check.py"
 
 # A checkout with no history is the case the flag exists for, and a ref that cannot resolve is the same event: neither
 # the tools nor the runner can tell "you mistyped" from "this clone has one ref".
@@ -56,15 +56,15 @@ check "the run completes (rc=0) with no base and --base-optional" '[ $rc -eq 0 ]
 # satisfy it by itself.
 check "the summary counts them as cannot-tell, not as a pass" 'grep -qE "pre-pr-checks: .*, (6|7|8) could not be told" <<<"$out"'
 check "the summary says how many open-PR rows it did not run" \
-      'grep -q "pre-pr-checks: .*2 open-PR row(s) not run (--tree-only)" <<<"$out"'
+      'grep -q "pre-pr-checks: .*3 open-PR row(s) not run (--tree-only)" <<<"$out"'
 # engine#3138 review (cl-1077, whose #3137 the orchestrator closed as this PR's duplicate): the run path is a DIFFERENT
 # branch from the `--list` path the self-test asserts, so pin the announcement itself and, above all, that the number of
 # rows ANNOUNCED is the number the summary counts. A skip that is printed but not counted is the failure this script
 # exists to prevent, and it is invisible to `--list` -- which is why the count below is compared against the lines rather
 # than against a literal.
-announced=$(printf '%s\n' "$out" | grep -cE '^skip +(tools/ci/duplicate_fixes_check|tools/ci/pr_branch_stale_check)\.py +--tree-only: this row reads the open-PR set')
+announced=$(printf '%s\n' "$out" | grep -cE '^skip +(tools/ci/duplicate_fixes_check|tools/ci/pr_branch_stale_check|tools/ci/pr_conflict_check)\.py +--tree-only: this row reads the open-PR set')
 noted=$(printf '%s\n' "$out" | sed -n 's/.*, \([0-9][0-9]*\) open-PR row(s) not run (--tree-only).*/\1/p')
-check "each open-PR row is announced with the tree-only reason" '[ "$announced" -eq 2 ]'
+check "each open-PR row is announced with the tree-only reason" '[ "$announced" -eq 3 ]'
 check "every announced row is counted in the summary (printed == counted)" '[ -n "$noted" ] && [ "$announced" -eq "$noted" ]'
 check "the open-PR rows are not claimed as ordinary skips" \
       '! grep -qE "^skip +(tools/ci/(duplicate_fixes_check|pr_branch_stale_check)\.py) +(nothing compared|SKIPPED)" <<<"$out"'
@@ -79,7 +79,7 @@ check "every row --list --tree-only names actually ran (a swallowed row is not a
 # ...and the set comparison above is SELF-CONSISTENT with the code under test: a `continue` that swallows a row drops it
 # from `--list` too, so `listed` and `seen` shrink together and the two arms stay green. Measured: that mutant (cl-review's,
 # applied verbatim) made this file report `ok` while one check had vanished from the run. So the expected SIZE is a
-# literal, taken from the repository the way the runner's own self-test takes 26/24: a dropped row cannot hide behind a
+# literal, taken from the repository the way the runner's own self-test takes 28/25: a dropped row cannot hide behind a
 # second reading of the same broken function.
 check "--list --tree-only still names 25 rows (a literal, not a second reading of this code)" \
       '[ "$(printf "%s\n" "$listed" | grep -c .)" -eq 25 ]'

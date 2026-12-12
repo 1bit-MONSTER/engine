@@ -67,6 +67,21 @@ glob = [
 require_score_review = false
 require_tests_review = true
 require_security_review = true
+# BACKLOG 12-11 (the bot mis-attributing a PR to an issue it does not touch). On engine#4266 -- a `tests/*.sh`
+# binary-resolution fix that closes a BACKLOG line and no engine issue -- this section said
+# `[4185] - Partially compliant` and listed "does not implement the drift detection mechanism", i.e. the
+# requirements of another lane's hw-gate issue that the PR never mentions. Two facts make it unfixable by
+# instruction: the ticket is any `#N` appearing in the PR BODY
+# (`extract_ticket_links_from_pr_description`), and this repository's bodies cite other issues on purpose (the
+# `duplicate_fixes_check` output they quote names them) -- while the section's own prompt never reads
+# `extra_instructions` (no occurrence in `pr_agent/tools/ticket_pr_compliance_check.py`, 0.50.0), so nothing
+# written here can scope it. Off is the honest control; issue linkage stays where it is checkable -- the merge
+# gate (`tools/ci/pr_verdict.py`) and `duplicate_fixes_check`.
+# Not a host-only key: verified against the pinned version, `is_repo_host_only_key("pr_reviewer",
+# "require_ticket_analysis_review")` is False -- that is the filter which silently drops `config.num_retries`
+# below, and it does not drop this one. PR-Agent reads this file from the default branch only, so the change
+# takes effect once merged, not on the PR that makes it.
+require_ticket_analysis_review = false
 num_max_findings = 6
 persistent_comment = true
 extra_instructions = """

@@ -36,11 +36,36 @@ import tempfile
 import urllib.error
 import urllib.request
 import contextlib
+import socket
+
+# No arm may reach the network (the docstring's promise). report() asks upstream's converter whether it knows an
+# uncovered class (engine#1922), so every rc_of()/text_of() arm used to fetch two raw.githubusercontent.com files:
+# 516 live requests per run, an answer that moved with upstream's master, and ~9 min of retry sleeps on a box with
+# no route. Every lookup is refused and counted here, and the count is a check of its own at the end.
+NETWORK_ATTEMPTS = []
+
+
+def _no_network(host, *a, **k):
+    NETWORK_ATTEMPTS.append(host)
+    raise socket.gaierror(f"census_watch_test: no network in a unit test ({host})")
+
+
+socket.getaddrinfo = _no_network
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import census_watch as cw  # noqa: E402
 import census  # noqa: E402  (coverage(): the committed summary is derived, so it can be re-derived)
+
+
+def _converter_unreachable(url, tries=3):
+    """report()'s upstream question, answered offline: what an unreachable converter answers (verdict 'unknown').
+    No arm depends on what upstream's master says today; the arms that pin a verdict install their own text
+    (section 40) or set res["upstream_verdict"] directly."""
+    raise OSError(f"census_watch_test: the upstream converter is not fetched in a unit test ({url})")
+
+
+cw.get_text = _converter_unreachable
 
 ARCHS = {
     "Qwen3ForCausalLM": {"gguf": "qwen3", "backends": ["hrx"]},
@@ -1506,6 +1531,9 @@ check("…and so does a class upstream does not convert", rc == 1)
 rc, text = text_with_verdict(clef[:1] + [typed("x/odd", "FixtureBumpForConditionalLM", "fixture-bump-v2")], "pin-behind")
 check("…and so does a class whose models disagree on model_type", rc == 1)
 cw.ARCH_DRIFT_ACK_PATH = _real_ack_path
+
+check(f"no arm reached the network ({len(NETWORK_ATTEMPTS)} lookups: {sorted(set(NETWORK_ATTEMPTS))})",
+      not NETWORK_ATTEMPTS)
 
 print("\nall checks passed")
 # engine#2966: the single exit gate used to sit mid-file, so the sections after it could not fail the build.

@@ -328,6 +328,22 @@ if(ONEBIT_LLAMA_INPROC)
     # without which an HRX tree cannot build DL-on at all (its analyze-graph tool and its test block both LINK the
     # backend).
     option(ONEBIT_LLAMA_HRX_DL "Build the in-process fork for dynamic backends, so HRX is loadable at run time" OFF)
+    # P3 of the one-binary direction (~/briefs/ONE-BINARY-WHOLE-BOX.md): route 3 is Vulkan, and the rule there is
+    # "every GPU backend is a run-time-loadable module beside `1bit`" -- so the test is whether ggml-vulkan can be
+    # that module on this pin, before any question of which Vulkan implementation wins.
+    #
+    # Measured on strixhalo (8060S, RADV/Mesa 26.0.8, Vulkan 1.4.335, glslc + glslangValidator present): with
+    # GGML_VULKAN=ON the fork builds `libggml-vulkan.so` as a ggml BACKEND MODULE (`ggml_add_backend_library` +
+    # GGML_BACKEND_DL), and `1bit llama-probe` lists `Vulkan0` without the engine linking anything Vulkan into the
+    # binary -- the module is opened by `ggml_backend_load_all()` from the executable's own directory. It carries the
+    # same two costs as the HRX module: `GGML_BACKEND_DL` makes ggml-cpu a module too, and `GGML_NATIVE` must go off.
+    # OFF by default for those reasons, and because a box without a Vulkan ICD has nothing to load.
+    option(ONEBIT_LLAMA_VULKAN_DL "Build ggml-vulkan as a loadable backend module beside onebit (route 3, Vulkan)" OFF)
+    if(ONEBIT_LLAMA_VULKAN_DL)
+        set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+        set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+        set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    endif()
     if(ONEBIT_LLAMA_HRX_DL)
         set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
         set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
@@ -336,6 +352,22 @@ if(ONEBIT_LLAMA_INPROC)
     target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp)
     target_link_libraries(onebit PRIVATE llama ggml)
     target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)
+    # A backend MODULE is not linked into onebit, so nothing in the target graph would build it before the smoke row
+    # runs. Where it LANDS reuses #4358's script rather than a second mechanism: ggml resolves modules from the
+    # executable's directory (measured: with them in build/bin, `1bit llama-probe` printed `ggml devices (0)`), and
+    # copy_ggml_modules.cmake is the one place that knows the module names.
+    if(ONEBIT_LLAMA_VULKAN_DL)
+        if(TARGET ggml-vulkan)
+            add_dependencies(onebit ggml-vulkan)
+        endif()
+        add_custom_command(TARGET onebit POST_BUILD
+            COMMAND ${CMAKE_COMMAND}
+                    "-DSRC_DIRS=${CMAKE_BINARY_DIR}/bin"
+                    "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
+                    -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
+            COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_VULKAN_DL=ON)"
+            VERBATIM)
+    endif()
     message(STATUS "ONEBIT_LLAMA_INPROC=ON — llama/ggml (CPU) linked into 1bit; HRX is not (engine#3848)")
 endif()
 
@@ -451,6 +483,20 @@ add_test(NAME onebit_bin_resolution COMMAND ${CMAKE_SOURCE_DIR}/tests/onebit_bin
 add_test(NAME ggml_modules_beside_binary
          COMMAND bash ${CMAKE_SOURCE_DIR}/tests/ggml_modules_beside_binary_test.sh
                  ${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake ${CMAKE_COMMAND})
+
+# ~/briefs/ONE-BINARY-WHOLE-BOX.md route 3: ggml-vulkan as a loadable module beside onebit. Registered always, skips
+# (77) when the tree was not configured with ONEBIT_LLAMA_VULKAN_DL or the box has no Vulkan ICD -- so it costs a
+# CPU-only CI image nothing and cannot silently stop existing. It asserts the module is beside the binary, that the
+# binary does not link Vulkan itself, and that `1bit llama-probe` lists the device (P3's "the module builds and loads").
+add_test(NAME vulkan_module_smoke
+         COMMAND bash ${CMAKE_SOURCE_DIR}/tests/vulkan_module_smoke_test.sh $<TARGET_FILE:onebit>)
+set_tests_properties(vulkan_module_smoke PROPERTIES SKIP_RETURN_CODE 77)
+# The portable half of the same question, folded in from the two Vulkan-first PRs that land as #4362: does the module
+# dlopen and does it export the ABI ggml's loader resolves? No device, no shader compile -- so a CPU-only CI image runs
+# this where the smoke row can only skip. Both rows skip (77) in a tree that did not build the option.
+add_test(NAME ggml_vulkan_module
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/ggml_vulkan_module_test.py $<TARGET_FILE_DIR:onebit>/libggml-vulkan.so)
+set_tests_properties(ggml_vulkan_module PROPERTIES SKIP_RETURN_CODE 77)
 # engine#3911: an HRX backend that cannot publish compute code stays ready and answers 500; serve must
 # quarantine the JIT cache's entries and start that backend once more cold (no GPU: fake backend).
 add_test(NAME jit_cache_quarantine COMMAND ${CMAKE_SOURCE_DIR}/tests/jit_cache_quarantine_test.sh $<TARGET_FILE:onebit>)

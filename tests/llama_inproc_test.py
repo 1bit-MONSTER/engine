@@ -353,6 +353,27 @@ def main(argv):
             check(status == 400, "max_tokens 0 is a 400, not an empty completion",
                   f"status {status} body {body!r}")
 
+            # 5a. the PAYLOAD matches what the child path answers (owner 12-13 15:00: one binary must not change what
+            # a client sees). Measured on Qwen3-0.6B the child answers message.content="" with the reasoning in
+            # message.reasoning_content; the in-process server used to return the reasoning inline, so an OpenAI client
+            # reading `content` got an answer from one route and an empty string from the other. The toy model here does
+            # not think, so the arms assert the SHAPE: `reasoning_content` appears only when there is reasoning, and
+            # `usage.prompt_tokens_details.cached_tokens` is present and truthful (0: memory is cleared per request).
+            status, _, raw = small.request("/v1/chat/completions",
+                                           {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 4,
+                                            "temperature": 0})
+            body = json.loads(raw)
+            msg = (body.get("choices") or [{}])[0].get("message") or {}
+            check("content" in msg, "the chat payload always carries content", f"{sorted(msg.keys())}")
+            if "reasoning_content" in msg:
+                check(msg["reasoning_content"] != "" and "<think>" not in msg["content"],
+                      "when reasoning is split out it is not left inline in content", f"{msg!r}")
+            usage = body.get("usage") or {}
+            details = usage.get("prompt_tokens_details") or {}
+            check(details.get("cached_tokens") == 0,
+                  "usage reports cached_tokens truthfully instead of omitting the field",
+                  f"usage {usage!r}")
+
             # 5. max_tokens: -1 means "no limit": it must decode, not return finish_reason length with 0
             status, _, body = chat(small, max_tokens=-1)
             usage = body.get("usage") or {}

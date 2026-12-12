@@ -1445,7 +1445,9 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     # the lock is taken on the OUTPUT, which is the thing that must not have two owners.
     lock_path = out_path + ".lock"
     try:
-        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        # 0o600, not 0o644: the file is a lock handle, nothing else reads it, and a world-readable file beside a model
+        # output is a standing alert (CodeQL py/overly-permissive-file on the first version of this line).
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     except OSError as e:
         # A neighbouring failure deserves the same sentence as the busy one: a read-only directory, a missing parent or
         # ENOSPC must not arrive as a traceback beside a polite refusal.
@@ -2091,10 +2093,17 @@ def self_test():
         finally:
             os.close(fd)
         assert not os.path.exists(out) or os.path.getsize(out) == 0, "a refused writer must not have touched the output"
-        convert(path, out)                                      # released: it converts
-        assert os.path.getsize(out) > 0, "the output must be written once the lock is free"
+        # phase 2 on a path the tool has not locked before, so the lock file is the TOOL's creation and its mode is
+        # the tool's choice -- asserting it on a file the arm pre-created would test the arm, not the tool.
+        out2 = out.replace(".out.gguf", ".fresh.gguf")
+        convert(path, out2)
+        assert os.path.getsize(out2) > 0, "the output must be written once the lock is free"
+        assert (os.stat(out2 + ".lock").st_mode & 0o777) == 0o600, \
+            f"the lock must be created 0o600, got {oct(os.stat(out2 + '.lock').st_mode)[-3:]}"
+        convert(path, out)                                      # and the earlier path still converts
         # The file outlives the run on purpose (an flock lives in the open file description): deleting it is the racy
         # version, so its continued existence is asserted, and the thing the next run needs is that the lock is FREE.
+        # It is created 0o600 for the same reason it is not world-readable: it is a handle, not a model artifact.
         assert os.path.exists(lock), "the lock file must outlive the run -- deleting it is the racy version"
         fd2 = os.open(lock, os.O_CREAT | os.O_RDWR)
         try:

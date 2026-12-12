@@ -135,8 +135,11 @@ LICENCES = {
                            "marks": ("qwen community license",)},
     "qwen-research": {"family": "qwen-research", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
                       "marks": ("qwen research",)},
+    # The marks are a PHRASE of the text, not the company name: `("deepseek", "license")` matched DeepSeek-R1's own
+    # MIT LICENSE (1064 B, "MIT License / Copyright (c) 2023 DeepSeek / Permission is hereby granted ...") and failed a
+    # repo that correctly declares `mit` (review 2026-12-12). `DEEPSEEK LICENSE AGREEMENT` is the text's own heading.
     "deepseek": {"family": "deepseek", "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
-                 "marks": ("deepseek", "license")},
+                 "marks": ("deepseek license agreement",)},
     # -- registered custom families: a card declaring `license: other` + `license_name: <key>` lands on one of
     # -- these, and passes box 1 only when its licence file is present AND its text is that licence. Until a
     # -- family is registered here it stays red, so a new one is a one-line registration, not a special case.
@@ -1621,6 +1624,19 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     base["1bit-MONSTER/TOP1NONE"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
                                           readme=nosrc)
     hi = check(hf, "1bit-MONSTER/TOP1HIGH", "1bit-MONSTER")["boxes"]["gguf"]
+    # -- marks must be a phrase of the TEXT, not a company name (review 2026-12-12: DeepSeek-R1's MIT was a false fail) --
+    r1_mit = ("MIT License\n\nCopyright (c) 2023 DeepSeek\n\nPermission is hereby granted, free of charge, to any person\n"
+              "obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the\n"
+              "Software without restriction, including without limitation the rights to use, copy, modify, merge,\n"
+              "publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the\n"
+              "Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and\n"
+              "this permission notice shall be included in all copies or substantial portions of the Software.\n")
+    ok(fingerprint(r1_mit) == "mit", "an MIT text with a DeepSeek copyright line is MIT, not the DeepSeek licence: %r"
+                                    % fingerprint(r1_mit))
+    ds_model = ("DEEPSEEK LICENSE AGREEMENT\n\nVersion 1.0, 23 October 2023\n\nCopyright (c) 2023 DeepSeek\n\n" +
+                "Section I: PREAMBLE\nLarge generative AI models permit the generation of text. " * 6)
+    ok(fingerprint(ds_model) == "deepseek", "the DeepSeek model licence still fingerprints as deepseek: %r"
+                                            % fingerprint(ds_model))
     ok(hi["verdict"] == "pass" and hi.get("behaviour_evidence") is True,
        "a recipe with no source sha256 passes on a same-top-1 at the bar: %s" % hi)
     ok("behaviour evidence" in hi["why"] and "97.99" in hi["why"],

@@ -43,6 +43,16 @@ ROOT = os.path.abspath(os.path.join(HERE, os.pardir))
 FAIL = []
 
 
+def read_bytes(path):
+    """A file's bytes, with the handle closed deterministically (the code-quality threads on this PR).
+
+    `open(path, "rb").read()` does close under CPython's refcounting, but "does today" is not "is closed": the explicit
+    form is the one that stays true on another implementation, and a test that runs under a debug build or on a
+    non-refcounting runtime should not leak every fixture it compares."""
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def check(ok, what, why=""):
     if ok:
         print("ok  ", what)
@@ -165,8 +175,8 @@ def main(argv):
         check(run_b8.returncode == 0, "the C++ pipeline packs with --weight-layout b8",
               (run_b8.stderr or run_b8.stdout)[-200:])
         if conv_b8.returncode == 0 and run_b8.returncode == 0:
-            a = open(os.path.join(b8_ref, "config.json"), "rb").read()
-            b = open(os.path.join(b8_mine, "config.json"), "rb").read()
+            a = read_bytes(os.path.join(b8_ref, "config.json"))
+            b = read_bytes(os.path.join(b8_mine, "config.json"))
             check(a == b, "the b8 config.json is byte-identical to the converter's")
             check(b'"q4nx_weight_layout": "b8"' in b, "the layer-out flag is recorded, not silently defaulted")
 
@@ -185,8 +195,8 @@ def main(argv):
         check(run_d8.returncode == 0, "the C++ pipeline packs with --dtype8",
               (run_d8.stderr or run_d8.stdout)[-200:])
         if conv_d8.returncode == 0 and run_d8.returncode == 0:
-            a = open(os.path.join(d8_ref, "model.q4nx"), "rb").read()
-            b = open(os.path.join(d8_mine, "model.q4nx"), "rb").read()
+            a = read_bytes(os.path.join(d8_ref, "model.q4nx"))
+            b = read_bytes(os.path.join(d8_mine, "model.q4nx"))
             check(a == b, "the --dtype8 container is byte-identical to the converter's",
                   f"{len(b)} vs {len(a)} bytes")
             check("Q8" in run_d8.stdout and ", 0 Q8" not in run_d8.stdout,
@@ -205,8 +215,8 @@ def main(argv):
         check(conv_bf.returncode == 0 and run_bf.returncode == 0,
               "both pack the bf16-only pattern", (run_bf.stderr or "")[-160:])
         if conv_bf.returncode == 0 and run_bf.returncode == 0:
-            a = open(os.path.join(bf16_ref, "model.q4nx"), "rb").read()
-            b = open(os.path.join(bf16_mine, "model.q4nx"), "rb").read()
+            a = read_bytes(os.path.join(bf16_ref, "model.q4nx"))
+            b = read_bytes(os.path.join(bf16_mine, "model.q4nx"))
             check(a == b, "the bf16-only pattern's container is byte-identical to the converter's")
             check(", 0 Q8" in run_bf.stdout, "the summary says 0 Q8 when the pattern named only bf16 tensors",
                   run_bf.stdout.strip()[-100:])
@@ -236,8 +246,8 @@ def main(argv):
             if not os.path.exists(b):
                 check(False, f"{name} exists in both")
                 continue
-            da = open(a, "rb").read()
-            db = open(b, "rb").read()
+            da = read_bytes(a)
+            db = read_bytes(b)
             where = ""
             if da != db:
                 if len(da) != len(db):

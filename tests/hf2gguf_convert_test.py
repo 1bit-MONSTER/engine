@@ -1303,9 +1303,9 @@ Q5KHEADS, Q5VHEADS, Q5KDIM, Q5VDIM = 2, 4, 4, 4
 Q5KS = 4                               # the depthwise conv's kernel width (HF nn.Conv1d [conv_dim, 1, k])
 
 
-def qwen35moe_checkpoint(dirpath, equal_heads=False, wrapper=False, tower=0):
+def qwen35moe_checkpoint(dirpath, equal_heads=False, wrapper=False, tower=0, vheads_override=None):
     tensors = []
-    vheads = Q5KHEADS if equal_heads else Q5VHEADS
+    vheads = Q5KHEADS if equal_heads else (Q5VHEADS if vheads_override is None else vheads_override)
 
     def add(name, shape):
         n = 1
@@ -3509,6 +3509,28 @@ def main():
         check("linear_attn" in err5p and ("packed" in err5p.lower() or "V head" in err5p),
               "the packed refusal names the linear_attn V-head reorder",
               err5p.strip()[:200])
+
+        # The grid has to exist: the permutation is "every K head owns a whole number of V heads", so a checkpoint
+        # whose value heads do not divide by its key heads has no tiling to convert to. Until this gate the converter
+        # truncated the quotient (`vperk = n_v / n_k`), so `order(count/hd/n_k, hd)` came back shorter than `count`
+        # and `perm[r]` was indexed for `r` up to `n_v`: a read past the end of the vector, whose value is then used
+        # as an element offset. Measured on the base commit, this exact fixture **SIGSEGVs** -- rc -11, gdb frame
+        # `#1 permute_rows' memcpy` under `#2 onebit::hf2gguf::convert` -- so the failure a user sees today is a
+        # crash in the middle of a conversion, not a diagnostic and not a good GGUF. 5 over 2 is the smallest shape
+        # that hits it (2:4 and 2:2 both have a grid), and the head widths here are >= 2, so the crash is not a
+        # narrow-vector special case.
+        q5ndir = os.path.join(tmp, "qwen35moe-nondivisible")
+        os.makedirs(q5ndir)
+        qwen35moe_checkpoint(q5ndir, vheads_override=5)
+        q5nout = os.path.join(tmp, "qwen35moe-nondivisible.gguf")
+        q5nr = run(binary, [q5ndir, "--out", q5nout, "--dtype", "f32"])
+        check(q5nr.returncode != 0,
+              "a linear_attn whose value heads do not divide by its key heads is refused, not converted blind",
+              f"rc {q5nr.returncode}: it converted, so the V permutation was built for a grid that does not exist")
+        err5n = (q5nr.stderr or "") + (q5nr.stdout or "")
+        check("5 value heads" in err5n and "2 key heads" in err5n,
+              "the refusal names both head counts (so the reader knows which two numbers disagree)",
+              err5n.strip()[-220:])
 
         # the guard: equal head counts mean NO reorder at all -- the arm that proves the condition, not the
         # happy path. Same bytes in, same bytes out.

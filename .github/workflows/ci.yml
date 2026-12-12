@@ -136,18 +136,21 @@ jobs:
       - name: The pinned lemonade compiles (only when the pin moved)
         if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          # Same defect as the pins step, and it decides a SKIP: against a frozen base a PR that reverts a lemonade
+          # bump looks unchanged and skips the build -- the "cannot tell read as a pass" shape this step exists to
+          # remove. The branch tip is what the merge will actually be applied to.
+          BASE_REF: ${{ github.base_ref }}
           # the image installs versioned compilers only (no gcc/cc on PATH), and build-lemonade.sh lets CMake pick;
           # without these the first pin move since the image switched failed at project(): "No CMAKE_C_COMPILER"
           CC: gcc-16
           CXX: g++-16
         run: |
-          git fetch -q --depth=1 origin "$BASE"
+          git fetch -q --depth=1 origin "$BASE_REF"
           # An unreadable base must BUILD, not skip: a skip on a base we could not read is exactly the
-          # "cannot tell read as a pass" failure this job exists to remove. (An empty $BASE makes `git diff`
-          # fail, which falls through to the build below -- that is the intended direction.)
-          if [ -n "$BASE" ] && git diff --quiet "$BASE" -- third_party/lemonade; then
-            echo "third_party/lemonade unchanged against ${BASE}: skipping the lemonade build"
+          # "cannot tell read as a pass" failure this job exists to remove. (A failed fetch leaves no
+          # `origin/$BASE_REF`, so `git diff` fails and we fall through to the build -- the intended direction.)
+          if git diff --quiet "origin/$BASE_REF" -- third_party/lemonade 2> /dev/null; then
+            echo "third_party/lemonade unchanged against origin/${BASE_REF}: skipping the lemonade build"
             exit 0
           fi
           git submodule update --init --depth 1 third_party/lemonade

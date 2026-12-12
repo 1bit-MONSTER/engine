@@ -27,6 +27,7 @@ read (private ones) are reported and skipped.
 """
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -221,8 +222,9 @@ def main():
             continue
         try:
             status = compare(m.group(1), old, new)["status"]
-        except urllib.error.HTTPError as e:
-            print(f"skip {path}: cannot compare in {m.group(1)} (HTTP {e.code})")
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+            print(f"cannot tell {path}: cannot compare in {m.group(1)} ({getattr(e, 'code', type(e).__name__)})")
+            cannot += 1
             continue
         ok = status in ("ahead", "identical")
         print(f"{'ok  ' if ok else 'FAIL'} {path}: {old[:9]} -> {new[:9]} is {status}")
@@ -238,8 +240,10 @@ def main():
             continue
         try:
             behind = compare(m.group(1), new, branch)["behind_by"]
-        except urllib.error.HTTPError as e:
-            print(f"skip {path}: cannot compare {new[:9]} against `{branch}` (HTTP {e.code})")
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+            print(f"cannot tell {path}: cannot compare {new[:9]} against `{branch}` "
+                  f"({getattr(e, 'code', type(e).__name__)})")
+            cannot += 1
             continue
         branch_error = on_branch_error(path, branch, new, behind)
         if branch_error:
@@ -260,8 +264,9 @@ def main():
             continue
         try:
             kind, sentence = file_pin_outcome(path, old, new, repo, status=compare(repo, old, new)["status"])
-        except urllib.error.HTTPError as e:
-            kind, sentence = file_pin_outcome(path, old, new, repo, http=e.code)
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+            kind, sentence = file_pin_outcome(path, old, new, repo,
+                                              http=getattr(e, "code", type(e).__name__))
         print(f"{'FAIL' if kind == 'fail' else 'cannot tell' if kind == 'cannot-tell' else 'ok  '} {sentence}")
         bad += kind == "fail"
         cannot += kind == "cannot-tell"
@@ -271,9 +276,10 @@ def main():
     if bad:
         return 1
     if cannot:
-        # The runner prints rc 2 as "could not be told" and apart from a pass: a moved pin this tool could not
-        # compare is a question it did not answer, not a pin it approved.
-        print("a pin moved and could not be compared: that is cannot-tell, not a pass (rc 2)")
+        # `scripts/pre-pr-checks.sh` prints rc 2 as "could not be told" and apart from a pass; the CI step runs
+        # this tool directly, so there rc 2 is a red step like rc 1 -- failing closed either way, and the step
+        # annotates the distinct state itself (see the `::warning::` in .github/workflows/ci.yml).
+        print("a pin moved and could not be compared: cannot-tell, not a pass (rc 2)")
         return 2
     return 0
 
@@ -294,12 +300,21 @@ def self_test():
             print(f"  FAIL  {what}: got {got!r}, want {want!r}")
             fails += 1
 
-    kernels = open("config/gpu-kernels.config", encoding="utf-8").read() if os.path.exists("config/gpu-kernels.config") else ""
-    lemonade = open("config/lemonade-pin.json", encoding="utf-8").read() if os.path.exists("config/lemonade-pin.json") else ""
+    # Fixture strings, not the repository's own files: an arm over current content fails on a tree where the pin is
+    # legitimately lifted, and at that point it tests the file rather than `file_pin` (review on #4348; the same
+    # shape took a required build down this morning when a live ledger entry was used as an example).
     kpat = next(p for f, _, _, p in FILE_PINS if f == "config/gpu-kernels.config")
     lpat = next(p for f, _, _, p in FILE_PINS if f == "config/lemonade-pin.json")
-    chk("the kernels pin is read out of its config", bool(file_pin(kernels, kpat)), True)
-    chk("the lemonade fork pin is read out of its json", bool(file_pin(lemonade, lpat)), True)
+    kernels = "repo=1bit-MONSTER/gpu-kernels\nsha=" + "a" * 40 + "\n"
+    lemonade = '{\n "fork": "' + "b" * 40 + '"\n}\n'
+    chk("the kernels pin is read out of its config", file_pin(kernels, kpat), "a" * 40)
+    chk("the lemonade fork pin is read out of its json", file_pin(lemonade, lpat), "b" * 40)
+    # ... and the live files are covered by a question that cannot go stale: whatever they hold is either no pin or
+    # a 40-hex one, which is the shape the readers need.
+    for path, _, _, pat in FILE_PINS:
+        live = pathlib.Path(path).read_text(encoding="utf-8") if pathlib.Path(path).is_file() else ""
+        pin = file_pin(live, pat)
+        chk(f"{path} is a pin or a lifted pin, never a malformed one", pin is None or len(pin) == 40, True)
     chk("a file that names no pin reads as none", file_pin("# only comments\n", kpat), None)
     chk("a short sha is not read as a pin", file_pin("sha=abc1234\n", kpat), None)
     # A pin's repository is part of the pin: the kernels config has named two different repos, and resolving it from

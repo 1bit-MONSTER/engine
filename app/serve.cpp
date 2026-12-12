@@ -2239,6 +2239,12 @@ std::optional<Launch> loom_launch_from_route(const Options& o, int child_port, c
                              "llama.cpp route (docs/loom-route.md)\n", r.id.c_str(), o.model.c_str(), b.c_str());
         return std::nullopt;
     }
+    const std::string loom_serve = default_loom_serve(o);
+    if (std::string why; !loom::loom_serve_runnable(loom_serve, std::getenv("PATH"), why)) {
+        std::fprintf(stderr, "1bit serve: loom route %s matches %s, but %s: serving on the llama.cpp route "
+                             "(docs/loom-route.md)\n", r.id.c_str(), o.model.c_str(), why.c_str());
+        return std::nullopt;
+    }
     const std::string card = loom::loom_card_path(r, loom_cards_dir(o));
     std::string why = "card path " + r.card + " is not a model.json inside the cards directory";
     const std::string loom_model = card.empty() ? std::string() : loom::loom_card_model_id(card, why);
@@ -2273,7 +2279,7 @@ std::optional<Launch> loom_launch_from_route(const Options& o, int child_port, c
     }
     l.ready_path = "/v1/status";
     l.loom_label = label;
-    l.argv = {default_loom_serve(o), "--model=" + card, "--device=" + loom::loom_device_uri(r.device, read_cwsr_enable()),
+    l.argv = {loom_serve, "--model=" + card, "--device=" + loom::loom_device_uri(r.device, read_cwsr_enable()),
               loom_listen_arg(child_port), "--heartbeat_ms=0"};
     l.argv.push_back("--preset=" + r.preset);  // required by the table: a card with several presets refuses to start without one
     for (const auto& a : r.args) l.argv.push_back(a);

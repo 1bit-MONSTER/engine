@@ -385,6 +385,33 @@ int main() {
               loom::default_loom_serve_path("/f", "/e", "/b") == "/f" && loom::default_loom_serve_path("", "/e", "/b") == "/e" &&
               loom::default_loom_serve_path("", nullptr, "/opt/1bit-package/loom/loom-serve") == "/opt/1bit-package/loom/loom-serve" &&
               loom::default_loom_serve_path("", "", "") == "loom-serve");
+        {
+            // BACKLOG (pi-glmacc 12-13, `--device hrx` + a Loom card): the bare default was launched with no loom-serve
+            // installed, the child exited 127 and serve never came up. Serve asks this first and keeps the llama.cpp route.
+            const fs::path bin = dir / "lsbin";
+            fs::create_directories(bin);
+            std::ofstream(bin / "loom-serve") << "#!/bin/sh\n";
+            fs::permissions(bin / "loom-serve", fs::perms::owner_all);
+            std::ofstream(bin / "noexec") << "x";
+            const std::string path_env = "/nonexistent-dir::" + bin.string();
+            std::string lwhy;
+            check("loom-serve: the bare name is found on PATH", loom::loom_serve_runnable("loom-serve", path_env.c_str(), lwhy));
+            lwhy.clear();
+            check("loom-serve: the bare name with no PATH entry holding it is not runnable, and says where it looked",
+                  !loom::loom_serve_runnable("loom-serve", "/nonexistent-dir", lwhy) && lwhy.find("PATH") != std::string::npos);
+            lwhy.clear();
+            check("loom-serve: an unset PATH finds nothing", !loom::loom_serve_runnable("loom-serve", nullptr, lwhy));
+            lwhy.clear();
+            check("loom-serve: a path is used as given", loom::loom_serve_runnable((bin / "loom-serve").string(), "", lwhy));
+            lwhy.clear();
+            check("loom-serve: a missing path is named",
+                  !loom::loom_serve_runnable((bin / "absent").string(), "", lwhy) && lwhy.find("absent") != std::string::npos);
+            lwhy.clear();
+            check("loom-serve: a file without execute permission is not runnable",
+                  !loom::loom_serve_runnable((bin / "noexec").string(), "", lwhy));
+            lwhy.clear();
+            check("loom-serve: a directory is not runnable", !loom::loom_serve_runnable(bin.string(), "", lwhy));
+        }
         // the card's lock names a size per weight file: a sibling of another size (the repo replaced the file under the
         // card's name, as unsloth/Inkling-2-Mini-GGUF is about to do with its DSpark drafter) is refused, not linked
         fs::remove(dir / "lc" / "parameter" / "d.gguf");

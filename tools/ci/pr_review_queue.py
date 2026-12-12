@@ -65,7 +65,8 @@ def gh_graphql(query, variables):
 
 
 THREADS_QUERY = ('query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){'
-                 'pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}}}}}')
+                 'pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage}'
+                 'nodes{isResolved}}}}}')
 
 
 def parse_unresolved(payload):
@@ -75,12 +76,19 @@ def parse_unresolved(payload):
     because that is exactly the silent state this reports.
     """
     try:
-        nodes = payload['data']['repository']['pullRequest']['reviewThreads']['nodes']
+        threads = payload['data']['repository']['pullRequest']['reviewThreads']
+        nodes = threads['nodes']
+        more = (threads.get('pageInfo') or {}).get('hasNextPage')
     except (KeyError, TypeError):
         return None
     if not isinstance(nodes, list):
         return None
-    return sum(1 for n in nodes if isinstance(n, dict) and n.get('isResolved') is False)
+    count = sum(1 for n in nodes if isinstance(n, dict) and n.get('isResolved') is False)
+    # `first:100` under-counts a PR with more threads than that. A count is only usable if it is the whole count, so a
+    # truncated answer is CANNOT TELL -- the same rule as an unreadable one, in the same direction.
+    if more is True:
+        return None
+    return count
 
 
 def unresolved_review_threads(repo, number):
@@ -93,15 +101,26 @@ def unresolved_review_threads(repo, number):
         return None
 
 
-def thread_marker(kind, unresolved):
-    """The flag a lane needs: a verdict at the head plus an unresolved thread is a BLOCKED merge, not a ready one."""
+def thread_marker(kind, unresolved, mergeable_state=None):
+    """The flag a lane needs: an approved PR whose merge will not happen because a review thread is still open.
+
+    The mechanism is a RULESET rule (`pull_request.parameters.required_review_thread_resolution`), not legacy branch
+    protection: `branches/main/protection` answers 404 here, which is why a reader can check the first API and conclude
+    threads block nothing. So the marker names the thread and the state GitHub reports, and claims no mechanism of its own.
+    """
     if kind is None:
         return ''
     if unresolved is None:
-        return ' (unresolved review threads: CANNOT TELL)'
+        return ' (open review threads: CANNOT TELL)'
     if unresolved == 0:
         return ''
-    return f' (merge blocked by {unresolved} unresolved review thread{"s" if unresolved != 1 else ""})'
+    state = f', mergeable_state={mergeable_state}' if mergeable_state else ''
+    return f' ({unresolved} open review thread{"s" if unresolved != 1 else ""}{state} -- resolve it before asking for a merge)'
+
+
+def blocks_merge(row):
+    """True when a verdict exists at the head and a review thread is still open. One source of truth, not a string sniff."""
+    return bool(row.get('kind')) and bool(row.get('unresolved'))
 
 
 def slug(repo):
@@ -395,12 +414,25 @@ def self_test():
         'no threads is zero, not unknown')
     chk(None, parse_unresolved({}), 'an unreadable answer is None, never 0: cannot-tell is not "no unresolved threads"')
     chk(None, parse_unresolved({'data': {'repository': None}}), 'a null repository is None too')
-    chk(' (merge blocked by 1 unresolved review thread)',
-        thread_marker('READY', 1), 'a verdict plus one unresolved thread is named as a blocked merge')
-    chk('', thread_marker('READY', 0), 'a verdict with no unresolved thread says nothing')
+    chk(' (1 open review thread -- resolve it before asking for a merge)',
+        thread_marker('READY', 1),
+        'a verdict plus one open thread is named, without claiming a mechanism the tool did not check')
+    chk(' (2 open review threads, mergeable_state=blocked -- resolve it before asking for a merge)',
+        thread_marker('READY', 2, 'blocked'), '... and the GitHub state rides beside it, free from the same list call')
+    chk('', thread_marker('READY', 0), 'a verdict with no open thread says nothing')
     chk('', thread_marker(None, 3), 'no verdict means the queue row already carries the PR: no duplicate marker')
-    chk(' (unresolved review threads: CANNOT TELL)', thread_marker('READY', None),
+    chk(' (open review threads: CANNOT TELL)', thread_marker('READY', None),
         'an unread count is declared as cannot-tell beside a verdict')
+    # `first:100` under-counts; a truncated page is CANNOT TELL, not a number that looks safe.
+    truncated = {'data': {'repository': {'pullRequest': {'reviewThreads': {
+        'pageInfo': {'hasNextPage': True}, 'nodes': [{'isResolved': False}]}}}}}
+    chk(None, parse_unresolved(truncated), 'a page with hasNextPage is None: a partial count is not a count')
+    complete = {'data': {'repository': {'pullRequest': {'reviewThreads': {
+        'pageInfo': {'hasNextPage': False}, 'nodes': [{'isResolved': False}, {'isResolved': True}]}}}}}
+    chk(1, parse_unresolved(complete), 'a complete page counts the open ones')
+    chk(True, blocks_merge({'kind': 'READY', 'unresolved': 1}), 'the predicate decides from the count, not from a string')
+    chk(False, blocks_merge({'kind': 'READY', 'unresolved': 0}), '... and an open count of zero is not a block')
+    chk(False, blocks_merge({'kind': None, 'unresolved': 2}), '... nor is a PR with no verdict')
     print(f"pr_review_queue --self-test: {'ok' if rc == 0 else 'FAIL'} ({arms[0]} arms)")
     return rc
 
@@ -429,6 +461,10 @@ def state(repos):
                          'kind': newest[0] if newest else None,
                          'at': newest[1] if newest else None,
                          'unresolved': unresolved,
+                         # free: it rides the same list call. Printed beside the count so a reader can see whether a
+                         # thread is what holds the merge or GitHub is blocked on something else entirely.
+                         'mergeable': pr.get('mergeable'),
+                         'mergeable_state': pr.get('mergeable_state'),
                          'title': (pr.get('title') or '')[:60]})
     return rows
 
@@ -616,8 +652,8 @@ def main(argv):
         blocked = []
         for row in rows:
             kind = row['kind'] or 'none'
-            marker = thread_marker(row['kind'], row.get('unresolved'))
-            if 'merge blocked by' in marker:
+            marker = thread_marker(row['kind'], row.get('unresolved'), row.get('mergeable_state'))
+            if blocks_merge(row):
                 blocked.append(row)
             print(f"  {row['repo']:12} #{row['number']:<5} head={row['head']}  newest={kind:8} "
                   f"{row['at'] or '-':20}  {row['title']}{marker}")
@@ -626,8 +662,8 @@ def main(argv):
         if blocked:
             # The whole point of this row: an unresolved review thread blocks a merge silently, so say which ones.
             named = ', '.join(f"#{r['number']}" for r in blocked)
-            print(f"pr_review_queue --state: {len(blocked)} verdicted PR(s) whose MERGE IS BLOCKED by an unresolved "
-                  f"review thread: {named} (resolve the thread with resolveReviewThread, or the PR cannot go CLEAN)")
+            print(f"pr_review_queue --state: {len(blocked)} verdicted PR(s) with an OPEN review thread: {named} "
+                  f"(a ruleset rule requires review-thread resolution, so the merge waits on resolveReviewThread)")
         return 0
     try:
         q = queue(a.repos, a.min_age_hours)

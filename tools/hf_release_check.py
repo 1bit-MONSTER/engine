@@ -1091,6 +1091,11 @@ def check(hf, repo, org, card_dir=None):
             r["notes"].append("model.json.lock present but unreadable")
     recipe = bool(re.search(r"llama-quantize|quantize(?:_gguf)?\.py|convert_hf_to_gguf|tensor-type", readme, re.I))
     source_sha = bool(re.search(r"source sha256|sha256[^\n]{0,40}source", readme, re.I))
+
+    def behaviour_evidence():
+        """Tier 2 provenance (owner decision 2026-12-11): a same-top-1 at or above the bar witnesses the bytes."""
+        top1 = same_top1_pct(readme)
+        return top1 is not None and top1 >= TOPP1_BAR
     box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "recipe": recipe, "source_sha256": source_sha}
     mirror = r.get("mirror") or {}
     if ggufs and mirror.get("ok"):
@@ -1123,9 +1128,20 @@ def check(hf, repo, org, card_dir=None):
                                            (len(rows), mirror["upstream"], mirror["revision"][:10]))
     elif ggufs and recipe and source_sha:
         box.update(verdict="pass", why="GGUF bytes + quantizer command + source sha256")
+    elif ggufs and behaviour_evidence():
+        # Owner decision 2026-12-11, tier 2: where the provenance cannot name the bytes, behaviour evidence carries
+        # it -- a measured same-top-1 at or above the bar against a full-precision reference on the card. Under the
+        # bar (or no number at all) it stays held back, because nothing else witnesses the bytes.
+        box.update(verdict="pass", behaviour_evidence=True,
+                   why="%s; behaviour evidence: same-top-1 %.2f %% against the card's full-precision reference" %
+                       ("the recipe does not name the bytes it quantised" if recipe
+                        else "no recipe is recorded for these bytes", same_top1_pct(readme)))
     elif ggufs and recipe:
+        top1 = same_top1_pct(readme)
         box.update(verdict="fail", why="GGUF bytes + quantizer command, but no source sha256: the recipe does not say "
-                                       "which bytes it quantised")
+                                       "which bytes it quantised" + (" and the card's same-top-1 is %.2f %%, under the "
+                                       "%.0f %% behaviour bar" % (top1, TOPP1_BAR) if top1 is not None else
+                                       ", and the card states no same-top-1 to witness the bytes"))
     elif pinned:
         # A Loom package does not quantise; it must name the exact bytes it reads. model.json.lock records
         # repo + revision + sha256, which is the same chain a recipe gives, one hop out.
@@ -1134,7 +1150,9 @@ def check(hf, repo, org, card_dir=None):
         else:
             box.update(verdict="fail", why="model.json.lock pins a GGUF without repo + revision + sha256")
     elif ggufs:
-        box.update(verdict="fail", why="GGUF bytes but no recorded recipe (no quantizer command, no source sha256)")
+        box.update(verdict="fail", why="GGUF bytes but no recorded recipe (no quantizer command, no source sha256) "
+                                       "and no behaviour evidence: the card states no same-top-1 at or above the "
+                                       "%.0f %% bar" % TOPP1_BAR)
     elif q4nx:
         # A release that ships no GGUF is not a failed GGUF release (owner decision 2026-12-11): the gguf box does
         # not apply, and the format box is what checks the bytes it does ship.
@@ -1589,6 +1607,37 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
 
     noc = check(hf, "1bit-MONSTER/Qwen3.8-27B-NORECIPE", "1bit-MONSTER")
     ok(noc["boxes"]["gguf"]["verdict"] == "fail", "bytes with no recipe fail gguf")
+
+    # -- box 3 tier 2: behaviour evidence where the recipe cannot name its bytes (owner decision 2026-12-11) -------
+    nosrc = "\n".join(l for l in GGUF_README.replace("source sha256 abc", "an imatrix and a 1024-token "
+                                                                    "calibration set").splitlines()
+                      if "same top-1" not in l.lower())
+    ok("source sha256" not in nosrc.lower(), "the fixture recipe really drops the source sha256")
+    tier = "\n\n| metric | value |\n|---|---|\n| same top-1 | %s |\n"
+    base["1bit-MONSTER/TOP1HIGH"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                          readme=nosrc + tier % "97.99 %")
+    base["1bit-MONSTER/TOP1LOW"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                         readme=nosrc + tier % "90.50 %")
+    base["1bit-MONSTER/TOP1NONE"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                          readme=nosrc)
+    hi = check(hf, "1bit-MONSTER/TOP1HIGH", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(hi["verdict"] == "pass" and hi.get("behaviour_evidence") is True,
+       "a recipe with no source sha256 passes on a same-top-1 at the bar: %s" % hi)
+    ok("behaviour evidence" in hi["why"] and "97.99" in hi["why"],
+       "...and the pass says which number witnessed it: %s" % hi["why"])
+    lo = check(hf, "1bit-MONSTER/TOP1LOW", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(lo["verdict"] == "fail", "...a number under the bar does not: %s" % lo)
+    ok("90.50" in lo["why"] and "95 %" in lo["why"], "...and the fail names the number and the bar: %s" % lo["why"])
+    none = check(hf, "1bit-MONSTER/TOP1NONE", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(none["verdict"] == "fail" and "states no same-top-1" in none["why"],
+       "a card that states no number is held back, and says so: %s" % none["why"])
+    # the tier must not rescue a repo whose bytes are unexplained without a recipe either
+    base["1bit-MONSTER/NORECIPE-TOP1"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                               readme="# M\nA model, no recipe.\n" + tier % "97.99 %")
+    nrt = check(hf, "1bit-MONSTER/NORECIPE-TOP1", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(nrt["verdict"] == "pass", "tier 2 also witnesses bytes that carry no recipe at all: %s" % nrt)
+    ok("no recipe is recorded" in nrt["why"],
+       "...and the pass says the recipe is what is missing, not a source sha256 alone: %s" % nrt["why"])
 
     # -- the `no-loom-yet` hatch: documented since the gate landed, implemented 2026-12-01 (engine#3724) --------
     nolo = GGUF_README + ("\ngate:\n  loom: no-loom-yet: qwen4exp (the checkpoint registers a block type the Loom\n"

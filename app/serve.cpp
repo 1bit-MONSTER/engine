@@ -1795,6 +1795,14 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
     if (o.parallel > 1) { why_not = "--parallel > 1 is the child's"; return false; }
     if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's"; return false; }
+    // The four below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg
+    // (app/llama_inproc.h: model, alias, ngl, n_ctx) -- so the in-process route must hand them to the child instead of
+    // accepting the request and ignoring the flag. `--lora` is the one that matters most: serving unadapted weights
+    // silently is a wrong answer a user cannot see (review, 12-13).
+    if (!o.loras.empty()) { why_not = "LoRA adapters are the child's (in-process would serve the unadapted weights)"; return false; }
+    if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (inproc_cfg carries no projector)"; return false; }
+    if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (same tokens without it, but the operator asked for drafting)"; return false; }
+    if (!o.role.empty()) { why_not = "a RAG role (--role " + o.role + ") is the child's"; return false; }
     return true;
 #endif
 }
@@ -4451,9 +4459,12 @@ int serve_child(const Options& given) {
             // P2 default (owner 12-13 16:00): the same handlers `1bit llama-serve` registers, so the two entry points
             // cannot answer differently -- one implementation, two callers.
             const auto t_in = std::chrono::steady_clock::now();
+            // Only three paths can reach `post` (it is registered for exactly these three), so the last arm is
+            // /completion and not "everything else" -- a future route added to this handler must get its own arm rather
+            // than inheriting llama.cpp's completion shape (review, 12-13).
             if (q.path == "/v1/chat/completions") onebit_llama_inproc_chat(q, r);
             else if (q.path == "/v1/completions") onebit_llama_inproc_completion(q, r, /*openai=*/true);
-            else onebit_llama_inproc_completion(q, r, /*openai=*/false);
+            else /* /completion, the third registration */ onebit_llama_inproc_completion(q, r, /*openai=*/false);
             log_request_line(q.path, backends[pick], r, t_in, "in-process", request_is_stream(q.body));
             return;
         }

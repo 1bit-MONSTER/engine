@@ -88,5 +88,16 @@ sleep 3
 check "a child-only feature (--parallel 4) names why the child is used" 'grep -q "on the llama-server child: --parallel" "$scratch/childonly.log"'
 kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
 
+# ... and the ones that change WHAT IS ANSWERED rather than how fast: --lora is the worst, because serving unadapted
+# weights is a wrong answer nobody can see. Each names itself; none of them may be accepted and ignored.
+for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf"; do
+    "$bin" serve -m "$model" --device cpu $flag --port 0 >"$scratch/answer.log" 2>&1 &
+    pk=$!
+    sleep 3
+    check "an answer-changing feature ($(echo "$flag" | cut -d' ' -f1)) is the child's, named" \
+        'grep -q "on the llama-server child" "$scratch/answer.log"'
+    kill -9 $pk 2>/dev/null; wait $pk 2>/dev/null
+done
+
 if [ "$fail" -ne 0 ]; then echo "1 or more checks failed"; exit 1; fi
 echo "all checks passed"

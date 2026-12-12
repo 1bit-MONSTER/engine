@@ -112,7 +112,10 @@ jobs:
           git -c protocol.version=2 submodule update --init --depth 1 third_party/llama.cpp third_party/hrx-system
           git submodule status -- third_party/llama.cpp third_party/hrx-system
           # outside the checkout, which actions/checkout cleans: the tree persists across runs
-          echo "HRX_BUILD=$HOME/.cache/hrx-build/bench" >> "$GITHUB_ENV"
+          # A tree per runner. The bench tree was configured from the OLD runner's checkout
+          # ($HOME/actions-runner/_work/...), and CMake refuses a build dir whose source path differs, so the
+          # bench-build runner gets its own tree instead of sharing (or rewriting) the other runner's.
+          echo "HRX_BUILD=$HOME/.cache/hrx-build/bench-build" >> "$GITHUB_ENV"
 
       - name: Install the python the fork's -py test rows import
         run: |

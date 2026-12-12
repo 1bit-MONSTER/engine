@@ -1548,7 +1548,9 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "the docstring does not promise a verdict the code has no branch for")
     # ...but the held-back RULE is now a branch (owner ruling 2026-12-11: under the 95 % bar is not published), so
     # the prose and the branch are asserted against each other the same way
-    ok("held back" in header and "held=True" in open(__file__, encoding="utf-8").read(),
+    with open(__file__, encoding="utf-8") as fh:
+        source = fh.read()
+    ok("held back" in header and "held=True" in source,
        "the docstring's held-back rule has a branch in box 5 that sets held")
     ok(set(last["boxes"]) == set(BOX_NAMES), "an unreachable row carries exactly BOX_NAMES: %s" % sorted(set(last["boxes"]) ^ set(BOX_NAMES)))
     ok(exit_code(sweep[:1]) == 0, "and a sweep of readable repos alone still exits 0")

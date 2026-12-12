@@ -1057,6 +1057,12 @@ def _retire_reference_blocks(key, value, blocks, ref_blocks):
     """
     if blocks is None or ref_blocks is None or blocks == ref_blocks:
         return value
+    # A GGUF array reaches this as `(element_type, values)` -- the shape `_gguf_typed` writes back -- so the length to
+    # test is the inner list's, not the tuple's. (My first cut tested `isinstance(value, list)` and never fired: the
+    # re-conversion produced a byte-identical file and llama.cpp refused it again with "expected 40, got 41".)
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], list):
+        elem, values = value
+        return (elem, values[:blocks]) if len(values) == ref_blocks else value
     if isinstance(value, list) and len(value) == ref_blocks:
         return value[:blocks]
     return value
@@ -2239,12 +2245,14 @@ def self_test():
         ("expected 40, got 41").  A list that is not exactly ref_blocks long is left alone -- a per-head array of the
         same length must not be truncated by a rule about layers.
         """
-        value = [0, 0, 0, 4] * 10 + [4]                # 41 entries, the reference's shape
-        assert len(value) == 41
-        cut = _retire_reference_blocks("qwen4exp.attention.compress_ratios", value, 40, 41)
-        assert len(cut) == 40 and cut == value[:40], f"expected the last entry dropped, got {len(cut)}"
-        assert _retire_reference_blocks("k", value, 41, 41) is value, "same block count: untouched"
+        values = [0, 0, 0, 4] * 10 + [4]                # 41 entries, the reference's shape
+        assert len(values) == 41
+        # the shape a GGUF array actually has: (element_type, values) -- see _gguf_typed
+        cut = _retire_reference_blocks("qwen4exp.attention.compress_ratios", (5, values), 40, 41)
+        assert cut[0] == 5 and cut[1] == values[:40], f"expected the last entry dropped, got {len(cut[1])}"
+        assert len(_retire_reference_blocks("k", (5, values), 41, 41)[1]) == 41, "same block count: untouched"
         assert _retire_reference_blocks("k", [1, 2, 3], 40, 41) == [1, 2, 3], "a different length is not cut"
+        assert _retire_reference_blocks("k", (5, values), 40, 41) == (5, values[:40])
         assert _retire_reference_blocks("k", 7, 40, 41) == 7, "a scalar is not a per-layer array"
 
     def ht_golden_vector():

@@ -17,6 +17,8 @@
 // rest is the pieces item 3 built.
 #include "q4nx_pack.h"
 
+#include "forward/include/file_create.h"  // 0600, O_NOFOLLOW (file_create_check)
+
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -71,16 +73,30 @@ std::string dirname_of(const std::string & path) {
 }
 
 bool copy_file(const std::string & from, const std::string & to) {
-    std::ifstream in(from, std::ios::binary);
-    if (!in) {
+    std::FILE * in = std::fopen(from.c_str(), "rb");   // reading: no creation, so the checker has nothing to say
+    if (in == nullptr) {
         return false;
     }
-    std::ofstream out(to, std::ios::binary | std::ios::trunc);
-    if (!out) {
+    // NOT std::ofstream for the write side: 0666 & ~umask and a followed symlink is what
+    // tools/ci/file_create_check.py refuses; this header's opener is 0600 with O_NOFOLLOW.
+    std::FILE * out = onebit_fopen_private_wb(to.c_str());
+    if (out == nullptr) {
+        std::fclose(in);
         return false;
     }
-    out << in.rdbuf();
-    return static_cast<bool>(out);
+    char   buf[1 << 16];
+    size_t n   = 0;
+    bool   ok  = true;
+    while ((n = std::fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (std::fwrite(buf, 1, n, out) != n) {
+            ok = false;
+            break;
+        }
+    }
+    ok = ok && std::ferror(in) == 0;
+    ok = (std::fclose(out) == 0) && ok;
+    std::fclose(in);
+    return ok;
 }
 
 }  // namespace
@@ -241,12 +257,16 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
         return false;
     }
     {
-        std::ofstream c(opt.out_dir + "/config.json", std::ios::binary | std::ios::trunc);
-        if (!c) {
+        // 0600 with O_NOFOLLOW rather than std::ofstream: same reason as the container, one directory over
+        std::FILE * c = onebit_fopen_private_wb((opt.out_dir + "/config.json").c_str());
+        if (c == nullptr) {
             err = "cannot write " + opt.out_dir + "/config.json";
             return false;
         }
-        c << cfg.json;
+        if (std::fwrite(cfg.json.data(), 1, cfg.json.size(), c) != cfg.json.size() || std::fclose(c) != 0) {
+            err = "short write at " + opt.out_dir + "/config.json";
+            return false;
+        }
     }
 
     // the tokenizer: the converter copies it when the source directory has one and warns when it does

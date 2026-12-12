@@ -16,6 +16,8 @@
 // engine#3848 item 3, step 3d: the container writer, twin of the `model.q4nx` half of pack().
 #include "q4nx_container.h"
 
+#include "forward/include/file_create.h"  // 0600, O_NOFOLLOW: a container holds weights (file_create_check)
+
 #include <sys/stat.h>
 
 #include <cstdio>
@@ -112,8 +114,11 @@ bool write_container(const std::string & out_dir, const std::vector<Q4nxBlob> & 
         }
     }
     const std::string path = out_dir + "/model.q4nx";
-    std::ofstream     f(path, std::ios::binary | std::ios::trunc);
-    if (!f) {
+    // NOT std::ofstream: it creates 0666 & ~umask and follows a symlink planted at the name, which is what
+    // tools/ci/file_create_check.py refuses (and this file holds weights). The header's private opener is 0600
+    // with O_NOFOLLOW, and it truncates like the ofstream it replaces.
+    std::FILE * f = onebit_fopen_private_wb(path.c_str());
+    if (f == nullptr) {
         err = "write_container: cannot write " + path;
         return false;
     }
@@ -122,24 +127,30 @@ bool write_container(const std::string & out_dir, const std::vector<Q4nxBlob> & 
     for (int i = 0; i < 8; ++i) {
         le[i] = static_cast<unsigned char>((len >> (8 * i)) & 0xff);
     }
-    f.write(reinterpret_cast<const char *>(le), 8);
-    f.write(header.data(), static_cast<std::streamsize>(header.size()));
+    bool ok = std::fwrite(le, 1, 8, f) == 8;
+    ok = ok && std::fwrite(header.data(), 1, header.size(), f) == header.size();
 
     // 3. the payload, at the offsets the table just published; the file is extended once so the pads
     // between blobs are zeros on disk without being written
     const uint64_t body = 8 + header.size();
-    f.seekp(static_cast<std::streamoff>(body + off - 1));
-    f.put('\0');
-    for (size_t i = 0; i < blobs.size(); ++i) {
-        f.seekp(static_cast<std::streamoff>(body + lo[i]));
-        f.write(reinterpret_cast<const char *>(blobs[i].bytes.data()),
-                static_cast<std::streamsize>(blobs[i].bytes.size()));
-        if (!f) {
+    if (ok && std::fseek(f, static_cast<long>(body + off - 1), SEEK_SET) == 0) {
+        ok = std::fputc('\0', f) != EOF;   // extend once, so the pads between blobs are zeros on disk
+    } else {
+        ok = false;
+    }
+    for (size_t i = 0; i < blobs.size() && ok; ++i) {
+        if (std::fseek(f, static_cast<long>(body + lo[i]), SEEK_SET) != 0 ||
+            std::fwrite(blobs[i].bytes.data(), 1, blobs[i].bytes.size(), f) != blobs[i].bytes.size()) {
             err = "write_container: short write at " + blobs[i].name;
+            std::fclose(f);
             return false;
         }
     }
-    f.close();
+    // fclose flushes; its status is the only place a late write error can surface
+    if (std::fclose(f) != 0 || !ok) {
+        err = "write_container: the file did not flush cleanly";
+        return false;
+    }
     result.header_bytes = header.size();
     result.file_bytes   = body + off;
     result.tensors      = blobs.size();

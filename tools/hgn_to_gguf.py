@@ -2016,6 +2016,18 @@ def self_test():
         assert "not this container" in said, f"the message must say why, got {said!r}"
         assert "512, 2048" in said, f"the message must name the shape it saw, got {said!r}"
 
+    def ht_golden_names_a_missing_side_plane():
+        """The tensor can be there without its .suh/.svh siblings; that used to be a KeyError from the table lookup."""
+        import contextlib
+        import io
+        path = synth([(GOLD_HT_NAME, 16, GOLD_HT_DIMS, payload_bytes(16, GOLD_HT_DIMS), 0, GOLD_HT_QP)])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = ht_golden(path, use_range=False)
+        said = buf.getvalue()
+        assert rc == 1, f"a container with no side planes must return 1, got {rc}"
+        assert "no layers.3.self_attn.k_proj.suh" in said, f"the message must name the plane, got {said!r}"
+
     def ht_golden_vector():
         np = _numpy()
         want = np.array([bits for _, bits in GOLD_HT_STATES], np.uint16)
@@ -2896,6 +2908,7 @@ def self_test():
              ("the ht G5 vector only judges the container it came from", golden_applies_only_to_the_reference_container, False),
              ("--ht-golden on a foreign container says so instead of crashing",
               ht_golden_says_wrong_container_instead_of_crashing, False),
+             ("--ht-golden names a missing side plane instead of raising", ht_golden_names_a_missing_side_plane, False),
              ("the two ht codebooks are pinned on all 65536 states",
               the_two_ht_codebooks_are_pinned_on_all_65536_states, False),
              ("the ht codec_param is a tuple, not a tag", the_ht_qparam_is_a_tuple_not_a_tag, False),
@@ -3343,6 +3356,12 @@ def ht_golden(source, use_range=True):
     raw = _region(source, row["offset"], row["bytes"], use_range=use_range)
     got = {"payload": hashlib.sha256(raw).hexdigest()}
     su_name, sv_name = ht_plane_names(GOLD_HT_NAME)
+    missing = [n for n in (su_name, sv_name) if n not in by_name]
+    if missing:
+        # A container can carry the tensor without its scale planes. Indexing the table here raised KeyError -- the same
+        # traceback-instead-of-a-fact the geometry guard above removes, one line later.
+        print(f"ht G5: this container has no {', '.join(missing)}, so the vector's side planes cannot be checked")
+        return 1
     for key, want in (("suh", GOLD_HT_SUH), ("svh", GOLD_HT_SVH)):
         side = by_name[su_name if key == "suh" else sv_name]
         got[key] = hashlib.sha256(_region(source, side["offset"], side["bytes"], use_range=use_range)).hexdigest()

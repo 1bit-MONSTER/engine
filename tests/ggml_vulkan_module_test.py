@@ -2,6 +2,17 @@
 # Copyright 2026 bong-water-water-bong
 # SPDX-License-Identifier: Apache-2.0
 #
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 # ggml_vulkan_module_test.py -- the Vulkan backend is a MODULE the one binary can load (engine#3847, ONE-BINARY P3).
 #
 # The route's first step is "a DL module that builds and loads, with a smoke row": this is the row. It does not

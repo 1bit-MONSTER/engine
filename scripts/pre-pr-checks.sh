@@ -496,6 +496,14 @@ for c in "${checks[@]}"; do
 done
 
 echo
+# BACKLOG 12-12 (pi-npupacks): a lane that ran `git fetch --depth=1` in a WORKING tree lost the rows that ask about distance to the base --
+# `branch_stale_check` and `pr_branch_stale_check` said `cannot tell` in the middle of the list, and the summary said `N could not be told`
+# without saying why or what to do, so the flag that exists for it (`--fetch-base`) went unused: measured 22 -> 26 green after a manual
+# `git fetch --unshallow`. The tools already refuse to call that a pass (#3076, #3106); what was missing is the summary naming the cause.
+# One line, only when it is true and only when it cost something -- a full clone prints nothing, so this cannot become noise.
+if [ "$untold" -gt 0 ] && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    printf 'pre-pr-checks: this clone is SHALLOW, so %d row(s) could not be told (distance to the base is not knowable here): `--fetch-base` fetches the history and turns them into measurements\n' "$untold"
+fi
 if [ $failed -gt 0 ]; then
     echo "pre-pr-checks: $failed failed, $ok ok, $skipped skipped, $untold could not be told${tree_note}"
     printf '%s' "$detail"

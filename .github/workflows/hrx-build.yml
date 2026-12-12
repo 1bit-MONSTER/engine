@@ -152,8 +152,14 @@ jobs:
           ONEBIT_BUILD_ENGINE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          # Python3_EXECUTABLE is pinned: the install step above provisions the SYSTEM python3
+          # (/usr/bin/python3, python3-jinja2 + python3-numpy), while a fresh tree on the bench-build
+          # runner made find_package(Python3) pick ~/.local/bin/python3.13 (first on the runner PATH)
+          # and the gguf-py import died on `import numpy`. The first runner only escaped it because its
+          # long-lived tree's cache already had /usr/bin/python3 from an earlier configure.
           scripts/thermal-run.sh cmake -S . -B "$HRX_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DPython3_EXECUTABLE=/usr/bin/python3 \
             -DONEBIT_HRX=ON -DONEBIT_HRX_BUILD_TESTS=ON
 
       - name: Configure only (test registration, no compile)

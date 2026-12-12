@@ -59,10 +59,12 @@ inproc g;
 
 std::string detok(const llama_vocab * vocab, llama_token tok) {
     char buf[256];
-    int n = llama_token_to_piece(vocab, tok, buf, sizeof(buf), 0, /*special*/ true);
+    // `special=false`, matching llama-server's text surface: a control token that is not the model's EOG
+    // would otherwise put `<|…|>` bytes into `content` (review note, 12-12).
+    int n = llama_token_to_piece(vocab, tok, buf, sizeof(buf), 0, /*special*/ false);
     if (n < 0) {  // buffer too small: llama.cpp returns the needed size negated
         std::string big(static_cast<size_t>(-n) + 1, '\0');
-        if (llama_token_to_piece(vocab, tok, big.data(), static_cast<int>(big.size()), 0, true) > 0) {
+        if (llama_token_to_piece(vocab, tok, big.data(), static_cast<int>(big.size()), 0, false) > 0) {
             return big;
         }
         return {};
@@ -72,8 +74,20 @@ std::string detok(const llama_vocab * vocab, llama_token tok) {
 
 // A generation in progress. Split out from the request handler so the same steps drive a one-shot
 // response and an SSE stream instead of two copies of the decode loop.
+// `gen` OWNS its sampler chain: the SSE abort path (client disconnects) never runs the completion
+// path's free, only the releaser, so a raw pointer leaked one chain per abandoned stream (review,
+// 12-12). A unique_ptr with llama_sampler_free as the deleter frees it wherever `gen` is destroyed --
+// completion, error, or the stream state's destructor when httplib stops calling the provider.
+struct sampler_deleter {
+    void operator()(llama_sampler * p) const {
+        if (p != nullptr) {
+            llama_sampler_free(p);
+        }
+    }
+};
+
 struct gen {
-    llama_sampler * smpl              = nullptr;
+    std::unique_ptr<llama_sampler, sampler_deleter> smpl;
     bool            finished          = false;   // EOG seen, or n_predict reached
     bool            hit_eog           = false;   // 'stop' vs 'length' in finish_reason
     int             n_predict         = 0;       // resolved against the prompt; -1 becomes "as many as fit"
@@ -81,12 +95,7 @@ struct gen {
     int             completion_tokens = 0;
 };
 
-void gen_free(gen & s) {
-    if (s.smpl != nullptr) {
-        llama_sampler_free(s.smpl);
-        s.smpl = nullptr;
-    }
-}
+void gen_free(gen & s) { s.smpl.reset(); }
 
 bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temperature, int top_k,
                float top_p, gen & st, std::string & err) {
@@ -133,14 +142,14 @@ bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temp
     st.prompt_tokens = static_cast<int>(tokens.size());
 
     llama_sampler_chain_params sp = llama_sampler_chain_default_params();
-    st.smpl = llama_sampler_chain_init(sp);
+    st.smpl.reset(llama_sampler_chain_init(sp));
     if (temperature <= 0.0f) {
-        llama_sampler_chain_add(st.smpl, llama_sampler_init_greedy());
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_greedy());
     } else {
-        llama_sampler_chain_add(st.smpl, llama_sampler_init_top_k(top_k));
-        llama_sampler_chain_add(st.smpl, llama_sampler_init_top_p(top_p, 1));
-        llama_sampler_chain_add(st.smpl, llama_sampler_init_temp(temperature));
-        llama_sampler_chain_add(st.smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_top_k(top_k));
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_top_p(top_p, 1));
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_temp(temperature));
+        llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     }
 
     llama_batch batch = llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size()));
@@ -163,13 +172,13 @@ bool gen_step(inproc & s, gen & st, std::string & piece, std::string & err) {
         return false;
     }
 
-    llama_token tok = llama_sampler_sample(st.smpl, s.ctx, -1);
+    llama_token tok = llama_sampler_sample(st.smpl.get(), s.ctx, -1);
     if (llama_vocab_is_eog(s.vocab, tok)) {
         st.finished = true;
         st.hit_eog  = true;
         return false;
     }
-    llama_sampler_accept(st.smpl, tok);
+    llama_sampler_accept(st.smpl.get(), tok);
     piece = detok(s.vocab, tok);
     ++st.completion_tokens;
 
@@ -325,36 +334,57 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         return fail(503, "no model is loaded in this process");
     }
 
+    // Parsing AND extraction are inside the try: nlohmann's `value()`/`get<T>()` THROW `type_error` when a
+    // field has another type, and nothing here installs an httplib exception handler, so a single
+    // `{"max_tokens": "8"}` used to reach std::terminate from a worker thread and take the server down
+    // (review, 12-12). A wrong type is a request error, the same 400 as every other guard below.
     json body;
+    int  n_predict   = 256;
+    float temperature = 0.0f;
+    int   top_k       = 40;
+    float top_p       = 0.95f;
+    bool  stream      = false;
     try {
         body = json::parse(req.body);
+        if (!body.contains("messages") || !body["messages"].is_array()) {
+            return fail(400, "messages[] is required");
+        }
+        if (body.contains("max_tokens")) {
+            n_predict = body["max_tokens"].get<int>();
+        }
+        if (body.contains("temperature")) {
+            temperature = body["temperature"].get<float>();
+        }
+        if (body.contains("top_k")) {
+            top_k = body["top_k"].get<int>();
+        }
+        if (body.contains("top_p")) {
+            top_p = body["top_p"].get<float>();
+        }
+        if (body.contains("stream")) {
+            stream = body["stream"].get<bool>();
+        }
     } catch (const std::exception & e) {
         return fail(400, e.what());
     }
-    if (!body.contains("messages") || !body["messages"].is_array()) {
-        return fail(400, "messages[] is required");
-    }
 
-    const json & msgs        = body["messages"];
-    const int    n_predict   = body.value("max_tokens", 256);
-    const float  temperature = body.contains("temperature") ? body["temperature"].get<float>() : 0.0f;
-    const int    top_k       = body.value("top_k", 40);
-    const float  top_p       = body.contains("top_p") ? body["top_p"].get<float>() : 0.95f;
-    const bool   stream      = body.value("stream", false);
+    const json & msgs = body["messages"];
     const long long created  = static_cast<long long>(std::time(nullptr));  // OpenAI sends a unix time, not 0
     // -1 is the OpenAI spelling of "no limit" and is resolved against the prompt in gen_start; 0 asks for
     // no tokens at all, which is a request error rather than an empty completion (review, 12-10).
     if (n_predict == 0) {
         return fail(400, "max_tokens must be positive, or -1 for no limit");
     }
-    const std::string prompt = make_prompt(msgs);
-    const std::string id     = entry_id("chatcmpl-inproc-");
+    const std::string id = entry_id("chatcmpl-inproc-");
 
     if (!stream) {
         std::string text, piece, err;
         gen st;
         {
             std::lock_guard<std::mutex> lk(g.mu);
+            // the prompt is built HERE, under the lock: `make_prompt` reads `g.model` through
+            // `llama_model_chat_template`, and open()/close() free it under this mutex (review, 12-12).
+            const std::string prompt = make_prompt(msgs);
             if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, st, err)) {
                 return fail(400, err);
             }
@@ -398,6 +428,9 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
 
     auto        state = std::make_shared<sse_state>(std::unique_lock<std::mutex>(g.mu));
     std::string err;
+    // same rule as the one-shot branch: `make_prompt` touches g.model, and the lock is already held by
+    // the stream state here, so the prompt is built inside it rather than before it
+    const std::string prompt = make_prompt(msgs);
     if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, state->st, err)) {
         state->lock.unlock();
         return fail(400, err);

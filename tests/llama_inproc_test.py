@@ -325,6 +325,23 @@ def main(argv):
             check(any("content" in d for d in deltas), "SSE carries at least one content delta",
                   f"{len(deltas)} deltas")
 
+            # 3b. WRONG TYPES are requests errors, not crashes (review, 12-12): nlohmann's value()/get<T>()
+            # throw type_error, and nothing installs an httplib exception handler, so one POST used to reach
+            # std::terminate from a worker thread.
+            for bad_body, label in (
+                ({"max_tokens": "8"}, "max_tokens as a string"),
+                ({"stream": 1}, "stream as a number"),
+                ({"temperature": None}, "temperature as null"),
+                ({"top_p": "high"}, "top_p as a string"),
+            ):
+                body = {"messages": [{"role": "user", "content": "hi"}]}
+                body.update(bad_body)
+                status, _, got = small.request("/v1/chat/completions", body) and (None, None, None)
+                status, _, raw = small.request("/v1/chat/completions", body)
+                check(status == 400, f"a wrong type is a 400: {label}",
+                      f"status {status} body {raw[:120]!r}")
+            check(small.alive(), "the server survives a wrong-typed body", f"exit code {small.proc.returncode}")
+
             # 4. the request errors
             status, _, body = chat(small, max_tokens=100000)
             msg = (body.get("error") or {}).get("message", "")

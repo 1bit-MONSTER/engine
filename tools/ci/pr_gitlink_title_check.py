@@ -39,16 +39,26 @@ EXIT_CLEAN, EXIT_FINDING, EXIT_CANNOT_TELL = 0, 1, 2
 
 GITLINK_MODE = "160000"
 
-# A title declares a gitlink move by starting with one of these. Case-insensitive, because `Bump`/`BUMP`/`bump` are all
+# A title declares a gitlink move by opening with one of these. Case-insensitive, because `Bump`/`BUMP`/`bump` are all
 # in the fleet's history and the point is what the author meant, not how they capitalised it. `pins:` and `deps:` keep
 # their colon: a title beginning "pins and needles" is not a pin bump, and the colon is what makes the rule a prefix
 # rather than a word.
-ALLOWED_PREFIXES = ("pins:", "deps:", "bump")
+ALLOWED_PREFIXES = ("pins:", "deps:")
+
+# `bump` is a WORD, not a prefix, and it has to END at a space, a colon or the title's end. `startswith("bump")` also
+# accepted `bump-hrx: ...` and `bumping ...`; engine#4434 declared a `third_party/llama.cpp` move under the title
+# "bump-hrx: a behaviour arm proves the mirror bootstrap pushes", where `bump-hrx` names the scheduled script being
+# tested and the body named no gitlink, so the check passed a move nobody had declared. A regex `\b` is not the fix:
+# the hyphen in `bump-hrx` IS a word boundary, which is why this is an explicit end-of-word test and not a pattern.
+BUMP_STARTS = ("bump:", "bump ")
 
 
 def title_allows(title):
     """Does TITLE declare a submodule move?"""
-    return title.lstrip().lower().startswith(ALLOWED_PREFIXES)
+    t = title.lstrip().lower()
+    if t.startswith(ALLOWED_PREFIXES):
+        return True
+    return t == "bump" or t.startswith(BUMP_STARTS)
 
 
 def gitlink_changes(diff_text):
@@ -219,9 +229,32 @@ def mode_arms():
     return arms
 
 
+def title_arms():
+    """The title rule's own boundary cases, no git needed (engine#4434 review).
+
+    `bump` is a WORD and `pins:`/`deps:` are prefixes. The difference is the hyphen: `bump-hrx: ...` names the scheduled
+    script, not the move, so it must NOT declare one; `Bump HRX: llama.cpp <sha> + hrx-system <sha>` is the workflow's
+    own PR title and must.
+    """
+    arms = []
+    arms.append(("a `bump-hrx:` title does not declare a move (a script, not a bump)",
+                 not title_allows("bump-hrx: a behaviour arm proves the mirror bootstrap pushes")))
+    arms.append(("`bumping ...` does not declare one (a different word)",
+                 not title_allows("bumping llama.cpp to 1c2629f")))
+    arms.append(("`bump:` declares one", title_allows("bump: llama.cpp 1c2629f")))
+    arms.append(("`Bump HRX: ...` declares one (the scheduled workflow's own PR title)",
+                 title_allows("Bump HRX: llama.cpp 1c2629f23 + hrx-system aa5d8466")))
+    arms.append(("a bare `bump` (the title's end) declares one", title_allows("bump")))
+    arms.append(("`bump ` (a space) declares one", title_allows("bump third_party/llama.cpp to 1c2629f")))
+    arms.append(("`pins:` declares one", title_allows("pins: llama.cpp 1c2629f")))
+    arms.append(("`pins and needles` does not (a word, not a declaration)",
+                 not title_allows("pins and needles in the diff")))
+    return arms
+
+
 def self_test():
     failures = 0
-    for what, ok in mode_arms():
+    for what, ok in list(mode_arms()) + title_arms():
         print(("ok   " if ok else "FAIL ") + what)
         failures += 0 if ok else 1
     # The real tree, read-only: whatever this tree currently carries, the two halves must agree with the function.
@@ -233,7 +266,7 @@ def self_test():
         code, msg = check(base, "pins: self-test", text)
         print(("ok   " if code in (EXIT_CLEAN,) else "FAIL ") + "the real tree judged with a declaring title: " + msg)
         failures += 0 if code == EXIT_CLEAN else 1
-    print("pr_gitlink_title_check self-test: %d checks, %d failed" % (len(mode_arms()) + 1, failures))
+    print("pr_gitlink_title_check self-test: %d checks, %d failed" % (len(mode_arms()) + len(title_arms()) + 1, failures))
     return 1 if failures else 0
 
 

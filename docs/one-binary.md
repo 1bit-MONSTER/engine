@@ -33,7 +33,7 @@ HRX runtime in [hrx.md](hrx.md).
 | 1 | **Loom** | `loom-serve` behind `1bit serve`; a model is routed only when `config/loom-routes.json` has an entry matching that file's `gguf_sha256` and size (`app/loom_route.h`) | **ON for 21 model files** — Qwen2.5-Coder 1.5B/7B, Qwen2.5-0.5B, Qwen3 0.6B/1.7B/4B/4B-2507/8B, Qwen3.5 0.8B/4B/9B, Qwen3.8-27B, Qwen3-VL 4B/8B, Qwen4-35B-A3B, Inkling-2-Mini, Mellum2.1-12B, Spark-X2.5-4B, Granite-3.1-1B, SmolLM3-3B, Phi-3.5-mini. Every entry carries its gate link in the `gate` field; **any other file does not take this route** |
 | 2 | **HIP / HRX** | the fork's ggml, with `libggml-hrx.so` as a ggml **backend module** loaded at run time (`ggml_backend_load_all()`) | **ON** (`ONEBIT_LLAMA_HRX_DL`), so the engine builds for dynamic backends; the HRX module itself needs the HRX tree (`ONEBIT_HRX`, **OFF**), otherwise the build has its CPU modules only |
 | 3 | **Vulkan** | `libggml-vulkan.so` as the same kind of module, nothing Vulkan linked into `1bit` | **explicit-only** (`ONEBIT_LLAMA_VULKAN_DL`, **OFF**) — `GET /v1/route` reports `vulkan: true, vulkan_earned: false` until an operator names it in `--route-order` |
-| 4 | **CPU** | the fork's CPU ggml, compiled into `1bit` and used in-process by `1bit llama-serve` (`ONEBIT_LLAMA_INPROC`, **ON**) | **ON**, and the always-present floor — with the DL build it picks from per-microarchitecture CPU modules at run time (`GGML_CPU_ALL_VARIANTS`) instead of `-march=native`. Note what `1bit serve` *chooses* today: for a GGUF it still starts the fork's `llama-server` as a child; serving in this process by default is [#4392](https://github.com/1bit-MONSTER/engine/pull/4392), open |
+| 4 | **CPU** | the fork's CPU ggml, compiled into `1bit` and used in-process by `1bit llama-serve` (`ONEBIT_LLAMA_INPROC`, **ON**) | **ON**, and the always-present floor — with the DL build it picks from per-microarchitecture CPU modules at run time (`GGML_CPU_ALL_VARIANTS`) instead of `-march=native`. Since [#4392](https://github.com/1bit-MONSTER/engine/pull/4392) (merged 12-13) `1bit serve` handles a GGUF **in this process**: the route logs which path it took, and `--llama-child` restores the fork's `llama-server` child for one release |
 | 5 | **CUDA** | the fork's CUDA backend | **not in any shipped build**; a compile-only CI job proves the fork builds with it ([#4328](https://github.com/1bit-MONSTER/engine/pull/4328)). Roadmap P4 in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883) |
 | 6 | **Metal** | a macOS build of the same tree | **not built here** (Linux); roadmap P5 in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883) |
 
@@ -54,8 +54,8 @@ Other backend options, all **OFF** and all for a reason:
 
 `ONEBIT_HRX_BUILD_TESTS` is **ON** ([#4355](https://github.com/1bit-MONSTER/engine/pull/4355)), but the suites it
 configures exist only in the **linked** configuration: the fork puts its whole HRX test block behind
-`if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (`third_party/llama.cpp/tests/CMakeLists.txt:649` at the pin this
-page was written against, `1b456fd8c4`), because with DL on `ggml-hrx` is a module and CMake will not link a module
+`if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (`third_party/llama.cpp/tests/CMakeLists.txt:650` at the pin this
+page is written against, `1c2629f23`), because with DL on `ggml-hrx` is a module and CMake will not link a module
 into a test executable: at that pin **22** `target_link_libraries(... ggml-hrx)` lines sit inside the guarded block,
 and the count moves whenever the submodule moves. So the default build does not
 produce those rows. [#4399](https://github.com/1bit-MONSTER/engine/pull/4399) is merged and says so at configure
@@ -106,8 +106,8 @@ yet — undecided, not refused. The free-running 82.81 % (73.26 %) that this row
 **compounding divergence** (one flipped token changes every token after it), not per-token fidelity, which is what
 KLD is for; the same instrument reported a floor of 85.6 % and moved a point when conditioned on confidence. CUDA and Metal are build-only or absent. A model that is not in
 the Loom table gets the same binary and the same routes, minus Loom — it goes to the fork's `llama-server`
-route, which is what `1bit serve` starts for a GGUF today ([#4392](https://github.com/1bit-MONSTER/engine/pull/4392)
-makes the in-process route the default, and the child the fallback behind `--llama-child`).
+route in-process ([#4392](https://github.com/1bit-MONSTER/engine/pull/4392), merged 12-13; `--llama-child` is the
+one-release fallback).
 
 ## What this page does not cover
 

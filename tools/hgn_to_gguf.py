@@ -1813,8 +1813,14 @@ def plan(source, use_range=False, arch=None, ref=None, ple=None, drafter=None, d
         group = [r for r in refused if r["dtype"] == code]
         print(f"  code {code}: {len(group)} tensors, {sum(r['bytes'] for r in group)} bytes -- "
               f"{_refusal(group[0])}")
+    no_planes = missing_planes(rows)          # what --convert refuses before writing
+    if no_planes:
+        print(f"refused for a missing rotation plane: {len(no_planes)} tensors -- --convert stops on these before it "
+              f"writes anything")
+        for row, what in no_planes[:5]:
+            print(f"  {row['name']}: {what}")
     print(f"total: {len(written)} tensors, {total_in} in, {total_out} out")
-    return 0 if not refused else 3
+    return 0 if not (refused or no_planes) else 3
 
 
 def verify(source, use_range=False):
@@ -1866,6 +1872,26 @@ def verify(source, use_range=False):
     return 1 if bad else 0
 
 
+def missing_planes(rows):
+    """[(row, what)] for ht tensors whose rotation planes are not in the container.
+
+    `--convert` refuses these before it writes anything, but `--plan` and `--audit` computed their "refused" tallies
+    from dtype geometry alone -- so they gave a clean bill to a container `--convert` stops on in its first layer
+    (measured: the first qwen4 conversion stopped at `gate_up_proj` while `--plan` said `refused: 0 tensors`).
+    """
+    by_name = {r["name"]: r for r in rows}
+    out = []
+    for row in rows:
+        if row["dtype"] != 16:
+            continue
+        orig = row.get("orig", row["name"])
+        for key in ("suh", "svh"):
+            if resolve_plane(orig, by_name, key) is None:
+                out.append((row, f"its {key} plane is not in the container (tried "
+                                 f"{', '.join(plane_candidates(orig, key))})"))
+    return out
+
+
 def audit(source):
     """Every payload against its dtype geometry: what is bit-exact, what needs a decode, and what fits neither.
 
@@ -1910,6 +1936,13 @@ def audit(source):
     bad = sum(len(c["bad"]) for c in per.values())
     if bad:
         print(f"{bad} payloads disagree with the geometry", file=sys.stderr)
+    no_planes = missing_planes(rows)
+    if no_planes:
+        # not a geometry defect, so not in `bad`: it is a refusal --convert would make, and saying nothing here was the
+        # "cannot tell read as a pass" shape this tool keeps finding in other people's checks
+        print(f"would refuse to convert: {len(no_planes)} tensor(s) whose rotation planes are missing", file=sys.stderr)
+        for row, what in no_planes[:5]:
+            print(f"     {row['name']}: {what}", file=sys.stderr)
     return 1 if bad else 0
 
 
@@ -2533,6 +2566,24 @@ def self_test():
         assert [p["name"] for p in ba] == ["blk.0.ssm_beta.weight", "blk.0.ssm_alpha.weight"], ba
         assert fused["blk.0.attn_qkv_gate.weight"]["dims"] == [12, 2], fused["blk.0.attn_qkv_gate.weight"]["dims"]
         assert "blk.0.keep.weight" in names
+    def plan_and_audit_see_a_missing_plane():
+        """`--convert` refuses a tensor with no rotation plane; `--plan`/`--audit` used to give it a clean bill."""
+        import contextlib
+        import io
+        name = "layers.0.mlp.experts.gate_up_proj.weight"
+        dims = (2, 128, 256)
+        path = synth([(name, 16, dims, payload_bytes(16, dims), 0, 0x1208)])   # no .suh/.svh/.su at all
+        _, rows2 = _container(path, False)
+        assert len(missing_planes(rows2)) == 2, missing_planes(rows2)
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf), contextlib.redirect_stdout(buf):
+            rc = plan(path, use_range=False)
+        assert rc == 3, f"a plan for an unconvertible container must not exit 0, got {rc}"
+        assert "missing rotation plane" in buf.getvalue(), buf.getvalue()[-200:]
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf), contextlib.redirect_stdout(io.StringIO()):
+            audit(path)
+        assert "would refuse to convert" in buf.getvalue(), buf.getvalue()[-200:]
 
     def ht_golden_vector():
         np = _numpy()
@@ -3516,6 +3567,8 @@ def self_test():
               an_inventory_of_a_split_reference_is_the_table_to_match, False),
              ("the reference's fused pairs are fused once, in the loader's order",
               the_reference_fused_pairs_are_fused_once_in_the_loaders_order, False),
+             ("plan and audit see a tensor whose rotation plane is missing",
+              plan_and_audit_see_a_missing_plane, False),
              ("head_fix_of dispatches a 32-head container, derives the count and refuses a disagreeing one",
               head_fix_of_dispatches_a_32_head_container, False),
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",

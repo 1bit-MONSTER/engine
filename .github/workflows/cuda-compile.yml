@@ -60,20 +60,26 @@ jobs:
           git -c protocol.version=2 submodule update --init --depth 1 third_party/llama.cpp
           git submodule status -- third_party/llama.cpp
 
-      - name: Configure the fork with CUDA
+      - name: Configure the fork with CUDA as a dynamic backend
         run: |
           set -euo pipefail
+          # P4 step 2 (engine#3883): GGML_BACKEND_DL turns ggml-cuda into libggml-cuda.so, a module the host
+          # binary loads from its own directory. It also makes ggml-cpu a module, so GGML_NATIVE must go off.
           # The NVIDIA apt package installs nvcc under /usr/local/cuda-12.6/bin but does not put it on a
           # non-login shell's PATH, so enable_language(CUDA) would say "No CMAKE_CUDA_COMPILER could be found"
           # even though find_package(CUDAToolkit) succeeds. Name it explicitly.
           cmake -S third_party/llama.cpp -B build-cuda -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_NATIVE=OFF \
-            -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF \
+            -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_CURL=OFF \
             -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.6/bin/nvcc \
             -DCMAKE_CUDA_ARCHITECTURES=80
 
-      - name: Build llama-server (compile only, no device)
-        run: cmake --build build-cuda --target llama-server -j 4
+      - name: Build the host loader and the CUDA module
+        run: |
+          set -euo pipefail
+          cmake --build build-cuda --target llama-cli llama-server -j 4
+          ls -l build-cuda/bin/llama-cli build-cuda/bin/libggml-cuda.so* 2>/dev/null || \
+            ls -l build-cuda/bin/llama-cli build-cuda/bin/llama-server
 
       - name: Prove the CUDA backend is in the binary
         run: |
@@ -82,23 +88,22 @@ jobs:
           ldd build-cuda/bin/llama-server | grep -E 'libcudart|libcublas'
           echo "the pinned fork's CUDA backend compiles and links on a CPU runner"
 
-      # P4 step 2 (engine#3883): build ggml-cuda as a GGML_BACKEND_DL module beside `1bit` and prove the LOAD
-      # on a runner with no NVIDIA device -- the module must report the missing device cleanly, not crash.
-      - name: Install the python the engine configure imports
-        run: sudo apt-get install -y -qq python3-numpy python3-jinja2
-
-      - name: Configure and build the engine with the CUDA module
-        run: |
-          set -euo pipefail
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DONEBIT_LLAMA_INPROC=ON -DONEBIT_LLAMA_CUDA_DL=ON \
-            -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.6/bin/nvcc \
-            -DPython3_EXECUTABLE=/usr/bin/python3
-          cmake --build build --target onebit -j 4
-          ls -l build/1bit build/libggml-cuda.so
-
+      # P4 step 2: the module LOADS and the missing device is reported cleanly, not crashed on. The engine's
+      # own `1bit llama-probe` smoke (tests/cuda_module_smoke_test.sh) runs where an engine build exists (GCC 16,
+      # the ci container); here the loader is the fork's own `llama-cli --list-devices`, which calls the same
+      # ggml_backend_load_all() from the executable's directory.
       - name: Load smoke -- the module reports "no CUDA device" cleanly
         run: |
           set -euo pipefail
+          mod=$(ls build-cuda/bin/libggml-cuda.so* 2>/dev/null | head -1)
+          [ -n "$mod" ] || { echo "::error::no libggml-cuda.so beside llama-cli -- the module was not built"; exit 1; }
+          if ldd build-cuda/bin/llama-cli 2>/dev/null | grep -qiE 'libcuda|libcudart'; then
+            echo "::error::llama-cli links a CUDA library, so a roster would prove nothing about the module"; exit 1
+          fi
           export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:${LD_LIBRARY_PATH:-}
-          ONEBIT_CUDA_SMOKE_EXPECT_NO_DEVICE=1 bash tests/cuda_module_smoke_test.sh build/1bit
+          out=$(timeout 120 build-cuda/bin/llama-cli --list-devices 2>&1); rc=$?
+          printf '%s\n' "$out"
+          [ "$rc" = 0 ] || { echo "::error::llama-cli --list-devices exited $rc on a no-device box (a crash, not a clean report)"; exit 1; }
+          printf '%s' "$out" | grep -qiE 'failed to initialize CUDA|no CUDA-capable device|no CUDA device|CUDA driver version is insufficient' \
+            || { echo "::error::the module did not initialise: no CUDA line in --list-devices output (a module that failed to dlopen leaves it absent)"; exit 1; }
+          echo "ok: libggml-cuda.so loaded beside llama-cli and reported the missing CUDA device cleanly"

@@ -511,8 +511,8 @@ Lemonade's own `/metrics` already reports, per model:
 So `GET /metrics` on serve adds only what the engine sees and Lemonade cannot, in Prometheus
 text (format 0.0.4), on every device serve runs as a child process (`hrx`, `cpu` under
 `--llama-child` or a child-selecting feature). The in-process GGUF route and the in-process NPU
-route have the engine's own series and no backend half yet -- `/metrics` on them answers 501 for
-the backend section. serve's own series come first. The backend's own
+route have the engine's own series and **no backend half yet**: nothing listens on their port, so
+the backend section is empty and the answer is still 200. serve's own series come first. The backend's own
 `/metrics` follows when it answers one: llama-server is started with `--metrics`, so its
 `llamacpp:*` series follow.
 

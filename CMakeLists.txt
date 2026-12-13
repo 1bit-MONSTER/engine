@@ -1099,6 +1099,8 @@ if(Python3_Interpreter_FOUND)
                  ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py/gguf/tensor_mapping.py)
 endif()
 add_python_test(census_counters_self ${CMAKE_SOURCE_DIR}/tools/ci/census_counters_check.py --self-test)
+# BACKLOG 12-13: --report is print-only, so the file a gate checks is the file the reader looked at.
+add_python_test(census_report_self ${CMAKE_SOURCE_DIR}/tools/census.py --self-test)
 # A config pin is not a gitlink, so the submodule walk cannot see it and a stale branch can revert one invisibly
 # (BACKLOG 12-12). The arms are the parse and the verdict -- the compare API is exercised by the required step.
 add_python_test(check_pins_self ${CMAKE_SOURCE_DIR}/tools/check_pins.py --self-test)

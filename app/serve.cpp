@@ -1812,6 +1812,13 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (inproc_cfg carries no projector)"; return false; }
     if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (same tokens without it, but the operator asked for drafting)"; return false; }
     if (!o.role.empty()) { why_not = "a RAG role (--role " + o.role + ") is the child's"; return false; }
+    // These two carry no weight of their own but still change what the operator asked FOR, and neither exists in
+    // inproc_cfg: `--flash-attn` names the kernel path the child was measured on, and `--prefix-cache-mb` asks for the
+    // child's prefix cache -- the one thing this PR's own numbers credit to the child (warm 0.094 s vs 0.107 s). Both
+    // were accepted and silently ignored on the default route, so they belong here with the rest rather than in the log
+    // as a surprise later (review, 12-13).
+    if (!o.flash_attn.empty()) { why_not = "--flash-attn names the child's kernel path"; return false; }
+    if (o.prefix_cache_mb >= 0) { why_not = "--prefix-cache-mb asks for the child's prefix cache"; return false; }
     return true;
 #endif
 }

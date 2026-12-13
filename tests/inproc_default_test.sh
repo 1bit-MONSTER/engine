@@ -133,7 +133,7 @@ kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
 
 # ... and the ones that change WHAT IS ANSWERED rather than how fast: --lora is the worst, because serving unadapted
 # weights is a wrong answer nobody can see. Each names itself; none of them may be accepted and ignored.
-for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf"; do
+for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
     "$bin" serve -m "$model" --device cpu $flag --port 0 >"$scratch/answer.log" 2>&1 &
     pk=$!
     sleep 3

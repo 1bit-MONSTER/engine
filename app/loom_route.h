@@ -636,8 +636,29 @@ inline int loom_link_card_parameters(const std::string& card_model_json, const s
         const fs::file_status st = fs::symlink_status(link, ec);
         if (fs::exists(st) && !fs::is_symlink(st)) continue;
         if (fs::is_symlink(st) && fs::read_symlink(link, ec) == target) continue;
+        ec.clear();
         fs::create_directories(link.parent_path(), ec);
+        if (ec) {
+            why += std::string(why.empty() ? "" : "; ") + "cannot create " + link.parent_path().string() + " (" +
+                   ec.message() + "): the card needs a directory there to hold its weight links";
+            if (refused) *refused = true;
+            continue;
+        }
+        // One error_code per step, and the step named in the message. Sharing one `ec` across remove() and
+        // create_symlink() reported the SECOND error: a root-owned cards directory makes remove() fail with EACCES,
+        // leaves the old link in place, and create_symlink() then fails with EEXIST ("File exists") — which reads as
+        // "the file is already right" when the truth is "the directory is not writable". Measured 12-12 on
+        // /data/loom-cards, where that message cost a four-step diagnosis (engine#3847).
+        ec.clear();
         fs::remove(link, ec);
+        if (ec) {
+            why += std::string(why.empty() ? "" : "; ") + "cannot replace " + link.string() + " (" + ec.message() +
+                   "): the cards directory must be writable by the user running this server, or its " +
+                   link.filename().string() + " must already point at " + target.string();
+            if (refused) *refused = true;
+            continue;
+        }
+        ec.clear();
         fs::create_symlink(target, link, ec);
         if (ec) {
             // a link the card needs and cannot get (a non-root shell and a root-owned cards dir, engine#3545 review): the

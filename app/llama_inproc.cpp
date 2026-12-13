@@ -232,11 +232,17 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
                              : (std::strcmp(fa, "on") == 0)     ? LLAMA_FLASH_ATTN_TYPE_ENABLED
                                                                 : LLAMA_FLASH_ATTN_TYPE_AUTO;
     }
-    cp.n_ctx   = static_cast<uint32_t>(n_ctx);
+    // n_ctx 0 is "the model's own", which is what the child arm did when no --ctx-size was given: resolve it from
+    // the model rather than from a literal, and say it once so an arm can see the number without a device.
+    const uint32_t ctx = n_ctx > 0 ? static_cast<uint32_t>(n_ctx)
+                                   : static_cast<uint32_t>(llama_model_n_ctx_train(s.model));
+    if (n_ctx <= 0)
+        std::fprintf(stderr, "1bit serve: ctx %u is the model's own (no --ctx-size; --ctx N caps it)\n", ctx);
+    cp.n_ctx   = ctx;
     // A prompt is ONE llama_batch here, and llama_decode asserts n_tokens <= n_batch: sizing the batch at a
     // fixed 2048 meant any conversation past 2048 tokens aborted the process on the shipped --ctx 4096
     // (review, 12-10). Item 3 revisits the batch for real concurrency; until then it tracks the context.
-    cp.n_batch = std::max<int>(2048, n_ctx);
+    cp.n_batch = std::max<int>(2048, static_cast<int>(ctx));
     cp.no_perf = true;
     s.ctx = llama_init_from_model(s.model, cp);
     if (s.ctx == nullptr) {

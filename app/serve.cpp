@@ -4861,7 +4861,10 @@ int serve_child(const Options& given) {
                     std::fprintf(stderr, "1bit serve: -fa %s for %s in-process (llama's default resolves to %s here; "
                                          "engine#3709)\n", fa.c_str(), gguf_architecture(o.model).c_str(),
                                  fa == "off" ? "on" : "off");
-                inproc_cfg cfg{ o.model.c_str(), id.c_str(), 999, o.ctx_size > 0 ? o.ctx_size : 4096, fa.c_str() };
+                // 0 means "the model's own context": the child arm this replaced passes `-c` only when the user named one
+                // and therefore runs at n_ctx_train (40960 on Qwen3-0.6B), so a literal here made the default route
+                // refuse any prompt past it while the fallback served it (review on #4392). The loader resolves it.
+                inproc_cfg cfg{ o.model.c_str(), id.c_str(), 999, o.ctx_size > 0 ? o.ctx_size : 0, fa.c_str() };
                 std::string err;
                 if (onebit_llama_inproc_open(cfg, err)) {
                     std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "

@@ -182,12 +182,16 @@ take_run hang "kernel: amdgpu 0000:c5:00.0: amdgpu: GPU hang detected on ring gf
 # the refusal must say HOW OLD the newest line is: "in the last 10 min" cannot tell a wedged device from another lane's
 # teardown nine minutes ago, and on 2026-11-15 every amdxdna fault that refused a ticket arrived 1.5-8.5 min AFTER the
 # previous ticket released the NPU, with nothing running (engine#2542). A stub journalctl supplies the epoch.
+# These arms reach the real `gpu-hold` start gate, so they pin the die temperature as take_run does: reading the real
+# k10temp, a box at or above 75 C held them off until their 5 s wait expired (rc 75, want 78; BACKLOG cl-review 12-13
+# 06:4xZ, measured on strixhalo during a GPU suite).
 mkdir -p "$scratch/agebin"
 printf '#!/bin/bash\nprintf "1700000000 kernel: amdgpu 0000:c5:00.0: [drm] *ERROR* amdgpu: GPU reset begin!\\n"\n' > "$scratch/agebin/journalctl"
 chmod +x "$scratch/agebin/journalctl"
 q=$scratch/tqage; mkdir -p "$q"; rm -f "$scratch/age-token"
 env PATH="$scratch/agebin:$PATH" HOME=$scratch ONEBIT_HOLD_DIR="$scratch/agehold" GPU_HOLD_COOLDOWN=0 \
     GPU_HOLD_WAIT=5 GPU_HOLD_MINUTES=1 GPU_HOLD_THERMAL_FLAG="$scratch/x" GPU_HOLD_RESET_WINDOW_MIN=10 \
+    GPU_HOLD_TCTL_START=100 GPU_HOLD_TCTL_FILE="$scratch/tctl" \
     timeout 60 "$hold" -l takeage -- true > "$scratch/tlogage" 2>&1
 age_rc=$?
 [ "$age_rc" = 78 ] || { echo "FAIL take-time age: rc $age_rc, want 78"; fail=1; }
@@ -207,6 +211,7 @@ rm -f "$scratch/age-token2"
 env PATH="$scratch/agebin2:$PATH" HOME=$scratch ONEBIT_HOLD_DIR="$scratch/agehold2" \
     GPU_QUEUE_DIR="$scratch/agehold2/npu-queue" GPU_TOKEN_FILE="$scratch/agehold2/npu-token" GPU_HOLD_COOLDOWN=0 \
     GPU_HOLD_WAIT=5 GPU_HOLD_MINUTES=1 GPU_HOLD_THERMAL_FLAG="$scratch/x" GPU_HOLD_RESET_WINDOW_MIN=10 \
+    GPU_HOLD_TCTL_START=100 GPU_HOLD_TCTL_FILE="$scratch/tctl" \
     timeout 60 "$hold" -l takeage2 -- true > "$scratch/tlogage2" 2>&1
 age2_rc=$?
 [ "$age2_rc" = 78 ] || { echo "FAIL take-time age/skip: rc $age2_rc, want 78"; fail=1; }
@@ -236,6 +241,7 @@ printf '#!/bin/bash\ncat %s\n' "$scratch/framelog" > "$scratch/framebin/journalc
 chmod +x "$scratch/framebin/journalctl"
 env PATH="$scratch/framebin:$PATH" HOME=$scratch ONEBIT_HOLD_DIR="$scratch/framehold" GPU_HOLD_COOLDOWN=0 \
     GPU_HOLD_WAIT=5 GPU_HOLD_MINUTES=1 GPU_HOLD_THERMAL_FLAG="$scratch/x" GPU_HOLD_RESET_WINDOW_MIN=10 \
+    GPU_HOLD_TCTL_START=100 GPU_HOLD_TCTL_FILE="$scratch/tctl" \
     timeout 60 "$hold" -l takeframe -- true > "$scratch/tlogframe" 2>&1
 frame_rc=$?
 [ "$frame_rc" = 78 ] || { echo "FAIL take-time frames: rc $frame_rc, want 78 (a real reset is still a refusal)"; fail=1; }
@@ -257,6 +263,7 @@ printf '#!/bin/bash\ncat %s\n' "$scratch/warnlog" > "$scratch/warnbin/journalctl
 chmod +x "$scratch/warnbin/journalctl"
 env PATH="$scratch/warnbin:$PATH" HOME=$scratch ONEBIT_HOLD_DIR="$scratch/warnhold" GPU_HOLD_COOLDOWN=0 \
     GPU_HOLD_WAIT=5 GPU_HOLD_MINUTES=1 GPU_HOLD_THERMAL_FLAG="$scratch/x" GPU_HOLD_RESET_WINDOW_MIN=10 \
+    GPU_HOLD_TCTL_START=100 GPU_HOLD_TCTL_FILE="$scratch/tctl" \
     timeout 60 "$hold" -l takewarn -- true > "$scratch/tlogwarn" 2>&1
 warn_rc=$?
 [ "$warn_rc" = 78 ] || { echo "FAIL take-time WARN-only: rc $warn_rc, want 78 (a WARN whose event line carries an offset is still a fault)"; fail=1; }

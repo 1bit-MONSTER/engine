@@ -86,6 +86,14 @@ chk "a GPU reset does not refuse an NPU ticket" "$(run_arm d "$gpu_reset" npu-qu
 # case-sensitive one classified that fallback as a GPU ticket, which would stop an NPU fault refusing the very ticket
 # the NPU rule exists for.
 chk "an upper-case NPU queue is still an NPU ticket" "$(run_arm f "$npu_fault" NPU-QUEUE)" 78
+# The device is the QUEUE's, not its parents' (BACKLOG cl-review 12-13 06:4xZ): matching *npu* against the whole path
+# made a GPU queue under any directory spelled with n-p-u in any case an NPU ticket, so a GPU reset was granted onto
+# and ignored during the hold. mktemp's ten random letters spell it now and then, which is how gpu_hold_fault_abort
+# failed every GPU arm on engine#4407's CI (rc 0, want 78) and passed on the rerun; a ~/GPU-QUEUE fallback under a
+# home directory such as /home/npuload is the same ticket for real.
+chk "a GPU queue under an npu-spelled parent is still a GPU ticket" "$(run_arm g "$gpu_reset" home-xNpUx/gpu-queue)" 78
+chk "and an NPU fault does not refuse it" "$(run_arm h "$npu_fault" home-xNpUx/GPU-QUEUE)" 0
+chk "an NPU queue under a gpu-spelled parent is still an NPU ticket" "$(run_arm i "$npu_fault" gpu-box/npu-queue)" 78
 chk "a clean log grants either ticket" "$(run_arm e '[Fri Nov 20 12:59:43 2026] usb 1-1: new device' gpu-queue)" 0
 
 chk "an NPU fault still refuses an NPU ticket named with -q (engine#2961)" "$(run_arm_q q1 "$npu_fault" npu-queue)" 78

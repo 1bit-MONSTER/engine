@@ -13,13 +13,13 @@
   "models": 452656,
   "with_architecture": 352185,
   "architectures_seen": 3335,
-  "mapped_models": 333047,
+  "mapped_models": 333050,
   "mapped_pct": 94.57,
   "checked_models": 221798,
   "checked_pct": 62.98,
   "per_backend": {
    "hrx": {
-    "mapped": 333047,
+    "mapped": 333050,
     "checked": 221798,
     "mapped_pct": 94.57,
     "checked_pct": 62.98

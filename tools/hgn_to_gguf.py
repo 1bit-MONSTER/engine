@@ -1524,20 +1524,22 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
 
-    def planes_present(rows):
+    def planes_present(rows, bad_planes=None):
+        # One implementation of "which planes exist": missing_planes() is what --plan and --audit count with, and it
+        # needs the WHOLE container's rows to resolve a layer's shared `.su`, so it is evaluated once here and the
+        # per-row answer is looked up rather than recomputed.
+        if bad_planes is None:
+            bad_planes = {id(r): what for r, what in missing_planes(rows)}
         for row in rows:                        # checked before the head is written, so no partial file
             if row.get("join_rows"):
-                planes_present(row["join_rows"])   # each half's own planes; the join carries none
+                planes_present(row["join_rows"], bad_planes)   # each half's own planes; the join carries none
                 continue
             if "copy" in row or "raw" in row:   # a GGUF tensor carries its own type and bytes; there is no code
                 continue
-            if row["dtype"] == 16:              # resolved per tensor or per layer; see plane_candidates
-                orig = row.get("orig", row["name"])
-                for key in ("suh", "svh"):
-                    if resolve_plane(orig, by_name, key) is None:
-                        tried = ", ".join(plane_candidates(orig, key))
-                        raise H.BadContainer(f"{row['name']}: its rotation plane is not in the container (tried "
-                                             f"{tried}), so its values cannot be un-rotated")
+            # The ht rotation planes come from missing_planes(), the same function --plan and --audit count with: two
+            # implementations of "which planes exist" is how the three verbs came to disagree in the first place.
+            if id(row) in bad_planes:
+                raise H.BadContainer(f"{row['name']}: {bad_planes[id(row)]}, so its values cannot be un-rotated")
             for key in _plane_names(row) if row["dtype"] != 16 else ():
                 if key not in by_name:
                     raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so "
@@ -1897,7 +1899,9 @@ def audit(source):
 
     Metadata only -- the header and the tensor table, which is why a head-only copy of a 66 GB container and a
     range request over HTTP both answer it.  Per dtype the geometry line is the model `payload_bytes` applies;
-    a payload that disagrees is printed by name and counted, and the exit status says whether any did.
+    a payload that disagrees is printed by name and counted, and the exit status says whether any did: 1 when a payload
+    disagrees with its geometry, 3 when nothing does but `--convert` would still refuse for a missing rotation plane
+    (reported here rather than folded into the geometry tally), 0 otherwise.
     """
     header, rows = _container(source, True)
     per = {}
@@ -1943,6 +1947,11 @@ def audit(source):
         print(f"would refuse to convert: {len(no_planes)} tensor(s) whose rotation planes are missing", file=sys.stderr)
         for row, what in no_planes[:5]:
             print(f"     {row['name']}: {what}", file=sys.stderr)
+    # A refusal --convert would make is not an advisory: exiting 0 after printing it is the "cannot tell read as a pass"
+    # shape this tool exists to remove. `bad` is the geometry tally and keeps its own meaning; the status is 3 only when
+    # the planes are the whole story, so a script can tell the two apart.
+    if no_planes and not bad:
+        return 3
     return 1 if bad else 0
 
 
@@ -2724,7 +2733,10 @@ def self_test():
         """The sizes the real container declares, one payload per code, all eight through `payload_bytes`."""
         want = [(0, (8, 4), 64), (2, (2,), 4), (4, (2,), 16), (5, (1, 2560), 64 + 1440),
                 (7, (64, 64), 4352), (16, (8, 64), 256), (23, (128,), 66), (24, (10240, 320), 10240 * 272)]
-        path = synth([(f"t{c}.weight", c, dims, nbytes, 0) for c, dims, nbytes in want])
+        # dtype 16 is an ht tensor, so its rotation planes belong in the container: without them `audit` now answers 3,
+        # which is the behaviour the review asked for and would make this geometry arm fail for the wrong reason.
+        path = synth([(f"t{c}.weight", c, dims, nbytes, 0) for c, dims, nbytes in want] +
+                     [("t16.suh", 2, (64,), 128, 0), ("t16.svh", 2, (8,), 16, 0)])
         for code, dims, nbytes in want:
             assert payload_bytes(code, list(dims)) == nbytes, (code, dims, nbytes)
         assert audit(path) == 0, "the geometry must reproduce every payload it is given"

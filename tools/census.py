@@ -208,30 +208,39 @@ def self_test():
         with open(out, "w") as f:
             json.dump({"date": "2026-01-01", "raw": raw, "coverage": {"models": -1}}, f, indent=1)
             f.write("\n")
-        before = open(out, "rb").read()
+        def read() -> bytes:
+            # one helper rather than seven bare open() calls: the file IS the thing each arm measures, so every read
+            # has to happen at the moment of the assertion, and a reader has to be closed to say so on Windows too.
+            with open(out, "rb") as f:
+                return f.read()
+
+        before = read()
 
         def run(*args):
             return subprocess.run([sys.executable, os.path.abspath(__file__), *args],
                                   capture_output=True, text=True, timeout=300)
 
-        r = run("--report", "--out", out)
-        arm("--report prints and exits 0", r.returncode == 0 and "models," in r.stdout,
-            (r.stdout + r.stderr)[:160])
-        arm("--report does NOT rewrite the file it read", open(out, "rb").read() == before)
+        report = run("--report", "--out", out)
+        arm("--report prints and exits 0", report.returncode == 0 and "models," in report.stdout,
+            (report.stdout + report.stderr)[:160])
+        arm("--report does NOT rewrite the file it read", read() == before)
         arm("--report printed the recomputed coverage, not the placeholder",
-            f"{answered} architectures" in r.stdout, r.stdout[:120])
+            f"{answered} architectures" in report.stdout, report.stdout[:120])
 
-        r = run("--pr-body", "--out", out)
-        arm("--pr-body does not rewrite the file it read", open(out, "rb").read() == before)
+        body = run("--pr-body", "--out", out)
+        arm("--pr-body does not rewrite the file it read", read() == before, body.stdout[:120])
 
-        r = run("--report", "--write", "--out", out)
-        after = open(out, "rb").read()
-        arm("--report --write rewrites it", r.returncode == 0 and after != before, (r.stdout + r.stderr)[:160])
+        written = run("--report", "--write", "--out", out)
+        after = read()
+        arm("--report --write rewrites it", written.returncode == 0 and after != before,
+            (written.stdout + written.stderr)[:160])
+        coverage_now = json.loads(after)["coverage"]
         arm("--report --write leaves a recomputed coverage, not the placeholder",
-            json.loads(after)["coverage"].get("models") != -1, json.loads(after)["coverage"].get("models"))
+            coverage_now.get("models") != -1, coverage_now.get("models"))
 
-        r = run("--report", "--write", "--out", out)
-        arm("a second --report --write is idempotent", open(out, "rb").read() == after)
+        again = run("--report", "--write", "--out", out)
+        arm("a second --report --write is idempotent", again.returncode == 0 and read() == after,
+            (again.stdout + again.stderr)[:160])
 
     print("self-test ok" if not fails else f"self-test FAILED ({fails})")
     return 0 if not fails else 1

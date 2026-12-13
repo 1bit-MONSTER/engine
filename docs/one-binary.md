@@ -58,8 +58,10 @@ configures exist only in the **linked** configuration: the fork puts its whole H
 page was written against, `1b456fd8c4`), because with DL on `ggml-hrx` is a module and CMake will not link a module
 into a test executable: at that pin **22** `target_link_libraries(... ggml-hrx)` lines sit inside the guarded block,
 and the count moves whenever the submodule moves. So the default build does not
-produce those rows — [#4399](https://github.com/1bit-MONSTER/engine/issues/4399) makes that a configure-time
-message instead of `ninja: error: unknown target 'test-hrx-ops'`.
+produce those rows. [#4399](https://github.com/1bit-MONSTER/engine/pull/4399) is merged and says so at configure
+time — *"ONEBIT_HRX_BUILD_TESTS is ON, but the HRX suites are not built in the dynamic-backend configuration …
+Configure with `-DONEBIT_LLAMA_HRX_DL=OFF` to get test-hrx-ops and hrx-ops-test"* — instead of the
+`ninja: error: unknown target 'test-hrx-ops'` that reads like a typo.
 
 ## How a route is earned
 

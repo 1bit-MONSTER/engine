@@ -51,11 +51,13 @@ when it is larger than any padding seen (more than 63 bytes).
 
 Nothing here decodes a weight: the dtype codes are reported as measured bitrates (bytes x 8 / elements) and
 by the names the format itself gives them, which its specification states (NOTICE credits the format).  What
-this tool can check without a decoder: the container mixes 16-bit unquantised tensors (codes 0 and 2), five
-quantised weight families -- q8g64 at 8.500, q6g64 at 6.649, q4c at 4.527, i4r at 4.125 and ht at 4.000
-bpw -- and 8.000 bpw i64 scalars (code 4).  Codes 5, 7, 24 and 23 are planar rather than fixed blocks, so
-their bitrate is all this tool reports; 5, 7 and 24 have a twin in ggml once decoded, 16 and 23 do not (see
-`REFUSALS`).  `--json` gives the whole table.
+this tool can check without a decoder: the container mixes 16-bit unquantised tensors (codes 0 and 2), six
+quantised weight families -- q8g64 at 8.500, q6g64 at 6.649, q4c at 4.527, i4r at 4.125, ht at 4.000 and
+fp8g at 8.000 bpw -- and 64-bit i64 scalars (code 4, also 8.000 bpw, which is a coincidence of the two
+numbers, not a shared geometry).  Codes 5, 7, 24 and 23 are planar rather than fixed blocks, so their bitrate
+is all this tool reports.  What each code decodes to, and which ones `hgn_to_gguf.py` refuses, is that tool's
+business -- `REFUSALS` lives there, not here; this module only names the codes and measures them.  `--json`
+gives the whole table.
 
 Usage:
   hgn_inventory.py MODEL.hgn                 # local file, whole container present

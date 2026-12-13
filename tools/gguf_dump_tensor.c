@@ -31,10 +31,9 @@
 //   ./gguf_dump_tensor A.gguf blk.0.ffn_gate_exps.weight 1048576 1024 > a.txt
 //   ./gguf_dump_tensor B.gguf blk.0.ffn_gate_exps.weight 1048576 1024 > b.txt
 //
-// Memory: only the blocks the window touches are dequantised (the window is block-aligned internally), but
-// `gguf_init_from_file` still allocates the whole file, so this needs the FILE's size in RAM -- 56 GB for a 66 GB
-// container. That is a property of the gguf API, not of the window: it is said here because a tool that silently
-// wanted 56 GB to print four values is the same shape of surprise as the sweep that never read past row 0.
+// Memory: metadata only (`no_alloc = true`) plus a read-only mapping of the file, and only the blocks the window
+// touches are dequantised -- measured 9.5 MB resident for four values deep inside a 745 MB file. A tensor whose type
+// has no standalone dequantiser (the C1_G16_K* compound types) is refused by name rather than dereferenced.
 //   python3 -c "import numpy as np;a=np.loadtxt('a.txt');b=np.loadtxt('b.txt');print(np.corrcoef(a,b)[0,1])"
 //
 // The offset matters: a comparison at element 0 only ever checks the first rows of the first expert, which is how a
@@ -43,6 +42,7 @@
 #include "gguf.h"
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -99,7 +99,23 @@ int main(int argc, char **argv) {
     if (map == MAP_FAILED) { fprintf(stderr, "cannot map %s\n", argv[1]); close(fd); gguf_free(g); return 1; }
     const char * data = (const char *) map + gguf_get_data_offset(g) + (size_t) gguf_get_tensor_offset(g, tidx);
 
-    ggml_get_type_traits(t->type)->to_float(data + (first / bs) * bsize, buf, nvals);
+    const struct ggml_type_traits * tr = ggml_get_type_traits(t->type);
+    if (tr->to_float == NULL && t->type == GGML_TYPE_F32) {
+        // f32 has no `to_float` because there is nothing to do: ggml's own convention is a NULL converter for the
+        // identity case, and a value slice is a memcpy.
+        memcpy(buf, data + (first / bs) * bsize, (size_t) nvals * sizeof(float));
+    } else if (tr->to_float == NULL) {
+        // The compound types our own converter writes for HGN code 5 (C1_G16_K2048 / C1_G16_K512) carry their scales
+        // in companion tensors and have no standalone dequantiser, so the loader refuses rather than guess -- and so
+        // does this, with a sentence instead of a NULL dereference. Without this the first use on a converted q4c
+        // file (the files this tool exists for) dies with a signal.
+        fprintf(stderr, "%s is %s, which has no standalone dequantiser (its companions carry the scales)\n",
+                argv[2], ggml_type_name(t->type));
+        free(buf); munmap(map, (size_t) st.st_size); close(fd); gguf_free(g);
+        return 1;
+    } else {
+        tr->to_float(data + (first / bs) * bsize, buf, nvals);
+    }
 
     printf("# %s %s ne=[%ld,%ld,%ld,%ld] n=%ld off=%lld\n", t->name, ggml_type_name(t->type),
            (long) t->ne[0], (long) t->ne[1], (long) t->ne[2], (long) t->ne[3], (long) n, off);

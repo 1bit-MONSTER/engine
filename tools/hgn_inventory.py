@@ -249,6 +249,11 @@ DTYPES = {
          "element)"),
     24: ("q6g64", "6.649 bpw: 6-bit codes split into a low-nibble plane and a 2-bit plane, then K/64 "
          "(scale, min) f16 pairs (w = q x scale + min)", "no ggml type"),
+    10: ("fp8g", "elementwise, 1 B of E4M3 (bias 7, no infinities) per element, then 4 bytes after the values that ARE "
+         "the f32 scale (0.005126953125 for the qwen4 n-gram table, against a measured value/byte ratio of 0.0051503). "
+         "Only the PLE table uses it, so this was the one code in a real container with no description until it was "
+         "added here -- and the scale was read as an uninterpreted trailer for three sessions before that",
+         "GGML_TYPE_Q8_0 after the decode, which is what --convert writes"),
 }
 
 
@@ -497,6 +502,19 @@ def self_test():
             srv.shutdown()
             srv.server_close()
 
+    def every_code_a_real_container_uses_is_described():
+        """No code in a real container may print as "unknown".
+
+        `layers.1.ple.ngram_embedding.weight` (the 20.48 GB n-gram sibling) is the only tensor in the qwen4 pair that
+        uses code 10, and it was the one row whose legend said "code this tool has no reading for" -- while the
+        decoder in `hgn_to_gguf` had a reading for it all along, including the 4 byte trailer that turned out to be
+        the f32 scale.  A table that describes 7 of 8 codes is how the eighth looks unsupported.
+        """
+        for code in (0, 2, 4, 5, 7, 10, 16, 23, 24):
+            assert code in DTYPES, f"dtype {code} has no description"
+        assert DTYPES[10][0] == "fp8g"
+        assert "f32 scale" in DTYPES[10][1], DTYPES[10][1]
+
     def geometry_fits():
         # 320 B for 640 elements is 1/2 B per element, with no per-tensor constant
         h, r, _ = parsed(synth([("a.weight", 16, (640,), 320, 0), ("b.weight", 16, (640,), 320, 0)]))
@@ -557,6 +575,7 @@ def self_test():
         ("--range reads a header-only copy without demanding the payloads", head_only_copy, False),
         ("a server that answers 200 instead of 206 is refused, not read whole", range_ignored, True),
         ("a server that honours the range returns exactly what was asked", range_honoured, False),
+        ("every code a real container uses is described", every_code_a_real_container_uses_is_described, False),
         ("a code with a constant per-block size fits its geometry", geometry_fits, False),
         ("a code whose ratio varies gets no single model, not an average", geometry_refuses_a_mixed_code, False),
         ("a per-tensor constant is found rather than blocking the ratio", geometry_finds_the_per_tensor_constant, False),

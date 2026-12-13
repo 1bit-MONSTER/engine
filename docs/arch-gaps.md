@@ -2116,3 +2116,25 @@ and an acceptance-rate gate rather than same-top-1.
 **Demand.** One uploader, one repo, created the day it was reviewed, no GGUF repack: the row is
 `watch: report` with nothing scheduled, and the converter work is a demand-gated item, deliberately not one of
 engine#3866's 18.
+
+### `nanbeige_mla` — `VladHong/Nanbeige4.3-3B-MLA`
+
+* **Class / model_type**: `NanbeigeMLAForCausalLM` / `nanbeige_mla`; example
+  `VladHong/Nanbeige4.3-3B-MLA` (2026-12-13 census, 1 uploader, custom `auto_map`
+  modelling code `modeling_nanbeigemla.py`).
+* **Why an alias is wrong**: `model_type` is `nanbeige_mla`, a **distinct** type, not
+  `nanbeige` — and the difference is real MLA, not a rename. The config carries
+  `kv_lora_rank 448` with `qk_nope_head_dim` / `qk_rope_head_dim` / `v_head_dim`
+  `128/128/128` (latent KV and the split-qk layout) and `num_loops: 2` (the model loops
+  its layers twice). The pinned fork has `MODEL_ARCH.NANBEIGE`, whose model already reads
+  `LLM_KV_NUM_LOOPS`, but there is no `nanbeige_mla` arch anywhere in the pin — no
+  `MODEL_ARCH`, no converter branch (`grep -i nanbeige_mla` over `constants.py`,
+  `llama-arch.cpp` and `convert_hf_to_gguf.py` returns nothing). Mapping the class to
+  `nanbeige` would advertise a runtime capability that does not exist: the load would
+  fail, or a converter would refuse the MLA tensors by name.
+* **Real support needs**: an upstream `nanbeige_mla` arch with an MLA attention branch
+  (the tensors are `deepseek2`-shaped, so `ArchTraits::split_kv_b` + `head_count_kv` is
+  most of it) **and** `num_loops` carried through the MLA model, plus a fixture before any
+  converter row is written. That is submodule-level work in the fork, not a registry edit.
+* **Demand.** One uploader, one repo, no GGUF repack: `watch: report`, nothing scheduled;
+  revisit if the class reaches the watcher's three-uploader alert or the pin gains the arch.

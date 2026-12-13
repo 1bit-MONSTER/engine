@@ -35,6 +35,7 @@ missing or the snapshot has no counts to sum).
 """
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -65,6 +66,16 @@ def load(root: Path):
 def declined_classes(sig, archs):
     """tools/census.py:125 exactly: `watch == "report"` and the class has no backend."""
     return {hf for hf, entry in sig.items() if entry.get("watch") == "report" and not (archs.get(hf) or {}).get("backends")}
+
+
+def _git_status(root: Path, path: str) -> str:
+    """`git status --porcelain <path>`, or "" when git is unavailable or the path is clean/untracked-but-absent."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", path],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def check(root: Path):
@@ -169,6 +180,29 @@ def self_test() -> int:
         got, why = check(root)
         arm("a FLAT architectures.json is cannot-tell, not a tree of declined classes", got == [] and why is not None, str(why))
 
+    # BACKLOG 12-13: a dirty registry/census.json is what makes this gate red and then green, so the red names it.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "registry").mkdir()
+        (root / "registry" / "census.json").write_text("{}", encoding="utf-8")
+        gr = subprocess.run(["git", "-C", str(root), "init", "-q"], capture_output=True, text=True)
+        if gr.returncode == 0:
+            # committed, not merely staged: a staged-but-uncommitted file shows in --porcelain either way, so an arm
+            # that skipped the commit would pass the dirty case for the wrong reason and fail the clean one.
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "commit", "-q", "-m", "fixture", "--allow-empty", "--", "registry/census.json"],
+                           capture_output=True, text=True)
+            subprocess.run(["git", "-C", str(root), "add", "registry/census.json"], capture_output=True, text=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "commit", "-q", "-m", "fixture"], capture_output=True, text=True)
+            (root / "registry" / "census.json").write_text('{"coverage": {}}', encoding="utf-8")
+            got = _git_status(root, "registry/census.json")
+            arm("a dirty census.json is visible to the gate", "registry/census.json" in got, got)
+            (root / "registry" / "census.json").write_text("{}", encoding="utf-8")
+            arm("a clean tree reports nothing", _git_status(root, "registry/census.json") == "")
+        else:
+            arm("git is unavailable: the hint degrades to nothing, it does not raise", _git_status(root, "registry/census.json") == "")
+
     print("self-test ok" if not fails else f"self-test FAILED ({fails})")
     return 0 if not fails else 1
 
@@ -193,6 +227,14 @@ def main() -> int:
               f"     it is a function of registry/significant.json and registry/architectures.json, not of the sweep, so"
               f" the file was carried from another tree rather than regenerated (engine#2850)")
     if failures:
+        # BACKLOG 12-13 (pi-tfold): a dirty registry/census.json makes this gate red for a reason that is not in the
+        # test -- `tools/census.py --report` used to rewrite the file, so the tree under the run was not the tree that
+        # was reviewed. Say it here, once, instead of letting the next reader call the gate flaky.
+        dirty = _git_status(Path(a.root), "registry/census.json")
+        if dirty:
+            print(f"  registry/census.json has uncommitted changes in this tree:\n{dirty}\n"
+                  f"     run the gate against a clean tree (or `git diff registry/census.json`) before blaming the "
+                  f"counters: a --report that rewrote the file is how this red appears and then disappears")
         return 1
     print("census-counters: both tree-derived counters match the registry")
     return 0

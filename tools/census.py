@@ -15,8 +15,10 @@
 # limitations under the License.
 """The HF census: how many text-generation models this engine maps, and how many it has checked.
 
-usage: tools/census.py [--max-pages N] [--out registry/census.json]
-       tools/census.py --report    # recompute coverage from the saved counts, no network
+usage: tools/census.py [--max-pages N] [--out registry/census.json]   # sweeps HF and WRITES --out
+       tools/census.py --report    # recompute coverage from the saved counts, no network, PRINTS ONLY
+       tools/census.py --report --write   # ... and rewrites --out with the recomputed coverage
+       tools/census.py --pr-body   # print the PR-body tables from --out; never writes
        tools/census.py --pr-body   # print the census PR's markdown from the saved file
 
 Walks every page of huggingface.co/api/models?pipeline_tag=text-generation&config=true
@@ -35,6 +37,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -181,13 +184,83 @@ def coverage(raw):
     }
 
 
+def self_test():
+    """Hermetic: the report modes must not write their input, and --write must.
+
+    BACKLOG 12-13 (pi-tfold): `--report` rewrote registry/census.json because it shared the sweep's tail, so a reader
+    who ran it to LOOK changed the tree a gate was checking. The fixture is the committed file's own `raw` block with a
+    placeholder coverage, so the arm exercises the real shape without a network call.
+    """
+    import subprocess
+    fails = 0
+
+    def arm(name, ok, detail=""):
+        nonlocal fails
+        print(f"{'ok  ' if ok else 'FAIL'} {name}" + (f"  [{detail}]" if detail and not ok else ""))
+        if not ok:
+            fails += 1
+
+    with open(os.path.join(REG, "census.json")) as f:
+        raw = json.load(f)["raw"]
+    answered = len(raw["counts"])     # architectures seen: the shape the sweep saves
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "census.json")
+        with open(out, "w") as f:
+            json.dump({"date": "2026-01-01", "raw": raw, "coverage": {"models": -1}}, f, indent=1)
+            f.write("\n")
+        def read() -> bytes:
+            # one helper rather than seven bare open() calls: the file IS the thing each arm measures, so every read
+            # has to happen at the moment of the assertion, and a reader has to be closed to say so on Windows too.
+            with open(out, "rb") as f:
+                return f.read()
+
+        before = read()
+
+        def run(*args):
+            return subprocess.run([sys.executable, os.path.abspath(__file__), *args],
+                                  capture_output=True, text=True, timeout=300)
+
+        report = run("--report", "--out", out)
+        arm("--report prints and exits 0", report.returncode == 0 and "models," in report.stdout,
+            (report.stdout + report.stderr)[:160])
+        arm("--report does NOT rewrite the file it read", read() == before)
+        arm("--report printed the recomputed coverage, not the placeholder",
+            f"{answered} architectures" in report.stdout, report.stdout[:120])
+
+        body = run("--pr-body", "--out", out)
+        arm("--pr-body does not rewrite the file it read", read() == before, body.stdout[:120])
+
+        written = run("--report", "--write", "--out", out)
+        after = read()
+        arm("--report --write rewrites it", written.returncode == 0 and after != before,
+            (written.stdout + written.stderr)[:160])
+        coverage_now = json.loads(after)["coverage"]
+        arm("--report --write leaves a recomputed coverage, not the placeholder",
+            coverage_now.get("models") != -1, coverage_now.get("models"))
+
+        again = run("--report", "--write", "--out", out)
+        arm("a second --report --write is idempotent", again.returncode == 0 and read() == after,
+            (again.stdout + again.stderr)[:160])
+
+    print("self-test ok" if not fails else f"self-test FAILED ({fails})")
+    return 0 if not fails else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-pages", type=int)
     ap.add_argument("--report", action="store_true")
+    # BACKLOG 12-13 (pi-tfold): --report used to rewrite registry/census.json because it fell into the same tail
+    # as the sweep. It is documented as "recompute coverage from the saved counts, no network", so a reader runs it
+    # to LOOK, the committed summary is rewritten under them, and a gate that was red for a real reason goes green
+    # five reruns later -- which reads as a flaky gate and cost a wrong review verdict. Print-only unless asked.
+    ap.add_argument("--write", action="store_true", help="with --report, rewrite --out instead of printing only")
+    ap.add_argument("--self-test", action="store_true", help="hermetic: the report modes do not write what they read")
     ap.add_argument("--pr-body", action="store_true")
     ap.add_argument("--out", default=os.path.join(REG, "census.json"))
     a = ap.parse_args()
+    if a.self_test:
+        return self_test()
     if a.pr_body:
         c = json.load(open(a.out))["coverage"]
         print(f"{c['models']} text-generation models on HF, {c['with_architecture']} with an architecture "
@@ -214,9 +287,12 @@ def main():
         data = {"date": datetime.date.today().isoformat()}
     data["coverage"] = coverage(raw)
     data["raw"] = raw
-    with open(a.out, "w") as f:
-        json.dump(data, f, indent=1)
-        f.write("\n")
+    if a.report and not a.write:
+        pass                      # --report is a report: the file is not this mode's to rewrite (see --write)
+    else:
+        with open(a.out, "w") as f:
+            json.dump(data, f, indent=1)
+            f.write("\n")
     c = data["coverage"]
     print(f"{c['models']} models, {c['with_architecture']} with an architecture "
           f"({c['architectures_seen']} architectures): mapped {c['mapped_models']} ({c['mapped_pct']}%), "

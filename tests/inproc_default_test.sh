@@ -40,7 +40,12 @@ tree_kill() {  # the pid AND anything it started: the fallback arm spawns a llam
         kill -9 "$p" 2>/dev/null
     done
 }
-trap 'tree_kill; rm -rf "$scratch"' EXIT INT TERM HUP
+# EXIT for the normal path, and a handler that EXITS on a signal: a trap that only kills and returns lets bash resume the
+# interrupted command, so the row carries on after being told to stop and the next server it launches is in neither the
+# signal's path nor the trap's list (measured by the reviewer with a stub: same code, 1 orphan after TERM; handler that
+# exits, none).
+trap 'tree_kill; rm -rf "$scratch"' EXIT
+trap 'tree_kill; rm -rf "$scratch"; exit 130' INT TERM HUP
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
@@ -216,7 +221,7 @@ kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
 # weights is a wrong answer nobody can see. Each names itself; none of them may be accepted and ignored.
 for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
     "$bin" serve -m "$model" --device cpu $flag --port 0 >"$scratch/answer.log" 2>&1 &
-    pk=$!
+    pk=$!; PIDS="$PIDS $pk"
     sleep 3
     check "an answer-changing feature ($(echo "$flag" | cut -d' ' -f1)) is the child's, named" \
         'grep -q "on the llama-server child" "$scratch/answer.log"'

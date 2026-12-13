@@ -445,8 +445,10 @@ MiniCPM4-8B, at 2K-262K context.
 
 A hung GPU dispatch (a wedged HRX queue, a #315 fault) stops llama-server's main loop, while its
 HTTP thread keeps answering `/health` with 200. So `1bit serve` checks two things itself, for the
-backends it runs as child processes (`hrx`, `cpu`; the in-process NPU route
-is not covered):
+backends it runs as child processes (`hrx`, `cpu` when they run as children --
+i.e. under `--llama-child` or for a feature that selects the child; the default
+in-process GGUF route and the in-process NPU route are not covered by this, and
+`/health` answers from the model being loaded instead):
 
 - **`/health` follows the backend.** Once the model is loaded, serve asks each backend's own
   health route (`/health`, or `/v1/models` for a backend without `/slots`) and answers 503 with the reason when
@@ -507,8 +509,10 @@ Lemonade's own `/metrics` already reports, per model:
 - GTT plus VRAM, as `lemonade_vram_used_gb`.
 
 So `GET /metrics` on serve adds only what the engine sees and Lemonade cannot, in Prometheus
-text (format 0.0.4), on every device serve runs as a child process (`hrx`, `cpu`).
-The in-process NPU route has none yet. serve's own series come first. The backend's own
+text (format 0.0.4), on every device serve runs as a child process (`hrx`, `cpu` under
+`--llama-child` or a child-selecting feature). The in-process GGUF route and the in-process NPU
+route have the engine's own series and **no backend half yet**: nothing listens on their port, so
+the backend section is empty and the answer is still 200. serve's own series come first. The backend's own
 `/metrics` follows when it answers one: llama-server is started with `--metrics`, so its
 `llamacpp:*` series follow.
 

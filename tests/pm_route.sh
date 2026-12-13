@@ -75,8 +75,20 @@ time.sleep(600)' "$pf" >/dev/null 2>&1 &
 jq() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }  # jq EXPR over stdin JSON as d
 
 lem_port=$(freeport)
-python3 "$here/fake_lemonade.py" "$lem_port" "$scratch/lemonade.jsonl" &
-pids+=($!)
+python3 "$here/fake_lemonade.py" "$lem_port" "$scratch/lemonade.jsonl" "$scratch/lemonade.ready" >"$scratch/lemonade.log" 2>&1 &
+lem_pid=$!
+pids+=("$lem_pid")
+# A port is not a listener. serve() starts the PM immediately and the PM delegates as soon as it is asked, so if the
+# mock has not bound yet the delegation fails with nothing recorded -- and then FOUR checks fail together ("asked for
+# the default code expert", "max_tokens", "the task reached the expert", "the answer reaches the client"), because they
+# are all readings of one empty log. That is what CI saw once on #4416 and could not reproduce on rerun; the wait is
+# what turns a loaded runner into a slow start instead of a fake failure.
+for _ in $(seq 1 250); do
+    [ -s "$scratch/lemonade.ready" ] && break
+    kill -0 "$lem_pid" 2>/dev/null || { echo "fake lemonade died before it bound $lem_port -- it lost the port to another process between freeport() and bind():"; cat "$scratch/lemonade.log"; exit 1; }
+    sleep 0.02
+done
+[ -s "$scratch/lemonade.ready" ] || { echo "fake lemonade never reported listening on $lem_port:"; cat "$scratch/lemonade.log"; exit 1; }
 lemonade="http://127.0.0.1:$lem_port"
 
 # serve NAME [serve args...]: a `1bit serve --pm` on the fake PM backend, ready, api in $api

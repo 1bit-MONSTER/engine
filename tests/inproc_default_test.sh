@@ -137,6 +137,22 @@ if [ -n "${cport:-}" ]; then
 fi
 kill -9 $pctx 2>/dev/null; wait $pctx 2>/dev/null
 
+# ONE output row (review, 12-13): the route reads llama_get_logits for the last token only, and leaving n_outputs_max at
+# 0 makes llama.cpp size the logits buffer n_vocab * n_batch -- 24.89 GB on a 40k context with a 151936 vocab, invisible
+# to --mem-check. The arm measures the process, not the number: a served 5.4k prompt must stay well under the buffer that
+# shape would have allocated (the box has 124 GB, so an OOM arm would pass on a machine that should have refused).
+"$bin" serve -m "$model" --device cpu --port 0 >"$scratch/oom.log" 2>&1 &
+prow=$!
+rport=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/oom.log" | head -1 | grep . && break; sleep 0.25; done)
+if [ -n "${rport:-}" ]; then
+    rowpid=$(ls /proc | grep -E '^[0-9]+$' | while read -r q; do
+        tr '\0' ' ' < "/proc/$q/cmdline" 2>/dev/null | grep -q "1bit serve -m $model" && echo "$q" && break; done | head -1)
+    hwm=$(sed -n 's/^VmHWM:[[:space:]]*\([0-9]*\) kB/\1/p' "/proc/${rowpid:-0}/status" 2>/dev/null)
+    check "the logits buffer is one row, not one per batch slot (VmHWM ${hwm:-?} kB < 4 GiB)" \
+        '[ -n "${hwm:-}" ] && [ "$hwm" -lt 4194304 ]'
+fi
+kill -9 $prow 2>/dev/null; wait $prow 2>/dev/null
+
 # The PREDICTION has to match the allocation (review, 12-13): with no --ctx-size the route allocates the model's own
 # context, so --mem-check must price that -- the child's 4096 floor under-estimates the KV by 10x on a 40k-context model,
 # and under-estimating is the direction that answers "fits" for something that will then OOM.

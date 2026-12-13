@@ -243,6 +243,12 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
     // fixed 2048 meant any conversation past 2048 tokens aborted the process on the shipped --ctx 4096
     // (review, 12-10). Item 3 revisits the batch for real concurrency; until then it tracks the context.
     cp.n_batch = std::max<int>(2048, static_cast<int>(ctx));
+    // ONE output row, because this route reads exactly one: `llama_get_logits` for the last token of each request. Left
+    // at 0 the pinned llama.cpp sets n_outputs_max = n_batch (src/llama-context.cpp:360) and sizes the logits buffer
+    // n_vocab * n_outputs_max (llama-context.cpp:2350), so a 40960-token context on a 151936-vocab model asked for
+    // 24.89 GB of host buffer on a 566 MB model -- invisible to the memory estimate, and it would have been the default
+    // route's cost for every long-context GGUF (review, 12-13). 151936 * 1 * 4 B is 0.6 MB.
+    cp.n_outputs_max = 1;
     cp.no_perf = true;
     s.ctx = llama_init_from_model(s.model, cp);
     if (s.ctx == nullptr) {

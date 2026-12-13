@@ -222,14 +222,31 @@ sync_llama() {
   # one has exactly one correct value: AMD's pin. Bootstrapping it here is the answer a human reaches by
   # hand, without losing the run -- and without recreating the branch out-of-band, which is what hides
   # that it was ever lost.
-  local mirror_absent=no
+  local mirror_absent=no boot_to=""
   if [ -z "$(git ls-remote --heads fork "refs/heads/$mirror_branch")" ]; then
       mirror_absent=yes
-      echo "mirror $mirror_branch is ABSENT on the fork; bootstrapping it at AMD's pin $AMD_LLAMA"
+      # A HOLD names the commit the mirror is supposed to be at, and that is a state worth restoring rather
+      # than something to decide freshly: engine#1945 holds the mirror at AMD's pre-rebase tip, and a
+      # bootstrap to AMD's NEW pin puts the mirror somewhere the hold check then rejects ("out of date"),
+      # so the run fails anyway -- measured 2026-12-14 with hold file config/llama-mirror-hold.config.
+      local held; held=$(llama_hold_sha)
+      if [ -n "$held" ]; then
+          git fetch -q --filter=blob:none fork "$held" 2>/dev/null || true
+          if git cat-file -e "${held}^{commit}" 2>/dev/null; then
+              boot_to=$held
+              echo "mirror $mirror_branch is ABSENT on the fork and $LLAMA_HOLD_FILE holds it at ${held:0:12}; bootstrapping it THERE, which is the state the hold describes"
+          else
+              boot_to=$AMD_LLAMA
+              echo "mirror $mirror_branch is ABSENT and the held commit ${held:0:12} is not fetchable from the fork; bootstrapping at AMD's pin $AMD_LLAMA and letting the hold check report the mismatch"
+          fi
+      else
+          boot_to=$AMD_LLAMA
+          echo "mirror $mirror_branch is ABSENT on the fork; bootstrapping it at AMD's pin $AMD_LLAMA"
+      fi
   fi
   if [ "$mirror_absent" = yes ]; then
       git fetch -q --filter=blob:none fork "1bit/hrx-vulkan-patched:refs/remotes/fork/patched"
-      git update-ref refs/remotes/fork/mirror "$AMD_LLAMA"
+      git update-ref refs/remotes/fork/mirror "$boot_to"
   else
       git fetch -q --filter=blob:none fork \
         "$mirror_branch:refs/remotes/fork/mirror" "1bit/hrx-vulkan-patched:refs/remotes/fork/patched"

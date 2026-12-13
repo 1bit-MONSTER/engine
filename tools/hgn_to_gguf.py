@@ -602,6 +602,8 @@ def tensor_type(row):
         return row["raw_type"]
     if "force" in row:
         return row["force"]
+    if row.get("join_rows"):                    # two rows concatenated: written as q8_0 from their values
+        return GGML_TYPE_Q8_0
     if is_planar(row) or row["dtype"] in DECODES:
         return GGML_TYPE_Q8_0
     if row["dtype"] not in EXACT:
@@ -619,6 +621,8 @@ def tensor_bytes(row):
         return len(row["raw"])
     if "force" in row:
         return row["elements"] * (4 if row["force"] == GGUF_TYPE_F32 else Q8_BLOCK_BYTES // Q8_BLOCK)
+    if row.get("join_rows"):                    # written as q8_0 from the two halves' values
+        return q8_0_size(row["elements"])
     if is_planar(row) or row["dtype"] in DECODES:
         return q8_0_size(row["elements"])
     return row["bytes"]

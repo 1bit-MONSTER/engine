@@ -264,9 +264,20 @@ message(STATUS "ONEBIT_HRX: HRX_ALLOW_NO_SVM gate in hrx-system: ${ONEBIT_HRX_AL
 
 set(ONEBIT_HRX_SERVER "${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server")
 # engine#3085: the suites' targets, empty unless the option is on (see BUILD_COMMAND below).
+# The fork guards its whole HRX test block with `if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)`
+# (third_party/llama.cpp/tests/CMakeLists.txt:646), so with the backend built as a MODULE -- ONEBIT_LLAMA_HRX_DL=ON, the
+# default since the fork pin took #619 -- it defines neither `test-hrx-ops` nor `hrx-ops-test`. Naming them in
+# BUILD_COMMAND anyway made a clean configure die later with `ninja: error: unknown target 'test-hrx-ops'`, which reads
+# like a typo and is really "this configuration cannot have the suites". Name them only where they can exist, and say so.
 set(_hrx_test_targets "")
 if(ONEBIT_HRX_BUILD_TESTS)
-    set(_hrx_test_targets test-hrx-ops hrx-ops-test)
+    if(ONEBIT_LLAMA_HRX_DL)
+        message(STATUS "ONEBIT_HRX_BUILD_TESTS is ON, but the HRX suites are not built in the dynamic-backend "
+                       "configuration (the fork guards them out when GGML_BACKEND_DL is ON). Configure with "
+                       "-DONEBIT_LLAMA_HRX_DL=OFF to get test-hrx-ops and hrx-ops-test.")
+    else()
+        set(_hrx_test_targets test-hrx-ops hrx-ops-test)
+    endif()
 endif()
 
 if(ONEBIT_LLAMA_HRX_DL)

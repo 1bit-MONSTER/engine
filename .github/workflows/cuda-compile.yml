@@ -104,7 +104,13 @@ jobs:
           if ldd build-cuda/bin/llama-cli 2>/dev/null | grep -qiE 'libcuda|libcudart'; then
             echo "::error::llama-cli links a CUDA library, so a roster would prove nothing about the module"; exit 1
           fi
-          export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:${LD_LIBRARY_PATH:-}
+          # The runner has no NVIDIA driver; libggml-cuda.so links libcuda.so.1, and without it dlopen fails
+          # SILENTLY in a Release build (ggml's loader is silent under NDEBUG). The user-space driver package
+          # gives libcuda.so.1 without a GPU: cuInit/cudaGetDeviceCount then return "no device" and the module
+          # reports it cleanly. GGML_BACKEND_PATH points the loader at the modules explicitly.
+          sudo apt-get install -y -qq libnvidia-compute-535 2>/dev/null || sudo apt-get install -y -qq libnvidia-compute-550 2>/dev/null || true
+          export GGML_BACKEND_PATH=$PWD/build-cuda/bin
+          export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:$PWD/build-cuda/bin:${LD_LIBRARY_PATH:-}
           out=$(timeout 120 build-cuda/bin/llama-cli --list-devices 2>&1); rc=$?
           printf '%s\n' "$out"
           [ "$rc" = 0 ] || { echo "::error::llama-cli --list-devices exited $rc on a no-device box (a crash, not a clean report)"; exit 1; }

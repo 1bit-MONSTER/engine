@@ -4095,7 +4095,9 @@ int serve_child(const Options& given) {
                 // is what a prompt actually gets.
                 std::vector<std::string> as_child = {"llama-server", "-m", o.model, "-ngl", "999"};
                 if (o.ctx_size > 0) { as_child.push_back("-c"); as_child.push_back(std::to_string(o.ctx_size)); }
-                admit::add_llama_server(need, as_child);
+                // `true`: with no -c this route allocates the model's own context, so the estimate must price that and not
+                // the child's 4096 floor -- otherwise --mem-check answers "fits" for a 40k-context model priced at 4k.
+                admit::add_llama_server(need, as_child, /*inproc_own_ctx=*/true);
             } else if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) {
                 admit::add_llama_server(need, l->argv);
             }

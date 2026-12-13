@@ -352,7 +352,12 @@ inline uint64_t compute_need(const ModelNeed& m, long long n_ubatch, bool fa_off
 
 // What one llama-server command line will hold, from its own arguments (after serve's flags and
 // the recipes): -m, -c, -np, -ctk/-ctv, -md (a draft model), --mmproj, --device HRX0.
-inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
+// `inproc_own_ctx`: the caller runs the model IN THIS PROCESS, which allocates the model's own context when no -c is
+// given (app/llama_inproc.cpp resolves it from llama_model_n_ctx_train). The child differs on purpose -- llama-server's
+// --fit shrinks an unset context to what the device reports free, and the CPU reports its free memory, so a child with no
+// -c is judged at the 4096 floor. Pricing an in-process route at that floor UNDER-estimates the KV by 10x on a 40k-context
+// model, and under-estimating is the direction that answers "fits" for something that will then OOM (review on #4392).
+inline void add_llama_server(Need& need, const std::vector<std::string>& argv, bool inproc_own_ctx = false) {
     auto arg = [&](std::initializer_list<const char*> names) -> std::string {
         for (size_t i = 0; i + 1 < argv.size(); i++)
             for (const char* n : names)
@@ -371,7 +376,7 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     // CPU reports what is free, so an unset context is judged at llama.cpp's floor (4096) there.
     // HRX0 reports its whole pool free, so it allocates the model's own context.
     long long ctx = n_ctx;
-    if (ctx <= 0 && !gpu) ctx = 4096;
+    if (ctx <= 0 && !gpu && !inproc_own_ctx) ctx = 4096;   // 0 below = resolve from the model's own context_length
     const ModelNeed m = model_need(model, ctx, n_seq, kb, vb);
     // the ubatch the scores are built for: -ub, else llama.cpp's 512 (never above -b)
     const std::string ub = arg({"-ub", "--ubatch-size"}), b = arg({"-b", "--batch-size"});

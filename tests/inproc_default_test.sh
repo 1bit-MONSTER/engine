@@ -137,6 +137,13 @@ if [ -n "${cport:-}" ]; then
 fi
 kill -9 $pctx 2>/dev/null; wait $pctx 2>/dev/null
 
+# The PREDICTION has to match the allocation (review, 12-13): with no --ctx-size the route allocates the model's own
+# context, so --mem-check must price that -- the child's 4096 floor under-estimates the KV by 10x on a 40k-context model,
+# and under-estimating is the direction that answers "fits" for something that will then OOM.
+memline=$("$bin" serve -m "$model" --device cpu --mem-check 2>/dev/null | grep -m1 "fits\|does not fit")
+check "--mem-check prices the model's own context, not a 4096 floor" \
+    'case "$memline" in *own\ ctx*) true;; *) false;; esac' 
+
 # engine#3709: the `-fa` value serve passes the child must reach the IN-PROCESS route too, or the two answer from
 # different graphs on an architecture whose -fa auto resolves to on. The resolved type is not observable from outside, so
 # serve says it; the fixture only needs the architecture key (the load then fails, which is fine -- the line precedes it).

@@ -153,13 +153,28 @@ def head_fix_of(row):
     parts = row["name"].split(".")
     if len(parts) < 3 or parts[0] != "blk":
         return None
+    if len(row["dims"]) < 2 or row.get("force") == GGUF_TYPE_F32:
+        return None                          # a 1-D row or a forced-f32 row is not a head-axis matrix
     spec = HEAD_FIX.get(parts[2].split(".")[0])
     if spec is None or spec == "vector":
         return spec
     axis, skip = spec
     head_axis = -(-row["elements"] // row["dims"][-1]) if axis == 0 else row["dims"][-1]
-    width = 1 if head_axis == HT_HEADS else HEAD_ORDER_BLOCK
-    return spec if head_axis % width == 0 and head_axis // width == skip + HT_HEADS else None
+    # The head count is the model's, not the 27B family's. `HT_HEADS` (48) as a hard requirement meant `head_fix_of`
+    # answered None for qwen4-35b's 32 value heads, so the permutation was silently skipped: our ssm_out correlated
+    # 0.99998 with the CONTAINER's unpermuted values -- that is how this was found, after the model loaded and
+    # generated noise.  What the map needs is a whole number of heads after the leading `skip` blocks, grouped by 16.
+    # A projection's head axis is blocks of 128 rows.  `in_proj_a`/`in_proj_b` are the exceptions: one ROW per head,
+    # named here rather than inferred, because a shape alone cannot tell a 32-row side tensor from an unrealistically
+    # small 32-row matrix (a fixture in the self-test caught exactly that when the inference was shape-only).
+    widths = (HEAD_ORDER_BLOCK,) if parts[2].split(".")[0] not in ("ssm_alpha", "ssm_beta") else (1,)
+    for width in widths:
+        if head_axis % width:
+            continue
+        heads = head_axis // width - skip
+        if heads >= 16 and heads % 16 == 0:
+            return (axis, skip, heads)
+    return None
 
 
 def head_fix_values(values, spec, rows, log_exp=False, row_name="a head-carrying tensor"):
@@ -174,22 +189,25 @@ def head_fix_values(values, spec, rows, log_exp=False, row_name="a head-carrying
     """
     np = _numpy()
     v0 = np.asarray(values, dtype="<f4")
-    # A vector's own length IS its value-head count (A_log, dt_bias); a matrix's head axis is checked below.
-    _, inv = head_order_for(int(v0.size) if spec == "vector" else HT_HEADS)
+    # A vector's own length IS its value-head count (A_log, dt_bias); a matrix carries its count in the spec.
+    # `spec` is "vector", or (axis, skip[, heads]); a two-tuple keeps the 48-head default the arms and older callers
+    # use, so the count is threaded without a second breaking change.
+    heads = int(v0.size) if spec == "vector" else (spec[2] if len(spec) > 2 else HT_HEADS)
+    _, inv = head_order_for(heads)
     v = np.asarray(values, dtype="<f4")
     if log_exp:                                   # llama.cpp stores A_log as -exp(A_log)
         v = -np.exp(v)
     if spec == "vector":
         return v[np.asarray(inv)]
-    axis, skip = spec
+    axis, skip = spec[0], spec[1]
     v = v.reshape(rows, -1)
     if axis == 1:
         v = v.T
-    width = 1 if v.shape[0] == HT_HEADS else HEAD_ORDER_BLOCK
-    if v.shape[0] // width != skip + HT_HEADS and width == HEAD_ORDER_BLOCK:
-        raise H.BadContainer(f"a {v.shape[0]}-row tensor has no 128-row head axis to reorder")
+    width = 1 if v.shape[0] == heads else HEAD_ORDER_BLOCK
+    if v.shape[0] % width or v.shape[0] // width != skip + heads:
+        raise H.BadContainer(f"a {v.shape[0]}-row tensor has no {heads}-head axis after {skip} leading blocks")
     idx = np.arange(v.shape[0] // width)
-    idx[skip:skip + HT_HEADS] = skip + np.asarray(inv)
+    idx[skip:skip + heads] = skip + np.asarray(inv)
     v = v[(idx[:, None] * width + np.arange(width)).reshape(-1)]
     return v.T if axis == 1 else v
 
@@ -2255,6 +2273,31 @@ def self_test():
         assert _retire_reference_blocks("k", (5, values), 40, 41) == (5, values[:40])
         assert _retire_reference_blocks("k", 7, 40, 41) == 7, "a scalar is not a per-layer array"
 
+    def the_head_count_comes_from_the_tensor_not_from_48():
+        """A 32-head model must get a spec; 48 as a hard requirement made head_fix_of answer None and the permutation
+        was silently skipped -- the model loaded and generated noise, and the only thing that showed it was our ssm_out
+        correlating 0.99998 with the container's UNPERMUTED values."""
+        def row(name, dims):
+            e = 1
+            for d in dims:
+                e *= d
+            return {"name": name, "dims": list(dims), "elements": e}
+        # container dims: (rows, k) -- dims[-1] is the contiguous axis
+        assert head_fix_of(row("blk.0.ssm_out.weight", (2048, 4096))) == (1, 0, 32)
+        assert head_fix_of(row("blk.0.attn_qkv.weight", (8192, 2048))) == (0, 32, 32)
+        assert head_fix_of(row("blk.0.ssm_alpha.weight", (32, 2048))) == (0, 0, 32)
+        # the 27B family still reads 48, which is what the old constant assumed everywhere
+        assert head_fix_of(row("blk.0.ssm_out.weight", (2048, 48 * 128))) == (1, 0, 48)
+        # the 32-head map reorders the v-head blocks: q/k rows stay, the v run is a permutation of itself
+        np = _numpy()
+        m = np.zeros((8192, 2), dtype="<f4")            # qkv: 8192 rows of 2048, 64 blocks of 128
+        m[:, 0] = np.arange(8192)
+        got = head_fix_values(m, (0, 32, 32), 8192)[:, 0].astype(int)
+        assert (got[:32 * 128] == np.arange(32 * 128)).all(), "q/k rows moved"
+        tail = got[32 * 128:].reshape(32, 128)[:, 0]
+        assert sorted(tail.tolist()) == sorted(range(32 * 128, 64 * 128, 128)), f"v run not a permutation: {tail}"
+        assert tail.tolist() != list(range(32 * 128, 64 * 128, 128)), "a fix that changes nothing proves nothing"
+
     def ht_golden_vector():
         np = _numpy()
         want = np.array([bits for _, bits in GOLD_HT_STATES], np.uint16)
@@ -3133,6 +3176,7 @@ def self_test():
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
              ("a second writer is refused, not allowed to truncate", a_second_writer_is_refused_not_allowed_to_truncate, False),
+             ("the head count comes from the tensor, not from 48", the_head_count_comes_from_the_tensor_not_from_48, False),
              ("a reference array loses the draft head block", a_reference_array_loses_the_draft_head_block, False),
              ("--audit names the store the writer emits, not bf16", audit_says_what_the_writer_actually_emits, False),
              ("the head order follows the head count, 48 or 32, and refuses the rest",

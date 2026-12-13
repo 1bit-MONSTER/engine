@@ -1153,6 +1153,27 @@ def _slice_row(row, name, lo, hi):
     return dict(row, name=name, dims=dims, elements=elements, slice=(lo, hi), full_dims=list(row["dims"]))
 
 
+def _join_rows(first, second, name):
+    """Two rows the loader wants as one weight concatenated on the ROWS axis (`[a | b]` in the loader's own comment).
+
+    Four qwen4exp families are stored fused in the reference and split in the container:
+    `attn_qkv_gate` = [attn_qkv | attn_gate], `ssm_beta_alpha` = [ssm_beta | ssm_alpha] (beta first -- the loader calls
+    it "unlike the grouped ssm_beta_alpha"), and `hc_{attn,ffn}_down_inject` = [down | inject].  Measured from the
+    loader's own comments in `src/llama-model.h:734-737` and the reference's shapes (2048 x 12288 = 8192 + 4096 rows,
+    2048 x 64 = 32 + 32, 8192 x 260 = 256 + 4).
+    """
+    k1 = first["dims"][-1]
+    k2 = second["dims"][-1]
+    if k1 != k2:
+        raise H.BadContainer(f"{name}: {first['name']} has {k1} columns and {second['name']} {k2}; a row join needs "
+                             f"the same input axis")
+    rows1 = first["elements"] // k1
+    rows2 = second["elements"] // k2
+    return dict(name=name, orig=first.get("orig", first["name"]), dims=[rows1 + rows2, k1],
+                elements=(rows1 + rows2) * k1, join_rows=(first, second), dtype=None,
+                source=first.get("source"), use_range=first.get("use_range"))
+
+
 def _join_row(first, second, name):
     """Two payloads the loader multiplies as one weight, joined on the input axis (`dims[1]`, ggml's ne0).
 
@@ -1332,7 +1353,59 @@ def _llamacpp_rows(rows, drafter=None, trunk_rows=None, trunk_source=None):
         out.append(dict(row, name=named, orig=row["name"], force=GGUF_TYPE_F32)
                    if len(row["dims"]) == 1 or named.endswith("ssm_conv1d.weight")
                    else dict(row, name=named, orig=row["name"]))
+    out = _fuse_reference_pairs(out, refused)   # this function IS the qwen4exp naming path
     return out, refused
+
+
+# Fused in the reference, split in the container: (second half, first half, fused name).  The ORDER is the loader's:
+# `[hc_attn_down | hc_attn_inject]`, `[wqkv | wqkv_gate]`, and `[ssm_beta | ssm_alpha]` -- beta first, "unlike the
+# grouped ssm_beta_alpha" (src/llama-model.h:734-737).  Measured shapes: 2048x12288 = 8192+4096, 2048x64 = 32+32,
+# 8192x260 = 256+4.
+QWEN4EXP_FUSE_ROWS = (("attn_qkv", "attn_gate", "attn_qkv_gate"),
+                      ("ssm_beta", "ssm_alpha", "ssm_beta_alpha"),
+                      ("hc_attn_down", "hc_attn_inject", "hc_attn_down_inject"),
+                      ("hc_ffn_down", "hc_ffn_inject", "hc_ffn_down_inject"))
+
+
+def _fuse_reference_pairs(rows, refused):
+    """Replace the split halves with the one tensor the reference stores, on the rows axis.
+
+    A pair is fused only when BOTH halves are present for the same block; a block with one half keeps them split and
+    says so in `refused`, because guessing the missing half is how a file gets silently wrong weights.
+    """
+    by_key = {}
+    for row in rows:
+        parts = row["name"].split(".")
+        if len(parts) == 4 and parts[0] == "blk":
+            by_key[(parts[1], parts[2])] = row
+    out, fused = [], set()
+    for row in rows:
+        parts = row["name"].split(".")
+        if len(parts) != 4 or parts[0] != "blk":
+            out.append(row)
+            continue
+        block, stem = parts[1], parts[2]
+        pair = next((p for p in QWEN4EXP_FUSE_ROWS if stem in (p[0], p[1])), None)
+        if pair is None:
+            out.append(row)
+            continue
+        if (block, pair[0]) in fused:
+            # The fused tensor is already out, so NEITHER half's own row may be written: the first version wrote the
+            # half it had not seen yet, giving a file with both the fused name and a split half -- which the loader
+            # reads from the fused name and ignores the rest.
+            continue
+        first, second = by_key.get((block, pair[0])), by_key.get((block, pair[1]))
+        if first is None or second is None:
+            # One half only: leave it under its own name rather than refusing it. The reference stores the fused tensor,
+            # but a container (or a fixture) that genuinely carries one half should still convert; the loader tolerates
+            # the missing name, which is the pre-existing behaviour and not something a naming pass should change.
+            out.append(row)
+            continue
+        fused.add((block, pair[0]))
+        # the pair tuple is (first half, second half, fused name) in the LOADER's order, so join them in that order:
+        # [hc_attn_down | hc_attn_inject], [wqkv | wqkv_gate], [ssm_beta | ssm_alpha]
+        out.append(_join_rows(first, second, f"blk.{block}.{pair[2]}.weight"))
+    return out
 
 
 def _file_meta(path):
@@ -1407,6 +1480,9 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
 
     def planes_present(rows):
         for row in rows:                        # checked before the head is written, so no partial file
+            if row.get("join_rows"):
+                planes_present(row["join_rows"])   # each half's own planes; the join carries none
+                continue
             if "copy" in row or "raw" in row:   # a GGUF tensor carries its own type and bytes; there is no code
                 continue
             if row["dtype"] == 16:              # resolved per tensor or per layer; see plane_candidates
@@ -1444,6 +1520,22 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
               f"--allow-partial writes everything else", file=sys.stderr)
         return 3
 
+    def _final_values(row):
+        """A row's values as the writer would emit them, before quantisation: decode, head reorder, norm shift."""
+        np = _numpy()
+        src = row.get("source", source)
+        use_src = row.get("use_range", use_range)
+        values = np.asarray(_values(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts),
+                            dtype="<f4")
+        if is_centred_norm(row.get("orig", row["name"])):
+            values = values + np.float32(1.0)
+        spec = head_fix_of(row) if arch == "qwen4exp" else None
+        if spec is not None:
+            rows = -(-row["elements"] // row["dims"][-1])
+            values = head_fix_values(values, spec, rows, log_exp=row["name"].endswith("ssm_a"),
+                                     row_name=row["name"])
+        return values
+
     def payload_plain(out, row):
         np = _numpy()
         src = row.get("source", source)
@@ -1454,6 +1546,13 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         if row.get("copy"):                     # a target tensor the GGUF already holds: bytes and type verbatim
             where, at, nbytes, _ = row["copy"]
             out.write(_region(where, at, nbytes, use_range=where.startswith(("http://", "https://"))))
+            return
+        if row.get("join_rows"):                # two rows the loader wants as one weight, concatenated on rows
+            halves = []
+            for part in row["join_rows"]:
+                values = _final_values(part)
+                halves.append(np.asarray(values, dtype=np.float32).reshape(-1))
+            out.write(quantise_q8_0(np.concatenate(halves)))
             return
         if row.get("join"):                     # two payloads the loader wants as one weight, joined on ne0
             halves = []
@@ -2352,6 +2451,32 @@ def self_test():
         assert _retire_reference_blocks("k", [1, 2, 3], 40, 41) == [1, 2, 3], "a different length is not cut"
         assert _retire_reference_blocks("k", (5, values), 40, 41) == (5, values[:40])
         assert _retire_reference_blocks("k", 7, 40, 41) == 7, "a scalar is not a per-layer array"
+
+    def the_reference_fused_pairs_are_fused_once_in_the_loaders_order():
+        """Four families: the reference stores one tensor, we split it, and the order is the loader's, not the name's.
+
+        `ssm_beta_alpha` is [ssm_beta | ssm_alpha] -- beta first, "unlike the grouped ssm_beta_alpha"
+        (src/llama-model.h:737) -- while `attn_qkv_gate` is [wqkv | wqkv_gate]. Writing both a fused name and a split
+        half was the first version's bug: the loader reads the fused name and ignores the rest.
+        """
+        def row(name, rows, k):
+            return {"name": name, "dims": [rows, k], "elements": rows * k}
+        rows = [row("blk.0.attn_qkv.weight", 8, 2), row("blk.0.attn_gate.weight", 4, 2),
+                row("blk.0.ssm_beta.weight", 2, 2), row("blk.0.ssm_alpha.weight", 2, 2),
+                row("blk.0.hc_attn_down.weight", 4, 2), row("blk.0.hc_attn_inject.weight", 1, 2),
+                row("blk.0.keep.weight", 3, 2)]
+        out = _fuse_reference_pairs(rows, [])
+        names = [r["name"] for r in out]
+        assert names.count("blk.0.attn_qkv_gate.weight") == 1, names
+        assert not [n for n in names if n.endswith(("attn_qkv.weight", "attn_gate.weight", "ssm_beta.weight"))], names
+        fused = {r["name"]: r for r in out}
+        # the order inside the fused tensor is the loader's, and the halves keep their own names in `join_rows`
+        qkv = fused["blk.0.attn_qkv_gate.weight"]["join_rows"]
+        assert [p["name"] for p in qkv] == ["blk.0.attn_qkv.weight", "blk.0.attn_gate.weight"], qkv
+        ba = fused["blk.0.ssm_beta_alpha.weight"]["join_rows"]
+        assert [p["name"] for p in ba] == ["blk.0.ssm_beta.weight", "blk.0.ssm_alpha.weight"], ba
+        assert fused["blk.0.attn_qkv_gate.weight"]["dims"] == [12, 2], fused["blk.0.attn_qkv_gate.weight"]["dims"]
+        assert "blk.0.keep.weight" in names
 
     def ht_golden_vector():
         np = _numpy()

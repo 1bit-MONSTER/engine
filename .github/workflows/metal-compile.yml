@@ -58,12 +58,18 @@ jobs:
         # Only llama.cpp: the Metal backend lives in the fork's ggml, and the deep submodules the
         # Linux build needs (xdna, hrx-system) are not part of this question.
         run: git submodule update --init --depth 1 third_party/llama.cpp
-      - name: Configure -- Metal on, backends dynamic
-        # GGML_BACKEND_DL=ON is what turns the Metal backend into a loadable module instead of a
-        # library linked into the binary; GGML_METAL=ON is what makes the backend exist at all.
+      - name: Configure -- Metal as a module, through the engine's own option
+        # ONEBIT_LLAMA_METAL_DL (engine#4416) is the ONE place that decides GGML_METAL=ON,
+        # GGML_BACKEND_DL=ON and GGML_NATIVE=OFF for route 5, and on a non-Apple host it refuses at
+        # configure time instead of producing a binary with no Metal module in it. Passing the three
+        # GGML_* flags by hand here duplicated that decision and would drift from it silently.
+        #
+        # The other half of the reason: until this row calls it, the option's Apple branch has NO
+        # coverage anywhere -- every arm for it is a configure-refusal on Linux. This job is the only
+        # thing that can exercise the path that builds the module.
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release \
-            -DGGML_METAL=ON -DGGML_BACKEND_DL=ON -DONEBIT_LLAMA_INPROC=ON
+            -DONEBIT_LLAMA_METAL_DL=ON -DONEBIT_LLAMA_INPROC=ON
       - name: Build (1bit plus every backend module the fork defines)
         # No --target: with GGML_BACKEND_DL the modules are part of the default target, and naming
         # `ggml-metal` would be a target the ENGINE does not define -- tools/ci/ci_targets_check.py

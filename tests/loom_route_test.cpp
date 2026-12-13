@@ -1430,9 +1430,17 @@ int main() {
                 const json av = onebit::loom::available_json(fv);
                 // ... and every slot the order carries has a key here, so a consumer never reads a known route
                 // as an unknown one (review on #4414: metal was in `order` and `skipped` but missing here).
-                check("route json: every route in the order has an availability key",
-                      av.contains("metal") && av["metal"] == false &&
-                      av.contains("loom") && av.contains("hip") && av.contains("cpu"));
+                // The rule stated above the map is "every route the ORDER can carry has a key here", so the arm
+                // walks the order instead of naming routes: a hardcoded list tests today's slots and passes happily
+                // the day a sixth kind is added to the order and forgotten in the map (review of #4424). If this
+                // fails, the named route in `missing` is the one to add.
+                std::string missing;
+                for (onebit::loom::RouteKind k : onebit::loom::default_route_order())
+                    if (!av.contains(onebit::loom::route_kind_name(k))) missing = onebit::loom::route_kind_name(k);
+                check("route json: every route in the order has an availability key (missing: " +
+                          (missing.empty() ? std::string("none") : missing) + ")",
+                      missing.empty() && !onebit::loom::default_route_order().empty());
+                check("route json: metal is reported as unavailable, not omitted", av["metal"] == false);
                 check("route json: a runnable Vulkan is not reported as earned",
                       av["vulkan"] == true && av["vulkan_earned"] == false);
                 fv.vulkan_earned = true;

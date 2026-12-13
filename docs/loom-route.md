@@ -27,7 +27,7 @@ model is decided per model by a route table, `config/loom-routes.json`:
 ### The route order, and `--route-order`
 
 The one binary tries every route on the box in one priority order (owner 12-12, `briefs/ONE-BINARY-WHOLE-BOX.md`):
-**Loom, then our HIP kernels through HRX, then Vulkan/llama.cpp, then the CPU**. Availability is a fact of the
+**Loom, then our HIP kernels through HRX, then Vulkan/llama.cpp, then CUDA, then Metal, then the CPU**. Availability is a fact of the
 box, so a route it cannot run is skipped, not assumed away: no matching Loom route, a build without the HRX
 server (`ONEBIT_HRX`, P2), a build with no `ggml-vulkan` module beside the binary (P3: `-DONEBIT_LLAMA_VULKAN_DL=ON`
 builds one, and several shipped builds do not). The CPU is the route that cannot fail, and an order without it is
@@ -38,16 +38,22 @@ selection is allowed again (`--device vulkan`, or naming it in `--route-order`),
 traffic to it until its measured tok/s and same-top-1 row lands -- "each route is earned". The skip line says which
 of the two it is, so an operator can tell a build without the module from a route that simply has not been earned.
 
-`--route-order loom,hip,vulkan,cpu` restates the order (with `--device auto`), so one binary can measure one
+CUDA (P4, route 4) has exactly the same shape, one slot later: `libggml-cuda.so` beside the binary is a route that
+*can* run, `--device cuda` is allowed only when that module registered an NVIDIA device (otherwise the refusal names
+"no module" / "module there but registered no device" separately), and the default order keeps sending no traffic
+to it until its measured row lands.
+
+`--route-order loom,hip,vulkan,cuda,cpu` restates the order (with `--device auto`), so one binary can measure one
 route against another; the order before it is unchanged when the flag is absent. Serve prints the winner and
 every route it skipped, with the reason, on one line:
 
 ```
-1bit serve: route order loom,hip,vulkan,cpu -> loom
-1bit serve: route order loom,hip,vulkan,cpu -> cpu (skipped loom: no usable Loom route matches this model,
+1bit serve: route order loom,hip,vulkan,cuda,cpu -> loom
+1bit serve: route order loom,hip,vulkan,cuda,cpu -> cpu (skipped loom: no usable Loom route matches this model,
              hip: this build has no HRX server (ONEBIT_HRX, P2),
              vulkan: the Vulkan route is not earned for default traffic yet (no measured tok/s row; name it
-             explicitly with --device vulkan to select it))
+             explicitly with --device vulkan to select it),
+             cuda: no ggml-cuda module beside the binary (build with -DONEBIT_LLAMA_CUDA_DL=ON, P4))
 ```
 
 `GET /v1/route` reports the same decision as data, so a client does not read stderr to find out which route served

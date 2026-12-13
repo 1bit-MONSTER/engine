@@ -42,11 +42,18 @@
    "state": "blocked",
    "selection": "Not routed: TARGET/058, no SPIR-V/Vulkan lowering for the Q4_K matvec.",
    "evidence": "engine#3888 step-4 comment; Lemonade Vulkan comparator pp128 2169.21, tg64 77.88"
+  },
+  {
+   "id": "cuda-nvidia",
+   "device": "gpu",
+   "state": "blocked",
+   "selection": "Not shipped: a ggml-cuda module beside the binary (P4, -DONEBIT_LLAMA_CUDA_DL=ON); allowed only when it registered an NVIDIA device, and ranked after Vulkan.",
+   "evidence": "engine#3883 P4: no NVIDIA machine on the fleet to measure a tok/s + same-top-1 row; the slot exists so the route is ranked rather than unranked"
   }
  ],
  "router": {
   "shipped": "1bit serve: a usable Loom GPU entry takes loom-serve; otherwise the llama.cpp fork on HRX.",
   "opt_in": "ONEBIT_LOOM_EMBED=1 with --embedding -m <Loom card directory> serves the card on xdna through loom-serve; disabled by default.",
-  "not_yet": "The HIP row is a measured fallback and the Vulkan row is blocked at TARGET/058; neither is a 1bit serve choice."
+  "not_yet": "The HIP row is a measured fallback, the Vulkan row is blocked at TARGET/058 and the CUDA row is blocked on owning an NVIDIA machine to gate it; none is a 1bit serve choice."
  }
 }

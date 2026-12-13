@@ -1354,25 +1354,28 @@ inline LoomHoldVerdict loom_hold(const nlohmann::json& page, double x_age, const
 // Pure by construction (order spec + facts in, decision out) so tests/loom_route_test.cpp pins the order and
 // the skip reasons without a GPU.
 
-enum class RouteKind { Loom, Hip, Vulkan, Metal, Cpu };
+enum class RouteKind { Loom, Hip, Vulkan, Cuda, Metal, Cpu };
 
 inline const char* route_kind_name(RouteKind k) {
     switch (k) {
         case RouteKind::Loom:   return "loom";
         case RouteKind::Hip:    return "hip";
         case RouteKind::Vulkan: return "vulkan";
+        case RouteKind::Cuda:   return "cuda";
         case RouteKind::Metal:  return "metal";
         case RouteKind::Cpu:    return "cpu";
     }
     return "?";
 }
 
-// What every build tries when --route-order is not given. Vulkan is in the order although no build can run it
-// yet (hrx.cmake forces GGML_VULKAN=OFF, P3): leaving it out would let a future module arrive unranked, and
-// pick_route skips it with a reason today instead of silently pretending the order was shorter.
+// What every build tries when --route-order is not given. Vulkan and CUDA are in the order although no build can
+// run either yet (hrx.cmake forces GGML_VULKAN=OFF, P3, and no shipped build enables GGML_CUDA, P4): leaving a slot
+// out would let a future module arrive unranked, and pick_route skips it with a reason today instead of silently
+// pretending the order was shorter. CUDA sits after Vulkan and before Metal, the order the one-binary plan names
+// (engine#3883 route 4).
 inline const std::vector<RouteKind>& default_route_order() {
     static const std::vector<RouteKind> order = {RouteKind::Loom, RouteKind::Hip, RouteKind::Vulkan,
-                                                RouteKind::Metal, RouteKind::Cpu};
+                                                RouteKind::Cuda, RouteKind::Metal, RouteKind::Cpu};
     return order;
 }
 
@@ -1398,7 +1401,7 @@ inline bool parse_route_order(const std::string& spec, std::vector<RouteKind>& o
         const std::string one = trimmed.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
         RouteKind k;
         if (one.empty()) { err = "--route-order: empty route in '" + spec + "'"; return false; }
-        if (!route_kind_from_name(one, k)) { err = "--route-order: unknown route '" + one + "' (loom, hip, vulkan, cpu)"; return false; }
+        if (!route_kind_from_name(one, k)) { err = "--route-order: unknown route '" + one + "' (loom, hip, vulkan, cuda, metal, cpu)"; return false; }
         for (RouteKind seen : out) {
             if (seen == k) { err = "--route-order: '" + one + "' appears twice"; return false; }
         }
@@ -1418,6 +1421,11 @@ struct RouteFacts {
     bool hip    = false;  // this build's llama-server has HRX, i.e. our HIP kernels through the HRX runtime
     bool vulkan_module = false;  // the module FILE is beside the binary (it may still map to nothing)
     bool vulkan = false;         // that module registered a Vulkan DEVICE, so the route CAN run (P3)
+    // P4 (engine#3883): the same two facts for ggml-cuda. `cuda_module` is the file, `cuda` is a DEVICE it
+    // registered. No shipped build sets either today; the slot exists so the route is ranked, and so a box that
+    // does have an NVIDIA device reports "the route is not earned" rather than "no CUDA in this build".
+    bool cuda_module = false;
+    bool cuda = false;
     // P5 (engine#3883): a Metal backend that registered a device. Apple builds only -- nothing in this
     // repository can set it today, which is the point: the slot exists so a macOS build arrives ranked
     // instead of unranked, and so the skip line can say why it is not used.
@@ -1426,6 +1434,9 @@ struct RouteFacts {
     // sends no traffic to it until its measured tok/s + same-top-1 row lands -- "each route is earned" -- so being
     // runnable is not the same as being ranked. The caller sets this when the operator named vulkan explicitly.
     bool vulkan_earned = false;
+    // The same "runnable is not ranked" rule for CUDA: explicit `--device cuda` is allowed when a device is
+    // registered, while the default order sends nothing to it until a measured tok/s + same-top-1 row lands.
+    bool cuda_earned = false;
     bool cpu    = true;   // the fork's CPU path is always there
 };
 
@@ -1434,6 +1445,7 @@ inline bool route_available(RouteKind k, const RouteFacts& f) {
         case RouteKind::Loom:   return f.loom;
         case RouteKind::Hip:    return f.hip;
         case RouteKind::Vulkan: return f.vulkan && f.vulkan_earned;
+        case RouteKind::Cuda:   return f.cuda && f.cuda_earned;
         case RouteKind::Metal:  return f.metal;
         case RouteKind::Cpu:    return f.cpu;
     }
@@ -1456,6 +1468,15 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
             return f.vulkan_earned ? ""
                                    : "the Vulkan route is not earned for default traffic yet (no measured tok/s row; "
                                      "name it explicitly with --device vulkan to select it)";
+        case RouteKind::Cuda:
+            if (!f.cuda && !f.cuda_module)
+                return "no ggml-cuda module beside the binary (build with -DONEBIT_LLAMA_CUDA_DL=ON, P4)";
+            if (!f.cuda)
+                return "the ggml-cuda module is beside the binary but registered no device (no NVIDIA driver, or a "
+                       "truncated copy)";
+            return f.cuda_earned ? ""
+                                 : "the CUDA route is not earned for default traffic yet (no measured tok/s row; "
+                                   "name it explicitly with --device cuda to select it)";
         case RouteKind::Metal:
             return f.metal ? "" : "no Metal backend on this box (macOS builds only; P5, OFF by default)";
         case RouteKind::Cpu:    return "";
@@ -1473,6 +1494,8 @@ inline json available_json(const RouteFacts& facts) {
                 {"hip", facts.hip},
                 {"vulkan", facts.vulkan},
                 {"vulkan_earned", facts.vulkan_earned},
+                {"cuda", facts.cuda},
+                {"cuda_earned", facts.cuda_earned},
                 {"cpu", facts.cpu}};
 }
 

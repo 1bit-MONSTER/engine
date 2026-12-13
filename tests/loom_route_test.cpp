@@ -1333,17 +1333,21 @@ int main() {
         std::vector<onebit::loom::RouteKind> order;
         std::string err;
         check("route order: the default order is the owner's, Loom first",
-              onebit::loom::parse_route_order("", order, err) && order.size() == 5 &&
+              onebit::loom::parse_route_order("", order, err) && order.size() == 6 &&
               order[0] == onebit::loom::RouteKind::Loom && order[1] == onebit::loom::RouteKind::Hip &&
-              order[2] == onebit::loom::RouteKind::Vulkan && order[3] == onebit::loom::RouteKind::Metal &&
-              order[4] == onebit::loom::RouteKind::Cpu);
+              order[2] == onebit::loom::RouteKind::Vulkan && order[3] == onebit::loom::RouteKind::Cuda &&
+              order[4] == onebit::loom::RouteKind::Metal && order[5] == onebit::loom::RouteKind::Cpu);
+        // P4 (engine#3883 route 4): CUDA sits after Vulkan and before Metal whatever else changes.
+        check("route order: cuda is named by the flag and ranks after vulkan",
+              onebit::loom::parse_route_order("loom,hip,vulkan,cuda,cpu", order, err) &&
+              order[3] == onebit::loom::RouteKind::Cuda);
         check("route order: 'auto' is the default order, so a wrapper can pass it unconditionally",
-              onebit::loom::parse_route_order("auto", order, err) && order.size() == 5);
+              onebit::loom::parse_route_order("auto", order, err) && order.size() == 6);
         check("route order: whitespace around commas is read as the order, not as a route name",
               onebit::loom::parse_route_order(" loom , cpu ", order, err) && order.size() == 2 &&
               order[0] == onebit::loom::RouteKind::Loom && order[1] == onebit::loom::RouteKind::Cpu);
         check("route order: an unknown route is refused by name",
-              !onebit::loom::parse_route_order("loom,cuda,cpu", order, err) && err.find("cuda") != std::string::npos);
+              !onebit::loom::parse_route_order("loom,banana,cpu", order, err) && err.find("banana") != std::string::npos);
         check("route order: a repeated route is refused",
               !onebit::loom::parse_route_order("loom,cpu,cpu", order, err) && err.find("twice") != std::string::npos);
         check("route order: an order that can exhaust itself (no cpu) is refused",
@@ -1395,6 +1399,23 @@ int main() {
         // still end on the CPU and NAME metal among the skips -- an unnamed route is one nobody can audit,
         // which is the mistake the Vulkan slot was added to avoid.
         f.vulkan_module = false;
+        // P4: the CUDA slot is the same shape -- a file is not a device, a device is not an earned route.
+        f.cuda_module = true; f.cuda = false; f.cuda_earned = false;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: a cuda module that registered no device is skipped with that reason",
+              d.kind == onebit::loom::RouteKind::Cpu &&
+              d.why.find("cuda: the ggml-cuda module is beside the binary but registered no device") != std::string::npos &&
+              d.why.find("no ggml-cuda module") == std::string::npos);
+        f.cuda = true;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: a CUDA device without a measured row is not earned for default traffic",
+              d.kind == onebit::loom::RouteKind::Cpu &&
+              d.why.find("cuda: the CUDA route is not earned") != std::string::npos);
+        f.cuda_earned = true;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: an earned CUDA route ranks after Vulkan and before Metal",
+              d.kind == onebit::loom::RouteKind::Cuda && d.why.find("vulkan:") != std::string::npos);
+        f.cuda = false; f.cuda_earned = false;
         d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
         check("route order: the Metal slot is skipped on a box with no Metal, and says so",
               d.kind == onebit::loom::RouteKind::Cpu &&

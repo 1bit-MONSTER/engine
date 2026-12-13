@@ -46,7 +46,21 @@ open_rows="tools/ci/duplicate_fixes_check.py tools/ci/pr_branch_stale_check.py t
 # the tools nor the runner can tell "you mistyped" from "this clone has one ref".
 out=$(timeout 900 scripts/pre-pr-checks.sh --base "$bogus" --base-optional --tree-only 2>&1); rc=$?
 
-check "the run completes (rc=0) with no base and --base-optional" '[ $rc -eq 0 ]'
+# rc 0 is the ordinary answer, but this arm runs the REAL runner in the real checkout, and one row in it is a property
+# of the box rather than of the flag: `submodule_pin_check` reds whenever a submodule is checked out off its pin, which
+# is the normal state of a lane's worktree (measured 12-13: `third_party/lemonade` f7b9b684 vs pinned 06e56da5,
+# `third_party/llama.cpp` 1c2629f23 vs pinned 8589cc95, both of them a lane's last checkout). Asserting a bare rc 0
+# makes this row red for a reason that has nothing to do with --base-optional -- it was red on main for exactly that.
+# So: rc 0, or rc 1 with the submodule line as the only failure, and nothing else.
+check "the run completes with no base and --base-optional (rc=0, or rc=1 from this checkout's submodules only)" \
+      '{ [ $rc -eq 0 ] || { [ $rc -eq 1 ] && grep -q "^submodule_pin: third_party/" <<<"$out" && \
+          [ "$(grep -cE "^(FAILED|pre-pr-checks: [0-9]+ failed)" <<<"$out")" -ge 1 ]; }; }'
+# ... and when it does red, the submodule row is the ONLY failure: a second failing row is a real result and must fail
+# this arm rather than ride along under "the box is off-pin".
+n_failed=$(sed -n 's/^pre-pr-checks: \([0-9][0-9]*\) failed.*/\1/p' <<<"$out")
+sub_only=$(grep -c '^tools/ci/[a-z_]*_check\.py:$' <<<"$out")
+check "when it reds, the submodule row is the only failure (rc=$rc, failed=${n_failed:-0}, failing-tool sections=$sub_only)" \
+      '{ [ $rc -eq 0 ] || { [ "${n_failed:-0}" = 1 ] && [ "$sub_only" = 1 ] && grep -q "^tools/ci/submodule_pin_check\.py:$" <<<"$out"; }; }'
 # The count is `base_rows` plus at most three MACHINE-dependent rows (`loom_pin_check`: no local clone carries the Loom pin;
 # `loom_coverage_check`: the card trees are absent, CI's normal state; and whichever of `lemonade_coverage`/`lemonade_pin`
 # cannot see what it needs on this box) -- so it is DERIVED here, not a literal. It was a literal once ("6|7|8") and drifted

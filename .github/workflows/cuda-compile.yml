@@ -81,12 +81,16 @@ jobs:
           ls -l build-cuda/bin/llama-cli build-cuda/bin/libggml-cuda.so* 2>/dev/null || \
             ls -l build-cuda/bin/llama-cli build-cuda/bin/llama-server
 
-      - name: Prove the CUDA backend is in the binary
+      - name: Prove the CUDA backend is a module that links CUDA
         run: |
           set -euo pipefail
-          ls -l build-cuda/bin/llama-server
-          ldd build-cuda/bin/llama-server | grep -E 'libcudart|libcublas'
-          echo "the pinned fork's CUDA backend compiles and links on a CPU runner"
+          # With GGML_BACKEND_DL the CUDA code is NOT linked into llama-server; it is libggml-cuda.so, and the
+          # module is what links libcudart/libcublas. The server-side check from #4328 would fail here by design.
+          mod=$(ls build-cuda/bin/libggml-cuda.so* 2>/dev/null | head -1)
+          [ -n "$mod" ] || { echo "::error::no libggml-cuda.so in build-cuda/bin"; exit 1; }
+          ls -l "$mod"
+          ldd "$mod" | grep -E 'libcudart|libcublas'
+          echo "the pinned fork's CUDA backend compiles as a module that links libcudart/libcublas"
 
       # P4 step 2: the module LOADS and the missing device is reported cleanly, not crashed on. The engine's
       # own `1bit llama-probe` smoke (tests/cuda_module_smoke_test.sh) runs where an engine build exists (GCC 16,

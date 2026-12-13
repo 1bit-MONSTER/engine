@@ -344,7 +344,9 @@ and on the CPU too: measured 12-13 against the installed child (build 11291, 21d
 `llama-server -m Qwen3-0.6B-Q4_K_M.gguf -ngl 0 --jinja` with no `-c` loads `n_slots = 4,
 n_ctx_slot = 40960`. `--fit`'s 4096 is `--fit-ctx`, "minimum ctx size that can be set by --fit" —
 the floor it can shrink *to* when a real device is short of memory, not the value an unset context
-takes. The estimate prices the model's own context on every route (engine#4423).
+takes. The estimate prices the model's own context on every route (engine#4423), and it follows the
+slot count where the pools are not shared: llama-server shares one KV pool when `-kvu` is given or
+`-np` is not, and an explicit `-np N` with no `-kvu` gives each of the N slots its own context.
 
 **A default context for the machine (engine#2986).** On HRX with no `--ctx-size`, serve keeps the
 model's own context when its plan fits *with room* - the need plus the 1 GiB reserve plus 4 GiB for

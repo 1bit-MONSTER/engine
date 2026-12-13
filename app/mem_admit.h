@@ -236,7 +236,17 @@ struct ModelNeed {
 
 // One model's weights, KV and recurrent state for a context of n_ctx tokens (0: the model's own,
 // as llama-server takes it) and n_seq sequences.
-inline ModelNeed model_need(const std::string& path, long long n_ctx, int n_seq, double k_bytes = 2, double v_bytes = 2) {
+//
+// `kv_unified`: llama-server shares ONE KV pool across slots when it is unified (`-kvu`, or no -np at
+// all — measured 12-13: `llama-server -m granite-1b.gguf -ngl 0` with no -c and no -np loads
+// `n_slots = 4, n_ctx_slot = 131072, kv_unified = 'true'`, one 131072-token pool, and `-np 4 -kvu`
+// keeps it one pool). Without it each slot gets its own context: `-np 2` reports
+// `kv_unified = 'false'` and allocates 2 x 131072, so the KV this prices has to be multiplied by
+// n_seq or the estimate is short by the slot count. `--fit off` restores one pool at -np 4 -kvu;
+// with --fit on it may instead shrink n_ctx_slot to --fit-ctx's 4096 floor, which only makes the
+// real allocation SMALLER than this estimate.
+inline ModelNeed model_need(const std::string& path, long long n_ctx, int n_seq, double k_bytes = 2, double v_bytes = 2,
+                            bool kv_unified = true) {
     ModelNeed m;
     m.weights = file_bytes(path);
     const GgufHeader h = read_gguf_header(path);
@@ -313,6 +323,8 @@ inline ModelNeed model_need(const std::string& path, long long n_ctx, int n_seq,
     } else {
         m.kv = uint64_t(double(head_layers) * (double(k_len) * k_bytes + double(v_len) * v_bytes) * tokens);
     }
+    // separate per-slot pools (no -kvu with an explicit -np): every slot holds its own context
+    if (!kv_unified) m.kv *= uint64_t(n_seq);
     return m;
 }
 
@@ -374,13 +386,23 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     const std::string c = arg({"-c", "--ctx-size"}), np = arg({"-np", "--parallel"});
     const long long n_ctx = c.empty() ? 0 : std::atoll(c.c_str());
     const int n_seq = np.empty() ? 4 : std::max(1, std::atoi(np.c_str()));   // llama-server's own default: 4 slots
+    // One shared KV pool per server unless the caller asked for separate ones: -kvu, or no -np at all.
+    // Measured 12-13 on granite-1b: no -np -> kv_unified 'true' (one 131072-token pool for 4 slots);
+    // an explicit -np 2 with no -kvu -> kv_unified 'false', 2 x 131072 -- a context per slot.
+    // A presence test, not arg(): -kvu is a bare flag, so arg() would read the NEXT token as its value.
+    auto has = [&](std::initializer_list<const char*> names) {
+        for (const char* n : names)
+            if (std::find(argv.begin(), argv.end(), n) != argv.end()) return true;
+        return false;
+    };
+    const bool kv_unified = has({"-kvu", "--kv-unified"}) || np.empty();
     const double kb = cache_type_bytes(arg({"-ctk", "--cache-type-k"})), vb = cache_type_bytes(arg({"-ctv", "--cache-type-v"}));
     const bool gpu = arg({"--device", "-dev"}).rfind("HRX", 0) == 0;
     need.gpu = need.gpu || gpu;
     // 0 below = resolve from the model's own context_length, which is what an unset -c allocates on every
     // arm (see this function's header comment for the measurement that retired the 4096 CPU floor).
     const long long ctx = n_ctx;
-    const ModelNeed m = model_need(model, ctx, n_seq, kb, vb);
+    const ModelNeed m = model_need(model, ctx, n_seq, kb, vb, kv_unified);
     // the ubatch the scores are built for: -ub, else llama.cpp's 512 (never above -b)
     const std::string ub = arg({"-ub", "--ubatch-size"}), b = arg({"-b", "--batch-size"});
     long long n_ubatch = ub.empty() ? 512 : std::atoll(ub.c_str());
@@ -398,7 +420,7 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     need.total += m.weights + m.kv + m.state + compute;
     const std::string draft = arg({"-md", "--model-draft"});
     if (!draft.empty()) {
-        const ModelNeed d = model_need(draft, m.n_ctx, n_seq, kb, vb);
+        const ModelNeed d = model_need(draft, m.n_ctx, n_seq, kb, vb, kv_unified);
         need.parts.push_back("draft " + gib(d.weights + d.kv + d.state));
         need.total += d.weights + d.kv + d.state;
     }

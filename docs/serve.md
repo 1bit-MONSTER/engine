@@ -769,7 +769,8 @@ route was ranked, so none is named.
 
 Runnable is not ranked: a `ggml-vulkan` module beside the binary means route 3 *can* run, and the default order
 still sends it no traffic until its measured tok/s and same-top-1 row lands ("each route is earned"). The full
-rule, the gate and the current rows are in [loom-route.md](loom-route.md).
+rule, the gate and the current rows are in [loom-route.md](loom-route.md); which routes are on by default today,
+and every measured row so far, are in [one-binary.md](one-binary.md).
 
 ### Removed devices and flags
 

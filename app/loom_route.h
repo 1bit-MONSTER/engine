@@ -1236,16 +1236,19 @@ inline bool loom_serve_runnable(const std::string& exe, const char* path_env, st
         why = exe + " is not an executable file";
         return false;
     }
-    const std::string path = path_env ? path_env : "";
-    for (size_t b = 0; path_env;) {
-        const size_t e = path.find(':', b);
-        const std::string dir = path.substr(b, e == std::string::npos ? std::string::npos : e - b);
-        if (runnable((dir.empty() ? std::string(".") : dir) + "/" + exe)) return true;
-        if (e == std::string::npos) break;
-        b = e + 1;
+    if (path_env) {
+        const std::string path = path_env;
+        for (size_t b = 0;;) {   // every entry, the last one included; ends at the entry with no ':' after it
+            const size_t e = path.find(':', b);
+            const std::string dir = path.substr(b, e == std::string::npos ? std::string::npos : e - b);
+            if (runnable((dir.empty() ? std::string(".") : dir) + "/" + exe)) return true;
+            if (e == std::string::npos) break;
+            b = e + 1;
+        }
     }
-    why = exe + " is not installed (not beside this binary as loom/" + exe + ", not on PATH; --loom-serve or "
-          "ONEBIT_LOOM_SERVE names one)";
+    // both places default_loom_serve looks beside the binary: the package's loom/ and the 1bit OS payload's ../loom/
+    why = exe + " is not installed (not beside this binary as loom/" + exe + " or ../loom/" + exe +
+          ", not on PATH; --loom-serve or ONEBIT_LOOM_SERVE names one)";
     return false;
 }
 

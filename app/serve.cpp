@@ -3631,7 +3631,7 @@ int serve_models(const Options& o) {
         std::vector<std::pair<std::string, std::string>> bodies;
         if (ready)
             for (const auto& b : backends) {
-                if (b.port <= 0) continue;
+                if (b.port <= 0) continue;   // the laya table has no in-process arm: every row here is a child
                 httplib::Client c("127.0.0.1", b.port);
                 c.set_connection_timeout(1);
                 c.set_read_timeout(3);
@@ -4735,11 +4735,17 @@ int serve_child(const Options& given) {
     srv.Get("/metrics", [&](const httplib::Request&, httplib::Response& r) {
         std::string text = metrics.render(lifecycle);
         int port = 0;
+        bool inproc = false;
         {
             std::unique_lock<std::mutex> lock(start_mu, std::try_to_lock);
             if (ready && lock.owns_lock() && (!laya || started[0])) port = backends[0].port;
+            if (!backends.empty()) inproc = backends[0].inproc;
         }
-        if (port) {
+        // An in-process route has a port it reserved and never bound (Launch::port is the child's), so probing it spends
+        // the whole connection timeout waiting for a listener that does not exist -- 1 s on every /metrics request, which
+        // is what this route pays for a backend half it does not have (review on #4419, found while correcting a docs
+        // sentence). The response was always correct: engine series, empty backend section, 200.
+        if (port && !inproc) {
             httplib::Client c("127.0.0.1", port);
             c.set_connection_timeout(1);
             c.set_read_timeout(3);

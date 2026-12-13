@@ -454,7 +454,8 @@ int main() {
                 std::printf("skip (running as root): a stale link that cannot be replaced refuses the card\n");
             } else {
                 check("a stale link that cannot be replaced refuses the card (not served on the stale target)",
-                      r6 && w6.find("cannot link") != std::string::npos &&
+                      r6 && w6.find("cannot replace") != std::string::npos &&
+                      w6.find("writable") != std::string::npos &&
                       fs::read_symlink(dir / "lc5" / "parameter" / "m.gguf") == dir / "snap" / "d.gguf");
             }
             fs::permissions(dir / "lc5" / "parameter", fs::perms::owner_all);
@@ -470,7 +471,7 @@ int main() {
             std::string w7;
             const int n7 = loom::loom_link_card_parameters((dir / "lc6" / "model.json").string(), (dir / "snap" / "m.gguf").string(), w7, &r7);
             check("a link whose directory cannot exist refuses the card, also as root (and says why)",
-                  n7 == 0 && r7 && w7.find("cannot link") != std::string::npos);
+                  n7 == 0 && r7 && w7.find("cannot create") != std::string::npos);
         }
         // engine#3553 review: another named origin's weight (the native Inkling card's `@mxfp8/` experts, pulled from their
         // own repo) must be in place in the variant that serves this model, or the card is refused naming the repo to pull

@@ -1351,13 +1351,14 @@ inline LoomHoldVerdict loom_hold(const nlohmann::json& page, double x_age, const
 // Pure by construction (order spec + facts in, decision out) so tests/loom_route_test.cpp pins the order and
 // the skip reasons without a GPU.
 
-enum class RouteKind { Loom, Hip, Vulkan, Cpu };
+enum class RouteKind { Loom, Hip, Vulkan, Metal, Cpu };
 
 inline const char* route_kind_name(RouteKind k) {
     switch (k) {
         case RouteKind::Loom:   return "loom";
         case RouteKind::Hip:    return "hip";
         case RouteKind::Vulkan: return "vulkan";
+        case RouteKind::Metal:  return "metal";
         case RouteKind::Cpu:    return "cpu";
     }
     return "?";
@@ -1367,7 +1368,8 @@ inline const char* route_kind_name(RouteKind k) {
 // yet (hrx.cmake forces GGML_VULKAN=OFF, P3): leaving it out would let a future module arrive unranked, and
 // pick_route skips it with a reason today instead of silently pretending the order was shorter.
 inline const std::vector<RouteKind>& default_route_order() {
-    static const std::vector<RouteKind> order = {RouteKind::Loom, RouteKind::Hip, RouteKind::Vulkan, RouteKind::Cpu};
+    static const std::vector<RouteKind> order = {RouteKind::Loom, RouteKind::Hip, RouteKind::Vulkan,
+                                                RouteKind::Metal, RouteKind::Cpu};
     return order;
 }
 
@@ -1413,6 +1415,10 @@ struct RouteFacts {
     bool hip    = false;  // this build's llama-server has HRX, i.e. our HIP kernels through the HRX runtime
     bool vulkan_module = false;  // the module FILE is beside the binary (it may still map to nothing)
     bool vulkan = false;         // that module registered a Vulkan DEVICE, so the route CAN run (P3)
+    // P5 (engine#3883): a Metal backend that registered a device. Apple builds only -- nothing in this
+    // repository can set it today, which is the point: the slot exists so a macOS build arrives ranked
+    // instead of unranked, and so the skip line can say why it is not used.
+    bool metal  = false;
     // Owner ruling 12-15 10:00, RFC #213: explicit selection of Vulkan is allowed again. The DEFAULT order still
     // sends no traffic to it until its measured tok/s + same-top-1 row lands -- "each route is earned" -- so being
     // runnable is not the same as being ranked. The caller sets this when the operator named vulkan explicitly.
@@ -1425,6 +1431,7 @@ inline bool route_available(RouteKind k, const RouteFacts& f) {
         case RouteKind::Loom:   return f.loom;
         case RouteKind::Hip:    return f.hip;
         case RouteKind::Vulkan: return f.vulkan && f.vulkan_earned;
+        case RouteKind::Metal:  return f.metal;
         case RouteKind::Cpu:    return f.cpu;
     }
     return false;
@@ -1446,6 +1453,8 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
             return f.vulkan_earned ? ""
                                    : "the Vulkan route is not earned for default traffic yet (no measured tok/s row; "
                                      "name it explicitly with --device vulkan to select it)";
+        case RouteKind::Metal:
+            return f.metal ? "" : "no Metal backend on this box (macOS builds only; P5, OFF by default)";
         case RouteKind::Cpu:    return "";
     }
     return "";

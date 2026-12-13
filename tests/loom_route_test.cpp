@@ -1333,11 +1333,12 @@ int main() {
         std::vector<onebit::loom::RouteKind> order;
         std::string err;
         check("route order: the default order is the owner's, Loom first",
-              onebit::loom::parse_route_order("", order, err) && order.size() == 4 &&
+              onebit::loom::parse_route_order("", order, err) && order.size() == 5 &&
               order[0] == onebit::loom::RouteKind::Loom && order[1] == onebit::loom::RouteKind::Hip &&
-              order[2] == onebit::loom::RouteKind::Vulkan && order[3] == onebit::loom::RouteKind::Cpu);
+              order[2] == onebit::loom::RouteKind::Vulkan && order[3] == onebit::loom::RouteKind::Metal &&
+              order[4] == onebit::loom::RouteKind::Cpu);
         check("route order: 'auto' is the default order, so a wrapper can pass it unconditionally",
-              onebit::loom::parse_route_order("auto", order, err) && order.size() == 4);
+              onebit::loom::parse_route_order("auto", order, err) && order.size() == 5);
         check("route order: whitespace around commas is read as the order, not as a route name",
               onebit::loom::parse_route_order(" loom , cpu ", order, err) && order.size() == 2 &&
               order[0] == onebit::loom::RouteKind::Loom && order[1] == onebit::loom::RouteKind::Cpu);
@@ -1389,6 +1390,21 @@ int main() {
               d.why.find("registered no device") != std::string::npos &&
               d.why.find("no ggml-vulkan module") == std::string::npos);
         f.vulkan_module = false;
+        // P5 (engine#3883): Metal has a slot so a macOS build arrives ranked rather than unranked, and so the
+        // skip line can say why it is not used. Nothing in this tree sets the fact, so the default order must
+        // still end on the CPU and NAME metal among the skips -- an unnamed route is one nobody can audit,
+        // which is the mistake the Vulkan slot was added to avoid.
+        f.vulkan_module = false;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: the Metal slot is skipped on a box with no Metal, and says so",
+              d.kind == onebit::loom::RouteKind::Cpu &&
+              d.why.find("metal: no Metal backend on this box") != std::string::npos);
+        // ... and a box that has one outranks the CPU, sitting after Vulkan in the order.
+        f.metal = true;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: a Metal device outranks the CPU and sits after Vulkan",
+              d.kind == onebit::loom::RouteKind::Metal && d.why.find("vulkan:") != std::string::npos);
+        f.metal = false;
         {
             // GET /v1/route: the decision as data, so a client does not parse the start-up sentence
             onebit::loom::RouteFacts f2;

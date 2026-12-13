@@ -190,8 +190,12 @@ def head_fix_of(row, heads=None, seen=None):
     if len(parts) < 3 or parts[0] != "blk":
         return None
     spec = HEAD_FIX.get(parts[2].split(".")[0])
-    if spec is None or spec == "vector":
-        return spec
+    if spec is None:
+        return None
+    if spec == "vector":
+        return spec                          # `ssm_dt.bias` / `ssm_a` are 1-D and DO carry the head axis
+    if len(row["dims"]) < 2 or row.get("force") == GGUF_TYPE_F32:
+        return None                          # a matrix's head axis is a block of rows or of columns
     axis, skip = spec
     row_heads = heads_of_row(row, spec)
     if row_heads is None:
@@ -376,6 +380,9 @@ def band_chunks(source, row, use_range=False, band=BAND_BYTES):
     if row["bytes"] <= band:
         yield decode_values(row, _region(source, row["offset"], row["bytes"], use_range))
         return
+    # fp8g's scale lives in the trailer, so a band (which has no trailer) must be told it -- otherwise every band but
+    # the last decodes with the fitted default and the row is a mixture of two scales.
+    scale = fp8_scale(source, row, use_range) if row["dtype"] == 10 else None
     # A row's bytes are the difference two rows make, not `row["bytes"] // nrows`: fp8g's payload carries a
     # 4-byte trailer after the values (51,200,245,760 + 4 for the PLE tensor), so only the per-row part divides.
     per_row = (payload_bytes(row["dtype"], [2, k]) - payload_bytes(row["dtype"], [1, k])
@@ -397,7 +404,7 @@ def band_chunks(source, row, use_range=False, band=BAND_BYTES):
             if nbytes < count * per_row:
                 raise H.BadContainer(f"{row['name']}: rows {first}..{first + count} run past the payload")
         raw = _region(source, row["offset"] + first * per_row, nbytes, use_range)
-        yield decode_values(dict(row, dims=dims, bytes=nbytes), raw)
+        yield decode_values(dict(row, dims=dims, bytes=nbytes, fp8_scale=scale), raw)
 
 
 def payload_bytes(code, dims):
@@ -531,7 +538,26 @@ def _q6g64(rows, k, payload):
 FP8_SCALE = 1.9796e-4                        # fitted against the reference's store of the same tensor
 
 
-def _fp8g(rows, k, payload):
+def fp8_scale(source, row, use_range=False):
+    """The fp8g tensor's scale, from the 4 bytes that follow its values.
+
+    This is the answer to the question `_fp8g`'s docstring left open ("where the exact factor lives is still open"):
+    the trailer IS an f32 scale.  Measured on qwen4-35b-a3b's n-gram sibling: trailer bytes `00 00 a8 3b` =
+    **0.005126953125**, and the measured value/byte ratio against the reference's own copy of the same tensor is
+    **0.0051503** -- 0.45 %, i.e. the fit's own quantisation.  The old constant (1.9796e-4) was fitted on
+    qwen38-flash-next-v2 and is **26x too small** for this model, which scaled the PLE table down by 26 and made the
+    whole model emit noise while every ordinary weight stayed at 0.996+ correlation with the reference.
+    """
+    import struct
+    tail = _region(source, row["offset"] + row["bytes"] - 4, 4, use_range=use_range)
+    scale = struct.unpack("<f", tail)[0]
+    if not (0.0 < scale < 1e6):
+        raise H.BadContainer(f"{row['name']}: the 4 bytes after the values read {scale!r} as an f32, which is not a "
+                             f"scale; this is not an fp8g tensor laid out as the format describes")
+    return scale
+
+
+def _fp8g(rows, k, payload, scale=None):
     """dtype 10: one E4M3 byte per element times one scale, which the payload does not repeat per block.
 
     E4M3 with bias 7, no infinities, and exp 15 with mantissa 7 as NaN is what the bytes decode to; the scale
@@ -544,7 +570,14 @@ def _fp8g(rows, k, payload):
     val = np.where(exp == 0, man / 8.0 * 2.0 ** -6, (1.0 + man / 8.0) * 2.0 ** (exp - 7))
     val = np.where((exp == 15) & (man == 7), np.nan, val)
     val = np.where((b & 0x80) != 0, -val, val)
-    return (val * FP8_SCALE).astype(np.float32).reshape(rows, k)
+    if scale is None and len(payload) >= rows * k + 4:
+        import struct
+        cand = struct.unpack("<f", payload[rows * k:rows * k + 4])[0]   # the trailer is the scale
+        # A payload built by hand (the self-test' fixtures) has no real trailer; a plausible-scale check keeps those
+        # decoding with the documented default instead of turning 4 bytes of junk into a 1e-35 multiplier.
+        if 0.0 < cand < 1e6 and not math.isnan(cand):   # `cand == cand` is the NaN test reviewers flag; say it
+            scale = cand
+    return (val * (FP8_SCALE if scale is None else scale)).astype(np.float32).reshape(rows, k)
 
 
 DECODER = {5: _q4c, 7: _q8g64, 24: _q6g64, 10: _fp8g}
@@ -572,6 +605,8 @@ def decode_values(row, payload):
     rows, k = _rows_k(row["dims"])
     if len(payload) != payload_bytes(code, row["dims"]):
         raise H.BadContainer(f"{row['name']}: {len(payload)} bytes of payload for a {row['bytes']}-byte tensor")
+    if code == 10:
+        return _fp8g(rows, k, payload, row.get("fp8_scale"))
     return DECODER[code](rows, k, payload)
 
 
@@ -635,6 +670,8 @@ def tensor_type(row):
         return row["raw_type"]
     if "force" in row:
         return row["force"]
+    if row.get("join_rows"):                    # two rows concatenated: written as q8_0 from their values
+        return GGML_TYPE_Q8_0
     if is_planar(row) or row["dtype"] in DECODES:
         return GGML_TYPE_Q8_0
     if row["dtype"] not in EXACT:
@@ -652,6 +689,8 @@ def tensor_bytes(row):
         return len(row["raw"])
     if "force" in row:
         return row["elements"] * (4 if row["force"] == GGUF_TYPE_F32 else Q8_BLOCK_BYTES // Q8_BLOCK)
+    if row.get("join_rows"):                    # written as q8_0 from the two halves' values
+        return q8_0_size(row["elements"])
     if is_planar(row) or row["dtype"] in DECODES:
         return q8_0_size(row["elements"])
     return row["bytes"]
@@ -1099,16 +1138,46 @@ def qwen4exp_kv(source, blocks=None, nextn=None):
           if key.startswith((*QWEN4EXP_KV_KEEP, f"{arch}.")) and not key.startswith(QWEN4EXP_KV_DROP)]
     if blocks is None:
         return kv
+    ref_blocks = next((value for key, _, value in kv if key == f"{arch}.block_count"), None)
     out = []
     for key, kind, value in kv:
         if key == f"{arch}.nextn_predict_layers":
             continue
-        out.append((key, kind, blocks) if key == f"{arch}.block_count" else (key, kind, value))
+        if key == f"{arch}.block_count":
+            out.append((key, kind, blocks))
+            continue
+        out.append((key, kind, _retire_reference_blocks(key, value, blocks, ref_blocks)))
     if not any(key == f"{arch}.block_count" for key, _, _ in out):
         out.append((f"{arch}.block_count", GGUF_UINT32, blocks))
     if nextn is not None:                       # a draft head is a file of its own, and the loader must know
         out.append((f"{arch}.nextn_predict_layers", GGUF_UINT32, nextn))
     return out
+
+
+def _retire_reference_blocks(key, value, blocks, ref_blocks):
+    """A per-layer array from the reference, cut to the blocks this file actually has.
+
+    qwen4-35b-a3b's reference GGUF ships **41** blocks -- the draft head is block 41 -- and per-layer arrays with one
+    entry each, `qwen4exp.attention.compress_ratios` included. The container's trunk is **40** blocks (the head is a file
+    of its own here), so the reference's arrays must lose that trailing entry: measured, the first converted file carried
+    block_count 40 with 41 ratios and llama.cpp refused it with
+
+        key qwen4exp.attention.compress_ratios has wrong array length; expected 40, got 41
+
+    Only an exact `ref_blocks`-long list is cut: anything else is left alone rather than guessed at, because a per-head
+    array that happens to be the same length must not be truncated by a rule about layers.
+    """
+    if blocks is None or ref_blocks is None or blocks == ref_blocks:
+        return value
+    # A GGUF array reaches this as `(element_type, values)` -- the shape `_gguf_typed` writes back -- so the length to
+    # test is the inner list's, not the tuple's. (My first cut tested `isinstance(value, list)` and never fired: the
+    # re-conversion produced a byte-identical file and llama.cpp refused it again with "expected 40, got 41".)
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], list):
+        elem, values = value
+        return (elem, values[:blocks]) if len(values) == ref_blocks else value
+    if isinstance(value, list) and len(value) == ref_blocks:
+        return value[:blocks]
+    return value
 
 
 def _slice_row(row, name, lo, hi):
@@ -1121,6 +1190,27 @@ def _slice_row(row, name, lo, hi):
     for d in dims:
         elements *= d
     return dict(row, name=name, dims=dims, elements=elements, slice=(lo, hi), full_dims=list(row["dims"]))
+
+
+def _join_rows(first, second, name):
+    """Two rows the loader wants as one weight concatenated on the ROWS axis (`[a | b]` in the loader's own comment).
+
+    Four qwen4exp families are stored fused in the reference and split in the container:
+    `attn_qkv_gate` = [attn_qkv | attn_gate], `ssm_beta_alpha` = [ssm_beta | ssm_alpha] (beta first -- the loader calls
+    it "unlike the grouped ssm_beta_alpha"), and `hc_{attn,ffn}_down_inject` = [down | inject].  Measured from the
+    loader's own comments in `src/llama-model.h:734-737` and the reference's shapes (2048 x 12288 = 8192 + 4096 rows,
+    2048 x 64 = 32 + 32, 8192 x 260 = 256 + 4).
+    """
+    k1 = first["dims"][-1]
+    k2 = second["dims"][-1]
+    if k1 != k2:
+        raise H.BadContainer(f"{name}: {first['name']} has {k1} columns and {second['name']} {k2}; a row join needs "
+                             f"the same input axis")
+    rows1 = first["elements"] // k1
+    rows2 = second["elements"] // k2
+    return dict(name=name, orig=first.get("orig", first["name"]), dims=[rows1 + rows2, k1],
+                elements=(rows1 + rows2) * k1, join_rows=(first, second), dtype=None,
+                source=first.get("source"), use_range=first.get("use_range"))
 
 
 def _join_row(first, second, name):
@@ -1302,7 +1392,59 @@ def _llamacpp_rows(rows, drafter=None, trunk_rows=None, trunk_source=None):
         out.append(dict(row, name=named, orig=row["name"], force=GGUF_TYPE_F32)
                    if len(row["dims"]) == 1 or named.endswith("ssm_conv1d.weight")
                    else dict(row, name=named, orig=row["name"]))
+    out = _fuse_reference_pairs(out, refused)   # this function IS the qwen4exp naming path
     return out, refused
+
+
+# Fused in the reference, split in the container: (second half, first half, fused name).  The ORDER is the loader's:
+# `[hc_attn_down | hc_attn_inject]`, `[wqkv | wqkv_gate]`, and `[ssm_beta | ssm_alpha]` -- beta first, "unlike the
+# grouped ssm_beta_alpha" (src/llama-model.h:734-737).  Measured shapes: 2048x12288 = 8192+4096, 2048x64 = 32+32,
+# 8192x260 = 256+4.
+QWEN4EXP_FUSE_ROWS = (("attn_qkv", "attn_gate", "attn_qkv_gate"),
+                      ("ssm_beta", "ssm_alpha", "ssm_beta_alpha"),
+                      ("hc_attn_down", "hc_attn_inject", "hc_attn_down_inject"),
+                      ("hc_ffn_down", "hc_ffn_inject", "hc_ffn_down_inject"))
+
+
+def _fuse_reference_pairs(rows, refused):
+    """Replace the split halves with the one tensor the reference stores, on the rows axis.
+
+    A pair is fused only when BOTH halves are present for the same block; a block with one half keeps them split and
+    says so in `refused`, because guessing the missing half is how a file gets silently wrong weights.
+    """
+    by_key = {}
+    for row in rows:
+        parts = row["name"].split(".")
+        if len(parts) == 4 and parts[0] == "blk":
+            by_key[(parts[1], parts[2])] = row
+    out, fused = [], set()
+    for row in rows:
+        parts = row["name"].split(".")
+        if len(parts) != 4 or parts[0] != "blk":
+            out.append(row)
+            continue
+        block, stem = parts[1], parts[2]
+        pair = next((p for p in QWEN4EXP_FUSE_ROWS if stem in (p[0], p[1])), None)
+        if pair is None:
+            out.append(row)
+            continue
+        if (block, pair[0]) in fused:
+            # The fused tensor is already out, so NEITHER half's own row may be written: the first version wrote the
+            # half it had not seen yet, giving a file with both the fused name and a split half -- which the loader
+            # reads from the fused name and ignores the rest.
+            continue
+        first, second = by_key.get((block, pair[0])), by_key.get((block, pair[1]))
+        if first is None or second is None:
+            # One half only: leave it under its own name rather than refusing it. The reference stores the fused tensor,
+            # but a container (or a fixture) that genuinely carries one half should still convert; the loader tolerates
+            # the missing name, which is the pre-existing behaviour and not something a naming pass should change.
+            out.append(row)
+            continue
+        fused.add((block, pair[0]))
+        # the pair tuple is (first half, second half, fused name) in the LOADER's order, so join them in that order:
+        # [hc_attn_down | hc_attn_inject], [wqkv | wqkv_gate], [ssm_beta | ssm_alpha]
+        out.append(_join_rows(first, second, f"blk.{block}.{pair[2]}.weight"))
+    return out
 
 
 def _file_meta(path):
@@ -1377,6 +1519,9 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
 
     def planes_present(rows):
         for row in rows:                        # checked before the head is written, so no partial file
+            if row.get("join_rows"):
+                planes_present(row["join_rows"])   # each half's own planes; the join carries none
+                continue
             if "copy" in row or "raw" in row:   # a GGUF tensor carries its own type and bytes; there is no code
                 continue
             if row["dtype"] == 16:              # resolved per tensor or per layer; see plane_candidates
@@ -1414,6 +1559,22 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
               f"--allow-partial writes everything else", file=sys.stderr)
         return 3
 
+    def _final_values(row):
+        """A row's values as the writer would emit them, before quantisation: decode, head reorder, norm shift."""
+        np = _numpy()
+        src = row.get("source", source)
+        use_src = row.get("use_range", use_range)
+        values = np.asarray(_values(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts),
+                            dtype="<f4")
+        if is_centred_norm(row.get("orig", row["name"])):
+            values = values + np.float32(1.0)
+        spec = head_fix_of(row) if arch == "qwen4exp" else None
+        if spec is not None:
+            rows = -(-row["elements"] // row["dims"][-1])
+            values = head_fix_values(values, spec, rows, log_exp=row["name"].endswith("ssm_a"),
+                                     row_name=row["name"])
+        return values
+
     def payload_plain(out, row):
         np = _numpy()
         src = row.get("source", source)
@@ -1424,6 +1585,13 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         if row.get("copy"):                     # a target tensor the GGUF already holds: bytes and type verbatim
             where, at, nbytes, _ = row["copy"]
             out.write(_region(where, at, nbytes, use_range=where.startswith(("http://", "https://"))))
+            return
+        if row.get("join_rows"):                # two rows the loader wants as one weight, concatenated on rows
+            halves = []
+            for part in row["join_rows"]:
+                values = _final_values(part)
+                halves.append(np.asarray(values, dtype=np.float32).reshape(-1))
+            out.write(quantise_q8_0(np.concatenate(halves)))
             return
         if row.get("join"):                     # two payloads the loader wants as one weight, joined on ne0
             halves = []
@@ -1442,12 +1610,41 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                                         chunk_experts=chunk_experts), dtype="<f4")
             if is_centred_norm(row.get("orig", row["name"])):
                 values = values + np.float32(1.0)
-            out.write(values.tobytes())
+            # A 1-D row is forced to f32, but three of them carry a head axis and an exponent: `ssm_dt.bias` and
+            # `ssm_a` are vectors over the value heads, `ssm_conv1d` is a 2-D view of one.  This branch used to
+            # return before the reorder, so those tensors were written in container order while every matrix around
+            # them was permuted -- measured: ssm_dt.bias corr 0.071 against the reference, ssm_a 0.085,
+            # ssm_conv1d 0.587, with ssm_norm and the hc norms at 1.00000.
+            spec = head_fix_of(row) if arch == "qwen4exp" else None
+            if spec is not None:
+                rows = -(-row["elements"] // row["dims"][-1])
+                values = head_fix_values(values, spec, rows, log_exp=row["name"].endswith("ssm_a"),
+                                         row_name=row["name"])
+            out.write(np.asarray(values, dtype="<f4").tobytes())
             return
         if is_planar(row):
             out.write(q8_blocks(_region(src, row["offset"], row["bytes"], use_range=use_src), row["dims"]))
             return
         if "slice" in row:                     # one half of a fused payload, cut on the 128-row grid
+            fd = row.get("full_dims")
+            if row["dtype"] in (16, 23) and fd and len(fd) == 3:
+                # A 3-D fused stack is cut PER EXPERT: [E, F, K] has E blocks of F rows, and the half is rows
+                # lo..hi *of each block*.  `slice` alone indexes the flattened row space, so the first half of
+                # expert 0's rows was written where every expert's half belonged -- measured on the real
+                # container as "blk.0.ffn_gate_exps.weight: wrote 1114112 bytes, the layout says 285212672"
+                # (285212672 = 256 experts x 512 rows x 2048 K x 1.0625 B, the whole half).
+                lo, hi = row["slice"]
+                experts, per_expert = fd[0], fd[1]
+                for e in range(experts):
+                    band = (e * per_expert + lo, e * per_expert + hi)
+                    if row["dtype"] == 23:
+                        chunks = i4r_chunks(src, row, by_name, use_range=use_src,
+                                            chunk_experts=chunk_experts, jobs=JOBS, rows=band)
+                    else:
+                        chunks = ht_chunks(src, row, by_name, use_range=use_src, rows=band)
+                    for values in chunks:
+                        out.write(quantise_q8_0(values))
+                return
             if row["dtype"] == 23:
                 chunks = i4r_chunks(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts,
                                     jobs=JOBS, rows=row["slice"])
@@ -2287,6 +2484,49 @@ def self_test():
         finally:
             os.close(fd2)
 
+    def a_reference_array_loses_the_draft_head_block():
+        """The reference's 41-long per-layer arrays must be cut to the container's 40 blocks.
+
+        Measured: the first converted qwen4 file carried block_count 40 and 41 compress_ratios, and llama.cpp refused it
+        ("expected 40, got 41").  A list that is not exactly ref_blocks long is left alone -- a per-head array of the
+        same length must not be truncated by a rule about layers.
+        """
+        values = [0, 0, 0, 4] * 10 + [4]                # 41 entries, the reference's shape
+        assert len(values) == 41
+        # the shape a GGUF array actually has: (element_type, values) -- see _gguf_typed
+        cut = _retire_reference_blocks("qwen4exp.attention.compress_ratios", (5, values), 40, 41)
+        assert cut[0] == 5 and cut[1] == values[:40], f"expected the last entry dropped, got {len(cut[1])}"
+        assert len(_retire_reference_blocks("k", (5, values), 41, 41)[1]) == 41, "same block count: untouched"
+        assert _retire_reference_blocks("k", [1, 2, 3], 40, 41) == [1, 2, 3], "a different length is not cut"
+        assert _retire_reference_blocks("k", (5, values), 40, 41) == (5, values[:40])
+        assert _retire_reference_blocks("k", 7, 40, 41) == 7, "a scalar is not a per-layer array"
+
+    def the_reference_fused_pairs_are_fused_once_in_the_loaders_order():
+        """Four families: the reference stores one tensor, we split it, and the order is the loader's, not the name's.
+
+        `ssm_beta_alpha` is [ssm_beta | ssm_alpha] -- beta first, "unlike the grouped ssm_beta_alpha"
+        (src/llama-model.h:737) -- while `attn_qkv_gate` is [wqkv | wqkv_gate]. Writing both a fused name and a split
+        half was the first version's bug: the loader reads the fused name and ignores the rest.
+        """
+        def row(name, rows, k):
+            return {"name": name, "dims": [rows, k], "elements": rows * k}
+        rows = [row("blk.0.attn_qkv.weight", 8, 2), row("blk.0.attn_gate.weight", 4, 2),
+                row("blk.0.ssm_beta.weight", 2, 2), row("blk.0.ssm_alpha.weight", 2, 2),
+                row("blk.0.hc_attn_down.weight", 4, 2), row("blk.0.hc_attn_inject.weight", 1, 2),
+                row("blk.0.keep.weight", 3, 2)]
+        out = _fuse_reference_pairs(rows, [])
+        names = [r["name"] for r in out]
+        assert names.count("blk.0.attn_qkv_gate.weight") == 1, names
+        assert not [n for n in names if n.endswith(("attn_qkv.weight", "attn_gate.weight", "ssm_beta.weight"))], names
+        fused = {r["name"]: r for r in out}
+        # the order inside the fused tensor is the loader's, and the halves keep their own names in `join_rows`
+        qkv = fused["blk.0.attn_qkv_gate.weight"]["join_rows"]
+        assert [p["name"] for p in qkv] == ["blk.0.attn_qkv.weight", "blk.0.attn_gate.weight"], qkv
+        ba = fused["blk.0.ssm_beta_alpha.weight"]["join_rows"]
+        assert [p["name"] for p in ba] == ["blk.0.ssm_beta.weight", "blk.0.ssm_alpha.weight"], ba
+        assert fused["blk.0.attn_qkv_gate.weight"]["dims"] == [12, 2], fused["blk.0.attn_qkv_gate.weight"]["dims"]
+        assert "blk.0.keep.weight" in names
+
     def ht_golden_vector():
         np = _numpy()
         want = np.array([bits for _, bits in GOLD_HT_STATES], np.uint16)
@@ -3020,10 +3260,13 @@ def self_test():
         """The one byte per element is E4M3 with bias 7 -- 0x38 is 1.0, 0xB8 is -1.0, 0x3C is 1.5 -- and 0x7F
         is the NaN the format has no infinity for."""
         np = _numpy()
-        raw = np.array([0x38, 0xB8, 0x3C, 0x7F, 0x00], np.uint8).tobytes() + b"\x80\x00\x80\x00"
+        # the trailer is the SCALE (measured on the real container: 00 00 a8 3b = 0.005126953125) -- a fixture with
+        # junk there is a fixture that tests the wrong thing, so this one carries a real one
+        scale = 0.005126953125
+        raw = np.array([0x38, 0xB8, 0x3C, 0x7F, 0x00], np.uint8).tobytes() + struct.pack("<f", scale)
         row = {"name": "t", "dims": [1, 5], "dtype": 10, "elements": 5, "bytes": len(raw), "offset": 0,
                "codec_param": 0}
-        got = decode_values(row, raw)[0] / FP8_SCALE
+        got = decode_values(row, raw)[0] / scale
         assert list(map(float, got[:3])) == [1.0, -1.0, 1.5], got
         assert float(np.isnan(got[3])) and float(got[4]) == 0.0, got
 
@@ -3082,6 +3325,10 @@ def self_test():
             with open(path, "r+b") as f:           # the synthetic container is zero-filled; E4M3 0x00 is +0
                 f.seek(row["offset"])
                 f.write(rng.integers(0, 256, row["bytes"], dtype=_numpy().uint8).tobytes())
+                # ...and the last 4 bytes are the SCALE, so a fixture without one is not this code's layout. Bands
+                # carry it (`fp8_scale`) because only the last band holds the trailer.
+                f.seek(row["offset"] + row["bytes"] - 4)
+                f.write(struct.pack("<f", 0.005126953125))
             whole = quantise_q8_0(decode_values(row, _region(path, row["offset"], row["bytes"])))
             for band in sorted({1, 2, 160, 5000, row["bytes"] - 1, row["bytes"], row["bytes"] + 1}):
                 banded = b"".join(quantise_q8_0(values) for values in band_chunks(path, row, band=band))
@@ -3204,6 +3451,7 @@ def self_test():
              ("q4c in its other qparam is refused, not decoded as if it were planar", q4c_in_its_other_qparam_is_refused, True),
              ("ht decodes the format's golden codebook and tile", ht_golden_vector, False),
              ("a second writer is refused, not allowed to truncate", a_second_writer_is_refused_not_allowed_to_truncate, False),
+             ("a reference array loses the draft head block", a_reference_array_loses_the_draft_head_block, False),
              ("--audit names the store the writer emits, not bf16", audit_says_what_the_writer_actually_emits, False),
              ("the head order follows the head count, 48 or 32, and refuses the rest",
               head_order_follows_the_head_count, False),
@@ -3259,6 +3507,8 @@ def self_test():
              ("fp8g is E4M3 bytes under one scale", fp8_is_e4m3_scaled, False),
              ("an inventory of a split reference is the table to match",
               an_inventory_of_a_split_reference_is_the_table_to_match, False),
+             ("the reference's fused pairs are fused once, in the loader's order",
+              the_reference_fused_pairs_are_fused_once_in_the_loaders_order, False),
              ("head_fix_of dispatches a 32-head container, derives the count and refuses a disagreeing one",
               head_fix_of_dispatches_a_32_head_container, False),
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",

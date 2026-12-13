@@ -34,8 +34,8 @@ HRX runtime in [hrx.md](hrx.md).
 | 2 | **HIP / HRX** | the fork's ggml, with `libggml-hrx.so` as a ggml **backend module** loaded at run time (`ggml_backend_load_all()`) | **ON** (`ONEBIT_LLAMA_HRX_DL`), so the engine builds for dynamic backends; the HRX module itself needs the HRX tree (`ONEBIT_HRX`, **OFF**), otherwise the build has its CPU modules only |
 | 3 | **Vulkan** | `libggml-vulkan.so` as the same kind of module, nothing Vulkan linked into `1bit` | **explicit-only** (`ONEBIT_LLAMA_VULKAN_DL`, **OFF**) — `GET /v1/route` reports `vulkan: true, vulkan_earned: false` until an operator names it in `--route-order` |
 | 4 | **CPU** | the fork's CPU ggml, compiled into `1bit` and used in-process by `1bit llama-serve` (`ONEBIT_LLAMA_INPROC`, **ON**) | **ON**, and the always-present floor — with the DL build it picks from per-microarchitecture CPU modules at run time (`GGML_CPU_ALL_VARIANTS`) instead of `-march=native`. Note what `1bit serve` *chooses* today: for a GGUF it still starts the fork's `llama-server` as a child; serving in this process by default is [#4392](https://github.com/1bit-MONSTER/engine/pull/4392), open |
-| 5 | **CUDA** | the fork's CUDA backend | **not in any shipped build**; a compile-only CI job proves the fork builds with it ([#4328](https://github.com/1bit-MONSTER/engine/pull/4328)) |
-| 6 | **Metal** | a macOS build of the same tree | **not built here** (Linux); tracked in the owner's roadmap issue #3883 |
+| 5 | **CUDA** | the fork's CUDA backend | **not in any shipped build**; a compile-only CI job proves the fork builds with it ([#4328](https://github.com/1bit-MONSTER/engine/pull/4328)). Roadmap P4 in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883) |
+| 6 | **Metal** | a macOS build of the same tree | **not built here** (Linux); roadmap P5 in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883) |
 
 The three GPU routes carry one cost between them, and it is why routes 2 and 3 are not both on by default:
 `GGML_BACKEND_DL` makes `ggml-cpu` a module too, so the binary only works when the modules sit **beside** it,
@@ -110,6 +110,8 @@ makes the in-process route the default, and the child the fallback behind `--lla
 
 - **The NPU lane.** It has its own runtime and its own packs ([npu.md](npu.md)); it is not a ggml backend
   module and not part of this route order.
-- **CUDA and Metal as working routes.** Both start after routes 1–3 have their first measured PRs, and the
-  owner says when. #3883 is the owner's roadmap issue and nobody else touches it.
+- **CUDA and Metal as working routes.** Neither is in a shipped build and neither appears in the tables above
+  until it has a measured row. They are on the roadmap in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883)
+  — CUDA as P4, Metal as P5 — and the work behind them is assigned, not open: a route that is "in play" is a
+  route with a lane measuring it, not one this page may quote a number for.
 - **Which Loom program a given model uses, and how it is gated.** [loom-route.md](loom-route.md) owns that.

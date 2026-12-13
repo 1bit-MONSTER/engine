@@ -138,9 +138,15 @@ fi
 kill -9 $pctx 2>/dev/null; wait $pctx 2>/dev/null
 
 # ONE output row (review, 12-13): the route reads llama_get_logits for the last token only, and leaving n_outputs_max at
-# 0 makes llama.cpp size the logits buffer n_vocab * n_batch -- 24.89 GB on a 40k context with a 151936 vocab, invisible
-# to --mem-check. The arm measures the process, not the number: a served 5.4k prompt must stay well under the buffer that
-# shape would have allocated (the box has 124 GB, so an OOM arm would pass on a machine that should have refused).
+# 0 makes llama.cpp size the logits buffer n_vocab * n_batch -- 151936 * 40960 * 4 B = 24.89 GB on a 40k context, which
+# --mem-check cannot see (it prices weights + KV + compute).
+#
+# The bound is 12 GiB, not "a few hundred MB", and the difference matters: llama.cpp allocates the KV for the whole n_ctx
+# at init (2 x 8 kv-heads x 128 x 2 B x 28 layers x 40960 = 4.37 GiB here), and VmHWM counts only the pages actually
+# touched -- a served 5.4k prompt measured 627 MB resident, but a build that zeroes the KV would show 4.4 GiB. 12 GiB sits
+# above both and 12.89 GiB below the 24.89 GB the bug allocates, so the arm separates the two states without guessing at
+# graph buffers. (A bound of 4 GiB, my first version, would have reported the FIX as broken -- the one outcome a regression
+# arm must never produce.)
 "$bin" serve -m "$model" --device cpu --port 0 >"$scratch/oom.log" 2>&1 &
 prow=$!
 rport=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/oom.log" | head -1 | grep . && break; sleep 0.25; done)
@@ -148,8 +154,8 @@ if [ -n "${rport:-}" ]; then
     rowpid=$(ls /proc | grep -E '^[0-9]+$' | while read -r q; do
         tr '\0' ' ' < "/proc/$q/cmdline" 2>/dev/null | grep -q "1bit serve -m $model" && echo "$q" && break; done | head -1)
     hwm=$(sed -n 's/^VmHWM:[[:space:]]*\([0-9]*\) kB/\1/p' "/proc/${rowpid:-0}/status" 2>/dev/null)
-    check "the logits buffer is one row, not one per batch slot (VmHWM ${hwm:-?} kB < 4 GiB)" \
-        '[ -n "${hwm:-}" ] && [ "$hwm" -lt 4194304 ]'
+    check "the logits buffer is one row, not one per batch slot (VmHWM ${hwm:-?} kB < 12 GiB)" \
+        '[ -n "${hwm:-}" ] && [ "$hwm" -lt 12582912 ]'
 fi
 kill -9 $prow 2>/dev/null; wait $prow 2>/dev/null
 

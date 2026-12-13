@@ -376,6 +376,9 @@ def band_chunks(source, row, use_range=False, band=BAND_BYTES):
     if row["bytes"] <= band:
         yield decode_values(row, _region(source, row["offset"], row["bytes"], use_range))
         return
+    # fp8g's scale lives in the trailer, so a band (which has no trailer) must be told it -- otherwise every band but
+    # the last decodes with the fitted default and the row is a mixture of two scales.
+    scale = fp8_scale(source, row, use_range) if row["dtype"] == 10 else None
     # A row's bytes are the difference two rows make, not `row["bytes"] // nrows`: fp8g's payload carries a
     # 4-byte trailer after the values (51,200,245,760 + 4 for the PLE tensor), so only the per-row part divides.
     per_row = (payload_bytes(row["dtype"], [2, k]) - payload_bytes(row["dtype"], [1, k])
@@ -397,7 +400,7 @@ def band_chunks(source, row, use_range=False, band=BAND_BYTES):
             if nbytes < count * per_row:
                 raise H.BadContainer(f"{row['name']}: rows {first}..{first + count} run past the payload")
         raw = _region(source, row["offset"] + first * per_row, nbytes, use_range)
-        yield decode_values(dict(row, dims=dims, bytes=nbytes), raw)
+        yield decode_values(dict(row, dims=dims, bytes=nbytes, fp8_scale=scale), raw)
 
 
 def payload_bytes(code, dims):
@@ -531,7 +534,26 @@ def _q6g64(rows, k, payload):
 FP8_SCALE = 1.9796e-4                        # fitted against the reference's store of the same tensor
 
 
-def _fp8g(rows, k, payload):
+def fp8_scale(source, row, use_range=False):
+    """The fp8g tensor's scale, from the 4 bytes that follow its values.
+
+    This is the answer to the question `_fp8g`'s docstring left open ("where the exact factor lives is still open"):
+    the trailer IS an f32 scale.  Measured on qwen4-35b-a3b's n-gram sibling: trailer bytes `00 00 a8 3b` =
+    **0.005126953125**, and the measured value/byte ratio against the reference's own copy of the same tensor is
+    **0.0051503** -- 0.45 %, i.e. the fit's own quantisation.  The old constant (1.9796e-4) was fitted on
+    qwen38-flash-next-v2 and is **26x too small** for this model, which scaled the PLE table down by 26 and made the
+    whole model emit noise while every ordinary weight stayed at 0.996+ correlation with the reference.
+    """
+    import struct
+    tail = _region(source, row["offset"] + row["bytes"] - 4, 4, use_range=use_range)
+    scale = struct.unpack("<f", tail)[0]
+    if not (0.0 < scale < 1e6):
+        raise H.BadContainer(f"{row['name']}: the 4 bytes after the values read {scale!r} as an f32, which is not a "
+                             f"scale; this is not an fp8g tensor laid out as the format describes")
+    return scale
+
+
+def _fp8g(rows, k, payload, scale=None):
     """dtype 10: one E4M3 byte per element times one scale, which the payload does not repeat per block.
 
     E4M3 with bias 7, no infinities, and exp 15 with mantissa 7 as NaN is what the bytes decode to; the scale
@@ -544,7 +566,14 @@ def _fp8g(rows, k, payload):
     val = np.where(exp == 0, man / 8.0 * 2.0 ** -6, (1.0 + man / 8.0) * 2.0 ** (exp - 7))
     val = np.where((exp == 15) & (man == 7), np.nan, val)
     val = np.where((b & 0x80) != 0, -val, val)
-    return (val * FP8_SCALE).astype(np.float32).reshape(rows, k)
+    if scale is None and len(payload) >= rows * k + 4:
+        import struct
+        cand = struct.unpack("<f", payload[rows * k:rows * k + 4])[0]   # the trailer is the scale
+        # A payload built by hand (the self-test' fixtures) has no real trailer; a plausible-scale check keeps those
+        # decoding with the documented default instead of turning 4 bytes of junk into a 1e-35 multiplier.
+        if 0.0 < cand < 1e6 and cand == cand:
+            scale = cand
+    return (val * (FP8_SCALE if scale is None else scale)).astype(np.float32).reshape(rows, k)
 
 
 DECODER = {5: _q4c, 7: _q8g64, 24: _q6g64, 10: _fp8g}
@@ -572,6 +601,8 @@ def decode_values(row, payload):
     rows, k = _rows_k(row["dims"])
     if len(payload) != payload_bytes(code, row["dims"]):
         raise H.BadContainer(f"{row['name']}: {len(payload)} bytes of payload for a {row['bytes']}-byte tensor")
+    if code == 10:
+        return _fp8g(rows, k, payload, row.get("fp8_scale"))
     return DECODER[code](rows, k, payload)
 
 
@@ -3215,10 +3246,13 @@ def self_test():
         """The one byte per element is E4M3 with bias 7 -- 0x38 is 1.0, 0xB8 is -1.0, 0x3C is 1.5 -- and 0x7F
         is the NaN the format has no infinity for."""
         np = _numpy()
-        raw = np.array([0x38, 0xB8, 0x3C, 0x7F, 0x00], np.uint8).tobytes() + b"\x80\x00\x80\x00"
+        # the trailer is the SCALE (measured on the real container: 00 00 a8 3b = 0.005126953125) -- a fixture with
+        # junk there is a fixture that tests the wrong thing, so this one carries a real one
+        scale = 0.005126953125
+        raw = np.array([0x38, 0xB8, 0x3C, 0x7F, 0x00], np.uint8).tobytes() + struct.pack("<f", scale)
         row = {"name": "t", "dims": [1, 5], "dtype": 10, "elements": 5, "bytes": len(raw), "offset": 0,
                "codec_param": 0}
-        got = decode_values(row, raw)[0] / FP8_SCALE
+        got = decode_values(row, raw)[0] / scale
         assert list(map(float, got[:3])) == [1.0, -1.0, 1.5], got
         assert float(np.isnan(got[3])) and float(got[4]) == 0.0, got
 
@@ -3277,6 +3311,10 @@ def self_test():
             with open(path, "r+b") as f:           # the synthetic container is zero-filled; E4M3 0x00 is +0
                 f.seek(row["offset"])
                 f.write(rng.integers(0, 256, row["bytes"], dtype=_numpy().uint8).tobytes())
+                # ...and the last 4 bytes are the SCALE, so a fixture without one is not this code's layout. Bands
+                # carry it (`fp8_scale`) because only the last band holds the trailer.
+                f.seek(row["offset"] + row["bytes"] - 4)
+                f.write(struct.pack("<f", 0.005126953125))
             whole = quantise_q8_0(decode_values(row, _region(path, row["offset"], row["bytes"])))
             for band in sorted({1, 2, 160, 5000, row["bytes"] - 1, row["bytes"], row["bytes"] + 1}):
                 banded = b"".join(quantise_q8_0(values) for values in band_chunks(path, row, band=band))

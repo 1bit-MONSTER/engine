@@ -94,8 +94,21 @@ jobs:
           amd_hrx=$(gh api repos/ROCm/ggml-staging-automation/contents/hrx-system --jq .sha)
           ours_llama=$(git ls-tree HEAD third_party/llama.cpp | awk '{print $3}')
           ours_hrx=$(git ls-tree HEAD third_party/hrx-system | awk '{print $3}')
-          # the AMD commit our patches sit on
-          ours_base=$(git ls-remote https://github.com/1bit-MONSTER/llama.cpp.git refs/heads/1bit/hrx-vulkan | awk '{print $1}')
+          # the AMD commit our patches sit on. The branch is named by config/llama-mirror-branch.config (the script's
+          # own source for it, scripts/bump-hrx-sync.sh:121), defaulting to the same name the script defaults to.
+          mirror=$(grep -v '^[[:space:]]*#' config/llama-mirror-branch.config 2>/dev/null | grep -v '^[[:space:]]*$' | head -n1 | tr -d '[:space:]' || true)
+          mirror=${mirror:-1bit/hrx-vulkan}
+          ours_base=$(git ls-remote https://github.com/1bit-MONSTER/llama.cpp.git "refs/heads/$mirror" | awk '{print $1}')
+          # A missing ref is not "the pin moved", and it must not stop the run either: scripts/bump-hrx-sync.sh
+          # bootstraps an absent mirror from AMD's pin and pushes the branch, which is the only thing that repairs
+          # engine#4422. A hard failure here would refuse that repair, so this only says what is true.
+          if [ -z "$ours_base" ]; then
+            echo "::warning::the fork has no branch $mirror (config/llama-mirror-branch.config, or the default): our base is unknown, so this run will report the pin as changed and the sync step decides what to do."
+            echo "--- branches the fork does have:"
+            git ls-remote --heads https://github.com/1bit-MONSTER/llama.cpp.git | sed 's|.*refs/heads/|  |'
+          else
+            echo "mirror branch $mirror is $ours_base"
+          fi
           echo "AMD:  llama.cpp $amd_llama  hrx-system $amd_hrx"
           echo "ours: llama.cpp $ours_llama (on AMD $ours_base)  hrx-system $ours_hrx"
           {

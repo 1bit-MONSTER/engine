@@ -358,6 +358,25 @@ if(ONEBIT_LLAMA_INPROC)
         set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
         set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
     endif()
+    # P5 of the one-binary direction: route 5 is Metal, and the same rule applies -- ggml-metal is a loadable backend
+    # MODULE beside `1bit`, not a link into it. OFF by default for the same two costs the other DL options carry, and
+    # because only a macOS box has a Metal device to load it.
+    #
+    # Unlike the CUDA option this one refuses where it cannot work: on a non-Apple host there IS no Metal backend to
+    # build, so configuring would produce a binary with no module and an option that reads as if it had one. A
+    # configure-time error is the whole point -- the same reasoning as the fork's own "not there" vs "there but did
+    # not load" distinction, applied to a build flag rather than a module.
+    option(ONEBIT_LLAMA_METAL_DL "Build ggml-metal as a loadable backend module beside onebit (route 5, Metal)" OFF)
+    if(ONEBIT_LLAMA_METAL_DL)
+        if(NOT APPLE)
+            message(FATAL_ERROR "ONEBIT_LLAMA_METAL_DL=ON, but ggml-metal exists only on Apple platforms (this host is "
+                                "${CMAKE_SYSTEM_NAME}). The option would configure a build with no Metal module in it; "
+                                "leave it OFF here -- .github/workflows/metal-compile.yml is the row that builds it.")
+        endif()
+        set(GGML_METAL ON CACHE BOOL "" FORCE)
+        set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+        set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    endif()
     if(ONEBIT_LLAMA_HRX_DL)
         set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
         # GGML_NATIVE cannot be used with DL (ggml-cpu/CMakeLists.txt:417 says so and names the replacement), so the

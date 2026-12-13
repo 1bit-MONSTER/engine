@@ -4494,7 +4494,10 @@ int serve_child(const Options& given) {
                 }
             });
         }
-        srv.Post("/v1/responses", httplib::Server::Handler(unsupported));
+        // The other two keep a named refusal: a 404 from no-handler was worse than the 501 this route gave before the
+        // forwarding existed, and the test arm asserts the wording rather than a status alone.
+        for (const char* path : {"/v1/responses", "/apply-template"})
+            srv.Post(path, httplib::Server::Handler(unsupported));
     } else {
         srv.Post("/v1/responses", llama ? httplib::Server::Handler(first_json) : httplib::Server::Handler(unsupported));
         for (const char* path : {"/tokenize", "/detokenize", "/apply-template"})

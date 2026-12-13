@@ -126,6 +126,17 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        # The tokenizer endpoints take {"content": ...} with no model field -- verified against the real sidecar, which
+        # answered {"tokens":[785,6722,315,9625,374]} for exactly that body. So they are handled before the chat-shaped
+        # model check; making the fake stricter than the real server tests the fake, not the route.
+        if self.path == "/tokenize" and registration() == "ready":
+            content = req.get("content", "")
+            self._json(200, {"tokens": [len(content), 11, 22, 33]})
+            return
+        if self.path == "/detokenize" and registration() == "ready":
+            toks = req.get("tokens") or []
+            self._json(200, {"content": "detok:" + ",".join(str(t) for t in toks)})
+            return
         if req.get("model") != model_id or registration() != "ready":
             self._err(404, "model is not registered", "loom_route_error")
             return

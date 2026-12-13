@@ -42,7 +42,14 @@ their own column and never folded into the other two:
     output; with it the rows that printed the line are reported as "did not run on a device", and the
     run fails (or skips with 77 under `--no-device skip`) for that reason by name.
 
-The baseline is `tools/ci/ctest_known_fail.txt`: one test name per line with an optional `# reason`
+The baseline is `tools/ci/ctest_known_fail.txt`: one test name per line with an optional `# reason` -- and, in
+that reason, an optional `cases=<name>,<name>,...` for a row whose output prints per-case verdicts (`[FAIL] name`):
+a case printed but NOT declared is then a NEW failure that names it, so a baselined row cannot grow a new reason
+silently (engine#4449 review: `hip_tensor_claim` went red inside the baselined `hrx-backend-test` and the ratchet said
+"no new ones"). The declaration is the NAMES, not a count: a count lets a swap through, where one case is fixed and
+another broken in the same run (engine#4450 review, shape C), and leaves slack once a case is fixed (shape E). A name
+printed twice (host and device sections of the same row) is one member, not growth (shape D). A declared case that is
+no longer printed is a stale entry, reported and left to `--write`. Entries without the marker behave exactly as before
 and the *reason ctest gave* after it, because `(SEGFAULT)` and `(Failed)` are different bugs and a
 baseline that loses that distinction will be read as one. A name in the baseline that now passes is
 reported, so the list shrinks instead of rotting -- the same shape as `ctest_skips.txt` and
@@ -151,6 +158,42 @@ def outputs(last_test_log: str):
         start = block.find("\nOutput:\n")
         end = block.find("<end of output>")
         out[mark.group(1).strip()] = block[start:end] if start != -1 and end != -1 else ""
+    return out
+
+
+# engine#4449 review: the ratchet compares ROW names, so a baselined row that grows a new failing CASE still reads
+# "0 new" -- measured: `hrx-backend-test` was baselined and the `hip_tensor_claim` arm went red inside it, and
+# `hrx_build` reported "8 known failure(s), no new ones". An entry that records how many cases it had (`cases=N` in
+# its reason) opts into a case-level check: printing MORE `[FAIL]` cases than declared is a NEW failure, named.
+# Absent the marker the behaviour is unchanged, so a row is opted in only where its case set was measured.
+# The declared value is the CASE NAMES, comma separated -- not a count. A count lets a swap through: fix one case,
+# break another, the number is unchanged and the gate is green (engine#4450 review, shape C), and once a case is fixed
+# the declared number is above reality so a new failure can occupy the slack (shape E). Names also make the message
+# legible (`alias_value_import` printed twice is one member, not two -- shape D).
+CASE_DECL = re.compile(r"\bcases=([^\s;)]+)")
+CASE_FAIL = re.compile(r"^\s*\[FAIL\]\s+(\S+)", re.MULTILINE)
+
+
+def case_growth(known, last_test_log):
+    """{name: (declared, printed, added, gone)} for baselined rows whose `[FAIL]` case NAMES are not the declared set.
+
+    `known` is `baseline()`'s dict (name -> the whole line, reason included); a plain set carries no declarations and
+    answers {} (the older callers pass a set). `added` is a failure (a baselined row grew a new red case); `gone` is
+    not -- it says the entry is stale and `--write` should refresh it. No outputs file, no case names, no verdict.
+    """
+    if last_test_log is None:
+        return {}
+    items = known.items() if hasattr(known, "items") else ()
+    seen = outputs(last_test_log)
+    out = {}
+    for name, line in items:
+        m = CASE_DECL.search(str(line))
+        if m is None:
+            continue
+        declared = {c for c in m.group(1).split(",") if c}
+        printed = set(CASE_FAIL.findall(seen.get(name, "")))
+        if printed and printed != declared:
+            out[name] = (declared, printed, sorted(printed - declared), sorted(declared - printed))
     return out
 
 
@@ -337,11 +380,20 @@ def judge(log_text: str, known, last_test_log=None, want_total=None):
         out["not_in_run"] = set(known) - set(seen)
     _, total = summary(log_text)
     out["no_device"] = no_device
-    out["new"] = new - no_device
+    # a baselined row that printed more cases than it declares is a NEW failure even though its name is in the file
+    growth = case_growth(known, last_test_log)
+    grew = {n: v for n, v in growth.items() if v[2]}
+    if growth:
+        # only present when something moved: callers compare this dict, and an always-empty key would be a shape change
+        out["case_growth"] = growth
+    out["new"] = (new | set(grew)) - no_device
     # a row that exits 0 while printing the skip line did not pass, and neither did one that was never started
     out["fixed"] = fixed - no_device - out["not_in_run"]
-    # a row that changed class is a NEW failure, so it must not also be counted as a known one (engine#3129)
-    out["known_failed"] = (names & set(known)) - no_device - set(new)
+    # a row that changed class is a NEW failure, so it must not also be counted as a known one (engine#3129). The same
+    # goes for a row whose CASES grew: `new` already carries it (engine#4450 review), and subtracting only `set(new)`
+    # left it in both columns, so the summary line summed to more failures than the run had (measured: two failed rows
+    # reported as "1 known failure(s), 2 new").
+    out["known_failed"] = (names & set(known)) - no_device - set(new) - set(grew)
     out["skipped"] = did_not_run - no_device
     out["total"] = total
     out["passed"] = total - len(names | did_not_run | no_device)
@@ -738,6 +790,76 @@ Errors while running CTest
     if not stale["cannot"] or "different run" not in stale["cannot"] or "suite-all-skipped" not in stale["cannot"]:
         print(f"  SELF-TEST FAIL: an outputs file missing a failed row -> {stale['cannot']}")
         bad += 1
+    # engine#4449/#4450 review: the ratchet compares ROW names, so a baselined row that grows a new failing CASE used
+    # to read "0 new" (measured: `hip_tensor_claim` went red inside the baselined `hrx-backend-test`). An entry that
+    # declares its case NAMES opts into a set comparison -- which is the point: a COUNT lets a swap through.
+    def row_block(printed):
+        return ("Start testing: Nov 20 08:33 AST\n------------------------------------------"
+                "----------------\n" + block(1, "row-two", '"/b/bin/row-two"', printed, "Test Failed."))
+
+    def judge_two(declared, printed):
+        log = ("0% tests passed, 1 tests failed out of 1\n"
+               "The following tests FAILED:\n\t  1 - row-two (Failed)\nErrors while running CTest\n")
+        baseline_line = {"row-two": "row-two  # Failed -- measured  " + declared} if declared else \
+                        {"row-two": "row-two  # Failed -- no names recorded"}
+        return judge(log, baseline_line, row_block(printed), 1)
+
+    two = "[FAIL] case-a\n[FAIL] case-b\nhost: 0 passed, 2 failed, 0 known-fail, 0 unexpected-pass, 2 total\n"
+    three = ("[FAIL] case-a\n[FAIL] case-b\n[FAIL] case-c\n"
+             "host: 0 passed, 3 failed, 0 known-fail, 0 unexpected-pass, 3 total\n")
+    same = judge_two("cases=case-a,case-b", two)
+    cases += 1
+    if same["new"] or "case_growth" in same:
+        print(f"  SELF-TEST FAIL: declared names match the printed ones -> {sorted(same['new'])}, "
+              f"case_growth={same.get('case_growth')}")
+        bad += 1
+    grew = judge_two("cases=case-a,case-b", three)                                   # the #649 shape: one more case
+    cases += 1
+    if grew["new"] != {"row-two"} or grew.get("case_growth", {}).get("row-two", (0, 0, [], []))[2] != ["case-c"]:
+        print(f"  SELF-TEST FAIL: one case added -> {sorted(grew['new'])}, case_growth={grew.get('case_growth')}")
+        bad += 1
+    # engine#4450 review shape C: SAME COUNT, different names. A count comparison is green here; a set is not.
+    swap = judge_two("cases=case-a,case-b", "[FAIL] case-a\n[FAIL] case-c\nhost: 0 passed, 2 failed, 0 known-fail\n")
+    cases += 1
+    if swap["new"] != {"row-two"} or swap.get("case_growth", {}).get("row-two", (0, 0, [], []))[2:] != (["case-c"], ["case-b"]):
+        print(f"  SELF-TEST FAIL: a same-count swap -> {sorted(swap['new'])}, case_growth={swap.get('case_growth')}")
+        bad += 1
+    # shape D: one case printed in both the host and the device section is ONE member, not growth.
+    dup = judge_two("cases=case-a,case-b", "[FAIL] case-a\n[FAIL] case-b\n[FAIL] case-a\n")
+    cases += 1
+    if dup["new"] or "case_growth" in dup:
+        print(f"  SELF-TEST FAIL: a duplicated case name counted as growth -> {sorted(dup['new'])}")
+        bad += 1
+    # shape E: a case FIXED (declared, not printed) is a stale entry, not a failure -- and it narrows the declared set
+    # so a later regression has no slack to hide in.
+    gone = judge_two("cases=case-a,case-b,case-c", two)
+    cases += 1
+    if gone["new"] or gone.get("case_growth", {}).get("row-two", (0, 0, [], []))[3] != ["case-c"]:
+        print(f"  SELF-TEST FAIL: a fixed case read as a failure -> {sorted(gone['new'])}, "
+              f"case_growth={gone.get('case_growth')}")
+        bad += 1
+    # ... and an entry WITHOUT the marker is untouched: the old behaviour, so a row is opted in only where measured.
+    quiet = judge_two("", three)
+    cases += 1
+    if quiet["new"] or "case_growth" in quiet:
+        print(f"  SELF-TEST FAIL: no cases= marker but a case check fired -> {sorted(quiet['new'])}")
+        bad += 1
+    # engine#4450 review: the COLUMNS must not double-attribute a grown row. Before the fix it was in `new` (from the
+    # growth) and still in `known_failed` (its name is in the baseline), so two failed rows printed as "1 known, 2 new".
+    two_rows_log = ("0% tests passed, 2 tests failed out of 2\n"
+                    "The following tests FAILED:\n\t  1 - row-two (Failed)\n\t  2 - stranger (Failed)\n"
+                    "Errors while running CTest\n")
+    two_rows_last = ("Start testing: Nov 20 08:33 AST\n------------------------------------------"
+                     "----------------\n" + block(1, "row-two", '"/b/bin/row-two"', two, "Test Failed.") +
+                     block(2, "stranger", '"/b/bin/stranger"', "boom\n", "Test Failed."))
+    cols = judge(two_rows_log, {"row-two": "row-two  # Failed -- measured  cases=case-a"}, two_rows_last, 2)
+    cases += 1
+    if cols["new"] != {"row-two", "stranger"} or cols["known_failed"] != set() or \
+            len(cols["new"]) + len(cols["known_failed"]) != 2:
+        print(f"  SELF-TEST FAIL: a grown row counted in two columns -> new={sorted(cols['new'])}, "
+              f"known={sorted(cols['known_failed'])} (two rows failed)")
+        bad += 1
+
     # The same through main(), because the exit code is the contract: required -> 1, allowed -> 77, a missing
     # outputs file -> 2, and --write does not record a row that did not run on a device as debt.
     import contextlib, io
@@ -854,9 +976,17 @@ def main(argv=None):
     for name, (was, now) in sorted(got.get("class_changed", {}).items()):
         print(f"  CLASS CHANGED: {name} -- {BASELINE} records {was!r}, this run says {now!r}: a row that stopped "
               f"building is not the failure the baseline recorded (engine#3129)", file=sys.stderr)
+    for name, (declared, printed, added, gone) in sorted(got.get("case_growth", {}).items()):
+        if added:
+            print(f"  CASES GREW: {name} -- {BASELINE} declares {len(declared)} case(s), this run printed "
+                  f"{len(printed)}; NOT declared: {', '.join(added)} -- the row is baselined, these cases are not",
+                  file=sys.stderr)
+        if gone:
+            print(f"  CASES GONE: {name} -- declared but not printed in this run: {', '.join(gone)}; the entry is "
+                  f"stale, refresh it with --write (not a failure)")
     for name in sorted(new):
-        if name in got.get("class_changed", {}):
-            continue      # the CLASS CHANGED line above states it; "not in the baseline" would be untrue
+        if name in got.get("class_changed", {}) or name in got.get("case_growth", {}):
+            continue      # stated above; "not in the baseline" would be untrue
         print(f"  NEW failure: {name} -- not in {BASELINE}", file=sys.stderr)
     print(f"ctest_known_fail: {got['total']} row(s): {got['passed']} passed, {len(got['known_failed'])} known "
           f"failure(s), {len(new)} new, {len(got['skipped'])} skipped, {len(no_device)} without a device")

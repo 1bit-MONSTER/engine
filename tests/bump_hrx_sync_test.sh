@@ -208,5 +208,52 @@ else
   fail "the bootstrapped mirror is pushed, so the next run does not bootstrap again"
 fi
 
+
+# ---- behaviour: an ABSENT mirror is bootstrapped, PUSHED, and found on the next run (BACKLOG 12-13, engine#4422) ----
+# The greps above can pass while the run does nothing at all. This drives `llama` end to end against repositories it
+# builds here -- AMD's line and the fork as local bare repos -- with no network, no token and no GPU. The fork's
+# 1bit/hrx-vulkan-patched IS AMD's pin, so `mirror == pin` once the bootstrap sets it and the merge tail is a no-op:
+# what is left under test is exactly the decision #4422 added and the push that makes it stick.
+bs=$work/bootstrap
+mkdir -p "$bs/run/config" "$bs/bin"
+git clone -q --bare "$repo" "$bs/amd.git"
+git -C "$repo" push -q "$bs/amd.git" "refs/amd/main:refs/heads/main"
+# `git fetch amd <sha>` is a raw-sha fetch, which a file:// upload-pack refuses unless it is allowed to serve one.
+git -C "$bs/amd.git" config uploadpack.allowAnySHA1InWant true
+git -C "$bs/amd.git" config uploadpack.allowReachableSHA1InWant true
+git clone -q --bare "$repo" "$bs/fork.git"
+git -C "$repo" push -q "$bs/fork.git" "$pin:refs/heads/1bit/hrx-vulkan-patched"
+printf '# nothing held\n' > "$bs/run/config/hrx-system-hold.config"
+printf '# nothing held\n' > "$bs/run/config/llama-mirror-hold.config"
+printf '1bit/hrx-vulkan\n' > "$bs/run/config/llama-mirror-branch.config"
+# The run POSTs a merge-upstream refresh when DRY_RUN is 0; from a test that must not reach the real repository.
+printf '#!/bin/sh\necho "gh is stubbed by tests/bump_hrx_sync_test.sh" >&2\nexit 1\n' > "$bs/bin/gh"
+chmod +x "$bs/bin/gh"
+sync_run() {  # sync_run -> stdout+stderr of one `llama` run against the fixtures
+  ( cd "$bs/run" && PATH="$bs/bin:$PATH" FORK_URL="file://$bs/fork.git" AMD_URL="file://$bs/amd.git" \
+      AMD_LLAMA="$pin" OURS_HRX="$pin" bash "$script" llama 2>&1 )
+}
+first_rc=0; first=$(sync_run) || first_rc=$?
+if grep -q "is ABSENT on the fork; bootstrapping it at AMD's pin" <<< "$first"; then
+  ok "the run announces the absent mirror and bootstraps it (behaviour: the line is printed by a real run)"
+else
+  fail "the run announces the absent mirror and bootstraps it"; printf '     got: %s\n' "$(head -n3 <<< "$first")"
+fi
+pushed=$(git -C "$bs/fork.git" rev-parse --verify -q refs/heads/1bit/hrx-vulkan || true)
+expect "the bootstrap PUSHED the mirror branch, at AMD's pin, to the fork" "$pushed" "$pin"
+second_rc=0; second=$(sync_run) || second_rc=$?
+if grep -q "is ABSENT on the fork; bootstrapping" <<< "$second"; then
+  fail "a SECOND run finds the mirror present and does not bootstrap again"
+else
+  ok "a SECOND run finds the mirror present and does not bootstrap again"
+fi
+expect "both runs exit 0 (rc of the bootstrapping run, then of the run that found it)" "$first_rc/$second_rc" "0/0"
+# The override exists for this arm and must not become a way to redirect a scheduled push.
+# `set -e` is on: a failing command substitution aborts the suite, so the rc is captured on the same line.
+bad_rc=0; bad=$( cd "$bs/run" && PATH="$bs/bin:$PATH" FORK_URL=https://example.invalid/x.git bash "$script" llama 2>&1 ) || bad_rc=$?
+expect "FORK_URL refuses a non-local target, so a scheduled run cannot be pointed elsewhere" "$bad_rc" "1"
+if grep -q 'FORK_URL is set to' <<< "$bad"; then ok "the refusal names the variable and the rule"
+else fail "the refusal names the variable and the rule"; printf '     got: %s\n' "$(head -n1 <<< "$bad")"; fi
+
 if [ "$fails" -ne 0 ]; then echo "$fails check(s) failed"; exit 1; fi
 echo "bump_hrx_sync: ok"

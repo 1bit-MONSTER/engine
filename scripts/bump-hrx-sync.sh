@@ -70,9 +70,32 @@ summary() { echo "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; echo "summary: $*"
 push() {
   if [ "$DRY_RUN" = 1 ]; then echo "DRY_RUN: git push $*"; else git push -q "$@"; fi
 }
+# A local override, and it only accepts a local target (": " below). BACKLOG 12-13: the arm that matters for engine#4422
+# is that an absent mirror is bootstrapped AND PUSHED -- three greps over this file pass while the run does nothing --
+# so the test drives a real `llama` run against repositories it builds. A scheduled run must never be pointed at another
+# remote by an environment variable, which is why a value that is not a local path or file:// URL is refused instead of
+# honoured: an override that silently redirects a push is worse than no override.
+local_url() {  # local_url <variable name> <value>
+  case "$2" in
+    file://*|/*) return 0 ;;
+    *) die "$1 is set to '$2': only a file:// URL or an absolute path is accepted (this override exists for the local behaviour test, and a scheduled run must not be pointed at another remote)" ;;
+  esac
+}
+# Called where a die is fatal (the script's own shell): a refusal inside `$(remote_url ...)` would exit only the
+# substitution and hand `git remote add` an empty URL, which is the silent version of the same mistake.
+check_local_overrides() {
+  [ -z "${FORK_URL:-}" ] || local_url FORK_URL "$FORK_URL"
+  [ -z "${AMD_URL:-}" ]  || local_url AMD_URL  "$AMD_URL"
+}
 remote_url() {
+  if [ -n "${FORK_URL:-}" ]; then printf '%s' "$FORK_URL"; return 0; fi
   if [ -n "${GH_TOKEN:-}" ]; then echo "https://x-access-token:${GH_TOKEN}@github.com/$1.git"
   else echo "https://github.com/$1.git"; fi
+}
+# AMD's repository, overridable for the same reason (the behaviour arm builds AMD's line as a local bare repo).
+amd_url() {
+  if [ -n "${AMD_URL:-}" ]; then printf '%s' "$AMD_URL"; return 0; fi
+  printf 'https://github.com/AMD-Ecosystem/llama.cpp.git'
 }
 ident() { git -c user.name=hrx-bump -c user.email=hrx-bump@users.noreply.github.com "$@"; }
 # Every command that writes a commit object must carry an identity: GitHub runners (and
@@ -174,6 +197,7 @@ off_branch_commits() {
 }
 
 sync_llama() {
+  check_local_overrides
   : "${AMD_LLAMA:?}" "${OURS_HRX:?}"
   require_hold_shape "$HOLD_FILE" "the hrx-system hold"
   local hold refresh; hold=$(hold_sha)
@@ -188,7 +212,7 @@ sync_llama() {
   local mirror_branch; mirror_branch=$(llama_mirror_branch)
   rm -rf patched && git init -q patched && cd patched
   git remote add fork "$(remote_url 1bit-MONSTER/llama.cpp)"
-  git remote add amd https://github.com/AMD-Ecosystem/llama.cpp.git
+  git remote add amd "$(amd_url)"
   git fetch -q --filter=blob:none amd "$AMD_LLAMA"
   # engine#4422: the mirror branch can be ABSENT on the fork -- measured 2026-12-13, `1bit/hrx-vulkan`
   # answers 404 while `1bit/hrx-vulkan-patched` is there -- and the fetch below then dies
@@ -366,6 +390,7 @@ EOF"
 }
 
 sync_hrx() {
+  check_local_overrides
   : "${AMD_HRX:?}" "${OURS_HRX:?}"
   local hold; hold=$(hold_sha)
   if [ -n "$hold" ]; then

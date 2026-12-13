@@ -575,7 +575,7 @@ def _fp8g(rows, k, payload, scale=None):
         cand = struct.unpack("<f", payload[rows * k:rows * k + 4])[0]   # the trailer is the scale
         # A payload built by hand (the self-test' fixtures) has no real trailer; a plausible-scale check keeps those
         # decoding with the documented default instead of turning 4 bytes of junk into a 1e-35 multiplier.
-        if 0.0 < cand < 1e6 and cand == cand:
+        if 0.0 < cand < 1e6 and not math.isnan(cand):   # `cand == cand` is the NaN test reviewers flag; say it
             scale = cand
     return (val * (FP8_SCALE if scale is None else scale)).astype(np.float32).reshape(rows, k)
 
@@ -3507,6 +3507,8 @@ def self_test():
              ("fp8g is E4M3 bytes under one scale", fp8_is_e4m3_scaled, False),
              ("an inventory of a split reference is the table to match",
               an_inventory_of_a_split_reference_is_the_table_to_match, False),
+             ("the reference's fused pairs are fused once, in the loader's order",
+              the_reference_fused_pairs_are_fused_once_in_the_loaders_order, False),
              ("head_fix_of dispatches a 32-head container, derives the count and refuses a disagreeing one",
               head_fix_of_dispatches_a_32_head_container, False),
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",

@@ -198,6 +198,24 @@ out=$("$bin" serve -m "$scratch/plain.gguf" --loom-routes "$scratch/by-name.json
     --loom-serve "$scratch/absent-loom-serve" --print-backend 2>&1)
 check "a --loom-serve that does not exist falls back, and names the path" \
     '[[ "$out" == *"$scratch/absent-loom-serve"*"serving on the llama.cpp route"* ]] && [[ "$out" != *"loom is not a llama-server"* ]]'
+# #4393 review asked whether access(X_OK) is blind to a noexec mount (exec fails there, 126). It is not: Linux
+# faccessat refuses X_OK on a noexec mount, so the match falls back. This arm keeps it that way. A private noexec
+# tmpfs needs a user namespace; without one the arm says it did not run rather than passing.
+if unshare -rm true 2>/dev/null; then
+    mkdir -p "$scratch/nx"
+    out=$(unshare -rm sh -c 'mount -t tmpfs -o noexec none "$1" && cp "$2" "$1/loom-serve" && chmod +x "$1/loom-serve" &&
+        shift 2 && exec "$@"' sh "$scratch/nx" "$here/fake_loom_serve.py" \
+        "$bin" serve -m "$scratch/plain.gguf" --loom-routes "$scratch/by-name.json" "${nols[@]}" \
+        --loom-serve "$scratch/nx/loom-serve" --print-backend 2>&1)
+    check "a --loom-serve on a noexec mount is not runnable: the match falls back" \
+        '[[ "$out" == *"$scratch/nx/loom-serve is not an executable file"*"serving on the llama.cpp route"* ]] && [[ "$out" != *"loom is not a llama-server"* ]]'
+else
+    echo "skip a --loom-serve on a noexec mount falls back (no unprivileged user namespace for a noexec tmpfs)"
+fi
+out=$(env -u ONEBIT_LOOM_SERVE PATH="$scratch/nolsbin:/usr/bin:/bin" "$bin" serve -m "$scratch/plain.gguf" \
+    --loom-routes "$scratch/by-name.json" "${nols[@]}" --print-backend 2>&1)
+check "the not-installed reason names both places beside the binary it looked" \
+    '[[ "$out" == *"loom/loom-serve or ../loom/loom-serve"* ]]'
 echo '{"routes": [{"id": "x", "card": "q", "match": {"model": ["plain"]}}]}' >"$scratch/bad.json"
 out=$("$bin" serve -m "$scratch/plain.gguf" --port 0 --loom-routes "$scratch/bad.json" "${loom[@]}" 2>&1); rc=$?
 check "a malformed table stops serve with the reason (rc $rc)" '[ "$rc" != 0 ] && [[ "$out" == *"\"gate\" is required"* ]]'

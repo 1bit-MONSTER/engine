@@ -613,6 +613,13 @@ A row is valid only when Loom's prompt token count (`/v1/chat/completions/input_
 (`/apply-template` + `/tokenize` with `add_special`), with thinking on and off where the template
 toggles: a card whose chat block drops BOS or misrenders thinking answers a different prompt.
 
+**Both halves must come from a server that can answer them.** `/tokenize` and `/detokenize` are forwarded to loom-serve
+on a Loom route (it serves both), but `/apply-template` is refused there by name (`not available on --device loom`)
+because loom-serve does not implement it. So the comparison is executable **when both routes are up** — the CPU or
+llama.cpp route renders and tokenizes, the Loom route reports its own count — and *not* from a Loom-only deployment.
+Measured on Qwen3-0.6B-Q4_K_M, 12-13: 24/24 prompts token-identical across the two routes, compared by **ids** rather
+than counts (two tokenizers can agree on a length and disagree on every id).
+
 **One explained difference** (orchestrator for the owner, 23 Nov): with thinking **on**, a card may pre-fill
 the model's opening `think_open` (e.g. Qwen3's `<think>\n`) after the generation prompt, while the model's
 own template leaves it for the model to emit. That is a pass, not a mismatch, **iff** (a) the token **ids**

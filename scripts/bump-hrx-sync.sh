@@ -190,8 +190,26 @@ sync_llama() {
   git remote add fork "$(remote_url 1bit-MONSTER/llama.cpp)"
   git remote add amd https://github.com/AMD-Ecosystem/llama.cpp.git
   git fetch -q --filter=blob:none amd "$AMD_LLAMA"
-  git fetch -q --filter=blob:none fork \
-    "$mirror_branch:refs/remotes/fork/mirror" "1bit/hrx-vulkan-patched:refs/remotes/fork/patched"
+  # engine#4422: the mirror branch can be ABSENT on the fork -- measured 2026-12-13, `1bit/hrx-vulkan`
+  # answers 404 while `1bit/hrx-vulkan-patched` is there -- and the fetch below then dies
+  # "couldn't find remote ref", which the scheduled workflow files as an issue on EVERY run (and, because
+  # the pins step reads the same ref and gets an empty string, it reports "a pin moved" when nothing did).
+  # A mirror is DEFINED as AMD's commits and nothing else (see the off-branch check below), so an absent
+  # one has exactly one correct value: AMD's pin. Bootstrapping it here is the answer a human reaches by
+  # hand, without losing the run -- and without recreating the branch out-of-band, which is what hides
+  # that it was ever lost.
+  local mirror_absent=no
+  if [ -z "$(git ls-remote --heads fork "refs/heads/$mirror_branch")" ]; then
+      mirror_absent=yes
+      echo "mirror $mirror_branch is ABSENT on the fork; bootstrapping it at AMD's pin $AMD_LLAMA"
+  fi
+  if [ "$mirror_absent" = yes ]; then
+      git fetch -q --filter=blob:none fork "1bit/hrx-vulkan-patched:refs/remotes/fork/patched"
+      git update-ref refs/remotes/fork/mirror "$AMD_LLAMA"
+  else
+      git fetch -q --filter=blob:none fork \
+        "$mirror_branch:refs/remotes/fork/mirror" "1bit/hrx-vulkan-patched:refs/remotes/fork/patched"
+  fi
   local mirror patched pin=$AMD_LLAMA
   mirror=$(git rev-parse refs/remotes/fork/mirror)
   patched=$(git rev-parse refs/remotes/fork/patched)
@@ -327,7 +345,12 @@ parent here, so a later full merge still brings them in.")
     push fork "refs/tags/patched-${patched:0:12}"
     push --force-with-lease="refs/heads/1bit/hrx-vulkan-patched:$patched" fork "$rebased:refs/heads/1bit/hrx-vulkan-patched"
   fi
-  if [ "$mirror" != "$pin" ]; then
+  if [ "$mirror_absent" = yes ]; then
+    # The branch does not exist on the fork, so there is nothing to lease against -- and without this
+    # push the next scheduled run would bootstrap again from a mirror that is still absent, i.e. the
+    # workflow would keep filing engine#4422 while never repairing it.
+    push fork "refs/remotes/fork/mirror:refs/heads/$mirror_branch"
+  elif [ "$mirror" != "$pin" ]; then
     if [ "$rewritten" = 1 ]; then
       git tag -f "hrx-vulkan-${mirror:0:12}" "$mirror"
       push fork "refs/tags/hrx-vulkan-${mirror:0:12}"

@@ -185,5 +185,28 @@ else
   fail "config/llama-mirror-branch.config is in the tree"
 fi
 
+# engine#4422: the mirror branch can be ABSENT on the fork (measured 2026-12-13: `1bit/hrx-vulkan` 404
+# while `-patched` exists). Before the fix the fetch of that ref died "couldn't find remote ref", the
+# scheduled workflow filed an issue on every run, and -- because the pins step reads the same ref and got
+# an empty string -- it also reported "a pin moved" when nothing had. These are SHAPE checks, not a
+# behaviour arm: a behaviour arm needs a fake fork whose mirror ref is missing, and `remote_url` in the
+# script has no override hook, so building one would mean changing the script to be testable. Stated
+# rather than implied: this pins that the bootstrap exists, not that it merges correctly.
+if grep -q 'ls-remote --heads fork "refs/heads/$mirror_branch"' "$script"; then
+  ok "the llama sync asks whether the mirror branch exists before fetching it"
+else
+  fail "the llama sync asks whether the mirror branch exists before fetching it"
+fi
+if grep -q 'bootstrapping it at AMD' "$script"; then
+  ok "an absent mirror is announced, not silently created"
+else
+  fail "an absent mirror is announced, not silently created"
+fi
+if grep -q 'refs/remotes/fork/mirror:refs/heads/$mirror_branch' "$script"; then
+  ok "the bootstrapped mirror is pushed, so the next run does not bootstrap again"
+else
+  fail "the bootstrapped mirror is pushed, so the next run does not bootstrap again"
+fi
+
 if [ "$fails" -ne 0 ]; then echo "$fails check(s) failed"; exit 1; fi
 echo "bump_hrx_sync: ok"

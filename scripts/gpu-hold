@@ -173,7 +173,11 @@ shift $((OPTIND - 1))
 # script's own usage line advertises it, and the gpu-hold probes use it). Classifying before getopts read the default
 # and left an `-q` NPU ticket classified as a GPU ticket: `-q <npu dir>` + an NPU fault was GRANTED onto the device that
 # had just power-cycled, and `-q <npu dir>` + a GPU reset was refused. Both directions were measured on main.
-case "$(printf '%s' "$QUEUE" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz')" in
+# The queue directory's OWN name decides (npu-queue, NPU-QUEUE), never its parents': matched against the whole path, a
+# GPU queue under any directory spelled n-p-u (a mktemp name, a /home/npuload fallback) became an NPU ticket, and a GPU
+# reset was then granted onto and ignored during the hold (BACKLOG cl-review 12-13 06:4xZ, engine#4407's CI).
+_qname=${QUEUE%/}; _qname=${_qname##*/}
+case "$(printf '%s' "$_qname" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz')" in
     *npu*) HOLD_DEVICE=NPU ;;
     *)     HOLD_DEVICE=GPU ;;
 esac

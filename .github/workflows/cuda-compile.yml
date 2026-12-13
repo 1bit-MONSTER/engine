@@ -109,7 +109,8 @@ jobs:
           # gives libcuda.so.1 without a GPU: cuInit/cudaGetDeviceCount then return "no device" and the module
           # reports it cleanly. GGML_BACKEND_PATH points the loader at the modules explicitly.
           sudo apt-get install -y -qq libnvidia-compute-535 2>/dev/null || sudo apt-get install -y -qq libnvidia-compute-550 2>/dev/null || true
-          export GGML_BACKEND_PATH=$PWD/build-cuda/bin
+          # No GGML_BACKEND_PATH: it names a module FILE, not a directory (a directory there makes the loader
+          # log "cannot read file data: Is a directory"). ggml loads modules from llama-cli's own directory.
           export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:$PWD/build-cuda/bin:${LD_LIBRARY_PATH:-}
           out=$(timeout 120 build-cuda/bin/llama-cli --list-devices 2>&1); rc=$?
           printf '%s\n' "$out"

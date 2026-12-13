@@ -37,6 +37,8 @@ on:
   pull_request:
     paths:
       - third_party/llama.cpp
+      - CMakeLists.txt
+      - cmake/**
       - .github/workflows/metal-compile.yml
   workflow_dispatch:
 
@@ -83,6 +85,9 @@ jobs:
           fi
           echo "module: $mod ($(stat -f%z "$mod") bytes)"
           bin=$(find build -maxdepth 2 -name 1bit -type f | head -1)
+          # An empty $bin makes `otool -L ""` a failing pipeline inside `if`, which set -e does not stop,
+          # so the step would print the ok line having looked at nothing (cl-review reproduced it).
+          [ -n "$bin" ] || { echo "1bit was not built under build/ -- the module claim cannot be checked"; find build -name 1bit; exit 1; }
           echo "binary: $bin"
           if otool -L "$bin" | grep -qi 'libggml.metal\|ggml-metal\|Metal\.framework'; then
             echo "1bit links Metal -- the module claim is false"

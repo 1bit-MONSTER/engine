@@ -653,6 +653,33 @@ can do); the comparison itself runs on another machine over ssh tunnels. Each ti
 states its RAM need, arbiter included, and leaves at least 16 GB free. The result
 tables go on the model's issue, and the entry's `gate` links them.
 
+### What is measured today, and why the gate above cannot run yet
+
+Measured on strixhalo, 12-13, greedy, thinking off, 200 tokens, interleaved rounds with the order flipped (`--route-order`
+alternating, so a sequential run's load is not mistaken for a route difference):
+
+| model | Loom | CPU (llama.cpp) | Loom/CPU | position-0 same-top-1 (24 prompts) |
+| --- | --- | --- | --- | --- |
+| Qwen3-0.6B-Q4_K_M | 249.1 tok/s | 133.7 tok/s | 1.86x | 22/24 raw, 22/22 at reference conf >= 0.5 |
+| Qwen3-1.7B-Q4_K_M | 138.7 tok/s | 63.8 tok/s | 2.17x | 23/24 (raw and conditioned) |
+| granite-3.1-1b-a400m (MoE) | 324.0 tok/s | 177.0 tok/s | 1.83x | 22/24 raw, 17/17 conditioned |
+
+The **gate above cannot be scored for a Loom route yet**, for two reasons that are both in loom-serve rather than in this
+engine:
+
+- **no logprob channel** — the route correctly refuses a client that asks (`logprobs` answers 400 with the field named),
+  because loom-serve's reply carries a literal `"logprobs": null`; without it `agree(Loom, CPU)` cannot be computed, only
+  raw text agreement, which compounds after the first divergence and is not a per-position number;
+- **no continuation channel** — teacher forcing (one position at a time, prompt + reference tokens `[0..i)`, `max_tokens=1`)
+  is the way to get per-position agreement without logprobs, and six request shapes were measured that should continue an
+  answer (a final assistant message, `add_generation_prompt: false`, `continue_final_message`, prefix-as-text) — every one
+  **restarts** the answer instead of continuing it, and `prefill_tokens` is loom-serve's telemetry counter, not a request
+  field.
+
+So the rows above earn the **speed** half only; the accuracy half waits for one of those two capabilities upstream. The
+position-0 column is the one per-position number that needs neither (no prefix is involved), which is why it is reported
+with its sample size: 24 positions, one flip = 4.2 points.
+
 ## The NPU route (xdna)
 
 The route table above is the GPU route. The same `loom-serve` runs a model on the NPU when a machine-local

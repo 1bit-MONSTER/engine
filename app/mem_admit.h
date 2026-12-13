@@ -352,12 +352,17 @@ inline uint64_t compute_need(const ModelNeed& m, long long n_ubatch, bool fa_off
 
 // What one llama-server command line will hold, from its own arguments (after serve's flags and
 // the recipes): -m, -c, -np, -ctk/-ctv, -md (a draft model), --mmproj, --device HRX0.
-// `inproc_own_ctx`: the caller runs the model IN THIS PROCESS, which allocates the model's own context when no -c is
-// given (app/llama_inproc.cpp resolves it from llama_model_n_ctx_train). The child differs on purpose -- llama-server's
-// --fit shrinks an unset context to what the device reports free, and the CPU reports its free memory, so a child with no
-// -c is judged at the 4096 floor. Pricing an in-process route at that floor UNDER-estimates the KV by 10x on a 40k-context
-// model, and under-estimating is the direction that answers "fits" for something that will then OOM (review on #4392).
-inline void add_llama_server(Need& need, const std::vector<std::string>& argv, bool inproc_own_ctx = false) {
+//
+// An unset -c is priced at the model's own context on EVERY arm, because that is what every arm
+// allocates. This used to price a child at 4096, on the premise that llama-server's --fit shrinks an
+// unset context to what the CPU device reports free. Measured 12-13 on strixhalo against the installed
+// llama-server (build 11291, 21d201d75): `-m Qwen3-0.6B-Q4_K_M.gguf --host 127.0.0.1 --port 18099
+// -ngl 0 --jinja` with no -c loads `n_slots = 4, n_ctx_slot = 40960`. --fit's 4096 is `--fit-ctx`,
+// "minimum ctx size that can be set by --fit" -- the floor it can shrink TO under pressure, not the
+// value an unset context takes. So the child does not differ from an in-process route here, and the
+// floor was under-estimating the KV by 10x on a 40k-context model: the direction that answers "fits"
+// for something that will then OOM.
+inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     auto arg = [&](std::initializer_list<const char*> names) -> std::string {
         for (size_t i = 0; i + 1 < argv.size(); i++)
             for (const char* n : names)
@@ -372,11 +377,9 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv, b
     const double kb = cache_type_bytes(arg({"-ctk", "--cache-type-k"})), vb = cache_type_bytes(arg({"-ctv", "--cache-type-v"}));
     const bool gpu = arg({"--device", "-dev"}).rfind("HRX", 0) == 0;
     need.gpu = need.gpu || gpu;
-    // --fit (llama-server's default) shrinks an unset context to what the device reports free; the
-    // CPU reports what is free, so an unset context is judged at llama.cpp's floor (4096) there.
-    // HRX0 reports its whole pool free, so it allocates the model's own context.
-    long long ctx = n_ctx;
-    if (ctx <= 0 && !gpu && !inproc_own_ctx) ctx = 4096;   // 0 below = resolve from the model's own context_length
+    // 0 below = resolve from the model's own context_length, which is what an unset -c allocates on every
+    // arm (see this function's header comment for the measurement that retired the 4096 CPU floor).
+    const long long ctx = n_ctx;
     const ModelNeed m = model_need(model, ctx, n_seq, kb, vb);
     // the ubatch the scores are built for: -ub, else llama.cpp's 512 (never above -b)
     const std::string ub = arg({"-ub", "--ubatch-size"}), b = arg({"-b", "--batch-size"});

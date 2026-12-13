@@ -209,7 +209,13 @@ int main() {
     admit::add_llama_server(hrx, {"llama-server", "-m", qwen3, "--device", "HRX0", "-ngl", "99"});
     admit::add_llama_server(cpu, {"llama-server", "-m", qwen3, "-ngl", "0"});
     expect("HRX0, no -c: the model's 40960", hrx.gpu && hrx.n_ctx == 40960 && hrx.ctx_from_model);
-    expect("CPU, no -c: --fit's 4096 floor", !cpu.gpu && cpu.n_ctx == 4096);
+    // engine#3849-line / BACKLOG 12-13: --fit's 4096 is what it can shrink TO (`--fit-ctx`, "minimum ctx size that
+    // can be set by --fit"), not the context an unset CPU arm takes. Measured on strixhalo against the installed
+    // llama-server (build 11291, 21d201d75): `-m Qwen3-0.6B-Q4_K_M.gguf --host 127.0.0.1 --port 18099 -ngl 0 --jinja`
+    // with no -c loads `n_slots = 4, n_ctx_slot = 40960`. Pricing that arm at the floor understated it tenfold,
+    // which is the number a lane reads as "this fits".
+    expect("CPU, no -c: the model's 40960 (measured: n_ctx_slot = 40960, not --fit-ctx's 4096 floor)",
+           !cpu.gpu && cpu.n_ctx == 40960 && cpu.ctx_from_model);
     admit::add_llama_server(drafted, {"llama-server", "-m", qwen3, "-c", "4096", "-np", "1", "-md", zaya, "--mmproj", qwen3});
     expect("-md and --mmproj count", drafted.parts.size() == 3 &&
                                      drafted.total == (484ull << 20) + 448 * admit::kMiB + 512 * admit::kMiB +

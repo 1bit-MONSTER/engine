@@ -47,8 +47,17 @@ ALLOWED_PREFIXES = ("pins:", "deps:", "bump")
 
 
 def title_allows(title):
-    """Does TITLE declare a submodule move?"""
-    return title.lstrip().lower().startswith(ALLOWED_PREFIXES)
+    """Does TITLE declare a submodule move?
+
+    `bump` has to be a WORD: `bump-hrx: a behaviour arm …` starts with the four letters and declares nothing, and the
+    check passed it while the PR moved `third_party/llama.cpp` (measured on engine#4434, 12-13 — the title names a
+    script, the move was silent). `pins:`/`deps:` keep their colon for the same reason from the other side: a title
+    beginning "pins and needles" is not a pin bump.
+    """
+    low = title.lstrip().lower()
+    # `\b` is not enough: `bump-hrx` has a boundary at the hyphen, and that is the exact title that got through.
+    # The word has to END there — a space, a colon or the end of the title.
+    return low.startswith(("pins:", "deps:")) or re.match(r"bump[\s:]|bump$", low) is not None
 
 
 def gitlink_changes(diff_text):
@@ -184,6 +193,13 @@ def mode_arms():
     # `pins and needles` must not pass as a declaration: the colon is the prefix rule.
     arms.append(("a title that merely starts with the word is not a declaration",
                  check("origin/main", "pins and needles: a fix", moved)[0] == EXIT_FINDING))
+    # ... and `bump` must be a word: `bump-hrx:` names a SCRIPT, and a PR titled after it once moved a gitlink in
+    # silence while this check passed it (engine#4434, 12-13). Both directions are pinned.
+    arms.append(("`bump-hrx: …` is a script name, not a declaration",
+                 check("origin/main", "bump-hrx: a behaviour arm proves the mirror pushes", moved)[0] == EXIT_FINDING))
+    arms.append(("`bump:` and `bump <x>` still declare it",
+                 check("origin/main", "bump: llama.cpp 1c2629f23", moved)[0] == EXIT_CLEAN
+                 and check("origin/main", "Bump hrx-system to aa5d8466", moved)[0] == EXIT_CLEAN))
     # A rename carries two paths on one line; both are named.
     rename = ":%s %s %s %s R100\tthird_party/a\tthird_party/b\n" % (GITLINK_MODE, GITLINK_MODE, h, b)
     code, msg = check("origin/main", "tools: x", rename)

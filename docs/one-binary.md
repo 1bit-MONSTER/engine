@@ -54,8 +54,10 @@ Other backend options, all **OFF** and all for a reason:
 
 `ONEBIT_HRX_BUILD_TESTS` is **ON** ([#4355](https://github.com/1bit-MONSTER/engine/pull/4355)), but the suites it
 configures exist only in the **linked** configuration: the fork puts its whole HRX test block behind
-`if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (`third_party/llama.cpp/tests/CMakeLists.txt:649`), because with DL
-on `ggml-hrx` is a module and CMake will not link a module into the 22 test targets. So the default build does not
+`if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (`third_party/llama.cpp/tests/CMakeLists.txt:649` at the pin this
+page was written against, `1b456fd8c4`), because with DL on `ggml-hrx` is a module and CMake will not link a module
+into a test executable: at that pin **22** `target_link_libraries(... ggml-hrx)` lines sit inside the guarded block,
+and the count moves whenever the submodule moves. So the default build does not
 produce those rows — [#4399](https://github.com/1bit-MONSTER/engine/issues/4399) makes that a configure-time
 message instead of `ninja: error: unknown target 'test-hrx-ops'`.
 

@@ -348,7 +348,7 @@ LAYOUTS = {
     24: (64, lambda n, k: n * _pad(k * 13 // 16, 16),
          "q6g64: per row K/2 low nibbles, K/4 high 2-bit crumbs, then K/64 (d, m) f16 pairs"),
     10: (1, lambda n, k: n * k + 4,
-         "fp8g: one E4M3 byte per element and a 4-byte trailer this tool does not interpret"),
+         "fp8g: one E4M3 byte per element, then a 4-byte f32 scale for the whole tensor (read by fp8_scale)"),
 }
 
 REFUSALS = {

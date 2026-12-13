@@ -92,7 +92,7 @@ found.
 | row | result | where |
 | --- | --- | --- |
 | HIP vs CPU, same-top-1 (24 prompts × 24 tokens, per position) | **88.02 %** (87.50 % counting only non-near-tie splits) | [#3847](https://github.com/1bit-MONSTER/engine/issues/3847#issuecomment-7659872534) |
-| Vulkan vs CPU, same | **82.81 %** (73.26 %) — **5.2 points under HIP, so it stays explicit-only** | same comment |
+| Vulkan vs CPU, teacher-forced (KLD / same-top-1) | **0.009318 at 0.6B, 0.006000 at 4B — 1.03× and 1.02× the CPU-vs-CPU floor, against HIP's 1.63× and 1.46×; same-top-1 94.61 % / 96.77 % vs HIP's 93.58 % / 95.59 %** — at the floor, not below it, so the route is **undecided**, and it stays explicit-only because a 1.5× cap cannot fire while HIP is only 1.46–1.63× the floor | [#3847](https://github.com/1bit-MONSTER/engine/issues/3847#issuecomment-7663301332) |
 | HRX in-process, device placement | **29/29 layers on HRX0** with `libggml-hrx.so` beside the binary, 1.0 s to listen, all four endpoints answering; with DL off the same binary put 29/29 on the CPU and `GGML_BACKEND_PATH` did nothing | [#4125](https://github.com/1bit-MONSTER/engine/pull/4125), [#4358](https://github.com/1bit-MONSTER/engine/pull/4358) |
 | Vulkan module, build and load | `libggml-vulkan.so` built as a module and `1bit llama-probe` lists `Vulkan0` with nothing Vulkan linked into the engine (strixhalo 8060S, RADV/Mesa 26.0.8, Vulkan 1.4.335) | [#4362](https://github.com/1bit-MONSTER/engine/pull/4362) |
 | CUDA, build only | the pinned fork compiles with `GGML_CUDA=ON` on a CPU runner | [#4328](https://github.com/1bit-MONSTER/engine/pull/4328) |
@@ -100,8 +100,11 @@ found.
 
 Reading the table: **one route has earned traffic, and it earns it per model file.** Loom serves the 21 entries
 in `config/loom-routes.json`, each one gated and linked; every other model runs HIP through HRX where the build has that module, and CPU
-otherwise. Vulkan is 5.2
-points under HIP and 3.2 under the bar (86.02 %), so it stays explicit-only. CUDA and Metal are build-only or absent. A model that is not in
+otherwise. Vulkan is not behind on fidelity: scored teacher-forced it sits at the
+CPU-vs-CPU floor and ahead of HIP, and it stays explicit-only only because the rule cannot separate it from HIP
+yet — undecided, not refused. The free-running 82.81 % (73.26 %) that this row used to carry measured
+**compounding divergence** (one flipped token changes every token after it), not per-token fidelity, which is what
+KLD is for; the same instrument reported a floor of 85.6 % and moved a point when conditioned on confidence. CUDA and Metal are build-only or absent. A model that is not in
 the Loom table gets the same binary and the same routes, minus Loom — it goes to the fork's `llama-server`
 route, which is what `1bit serve` starts for a GGUF today ([#4392](https://github.com/1bit-MONSTER/engine/pull/4392)
 makes the in-process route the default, and the child the fallback behind `--llama-child`).

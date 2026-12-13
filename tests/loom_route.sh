@@ -472,7 +472,10 @@ check "an HF_HOME the user set reaches loom-fetch unchanged" \
 # loom tools for it to work installed along side"): <prefix>/1bit with <prefix>/loom/loom-serve and loom/loom-fetch.
 # With no --loom-serve and no ONEBIT_LOOM_SERVE / ONEBIT_LOOM_FETCH, serve finds both beside itself, fetches the gated
 # card on first use with the package's loom-fetch and serves it on the package's loom-serve.
-pfx=$scratch/pkg; rm -rf "$pfx" "$scratch/pcards"; mkdir -p "$pfx/loom"
+# The binary resolves a beside-exe tool from /proc/self/exe, so on a box where $scratch sits behind a symlink
+# (/tmp -> /initrd/... on strixhalo) it logs the physical path while the arms compare $pfx. Resolve it once here,
+# so the arms grep for the path the binary will actually print.
+pfx=$scratch/pkg; rm -rf "$pfx" "$scratch/pcards"; mkdir -p "$pfx/loom"; pfx=$(cd "$pfx" && pwd -P)
 cp "$bin" "$pfx/1bit"
 for t in serve fetch; do
     printf '#!/bin/sh\necho "$0" >>"%s"\nexec python3 "%s" "$@"\n' "$scratch/pkg-tools.log" "$here/fake_loom_$t.py" >"$pfx/loom/loom-$t"

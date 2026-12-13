@@ -730,6 +730,7 @@
   ["roundhouse-is/Qwen-Image-2.1-Turbo-loom", "no sdk pin and no measurement on 0.2.0/0.3.0"],
   ["roundhouse-is/Qwen4-35B-A3B-Ora-3.5bpw-loom", "not built for gfx1151 (strix-halo)"],
   ["sawansri/inkling2-loom-candidates", "not a Loom package"],
-  ["tektyman/unsloth-Inkling-2-Mini-loom-gfx1150", "not built for gfx1151 (strix-halo)"]
+  ["tektyman/unsloth-Inkling-2-Mini-loom-gfx1150", "not built for gfx1151 (strix-halo)"],
+  ["tomngdev/Qwen4-35B-A3B-Q6_K_XL-loom", "no model.json/model.json.lock"]
  ]
 }

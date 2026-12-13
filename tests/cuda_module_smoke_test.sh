@@ -44,8 +44,20 @@ if [ ! -e "$mod" ]; then
     exit 77
 fi
 
-# No NVIDIA device: step 1 skips. The clean "no CUDA device" report is step 2's row in cuda_compile.
+# No NVIDIA device. Step 1 skips; step 2 (cuda_compile) sets ONEBIT_CUDA_SMOKE_EXPECT_NO_DEVICE=1 to assert
+# the OTHER half: the module LOADS and the probe reports the missing device cleanly instead of crashing.
 if ! ls /dev/nvidia0 > /dev/null 2>&1 && ! ls /dev/nvidiactl > /dev/null 2>&1; then
+    if [ "${ONEBIT_CUDA_SMOKE_EXPECT_NO_DEVICE:-0}" = "1" ]; then
+        out=$(timeout 120 "$onebit" llama-probe 2>&1)
+        rc=$?
+        [ "$rc" = 0 ] || fail "llama-probe exited $rc with no device present (a crash, not a clean report): $(printf '%s' "$out" | tail -8)"
+        printf '%s' "$out" | grep -qiE 'failed to initialize CUDA|no CUDA-capable device|no CUDA device|CUDA driver version is insufficient' \
+            || fail "the module did not initialise: no CUDA line in llama-probe's output (a module that failed to dlopen leaves it absent). Roster:
+$(printf '%s' "$out" | sed -n '/ggml devices/,$p' | head -12)"
+        echo "ok   module: $mod (loaded; no NVIDIA device on this runner)"
+        echo "ok   llama-probe exited 0 and reported the missing CUDA device cleanly, not a crash"
+        exit 0
+    fi
     echo "skip: $mod is built but this box has no NVIDIA device (/dev/nvidia0 and /dev/nvidiactl absent)"
     exit 77
 fi

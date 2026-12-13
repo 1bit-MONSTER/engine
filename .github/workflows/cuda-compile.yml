@@ -81,3 +81,24 @@ jobs:
           ls -l build-cuda/bin/llama-server
           ldd build-cuda/bin/llama-server | grep -E 'libcudart|libcublas'
           echo "the pinned fork's CUDA backend compiles and links on a CPU runner"
+
+      # P4 step 2 (engine#3883): build ggml-cuda as a GGML_BACKEND_DL module beside `1bit` and prove the LOAD
+      # on a runner with no NVIDIA device -- the module must report the missing device cleanly, not crash.
+      - name: Install the python the engine configure imports
+        run: sudo apt-get install -y -qq python3-numpy python3-jinja2
+
+      - name: Configure and build the engine with the CUDA module
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DONEBIT_LLAMA_INPROC=ON -DONEBIT_LLAMA_CUDA_DL=ON \
+            -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.6/bin/nvcc \
+            -DPython3_EXECUTABLE=/usr/bin/python3
+          cmake --build build --target onebit -j 4
+          ls -l build/1bit build/libggml-cuda.so
+
+      - name: Load smoke -- the module reports "no CUDA device" cleanly
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:${LD_LIBRARY_PATH:-}
+          ONEBIT_CUDA_SMOKE_EXPECT_NO_DEVICE=1 bash tests/cuda_module_smoke_test.sh build/1bit

@@ -214,7 +214,7 @@ std::string entry_id(const char * prefix) {
 }
 
 bool load(inproc & s, const std::string & path, const std::string & alias, int ngl, int n_ctx,
-          std::string & err) {
+          std::string & err, const char * fa = nullptr) {
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = ngl;
     s.model = llama_model_load_from_file(path.c_str(), mp);
@@ -224,11 +224,31 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
     }
 
     llama_context_params cp = llama_context_default_params();
-    cp.n_ctx   = static_cast<uint32_t>(n_ctx);
+    // The same `-fa` input the child is given (app/fa_default.h): "" leaves llama's AUTO, "on"/"off" set it. Without
+    // this the in-process route resolved AUTO for architectures where serve passes "off" -- two inputs to one decision,
+    // which is what engine#3709 was written about (review on #4392).
+    if (fa != nullptr && *fa != '\0') {
+        cp.flash_attn_type = (std::strcmp(fa, "off") == 0)      ? LLAMA_FLASH_ATTN_TYPE_DISABLED
+                             : (std::strcmp(fa, "on") == 0)     ? LLAMA_FLASH_ATTN_TYPE_ENABLED
+                                                                : LLAMA_FLASH_ATTN_TYPE_AUTO;
+    }
+    // n_ctx 0 is "the model's own", which is what the child arm did when no --ctx-size was given: resolve it from
+    // the model rather than from a literal, and say it once so an arm can see the number without a device.
+    const uint32_t ctx = n_ctx > 0 ? static_cast<uint32_t>(n_ctx)
+                                   : static_cast<uint32_t>(llama_model_n_ctx_train(s.model));
+    if (n_ctx <= 0)
+        std::fprintf(stderr, "1bit serve: ctx %u is the model's own (no --ctx-size; --ctx N caps it)\n", ctx);
+    cp.n_ctx   = ctx;
     // A prompt is ONE llama_batch here, and llama_decode asserts n_tokens <= n_batch: sizing the batch at a
     // fixed 2048 meant any conversation past 2048 tokens aborted the process on the shipped --ctx 4096
     // (review, 12-10). Item 3 revisits the batch for real concurrency; until then it tracks the context.
-    cp.n_batch = std::max<int>(2048, n_ctx);
+    cp.n_batch = std::max<int>(2048, static_cast<int>(ctx));
+    // ONE output row, because this route reads exactly one: `llama_get_logits` for the last token of each request. Left
+    // at 0 the pinned llama.cpp sets n_outputs_max = n_batch (src/llama-context.cpp:360) and sizes the logits buffer
+    // n_vocab * n_outputs_max (llama-context.cpp:2350), so a 40960-token context on a 151936-vocab model asked for
+    // 24.89 GB of host buffer on a 566 MB model -- invisible to the memory estimate, and it would have been the default
+    // route's cost for every long-context GGUF (review, 12-13). 151936 * 1 * 4 B is 0.6 MB.
+    cp.n_outputs_max = 1;
     cp.no_perf = true;
     s.ctx = llama_init_from_model(s.model, cp);
     if (s.ctx == nullptr) {
@@ -318,7 +338,12 @@ bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
     std::lock_guard<std::mutex> lk(g.mu);
     close_locked();
     const bool ok = load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,
-                         cfg.n_ctx, err);
+                         cfg.n_ctx, err, cfg.fa);
+    // A FAILED load can leave a context behind: `load()` builds one before it knows the file is unusable, and this path
+    // used to keep it -- while serve's fallback then started the child on the same weights, i.e. two copies resident at
+    // once (the double-residency shape that OOM'd this box on 12-11, engine#4330). Unwind it here, where the failure is
+    // known, rather than trusting every future early return in load() to do it (review, 12-13).
+    if (!ok) close_locked();
     g.loaded.store(ok, std::memory_order_release);
     return ok;
 }
@@ -727,6 +752,12 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
                                    {"timings", {{"prompt_n", pt}, {"predicted_n", ct}}}}),
                         "application/json");
     }
+}
+
+// serve's in-process route calls these (app/serve.cpp): one implementation for both entry points, so `1bit serve` and
+// `1bit llama-serve` cannot answer differently.
+void onebit_llama_inproc_completion(const httplib::Request & req, httplib::Response & res, bool openai) {
+    completion_common(req, res, openai);
 }
 
 // ---- the subcommand -------------------------------------------------------------------------------

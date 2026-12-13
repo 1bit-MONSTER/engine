@@ -37,6 +37,11 @@ struct inproc_cfg {
     const char * alias = nullptr;   // what /v1/models calls it; empty -> "inproc"
     int          ngl   = 999;       // llama.cpp n_gpu_layers: 999 = every layer the device takes
     int          n_ctx = 4096;
+    // `-fa` as serve would have passed it to the child ("on"/"off"), or "" for llama's own AUTO. It matters beyond the
+    // flag: `default_flash_attn(arch)` returns "off" for architectures whose graph has no FA node (inkling2), where AUTO
+    // resolves to ON and builds the worse graph -- so an in-process route that leaves it AUTO answers differently from
+    // the child on exactly those models (review on #4392, engine#3709).
+    const char * fa    = nullptr;
 };
 
 // Load (or reload) the model this process will serve. Safe to call once; returns false with `err` set.
@@ -47,5 +52,9 @@ bool onebit_llama_inproc_ready();
 // Answer one /v1/chat/completions request, streaming or not, from the open model.
 // Writes an OpenAI-shaped error body (with status) when the request or the decode fails.
 void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & res);
+
+// The two completion shapes on the same open model: /v1/completions (OpenAI) and /completion (llama.cpp). serve's
+// in-process route registers them exactly as `1bit llama-serve` does, so a client sees the same payload on both.
+void onebit_llama_inproc_completion(const httplib::Request & req, httplib::Response & res, bool openai);
 
 int onebit_llama_serve_main(int argc, char ** argv);

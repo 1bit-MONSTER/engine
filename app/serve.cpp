@@ -97,6 +97,9 @@
 #include "laya_checkpoint.h"
 #include "loom_route.h"
 #include "llama_backends.h"   // P3: the Vulkan fact is the roster, not a file
+#if defined(ONEBIT_LLAMA_INPROC)
+#include "llama_inproc.h"     // P2: the GGUF route serves from this process by default (owner 12-13 16:00)
+#endif
 #include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
 #include "loom_community.h"  // untested community Loom cards behind --allow-untested (engine#3840)
 #include "models_plan.h"     // what goes on the stick and whether it fits (engine#3868, part 2)
@@ -323,6 +326,11 @@ struct Options {
     StrictDevice strict = StrictDevice::Default;
     bool placement_report = false;       // --placement-report: ask the backend for its off-HRX op counts
     bool print_backend = false;          // --print-backend: print the llama-server command and exit (Lemonade one hop)
+    // engine#3847 / P2 (owner 12-13 16:00): the GGUF routes serve from THIS process by default, and the HRX
+    // llama-server child is the fallback -- `--llama-child` asks for it, for one release, because the child is what
+    // every measured expectation of the old surface was taken against. Features that only the child implements
+    // (hybrid KV share, PLE, MoE streaming, RAG, laya tables, >1 slot) select it on their own and say why.
+    bool llama_child = false;
     bool print_backend_env = false;      // --print-backend-env: only its environment, NAME=VALUE lines (lemonade-hrx)
     WatchdogConfig watchdog;             // --watchdog SECS, --watchdog-prompt-tps N (app/serve_watchdog.h)
     CwsrPlacement cwsr_placement = CwsrPlacement::Auto;  // --hrx-cwsr-placement (app/hrx_cwsr.h, engine#315)
@@ -1388,6 +1396,9 @@ struct Launch {
     std::string device;
     int port = 0;
     std::vector<std::string> argv, env;
+    // true: this backend runs in THIS process (onebit_llama_inproc_open), not as a child. argv/env are then a
+    // description for --print-backend rather than something to exec.
+    bool inproc = false;
     bool drop_model = false;
     std::string set_model;
     bool mtp = false;
@@ -1763,7 +1774,77 @@ static std::vector<std::string> hrx_backend_module_env(const std::string& server
     return out;
 }
 
+// P2 (owner 12-13 16:00): can this request be served from THIS process, or does it need the llama-server child?
+//
+// The measured answer is "yes" for a plain GGUF on hrx/cpu: the payload comparison on main (`Qwen3-0.6B`, both routes on
+// HRX0) is field-for-field identical, down to the 135 characters of reasoning, with the child's only edge being its
+// prompt-prefix cache (warm 0.094 s vs 0.107 s) -- a cache, not a different answer (engine#3847).
+//
+// Everything else still needs the child, and says so rather than silently behaving differently: a child-only feature
+// the caller asked for wins and the route falls back with a printed reason. The list is the argv the child gets and
+// this process has no equivalent for.
+static bool inproc_route_possible(const Options& o, const std::string& device, std::string& why_not) {
+#if !defined(ONEBIT_LLAMA_INPROC)
+    why_not = "this build has no in-process llama (ONEBIT_LLAMA_INPROC=OFF)";
+    return false;
+#else
+    if (o.llama_child) { why_not = "--llama-child"; return false; }
+    // --print-backend exists to hand a CALLER the command it will start (Lemonade's onebit recipe, one HTTP hop) -- the
+    // in-process route has no such command, so those modes keep asking the child's question. Printing an in-process
+    // descriptor instead would be a plan nobody can exec, which is the failure these rows caught (build, 12-13).
+    if (o.print_backend || o.print_backend_env) { why_not = "--print-backend"; return false; }
+    // `--llama-server PATH` names the binary a CHILD would be started from, so it selects the child by construction --
+    // the in-process route has no use for it, and ignoring it would silently discard the operator's instruction (the
+    // OOM-message row drives exactly this: it hands serve a backend that fails to allocate and expects serve to report
+    // the child's own line).
+    if (!o.llama_server.empty()) { why_not = "--llama-server"; return false; }
+    if (device != "hrx" && device != "cpu") { why_not = "--device " + device; return false; }
+    if (!o.ple.empty() || !o.ple_sidecar.empty()) { why_not = "PLE (--ple/--ple-sidecar) is the child's"; return false; }
+    if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
+    if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
+    if (o.parallel > 1) { why_not = "--parallel > 1 is the child's"; return false; }
+    if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's"; return false; }
+    // The four below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg
+    // (app/llama_inproc.h: model, alias, ngl, n_ctx) -- so the in-process route must hand them to the child instead of
+    // accepting the request and ignoring the flag. `--lora` is the one that matters most: serving unadapted weights
+    // silently is a wrong answer a user cannot see (review, 12-13).
+    if (!o.loras.empty()) { why_not = "LoRA adapters are the child's (in-process would serve the unadapted weights)"; return false; }
+    if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (inproc_cfg carries no projector)"; return false; }
+    if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (same tokens without it, but the operator asked for drafting)"; return false; }
+    if (!o.role.empty()) { why_not = "a RAG role (--role " + o.role + ") is the child's"; return false; }
+    // These two carry no weight of their own but still change what the operator asked FOR, and neither exists in
+    // inproc_cfg: `--flash-attn` names the kernel path the child was measured on, and `--prefix-cache-mb` asks for the
+    // child's prefix cache -- the one thing this PR's own numbers credit to the child (warm 0.094 s vs 0.107 s). Both
+    // were accepted and silently ignored on the default route, so they belong here with the rest rather than in the log
+    // as a surprise later (review, 12-13).
+    if (!o.flash_attn.empty()) { why_not = "--flash-attn names the child's kernel path"; return false; }
+    if (o.prefix_cache_mb >= 0) { why_not = "--prefix-cache-mb asks for the child's prefix cache"; return false; }
+    return true;
+#endif
+}
+
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
+    std::string why_not;
+    if (inproc_route_possible(o, device, why_not)) {
+        // The default route for a GGUF: this process, no child. argv is a description for --print-backend and for the
+        // one line serve logs, not something to exec (Launch::inproc).
+        Launch l;
+        // The device stays what the route chose: `llama` in serve_child keys off this string to decide which routes this
+        // device implements, and "cpu in-process" made every sibling route fall to the blanket "not available on --device"
+        // 501 instead of the one that names the flag (measured 12-13). The in-process fact is `l.inproc`, and the start-up
+        // line says it in words.
+        l.device = device;
+        l.port = child_port;
+        l.inproc = true;
+        l.argv = {"1bit", "in-process", o.model};
+        return l;
+    }
+    // The modes and the flags that NAME the child are not fall-backs: --print-backend exists to print the child's plan,
+    // --llama-server names the binary, and --llama-child asked for it -- so none of them adds a line to stderr (the
+    // template-pin row counts lines on that path -- CI, 12-13). A feature forced onto the child is a fall-back, and says so.
+    const bool asked_for_child = o.llama_child || o.print_backend || o.print_backend_env || !o.llama_server.empty();
+    if (!asked_for_child && !why_not.empty() && (device == "hrx" || device == "cpu"))
+        std::fprintf(stderr, "1bit serve: %s on the llama-server child: %s\n", o.model.c_str(), why_not.c_str());
     Launch l;
     l.device = device;
     l.port = child_port;
@@ -1797,6 +1878,10 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         throw std::runtime_error("--device hybrid is a Linux route");
 #else
         Options one = o;
+        // hybrid is a CHILD route by construction: the slot directory and --slot-save-path below are llama-server flags,
+        // and the KV handoff is a child's slot file. Without this the in-process default hands back a Launch with no child
+        // to save into (review, 12-13).
+        one.llama_child = true;
         one.parallel = 1;
         one.ple.clear();     // refused above for the hybrid device; never forwarded through the recursion
         one.no_mtp = true;   // the slot's KV comes from the provider; the GGUF's own MTP head would draft over it unverified
@@ -4004,7 +4089,24 @@ int serve_child(const Options& given) {
         if (!backends.empty()) launches.push_back(&backends[0]);
         for (const auto& b : rag) launches.push_back(&b);
         for (const Launch* l : launches)
-            if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) admit::add_llama_server(need, l->argv);
+            // The estimate is about the MODEL and the ctx, not about who runs it -- but it reads a llama-server argv, so an
+            // in-process launch (whose argv is "1bit in-process <model>") used to come out as "no estimate", which made
+            // `--mem-check` answer 0 for a model that does not fit. Synthesising the equivalent argv keeps ONE
+            // estimator: the numbers a child would have been admitted with (measured by CI's mem_admit_route, 12-13).
+            if (l->inproc) {
+                // `-c` only when the user named one, as the child arm builds it. Note what the estimator then says: with no
+                // `-c` its own convention prices a non-HRX argv at 4096 (app/mem_admit.h:374), so on the CPU route this
+                // line UNDER-reports a model whose own context is larger. That convention predates this PR and is the
+                // estimator's, not the route's -- the route allocates the model's own context (printed by load()), which
+                // is what a prompt actually gets.
+                std::vector<std::string> as_child = {"llama-server", "-m", o.model, "-ngl", "999"};
+                if (o.ctx_size > 0) { as_child.push_back("-c"); as_child.push_back(std::to_string(o.ctx_size)); }
+                // `true`: with no -c this route allocates the model's own context, so the estimate must price that and not
+                // the child's 4096 floor -- otherwise --mem-check answers "fits" for a 40k-context model priced at 4k.
+                admit::add_llama_server(need, as_child, /*inproc_own_ctx=*/true);
+            } else if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) {
+                admit::add_llama_server(need, l->argv);
+            }
         const admit::Verdict v = admit::judge(need, box_memory);
         if (!need.parts.empty() && v.checked) {
             auto gib = [](uint64_t b) { char t[32]; std::snprintf(t, sizeof t, "%.2f", double(b) / double(admit::kGiB)); return std::string(t); };
@@ -4101,6 +4203,11 @@ int serve_child(const Options& given) {
             std::lock_guard<std::mutex> lock(wedged_mu);
             if (!wedged.empty()) return fail("backend wedged: " + wedged);
         }
+        // P2 default (owner 12-13 16:00): when the model is THIS process there is no child to probe, and "ok" has to
+        // mean the model is loaded -- the rule #4388 gave `1bit llama-serve`, and the reason it exists: a supervisor
+        // must not get 200 from a server that answers 503 on every request.
+        for (const auto& b : backends)
+            if (b.inproc && !onebit_llama_inproc_ready()) return fail("in-process model is not loaded");
         std::vector<std::pair<int, std::string>> probes;  // port, health route
         {
             // a laya backend starting holds start_mu for as long as it loads: do not wait on it
@@ -4398,6 +4505,26 @@ int serve_child(const Options& given) {
         }
         const bool req_stream = request_is_stream(q.body);
         const auto t_req = std::chrono::steady_clock::now();
+        if (backends[pick].inproc) {
+            // P2 default (owner 12-13 16:00): the same handlers `1bit llama-serve` registers, so the two entry points
+            // cannot answer differently -- one implementation, two callers.
+            const auto t_in = std::chrono::steady_clock::now();
+            // Only three paths can reach `post` (it is registered for exactly these three), so the last arm is
+            // /completion and not "everything else" -- a future route added to this handler must get its own arm rather
+            // than inheriting llama.cpp's completion shape (review, 12-13).
+            // Line comments only, never block comments: tmp_path_check.py strips block comments with a non-greedy regex
+            // BEFORE line comments, so an unbalanced open/close pair blinds it to the rest of this file and every
+            // baseline line reads as stale. Writing the pair in prose has the same effect -- it was found that way.
+            if (q.path == "/v1/chat/completions") {
+                onebit_llama_inproc_chat(q, r);
+            } else if (q.path == "/v1/completions") {
+                onebit_llama_inproc_completion(q, r, true);   // the OpenAI shape
+            } else {
+                onebit_llama_inproc_completion(q, r, false);  // /completion, the third registration
+            }
+            log_request_line(q.path, backends[pick], r, t_in, "in-process", request_is_stream(q.body));
+            return;
+        }
         if (backends[pick].loom) {
             // loom-serve serves chat completions only (hrx-loom 0.1.0 has no text-completion endpoint)
             if (q.path != "/v1/chat/completions") {
@@ -4446,7 +4573,21 @@ int serve_child(const Options& given) {
         r.set_content(json{{"error", {{"message", q.path + " is not available on --device " + device},
                                       {"type", "not_implemented"}}}}.dump(), "application/json");
     };
+    // P2 (owner 12-13 16:00): with the in-process default there is no child behind these routes, and forwarding to an
+    // unbound port answered 502 "backend did not answer" -- a message that names neither the child nor the one flag that
+    // would serve the request (review, 12-13). A route the server chose not to implement says so, and says how.
+    auto child_only = [&](const httplib::Request& q, httplib::Response& r) {
+        if (!backends.empty() && backends[0].inproc) {
+            r.status = 501;
+            r.set_content(json{{"error", {{"message", q.path + " needs the llama-server child (--llama-child): the "
+                                                      "in-process route does not implement it"},
+                                          {"type", "not_implemented"}}}}.dump(), "application/json");
+            return true;
+        }
+        return false;
+    };
     auto first = [&](const httplib::Request& q, httplib::Response& r) {
+        if (child_only(q, r)) return;
         if (!ready) {
             r.status = 503;
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
@@ -4460,6 +4601,7 @@ int serve_child(const Options& given) {
         relay(backends[0].port, q, r);
     };
     auto first_json = [&](const httplib::Request& q, httplib::Response& r) {
+        if (child_only(q, r)) return;
         if (!ready) {
             r.status = 503;
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
@@ -4716,8 +4858,50 @@ int serve_child(const Options& given) {
     };
     if (!laya) {
         for (size_t k = 0; k < backends.size(); ++k) {
-            const auto& b = backends[k];
+            auto& b = backends[k];  // mutable: the fall-back below clears `inproc`, or dispatch would keep answering from
+                                    // the route that just failed to load (measured 12-13: 503 "model is loading" forever)
             std::fprintf(stderr, "1bit serve: %s on %s (%s)\n", id.c_str(), b.device.c_str(), b.argv[0].c_str());
+            if (b.inproc) {
+                // P2 default: the model lives in this process. `ngl` follows the device the route chose: 999 asks the
+                // loader for every layer the backend takes, which is what the child's `-ngl 99` did.
+                // `default_flash_attn(arch)` is the same value the child would have been started with; the user's own
+                // --flash-attn never reaches here (it selects the child above), so this is exactly the child's input.
+                const std::string fa = default_flash_attn(gguf_architecture(o.model));
+                // Saying it aloud is the only way an arm can see it without a device: the resolved flash_attn_type is not
+                // observable from outside, and this is a case where the two routes would otherwise differ silently
+                // (engine#3709: AUTO resolves to ON for an architecture with no FA node).
+                if (!fa.empty())
+                    std::fprintf(stderr, "1bit serve: -fa %s for %s in-process (llama's default resolves to %s here; "
+                                         "engine#3709)\n", fa.c_str(), gguf_architecture(o.model).c_str(),
+                                 fa == "off" ? "on" : "off");
+                // 0 means "the model's own context": the child arm this replaced passes `-c` only when the user named one
+                // and therefore runs at n_ctx_train (40960 on Qwen3-0.6B), so a literal here made the default route
+                // refuse any prompt past it while the fallback served it (review on #4392). The loader resolves it.
+                inproc_cfg cfg{ o.model.c_str(), id.c_str(), 999, o.ctx_size > 0 ? o.ctx_size : 0, fa.c_str() };
+                std::string err;
+                if (onebit_llama_inproc_open(cfg, err)) {
+                    std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "
+                                         "llama-server path)\n", id.c_str());
+                    continue;
+                }
+                // "the child is the fallback" has to mean this: a file the in-process loader refuses -- a header-only or
+                // partial GGUF is the case that found it (build's `smoke_serve`, 12-13) -- is served by the child rather
+                // than refused, and the reason is printed so the difference is visible instead of mysterious.
+                //
+                // `b.port` is load-bearing: it is the free_port() the in-process route never bound, and the child must
+                // bind exactly that number because `forward()` dials it. Do not "clean up" the unused port on the
+                // in-process Launch without moving this too (review, 12-13).
+                std::fprintf(stderr, "1bit serve: in-process load failed (%s); falling back to the llama-server child\n",
+                             err.c_str());
+                Options o_child = o;
+                o_child.llama_child = true;
+                const Launch fb = launch_for(o_child, b.device, b.port);
+                std::fprintf(stderr, "1bit serve: %s on %s (%s), fallback\n", id.c_str(), fb.device.c_str(),
+                             fb.argv.empty() ? "?" : fb.argv[0].c_str());
+                b.inproc = false;   // dispatch must go to the child now, not to the model that is not in this process
+                children.push_back(start_child(fb, line_for(k)));
+                continue;
+            }
             children.push_back(start_child(b, line_for(k)));
         }
     }
@@ -5545,6 +5729,11 @@ void usage(FILE* out) {
                  "                  JSON line) and exit: 0 printed, 3 does not fit, 5 the route needs serve itself\n"
                  "                  (NPU, --pm, --laya, --embed/--rerank); Lemonade's onebit recipe starts\n"
                  "                  it directly, one hop (docs/serve.md)\n"
+                 "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
+                 "                  in this process. The default since 12-13: one process, one binary, no child;\n"
+                 "                  features only the child implements (--lora, --mmproj, --mtp, --role, PLE,\n"
+                 "                  MoE streaming, RAG, --parallel > 1, a DFlash drafter) select it on their own\n"
+                 "                  and say why. Kept for one release (engine#3847)\n"
                  "                  [--print-backend-env]   as --print-backend, but only the environment, one\n"
                  "                  NAME=VALUE line each (lemonade-hrx, stock Lemonade's HRX recipe: docs/lemonade.md)\n"
                  "  <model>: an NPU model directory (model.q4nx + npu/, or one a private NPU route serves),\n"
@@ -6016,6 +6205,7 @@ int run_serve(int argc, char** argv) {
         }
         else if (a == "--placement-report") o.placement_report = true;
         else if (a == "--print-backend") o.print_backend = true;
+        else if (a == "--llama-child") o.llama_child = true;
         else if (a == "--print-backend-env") o.print_backend = o.print_backend_env = true;
         else if (a == "--watchdog") o.watchdog.secs = std::stod(next());
         else if (a == "--watchdog-prompt-tps") o.watchdog.prompt_tps = std::stod(next());

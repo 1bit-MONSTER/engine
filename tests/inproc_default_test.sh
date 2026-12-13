@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# engine#3847 / P2 (owner 12-13 16:00): the GGUF route serves from THIS process by default and the llama-server child
+# is the fallback, behind `--llama-child` for one release.
+#
+# No device, no HRX toolchain: the CPU route with a tiny GGUF is the whole test, because what changed is which process
+# answers, not which device runs. What must hold:
+#   * by default ONE process does the work: the serve line says "in this process" and NO child is spawned;
+#   * `--llama-child` spawns the child again and the same request is answered;
+#   * both answer the same chat payload shape (content + reasoning_content), which is what the A/B established and what
+#     the default flip depends on;
+#   * a child-only feature is named, not silently dropped -- the reason is printed and the route falls back.
+set -uo pipefail
+bin=${1:?usage: inproc_default_test.sh <1bit>}
+[ -x "$bin" ] || { echo "no binary at $bin"; exit 4; }
+scratch=$(mktemp -d)
+trap 'kill -9 ${p1:-} ${p2:-} ${p3:-} 2>/dev/null; rm -rf "$scratch"' EXIT
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+# A header-only fixture is enough for the ROUTE tests (they never load weights), but not here: this row is about which
+# process loads the MODEL, and the in-process loader is stricter than the child about a file's metadata
+# (`key not found in model: llama.context_length`). So the row takes a real GGUF, and skips (77) without one -- a row that
+# quietly tested nothing because its fixture could not load would be the failure mode this lane keeps removing.
+model=${ONEBIT_INPROC_TEST_GGUF:-}
+if [ -z "$model" ] && [ -f /data/ci/hw-gate/models/Qwen3-0.6B-Q4_K_M.gguf ]; then
+    model=/data/ci/hw-gate/models/Qwen3-0.6B-Q4_K_M.gguf
+fi
+if [ -z "$model" ] || [ ! -f "$model" ]; then
+    echo "no real GGUF to load (set ONEBIT_INPROC_TEST_GGUF); skipping"
+    exit 77
+fi
+
+wait_up() {  # <port>
+    for _ in $(seq 1 120); do
+        [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$1/health" 2>/dev/null)" = 200 ] && return 0
+        sleep 0.25
+    done
+    return 1
+}
+
+"$bin" serve -m "$model" --device cpu --port 0 >"$scratch/inproc.log" 2>&1 &
+p1=$!
+port=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1 | grep . && break; sleep 0.25; done)
+if [ -z "${port:-}" ] || ! wait_up "$port"; then
+    check "the default route starts" "false"
+else
+    check "the default route starts" "true"
+    check "the default route says it serves in this process" 'grep -q "served in this process" "$scratch/inproc.log"'
+    check "the default route spawns no llama-server child" '! grep -q "llama-server$" "$scratch/inproc.log"'
+    body=$(curl -s -m 60 -X POST "http://127.0.0.1:$port/v1/chat/completions" -H 'content-type: application/json' \
+                -d '{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0}')
+    check "the default route answers chat with the split payload" 'case "$body" in *"\"content\""*) true;; *) false;; esac'
+# --print-backend's whole purpose is to hand a CALLER (Lemonade's onebit recipe) a command it can exec, so it must print
+# the child's plan even under the in-process default -- an "1bit in-process model.gguf" argv is a plan nobody can run.
+plan=$(env -u GGML_BACKEND_PATH "$bin" serve -m "$model" --device cpu --print-backend 2>/dev/null)
+check "--print-backend still prints a runnable llama-server plan by default" \
+    'echo "$plan" | grep -q "llama-server" && ! echo "$plan" | grep -q "in-process"'  
+
+# the sibling routes the child implements: with no child running they must SAY SO and name the flag, not answer a
+# dead-port "backend did not answer" (review, 12-13: /slots forwarded to an unbound port and 502'd)
+body=$(curl -s -m 10 -w '\n%{http_code}' "http://127.0.0.1:$port/slots")
+code=$(echo "$body" | tail -1)
+check "GET /slots on the in-process route is a 501 naming --llama-child" \
+    '[ "$code" = 501 ] && echo "$body" | grep -q -- "--llama-child"'
+code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/tokenize" -d '{}')
+check "POST /tokenize on the in-process route is a 501 too" '[ "$code" = 501 ]'
+fi
+kill -9 $p1 2>/dev/null; wait $p1 2>/dev/null; p1=
+
+"$bin" serve -m "$model" --device cpu --llama-child --port 0 >"$scratch/child.log" 2>&1 &
+p2=$!
+port2=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/child.log" | head -1 | grep . && break; sleep 0.25; done)
+if [ -n "${port2:-}" ] && wait_up "$port2"; then
+    check "--llama-child spawns the child again" 'grep -q "llama-server" "$scratch/child.log"'
+    check "--llama-child answers chat" \
+        'curl -s -m 60 -X POST "http://127.0.0.1:$port2/v1/chat/completions" -H "content-type: application/json" -d "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":2}" | grep -q choices'
+else
+    # a build without the HRX tree has no llama-server to spawn: the fallback must SAY that, not hang
+    check "--llama-child without a child binary names the problem" 'grep -qi "llama-server\|no child" "$scratch/child.log"'
+fi
+kill -9 $p2 2>/dev/null; wait $p2 2>/dev/null; p2=
+
+# a flag nobody can find is a flag that does not exist: the help has to name it, next to the default it replaces
+check "--help documents --llama-child" '"$bin" serve --help 2>&1 | grep -q -- "--llama-child"'
+
+# "the child is the fallback" has to mean a load the in-process path cannot do, not just a flag it cannot honour: a
+# header-only GGUF is the case that found it in build (`smoke_serve`, 12-13). The route must fall back, print why, and
+# then actually DISPATCH to the child -- the first version cleared nothing and answered 503 "model is loading" forever.
+python3 - "$scratch" <<'GGUF'
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = s("general.architecture") + struct.pack("<I", 8) + s("llama")
+open(f"{sys.argv[1]}/header-only.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
+GGUF
+"$bin" serve -m "$scratch/header-only.gguf" --device cpu --port 0 >"$scratch/fallback.log" 2>&1 &
+pf=$!
+sleep 3
+check "a file the in-process loader refuses falls back to the child, and says why" \
+    'grep -q "in-process load failed" "$scratch/fallback.log" && grep -q "falling back to the llama-server child" "$scratch/fallback.log"'
+check "and the fallback is not logged as an in-process route" '! grep -q "served in this process" "$scratch/fallback.log"'
+# The DISPATCH, not the log (review, 12-13): the regression was "503 model is loading forever", which a grep cannot catch.
+# A header-only GGUF cannot be served by EITHER route -- the child refuses it too (`key not found in model:
+# llama.context_length`) -- so the separating signal is what serve does next: stuck dispatch keeps the process up and
+# answers 503 for ever, correct dispatch hands the file to the child, the child's load fails, and serve exits naming the
+# child's own error. That is testable, and it is the difference the reviewer asked for.
+exited=no
+for _ in $(seq 1 40); do kill -0 $pf 2>/dev/null || { exited=yes; break; }; sleep 0.5; done
+check "dispatch followed the fallback and serve exits on the child's load failure (not 503 for ever)" \
+    '[ "$exited" = yes ] && grep -q "failed to load model" "$scratch/fallback.log"'
+kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
+
+# No --ctx-size means the MODEL's own context, as llama-server resolves the child's "no -c" (pi-tfold's fix on this
+# branch). The prompt below is ~5.4k tokens: over any 4096 default, under the 0.6B model's own 40960.
+"$bin" serve -m "$model" --device cpu --port 0 >"$scratch/ctx.log" 2>&1 &
+pctx=$!
+cport=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/ctx.log" | head -1 | grep . && break; sleep 0.25; done)
+if [ -n "${cport:-}" ]; then
+    code=$(curl -s -m 300 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$cport/v1/chat/completions" \
+                -H 'content-type: application/json' \
+                -d "$(python3 -c 'import json; print(json.dumps({"model":"m","messages":[{"role":"user","content":"a "*5400}],"max_tokens":1}))')")
+    check "a prompt past 4096 tokens is served (no --ctx-size means the model's own context)" '[ "$code" = 200 ]'
+fi
+kill -9 $pctx 2>/dev/null; wait $pctx 2>/dev/null
+
+# ONE output row (review, 12-13): the route reads llama_get_logits for the last token only, and leaving n_outputs_max at
+# 0 makes llama.cpp size the logits buffer n_vocab * n_batch -- 151936 * 40960 * 4 B = 24.89 GB on a 40k context, which
+# --mem-check cannot see (it prices weights + KV + compute).
+#
+# The bound is 12 GiB, not "a few hundred MB", and the difference matters: llama.cpp allocates the KV for the whole n_ctx
+# at init (2 x 8 kv-heads x 128 x 2 B x 28 layers x 40960 = 4.37 GiB here), and VmHWM counts only the pages actually
+# touched -- a served 5.4k prompt measured 627 MB resident, but a build that zeroes the KV would show 4.4 GiB. 12 GiB sits
+# above both and 12.89 GiB below the 24.89 GB the bug allocates, so the arm separates the two states without guessing at
+# graph buffers. (A bound of 4 GiB, my first version, would have reported the FIX as broken -- the one outcome a regression
+# arm must never produce.)
+"$bin" serve -m "$model" --device cpu --port 0 >"$scratch/oom.log" 2>&1 &
+prow=$!
+rport=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/oom.log" | head -1 | grep . && break; sleep 0.25; done)
+if [ -n "${rport:-}" ]; then
+    rowpid=$(ls /proc | grep -E '^[0-9]+$' | while read -r q; do
+        tr '\0' ' ' < "/proc/$q/cmdline" 2>/dev/null | grep -q "1bit serve -m $model" && echo "$q" && break; done | head -1)
+    hwm=$(sed -n 's/^VmHWM:[[:space:]]*\([0-9]*\) kB/\1/p' "/proc/${rowpid:-0}/status" 2>/dev/null)
+    check "the logits buffer is one row, not one per batch slot (VmHWM ${hwm:-?} kB < 12 GiB)" \
+        '[ -n "${hwm:-}" ] && [ "$hwm" -lt 12582912 ]'
+fi
+kill -9 $prow 2>/dev/null; wait $prow 2>/dev/null
+
+# The PREDICTION has to match the allocation (review, 12-13): with no --ctx-size the route allocates the model's own
+# context, so --mem-check must price that -- the child's 4096 floor under-estimates the KV by 10x on a 40k-context model,
+# and under-estimating is the direction that answers "fits" for something that will then OOM.
+memline=$("$bin" serve -m "$model" --device cpu --mem-check 2>/dev/null | grep -m1 "fits\|does not fit")
+check "--mem-check prices the model's own context, not a 4096 floor" \
+    'case "$memline" in *own\ ctx*) true;; *) false;; esac' 
+
+# engine#3709: the `-fa` value serve passes the child must reach the IN-PROCESS route too, or the two answer from
+# different graphs on an architecture whose -fa auto resolves to on. The resolved type is not observable from outside, so
+# serve says it; the fixture only needs the architecture key (the load then fails, which is fine -- the line precedes it).
+python3 - "$scratch" <<'ARCH'
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = s("general.architecture") + struct.pack("<I", 8) + s("inkling2")
+open(f"{sys.argv[1]}/inkling2.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
+ARCH
+"$bin" serve -m "$scratch/inkling2.gguf" --device cpu --port 0 >"$scratch/fa.log" 2>&1 &
+pfa=$!
+sleep 3
+check "an architecture whose -fa auto is wrong says the value it passed in-process" \
+    'grep -q -- "-fa off for inkling2 in-process" "$scratch/fa.log"'
+kill -9 $pfa 2>/dev/null; wait $pfa 2>/dev/null
+
+# a child-only feature must be named rather than silently served differently
+"$bin" serve -m "$model" --device cpu --parallel 4 --port 0 >"$scratch/childonly.log" 2>&1 &
+p3=$!
+sleep 3
+check "a child-only feature (--parallel 4) names why the child is used" 'grep -q "on the llama-server child: --parallel" "$scratch/childonly.log"'
+kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
+
+# ... and the ones that change WHAT IS ANSWERED rather than how fast: --lora is the worst, because serving unadapted
+# weights is a wrong answer nobody can see. Each names itself; none of them may be accepted and ignored.
+for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
+    "$bin" serve -m "$model" --device cpu $flag --port 0 >"$scratch/answer.log" 2>&1 &
+    pk=$!
+    sleep 3
+    check "an answer-changing feature ($(echo "$flag" | cut -d' ' -f1)) is the child's, named" \
+        'grep -q "on the llama-server child" "$scratch/answer.log"'
+    kill -9 $pk 2>/dev/null; wait $pk 2>/dev/null
+done
+
+if [ "$fail" -ne 0 ]; then echo "1 or more checks failed"; exit 1; fi
+echo "all checks passed"

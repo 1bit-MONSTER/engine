@@ -77,7 +77,11 @@ chmod +x "$scratch/backend.py"
 run() {  # <record> <model> [serve args]
     # --port 0: the kernel picks and serve reports it; this test reads the backend's record file, so it needs no
     # readiness parse - and nothing is picked and released before serve binds (engine #1444/#1485)
-    RECORD="$1" "$bin" serve -m "$scratch/$2.gguf" --port 0 --llama-server "$scratch/backend.py" "${@:3}" >"$1.log" 2>&1 &
+    # --llama-child: the row's subject is which DEVICE the route chose, and it reads that from the llama-server argv the
+    # backend records. Since engine#3847/P2 (owner 12-13 16:00) a GGUF on hrx/cpu is served in-process unless the child
+    # is named, and an in-process route starts no backend to record -- so the row asks for the child explicitly, which is
+    # the flag the release keeps for exactly this.
+    RECORD="$1" "$bin" serve -m "$scratch/$2.gguf" --port 0 --llama-child --llama-server "$scratch/backend.py" "${@:3}" >"$1.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 100); do [ -s "$1" ] && break; kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
@@ -87,7 +91,7 @@ after() { field "$1" "r[\"argv\"][r[\"argv\"].index(\"$2\")+1] if \"$2\" in r[\"
 # refused <expected text> <model> [serve args]: serve exits at once, non-zero, saying so
 refused() {
     local out rc
-    out=$(RECORD="$scratch/refused.json" timeout 20 "$bin" serve -m "$scratch/$2.gguf" --port 1 \
+    out=$(RECORD="$scratch/refused.json" timeout 20 "$bin" serve -m "$scratch/$2.gguf" --port 1 --llama-child \
           --llama-server "$scratch/backend.py" "${@:3}" 2>&1)
     rc=$?
     [ "$rc" != 0 ] && [ "$rc" != 124 ] && [[ "$out" == *"$1"* ]] || { echo "     got (exit $rc): $out"; return 1; }

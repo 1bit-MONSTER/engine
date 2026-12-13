@@ -76,7 +76,10 @@ run() {  # <record> [serve args]: the backend's env, as JSON, in <record>; serve
     rm -f "$1" "$1.log"
     # --port 0: the kernel picks and serve reports the port it bound, so nothing here picks a port and releases
     # it before serve binds (engine #1444/#1485). A bind failure can no longer be our own port collision.
-    RECORD="$1" "$bin" serve -m "$scratch/plain.gguf" --port 0 --llama-server "$scratch/backend.py" \
+    # --llama-child: this row's subject is the CHILD's environment, and since engine#3847/P2 (owner 12-13 16:00) a GGUF
+    # on hrx/cpu is served in-process unless the child is asked for by name. Without it every arm here would be
+    # measuring the route that replaced the child and recording nothing.
+    RECORD="$1" "$bin" serve -m "$scratch/plain.gguf" --port 0 --llama-child --llama-server "$scratch/backend.py" \
         --no-mem-check "${@:2}" >"$1.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 100); do [ -s "$1" ] && break; kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
@@ -194,7 +197,7 @@ for bad in "user/libhsa-runtime64.so.1" "$scratch/user/../user/libhsa-runtime64.
 done
 # The plan --print-backend-env hands a caller with a rejected value in its environment: the runtime line serve would
 # print with no user value at all (the control), so the caller's rejected value is replaced, not kept.
-plan() { "$bin" serve -m "$scratch/plain.gguf" --device hrx --hrx-cwsr-placement off --no-mem-check --print-backend-env 2>/dev/null |
+plan() { "$bin" serve -m "$scratch/plain.gguf" --device hrx --llama-child --hrx-cwsr-placement off --no-mem-check --print-backend-env 2>/dev/null |
     grep '^IREE_HAL_AMDGPU_LIBHSA_PATH=' || true; }
 want_plan=$(ONEBIT_HRX_NO_TRIO_OK=1 plan)
 got_plan=$(IREE_HAL_AMDGPU_LIBHSA_PATH=user/libhsa-runtime64.so.1 ONEBIT_HRX_NO_TRIO_OK=1 plan)
@@ -203,7 +206,7 @@ check "--print-backend-env: a rejected user value gets serve's own runtime line 
 
 # The plan --print-backend-env hands a caller (scripts/lemonade-hrx) carries the option's runtime too: that caller
 # starts the backend with its own environment plus these lines, so a user value dropped here would win there.
-IREE_HAL_AMDGPU_LIBHSA_PATH=$scratch/user/libhsa-runtime64.so.1 ONEBIT_HRX_NO_TRIO_OK=1 "$bin" serve -m "$scratch/plain.gguf" \
+IREE_HAL_AMDGPU_LIBHSA_PATH=$scratch/user/libhsa-runtime64.so.1 ONEBIT_HRX_NO_TRIO_OK=1 "$bin" serve -m "$scratch/plain.gguf" --llama-child \
     --device hrx --hrx-cwsr-placement off --no-mem-check --print-backend-env \
     --hrx-libhsa "$scratch/fake-libhsa-runtime64.so.1" > "$scratch/plan.env" 2>&1
 check "--print-backend-env: --hrx-libhsa is in the plan despite the user's env" \

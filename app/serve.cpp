@@ -4614,8 +4614,37 @@ int serve_child(const Options& given) {
         }
         forward(backends[0].port, nullptr, -1, id, drop_model, set_model, o.precise, q, r, &watch);
     };
-    for (const char* path : {"/v1/responses", "/tokenize", "/detokenize", "/apply-template"})
-        srv.Post(path, llama ? httplib::Server::Handler(first_json) : httplib::Server::Handler(unsupported));
+    // On the Loom route these answer "unsupported" today, although loom-serve has /tokenize and /detokenize of its own
+    // (its route table lists both). That made the gate's own validity rule unexecutable through 1bit -- "Loom's prompt
+    // token count must equal ours (/apply-template + /tokenize)" needs the second half on the same server -- and it hid
+    // the endpoints a token-id accuracy comparison would use. They are forwarded to the sidecar unchanged, and only the
+    // two it actually serves: /apply-template and /v1/responses stay unsupported there, so pretending otherwise would
+    // turn a clear refusal into a 404 from behind us.
+    const bool loom_backend = !backends.empty() && backends[0].loom;
+    if (loom_backend) {
+        for (const char* path : {"/tokenize", "/detokenize"}) {
+            srv.Post(path, [&, path](const httplib::Request& q, httplib::Response& r) {
+                httplib::Client c("127.0.0.1", backends[0].port);
+                c.set_read_timeout(30);
+                if (auto br = c.Post(path, q.body, "application/json")) {
+                    r.status = br->status;
+                    r.set_content(br->body, br->get_header_value("content-type", "application/json"));
+                } else {
+                    r.status = 502;
+                    r.set_content(R"({"error":{"message":"loom-serve did not answer "})" + std::string(path) + R"("}})",
+                                  "application/json");
+                }
+            });
+        }
+        // The other two keep a named refusal: a 404 from no-handler was worse than the 501 this route gave before the
+        // forwarding existed, and the test arm asserts the wording rather than a status alone.
+        for (const char* path : {"/v1/responses", "/apply-template"})
+            srv.Post(path, httplib::Server::Handler(unsupported));
+    } else {
+        srv.Post("/v1/responses", llama ? httplib::Server::Handler(first_json) : httplib::Server::Handler(unsupported));
+        for (const char* path : {"/tokenize", "/detokenize", "/apply-template"})
+            srv.Post(path, llama ? httplib::Server::Handler(first_json) : httplib::Server::Handler(unsupported));
+    }
     // engine#3743: on the Loom route /props answers from the card loom-serve was started with (its preset's execution
     // block: draft_depth is the drafter depth it loaded) instead of a 501. cpp-httplib takes the first handler that
     // matches, so the generic one is not registered for /props there.

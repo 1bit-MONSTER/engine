@@ -92,6 +92,17 @@ if start "$scratch/name.log" -m "$scratch/plain.gguf" --loom-routes "$scratch/by
     check "/props is 200 on --device loom ($props)" '[[ "$props" == *" 200" ]]'
     check "/props names the card's preset, model and draft depth 3 (speculative.n_max 3)" \
         'python3 -c "import json,sys; p=json.loads(sys.argv[1].rsplit(\" \",1)[0]); l=p[\"loom\"]; sys.exit(not (l[\"preset\"]==\"chat\" and l[\"model\"]==\"Org/Plain-Loom\" and l[\"draft_depth\"]==3 and p[\"speculative\"]==dict(type=\"loom-draft\",n_max=3) and \"error\" not in p))" "$props"'
+    # engine#4418: the two endpoints loom-serve serves are forwarded to it on this route, and the two it does not are
+    # still refused by name. Without this arm the forwarding is a run (24/24 token-identical, measured once by hand)
+    # rather than a pin: a later refactor could drop it and every other test would still pass.
+    tok=$(curl -s -X POST "$api/tokenize" -H 'Content-Type: application/json' -d '{"content":"The capital of France is"}')
+    check "/tokenize is forwarded to loom-serve and its ids come back unchanged ($tok)" \
+        'python3 -c "import json,sys; t=json.loads(sys.argv[1])[\"tokens\"]; sys.exit(0 if t==[24,11,22,33] else 1)" "$tok"'
+    detok=$(curl -s -X POST "$api/detokenize" -H 'Content-Type: application/json' -d '{"tokens":[7,8,9]}')
+    check "/detokenize is forwarded too ($detok)" '[[ "$detok" == *"detok:7,8,9"* ]]'
+    at=$(curl -s -X POST "$api/apply-template" -H 'Content-Type: application/json' -d '{}')
+    check "/apply-template stays refused on the Loom route ($at)" \
+        '[[ "$at" == *"not available on --device loom"* ]]'
     check "/slots stays 501 on --device loom" '[ "$(curl -s -o /dev/null -w "%{http_code}" "$api/slots")" = 501 ]'
     # the answer is the card as loom-serve loaded it: editing the file afterwards does not change /props
     cp "$scratch/cards/q/model.json" "$scratch/card.bak"

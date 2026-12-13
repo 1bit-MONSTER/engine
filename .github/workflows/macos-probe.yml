@@ -1,0 +1,16 @@
+# Scratch probe (strixhalo lane): does this repo get a hosted macOS runner at all?
+# One job, one command, no build. If it is cancelled with steps=0 like metal_compile was,
+# the cause is repo/org Actions policy rather than any YAML in metal-compile.yml.
+name: macos-probe
+on:
+  push:
+    branches: [probe/macos-runner]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - run: uname -a && sw_vers

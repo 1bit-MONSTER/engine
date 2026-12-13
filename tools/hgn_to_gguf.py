@@ -160,7 +160,7 @@ def heads_of_row(row, spec):
     """
     if spec == "vector":
         return int(row["elements"]) if row["dims"][-1] in (1,) or len(row["dims"]) == 1 else row["dims"][-1]
-    axis, skip = spec
+    axis, _ = spec
     head_axis = -(-row["elements"] // row["dims"][-1]) if axis == 0 else row["dims"][-1]
     if head_axis % HEAD_ORDER_BLOCK:
         return None
@@ -1238,10 +1238,6 @@ def _llamacpp_rows(rows, drafter=None, trunk_rows=None, trunk_source=None):
     """
     out, refused = [], []
     by_name = {r["name"]: r for r in rows}
-    # The container's value-head count, decided by the first head-carrying row and held to by the rest (a second
-    # count in the same container is a malformed file, not a reorder choice).
-    head_seen = {}
-    meta_heads = None
     if drafter is not None and trunk_rows is not None:
         have = {r["name"]: r for r in trunk_rows}
         for source_name, target in QWEN4EXP_DRAFTER_FROM:
@@ -1368,9 +1364,10 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     header, rows = _container(source, use_range)
     by_name = {r["name"]: r for r in rows}
     # The container's value-head count, decided by the first head-carrying row and held to by the rest (a second
-    # count in the same container is a malformed file, not a reorder choice).
+    # count in the same container is a malformed file, not a reorder choice). `meta_heads_box` carries the count the
+    # reference states, resolved lazily at the first row that needs it; a box because `payload` assigns to it.
     head_seen = {}
-    meta_heads = None
+    meta_heads_box = [None]
     if drafter_from:                            # the target's rows bring their own sign planes with them
         by_name.update({r["name"]: r for r in _drafter_trunk(drafter_from)["trunk_rows"]})
     planes = set()
@@ -1519,7 +1516,6 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         # The head count comes from the reference's metadata, once, and every row is held to it - a writer that
         # assumed one count is what left a 32-head container in the container's own order (engine#4377 review).
         meta_arch = next((value for key, _, value in kv if key == "general.architecture"), None)
-        meta_heads_box = [None]                 # resolved at the first row that actually needs it
         written, unnamed = _llamacpp_rows(written, drafter=drafter, **_drafter_trunk(drafter_from))
         planes_present(written)                 # under their new names, where a split half still needs its planes
         for name, why in unnamed:

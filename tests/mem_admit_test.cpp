@@ -209,7 +209,27 @@ int main() {
     admit::add_llama_server(hrx, {"llama-server", "-m", qwen3, "--device", "HRX0", "-ngl", "99"});
     admit::add_llama_server(cpu, {"llama-server", "-m", qwen3, "-ngl", "0"});
     expect("HRX0, no -c: the model's 40960", hrx.gpu && hrx.n_ctx == 40960 && hrx.ctx_from_model);
-    expect("CPU, no -c: --fit's 4096 floor", !cpu.gpu && cpu.n_ctx == 4096);
+    // engine#3849-line / BACKLOG 12-13: --fit's 4096 is what it can shrink TO (`--fit-ctx`, "minimum ctx size that
+    // can be set by --fit"), not the context an unset CPU arm takes. Measured on strixhalo against the installed
+    // llama-server (build 11291, 21d201d75): `-m Qwen3-0.6B-Q4_K_M.gguf --host 127.0.0.1 --port 18099 -ngl 0 --jinja`
+    // with no -c loads `n_slots = 4, n_ctx_slot = 40960`. Pricing that arm at the floor understated it tenfold,
+    // which is the number a lane reads as "this fits".
+    expect("CPU, no -c: the model's 40960 (measured: n_ctx_slot = 40960, not --fit-ctx's 4096 floor)",
+           !cpu.gpu && cpu.n_ctx == 40960 && cpu.ctx_from_model);
+
+    // engine#4423 (pi-tfold's review, 12-13): one KV pool is shared across slots unless an explicit -np came without
+    // -kvu. Measured on granite-1b against the installed child: no -np -> `n_slots = 4, n_ctx_slot = 131072,
+    // kv_unified = 'true'` (one 131072-token pool); `-np 2` -> `kv_unified = 'false'`, 2 x 131072; `-np 4 -kvu` ->
+    // one pool. So the slot count multiplies the KV only in the middle case, and the three arms below pin that:
+    // the two unified arms price the same pool, and the split-pool arm prices more than the same slots unified.
+    admit::Need u_default, u_split, u_split_unified, u_kvu4;
+    admit::add_llama_server(u_default, {"llama-server", "-m", qwen3, "-ngl", "0"});
+    admit::add_llama_server(u_split, {"llama-server", "-m", qwen3, "-ngl", "0", "-np", "2"});
+    admit::add_llama_server(u_split_unified, {"llama-server", "-m", qwen3, "-ngl", "0", "-np", "2", "-kvu"});
+    admit::add_llama_server(u_kvu4, {"llama-server", "-m", qwen3, "-ngl", "0", "-np", "4", "-kvu"});
+    expect("no -np and -np 4 -kvu price the same single pool (4 slots either way)",
+           u_default.total == u_kvu4.total);
+    expect("-np 2 without -kvu prices two pools, not one", u_split.total > u_split_unified.total);
     admit::add_llama_server(drafted, {"llama-server", "-m", qwen3, "-c", "4096", "-np", "1", "-md", zaya, "--mmproj", qwen3});
     expect("-md and --mmproj count", drafted.parts.size() == 3 &&
                                      drafted.total == (484ull << 20) + 448 * admit::kMiB + 512 * admit::kMiB +

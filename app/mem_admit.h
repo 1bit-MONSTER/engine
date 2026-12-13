@@ -236,7 +236,17 @@ struct ModelNeed {
 
 // One model's weights, KV and recurrent state for a context of n_ctx tokens (0: the model's own,
 // as llama-server takes it) and n_seq sequences.
-inline ModelNeed model_need(const std::string& path, long long n_ctx, int n_seq, double k_bytes = 2, double v_bytes = 2) {
+//
+// `kv_unified`: llama-server shares ONE KV pool across slots when it is unified (`-kvu`, or no -np at
+// all — measured 12-13: `llama-server -m granite-1b.gguf -ngl 0` with no -c and no -np loads
+// `n_slots = 4, n_ctx_slot = 131072, kv_unified = 'true'`, one 131072-token pool, and `-np 4 -kvu`
+// keeps it one pool). Without it each slot gets its own context: `-np 2` reports
+// `kv_unified = 'false'` and allocates 2 x 131072, so the KV this prices has to be multiplied by
+// n_seq or the estimate is short by the slot count. `--fit off` restores one pool at -np 4 -kvu;
+// with --fit on it may instead shrink n_ctx_slot to --fit-ctx's 4096 floor, which only makes the
+// real allocation SMALLER than this estimate.
+inline ModelNeed model_need(const std::string& path, long long n_ctx, int n_seq, double k_bytes = 2, double v_bytes = 2,
+                            bool kv_unified = true) {
     ModelNeed m;
     m.weights = file_bytes(path);
     const GgufHeader h = read_gguf_header(path);
@@ -313,6 +323,8 @@ inline ModelNeed model_need(const std::string& path, long long n_ctx, int n_seq,
     } else {
         m.kv = uint64_t(double(head_layers) * (double(k_len) * k_bytes + double(v_len) * v_bytes) * tokens);
     }
+    // separate per-slot pools (no -kvu with an explicit -np): every slot holds its own context
+    if (!kv_unified) m.kv *= uint64_t(n_seq);
     return m;
 }
 
@@ -352,12 +364,17 @@ inline uint64_t compute_need(const ModelNeed& m, long long n_ubatch, bool fa_off
 
 // What one llama-server command line will hold, from its own arguments (after serve's flags and
 // the recipes): -m, -c, -np, -ctk/-ctv, -md (a draft model), --mmproj, --device HRX0.
-// `inproc_own_ctx`: the caller runs the model IN THIS PROCESS, which allocates the model's own context when no -c is
-// given (app/llama_inproc.cpp resolves it from llama_model_n_ctx_train). The child differs on purpose -- llama-server's
-// --fit shrinks an unset context to what the device reports free, and the CPU reports its free memory, so a child with no
-// -c is judged at the 4096 floor. Pricing an in-process route at that floor UNDER-estimates the KV by 10x on a 40k-context
-// model, and under-estimating is the direction that answers "fits" for something that will then OOM (review on #4392).
-inline void add_llama_server(Need& need, const std::vector<std::string>& argv, bool inproc_own_ctx = false) {
+//
+// An unset -c is priced at the model's own context on EVERY arm, because that is what every arm
+// allocates. This used to price a child at 4096, on the premise that llama-server's --fit shrinks an
+// unset context to what the CPU device reports free. Measured 12-13 on strixhalo against the installed
+// llama-server (build 11291, 21d201d75): `-m Qwen3-0.6B-Q4_K_M.gguf --host 127.0.0.1 --port 18099
+// -ngl 0 --jinja` with no -c loads `n_slots = 4, n_ctx_slot = 40960`. --fit's 4096 is `--fit-ctx`,
+// "minimum ctx size that can be set by --fit" -- the floor it can shrink TO under pressure, not the
+// value an unset context takes. So the child does not differ from an in-process route here, and the
+// floor was under-estimating the KV by 10x on a 40k-context model: the direction that answers "fits"
+// for something that will then OOM.
+inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     auto arg = [&](std::initializer_list<const char*> names) -> std::string {
         for (size_t i = 0; i + 1 < argv.size(); i++)
             for (const char* n : names)
@@ -369,15 +386,23 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv, b
     const std::string c = arg({"-c", "--ctx-size"}), np = arg({"-np", "--parallel"});
     const long long n_ctx = c.empty() ? 0 : std::atoll(c.c_str());
     const int n_seq = np.empty() ? 4 : std::max(1, std::atoi(np.c_str()));   // llama-server's own default: 4 slots
+    // One shared KV pool per server unless the caller asked for separate ones: -kvu, or no -np at all.
+    // Measured 12-13 on granite-1b: no -np -> kv_unified 'true' (one 131072-token pool for 4 slots);
+    // an explicit -np 2 with no -kvu -> kv_unified 'false', 2 x 131072 -- a context per slot.
+    // A presence test, not arg(): -kvu is a bare flag, so arg() would read the NEXT token as its value.
+    auto has = [&](std::initializer_list<const char*> names) {
+        for (const char* n : names)
+            if (std::find(argv.begin(), argv.end(), n) != argv.end()) return true;
+        return false;
+    };
+    const bool kv_unified = has({"-kvu", "--kv-unified"}) || np.empty();
     const double kb = cache_type_bytes(arg({"-ctk", "--cache-type-k"})), vb = cache_type_bytes(arg({"-ctv", "--cache-type-v"}));
     const bool gpu = arg({"--device", "-dev"}).rfind("HRX", 0) == 0;
     need.gpu = need.gpu || gpu;
-    // --fit (llama-server's default) shrinks an unset context to what the device reports free; the
-    // CPU reports what is free, so an unset context is judged at llama.cpp's floor (4096) there.
-    // HRX0 reports its whole pool free, so it allocates the model's own context.
-    long long ctx = n_ctx;
-    if (ctx <= 0 && !gpu && !inproc_own_ctx) ctx = 4096;   // 0 below = resolve from the model's own context_length
-    const ModelNeed m = model_need(model, ctx, n_seq, kb, vb);
+    // 0 below = resolve from the model's own context_length, which is what an unset -c allocates on every
+    // arm (see this function's header comment for the measurement that retired the 4096 CPU floor).
+    const long long ctx = n_ctx;
+    const ModelNeed m = model_need(model, ctx, n_seq, kb, vb, kv_unified);
     // the ubatch the scores are built for: -ub, else llama.cpp's 512 (never above -b)
     const std::string ub = arg({"-ub", "--ubatch-size"}), b = arg({"-b", "--batch-size"});
     long long n_ubatch = ub.empty() ? 512 : std::atoll(ub.c_str());
@@ -395,7 +420,7 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv, b
     need.total += m.weights + m.kv + m.state + compute;
     const std::string draft = arg({"-md", "--model-draft"});
     if (!draft.empty()) {
-        const ModelNeed d = model_need(draft, m.n_ctx, n_seq, kb, vb);
+        const ModelNeed d = model_need(draft, m.n_ctx, n_seq, kb, vb, kv_unified);
         need.parts.push_back("draft " + gib(d.weights + d.kv + d.state));
         need.total += d.weights + d.kv + d.state;
     }

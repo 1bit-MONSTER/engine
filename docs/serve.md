@@ -338,9 +338,15 @@ The estimate (`app/mem_admit.h`) reads only the GGUF header, the way `tools/mem-
 - **compute:** 512 MiB (HRX measured 20-505 MiB);
 - **extras:** a draft or MTP head (`-md`, with its KV), `--mmproj`.
 
-The context is `--ctx-size` (or a recipe's `-c`). Without one, llama-server takes the model's own
-on HRX0 (HRX reports its whole pool free, so `--fit` shrinks nothing), and serve judges that. On the
-CPU `--fit` shrinks an unset context, so serve judges llama.cpp's 4096 floor.
+The context is `--ctx-size` (or a recipe's `-c`). Without one, llama-server takes the model's own,
+and serve judges that — on HRX0 because HRX reports its whole pool free so `--fit` shrinks nothing,
+and on the CPU too: measured 12-13 against the installed child (build 11291, 21d201d75),
+`llama-server -m Qwen3-0.6B-Q4_K_M.gguf -ngl 0 --jinja` with no `-c` loads `n_slots = 4,
+n_ctx_slot = 40960`. `--fit`'s 4096 is `--fit-ctx`, "minimum ctx size that can be set by --fit" —
+the floor it can shrink *to* when a real device is short of memory, not the value an unset context
+takes. The estimate prices the model's own context on every route (engine#4423), and it follows the
+slot count where the pools are not shared: llama-server shares one KV pool when `-kvu` is given or
+`-np` is not, and an explicit `-np N` with no `-kvu` gives each of the N slots its own context.
 
 **A default context for the machine (engine#2986).** On HRX with no `--ctx-size`, serve keeps the
 model's own context when its plan fits *with room* - the need plus the 1 GiB reserve plus 4 GiB for

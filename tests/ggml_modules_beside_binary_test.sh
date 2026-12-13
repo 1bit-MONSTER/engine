@@ -38,12 +38,13 @@ mkdir -p "$tmp/bin" "$tmp/hrx/bin" "$tmp/drop" "$tmp/dst" "$tmp/empty"
 : > "$tmp/bin/serve-helper"                       # not a module: must not travel
 : > "$tmp/hrx/bin/libggml-hrx.so"
 : > "$tmp/bin/libggml-vulkan.so"                  # route 3 (one-binary P3): the Vulkan backend module
+: > "$tmp/bin/libggml-cuda.so"                    # route 4 (one-binary P4): the CUDA backend module
 : > "$tmp/drop/libggml-hrx.so"                     # the drop case names its own dir
 
 "$cmake" "-DSRC_DIRS=$tmp/bin;$tmp/hrx/bin;$tmp/drop;$tmp/missing" "-DDST_DIR=$tmp/dst" -P "$script" \
     > "$tmp/out" 2>&1 || fail "copy step failed: $(cat "$tmp/out")"
 
-for m in libggml-cpu.so libggml-base.so.0.18.0 libggml-hrx.so libggml-vulkan.so; do
+for m in libggml-cpu.so libggml-base.so.0.18.0 libggml-hrx.so libggml-vulkan.so libggml-cuda.so; do
     [ -f "$tmp/dst/$m" ] || fail "$m did not land beside the binary"
 done
 [ -e "$tmp/dst/serve-helper" ] && fail "a non-module was copied beside the binary"

@@ -28,7 +28,24 @@ set -uo pipefail
 bin=${1:?usage: inproc_default_test.sh <1bit>}
 [ -x "$bin" ] || { echo "no binary at $bin"; exit 4; }
 scratch=$(mktemp -d)
-trap 'kill -9 ${p1:-} ${p2:-} ${p3:-} 2>/dev/null; rm -rf "$scratch"' EXIT
+# Every server this row starts, so the trap can stop them all. The previous trap knew only p1/p2/p3 and missed the four
+# arms added later (the 5.4k-prompt, fallback, inkling2 and logits servers) -- and when the row was killed by a
+# `timeout`, those four were orphaned to init and kept ~17 GiB of GTT for hours (orchestrator, 12-14). A trap that has to
+# be edited whenever an arm is added is a trap that will be wrong again: `PIDS` is appended at every launch instead.
+PIDS=""
+tree_kill() {  # the pid AND anything it started: the fallback arm spawns a llama-server child
+    for p in $PIDS; do
+        [ -n "$p" ] || continue
+        for c in $(pgrep -P "$p" 2>/dev/null); do kill -9 "$c" 2>/dev/null; done
+        kill -9 "$p" 2>/dev/null
+    done
+}
+# EXIT for the normal path, and a handler that EXITS on a signal: a trap that only kills and returns lets bash resume the
+# interrupted command, so the row carries on after being told to stop and the next server it launches is in neither the
+# signal's path nor the trap's list (measured by the reviewer with a stub: same code, 1 orphan after TERM; handler that
+# exits, none).
+trap 'tree_kill; rm -rf "$scratch"' EXIT
+trap 'tree_kill; rm -rf "$scratch"; exit 130' INT TERM HUP
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
@@ -54,7 +71,7 @@ wait_up() {  # <port>
 }
 
 "$bin" serve -m "$model" --device cpu --port 0 >"$scratch/inproc.log" 2>&1 &
-p1=$!
+p1=$!; PIDS="$PIDS $p1"
 port=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1 | grep . && break; sleep 0.25; done)
 if [ -z "${port:-}" ] || ! wait_up "$port"; then
     check "the default route starts" "false"
@@ -93,7 +110,7 @@ fi
 kill -9 $p1 2>/dev/null; wait $p1 2>/dev/null; p1=
 
 "$bin" serve -m "$model" --device cpu --llama-child --port 0 >"$scratch/child.log" 2>&1 &
-p2=$!
+p2=$!; PIDS="$PIDS $p2"
 port2=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/child.log" | head -1 | grep . && break; sleep 0.25; done)
 if [ -n "${port2:-}" ] && wait_up "$port2"; then
     check "--llama-child spawns the child again" 'grep -q "llama-server" "$scratch/child.log"'
@@ -118,7 +135,7 @@ kv = s("general.architecture") + struct.pack("<I", 8) + s("llama")
 open(f"{sys.argv[1]}/header-only.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
 GGUF
 "$bin" serve -m "$scratch/header-only.gguf" --device cpu --port 0 >"$scratch/fallback.log" 2>&1 &
-pf=$!
+pf=$!; PIDS="$PIDS $pf"
 sleep 3
 check "a file the in-process loader refuses falls back to the child, and says why" \
     'grep -q "in-process load failed" "$scratch/fallback.log" && grep -q "falling back to the llama-server child" "$scratch/fallback.log"'
@@ -137,7 +154,7 @@ kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
 # No --ctx-size means the MODEL's own context, as llama-server resolves the child's "no -c" (pi-tfold's fix on this
 # branch). The prompt below is ~5.4k tokens: over any 4096 default, under the 0.6B model's own 40960.
 "$bin" serve -m "$model" --device cpu --port 0 >"$scratch/ctx.log" 2>&1 &
-pctx=$!
+pctx=$!; PIDS="$PIDS $pctx"
 cport=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/ctx.log" | head -1 | grep . && break; sleep 0.25; done)
 if [ -n "${cport:-}" ]; then
     code=$(curl -s -m 300 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$cport/v1/chat/completions" \
@@ -158,7 +175,7 @@ kill -9 $pctx 2>/dev/null; wait $pctx 2>/dev/null
 # graph buffers. (A bound of 4 GiB, my first version, would have reported the FIX as broken -- the one outcome a regression
 # arm must never produce.)
 "$bin" serve -m "$model" --device cpu --port 0 >"$scratch/oom.log" 2>&1 &
-prow=$!
+prow=$!; PIDS="$PIDS $prow"
 rport=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/oom.log" | head -1 | grep . && break; sleep 0.25; done)
 if [ -n "${rport:-}" ]; then
     rowpid=$(ls /proc | grep -E '^[0-9]+$' | while read -r q; do
@@ -187,7 +204,7 @@ kv = s("general.architecture") + struct.pack("<I", 8) + s("inkling2")
 open(f"{sys.argv[1]}/inkling2.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
 ARCH
 "$bin" serve -m "$scratch/inkling2.gguf" --device cpu --port 0 >"$scratch/fa.log" 2>&1 &
-pfa=$!
+pfa=$!; PIDS="$PIDS $pfa"
 sleep 3
 check "an architecture whose -fa auto is wrong says the value it passed in-process" \
     'grep -q -- "-fa off for inkling2 in-process" "$scratch/fa.log"'
@@ -195,7 +212,7 @@ kill -9 $pfa 2>/dev/null; wait $pfa 2>/dev/null
 
 # a child-only feature must be named rather than silently served differently
 "$bin" serve -m "$model" --device cpu --parallel 4 --port 0 >"$scratch/childonly.log" 2>&1 &
-p3=$!
+p3=$!; PIDS="$PIDS $p3"
 sleep 3
 check "a child-only feature (--parallel 4) names why the child is used" 'grep -q "on the llama-server child: --parallel" "$scratch/childonly.log"'
 kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
@@ -204,7 +221,7 @@ kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
 # weights is a wrong answer nobody can see. Each names itself; none of them may be accepted and ignored.
 for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
     "$bin" serve -m "$model" --device cpu $flag --port 0 >"$scratch/answer.log" 2>&1 &
-    pk=$!
+    pk=$!; PIDS="$PIDS $pk"
     sleep 3
     check "an answer-changing feature ($(echo "$flag" | cut -d' ' -f1)) is the child's, named" \
         'grep -q "on the llama-server child" "$scratch/answer.log"'

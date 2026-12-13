@@ -45,8 +45,27 @@ open_rows="tools/ci/duplicate_fixes_check.py tools/ci/pr_branch_stale_check.py t
 # A checkout with no history is the case the flag exists for, and a ref that cannot resolve is the same event: neither
 # the tools nor the runner can tell "you mistyped" from "this clone has one ref".
 out=$(timeout 900 scripts/pre-pr-checks.sh --base "$bogus" --base-optional --tree-only 2>&1); rc=$?
+n_fail=$(grep -cE '^FAIL  +tools/ci/' <<<"$out")   # the runner's verdict lines, not the tools' output blocks
 
-check "the run completes (rc=0) with no base and --base-optional" '[ $rc -eq 0 ]'
+# rc 0 is the ordinary answer, but this arm runs the REAL runner in the real checkout, and one row in it is a property
+# of the box rather than of the flag: `submodule_pin_check` reds whenever a submodule is checked out off its pin, which
+# is the normal state of a lane's worktree (measured 12-13: `third_party/lemonade` f7b9b684 vs pinned 06e56da5,
+# `third_party/llama.cpp` 1c2629f23 vs pinned 8589cc95, both of them a lane's last checkout). A bare `rc 0` therefore
+# reds this row for a reason that has nothing to do with --base-optional -- it was red on main for exactly that.
+#
+# The verdict line the runner prints is `FAIL  <tool>  <message>` (two spaces, no colon after the tool):
+#
+#   FAIL  tools/ci/submodule_pin_check.py            submodule_pin: third_party/lemonade is checked out at f7b9b684…
+#
+# so both the count and the name come from THAT line. The `tools/ci/<tool>.py:` block further down is the tool's own
+# output, not its verdict: keying the arm off it asserts a different thing from the one this file is about (review on
+# #4447 -- the earlier version did exactly that and passed for the wrong reason).
+check "the run completes with no base and --base-optional (rc=0, or rc=1 from this checkout's submodules only)" \
+      '{ [ $rc -eq 0 ] || { [ $rc -eq 1 ] && [ "$n_fail" = 1 ] && \
+          grep -qE "^FAIL  +tools/ci/submodule_pin_check\.py" <<<"$out"; }; }'
+check "when it reds, the submodule row is the only FAIL line in the run (rc=$rc, FAIL lines=${n_fail:-0})" \
+      '{ [ $rc -eq 0 ] || { [ "$n_fail" = 1 ] && \
+          [ "$(grep -oE "^FAIL  +tools/ci/[a-z_]*_check\.py" <<<"$out" | grep -vc submodule_pin_check)" = 0 ]; }; }'
 # The count is `base_rows` plus at most three MACHINE-dependent rows (`loom_pin_check`: no local clone carries the Loom pin;
 # `loom_coverage_check`: the card trees are absent, CI's normal state; and whichever of `lemonade_coverage`/`lemonade_pin`
 # cannot see what it needs on this box) -- so it is DERIVED here, not a literal. It was a literal once ("6|7|8") and drifted

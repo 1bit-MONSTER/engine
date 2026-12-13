@@ -39,11 +39,18 @@ EXIT_CLEAN, EXIT_FINDING, EXIT_CANNOT_TELL = 0, 1, 2
 
 GITLINK_MODE = "160000"
 
-# A title declares a gitlink move by starting with one of these. Case-insensitive, because `Bump`/`BUMP`/`bump` are all
-# in the fleet's history and the point is what the author meant, not how they capitalised it. `pins:` and `deps:` keep
-# their colon: a title beginning "pins and needles" is not a pin bump, and the colon is what makes the rule a prefix
-# rather than a word.
-ALLOWED_PREFIXES = ("pins:", "deps:", "bump")
+# A title declares a gitlink move by opening with one of these PREFIXES. Case-insensitive, because `Bump`/`BUMP`/`bump`
+# are all in the fleet's history and the point is what the author meant, not how they capitalised it. Both keep their
+# colon: a title beginning "pins and needles" is not a pin bump, and the colon is what makes the rule a prefix rather
+# than a word.
+ALLOWED_PREFIXES = ("pins:", "deps:")
+
+# `bump` is a WORD, not a prefix, and the word has to END at a space, a colon or the title's end. `startswith("bump")`
+# also accepted `bump-hrx: ...` (engine#4434: the title named the scheduled script, the `third_party/llama.cpp` move
+# was silent) and would accept `bumping ...`. A regex `\b` is not the fix: the hyphen in `bump-hrx` IS a word boundary,
+# which is why this is an explicit end-of-word test. Kept next to the prefixes so the two halves of the rule cannot
+# drift apart again (the constant listed `bump` as a prefix for a while after the function stopped treating it as one).
+BUMP_STARTS = ("bump:", "bump ")
 
 
 def title_allows(title):
@@ -57,7 +64,7 @@ def title_allows(title):
     low = title.lstrip().lower()
     # `\b` is not enough: `bump-hrx` has a boundary at the hyphen, and that is the exact title that got through.
     # The word has to END there — a space, a colon or the end of the title.
-    return low.startswith(("pins:", "deps:")) or re.match(r"bump[\s:]|bump$", low) is not None
+    return low.startswith(ALLOWED_PREFIXES) or low == "bump" or low.startswith(BUMP_STARTS)
 
 
 def gitlink_changes(diff_text):
@@ -193,6 +200,15 @@ def mode_arms():
     # `pins and needles` must not pass as a declaration: the colon is the prefix rule.
     arms.append(("a title that merely starts with the word is not a declaration",
                  check("origin/main", "pins and needles: a fix", moved)[0] == EXIT_FINDING))
+    # The constant has to agree with the rule below: `bump` is a WORD handled by its own test, and a prefix tuple
+    # that still lists it is the exact rule that let `bump-hrx:` through (#4435 fixed the function, not the
+    # constant — pi-tfold spotted it on main, 12-13). A future "simplify to startswith(ALLOWED_PREFIXES)" would
+    # otherwise reintroduce the bug and every arm here would stay green.
+    arms.append(("the declaration prefixes are the colon ones only", ALLOWED_PREFIXES == ("pins:", "deps:")))
+    arms.append(("`bumping ...` is a different word, not a declaration",
+                 check("origin/main", "bumping llama.cpp to 1c2629f", moved)[0] == EXIT_FINDING))
+    arms.append(("a bare `bump` at the title's end still declares it",
+                 check("origin/main", "bump", moved)[0] == EXIT_CLEAN))
     # ... and `bump` must be a word: `bump-hrx:` names a SCRIPT, and a PR titled after it once moved a gitlink in
     # silence while this check passed it (engine#4434, 12-13). Both directions are pinned.
     arms.append(("`bump-hrx: …` is a script name, not a declaration",

@@ -190,8 +190,12 @@ def head_fix_of(row, heads=None, seen=None):
     if len(parts) < 3 or parts[0] != "blk":
         return None
     spec = HEAD_FIX.get(parts[2].split(".")[0])
-    if spec is None or spec == "vector":
-        return spec
+    if spec is None:
+        return None
+    if spec == "vector":
+        return spec                          # `ssm_dt.bias` / `ssm_a` are 1-D and DO carry the head axis
+    if len(row["dims"]) < 2 or row.get("force") == GGUF_TYPE_F32:
+        return None                          # a matrix's head axis is a block of rows or of columns
     axis, skip = spec
     row_heads = heads_of_row(row, spec)
     if row_heads is None:
@@ -1606,7 +1610,17 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                                         chunk_experts=chunk_experts), dtype="<f4")
             if is_centred_norm(row.get("orig", row["name"])):
                 values = values + np.float32(1.0)
-            out.write(values.tobytes())
+            # A 1-D row is forced to f32, but three of them carry a head axis and an exponent: `ssm_dt.bias` and
+            # `ssm_a` are vectors over the value heads, `ssm_conv1d` is a 2-D view of one.  This branch used to
+            # return before the reorder, so those tensors were written in container order while every matrix around
+            # them was permuted -- measured: ssm_dt.bias corr 0.071 against the reference, ssm_a 0.085,
+            # ssm_conv1d 0.587, with ssm_norm and the hc norms at 1.00000.
+            spec = head_fix_of(row) if arch == "qwen4exp" else None
+            if spec is not None:
+                rows = -(-row["elements"] // row["dims"][-1])
+                values = head_fix_values(values, spec, rows, log_exp=row["name"].endswith("ssm_a"),
+                                         row_name=row["name"])
+            out.write(np.asarray(values, dtype="<f4").tobytes())
             return
         if is_planar(row):
             out.write(q8_blocks(_region(src, row["offset"], row["bytes"], use_range=use_src), row["dims"]))

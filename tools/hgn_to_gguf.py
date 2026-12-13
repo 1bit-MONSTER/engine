@@ -127,6 +127,7 @@ GGML_TYPE_F16, GGML_TYPE_I64 = 1, 27                             # ggml.h: I32 =
 GGUF_TYPE_F32 = 0
 GGML_TYPE_BF16 = 30
 HEAD_ORDER_BLOCK = 128                       # an ht tile and an i4r block are both 128 wide
+HEAD_ORDER_K_HEADS = 16                      # k-heads, shared by both measured families (see head_order_for)
 HEAD_ORDER_TENSORS = ("in_proj_qkv", "in_proj_z", "out_proj", "in_proj_a", "in_proj_b")
 # The reference name of each head-carrying projection, because a shape alone does not name a tensor: ssm_alpha
 # and ssm_beta are one dims pair, and layer 1 carries `blk.1.ple_key.weight` at in_proj_qkv's exact shape.
@@ -143,12 +144,47 @@ HEAD_FIX = {"attn_qkv": (0, 32), "attn_gate": (0, 0), "ssm_out": (1, 0), "ssm_co
             "ssm_alpha": (0, 0), "ssm_beta": (0, 0), "ssm_dt": "vector", "ssm_a": "vector"}
 
 
-def head_fix_of(row):
+def heads_of_row(row, spec):
+    """How many value heads this row carries, read off the row itself.
+
+    The count is per model, not per family: the 27B family has 48 value heads and qwen4-35b-a3b has 32, and both
+    are in the wild.  Comparing against a constant is what made a 32-head container fall through to "nothing to
+    reorder" while its side vectors were reordered with the measured 32-map - the two halves of one model
+    disagreeing, which is worse than either behaviour alone.
+
+    Every head-carrying shape states the count in its own geometry:
+      in_proj_qkv / attn_qkv   2 * k_heads + value heads blocks of 128 (the k half is 16 on both families)
+      in_proj_z  / attn_gate   one block per value head
+      out_proj   / ssm_out     one column per value head (dims[-1] = heads * 128)
+    None means this row does not state a count this derivation knows.
+    """
+    if spec == "vector":
+        return int(row["elements"]) if row["dims"][-1] in (1,) or len(row["dims"]) == 1 else row["dims"][-1]
+    axis, skip = spec
+    head_axis = -(-row["elements"] // row["dims"][-1]) if axis == 0 else row["dims"][-1]
+    if head_axis % HEAD_ORDER_BLOCK:
+        return None
+    blocks = head_axis // HEAD_ORDER_BLOCK
+    shape = row["name"].split(".")[2].split(".")[0]
+    if shape == "attn_qkv":
+        heads = blocks - 2 * HEAD_ORDER_K_HEADS
+    elif shape == "attn_gate":
+        heads = blocks
+    elif shape == "ssm_out":
+        heads = blocks
+    else:
+        return None
+    return heads if heads > 0 else None
+
+
+def head_fix_of(row, heads=None, seen=None):
     """The head reorder this row needs on the way out, or None.
 
     Keyed by the gguf name the row carries by the time it is written, so it only answers for a `--for-llamacpp`
-    row; a container written under its own names is halogen's order and stays as it is.  A shape whose head axis
-    does not hold this model's 48 heads has nothing to reorder and is written as it is.
+    row; a container written under its own names is halogen's order and stays as it is.  `heads` may be given by
+    the caller (the whole container's count, once it is known) and is otherwise derived from this row;
+    `seen` collects the counts across a container so a disagreement is refused rather than silently reordered
+    with one of them.
     """
     parts = row["name"].split(".")
     if len(parts) < 3 or parts[0] != "blk":
@@ -157,12 +193,22 @@ def head_fix_of(row):
     if spec is None or spec == "vector":
         return spec
     axis, skip = spec
+    row_heads = heads_of_row(row, spec)
+    if row_heads is None:
+        return None
+    if seen is not None:
+        if seen.setdefault("heads", row_heads) != row_heads:
+            raise H.BadContainer(
+                f"{row['name']} carries {row_heads} value heads where this container's other rows say "
+                f"{seen['heads']}; one container cannot be written with two head counts")
+    if heads is None:
+        heads = row_heads
     head_axis = -(-row["elements"] // row["dims"][-1]) if axis == 0 else row["dims"][-1]
-    width = 1 if head_axis == HT_HEADS else HEAD_ORDER_BLOCK
-    return spec if head_axis % width == 0 and head_axis // width == skip + HT_HEADS else None
+    width = 1 if head_axis == heads else HEAD_ORDER_BLOCK
+    return spec if head_axis % width == 0 and head_axis // width == skip + heads else None
 
 
-def head_fix_values(values, spec, rows, log_exp=False, row_name="a head-carrying tensor"):
+def head_fix_values(values, spec, rows, log_exp=False, row_name="a head-carrying tensor", heads=None):
     """`values` reordered from the container's 3k+v head order to the reference's 16v+k, one head at a time.
 
     `rows` is how many rows the flat payload is cut into (`elements / dims[-1]`), because the head axis is a
@@ -174,8 +220,12 @@ def head_fix_values(values, spec, rows, log_exp=False, row_name="a head-carrying
     """
     np = _numpy()
     v0 = np.asarray(values, dtype="<f4")
-    # A vector's own length IS its value-head count (A_log, dt_bias); a matrix's head axis is checked below.
-    _, inv = head_order_for(int(v0.size) if spec == "vector" else HT_HEADS)
+    # A vector's own length IS its value-head count (A_log, dt_bias); a matrix's count comes from the caller, which
+    # derived it from the row's geometry (48 and 32 are both in the wild - see heads_of_row).
+    if spec == "vector":
+        _, inv = head_order_for(int(v0.size))
+    else:
+        _, inv = head_order_for(int(heads) if heads else HT_HEADS)
     v = np.asarray(values, dtype="<f4")
     if log_exp:                                   # llama.cpp stores A_log as -exp(A_log)
         v = -np.exp(v)
@@ -185,11 +235,12 @@ def head_fix_values(values, spec, rows, log_exp=False, row_name="a head-carrying
     v = v.reshape(rows, -1)
     if axis == 1:
         v = v.T
-    width = 1 if v.shape[0] == HT_HEADS else HEAD_ORDER_BLOCK
-    if v.shape[0] // width != skip + HT_HEADS and width == HEAD_ORDER_BLOCK:
+    count = int(heads) if heads else HT_HEADS
+    width = 1 if v.shape[0] == count else HEAD_ORDER_BLOCK
+    if v.shape[0] // width != skip + count and width == HEAD_ORDER_BLOCK:
         raise H.BadContainer(f"a {v.shape[0]}-row tensor has no 128-row head axis to reorder")
     idx = np.arange(v.shape[0] // width)
-    idx[skip:skip + HT_HEADS] = skip + np.asarray(inv)
+    idx[skip:skip + count] = skip + np.asarray(inv)
     v = v[(idx[:, None] * width + np.arange(width)).reshape(-1)]
     return v.T if axis == 1 else v
 
@@ -1008,6 +1059,28 @@ def _block_count(rows):
     return 1 + max(blocks)
 
 
+QWEN4EXP_HEADS_KEY = "linear_num_value_heads"   # the reference's own key for the linear-attention value heads
+
+
+def qwen4exp_value_heads(meta, arch, source):
+    """The reference's value-head count, or a refusal.
+
+    Read from metadata rather than assumed: the 27B family has 48 and qwen4-35b-a3b has 32, and a writer that
+    defaults to one of them writes the other model's head order under this model's names.  Absent metadata is a
+    refusal, not a default (review on engine#4377).
+    """
+    key = f"{arch}.{QWEN4EXP_HEADS_KEY}"
+    for k, _, value in meta:
+        if k == key:
+            heads = int(value)
+            if heads <= 0:
+                raise H.BadContainer(f"{source}: {key} is {heads}, so this file states no value heads")
+            return heads
+    raise H.BadContainer(
+        f"{source}: no {key}, so this writer cannot tell how many value heads the container has - and writing "
+        f"either the 48 or the 32 head order on a guess is the defect this check exists to stop")
+
+
 def qwen4exp_kv(source, blocks=None, nextn=None):
     """The metadata a llama.cpp file needs, copied from a reference of the same model: its configuration and
     tokenizer.  What describes the reference's producer (their imatrix, their split, their name) is dropped, so
@@ -1165,6 +1238,10 @@ def _llamacpp_rows(rows, drafter=None, trunk_rows=None, trunk_source=None):
     """
     out, refused = [], []
     by_name = {r["name"]: r for r in rows}
+    # The container's value-head count, decided by the first head-carrying row and held to by the rest (a second
+    # count in the same container is a malformed file, not a reorder choice).
+    head_seen = {}
+    meta_heads = None
     if drafter is not None and trunk_rows is not None:
         have = {r["name"]: r for r in trunk_rows}
         for source_name, target in QWEN4EXP_DRAFTER_FROM:
@@ -1290,6 +1367,10 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
     """
     header, rows = _container(source, use_range)
     by_name = {r["name"]: r for r in rows}
+    # The container's value-head count, decided by the first head-carrying row and held to by the rest (a second
+    # count in the same container is a malformed file, not a reorder choice).
+    head_seen = {}
+    meta_heads = None
     if drafter_from:                            # the target's rows bring their own sign planes with them
         by_name.update({r["name"]: r for r in _drafter_trunk(drafter_from)["trunk_rows"]})
     planes = set()
@@ -1404,7 +1485,14 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         `conv1d`, which the reference holds as f32 too), so the reorder always works on values and the payload
         keeps the shape the plain path would have written.
         """
-        spec = head_fix_of(row) if arch == "qwen4exp" else None
+        if arch == "qwen4exp" and meta_heads_box[0] is None:
+            shape = row["name"].split(".")[2].split(".")[0] if len(row["name"].split(".")) > 2 else ""
+            if shape in HEAD_FIX and HEAD_FIX[shape] != "vector" and \
+                    heads_of_row(row, HEAD_FIX[shape]) is not None:
+                # The count this row's order depends on, from metadata - a refusal here is the row that would
+                # otherwise be written with another model's head order (engine#4377 review).
+                meta_heads_box[0] = qwen4exp_value_heads(_meta_kv(ref), meta_arch, ref)
+        spec = head_fix_of(row, heads=meta_heads_box[0], seen=head_seen) if arch == "qwen4exp" else None
         if spec is None:
             payload_plain(out, row)
             return
@@ -1414,7 +1502,8 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         rows = -(-row["elements"] // row["dims"][-1])
         values = head_fix_values(_values(src, row, by_name, use_range=use_src, chunk_experts=chunk_experts),
                                  spec, rows, log_exp=row["name"].endswith("ssm_a"),
-                                 row_name=f"{row['name']} ({row.get('gguf_name', row['name'])})")
+                                 row_name=f"{row['name']} ({row.get('gguf_name', row['name'])})",
+                                 heads=meta_heads_box[0])
         if row.get("force") == GGUF_TYPE_F32:
             out.write(np.asarray(values, dtype="<f4").tobytes())
             return
@@ -1427,6 +1516,10 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         # a draft head is block N of the target's schema and adds one nextn layer; a trunk says its own count
         kv = qwen4exp_kv(ref, blocks=drafter + 1 if drafter is not None else _block_count(written),
                          nextn=1 if drafter is not None else None)
+        # The head count comes from the reference's metadata, once, and every row is held to it - a writer that
+        # assumed one count is what left a 32-head container in the container's own order (engine#4377 review).
+        meta_arch = next((value for key, _, value in kv if key == "general.architecture"), None)
+        meta_heads_box = [None]                 # resolved at the first row that actually needs it
         written, unnamed = _llamacpp_rows(written, drafter=drafter, **_drafter_trunk(drafter_from))
         planes_present(written)                 # under their new names, where a split half still needs its planes
         for name, why in unnamed:
@@ -2498,6 +2591,45 @@ def self_test():
         assert convert(path, named, arch="qwen4exp", ref=ref) == 0
         assert [i[0] for i in read_gguf(named)[0]] == ["blk.0.ffn_down_exps.weight"], read_gguf(named)[0]
 
+    def head_fix_of_dispatches_a_32_head_container():
+        """The dispatcher, at the count the geometry implies - the arm whose absence let a 32-head container fall
+        through to "nothing to reorder" while its side vectors were reordered with the 32-map (engine#4377 review).
+
+        `head_order_for(32)` being right was never the question: `head_fix_of` decides whether a row is reordered
+        at all, and it compared against a constant 48.
+        """
+        qkv32 = {"name": "blk.0.attn_qkv.weight", "elements": 8192 * 2048, "dims": [8192, 2048]}
+        qkv48 = {"name": "blk.0.attn_qkv.weight", "elements": 10240 * 2048, "dims": [10240, 2048]}
+        assert head_fix_of(qkv32) == (0, 32), head_fix_of(qkv32)
+        assert head_fix_of(qkv48) == (0, 32), head_fix_of(qkv48)
+        gate32 = {"name": "blk.0.attn_gate.weight", "elements": 8192 * 2048, "dims": [8192, 2048]}
+        out32 = {"name": "blk.0.ssm_out.weight", "elements": 2048 * 4096, "dims": [2048, 4096]}
+        assert head_fix_of(gate32) == (0, 0), head_fix_of(gate32)
+        assert head_fix_of(out32) == (1, 0), head_fix_of(out32)
+        # the count is derived, and a container whose rows disagree is refused rather than written with one of them
+        seen = {}
+        head_fix_of(qkv32, seen=seen)
+        assert seen["heads"] == 32, seen
+        try:
+            head_fix_of(qkv48, seen=seen)
+        except H.BadContainer:
+            pass
+        else:
+            raise AssertionError("a container with 32 and 48 value heads was not refused")
+        # the permutation the reorder uses is the 32-head one, not the 48-head one
+        _, inv32 = head_order_for(32)
+        np = _numpy()
+        # a 32-head qkv: 64 blocks of 128 rows, every column of a row carrying the row's own index
+        m = np.repeat(np.arange(64 * 128, dtype="<f4"), 4).reshape(64 * 128, 4)
+        got = head_fix_values(m, (0, 32), 64 * 128, heads=32)[:, 0].astype(int)
+        rows_i = np.arange(64 * 128)
+        want = rows_i.copy()                                        # blocks before the v-half are untouched
+        tail = rows_i >= 32 * 128
+        block = (rows_i[tail] - 32 * 128) // 128                    # which v-head block
+        within = (rows_i[tail] - 32 * 128) % 128                    # where inside that 128-row block
+        want[tail] = (32 + np.asarray(inv32)[block]) * 128 + within
+        assert (got == want).all(), (got[:8], want[:8])
+
     def hadamard_is_orthonormal():
         np = _numpy()
         h = _h128()
@@ -3131,6 +3263,8 @@ def self_test():
              ("fp8g is E4M3 bytes under one scale", fp8_is_e4m3_scaled, False),
              ("an inventory of a split reference is the table to match",
               an_inventory_of_a_split_reference_is_the_table_to_match, False),
+             ("head_fix_of dispatches a 32-head container, derives the count and refuses a disagreeing one",
+              head_fix_of_dispatches_a_32_head_container, False),
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",
               a_one_dimensional_row_is_written_as_f32, False),
              ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False),

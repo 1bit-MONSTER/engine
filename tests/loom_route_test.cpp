@@ -1428,6 +1428,11 @@ int main() {
                 fv.vulkan = true;
                 fv.vulkan_earned = false;
                 const json av = onebit::loom::available_json(fv);
+                // ... and every slot the order carries has a key here, so a consumer never reads a known route
+                // as an unknown one (review on #4414: metal was in `order` and `skipped` but missing here).
+                check("route json: every route in the order has an availability key",
+                      av.contains("metal") && av["metal"] == false &&
+                      av.contains("loom") && av.contains("hip") && av.contains("cpu"));
                 check("route json: a runnable Vulkan is not reported as earned",
                       av["vulkan"] == true && av["vulkan_earned"] == false);
                 fv.vulkan_earned = true;

@@ -1466,9 +1466,13 @@ inline json available_json(const RouteFacts& facts) {
     // vulkan_earned is reported next to vulkan rather than folded into it (owner ruling 12-15, RFC #213): a module
     // beside the binary means the route CAN run, `earned` means this invocation ranked it. One boolean for both would
     // let a client read "runnable" as "ranked for traffic", the distinction the default order exists to keep.
+    // Every route the ORDER can carry has a key here (route-order review on #4414): a slot that appears in
+    // `order` and in the skip line but not in this map reads to a consumer as unknown rather than false, which is
+    // a different answer from the one the picker just gave.
     return json{{"loom", facts.loom},
                 {"hip", facts.hip},
                 {"vulkan", facts.vulkan},
+                {"metal", facts.metal},
                 {"vulkan_earned", facts.vulkan_earned},
                 {"cpu", facts.cpu}};
 }

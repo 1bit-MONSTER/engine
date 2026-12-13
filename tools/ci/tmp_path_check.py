@@ -90,14 +90,40 @@ def is_test(rel: str) -> bool:
 # A commented-out path is not a path. engine#1983's review took `# was include(cmake/...)` for an include and
 # lost seven registrations with every gate green; the same substring trap applies here, so comments are removed
 # before the match rather than filtered after it.
-def strip_comments(text: str, suffix: str) -> str:
+#
+# C and C++ are read left to right in ONE pass, as the compiler reads them: whichever of a string, a character
+# literal, a `//` comment or a `/* */` comment starts first wins, and the others inside it are text. Stripping all
+# block comments first (the old way) paired a `/*` quoted in a `//` comment, or inside a string, with a LATER `*/`
+# and swallowed every live site between them -- then --check called those sites stale and blamed the code
+# (BACKLOG pi-glmacc 12-14, measured on app/serve.cpp: 116 KB stripped of 280 KB).
+_C_TOKEN = re.compile(
+    r'(?P<raw>R"(?P<delim>[^()\\\s]{0,16})\(.*?\)(?P=delim)")'   # raw string R"x(...)x": kept, never a comment
+    r'|(?P<str>"(?:\\.|[^"\\\n])*")'                           # string literal: kept
+    r"|(?P<chr>(?<![\w'])'(?:\\.|[^'\\\n])+')"                  # char literal; not a 1'000 digit separator
+    r"|(?P<block>/\*.*?(?:\*/|\Z))"                               # block comment, or one that never closes
+    r"|(?P<line>(?<!:)//[^\n]*)",                                 # line comment (`://` outside a string is kept)
+    re.S,
+)
+
+
+def strip_comments(text: str, suffix: str, unreadable: list[str] | None = None) -> str:
     if suffix == ".py":
         return re.sub(r"#[^\n]*", "", text)
     if suffix == ".sh":
         # A `#` starts a comment when it begins a word; `$#`, `${x#y}` and a `#` inside a string are not.
         return re.sub(r"(?<![$\w{])#(?!\{)[^\n]*", "", text)
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return re.sub(r"(?<!:)//[^\n]*", "", text)
+
+    def keep_or_drop(m: re.Match) -> str:
+        if m.group("block") is not None:
+            if not m.group("block").endswith("*/") or len(m.group("block")) < 4:
+                if unreadable is not None:
+                    unreadable.append(f"unterminated /* at line {text.count(chr(10), 0, m.start()) + 1}")
+            return " "
+        if m.group("line") is not None:
+            return " "
+        return m.group(0)
+
+    return _C_TOKEN.sub(keep_or_drop, text)
 
 
 def rel_literal(lit: str, rel: str) -> str:
@@ -110,8 +136,10 @@ def scan(root: pathlib.Path) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     excluded_self: set[str] = set()
     excluded_recognisers: set[str] = set()
+    unreadable: dict[str, str] = {}
     scan.excluded_self = excluded_self          # read by --check so the exclusion is printed, not implicit
     scan.excluded_recognisers = excluded_recognisers
+    scan.unreadable = unreadable                # {file: why}: --check fails on these by name
     for top in SCAN:
         base = root / top
         if not base.is_dir():
@@ -132,7 +160,10 @@ def scan(root: pathlib.Path) -> dict[str, list[str]]:
                 continue
             # A trailing quote is stripped so the baseline records the PATH: re-quoting a site (`"/tmp/x"` ->
             # `/tmp/x`) is not a new site, and the two spellings of one path would otherwise be two baseline lines.
-            hits = [m.group(0).rstrip("\"'") for m in LITERAL.finditer(strip_comments(text, path.suffix))]
+            why: list[str] = []
+            hits = [m.group(0).rstrip("\"'") for m in LITERAL.finditer(strip_comments(text, path.suffix, why))]
+            if why:
+                unreadable[rel] = why[0]
             if hits:
                 found[rel] = sorted(set(hits))
     return found
@@ -196,11 +227,15 @@ def main(argv: list[str]) -> int:
             "tmp_path_check: baseline line has no site any more (fixed or renamed): "
             f"{line.replace(chr(9), '  ')} - delete it if fixed"
         )
-    if new or gone:
+    unreadable = getattr(scan, "unreadable", {})
+    for rel, why in sorted(unreadable.items()):
+        print(f"tmp_path_check: could not read {rel} ({why}): its sites past that point are not checked, so any "
+              "'no site any more' line for it is the lexer, not the code")
+    if new or gone or unreadable:
         print(
-            f"tmp_path_check: FAIL ({len(new)} new, {len(gone)} stale of {len(base)} baselined) - /tmp is tmpfs "
-            "on this box, so route the path through ONEBIT_DUMP_DIR, $XDG_CACHE_HOME/1bit/scratch or a "
-            "$TMPDIR the caller set, instead"
+            f"tmp_path_check: FAIL ({len(new)} new, {len(gone)} stale of {len(base)} baselined, "
+            f"{len(unreadable)} unreadable) - /tmp is tmpfs on this box, so route the path through ONEBIT_DUMP_DIR, "
+            "$XDG_CACHE_HOME/1bit/scratch or a $TMPDIR the caller set, instead"
         )
         return 1
     excluded = len(getattr(scan, "excluded_self", ()))
@@ -264,6 +299,38 @@ def self_test() -> int:
         check(shm.get("npu/forward/shm.cpp") == ["/dev/shm/buf.bin"],
               "a /dev/shm literal is a site too, and /var/dev/shm is not")
         (root / "npu" / "forward" / "shm.cpp").unlink()
+
+        # BACKLOG pi-glmacc 12-14: an unbalanced `/*` quoted in a `//` comment paired with a LATER `*/` and swallowed
+        # the live sites between them, so --check called a live baselined site stale. A comment opener only counts
+        # outside a comment and outside a string, as the compiler reads it.
+        (root / "app").mkdir()
+        (root / "app" / "prose.cpp").write_text(
+            "// a prose sentence that quotes the opener /* and never closes it\n"
+            'void a() { open("/tmp/live_after_prose.bin"); }\n'
+            "/* a real block comment, closed */\n",
+            encoding="utf-8",
+        )
+        (root / "app" / "instr.cpp").write_text(
+            'const char* opener = "/*";\n'
+            'void b() { open("/tmp/live_after_string.bin"); }\n'
+            "const char* closer = \"*/\";\n"
+            'const char* url = "http://example.invalid/x"; // a comment /tmp/in_comment.bin\n',
+            encoding="utf-8",
+        )
+        lexed = scan(root)
+        check(lexed.get("app/prose.cpp") == ["/tmp/live_after_prose.bin"],
+              "a `/*` quoted in a // comment does not swallow the live site after it")
+        check(lexed.get("app/instr.cpp") == ["/tmp/live_after_string.bin"],
+              "a `/*` inside a string literal is not a comment opener, and a // comment after a URL string still is")
+        # A block comment that never closes is a file the lexer cannot read: say so by name, not by "stale".
+        (root / "app" / "open.cpp").write_text(
+            '/* opened and never closed\nvoid c() { open("/tmp/hidden.bin"); }\n', encoding="utf-8"
+        )
+        scan(root)
+        check(sorted(getattr(scan, "unreadable", {})) == ["app/open.cpp"],
+              "an unterminated /* is reported as a file the lexer could not read")
+        for name in ("prose.cpp", "instr.cpp", "open.cpp"):
+            (root / "app" / name).unlink()
 
         # The ratchet: a new site fails, a stale baseline line fails, and an unchanged tree passes.
         write_baseline(root / "tools" / "ci" / "tmp_paths.txt", found)

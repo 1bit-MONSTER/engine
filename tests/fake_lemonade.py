@@ -18,7 +18,7 @@
 # GET /api/v1/models and POST /api/v1/chat/completions as the expert the request names, and
 # appends every chat request's model id and user text to RECORD (one JSON per line), so the
 # test can check which expert the Project Manager asked for.
-import json, sys
+import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
@@ -62,4 +62,16 @@ class H(BaseHTTPRequestHandler):
                          "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}})
 
 
-ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+# A slow start, on purpose: FAKE_LEMONADE_DELAY lets the suite prove the shell waits for LISTENING rather than
+# sleeping and hoping. Without the wait, a delay here makes the PM delegate into a port nothing is bound to yet and
+# four checks fail at once -- which is the shape CI saw without any delay at all.
+if os.environ.get("FAKE_LEMONADE_DELAY"):
+    time.sleep(float(os.environ["FAKE_LEMONADE_DELAY"]))
+srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+# Ready means LISTENING, and this is the exact moment: __init__ has bound and called listen(), so a connect() from
+# here on cannot be refused. argv[3] is a file the shell waits on, because the shell's alternative -- probing the
+# port with a connection -- would arrive as a request and move the very record count the test asserts on.
+if len(sys.argv) > 3:
+    with open(sys.argv[3], "w") as f:
+        f.write(str(port))
+srv.serve_forever()

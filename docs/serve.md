@@ -44,7 +44,7 @@ so it also works on its own with any OpenAI client.
 
 ```sh
 1bit serve -m <model> [--port 8000] [--host 127.0.0.1]
-           [--device auto|npu|hrx|hybrid|cpu] [--route-order loom,hip,vulkan,cpu] [--ctx-size N] [--alias NAME]
+           [--device auto|npu|hrx|vulkan|cuda|hybrid|cpu] [--route-order loom,hip,vulkan,cuda,cpu] [--ctx-size N] [--alias NAME]
            [--llama-server PATH] [--hrx-libhsa PATH]
            [--prefill-provider PATH]      --device hybrid: NPU prefill, HRX decode (docs/hybrid.md)
            [--hrx-cwsr-placement=auto|on|off]
@@ -779,28 +779,32 @@ off HRX.
 ### The route order: `--route-order`
 
 The one binary tries every route this box can run in one priority order -- Loom, our HIP kernels through HRX,
-Vulkan, the CPU -- and `--route-order` restates it so a route can be measured against another from the same
-binary (`loom, hip, vulkan, cpu`; `auto` is the built-in order; the flag requires `--device auto`, because
+Vulkan, CUDA, Metal, the CPU -- and `--route-order` restates it so a route can be measured against another from
+the same binary (`loom, hip, vulkan, cuda, metal, cpu`; `auto` is the built-in order; the flag requires `--device auto`, because
 `--device` already names a route). Serve prints the winner and every route it skipped, with the reason, on one
 line, and `GET /v1/route` returns the same decision as data: the winner (`kind`), the order asked for, each
 skipped route with its own reason, and what the box can actually run. Without the flag, `kind` is `null` -- no
 route was ranked, so none is named.
 
-Runnable is not ranked: a `ggml-vulkan` module beside the binary means route 3 *can* run, and the default order
-still sends it no traffic until its measured tok/s and same-top-1 row lands ("each route is earned"). The full
+Runnable is not ranked: a `ggml-vulkan` (route 3) or `ggml-cuda` (route 4) module beside the binary means the
+route *can* run, and the default order still sends either no traffic until its measured tok/s and same-top-1 row
+lands ("each route is earned"). The CUDA slot refuses by name unless a module beside the binary registered an
+NVIDIA device, so a box with no driver reads "registered no device", not "no CUDA in this build". The full
 rule, the gate and the current rows are in [loom-route.md](loom-route.md); which routes are on by default today,
 and every measured row so far, are in [one-binary.md](one-binary.md).
 
 ### Removed devices and flags
 
-On the GPU the engine is pure HRX; no Vulkan, ROCm backend, Metal, ZINC or CUDA (RFC #213 stage 3, 2026-10-01: HRX + NPU, zero Vulkan, zero ROCm; the core strip,
-2026-10-04: no ZINC, so no CUDA; 2026-10-12: no MLX/Metal route). Lemonade ships its own backends for those
+On the GPU the engine's default route is HRX. Vulkan is back as an explicit route (P3) and CUDA has a ranked
+slot that refuses without an NVIDIA device (P4); there is no ROCm backend, Metal or ZINC (RFC #213 stage 3,
+2026-10-01: HRX + NPU, zero Vulkan, zero ROCm; the core strip, 2026-10-04: no ZINC; 2026-10-12: no MLX/Metal route). Lemonade ships its own backends for those
 ([lemonade.md](lemonade.md#vulkan-rocm-metal-and-cuda-are-lemonades)). `serve` exits at once, with the reason,
 when asked for any of these:
 
 | Asked for | What it was |
 |---|---|
 | ~~`--device vulkan`~~ | **back since P3** (owner ruling 12-15 on RFC #213): upstream llama.cpp's release on `Vulkan0`, as a run-time `libggml-vulkan.so` module beside the binary (`-DONEBIT_LLAMA_VULKAN_DL=ON`). Explicit selection only; the default route order leaves it unranked until its measured row lands -- see [loom-route.md](loom-route.md) |
+| `--device cuda` / `nvidia` | **route 4 since P4** (engine#3883): upstream llama.cpp on `CUDA0` as a run-time `libggml-cuda.so` module beside the binary (`-DONEBIT_LLAMA_CUDA_DL=ON`). Allowed only when the module registered an NVIDIA device; explicit selection only, the default order leaves it unranked until its measured row lands -- see [loom-route.md](loom-route.md) |
 | `--device rocm` | the ROCmFPX tree's ROCm build on `ROCm0` |
 | `--lean` | ROCmFPX's ROCmFP4 / ROCmI4 formats |
 | `--prefill-device hrx`, `--prefill-min-tokens` | Vulkan decode with the prompt prefilled on HRX0 over one shared KV cache |

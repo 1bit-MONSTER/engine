@@ -182,12 +182,18 @@ else
     check "--device vulkan without the module names the build option, not a removal" \
           'refused "-DONEBIT_LLAMA_VULKAN_DL=ON" plain --device vulkan'
 fi
-# engine#3883: CUDA and Metal are the roadmap, not removed -- so the sentence must say "not in this build",
+# engine#3883: Metal is still the roadmap, not removed -- so the sentence must say "not in this build",
 # name the build flag, and point at the issue, instead of leaving an operator with a usage line.
-for dev in cuda metal; do
+for dev in metal; do
     check "--device $dev says it is not in this build" 'refused "--device $dev is not in this build" plain --device $dev'
     check "  and names the build flag" 'refused "GGML_$(echo $dev | tr a-z A-Z)=ON" plain --device $dev'
     check "  and the roadmap issue" 'refused "engine#3883" plain --device $dev'
+done
+# P4 route 4: CUDA is a route slot now, refused unless a module beside the binary registered a device. On this
+# test's install there is no module, so the refusal names the module build flag, not "not in this build".
+for dev in cuda nvidia; do
+    check "--device $dev says where the module is missing" 'refused "no ggml-cuda module beside this binary" plain --device $dev'
+    check "  and names the module build flag" 'refused "ONEBIT_LLAMA_CUDA_DL=ON" plain --device $dev'
 done
 for flag in --lean --adaptive "--long-model x.gguf" "--prefill-device hrx" "--zinc x" "--mlx-server x"; do
     # shellcheck disable=SC2086

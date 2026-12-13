@@ -476,6 +476,8 @@ std::string default_llama_server() {
 // instead of failing somewhere later.
 static bool ggml_vulkan_module_present(std::string * where = nullptr);  // defined beside launch_for; names the file
 static bool ggml_vulkan_backend_available(); // the module is there AND registered a device (P3, #4375)
+static bool ggml_cuda_module_present(std::string * where = nullptr);    // the same two questions for route 4 (P4)
+static bool ggml_cuda_backend_available();
 
 void refuse_removed_device(const std::string& device) {
     // RFC #213 (2026-10-01) removed the Vulkan route when the engine built no Vulkan llama.cpp. P3 reverses that for
@@ -513,16 +515,25 @@ void refuse_removed_device(const std::string& device) {
         throw std::runtime_error("--device onnx was removed: the engine ships no ONNX Runtime (its NPU route is its own "
                                  "engine, --device npu). Lemonade's own backends serve ONNX models where they exist "
                                  "(ryzenai-llm on Windows, onnxruntime on the CPU; docs/lemonade.md)");
-    // engine#3883: CUDA and Metal are the ROADMAP (owner 2026-12-05), not something that was removed,
-    // and no shipped build has them: the fork pin carries upstream's backends but our build turns them
-    // off (`-DGGML_CUDA=OFF -DGGML_METAL=OFF`, scripts/hw-gate.sh:806, scripts/package-linux.sh:28), and
-    // the issue's own blocker is that we own no NVIDIA or Apple machine to gate them on. Asked for by
-    // name, say that -- a usage line with no CUDA in it does not tell an operator whether the flag is
-    // wrong or the build is.
-    if (device == "cuda" || device == "nvidia")
-        throw std::runtime_error("--device " + device + " is not in this build: no shipped 1bit enables ggml's CUDA "
-                                 "backend (-DGGML_CUDA=ON), and the roadmap that would (engine#3883) is blocked on "
-                                 "owning an NVIDIA machine to gate it. This box's GPU route is --device hrx");
+    // engine#3883 route 4 (P4): CUDA is a route slot after Vulkan. It is allowed when a ggml-cuda module beside
+    // this binary registered an NVIDIA device -- the same three-way distinction the Vulkan route uses -- and
+    // refused with the exact missing fact otherwise. Runnable is still not ranked: the default order sends no
+    // traffic here until a measured tok/s + same-top-1 row lands, mirroring Vulkan's owner ruling.
+    if (device == "cuda" || device == "nvidia") {
+        if (!ggml_cuda_backend_available()) {
+            std::string where, why;
+            if (!ggml_cuda_module_present(&where))
+                throw std::runtime_error("--device " + device + ": no ggml-cuda module beside this binary (build with "
+                                         "-DONEBIT_LLAMA_CUDA_DL=ON, P4)");
+            if (!onebit::onebit_llama_module_sane(where, &why))
+                throw std::runtime_error("--device " + device + ": the ggml-cuda module beside this binary " + why +
+                                         " -- a half-copied module faults the loader, so it is checked before it is "
+                                         "opened; reinstall it");
+            throw std::runtime_error("--device " + device + ": the ggml-cuda module is there but registered no device "
+                                     "(no NVIDIA driver/kernel module? `1bit llama-probe` prints the device roster)");
+        }
+        return;
+    }
     if (device == "metal" || device == "apple" || device == "mps")
         throw std::runtime_error("--device " + device + " is not in this build: no shipped 1bit enables ggml's Metal "
                                  "backend (-DGGML_METAL=ON), and the roadmap that would (engine#3883) is blocked on "
@@ -1754,6 +1765,30 @@ static bool ggml_vulkan_module_present(std::string * where) {
     return true;
 }
 
+// P4 (engine#3883 route 4): the same two questions for ggml-cuda. ggml resolves backend modules from the
+// executable's directory, and the module registers through its own `ggml_backend_cuda_reg()`, so asking its
+// registry ("did it register a CUDA device") is the fact the route needs -- a file beside the binary is only half.
+static bool ggml_cuda_backend_available() {
+    std::string where;
+    if (!ggml_cuda_module_present(&where)) return false;
+    return !onebit::onebit_llama_module_device(where, "CUDA").empty();
+}
+
+static bool ggml_cuda_module_present(std::string * where) {
+    std::error_code ec;
+    const char* env = std::getenv("GGML_BACKEND_PATH");
+    if (env != nullptr && *env != '\0' && fs::exists(env, ec)) {
+        if (where != nullptr) *where = env;
+        return true;
+    }
+    const fs::path self = fs::read_symlink("/proc/self/exe", ec);
+    if (ec || self.empty()) return false;
+    const fs::path beside = self.parent_path() / "libggml-cuda.so";
+    if (!fs::exists(beside, ec)) return false;
+    if (where != nullptr) *where = beside.string();
+    return true;
+}
+
 // engine#3848 item 1 / P2: with ONEBIT_LLAMA_HRX_DL the HRX tree builds `ggml-hrx` as a ggml MODULE, so the
 // llama-server in that tree carries no embedded backend -- and ggml's loader has no "hrx" in its name list (the same
 // gap app/llama_backends.h names for the in-process loader), so the child dies on its own command line with
@@ -1927,6 +1962,25 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // stays because it cannot OOM a graph-program cache on a box whose model may advertise a huge context; the
         // follow-up is to run this arm's argv through admit::default_ctx like the others, so "no --ctx-size" means
         // the same thing on every route instead of "small on Vulkan".
+        argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
+                "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
+        if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
+        l.ready_path = "/health";
+        return l;
+    }
+    if (device == "cuda") {
+        // P4 route 4 (engine#3883), the same arrangement as Vulkan and for the same reason: ggml resolves backend
+        // modules from the EXECUTABLE's directory, so `libggml-cuda.so` beside `1bit` is a module `1bit` opens and
+        // an external llama-server cannot. `refuse_removed_device` has already proved a CUDA device registered, so
+        // this branch only names the argv; a box with no NVIDIA device never reaches it.
+        std::string self;
+#if defined(__linux__)
+        std::error_code ec;
+        self = fs::read_symlink("/proc/self/exe", ec).string();
+        if (ec || self.empty()) throw std::runtime_error("--device cuda: cannot find this binary (/proc/self/exe)");
+#else
+        throw std::runtime_error("--device cuda: the in-process CUDA route is a Linux route (it starts this binary)");
+#endif
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
                 "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
@@ -3972,12 +4026,16 @@ int serve_child(const Options& given) {
         facts.vulkan_module = ggml_vulkan_module_present();
         facts.vulkan        = ggml_vulkan_backend_available();
         facts.vulkan_earned = false;
+        facts.cuda_module   = ggml_cuda_module_present();
+        facts.cuda          = ggml_cuda_backend_available();
+        facts.cuda_earned   = false;
         route_facts  = facts;
         if (!o.route_order.empty()) {
             std::vector<loom::RouteKind> order;
             std::string route_err;
             if (!loom::parse_route_order(o.route_order, order, route_err)) throw std::runtime_error(route_err);
             facts.vulkan_earned = std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
+            facts.cuda_earned   = std::find(order.begin(), order.end(), loom::RouteKind::Cuda) != order.end();
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
             route_chosen = d.kind;

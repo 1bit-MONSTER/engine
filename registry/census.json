@@ -55,12 +55,16 @@
    "vulkan-hrx": {
     "device": "gpu",
     "state": "blocked"
+   },
+   "cuda-nvidia": {
+    "device": "gpu",
+    "state": "blocked"
    }
   },
   "router": {
    "shipped": "1bit serve: a usable Loom GPU entry takes loom-serve; otherwise the llama.cpp fork on HRX.",
    "opt_in": "ONEBIT_LOOM_EMBED=1 with --embedding -m <Loom card directory> serves the card on xdna through loom-serve; disabled by default.",
-   "not_yet": "The HIP row is a measured fallback and the Vulkan row is blocked at TARGET/058; neither is a 1bit serve choice."
+   "not_yet": "The HIP row is a measured fallback, the Vulkan row is blocked at TARGET/058 and the CUDA row is blocked on owning an NVIDIA machine to gate it; none is a 1bit serve choice."
   },
   "top_unmapped": [
    {

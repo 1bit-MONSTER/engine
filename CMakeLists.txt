@@ -348,6 +348,16 @@ if(ONEBIT_LLAMA_INPROC)
         set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
         set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
     endif()
+    # P4 of the one-binary direction: route 4 is CUDA, and the same rule applies -- ggml-cuda is a loadable backend
+    # MODULE beside `1bit`, not a link into it. OFF by default for the same two costs the other DL options carry
+    # (GGML_BACKEND_DL makes ggml-cpu a module too, and GGML_NATIVE must go off with it), and because a box with no
+    # NVIDIA device has nothing to load. The module build needs a CUDA toolkit; the compile-only job exercises it.
+    option(ONEBIT_LLAMA_CUDA_DL "Build ggml-cuda as a loadable backend module beside onebit (route 4, CUDA)" OFF)
+    if(ONEBIT_LLAMA_CUDA_DL)
+        set(GGML_CUDA ON CACHE BOOL "" FORCE)
+        set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+        set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    endif()
     if(ONEBIT_LLAMA_HRX_DL)
         set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
         # GGML_NATIVE cannot be used with DL (ggml-cpu/CMakeLists.txt:417 says so and names the replacement), so the
@@ -384,6 +394,18 @@ if(ONEBIT_LLAMA_INPROC)
                     "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
                     -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
             COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_VULKAN_DL=ON)"
+            VERBATIM)
+    endif()
+    if(ONEBIT_LLAMA_CUDA_DL)
+        if(TARGET ggml-cuda)
+            add_dependencies(onebit ggml-cuda)
+        endif()
+        add_custom_command(TARGET onebit POST_BUILD
+            COMMAND ${CMAKE_COMMAND}
+                    "-DSRC_DIRS=${CMAKE_BINARY_DIR}/bin"
+                    "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
+                    -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
+            COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_CUDA_DL=ON)"
             VERBATIM)
     endif()
     if(ONEBIT_LLAMA_HRX_DL)
@@ -514,6 +536,13 @@ add_test(NAME ggml_modules_beside_binary
 add_test(NAME vulkan_module_smoke
          COMMAND bash ${CMAKE_SOURCE_DIR}/tests/vulkan_module_smoke_test.sh $<TARGET_FILE:onebit>)
 set_tests_properties(vulkan_module_smoke PROPERTIES SKIP_RETURN_CODE 77)
+# ~/briefs/ONE-BINARY-WHOLE-BOX.md route 4: ggml-cuda as a loadable module beside onebit (P4 step 1). Registered
+# always, skips (77) when the tree was not configured with ONEBIT_LLAMA_CUDA_DL or the box has no NVIDIA device --
+# so a CPU-only image pays nothing and the row cannot silently disappear. Step 2 turns the no-device case into a
+# clean "no CUDA device" report in the cuda_compile job.
+add_test(NAME cuda_module_smoke
+         COMMAND bash ${CMAKE_SOURCE_DIR}/tests/cuda_module_smoke_test.sh $<TARGET_FILE:onebit>)
+set_tests_properties(cuda_module_smoke PROPERTIES SKIP_RETURN_CODE 77)
 # The portable half of the same question, folded in from the two Vulkan-first PRs that land as #4362: does the module
 # dlopen and does it export the ABI ggml's loader resolves? No device, no shader compile -- so a CPU-only CI image runs
 # this where the smoke row can only skip. Both rows skip (77) in a tree that did not build the option.

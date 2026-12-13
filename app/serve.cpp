@@ -1793,6 +1793,11 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     // in-process route has no such command, so those modes keep asking the child's question. Printing an in-process
     // descriptor instead would be a plan nobody can exec, which is the failure these rows caught (build, 12-13).
     if (o.print_backend || o.print_backend_env) { why_not = "--print-backend"; return false; }
+    // `--llama-server PATH` names the binary a CHILD would be started from, so it selects the child by construction --
+    // the in-process route has no use for it, and ignoring it would silently discard the operator's instruction (the
+    // OOM-message row drives exactly this: it hands serve a backend that fails to allocate and expects serve to report
+    // the child's own line).
+    if (!o.llama_server.empty()) { why_not = "--llama-server"; return false; }
     if (device != "hrx" && device != "cpu") { why_not = "--device " + device; return false; }
     if (!o.ple.empty() || !o.ple_sidecar.empty()) { why_not = "PLE (--ple/--ple-sidecar) is the child's"; return false; }
     if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
@@ -1827,8 +1832,11 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         l.argv = {"1bit", "in-process", o.model};
         return l;
     }
-    if (!o.llama_child && !why_not.empty() && why_not != "--llama-child" &&
-        (device == "hrx" || device == "cpu"))
+    // The modes and the flags that NAME the child are not fall-backs: --print-backend exists to print the child's plan,
+    // --llama-server names the binary, and --llama-child asked for it -- so none of them adds a line to stderr (the
+    // template-pin row counts lines on that path -- CI, 12-13). A feature forced onto the child is a fall-back, and says so.
+    const bool asked_for_child = o.llama_child || o.print_backend || o.print_backend_env || !o.llama_server.empty();
+    if (!asked_for_child && !why_not.empty() && (device == "hrx" || device == "cpu"))
         std::fprintf(stderr, "1bit serve: %s on the llama-server child: %s\n", o.model.c_str(), why_not.c_str());
     Launch l;
     l.device = device;

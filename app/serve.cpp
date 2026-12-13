@@ -4088,8 +4088,13 @@ int serve_child(const Options& given) {
             // `--mem-check` answer 0 for a model that does not fit. Synthesising the equivalent argv keeps ONE
             // estimator: the numbers a child would have been admitted with (measured by CI's mem_admit_route, 12-13).
             if (l->inproc) {
-                const std::vector<std::string> as_child = {"llama-server", "-m", o.model, "-c",
-                                                          std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096), "-ngl", "999"};
+                // `-c` only when the user named one, as the child arm builds it. Note what the estimator then says: with no
+                // `-c` its own convention prices a non-HRX argv at 4096 (app/mem_admit.h:374), so on the CPU route this
+                // line UNDER-reports a model whose own context is larger. That convention predates this PR and is the
+                // estimator's, not the route's -- the route allocates the model's own context (printed by load()), which
+                // is what a prompt actually gets.
+                std::vector<std::string> as_child = {"llama-server", "-m", o.model, "-ngl", "999"};
+                if (o.ctx_size > 0) { as_child.push_back("-c"); as_child.push_back(std::to_string(o.ctx_size)); }
                 admit::add_llama_server(need, as_child);
             } else if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) {
                 admit::add_llama_server(need, l->argv);

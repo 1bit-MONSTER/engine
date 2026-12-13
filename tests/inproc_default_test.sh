@@ -124,6 +124,19 @@ check "dispatch followed the fallback and serve exits on the child's load failur
     '[ "$exited" = yes ] && grep -q "failed to load model" "$scratch/fallback.log"'
 kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
 
+# No --ctx-size means the MODEL's own context, as llama-server resolves the child's "no -c" (pi-tfold's fix on this
+# branch). The prompt below is ~5.4k tokens: over any 4096 default, under the 0.6B model's own 40960.
+"$bin" serve -m "$model" --device cpu --port 0 >"$scratch/ctx.log" 2>&1 &
+pctx=$!
+cport=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/ctx.log" | head -1 | grep . && break; sleep 0.25; done)
+if [ -n "${cport:-}" ]; then
+    code=$(curl -s -m 300 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$cport/v1/chat/completions" \
+                -H 'content-type: application/json' \
+                -d "$(python3 -c 'import json; print(json.dumps({"model":"m","messages":[{"role":"user","content":"a "*5400}],"max_tokens":1}))')")
+    check "a prompt past 4096 tokens is served (no --ctx-size means the model's own context)" '[ "$code" = 200 ]'
+fi
+kill -9 $pctx 2>/dev/null; wait $pctx 2>/dev/null
+
 # engine#3709: the `-fa` value serve passes the child must reach the IN-PROCESS route too, or the two answer from
 # different graphs on an architecture whose -fa auto resolves to on. The resolved type is not observable from outside, so
 # serve says it; the fixture only needs the architecture key (the load then fails, which is fine -- the line precedes it).

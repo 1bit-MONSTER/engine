@@ -1871,6 +1871,10 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         throw std::runtime_error("--device hybrid is a Linux route");
 #else
         Options one = o;
+        // hybrid is a CHILD route by construction: the slot directory and --slot-save-path below are llama-server flags,
+        // and the KV handoff is a child's slot file. Without this the in-process default hands back a Launch with no child
+        // to save into (review, 12-13).
+        one.llama_child = true;
         one.parallel = 1;
         one.ple.clear();     // refused above for the hybrid device; never forwarded through the recursion
         one.no_mtp = true;   // the slot's KV comes from the provider; the GGUF's own MTP head would draft over it unverified
@@ -4072,7 +4076,17 @@ int serve_child(const Options& given) {
         if (!backends.empty()) launches.push_back(&backends[0]);
         for (const auto& b : rag) launches.push_back(&b);
         for (const Launch* l : launches)
-            if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) admit::add_llama_server(need, l->argv);
+            // The estimate is about the MODEL and the ctx, not about who runs it -- but it reads a llama-server argv, so an
+            // in-process launch (whose argv is "1bit in-process <model>") used to come out as "no estimate", which made
+            // `--mem-check` answer 0 for a model that does not fit. Synthesising the equivalent argv keeps ONE
+            // estimator: the numbers a child would have been admitted with (measured by CI's mem_admit_route, 12-13).
+            if (l->inproc) {
+                const std::vector<std::string> as_child = {"llama-server", "-m", o.model, "-c",
+                                                          std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096), "-ngl", "999"};
+                admit::add_llama_server(need, as_child);
+            } else if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) {
+                admit::add_llama_server(need, l->argv);
+            }
         const admit::Verdict v = admit::judge(need, box_memory);
         if (!need.parts.empty() && v.checked) {
             auto gib = [](uint64_t b) { char t[32]; std::snprintf(t, sizeof t, "%.2f", double(b) / double(admit::kGiB)); return std::string(t); };
@@ -4478,9 +4492,16 @@ int serve_child(const Options& given) {
             // Only three paths can reach `post` (it is registered for exactly these three), so the last arm is
             // /completion and not "everything else" -- a future route added to this handler must get its own arm rather
             // than inheriting llama.cpp's completion shape (review, 12-13).
-            if (q.path == "/v1/chat/completions") onebit_llama_inproc_chat(q, r);
-            else if (q.path == "/v1/completions") onebit_llama_inproc_completion(q, r, /*openai=*/true);
-            else /* /completion, the third registration */ onebit_llama_inproc_completion(q, r, /*openai=*/false);
+            // Line comments only, never block comments: tmp_path_check.py strips block comments with a non-greedy regex
+            // BEFORE line comments, so an unbalanced open/close pair blinds it to the rest of this file and every
+            // baseline line reads as stale. Writing the pair in prose has the same effect -- it was found that way.
+            if (q.path == "/v1/chat/completions") {
+                onebit_llama_inproc_chat(q, r);
+            } else if (q.path == "/v1/completions") {
+                onebit_llama_inproc_completion(q, r, true);   // the OpenAI shape
+            } else {
+                onebit_llama_inproc_completion(q, r, false);  // /completion, the third registration
+            }
             log_request_line(q.path, backends[pick], r, t_in, "in-process", request_is_stream(q.body));
             return;
         }

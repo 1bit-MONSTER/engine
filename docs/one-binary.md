@@ -52,8 +52,12 @@ Other backend options, all **OFF** and all for a reason:
 | `ONEBIT_LAYA_GGML` | Laya on HRX as the router's scorer |
 | `ONEBIT_NPU`, `ONEBIT_NPU_ACCEL` | the NPU lane, against the private NPU runtime — separate stack, see [npu.md](npu.md) |
 
-`ONEBIT_HRX_BUILD_TESTS` is **ON** ([#4355](https://github.com/1bit-MONSTER/engine/pull/4355)), because the
-rows it configures are the evidence the HRX route is held to.
+`ONEBIT_HRX_BUILD_TESTS` is **ON** ([#4355](https://github.com/1bit-MONSTER/engine/pull/4355)), but the suites it
+configures exist only in the **linked** configuration: the fork puts its whole HRX test block behind
+`if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (`third_party/llama.cpp/tests/CMakeLists.txt:649`), because with DL
+on `ggml-hrx` is a module and CMake will not link a module into the 22 test targets. So the default build does not
+produce those rows — [#4399](https://github.com/1bit-MONSTER/engine/issues/4399) makes that a configure-time
+message instead of `ninja: error: unknown target 'test-hrx-ops'`.
 
 ## How a route is earned
 
@@ -93,9 +97,10 @@ found.
 Reading the table: **one route has earned traffic, and it earns it per model file.** Loom serves the 21 entries
 in `config/loom-routes.json`, each one gated and linked; every other model runs HIP through HRX where the build has that module, and CPU
 otherwise. Vulkan is 5.2
-points under the bar and stays explicit-only. CUDA and Metal are build-only or absent. A model that is not in
+points under HIP and 3.2 under the bar (86.02 %), so it stays explicit-only. CUDA and Metal are build-only or absent. A model that is not in
 the Loom table gets the same binary and the same routes, minus Loom — it goes to the fork's `llama-server`
-route, which is still what `1bit serve` starts for a GGUF until #4392 lands.
+route, which is what `1bit serve` starts for a GGUF today ([#4392](https://github.com/1bit-MONSTER/engine/pull/4392)
+makes the in-process route the default, and the child the fallback behind `--llama-child`).
 
 ## What this page does not cover
 

@@ -40,7 +40,12 @@ The payload is therefore the same ggml blocks permuted, and the inverse re-inter
 1.0625 B/element, which is how it is told apart from the engine's own 8-bit code at 8.25 B/element; a payload
 that is neither arrangement stays refused, and `--audit` names the row-planar one.
 
-The other five have no bit-exact twin.  Their *geometry* is no longer a guess: the container's own validator
+The other families have no bit-exact twin.  Code 10 (`fp8g`) has an exact one: **the 4 bytes after its values are an
+f32 scale**, not an uninterpreted trailer -- measured against the reference's own copy of the same tensor, trailer
+`00 00 a8 3b` = 0.005126953125 against a value/byte ratio of 0.0051503.  This paragraph used to say those bytes were
+"not an f32 (they read 1.17e-38), so where the exact factor lives is still open", and a constant fitted on a different
+model stood in for them; it was 26x too small, which scaled the PLE table -- and with it every layer's input -- down by
+26. See `fp8_scale`.  Their *geometry* is no longer a guess: the container's own validator
 (`halogen-tools verify`) names the field it rejected, so a synthetic container built at the model's geometry
 and patched one field at a time turns that closed checker into an oracle.  Measured against it, and then
 closed over all 2,015 tensors of qwen38-flash-next-v2.hgn (`--audit` reports 0 payloads that disagree):
@@ -78,7 +83,9 @@ and `layers.0.attn_hyper_connection.block_inject_weight` (q6g64) sit in `--self-
 `--decode-check FILE` prints the sum and sha256 of a whole decoded tensor for the whole-tensor vectors.
 
 `--convert` therefore writes every tensor whose values it can reproduce: codes 0, 2 and 4 byte for byte, and
-codes 5, 7, 23 and 24 as Q8_0.  It streams: each payload is fetched by range request, decoded and written, and
+codes 5, 7, 10, 16, 23 and 24 as Q8_0.  (10 and 16 were missing from this list: ht is the MoE and attention
+backbone of a real container and fp8g is the PLE table, so the paragraph had been describing a conversion that
+could not finish -- `_refusal` never refused them, only this list claimed they were unsupported.)  It streams: each payload is fetched by range request, decoded and written, and
 an i4r tensor arrives in expert chunks, so a 66 GB container converts with neither a copy of itself on disk
 nor one whole tensor in memory.  `--plan` prints the same tally from the header alone (`in`/`out` bytes per
 code) without fetching a payload -- measured on qwen38-flash-next-v2.hgn: 1510 tensors, 64,904,096,952 bytes

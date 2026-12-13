@@ -214,7 +214,7 @@ std::string entry_id(const char * prefix) {
 }
 
 bool load(inproc & s, const std::string & path, const std::string & alias, int ngl, int n_ctx,
-          std::string & err) {
+          std::string & err, const char * fa = nullptr) {
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = ngl;
     s.model = llama_model_load_from_file(path.c_str(), mp);
@@ -224,6 +224,14 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
     }
 
     llama_context_params cp = llama_context_default_params();
+    // The same `-fa` input the child is given (app/fa_default.h): "" leaves llama's AUTO, "on"/"off" set it. Without
+    // this the in-process route resolved AUTO for architectures where serve passes "off" -- two inputs to one decision,
+    // which is what engine#3709 was written about (review on #4392).
+    if (fa != nullptr && *fa != '\0') {
+        cp.flash_attn_type = (std::strcmp(fa, "off") == 0)      ? LLAMA_FLASH_ATTN_TYPE_DISABLED
+                             : (std::strcmp(fa, "on") == 0)     ? LLAMA_FLASH_ATTN_TYPE_ENABLED
+                                                                : LLAMA_FLASH_ATTN_TYPE_AUTO;
+    }
     cp.n_ctx   = static_cast<uint32_t>(n_ctx);
     // A prompt is ONE llama_batch here, and llama_decode asserts n_tokens <= n_batch: sizing the batch at a
     // fixed 2048 meant any conversation past 2048 tokens aborted the process on the shipped --ctx 4096
@@ -318,7 +326,7 @@ bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
     std::lock_guard<std::mutex> lk(g.mu);
     close_locked();
     const bool ok = load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,
-                         cfg.n_ctx, err);
+                         cfg.n_ctx, err, cfg.fa);
     // A FAILED load can leave a context behind: `load()` builds one before it knows the file is unusable, and this path
     // used to keep it -- while serve's fallback then started the child on the same weights, i.e. two copies resident at
     // once (the double-residency shape that OOM'd this box on 12-11, engine#4330). Unwind it here, where the failure is

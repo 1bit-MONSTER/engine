@@ -124,6 +124,22 @@ check "dispatch followed the fallback and serve exits on the child's load failur
     '[ "$exited" = yes ] && grep -q "failed to load model" "$scratch/fallback.log"'
 kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
 
+# engine#3709: the `-fa` value serve passes the child must reach the IN-PROCESS route too, or the two answer from
+# different graphs on an architecture whose -fa auto resolves to on. The resolved type is not observable from outside, so
+# serve says it; the fixture only needs the architecture key (the load then fails, which is fine -- the line precedes it).
+python3 - "$scratch" <<'ARCH'
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = s("general.architecture") + struct.pack("<I", 8) + s("inkling2")
+open(f"{sys.argv[1]}/inkling2.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
+ARCH
+"$bin" serve -m "$scratch/inkling2.gguf" --device cpu --port 0 >"$scratch/fa.log" 2>&1 &
+pfa=$!
+sleep 3
+check "an architecture whose -fa auto is wrong says the value it passed in-process" \
+    'grep -q -- "-fa off for inkling2 in-process" "$scratch/fa.log"'
+kill -9 $pfa 2>/dev/null; wait $pfa 2>/dev/null
+
 # a child-only feature must be named rather than silently served differently
 "$bin" serve -m "$model" --device cpu --parallel 4 --port 0 >"$scratch/childonly.log" 2>&1 &
 p3=$!

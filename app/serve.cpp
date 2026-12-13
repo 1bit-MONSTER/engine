@@ -4851,7 +4851,17 @@ int serve_child(const Options& given) {
             if (b.inproc) {
                 // P2 default: the model lives in this process. `ngl` follows the device the route chose: 999 asks the
                 // loader for every layer the backend takes, which is what the child's `-ngl 99` did.
-                inproc_cfg cfg{ o.model.c_str(), id.c_str(), 999, o.ctx_size > 0 ? o.ctx_size : 4096 };
+                // `default_flash_attn(arch)` is the same value the child would have been started with; the user's own
+                // --flash-attn never reaches here (it selects the child above), so this is exactly the child's input.
+                const std::string fa = default_flash_attn(gguf_architecture(o.model));
+                // Saying it aloud is the only way an arm can see it without a device: the resolved flash_attn_type is not
+                // observable from outside, and this is a case where the two routes would otherwise differ silently
+                // (engine#3709: AUTO resolves to ON for an architecture with no FA node).
+                if (!fa.empty())
+                    std::fprintf(stderr, "1bit serve: -fa %s for %s in-process (llama's default resolves to %s here; "
+                                         "engine#3709)\n", fa.c_str(), gguf_architecture(o.model).c_str(),
+                                 fa == "off" ? "on" : "off");
+                inproc_cfg cfg{ o.model.c_str(), id.c_str(), 999, o.ctx_size > 0 ? o.ctx_size : 4096, fa.c_str() };
                 std::string err;
                 if (onebit_llama_inproc_open(cfg, err)) {
                     std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "

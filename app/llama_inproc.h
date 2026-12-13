@@ -37,6 +37,11 @@ struct inproc_cfg {
     const char * alias = nullptr;   // what /v1/models calls it; empty -> "inproc"
     int          ngl   = 999;       // llama.cpp n_gpu_layers: 999 = every layer the device takes
     int          n_ctx = 4096;
+    // `-fa` as serve would have passed it to the child ("on"/"off"), or "" for llama's own AUTO. It matters beyond the
+    // flag: `default_flash_attn(arch)` returns "off" for architectures whose graph has no FA node (inkling2), where AUTO
+    // resolves to ON and builds the worse graph -- so an in-process route that leaves it AUTO answers differently from
+    // the child on exactly those models (review on #4392, engine#3709).
+    const char * fa    = nullptr;
 };
 
 // Load (or reload) the model this process will serve. Safe to call once; returns false with `err` set.

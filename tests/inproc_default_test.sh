@@ -79,6 +79,16 @@ check "GET /slots on the in-process route is a 501 naming --llama-child" \
     '[ "$code" = 501 ] && echo "$body" | grep -q -- "--llama-child"'
 code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/tokenize" -d '{}')
 check "POST /tokenize on the in-process route is a 501 too" '[ "$code" = 501 ]'
+
+# /metrics on the in-process route must not wait on a port nothing listens on (review on #4419): the route reserves the
+# child's port and never binds it, so probing it spent the whole 1 s connection timeout on every request -- for a backend
+# section that is empty either way. The arm times the request: 1 s is the tell, a correct answer is milliseconds.
+if [ -n "${port:-}" ]; then
+    mt=$(curl -s -m 10 -o /dev/null -w '%{time_total}' "http://127.0.0.1:$port/metrics" 2>/dev/null)
+    mcode=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/metrics" 2>/dev/null)
+    fast=$(python3 -c "print(1 if float('${mt:-9}') < 0.5 else 0)" 2>/dev/null)
+    check "/metrics answers without waiting on the unbound port (${mt:-?}s, http ${mcode:-?})" '[ "$mcode" = 200 ] && [ "${fast:-0}" = 1 ]'
+fi
 fi
 kill -9 $p1 2>/dev/null; wait $p1 2>/dev/null; p1=
 
@@ -158,6 +168,7 @@ if [ -n "${rport:-}" ]; then
         '[ -n "${hwm:-}" ] && [ "$hwm" -lt 12582912 ]'
 fi
 kill -9 $prow 2>/dev/null; wait $prow 2>/dev/null
+
 
 # The PREDICTION has to match the allocation (review, 12-13): with no --ctx-size the route allocates the model's own
 # context, so --mem-check must price that -- the child's 4096 floor under-estimates the KV by 10x on a 40k-context model,

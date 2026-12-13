@@ -298,6 +298,60 @@ jobs:
   # my green PR not merging" has an answer where they look. Deliberately NOT a required check: the ruleset already
   # blocks, and a second gate here would only add a second place to be red. It is also not a `build` step -- the threads
   # are PR state, not tree state, and a GraphQL hiccup must not fail a compile.
+  # P5 of ~/briefs/ONE-BINARY-WHOLE-BOX.md (engine#3883): Metal as a MODULE beside `1bit`, the same shape
+  # as the Vulkan module this repo ships (#4362), on a GitHub-hosted arm64 macOS runner. No model runs here
+  # and no device is claimed beyond the enumeration in the next step: this row answers "does the fork build
+  # Metal as a module on macOS, and does `1bit` link it or load it".
+  #
+  # The premise is in the fork rather than in this file, so it is stated with its lines:
+  #   ggml/src/ggml-metal/CMakeLists.txt:7    ggml_add_backend_library(ggml-metal ...)      <- same helper as ggml-vulkan
+  #   ggml/src/ggml-metal/ggml-metal.cpp:1062 GGML_BACKEND_DL_IMPL(ggml_backend_metal_reg)  <- the export ggml_backend_load_best looks up
+  # That is exactly how the working Vulkan module is built and loaded, which is why this is a build row and
+  # not a research question.
+  metal_compile:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-14          # arm64: an Apple Silicon runner, the only macOS shape GitHub hosts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The pinned fork, shallow
+        # Only llama.cpp: the Metal backend lives in the fork's ggml, and the deep submodules the Linux
+        # build needs (xdna, hrx-system) are not part of this question.
+        run: git submodule update --init --depth 1 third_party/llama.cpp
+      - name: Configure -- Metal on, backends dynamic
+        # GGML_BACKEND_DL=ON is what turns the Metal backend into a loadable module instead of a library
+        # linked into the binary; GGML_METAL=ON is what makes the backend exist at all on this runner.
+        # GGML_NATIVE stays ON: this runner builds and runs on the same arm64 machine.
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_METAL=ON -DGGML_BACKEND_DL=ON -DONEBIT_LLAMA_INPROC=ON
+      - name: Build (1bit plus every backend module the fork defines)
+        # No --target: with GGML_BACKEND_DL the backend modules are part of the default target, and naming
+        # `ggml-metal` here would be a target the ENGINE does not define -- tools/ci/ci_targets_check.py
+        # caught exactly that on the first version of this row, and it is right: this file may only build
+        # targets this repo's CMakeLists.txt declares.
+        # -j3: a GitHub macOS runner has 3-4 cores, and llama.cpp's Metal shader compile is the long pole.
+        run: cmake --build build -j3
+      - name: The module exists and 1bit does not link it
+        # Two arms, and the second is the one that makes the first mean anything: a binary with Metal
+        # compiled in would also "work", and this row is about a module. `otool -L` is macOS's ldd.
+        run: |
+          set -euo pipefail
+          mod=$(find build -name 'libggml-metal*.dylib' | head -1)
+          if [ -z "$mod" ]; then
+            echo "no libggml-metal dylib was built -- GGML_BACKEND_DL did not produce a module"
+            find build -name '*ggml*metal*' | head -20
+            exit 1
+          fi
+          echo "module: $mod ($(stat -f%z "$mod") bytes)"
+          bin=$(find build -maxdepth 2 -name 1bit -type f | head -1)
+          echo "binary: $bin"
+          if otool -L "$bin" | grep -qi 'ggml.metal\|ggmlmetal'; then
+            echo "1bit links Metal directly -- the module claim is false"
+            otool -L "$bin" | grep -i metal
+            exit 1
+          fi
+          echo "ok: Metal is a module beside the binary, not linked into it"
+
   review_threads:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

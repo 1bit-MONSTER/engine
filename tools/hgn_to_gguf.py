@@ -15,8 +15,9 @@
 # limitations under the License.
 """Write a .hgn container's tensors out as GGUF -- for the types whose ggml twin is bit-identical.
 
-A conversion is only a conversion if the numbers survive it.  Of the eight dtype codes `hgn_inventory.py`
-maps, three have a ggml type that stores exactly the same bytes:
+A conversion is only a conversion if the numbers survive it.  `hgn_inventory.py` maps nine dtype codes (0, 2, 4, 5,
+7, 10, 16, 23, 24 -- it said eight here while describing a conversion that could not finish, and #4453 added the ninth,
+fp8g, to its table); of those, three have a ggml type that stores exactly the same bytes:
 
 | code | reading | ggml           | why it is bit-exact                         |
 | ---- | ------- | -------------- | ------------------------------------------- |

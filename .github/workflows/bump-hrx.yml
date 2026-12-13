@@ -99,16 +99,16 @@ jobs:
           mirror=$(grep -v '^[[:space:]]*#' config/llama-mirror-branch.config 2>/dev/null | grep -v '^[[:space:]]*$' | head -n1 | tr -d '[:space:]' || true)
           mirror=${mirror:-1bit/hrx-vulkan}
           ours_base=$(git ls-remote https://github.com/1bit-MONSTER/llama.cpp.git "refs/heads/$mirror" | awk '{print $1}')
-          # A missing ref is not "the pin moved": ours_base stays empty, `changed` is then true on every scheduled run,
-          # scripts/bump-hrx-sync.sh:194 dies fetching the absent ref (exit 128), and the workflow files a fresh issue
-          # each time (engine#4422). Name it here, before `changed` is computed.
+          # A missing ref is not "the pin moved", and it must not stop the run either: scripts/bump-hrx-sync.sh
+          # bootstraps an absent mirror from AMD's pin and pushes the branch, which is the only thing that repairs
+          # engine#4422. A hard failure here would refuse that repair, so this only says what is true.
           if [ -z "$ours_base" ]; then
-            echo "::error::the fork has no branch $mirror, which config/llama-mirror-branch.config names (or the default): our base is unknown, so every run would report the pin changed. Create it per that file's own steps, or name the branch that exists."
+            echo "::warning::the fork has no branch $mirror (config/llama-mirror-branch.config, or the default): our base is unknown, so this run will report the pin as changed and the sync step decides what to do."
             echo "--- branches the fork does have:"
             git ls-remote --heads https://github.com/1bit-MONSTER/llama.cpp.git | sed 's|.*refs/heads/|  |'
-            exit 1
+          else
+            echo "mirror branch $mirror is $ours_base"
           fi
-          echo "mirror branch $mirror is $ours_base"
           echo "AMD:  llama.cpp $amd_llama  hrx-system $amd_hrx"
           echo "ours: llama.cpp $ours_llama (on AMD $ours_base)  hrx-system $ours_hrx"
           {

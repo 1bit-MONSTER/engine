@@ -134,24 +134,67 @@ else
     pass "arm 4: $bin does not link Metal (it is a module beside it)"
 fi
 
-# --- arm 5: the route sees the device ---
+# --- arm 5: the module LOADS, then the route uses it ---
+# Two different claims, and the first is the one that matters (owner, 12-22): a route
+# line is a decision, while `available.metal` in /v1/route is the module itself being
+# asked -- it is computed by loading ggml-metal and counting the devices it registered
+# (engine#4375's split: "file present" vs "device registered"). A build can route
+# correctly and still have an unloadable module, so the load is asserted first and
+# separately; only then does the route decision mean anything.
 if [ -z "$model" ]; then
-    skip "arm 5: no --model given, so the load smoke did not run -- this is the arm that proves the module LOADS, and it stays unproven until it runs"
+    skip "arm 5a: no --model given, so the module was not loaded -- /v1/route is the arm that proves ggml-metal LOADS"
+    skip "arm 5b: and the route decision was not observed either"
 else
+    scratch=$(mktemp -d)
+    port=$(( 20000 + RANDOM % 20000 ))
+    "$bin" serve -m "$model" --port "$port" >"$scratch/serve.log" 2>&1 &
+    spid=$!
+    up=0
+    for _ in $(seq 1 600); do   # 60 s: a 30B MoE load is minutes, a tiny model is seconds
+        if curl -fsS "http://127.0.0.1:$port/v1/route" >"$scratch/route.json" 2>/dev/null; then up=1; break; fi
+        kill -0 "$spid" 2>/dev/null || break
+        sleep 0.1
+    done
+    if [ "$up" = 1 ]; then
+        pass "arm 5a-server: /v1/route answered on port $port"
+        loaded=$(python3 - "$scratch/route.json" <<'PYEOF'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("unreadable"); raise SystemExit
+av = d.get("available", {})
+print("true" if av.get("metal") is True else ("false" if av.get("metal") is False else "absent"))
+PYEOF
+)
+        case "$loaded" in
+            true)    pass "arm 5a: /v1/route says metal is AVAILABLE -- ggml-metal loaded and registered a device" ;;
+            false)   fail "arm 5a: /v1/route says metal is NOT available -- the module did not register a device (device present? dylib beside the binary? GGML_METAL_BUILD=1?)" ;;
+            absent)  fail "arm 5a: /v1/route has no 'metal' key -- stale binary, or the route map was built by an older engine" ;;
+            *)       fail "arm 5a: /v1/route was unreadable -- cannot tell whether the module loaded" ;;
+        esac
+    else
+        fail "arm 5a: /v1/route never answered (log: $scratch/serve.log, tail follows) -- the module's load was not observed"
+        tail -20 "$scratch/serve.log" >&2 || true
+    fi
+    kill -9 "$spid" 2>/dev/null || true
+    wait "$spid" 2>/dev/null || true
+
+    # ... and only now the decision: with metal available it must outrank cpu in the order.
     if out=$("$bin" serve -m "$model" --route-order metal,cpu --print-backend 2>&1); then
         printf '%s\n' "$out" | tail -3
         if printf '%s' "$out" | grep -qi 'no Metal backend on this box'; then
-            fail "arm 5: the route skipped metal -- 'no Metal backend on this box' means ggml_backend_load did not register a device"
+            fail "arm 5b: the route skipped metal while /v1/route claimed it available -- the two disagree"
         elif printf '%s' "$out" | grep -qi 'metal'; then
-            pass "arm 5: the route took metal"
+            pass "arm 5b: the route took metal"
         else
-            fail "arm 5: the route line neither names metal nor explains a skip -- cannot tell"
+            fail "arm 5b: the route line neither names metal nor explains a skip -- cannot tell"
         fi
     else
-        fail "arm 5: 'serve --print-backend' exited non-zero"
+        fail "arm 5b: 'serve --print-backend' exited non-zero"
     fi
+    rm -rf "$scratch"
 fi
-
 echo
 echo "metal-smoke: $fails failure(s)"
 if [ "$fails" -ne 0 ]; then

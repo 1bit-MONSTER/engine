@@ -115,9 +115,18 @@ GGUF_RECIPES = ("llamacpp", "llamacpp-hrx", "loom", "gufo", "ds4", "rocmfpx")  #
 # A recipe that serves files of its own, where "does not serve a GGUF" would be false: what the file is, and the
 # GGUF a user can serve instead (engine#3849). Recipes not named here keep the plain sentence.
 NON_TEXT_NOTES = {
-    # magic HGN1, version 2: a container of its own with its own runtime; the pack repo holds no .gguf at all
+    # magic HGN1, version 2: a container of its own with its own runtime; the pack repo holds no .gguf at all.
+    # TWO catalogue rows are on this recipe, not one -- Qwen3.8-Flash-Next-Halogen and Qwen4-35B-A3B-Halogen -- and
+    # both base models are already `supported` on a route we own (`Qwen3.8-Flash-Next-Loom`, `Qwen4-35B-A3B-Loom`,
+    # arch qwen4exp), which is what keeps them out of #3741's "text models we serve not at all" list honestly: the
+    # artifact is a foreign runtime, the MODEL is served. Both entries carry a vision tower, so the row is
+    # vision-capable and `non-text` describes the artifact rather than the model. Saying it here rather than in the
+    # issue, because the next reader of this table is the one who has to decide whether a foreign-runtime artifact
+    # counts against catalogue coverage.
     "halogen": "serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base "
-               "model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF",
+               "model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF, and BOTH catalogue rows on this recipe "
+               "(Qwen3.8-Flash-Next-Halogen, Qwen4-35B-A3B-Halogen) have their base model supported on loom, so a "
+               "count of text models we do not serve has to say which of the two it means",
     # engine#3864: whispercpp serves an ONNX encoder/decoder pair, not a GGUF, and some repos ship the encoder's
     # VitisAI cache instead (`ggml-*-encoder-vitisai.rai`), which the engine refuses by name (npu/audio_pack.cpp).
     # The way out is the pair, so the row says so rather than leaving an operator to discover it.
@@ -1192,6 +1201,12 @@ def self_test():
         eq(e["status"], "non-text", "halogen stays non-text")
         if ".hgn" not in e["detail"] or "Qwen3.8-Flash-Next-GGUF" not in e["detail"]:
             raise AssertionError(f"the note must name the container and the way out: {e['detail']}")
+        # #3741: TWO rows are on this recipe and both base models are served on our own route, which is the fact that
+        # keeps them out of the "text models we serve not at all" count - a note that only named one row would let a
+        # reader conclude the family is unserved.
+        for needed in ("Qwen4-35B-A3B-Halogen", "loom"):
+            if needed not in e["detail"]:
+                raise AssertionError(f"the note must name both rows and where they are served ({needed}): {e['detail']}")
         e = resolve_entry("Kokoro-82M", {"recipe": "kokoro"}, None)
         eq(e["status"], "non-text", "an unlisted recipe stays non-text")
         eq(e["detail"], "recipe kokoro does not serve a GGUF", "an unlisted recipe keeps the plain sentence")

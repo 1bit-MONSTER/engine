@@ -217,13 +217,26 @@ loaded models of its own. Hyperloom's own token_take waits while a `scripts/hw-g
 exists, so the two take turns. `HW_GATE_TOKEN=none` skips the token for a caller that already
 holds it.
 
+On the appliance each device step also takes a `box-hold` ticket, by default for **both** devices
+(`box-hold both`): a `gpu`-only ticket excludes lanes that hold a ticket but not a CPU job or a
+`1bit serve` sharing the host threads, and one of those was making the 27B row 13x slow (engine#4452,
+attempt 5). `HW_GATE_BOX_HOLD_DEV=gpu` restores the smaller ticket for a box that runs the gate beside
+NPU work. A run shares one held ticket across its steps: it is sized from `HW_GATE_STEP_EST_S`
+(default 600 s) and the longest step this run has measured, re-taken when the time left no longer
+covers the next step, and released on exit. On the way out the gate releases the ticket and the GPU
+token, then reaps every process it started that outlived its step and names each on stderr.
+
 Each of those steps:
 - **No NPU lock.** A GPU step takes no `~/npu.lock` at all (engine#682): the NPU and the GPU run at the same
   time on this box by measurement, not by assumption — engine#673 measured a GPU-busy NPU stream keeping
   ~87 % of its bandwidth (7.40 GB/s against 8.2–8.5 idle; 10.5–10.9 ms → 12.0 ms per launch; 160/160
   byte-exact, zero resets). The lock is what the **NPU phase** takes, below, because an NPU dispatch must
   not overlap another NPU dispatch.
-- **Heat.** It waits for Tctl to drop to 75 C, then runs under the in-tree `scripts/thermal-run.sh` (the workflow sets `HW_GATE_THERMAL`; a by-hand run of the script defaults to `~/lb/thermal-run.sh`), which freezes it at 78 C and kills it at 93 C.
+- **Heat.** It waits for Tctl to drop to 75 C, then runs under the in-tree `scripts/thermal-run.sh` (the workflow sets `HW_GATE_THERMAL`; a by-hand run of the script defaults to `~/lb/thermal-run.sh`), which freezes it at 78 C and kills it at 93 C. The wait happens before the `box-hold` ticket is asked
+  for, not inside it: inside, the wait came out of the step's own budget (run 49161498015 logged 3018 s of
+  heat and memory waiting and `ops` was killed at 3084 s with most of that spent waiting). The `--cool`
+  child is told the wait is done (`HW_GATE_COOLED=1`, a command prefix rather than an exported flag) so
+  every step pays its own wait.
 - **Memory.** It runs under `scripts/mem-guard.sh --term` (stops the step below 12 GB MemAvailable; `--term` because the guard's default SIGKILL ends `thermal-run` but leaves the step it started running, with its memory). Before a step starts, `tools/mem_budget.py` estimates it. A step that would take GTT to 95 GiB or more (the engine#315 fault zone), or past MemAvailable, is refused. The gate then waits for memory to free up and retries every minute, up to ten times (`HW_GATE_MEM_RETRIES`). It gives the GPU token back for each of those waits and takes it again before the next try, because the jobs holding the memory may be queued behind the token. Under the `gpu-hold` wrapper the ticket belongs to the wrapper and stays held.
 - **Code publication.** A kernel publication that outlives its budget is retried once and reported as a
   warning (llama.cpp #589), but a cold JIT of a big kernel set can still outlast the library's 60 s default:
@@ -232,6 +245,17 @@ Each of those steps:
   `HW_GATE_CODE_PUBLICATION_TIMEOUT_MS`, or that variable itself, overrides it), so `test-backend-ops`,
   `llama-server` and `llama-perplexity` all get a budget they can meet; the library clamps it to
   [1 ms, 1 h] (engine#3916).
+- **Pre-warm.** After `/health` and before kat, the serve step sends one request with a deterministic
+  ~3.3k-token prompt (`HW_GATE_WARM_CHARS`, default 13200; `max_tokens: 1`, `temperature: 0`,
+  `cache_prompt: false`) so the HRX kernel publication is paid outside kat's 600 s request budget.
+  Its duration is recorded as `warm-<model>-s` beside `t-<model>-loaded` and its timeout is
+  `HW_GATE_WARM_TIMEOUT_S` (default 1500). A warm that fails is logged with its rc and does not
+  fail the row.
+- **Neighbours are named.** Before a step the gate lists every process on the device or the coder
+  port that is not part of its own tree, and the host-CPU consumers of the last second: two
+  `/proc/<pid>/stat` reads `HW_GATE_HOG_SAMPLE_S` apart (default 1 s), printed when at or above
+  `HW_GATE_HOG_MIN_PCPU` (default 10 %), busiest five. Both are warnings, not gates: a slow row
+  gets a suspect named beside its `rc=124`.
 - **The PR-Agent model.** coder-llm (Vulkan, :8090) loses its device when long HRX dispatches starve it. The gate used to run on `strixhalo-engine`, the runner that also ran the pr-agent jobs, so no review generated during the gate; that runner is gone and the gate runs on `strixhalo-bench`. Before each step the gate waits for coder-llm's slots to be idle. Afterwards it reports any new `ring ... timeout` in the kernel log.
 
 The build runs under thermal-run too, and resumes after a thermal kill. Build trees and ccache

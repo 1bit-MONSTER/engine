@@ -1732,6 +1732,9 @@ add_test(NAME hw_gate_cool_before_ticket COMMAND bash ${CMAKE_SOURCE_DIR}/tests/
 # engine#4452 attempt 5: the gate records the top CPU consumers before a GPU step, so a 3094 s ops kill names
 # its own neighbourhood (no atop/sar/accounting on the box).
 add_test(NAME hw_gate_cpu_hogs COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_cpu_hogs_test.sh ${CMAKE_SOURCE_DIR})
+# engine#4452: the HRX kernel publication is paid with one warm prefill before kat's 600 s requests (the 27B
+# row's rc=124 was a cold publication inside the request: 3291 tokens 120.8 s cold vs 5.8 s warm).
+add_test(NAME hw_gate_warm COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_warm_test.sh ${CMAKE_SOURCE_DIR})
 # The real scripts/ci-runner-health.sh and weekly.sh's preflight_runner_units() against a stub systemctl; no systemd.
 add_test(NAME weekly_runner_preflight COMMAND ${CMAKE_SOURCE_DIR}/tests/weekly_runner_preflight_test.sh)
 # engine#3287: three package_checks rows (NPU set count, AIE kernels vs the host-ELF rule, private names as whole words)

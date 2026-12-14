@@ -60,8 +60,23 @@ start=$(date +%s)
 wait_coder_idle
 elapsed=$(( $(date +%s) - start ))
 chk 0 "$?" "a refused connection still lets the gate proceed"
-chk yes "$(case "$notes" in *"did not answer"*) echo yes ;; *) echo no ;; esac)" "it warns that it could not ask the coder"
+# engine#4452 review (orchestrator 19:25): the refused case is the COMMON one in CI -- the coder model is not running
+# on the bench box -- so it has to read as "nothing is listening", not as an unreadable answer. A timeout (curl 28) is
+# the case that genuinely could not tell, and it stays "did not answer".
+chk yes "$(case "$notes" in *"nothing is listening"*) echo yes ;; *) echo no ;; esac)" "a refused connection says nothing is listening"
+chk no  "$(case "$notes" in *"did not answer"*) echo yes ;; *) echo no ;; esac)" "  and does not call it an unreadable answer"
 chk yes "$([ "$elapsed" -lt 30 ] && echo yes || echo no)" "and it does not wait out CODER_WAIT to say so (took ${elapsed}s)"
+
+# ... and a curl that cannot answer at all (a timeout, exit 28) is still "did not answer": the two cases are not the
+# same question and must not collapse into one message.
+stub=$(mktemp -d); printf '#!/bin/sh\nexit 28\n' > "$stub/curl"; chmod +x "$stub/curl"
+notes=""
+old_path=$PATH; PATH="$stub:$PATH"
+CODER_WAIT=900; wait_coder_idle
+PATH=$old_path
+chk yes "$(case "$notes" in *"did not answer"*) echo yes ;; *) echo no ;; esac)" "a curl timeout still says it could not ask"
+chk no  "$(case "$notes" in *"nothing is listening"*) echo yes ;; *) echo no ;; esac)" "  and does not claim nothing is listening"
+rm -rf "$stub"
 
 if [ "$fails" != 0 ]; then
     echo "hw_gate_coder_idle: $fails failure(s)"

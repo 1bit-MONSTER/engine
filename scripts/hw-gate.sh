@@ -649,7 +649,14 @@ wait_coder_idle() {  # the PR-Agent's Vulkan model: never start an HRX step whil
     local body rc
     body=$(curl -sf --max-time 5 "$CODER_URL/slots" 2>/dev/null); rc=$?
     if [ "$rc" != 0 ]; then
-      note "::warning::$CODER_URL/slots did not answer (curl exit $rc) - cannot tell whether the coder is busy, proceeding"
+      # curl 7 = could not connect, i.e. NOTHING is listening. That is the normal state of the bench box (the coder
+      # model is a user unit that is usually off), and it used to print the same "did not answer" warning as a
+      # timeout, so every green run carried a line that read like a fault (engine#4452 review, orchestrator 19:25).
+      if [ "$rc" = 7 ]; then
+        note "::warning::$CODER_URL/slots -- nothing is listening (curl exit 7): the coder model is not running on this box, so there is nothing to wait for; proceeding"
+      else
+        note "::warning::$CODER_URL/slots did not answer (curl exit $rc) - cannot tell whether the coder is busy, proceeding"
+      fi
       return 0
     fi
     busy=$(printf '%s' "$body" | coder_busy_from_json)

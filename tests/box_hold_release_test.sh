@@ -118,9 +118,18 @@ reset
 # the older copy: this box-hold without the release kind (as v7.1: a 0-r- ticket is "ci" to it, no release-first rule)
 sed -e 's|kind = (f ~ /^0-r-/) ? "rel" : |kind = |' "$BH" > "$T/bh-old"
 grep -q '"rel"' "$T/bh-old" && grep -q 'kind = (f ~ /^0-r-/)' "$T/bh-old" && bad "could not derive the older copy"
-L cl-a A1 1 & sleep 0.3                                                        # cl-a has the focus; A1 runs
-BOX_HOLD_WHO=cl-a sh "$T/bh-old" gpu sh -c "$(job A2 0.2)" 2>> "$T/err" & sleep 0.2    # its next ticket, by the OLDER copy
-REL "cl-hrxtest #3580 r1" R1 0.6 & sleep 0.15; REL "cl-loom #3521 r2" R2 0.2 & sleep 0.15
+# Each step waits for the previous one to be TRUE, as arms 6 and 8 do. With fixed sleeps a loaded runner let R2 queue
+# before R1 (release tickets go by queue number, i.e. by arrival) or let A1's 1 s run end before both were queued, and
+# the arm read "A1 R2 R1 A2" -- a scheduling artefact, not an older copy jumping anything (BACKLOG, hermes-review
+# 12-14 01:0xZ, #4458's build run 49183310127). A1 now holds the box until all three waiters are queued.
+rm -f "$T/relA1"
+BOX_HOLD_WHO=cl-a sh "$BH" gpu sh -c "$(hjob A1 "$T/relA1")" 2>> "$T/err" &  # cl-a has the focus; A1 runs
+until_true 'grep -qx A1 "$T/order"' || bad "A1 never ran (poll timed out)"
+BOX_HOLD_WHO=cl-a sh "$T/bh-old" gpu sh -c "$(job A2 0.2)" 2>> "$T/err" &    # its next ticket, by the OLDER copy
+until_true '[ "$(klass 1-)" -ge 1 ]' || bad "A2 never queued (poll timed out)"
+REL "cl-hrxtest #3580 r1" R1 0.6 & until_true '[ "$(klass 0-r-)" -ge 1 ]' || bad "R1 never queued (poll timed out)"
+REL "cl-loom #3521 r2" R2 0.2 & until_true '[ "$(klass 0-r-)" -ge 2 ]' || bad "R2 never queued (poll timed out)"
+touch "$T/relA1"
 wait
 [ "$(order)" = "A1 R1 R2 A2 " ] && ok "an older copy's focus-lane waiter waits for every release ticket: $(order)" || bad "older copy jumped the release queue: $(order)"
 
@@ -146,10 +155,15 @@ sed -e 's#if \[ -n "\$_rel" \]; then if \[ "\$_last" = priority \] || \[ -z "\$_
 # the derivation must REMOVE the alternation (the old rule alone proves nothing: the gated copy keeps it as its fallback)
 ! grep -q 'then v6head=$_rel; else v6head=$_ci' "$T/bh-prealt" && grep -q 'v6head=${_ci:-$_rel}' "$T/bh-prealt" &&
     sh -n "$T/bh-prealt" || bad "could not derive the pre-alternation copy (has the head line changed? update the sed above)"
-L cl-h H 1 & sleep 0.3                                                          # a holder, so all three queue
-ci gpu sh -c "$(job C1 0.2)" & sleep 0.15
-BOX_HOLD_PRIORITY=release BOX_HOLD_WHO="cl-hrxtest #3580 r1" sh "$T/bh-prealt" gpu sh -c "$(job R1 0.2)" 2>> "$T/err" & sleep 0.15
-ci gpu sh -c "$(job C2 0.2)" & sleep 0.15
+# polled, not slept, for the same reason as arm 7: under load H had not even started when the others queued ("C1 C2 R1 H")
+rm -f "$T/relH"
+BOX_HOLD_WHO=cl-h sh "$BH" gpu sh -c "$(hjob H "$T/relH")" 2>> "$T/err" &     # a holder, so all three queue
+until_true 'grep -qx H "$T/order"' || bad "H never ran (poll timed out)"
+ci gpu sh -c "$(job C1 0.2)" & until_true '[ "$(ci_queued)" -ge 1 ]' || bad "C1 never queued (poll timed out)"
+BOX_HOLD_PRIORITY=release BOX_HOLD_WHO="cl-hrxtest #3580 r1" sh "$T/bh-prealt" gpu sh -c "$(job R1 0.2)" 2>> "$T/err" &
+until_true '[ "$(klass 0-r-)" -ge 1 ]' || bad "R1 never queued (poll timed out)"
+ci gpu sh -c "$(job C2 0.2)" & until_true '[ "$(ci_queued)" -ge 2 ]' || bad "C2 never queued (poll timed out)"
+touch "$T/relH"
 for _i in $(seq 1 100); do [ "$(wc -l < "$T/order")" -ge 4 ] && break; sleep 0.2; done     # all four, or 20 s
 case "$(order)" in
     "H C1 C2 R1 "|"H C1 R1 C2 ") ok "mixed copies (older-copy release waiter, this copy's CI) do not stall: $(order)" ;;

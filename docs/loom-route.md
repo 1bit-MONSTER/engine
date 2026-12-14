@@ -670,14 +670,28 @@ tables go on the model's issue, and the entry's `gate` links them.
 
 ### What is measured today, and how the bar is applied
 
-Speed — measured on strixhalo, 12-13, greedy, thinking off, 200 tokens, interleaved rounds with the order flipped
-(`--route-order` alternating, so a sequential run's load is not mistaken for a route difference):
+Speed — three arms from **one build** (`build-hip`, `ONEBIT_HRX=ON`), greedy, thinking off, 200 tokens, 3 interleaved
+rounds with the order flipped (so a sequential run's load is not mistaken for a route difference). Same-build matters here
+too: the CPU baseline moved from ~134 to ~161 tok/s on 0.6B between builds, so rows from different builds are not comparable.
 
-| model | Loom | CPU (llama.cpp) | Loom/CPU |
-| --- | --- | --- | --- |
-| Qwen3-0.6B-Q4_K_M | 249.1 tok/s | 133.7 tok/s | 1.86x |
-| Qwen3-1.7B-Q4_K_M | 138.7 tok/s | 63.8 tok/s | 2.17x |
-| granite-3.1-1b-a400m (MoE) | 324.0 tok/s | 177.0 tok/s | 1.83x |
+Each arm was measured in its own interleaved run against the CPU route (`hip,cpu`, then `loom,cpu`), so the CPU column is
+the CPU median of **each** run and every ratio is that arm against the CPU of the *same* run — the numbers reproduce from
+this table with a calculator:
+
+| model | HIP (run: cpu) | Loom (run: cpu) | Loom/CPU | HIP/CPU | **Loom/HIP** |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3-0.6B-Q4_K_M | 327.9 tok/s (158.0) | 275.5 tok/s (165.3) | 275.5/165.3 = 1.67x | 327.9/158.0 = 2.08x | **0.84x** (HIP faster) |
+| Qwen3-1.7B-Q4_K_M | 131.8 tok/s (76.3) | 140.4 tok/s (76.5) | 140.4/76.5 = 1.84x | 131.8/76.3 = 1.73x | **1.07x** (Loom faster) |
+| granite-3.1-1b-a400m (MoE) | 210.9 tok/s (170.6) | 318.6 tok/s (167.6) | 318.6/167.6 = 1.90x | 210.9/170.6 = 1.24x | **1.51x** (Loom faster) |
+
+(The CPU baseline itself moves a few percent between runs — 158.0 vs 165.3 on 0.6B is the same effect as the cross-build
+drift above — which is why each ratio is computed inside its own run and the two CPU values are printed rather than one
+average.)
+
+Both GPU routes beat the CPU (1.2-2.1x); between themselves the edge is **class-specific** — Loom is faster on 2 of 3
+classes (up to 1.51x on the MoE) and HIP on 0.6B (1.19x). "Loom first" is a routing priority and an accuracy bar, not a
+uniform speed win. (An earlier 12-13 table here had Loom vs CPU only, from another build; those numbers are superseded by
+this same-build set.)
 
 Accuracy — the bar needs the **HIP route** (`--device hrx`) as well as Loom, and both arms must come from **one build**
 with the CPU reference collected **in the same session**. Measured 12-14 from a single `1bit` built with `ONEBIT_HRX=ON`,

@@ -1151,7 +1151,13 @@ ops_verdict() {
 # group instead of the sum. `-j` workers are still for the CPU reference; each group is one step with its own log.
 if has ops; then
   t0=$(date +%s); st=PASS detail="" ops_groups=0
-  while IFS= read -r grp; do
+  # Group iteration is pure string surgery, NOT `while read` from a heredoc: a `gpu` step consumes stdin (box-hold and
+  # test-backend-ops both read it), which would eat the loop's own input and hang the phase (measured: the
+  # hw_gate_gpu_faults fixture timed out at 90 s with the heredoc form).
+  ops_rest=$OPS_GROUPS
+  while [ -n "$ops_rest" ]; do
+    grp=${ops_rest%%;*}
+    case "$ops_rest" in *";"*) ops_rest=${ops_rest#*;} ;; *) ops_rest="" ;; esac
     [ -n "$grp" ] || continue
     ops_groups=$((ops_groups + 1)); log=$OUT/ops-$ops_groups.log
     gpu "$BIN/test-backend-ops" test -b HRX0 -o "$grp" -j "$JOBS" > "$log" 2>&1
@@ -1182,9 +1188,7 @@ if has ops; then
     fi
     [ "$g_st" = PASS ] || st=$g_st
     detail="${detail:+$detail; }$grp: $g_detail"
-  done <<EOF
-$(printf '%s\n' "$OPS_GROUPS" | tr ';' '\n')
-EOF
+  done
   result ops $st $(( $(date +%s) - t0 )) "$detail"
   # The q8_0 KV decode kernel (fa_decode_q8_d128) against its double-precision reference, with V f16
   # (-ctk q8_0 alone, v_f16 = 1) and V q8_0, on Qwen3-0.6B's heads (16 query, 8 KV) and a 4:1 GQA,

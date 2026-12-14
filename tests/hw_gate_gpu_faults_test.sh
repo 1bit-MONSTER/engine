@@ -87,8 +87,13 @@ mkdir -p "$scratch/binf"
 cp "$scratch/bin/"* "$scratch/binf/"
 cat > "$scratch/binf/test-backend-ops" <<'T'
 #!/bin/bash
-# a step that faults inside the gate's own ticket
-awk '{ printf "[%12.6f] amdgpu 0000:c5:00.0: [gfxhub] page fault (src_id:0 ring:24 vmid:8 pasid:65)\n[%12.6f] amdgpu 0000:c5:00.0:  Process loom-serve pid 4242 thread amd-numa-0 pid 4243\n", $1, $1 }' /proc/uptime >> "$KLOG_FILE"
+# a step that faults inside the gate's own ticket. ONE fault per run, not one per step: the ops phase runs the suites
+# as several steps (engine#4452), and this fixture asserts that a fault seen inside the gate's tickets is COUNTED --
+# that claim does not change with the number of steps, so the stub logs once and the expected count stays "1".
+if [ ! -e "$KLOG_FILE.logged" ]; then
+  awk '{ printf "[%12.6f] amdgpu 0000:c5:00.0: [gfxhub] page fault (src_id:0 ring:24 vmid:8 pasid:65)\n[%12.6f] amdgpu 0000:c5:00.0:  Process loom-serve pid 4242 thread amd-numa-0 pid 4243\n", $1, $1 }' /proc/uptime >> "$KLOG_FILE"
+  : > "$KLOG_FILE.logged"
+fi
 echo "error: no test case ran (check -b/-o/-p and --test-file): refusing to report a pass"; exit 1
 T
 chmod +x "$scratch/binf/test-backend-ops"

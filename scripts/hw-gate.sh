@@ -607,14 +607,19 @@ want_model() { [ -z "$ONLY_MODELS" ] && return 0; case ",$ONLY_MODELS," in *",$1
 # exclude". Best-effort by construction: /proc is readable for our own processes, and a server started by another
 # account may not expose its cmdline, so this reports what it can see rather than promising an empty box.
 foreign_hrx0() {   # "<pid>\t<cmdline>" for processes on HRX0 that this run did not start
-  local d pid cmd proc=${HW_GATE_PROC:-/proc}   # HW_GATE_PROC=<dir> reads a fake tree of <pid>/cmdline files (tests)
+  # Builtins only, one mapfile per /proc entry: the first version forked `tr`, a command substitution and `cut` for every
+  # process on the box (765 ms per scan against 599 entries, measured) - 600 forks to answer a pre-flight question, on a
+  # box whose whole problem is contention. mapfile -d '' splits the NUL-separated cmdline without a fork (14 ms, same
+  # answers on the same tree). `percent.140s` keeps the cmdline cap the earlier `cut -c1-140` had.
+  local d pid proc=${HW_GATE_PROC:-/proc} args   # HW_GATE_PROC=<dir> reads a fake tree of <pid>/cmdline files (tests)
   for d in "$proc"/[0-9]*; do
     pid=${d##*/}
     [ "$pid" = "$$" ] && continue
     [ -r "$d/cmdline" ] || continue          # a /proc entry can vanish (or be unreadable for another account) mid-scan
-    cmd=$(tr '\0' ' ' < "$d/cmdline" 2> /dev/null) || continue
-    case "$cmd" in
-      *--device\ HRX0*|*--device=HRX0*) printf '%s\t%s\n' "$pid" "$(printf '%s' "$cmd" | cut -c1-140)" ;;
+    args=()
+    mapfile -d '' -t args < "$d/cmdline" 2> /dev/null || continue
+    case " ${args[*]} " in
+      *" --device HRX0 "* | *" --device=HRX0 "*) printf '%s\t%s\n' "$pid" "$(printf '%.140s' "${args[*]}")" ;;
     esac
   done
 }

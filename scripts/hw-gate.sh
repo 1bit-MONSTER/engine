@@ -426,10 +426,16 @@ tctl() { echo $(( $(cat "$TCTL" 2>/dev/null || echo 0) / 1000 )); }
 # (up to HW_GATE_COOL_WAIT s) for Tctl <= HW_GATE_COOL_C first
 cool() {
   local waited=0
-  while [ "$(tctl)" -gt "${HW_GATE_COOL_C:-75}" ] && [ "$waited" -lt "${HW_GATE_COOL_WAIT:-600}" ]; do
-    sleep 2; waited=$((waited + 2))
-  done
-  [ "$waited" -gt 0 ] && echo "hw-gate: waited ${waited}s for Tctl to fall to $(tctl) C" >&2
+  # engine#4452: the wait is skipped when the caller already paid for it BEFORE the ticket (HW_GATE_COOLED, set in gpu()
+  # after the parent's own cool): the wait inside `--cool` came out of the step's budget -- run 49161498015 logged
+  # 3018 s of heat/memory waiting and `ops` was killed at 3084 s having spent most of it waiting, while the same phase
+  # took 234 s on a cool box.
+  if [ "${HW_GATE_COOLED:-0}" != 1 ]; then
+    while [ "$(tctl)" -gt "${HW_GATE_COOL_C:-75}" ] && [ "$waited" -lt "${HW_GATE_COOL_WAIT:-600}" ]; do
+      sleep 2; waited=$((waited + 2))
+    done
+    [ "$waited" -gt 0 ] && echo "hw-gate: waited ${waited}s for Tctl to fall to $(tctl) C" >&2
+  fi
   return 0
 }
 
@@ -772,6 +778,9 @@ gpu() {
   rm -f "$HW_GATE_STAMP"
   while :; do
     local ticket=() budget s0   # on the appliance the steps share one held box-hold ticket (see hold_for)
+    # the thermal wait happens HERE, before the ticket is held: inside the ticket it is paid out of the step's own
+    # time (engine#4452). The child (--cool) sees HW_GATE_COOLED=1 and does not wait again.
+    if [ "${HW_GATE_COOLED:-0}" != 1 ]; then cool; export HW_GATE_COOLED=1; fi
     if [ -n "$BOX_HOLD" ]; then
       hold_for "${HW_GATE_STEP_EST_S:-600}"; rc=$?; budget=$HOLD_BUDGET
       if [ $rc = 4 ]; then

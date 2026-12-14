@@ -517,6 +517,16 @@ def self_test():
         """
         for code in (0, 2, 4, 5, 7, 10, 16, 23, 24):
             assert code in DTYPES, f"dtype {code} has no description"
+        # The tuple above is a claim about the containers on this box, not a completeness proof: a literal tuple
+        # cannot see a tenth code arrive, which is what the docstring used to promise (engine#4453 review, note (b)).
+        # This sweep is what gives a new code teeth -- an entry that arrives as a stub fails here by name.
+        for code, entry in DTYPES.items():
+            assert isinstance(entry, tuple) and len(entry) == 3, (code, entry)
+            name, desc, ggml = entry
+            assert name and name.strip(), f"dtype {code} has no name"
+            assert len(desc) > 40, f"dtype {code} is described by a stub: {desc!r}"
+            assert "unknown" not in desc.lower() and "todo" not in desc.lower(), (code, desc)
+            assert ggml and ggml.strip(), f"dtype {code} does not say which ggml type it maps to"
         assert DTYPES[10][0] == "fp8g"
         assert "f32 scale" in DTYPES[10][1], DTYPES[10][1]
 

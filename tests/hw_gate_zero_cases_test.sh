@@ -58,7 +58,10 @@ mkdir -p "$scratch/run"
 # along -- instead of pretending the runner has memory.
 printf 'MemTotal: 67108864 kB\nMemAvailable: 50331648 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' > "$scratch/meminfo"
 
-env HW_GATE_MODELS="$scratch" HW_GATE_TOKEN=none HW_GATE_PRIVATE=0 HW_GATE_COOL_C=1000 \
+# ... and the box-hold ticket is off as well (BACKLOG 166, the same fix as #4480 on the gpu-faults fixture): HW_GATE_TOKEN
+# is the npu.lock, not the GPU ticket, so with box-hold on PATH and another lane holding the GPU this arm waited for a
+# ticket it never needed and died at its own 90 s timeout (measured: rc 124, "did not produce an ops SKIP row").
+env HW_GATE_BOX_HOLD=none HW_GATE_MODELS="$scratch" HW_GATE_TOKEN=none HW_GATE_PRIVATE=0 HW_GATE_COOL_C=1000 \
     HW_GATE_MEM_FLOOR=1 HW_GATE_MEM_RETRIES=0 HW_GATE_THERMAL="$scratch/thermal.sh" \
     HW_GATE_CODER_URL=http://127.0.0.1:9 HW_GATE_LOCK="$scratch/npu.lock" \
     MEM_GUARD_MEMINFO="$scratch/meminfo" \

@@ -1203,10 +1203,18 @@ def self_test():
             raise AssertionError(f"the note must name the container and the way out: {e['detail']}")
         # #3741: TWO rows are on this recipe and both base models are served on our own route, which is the fact that
         # keeps them out of the "text models we serve not at all" count - a note that only named one row would let a
-        # reader conclude the family is unserved.
-        for needed in ("Qwen4-35B-A3B-Halogen", "loom"):
-            if needed not in e["detail"]:
-                raise AssertionError(f"the note must name both rows and where they are served ({needed}): {e['detail']}")
+        # reader conclude the family is unserved. The check is a named predicate plus a mutation arm, because a list of
+        # substrings is not a test of "names both rows": review measured that dropping one row name still passed when
+        # the list held only the other name and "loom".
+        def names_both_rows(detail):
+            return all(needed in detail for needed in ("Qwen3.8-Flash-Next-Halogen", "Qwen4-35B-A3B-Halogen", "loom"))
+
+        if not names_both_rows(e["detail"]):
+            raise AssertionError(f"the note must name both rows and where they are served: {e['detail']}")
+        # ... and the predicate has to fail on the mutation the review made: one row name removed, "loom" kept
+        mutated = e["detail"].replace("Qwen3.8-Flash-Next-Halogen", "")
+        if names_both_rows(mutated):
+            raise AssertionError(f"the note check accepts a note that names one row: {mutated}")
         e = resolve_entry("Kokoro-82M", {"recipe": "kokoro"}, None)
         eq(e["status"], "non-text", "an unlisted recipe stays non-text")
         eq(e["detail"], "recipe kokoro does not serve a GGUF", "an unlisted recipe keeps the plain sentence")

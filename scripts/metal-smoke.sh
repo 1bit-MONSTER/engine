@@ -81,9 +81,13 @@ done
 cd "$engine"
 
 fails=0
+skips=0
 pass() { printf 'ok    %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
-skip() { printf 'skip  %s\n' "$1"; }
+# A skip is not a pass: the whole point of this script is the arms that need Apple
+# hardware, so a run that skips one of them proved less than the header claims and
+# must not exit 0. Counting them is what makes that checkable (review on #4472).
+skip() { printf 'skip  %s\n' "$1"; skips=$((skips + 1)); }
 
 # --- arm 1: Apple, and the toolchain that a configure will otherwise fail on ---
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -118,7 +122,16 @@ else
 fi
 mod=$(find "$build" -name 'libggml-metal*.dylib' -type f 2>/dev/null | head -1)
 if [ -n "$mod" ]; then
-    pass "arm 3b: module $mod ($(stat -f%z "$mod" 2>/dev/null || echo '?') bytes)"
+    mod_bytes=$(wc -c < "$mod" 2>/dev/null | tr -d " ")   # portable: BSD stat -f%z and GNU stat -c%s disagree
+    # A 0-byte file named libggml-metal.dylib is not a module, and `find` finds it just
+    # as happily as a real one. Size, then the Mach-O magic, then the name.
+    if [ "${mod_bytes:-0}" -le 0 ]; then
+        fail "arm 3b: $mod exists but is empty -- an empty file satisfies 'the dylib is there' and nothing else"
+    elif file "$mod" 2>/dev/null | grep -qi 'Mach-O'; then
+        pass "arm 3b: module $mod ($mod_bytes bytes, Mach-O)"
+    else
+        fail "arm 3b: $mod is not a Mach-O dynamic library (file: $(file -b "$mod" 2>/dev/null || echo 'file(1) missing'))"
+    fi
 else
     fail "arm 3b: no libggml-metal*.dylib under $build -- GGML_BACKEND_DL did not produce a module"
 fi
@@ -127,9 +140,14 @@ fi
 bin=$(find "$build" -maxdepth 2 -name 1bit -type f 2>/dev/null | head -1)
 if [ -z "$bin" ]; then
     fail "arm 4: no 1bit under $build -- the linkage claim cannot be checked (an empty path would make otool 'succeed' at looking at nothing)"
-elif otool -L "$bin" | grep -qi 'libggml.metal\|ggml-metal\|Metal\.framework'; then
+elif ! otool -L "$bin" > "$build.otool.log" 2>&1; then
+    # otool failing (not a Mach-O executable, or the file is a shell script a stub
+    # harness put there) used to fall through to the pass branch, because a grep that
+    # matches nothing in an error message looks exactly like "no Metal linked".
+    fail "arm 4: otool could not read $bin, so 'does not link Metal' is unproven (log: $build.otool.log)"
+elif grep -qi 'libggml.metal\|ggml-metal\|Metal\.framework' "$build.otool.log"; then
     fail "arm 4: $bin links Metal -- the module claim is false"
-    otool -L "$bin" | grep -i metal >&2 || true
+    grep -i metal "$build.otool.log" >&2 || true
 else
     pass "arm 4: $bin does not link Metal (it is a module beside it)"
 fi
@@ -196,8 +214,14 @@ PYEOF
     rm -rf "$scratch"
 fi
 echo
-echo "metal-smoke: $fails failure(s)"
+echo "metal-smoke: $fails failure(s), $skips skipped"
 if [ "$fails" -ne 0 ]; then
     exit 1
+fi
+if [ "$skips" -ne 0 ]; then
+    # Exit 2, not 0: this run did not prove what the header promises. engine#2876's
+    # convention for "the check could not look" -- and the reason #4472 exists at all.
+    echo "metal-smoke: INCOMPLETE -- $skips arm(s) skipped, so the module's load was not proven; pass --model to run arms 5a/5b"
+    exit 2
 fi
 echo "metal-smoke: ok -- quote arms 1-5 with the macOS version and the module's size on #3883; nothing here is a tok/s or agreement row, and route 5 stays OFF until those exist"

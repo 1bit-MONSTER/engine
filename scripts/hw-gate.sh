@@ -833,10 +833,15 @@ release_token() {
 # state, a cancelled job) left a 1bit/llama-server behind that the next box-hold "ended: N leftover" had to kill; this
 # reaps the gate's own descendants on the way out and says which ones they were.
 own_descendants() {   # <pid> -> every descendant, one per line; one awk over /proc, so no subshell of its own is listed
-    awk -v root="$1" -v self="${BASHPID:-0}" '
+    # `cat` feeds awk, NOT `/proc/<pid>/stat` on awk's command line: a process that exits between the glob and awk's
+    # open makes awk FATAL on the missing path and END never runs, so the walk returned nothing and reap_leftovers
+    # killed nothing (measured by st-review on #4487: 10 of 10 runs under child churn, got 0 pids; the same fix
+    # `cpu_snapshot` got in #4484). cat skips a vanished file, so the pid has to come from the line.
+    local self=${BASHPID:-0}   # this shell (the $( ) in reap_leftovers), not the awk of the pipeline below
+    cat /proc/[0-9]*/stat 2>/dev/null | awk -v root="$1" -v self="$self" '
         {
+            pid = $0; sub(/ .*/, "", pid)
             line = $0; sub(/^.*\) /, "", line); n = split(line, f, " ")   # drop "pid (comm) ", then state is field 1
-            split(FILENAME, p, "/"); pid = p[3]
             kids[f[2]] = kids[f[2]] " " pid                                 # ppid is field 2 after the strip
         }
         END {
@@ -845,7 +850,7 @@ own_descendants() {   # <pid> -> every descendant, one per line; one awk over /p
                 m = split(kids[q[i]], c, " ")
                 for (j = 1; j <= m; j++) if (c[j] != "" && c[j] != self) { print c[j]; q[++nq] = c[j] }
             }
-        }' /proc/[0-9]*/stat 2>/dev/null
+        }'
 }
 reap_leftovers() {
     local pids left i
@@ -862,7 +867,10 @@ reap_leftovers() {
     wait $pids 2>/dev/null      # reap the zombies so the process table has nothing left to list
     return 0
 }
-trap 'reap_leftovers; release_token; hold_release' EXIT
+# release the ticket BEFORE reaping: the gate's own box-hold holder is a direct child (`$!` of hold_acquire,
+# HELD_PID), so reaping first killed the live holder every run and printed it as a leftover (st-review on
+# #4487: hold_acquire rc=0 HELD_PID=2806423, then "reaping leftover processes: 2806423 timeout; ...").
+trap 'hold_release; release_token; reap_leftovers' EXIT
 trap 'exit 143' TERM INT HUP   # so a killed run (timeout, CI cancel) still releases it
 
 # run "$@" on the GPU: hold the GPU token, wait for coder-llm, run it under mem-guard + thermal-run

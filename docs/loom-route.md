@@ -624,7 +624,9 @@ on a Loom route (it serves both), but `/apply-template` is refused there by name
 because loom-serve does not implement it. So the comparison is executable **when both routes are up** — the CPU or
 llama.cpp route renders and tokenizes, the Loom route reports its own count — and *not* from a Loom-only deployment.
 Measured on Qwen3-0.6B-Q4_K_M, 12-13: 24/24 prompts token-identical across the two routes, compared by **ids** rather
-than counts (two tokenizers can agree on a length and disagree on every id).
+than counts (two tokenizers can agree on a length and disagree on every id). This is the **tokenizer** check — it asks whether
+the two routes see the same input ids — not the accuracy bar further down (which compares generated first tokens on 124
+prompts); the two "24"s are unrelated.
 
 **One explained difference** (orchestrator for the owner, 23 Nov): with thinking **on**, a card may pre-fill
 the model's opening `think_open` (e.g. Qwen3's `<think>\n`) after the generation prompt, while the model's
@@ -685,7 +687,7 @@ with the CPU reference collected **in the same session**. Measured 12-14 from a 
 | --- | --- | --- | --- | --- |
 | Qwen3-0.6B-Q4_K_M | 124/124 = 100 % | 123/124 = 99.2 % | 120/120 = 100 % | 120/120 = 100 % |
 | Qwen3-1.7B-Q4_K_M | 120/124 = 96.8 % | 119/124 = 96.0 % | 116/120 = 96.7 % | 115/120 = 95.8 % |
-| granite-3.1-1b-a400m | 116/124 = 93.5 % | 116/124 = 93.5 % | 112/120 = 93.3 % | 112/120 = 93.3 % |
+| granite-3.1-1b-a400m (MoE) | 116/124 = 93.5 % | 116/124 = 93.5 % | 112/120 = 93.3 % | 112/120 = 93.3 % |
 
 What the table says, and three things that make a bar verdict mean something:
 

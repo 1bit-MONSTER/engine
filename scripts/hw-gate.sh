@@ -160,6 +160,20 @@ fatal_line_in_log() {   # <log>
 # 5.8 s (563.65 tok/s) warm, and a cold publication longer than a client's 600 s is the 27B row's rc=124. One warm
 # request with a long prefill, before kat's own 600 s requests, pays the publication here and says how long it took.
 # A note, never a FAIL: a warm cache answers it in ~7 s.
+# engine#4452: start the serve step's llama-server and wait for /health (log appended). Used twice: once for the
+# pre-warm and once for the fresh server kat/needle run on -- see the restart below.
+serve_up() {
+    env "${place_env[@]}" "$BIN/llama-server" -m "$model" --device HRX0 -ngl 99 --jinja -c 8192 -np 1 \
+      --host 127.0.0.1 --port "$PORT" --no-webui "${srvargs[@]}" "${place_args[@]}" >> "$log" 2>&1 &
+    srv=$!
+    trap 'kill $srv 2>/dev/null; wait $srv 2>/dev/null' EXIT
+    for _ in $(seq 600); do
+      curl -sf "http://127.0.0.1:$PORT/health" > /dev/null 2>&1 && break
+      kill -0 $srv 2>/dev/null || { echo "llama-server died while loading (see $log)"; tail -n 20 "$log"; exit 3; }
+      sleep 1
+    done
+    curl -sf "http://127.0.0.1:$PORT/health" > /dev/null 2>&1 || { echo "llama-server not ready after 600 s"; exit 3; }
+}
 warm_prompt() {   # <chars> -> a deterministic, JSON-safe prompt of at least that many characters
     local want=${1:-13200} s="The quick brown fox jumps over the lazy dog. " out=""
     while [ "${#out}" -lt "$want" ]; do out="$out$s"; done
@@ -604,16 +618,8 @@ if [ "$SERVE_STEP" = 1 ]; then
     # instead of losing the kat to a dead server
     place_env=() place_args=()
     [ "$doplace" = 1 ] && place_env=(GGML_HRX_REPORT=2 GGML_HRX_STRICT=0) place_args=(-lv 4)
-    env "${place_env[@]}" "$BIN/llama-server" -m "$model" --device HRX0 -ngl 99 --jinja -c 8192 -np 1 \
-      --host 127.0.0.1 --port "$PORT" --no-webui "${srvargs[@]}" "${place_args[@]}" > "$log" 2>&1 &
-    srv=$!
-    trap 'kill $srv 2>/dev/null; wait $srv 2>/dev/null' EXIT
-    for _ in $(seq 600); do
-      curl -sf "http://127.0.0.1:$PORT/health" > /dev/null 2>&1 && break
-      kill -0 $srv 2>/dev/null || { echo "llama-server died while loading (see $log)"; tail -n 20 "$log"; exit 3; }
-      sleep 1
-    done
-    curl -sf "http://127.0.0.1:$PORT/health" > /dev/null 2>&1 || { echo "llama-server not ready after 600 s"; exit 3; }
+    : > "$log"
+    serve_up
     date +%s > "$out/t-$name-loaded"
     # engine#4452: pay the kernel publication (warm_prompt above) OUTSIDE kat's 600 s request budget. A cold
     # publication ran 2-4 minutes and timed out the first request; this request has the longer budget and its
@@ -625,6 +631,14 @@ if [ "$SERVE_STEP" = 1 ]; then
     warm_s=$(( $(date +%s) - warm_t0 ))
     printf '%s\n' "$warm_s" > "$out/warm-$name-s"
     echo "hw-gate: kernel publication pre-warm for $name: ${warm_s}s, rc $warm_rc" >&2
+    # engine#4452 (12-14, 4-cell table on the PR): the warm request leaves SERVER state (slot prompt cache / KV
+    # checkpoints) that makes the next long request nondeterministic on the HRX path -- with the warm, kat
+    # `varied-1620w` answers 2 different texts over identical requests at BOTH pins (110e8b55 2/2 rounds, 060a1c64
+    # 3/3 + gate run 49382828665), without it, deterministic. The published kernels persist on disk (the JIT cache),
+    # the warmed slot state does not: so the warm is paid in THIS server and kat/needle get a fresh one.
+    kill $srv 2>/dev/null; wait $srv 2>/dev/null
+    echo "hw-gate: restarting $name's server after the pre-warm (engine#4452: kat must not run in the warmed slot)" >&2
+    serve_up
     if [ "$dokat" = 1 ]; then
       if [ "$MODE" = record ]; then
         python3 "$ROOT/tools/kat.py" run --url "http://127.0.0.1:$PORT" --repeat "$repeat" \

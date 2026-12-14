@@ -764,6 +764,64 @@ trap 'exit 143' TERM INT HUP   # so a killed run (timeout, CI cancel) still rele
 # (no ~/npu.lock: engine#682, measured in engine#673). The guard is --term: its default SIGKILL ends
 # thermal-run but not thermal-run's scope, so the step it "killed" kept running and kept its memory
 # (engine#1504; tests/hw_gate_mem_test.sh).
+# engine#4452 attempt 5: the gate ran 13x slow (ops group 1 rc=124 at 3094 s, 27B kat 2062 s) and the box could NOT say
+# who: no atop/sar/accounting, no dmesg for the window, and box-hold logs focus and ended but not grants. So each GPU step
+# now records who used the HOST CPU in the second before it started, with numbers, so the next slow run names its own
+# neighbourhood instead of leaving a timeout to be blamed on the pin.
+#
+# Two review points (2026-12-14 15:07Z) are why this samples /proc instead of reading `ps -o pcpu`:
+#   * ps's pcpu is a LIFETIME AVERAGE (cputime / elapsed since start), not "now": a server that burned for 5 s and then
+#     idled read 75.8 -> 18.2 on this box (measured), so a long-lived process reads low while it hammers and high while
+#     it idles. Two /proc/<pid>/stat reads `HW_GATE_HOG_SAMPLE_S` apart (default 1 s) give the rate over that interval.
+#   * this box's ps is busybox, which has no --sort/-o pcpu: the previous version was silently dead here (2>/dev/null
+#     turned "could not look" into "no hog"). /proc needs no ps.
+# Pure function on its input (two snapshot files), so a test can drive it with no processes involved.
+cpu_hogs() {   # <t0 snapshot> <t1 snapshot> <interval s> <min pcpu> -> "pid pcpu comm", busiest first, top 5
+    local t0=$1 t1=$2 iv=${3:-1} min=${4:-10} tck
+    tck=$(getconf CLK_TCK 2>/dev/null || echo 100)
+    awk -v tck="$tck" -v iv="$iv" -v min="$min" '
+        NR == FNR { a[$1] = $2; comm[$1] = $3; next }
+        {
+            if (!($1 in a)) next
+            d = $2 - a[$1]
+            if (d <= 0) next
+            p = d / tck / iv * 100
+            if (p >= min) printf "%.1f %s %s\n", p, $1, $3
+        }
+    ' "$t0" "$t1" | sort -rn | head -5 | awk '{ printf "%s %s %s\n", $2, $1, $3 }'
+}
+
+cpu_snapshot() {   # <file> -- "<pid> <utime+stime ticks> <comm>" for every /proc entry, one cat + one awk
+    # `cat` feeds awk, not `/proc/<pid>/stat` on awk's command line: a process that exits between the glob and awk's
+    # open makes awk FATAL on the missing path, so the snapshot ended at that pid -- and since the glob is in pid
+    # order that silently dropped the NEWEST processes (measured in CI and locally: 288 of 714 lines, the pid under
+    # test gone; engine#4484 red). cat skips a vanished file and carries on; the pid and comm are read from the line.
+    cat /proc/[0-9]*/stat 2>/dev/null | awk '{
+        line = $0
+        pid = line; sub(/ .*/, "", pid)
+        comm = line; sub(/^[0-9]+ \(/, "", comm); sub(/\).*/, "", comm)
+        sub(/^.*\) /, "", line)                       # drop "pid (comm) ", then state is field 1
+        n = split(line, f, " ")
+        if (pid ~ /^[0-9]+$/) print pid, f[12] + f[13], comm
+    }' > "$1"
+}
+
+cpu_before_step() {   # the line gpu() prints before a step: sample for HW_GATE_HOG_SAMPLE_S (default 1 s), then filter
+    local iv=${HW_GATE_HOG_SAMPLE_S:-1} d hogs
+    d=$(mktemp -d 2>/dev/null) || { echo "hw-gate: could not sample cpu (no temp dir)" >&2; return 0; }
+    cpu_snapshot "$d/t0"
+    sleep "$iv"
+    cpu_snapshot "$d/t1"
+    if [ ! -s "$d/t0" ] || [ ! -s "$d/t1" ]; then
+        echo "hw-gate: could not read /proc/*/stat for the cpu sample" >&2   # not silent: "could not look" != "no hog"
+    else
+        hogs=$(cpu_hogs "$d/t0" "$d/t1" "$iv" "${HW_GATE_HOG_MIN_PCPU:-10}")
+        [ -n "$hogs" ] && printf 'hw-gate: top CPU over the last %ss before the step (%%cpu, >=%s%%):\n%s\n' \
+            "$iv" "${HW_GATE_HOG_MIN_PCPU:-10}" "$hogs" >&2
+    fi
+    rm -rf "$d"
+}
+
 gpu() {
   if ! take_token; then
     result gpu-token SKIP "$TOKEN_WAIT" "$TOKEN held by another job for ${TOKEN_WAIT}s: $(cat "$TOKEN" 2> /dev/null)"
@@ -793,6 +851,8 @@ gpu() {
       ticket=("$GPU_STEP_REAP" "$budget")
     fi
     s0=$(date +%s)
+    # who used the host CPU in the second before this step (engine#4452 attempt 5: 3094 s ops kill, unnameable neighbour)
+    cpu_before_step
     # HW_GATE_COOLED=1 for THIS child only (the wait is done); the parent keeps no flag, so its next gpu() waits again
     HW_GATE_COOLED=1 "${ticket[@]}" "$0" --cool --mem "${GPU_MODEL:--}" "$ROOT/scripts/mem-guard.sh" --term "$MEM_FLOOR" "$THERMAL" "$@"
     rc=$?

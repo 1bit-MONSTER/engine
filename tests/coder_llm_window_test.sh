@@ -49,7 +49,7 @@ bash "$WIN" watch & echo $! > "$T/watch.pid"; sleep 4
 # 2. demand -> one ticket, a window with the server; demand stops -> idle close, and the grandchild is gone too
 touch "$T/demand"; for i in $(seq 20); do alive && break; sleep 0.5; done
 alive && ok "demand -> window open, server running" || bad "demand but no server (log: $(tail -3 "$log"))"
-grep -q "who=coder-llm" "$T/tickets" && grep -q "^ticket gpu" "$T/tickets" && ok "ticket is box-hold gpu, who=coder-llm" || bad "ticket: $(cat "$T/tickets" 2>/dev/null)"
+grep -q "who=coder-llm" "$T/tickets" && grep -q "^ticket both" "$T/tickets" && ok "ticket is box-hold both, who=coder-llm" || bad "ticket: $(cat "$T/tickets" 2>/dev/null)"
 grep -q -- "--port $PORT" "$T/serve.calls" && grep -q -- "--alias qwen3-coder" "$T/serve.calls" && grep -q -- "--device hrx" "$T/serve.calls" \
   && ok "serve line: hrx, alias qwen3-coder, port" || bad "serve line: $(cat "$T/serve.calls")"
 for i in $(seq 30); do grep -q "closed.*idle" "$log" && break; sleep 0.5; done

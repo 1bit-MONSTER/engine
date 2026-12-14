@@ -1729,6 +1729,9 @@ add_test(NAME hw_gate_foreign_hrx COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate
 # logged 3018 s waiting and then killed `ops` at 3084 s with rc=124). Own row: a new test with no add_test is an arm
 # nobody runs.
 add_test(NAME hw_gate_cool_before_ticket COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_cool_before_ticket_test.sh ${CMAKE_SOURCE_DIR})
+# engine#4452 attempt 5: the gate records the top CPU consumers before a GPU step, so a 3094 s ops kill names
+# its own neighbourhood (no atop/sar/accounting on the box).
+add_test(NAME hw_gate_cpu_hogs COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_cpu_hogs_test.sh ${CMAKE_SOURCE_DIR})
 # The real scripts/ci-runner-health.sh and weekly.sh's preflight_runner_units() against a stub systemctl; no systemd.
 add_test(NAME weekly_runner_preflight COMMAND ${CMAKE_SOURCE_DIR}/tests/weekly_runner_preflight_test.sh)
 # engine#3287: three package_checks rows (NPU set count, AIE kernels vs the host-ELF rule, private names as whole words)

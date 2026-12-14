@@ -764,6 +764,21 @@ trap 'exit 143' TERM INT HUP   # so a killed run (timeout, CI cancel) still rele
 # (no ~/npu.lock: engine#682, measured in engine#673). The guard is --term: its default SIGKILL ends
 # thermal-run but not thermal-run's scope, so the step it "killed" kept running and kept its memory
 # (engine#1504; tests/hw_gate_mem_test.sh).
+# engine#4452 attempt 5: the gate ran 13x slow (ops group 1 rc=124 at 3094 s, 27B kat 2062 s) and the box could NOT say
+# who: no atop/sar/accounting, no dmesg for the window, and box-hold logs focus and ended but not grants. So each GPU step
+# now records the top CPU consumers it started beside -- five lines with numbers -- so the next slow run names its own
+# neighbourhood instead of leaving a timeout to be blamed on the pin. Pure filter over `ps -eo pid,pcpu,comm` text, so a
+# test can drive it; empty output when nothing is over `min`.
+cpu_hogs() {   # <min pcpu> < "ps -eo pid,pcpu,comm --sort=-pcpu"
+    local min=${1:-10} line pid pcpu
+    while IFS= read -r line; do
+        pid=${line%% *}; rest=${line#* }; pcpu=${rest%% *}
+        case "$pcpu" in ''|*[!0-9.]*) continue ;; esac
+        awk -v p="$pcpu" -v m="$min" 'BEGIN { exit !(p >= m) }' || continue
+        printf '%s %s %s\n' "$pid" "$pcpu" "$(printf '%s' "$rest" | cut -d' ' -f2-)"
+    done | head -5
+}
+
 gpu() {
   if ! take_token; then
     result gpu-token SKIP "$TOKEN_WAIT" "$TOKEN held by another job for ${TOKEN_WAIT}s: $(cat "$TOKEN" 2> /dev/null)"
@@ -793,6 +808,9 @@ gpu() {
       ticket=("$GPU_STEP_REAP" "$budget")
     fi
     s0=$(date +%s)
+    # who else is burning the host right now (engine#4452 attempt 5: 3094 s ops kill with no record of the neighbour)
+    hogs=$(ps -eo pid,pcpu,comm --sort=-pcpu 2>/dev/null | tail -n +2 | cpu_hogs "${HW_GATE_HOG_MIN_PCPU:-10}")
+    [ -n "$hogs" ] && printf 'hw-gate: top CPU before the step (>=%s%%):\n%s\n' "${HW_GATE_HOG_MIN_PCPU:-10}" "$hogs" >&2
     # HW_GATE_COOLED=1 for THIS child only (the wait is done); the parent keeps no flag, so its next gpu() waits again
     HW_GATE_COOLED=1 "${ticket[@]}" "$0" --cool --mem "${GPU_MODEL:--}" "$ROOT/scripts/mem-guard.sh" --term "$MEM_FLOOR" "$THERMAL" "$@"
     rc=$?

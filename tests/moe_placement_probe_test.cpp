@@ -227,12 +227,37 @@ int main() {
         args.push_back("--tokens");
         args.push_back("1");
         args.push_back("--compute-ms");
-        args.push_back("20");  // 3-step windows ≈ 60 ms, so 150 ms buys two windows and part of a third
+        args.push_back("20");  // 3-step windows ≈ 60 ms nominal
         args.push_back("--probe-tokens");
         args.push_back("16");  // 16 / 5 windows -> 3 decode steps per window
-        args.push_back("--probe-budget");
-        args.push_back("150");
-        const std::string out = capture(root, args);
+        // The decode stand-in is a wall-clock spin (moe/cache_bench.cpp:119), so on a loaded runner a 3-step window
+        // can take much longer than 60 ms and a fixed 150 ms budget then buys ZERO windows (the "not a measurement"
+        // branch) -- the #4489 build run 49346525743 failure. Measure the window first (--probe-budget 0 = no
+        // deadline, all 5 windows), then buy 2.5 windows' worth. A single measurement can be off under contention,
+        // so re-measure and retry when zero windows fit; the loop stops as soon as one run per arm is reported.
+        std::string out;
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            auto measure = args;
+            measure.push_back("--probe-budget");
+            measure.push_back("0");
+            const std::string full = capture(root, measure);
+            double budget_ms = 150;
+            double slowest = 0;  // the lowest printed tok/s across both arms
+            for (size_t at = full.find(" tok/s"); at != std::string::npos; at = full.find(" tok/s", at + 1)) {
+                size_t b = at;
+                while (b > 0 && full[b - 1] != ' ' && full[b - 1] != '\t') --b;
+                try {
+                    const double rate = std::stod(full.substr(b, at - b));
+                    if (rate > 0 && (slowest == 0 || rate < slowest)) slowest = rate;
+                } catch (...) {}
+            }
+            if (slowest > 0) budget_ms = 2.5 * 1000.0 * 3 / slowest;
+            auto run_args = args;
+            run_args.push_back("--probe-budget");
+            run_args.push_back(std::to_string(budget_ms));
+            out = capture(root, run_args);
+            if (has(out, "one run per arm")) break;
+        }
         check(has(out, "unpaired, keeping the static plan, shared"),
               "a budget too small for three windows reports one run per arm as unpaired and keeps the static plan");
         check(has(out, "single-run floor"), "the unpaired line names the 0.11 floor a single run per arm would need");

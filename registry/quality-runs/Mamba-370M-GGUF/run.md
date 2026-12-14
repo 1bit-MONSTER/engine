@@ -32,12 +32,12 @@ files
   mamba-370m-Q4_K_M.gguf             sha256 d21e9ac637a16e01520bc4b46f85a909a5f8d044c30dbd77b78910bcba18ade8
       measured: Same top p 72.206 ± 0.992 %, Median KLD 0.216344
 
-logs   reference-*.log (the recording pass) and quant-*.log (one per measured quant);
+logs   reference-*.md (the recording pass) and quant-*.md (one per measured quant);
        `Same top p` in each quant log is the headline number this registry row records.
 
 crosscheck  both numbers were re-measured with the tree's OWN pinned llama.cpp (`110e8b551`, the gitlink at
            `origin/main`, built `-GGML_NATIVE=ON -DCMAKE_BUILD_TYPE=Release`, CPU, same window and corpus) --
-           `crosscheck-*.log` in this directory. Same top p and KLD are IDENTICAL to the digit:
+           `crosscheck-*.md` in this directory. Same top p and KLD are IDENTICAL to the digit:
              Mamba-370M      Q8_0  92.157 +/- 0.595 %, KLD 0.016153  (both builds)
              BlackMamba-1.5B Q8_0  97.794 +/- 0.325 %, KLD 0.000730  (both builds)
            so the number is a property of the bytes, not of which of the two builds ran.

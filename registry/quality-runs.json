@@ -3,27 +3,27 @@
   "_convention": "top1 is the same-top-1 of the repo's Q8_0 against the repo's own full-precision GGUF, measured with llama-perplexity --kl-divergence, -c 512 --chunks 8 (4096 tokens of wikitext-2-raw, the house gate window), CPU. That is the quant the ZAYA1 91.6 % case was held on. Lower-precision quants the repo also ships are measured in the same directory: a repo is only as faithful as the worst quant it publishes, so read those logs before calling a row clean. Every run's log lives in registry/quality-runs/<repo>/, next to a run.txt naming the instrument, the corpus sha256 and the sha256 of each file measured.",
   "BlackMamba-1.5B-GGUF": {
     "top1": 97.794,
-    "run": "registry/quality-runs/BlackMamba-1.5B-GGUF/quant-Q8_0.log",
+    "run": "registry/quality-runs/BlackMamba-1.5B-GGUF/quant-Q8_0.md",
     "at": "2026-12-14"
   },
   "Mamba-370M-GGUF": {
     "top1": 92.157,
-    "run": "registry/quality-runs/Mamba-370M-GGUF/quant-Q8_0.log",
+    "run": "registry/quality-runs/Mamba-370M-GGUF/quant-Q8_0.md",
     "at": "2026-12-14"
   },
   "ZAYA1-base-GGUF": {
     "top1": 95.784,
-    "run": "registry/quality-runs/ZAYA1-base-GGUF/quant-Q8_0.log",
+    "run": "registry/quality-runs/ZAYA1-base-GGUF/quant-Q8_0.md",
     "at": "2026-12-14"
   },
   "ZAYA1-reasoning-base-GGUF": {
     "top1": 95.637,
-    "run": "registry/quality-runs/ZAYA1-reasoning-base-GGUF/quant-Q8_0.log",
+    "run": "registry/quality-runs/ZAYA1-reasoning-base-GGUF/quant-Q8_0.md",
     "at": "2026-12-14"
   },
   "ZAYA1-VL-8B-GGUF": {
     "top1": 96.814,
-    "run": "registry/quality-runs/ZAYA1-VL-8B-GGUF/quant-Q8_0.log",
+    "run": "registry/quality-runs/ZAYA1-VL-8B-GGUF/quant-Q8_0.md",
     "at": "2026-12-14"
   }
 }

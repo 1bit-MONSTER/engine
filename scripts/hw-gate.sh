@@ -424,6 +424,37 @@ done
 tctl() { echo $(( $(cat "$TCTL" 2>/dev/null || echo 0) / 1000 )); }
 # thermal-run.sh kills its job at 93 C, so never start one on a box another job has heated: wait
 # (up to HW_GATE_COOL_WAIT s) for Tctl <= HW_GATE_COOL_C first
+# A process already using the device or the coder port when a step starts is the thing that turns a 151 s kat into
+# 1947 s and reports it as rc=124 fifty minutes later (engine#4452: three red runs, different rows stalling each time,
+# while a lane `llama-server` on HRX0 and a 30B CPU coder were live). box-hold excludes jobs that also take a ticket;
+# it cannot exclude a server someone started outside one. This NAMES them at the start of a step, so the log says which
+# process to look at instead of leaving a timeout to explain itself.
+#
+# Pure filter, so a test can drive it: stdin is "<pid> <cmdline>" lines from `pgrep -af`; the self tree is the gate's
+# own pid chain AND descendants (space separated) and is never reported.
+foreign_device_users() {
+    local selftree="$1" line pid
+    while IFS= read -r line; do
+        pid=${line%% *}
+        case " $selftree " in *" $pid "*) continue ;; esac
+        case "$line" in
+            *"--device HRX0"*|*"--device hrx"*|*"--device cpu"*|*"--port 8090"*|*"--port=8090"*|*"-ngl 0 "*|*"-ngl 0$"*) \
+                printf '%s\n' "$line" ;;
+        esac
+    done
+}
+
+# every descendant of $1, recursively: the gate starts its OWN `llama-server --device HRX0 -ngl 99` per kat step, and
+# `pgrep -af -- '--device HRX0'` finds it whenever one is still up as the next step's cool() runs -- naming our own
+# child as foreign is how a warning becomes noise every reader skips (review on #4476).
+descendant_pids() {
+    local p
+    for p in $(pgrep -P "$1" 2>/dev/null); do
+        printf '%s\n' "$p"
+        descendant_pids "$p"
+    done
+}
+
 cool() {
   local waited=0
   # engine#4452: the wait is skipped when the caller already paid for it BEFORE the ticket (HW_GATE_COOLED, set in gpu()
@@ -436,6 +467,22 @@ cool() {
     done
     [ "$waited" -gt 0 ] && echo "hw-gate: waited ${waited}s for Tctl to fall to $(tctl) C" >&2
   fi
+  # ... and name who else is on the device before the step starts (foreign_device_users above). A warning, not a gate:
+  # the two live cases are legitimate servers that outlived their ticket, and refusing on them would freeze the row.
+  # root at the GATE pid: the normal step path reaches cool() as a `$0 --cool` child, where $$ is that child and the
+  # gate's own servers (siblings of it) would not be in `descendant_pids $$` and would be named as foreign every step.
+  root=${HW_GATE_SELF:-$$}
+  tree="$root $PPID $(descendant_pids "$root" | tr '\n' ' ')"
+  pgrep -af -- '--device HRX0|--device hrx|--device cpu|--port 8090|--port=8090|-ngl 0' 2>/dev/null | {
+    found=""
+    while IFS= read -r line; do
+      hit=$(printf '%s\n' "$line" | foreign_device_users "$tree")
+      [ -n "$hit" ] && found="$found$hit; "
+    done
+    # "device or coder", not "device": a `--port 8090`-only match can be any listener (the test pins an nginx), and the
+    # message must be true for the case that already exists.
+    [ -n "$found" ] && printf 'hw-gate: ::warning::FOREIGN DEVICE OR CODER USER before this step -- %s\n' "$found" >&2
+  }
   return 0
 }
 
@@ -794,6 +841,10 @@ gpu() {
     fi
     s0=$(date +%s)
     # HW_GATE_COOLED=1 for THIS child only (the wait is done); the parent keeps no flag, so its next gpu() waits again
+    # HW_GATE_SELF: the --cool child's $$ is the child, not the gate -- cool()'s foreign-user tree has to be rooted at
+    # the GATE pid or an own server that outlived an earlier step (a sibling of this child) reads as foreign (#4476
+    # review, 17:00Z).
+    export HW_GATE_SELF=$$
     HW_GATE_COOLED=1 "${ticket[@]}" "$0" --cool --mem "${GPU_MODEL:--}" "$ROOT/scripts/mem-guard.sh" --term "$MEM_FLOOR" "$THERMAL" "$@"
     rc=$?
     [ $(( $(date +%s) - s0 )) -gt "$HELD_MAX_STEP" ] && HELD_MAX_STEP=$(( $(date +%s) - s0 ))

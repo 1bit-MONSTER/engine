@@ -40,3 +40,4 @@ webapp_update
 webapp_update_lan
 coder_llm_ticketed
 hw_gate_npuserve
+hw_gate_foreign_users

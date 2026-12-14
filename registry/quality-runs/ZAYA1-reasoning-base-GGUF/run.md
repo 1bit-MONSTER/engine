@@ -34,3 +34,45 @@ files
 
 convention   the registry row carries the Q8_0 number; the Q4_K_M this repo also publishes is 15 points
              under the bar, which the row cannot express -- read the logs before calling the row clean.
+
+### `quant-Q4_K_M.log`
+
+```
+  chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+  Mean    KLD:   0.144979 ±   0.003253
+  95.0%   KLD:   0.394135
+  Median  KLD:   0.112475
+  5.0%   KLD:   0.001324
+  1.0%   KLD:   0.000200
+  0.1%   KLD:   0.000030
+  Minimum KLD:   0.000002
+  Same top p: 80.686 ± 0.874 %
+```
+
+### `quant-Q8_0.log` (the same log, trimmed to its measurement lines)
+
+```
+  chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+  Mean    KLD:   0.007340 ±   0.000344
+  95.0%   KLD:   0.018985
+  Median  KLD:   0.004862
+  10.0%   KLD:   0.000194
+  5.0%   KLD:   0.000043
+  1.0%   KLD:   0.000004
+  0.1%   KLD:  -0.000008
+  Minimum KLD:  -0.000025
+  Mean    Δp: -0.000 ± 0.052 %
+  Same top p: 95.637 ± 0.452 %
+```
+
+### `reference-bf16.log` (the same log, trimmed to its measurement lines)
+
+```
+  0.09.377.510 I perplexity: saving all logits to /home/bcloud/models/hfgate/runs/ZAYA1-reasoning-base-GGUF/ref.logits
+  0.09.377.517 I perplexity: tokenizing the input ..
+  0.09.896.291 I perplexity: tokenization took 518.766 ms
+  0.09.896.479 I perplexity: calculating perplexity over 8 chunks, n_ctx=512, batch_size=512, n_seq=1
+  0.18.900.116 I perplexity: 8.91 seconds per pass - ETA 1.18 minutes
+  [1]6.6507,[2]8.9047,[3]7.6698,[4]8.0744,[5]8.4115,[6]8.8720,[7]9.3185,[8]9.8658,
+  1.20.971.929 I Final estimate: PPL = 9.8658 +/- 0.60831
+```

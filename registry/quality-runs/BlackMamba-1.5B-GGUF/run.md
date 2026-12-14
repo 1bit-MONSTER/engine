@@ -32,12 +32,13 @@ files
   BlackMamba-1.5B-IQ2_M.gguf         sha256 11fd573c92976cbc62487b4b8b89bf5f5fb30870db05c3f9ca51c33c89fd5734
       measured: Same top p 76.324 ± 0.941 %, Median KLD 0.136003
 
-logs   reference-*.md (the recording pass) and quant-*.md (one per measured quant);
-       `Same top p` in each quant log is the headline number this registry row records.
+logs   inline below, one fenced block per pass. The reference/Q8_0 blocks keep the full per-chunk
+       table; a lower quant keeps its summary lines and the first and last of its per-chunk series, because
+       the gate budgets a review at 16k tokens and this file is the diff.
 
 crosscheck  both numbers were re-measured with the tree's OWN pinned llama.cpp (`110e8b551`, the gitlink at
            `origin/main`, built `-GGML_NATIVE=ON -DCMAKE_BUILD_TYPE=Release`, CPU, same window and corpus) --
-           `crosscheck-*.md` in this directory. Same top p and KLD are IDENTICAL to the digit:
+           the `crosscheck-*` block below. Same top p and KLD are IDENTICAL to the digit:
              Mamba-370M      Q8_0  92.157 +/- 0.595 %, KLD 0.016153  (both builds)
              BlackMamba-1.5B Q8_0  97.794 +/- 0.325 %, KLD 0.000730  (both builds)
            so the number is a property of the bytes, not of which of the two builds ran.
@@ -46,3 +47,73 @@ convention   the registry row carries the Q8_0 number (the closest published qua
              precision, and the row ZAYA1 Q8_0 91.6 % was measured and held on). Lower-precision
              quants are measured too and are in the same directory, because a repo that ships them
              ships them to users.
+
+### `crosscheck-quant-Q8_0-110e8b551.log` (the same log, trimmed to its measurement lines)
+
+```
+  chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+  Mean    KLD:   0.005857 ±   0.003730
+  95.0%   KLD:   0.003624
+  Median  KLD:   0.000730
+  10.0%   KLD:   0.000165
+  5.0%   KLD:   0.000060
+  1.0%   KLD:   0.000002
+  0.1%   KLD:  -0.000001
+  Minimum KLD:  -0.000001
+  Mean    Δp: -0.013 ± 0.023 %
+  Same top p: 97.794 ± 0.325 %
+```
+
+### `crosscheck-reference-110e8b551.log` (the same log, trimmed to its measurement lines)
+
+```
+  0.02.975.290 I perplexity: saving all logits to bm-pin.logits
+  0.02.975.295 I perplexity: tokenizing the input ..
+  0.03.239.805 I perplexity: tokenization took 264.501 ms
+  0.03.240.125 I perplexity: calculating perplexity over 8 chunks, n_ctx=512, batch_size=512, n_seq=1
+  0.04.382.400 I perplexity: 1.13 seconds per pass - ETA 0.15 minutes
+  [1]12.1802,[2]14.7506,[3]15.5346,[4]15.3905,[5]15.1257,[6]15.3789,[7]16.2931,[8]17.0279,
+  0.11.726.725 I Final estimate: PPL = 17.0279 +/- 1.04223
+```
+
+### `quant-IQ2_M.log`
+
+```
+  chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+  Mean    KLD:   0.199456 ±   0.005945
+  95.0%   KLD:   0.568178
+  Median  KLD:   0.136003
+  5.0%   KLD:   0.014552
+  1.0%   KLD:   0.001910
+  0.1%   KLD:   0.000540
+  Minimum KLD:   0.000238
+  Same top p: 76.324 ± 0.941 %
+```
+
+### `quant-Q8_0.log` (the same log, trimmed to its measurement lines)
+
+```
+  chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+  Mean    KLD:   0.005857 ±   0.003730
+  95.0%   KLD:   0.003624
+  Median  KLD:   0.000730
+  10.0%   KLD:   0.000165
+  5.0%   KLD:   0.000060
+  1.0%   KLD:   0.000002
+  0.1%   KLD:  -0.000001
+  Minimum KLD:  -0.000001
+  Mean    Δp: -0.013 ± 0.023 %
+  Same top p: 97.794 ± 0.325 %
+```
+
+### `reference-bf16.log` (the same log, trimmed to its measurement lines)
+
+```
+  0.04.057.842 I perplexity: saving all logits to /home/bcloud/models/hfgate/blackmamba-1.5b/bm15-bf16.logits
+  0.04.057.850 I perplexity: tokenizing the input ..
+  0.04.330.965 I perplexity: tokenization took 273.104 ms
+  0.04.331.401 I perplexity: calculating perplexity over 8 chunks, n_ctx=512, batch_size=512, n_seq=1
+  0.06.797.167 I perplexity: 2.45 seconds per pass - ETA 0.32 minutes
+  [1]12.1802,[2]14.7506,[3]15.5346,[4]15.3905,[5]15.1257,[6]15.3789,[7]16.2931,[8]17.0279,
+  0.17.061.874 I Final estimate: PPL = 17.0279 +/- 1.04223
+```

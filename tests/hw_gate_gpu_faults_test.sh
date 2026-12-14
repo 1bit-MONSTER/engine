@@ -38,7 +38,11 @@ printf '#!/bin/sh\nexec "$@"\n' > "$scratch/thermal.sh"; chmod +x "$scratch/ther
 printf 'MemTotal: 67108864 kB\nMemAvailable: 50331648 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' > "$scratch/meminfo"
 gate() {   # <run dir> <klog>
     mkdir -p "$scratch/$1"
-    env HW_GATE_MODELS="$scratch" HW_GATE_TOKEN=none HW_GATE_PRIVATE=0 HW_GATE_COOL_C=1000 \
+    # A ticket is the NEXT three cases' subject, not these three: with no HW_GATE_BOX_HOLD set, the gate picks up
+    # whatever `box-hold` is on PATH, and on a box where another lane holds the GPU each of these cases spends more
+    # than this fixture's own 90 s timeout waiting for one (measured: four FAILs and rc=124, and the same four with
+    # the ops split collapsed -- BACKLOG 166). Off, so the case counts faults and nothing else.
+    env HW_GATE_BOX_HOLD=none HW_GATE_MODELS="$scratch" HW_GATE_TOKEN=none HW_GATE_PRIVATE=0 HW_GATE_COOL_C=1000 \
         HW_GATE_MEM_FLOOR=1 HW_GATE_MEM_RETRIES=0 HW_GATE_THERMAL="$scratch/thermal.sh" \
         HW_GATE_CODER_URL=http://127.0.0.1:9 HW_GATE_LOCK="$scratch/npu.lock" MEM_GUARD_MEMINFO="$scratch/meminfo" \
         HW_GATE_KLOG="$2" HW_GATE_STORE="$scratch/$1/store" HW_GATE_OUT="$scratch/$1/out" GITHUB_STEP_SUMMARY= \

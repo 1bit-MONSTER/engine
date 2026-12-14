@@ -599,6 +599,46 @@ result() {  # check status secs detail
 has() { case ",$PHASES," in *",$1,"*) return 0 ;; esac; return 1; }
 want_model() { [ -z "$ONLY_MODELS" ] && return 0; case ",$ONLY_MODELS," in *",$1,"*) return 0 ;; esac; return 1; }
 
+# A foreign HRX0 user is invisible to the co-operative hold: the ticket only excludes jobs that also take it, so
+# anything on HRX0 that does not use the protocol keeps the GPU and the run discovers it fifty minutes later as
+# `rc 124` in whichever row happened to slow down. Measured (BACKLOG 12-14, st-bpw): a lane's own
+# `llama-server --device HRX0` was live while this gate ran, and a clean-window A/B then showed the pin was not at
+# fault. Naming it before the first GPU step turns "the row timed out" into "the box had a user this gate cannot
+# exclude". Best-effort by construction: /proc is readable for our own processes, and a server started by another
+# account may not expose its cmdline, so this reports what it can see rather than promising an empty box.
+foreign_hrx0() {   # "<pid>\t<cmdline>" for processes on HRX0 that this run did not start
+  local d pid cmd proc=${HW_GATE_PROC:-/proc}   # HW_GATE_PROC=<dir> reads a fake tree of <pid>/cmdline files (tests)
+  for d in "$proc"/[0-9]*; do
+    pid=${d##*/}
+    [ "$pid" = "$$" ] && continue
+    [ -r "$d/cmdline" ] || continue          # a /proc entry can vanish (or be unreadable for another account) mid-scan
+    cmd=$(tr '\0' ' ' < "$d/cmdline" 2> /dev/null) || continue
+    case "$cmd" in
+      *--device\ HRX0*|*--device=HRX0*) printf '%s\t%s\n' "$pid" "$(printf '%s' "$cmd" | cut -c1-140)" ;;
+    esac
+  done
+}
+
+# HW_GATE_FOREIGN_HRX=warn (default) names every foreign HRX0 user and proceeds; =fail exits 2 (INCOMPLETE - a box this
+# gate cannot judge); =wait polls up to HW_GATE_FOREIGN_HRX_WAIT seconds for the box to empty first; =off skips the scan.
+foreign_hrx0_preflight() {
+  local mode=${HW_GATE_FOREIGN_HRX:-warn} found waited=0 line
+  found=$(foreign_hrx0)
+  while [ -n "$found" ] && [ "$mode" = wait ] && [ "$waited" -lt "${HW_GATE_FOREIGN_HRX_WAIT:-300}" ]; do
+    sleep 10; waited=$((waited + 10)); found=$(foreign_hrx0)
+  done
+  [ -z "$found" ] && return 0
+  while IFS= read -r line; do
+    note "::warning::hw-gate: a foreign process is on HRX0 and this gate's ticket does not exclude it: $line"
+  done <<< "$found"
+  if [ "$mode" = fail ]; then
+    note "::error::hw-gate: refusing to judge the box with a foreign HRX0 user (HW_GATE_FOREIGN_HRX=fail)"
+    return 1
+  fi
+  note "hw-gate: proceeding - a row that slows down may be this, not the pin"
+  return 0
+}
+
 # The kernel log since the gate started, one "[<seconds since boot>] <message>" line each (engine#3626). journalctl alone
 # was blind on the appliance (no journald: "No journal files were found", so the ring check always counted 0), and the
 # runner account cannot read dmesg there (dmesg_restrict=1) except through its passwordless sudo. In order: dmesg,
@@ -1010,6 +1050,12 @@ fi
 
 # ---- the GPU token, before the first GPU step (gpu() would take it too, but its output is a step log)
 if has ops || has kat || has needle || has kld || has placement; then
+  # A foreign HRX0 user first: it is invisible to the ticket (see foreign_hrx0), and discovering it as `rc 124` an
+  # hour later is how a contended box gets read as a bad pin (BACKLOG 12-14). warn (default) names it and proceeds;
+  # fail exits 2 (INCOMPLETE), which is the gate's own code for "this box cannot be judged".
+  if [ "${HW_GATE_FOREIGN_HRX:-warn}" != off ]; then
+    foreign_hrx0_preflight || exit 2
+  fi
   if ! take_token; then
     result gpu-token SKIP "$TOKEN_WAIT" "$TOKEN held by another job for ${TOKEN_WAIT}s: $(cat "$TOKEN" 2> /dev/null)"
     exit 2

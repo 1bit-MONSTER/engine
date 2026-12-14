@@ -14,29 +14,50 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# tests/hw_gate_cpu_hogs_test.sh -- the gate records the top CPU consumers before a GPU step (engine#4452 attempt 5).
+# tests/hw_gate_cpu_hogs_test.sh -- the gate records who used the HOST CPU in the second before a GPU step (engine#4452
+# attempt 5: a 3094 s ops kill with no record of the neighbour, no atop/sar/accounting, no dmesg, no grant log).
 #
-# The 3094 s `ops` kill and the 2062 s 27B kat of 2026-12-14 left NO trace of what shared the box: no atop/sar/accounting,
-# no dmesg for the window, box-hold logging focus and ended but not grants. `cpu_hogs` is the pure filter that turns
-# `ps -eo pid,pcpu,comm` into "who is burning the host", and this pins its four decisions.
+# The first version read `ps -o pcpu`, and the review (15:07Z) measured why that is wrong twice over: ps's pcpu is a
+# LIFETIME AVERAGE (a 5 s burn then idle read 75.8 -> 18.2), and this box's ps is busybox, which has no --sort/-o pcpu.
+# So the sampler reads /proc/<pid>/stat twice and reports the RATE over that interval; this drives both the pure delta
+# (two synthetic snapshots) and the real snapshot (three fields per line).
 set -u
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 script="$root/scripts/hw-gate.sh"
 fails=0
 chk() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3: want '$1', got '$2'"; fails=$((fails + 1)); fi; }
 
-fn=$(awk '/^cpu_hogs\(\) \{/,/^\}/' "$script")
-[ -n "$fn" ] || { echo "FAIL cannot extract cpu_hogs from $script" >&2; exit 1; }
-eval "$fn"
+hogs_fn=$(awk '/^cpu_hogs\(\) \{/,/^\}/' "$script")
+snap_fn=$(awk '/^cpu_snapshot\(\) \{/,/^\}/' "$script")
+[ -n "$hogs_fn" ] && [ -n "$snap_fn" ] || { echo "FAIL cannot extract cpu_hogs/cpu_snapshot from $script" >&2; exit 1; }
+eval "$hogs_fn"; eval "$snap_fn"
 
-out=$(printf '2481211 1843.2 llama-server\n2481212 810.5 python3\n2481213 3.1 systemd\n2481214 100.0 sh\n' | cpu_hogs 10)
-chk 3 "$(printf '%s\n' "$out" | grep -c .)" "only processes at or over the threshold are listed"
-chk 1 "$(printf '%s\n' "$out" | grep -c '^2481211 1843.2 llama-server$')" "a hot llama-server is named with its number"
-chk 0 "$(printf '%s\n' "$out" | grep -c '^2481213 ')" "a quiet process is not"
-chk "" "$(printf '1 2.0 x\n' | cpu_hogs 10)" "nothing over the threshold -> nothing printed"
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+# t0/t1: "<pid> <ticks> <comm>"; a 200-tick delta over 1 s at CLK_TCK=100 is 200 %; a zero delta is not a hog
+printf '100 500 llama-server\n200 100 idleone\n300 40 tiny\n' > "$d/t0"
+printf '100 700 llama-server\n200 100 idleone\n300 45 tiny\n' > "$d/t1"
+out=$(cpu_hogs "$d/t0" "$d/t1" 1 10)
+chk 1 "$(printf '%s\n' "$out" | grep -c '^100 200.0 llama-server$')" "the RATE over the interval is the number (200 ticks/1 s at CLK_TCK 100 -> 200.0 %)"
+chk 0 "$(printf '%s\n' "$out" | grep -c '^200 ')" "a process with no CPU in the interval is not listed (the lifetime-average bug)"
+chk 0 "$(printf '%s\n' "$out" | grep -c '^300 ')" "a process under the threshold is not listed"
+chk "" "$(cpu_hogs "$d/t0" "$d/t1" 1 500)" "nothing over the threshold -> nothing printed"
+# the interval divides the delta: the same ticks over 2 s are half the rate
+out2=$(cpu_hogs "$d/t0" "$d/t1" 2 10)
+chk 1 "$(printf '%s\n' "$out2" | grep -c '^100 100.0 ')" "the interval divides the rate (200 ticks over 2 s -> 100.0 %)"
 
-# the call is wired in gpu(), before the step runs, with the env knob the test can set
-grep -q 'cpu_hogs "${HW_GATE_HOG_MIN_PCPU:-10}"' "$script" && echo "ok   gpu() calls cpu_hogs with HW_GATE_HOG_MIN_PCPU" || { echo "FAIL gpu() does not call cpu_hogs"; fails=$((fails + 1)); }
+# the real snapshot reads /proc and prints three fields per line
+cpu_snapshot "$d/real"
+chk 1 "$([ -s "$d/real" ] && [ "$(awk '$1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/' "$d/real" | wc -l)" = 0 ] && echo 1 || echo 0)" \
+    "cpu_snapshot prints a numeric pid and tick count for every /proc entry (comm may hold spaces: mt76-tx phy0)"
+sleep 30 & sp=$!                       # a pid that cannot exit under the snapshot (our own shell's pid raced once)
+cpu_snapshot "$d/real2"
+chk 1 "$(awk -v me="$sp" '{ if ($1 == me) found = 1 } END { print (found ? 1 : 0) }' "$d/real2")" "and it includes a known live pid ($sp)"
+kill "$sp" 2>/dev/null
+
+# the wiring: gpu() samples before the step, the sample is over /proc (not ps), and the line labels the unit
+grep -q 'cpu_before_step$' "$script" && echo "ok   gpu() calls cpu_before_step before the step" || { echo "FAIL gpu() does not call cpu_before_step"; fails=$((fails + 1)); }
+chk 0 "$(grep -vE '^\s*#' "$script" | grep -cE 'ps -eo|--sort=-pcpu|ps -.*pcpu')" "no ps pcpu column is read in any live line (busybox has none, and it is a lifetime average)"
+chk 1 "$(grep -c 'top CPU over the last' "$script")" "the printed line says it is a rate over the interval"
 
 if [ "$fails" != 0 ]; then echo "hw_gate_cpu_hogs: $fails failure(s)"; exit 1; fi
 echo "hw_gate_cpu_hogs: ok"

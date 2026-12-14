@@ -107,7 +107,20 @@ head-only copy of the container answers it too.
     hgn_to_gguf.py FILE|URL --audit [--range]      # every payload against the dtype geometry
     hgn_to_gguf.py FILE|URL --decode-check [--name=PATTERN]   # sum and sha256 of a decoded tensor
     hgn_to_gguf.py FILE|URL --i4r-check [--name=N] [--expert=E] [--first=R]   # one un-rotated 128-row block
+    hgn_to_gguf.py FILE|URL --ht-golden      # the G5 vector: matches, or says this is not the container it came from
+    hgn_to_gguf.py FILE|URL --head-order-check [--layer=N]   # the value-head permutation against the reference's copy
+    hgn_to_gguf.py FILE|URL --shape-check    # every payload against the size its dims imply
     hgn_to_gguf.py --self-test
+
+Flags for a conversion of a real model, which the list above does not cover:
+
+    --ple=FILE         the per-layer-embedding table ships in a *second* container; a trunk converted without it is
+                       refused at load with `check_tensor_dims: tensor 'per_layer_token_embd.weight' not found`
+    --resume           continue a killed conversion from the last complete tensor (it rewrites that one tensor whole;
+                       a partial tensor is not a resumable state)
+    --jobs=N           range reads in flight (default 8); lower it on a box under a memory or bandwidth window
+    --range            read the header over HTTP(S) only, for --plan/--audit on a remote container
+    --allow-partial    write the GGUF anyway when tensors must be refused, and still exit 3
 """
 import difflib
 import fcntl

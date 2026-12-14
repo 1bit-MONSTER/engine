@@ -41,7 +41,12 @@ fi
 [ -n "$cc" ] || { echo "pack_check_test: no C compiler found (tried \$CC, cc, gcc, gcc-16, gcc-15, clang)"; exit 2; }
 echo "pack_check_test: building the synthetic trees with $cc"
 
-w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
+# The tree must not live under /home/runner/: pack-check.sh's wheel allowance strips that prefix from every
+# packed string (scripts/pack-check.sh:88), so a temp dir there is indistinguishable from the pinned wheel's
+# own builder and the "this build's own tree" arms stop firing (seen with TMPDIR=/tmp/x/home/runner/tmp).
+w=$(mktemp -d)
+case $w in */home/runner/*) rmdir "$w"; w=$(mktemp -d /tmp/pack_check.XXXXXX) ;; esac
+trap 'rm -rf "$w"' EXIT
 fail=0
 printf 'int f(void) { return 0; }\n' > "$w/x.c"
 

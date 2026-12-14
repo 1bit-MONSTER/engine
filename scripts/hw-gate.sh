@@ -1143,6 +1143,20 @@ ops_verdict() {
   fi
 }
 
+# The ops row's state across the step groups (engine#4452 review, BACKLOG 168): the WORST group decides -
+# FAIL > SKIP > PASS - not the first or the last one in the list. Both positional rules lose a failure:
+#   `[ "$g_st" = PASS ] || st=$g_st`  -> FAIL then SKIP = SKIP   (the shipped bug, BACKLOG 168)
+#   first non-PASS wins               -> SKIP then FAIL = SKIP   (my first cut, 7dede40c)
+# and a SKIP is not a harmless one: `ops_verdict` sets ops_infra=1 on it, so the gate's exit path reports
+# `exit 2` + "an input was absent, nothing was tested" about a group that had in fact failed. A real failure
+# outranks "could not tell", and "could not tell" still outranks a pass (a skipped group cannot go green).
+ops_group_state() {   # <state so far> <this group's state> -> the worse of the two
+  local ra rb
+  case "$1" in FAIL) ra=2 ;; SKIP) ra=1 ;; *) ra=0 ;; esac
+  case "$2" in FAIL) rb=2 ;; SKIP) rb=1 ;; *) rb=0 ;; esac
+  if [ "$rb" -gt "$ra" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
+}
+
 # ---- ops -----------------------------------------------------------------------------------
 # engine#4452: the suites run as SEPARATE steps, one ticket each. A single `test-backend-ops -o "$OPS"` measured
 # ~2254 s on a quiet box and was killed at 2648 s under contention, because a step runs under `timeout` for the time
@@ -1186,7 +1200,7 @@ if has ops; then
         g_st=PASS g_detail="${ops_passed}; the known intermittent case (engine#370) failed once and passed 3/3 alone"
       fi
     fi
-    [ "$g_st" = PASS ] || st=$g_st
+    st=$(ops_group_state "$st" "$g_st")
     detail="${detail:+$detail; }$grp: $g_detail"
   done
   result ops $st $(( $(date +%s) - t0 )) "$detail"

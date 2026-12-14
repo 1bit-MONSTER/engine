@@ -63,13 +63,14 @@ def diagnose() -> str:
     if not GATE.is_file():
         return f"{GATE} not found"
     text = GATE.read_text(encoding="utf-8")
-    if "ops_verdict() {" not in text:
-        return f"{GATE} has no ops_verdict function"
+    for name in ("ops_verdict", "ops_group_state"):
+        if f"{name}() {{" not in text:
+            return f"{GATE} has no {name} function"
     return ""
 
 
-def extract_function(text: str) -> str:
-    start = text.index("ops_verdict() {")
+def extract_function(text: str, name: str = "ops_verdict") -> str:
+    start = text.index(f"{name}() {{")
     end = text.index("\n}\n", start) + 3
     return text[start:end]
 
@@ -174,7 +175,8 @@ def cases(flaky_cases: str) -> list[tuple[str, str, int, str, str | None, list[s
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", help="check the shipped row (the default)")
-    ap.add_argument("--selftest", action="store_true", help="alias for --check")
+    ap.add_argument("--selftest", "--self-test", dest="selftest", action="store_true",
+                    help="alias for --check (before it answered only --selftest, which is not the fleet's flag)")
     ap.parse_args()   # --check / --selftest are the same run; the flags exist for the two row names
 
     why = diagnose()
@@ -232,7 +234,29 @@ def main() -> int:
         else:
             print(f"  [PASS] {label} -> {state} ({detail[:90]})")
     print(f"hw_gate_ops_row: {len(table) - failures}/{len(table)} cases agree")
-    return 0 if failures == 0 else 1
+
+    # engine#4452 review, BACKLOG 168: the row's state across the step groups is the FIRST non-PASS group. The loop's
+    # old line (`[ "$g_st" = PASS ] || st=$g_st`) let a later SKIP overwrite an earlier FAIL, and SKIP sets infra=1 -
+    # so the gate reported "an input was absent, nothing was tested" for a group that had failed. Drive the shipped
+    # function over all nine pairs rather than re-stating the rule here.
+    comb = extract_function(text, "ops_group_state")
+    comb_bad = 0
+    for a in ("PASS", "FAIL", "SKIP"):
+        for b in ("PASS", "FAIL", "SKIP"):
+            # the rule is a severity, not a position: FAIL > SKIP > PASS (7dede40c's "first non-PASS wins" lost
+            # FAIL behind an earlier SKIP, the shipped rule lost it behind a later one)
+            rank = {"FAIL": 2, "SKIP": 1, "PASS": 0}
+            want = a if rank[a] >= rank[b] else b
+            got = subprocess.run(
+                ["bash", "-c", f'{comb}\nprintf "%s" "$(ops_group_state "{a}" "{b}")"'],
+                capture_output=True, text=True, timeout=30,
+            ).stdout
+            if got != want:
+                comb_bad += 1
+                print(f"  [FAIL] ops_group_state {a} then {b} -> {got!r}, want {want!r}")
+    print(f"hw_gate_ops_row: {9 - comb_bad}/9 group-state pairs agree"
+          + ("" if comb_bad else " (worst of FAIL > SKIP > PASS: FAIL then SKIP -> FAIL, SKIP then FAIL -> FAIL)"))
+    return 0 if failures == 0 and comb_bad == 0 else 1
 
 
 if __name__ == "__main__":

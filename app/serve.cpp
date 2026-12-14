@@ -4966,7 +4966,20 @@ int serve_child(const Options& given) {
                 // 0 means "the model's own context": the child arm this replaced passes `-c` only when the user named one
                 // and therefore runs at n_ctx_train (40960 on Qwen3-0.6B), so a literal here made the default route
                 // refuse any prompt past it while the fallback served it (review on #4392). The loader resolves it.
-                inproc_cfg cfg{ o.model.c_str(), id.c_str(), 999, o.ctx_size > 0 ? o.ctx_size : 0, fa.c_str() };
+                // The cpu route is the child's `-ngl 0` (launch_for): a literal 999 here put every layer of a `--device cpu`
+                // serve on HRX, 4-5 GiB of GTT per process (BACKLOG, cl-3849 12-13 18:5xZ). An explicit --device cpu also
+                // keeps the HRX runtime from starting in THIS process, the same rule engine#3590 applies to the child's
+                // env -- including that a GGML_HRX_DISABLE the caller set wins (overwrite 0). auto's CPU fallback gets
+                // ngl 0 only: it shares this process with routes that may want the device.
+                const bool on_cpu = b.device == "cpu";
+                if (on_cpu && o.device == "cpu") setenv("GGML_HRX_DISABLE", "1", 0);
+                if (on_cpu) {
+                    const char* dis = std::getenv("GGML_HRX_DISABLE");
+                    std::fprintf(stderr, "1bit serve: %s in-process on cpu: ngl 0, GGML_HRX_DISABLE=%s\n", id.c_str(),
+                                 dis != nullptr ? dis : "unset");
+                }
+                inproc_cfg cfg{ o.model.c_str(), id.c_str(), on_cpu ? 0 : 999, o.ctx_size > 0 ? o.ctx_size : 0,
+                                fa.c_str() };
                 std::string err;
                 if (onebit_llama_inproc_open(cfg, err)) {
                     std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "

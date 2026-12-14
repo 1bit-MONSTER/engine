@@ -79,6 +79,13 @@ else
     check "the default route starts" "true"
     check "the default route says it serves in this process" 'grep -q "served in this process" "$scratch/inproc.log"'
     check "the default route spawns no llama-server child" '! grep -q "llama-server$" "$scratch/inproc.log"'
+    # BACKLOG cl-3849 12-13 18:5xZ: the in-process route opened every --device cpu serve with ngl 999, so the "CPU" route
+    # put the whole model on HRX (4-5 GiB of GTT per process). It must ask for the child's -ngl 0, and an explicit
+    # --device cpu must keep the HRX runtime closed in THIS process (engine#3590's rule, which only the child env had).
+    check "--device cpu in-process asks for ngl 0 with HRX disabled" \
+        'grep -q "in-process on cpu: ngl 0, GGML_HRX_DISABLE=1" "$scratch/inproc.log"'
+    check "--device cpu in-process holds no /dev/kfd (vacuous on a box without one)" \
+        '[ "$(ls -l /proc/$p1/fd 2>/dev/null | grep -c /dev/kfd)" = 0 ]'
     body=$(curl -s -m 60 -X POST "http://127.0.0.1:$port/v1/chat/completions" -H 'content-type: application/json' \
                 -d '{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0}')
     check "the default route answers chat with the split payload" 'case "$body" in *"\"content\""*) true;; *) false;; esac'
@@ -209,6 +216,12 @@ sleep 3
 check "an architecture whose -fa auto is wrong says the value it passed in-process" \
     'grep -q -- "-fa off for inkling2 in-process" "$scratch/fa.log"'
 kill -9 $pfa 2>/dev/null; wait $pfa 2>/dev/null
+# ... and a GGML_HRX_DISABLE the caller set wins in-process, as it does in the child's env (engine#3590)
+GGML_HRX_DISABLE=0 "$bin" serve -m "$scratch/inkling2.gguf" --device cpu --port 0 >"$scratch/dis.log" 2>&1 &
+pdis=$!; PIDS="$PIDS $pdis"
+sleep 3
+check "a GGML_HRX_DISABLE the caller set wins in-process" 'grep -q "in-process on cpu: ngl 0, GGML_HRX_DISABLE=0" "$scratch/dis.log"'
+kill -9 $pdis 2>/dev/null; wait $pdis 2>/dev/null
 
 # a child-only feature must be named rather than silently served differently
 "$bin" serve -m "$model" --device cpu --parallel 4 --port 0 >"$scratch/childonly.log" 2>&1 &

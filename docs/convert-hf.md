@@ -66,8 +66,8 @@ disagreements`. At a small `--chunks` the tolerance reaches zero and the line sa
 must agree at this length* — because 100.000 % over a few hundred tokens is not evidence of a 99.5 %
 bar, it is evidence of no disagreement yet. The token count is `--chunks x (--context - 1 -
 --context/2)`, not `--chunks x (--context - 1)`: llama.cpp compares only the second half of each
-chunk (`third_party/llama.cpp/tools/perplexity/perplexity.cpp:1739`), so one 512-token chunk scores
-255 tokens, not 511.
+chunk (`third_party/llama.cpp/tools/perplexity/perplexity.cpp:540`, `const int first = n_ctx/2;` -- and the
+count it feeds is `:622`, `count += n_ctx - first - 1;`), so one 512-token chunk scores 255 tokens, not 511.
 
 That comparison is also why a run can print no verdict at all: below 100 compared tokens
 `perplexity.cpp:1889` returns before the statistics block, so `--context 64 --chunks 1` (31 tokens)

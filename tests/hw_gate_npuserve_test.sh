@@ -96,5 +96,29 @@ wait "$gatepid"; rc=$?
 check '[ "$rc" = 1 ] && grep -q "^| npuserve | FAIL |" "$work/stall.txt"' "... and the gate reports the phase FAIL (exit $rc)"
 
 check '! pgrep -f "$work/fake1bit" > /dev/null' "no stand-in serve is left running"
+# BACKLOG 173: under box-hold an NPU-only phase set takes the npu ticket and NO gpu ticket. The arms above turn the
+# holds off (HW_GATE_GPU_HOLD=0 HW_GATE_TOKEN=none HW_GATE_NPU_HOLD=0), and both NPU phases SKIP before holding when
+# their inputs are absent, so nothing else asserts it. Here the holds are on, box-hold is the stub on PATH, and the
+# log it writes must show npu tickets only.
+touch "$work/npu-present"   # the no-NPU arm above removed it
+mkdir -p "$work/bh"; : > "$work/bh/log"
+cat > "$work/bh/box-hold" <<'STUB'
+#!/bin/bash
+printf 'box-hold %s who=%s wait=%s prio=%s\n' "$1" "$BOX_HOLD_WHO" "$BOX_HOLD_WAIT" "${BOX_HOLD_PRIORITY:-}" >> "$STUBLOG"
+shift; "$@"
+STUB
+chmod +x "$work/bh/box-hold"
+# HOME="$work" so the NPU_HOLD fallback ($HOME/.local/bin/npu-hold) cannot take the ticket instead of box-hold
+env HOME="$work" HW_GATE_BOX_HOLD="$work/bh/box-hold" HW_GATE_GPU_HOLD=0 HW_GATE_TOKEN=none \
+    HW_GATE_NPU_DEV="$work/npu-present" HW_GATE_LOCK="$work/lock" HW_GATE_OUT="$work/out-bh" \
+    STUBLOG="$work/bh/log" PATH="$work/bh:$PATH" \
+    FAKE_MODE=fast FAKE_TPS=90 HW_GATE_NPU_SERVE_BIN="$work/fake1bit" HW_GATE_NPU_SERVE_MODEL=model \
+    HW_GATE_NPU_SERVE_PORT="$(port)" \
+    timeout 120 "$root/scripts/hw-gate.sh" --phases npuserve > "$work/bh.txt" 2>&1
+rc=$?
+check '[ "$rc" = 0 ]' "box-hold on: a fast-route serve still exits 0 (got $rc)"
+check 'grep -q "^box-hold npu" "$work/bh/log"' "... and the NPU-only phase set took a box-hold npu ticket"
+check '! grep -q "^box-hold gpu" "$work/bh/log"' "... and NO box-hold gpu ticket"
+
 [ "$fail" = 0 ] && echo "hw_gate_npuserve: all checks passed"
 exit "$fail"

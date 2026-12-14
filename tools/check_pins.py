@@ -155,9 +155,11 @@ def on_branch_error(path, branch, new, behind_by):
     """
     if behind_by == 0:
         return None
-    return (f"{path}: {new[:9]} is ahead of the old pin but {behind_by} commit(s) behind "
-            f"`{branch}`, so it is a branch tip rather than a pin: point the gitlink at a commit on "
-            f"`{branch}` (mainline), and land the feature that is on the branch first")
+    # `behind_by` is from compare(new, branch): the commits `new` has that `branch` does not, i.e. commits a
+    # branch tip is AHEAD of the trunk by. Saying "behind main" pointed the reader the wrong way (engine#4464).
+    return (f"{path}: {new[:9]} is ahead of the old pin but not on `{branch}` yet "
+            f"({behind_by} commit(s) only on the branch): it is a branch tip rather than a pin, so land "
+            f"the fork PR that carries it first")
 
 
 def gitlink(commit, path):

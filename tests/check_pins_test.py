@@ -91,6 +91,8 @@ class OnBranchTest(unittest.TestCase):
     def test_a_branch_tip_is_refused(self):
         error = check_pins.on_branch_error("third_party/llama.cpp", self.BRANCH, "b" * 40, 4)
         self.assertIn("branch tip rather than a pin", error)
+        self.assertIn("not on", error)
+        self.assertNotIn("behind", error)
 
     def test_the_message_names_the_branch_the_commit_and_the_count(self):
         error = check_pins.on_branch_error("third_party/llama.cpp", self.BRANCH, "b" * 40, 4)

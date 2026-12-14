@@ -1724,6 +1724,10 @@ add_test(NAME hw_gate_gpu_faults COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_
 # The gate's "is the coder busy?" probe: `0` idle, `N` busy, `-1` cannot tell. The parser answered `0` on any
 # exception while `curl -s` exits 0 on a 404, so a wrong URL, a refused connection and an idle coder were one answer.
 add_test(NAME hw_gate_coder_idle COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_coder_idle_test.sh ${CMAKE_SOURCE_DIR})
+# engine#4452: the gate names a foreign device/coder user at step start (foreign_device_users in scripts/hw-gate.sh).
+# A new test file with no row is an arm nobody runs, which is what tests_referenced_check exists to catch; this is its
+# row, next to the coder-idle one it complements.
+add_test(NAME hw_gate_foreign_users COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_foreign_users_test.sh ${CMAKE_SOURCE_DIR})
 add_test(NAME hw_gate_foreign_hrx COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_foreign_hrx_test.sh ${CMAKE_SOURCE_DIR})
 # engine#4452: the thermal wait must be paid BEFORE the ticket, not out of the step's own budget (run 49161498015
 # logged 3018 s waiting and then killed `ops` at 3084 s with rc=124). Own row: a new test with no add_test is an arm

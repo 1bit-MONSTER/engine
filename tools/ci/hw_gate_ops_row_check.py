@@ -63,13 +63,14 @@ def diagnose() -> str:
     if not GATE.is_file():
         return f"{GATE} not found"
     text = GATE.read_text(encoding="utf-8")
-    if "ops_verdict() {" not in text:
-        return f"{GATE} has no ops_verdict function"
+    for name in ("ops_verdict", "ops_group_state"):
+        if f"{name}() {{" not in text:
+            return f"{GATE} has no {name} function"
     return ""
 
 
-def extract_function(text: str) -> str:
-    start = text.index("ops_verdict() {")
+def extract_function(text: str, name: str = "ops_verdict") -> str:
+    start = text.index(f"{name}() {{")
     end = text.index("\n}\n", start) + 3
     return text[start:end]
 
@@ -232,7 +233,26 @@ def main() -> int:
         else:
             print(f"  [PASS] {label} -> {state} ({detail[:90]})")
     print(f"hw_gate_ops_row: {len(table) - failures}/{len(table)} cases agree")
-    return 0 if failures == 0 else 1
+
+    # engine#4452 review, BACKLOG 168: the row's state across the step groups is the FIRST non-PASS group. The loop's
+    # old line (`[ "$g_st" = PASS ] || st=$g_st`) let a later SKIP overwrite an earlier FAIL, and SKIP sets infra=1 -
+    # so the gate reported "an input was absent, nothing was tested" for a group that had failed. Drive the shipped
+    # function over all nine pairs rather than re-stating the rule here.
+    comb = extract_function(text, "ops_group_state")
+    comb_bad = 0
+    for a in ("PASS", "FAIL", "SKIP"):
+        for b in ("PASS", "FAIL", "SKIP"):
+            want = a if a != "PASS" else b
+            got = subprocess.run(
+                ["bash", "-c", f'{comb}\nprintf "%s" "$(ops_group_state "{a}" "{b}")"'],
+                capture_output=True, text=True, timeout=30,
+            ).stdout
+            if got != want:
+                comb_bad += 1
+                print(f"  [FAIL] ops_group_state {a} then {b} -> {got!r}, want {want!r}")
+    print(f"hw_gate_ops_row: {9 - comb_bad}/9 group-state pairs agree"
+          + ("" if comb_bad else " (FAIL then SKIP -> FAIL)"))
+    return 0 if failures == 0 and comb_bad == 0 else 1
 
 
 if __name__ == "__main__":

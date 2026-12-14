@@ -1143,6 +1143,17 @@ ops_verdict() {
   fi
 }
 
+# The ops row's state across the step groups (engine#4452 review, BACKLOG 168): the FIRST non-PASS group decides, so a
+# later SKIP cannot overwrite an earlier FAIL. The other way round - `[ "$g_st" = PASS ] || st=$g_st` - let group 1
+# failing and group 2 skipping (zero cases ran, ops_infra=1) report SKIP, and the gate's exit path turns SKIP into
+# `exit 2` plus "an input was absent, nothing was tested" instead of the group that actually failed.
+ops_group_state() {   # <state so far> <this group's state> -> the combined state
+  case "$1" in
+    PASS) printf '%s' "$2" ;;
+    *)    printf '%s' "$1" ;;
+  esac
+}
+
 # ---- ops -----------------------------------------------------------------------------------
 # engine#4452: the suites run as SEPARATE steps, one ticket each. A single `test-backend-ops -o "$OPS"` measured
 # ~2254 s on a quiet box and was killed at 2648 s under contention, because a step runs under `timeout` for the time
@@ -1186,7 +1197,7 @@ if has ops; then
         g_st=PASS g_detail="${ops_passed}; the known intermittent case (engine#370) failed once and passed 3/3 alone"
       fi
     fi
-    [ "$g_st" = PASS ] || st=$g_st
+    st=$(ops_group_state "$st" "$g_st")
     detail="${detail:+$detail; }$grp: $g_detail"
   done
   result ops $st $(( $(date +%s) - t0 )) "$detail"

@@ -1124,6 +1124,9 @@ if(Python3_Interpreter_FOUND)
                  ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py/gguf/tensor_mapping.py)
 endif()
 add_python_test(census_counters_self ${CMAKE_SOURCE_DIR}/tools/ci/census_counters_check.py --self-test)
+# a doc that cites `third_party/<x>/<file>:<line>` must be right at the pin in this tree; three PRs each
+# corrected one such sentence because nothing checked it.
+add_python_test(doc_pin_citation_self ${CMAKE_SOURCE_DIR}/tools/ci/doc_pin_citation_check.py --self-test)
 # BACKLOG 12-13: --report is print-only, so the file a gate checks is the file the reader looked at.
 add_python_test(census_report_self ${CMAKE_SOURCE_DIR}/tools/census.py --self-test)
 # A config pin is not a gitlink, so the submodule walk cannot see it and a stale branch can revert one invisibly

@@ -282,13 +282,18 @@ hold_release() {
     HELD_PID="" HELD_T0=0
     rm -rf "$HELD_DIR"; HELD_DIR=""
 }
+# engine#4452: the gate's ticket now covers BOTH devices (`box-hold both`). On this box the thing that slowed attempt 5
+# 13x was host CPU shared with another process; a lane that serves a model on the CPU (the coder) or drives the NPU
+# shares those host threads too, so a gpu-only ticket did not exclude it. HW_GATE_BOX_HOLD_DEV keeps the old behaviour
+# available for a box that wants the gate to run beside NPU work.
+BOX_HOLD_DEV=${HW_GATE_BOX_HOLD_DEV:-both}
 hold_acquire() {   # -> 0 held, 4 the lock never came round (box-hold's code), other: box-hold could not run
     local rc
     HELD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/hw-gate-hold.XXXXXX") || return 3
     : > "$HELD_DIR/keep"
     BOX_HOLD_WAIT=$BOX_HOLD_WAIT_S BOX_HOLD_WHO="hw-gate${GITHUB_RUN_ID:+ run $GITHUB_RUN_ID} pid $$" \
         BOX_HOLD_PRIORITY=${HW_GATE_BOX_HOLD_PRIORITY:-${GITHUB_RUN_ID:+ci}} \
-        "$BOX_HOLD" gpu timeout -k 5 "$HOLD_S" sh -c 'exec 8>&- 9>&-; : > "$1/granted"
+        "$BOX_HOLD" "$BOX_HOLD_DEV" timeout -k 5 "$HOLD_S" sh -c 'exec 8>&- 9>&-; : > "$1/granted"
             while [ -e "$1/keep" ] && kill -0 "$2" 2> /dev/null; do sleep 1; done' box-hold-holder "$HELD_DIR" "$$" &
     HELD_PID=$!
     while [ ! -e "$HELD_DIR/granted" ]; do
@@ -824,7 +829,48 @@ release_token() {
   fi
   TOKEN_HELD=""
 }
-trap 'release_token; hold_release' EXIT
+# engine#4452: a process this gate started must not outlive the run. A step whose reap missed something (a serve in D
+# state, a cancelled job) left a 1bit/llama-server behind that the next box-hold "ended: N leftover" had to kill; this
+# reaps the gate's own descendants on the way out and says which ones they were.
+own_descendants() {   # <pid> -> every descendant, one per line; one awk over /proc, so no subshell of its own is listed
+    # `cat` feeds awk, NOT `/proc/<pid>/stat` on awk's command line: a process that exits between the glob and awk's
+    # open makes awk FATAL on the missing path and END never runs, so the walk returned nothing and reap_leftovers
+    # killed nothing (measured by st-review on #4487: 10 of 10 runs under child churn, got 0 pids; the same fix
+    # `cpu_snapshot` got in #4484). cat skips a vanished file, so the pid has to come from the line.
+    local self=${BASHPID:-0}   # this shell (the $( ) in reap_leftovers), not the awk of the pipeline below
+    cat /proc/[0-9]*/stat 2>/dev/null | awk -v root="$1" -v self="$self" '
+        {
+            pid = $0; sub(/ .*/, "", pid)
+            line = $0; sub(/^.*\) /, "", line); n = split(line, f, " ")   # drop "pid (comm) ", then state is field 1
+            kids[f[2]] = kids[f[2]] " " pid                                 # ppid is field 2 after the strip
+        }
+        END {
+            q[1] = root; nq = 1
+            for (i = 1; i <= nq; i++) {
+                m = split(kids[q[i]], c, " ")
+                for (j = 1; j <= m; j++) if (c[j] != "" && c[j] != self) { print c[j]; q[++nq] = c[j] }
+            }
+        }'
+}
+reap_leftovers() {
+    local pids left i
+    pids=$(own_descendants $$)
+    [ -n "${pids// /}" ] || return 0
+    echo "hw-gate: reaping leftover processes: $(for p in $pids; do printf '%s %s; ' "$p" "$(cat "/proc/$p/comm" 2>/dev/null)"; done)" >&2
+    kill -TERM $pids 2>/dev/null
+    for i in 1 2 3 4 5; do
+        sleep 0.2
+        left=$(own_descendants $$)
+        [ -z "${left// /}" ] && break
+    done
+    [ -n "${left// /}" ] && kill -KILL $left 2>/dev/null
+    wait $pids 2>/dev/null      # reap the zombies so the process table has nothing left to list
+    return 0
+}
+# release the ticket BEFORE reaping: the gate's own box-hold holder is a direct child (`$!` of hold_acquire,
+# HELD_PID), so reaping first killed the live holder every run and printed it as a leftover (st-review on
+# #4487: hold_acquire rc=0 HELD_PID=2806423, then "reaping leftover processes: 2806423 timeout; ...").
+trap 'hold_release; release_token; reap_leftovers' EXIT
 trap 'exit 143' TERM INT HUP   # so a killed run (timeout, CI cancel) still releases it
 
 # run "$@" on the GPU: hold the GPU token, wait for coder-llm, run it under mem-guard + thermal-run

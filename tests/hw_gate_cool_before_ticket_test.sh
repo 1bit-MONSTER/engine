@@ -44,7 +44,7 @@ eval "$cool_fn"
 ( sleep 2; printf '0\n' > "$tmp/tctl" ) &        # the box cools after 2 s
 
 tb=$(date +%s)
-if [ "${HW_GATE_COOLED:-0}" != 1 ]; then cool; export HW_GATE_COOLED=1; fi
+if [ "${HW_GATE_COOLED:-0}" != 1 ]; then cool; fi   # as gpu() now does: a wait per call, no export
 box_hold
 te=$(date +%s)
 chk 0 "$saw" "the ticket is taken only after Tctl has fallen (cool before the ticket)"
@@ -52,14 +52,24 @@ chk 1 "$([ $((te - tb)) -ge 1 ] && echo 1 || echo 0)" "and it did wait for it (>
 
 # and the child does NOT wait again: HW_GATE_COOLED=1 makes cool() a no-op even with a hot box
 printf '9000\n' > "$tmp/tctl"
-tb=$(date +%s); cool; te=$(date +%s)
+tb=$(date +%s); HW_GATE_COOLED=1 cool; te=$(date +%s)
 chk 1 "$([ $((te - tb)) -le 1 ] && echo 1 || echo 0)" "the --cool child does not wait a second time (HW_GATE_COOLED=1)"
 
 # the order is in the shipped text as well: cool() is called before hold_for inside gpu()
-cool_line=$(grep -n 'cool; export HW_GATE_COOLED=1' "$gate" | head -1 | cut -d: -f1)
+cool_line=$(grep -n 'if \[ "${HW_GATE_COOLED:-0}" != 1 \]; then cool; fi' "$gate" | head -1 | cut -d: -f1)
 hold_line=$(grep -n 'hold_for "${HW_GATE_STEP_EST_S:-600}"' "$gate" | head -1 | cut -d: -f1)
 chk 1 "$([ -n "$cool_line" ] && [ -n "$hold_line" ] && [ "$cool_line" -lt "$hold_line" ] && echo 1 || echo 0)" \
     "cool() is called before hold_for() in the shipped script ($cool_line < $hold_line)"
+
+# and the flag is a COMMAND PREFIX for the child only: an export made steps 2..n skip the wait (review on #4478)
+chk 0 "$(grep -c 'export HW_GATE_COOLED' "$gate")" "HW_GATE_COOLED is never exported into the gate's own shell"
+chk 1 "$(grep -c 'HW_GATE_COOLED=1 "${ticket\[@\]}" "$0" --cool' "$gate")" \
+    "the child gets HW_GATE_COOLED=1 as a prefix on its own command line"
+
+# a command prefix does not leak: after the child ran with HW_GATE_COOLED=1, the parent still has it unset, so the
+# NEXT gpu() call waits again (three-call measurement in the #4478 review: steps 2 and 3 at 90 C, 0 s)
+HW_GATE_COOLED=1 true
+chk "" "${HW_GATE_COOLED:-}" "a command prefix leaves the parent unset, so the next gpu() waits again"
 
 if [ "$fails" != 0 ]; then echo "hw_gate_cool_before_ticket: $fails failure(s)"; exit 1; fi
 echo "hw_gate_cool_before_ticket: ok"

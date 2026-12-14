@@ -779,8 +779,10 @@ gpu() {
   while :; do
     local ticket=() budget s0   # on the appliance the steps share one held box-hold ticket (see hold_for)
     # the thermal wait happens HERE, before the ticket is held: inside the ticket it is paid out of the step's own
-    # time (engine#4452). The child (--cool) sees HW_GATE_COOLED=1 and does not wait again.
-    if [ "${HW_GATE_COOLED:-0}" != 1 ]; then cool; export HW_GATE_COOLED=1; fi
+    # time (engine#4452). It is paid on EVERY call, not once per run: an exported flag made steps 2..n start at 90 C
+    # with no wait anywhere (review on #4478, measured by cl-review: three gpu() calls, steps 2 and 3 at 90 C 0 s).
+    # Only the child below is told the wait is done -- a command prefix, not an export.
+    if [ "${HW_GATE_COOLED:-0}" != 1 ]; then cool; fi
     if [ -n "$BOX_HOLD" ]; then
       hold_for "${HW_GATE_STEP_EST_S:-600}"; rc=$?; budget=$HOLD_BUDGET
       if [ $rc = 4 ]; then
@@ -791,7 +793,8 @@ gpu() {
       ticket=("$GPU_STEP_REAP" "$budget")
     fi
     s0=$(date +%s)
-    "${ticket[@]}" "$0" --cool --mem "${GPU_MODEL:--}" "$ROOT/scripts/mem-guard.sh" --term "$MEM_FLOOR" "$THERMAL" "$@"
+    # HW_GATE_COOLED=1 for THIS child only (the wait is done); the parent keeps no flag, so its next gpu() waits again
+    HW_GATE_COOLED=1 "${ticket[@]}" "$0" --cool --mem "${GPU_MODEL:--}" "$ROOT/scripts/mem-guard.sh" --term "$MEM_FLOOR" "$THERMAL" "$@"
     rc=$?
     [ $(( $(date +%s) - s0 )) -gt "$HELD_MAX_STEP" ] && HELD_MAX_STEP=$(( $(date +%s) - s0 ))
     # 76: the memory pre-check said no, and the step holds nothing. The gate still holds the GPU token, though,

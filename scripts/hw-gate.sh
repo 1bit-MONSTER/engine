@@ -617,7 +617,9 @@ foreign_hrx0() {   # "<pid>\t<cmdline>" for processes on HRX0 that this run did 
     [ "$pid" = "$$" ] && continue
     [ -r "$d/cmdline" ] || continue          # a /proc entry can vanish (or be unreadable for another account) mid-scan
     args=()
-    mapfile -d '' -t args < "$d/cmdline" 2> /dev/null || continue
+    # stderr first: redirections apply left to right, so a failure on `<` (the pid exited since the read test)
+    # would be reported to the stderr in place *before* `2> /dev/null` is installed. The order is the fix.
+    mapfile -d '' -t args 2> /dev/null < "$d/cmdline" || continue
     case " ${args[*]} " in
       *" --device HRX0 "* | *" --device=HRX0 "*) printf '%s\t%s\n' "$pid" "$(printf '%.140s' "${args[*]}")" ;;
     esac

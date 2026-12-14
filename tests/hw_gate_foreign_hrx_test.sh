@@ -94,5 +94,14 @@ HW_GATE_FOREIGN_HRX=wait HW_GATE_FOREIGN_HRX_WAIT=0 foreign_hrx0_preflight
 chk 0 "$?" "wait with a zero budget still proceeds"
 chk 1 "$(printf '%s' "$notes" | tr '|' '\n' | grep -c '404')" "and still names the holder"
 
+# The scan's redirect must be stderr-first: the pid can exit between the read test and the open, and a `<` failure
+# reports to the stderr that is installed at that moment (engine#4467). Asserting the extracted line catches a reorder,
+# which is the whole fix - a fake tree cannot stage the race itself.
+case "$(printf '%s\n' "$scan_fn" | grep -F 'mapfile' )" in
+    *'2> /dev/null < "$d/cmdline"'*) chk 1 1 "the scan's redirect is stderr-first, so a vanished entry cannot print" ;;
+    *) chk 1 0 "the scan's redirect is stderr-first, so a vanished entry cannot print" ;;
+esac
+chk "" "$( { mapfile -t _a 2> /dev/null < /nonexistent; } 2>&1 )" "and stderr-first is what silences a failed redirect"
+
 if [ "$fails" -ne 0 ]; then echo "hw_gate_foreign_hrx: FAIL ($fails)"; exit 1; fi
 echo "hw_gate_foreign_hrx: PASS"

@@ -385,6 +385,29 @@ def our_run(repo: str) -> dict | None:
     """The recorded run for this repo, matched on the bare name or the full `org/name`."""
     runs = quality_runs()
     return runs.get(repo.split("/")[-1]) or runs.get(repo)
+
+
+REPO_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
+
+
+def run_resolves(run: dict | None) -> bool:
+    """Does the run's `run` point at something a reader can actually open (engine#3723 review)?
+
+    The registry's own `_doc` defines `run` as "a log a reader can open", and until #4473's review nothing
+    checked it: five rows pointed at `registry/quality-runs/<repo>/quant-Q8_0.log` while the branch carried
+    only `run.md`, so the pointer 404'd and the gate still read the row as evidence. A `.gitignore`d `*.log`
+    is the everyday way this happens -- `git add` skips it silently, the JSON stays, the evidence does not.
+    A repo-relative path must exist in the tree; an http(s) URL is taken at its word, because the reader can
+    open that too and this tool does not fetch.
+    """
+    if not run:
+        return False
+    where = str(run.get("run") or "").strip()
+    if not where:
+        return False
+    if re.match(r"^[a-z][a-z0-9+.-]*://", where, re.I):
+        return True
+    return os.path.exists(os.path.join(REPO_ROOT, where))
 # `93.627 ± 0.382 %` is a mean and its uncertainty: the MEAN is the number followed by `±`, so a cell is read
 # left to right for the first number followed by `±` or `%` -- reading `0.382 %` instead cost a 93.6 % card a
 # 0.4 % verdict (measured 2026-12-11).
@@ -1164,12 +1187,16 @@ def check(hf, repo, org, card_dir=None):
                 return ("the card's same-top-1 %.2f %% is informational: no run of ours records one"
                         % card_top1)
             return "no run of ours records a same-top-1 at or above the %.0f %% bar" % TOPP1_BAR
+        if not run_resolves(run):
+            return ("our run %s does not resolve to a file a reader can open: an unopenable pointer is "
+                    "no evidence" % run.get("run"))
         return ("our run %s measured same-top-1 %.2f %%, under the %.0f %% bar"
                 % (run.get("run"), float(run["top1"]), TOPP1_BAR))
 
     def behaviour_evidence():
         """Tier 2 provenance: a run of our own at or above the bar witnesses the bytes. A card's number does not."""
-        return run is not None and float(run.get("top1", -1)) >= TOPP1_BAR
+        return (run is not None and run_resolves(run)
+                and float(run.get("top1", -1)) >= TOPP1_BAR)
     box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "recipe": recipe, "source_sha256": source_sha,
                               "card_top1": card_top1, "our_run": run.get("run") if run else None}
     mirror = r.get("mirror") or {}
@@ -1695,12 +1722,15 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                                                ["README.md", "LICENSE", "M-Q4_K_M.gguf"], readme=nosrc + tier % "97.99 %")
     # Behaviour evidence is OUR run, not the card's number (owner ruling 2026-12-11 22:00 AST): a typed 97.99 %
     # stands for nothing until we have measured it, so the fixture records runs for two repos and none for the others.
-    set_quality_runs({"TOP1HIGH": {"top1": 97.99, "run": "runs/2026-12-12-top1high.log", "at": "2026-12-12"},
-                      "TOP1LOW": {"top1": 90.50, "run": "runs/2026-12-12-top1low.log", "at": "2026-12-12"}})
+    # `run` must name a file a reader can open (#4473 review): the fixtures point at a file this tree really
+    # carries, because before that check these two named `runs/...log` paths that existed nowhere and the arms
+    # still passed -- the same hole the PR's own rows fell through when `.gitignore` swallowed the logs.
+    set_quality_runs({"TOP1HIGH": {"top1": 97.99, "run": "registry/quality-runs.json", "at": "2026-12-12"},
+                      "TOP1LOW": {"top1": 90.50, "run": "registry/quality-runs.json", "at": "2026-12-12"}})
     hi = check(hf, "1bit-MONSTER/TOP1HIGH", "1bit-MONSTER")["boxes"]["gguf"]
     ok(hi["verdict"] == "pass" and hi.get("behaviour_evidence") is True,
        "a recipe with no source sha256 passes on OUR logged same-top-1 at the bar: %s" % hi)
-    ok("our run runs/2026-12-12-top1high.log" in hi["why"] and "97.99" in hi["why"],
+    ok("our run registry/quality-runs.json" in hi["why"] and "97.99" in hi["why"],
        "...and the pass names the run and the number it measured: %s" % hi["why"])
     lo = check(hf, "1bit-MONSTER/TOP1LOW", "1bit-MONSTER")["boxes"]["gguf"]
     ok(lo["verdict"] == "fail", "...a run under the bar does not: %s" % lo)
@@ -1725,6 +1755,24 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(nrt["verdict"] == "fail", "tier 2 does not witness bytes with no recipe and only a typed number: %s" % nrt)
     ok("no recorded recipe" in nrt["why"] and "informational" in nrt["why"],
        "...and the fail names both what is missing and that the card's number is informational: %s" % nrt["why"])
+    # a pointer that does not resolve is no evidence, however good the number (#4473 review: five rows in
+    # `registry/quality-runs.json` named `quant-Q8_0.log` files that `.gitignore` had kept out of the commit)
+    set_quality_runs({"TOP1GHOST": {"top1": 99.50, "run": "registry/quality-runs/NOT-IN-THIS-TREE.md",
+                                    "at": "2026-12-12"},
+                      "TOP1URL": {"top1": 97.00, "run": "https://example.invalid/run.log", "at": "2026-12-12"}})
+    base["1bit-MONSTER/TOP1GHOST"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                           ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                           readme="# M\nA model, no recipe.\n" + tier % "99.50 %")
+    ghost = check(hf, "1bit-MONSTER/TOP1GHOST", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(ghost["verdict"] == "fail", "a 99.50 %% row whose run file does not exist is not evidence: %s" % ghost)
+    ok("does not resolve" in ghost["why"] and "NOT-IN-THIS-TREE.md" in ghost["why"],
+       "...and the fail names the pointer that 404s: %s" % ghost["why"])
+    base["1bit-MONSTER/TOP1URL"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                         ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                         readme="# M\nA model, no recipe.\n" + tier % "97.00 %")
+    url = check(hf, "1bit-MONSTER/TOP1URL", "1bit-MONSTER")["boxes"]["gguf"]
+    ok(url["verdict"] == "pass",
+       "an http(s) run is taken at its word -- this tool does not fetch, and a reader can open it: %s" % url)
     set_quality_runs(None)
 
     # -- the `no-loom-yet` hatch: documented since the gate landed, implemented 2026-12-01 (engine#3724) --------

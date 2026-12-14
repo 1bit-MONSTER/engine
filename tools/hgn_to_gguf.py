@@ -2748,13 +2748,18 @@ def self_test():
         assert b"hgn.container.meta_sha256" in head and digest in head, "the head must carry the digest"
 
     def geometry_reproduces_every_dtype():
-        """The sizes the real container declares, one payload per code, all eight through `payload_bytes`."""
+        """The sizes the real container declares, one payload per code, every code in LAYOUTS through `payload_bytes`."""
         want = [(0, (8, 4), 64), (2, (2,), 4), (4, (2,), 16), (5, (1, 2560), 64 + 1440),
-                (7, (64, 64), 4352), (16, (8, 64), 256), (23, (128,), 66), (24, (10240, 320), 10240 * 272)]
+                (7, (64, 64), 4352), (10, (16,), 16 + 4), (16, (8, 64), 256), (23, (128,), 66),
+                (24, (10240, 320), 10240 * 272)]
         # dtype 16 is an ht tensor, so its rotation planes belong in the container: without them `audit` now answers 3,
         # which is the behaviour the review asked for and would make this geometry arm fail for the wrong reason.
         path = synth([(f"t{c}.weight", c, dims, nbytes, 0) for c, dims, nbytes in want] +
                      [("t16.suh", 2, (64,), 128, 0), ("t16.svh", 2, (8,), 16, 0)])
+        # "every" is measured, not written down: a code LAYOUTS learns and this list does not is a failure here, which
+        # is how fp8g (10) went unexercised while the docstring said "all eight" (BACKLOG, hermes-review 12-13 22:0xZ)
+        assert sorted(c for c, _, _ in want) == sorted(LAYOUTS), \
+            f"the arm covers {sorted(c for c, _, _ in want)}, LAYOUTS has {sorted(LAYOUTS)}"
         for code, dims, nbytes in want:
             assert payload_bytes(code, list(dims)) == nbytes, (code, dims, nbytes)
         assert audit(path) == 0, "the geometry must reproduce every payload it is given"

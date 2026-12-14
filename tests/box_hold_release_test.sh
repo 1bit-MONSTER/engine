@@ -97,7 +97,9 @@ S() { BOX_HOLD_WHO="$1" sh "$BH" "$2" sh -c "$(job "$3" "$4")" 2>> "$T/err"; }
 # when RN arrived 0.35 s later, and a release ticket rightly goes before a waiting lane ticket: main's CI at 351d4f10
 # recorded "RN N1 N2" (a test timing assumption, not a box-hold fault).
 hjob() { printf 'echo %s >> %q/order; i=0; while [ ! -e %q ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done\n' "$1" "$T" "$2"; }
-until_true() { _i=0; while ! eval "$1" && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i + 1)); done; }   # at most 10 s
+# until_true reports whether the predicate arrived, not just that the loop stopped: leaving the `while` with
+# status 1 on timeout is what makes the `|| bad "(poll timed out)"` guards below actually fire.
+until_true() { _i=0; while ! eval "$1" && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i + 1)); done; eval "$1"; }   # at most 10 s
 queued() { grep -l "^$1" "$T"/locks/queue/* > /dev/null 2>&1; }
 rm -f "$T/relN1"
 S cl-g gpu G1 1.5 & sleep 0.2
@@ -171,6 +173,17 @@ case "$(order)" in
        kill $(jobs -p) 2> /dev/null ;;
 esac
 wait
+
+# until_true's contract, so the guards above cannot rot back into dead code: it must fail when the predicate never
+# arrives and succeed when it does. The timeout arm costs its full 10 s bound by construction; it is the only one.
+t0=$(date +%s)
+until_true 'false' && bad "until_true returned success when the predicate never arrived" \
+    || ok "until_true fails when the predicate never arrives"
+took=$(( $(date +%s) - t0 ))
+[ "$took" -ge 9 ] && [ "$took" -lt 25 ] && ok "and gives up at its bound instead of hanging" \
+    || bad "until_true gave up after ${took}s (expected about 10 s)"
+until_true 'true' && ok "and returns 0 when the predicate does arrive" \
+    || bad "until_true failed on a predicate that is already true"
 
 [ "$fail" = 0 ] && echo "box_hold_release: PASS" || echo "box_hold_release: FAIL"
 exit "$fail"

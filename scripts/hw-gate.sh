@@ -791,16 +791,19 @@ cpu_hogs() {   # <t0 snapshot> <t1 snapshot> <interval s> <min pcpu> -> "pid pcp
     ' "$t0" "$t1" | sort -rn | head -5 | awk '{ printf "%s %s %s\n", $2, $1, $3 }'
 }
 
-cpu_snapshot() {   # <file> -- "<pid> <utime+stime ticks> <comm>" for every /proc entry, one awk, no fork per process
-    awk '{
+cpu_snapshot() {   # <file> -- "<pid> <utime+stime ticks> <comm>" for every /proc entry, one cat + one awk
+    # `cat` feeds awk, not `/proc/<pid>/stat` on awk's command line: a process that exits between the glob and awk's
+    # open makes awk FATAL on the missing path, so the snapshot ended at that pid -- and since the glob is in pid
+    # order that silently dropped the NEWEST processes (measured in CI and locally: 288 of 714 lines, the pid under
+    # test gone; engine#4484 red). cat skips a vanished file and carries on; the pid and comm are read from the line.
+    cat /proc/[0-9]*/stat 2>/dev/null | awk '{
         line = $0
-        comm = line; sub(/^[^()]*\(/, "", comm); sub(/\).*/, "", comm)   # comm can hold spaces and parens
-        sub(/^[^)]*\) /, "", line)                                          # drop "pid (comm) ", then state is field 1
+        pid = line; sub(/ .*/, "", pid)
+        comm = line; sub(/^[0-9]+ \(/, "", comm); sub(/\).*/, "", comm)
+        sub(/^.*\) /, "", line)                       # drop "pid (comm) ", then state is field 1
         n = split(line, f, " ")
-        split(FILENAME, p, "/")
-        print p[3], f[12] + f[13], comm
-    }' /proc/[0-9]*/stat 2>/dev/null > "$1"     # no `|| : >` here: a racing exit makes awk non-zero and truncating
-                                                   # the file turned one dead /proc entry into "no snapshot at all"
+        if (pid ~ /^[0-9]+$/) print pid, f[12] + f[13], comm
+    }' > "$1"
 }
 
 cpu_before_step() {   # the line gpu() prints before a step: sample for HW_GATE_HOG_SAMPLE_S (default 1 s), then filter

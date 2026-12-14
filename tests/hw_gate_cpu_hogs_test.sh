@@ -52,6 +52,19 @@ chk 1 "$([ -s "$d/real" ] && [ "$(awk '$1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/' "$d
 sleep 30 & sp=$!                       # a pid that cannot exit under the snapshot (our own shell's pid raced once)
 cpu_snapshot "$d/real2"
 chk 1 "$(awk -v me="$sp" '{ if ($1 == me) found = 1 } END { print (found ? 1 : 0) }' "$d/real2")" "and it includes a known live pid ($sp)"
+
+# a process exiting between the glob and awk's open used to make awk FATAL on the missing path: the snapshot stopped
+# at that pid, and in pid order that dropped the NEWEST processes (CI: 288 of 714 lines, the pid above gone). Churn
+# short-lived children while snapshotting and the live pid must still be there every time.
+( i=0; while [ "$i" -lt 200 ]; do i=$((i + 1)); /bin/true; done ) &
+churn=$!
+miss=0
+for i in 1 2 3 4 5 6 7 8; do
+    cpu_snapshot "$d/churn"
+    grep -q "^$sp " "$d/churn" || miss=$((miss + 1))
+done
+wait "$churn" 2>/dev/null
+chk 0 "$miss" "a pid that exits mid-scan does not truncate the snapshot (8 snapshots under churn, live pid $sp kept)"
 kill "$sp" 2>/dev/null
 
 # the wiring: gpu() samples before the step, the sample is over /proc (not ps), and the line labels the unit

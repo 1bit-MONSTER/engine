@@ -15,5 +15,10 @@
     "top1": 95.784,
     "run": "registry/quality-runs/ZAYA1-base-GGUF/quant-Q8_0.log",
     "at": "2026-12-14"
+  },
+  "ZAYA1-reasoning-base-GGUF": {
+    "top1": 95.637,
+    "run": "registry/quality-runs/ZAYA1-reasoning-base-GGUF/quant-Q8_0.log",
+    "at": "2026-12-14"
   }
 }

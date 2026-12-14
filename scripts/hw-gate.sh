@@ -438,6 +438,11 @@ cool() {
 # its conv (Qwen3.5/3.8, #315), GET_ROWS (the IQ quant ports), ROPE and the norms of the fused
 # qwen.attention path (#318, #319).
 OPS=${HW_GATE_OPS:-MUL_MAT,MUL_MAT_ID,FLASH_ATTN_EXT,GATED_DELTA_NET,SSM_CONV,GET_ROWS,ROPE,RMS_NORM,SOFT_MAX}
+# The same ops as STEPS: `;` separates the groups, one `test-backend-ops` invocation (and one box-hold
+# ticket) each. The first group is the matmul and flash-attention suites, which are where the time goes.
+# `HW_GATE_OPS` still names the whole set for a caller that wants one run; `HW_GATE_OPS_GROUPS` overrides
+# this split (a single group reproduces the old behaviour).
+OPS_GROUPS=${HW_GATE_OPS_GROUPS:-MUL_MAT,MUL_MAT_ID,FLASH_ATTN_EXT;GATED_DELTA_NET,SSM_CONV,GET_ROWS,ROPE,RMS_NORM,SOFT_MAX}
 # Ops that legitimately run no case on HRX0 today, one "<OP> on <backend>" per line (fork #587, engine#4053).
 # test-backend-ops used to count "a requested op ran no case" as a pass; with fork #587 it reports the op and exits 1,
 # so the row has to decide. These are the fusion-claimed ops: fused-context-claim.h needs v produced by a fused op
@@ -1139,40 +1144,51 @@ ops_verdict() {
 }
 
 # ---- ops -----------------------------------------------------------------------------------
-# One test-backend-ops run for all the ops: one step instead of one per op (on a shared box
-# every acquisition can wait minutes), with -j workers for the CPU reference.
+# engine#4452: the suites run as SEPARATE steps, one ticket each. A single `test-backend-ops -o "$OPS"` measured
+# ~2254 s on a quiet box and was killed at 2648 s under contention, because a step runs under `timeout` for the time
+# left on its 45-minute box-hold ticket (box-hold's CI cap, and a single ticket cannot be lengthened). The groups are
+# independent suites, so splitting them costs one extra acquisition and makes the phase's worst case the largest
+# group instead of the sum. `-j` workers are still for the CPU reference; each group is one step with its own log.
 if has ops; then
-  t0=$(date +%s); log=$OUT/ops.log
-  gpu "$BIN/test-backend-ops" test -b HRX0 -o "$OPS" -j "$JOBS" > "$log" 2>&1
-  rc=$?
-  sed -i 's/\x1b\[[0-9;]*m//g' "$log"   # test-backend-ops colours OK / FAIL
-  fails=$(grep -E '^ +[A-Z_]+\(.*FAIL' "$log" | sed -E 's/^ +//; s/\): .*/)/' | sort -u)
-  passed=$(grep -oE '[0-9]+/[0-9]+ tests passed' "$log" | tail -n 1)
-  # fork #587: an op the caller asked for that ran no case on the backend is now reported (and exits 1) instead of
-  # being counted in "backends passed". Parse the report here - it is the only place that distinguishes this from a
-  # clean run, and the entries are what decide PASS/FAIL below.
-  skipped=$(grep -E '^ +[A-Za-z0-9_]+ on [^:]+: ' "$log" | sed -E 's/^ +//; s/: .*$//' | sort -u)
-  ops_verdict "$log" "$rc"
-  st=$ops_st detail=$ops_detail
-  [ "$ops_infra" = 1 ] && infra=1
-  if [ -n "$ops_retry" ]; then
-    # KNOWN-ISSUES.md engine#370: re-run only the intermittent case(s), three times
-    note "ops: only the known-intermittent case failed; running it alone three times"
-    ok=1
-    while read -r c; do
-      [ -n "$c" ] || continue
-      for _ in 1 2 3; do
-        op=${c%%(*}; params=${c#*(}; params=${params%)}
-        re=$(python3 -c 'import re,sys; print("^" + re.escape(sys.argv[1]) + "$")' "$params")
-        gpu "$BIN/test-backend-ops" test -b HRX0 -o "$op" -p "$re" > "$log.retry" 2>&1 || ok=0
-        sed -i 's/\x1b\[[0-9;]*m//g' "$log.retry"
-        grep -q "Backend HRX0: OK" "$log.retry" || ok=0
-      done
-    done <<< "$ops_retry"
-    if [ $ok = 1 ]; then
-      st=PASS detail="${ops_passed}; the known intermittent case (engine#370) failed once and passed 3/3 alone"
+  t0=$(date +%s); st=PASS detail="" ops_groups=0
+  # Group iteration is pure string surgery, NOT `while read` from a heredoc: a `gpu` step consumes stdin (box-hold and
+  # test-backend-ops both read it), which would eat the loop's own input and hang the phase (measured: the
+  # hw_gate_gpu_faults fixture timed out at 90 s with the heredoc form).
+  ops_rest=$OPS_GROUPS
+  while [ -n "$ops_rest" ]; do
+    grp=${ops_rest%%;*}
+    case "$ops_rest" in *";"*) ops_rest=${ops_rest#*;} ;; *) ops_rest="" ;; esac
+    [ -n "$grp" ] || continue
+    ops_groups=$((ops_groups + 1)); log=$OUT/ops-$ops_groups.log
+    gpu "$BIN/test-backend-ops" test -b HRX0 -o "$grp" -j "$JOBS" > "$log" 2>&1
+    rc=$?
+    sed -i 's/\x1b\[[0-9;]*m//g' "$log"   # test-backend-ops colours OK / FAIL
+    # fork #587: an op the caller asked for that ran no case on the backend is reported (and exits 1) instead of
+    # being counted in "backends passed"; ops_verdict parses exactly that report, so it is what decides PASS/FAIL.
+    ops_verdict "$log" "$rc"
+    g_st=$ops_st; g_detail=$ops_detail
+    [ "$ops_infra" = 1 ] && infra=1
+    if [ -n "$ops_retry" ]; then
+      # KNOWN-ISSUES.md engine#370: re-run only the intermittent case(s), three times
+      note "ops: only the known-intermittent case failed in this group; running it alone three times"
+      ok=1
+      while read -r c; do
+        [ -n "$c" ] || continue
+        for _ in 1 2 3; do
+          op=${c%%(*}; params=${c#*(}; params=${params%)}
+          re=$(python3 -c 'import re,sys; print("^" + re.escape(sys.argv[1]) + "$")' "$params")
+          gpu "$BIN/test-backend-ops" test -b HRX0 -o "$op" -p "$re" > "$log.retry" 2>&1 || ok=0
+          sed -i 's/\x1b\[[0-9;]*m//g' "$log.retry"
+          grep -q "Backend HRX0: OK" "$log.retry" || ok=0
+        done
+      done <<< "$ops_retry"
+      if [ $ok = 1 ]; then
+        g_st=PASS g_detail="${ops_passed}; the known intermittent case (engine#370) failed once and passed 3/3 alone"
+      fi
     fi
-  fi
+    [ "$g_st" = PASS ] || st=$g_st
+    detail="${detail:+$detail; }$grp: $g_detail"
+  done
   result ops $st $(( $(date +%s) - t0 )) "$detail"
   # The q8_0 KV decode kernel (fa_decode_q8_d128) against its double-precision reference, with V f16
   # (-ctk q8_0 alone, v_f16 = 1) and V q8_0, on Qwen3-0.6B's heads (16 query, 8 KV) and a 4:1 GQA,

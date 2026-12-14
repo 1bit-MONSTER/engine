@@ -184,6 +184,20 @@ def main() -> int:
 
     text = GATE.read_text(encoding="utf-8")
     func = extract_function(text)
+    # engine#4452: the phase runs the suites as STEP groups (`;`-separated), so the split must name exactly the ops the
+    # row claims to cover -- a group that drops one would shrink the gate's coverage while this row stayed green.
+    def resolved(name: str) -> str:
+        # evaluate the shipped assignment the way the gate does (it has an env default), not by string surgery
+        got = subprocess.run(["bash", "-c", f'{extract_assignment(text, name)}\nprintf "%s" "${name}"'.replace("${name}", '"$' + name + '"')],
+                             capture_output=True, text=True, timeout=30)
+        return got.stdout.strip()
+
+    ops_set = {op for op in resolved("OPS").split(",") if op}
+    group_set = {op for g in resolved("OPS_GROUPS").split(";") for op in g.split(",") if op}
+    if group_set != ops_set:
+        print(f"cannot tell: OPS_GROUPS does not cover OPS exactly (missing {sorted(ops_set - group_set)}, "
+              f"extra {sorted(group_set - ops_set)})")
+        return 2
     prelude = "\n".join(
         [
             # the row's own globals, read from the gate so a default change here is a change the test follows

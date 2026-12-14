@@ -265,14 +265,17 @@ int main() {
             {
                 const fs::path w = dir / "written.gguf";
                 std::ofstream(w, std::ios::binary) << "abc";
+                const auto wid = loom::file_identity(w.string());
+                const fs::path wrec = cache / (std::to_string(wid->dev) + "-" + std::to_string(wid->ino));
+                // The inode of the file `other.gguf` renamed over `f` above is freed; the filesystem may hand
+                // it to `w`, and that inode's stale record is still on disk. That is not this arm's record.
+                fs::remove(wrec);
                 auto racing = [&](const std::string& p) {
                     std::string d = loom::sha256_of_file(p);
                     std::ofstream(p, std::ios::binary | std::ios::app) << "x";   // a writer appends mid-hash
                     return d;
                 };
                 c = loom::sha256_of_file_cached(w.string(), cache.string(), racing);
-                const auto wid = loom::file_identity(w.string());
-                const fs::path wrec = cache / (std::to_string(wid->dev) + "-" + std::to_string(wid->ino));
                 check("cache: a file changed during its hash is not cached", !c.cached && !c.note.empty() && !fs::exists(wrec));
             }
             c = loom::sha256_of_file_cached(f.string(), "", h);

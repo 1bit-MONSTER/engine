@@ -155,6 +155,16 @@ fatal_line_in_log() {   # <log>
 # prompt evaluations exist but disagree in token count. That is NOT "cannot judge" when this row asked for the pair
 # itself (engine#4185 review) -- it means a request did not land, was filtered, or the log is not the one this row
 # wrote, and the caller decides: FAIL for a pair it asked for, SKIP for a log it merely found.
+# engine#4452 (measured 12-14 17:2x): the first big prefill after a pin rebuild publishes the HRX kernel set, and
+# that publication lands inside the first request: the same 3291-token prompt took 120.8 s (27.25 tok/s) once and
+# 5.8 s (563.65 tok/s) warm, and a cold publication longer than a client's 600 s is the 27B row's rc=124. One warm
+# request with a long prefill, before kat's own 600 s requests, pays the publication here and says how long it took.
+# A note, never a FAIL: a warm cache answers it in ~7 s.
+warm_prompt() {   # <chars> -> a deterministic, JSON-safe prompt of at least that many characters
+    local want=${1:-13200} s="The quick brown fox jumps over the lazy dog. " out=""
+    while [ "${#out}" -lt "$want" ]; do out="$out$s"; done
+    printf '%s' "$out"
+}
 repeat_pair_in_log() {   # <log>
     [ -f "$1" ] || return 2
     awk -v max="${HW_GATE_DRIFT_MAX:-2}" '
@@ -553,6 +563,16 @@ if [ "$SERVE_STEP" = 1 ]; then
     done
     curl -sf "http://127.0.0.1:$PORT/health" > /dev/null 2>&1 || { echo "llama-server not ready after 600 s"; exit 3; }
     date +%s > "$out/t-$name-loaded"
+    # engine#4452: pay the kernel publication (warm_prompt above) OUTSIDE kat's 600 s request budget. A cold
+    # publication ran 2-4 minutes and timed out the first request; this request has the longer budget and its
+    # duration is recorded either way, so the log says "publication" instead of a row whose rc=124 explains nothing.
+    warm_t0=$(date +%s); warm_rc=0
+    curl -sf "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
+      -d "{\"messages\":[{\"role\":\"user\",\"content\":\"$(warm_prompt "${HW_GATE_WARM_CHARS:-13200}")\"}],\"max_tokens\":1,\"temperature\":0,\"cache_prompt\":false}" \
+      --max-time "${HW_GATE_WARM_TIMEOUT_S:-1500}" > /dev/null 2>&1 || warm_rc=$?
+    warm_s=$(( $(date +%s) - warm_t0 ))
+    printf '%s\n' "$warm_s" > "$out/warm-$name-s"
+    echo "hw-gate: kernel publication pre-warm for $name: ${warm_s}s, rc $warm_rc" >&2
     if [ "$dokat" = 1 ]; then
       if [ "$MODE" = record ]; then
         python3 "$ROOT/tools/kat.py" run --url "http://127.0.0.1:$PORT" --repeat "$repeat" \

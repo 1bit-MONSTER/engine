@@ -349,7 +349,7 @@ LAYOUTS = {
     24: (64, lambda n, k: n * _pad(k * 13 // 16, 16),
          "q6g64: per row K/2 low nibbles, K/4 high 2-bit crumbs, then K/64 (d, m) f16 pairs"),
     10: (1, lambda n, k: n * k + 4,
-         "fp8g: one E4M3 byte per element and a 4-byte trailer this tool does not interpret"),
+         "fp8g: one E4M3 byte per element, then a 4-byte f32 scale for the whole tensor (read by fp8_scale)"),
 }
 
 REFUSALS = {
@@ -549,7 +549,7 @@ FP8_SCALE = 1.9796e-4                        # fitted against the reference's st
 def fp8_scale(source, row, use_range=False):
     """The fp8g tensor's scale, from the 4 bytes that follow its values.
 
-    This is the answer to the question `_fp8g`'s docstring left open ("where the exact factor lives is still open"):
+    This is the answer to the question `_fp8g`'s docstring used to leave open ("where the exact factor lives is still open"):
     the trailer IS an f32 scale.  Measured on qwen4-35b-a3b's n-gram sibling: trailer bytes `00 00 a8 3b` =
     **0.005126953125**, and the measured value/byte ratio against the reference's own copy of the same tensor is
     **0.0051503** -- 0.45 %, i.e. the fit's own quantisation.  The old constant (1.9796e-4) was fitted on
@@ -569,9 +569,13 @@ def _fp8g(rows, k, payload, scale=None):
     """dtype 10: one E4M3 byte per element times one scale, which the payload does not repeat per block.
 
     E4M3 with bias 7, no infinities, and exp 15 with mantissa 7 as NaN is what the bytes decode to; the scale
-    is the one that puts the result on the scale of the reference's own copy of this tensor, and the 4 bytes
-    after the values are not an f32 (they read 1.17e-38), so where the exact factor lives is still open.  A
-    2.9 % residual against an 8-bit reference is the reference's quantisation as much as this read's."""
+    is the one that puts the result on the scale of the reference's own copy of this tensor, and it is the 4
+    bytes after the values: `fp8_scale` reads them (`00 00 a8 3b` = 0.005126953125 on qwen4-35b-a3b), and this
+    decoder uses the same bytes when they are plausible.  Where they are not -- a hand-built fixture -- this
+    falls back to `FP8_SCALE`, fitted on qwen38-flash-next-v2 and 26x too small for the qwen4-class tables, while
+    `fp8_scale` raises on the same input: the lenient and strict reads disagree by design, and a real container
+    should never reach the fallback.  A 2.9 % residual against an 8-bit reference is the reference's
+    quantisation as much as this read's."""
     np = _numpy()
     b = np.frombuffer(payload[:rows * k], np.uint8).astype(np.int32)
     exp, man = (b >> 3) & 0xF, (b & 7).astype(np.float64)

@@ -35,7 +35,7 @@ HRX runtime in [hrx.md](hrx.md).
 | 3 | **Vulkan** | `libggml-vulkan.so` as the same kind of module, nothing Vulkan linked into `1bit` | **explicit-only** (`ONEBIT_LLAMA_VULKAN_DL`, **OFF**) — `GET /v1/route` reports `vulkan: true, vulkan_earned: false` until an operator names it in `--route-order` |
 | 4 | **CPU** | the fork's CPU ggml, compiled into `1bit` and used in-process by `1bit llama-serve` (`ONEBIT_LLAMA_INPROC`, **ON**) | **ON**, and the always-present floor — with the DL build it picks from per-microarchitecture CPU modules at run time (`GGML_CPU_ALL_VARIANTS`) instead of `-march=native`. Since [#4392](https://github.com/1bit-MONSTER/engine/pull/4392) (merged 12-13) `1bit serve` handles a GGUF **in this process**: the route logs which path it took, and `--llama-child` restores the fork's `llama-server` child for one release |
 | 5 | **CUDA** | the fork's CUDA backend | **not in any shipped build**; a compile-only CI job proves the fork builds with it ([#4328](https://github.com/1bit-MONSTER/engine/pull/4328)). Roadmap P4 in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883) |
-| 6 | **Metal** | a macOS build of the same tree | **not built here** (Linux); roadmap P5 in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883) |
+| 6 | **Metal** | `libggml-metal.dylib` as the same kind of module, built by a macOS build of this tree (**not** a link into `1bit`) | **OFF** (`ONEBIT_LLAMA_METAL_DL`) and unranked: the option refuses at configure time on a host with no Metal rather than producing a binary without the module ([#4416](https://github.com/1bit-MONSTER/engine/pull/4416)), the route slot is in the order and names itself when skipped ([#4414](https://github.com/1bit-MONSTER/engine/pull/4414)), and the macOS compile row ([#4408](https://github.com/1bit-MONSTER/engine/pull/4408)) is **disabled until this repo can schedule a hosted macOS runner** — so no row here has ever run on Apple hardware |
 
 The three GPU routes carry one cost between them, and it is why routes 2 and 3 are not both on by default:
 `GGML_BACKEND_DL` makes `ggml-cpu` a module too, so the binary only works when the modules sit **beside** it,
@@ -104,7 +104,7 @@ otherwise. Vulkan is not behind on fidelity: scored teacher-forced it sits at th
 CPU-vs-CPU floor and ahead of HIP, and it stays explicit-only only because the rule cannot separate it from HIP
 yet — undecided, not refused. The free-running 82.81 % (73.26 %) that this row used to carry measured
 **compounding divergence** (one flipped token changes every token after it), not per-token fidelity, which is what
-KLD is for; the same instrument reported a floor of 85.6 % and moved a point when conditioned on confidence. CUDA and Metal are build-only or absent. A model that is not in
+KLD is for; the same instrument reported a floor of 85.6 % and moved a point when conditioned on confidence. CUDA and Metal have no measured row at all: CUDA is build-only, Metal is wired and unexecuted (see below). A model that is not in
 the Loom table gets the same binary and the same routes, minus Loom — it goes to the fork's `llama-server`
 route in-process ([#4392](https://github.com/1bit-MONSTER/engine/pull/4392), merged 12-13; `--llama-child` is the
 one-release fallback).
@@ -114,7 +114,11 @@ one-release fallback).
 - **The NPU lane.** It has its own runtime and its own packs ([npu.md](npu.md)); it is not a ggml backend
   module and not part of this route order.
 - **CUDA and Metal as working routes.** Neither is in a shipped build and neither appears in the tables above
-  until it has a measured row. They are on the roadmap in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883)
-  — CUDA as P4, Metal as P5 — and the work behind them is assigned, not open: a route that is "in play" is a
-  route with a lane measuring it, not one this page may quote a number for.
+  until it has a measured row, and for Metal that is now a statement about *execution* rather than about wiring:
+  the route slot, the `ONEBIT_LLAMA_METAL_DL` option and a compile-plus-linkage row are all merged, the last one
+  disabled because hosted macOS runners do not start for this repo. So Metal is **wired, documented, and refused**
+  without a Metal device — and nothing has ever built or loaded it, which is exactly why no number for it appears
+  anywhere on this page. Both halves stay on the roadmap in [#3883](https://github.com/1bit-MONSTER/engine/issues/3883)
+  (CUDA as P4, Metal as P5): a route that is "in play" is a route with a lane measuring it, not one this page may
+  quote a number for.
 - **Which Loom program a given model uses, and how it is gated.** [loom-route.md](loom-route.md) owns that.

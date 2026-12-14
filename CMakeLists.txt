@@ -1724,6 +1724,7 @@ add_test(NAME hw_gate_gpu_faults COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_
 # The gate's "is the coder busy?" probe: `0` idle, `N` busy, `-1` cannot tell. The parser answered `0` on any
 # exception while `curl -s` exits 0 on a 404, so a wrong URL, a refused connection and an idle coder were one answer.
 add_test(NAME hw_gate_coder_idle COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_coder_idle_test.sh ${CMAKE_SOURCE_DIR})
+add_test(NAME hw_gate_foreign_hrx COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_foreign_hrx_test.sh ${CMAKE_SOURCE_DIR})
 # The real scripts/ci-runner-health.sh and weekly.sh's preflight_runner_units() against a stub systemctl; no systemd.
 add_test(NAME weekly_runner_preflight COMMAND ${CMAKE_SOURCE_DIR}/tests/weekly_runner_preflight_test.sh)
 # engine#3287: three package_checks rows (NPU set count, AIE kernels vs the host-ELF rule, private names as whole words)

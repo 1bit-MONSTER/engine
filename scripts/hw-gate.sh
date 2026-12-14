@@ -1143,15 +1143,18 @@ ops_verdict() {
   fi
 }
 
-# The ops row's state across the step groups (engine#4452 review, BACKLOG 168): the FIRST non-PASS group decides, so a
-# later SKIP cannot overwrite an earlier FAIL. The other way round - `[ "$g_st" = PASS ] || st=$g_st` - let group 1
-# failing and group 2 skipping (zero cases ran, ops_infra=1) report SKIP, and the gate's exit path turns SKIP into
-# `exit 2` plus "an input was absent, nothing was tested" instead of the group that actually failed.
-ops_group_state() {   # <state so far> <this group's state> -> the combined state
-  case "$1" in
-    PASS) printf '%s' "$2" ;;
-    *)    printf '%s' "$1" ;;
-  esac
+# The ops row's state across the step groups (engine#4452 review, BACKLOG 168): the WORST group decides -
+# FAIL > SKIP > PASS - not the first or the last one in the list. Both positional rules lose a failure:
+#   `[ "$g_st" = PASS ] || st=$g_st`  -> FAIL then SKIP = SKIP   (the shipped bug, BACKLOG 168)
+#   first non-PASS wins               -> SKIP then FAIL = SKIP   (my first cut, 7dede40c)
+# and a SKIP is not a harmless one: `ops_verdict` sets ops_infra=1 on it, so the gate's exit path reports
+# `exit 2` + "an input was absent, nothing was tested" about a group that had in fact failed. A real failure
+# outranks "could not tell", and "could not tell" still outranks a pass (a skipped group cannot go green).
+ops_group_state() {   # <state so far> <this group's state> -> the worse of the two
+  local ra rb
+  case "$1" in FAIL) ra=2 ;; SKIP) ra=1 ;; *) ra=0 ;; esac
+  case "$2" in FAIL) rb=2 ;; SKIP) rb=1 ;; *) rb=0 ;; esac
+  if [ "$rb" -gt "$ra" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
 }
 
 # ---- ops -----------------------------------------------------------------------------------

@@ -175,7 +175,8 @@ def cases(flaky_cases: str) -> list[tuple[str, str, int, str, str | None, list[s
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", help="check the shipped row (the default)")
-    ap.add_argument("--selftest", action="store_true", help="alias for --check")
+    ap.add_argument("--selftest", "--self-test", dest="selftest", action="store_true",
+                    help="alias for --check (before it answered only --selftest, which is not the fleet's flag)")
     ap.parse_args()   # --check / --selftest are the same run; the flags exist for the two row names
 
     why = diagnose()
@@ -242,7 +243,10 @@ def main() -> int:
     comb_bad = 0
     for a in ("PASS", "FAIL", "SKIP"):
         for b in ("PASS", "FAIL", "SKIP"):
-            want = a if a != "PASS" else b
+            # the rule is a severity, not a position: FAIL > SKIP > PASS (7dede40c's "first non-PASS wins" lost
+            # FAIL behind an earlier SKIP, the shipped rule lost it behind a later one)
+            rank = {"FAIL": 2, "SKIP": 1, "PASS": 0}
+            want = a if rank[a] >= rank[b] else b
             got = subprocess.run(
                 ["bash", "-c", f'{comb}\nprintf "%s" "$(ops_group_state "{a}" "{b}")"'],
                 capture_output=True, text=True, timeout=30,
@@ -251,7 +255,7 @@ def main() -> int:
                 comb_bad += 1
                 print(f"  [FAIL] ops_group_state {a} then {b} -> {got!r}, want {want!r}")
     print(f"hw_gate_ops_row: {9 - comb_bad}/9 group-state pairs agree"
-          + ("" if comb_bad else " (FAIL then SKIP -> FAIL)"))
+          + ("" if comb_bad else " (worst of FAIL > SKIP > PASS: FAIL then SKIP -> FAIL, SKIP then FAIL -> FAIL)"))
     return 0 if failures == 0 and comb_bad == 0 else 1
 
 

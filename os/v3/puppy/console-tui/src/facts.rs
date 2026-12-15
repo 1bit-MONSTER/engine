@@ -315,9 +315,13 @@ impl Facts {
         }
 
         // the GPU question last, once "is anything using it" is known: an idle box (no model loaded in Lemonade, no
-        // llama-server / 1bit serve process) may re-ask the runtime, a busy one never opens the device again
+        // llama-server / 1bit serve process, and NO other process with /dev/kfd open) may re-ask the runtime, a busy
+        // one never opens the device again. The /proc walk is done only when the cheap conditions say idle AND the
+        // cache is old enough that gpu_reprobe would ask anyway.
         let server_running = pid_of(&ps, "llama-server").is_some() || pid_of(&ps, "1bit").is_some();
-        let idle = f.models.loaded.is_empty() && !server_running;
+        let idle = f.models.loaded.is_empty()
+            && !server_running
+            && (!gpu_cache_old(force) || kfd_idle("/proc", "/dev/kfd", &[std::process::id()]));
         f.gpu = gpu_probe(force, idle);
         f.gpu.temp_c = f.temp_c;
 
@@ -589,9 +593,10 @@ fn gpu_mem(gpu: &mut Gpu) {
 /// next probe, and 40 servers with no probe in their life had 0 stalls. The root cause in the runtime (a second
 /// process's device open wedging the first's publication queue) stays open with the hrx-system owner; the console
 /// side is: ask once (no cache in this boot), on an explicit `r` refresh (`force`), or when the cached answer is
-/// older than GPU_CACHE_S AND nothing can be using the device -- no model loaded in Lemonade and no
-/// `llama-server` / `1bit` serve process (an old answer is still the answer while a model is up). VRAM/GTT keep
-/// coming from sysfs (`gpu_mem`), which opens nothing.
+/// older than GPU_CACHE_S AND nothing can be using the device -- no model loaded in Lemonade, no
+/// `llama-server` / `1bit` serve process, and no other process with `/dev/kfd` open (see `kfd_users`; an old
+/// answer is still the answer while a model is up). VRAM/GTT keep coming from sysfs (`gpu_mem`), which opens
+/// nothing.
 pub fn gpu_reprobe(force: bool, cache_age_s: Option<u64>, idle: bool) -> bool {
     if force {
         return true;
@@ -600,6 +605,70 @@ pub fn gpu_reprobe(force: bool, cache_age_s: Option<u64>, idle: bool) -> bool {
         None => true,
         Some(age) => age >= GPU_CACHE_S && idle,
     }
+}
+
+/// Whether the cached GPU answer is old enough (or absent, or `force`) that `gpu_reprobe` could ask again.
+fn gpu_cache_old(force: bool) -> bool {
+    if force {
+        return true;
+    }
+    fs::metadata(GPU_CACHE)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map_or(true, |age| age.as_secs() >= GPU_CACHE_S)
+}
+
+/// Processes that have `/dev/kfd` open, read from `/proc/<pid>/fd/*` symlinks: cheap, and it OPENS NOTHING.
+///
+/// Returns `(openers, unreadable)` -- `(pid, comm)` for each process whose fd table names the device (pids in
+/// `skip`, i.e. this TUI itself, excluded), and how many fd tables could not be read (another user's, when not
+/// root). Name checks (`llama-server`, `1bit`) miss every other GPU user -- the hw-gate ops step's
+/// test-backend-ops, llama-bench, loom-serve, a lane's ticket -- which is what this catches.
+pub fn kfd_users(proc_root: &str, kfd: &str, skip: &[u32]) -> (Vec<(u32, String)>, usize) {
+    let mut users = Vec::new();
+    let mut unreadable = 0;
+    let Ok(rd) = fs::read_dir(proc_root) else {
+        return (users, unreadable);
+    };
+    for e in rd.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        if skip.contains(&pid) {
+            continue;
+        }
+        let fds = match fs::read_dir(e.path().join("fd")) {
+            Ok(d) => d,
+            Err(err) => {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    unreadable += 1;
+                }
+                continue;
+            }
+        };
+        for fd in fds.flatten() {
+            if fs::read_link(fd.path())
+                .ok()
+                .and_then(|t| t.to_str().map(str::to_string))
+                .as_deref()
+                == Some(kfd)
+            {
+                let comm = fs::read_to_string(e.path().join("comm")).unwrap_or_default();
+                users.push((pid, comm.trim().to_string()));
+                break;
+            }
+        }
+    }
+    users.sort();
+    (users, unreadable)
+}
+
+/// No process other than this TUI has `/dev/kfd` open, and every fd table could be read (a box we cannot see is
+/// not idle: a non-root TUI stops re-probing rather than risking a stall in another process).
+fn kfd_idle(proc_root: &str, kfd: &str, skip: &[u32]) -> bool {
+    let (users, unreadable) = kfd_users(proc_root, kfd, skip);
+    users.is_empty() && unreadable == 0
 }
 
 fn gpu_probe(force: bool, idle: bool) -> Gpu {
@@ -1791,6 +1860,62 @@ mod tests {
         assert!(gpu_reprobe(false, Some(120), true)); // old cache on an idle box: nothing to wedge
         assert!(gpu_reprobe(true, Some(1), false)); // `r`: the explicit refresh always asks
         assert!(gpu_reprobe(true, None, false)); // and so does it with no cache
+    }
+
+    #[test]
+    fn kfd_openers_are_found_and_this_process_is_skipped() {
+        // a recorded /proc tree: 100 is a running llama-bench with /dev/kfd open, 200 has only card0, 300's fd
+        // table sits in the skip list (this TUI's own pid)
+        let root = std::env::temp_dir().join(format!("1bit-tui-kfd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for (pid, comm, links) in [
+            (
+                "100",
+                "llama-bench",
+                vec![("3", "/dev/kfd"), ("4", "/dev/dri/card0")],
+            ),
+            (
+                "200",
+                "loom-serve",
+                vec![("0", "/dev/null"), ("2", "/dev/kfd")],
+            ),
+            ("300", "1bit-console-tui", vec![("3", "/dev/kfd")]),
+        ] {
+            fs::create_dir_all(root.join(pid).join("fd")).unwrap();
+            fs::write(root.join(pid).join("comm"), format!("{comm}\n")).unwrap();
+            for (fd, target) in links {
+                std::os::unix::fs::symlink(target, root.join(pid).join("fd").join(fd)).unwrap();
+            }
+        }
+        let (users, unreadable) = kfd_users(root.to_str().unwrap(), "/dev/kfd", &[300]);
+        assert_eq!(unreadable, 0);
+        assert_eq!(
+            users,
+            vec![
+                (100, "llama-bench".to_string()),
+                (200, "loom-serve".to_string())
+            ]
+        );
+        assert!(!kfd_idle(root.to_str().unwrap(), "/dev/kfd", &[300]));
+        // skipping both openers leaves the box idle; a box with no kfd opener at all is idle too
+        assert!(kfd_idle(
+            root.to_str().unwrap(),
+            "/dev/kfd",
+            &[100, 200, 300]
+        ));
+        fs::remove_dir_all(root.join("100")).unwrap();
+        fs::remove_dir_all(root.join("200")).unwrap();
+        assert!(kfd_idle(root.to_str().unwrap(), "/dev/kfd", &[300]));
+        // an fd table that cannot be read (here: a regular file where the directory should be) is "cannot see",
+        // which is not idle: a non-root TUI must not re-probe on the guess that nobody is using the GPU
+        fs::remove_file(root.join("300/comm")).ok();
+        fs::remove_dir_all(root.join("300/fd")).unwrap();
+        fs::write(root.join("300/fd"), "unreadable").unwrap();
+        let (users, unreadable) = kfd_users(root.to_str().unwrap(), "/dev/kfd", &[]);
+        assert!(users.is_empty());
+        assert_eq!(unreadable, 1);
+        assert!(!kfd_idle(root.to_str().unwrap(), "/dev/kfd", &[]));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

@@ -1,0 +1,142 @@
+#!/bin/bash
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# box-memguard v2 -- memory guard for the Strix Halo box.
+#
+# Trigger: MemAvailable < MEMGUARD_MIN_GB (default 12 GiB). A triggered pass computes each
+# eligible process's memory charge = VmRSS + the GTT its amdgpu DRM clients hold (fdinfo
+# drm-total-gtt / legacy drm-memory-gtt, deduplicated by drm-client-id), honours a
+# `RAM_NEED_GB=N` declaration in the process environment (a ticket whose charge <= N GiB is
+# "within budget" and is picked only when no undeclared/over-budget candidate exists), and
+# SIGKILLs the largest-charge candidate of the first non-empty class.
+#
+# Scope: every bcloud lane/CI process -- all processes owned by the target user (default
+# bcloud) plus any process whose cmdline or cwd is under a lane/CI root, including
+# actions-runner, ~/.cache/hw-gate and /data/ci. lemond/sshd/herdr/box-memguard are protected.
+#
+# Minimum-charge floor (BACKLOG fix): never kill a candidate under MEMGUARD_MIN_VICTIM_MB
+# (default 1024 MiB / 1 GiB). If the largest candidate is below the floor, log an ALERT instead
+# of killing: a 20 MB idle agent cannot restore headroom and killing it turns a memory-pressure
+# event into lost work. Test hooks: MEMGUARD_DRYRUN=1 (log "WOULD kill"/ALERT, no signal),
+# MEMGUARD_ONESHOT=1 (one pass then exit), MEMGUARD_PROC, MEMGUARD_MEMINFO, MEMGUARD_DRM,
+# MEMGUARD_SCOPE, MEMGUARD_UID, MEMGUARD_LOG.
+PROC=${MEMGUARD_PROC:-/proc}
+LOG=${MEMGUARD_LOG:-/var/log/box-memguard.log}
+MEMINFO=${MEMGUARD_MEMINFO:-$PROC/meminfo}
+DRM=${MEMGUARD_DRM:-/sys/class/drm}
+user=${MEMGUARD_USER:-bcloud}
+target_uid=${MEMGUARD_UID:-$(id -u "$user" 2>/dev/null || echo 0)}
+min_gb=${MEMGUARD_MIN_GB:-12}
+min_kb=$(( min_gb * 1024 * 1024 ))
+min_victim_mb=${MEMGUARD_MIN_VICTIM_MB:-1024}
+min_victim_kb=$(( min_victim_mb * 1024 ))
+SCOPE=${MEMGUARD_SCOPE:-"/data/dev/:/data/ci/:/data/d2/:/data/1bit/:/data/gpu/:/data/loom-cards/:/home/bcloud/actions-runner/:/home/bcloud/.cache/hw-gate/:/home/bcloud/.cache/1bit/:/home/bcloud/.cache/hf/:/opt/1bit-package/"}
+
+in_scope() {  # <cmdline> <cwd>: any lane/CI root path in either argument
+    local s
+    local -a dirs
+    IFS=':' read -r -a dirs <<< "$SCOPE"
+    for s in "${dirs[@]}"; do
+        [ -n "$s" ] || continue
+        case "$1 $2" in *"$s"*) return 0 ;; esac
+    done
+    return 1
+}
+
+gtt_kb() {  # <pid dir>: KiB of GTT held by this process's amdgpu DRM clients (each client counted once)
+    [ -d "$1/fdinfo" ] || { echo 0; return; }
+    awk '
+      function flush() { if (amd && v != "" && !(cid in seen)) { seen[cid] = 1; t += v } }
+      FNR == 1 { flush(); amd = 0; cid = ""; v = "" }
+      /^drm-driver:/ && $2 == "amdgpu" { amd = 1 }
+      /^drm-client-id:/ { cid = $2 }
+      /^drm-total-gtt:/ || (/^drm-memory-gtt:/ && v == "") {
+        n = $2; u = $3; if (u == "MiB") n *= 1024; else if (u == "GiB") n *= 1048576; else if (u == "") n /= 1024; v = n }
+      END { flush(); printf "%d\n", t }' "$1"/fdinfo/* 2>/dev/null || echo 0
+}
+
+dev_gtt() {  # "used X MB, free Y MB" for the first amdgpu card
+    local c u t
+    for c in "$DRM"/card*/device; do
+        [ -r "$c/mem_info_gtt_used" ] || continue
+        u=$(cat "$c/mem_info_gtt_used" 2>/dev/null)
+        t=$(cat "$c/mem_info_gtt_total" 2>/dev/null)
+        if [ -n "$u" ] && [ -n "$t" ]; then
+            echo "GTT used $((u/1048576)) MB, free $(((t-u)/1048576)) MB"
+            return
+        fi
+    done
+    echo "GTT n/a"
+}
+
+pass() {
+    local avail
+    avail=$(awk '/^MemAvailable:/ {print $2}' "$MEMINFO" 2>/dev/null)
+    [ "${avail:-0}" -lt "$min_kb" ] || return 0
+
+    local best="" bestc=0 bestin=1 bestinfo="" p pid cmd cwd rss gtt uid c need inb info
+    for p in "$PROC"/[0-9]*; do
+        [ -d "$p" ] || continue
+        pid=${p##*/}
+        [ "$pid" = $$ ] && continue
+        cmd=$( { tr '\0' ' ' < "$p/cmdline"; } 2>/dev/null )
+        cwd=$(readlink "$p/cwd" 2>/dev/null)
+        # Protected infrastructure is never a victim, even if its cwd/cmdline matches a scope path.
+        case "$cmd" in *lemond*|*sshd*|*box-memguard*|*herdr*|*dbus-daemon*) continue ;; esac
+        # Scope: every bcloud-owned process, plus any process whose cmdline or cwd is under a
+        # known lane/CI root (e.g. an hw-gate process launched from actions-runner).
+        uid=$(awk '/^Uid:/ {print $2; exit}' "$p/status" 2>/dev/null)
+        if [ "${uid:-}" != "$target_uid" ] && ! in_scope "$cmd" "$cwd"; then
+            continue
+        fi
+        rss=$(awk '/^VmRSS:/ {print $2}' "$p/status" 2>/dev/null)
+        [ -n "$rss" ] || continue
+        gtt=$(gtt_kb "$p")
+        c=$((rss + gtt))
+        need=$( { tr '\0' '\n' < "$p/environ"; } 2>/dev/null | sed -n 's/^RAM_NEED_GB=\([0-9][0-9]*\)$/\1/p' | head -1 )
+        inb=0
+        [ -n "$need" ] && [ "$c" -le $((need * 1048576)) ] && inb=1
+        # better = lower class (0 = undeclared/over budget, 1 = within budget), then larger charge
+        if [ -z "$best" ] || [ "$inb" -lt "$bestin" ] || { [ "$inb" = "$bestin" ] && [ "$c" -gt "$bestc" ]; }; then
+            best=$pid; bestc=$c; bestin=$inb
+            info="RSS $((rss/1024)) MB + GTT $((gtt/1024)) MB, RAM_NEED_GB=${need:-none}, $([ "$inb" = 1 ] && echo within || echo over/undeclared)"
+            bestinfo=$info
+        fi
+    done
+
+    local ts
+    ts=$(date -u +%FT%TZ)
+    local what="killed"
+    [ "${MEMGUARD_DRYRUN:-0}" = 1 ] && what="WOULD kill (dry run)"
+
+    if [ -z "$best" ]; then
+        echo "$ts MemAvailable $((avail/1024)) MB < $min_gb GB [$(dev_gtt)]: ALERT no eligible victim in scope (floor ${min_victim_mb} MB); not killing" >> "$LOG"
+        return 0
+    fi
+    if [ "$bestc" -lt "$min_victim_kb" ]; then
+        echo "$ts MemAvailable $((avail/1024)) MB < $min_gb GB [$(dev_gtt)]: ALERT largest candidate pid $best is charge $((bestc/1024)) MB < ${min_victim_mb} MB floor; not killing ($bestinfo): $( { tr '\0' ' ' < "$PROC/$best/cmdline"; } 2>/dev/null | cut -c1-200)" >> "$LOG"
+        return 0
+    fi
+    echo "$ts MemAvailable $((avail/1024)) MB < $min_gb GB [$(dev_gtt)]: $what pid $best (charge $((bestc/1024)) MB: $bestinfo): $( { tr '\0' ' ' < "$PROC/$best/cmdline"; } 2>/dev/null | cut -c1-200)" >> "$LOG"
+    [ "${MEMGUARD_DRYRUN:-0}" = 1 ] || kill -9 "$best" 2>/dev/null
+}
+
+while :; do
+    [ -e /tmp/box-memguard.STOP ] && exit 0
+    pass
+    [ "${MEMGUARD_ONESHOT:-0}" = 1 ] && exit 0
+    sleep 5
+done

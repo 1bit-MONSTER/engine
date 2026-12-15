@@ -21,7 +21,10 @@
 #   a fast-route stand-in at 90 tok/s  -> the phase is PASS and the gate exits 0
 #   a slow-route stand-in at 1.9 tok/s -> the phase is FAIL, names route and rate, and the gate exits 1
 #   nothing configured                 -> the phase is SKIP and the gate exits 0
-# The gate is kept off the fleet's GPU and NPU queues (HW_GATE_GPU_HOLD=0, HW_GATE_TOKEN=none, HW_GATE_NPU_HOLD=0), its
+# The gate is kept off the fleet's GPU and NPU queues (HW_GATE_GPU_HOLD=0, HW_GATE_TOKEN=none, HW_GATE_NPU_HOLD=0,
+# HW_GATE_BOX_HOLD=none - the three *_HOLD/TOKEN pins do not stop the box-hold branch: with box-hold on PATH and
+# HW_GATE_NPU_HOLD=0 the gate still asks box_ticket npu, which on a contended box waits in the queue past the
+# timeout), its
 # lock and output live in a directory made here, and HW_GATE_NPU_DEV points the "is there an NPU" probe at a file
 # that exists, so the phase runs on a machine with none.
 set -u
@@ -37,7 +40,7 @@ touch "$work/npu-present"
 
 gate() {  # gate <name> [VAR=value ...]: runs the phase, leaves its text in $work/<name>.txt and its exit in $rc
     local name=$1; shift
-    env HW_GATE_GPU_HOLD=0 HW_GATE_TOKEN=none HW_GATE_NPU_HOLD=0 HW_GATE_NPU_DEV="$work/npu-present" \
+    env HW_GATE_GPU_HOLD=0 HW_GATE_TOKEN=none HW_GATE_NPU_HOLD=0 HW_GATE_BOX_HOLD=none HW_GATE_NPU_DEV="$work/npu-present" \
         HW_GATE_LOCK="$work/lock" HW_GATE_OUT="$work/out-$name" "$@" \
         timeout 120 "$root/scripts/hw-gate.sh" --phases npuserve > "$work/$name.txt" 2>&1
     rc=$?
@@ -80,7 +83,7 @@ check '[ "$rc" = 0 ] && grep -q "^| npuserve | SKIP |" "$work/nodev.txt" && grep
 # TERMs the job, and in this phase the job is the flock, so the TERM lands on the smoke script, not on the serve. The
 # serve must not outlive it: a real one would be holding the NPU with no ticket.
 p=$(port)
-env HW_GATE_GPU_HOLD=0 HW_GATE_TOKEN=none HW_GATE_NPU_HOLD=0 HW_GATE_NPU_DEV=/dev/null HW_GATE_LOCK="$work/lock" HW_GATE_OUT="$work/out-stall" \
+env HW_GATE_GPU_HOLD=0 HW_GATE_TOKEN=none HW_GATE_NPU_HOLD=0 HW_GATE_BOX_HOLD=none HW_GATE_NPU_DEV=/dev/null HW_GATE_LOCK="$work/lock" HW_GATE_OUT="$work/out-stall" \
     FAKE_MODE=stall FAKE_MARK="$work/mark.stall" HW_GATE_NPU_SERVE_BIN="$work/fake1bit" HW_GATE_NPU_SERVE_MODEL=model HW_GATE_NPU_SERVE_PORT="$p" \
     "$root/scripts/hw-gate.sh" --phases npuserve > "$work/stall.txt" 2>&1 &
 gatepid=$!

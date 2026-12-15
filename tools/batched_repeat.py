@@ -198,7 +198,7 @@ def main():
     ap.add_argument("--vs-solo", action="store_true",
                     help="also score every concurrent copy against one solo request (the scoreboard number)")
     ap.add_argument("--json")
-    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--selftest", "--self-test", dest="selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         selftest()

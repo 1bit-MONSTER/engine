@@ -244,7 +244,7 @@ def main(argv):
     ap.add_argument("--tokens", type=int, default=32)
     ap.add_argument("--k", type=int, default=4)
     ap.add_argument("--rounds", type=int, default=0, help="0 = until --tokens emitted")
-    ap.add_argument("--selftest", action="store_true", help="check the prefix rule and the units; needs no server")
+    ap.add_argument("--selftest", "--self-test", dest="selftest", action="store_true", help="check the prefix rule and the units; needs no server")
     ap.add_argument("--record-openai", help="record mode: base URL of a target that serves /v1/completions")
     ap.add_argument("--prompts", help="record mode: JSON object {name: prompt}")
     ap.add_argument("--out", help="record mode: where the recording is written")

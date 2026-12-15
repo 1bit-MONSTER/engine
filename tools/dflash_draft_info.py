@@ -336,7 +336,7 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("package", nargs="?", help="directory with config.json and the draft weight")
     ap.add_argument("--json", action="store_true", help="print the census as JSON instead of PASS/FAIL lines")
-    ap.add_argument("--selftest", action="store_true", help="a synthetic package and its negative controls")
+    ap.add_argument("--selftest", "--self-test", dest="selftest", action="store_true", help="a synthetic package and its negative controls")
     a = ap.parse_args(argv)
     if a.selftest:
         return 1 if selftest() else 0

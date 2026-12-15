@@ -1453,6 +1453,7 @@ add_python_test(pr_conflict_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_conflict_
 # dropped the child's status would stay green while both arms above went red. Measured with a
 # scratch tree whose test file exits 1 (status dropped -> 0 vs 0), and with the flag ignored.
 add_python_test(self_test_flag ${CMAKE_SOURCE_DIR}/tests/self_test_flag_test.py)
+add_python_test(tool_selftest_spelling ${CMAKE_SOURCE_DIR}/tests/tool_selftest_spelling_test.py)
 
 add_python_test(hyperloom_benchmark_test ${CMAKE_SOURCE_DIR}/tests/hyperloom_benchmark_test.py)
 # Hyperloom 1.2.0 workloads (tools/hyperloom/box_ticket.sh, inkling-loom/, custom/): Hyperloom runs on ryzen and every

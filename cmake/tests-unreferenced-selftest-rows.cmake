@@ -17,9 +17,9 @@
 # nothing ran them: their rows name a test that exercises the tool's logic (`tests/<tool>_test.py`), and the tool's own name appeared
 # only in the comments beside those rows. Under the narrowed rule they are real debt, and each now has the row it claimed.
 #
-# The spellings differ and that is the tools', not a typo: `gsm8k_eval.py` and `mtp_depth_pool.py` implement `--selftest` (the
-# hyphenated form is an argument error on the first and a *filename* on the second), while `q4nx_diff.py` and `seal_manifest.py` take
-# `--self-test`. All four were measured green at these spellings before the rows were written.
+# The rows keep the spelling each tool shipped with: `gsm8k_eval.py` and `mtp_depth_pool.py` started with `--selftest`,
+# while `q4nx_diff.py` and `seal_manifest.py` take `--self-test`. Every tool that has a self-test now accepts both
+# spellings (the alias is pinned by tests/tool_selftest_spelling_test.py), so a fleet sweep finds the arm either way.
 add_python_test(gsm8k_eval_self ${CMAKE_SOURCE_DIR}/tools/gsm8k_eval.py --selftest)
 add_python_test(mtp_depth_pool_self ${CMAKE_SOURCE_DIR}/tools/mtp_depth_pool.py --selftest)
 add_python_test(q4nx_diff_self ${CMAKE_SOURCE_DIR}/tools/q4nx_diff.py --self-test)

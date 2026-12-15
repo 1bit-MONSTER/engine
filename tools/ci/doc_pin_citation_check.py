@@ -85,7 +85,8 @@ def scan(root):
                 continue                      # only README.md at the top level, every .md under docs/
             if rel != "." and not rel.startswith("docs"):
                 continue
-            text = open(path, encoding="utf-8", errors="replace").read()
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
             lines = text.splitlines()
             for lineno, line in enumerate(lines, 1):
                 # the pin a sentence names is often on the NEXT line (the sentence wraps); only follow it when the
@@ -144,16 +145,18 @@ def self_test():
         os.makedirs(sub)
         git("init", "-q", cwd=sub)
         f = os.path.join(sub, "t.txt")
-        open(f, "w").write("alpha\nplain line\nthe guard\n")
+        with open(f, "w") as fh:
+            fh.write("alpha\nplain line\nthe guard\n")
         git("add", "t.txt", cwd=sub)
         git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "p1", cwd=sub)
         pin1 = git("rev-parse", "HEAD", cwd=sub).stdout.strip()
         # pin2 moves the guard down a line
-        open(os.path.join(sub, "w.txt"), "w").write("x\n")
+        with open(os.path.join(sub, "w.txt"), "w") as fh:
+            fh.write("x\n")
         git("add", "w.txt", cwd=sub)
         git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "p2", cwd=sub)
-        pin2 = git("rev-parse", "HEAD", cwd=sub).stdout.strip()
-        open(os.path.join(sub, "t.txt"), "w").write("alpha\nplain line\ninserted\nthe guard\n")
+        with open(os.path.join(sub, "t.txt"), "w") as fh:
+            fh.write("alpha\nplain line\ninserted\nthe guard\n")
         git("add", "t.txt", cwd=sub)
         git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "p3", cwd=sub)
         pin3 = git("rev-parse", "HEAD", cwd=sub).stdout.strip()
@@ -166,7 +169,8 @@ def self_test():
         doc = os.path.join(d, "docs", "p.md")
 
         def judge(text):
-            open(doc, "w").write(text + "\n")
+            with open(doc, "w") as fh:
+                fh.write(text + "\n")
             return scan(d)
 
         f1, _ = judge("see `the guard` at `third_party/x/t.txt:4` at the pin this page names")

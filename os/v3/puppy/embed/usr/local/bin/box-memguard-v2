@@ -38,7 +38,12 @@ LOG=${MEMGUARD_LOG:-/var/log/box-memguard.log}
 MEMINFO=${MEMGUARD_MEMINFO:-$PROC/meminfo}
 DRM=${MEMGUARD_DRM:-/sys/class/drm}
 user=${MEMGUARD_USER:-bcloud}
-target_uid=${MEMGUARD_UID:-$(id -u "$user" 2>/dev/null || echo 0)}
+target_uid=${MEMGUARD_UID:-}
+if [ -z "$target_uid" ]; then
+    # Never fall back to 0: on a host without the lane user that would put every root
+    # process in scope through the uid arm. Use an impossible uid; path scope still works.
+    target_uid=$(id -u "$user" 2>/dev/null) || target_uid=4294967294
+fi
 min_gb=${MEMGUARD_MIN_GB:-12}
 min_kb=$(( min_gb * 1024 * 1024 ))
 min_victim_mb=${MEMGUARD_MIN_VICTIM_MB:-1024}

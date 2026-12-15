@@ -65,9 +65,11 @@ mkproc() {
 }
 run() {
     : > "$L"
+    # Pin the synthetic lane uid so the fixtures do not depend on whether a bcloud user
+    # exists in the build container.
     MEMGUARD_PROC=$T/proc MEMGUARD_MEMINFO=$T/proc/meminfo MEMGUARD_DRM=$T/drm \
     MEMGUARD_LOG=$L MEMGUARD_DRYRUN=1 MEMGUARD_ONESHOT=1 \
-    MEMGUARD_MIN_VICTIM_MB=1024 bash "$G"
+    MEMGUARD_MIN_VICTIM_MB=1024 MEMGUARD_UID=1005 bash "$G"
 }
 GTT80='drm-driver:\tamdgpu\ndrm-client-id:\t7\ndrm-total-gtt:\t80 GiB\ndrm-memory-gtt:\t1 KiB\n'
 GTT80_DUP='drm-driver:\tamdgpu\ndrm-client-id:\t7\ndrm-total-gtt:\t80 GiB\ndrm-memory-gtt:\t1 KiB\n'
@@ -149,6 +151,16 @@ mkproc 700 0 2097152 /home/x '/usr/bin/system-thing' -
 run
 check_has   "no eligible victim logs ALERT" 'ALERT no eligible victim in scope (floor 1024 MB); not killing'
 check_lacks "no victim ALERT does not say WOULD kill" 'WOULD kill'
+
+# 8. Missing target user must not fall back to uid 0 and sweep root processes into scope.
+setup
+mkproc 800 0 2097152 /home/x '/usr/bin/system-thing' -
+: > "$L"
+MEMGUARD_PROC=$T/proc MEMGUARD_MEMINFO=$T/proc/meminfo MEMGUARD_DRM=$T/drm \
+MEMGUARD_LOG=$L MEMGUARD_DRYRUN=1 MEMGUARD_ONESHOT=1 MEMGUARD_MIN_VICTIM_MB=1024 \
+MEMGUARD_UID= MEMGUARD_USER=box-memguard-no-such-user bash "$G"
+check_has   "missing lane user uses sentinel uid, not root" 'ALERT no eligible victim in scope (floor 1024 MB); not killing'
+check_lacks "missing lane user never sweeps a root process into scope" 'WOULD kill'
 
 if [ "$fail" = 0 ]; then echo "box_memguard: ok"; exit 0; fi
 echo "box_memguard: FAILED"; exit 1

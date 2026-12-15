@@ -175,13 +175,21 @@ kat repeats every case and fails on any of:
 - text that leaves the golden before token 8;
 - a logprob more than 0.5 from the golden.
 
-The gate calls kat with `--prime` (engine#4452): one discarded request per case runs before the
-repeats, because after the long pre-warm the first request of a prompt can answer differently from
-the repeats (`varied-1620w` on zaya1-8b ran `[x, A, A]` at both pins with the warm in kat's
-server). The pair therefore compares steady-state answers, and a prime that still differs is not
-folded into it: kat prints `known <case>: the first request after the warm differs from the repeat
-answers ...` and the gate records its own `kat-first-request-nondet <model>` row with status
-`KNOWN` - shown in the table, and not a `FAIL`, so it does not fail the run.
+The gate calls kat with `--prime` (engine#4452): one request per case runs FIRST - the **fresh**
+answer - and the repeats after it form the determinism pair. After the long pre-warm the fresh
+request of a prompt can answer differently from the repeats (`varied-1620w` on zaya1-8b: the fresh
+answer is the golden's `7341. Answer with the number only.`, the repeats say `7341.` - the HRX
+nondeterminism the fork is bisecting, BACKLOG line 197). The allowance for that difference is
+**named, not general**: `KAT_KNOWN_FRESH_NONDET` in `scripts/hw-gate.sh` lists the measured
+`<model>:<case>` pairs (`zaya1-8b:varied-1620w`) and only those cases are passed to kat as
+`--known-fresh-nondet`; for them the golden drift is compared against the fresh answer and the pair
+still compares the repeats, and a fresh-vs-repeat difference prints `known <case>: the fresh answer
+and the repeats differ ...` (never blessed into a golden). Every other case keeps the
+golden-vs-repeat drift FAIL, and an errored prime FAILs by name.
+
+The gate always reports the named pair's own row, `kat-first-request-nondet <model>`: **KNOWN** while
+the mismatch is seen (shown in the table, not a `FAIL`), and **FAIL** when it is gone - *"the known
+mismatch is gone: drop the allowance"* - so the allowance is removed the day the fork fix lands.
 
 KLD thresholds live per model in `tests/golden/hw-gate/manifest.json` (`limits`). The defaults are:
 - mean KLD at most 0.01;

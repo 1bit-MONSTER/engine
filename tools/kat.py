@@ -171,6 +171,10 @@ def run(a, golden=None):
         print(f"kat: {a.url} not reachable ({e})")
         sys.exit(2)
     report = {"url": a.url, "repeat": a.repeat, "cases": [], "pass": True, "time": time.strftime("%FT%T%z")}
+    # the named allowance: which cases may have a fresh answer differing from the repeats without failing (the
+    # measured HRX bug, engine#4452 / BACKLOG line 197). Scoped to case names -- anything else keeps the base
+    # behaviour (golden vs the repeat answer), so a divergence elsewhere is the FAIL it always was.
+    known = {c.strip() for c in (a.known_fresh_nondet or "").split(",") if c.strip()}
     for case in cases(a.needle_words):
         # engine#4452: measured on zaya1-8b at both pins, the three identical requests of `varied-1620w`
         # after a long warm prefill were [x, A, A] -- the FIRST request differs, the repeats agree. With
@@ -178,6 +182,15 @@ def run(a, golden=None):
         prime = ask(a, case) if a.prime else None
         runs = [ask(a, case) for _ in range(a.repeat)]
         fails, warns = [], []
+        # an errored prime is a failed request, not a silent skip of the golden comparison (review CHANGES at
+        # dd68447d): fail on it, and fall back to the first repeat for the comparison
+        if prime is not None and "error" in prime:
+            fails.append(f"prime: {prime['error']}")
+        # the FRESH answer -- the first request on the fresh server: the prime when primed and answered, else the
+        # first repeat. Used for the report / golden only for a case in the named allowance; every other case keeps
+        # the base comparison against the repeat answer.
+        fresh = prime if (prime is not None and "error" not in prime) else runs[0]
+        allowed = case["name"] in known
         g = golden.get(case["name"]) if golden is not None else None
         # the release pin itself answers this case wrongly: hold it to the golden text instead
         lenient = g is not None and g.get("expect_ok") is False
@@ -189,14 +202,28 @@ def run(a, golden=None):
                 fails.append(f"run {i}: empty reply")
             if any(bad_number(t["lp"]) for t in r["tokens"]):
                 fails.append(f"run {i}: NaN/inf logprob")
-            if not any(e in r["text"] for e in case["expect"]):
+            if not allowed and not any(e in r["text"] for e in case["expect"]):
                 (warns if lenient else fails).append(f"run {i}: expected {case['expect']} got {r['text'][:80]!r}"
                                                      + (" (so did the golden)" if lenient else ""))
+        # for the allowed case the expected answer is checked on the FRESH answer (the one the golden holds): a
+        # repeat that answers differently is the known HRX bug, reported by the `known` line, not an `expected ...
+        # got ...` FAIL on the repeat (review note on #4506). Other cases keep the per-run check below.
+        if allowed:
+            if "error" not in fresh:
+                if not fresh["text"].strip():
+                    fails.append("fresh: empty reply")
+                if any(bad_number(t["lp"]) for t in fresh["tokens"]):
+                    fails.append("fresh: NaN/inf logprob")
+                if not any(e in fresh["text"] for e in case["expect"]):
+                    (warns if lenient else fails).append(f"fresh: expected {case['expect']} got {fresh['text'][:80]!r}"
+                                                         + (" (so did the golden)" if lenient else ""))
         texts = {r.get("text") for r in runs if "error" not in r}
         if len(texts) > 1:
             fails.append(f"nondeterministic: {len(texts)} different texts over {a.repeat} identical requests")
         cache = None
         if not a.no_cache_check and "error" not in runs[0]:
+            # the cache comparison stays against the repeat answer: it asks whether the cached path agrees with the
+            # repeat (fresh-path) answer, not whether it agrees with the prime (the HRX bug is not this check)
             w, f, cache = cache_check(a, case, runs[0])
             warns += w
             fails += f
@@ -204,9 +231,15 @@ def run(a, golden=None):
         # prompt after the warm) differs from the repeat answers (BACKLOG: HRX state-dependent nondeterminism)
         prime_diff = bool(prime is not None and "error" not in prime and "error" not in runs[0]
                           and prime.get("text") != runs[0].get("text"))
-        entry = {"name": case["name"], "prompt_tokens": runs[0].get("prompt_tokens"),
-                 "text": runs[0].get("text"), "tokens": runs[0].get("tokens"),
-                 "expect_ok": "error" not in runs[0] and any(e in runs[0].get("text", "") for e in case["expect"]),
+        if prime_diff and not allowed:
+            # not in the named allowance: a fresh-vs-repeat difference is not blessed anywhere else -- it fails
+            # here and the base golden-vs-repeat comparison below runs as it always did
+            fails.append(f"the fresh answer and the repeats differ ({str(prime.get('text'))[:40]!r} vs "
+                         f"{str(runs[0].get('text'))[:40]!r}) and {case['name']} is not in the --known-fresh-nondet list")
+        entry_run = fresh if allowed else runs[0]
+        entry = {"name": case["name"], "prompt_tokens": entry_run.get("prompt_tokens"),
+                 "text": entry_run.get("text"), "tokens": entry_run.get("tokens"),
+                 "expect_ok": "error" not in entry_run and any(e in (entry_run.get("text") or "") for e in case["expect"]),
                  "secs": [round(r["secs"], 2) for r in runs], "fails": fails, "warns": warns, "cache_path": cache}
         if prime is not None:
             entry["prime"] = {"text": prime.get("text"), "secs": round(prime.get("secs", 0), 2),
@@ -214,8 +247,10 @@ def run(a, golden=None):
         if golden is not None:
             if g is None:
                 entry["drift"] = "no golden entry"
-            elif "error" not in runs[0]:
-                d = compare(g, runs[0])
+            elif "error" not in entry_run:
+                # the allowed case compares against the FRESH answer (the golden was recorded on a fresh server,
+                # 12-15 AST); every other case against the repeat answer, as it did before --prime
+                d = compare(g, entry_run)
                 entry["drift"] = d
                 if d["first_divergence"] is not None and d["first_divergence"] < a.min_divergence:
                     fails.append(f"drift: diverges from golden at token {d['first_divergence']}")
@@ -228,16 +263,19 @@ def run(a, golden=None):
         if isinstance(entry.get("drift"), dict):
             dd = entry["drift"]
             extra = f" drift: first_div={dd['first_divergence']} max_dlp={dd['max_lp_delta']:.4f}"
+        rpt = ""
+        if prime is not None and "error" not in runs[0] and str(entry['text']) != str(runs[0].get('text')):
+            rpt = f" repeats={str(runs[0].get('text'))[:40]!r}"
         print(f"{st} {case['name']:16} ptok={entry['prompt_tokens']} secs={entry['secs']} "
-              f"said={str(entry['text'])[:40]!r}{extra}")
+              f"said={str(entry['text'])[:40]!r}{rpt}{extra}")
         for f in fails:
             print(f"     - {f}")
         for w in warns:
             print(f"     ~ WARN {w}")
-        if prime_diff:
-            print(f"known {case['name']}: the first request after the warm differs from the repeat answers "
-                  f"({str(prime.get('text'))[:40]!r} vs {str(entry['text'])[:40]!r}) -- known HRX state-dependent "
-                  f"nondeterminism, not a pair failure")
+        if prime_diff and allowed:
+            print(f"known {case['name']}: the fresh answer and the repeats differ "
+                  f"({str(prime.get('text'))[:40]!r} vs {str(runs[0].get('text'))[:40]!r}) -- known HRX "
+                  f"nondeterminism (BACKLOG line 197, engine#4452; fork fix being bisected), not a pair failure")
     return report
 
 
@@ -256,6 +294,11 @@ def main():
     p.add_argument("--cache-margin", type=float, default=1.0,
                    help="cache path: a divergence where the fresh run's top-2 logprob margin is above this fails")
     p.add_argument("--no-cache-check", action="store_true", help="skip the fresh-vs-cached comparison")
+    p.add_argument("--known-fresh-nondet", default="",
+                   help="comma-separated CASE NAMES for which a fresh (prime) answer differing from the repeats is "
+                        "the known HRX bug (engine#4452, BACKLOG line 197): prints the `known <case>` line and "
+                        "compares the golden against the fresh answer. Empty = the base behaviour everywhere; any "
+                        "other case with the difference FAILs. Drop the name when the fork fix lands.")
     p.add_argument("--prime", action="store_true",
                    help="send one discard request per case before the repeat runs: the first request of a prompt "
                         "after a long warm prefill can differ from the repeats (engine#4452), so the pair must not "

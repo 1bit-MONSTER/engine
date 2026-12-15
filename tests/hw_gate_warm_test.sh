@@ -68,7 +68,7 @@ chk 1 "$([ -n "$warmln" ] && [ "$warmln" -lt "$katcheckln" ] && echo 1 || echo 0
 chk 1 "$(grep -c '^    serve_up$' "$script")" "ONE server per step: serve_up is called once (no restart after the warm)"
 chk 0 "$(grep -c "restarting \$name's server" "$script")" "no restart after the pre-warm (that shape paid publication twice)"
 chk 2 "$(grep -c -- '--repeat "\$repeat" --prime' "$script")" "kat is called with --prime (both the run and the check call)"
-chk 1 "$(grep -c 'kat-first-request-nondet \$name" KNOWN' "$script")" "a prime that still differs is its own named KNOWN row"
+chk 1 "$(grep -c 'result "kat-first-request-nondet \$name" "\$kst"' "$script")" "a prime that still differs is its own named row (KNOWN/FAIL decided by kat_known_row, tested in hw_gate_known_nondet_test.sh)"
 chk 1 "$(grep -c '^    : > "\$log"$' "$script")" "the server log is truncated once, before the server starts"
 chk 1 "$(grep -c 'pre-warm for \$name: \${warm_s}s, rc \$warm_rc' "$script")" "and named in the log with rc, so a failed warm says so"
 warm_block=$(awk '/warm_t0=\$\(date \+%s\)/{f=1} f{print} /kernel publication pre-warm for \$name/{if(f) exit}' "$script")

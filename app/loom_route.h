@@ -16,8 +16,9 @@
 // The Loom GPU route (docs/loom-route.md): `1bit serve` serves a .gguf on the GPU through `loom-serve`
 // (AMD's Loom programs on the HRX runtime) when config/loom-routes.json has an entry for that model, and
 // through the llama.cpp fork's llama-server (the frozen fallback) when it has none. A model gets an entry
-// only after it passed the Loom-vs-fallback gate (speed and accuracy, docs/loom-route.md "Gate"), so the
-// shipped table starts empty and serve behaves exactly as before.
+// only after it passed the Loom-vs-fallback gate (speed and accuracy, docs/loom-route.md "Gate"). The shipped
+// table is config/loom-routes.json, not empty: 21 entries at the time of writing, each naming its card and gate
+// link; a GGUF with no entry, or any model under --no-loom / ONEBIT_NO_LOOM=1, takes the llama.cpp fallback.
 //
 // Everything here is a pure function of its inputs (the table text, a reply body, a byte stream), so
 // tests/loom_route_test.cpp checks it without a GPU or a server:

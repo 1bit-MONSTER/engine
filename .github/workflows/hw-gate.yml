@@ -44,9 +44,11 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Branch, tag, SHA or pull/N/head to check"
+        # NO default: `default: main` made a dispatch without `-f ref=` silently test main, not the PR (BACKLOG
+        # 12-14 gufo, run 49196711082: `main -> origin/main`, HEAD 2bb1362 = the pre-bump pair, status posted as the
+        # pin PR's gate). required + no default makes the dispatch API refuse an unnamed ref instead.
+        description: "Branch, tag, SHA or pull/N/head to check (required; there is no default)"
         required: true
-        default: main
       phases:
         description: "Phases to run (build,ops,kat,kld,needle,placement)"
         required: false

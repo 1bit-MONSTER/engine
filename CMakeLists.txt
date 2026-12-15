@@ -1720,6 +1720,10 @@ add_test(NAME hw_gate_box_hold COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_bo
 # hw-gate.yml's prepare step points the gate at the appliance's read-only inputs (/data/ci/hw-gate): HW_GATE_MODELS, and
 # $STORE/kld linked to the KLD bases only when it is empty or a link. The snippet extracted from the workflow; no device.
 add_test(NAME hw_gate_inputs COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_inputs_test.sh)
+# BACKLOG 12-14 (gufo): a hw_gate dispatch without -f ref= tested main, not the PR (workflow_dispatch.ref had
+# default: main), and the persistent build-tree key omitted the pinned gitlinks so a cached tree was reused
+# across a pin bump (build PASS 5 s with nothing recompiled). Lint + driven key arms against a temp git repo.
+add_test(NAME hw_gate_build_pin_key COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_build_pin_key_test.sh)
 # hw-gate keeps ONE box-hold ticket across consecutive GPU steps while they fit in 45 min (run 46014683686 lost the GPU to a
 # lane between two steps). The held-ticket helpers, extracted from the script, against the real appliance box-hold. No device.
 add_test(NAME hw_gate_held_ticket COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_held_ticket_test.sh)

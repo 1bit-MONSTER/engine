@@ -1146,9 +1146,14 @@ note "hw-gate $MODE at $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null): lla
 # ---- build ---------------------------------------------------------------------------------
 if [ -z "$BIN" ]; then
   src=$ROOT/third_party/llama.cpp
-  # one persistent build tree per source path (and per add-on choice), so the runner's checkout
-  # rebuilds incrementally
-  key=$(printf '%s|private=%s' "$src" "$PRIVATE" | sha1sum | cut -c1-10)
+  # one persistent build tree per source path, per add-on choice AND per pinned pair, so the runner's checkout
+  # rebuilds incrementally. The key used to be the path alone, which the runner keeps across a pin bump: the
+  # previous pin's tree was reused and `build` reported PASS 5 s with nothing recompiled (BACKLOG 12-14 gufo,
+  # #4452's red gate). The pins are read the way the note above reads them; no git (both empty) keeps a stable
+  # key instead of failing the build.
+  llama_pin=$(git -C "$ROOT" ls-tree HEAD third_party/llama.cpp 2>/dev/null | awk '{print $3}')
+  hrx_pin=$(git -C "$ROOT" ls-tree HEAD third_party/hrx-system 2>/dev/null | awk '{print $3}')
+  key=$(printf '%s|private=%s|llama=%s|hrx=%s' "$src" "$PRIVATE" "$llama_pin" "$hrx_pin" | sha1sum | cut -c1-10)
   build=$STORE/build-$key
   BIN=$build/bin
   if has build; then

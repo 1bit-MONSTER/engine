@@ -101,6 +101,9 @@
 #include "llama_inproc.h"     // P2: the GGUF route serves from this process by default (owner 12-13 16:00)
 #endif
 #include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
+#ifdef __APPLE__
+#include <mach-o/dyld.h>   // _NSGetExecutablePath for the Metal module question (P5, engine#3883)
+#endif
 #include "loom_community.h"  // untested community Loom cards behind --allow-untested (engine#3840)
 #include "models_plan.h"     // what goes on the stick and whether it fits (engine#3868, part 2)
 #include "loom_community_default.h"  // generated from registry/loom-community.json
@@ -149,6 +152,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <filesystem>
@@ -478,6 +482,8 @@ static bool ggml_vulkan_module_present(std::string * where = nullptr);  // defin
 static bool ggml_vulkan_backend_available(); // the module is there AND registered a device (P3, #4375)
 static bool ggml_cuda_module_present(std::string * where = nullptr);    // the same two questions for route 4 (P4)
 static bool ggml_cuda_backend_available();
+static bool ggml_metal_module_present(std::string * where = nullptr);   // and for route 5 (P5, engine#3883)
+static bool ggml_metal_backend_available();
 
 void refuse_removed_device(const std::string& device) {
     // RFC #213 (2026-10-01) removed the Vulkan route when the engine built no Vulkan llama.cpp. P3 reverses that for
@@ -1787,6 +1793,58 @@ static bool ggml_cuda_module_present(std::string * where) {
     if (!fs::exists(beside, ec)) return false;
     if (where != nullptr) *where = beside.string();
     return true;
+}
+
+// P5 (engine#3883 route 5, #4472 review): the same two questions for ggml-metal, which is what /v1/route's
+// `available.metal` was missing -- the key has been emitted since #4414 while `facts.metal` had no writer outside
+// the unit test, so the map answered `false` on every run, macOS included, and a correct Metal build could not be
+// told from a missing module.
+//
+// ggml resolves modules from the executable's own directory (`ggml_get_executable_path`), so the file question is
+// asked there (and through GGML_BACKEND_PATH, as for vulkan/cuda). On Linux that directory is /proc/self/exe;
+// macOS has no /proc and answers through _NSGetExecutablePath, which may return a path with ../ in it -- hence
+// canonical() there. The device question is the registry, as for the other two: name "MTL<n>" and the GPU name as
+// the description (ggml-metal-device.m:1302), so the needle is "MTL".
+static fs::path onebit_self_executable_path() {
+    std::error_code ec;
+#ifdef __APPLE__
+    char buf[4096];
+    uint32_t size = sizeof(buf);
+    if (_NSGetExecutablePath(buf, &size) == 0) {
+        const fs::path p = fs::canonical(fs::path(buf), ec);
+        if (!ec) return p;
+    }
+    return {};
+#else
+    const fs::path p = fs::read_symlink("/proc/self/exe", ec);
+    return ec ? fs::path{} : p;
+#endif
+}
+
+static bool ggml_metal_module_present(std::string * where) {
+    std::error_code ec;
+    const char* env = std::getenv("GGML_BACKEND_PATH");
+    if (env != nullptr && *env != '\0' && fs::exists(env, ec)) {
+        if (where != nullptr) *where = env;
+        return true;
+    }
+    const fs::path self = onebit_self_executable_path();
+    if (self.empty()) return false;
+    // .dylib is the Apple name; .so is checked too so an ELF test tree beside the binary answers the same question.
+    for (const char * name : {"libggml-metal.dylib", "libggml-metal.so"}) {
+        const fs::path beside = self.parent_path() / name;
+        if (fs::exists(beside, ec)) {
+            if (where != nullptr) *where = beside.string();
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool ggml_metal_backend_available() {
+    std::string where;
+    if (!ggml_metal_module_present(&where)) return false;
+    return !onebit::onebit_llama_module_device(where, "MTL").empty();
 }
 
 // engine#3848 item 1 / P2: with ONEBIT_LLAMA_HRX_DL the HRX tree builds `ggml-hrx` as a ggml MODULE, so the
@@ -4029,6 +4087,11 @@ int serve_child(const Options& given) {
         facts.cuda_module   = ggml_cuda_module_present();
         facts.cuda          = ggml_cuda_backend_available();
         facts.cuda_earned   = false;
+        // P5 (engine#3883 route 5): the Metal fact is measured the same way as P3/P4 -- the module beside the
+        // binary, then whether it registered a device. `available.metal` in /v1/route reads this, and #4472's
+        // arm 5a stops refusing once it can.
+        facts.metal_module  = ggml_metal_module_present();
+        facts.metal         = ggml_metal_backend_available();
         route_facts  = facts;
         if (!o.route_order.empty()) {
             std::vector<loom::RouteKind> order;

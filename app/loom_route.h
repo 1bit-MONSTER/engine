@@ -1426,9 +1426,12 @@ struct RouteFacts {
     // does have an NVIDIA device reports "the route is not earned" rather than "no CUDA in this build".
     bool cuda_module = false;
     bool cuda = false;
-    // P5 (engine#3883): a Metal backend that registered a device. Apple builds only -- nothing in this
-    // repository can set it today, which is the point: the slot exists so a macOS build arrives ranked
-    // instead of unranked, and so the skip line can say why it is not used.
+    // P5 (engine#3883): the same two facts for ggml-metal. `metal_module` is the file beside the binary
+    // (libggml-metal.dylib on Apple, libggml-metal.so elsewhere), `metal` is a DEVICE it registered --
+    // measured in app/serve.cpp since #4472's review (the key was emitted, the value never written, so
+    // `available.metal` answered false on every run). Nothing in a Linux build has the module: the fact
+    // stays false there and the skip line says why the route is not used.
+    bool metal_module = false;
     bool metal  = false;
     // Owner ruling 12-15 10:00, RFC #213: explicit selection of Vulkan is allowed again. The DEFAULT order still
     // sends no traffic to it until its measured tok/s + same-top-1 row lands -- "each route is earned" -- so being

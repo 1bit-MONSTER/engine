@@ -198,6 +198,8 @@ void usage() {
         "                      together (default 400); a placement that cannot finish a window's\n"
         "                      steps inside it stops the pairing, and fewer than three windows\n"
         "                      leaves one run per arm, reported as unpaired: the static plan runs\n"
+        "  --probe-windows N   paired windows to attempt (default 5); fewer than three cannot\n"
+        "                      pair a median and are reported as one run per arm, unpaired\n"
         "  --window N          replay the prompt in windows of N tokens as prefill: each window\n"
         "                      demands its per-layer expert union once (N = 1 is the per-token path)\n");
 }
@@ -271,6 +273,7 @@ int run_moe_cache(int argc, char** argv) {
     int warm = 64, max_tokens = 1 << 30, lookahead = 1, window = 0;
     bool placement_probe = true;
     int probe_tokens = 16;
+    int probe_windows = kProbeWindows;
     double probe_budget_ms = 400;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
@@ -295,6 +298,7 @@ int run_moe_cache(int argc, char** argv) {
         else if (a == "--no-placement-probe") placement_probe = false;
         else if (a == "--probe-tokens") probe_tokens = std::stoi(next());
         else if (a == "--probe-budget") probe_budget_ms = std::stod(next());
+        else if (a == "--probe-windows") probe_windows = std::stoi(next());
         else if (a == "--help" || a == "-h") { usage(); return 0; }
         else throw std::runtime_error("unknown option " + a);
     }
@@ -302,6 +306,7 @@ int run_moe_cache(int argc, char** argv) {
     if (prefetch != "none" && prefetch != "k" && prefetch != "2k" && prefetch != "oracle")
         throw std::runtime_error("--prefetch none|k|2k|oracle");
     if (probe_tokens < 1) throw std::runtime_error("--probe-tokens needs at least 1 decode step");
+    if (probe_windows < 1) throw std::runtime_error("--probe-windows needs at least 1 window");
 
     const GgufIndex index = GgufIndex::open(model);
     const auto tokens = load_trace(trace);
@@ -413,7 +418,7 @@ int run_moe_cache(int argc, char** argv) {
     const char* given_name = plan.opt.per_layer ? "per layer" : "shared";
     const char* alt_name = other.opt.per_layer ? "per layer" : "shared";
 
-    const int windows = kProbeWindows;                              // odd, >= 3
+    const int windows = probe_windows;
     const int window_tokens = std::max(1, probe_tokens / windows);  // --probe-tokens, split across them
     // What is left of a placement's cap; 0.001 rather than 0, which means "no deadline".
     const auto left = [&](double spent) {

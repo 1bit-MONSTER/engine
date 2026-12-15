@@ -275,7 +275,9 @@ prefetch consumer (the streamer's in-graph op) is the step that needs the GPU la
   every decision under 5 % wrong in at least one trace). The probe replays the warm window
   for each measured run, so a full probe costs one untimed warm-up plus two orders of timed
   steps; raise `--probe-budget` past twice the window's own time to keep a slow model paired,
-  and pass `--no-placement-probe` when a run has to be repeatable.
+  pass `--probe-windows N` to cap the paired windows (default 5; below three the probe reports
+  one run per arm, unpaired, and keeps the static plan), and pass `--no-placement-probe` when a
+  run has to be repeatable.
 
   `--window N` measures a **prefill** instead of decode: the trace's prompt tokens are replayed
   in windows of `N`, each window demanding its layers' expert union once (the layer-major pass),

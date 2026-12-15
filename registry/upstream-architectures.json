@@ -3,9 +3,9 @@
  "upstream": {
   "repo": "ggml-org/llama.cpp",
   "branch": "master",
-  "commit": "fc235780d02c81c669de93b9af313b1c62fdb3c3",
+  "commit": "0da2b846c5ab3a009f8ee022e065c95a3c4f4ac4",
   "source": "src/llama-arch.cpp",
-  "sampled": "2026-12-14"
+  "sampled": "2026-12-15"
  },
  "architectures": [
   "clip",
@@ -47,6 +47,7 @@
   "qwen35moe",
   "clef",
   "clef-omni",
+  "clef2",
   "vllm-decision2",
   "qwen4exp",
   "phi2",

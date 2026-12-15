@@ -51,6 +51,12 @@
       "since": "2026-11-15",
       "commit": "7ae3c6b23",
       "why": "TTS model (mtmd)"
+    },
+    "clef2": {
+      "class": "needs-pin-bump",
+      "since": "2026-12-14",
+      "commit": "19e27494b7",
+      "why": "text decoder upstream builds: src/models/clef2.cpp (llama_model_clef2 loads qwen4exp hparams/tensors, plus a head) and llama-arch.cpp registers LLM_ARCH_CLEF2 \"clef2\" (llama_arch_supports_save returns false: the head tensors are not saved). Added upstream 2026-12-14 in 19e27494b7 (#34533 \"model: support clef-2\"); our pin 110e8b55 predates it and registry/architectures.json has no clef2, so it arrives with the next pin bump."
     }
   },
   "accepted_not_upstream": {

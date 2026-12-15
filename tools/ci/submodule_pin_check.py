@@ -28,7 +28,8 @@ not a build failure, but a difference that reads as a model bug.
 `git submodule status` marks exactly that in one character, and this is the check for it:
 
     ' '  the checkout IS the pinned commit                      -> pass
-    '+'  the checkout is a DIFFERENT commit (the #2129 shape)    -> fail
+    '+'  the checkout is a DIFFERENT commit (the #2129 shape)    -> fail in CI or with --require-pins;
+                                                                    outside CI it is a notice, not a finding
     '-'  not initialised (nothing to compare; the build may be
          missing the source or using a system copy)             -> fail with --require-initialised
     'U'  merge conflicts in the submodule                       -> fail
@@ -38,13 +39,18 @@ has uncommitted changes in its own work tree. It prints ' ' for that, and a buil
 2026-11-11 the same box that motivated this check had 301 such files in `third_party/llama.cpp`. Those are reported
 always, and --require-clean turns them into a failure.
 
+Off-pin is the normal state of a lane worktree after any checkout or fetch, so outside CI (CI unset) a '+' row prints
+"off-pin submodule in this checkout, not a finding" and does not red the pre-pr run; CI and callers that build or ship a
+tree (`--require-pins`) still fail on it.
+
 Usage:
-  tools/ci/submodule_pin_check.py --check [--root .] [--require-initialised] [--require-clean]
+  tools/ci/submodule_pin_check.py --check [--root .] [--require-initialised] [--require-clean] [--require-pins]
   tools/ci/submodule_pin_check.py --self-test
 """
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import subprocess
@@ -71,7 +77,8 @@ def parse_status(text: str) -> list[tuple[str, str, str, str]]:
 
 
 def verdict(rows: list[tuple[str, str, str, str]], require_initialised: bool,
-            dirty: dict[str, int] | None = None, require_clean: bool = False) -> tuple[int, list[str]]:
+            dirty: dict[str, int] | None = None, require_clean: bool = False,
+            off_pin_is_failure: bool = True) -> tuple[int, list[str]]:
     """(rc, messages). rc 0 pass, 1 a submodule is not at its pin, 2 nothing readable.
 
     `dirty` maps a path to the number of paths its work tree has changed (git status --porcelain). A submodule at its
@@ -81,7 +88,7 @@ def verdict(rows: list[tuple[str, str, str, str]], require_initialised: bool,
     if not rows:
         return 2, ["submodule_pin: no submodules reported - cannot tell, and that is not a pass"]
     out: list[str] = []
-    bad = unknown = uninit = dirty_at_pin = 0
+    bad = unknown = uninit = dirty_at_pin = off_pin = 0
     for flag, sha, path, describe in rows:
         if flag == " ":
             n, ndel = (dirty or {}).get(path, (0, 0))
@@ -113,7 +120,10 @@ def verdict(rows: list[tuple[str, str, str, str]], require_initialised: bool,
             unknown += 1
             out.append(f"submodule_pin: cannot parse this status line, so not judged: {path}")
         elif flag == "+":
-            bad += 1
+            if off_pin_is_failure:
+                bad += 1
+            else:
+                off_pin += 1
             out.append(
                 f"submodule_pin: {path} is checked out at {sha[:12]}, which is NOT the commit this tree pins, "
                 f"so the build compiles an un-pinned dependency. Repair, in this order: if the PIN is right, "
@@ -135,12 +145,15 @@ def verdict(rows: list[tuple[str, str, str, str]], require_initialised: bool,
             out.append(f"submodule_pin: {path} has merge conflicts in its own work tree")
     if bad:
         return 1, out
+    if off_pin:
+        out.append("submodule_pin: off-pin submodule in this checkout, not a finding "
+                   "(CI or --require-pins makes it a failure)")
     if unknown and not (len(rows) - unknown):
         return 2, out
     if dirty_at_pin and not require_clean:
         out.append(f"submodule_pin: WARNING, not a failure: {dirty_at_pin} submodule(s) at their pin with a dirty work tree (--require-clean makes this an error)")
     out.append(
-        f"submodule_pin: {len(rows) - bad - unknown - uninit} submodule(s) at their pinned commit"
+        f"submodule_pin: {len(rows) - bad - unknown - uninit - off_pin} submodule(s) at their pinned commit"
         + (f", {uninit} not initialised" if uninit else "")
         + (f", {unknown} unparseable" if unknown else "")
     )
@@ -204,6 +217,11 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help="treat a submodule that is at its pin with a dirty work tree as a failure (CI uses this)",
     )
+    ap.add_argument(
+        "--require-pins",
+        action="store_true",
+        help="fail on an off-pin submodule even outside CI (a caller that builds or ships this tree uses this)",
+    )
     args = ap.parse_args(argv)
 
     if args.self_test:
@@ -215,7 +233,7 @@ def main(argv: list[str]) -> int:
         return 2
     rows = parse_status(text)
     rc, messages = verdict(rows, args.require_initialised, run_dirty(pathlib.Path(args.root).resolve(), rows),
-                           args.require_clean)
+                           args.require_clean, bool(os.environ.get("CI")) or args.require_pins)
     for m in messages:
         print(m)
     return rc
@@ -290,6 +308,19 @@ def self_test() -> int:
     # one bad among several still fails: the check is not 'all lines' or 'the first line'
     check(verdict(parse_status(at_pin + ahead + at_pin), False)[0] == 1,
           "one '+' among three lines still fails")
+
+    # BACKLOG line 393: off-pin is normal in a lane worktree, so outside CI it is a notice unless --require-pins.
+    _off_rc, _off_msgs = verdict(parse_status(ahead), False, off_pin_is_failure=False)
+    check(_off_rc == 0, "outside CI an off-pin submodule is not a finding")
+    check(any("off-pin submodule in this checkout, not a finding" in m for m in _off_msgs),
+          "...and the notice says exactly that")
+    check(any("NOT the commit this tree pins" in m for m in _off_msgs),
+          "...while still naming the submodule and the pin")
+    check(verdict(parse_status(ahead + conflict), False, off_pin_is_failure=False)[0] == 1,
+          "an off-pin notice does not mask a merge conflict")
+    check(verdict(parse_status(ahead), False, {"third_party/llama.cpp": (5, 0)}, True,
+                  off_pin_is_failure=False)[0] == 0,
+          "a dirty '+' row is ignored as dirty either way")
 
     # run_dirty() itself -- where the column logic lives -- against a real repo with one work-tree deletion (` D`) and one
     # staged deletion (`D `). The arms above feed verdict() a dict, so without this the new logic is only covered by hand.

@@ -807,7 +807,7 @@ preflight_submodules() {
     # An older ref does not carry the tool. That is not a failure, but it is not a pass either: say that the tree was not
     # inspected, because a silent 0 here is a check that reports success for doing nothing.
     [ -f "$check" ] || { echo "preflight: WARNING, not blocking: $src has no tools/ci/submodule_pin_check.py (a ref older than engine#2129), so submodule drift is not checked for this build"; return 0; }
-    out=$(python3 "$check" --check --root "$src" 2>&1) || rc=$?
+    out=$(python3 "$check" --check --root "$src" --require-pins 2>&1) || rc=$?
     case "$rc" in
         0) printf '%s\n' "$out" | grep -v 'at their pinned commit' | sed 's/^/preflight: /' ;;
         2) printf '%s\n' "$out" | sed 's/^/preflight: /'

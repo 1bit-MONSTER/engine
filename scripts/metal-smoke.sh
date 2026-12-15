@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# metal-smoke.sh -- the three things only Apple hardware can prove about route 5
+#
+# P5 of the one-binary direction (engine#3883) is wired and unexecuted: the route
+# slot (#4414), the option (#4416) and a compile+linkage row (#4408, disabled)
+# are merged, but no macOS runner has ever started for this repo, so nothing has
+# built the module or seen a Metal device. This script is the whole task for a
+# rented Mac -- it runs the arms and prints the evidence block that a row on
+# #3883 would quote.
+#
+#   scripts/metal-smoke.sh --engine /path/to/engine [--model tiny.gguf] [--build build]
+#
+# Arms, in order, each failing by name:
+#   1  this host is Apple and the Metal toolchain is present (the 688 MB step that
+#      was missing on 2026-09-23 and costs an hour if discovered late)
+#   2  the configure-through-the-option path accepts ONEBIT_LLAMA_METAL_DL=ON
+#   3  build/, then libggml-metal*.dylib exists -- the module was produced
+#   4  `otool -L` on the binary names NEITHER ggml-metal NOR Metal.framework:
+#      a linked module and a compiled-in Metal both "work", and this route is a module
+#   5  the route SEES the device: --print-backend must pick metal and must not say
+#      "no Metal backend on this box", which is the skip line the slot prints when
+#      the fact is false (#4414)
+#
+# Arm 5 needs a model to serve. Without --model it is reported as SKIP, never as a
+# pass: a smoke that silently omits the only arm that proves loading is worse than
+# no smoke.
+#
+# Arm 5a reads /v1/route's `available.metal`. In this engine that key is emitted but
+# its value is never computed: `RouteFacts::metal` defaults to false and no line in
+# app/ sets it (app/serve.cpp fills loom/hip/vulkan/cuda; only tests/loom_route_test
+# writes f.metal), so on **every** run -- macOS included -- it answers false. A
+# rented Mac whose module built and loaded perfectly would therefore see arm 5a
+# fail and arm 5b trip behind it, and the hour would end blaming the module.
+#
+# So `false` (and `absent`) is a REFUSE, not a FAIL: exit 2 with the engine gap
+# named (engine#3883 P5: populate `facts.metal`), so nobody books a Mac to watch a
+# script fail for a reason the Mac cannot fix. A refusal is counted and makes the
+# run INCOMPLETE exactly like a skip. `true` still passes, and an unreadable answer
+# is still a failure -- the script could not look, versus the engine could not say.
+
+set -euo pipefail
+
+engine=""
+model=""
+build="build"
+
+usage() {
+    cat <<'USAGE'
+usage: scripts/metal-smoke.sh --engine DIR [--model FILE.gguf] [--build DIR]
+
+  --engine DIR    the engine checkout to build (required)
+  --model FILE    a small GGUF for the load smoke; WITHOUT it arm 5 is reported
+                  SKIP, never PASS -- it is the only arm that proves the module loads
+  --build DIR     build directory (default: build)
+
+Runs the five arms a rented Mac needs for engine#3883 P5 and prints the evidence
+block. Fails by name on the first thing that is wrong; arms 3-4 do not run if the
+configure or the build failed.
+USAGE
+    exit 2
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --engine) engine=${2:-}; shift 2 ;;
+        --engine=*) engine=${1#*=}; shift ;;
+        --model) model=${2:-}; shift 2 ;;
+        --model=*) model=${1#*=}; shift ;;
+        --build) build=${2:-}; shift 2 ;;
+        --build=*) build=${1#*=}; shift ;;
+        -h|--help) usage ;;
+        *) echo "metal-smoke: unknown argument '$1'" >&2; usage ;;
+    esac
+done
+
+[ -n "$engine" ] || { echo "metal-smoke: --engine is required" >&2; usage; }
+[ -d "$engine" ] || { echo "metal-smoke: --engine '$engine' is not a directory" >&2; exit 2; }
+[ -f "$engine/CMakeLists.txt" ] || { echo "metal-smoke: '$engine' has no CMakeLists.txt -- is it the engine checkout?" >&2; exit 2; }
+cd "$engine"
+
+fails=0
+skips=0
+refuses=0
+pass() { printf 'ok    %s\n' "$1"; }
+fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
+# A skip is not a pass: the whole point of this script is the arms that need Apple
+# hardware, so a run that skips one of them proved less than the header claims and
+# must not exit 0. Counting them is what makes that checkable (review on #4472).
+skip() { printf 'skip  %s\n' "$1"; skips=$((skips + 1)); }
+# A refusal is the script saying "this arm cannot prove its claim in THIS engine,
+# and the gap is named" -- distinct from a failure (something is wrong here).
+refuse() { printf 'REFUSE %s\n' "$1"; refuses=$((refuses + 1)); }
+
+# --- arm 1: Apple, and the toolchain that a configure will otherwise fail on ---
+if [ "$(uname -s)" != "Darwin" ]; then
+    fail "arm 1: this is $(uname -s), not Darwin -- ONEBIT_LLAMA_METAL_DL refuses off Apple, so there is nothing here to smoke"
+    echo "metal-smoke: refusing to run the remaining arms on a host that cannot build Metal" >&2
+    exit 1
+fi
+pass "arm 1a: Darwin ($(sw_vers -productVersion 2>/dev/null || echo 'version unknown'))"
+if xcrun -f metal >/dev/null 2>&1; then
+    pass "arm 1b: the Metal toolchain is present ($(xcrun -f metal))"
+else
+    fail "arm 1b: no 'metal' compiler -- run: xcodebuild -downloadComponent MetalToolchain (688 MB; without it the configure fails, which cost a rented hour on 2026-09-23)"
+fi
+
+# --- arm 2: configure through the engine's own option ---
+# The option is the one place that decides GGML_METAL/GGML_BACKEND_DL/GGML_NATIVE for
+# route 5, and it REFUSES on a host that cannot build Metal -- so a successful
+# configure here is also the check that this host is what it claims.
+if cmake -B "$build" -DCMAKE_BUILD_TYPE=Release -DONEBIT_LLAMA_METAL_DL=ON -DONEBIT_LLAMA_INPROC=ON >"$build.configure.log" 2>&1; then
+    pass "arm 2: configure accepted -DONEBIT_LLAMA_METAL_DL=ON (log: $build.configure.log)"
+else
+    fail "arm 2: configure refused (log: $build.configure.log, tail follows)"
+    tail -20 "$build.configure.log" >&2 || true
+fi
+
+# --- arm 3: build, then the module must exist ---
+if cmake --build "$build" -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 8)" >"$build.build.log" 2>&1; then
+    pass "arm 3a: build completed (log: $build.build.log)"
+else
+    fail "arm 3a: build failed (log: $build.build.log, tail follows)"
+    tail -30 "$build.build.log" >&2 || true
+fi
+mod=$(find "$build" -name 'libggml-metal*.dylib' -type f 2>/dev/null | head -1)
+if [ -n "$mod" ]; then
+    mod_bytes=$(wc -c < "$mod" 2>/dev/null | tr -d " ")   # portable: BSD stat -f%z and GNU stat -c%s disagree
+    # A 0-byte file named libggml-metal.dylib is not a module, and `find` finds it just
+    # as happily as a real one. Size, then the Mach-O magic, then the name.
+    if [ "${mod_bytes:-0}" -le 0 ]; then
+        fail "arm 3b: $mod exists but is empty -- an empty file satisfies 'the dylib is there' and nothing else"
+    elif file "$mod" 2>/dev/null | grep -qi 'Mach-O'; then
+        pass "arm 3b: module $mod ($mod_bytes bytes, Mach-O)"
+    else
+        fail "arm 3b: $mod is not a Mach-O dynamic library (file: $(file -b "$mod" 2>/dev/null || echo 'file(1) missing'))"
+    fi
+else
+    fail "arm 3b: no libggml-metal*.dylib under $build -- GGML_BACKEND_DL did not produce a module"
+fi
+
+# --- arm 4: the binary must NOT carry Metal ---
+bin=$(find "$build" -maxdepth 2 -name 1bit -type f 2>/dev/null | head -1)
+if [ -z "$bin" ]; then
+    fail "arm 4: no 1bit under $build -- the linkage claim cannot be checked (an empty path would make otool 'succeed' at looking at nothing)"
+elif ! otool -L "$bin" > "$build.otool.log" 2>&1; then
+    # otool failing (not a Mach-O executable, or the file is a shell script a stub
+    # harness put there) used to fall through to the pass branch, because a grep that
+    # matches nothing in an error message looks exactly like "no Metal linked".
+    fail "arm 4: otool could not read $bin, so 'does not link Metal' is unproven (log: $build.otool.log)"
+elif grep -qi 'libggml.metal\|ggml-metal\|Metal\.framework' "$build.otool.log"; then
+    fail "arm 4: $bin links Metal -- the module claim is false"
+    grep -i metal "$build.otool.log" >&2 || true
+else
+    pass "arm 4: $bin does not link Metal (it is a module beside it)"
+fi
+
+# --- arm 5: the module LOADS, then the route uses it ---
+# Two different claims, and the first is the one that matters (owner, 12-22): a route
+# line is a decision, while `available.metal` in /v1/route is the module itself being
+# asked -- it is computed by loading ggml-metal and counting the devices it registered
+# (engine#4375's split: "file present" vs "device registered"). A build can route
+# correctly and still have an unloadable module, so the load is asserted first and
+# separately; only then does the route decision mean anything.
+if [ -z "$model" ]; then
+    skip "arm 5a: no --model given, so the module was not loaded -- /v1/route is the arm that proves ggml-metal LOADS"
+    skip "arm 5b: and the route decision was not observed either"
+else
+    scratch=$(mktemp -d)
+    port=$(( 20000 + RANDOM % 20000 ))
+    "$bin" serve -m "$model" --port "$port" >"$scratch/serve.log" 2>&1 &
+    spid=$!
+    up=0
+    for _ in $(seq 1 600); do   # 60 s: a 30B MoE load is minutes, a tiny model is seconds
+        if curl -fsS "http://127.0.0.1:$port/v1/route" >"$scratch/route.json" 2>/dev/null; then up=1; break; fi
+        kill -0 "$spid" 2>/dev/null || break
+        sleep 0.1
+    done
+    if [ "$up" = 1 ]; then
+        pass "arm 5a-server: /v1/route answered on port $port"
+        loaded=$(python3 - "$scratch/route.json" <<'PYEOF'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("unreadable"); raise SystemExit
+av = d.get("available", {})
+print("true" if av.get("metal") is True else ("false" if av.get("metal") is False else "absent"))
+PYEOF
+)
+        case "$loaded" in
+            true)    pass "arm 5a: /v1/route says metal is AVAILABLE -- ggml-metal loaded and registered a device" ;;
+            false)   a5_refused=1
+                     refuse "arm 5a: /v1/route says available.metal=false, but that value is not measured: RouteFacts::metal defaults to false and nothing in app/ sets it (serve.cpp has no facts.metal line; only tests/loom_route_test.cpp writes it) -- engine#3883 P5 must populate it. This is the engine gap, not the module (module on disk: $(for m in "$build"/libggml-metal*.dylib; do [ -f "$m" ] && basename "$m"; done | head -1 | grep . || echo none))" ;;
+            absent)  a5_refused=1
+                     refuse "arm 5a: /v1/route has no 'metal' key at all -- the route map was built without it (stale binary, or an engine older than #4414); arm 5a cannot read availability here" ;;
+            *)       fail "arm 5a: /v1/route was unreadable -- cannot tell whether the module loaded" ;;
+        esac
+    else
+        fail "arm 5a: /v1/route never answered (log: $scratch/serve.log, tail follows) -- the module's load was not observed"
+        tail -20 "$scratch/serve.log" >&2 || true
+    fi
+    kill -9 "$spid" 2>/dev/null || true
+    wait "$spid" 2>/dev/null || true
+
+    # ... and only now the decision: with metal available it must outrank cpu in the order.
+    if [ "${a5_refused:-0}" = 1 ]; then
+        refuse "arm 5b: not observed -- arm 5a refused, so any route decision is about a fact that is never set, not about ggml-metal"
+    elif out=$("$bin" serve -m "$model" --route-order metal,cpu --print-backend 2>&1); then
+        printf '%s\n' "$out" | tail -3
+        if printf '%s' "$out" | grep -qi 'no Metal backend on this box'; then
+            fail "arm 5b: the route skipped metal while /v1/route claimed it available -- the two disagree"
+        elif printf '%s' "$out" | grep -qi 'metal'; then
+            pass "arm 5b: the route took metal"
+        else
+            fail "arm 5b: the route line neither names metal nor explains a skip -- cannot tell"
+        fi
+    else
+        fail "arm 5b: 'serve --print-backend' exited non-zero"
+    fi
+    rm -rf "$scratch"
+fi
+echo
+echo "metal-smoke: $fails failure(s), $skips skipped, $refuses refused"
+if [ "$fails" -ne 0 ]; then
+    exit 1
+fi
+if [ "$skips" -ne 0 ] || [ "$refuses" -ne 0 ]; then
+    # Exit 2, not 0: this run did not prove what the header promises. engine#2876's
+    # convention for "the check could not look" -- and the reason #4472 exists at all.
+    if [ "$refuses" -ne 0 ]; then
+        echo "metal-smoke: INCOMPLETE -- $refuses arm(s) REFUSED: the engine does not populate facts.metal yet (engine#3883 P5), so available.metal is false on every run and the module's load cannot be proven; fix that before booking a Mac"
+    fi
+    if [ "$skips" -ne 0 ]; then
+        echo "metal-smoke: INCOMPLETE -- $skips arm(s) skipped, so the module's load was not proven; pass --model to run arms 5a/5b"
+    fi
+    exit 2
+fi
+echo "metal-smoke: ok -- quote arms 1-5 with the macOS version and the module's size on #3883; nothing here is a tok/s or agreement row, and route 5 stays OFF until those exist"

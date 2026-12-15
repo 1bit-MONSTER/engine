@@ -465,7 +465,16 @@ foreign_device_users() {
     local selftree="$1" line pid
     while IFS= read -r line; do
         pid=${line%% *}
+        # a continuation line of a multi-line cmdline (the body of a heredoc) has no pid: `pgrep -af` joins argv with
+        # spaces but embedded newlines stay newlines, so `bash -c "cat > x.sh <<'EOS'\n--device HRX0 …` arrives as extra
+        # lines whose first field is a flag. They are text, not a process.
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
         case " $selftree " in *" $pid "*) continue ;; esac
+        # engine#4452 attempt 4 (12-14): `pgrep -af` prints the whole `bash -c` SCRIPT TEXT, so a lane writing an A/B
+        # script with a heredoc (`bash -c "cat > /data/dev/st-bpw/ab-zaya.sh <<'EOS' … --device HRX0 …"`) was named
+        # FOREIGN DEVICE OR CODER USER twice while it held no device. A here-document is a program being written, not
+        # an invocation: no server binary carries `<<` in its own argv, and the real shapes pinned in the test have not.
+        case "$line" in *"<<"*) continue ;; esac
         case "$line" in
             *"--device HRX0"*|*"--device hrx"*|*"--device cpu"*|*"--port 8090"*|*"--port=8090"*|*"-ngl 0 "*|*"-ngl 0$"*) \
                 printf '%s\n' "$line" ;;

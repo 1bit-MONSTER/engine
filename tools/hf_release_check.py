@@ -96,6 +96,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -390,13 +391,30 @@ def our_run(repo: str) -> dict | None:
 REPO_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
 
 
-def run_resolves(run: dict | None) -> bool:
+def _git_ignored(path: str, root: str = REPO_ROOT) -> bool:
+    """True when git ignores `path` under `root` (`git check-ignore`), so `git add -A` would skip it.
+
+    `.gitignore:19` is `*.log`, and a file that exists on the author's disk while git ignores it never reaches
+    the commit: the JSON stays, the evidence does not (BACKLOG 12-14 pi-gufo, the #4473 review). Such a path is
+    no more openable to a reader than a missing one. A box without git, or a root that is not a work tree,
+    cannot tell: returns False and exists() alone decides.
+    """
+    try:
+        r = subprocess.run(["git", "-C", root, "check-ignore", "-q", "--", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def run_resolves(run: dict | None, root: str = REPO_ROOT) -> bool:
     """Does the run's `run` point at something a reader can actually open (engine#3723 review)?
 
     The registry's own `_doc` defines `run` as "a log a reader can open", and until #4473's review nothing
     checked it: five rows pointed at `registry/quality-runs/<repo>/quant-Q8_0.log` while the branch carried
     only `run.md`, so the pointer 404'd and the gate still read the row as evidence. A `.gitignore`d `*.log`
-    is the everyday way this happens -- `git add` skips it silently, the JSON stays, the evidence does not.
+    is the everyday way this happens -- `git add` skips it silently, the JSON stays, the evidence does not --
+    so an ignored path is refused even when the file is on this disk (BACKLOG 12-14 pi-gufo).
     A repo-relative path must exist in the tree; an http(s) URL is taken at its word, because the reader can
     open that too and this tool does not fetch.
     """
@@ -407,7 +425,9 @@ def run_resolves(run: dict | None) -> bool:
         return False
     if re.match(r"^[a-z][a-z0-9+.-]*://", where, re.I):
         return True
-    return os.path.exists(os.path.join(REPO_ROOT, where))
+    if _git_ignored(where, root):
+        return False
+    return os.path.exists(os.path.join(root, where))
 # `93.627 ± 0.382 %` is a mean and its uncertainty: the MEAN is the number followed by `±`, so a cell is read
 # left to right for the first number followed by `±` or `%` -- reading `0.382 %` instead cost a 93.6 % card a
 # 0.4 % verdict (measured 2026-12-11).
@@ -2475,6 +2495,31 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
         globals()["HF"], globals()["check_all"] = hf_stub, check_stub
         sys.argv = argv
     ok(rc_json == 1, "main(): the same sweep exits 1 under --json (got %r)" % rc_json)
+
+    # BACKLOG 12-14 (pi-gufo): `.gitignore:19` is `*.log`, so a `run` pointer can exist on the author's disk and
+    # never reach the commit (`git add -A` skips it). `run_resolves` must treat a git-IGNORED path as openable by
+    # nobody, whatever the extension. Hermetic: a temp git repo with `*.log` ignored; the real tree untouched.
+    with tempfile.TemporaryDirectory() as _t:
+        subprocess.run(["git", "-C", _t, "init", "-q"], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(os.path.join(_t, ".gitignore"), "w") as _f:
+            _f.write("*.log\n")
+        for _name in ("run.md", "quant-Q8_0.log"):
+            with open(os.path.join(_t, _name), "w") as _f:
+                _f.write("x\n")
+        ok(run_resolves({"run": "run.md"}, root=_t) is True,
+           "run_resolves: a tracked evidence file resolves")
+        ok(run_resolves({"run": "quant-Q8_0.log"}, root=_t) is False,
+           "run_resolves: a git-IGNORED *.log is no evidence, even when it exists on disk")
+        ok(run_resolves({"run": "not-there.md"}, root=_t) is False,
+           "run_resolves: a missing evidence file still does not resolve")
+        ok(run_resolves({"run": "https://example.invalid/run.log"}, root=_t) is True,
+           "run_resolves: an http(s) pointer is still taken at its word")
+        with tempfile.TemporaryDirectory() as _ng:      # no git work tree: cannot tell, exists() decides
+            with open(os.path.join(_ng, "run.md"), "w") as _f:
+                _f.write("x\n")
+            ok(run_resolves({"run": "run.md"}, root=_ng) is True,
+               "run_resolves: a root that is not a git work tree falls back to exists()")
 
     for f in fails:
         print("FAIL:", f)

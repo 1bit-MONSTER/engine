@@ -54,6 +54,19 @@ chk 1 "$(printf '%s\n' "$out" | grep -c '^4343 ')" "a foreign :8090 coder is nam
 chk 1 "$(printf '%s\n' "$out" | grep -c '^4545 ')" "another :8090 listener is named (port is port)"
 chk 0 "$(printf '%s\n' "$out" | grep -c '^4444 ')" "an unrelated process is not"
 
+# engine#4452 attempt 4 (12-14, measured): the scan matched a lane WRITING a script, because `pgrep -af` prints the whole
+# `bash -c` text and st-bpw's heredoc contained `--device HRX0`. Two lines came out of that run, both false:
+#   FOREIGN DEVICE OR CODER USER before this step -- 148985 /bin/bash -c cat > /data/dev/st-bpw/ab-zaya.sh <<'EOS' …
+# A here-document is a program being written, not an invocation; nor is a heredoc's body a process of its own.
+heredoc_one="148985 /bin/bash -c cat > /data/dev/st-bpw/ab-zaya.sh <<'EOS' llama-server -m m.gguf --device HRX0 -ngl 99 EOS"
+heredoc_multi=$(printf '148986 /bin/bash -c cat > /data/dev/st-bpw/ab-zaya4.sh <<%sEOS%s\n--device HRX0 -ngl 99\n--port 8090\nEOS' "'" "'")
+body_line="--device HRX0 -ngl 99"
+chk 0 "$(printf '%s\n' "$heredoc_one" | foreign_device_users "$self" | grep -c .)" "a bash -c heredoc whose TEXT names --device HRX0 is not a device user"
+chk 0 "$(printf '%s\n' "$heredoc_multi" | foreign_device_users "$self" | grep -c .)" "neither is a multi-line heredoc cmdline, nor its body lines (no pid)"
+chk 0 "$(printf '%s\n' "$body_line" | foreign_device_users "$self" | grep -c .)" "a heredoc body line alone is not a process"
+chk 1 "$(printf '%s\n' "4242 /data/dev/x/hrxprof/bin/llama-server -m m.gguf --device HRX0 -ngl 99" | foreign_device_users "$self" | grep -c '^4242 ')" "a real foreign server cmdline (no heredoc) is still named"
+chk 1 "$(printf '%s\n' "4545 nginx --port 8090" | foreign_device_users "$self" | grep -c '^4545 ')" "and so is a bare :8090 listener"
+
 # #4476 review (17:00Z): the normal step path invokes cool() as a `$0 --cool` CHILD (scripts/hw-gate.sh:841). Inside
 # that child $$ is the child, not the gate, so a tree rooted at $$ cannot see the gate's own servers (siblings of the
 # child) and names them as foreign on every step. gpu() now exports HW_GATE_SELF=$$ (the gate pid) and cool() roots the

@@ -27,6 +27,7 @@
 etc/init.d/[0-9][0-9]onboard-*
 etc/init.d/10lemonade
 etc/init.d/21serial-console
+etc/init.d/31box-memguard
 etc/init.d/zz-onboard-*
 etc/profile.d/[0-9][0-9]onboard-*
 etc/modprobe.d/1bit-*
@@ -44,6 +45,7 @@ etc/1bit/seal-pub.txt
 etc/1bit/libhsa.env
 etc/1bit/palemoon-prefs.js
 usr/local/bin/1bit*
+usr/local/bin/box-memguard-v2
 usr/local/sbin/1bit*
 usr/sbin/1bit-*
 bin/1bit-*

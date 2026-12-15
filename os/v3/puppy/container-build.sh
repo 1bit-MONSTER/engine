@@ -455,7 +455,8 @@ if [ -n "${PAYLOAD:-}" ]; then
         "$skeleton"/etc/init.d/18onboard-mdns \
         "$skeleton"/etc/init.d/20onboard-ssh "$skeleton"/etc/init.d/21serial-console \
         "$skeleton"/etc/init.d/24onboard-webapp "$skeleton"/etc/init.d/26onboard-board \
-        "$skeleton"/etc/init.d/27onboard-installer "$skeleton"/etc/init.d/zz-onboard-ports
+        "$skeleton"/etc/init.d/27onboard-installer "$skeleton"/etc/init.d/31box-memguard \
+        "$skeleton"/etc/init.d/zz-onboard-ports
     echo "   $(du -sh "$skeleton/opt/1bit-package" | cut -f1) in /opt/1bit-package, service in /etc/init.d"
     if [ -n "${LIBHSA_DIR:-}" ]; then
         # The whole runtime set, flat, at the path the engine own fallback scan walks: app/serve.cpp:207

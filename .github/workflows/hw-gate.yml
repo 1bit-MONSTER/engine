@@ -256,8 +256,13 @@ jobs:
             set -- $parents
             if [ "$#" -ge 2 ]; then
               base=$1
-              subj=$(git log -1 --format=%s "$base" 2> /dev/null | cut -c1-90)
-              [ -n "$subj" ] || subj=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$base" --jq '.commit.message | split("\n")[0]' 2> /dev/null | cut -c1-90)
+              # GitHub runs a `run:` step as `bash -e {0}`: the assignment's status is the pipeline's, so a base
+              # commit that is not in the shallow checkout (git log exits 128, hidden by 2> /dev/null) killed the
+              # step at exit 128 before the gate ran (run 49521044408, 7 s). Guard every fallible read with `|| true`
+              # -- the next line is the API fallback that actually supplies the subject there.
+              subj=$(git log -1 --format=%s "$base" 2> /dev/null | cut -c1-90) || true
+              [ -n "$subj" ] || subj=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$base" --jq '.commit.message | split("\n")[0]' 2> /dev/null | cut -c1-90) || true
+              [ -n "$subj" ] || subj="?"
               echo "hw-gate: base commit $base ($subj)"
               echo "hw-gate: a merge ref; if that base is behind origin/main, main moved after the ref was built"
             else

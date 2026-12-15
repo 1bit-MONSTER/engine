@@ -183,6 +183,10 @@ def diff_base(base):
     ("b0c51303e -> 060a1c645 is behind", #4540 and #4542, neither touching a pin: main had moved under them).
     What a PR can roll back is what its own diff moves -- merge-base(base, HEAD)..HEAD. On a branch that is up to
     date (or on main itself) the merge-base is `base`, so nothing else changes.
+
+    A depth-1 checkout has no ancestry to merge-base: HEAD (GitHub's merge ref) and a --depth=1 base ref are two
+    shallow roots and `git merge-base` answers nothing (review on engine#4544). The caller that needs this (ci.yml's
+    pins step) therefore deepens both refs before calling -- `--deepen` here or the red comes back.
     """
     r = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True)
     mb = r.stdout.strip()

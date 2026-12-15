@@ -124,7 +124,14 @@ jobs:
           # `origin/main` (1ab03ae4) says `FAIL third_party/lemonade: f7b9b6847 -> cacc2bbed is behind` -- the PR
           # would have undone #4334's pin. `pin_moved` (.github/workflows/hw-gate.yml) already compares this way.
           # A failed fetch fails the step (this shell runs with -e): for a required check, red is the safe direction.
-          git fetch -q --no-tags --depth=1 origin "${{ github.base_ref }}"
+          # engine#4544: check_pins compares the PR's own diff (merge-base(base, HEAD)..HEAD), and a `--depth=1`
+          # checkout has no ancestry for that -- HEAD (GitHub's merge ref) and a `--depth=1` base ref are two shallow
+          # roots and `git merge-base` answers nothing, which put the old base-vs-HEAD compare back and red-ed a PR
+          # that touched no pin (#4540, #4542: main's pin bump landed under them). Deepen BOTH sides enough to meet:
+          # a few commits for the merge ref (its two parents and the base it was merged into) and the base branch
+          # down to that point.
+          git fetch -q --no-tags --deepen=50 origin "${{ github.base_ref }}"
+          git fetch -q --no-tags --deepen=10 origin "+refs/pull/${{ github.event.pull_request.number }}/merge:refs/remotes/pull/${{ github.event.pull_request.number }}/merge"
           # rc 2 is the tool's "a pin moved and I could not compare it" -- failing closed, but a dashboards reader
           # should see it apart from a backwards pin (a rename or a 404 is not a bad pin).
           rc=0

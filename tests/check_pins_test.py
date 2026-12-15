@@ -169,8 +169,12 @@ class StaleBranchTest(unittest.TestCase):
         # commit A: the pin the branch will be cut at
         self.sh("update-index", "--add", "--cacheinfo", f"160000,{self.OLD},third_party/llama.cpp")
         self.write("config/lemonade-pin.json", '{\n "fork": "' + "a" * 40 + '"\n}\n')
-        self.sh("add", "config/lemonade-pin.json")
+        self.sh("add", ".gitmodules", "README.md", "config")
         self.a = self.commit("A: pin " + self.OLD[:9], add_all=False)
+        # C: an unrelated commit on main after A -- the base a PR cut at A is later merged into (the merge base)
+        self.write("c.txt", "main moved, no pin\n")
+        self.sh("add", "c.txt")
+        self.c = self.commit("C: main moves, no pin", add_all=False)
         # main moves both pins (gitlink + the lemonade FILE_PINS entry) -- what #4537/#4539 did under #4540
         self.sh("update-index", "--add", "--cacheinfo", f"160000,{self.NEW},third_party/llama.cpp")
         self.write("config/lemonade-pin.json", '{\n "fork": "' + "b" * 40 + '"\n}\n')
@@ -207,6 +211,78 @@ class StaleBranchTest(unittest.TestCase):
     def test_the_merge_base_is_what_a_pr_s_diffs_against(self):
         self.assertEqual(check_pins.diff_base(self.b), self.a)
         self.assertEqual(check_pins.diff_base("HEAD"), self.pr_head)
+
+    def ci_clone(self, deepen=False):
+        """A depth-1 clone shaped like CI's build job: the PR's merge ref (merged into C, the main it was pushed
+        against, so its tree still carries the OLD pin) as a shallow root, and origin/main (B, the NEW pin) fetched
+        --depth=1 as another. `git merge-base origin/main HEAD` answers nothing there. `deepen=True` runs the two
+        fetches ci.yml's pins step now does and makes the merge base reachable."""
+        import subprocess, tempfile
+        self.sh("checkout", "-q", "-b", "mr", self.c)
+        self.sh("merge", "-q", "--no-ff", "-m", "mr: merge pr into C", "pr")
+        self.sh("checkout", "-q", "pr")
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        clone = os.path.join(d.name, "repo")
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", "mr",
+                        "file://" + self.repo, clone], check=True, capture_output=True, text=True)
+        subprocess.run(["git", "-C", clone, "fetch", "-q", "--depth", "1", "origin",
+                        "main:refs/remotes/origin/main"], check=True, capture_output=True, text=True)
+        if deepen:
+            for refspec in ("+refs/heads/main:refs/remotes/origin/main", "+refs/heads/mr:refs/remotes/origin/mr"):
+                subprocess.run(["git", "-C", clone, "fetch", "-q", "--deepen=10", "origin", refspec],
+                               check=True, capture_output=True, text=True)
+        return clone
+
+    def test_a_depth_one_clone_has_no_merge_base_in_git(self):
+        import subprocess
+        clone = self.ci_clone()
+        r = subprocess.run(["git", "-C", clone, "rev-list", "--parents", "-n", "1", "HEAD"],
+                           capture_output=True, text=True)
+        self.assertEqual(len(r.stdout.split()), 1, r.stdout)        # one word: a shallow root
+        r = subprocess.run(["git", "-C", clone, "merge-base", "origin/main", "HEAD"],
+                           capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0, r.stdout)              # git has nothing to answer with
+
+    def test_the_depth_one_clone_reproduces_the_reported_red(self):
+        # control: without the history ci.yml's pins step now fetches, the depth-1 clone falls back to base
+        # (origin/main, the newer pin) against the stale merge ref's older one -> the FAIL from #4540/#4542
+        clone = self.ci_clone()
+        os.chdir(clone)
+        try:
+            rc, out, _ = self.run_check("origin/main", status="behind")
+        finally:
+            os.chdir(self.repo)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("is behind", out)
+
+    def test_deepening_both_sides_finds_the_merge_base_and_clears_the_red(self):
+        # the ci.yml pins step's two --deepen fetches on the same depth-1 clone: merge-base is now C (the main
+        # the merge ref was built on), the pins are unchanged against it, and the run is clean
+        import subprocess
+        clone = self.ci_clone(deepen=True)
+        os.chdir(clone)
+        try:
+            mb = subprocess.run(["git", "merge-base", "origin/main", "HEAD"],
+                                capture_output=True, text=True).stdout.strip()
+            self.assertEqual(mb, self.c)
+            self.assertEqual(check_pins.diff_base("origin/main"), self.c)
+            rc, out, _ = self.run_check("origin/main", status="behind")
+        finally:
+            os.chdir(self.repo)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+
+    def test_the_ci_pins_step_deepens_both_sides(self):
+        # the workflow must keep the two fetches that make the merge base reachable (the arm above runs the same)
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        with open(os.path.join(root, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            wf = f.read()
+        at = wf.index("Submodule pins only move forward")
+        step = wf[at:at + 4000]
+        self.assertIn("--deepen=", step)
+        self.assertIn("refs/pull/", step)
+        self.assertNotIn("--depth=1 origin \"${{ github.base_ref }}\"", step)
 
     def test_a_stale_branch_that_touches_no_pin_is_not_a_rollback(self):
         # sanity: the commits carry the pins the fixture talks about (a --cacheinfo gitlink an `add -A` dropped

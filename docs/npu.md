@@ -4268,11 +4268,13 @@ the images it writes.
 | `npu/mtp/draft.h` | the policy: draft `k`, verify as **one** `M = k+1` batch, commit the longest prefix the base agrees with, redraft |
 | `npu/mtp/mtp_head.{h,cpp}` | the drafter: one head step per proposed token, chained on its own hidden |
 | `npu/mtp/forward_base.h` | `BaseModel` over the real `Q4nxNpuForward`, with the deferred GDN commit |
-| `tools/mtp_acceptance` | the measurements: `--offline`, `--live`, `--live --match`, `--batchcheck` |
+| `tools/mtp_acceptance` | the measurements: `--offline`, `--live`, `--live --match`, `--live --widths 1,2,4,7 --per-cycle`, `--batchcheck` |
 
 `tools/mtp_acceptance --offline` scores the drafter alone on the base's own greedy stream, `--live` runs the loop,
 `--live --match` scores both **at the loop's own chain positions** (so the two per-depth tables are one measurement
-sampled two ways), and `--batchcheck` takes the verify batch's M-curve.
+sampled two ways), and `--batchcheck` takes the verify batch's M-curve. `--live --widths 1,2,4,7 --per-cycle` sweeps
+the listed fixed draft widths and prints one `cycle <n> width <k> drafted <nd> accepted <a> verify_ms <ms>` row per
+speculative round (from `Stats::cycles`), giving `spec_width.h`'s `a + b*k` cost table its measured input.
 
 `NPU_BATCH_CHECK=1` is the oracle underneath that check. Every `step_batch` first replays its rows with sequential
 `step()` calls and prints `[batchcheck] M=.. positions=a..b` with the argmax at the last row and a bitwise row count

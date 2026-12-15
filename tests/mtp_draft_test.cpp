@@ -1210,6 +1210,51 @@ int main() {
         check(rch[0] == 0 && r0 > 0.49 && r0 < 0.51, "width window: an empty window reads the 0.5 prior, not 0");
     }
 
+    // [18e] BACKLOG line 45: the per-cycle record mtp_acceptance --per-cycle prints (width, drafted, accepted,
+    // verify_ms). Both loop shapes record one entry per speculative batch, with the width that round used and a
+    // measured (non-negative) verify time -- the input the a+b*k cost table had none of.
+    {
+        ToyBase m(8);
+        PerfectHead ph;
+        Options o = base_opt;
+        o.k = 4;
+        const Result r = onebit::npu::mtp::run(m, &ph, P, o);
+        bool ok = r.ok && !r.stats.cycles.empty() && r.stats.cycles.size() == (size_t)r.stats.iterations;
+        for (const auto& c : r.stats.cycles)
+            ok = ok && c.width == 4 && c.drafted >= 1 && c.drafted <= 4 && c.accepted <= c.drafted && c.verify_ms >= 0.0;
+        char msg[180];
+        std::snprintf(msg, sizeof msg, "per-cycle stats: one record per speculative round (cycles %zu, iterations %d)",
+                      r.stats.cycles.size(), r.stats.iterations);
+        check(ok, msg);
+        ToyBase m2(8);
+        OnePassHead op(OnePassHead::kPerfect, (int)P.size());
+        Options o2 = base_opt;
+        o2.k = 4;
+        const Result r2 = onebit::npu::mtp::run(m2, &op, P, o2);
+        bool ok2 = r2.ok && !r2.stats.cycles.empty() && r2.stats.cycles.size() == (size_t)r2.stats.iterations;
+        for (const auto& c : r2.stats.cycles)
+            ok2 = ok2 && c.width == 4 && c.drafted >= 1 && c.drafted <= 4 && c.accepted <= c.drafted && c.verify_ms >= 0.0;
+        std::snprintf(msg, sizeof msg, "per-cycle stats (one-pass): one record per verify batch (cycles %zu, batches %d)",
+                      r2.stats.cycles.size(), r2.stats.batches);
+        check(ok2, msg);
+        // Adaptive width: the recorded width is the round's own choice, inside 1..k, not the outer default.
+        ToyBase ma(8);
+        GarbageHead gh;
+        Options oa = base_opt;
+        oa.k = 4;
+        oa.adaptive_width = true;
+        oa.width_cost.round = 10.0;
+        oa.width_cost.draft = 1.0;
+        const Result ra = onebit::npu::mtp::run(ma, &gh, P, oa);
+        bool oka = ra.ok && !ra.stats.cycles.empty() && ra.stats.cycles.size() == (size_t)ra.stats.iterations;
+        for (const auto& c : ra.stats.cycles)
+            oka = oka && c.width >= 1 && c.width <= 4 && c.drafted >= 1 && c.drafted <= c.width &&
+                  c.accepted <= c.drafted && c.verify_ms >= 0.0;
+        std::snprintf(msg, sizeof msg, "per-cycle stats (adaptive): width is the round's choice (widths %d..%d)",
+                      ra.stats.width_min, ra.stats.width_max);
+        check(oka, msg);
+    }
+
     std::printf(fails ? "\n%d CHECK(S) FAILED\n" : "\nall checks passed\n", fails);
     return fails ? 1 : 0;
 }

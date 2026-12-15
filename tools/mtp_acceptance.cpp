@@ -18,13 +18,18 @@
 //   mtp_acceptance --model <dir> --head-exact <pb16i-exact dir> --head-q4k <q4_k dir>
 //                  [--tokens 64] [--k 4] [--tau 0.6] [--prompts 8] [--residual] [--dry-head]
 //                  [--probe-lm N]
-//                  [--offline [--positions-in F]] [--live [--positions-out F] [--match]]
+//                  [--offline [--positions-in F]]
+//                  [--live [--positions-out F] [--match] [--widths 1,2,4,7] [--per-cycle]]
 //
 // --match is the one that settles "live equals offline": the live loop records where it opened its chains
 // (`--positions-out` writes them; `--offline --positions-in` scores those positions only), and --match scores the
 // offline protocol at exactly those positions inside the same process, then prints live vs offline per depth with
 // the 2 pp bar.  Without it the two tables are different samples of the same drafter and the difference is mostly
 // which positions each one happened to reach.
+//
+// --widths lists the fixed widths a live sweep runs per prompt (default: the one --k width), and --per-cycle
+// prints one `cycle N width W drafted D accepted A verify_ms M` line per speculative round from the loop's own
+// CycleStat record -- the per-cycle input the a + b*k cost table (npu/forward/include/spec_width.h) needs.
 //
 // The base runs the exact route (pb16i container, kernels-m16) through Q4nxNpuForward; the drafter is the MTP
 // head on the host (npu/mtp/mtp_head.h, the pb16i-exact arithmetic: the same codes, magnitudes and host
@@ -264,7 +269,8 @@ int main(int argc, char** argv) {
     float tau = 0.6f;
     bool residual = false, dry = false, selftest = false, offline = false, live = false, batchcheck = false;
     int probe_lm = 0;
-    bool match_mode = false;
+    bool match_mode = false, per_cycle = false;
+    std::string widths_arg;
     std::string gold, positions_out, positions_in;
     // prompt index -> the stream positions where the live loop opened its chains
     std::map<int, std::vector<int>> only_positions;
@@ -288,10 +294,36 @@ int main(int argc, char** argv) {
         else if (a == "--batchcheck") batchcheck = true;
         else if (a == "--probe-lm") { const std::string v = (i + 1 < argc) ? argv[++i] : "10"; probe_lm = std::atoi(v.c_str()); }
         else if (a == "--match") match_mode = true;
+        else if (a == "--widths") widths_arg = nexts();
+        else if (a == "--per-cycle") per_cycle = true;
         else if (a == "--positions-out") positions_out = nexts();
         else if (a == "--positions-in") positions_in = nexts();
         else if (a == "--fc-hidden-first") g_fc_hidden_first = true;
         else { std::fprintf(stderr, "unknown arg %s\n", a.c_str()); return 2; }
+    }
+    std::vector<int> width_list;
+    if (!widths_arg.empty()) {
+        std::stringstream ws(widths_arg);
+        std::string item;
+        while (std::getline(ws, item, ',')) {
+            if (item.empty()) { std::fprintf(stderr, "--widths: empty item in '%s'\n", widths_arg.c_str()); return 2; }
+            char* end = nullptr;
+            const long v = std::strtol(item.c_str(), &end, 10);
+            if (!end || *end != '\0' || v < 1 || v > 1024) {
+                std::fprintf(stderr, "--widths: '%s' is not a width in 1..1024\n", item.c_str());
+                return 2;
+            }
+            width_list.push_back((int)v);
+        }
+        if (width_list.empty()) { std::fprintf(stderr, "--widths needs at least one width\n"); return 2; }
+    }
+    if (!width_list.empty() && !live) {
+        std::fprintf(stderr, "--widths is a live-loop sweep; add --live\n");
+        return 2;
+    }
+    if (per_cycle && !live) {
+        std::fprintf(stderr, "--per-cycle needs --live\n");
+        return 2;
     }
     // --selftest-head: no device.  Runs one head step on a frozen input and compares the hidden output with
     // the Python reference's (tools/mtp_head_ref.py head_step) so the C++ arithmetic is checked before any
@@ -331,7 +363,8 @@ int main(int argc, char** argv) {
         return (num / den < 5e-3 && dot / std::sqrt(na * nb) > 0.9999) ? 0 : 1;
     }
     if (model_dir.empty() || head_exact.empty() || head_q4k.empty()) {
-        std::fprintf(stderr, "usage: --model DIR --head-exact DIR --head-q4k DIR [--tokens N] [--k N] [--tau F]\n");
+        std::fprintf(stderr, "usage: --model DIR --head-exact DIR --head-q4k DIR [--tokens N] [--k N] [--tau F]\n"
+                             "       [--live [--widths 1,2,4,7] [--per-cycle]]\n");
         return 2;
     }
     Weights w;
@@ -540,6 +573,13 @@ int main(int argc, char** argv) {
         double tot_ms_step = 0, tot_ms_batch = 0, tot_ms_draft = 0, tot_ms_commit = 0;
         const bool phase_split = std::getenv("MTP_PHASE_SPLIT") != nullptr;
         DepthCounts matched;      // --match: the offline protocol scored where THIS run opened its chains
+        const std::vector<int> run_widths = width_list.empty() ? std::vector<int>{k} : width_list;
+        if (run_widths.size() > 1) {
+            std::printf("== widths sweep:");
+            for (int w : run_widths) std::printf(" %d", w);
+            std::printf("\n");
+        }
+        const int run_count = prompts * (int)run_widths.size();
         for (int p = 0; p < prompts; p++) {
             const int pi = prompt_base + p;
             std::vector<int> ids;
@@ -563,236 +603,251 @@ int main(int argc, char** argv) {
                 if (match_mode) hid_plain.push_back(residual ? fwd.last_residual() : fwd.last_hidden());
             }
             const double plain_s = (now_ms() - t_plain0) / 1000.0;
-            // the speculative loop on the same prompt: reset the base, then prime the drafter over the prompt so it
-            // attends over the whole stream (that is what the offline protocol showed matters: 3 % -> 69 %)
-            fwd.reset();
-            drafter.reset();
-            {
-                // Prime the drafter over every prompt position (its KV must cover the stream), then hand the base
-                // back at position 0 -- the loop prefills itself.  prime() advances the drafter's cursor, so from
-                // here on the chain the loop opens must start where the committed stream ends.
-                std::vector<float> lg2;
-                for (size_t i = 0; i < ids.size(); i++) {
-                    if (!fwd.step(ids[i], (int)i, lg2)) { std::fprintf(stderr, "prime prefill failed\n"); return 1; }
-                    if (!drafter.prime(fwd.last_hidden(), ids[i], (int)i)) {
-                        std::fprintf(stderr, "prompt %d: drafter prime refused at %zu (committed %d)\n", p, i,
-                                     drafter.stream().keep());
+            auto run_one_width = [&](int width) -> int {
+                const int k = width;   // outer k is the default width; this run's fixed (or adaptive ceiling) width
+                // the speculative loop on the same prompt: reset the base, then prime the drafter over the prompt so it
+                // attends over the whole stream (that is what the offline protocol showed matters: 3 % -> 69 %)
+                fwd.reset();
+                drafter.reset();
+                {
+                    // Prime the drafter over every prompt position (its KV must cover the stream), then hand the base
+                    // back at position 0 -- the loop prefills itself.  prime() advances the drafter's cursor, so from
+                    // here on the chain the loop opens must start where the committed stream ends.
+                    std::vector<float> lg2;
+                    for (size_t i = 0; i < ids.size(); i++) {
+                        if (!fwd.step(ids[i], (int)i, lg2)) { std::fprintf(stderr, "prime prefill failed\n"); return 1; }
+                        if (!drafter.prime(fwd.last_hidden(), ids[i], (int)i)) {
+                            std::fprintf(stderr, "prompt %d: drafter prime refused at %zu (committed %d)\n", p, i,
+                                         drafter.stream().keep());
+                            return 1;
+                        }
+                    }
+                    fwd.reset();
+                }
+                Options o;
+                o.k = k;
+                o.tau = tau;
+                o.max_tokens = tokens;
+                const double t_spec0 = now_ms();
+                const long lm0 = drafter.lm_calls();
+                const Result r = run(base, &drafter, ids, o);
+                const long lm_used = drafter.lm_calls() - lm0;
+                const double spec_s = (now_ms() - t_spec0) / 1000.0;
+                if (!r.ok) { std::fprintf(stderr, "prompt %d: %s\n", p, r.err.c_str()); return 1; }
+                const bool same = (r.tokens == plain);
+                if (!same) bad++;
+                tot_emitted += r.stats.emitted;
+                tot_steps += r.stats.steps;
+                tot_batches += r.stats.batches;
+                tot_acc += r.stats.accepted;
+                tot_draft += r.stats.drafted;
+                tot_iter += r.stats.iterations;
+                add_live_depths(r.stats, live_tot);
+                for (int d = 0; d < Stats::kMaxDepth; d++) {
+                    draft_live[d] += r.stats.drafted_at[d];
+                    hit_live[d] = draft_live[d] ? (double)live_tot.hit[d] / draft_live[d] : 0.0;
+                }
+                // The two numbers the serve switch needs, measured in ONE process on the SAME prompt: the draft route
+                // against plain decode.  "tokens/pass (chain)" is 1 + accepted/iterations -- the quantity the offline
+                // protocol prints; it is NOT accepted/iterations alone (that is accept-len, one lower by the committed
+                // token), which is the factor-(1+x) trap that made the live and offline summaries look incomparable.
+                // `pi`, not `p`: with --prompt-base the slice index is not the prompt index, and a log that says
+                // "prompt 0" for prompt 5 is how two tickets' tables get compared with the wrong slice.
+                std::printf("prompt %d: %s, %d tokens, accepted %d/%d, passes/token %.3f, stream %d rows, %d mismatch\n", pi,
+                            same ? "TEXT IDENTICAL" : "TEXT DIVERGED", r.stats.emitted, r.stats.accepted,
+                            r.stats.drafted, r.stats.passes_per_token(), drafter.stream().keep(),
+                            drafter.stream_mismatches());
+                std::printf("  chain %.2f tokens/pass (accept-len %.2f + the committed token); plain %.2f s = %.3f s/tok, "
+                            "draft %.2f s = %.3f s/tok (speedup %.2fx)\n",
+                            1.0 + r.stats.mean_accept_len(), r.stats.mean_accept_len(), plain_s,
+                            tokens ? plain_s / tokens : 0.0, spec_s, tokens ? spec_s / tokens : 0.0,
+                            spec_s > 0 ? plain_s / spec_s : 0.0);
+                if (per_cycle) {
+                    for (size_t ci = 0; ci < r.stats.cycles.size(); ++ci) {
+                        const CycleStat& c = r.stats.cycles[ci];
+                        std::printf("  cycle %zu width %d drafted %d accepted %d verify_ms %.3f\n", ci, c.width,
+                                    c.drafted, c.accepted, c.verify_ms);
+                    }
+                }
+                tot_plain_s += plain_s;
+                tot_spec_s += spec_s;
+                // Per-PROMPT depth counts, not just the run aggregate: the array is shared, so the 8-prompt table is
+                // assembled from several tickets/tickets-of-slices, and a per-prompt breakdown is the only form that can
+                // be summed correctly afterwards (adding percentages weights a 16-iteration prompt like a 36 one).
+                // Calls, not a claim: a full-vocab logits call is ~0.3-0.5 s of array dispatch chain, so this count is
+                // the loop's real cost per iteration and the thing a cheaper head has to reduce.
+                // The millisecond figure divides the WHOLE draft phase (base steps, verify batches, priming) by the
+                // logits count, so it is an amortised phase cost, not a head latency -- one call alone is ~0.3-0.5 s.
+                std::printf("  logits calls %ld over %d iterations (%.2f/iter), %.1f ms of the whole draft phase per call\n", lm_used,
+                            r.stats.iterations, r.stats.iterations ? (double)lm_used / r.stats.iterations : 0.0,
+                            lm_used ? 1000.0 * spec_s / (double)lm_used : 0.0);
+                // Where the draft phase's wall clock goes, all four terms measured in this same run.  A loop change is
+                // priced on this split, not on a subtraction across windows: "two passes per iteration" is only the
+                // reason the route is slow if step + batch own the milliseconds, and after #968 they do not obviously.
+                tot_ms_step += r.stats.ms_step;
+                tot_ms_batch += r.stats.ms_batch;
+                tot_ms_draft += r.stats.ms_draft;
+                tot_ms_commit += r.stats.ms_commit;
+                if (phase_split) {
+                    const double tot = r.stats.phase_ms();
+                    const double pc = tot > 0 ? 100.0 / tot : 0.0;
+                    std::printf("  phase split: step %8.1f ms (%4.1f%%) + batch %8.1f ms (%4.1f%%) + head %8.1f ms (%4.1f%%) "
+                                "+ commit %6.1f ms (%4.1f%%) = %8.1f ms over %d iterations (%.0f ms/iter)\n",
+                                r.stats.ms_step, r.stats.ms_step * pc, r.stats.ms_batch, r.stats.ms_batch * pc,
+                                r.stats.ms_draft, r.stats.ms_draft * pc, r.stats.ms_commit, r.stats.ms_commit * pc,
+                                tot, r.stats.iterations,
+                                r.stats.iterations ? tot / r.stats.iterations : 0.0);
+                }
+                std::printf("  per-depth p%d:", pi);
+                for (int d = 0; d < k && d < Stats::kMaxDepth; d++)
+                    std::printf(" %d %d/%d", d + 1, r.stats.accepted_at[d], r.stats.drafted_at[d]);
+                std::printf("\n");
+                // --positions-out records where each prompt's chains opened, so `--offline --positions-in` scores the
+                // same positions and the two per-depth tables stop being a clustered subsample of each other.
+                // An ofstream that was never opened still tests *true* (a default-constructed one is in the good state,
+                // no buffer and no failbit), so `if (pout)` printed "written to " with an empty path whenever --match ran
+                // without --positions-out.  Test the flag that decides whether the file exists, and never leave a short
+                // write behind: a truncated positions file would be scored silently by a later `--offline --positions-in`.
+                if (!positions_out.empty()) {
+                    pout << pi;
+                    for (int have : r.stats.chain_at) pout << ' ' << have;
+                    pout << '\n';
+                    pout.flush();
+                    if (!pout) {
+                        std::fprintf(stderr, "write failed: %s\n", positions_out.c_str());
                         return 1;
                     }
+                    std::printf("  chain positions: %zu written to %s\n", r.stats.chain_at.size(),
+                                positions_out.c_str());
                 }
-                fwd.reset();
-            }
-            Options o;
-            o.k = k;
-            o.tau = tau;
-            o.max_tokens = tokens;
-            const double t_spec0 = now_ms();
-            const long lm0 = drafter.lm_calls();
-            const Result r = run(base, &drafter, ids, o);
-            const long lm_used = drafter.lm_calls() - lm0;
-            const double spec_s = (now_ms() - t_spec0) / 1000.0;
-            if (!r.ok) { std::fprintf(stderr, "prompt %d: %s\n", p, r.err.c_str()); return 1; }
-            const bool same = (r.tokens == plain);
-            if (!same) bad++;
-            tot_emitted += r.stats.emitted;
-            tot_steps += r.stats.steps;
-            tot_batches += r.stats.batches;
-            tot_acc += r.stats.accepted;
-            tot_draft += r.stats.drafted;
-            tot_iter += r.stats.iterations;
-            add_live_depths(r.stats, live_tot);
-            for (int d = 0; d < Stats::kMaxDepth; d++) {
-                draft_live[d] += r.stats.drafted_at[d];
-                hit_live[d] = draft_live[d] ? (double)live_tot.hit[d] / draft_live[d] : 0.0;
-            }
-            // The two numbers the serve switch needs, measured in ONE process on the SAME prompt: the draft route
-            // against plain decode.  "tokens/pass (chain)" is 1 + accepted/iterations -- the quantity the offline
-            // protocol prints; it is NOT accepted/iterations alone (that is accept-len, one lower by the committed
-            // token), which is the factor-(1+x) trap that made the live and offline summaries look incomparable.
-            // `pi`, not `p`: with --prompt-base the slice index is not the prompt index, and a log that says
-            // "prompt 0" for prompt 5 is how two tickets' tables get compared with the wrong slice.
-            std::printf("prompt %d: %s, %d tokens, accepted %d/%d, passes/token %.3f, stream %d rows, %d mismatch\n", pi,
-                        same ? "TEXT IDENTICAL" : "TEXT DIVERGED", r.stats.emitted, r.stats.accepted,
-                        r.stats.drafted, r.stats.passes_per_token(), drafter.stream().keep(),
-                        drafter.stream_mismatches());
-            std::printf("  chain %.2f tokens/pass (accept-len %.2f + the committed token); plain %.2f s = %.3f s/tok, "
-                        "draft %.2f s = %.3f s/tok (speedup %.2fx)\n",
-                        1.0 + r.stats.mean_accept_len(), r.stats.mean_accept_len(), plain_s,
-                        tokens ? plain_s / tokens : 0.0, spec_s, tokens ? spec_s / tokens : 0.0,
-                        spec_s > 0 ? plain_s / spec_s : 0.0);
-            tot_plain_s += plain_s;
-            tot_spec_s += spec_s;
-            // Per-PROMPT depth counts, not just the run aggregate: the array is shared, so the 8-prompt table is
-            // assembled from several tickets/tickets-of-slices, and a per-prompt breakdown is the only form that can
-            // be summed correctly afterwards (adding percentages weights a 16-iteration prompt like a 36 one).
-            // Calls, not a claim: a full-vocab logits call is ~0.3-0.5 s of array dispatch chain, so this count is
-            // the loop's real cost per iteration and the thing a cheaper head has to reduce.
-            // The millisecond figure divides the WHOLE draft phase (base steps, verify batches, priming) by the
-            // logits count, so it is an amortised phase cost, not a head latency -- one call alone is ~0.3-0.5 s.
-            std::printf("  logits calls %ld over %d iterations (%.2f/iter), %.1f ms of the whole draft phase per call\n", lm_used,
-                        r.stats.iterations, r.stats.iterations ? (double)lm_used / r.stats.iterations : 0.0,
-                        lm_used ? 1000.0 * spec_s / (double)lm_used : 0.0);
-            // Where the draft phase's wall clock goes, all four terms measured in this same run.  A loop change is
-            // priced on this split, not on a subtraction across windows: "two passes per iteration" is only the
-            // reason the route is slow if step + batch own the milliseconds, and after #968 they do not obviously.
-            tot_ms_step += r.stats.ms_step;
-            tot_ms_batch += r.stats.ms_batch;
-            tot_ms_draft += r.stats.ms_draft;
-            tot_ms_commit += r.stats.ms_commit;
-            if (phase_split) {
-                const double tot = r.stats.phase_ms();
-                const double pc = tot > 0 ? 100.0 / tot : 0.0;
-                std::printf("  phase split: step %8.1f ms (%4.1f%%) + batch %8.1f ms (%4.1f%%) + head %8.1f ms (%4.1f%%) "
-                            "+ commit %6.1f ms (%4.1f%%) = %8.1f ms over %d iterations (%.0f ms/iter)\n",
-                            r.stats.ms_step, r.stats.ms_step * pc, r.stats.ms_batch, r.stats.ms_batch * pc,
-                            r.stats.ms_draft, r.stats.ms_draft * pc, r.stats.ms_commit, r.stats.ms_commit * pc,
-                            tot, r.stats.iterations,
-                            r.stats.iterations ? tot / r.stats.iterations : 0.0);
-            }
-            std::printf("  per-depth p%d:", pi);
-            for (int d = 0; d < k && d < Stats::kMaxDepth; d++)
-                std::printf(" %d %d/%d", d + 1, r.stats.accepted_at[d], r.stats.drafted_at[d]);
-            std::printf("\n");
-            // --positions-out records where each prompt's chains opened, so `--offline --positions-in` scores the
-            // same positions and the two per-depth tables stop being a clustered subsample of each other.
-            // An ofstream that was never opened still tests *true* (a default-constructed one is in the good state,
-            // no buffer and no failbit), so `if (pout)` printed "written to " with an empty path whenever --match ran
-            // without --positions-out.  Test the flag that decides whether the file exists, and never leave a short
-            // write behind: a truncated positions file would be scored silently by a later `--offline --positions-in`.
-            if (!positions_out.empty()) {
-                pout << pi;
-                for (int have : r.stats.chain_at) pout << ' ' << have;
-                pout << '\n';
-                pout.flush();
-                if (!pout) {
-                    std::fprintf(stderr, "write failed: %s\n", positions_out.c_str());
-                    return 1;
-                }
-                std::printf("  chain positions: %zu written to %s\n", r.stats.chain_at.size(),
-                            positions_out.c_str());
-            }
-            // --match: the deliverable's actual clause.  Score the OFFLINE protocol -- same function, same weights,
-            // same primed stream -- at exactly the positions this live loop opened chains at, in this process, and
-            // print live vs offline per depth.  Anything left over is then neither prompt composition nor a
-            // subsample: it is the loop's feeding or the verify batch, both already proven exact digit for digit.
-            if (match_mode) {
-                if (!same)
-                    std::printf("  match p%d: TEXT DIVERGED, so this comparison is against a different stream\n", pi);
-                std::vector<int> stream = ids;
-                stream.insert(stream.end(), plain.begin(), plain.end());
-                std::vector<int> pos_list;
-                for (int have : r.stats.chain_at) pos_list.push_back(have - 1);
-                DepthCounts m;
-                std::vector<int> odrafts;
-                std::vector<uint8_t> ohits;
-                if (!chain_stream(base, w, stream, hid_plain, k, pos_list, m, nullptr, nullptr, &odrafts, &ohits))
-                    return 1;
-                matched.add(m);
-                std::printf("  match p%d: %zu offline chains at this loop's own positions (stream %zu rows)\n", pi,
-                            pos_list.size(), hid_plain.size());
-                // Three estimators live in this file and mixing them has already cost this lane two false alarms
-                // (13:40, 15:22), so name them here once:
-                //   marginal      P(draft d is the model's choice) at every position  -- the published 3.19 (d_*);
-                //   conditional   P(draft d | the prefix was accepted)               -- offline c_*, the drafter's
-                //                                                                     quality per depth;
-                //   joint         P(the whole chain 0..d was accepted)              -- the loop's accepted_at[d]/
-                //                                                                     drafted_at[d], which is a
-                //                                                                     survival curve, not a rate.
-                // The loop's per-depth acceptance is CONDITIONAL on reaching the depth (that is what a serve wants:
-                // how often does draft d get taken when the chain got there), so compare it with offline's c_*.
-                LiveDepths live;
-                add_live_depths(r.stats, live);
-                for (int d = 0; d < k && d < Stats::kMaxDepth; d++) {
-                    const double joint = r.stats.drafted_at[d] ? 100.0 * r.stats.accepted_at[d] / r.stats.drafted_at[d] : 0.0;
-                    const int hits = live.hit[d], reached = live.reached[d];
-                    const DepthVerdict v = depth_verdict(hits, reached, m.c_hit[d], m.c_tot[d]);
-                    const double om = m.d_tot[d] ? 100.0 * m.d_hit[d] / m.d_tot[d] : 0.0;
-                    if (!v.scored) {   // no chain on one side: 0/0 is not agreement (see depth_verdict)
-                        std::printf("    depth %d: n/a (live %d/%d reached, offline %d/%d)  not scored"
-                                    "   [live joint %6.2f %%, offline marginal %6.2f %%]\n",
-                                    d + 1, hits, reached, m.c_hit[d], m.c_tot[d], joint, om);
-                        continue;
-                    }
-                    std::printf("    depth %d: live %6.2f %% (%d/%d, reached)  offline conditional %6.2f %% (%d/%d)"
-                                "  delta %+6.2f pp%s   [live joint %6.2f %%, offline marginal %6.2f %%]\n",
-                                d + 1, v.live, hits, reached, v.offline, m.c_hit[d], m.c_tot[d],
-                                v.delta, v.within ? "" : "  > 2 pp", joint, om);
-                }
-                // ...and the form that needs no estimator at all: per chain position, how many drafts were accepted
-                // before the first refusal.  Identical machinery must give identical prefix lengths at every
-                // position, and a difference names its position and both lengths.
-                int pref_same = 0, pref_diff = 0, ppos = -1, plive = -1, poff = -1;
-                for (size_t n = 0; n < r.stats.chain_at.size() && n < r.stats.chain_accepted.size(); n++) {
-                    const int i = r.stats.chain_at[n] - 1;
-                    const int cap = std::min<int>(k, (int)stream.size() - 1 - i);
-                    if (cap <= 0) continue;
-                    int run = 0;
-                    for (int d = 0; d < cap; d++) {
-                        const size_t idx = n * (size_t)k + (size_t)d;
-                        if (idx >= ohits.size() || ohits[idx] == 0) break;
-                        run++;
-                    }
-                    const int lv = std::min<int>(r.stats.chain_accepted[n], cap);
-                    if (lv == run) pref_same++;
-                    else { pref_diff++; if (ppos < 0) { ppos = r.stats.chain_at[n]; plive = lv; poff = run; } }
-                }
-                std::printf("    accepted-prefix length equal at %d of %d positions", pref_same, pref_same + pref_diff);
-                if (ppos >= 0) std::printf(", first difference at stream position %d: live %d, offline %d", ppos,
-                                           plive, poff);
-                std::printf("\n");
-                // Per-(position, depth) diff.  The aggregates can only say "less"; the drafts say WHICH:
-                //   * same draft token, different verdict -> the verification/feeding path disagrees with the
-                //     protocol on the same computation (a real loop defect, and here is its position);
-                //   * different draft token at depths 1-4 -> the chain itself was computed from a different state,
-                //     which points at the drafter's cache rows, not at the verdict.
-                // Only pairs both paths can score are counted, because offline stops at the stream end and the
-                // live loop keeps drafting (tau=0 always drafts k).  That tail alone is a few pairs, not a trend.
-                int pairs = 0, tok_diff = 0, verdict_diff = 0, verdict_diff_same_tok = 0, live_hit = 0, off_hit = 0;
-                int fpos = -1, fdep = -1, flive = -1, foff = -1, fstr = -1, vpos = -1, vdep = -1, vlive = -1, voff = -1;
-                for (size_t n = 0; n < r.stats.chain_at.size() && n < r.stats.chain_drafts.size(); n++) {
-                    const int i = r.stats.chain_at[n] - 1;
+                // --match: the deliverable's actual clause.  Score the OFFLINE protocol -- same function, same weights,
+                // same primed stream -- at exactly the positions this live loop opened chains at, in this process, and
+                // print live vs offline per depth.  Anything left over is then neither prompt composition nor a
+                // subsample: it is the loop's feeding or the verify batch, both already proven exact digit for digit.
+                if (match_mode) {
+                    if (!same)
+                        std::printf("  match p%d: TEXT DIVERGED, so this comparison is against a different stream\n", pi);
+                    std::vector<int> stream = ids;
+                    stream.insert(stream.end(), plain.begin(), plain.end());
+                    std::vector<int> pos_list;
+                    for (int have : r.stats.chain_at) pos_list.push_back(have - 1);
+                    DepthCounts m;
+                    std::vector<int> odrafts;
+                    std::vector<uint8_t> ohits;
+                    if (!chain_stream(base, w, stream, hid_plain, k, pos_list, m, nullptr, nullptr, &odrafts, &ohits))
+                        return 1;
+                    matched.add(m);
+                    std::printf("  match p%d: %zu offline chains at this loop's own positions (stream %zu rows)\n", pi,
+                                pos_list.size(), hid_plain.size());
+                    // Three estimators live in this file and mixing them has already cost this lane two false alarms
+                    // (13:40, 15:22), so name them here once:
+                    //   marginal      P(draft d is the model's choice) at every position  -- the published 3.19 (d_*);
+                    //   conditional   P(draft d | the prefix was accepted)               -- offline c_*, the drafter's
+                    //                                                                     quality per depth;
+                    //   joint         P(the whole chain 0..d was accepted)              -- the loop's accepted_at[d]/
+                    //                                                                     drafted_at[d], which is a
+                    //                                                                     survival curve, not a rate.
+                    // The loop's per-depth acceptance is CONDITIONAL on reaching the depth (that is what a serve wants:
+                    // how often does draft d get taken when the chain got there), so compare it with offline's c_*.
+                    LiveDepths live;
+                    add_live_depths(r.stats, live);
                     for (int d = 0; d < k && d < Stats::kMaxDepth; d++) {
-                        const size_t idx = n * (size_t)k + (size_t)d;
-                        if (i < 0 || (size_t)(i + d + 1) >= stream.size() || idx >= odrafts.size()) continue;
-                        const int od = odrafts[idx];
-                        if (od < 0 || d >= (int)r.stats.chain_drafts[n].size()) continue;   // offline/loop stopped here
-                        const int ld = r.stats.chain_drafts[n][(size_t)d];
-                        const bool lh = d < r.stats.chain_accepted[n];
-                        const bool oh = ohits[idx] != 0;
-                        pairs++;
-                        if (lh) live_hit++;
-                        if (oh) off_hit++;
-                        if (ld != od && fpos < 0) { fpos = i + 1; fdep = d + 1; flive = ld; foff = od; fstr = stream[(size_t)(i + d + 1)]; }
-                        if (ld != od) tok_diff++;
-                        if (lh != oh) {
-                            verdict_diff++;
-                            if (ld == od) {
-                                verdict_diff_same_tok++;
-                                if (vpos < 0) { vpos = i + 1; vdep = d + 1; vlive = lh; voff = oh; }
+                        const double joint = r.stats.drafted_at[d] ? 100.0 * r.stats.accepted_at[d] / r.stats.drafted_at[d] : 0.0;
+                        const int hits = live.hit[d], reached = live.reached[d];
+                        const DepthVerdict v = depth_verdict(hits, reached, m.c_hit[d], m.c_tot[d]);
+                        const double om = m.d_tot[d] ? 100.0 * m.d_hit[d] / m.d_tot[d] : 0.0;
+                        if (!v.scored) {   // no chain on one side: 0/0 is not agreement (see depth_verdict)
+                            std::printf("    depth %d: n/a (live %d/%d reached, offline %d/%d)  not scored"
+                                        "   [live joint %6.2f %%, offline marginal %6.2f %%]\n",
+                                        d + 1, hits, reached, m.c_hit[d], m.c_tot[d], joint, om);
+                            continue;
+                        }
+                        std::printf("    depth %d: live %6.2f %% (%d/%d, reached)  offline conditional %6.2f %% (%d/%d)"
+                                    "  delta %+6.2f pp%s   [live joint %6.2f %%, offline marginal %6.2f %%]\n",
+                                    d + 1, v.live, hits, reached, v.offline, m.c_hit[d], m.c_tot[d],
+                                    v.delta, v.within ? "" : "  > 2 pp", joint, om);
+                    }
+                    // ...and the form that needs no estimator at all: per chain position, how many drafts were accepted
+                    // before the first refusal.  Identical machinery must give identical prefix lengths at every
+                    // position, and a difference names its position and both lengths.
+                    int pref_same = 0, pref_diff = 0, ppos = -1, plive = -1, poff = -1;
+                    for (size_t n = 0; n < r.stats.chain_at.size() && n < r.stats.chain_accepted.size(); n++) {
+                        const int i = r.stats.chain_at[n] - 1;
+                        const int cap = std::min<int>(k, (int)stream.size() - 1 - i);
+                        if (cap <= 0) continue;
+                        int run = 0;
+                        for (int d = 0; d < cap; d++) {
+                            const size_t idx = n * (size_t)k + (size_t)d;
+                            if (idx >= ohits.size() || ohits[idx] == 0) break;
+                            run++;
+                        }
+                        const int lv = std::min<int>(r.stats.chain_accepted[n], cap);
+                        if (lv == run) pref_same++;
+                        else { pref_diff++; if (ppos < 0) { ppos = r.stats.chain_at[n]; plive = lv; poff = run; } }
+                    }
+                    std::printf("    accepted-prefix length equal at %d of %d positions", pref_same, pref_same + pref_diff);
+                    if (ppos >= 0) std::printf(", first difference at stream position %d: live %d, offline %d", ppos,
+                                               plive, poff);
+                    std::printf("\n");
+                    // Per-(position, depth) diff.  The aggregates can only say "less"; the drafts say WHICH:
+                    //   * same draft token, different verdict -> the verification/feeding path disagrees with the
+                    //     protocol on the same computation (a real loop defect, and here is its position);
+                    //   * different draft token at depths 1-4 -> the chain itself was computed from a different state,
+                    //     which points at the drafter's cache rows, not at the verdict.
+                    // Only pairs both paths can score are counted, because offline stops at the stream end and the
+                    // live loop keeps drafting (tau=0 always drafts k).  That tail alone is a few pairs, not a trend.
+                    int pairs = 0, tok_diff = 0, verdict_diff = 0, verdict_diff_same_tok = 0, live_hit = 0, off_hit = 0;
+                    int fpos = -1, fdep = -1, flive = -1, foff = -1, fstr = -1, vpos = -1, vdep = -1, vlive = -1, voff = -1;
+                    for (size_t n = 0; n < r.stats.chain_at.size() && n < r.stats.chain_drafts.size(); n++) {
+                        const int i = r.stats.chain_at[n] - 1;
+                        for (int d = 0; d < k && d < Stats::kMaxDepth; d++) {
+                            const size_t idx = n * (size_t)k + (size_t)d;
+                            if (i < 0 || (size_t)(i + d + 1) >= stream.size() || idx >= odrafts.size()) continue;
+                            const int od = odrafts[idx];
+                            if (od < 0 || d >= (int)r.stats.chain_drafts[n].size()) continue;   // offline/loop stopped here
+                            const int ld = r.stats.chain_drafts[n][(size_t)d];
+                            const bool lh = d < r.stats.chain_accepted[n];
+                            const bool oh = ohits[idx] != 0;
+                            pairs++;
+                            if (lh) live_hit++;
+                            if (oh) off_hit++;
+                            if (ld != od && fpos < 0) { fpos = i + 1; fdep = d + 1; flive = ld; foff = od; fstr = stream[(size_t)(i + d + 1)]; }
+                            if (ld != od) tok_diff++;
+                            if (lh != oh) {
+                                verdict_diff++;
+                                if (ld == od) {
+                                    verdict_diff_same_tok++;
+                                    if (vpos < 0) { vpos = i + 1; vdep = d + 1; vlive = lh; voff = oh; }
+                                }
                             }
                         }
                     }
+                    std::printf("    pairs %d: accepted live %d, offline %d (marginal); draft tokens differ %d; verdicts differ %d"
+                                " (%d of them on the SAME draft token)\n",
+                                pairs, live_hit, off_hit, tok_diff, verdict_diff, verdict_diff_same_tok);
+                    if (fpos >= 0)
+                        std::printf("    first draft-token difference: stream position %d, depth %d: live %d, offline %d, "
+                                    "stream says %d\n", fpos, fdep, flive, foff, fstr);
+                    if (vpos >= 0)
+                        std::printf("    first verdict difference on the same token: stream position %d, depth %d: live %s, "
+                                    "offline %s\n", vpos, vdep, vlive ? "accept" : "reject", voff ? "accept" : "reject");
                 }
-                std::printf("    pairs %d: accepted live %d, offline %d (marginal); draft tokens differ %d; verdicts differ %d"
-                            " (%d of them on the SAME draft token)\n",
-                            pairs, live_hit, off_hit, tok_diff, verdict_diff, verdict_diff_same_tok);
-                if (fpos >= 0)
-                    std::printf("    first draft-token difference: stream position %d, depth %d: live %d, offline %d, "
-                                "stream says %d\n", fpos, fdep, flive, foff, fstr);
-                if (vpos >= 0)
-                    std::printf("    first verdict difference on the same token: stream position %d, depth %d: live %s, "
-                                "offline %s\n", vpos, vdep, vlive ? "accept" : "reject", voff ? "accept" : "reject");
-            }
-            if (!same) {
-                std::printf("  plain:");
-                for (int t : plain) std::printf(" %d", t);
-                std::printf("\n  spec :");
-                for (int t : r.tokens) std::printf(" %d", t);
-                std::printf("\n");
+                if (!same) {
+                    std::printf("  plain:");
+                    for (int t : plain) std::printf(" %d", t);
+                    std::printf("\n  spec :");
+                    for (int t : r.tokens) std::printf(" %d", t);
+                    std::printf("\n");
+                }
+                return 0;
+            };
+            for (int width : run_widths) {
+                if (run_widths.size() > 1) std::printf("== width %d\n", width);
+                if (run_one_width(width) != 0) return 1;
             }
         }
-        std::printf("\n== live loop: %d/%d prompts text-identical, passes/token %.3f, accept-len %.2f, hit %.3f\n",
-                    prompts - bad, prompts, tot_emitted ? (double)(tot_steps + tot_batches) / tot_emitted : 0.0,
+        std::printf("\n== live loop: %d/%d runs text-identical, passes/token %.3f, accept-len %.2f, hit %.3f\n",
+                    run_count - bad, run_count, tot_emitted ? (double)(tot_steps + tot_batches) / tot_emitted : 0.0,
                     tot_iter ? (double)tot_acc / tot_iter : 0.0, tot_draft ? (double)tot_acc / tot_draft : 0.0);
         std::printf("   chain %.2f tokens/pass (= 1 + accept-len, the offline quantity; %.3f tokens/base-pass); "
                     "wall plain %.1f s, draft %.1f s (speedup %.2fx)\n",

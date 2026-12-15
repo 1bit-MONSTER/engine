@@ -631,20 +631,19 @@ if [ "$SERVE_STEP" = 1 ]; then
     warm_s=$(( $(date +%s) - warm_t0 ))
     printf '%s\n' "$warm_s" > "$out/warm-$name-s"
     echo "hw-gate: kernel publication pre-warm for $name: ${warm_s}s, rc $warm_rc" >&2
-    # engine#4452 (12-14, 4-cell table on the PR): the warm request leaves SERVER state (slot prompt cache / KV
-    # checkpoints) that makes the next long request nondeterministic on the HRX path -- with the warm, kat
-    # `varied-1620w` answers 2 different texts over identical requests at BOTH pins (110e8b55 2/2 rounds, 060a1c64
-    # 3/3 + gate run 49382828665), without it, deterministic. The published kernels persist on disk (the JIT cache),
-    # the warmed slot state does not: so the warm is paid in THIS server and kat/needle get a fresh one.
-    kill $srv 2>/dev/null; wait $srv 2>/dev/null
-    echo "hw-gate: restarting $name's server after the pre-warm (engine#4452: kat must not run in the warmed slot)" >&2
-    serve_up
+    # engine#4452 (12-14): the warm request leaves server state that makes the FIRST request of a prompt after it
+    # answer differently from the repeats -- measured on zaya1-8b at both pins: `varied-1620w` ran [x, A, A] with
+    # the warm in this server, and without the first request only when the warm was in another process (which
+    # bought nothing: the publication is per-process, a fresh server paid 486 s + 364 s inside kat). So there is
+    # ONE server, the warm stays in it, and kat.py --prime sends one discarded request before each case's
+    # determinism repeats -- the pair compares steady-state answers (proved both models: no nondet) and a prime
+    # that still differs is reported as the known HRX bug, not a pair failure.
     if [ "$dokat" = 1 ]; then
       if [ "$MODE" = record ]; then
-        python3 "$ROOT/tools/kat.py" run --url "http://127.0.0.1:$PORT" --repeat "$repeat" \
+        python3 "$ROOT/tools/kat.py" run --url "http://127.0.0.1:$PORT" --repeat "$repeat" --prime \
           --out "$GOLDEN/kat-$name.json" > "$out/kat-$name.txt" 2>&1 || rc=1
       else
-        python3 "$ROOT/tools/kat.py" check --url "http://127.0.0.1:$PORT" --repeat "$repeat" \
+        python3 "$ROOT/tools/kat.py" check --url "http://127.0.0.1:$PORT" --repeat "$repeat" --prime \
           --golden "$GOLDEN/kat-$name.json" --out "$out/kat-$name.json" > "$out/kat-$name.txt" 2>&1 || rc=1
       fi
     fi
@@ -1485,6 +1484,11 @@ if has kat || has needle || has kld || has placement; then
       [ "$MODE" = record ] && st=REC
       nw=$(grep -c '~ WARN' "$OUT/kat-$name.txt" || true)
       result "kat $name" $st "$held" "$(grep -cE '^(ok|warn|FAIL) ' "$OUT/kat-$name.txt") cases, ${nw} warnings; $(grep -E '^ *- ' "$OUT/kat-$name.txt" | head -n 3 | sed -E 's/^ *- //' | tr '\n' ';' | cut -c1-240)"
+      # engine#4452: a prime answer that differs from the repeats is the known HRX state-dependent nondeterminism
+      # (BACKLOG), not a failure and not hidden: its own named row, status KNOWN, so the table shows it until the
+      # fork fixes it.
+      nk=$(grep -c '^known ' "$OUT/kat-$name.txt" || true)
+      [ "$nk" != 0 ] && result "kat-first-request-nondet $name" KNOWN 0 "$nk case(s): $(grep -E '^known ' "$OUT/kat-$name.txt" | head -n 3 | sed -E 's/^known //' | tr '\n' ';' | cut -c1-240)"
     fi
     if [ $needle = 1 ]; then
       st=PASS; [ $((rc & 4)) = 4 ] && st=FAIL

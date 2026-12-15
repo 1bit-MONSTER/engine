@@ -47,6 +47,13 @@ def answer(prompt, cached):
         return ["21"]
     if STATE["mode"] == "cache-tie" and cached and "secret code" in prompt:
         return ["7341", " was", " it"]
+    if STATE["mode"] == "prime-diff" and not cached and "secret code" in prompt:
+        # engine#4452: the FIRST fresh request for a prompt after a long warm answers differently; the repeats
+        # (and any later request) agree. --prime discards that first request so the pair compares steady state.
+        seen = STATE.setdefault("seen", {})
+        seen[len(prompt)] = seen.get(len(prompt), 0) + 1
+        if seen[len(prompt)] == 1:
+            return ["The", " code", " is", " 7341"]
     if STATE["mode"] == "flaky" and "secret code" in prompt:
         STATE["n"] += 1
         return ["7341"] if STATE["n"] % 2 else ["7341", "!"]
@@ -183,6 +190,24 @@ def main():
         rc, out = kat(url, "run")
         if rc != 1 or "nondeterministic" not in out:
             bad.append("different texts for the same fresh request must FAIL:\n" + out)
+        # engine#4452: the first fresh request of a prompt differs from the repeats (measured [x, A, A] on
+        # zaya1-8b varied-1620w at both pins). Without --prime the pair straddles it -> nondeterminism FAIL;
+        # with --prime the discarded prime absorbs it, the pair passes, and the known bug is reported as a
+        # `known <case>:` line (the gate turns that into its named KNOWN row) -- never counted as a pair failure.
+        STATE["mode"] = "prime-diff"; STATE["seen"] = {}
+        rc, out = kat(url, "run")
+        if rc != 1 or "nondeterministic" not in out:
+            bad.append("prime-diff without --prime: the pair straddling the first request must FAIL:\n" + out)
+        STATE["mode"] = "prime-diff"; STATE["seen"] = {}
+        rc, out = kat(url, "run", "--prime")
+        if rc != 0 or not any(l.startswith("known ") for l in out.splitlines()):
+            bad.append("prime-diff with --prime must PASS and print a `known <case>` line:\n" + out)
+        if "nondeterministic" in out:
+            bad.append("prime-diff with --prime must not report nondeterministic:\n" + out)
+        STATE["mode"] = "good"
+        rc, out = kat(url, "run", "--prime")
+        if rc != 0 or any(l.startswith("known ") for l in out.splitlines()):
+            bad.append("--prime on a deterministic server must stay quiet (no known line):\n" + out)
         STATE["mode"] = "drift"
         rc, out = kat(url, "check", "--golden", gold)
         if rc != 1 or "diverges from golden" not in out:

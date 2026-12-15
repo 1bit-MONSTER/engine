@@ -1689,7 +1689,7 @@ add_test(NAME hw_gate_phase_rows COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_
 add_test(NAME hw_gate_drift COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_drift_test.sh ${CMAKE_SOURCE_DIR})
 # BACKLOG 12-14: a re-run gate keeps the PR's old merge ref, so main's later gate fixes are absent - the startup note
 # now prints the base sha (HEAD^1 of the PR merge) and warns when scripts/hw-gate.sh is not the base's copy.
---base-line drives it on a throwaway git repo: no device, no ticket, no network.
+# --base-line drives it on a throwaway git repo: no device, no ticket, no network.
 add_test(NAME hw_gate_base COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_base_test.sh)
 # engine#3030: an NPU-only phase set must not claim the GPU token. The gate claims ~/GPU-TOKEN for the whole run, which is
 # right when a GPU phase is named and wrong when only `npu`/`npuserve` are: measured 2026-11-20, `--phases npuserve` waited

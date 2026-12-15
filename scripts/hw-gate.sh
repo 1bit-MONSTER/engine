@@ -174,7 +174,7 @@ keepalive_up() {
     if [ "${HW_GATE_HRX_KEEPALIVE:-1}" = 0 ]; then
       echo "hw-gate: hrx-keepalive off for $name (HW_GATE_HRX_KEEPALIVE=0; engine#4452)" >&2; return 0
     fi
-    if [ ! -x "$ka" ] && ! cc -O2 -o "$ka" "$ROOT/tools/hrx-keepalive.c" -ldl >> "$kalog" 2>&1; then
+    if [ ! -x "$ka" ] && ! "${CC:-cc}" -O2 -o "$ka" "$ROOT/tools/hrx-keepalive.c" -ldl >> "$kalog" 2>&1; then
       echo "hw-gate: hrx-keepalive did not build (see $kalog); $name serves without it (engine#4452)" >&2; return 0
     fi
     env "${place_env[@]}" "$ka" --lib-dir "$BIN" --watch "$srv" >> "$kalog" 2>&1 &

@@ -924,7 +924,10 @@ add_test(NAME loom_cancel COMMAND ${CMAKE_SOURCE_DIR}/tests/loom_cancel.sh $<TAR
 # serve is SIGKILLed -- PR_SET_PDEATHSIG must be SIGKILL. Fake backend behind a SIGTERM-ignoring wrapper, no GPU.
 add_test(NAME serve_backend_orphan COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_backend_orphan_test.sh $<TARGET_FILE:onebit>)
 # engine#4452: hrx-keepalive dies with its parent / its --watch pid within 2 s, and refuses a missing runtime (no GPU)
-add_test(NAME hrx_keepalive COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hrx_keepalive_test.sh ${CMAKE_SOURCE_DIR})
+if(TARGET hrx_keepalive)
+    add_test(NAME hrx_keepalive COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hrx_keepalive_test.sh ${CMAKE_SOURCE_DIR}
+             $<TARGET_FILE:hrx_keepalive> ${CMAKE_C_COMPILER})
+endif()
 set_tests_properties(serve_backend_orphan PROPERTIES SKIP_RETURN_CODE 77)
 # os/mini/release-check.sh --self-test: the shipped release gate's own verdict rows, asserted (engine#1596). It needs no
 # build and no device - the subject is the row functions - so it is the one test here that takes no $<TARGET_FILE>, and

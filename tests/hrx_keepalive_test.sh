@@ -21,15 +21,19 @@
 #   2 the --watch pid ends (gate shape)  -> gone within 2 s, while its parent lives on
 #   3 a lib dir without libggml          -> exit 3 at once (the caller serves without it)
 #   4 no device by that name             -> exit 3 at once
-# Usage: tests/hrx_keepalive_test.sh <repo root>
+# Usage: tests/hrx_keepalive_test.sh <repo root> [hrx-keepalive binary] [C compiler]
+# (ctest passes the built target and CMAKE_C_COMPILER: the CI container has no `cc`)
 set -u
 ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
+KA_BIN=${2:-}
+CC_BIN=${3:-${CC:-cc}}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
-cc -O2 -o "$T/hrx-keepalive" "$ROOT/tools/hrx-keepalive.c" -ldl || { echo "FAIL: build"; exit 1; }
+if [ -n "$KA_BIN" ]; then cp "$KA_BIN" "$T/hrx-keepalive" || { echo "FAIL: no $KA_BIN"; exit 1; }
+else "$CC_BIN" -O2 -o "$T/hrx-keepalive" "$ROOT/tools/hrx-keepalive.c" -ldl || { echo "FAIL: build"; exit 1; }; fi
 mkdir -p "$T/lib" "$T/empty"
 cat > "$T/fake.c" <<'EOF'
 #include <string.h>
@@ -39,7 +43,7 @@ void* ggml_backend_dev_init(void* d, const char* p) { (void)p; return d; }
 const char* ggml_backend_dev_description(void* d) { (void)d; return "fake"; }
 void* ggml_backend_load(const char* p) { (void)p; return 0; }
 EOF
-cc -O2 -shared -fPIC -o "$T/lib/libggml.so" "$T/fake.c" || { echo "FAIL: fake lib"; exit 1; }
+"$CC_BIN" -O2 -shared -fPIC -o "$T/lib/libggml.so" "$T/fake.c" || { echo "FAIL: fake lib"; exit 1; }
 
 gone_within() {  # <pid> <seconds>: 0 when the pid is gone in time
   local i

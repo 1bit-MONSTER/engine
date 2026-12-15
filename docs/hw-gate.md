@@ -261,6 +261,17 @@ Each of those steps:
   `HW_GATE_CODE_PUBLICATION_TIMEOUT_MS`, or that variable itself, overrides it), so `test-backend-ops`,
   `llama-server` and `llama-perplexity` all get a budget they can meet; the library clamps it to
   [1 ms, 1 h] (engine#3916).
+- **Keep-alive beside every GPU program.** An HRX code publication on an otherwise idle device can wait
+  for another process to create and destroy KFD queues, so a fresh server's first long prefill stalled in
+  120 s steps (engine#4452 comment 7726343982: 30/30 rounds with no second process on HRX0, 0/20 with an
+  idle one). The gate starts `tools/hrx-keepalive.c` — built here with `cc -O2 … -ldl`, no ggml headers —
+  for every device step, `--lib-dir` the step's binary directory and `--watch` the step's pid;
+  `HW_GATE_HRX_KEEPALIVE=0` turns it off. `1bit serve` starts the same binary beside every HRX route
+  (`ONEBIT_HRX_KEEPALIVE=0`). **A lane's own ticket is not covered:** before `test-backend-ops`,
+  `llama-perplexity`, `llama-bench` or a bare `llama-server` inside a ticket, start
+  `hrx-keepalive --lib-dir <dir holding the server's libggml> --watch <pid>` beside it (BACKLOG 12-15,
+  pi-npuload). It opens HRX0 through the server's own `libggml`/`libggml-hrx.so`, submits no work, exits 0
+  when the watched pid ends, and dies with its parent (`PR_SET_PDEATHSIG`).
 - **Pre-warm.** After `/health` and before kat, the serve step sends one request with a deterministic
   ~3.3k-token prompt (`HW_GATE_WARM_CHARS`, default 13200; `max_tokens: 1`, `temperature: 0`,
   `cache_prompt: false`) so the HRX kernel publication is paid outside kat's 600 s request budget.

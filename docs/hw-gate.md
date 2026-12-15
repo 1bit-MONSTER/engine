@@ -175,6 +175,14 @@ kat repeats every case and fails on any of:
 - text that leaves the golden before token 8;
 - a logprob more than 0.5 from the golden.
 
+The gate calls kat with `--prime` (engine#4452): one discarded request per case runs before the
+repeats, because after the long pre-warm the first request of a prompt can answer differently from
+the repeats (`varied-1620w` on zaya1-8b ran `[x, A, A]` at both pins with the warm in kat's
+server). The pair therefore compares steady-state answers, and a prime that still differs is not
+folded into it: kat prints `known <case>: the first request after the warm differs from the repeat
+answers ...` and the gate records its own `kat-first-request-nondet <model>` row with status
+`KNOWN` - shown in the table, and not a `FAIL`, so it does not fail the run.
+
 KLD thresholds live per model in `tests/golden/hw-gate/manifest.json` (`limits`). The defaults are:
 - mean KLD at most 0.01;
 - KLD p99 at most 0.2;
@@ -250,7 +258,8 @@ Each of those steps:
   `cache_prompt: false`) so the HRX kernel publication is paid outside kat's 600 s request budget.
   Its duration is recorded as `warm-<model>-s` beside `t-<model>-loaded` and its timeout is
   `HW_GATE_WARM_TIMEOUT_S` (default 1500). A warm that fails is logged with its rc and does not
-  fail the row.
+  fail the row. The warm stays in the server kat runs on: the publication is per-process, so a
+  fresh server after the warm paid it again and the gate keeps one server per step.
 - **Neighbours are named.** Before a step the gate lists every process on the device or the coder
   port that is not part of its own tree, and the host-CPU consumers of the last second: two
   `/proc/<pid>/stat` reads `HW_GATE_HOG_SAMPLE_S` apart (default 1 s), printed when at or above

@@ -17,7 +17,7 @@
 # fake_parity_engine.py: a fake OpenAI-compatible engine for the parity-row CPU dry run (tests/parity_row_test.sh and
 # docs/parity-rows/example.json): /v1/models, /v1/chat/completions with fixed `timings` and logprobs, no model at all.
 #!/usr/bin/env python3
-import argparse, json, sys
+import argparse, json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ap = argparse.ArgumentParser()

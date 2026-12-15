@@ -225,14 +225,14 @@ class Arm:
         if self.proc is not None:
             try:
                 os.killpg(self.proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            except ProcessLookupError:  # already exited between the check and the signal
                 pass
             try:
                 self.proc.wait(30)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(self.proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except ProcessLookupError:  # already exited between the check and the signal
                     pass
                 self.proc.wait()
             self.proc = None
@@ -443,7 +443,6 @@ def run(args):
     result = {"row": row["id"], "file": row["file"], "theirs": arms["theirs"].name(), "ours": arms["ours"].name(),
               "rounds": rounds, "order": [], "speed": {"theirs": [], "ours": []}, "peaks": {"theirs": [], "ours": []},
               "errors": []}
-    rc = 1
     try:
         # ---- speed: `rounds` alternating warm rounds; reordered every odd round so drift hits both arms alike ----
         for rnd in range(rounds):
@@ -495,14 +494,14 @@ def run(args):
         if ka_proc is not None:
             try:
                 os.killpg(ka_proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            except ProcessLookupError:  # already exited between the check and the signal
                 pass
             try:
                 ka_proc.wait(5)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(ka_proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except ProcessLookupError:  # already exited between the check and the signal
                     pass
             if ka_log is not None:
                 ka_log.close()
@@ -515,7 +514,7 @@ def run(args):
             for p in left:
                 try:
                     os.kill(p, signal.SIGKILL)
-                except ProcessLookupError:
+                except ProcessLookupError:  # already exited between the check and the signal
                     pass
         else:
             print(f"cleanup: 0 processes left for tag {tag}", file=sys.stderr)

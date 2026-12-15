@@ -1481,7 +1481,14 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
                                  : "the CUDA route is not earned for default traffic yet (no measured tok/s row; "
                                    "name it explicitly with --device cuda to select it)";
         case RouteKind::Metal:
-            return f.metal ? "" : "no Metal backend on this box (macOS builds only; P5, OFF by default)";
+            // #4497 review: the module-vs-device split the other two routes have -- with facts.metal now a
+            // real measurement, "there but registered no device" is a different problem from "no module".
+            if (!f.metal && !f.metal_module)
+                return "no Metal backend on this box (macOS builds only; P5, OFF by default)";
+            if (!f.metal)
+                return "the ggml-metal module is beside the binary but registered no device (truncated copy, or "
+                       "no Metal device on this box)";
+            return "";
         case RouteKind::Cpu:    return "";
     }
     return "";

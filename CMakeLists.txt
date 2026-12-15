@@ -396,7 +396,7 @@ if(ONEBIT_LLAMA_INPROC)
         endif()
     endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
-    target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp app/llama_backends.cpp)
+    target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp app/llama_backends.cpp app/module_file.cpp)
     target_link_libraries(onebit PRIVATE llama ggml)
     target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)
     # A backend MODULE is not linked into onebit, so nothing in the target graph would build it before the smoke row
@@ -880,6 +880,16 @@ add_dependencies(onebit recipes_test)
 # The Loom GPU route (app/loom_route.h, docs/loom-route.md): the table, the match, readiness and the request/reply
 # normalisation as pure functions, then `1bit serve` end to end against tests/fake_loom_serve.py (route chosen,
 # fallback with no entry, a card that fails to prepare, a foreign process on the port, the normalised fields).
+# engine#4497: onebit_llama_module_sane reads a file header and needs nothing from llama, so it lives in
+# app/module_file.cpp and is driven with fixtures here -- including a Mach-O one, which is the case no Linux
+# box can otherwise exercise (#4497 review: it knew only ELF, so every libggml-metal.dylib was refused).
+add_executable(module_file_test tests/module_file_test.cpp app/module_file.cpp)
+target_include_directories(module_file_test PRIVATE ${CMAKE_SOURCE_DIR}/app)
+add_test(NAME module_file_unit COMMAND module_file_test)
+# The same line loom_route_test carries (:897): ci.yml builds `onebit`, so a target it does not depend on never
+# gets built there and the test never reaches ctest (ci_targets_check says so by name).
+add_dependencies(onebit module_file_test)
+
 add_executable(loom_route_test tests/loom_route_test.cpp)
 target_include_directories(loom_route_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(loom_route_test PRIVATE nlohmann_json::nlohmann_json)

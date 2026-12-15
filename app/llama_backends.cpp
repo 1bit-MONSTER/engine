@@ -107,35 +107,10 @@ void onebit_llama_load_out_of_tree_backends() {}
 // symbol -- they open an ELF, check it, and ask the module for its devices -- and serve.cpp calls them in every
 // build, so keeping them inside the guard linked only with the option ON (main's default) and broke OFF, which is
 // the configuration the option exists to offer.
-bool onebit_llama_module_sane(const std::string & path, std::string * why) {
-    std::FILE * f = std::fopen(path.c_str(), "rb");
-    if (f == nullptr) { if (why) *why = "cannot be opened"; return false; }
-    unsigned char eh[64];
-    const size_t got = std::fread(eh, 1, sizeof(eh), f);
-    long size = -1;
-    if (std::fseek(f, 0, SEEK_END) == 0) size = std::ftell(f);
-    std::fclose(f);
-    if (got < sizeof(eh) || eh[0] != 0x7f || eh[1] != 'E' || eh[2] != 'L' || eh[3] != 'F') {
-        if (why) *why = "is not an ELF file";
-        return false;
-    }
-    const bool is64 = eh[4] == 2;
-    unsigned long long off = 0, ent = 0, num = 0;
-    if (is64) {
-        std::memcpy(&off, eh + 40, 8); std::memcpy(&ent, eh + 58, 2); std::memcpy(&num, eh + 60, 2);
-    } else {
-        unsigned int o32 = 0; std::memcpy(&o32, eh + 32, 4); off = o32;
-        unsigned short a = 0, b = 0; std::memcpy(&a, eh + 46, 2); std::memcpy(&b, eh + 48, 2); ent = a; num = b;
-    }
-    if (num == 0 || ent == 0) return true;  // no section table to fault on; the loader decides
-    const unsigned long long need = off + num * ent;
-    if (size >= 0 && (unsigned long long) size < need) {
-        if (why) *why = "is truncated (" + std::to_string((long long) size) + " bytes, its section table ends at " +
-                         std::to_string((long long) need) + ")";
-        return false;
-    }
-    return true;
-}
+// onebit_llama_module_sane lives in app/module_file.cpp -- it reads a file header and needs nothing from
+// llama, so it compiles on its own (a test can feed it a Mach-O fixture without a Mac) (#4497 review).
+// Its refusals moved with it: "cannot be opened", "is not an ELF file", "is truncated", "is not an ELF or
+// Mach-O file" -- nothing was dropped here.
 
 std::string onebit_llama_module_device(const std::string & path, const char * needle) {
     if (needle == nullptr || *needle == '\0') return {};

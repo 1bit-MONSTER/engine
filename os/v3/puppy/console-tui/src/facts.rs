@@ -44,6 +44,7 @@ pub const ENVFILE: &str = "/etc/1bit/libhsa.env";
 pub const LIBHSA_FILE: &str = "/etc/1bit/libhsa";
 const HRX_SERVER: &str = "/opt/1bit-llama/llama-server";
 const GPU_CACHE: &str = "/tmp/1bit-console-tui-gpu";
+// The cached runtime answer is only re-asked when it is at least this old AND the box is idle (see gpu_reprobe).
 const GPU_CACHE_S: u64 = 120;
 const LOG_LINES: usize = 400;
 
@@ -251,6 +252,12 @@ impl Facts {
     }
 
     pub fn collect() -> Facts {
+        Self::collect_with(false)
+    }
+
+    /// `force` re-asks the runtime for the GPU device -- the explicit `r` refresh. A scheduled collect only re-asks
+    /// when the cache is old AND the box is idle (see `gpu_reprobe`): the probe opens the device.
+    pub fn collect_with(force: bool) -> Facts {
         let mut f = Facts {
             release: release_tag(),
             mode: mode(),
@@ -283,8 +290,6 @@ impl Facts {
             .output()
             .map(|o| listens_on_13305(&String::from_utf8_lossy(&o.stdout)))
             .unwrap_or(false);
-        f.gpu = gpu_probe();
-        f.gpu.temp_c = f.temp_c;
         let key = f.key.clone();
 
         if f.lemond_listening {
@@ -308,6 +313,13 @@ impl Facts {
                 f.stats = stats_from(&body);
             }
         }
+
+        // the GPU question last, once "is anything using it" is known: an idle box (no model loaded in Lemonade, no
+        // llama-server / 1bit serve process) may re-ask the runtime, a busy one never opens the device again
+        let server_running = pid_of(&ps, "llama-server").is_some() || pid_of(&ps, "1bit").is_some();
+        let idle = f.models.loaded.is_empty() && !server_running;
+        f.gpu = gpu_probe(force, idle);
+        f.gpu.temp_c = f.temp_c;
 
         f.npu.module = fs::read_to_string("/proc/modules")
             .map(|m| m.lines().any(|l| l.starts_with("amdxdna ")))
@@ -569,18 +581,38 @@ fn gpu_mem(gpu: &mut Gpu) {
     gpu_mem_in("/sys/class/drm", gpu);
 }
 
-fn gpu_probe() -> Gpu {
+/// Whether the runtime may be asked again (`llama-server --list-devices`), which OPENS THE GPU.
+///
+/// The appliance must not do that on a clock: `gpu_probe` used to re-ask once the cached answer was 120 s old, so
+/// the console opened the device every two minutes for a line of text. Measured 12-15 (cl-strixguide): the 121 s
+/// HRX kernel-publication stalls start within 0.3-2.5 s of this probe, every new publication then sticks until the
+/// next probe, and 40 servers with no probe in their life had 0 stalls. The root cause in the runtime (a second
+/// process's device open wedging the first's publication queue) stays open with the hrx-system owner; the console
+/// side is: ask once (no cache in this boot), on an explicit `r` refresh (`force`), or when the cached answer is
+/// older than GPU_CACHE_S AND nothing can be using the device -- no model loaded in Lemonade and no
+/// `llama-server` / `1bit` serve process (an old answer is still the answer while a model is up). VRAM/GTT keep
+/// coming from sysfs (`gpu_mem`), which opens nothing.
+pub fn gpu_reprobe(force: bool, cache_age_s: Option<u64>, idle: bool) -> bool {
+    if force {
+        return true;
+    }
+    match cache_age_s {
+        None => true,
+        Some(age) => age >= GPU_CACHE_S && idle,
+    }
+}
+
+fn gpu_probe(force: bool, idle: bool) -> Gpu {
     let mut g = Gpu::default();
     gpu_mem(&mut g);
 
-    // cached for two minutes: the probe starts a runtime and the screen redraws every couple of seconds
-    let fresh = fs::metadata(GPU_CACHE)
+    // stale-while-in-use: an old cached answer is used unless gpu_reprobe says the runtime may be asked again
+    let age = fs::metadata(GPU_CACHE)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
-        .map(|age| age.as_secs() < GPU_CACHE_S)
-        .unwrap_or(false);
-    if fresh {
+        .map(|age| age.as_secs());
+    if !gpu_reprobe(force, age, idle) {
         if let Ok(text) = fs::read_to_string(GPU_CACHE) {
             apply_hrx(&mut g, &text);
             return g;
@@ -1745,6 +1777,20 @@ mod tests {
     fn df_row_is_total_and_free() {
         let df = "Filesystem      1B-blocks       Used   Available Use% Mounted on\n/dev/sda2    62277025792 6000000000 55800000000  10% /data\n";
         assert_eq!(df_from(df), Some((62277025792, 55800000000)));
+    }
+
+    #[test]
+    fn the_gpu_probe_is_not_on_a_clock() {
+        // 12-15: `llama-server --list-devices` opens the device; re-asking every 120 s is what wedged a running
+        // server's HRX publication queue (121 s stalls starting within 0.3-2.5 s of this probe; 0 stalls in 40
+        // servers with no probe). Once a cache exists, only an explicit refresh or an IDLE box may ask again.
+        assert!(gpu_reprobe(false, None, false)); // no cache yet in this boot: the once-at-start probe
+        assert!(!gpu_reprobe(false, Some(0), false)); // fresh cache
+        assert!(!gpu_reprobe(false, Some(119), true)); // fresh cache, idle or not
+        assert!(!gpu_reprobe(false, Some(120), false)); // old cache while a model may be up: stale-while-in-use
+        assert!(gpu_reprobe(false, Some(120), true)); // old cache on an idle box: nothing to wedge
+        assert!(gpu_reprobe(true, Some(1), false)); // `r`: the explicit refresh always asks
+        assert!(gpu_reprobe(true, None, false)); // and so does it with no cache
     }
 
     #[test]

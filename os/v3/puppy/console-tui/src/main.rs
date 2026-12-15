@@ -245,16 +245,26 @@ fn run() -> ExitCode {
     // for one now.
     let (tx, rx) = mpsc::channel::<Facts>();
     let (req_tx, req_rx) = mpsc::channel::<()>();
-    std::thread::spawn(move || loop {
-        let f = Facts::collect();
-        let wait = if f.reachable() { 3 } else { 2 };
-        if tx.send(f).is_err() {
-            break;
-        }
-        match req_rx.recv_timeout(Duration::from_secs(wait)) {
-            Ok(()) => continue,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+    std::thread::spawn(move || {
+        // `r` (req) is the ONE refresh that may ask the runtime for the GPU device again: the scheduled collects
+        // never re-probe on a clock (`llama-server --list-devices` opens the device; facts::gpu_reprobe has the
+        // measurement), only when the cache is old AND no model is loaded and no server process is running.
+        let mut force = false;
+        loop {
+            let f = Facts::collect_with(force);
+            force = false;
+            let wait = if f.reachable() { 3 } else { 2 };
+            if tx.send(f).is_err() {
+                break;
+            }
+            match req_rx.recv_timeout(Duration::from_secs(wait)) {
+                Ok(()) => {
+                    force = true;
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         }
     });
 

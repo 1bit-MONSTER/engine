@@ -2138,3 +2138,28 @@ engine#3866's 18.
   converter row is written. That is submodule-level work in the fork, not a registry edit.
 * **Demand.** One uploader, one repo, no GGUF repack: `watch: report`, nothing scheduled;
   revisit if the class reaches the watcher's three-uploader alert or the pin gains the arch.
+
+### `keural` — `mkd-ai/Keural-Lab-1214`
+
+* **Class / model_type**: `KeuralForConditionalGeneration` / `keural` (text `keural_text`, vision
+  `keural_vision`); example `mkd-ai/Keural-Lab-1214` (2026-12-15 census, 1 uploader, 0 downloads, apache-2.0,
+  created the day of the census, one safetensors shard, no `auto_map`).
+* **What it is**: a multimodal hybrid decoder — 60 text layers, **45 `linear_attention` + 15 `full_attention`**
+  (`full_attention_interval 4`), `attn_output_gate true`, `linear_conv_kernel_dim 4`, `linear_key/value_head_dim 128`,
+  `linear_num_key/value_heads 32`, `mamba_ssm_dtype float32`, `hidden_size 4096`, `intermediate_size 12288`, 32 heads
+  / 8 KV, `head_dim 128`, `vocab_size 216064`, `max_position_embeddings 262144`; plus a vision tower
+  (`vision_config`: depth 4, hidden 384, 6 heads, patch 16, `num_position_embeddings 2304`, `out_hidden_size 4096`;
+  `image_token_id 13`, `video_token_id 14`). Tensors: `model.language_model.layers.N.{linear_attn.*, self_attn.*}`,
+  `model.visual.blocks.N.*`, `lm_head.weight` (855 in total).
+* **Why an alias is wrong**: the pinned llama.cpp (110e8b55) has no `keural` anywhere — `grep -i keural` over
+  `convert_hf_to_gguf.py`, `src/` and the converter finds nothing, there is no `MODEL_ARCH`, and no converter
+  branch reads `model_type: keural`. The text keys are the `qwen35` hybrid schema (`full_attention_interval`,
+  `layer_types`, `attn_output_gate`, `linear_*`), which makes a `qwen35` mapping tempting — but the converter
+  dispatches on `model_type` and nothing accepts `keural`, and the multimodal wrapper (`model.visual.blocks.*`,
+  vocab 216064) is not what the `qwen35` writer reads. Mapping it would advertise a runtime capability that does not
+  exist.
+* **Real support needs**: an upstream `keural` arch with a converter (hybrid text tower + vision tower), then a
+  fixture. Submodule-level work in the fork, not a registry edit.
+* **Demand.** One uploader, one repo, created the day it was reviewed, no GGUF repack: `watch: report`, nothing
+  scheduled; revisit if the class reaches the watcher's three-uploader alert or the pin gains the arch. (The earlier
+  `KeuralMoECausalLM`, `hossain0909/keural-dpo2-final`, is a different family that shares the name.)

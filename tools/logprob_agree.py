@@ -1092,7 +1092,7 @@ def main(argv=None):
                    help="take route LABEL's answers from an earlier --json report instead of querying a server: lets "
                         "the arms of a model too large to serve side by side run one after another (engine#3482); "
                         "the report must have used the same prompts, tokens, top-logprobs, thinking and reasoning")
-    p.add_argument("--selftest", action="store_true", help="check the comparison logic and exit")
+    p.add_argument("--selftest", "--self-test", dest="selftest", action="store_true", help="check the comparison logic and exit")
     a = p.parse_args(argv)
 
     if a.selftest:

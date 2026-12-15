@@ -486,8 +486,9 @@ def main(argv):
     if "-h" in argv or "--help" in argv:
         print(__doc__ or "usage: see the header of this file")
         return 0
-    selftest = "--selftest" in argv
-    paths = [a for a in argv if a != "--selftest"]
+    self_test_flags = ("--selftest", "--self-test")
+    selftest = any(a in self_test_flags for a in argv)
+    paths = [a for a in argv if a not in self_test_flags]
     if not paths:
         if selftest:
             return refusal_selftest()

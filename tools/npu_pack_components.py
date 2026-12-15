@@ -91,7 +91,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("pack", nargs="?", help="pack directory (omit with --selftest)")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
-    ap.add_argument("--selftest", action="store_true", help="build a synthetic pack layout and check the rule")
+    ap.add_argument("--selftest", "--self-test", dest="selftest", action="store_true", help="build a synthetic pack layout and check the rule")
     args = ap.parse_args()
 
     if args.selftest:

@@ -476,7 +476,7 @@ def check_head(head_dir):
 
 
 def main(argv):
-    if "--selftest" in argv:
+    if "--selftest" in argv or "--self-test" in argv:
         return 0 if selftest() else 1
     if "--head" in argv:
         return check_head(argv[argv.index("--head") + 1])

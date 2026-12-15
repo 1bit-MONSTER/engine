@@ -166,7 +166,7 @@ def main():
     p.add_argument("--dataset-json", default=os.path.expanduser("~/.cache/1bit/gsm8k-test.json"))
     p.add_argument("--out", help="write the transcript + summary here (JSON)")
     p.add_argument("--label", default="", help="free text for the record, e.g. the rung name")
-    p.add_argument("--selftest", action="store_true")
+    p.add_argument("--selftest", "--self-test", dest="selftest", action="store_true")
     a = p.parse_args()
     if a.selftest:
         selftest()

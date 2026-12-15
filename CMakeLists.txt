@@ -2825,6 +2825,9 @@ if(Python3_Interpreter_FOUND)
     # own hw_gate (2700 s tickets); the ctest step now waits for this PR's hw-gate run before taking the ticket. Driven
     # against a stubbed gh: live runs -> waits; none live -> immediate; gh missing/failing -> fail-open.
     add_test(NAME hrx_build_gate_order COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/hrx_build_gate_order_test.py)
+    # BACKLOG 12-15 (pi-npuload): hw-gate prints the commit and base parent it tests and warns when the checkout's
+    # scripts/hw-gate.sh differs from origin/main's (a re-run/label run tests GitHub's cached merge ref, #4452)
+    add_test(NAME hw_gate_stale_script COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/hw_gate_stale_script_test.py)
     # engine#1070: every configured test that starts a server holds RESOURCE_LOCK route_ports, so
     # the list at the end of this file cannot drift away from the tests it protects. Reads the
     # configured test list (ctest -N --show-only=json-v1); no device, no model, no build products.

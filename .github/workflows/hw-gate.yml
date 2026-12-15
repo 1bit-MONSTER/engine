@@ -232,6 +232,44 @@ jobs:
             echo "HW_GATE_THERMAL=$GITHUB_WORKSPACE/scripts/thermal-run.sh"
           } >> "$GITHUB_ENV"
 
+      - name: Which commit this gate tests, and whether its gate script is main's (BACKLOG line 191)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          # BACKLOG 12-15 (pi-npuload): a re-run or label run checks out GitHub's cached refs/pull/N/merge from the PR's
+          # last push, and once main has moved that merge ref keeps a STALE base: #4452 run 49355433418 (18:03Z)
+          # tested e9e67374, whose first parent was 381b5c3d (main before #4478/#4484/#4490/#4476), so five gate fixes
+          # already on main were missing and the 27B cold-publication rc=124 recurred on a row already fixed (2.5
+          # h/ticket). Say out loud what is tested, and WARN when the checkout's scripts/hw-gate.sh is not main's.
+          echo "hw-gate: testing commit $(git rev-parse HEAD) ($(git log -1 --format=%s | cut -c1-90))"
+          if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -ge 3 ]; then
+            base=$(git rev-parse HEAD^1)
+            echo "hw-gate: base commit $base ($(git log -1 --format=%s "$base" | cut -c1-90))"
+            echo "hw-gate: a merge ref; if that base is behind origin/main, main moved after the ref was built"
+          else
+            echo "hw-gate: no base parent: HEAD is not a merge commit (ref $(git rev-parse --abbrev-ref HEAD 2> /dev/null || echo '?'))"
+          fi
+          # the gate script is the thing that went stale: compare the checkout's copy with origin/main's
+          main=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha 2> /dev/null) || main=""
+          if [ -n "$main" ]; then
+            echo "hw-gate: origin/main is $main"
+            tmp="${RUNNER_TEMP:-/tmp}/hw-gate.main.sh"
+            if gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/hw-gate.sh?ref=$main" --jq .content 2> /dev/null \
+                 | base64 -d > "$tmp" 2> /dev/null && [ -s "$tmp" ]; then
+              if ! cmp -s "$tmp" scripts/hw-gate.sh; then
+                echo "::warning file=scripts/hw-gate.sh::scripts/hw-gate.sh in this checkout differs from origin/main (${main:0:12}): this run tests the stale merge ref's gate script, not main's (BACKLOG line 191) -- rebase/refresh before the next dispatch"
+                git diff --no-index --stat "$tmp" scripts/hw-gate.sh 2> /dev/null | tail -1 || true
+              else
+                echo "hw-gate: scripts/hw-gate.sh is origin/main's at ${main:0:12}"
+              fi
+            else
+              echo "::warning::hw-gate: could not read scripts/hw-gate.sh at origin/main ($main): the gate-script staleness check did not run"
+            fi
+          else
+            echo "::warning::hw-gate: could not resolve origin/main: the gate-script staleness check did not run"
+          fi
+
       - name: Pending status
         if: github.event_name == 'workflow_dispatch'
         env:

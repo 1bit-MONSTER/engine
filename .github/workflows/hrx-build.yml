@@ -214,6 +214,7 @@ jobs:
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GATE_WAIT_S: 9000          # hw-gate's own job timeout (hw-gate.yml: timeout-minutes: 150)
+          GH_TOKEN: ${{ github.token }}   # actions: read above — gh run list authenticates with the job token, not a runner login
         # engine#2836: 37 `test-hrx-*` rows are registered in the fork's tests/CMakeLists.txt inside
         # `if (TARGET ggml-hrx)`, and until now nothing built or ran one of them -- the ExternalProject builds
         # three binaries by name. ONEBIT_HRX_BUILD_TESTS=ON above is what registers them; this builds the

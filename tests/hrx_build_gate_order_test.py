@@ -122,6 +122,13 @@ check("hrx-build: the ctest step's timeout holds the wait plus the rows",
       step_min * 60 > gate_wait_s + 40 * 60, f"step={step_min} min, GATE_WAIT_S={gate_wait_s} s")
 check("hrx-build: the job timeout is larger than the ctest step's", job_min > step_min, f"job={job_min} step={step_min}")
 check("hrx-build: permissions carry actions: read for gh run list", re.search(r"^\s*actions:\s*read", text, re.M) is not None)
+# review (pi-npuload): actions: read was granted but the job token was never passed to gh -- on a runner without a
+# logged-in gh, `gh run list` answered "not logged in" -> `|| echo 0` -> live=0 -> NO WAIT AT ALL, silently. The step's
+# env must hand gh the job token (the way hw-gate.yml:238,278 does before its gh api calls).
+step_head = text[text.index("- name: Run the fork's own ctest rows"):]
+env_block = step_head[:step_head.index("run:")]
+check("hrx-build: the ctest step passes GH_TOKEN: ${{ github.token }} to the gh wait",
+      "GH_TOKEN: ${{ github.token }}" in env_block, env_block[-220:])
 
 # ---- driven: the extracted wait against a stubbed gh
 def drive(env_extra, gh_body, gh_exists=True):
@@ -165,6 +172,14 @@ rc, out, sleeps = drive({}, '', gh_exists=False)
 check("driven: gh missing -> fail-open (no sleep, no error)", rc == 0 and sleeps == 0, f"rc={rc} sleeps={sleeps}")
 rc, out, sleeps = drive({}, 'exit 1              # a failed query')
 check("driven: gh query fails -> fail-open (treated as 0 live)", rc == 0 and sleeps == 0, f"rc={rc} sleeps={sleeps}")
+# the same stub `gh`, but one that refuses to answer without the job token (what gh does on a runner with no login)
+TOKENCHECK = 'test -n "$GH_TOKEN" || exit 1; ' + TWO_THEN_ZERO
+rc, out, sleeps = drive({"GH_TOKEN": "job-token"}, TOKENCHECK)
+check("driven: with GH_TOKEN the token-requiring gh answers and the wait runs",
+      rc == 0 and sleeps >= 1 and "still live" in out, f"rc={rc} sleeps={sleeps} out={out[:80]!r}")
+rc, out, sleeps = drive({}, TOKENCHECK)
+check("driven: without GH_TOKEN that gh fails -> fail-open, no wait (why the step env must pass the token)",
+      rc == 0 and sleeps == 0, f"rc={rc} sleeps={sleeps}")
 rc, out, sleeps = drive({"PR_HEAD_SHA": ""}, 'printf "2\\n0\\n"')
 check("driven: no PR head sha (workflow_dispatch) -> no wait", rc == 0 and sleeps == 0, f"rc={rc} sleeps={sleeps}")
 

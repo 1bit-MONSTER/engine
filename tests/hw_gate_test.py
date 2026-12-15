@@ -31,6 +31,10 @@ MAN = os.path.join(ROOT, "tools", "hw_gate_manifest.py")
 
 STATE = {"mode": "good", "n": 0}
 
+# the cases whose "secret code" prompt prime-diff / prime-wrong-repeat make differ between the fresh request and
+# the repeats (needle_words=600 in kat(); varied-40w is len 286, the only one prime-diff-one touches)
+KNOWN_CASES = "needle,varied-40w,varied-120w,varied-270w,varied-420w"
+
 
 def answer(prompt, cached):
     if "capital of France" in prompt:
@@ -47,13 +51,25 @@ def answer(prompt, cached):
         return ["21"]
     if STATE["mode"] == "cache-tie" and cached and "secret code" in prompt:
         return ["7341", " was", " it"]
-    if STATE["mode"] == "prime-diff" and not cached and "secret code" in prompt:
+    if (STATE["mode"] == "prime-diff" and not cached and "secret code" in prompt) or \
+            (STATE["mode"] == "prime-diff-one" and not cached and "secret code" in prompt and len(prompt) == 286):
         # engine#4452: the FIRST fresh request for a prompt after a long warm answers differently; the repeats
-        # (and any later request) agree. --prime discards that first request so the pair compares steady state.
+        # (and any later request) agree. --prime sends that first request as the prime, and only the case NAMED in
+        # --known-fresh-nondet may differ from the repeats without failing (scoped allowance, #4506 review).
         seen = STATE.setdefault("seen", {})
         seen[len(prompt)] = seen.get(len(prompt), 0) + 1
         if seen[len(prompt)] == 1:
             return ["The", " code", " is", " 7341"]
+    if STATE["mode"] == "prime-wrong-repeat" and "secret code" in prompt:
+        # the fresh request answers correctly; every later request for that prompt (repeats and the cache ones)
+        # answers something without the expected number (the HRX bug landing before the answer token): the expect
+        # check is on the fresh answer, so this is the known mismatch, not an `expected ... got ...` FAIL (#4506 note)
+        seen = STATE.setdefault("seen", {})
+        k = len(prompt)
+        if not cached:
+            seen[k] = seen.get(k, 0) + 1
+        if seen.get(k, 0) > 1:
+            return ["wrong"]
     if STATE["mode"] == "flaky" and "secret code" in prompt:
         STATE["n"] += 1
         return ["7341"] if STATE["n"] % 2 else ["7341", "!"]
@@ -74,6 +90,17 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = body["messages"][0]["content"]
+        if STATE["mode"] == "prime-fail" and not body.get("cache_prompt", True):
+            # the first fresh request of a prompt fails (the prime): kat must FAIL on it and must not silently skip
+            # the golden comparison (review CHANGES at dd68447d)
+            seen = STATE.setdefault("seen", {})
+            seen[len(prompt)] = seen.get(len(prompt), 0) + 1
+            if seen[len(prompt)] == 1:
+                self.send_response(500)
+                self.send_header("Content-Length", "4")
+                self.end_headers()
+                self.wfile.write(b"boom")
+                return
         toks = answer(prompt, body.get("cache_prompt", True))
         # top-2 margin 0.3 at token 1 (a near-tie), 5.0 elsewhere
         content = [{"token": t, "logprob": -0.1,
@@ -191,23 +218,77 @@ def main():
         if rc != 1 or "nondeterministic" not in out:
             bad.append("different texts for the same fresh request must FAIL:\n" + out)
         # engine#4452: the first fresh request of a prompt differs from the repeats (measured [x, A, A] on
-        # zaya1-8b varied-1620w at both pins). Without --prime the pair straddles it -> nondeterminism FAIL;
-        # with --prime the discarded prime absorbs it, the pair passes, and the known bug is reported as a
-        # `known <case>:` line (the gate turns that into its named KNOWN row) -- never counted as a pair failure.
+        # zaya1-8b varied-1620w at both pins). Without --prime the pair straddles it -> nondeterminism FAIL.
         STATE["mode"] = "prime-diff"; STATE["seen"] = {}
         rc, out = kat(url, "run")
         if rc != 1 or "nondeterministic" not in out:
             bad.append("prime-diff without --prime: the pair straddling the first request must FAIL:\n" + out)
+        # with --prime and NO allowance the fresh-vs-repeat difference is not blessed: it FAILS (the allowance is
+        # scoped to the named case, not a general pass -- #4506 review)
         STATE["mode"] = "prime-diff"; STATE["seen"] = {}
         rc, out = kat(url, "run", "--prime")
+        if rc != 1 or "is not in the --known-fresh-nondet list" not in out:
+            bad.append("prime-diff with --prime and no allowance must FAIL (unscoped):\n" + out)
+        # with the allowance naming the differing cases: PASS + a known line per case, never `nondeterministic`
+        STATE["mode"] = "prime-diff"; STATE["seen"] = {}
+        rc, out = kat(url, "run", "--prime", "--known-fresh-nondet", KNOWN_CASES)
         if rc != 0 or not any(l.startswith("known ") for l in out.splitlines()):
-            bad.append("prime-diff with --prime must PASS and print a `known <case>` line:\n" + out)
+            bad.append("prime-diff with the named allowance must PASS and print `known <case>` lines:\n" + out)
         if "nondeterministic" in out:
-            bad.append("prime-diff with --prime must not report nondeterministic:\n" + out)
+            bad.append("prime-diff with the named allowance must not report nondeterministic:\n" + out)
+        # scoping: prime-diff-one touches only varied-40w (len 286); naming some OTHER case must FAIL, naming
+        # varied-40w must PASS
+        STATE["mode"] = "prime-diff-one"; STATE["seen"] = {}
+        rc, out = kat(url, "run", "--prime", "--known-fresh-nondet", "varied-120w")
+        if rc != 1 or "varied-40w is not in the --known-fresh-nondet list" not in out:
+            bad.append("an allowance for another case must not cover varied-40w:\n" + out)
+        STATE["mode"] = "prime-diff-one"; STATE["seen"] = {}
+        rc, out = kat(url, "run", "--prime", "--known-fresh-nondet", "varied-40w")
+        if rc != 0 or not any(l.startswith("known varied-40w") for l in out.splitlines()):
+            bad.append("the named allowance covers its own case and only it:\n" + out)
+        # a repeat that misses the expected answer while the fresh one has it is the known mismatch (for the
+        # allowed case), not an `expected ... got ...` FAIL
+        STATE["mode"] = "prime-wrong-repeat"; STATE["seen"] = {}
+        rc, out = kat(url, "run", "--prime", "--known-fresh-nondet", KNOWN_CASES)
+        if rc != 0 or "expected" in out or not any(l.startswith("known ") for l in out.splitlines()):
+            bad.append("a repeat that misses the expected answer while the fresh one has it is the known mismatch:\n" + out)
+        # the same mode WITHOUT the allowance fails: the expect check is per run for every other case and the
+        # fresh-vs-repeat difference is not blessed
+        STATE["mode"] = "prime-wrong-repeat"; STATE["seen"] = {}
+        rc, out = kat(url, "run", "--prime")
+        if rc != 1:
+            bad.append("prime-wrong-repeat without the allowance must FAIL:\n" + out)
+        # an ERRORED prime is a failure, never a silent skip of the golden comparison (review CHANGES at dd68447d)
+        STATE["mode"] = "prime-fail"; STATE["seen"] = {}
+        rc, out = kat(url, "run", "--prime")
+        if rc != 1 or "prime: HTTP 500" not in out:
+            bad.append("an errored prime must FAIL and name the error:\n" + out)
+        STATE["mode"] = "prime-fail"; STATE["seen"] = {}
+        rc, out = kat(url, "check", "--golden", gold, "--prime")
+        if rc != 1 or "prime: HTTP 500" not in out:
+            bad.append("check with an errored prime must FAIL on the prime:\n" + out)
         STATE["mode"] = "good"
         rc, out = kat(url, "run", "--prime")
         if rc != 0 or any(l.startswith("known ") for l in out.splitlines()):
             bad.append("--prime on a deterministic server must stay quiet (no known line):\n" + out)
+        # 12-15 AST: for the NAMED case the GOLDEN is compared against the FRESH (prime) answer -- the golden was
+        # recorded from a fresh server, and a repeat answering differently is the HRX bug, not a new golden.
+        g3 = os.path.join(d, "g3.json")
+        STATE["mode"] = "prime-diff"; STATE["seen"] = {}
+        rc, out = kat(url, "run", "--prime", "--known-fresh-nondet", KNOWN_CASES, "--out", g3)
+        if rc != 0:
+            bad.append("prime-diff: recording the golden with --prime must succeed:\n" + out)
+        STATE["mode"] = "prime-diff"; STATE["seen"] = {}
+        rc, out = kat(url, "check", "--golden", g3, "--prime", "--known-fresh-nondet", KNOWN_CASES)
+        if rc != 0 or "diverges from golden" in out or not any(l.startswith("known ") for l in out.splitlines()):
+            bad.append("the golden compares against the FRESH answer (no drift), the mismatch is `known`:\n" + out)
+        # and for a case NOT in the list the golden is compared against the REPEAT answer (base): check the same
+        # golden with the allowance naming a different case and the needle-family case (which prime-diff changes)
+        # must FAIL on drift
+        STATE["mode"] = "prime-diff"; STATE["seen"] = {}
+        rc, out = kat(url, "check", "--golden", g3, "--prime", "--known-fresh-nondet", "capital")
+        if rc != 1 or "diverges from golden" not in out:
+            bad.append("outside the allowance the golden-vs-repeat drift FAIL is kept:\n" + out)
         STATE["mode"] = "drift"
         rc, out = kat(url, "check", "--golden", gold)
         if rc != 1 or "diverges from golden" not in out:

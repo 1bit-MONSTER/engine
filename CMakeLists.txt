@@ -1749,6 +1749,9 @@ add_test(NAME hw_gate_cpu_hogs COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_cp
 # engine#4452: the HRX kernel publication is paid with one warm prefill before kat's 600 s requests (the 27B
 # row's rc=124 was a cold publication inside the request: 3291 tokens 120.8 s cold vs 5.8 s warm).
 add_test(NAME hw_gate_warm COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_warm_test.sh ${CMAKE_SOURCE_DIR})
+# engine#4452: the known fresh-vs-repeat allowance is scoped to the measured pair and its named row is KNOWN
+# with the mismatch and FAIL when it is gone (cl-review on #4506).
+add_test(NAME hw_gate_known_nondet COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_known_nondet_test.sh ${CMAKE_SOURCE_DIR})
 # engine#4452: the gate's ticket covers both devices (a CPU-serving lane shares host threads with it), and the gate
 # reaps its own leftovers on the way out (a serve in D state / a cancelled job left 1bit+llama-server behind).
 add_test(NAME hw_gate_both_reap COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_both_reap_test.sh ${CMAKE_SOURCE_DIR})

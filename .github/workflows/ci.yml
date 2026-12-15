@@ -298,6 +298,22 @@ jobs:
   # my green PR not merging" has an answer where they look. Deliberately NOT a required check: the ruleset already
   # blocks, and a second gate here would only add a second place to be red. It is also not a `build` step -- the threads
   # are PR state, not tree state, and a GraphQL hiccup must not fail a compile.
+  # The console TUI crate has its own test suite (the nine menu labels, the probe parsers, the two renders) and
+  # until 2026-12-15 nothing in CI ran it: `build-static.sh` does, on the appliance build, so the row-5 drift
+  # (menu script strings `5 "$(item5_label)"` from #3445, this side held one fixed label) went unnoticed on main.
+  # It is a small Rust crate with a Cargo.lock; no container, no C++ build.
+  console_tui:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: os/v3/puppy/console-tui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: cargo test (console TUI)
+        run: |
+          cargo --version || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; . "$HOME/.cargo/env"; }
+          cargo test --locked --quiet
+
   review_threads:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

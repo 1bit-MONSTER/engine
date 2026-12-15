@@ -1457,6 +1457,7 @@ add_python_test(pr_conflict_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_conflict_
 # scratch tree whose test file exits 1 (status dropped -> 0 vs 0), and with the flag ignored.
 add_python_test(self_test_flag ${CMAKE_SOURCE_DIR}/tests/self_test_flag_test.py)
 add_python_test(tool_selftest_spelling ${CMAKE_SOURCE_DIR}/tests/tool_selftest_spelling_test.py)
+add_python_test(parity_row_self ${CMAKE_SOURCE_DIR}/tools/parity_row.py --selftest)
 
 add_python_test(hyperloom_benchmark_test ${CMAKE_SOURCE_DIR}/tests/hyperloom_benchmark_test.py)
 # Hyperloom 1.2.0 workloads (tools/hyperloom/box_ticket.sh, inkling-loom/, custom/): Hyperloom runs on ryzen and every
@@ -1779,6 +1780,10 @@ add_test(NAME hw_gate_warm COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_warm_t
 # engine#4452: the known fresh-vs-repeat allowance is scoped to the measured pair and its named row is KNOWN
 # with the mismatch and FAIL when it is gone (cl-review on #4506).
 add_test(NAME hw_gate_known_nondet COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_known_nondet_test.sh ${CMAKE_SOURCE_DIR})
+# engine#4452-sibling: the generic third-party parity row (owner principle 12-15 10:50 AST) — THEIR engine vs OURS
+# on one file, 3 alternating warm rounds, prefill+decode spread, same-top-1 + KLD vs a named reference, peak
+# GTT/RAM, one TSV/markdown row. CPU dry run with fake engines (no device, no ticket).
+add_test(NAME parity_row COMMAND bash ${CMAKE_SOURCE_DIR}/tests/parity_row_test.sh ${CMAKE_SOURCE_DIR})
 # engine#4452 (12-15 10:25 AST): one hrx-keepalive for EVERY device step, ops included (test-backend-ops is no
 # server, so the console TUI's 120 s probe would stall its publication -- attempt 8 ops group 1, 2640 s).
 add_test(NAME hw_gate_step_keepalive COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_step_keepalive_test.sh ${CMAKE_SOURCE_DIR})

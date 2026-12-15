@@ -182,3 +182,9 @@ and — when the binary sits in a build tree that carries `bench-stamp.txt` — 
 `loom_or_iree_rev` read out of the code objects the build emitted. A tree without a stamp keeps the explicit string
 `unknown` for each one; `stamp_matches_checkout` says whether the tree's recorded engine is this checkout, which is the
 question that could not be asked at all when both sides of an 11.22-vs-56.5 comparison looked like real numbers.
+
+## Third-party parity rows
+
+A third-party engine measured against ours on the same file (prefill + decode tok/s over 3 alternating warm
+rounds, same-top-1 + KLD vs a named reference, peak GTT/RAM, one TSV/markdown row) is `scripts/parity-row.sh`:
+see [parity-row.md](parity-row.md).

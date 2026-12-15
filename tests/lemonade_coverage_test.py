@@ -22,9 +22,10 @@ only worth having if it fires, so this drives it the way a reviewer would want i
   1. the committed snapshot and baseline agree (rc 0) -- main's state;
   2. ONE supported entry turning unsupported is rc 1 and is NAMED -- the regression;
   3. a NEW catalogue entry that does not arrive `supported` is rc 1 -- the Discord complaint, pre-empted -- except
-     a `non-text` row (a recipe that does not serve a GGUF at all: strata, thenoise, sd-cpp, vllm, ...): that is
-     `new-non-text`, not red (BACKLOG 12-14 pi-lemsync: the v2026.51.4 catalogue's 27 strata + thenoise rows came
-     out as 31 `new-unloadable` reds on a catalogue that is entirely fine);
+     a `non-text` row on a recipe that does not serve a GGUF at all (strata, thenoise, sd-cpp, vllm, ...): that is
+     `new-non-text`, not red (BACKLOG 12-14 pi-lemsync: the v2026.51.4 catalogue's 27 strata + 4 thenoise = 31
+     `new-unloadable` reds on a catalogue that is entirely fine). `onebit` and `ryzenai-llm` are `non-text` as well
+     but are text engines (q4nx packs / AMD's NPU runtime): a NEW row on either stays red;
   4. a status this tool never writes (a typo, a hand edit) is rc 2, cannot tell, not a pass;
   5. a missing baseline is rc 2 -- a gate that cannot look must not look green;
   6. `--check` does not touch the network (it runs behind a dead proxy and still answers);
@@ -158,6 +159,20 @@ def main():
         rv = run(args + ["--verbose"])
         check_that("Qwen3.8-Flash-Next-Gyro-S-Strata" in rv.stdout and "new-non-text" in rv.stdout,
                    "arm 3b: --verbose names the new non-text entry as new-non-text")
+
+    # arm 3c: the exemption is scoped to recipes that serve no TEXT model at all -- a NEW row on our own engine's
+    # recipe (`onebit`, q4nx packs) or on `ryzenai-llm` (AMD's NPU runtime) stays red (review on engine#4522)
+    for recipe in ("onebit", "ryzenai-llm"):
+        with tempfile.TemporaryDirectory() as tmp:
+            def add_tracked(s, b, recipe=recipe):
+                edit(s, lambda d: d["entries"].update(
+                    {"A-New-Model-1bit": {"recipe": recipe, "status": "non-text", "arch": "",
+                                          "file": "", "detail": f"recipe {recipe} does not serve a GGUF"}}))
+            args = with_copy(tmp, add_tracked)
+            r = run(args)
+            check_that(r.returncode == 1, f"arm 3c: a new {recipe} non-text row is rc 1 (got {r.returncode})")
+            check_that("A-New-Model-1bit" in r.stdout and "new-unloadable" in r.stdout,
+                       f"arm 3c: the new {recipe} row is named new-unloadable")
 
     # arm 4: a status the tool never writes is cannot-tell, not a pass
     with tempfile.TemporaryDirectory() as tmp:

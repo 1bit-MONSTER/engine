@@ -336,8 +336,9 @@ card's actual contents in the row.
 Two files, both committed, both offline-readable: `registry/lemonade-catalogue.json` is the catalogue at a
 pinned commit plus each entry's verdict, and `registry/lemonade-coverage.json` is the last set this engine
 was measured to load. `--check` (the pre-PR row) fails on a status that leaves `supported` and on a new
-entry that does not arrive `supported` — a new `non-text` row (a recipe that serves no GGUF at all: `strata`,
-`thenoise`, `sd-cpp`, `vllm`, ...) is `new-non-text`, not red; it answers cannot-tell when either file is missing. Refreshing is
+entry that does not arrive `supported` — a new `non-text` row on a recipe that serves no text model at all
+(`strata`, `thenoise`, `sd-cpp`, `vllm`, ...) is `new-non-text`, not red, while `onebit` and `ryzenai-llm`
+(also `non-text`, but text engines whose models are not GGUF) stay red; it answers cannot-tell when either file is missing. Refreshing is
 deliberate:
 
 ```sh

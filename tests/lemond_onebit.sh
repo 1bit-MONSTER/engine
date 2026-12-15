@@ -28,7 +28,10 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+# /tmp may be a tmpfs bind (strixhalo): `mktemp -d` returns the logical path while a launcher that resolves $0
+# with `readlink -f` writes the physical one. Compare physical paths: cd -P makes $scratch what the launcher sees.
 scratch=$(mktemp -d)
+scratch=$(cd "$scratch" && pwd -P)
 trap 'rm -rf "$scratch"' EXIT
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }

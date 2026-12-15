@@ -145,18 +145,24 @@ def hrx_validation_error(path, new, validated):
     return None
 
 
-def on_branch_error(path, branch, new, behind_by):
-    """None when `new` is on the trunk `.gitmodules` names, else why a forward move is still not a pin.
+def on_branch_error(path, branch, new, behind_by, moved=True):
+    """None when `new` is on the trunk `.gitmodules` names, else why the pin is not a pin.
 
     "Ahead of the old commit" is satisfied by any descendant, including the head of an unmerged PR branch: a
     CI-tooling PR once moved `third_party/llama.cpp` to a fork PR's branch tip, four commits of somebody else's
     feature, and this check said `ok` because the tip really was ahead (#4283). A pin has to be a commit the
     trunk contains, so the pin bump cannot smuggle a branch that is still under review.
+
+    An UNCHANGED pin gets the same test (BACKLOG line 395): a fork force-push rewrites the trunk, and a pin to a
+    commit the rewrite orphaned is no longer contained in the advertised branch even though no PR moved it.
     """
     if behind_by == 0:
         return None
-    # `behind_by` is from compare(new, branch): the commits `new` has that `branch` does not, i.e. commits a
-    # branch tip is AHEAD of the trunk by. Saying "behind main" pointed the reader the wrong way (engine#4464).
+    # `behind_by` is from compare(new, branch): the commits `new` has that `branch` does not.
+    if not moved:
+        return (f"{path}: pinned {new[:9]} is not contained in `{branch}` ({behind_by} commit(s) not on the branch): "
+                f"the pin is off the advertised line (a fork rewrite orphans it) -- re-pin to `{branch}`")
+    # Saying "behind main" pointed the reader the wrong way (engine#4464).
     return (f"{path}: {new[:9]} is ahead of the old pin but not on `{branch}` yet "
             f"({behind_by} commit(s) only on the branch): it is a branch tip rather than a pin, so land "
             f"the fork PR that carries it first")
@@ -211,34 +217,40 @@ def main():
     for sub in subs.values():
         path, url = sub.get("path"), sub.get("url", "")
         old, new = gitlink(base, path), gitlink("HEAD", path)
-        if not old or not new or old == new:
+        if not old or not new:
             continue
-        validation_error = hrx_validation_error(path, new, validated_hrx_pin)
-        if validation_error:
-            print(f"FAIL {validation_error}")
-            bad += 1
-            continue
+        moved = old != new
+        if moved:
+            validation_error = hrx_validation_error(path, new, validated_hrx_pin)
+            if validation_error:
+                print(f"FAIL {validation_error}")
+                bad += 1
+                continue
         m = re.match(r"https://github\.com/([^/]+/[^/]+?)(?:\.git)?/?$", url)
         if not m:
-            print(f"skip {path}: {url} is not on GitHub")
+            if moved:
+                print(f"skip {path}: {url} is not on GitHub")
             continue
-        try:
-            status = compare(m.group(1), old, new)["status"]
-        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
-            print(f"cannot tell {path}: cannot compare in {m.group(1)} ({getattr(e, 'code', type(e).__name__)})")
-            cannot += 1
-            continue
-        ok = status in ("ahead", "identical")
-        print(f"{'ok  ' if ok else 'FAIL'} {path}: {old[:9]} -> {new[:9]} is {status}")
-        bad += not ok
-        if not ok:
-            continue
+        if moved:
+            try:
+                status = compare(m.group(1), old, new)["status"]
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+                print(f"cannot tell {path}: cannot compare in {m.group(1)} ({getattr(e, 'code', type(e).__name__)})")
+                cannot += 1
+                continue
+            ok = status in ("ahead", "identical")
+            print(f"{'ok  ' if ok else 'FAIL'} {path}: {old[:9]} -> {new[:9]} is {status}")
+            bad += not ok
+            if not ok:
+                continue
         # Forward is necessary, not sufficient: the new commit also has to be one the trunk CONTAINS, or a
         # branch tip passes as a pin (#4283 moved the llama.cpp gitlink to an unmerged PR's head, 4 commits of
-        # another lane's feature, and the only question asked was whether it was ahead).
+        # another lane's feature, and the only question asked was whether it was ahead). Unchanged pins get the
+        # same test: a fork rewrite can orphan a pin without any PR moving it (BACKLOG line 395).
         branch = sub.get("branch")
         if not branch:
-            print(f"skip {path}: .gitmodules names no branch for it, so a trunk commit cannot be told from a tip")
+            if moved:
+                print(f"skip {path}: .gitmodules names no branch for it, so a trunk commit cannot be told from a tip")
             continue
         try:
             behind = compare(m.group(1), new, branch)["behind_by"]
@@ -247,10 +259,12 @@ def main():
                   f"({getattr(e, 'code', type(e).__name__)})")
             cannot += 1
             continue
-        branch_error = on_branch_error(path, branch, new, behind)
+        branch_error = on_branch_error(path, branch, new, behind, moved=moved)
         if branch_error:
             print(f"FAIL {branch_error}")
             bad += 1
+        elif not moved:
+            print(f"ok   {path}: pinned {new[:9]} is contained in `{branch}`")
     for path, repo_pattern, default_repo, pattern in FILE_PINS:
         before, after = git_show(f"{base}:{path}"), git_show(f"HEAD:{path}")
         if before is None or after is None:
@@ -339,6 +353,14 @@ def self_test():
     chk("a moved pin it cannot compare is cannot-tell, not a pass", kind, "cannot-tell")
     chk("  ... and the sentence says why", "404" in sentence and "not a pass" in sentence, True)
     chk("a forward move is allowed", pin_move_error("config/x", old, new, "ahead"), None)
+    # BACKLOG line 395: containment is checked for a pin that did not move too, and the reason differs.
+    chk("a moved pin contained in the branch passes", on_branch_error("p", "main", new, 0, moved=True), None)
+    chk("an unchanged pin contained in the branch passes", on_branch_error("p", "main", new, 0, moved=False), None)
+    moved_err = on_branch_error("p", "main", new, 4, moved=True) or ""
+    chk("a moved branch tip is refused as a tip", "branch tip rather than a pin" in moved_err, True)
+    orphan_err = on_branch_error("p", "main", new, 42, moved=False) or ""
+    chk("an unchanged orphan pin is refused as off the advertised line",
+        "not contained in `main`" in orphan_err and "re-pin" in orphan_err, True)
     chk("an unchanged pin is not a move", pin_move_error("config/x", old, new, "identical"), None)
     for status in ("behind", "diverged"):
         got = pin_move_error("config/gpu-kernels.config", old, new, status) or ""

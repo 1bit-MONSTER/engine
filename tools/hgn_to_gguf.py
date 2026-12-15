@@ -556,9 +556,6 @@ def _q6g64(rows, k, payload):
     return w.astype(np.float32).reshape(rows, k)
 
 
-FP8_SCALE = 1.9796e-4                        # fitted against the reference's store of the same tensor
-
-
 def fp8_scale(source, row, use_range=False):
     """The fp8g tensor's scale, from the 4 bytes that follow its values.
 
@@ -584,25 +581,27 @@ def _fp8g(rows, k, payload, scale=None):
     E4M3 with bias 7, no infinities, and exp 15 with mantissa 7 as NaN is what the bytes decode to; the scale
     is the one that puts the result on the scale of the reference's own copy of this tensor, and it is the 4
     bytes after the values: `fp8_scale` reads them (`00 00 a8 3b` = 0.005126953125 on qwen4-35b-a3b), and this
-    decoder uses the same bytes when they are plausible.  Where they are not -- a hand-built fixture -- this
-    falls back to `FP8_SCALE`, fitted on qwen38-flash-next-v2 and 26x too small for the qwen4-class tables, while
-    `fp8_scale` raises on the same input: the lenient and strict reads disagree by design, and a real container
-    should never reach the fallback.  A 2.9 % residual against an 8-bit reference is the reference's
-    quantisation as much as this read's."""
+    decoder uses the same bytes.  A payload with no plausible f32 trailer is refused by name, exactly as
+    `fp8_scale` refuses it; there is no constant fallback (the old one fitted on qwen38-flash-next-v2 was 26x too
+    small for the qwen4-class tables and failed silently).  A 2.9 % residual against an 8-bit reference is the
+    reference's quantisation as much as this read's."""
     np = _numpy()
     b = np.frombuffer(payload[:rows * k], np.uint8).astype(np.int32)
     exp, man = (b >> 3) & 0xF, (b & 7).astype(np.float64)
     val = np.where(exp == 0, man / 8.0 * 2.0 ** -6, (1.0 + man / 8.0) * 2.0 ** (exp - 7))
     val = np.where((exp == 15) & (man == 7), np.nan, val)
     val = np.where((b & 0x80) != 0, -val, val)
-    if scale is None and len(payload) >= rows * k + 4:
+    if scale is None:
         import struct
+        if len(payload) < rows * k + 4:
+            raise H.BadContainer(f"fp8g: the payload is {len(payload)} bytes, shorter than {rows * k} values plus the "
+                                 f"4-byte f32 scale a real fp8g tensor carries after them")
         cand = struct.unpack("<f", payload[rows * k:rows * k + 4])[0]   # the trailer is the scale
-        # A payload built by hand (the self-test' fixtures) has no real trailer; a plausible-scale check keeps those
-        # decoding with the documented default instead of turning 4 bytes of junk into a 1e-35 multiplier.
-        if 0.0 < cand < 1e6 and not math.isnan(cand):   # `cand == cand` is the NaN test reviewers flag; say it
-            scale = cand
-    return (val * (FP8_SCALE if scale is None else scale)).astype(np.float32).reshape(rows, k)
+        if not (0.0 < cand < 1e6) or math.isnan(cand):
+            raise H.BadContainer(f"fp8g: the 4 bytes after the values read {cand!r} as an f32, which is not a scale; "
+                                 f"this is not an fp8g tensor laid out as the format describes")
+        scale = cand
+    return (val * scale).astype(np.float32).reshape(rows, k)
 
 
 DECODER = {5: _q4c, 7: _q8g64, 24: _q6g64, 10: _fp8g}
@@ -3362,6 +3361,15 @@ def self_test():
         got = decode_values(row, raw)[0] / scale
         assert list(map(float, got[:3])) == [1.0, -1.0, 1.5], got
         assert float(np.isnan(got[3])) and float(got[4]) == 0.0, got
+        # no silent constant fallback: a trailer that is not a plausible scale is refused, not multiplied by the old
+        # qwen38-flash-next-v2 constant (26x too small for qwen4-class tables, BACKLOG line 368)
+        for bad_scale in (-1.0, float("nan")):
+            bad = np.array([0x38, 0xB8, 0x3C, 0x7F, 0x00], np.uint8).tobytes() + struct.pack("<f", bad_scale)
+            try:
+                decode_values(row, bad)
+                raise AssertionError(f"fp8g accepted trailer {bad_scale!r} instead of refusing it")
+            except H.BadContainer:
+                pass
 
     def an_inventory_of_a_split_reference_is_the_table_to_match():
         """A split GGUF's first shard has no tensor table, so the union of the shards is kept as a JSON list of

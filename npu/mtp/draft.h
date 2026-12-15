@@ -221,6 +221,16 @@ struct Options {
     WidthCost width_cost;
 };
 
+// One speculative cycle as the loop ran it: the width it asked for, the drafts offered and accepted, and the
+// wall time the verify batch plus its commit took on this cycle.  The per-run aggregates above cannot give the
+// `a + b*k` cost curve spec_width.h uses (engine#4036, BACKLOG line 45); this record is that input.
+struct CycleStat {
+    int width = 0;          // k the round asked for (the adaptive rule's choice when opt.adaptive_width)
+    int drafted = 0;        // drafts offered in the verify batch (nd)
+    int accepted = 0;       // drafts the base accepted (a)
+    double verify_ms = 0.0; // step_batch_all + acceptance/commit of this cycle, measured here
+};
+
 struct Stats {
     static constexpr int kMaxDepth = 16;
     int iterations = 0;        // speculative iterations (each = one step + one batch)
@@ -269,6 +279,9 @@ struct Stats {
     // text and the counters are identical whether or not the rule ran, and a no-op wiring would look correct.
     int width_decisions = 0;
     int width_min = 0, width_max = 0;   // the range the rule chose, excluding the rounds before it first ran
+    // Per-cycle log (CycleStat above), in loop order; one entry per speculative verify batch.  Empty on a plain
+    // run; printed by tools/mtp_acceptance.cpp --per-cycle.
+    std::vector<CycleStat> cycles;
 };
 
 // The last few rounds, in the only form choose_width() accepts: counts. A round of `nd` drafts with `a` accepted
@@ -461,6 +474,7 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
             }
             std::vector<int> batch{t1};
             batch.insert(batch.end(), d.begin(), d.end());
+            Clock::time_point tv = Clock::now();
             if (!base.step_batch_all(batch, pos, all)) { r.err = "verify batch failed"; return r; }
             r.stats.ms_batch += lap(tp);
             r.stats.iterations++;
@@ -502,6 +516,7 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
             kept.insert(kept.end(), d.begin(), d.begin() + take);
             head->commit_rows(kept, rows, take + 1);
             r.stats.ms_commit += lap(tp);
+            r.stats.cycles.push_back(CycleStat{k, nd, a, lap(tv)});
             logits.assign(all.begin() + (size_t)take * (size_t)W, all.begin() + (size_t)(take + 1) * (size_t)W);
             pos += take + 1;
             if (fallback.record(take + 1) && r.stats.fell_back_at < 0) r.stats.fell_back_at = r.stats.iterations;
@@ -539,6 +554,7 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
             d.resize((size_t)nd);
         }
 
+        Clock::time_point tv = Clock::now();
         if (!base.step_batch_all(d, have, all)) { r.err = "verify batch failed"; return r; }
         if (all.size() < (size_t)nd * (size_t)W) { r.err = "verify batch: short logits"; return r; }
         r.stats.ms_batch += lap(tp);
@@ -604,6 +620,7 @@ inline Result run_from(BaseModel& base, DraftHead* head, int pos, std::vector<fl
             }
         }
         r.stats.ms_commit += lap(tp);
+        r.stats.cycles.push_back(CycleStat{k, nd, a, lap(tv)});
         if (take > 0)
             logits.assign(all.begin() + (size_t)(take - 1) * (size_t)W,
                           all.begin() + (size_t)take * (size_t)W);

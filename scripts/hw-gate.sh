@@ -166,21 +166,38 @@ fatal_line_in_log() {   # <log>
 # creates and destroys KFD queues (the console TUI's probe, every ~121 s), which is what made first long prefills take
 # 121, 242 ... 1100 s. Fresh 27B servers stalled in 30/30 rounds without a second process on HRX0 and in 0/20 with an
 # idle one holding queues. tools/hrx-keepalive.c is that process: built here with cc (no ggml headers), it opens HRX0
-# through the server's own libraries ($BIN) and idles; --watch ends it within 200 ms of the server, and its parent-death
-# signal ends it with this shell, so nothing stays on HRX0 after the ticket. HW_GATE_HRX_KEEPALIVE=0 turns it off.
-# Started right after the server (a publication can stall inside the load too). Never fails the row: if it cannot be
-# built or cannot open the device, the log says so and the server runs as before.
-keepalive_up() {
-    # its own log, not the server's: the server log is scanned for fatal lines and placement, and is not ours to add to
-    local ka=$out/hrx-keepalive kalog=$out/keepalive-$name.log
+# through the build's own libraries ($BIN) and idles; --watch ends it within 200 ms of the watched pid, and its
+# parent-death signal ends it with this shell, so nothing stays on HRX0 after the ticket. HW_GATE_HRX_KEEPALIVE=0
+# turns it off. Never fails a row: if it cannot be built or cannot open the device, the log says so and the step runs
+# as before.
+#
+# engine#4452 (12-15 10:25 AST): ONE for EVERY device step, started in gpu() around the step's own pid -- not only
+# beside a llama-server. The `ops` rows run test-backend-ops, which is neither llama-server nor `1bit serve`: the
+# fixed console TUI (no periodic probe for 120 s while a server runs, #4503) considers a box with no server idle and
+# probes the GPU every 120 s, and the server-only keep-alive (#4513) does not exist during ops -- so ops group 1 sat
+# 2640 s at MUL_MAT_ID with no lane contention (attempt 8). The step-level one covers it and every other GPU step.
+KEEPALIVE_PID=""
+keepalive_up() {   # <watch pid> <tag> -- one idle HRX0 process for the length of a gpu() step; sets KEEPALIVE_PID
+    local watch=$1 tag=$2 ka kalog
+    KEEPALIVE_PID=""
     if [ "${HW_GATE_HRX_KEEPALIVE:-1}" = 0 ]; then
-      echo "hw-gate: hrx-keepalive off for $name (HW_GATE_HRX_KEEPALIVE=0; engine#4452)" >&2; return 0
+      echo "hw-gate: hrx-keepalive off for $tag (HW_GATE_HRX_KEEPALIVE=0; engine#4452)" >&2; return 0
     fi
+    [ -n "${BIN:-}" ] && [ -d "$BIN" ] || { echo "hw-gate: no BIN dir for hrx-keepalive before $tag (engine#4452)" >&2; return 0; }
+    mkdir -p "$OUT" 2>/dev/null
+    ka=$OUT/hrx-keepalive; kalog=$OUT/keepalive-$tag.log
     if [ ! -x "$ka" ] && ! "${CC:-cc}" -O2 -o "$ka" "$ROOT/tools/hrx-keepalive.c" -ldl >> "$kalog" 2>&1; then
-      echo "hw-gate: hrx-keepalive did not build (see $kalog); $name serves without it (engine#4452)" >&2; return 0
+      echo "hw-gate: hrx-keepalive did not build (see $kalog); $tag runs without it (engine#4452)" >&2; return 0
     fi
-    env "${place_env[@]}" "$ka" --lib-dir "$BIN" --watch "$srv" >> "$kalog" 2>&1 &
-    echo "hw-gate: hrx-keepalive pid $! holds HRX0 idle beside $name's server (engine#4452 comment 7726343982; log $kalog)" >&2
+    "$ka" --lib-dir "$BIN" --watch "$watch" >> "$kalog" 2>&1 &
+    KEEPALIVE_PID=$!
+    echo "hw-gate: hrx-keepalive pid $KEEPALIVE_PID holds HRX0 idle for $tag (engine#4452; log $kalog)" >&2
+}
+keepalive_down() {
+    [ -n "${KEEPALIVE_PID:-}" ] || return 0
+    kill "$KEEPALIVE_PID" 2>/dev/null
+    wait "$KEEPALIVE_PID" 2>/dev/null
+    KEEPALIVE_PID=""
 }
 # engine#4452: start the serve step's llama-server and wait for /health (log appended). Used twice: once for the
 # pre-warm and once for the fresh server kat/needle run on -- see the restart below.
@@ -189,7 +206,6 @@ serve_up() {
       --host 127.0.0.1 --port "$PORT" --no-webui "${srvargs[@]}" "${place_args[@]}" >> "$log" 2>&1 &
     srv=$!
     trap 'kill $srv 2>/dev/null; wait $srv 2>/dev/null' EXIT
-    keepalive_up
 
     for _ in $(seq 600); do
       curl -sf "http://127.0.0.1:$PORT/health" > /dev/null 2>&1 && break
@@ -1130,8 +1146,15 @@ gpu() {
     # the GATE pid or an own server that outlived an earlier step (a sibling of this child) reads as foreign (#4476
     # review, 17:00Z).
     export HW_GATE_SELF=$$
-    HW_GATE_COOLED=1 "${ticket[@]}" "$0" --cool --mem "${GPU_MODEL:--}" "$ROOT/scripts/mem-guard.sh" --term "$MEM_FLOOR" "$THERMAL" "$@"
-    rc=$?
+    # the idle HRX0 companion for EVERY device step (ops included -- see keepalive_up): started before the step and
+    # watching its pid, so it ends with the step and cannot outlive the ticket
+    local step_tag
+    step_tag=$(printf '%s' "${1:-step}" | tr -c 'A-Za-z0-9_.-' '_' | cut -c1-40)
+    HW_GATE_COOLED=1 "${ticket[@]}" "$0" --cool --mem "${GPU_MODEL:--}" "$ROOT/scripts/mem-guard.sh" --term "$MEM_FLOOR" "$THERMAL" "$@" &
+    local step_pid=$!
+    keepalive_up "$step_pid" "$step_tag"
+    wait "$step_pid"; rc=$?
+    keepalive_down
     [ $(( $(date +%s) - s0 )) -gt "$HELD_MAX_STEP" ] && HELD_MAX_STEP=$(( $(date +%s) - s0 ))
     # 76: the memory pre-check said no, and the step holds nothing. The gate still holds the GPU token, though,
     # and the jobs whose memory it is waiting for may be queued behind that token: so the token is given back

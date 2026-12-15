@@ -1776,6 +1776,9 @@ add_test(NAME hw_gate_warm COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_warm_t
 # engine#4452: the known fresh-vs-repeat allowance is scoped to the measured pair and its named row is KNOWN
 # with the mismatch and FAIL when it is gone (cl-review on #4506).
 add_test(NAME hw_gate_known_nondet COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_known_nondet_test.sh ${CMAKE_SOURCE_DIR})
+# engine#4452 (12-15 10:25 AST): one hrx-keepalive for EVERY device step, ops included (test-backend-ops is no
+# server, so the console TUI's 120 s probe would stall its publication -- attempt 8 ops group 1, 2640 s).
+add_test(NAME hw_gate_step_keepalive COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_step_keepalive_test.sh ${CMAKE_SOURCE_DIR})
 # engine#4452: the gate's ticket covers both devices (a CPU-serving lane shares host threads with it), and the gate
 # reaps its own leftovers on the way out (a serve in D state / a cancelled job left 1bit+llama-server behind).
 add_test(NAME hw_gate_both_reap COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_both_reap_test.sh ${CMAKE_SOURCE_DIR})

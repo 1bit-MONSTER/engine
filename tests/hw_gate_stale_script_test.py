@@ -79,7 +79,8 @@ def step_script(text, name):
     return found[0][1] if found else None
 
 
-text = open(WF).read()
+with open(WF) as _f:
+    text = _f.read()
 job = text[text.index("  hw_gate:"):]
 script = step_script(job, STEP)
 check("hw-gate: the identity/staleness step is in the hw_gate job", script is not None)
@@ -158,7 +159,7 @@ case "$url" in
   *) exit 1 ;;
 esac
 """ % (main_sha, b64))
-    os.chmod(os.path.join(bindir, "gh"), 0o755)
+    os.chmod(os.path.join(bindir, "gh"), 0o700)
     snip = os.path.join(tmp, "step.sh")
     with open(snip, "w") as f:
         f.write(script)

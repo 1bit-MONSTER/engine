@@ -1423,6 +1423,14 @@ int main() {
         check("route order: the Metal slot is skipped on a box with no Metal, and says so",
               d.kind == onebit::loom::RouteKind::Cpu &&
               d.why.find("metal: no Metal backend on this box") != std::string::npos);
+        // P5 (#4497): a module that is there but registered no device is a different sentence from no module.
+        f.metal_module = true; f.metal = false;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: a metal module that registered no device is skipped with that reason",
+              d.kind == onebit::loom::RouteKind::Cpu &&
+              d.why.find("metal: the ggml-metal module is beside the binary but registered no device") != std::string::npos &&
+              d.why.find("no Metal backend on this box") == std::string::npos);
+        f.metal_module = false;
         // ... and a box that has one outranks the CPU, sitting after Vulkan in the order.
         f.metal = true;
         d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);

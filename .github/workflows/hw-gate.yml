@@ -284,7 +284,7 @@ jobs:
             else
               echo "::warning::hw-gate: could not read scripts/hw-gate.sh at origin/main ($main): the gate-script staleness check did not run"
             fi
-            [ -n "$tmp" ] && rm -f "$tmp"
+            [ -z "$tmp" ] || rm -f "$tmp"   # never `[ -n "$tmp" ] && rm`: a false test leaves rc 1 as the step's status
           else
             echo "::warning::hw-gate: could not resolve origin/main: the gate-script staleness check did not run"
           fi

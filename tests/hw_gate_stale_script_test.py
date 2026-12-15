@@ -168,6 +168,10 @@ case "$url" in
 esac
 """ % (main_sha, b64, parents))
     os.chmod(os.path.join(bindir, "gh"), 0o700)
+    if gh_fail and "FAIL_MKTEMP" in gh_fail:
+        with open(os.path.join(bindir, "mktemp"), "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(bindir, "mktemp"), 0o700)
     snip = os.path.join(tmp, "step.sh")
     with open(snip, "w") as f:
         f.write(script)
@@ -243,6 +247,14 @@ if script:
         rc, out = run_step(tmp, script, repo, head, parents, FAKE_MAIN, "#!/bin/sh\necho old\n", gh_fail=["GH_FAIL_PARENTS"])
         check("driven: a failed parents query says so and never fails the gate",
               rc == 0 and "could not read the parents" in out, out[-300:])
+    with tempfile.TemporaryDirectory() as tmp:
+        # review (cl-review): the trailing `[ -n "$tmp" ] && rm` left rc 1 as the step's status when mktemp failed,
+        # failing the hw_gate job before the gate ran, against the step's "never fails the gate" invariant
+        repo = os.path.join(tmp, "repo")
+        head, base, parents = build_repo(repo, "#!/bin/sh\necho old\n", None)
+        rc, out = run_step(tmp, script, repo, head, parents, FAKE_MAIN, "#!/bin/sh\necho old\n", gh_fail=["FAIL_MKTEMP"])
+        check("driven: mktemp failing warns that the check did not run and the step still exits 0",
+              rc == 0 and "::warning::" in out and "staleness check did not run" in out, f"rc={rc} out={out[-200:]!r}")
 
 print()
 if failures:

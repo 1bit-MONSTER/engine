@@ -179,7 +179,9 @@ esac
     if gh_fail:
         for k in gh_fail:
             env[k] = "1"
-    r = subprocess.run(["bash", snip], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+    # GitHub Actions runs a `run:` step as `bash -e {0}` -- the earlier `bash snip` let the step pass here while the
+    # real job died at exit 128 on the shallow-base `git log` (run 49521044408, 7 s). Run it the way Actions does.
+    r = subprocess.run(["bash", "-e", snip], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
 
 

@@ -39,7 +39,9 @@ The row descriptor is JSON (scripts/parity-row.sh <row.json> runs it inside ONE 
     "theirs":    {"name": "llamacpp-hrx b148", "bin": "/opt/1bit-llama", "start": ["{bin}/llama-server", "-m", "{file}", "--device", "HRX0", "--port", "{port}"]},
     "reference": {"name": "CPU f32", "start": ["{bin}/1bit", "serve", "-m", "{file}", "--device", "cpu", "--port", "{port}"]},
     "rounds": 3, "decode_tokens": 128, "min_top1": 95.0,
-    "quality": {"max_tokens": 16, "repeat": 1}          // optional; these are the defaults
+    "quality": {"max_tokens": 16, "repeat": 1},         // optional; these are the defaults
+    // an arm with no log-probs over HTTP: "report": "<logprob_agree route report.json>" -- its quality half is
+    // loaded from the file (the arm is not started for quality; its speed rounds still run); docs/parity-row.md
   }
 
 Placeholders in `start`: {bin} (the arm's own bin, or the row's top-level "bin"), {file}, {port}, {dir} (the output
@@ -53,6 +55,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import signal
 import socket
 import statistics
@@ -326,9 +329,47 @@ def median_spread(xs):
     return med, spread, [round(x, 3) for x in xs]
 
 
+def route_report_ok(rep, label):
+    """(ok, why): whether a loaded JSON looks like a logprob_agree route report carrying `label`. The settings
+    (max_tokens, top_logprobs, thinking, reasoning) and the prompts are checked by logprob_agree --load-route itself."""
+    if not isinstance(rep, dict):
+        return False, "not a JSON object"
+    routes = rep.get("routes")
+    if not isinstance(routes, dict) or label not in routes:
+        have = sorted(routes.keys()) if isinstance(routes, dict) else []
+        return False, f"no route {label!r} (it has {have})"
+    per = routes[label]
+    if not isinstance(per, list) or not per or not all(isinstance(x, dict) and "prompt" in x and "runs" in x
+                                                       for x in per):
+        return False, f"route {label!r} is not a list of {{prompt, runs}} entries"
+    return True, ""
+
+
 def quality_one(label, arm, out_path, q, args):
-    """Run logprob_agree on one route alone and save its report (so three big models never have to be up at once)."""
+    """Run logprob_agree on one route alone and save its report (so three big models never have to be up at once).
+
+    An arm carrying `"report": "<path>"` has no log-probs over HTTP (a server that answers chat only, plus a CLI
+    that dumps them): its pre-made logprob_agree route report is copied to out_path and the arm is not started.
+    The prompts and the quality settings still have to match -- `quality_combine` loads it with --load-route, which
+    refuses a report made with other prompts/settings (engine#3482), so a mismatched report is INCOMPLETE, never PASS.
+    """
     out_path.unlink(missing_ok=True)  # a stale report from an earlier run in this --out dir must not count as this one
+    report = arm.spec.get("report")
+    if report:
+        rp = pathlib.Path(expand([report], arm.spec, arm.row, arm.out_dir, 0, arm.tag)[0])
+        if not rp.exists():
+            raise RuntimeError(f"report {rp} does not exist")
+        try:
+            rep = json.loads(rp.read_text())
+        except (OSError, ValueError) as e:
+            raise RuntimeError(f"report {rp} is not readable JSON: {e}")
+        good, why = route_report_ok(rep, label)
+        if not good:
+            raise RuntimeError(f"report {rp}: {why}")
+        shutil.copyfile(rp, out_path)
+        out_path.with_suffix(".txt").write_text(f"from report {rp} (the arm was not started for quality)\n")
+        print(f"parity_row: quality {label}: from report {rp} (arm not started)", file=sys.stderr)
+        return True
     base = arm.start()
     try:
         cmd = [sys.executable, str(LOGPROB_AGREE), "--route", f"{label}={base}", "--repeat", str(q["repeat"]),
@@ -570,12 +611,15 @@ def run(args):
         result["spread"] = {"decode": dec_band, "prefill": pre_band}
     top1_ok = None
     if qres["ours_top1"] is None:
-        why.append("same-top-1 vs reference not measured")
-    else:
+        why.append("same-top-1 vs reference not measured (ours)")
+    if qres["theirs_top1"] is None:
+        # both arms must be measured: ours against the bar, theirs so that "not below theirs" can be judged
+        why.append("same-top-1 vs reference not measured (theirs)")
+    if qres["ours_top1"] is not None and qres["theirs_top1"] is not None:
         top1_ok = qres["ours_top1"] >= min_top1
         if not top1_ok:
             why.append(f"same-top-1 {fmt(qres['ours_top1'])} % < {fmt(min_top1)} %")
-        if qres["theirs_top1"] is not None and qres["ours_top1"] < qres["theirs_top1"]:
+        if qres["ours_top1"] < qres["theirs_top1"]:
             top1_ok = False
             why.append(f"same-top-1 {fmt(qres['ours_top1'])} % below theirs {fmt(qres['theirs_top1'])} %")
     if speed_ok is True and top1_ok is True:
@@ -657,6 +701,13 @@ def selftest():
                                        "ref|theirs": {"kld": {"same_top_token_pct": 98.0, "mean_kld": 0.02}}}})
         == {"theirs_top1": 98.0, "ours_top1": 99.0, "theirs_kld": 0.02, "ours_kld": 0.01}, "quality pairs parsed")
     chk(parse_quality(None)["ours_top1"] is None, "no report -> cannot tell, never a number")
+    good = {"routes": {"theirs": [{"prompt": "p", "runs": [{"text": "x", "tokens": []}]}]}}
+    chk(route_report_ok(good, "theirs")[0], "route_report_ok: a route report for that label is accepted")
+    chk(not route_report_ok(good, "ours")[0] and "no route 'ours'" in route_report_ok(good, "ours")[1],
+        "route_report_ok: a report without the label is refused, naming what it has")
+    chk(not route_report_ok({"routes": {"theirs": [{"runs": []}]}}, "theirs")[0]
+        and not route_report_ok({"routes": {"theirs": []}}, "theirs")[0] and not route_report_ok([], "theirs")[0],
+        "route_report_ok: a report whose route is not a list of {prompt, runs} is refused")
     return 0 if ok else 1
 
 

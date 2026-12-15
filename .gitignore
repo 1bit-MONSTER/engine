@@ -57,3 +57,7 @@ q4nx-container/
 # and its absence makes the ctest row SKIP with a named reason instead of measuring four classes.
 tests/data/laya_pm_classes/cases.json
 tests/data/laya_pm_classes/issues.json
+
+# parity-row dry-run output (docs/parity-rows/example.json in the checkout root)
+parity-*/
+parity-*.log

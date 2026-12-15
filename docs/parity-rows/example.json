@@ -1,0 +1,12 @@
+{
+ "about": "CPU dry-run example for scripts/parity-row.sh: the arms are tests/fake_parity_engine.py (no model, no device, no ticket). Run: scripts/parity-row.sh docs/parity-rows/example.json --no-ticket --no-keepalive. For a real row replace file/ours/theirs/reference with the box's model and the two engines' start commands (see docs/parity-row.md).",
+ "id": "example-dry-run",
+ "file": "docs/parity-row.md",
+ "ours": {"name": "ours (fake)", "start": ["python3", "{root}/tests/fake_parity_engine.py", "--port", "{port}", "--name", "ours", "--prefill", "120", "--decode", "60", "--top", "a"]},
+ "theirs": {"name": "theirs (fake)", "start": ["python3", "{root}/tests/fake_parity_engine.py", "--port", "{port}", "--name", "theirs", "--prefill", "100", "--decode", "50", "--top", "a"]},
+ "reference": {"name": "reference (fake)", "start": ["python3", "{root}/tests/fake_parity_engine.py", "--port", "{port}", "--name", "ref", "--prefill", "10", "--decode", "10", "--top", "a"]},
+ "rounds": 3,
+ "decode_tokens": 128,
+ "min_top1": 95.0,
+ "quality": {"max_tokens": 16, "repeat": 1}
+}

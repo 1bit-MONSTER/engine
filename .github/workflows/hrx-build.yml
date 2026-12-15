@@ -67,6 +67,7 @@ on:
 
 permissions:
   contents: read
+  actions: read      # the hw-gate ordering wait lists this PR's hw-gate runs (gh run list)
 
 jobs:
   hrx_build:
@@ -81,9 +82,9 @@ jobs:
     concurrency:
       group: hrx-build-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
-    # a cold build (both pins moved) at -j 4 under thermal-run; an incremental one takes minutes; plus up to 90 min
-    # queued for the device rows' box-hold ticket
-    timeout-minutes: 210
+    # a cold build (both pins moved) at -j 4 under thermal-run; an incremental one takes minutes; plus up to 150 min
+    # waiting for this PR's hw-gate run (the ordering wait below), then the device rows' box-hold ticket
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -210,6 +211,10 @@ jobs:
               echo "::error::1bit --version does not name this build's head sha"; exit 1; }
       - name: Run the fork's own ctest rows
         if: steps.scope.outputs.build == 'true'
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GATE_WAIT_S: 9000          # hw-gate's own job timeout (hw-gate.yml: timeout-minutes: 150)
+          GH_TOKEN: ${{ github.token }}   # actions: read above — gh run list authenticates with the job token, not a runner login
         # engine#2836: 37 `test-hrx-*` rows are registered in the fork's tests/CMakeLists.txt inside
         # `if (TARGET ggml-hrx)`, and until now nothing built or ran one of them -- the ExternalProject builds
         # three binaries by name. ONEBIT_HRX_BUILD_TESTS=ON above is what registers them; this builds the
@@ -223,8 +228,8 @@ jobs:
         # yet: test-hrx-host-resident does not compile (its target compiles ggml-hrx/host-weight-placement.cpp
         # without `ggml/src` on the include path, so `ggml-backend-impl.h` is not found) and is baselined as
         # `Not Run`; test-hrx-ops/-loom (271 cases, 694 s) stay excluded by the script's -E.
-        # 40 min of build + rows, plus up to 90 min queued for the box-hold ticket
-        timeout-minutes: 130
+        # 40 min of build + rows, plus up to 150 min waiting for this PR's hw-gate run, plus the box-hold ticket
+        timeout-minutes: 240
         run: |
           set -euo pipefail
           fork="$HRX_BUILD/hrx/llama"
@@ -290,6 +295,23 @@ jobs:
           # hw-gate pattern, #3538), in box-hold's CI class (BOX_HOLD_PRIORITY=ci: served after the holder, ahead of
           # every queued lane ticket): wait up to 90 min, at most 45 min held, the lock descriptors closed in the rows
           # so a leftover process cannot keep the box. Without box-hold (another runner) nothing changes.
+          # BACKLOG 12-15 pi-recut: on a pin PR the PR's OWN hw_gate holds the single box-hold gpu ticket in 2700 s
+          # tickets, and this step's 90-min BOX_HOLD_WAIT expired behind it -- run 49382828928 and two more: hrx_build
+          # gave up at 01:30:43 with "gpu held by: hw-gate run 49424921787 ... timeout -k 5 2700" while the gate had
+          # only started at 00:46, so the red said nothing about the pin. ORDER them: wait for this PR's hw_gate run
+          # to finish before asking for the ticket, so the gate goes first and these rows follow. Bounded by
+          # GATE_WAIT_S (hw-gate's job timeout); a missing `gh` or a failed query does not block the rows (fail-open,
+          # the ticket wait below still applies).
+          if [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${PR_HEAD_SHA:-}" ] && command -v gh > /dev/null 2>&1; then
+            wait_deadline=$(( SECONDS + ${GATE_WAIT_S:-9000} ))
+            while [ "$SECONDS" -lt "$wait_deadline" ]; do
+              live=$(gh run list --repo "${GITHUB_REPOSITORY:-}" --workflow hw-gate.yml --commit "$PR_HEAD_SHA" \
+                       --json status --jq '[.[] | select(.status != "completed")] | length' 2> /dev/null || echo 0)
+              [ "${live:-0}" = 0 ] && break
+              echo "hrx-build: $live hw-gate run(s) for $PR_HEAD_SHA still live: waiting for the gate before the box-hold ticket"
+              sleep 60
+            done
+          fi
           ticket=()
           if command -v box-hold > /dev/null 2>&1; then
             ticket=(env BOX_HOLD_WAIT=5400 BOX_HOLD_PRIORITY=ci "BOX_HOLD_WHO=hrx-build run $GITHUB_RUN_ID" box-hold gpu

@@ -160,6 +160,26 @@ fatal_line_in_log() {   # <log>
 # 5.8 s (563.65 tok/s) warm, and a cold publication longer than a client's 600 s is the 27B row's rc=124. One warm
 # request with a long prefill, before kat's own 600 s requests, pays the publication here and says how long it took.
 # A note, never a FAIL: a warm cache answers it in ~7 s.
+# engine#4452 (comment 7726343982): an HRX code publication on an otherwise idle device can wait until ANOTHER process
+# creates and destroys KFD queues (the console TUI's probe, every ~121 s), which is what made first long prefills take
+# 121, 242 ... 1100 s. Fresh 27B servers stalled in 30/30 rounds without a second process on HRX0 and in 0/20 with an
+# idle one holding queues. tools/hrx-keepalive.c is that process: built here with cc (no ggml headers), it opens HRX0
+# through the server's own libraries ($BIN) and idles; --watch ends it within 200 ms of the server, and its parent-death
+# signal ends it with this shell, so nothing stays on HRX0 after the ticket. HW_GATE_HRX_KEEPALIVE=0 turns it off.
+# Started right after the server (a publication can stall inside the load too). Never fails the row: if it cannot be
+# built or cannot open the device, the log says so and the server runs as before.
+keepalive_up() {
+    # its own log, not the server's: the server log is scanned for fatal lines and placement, and is not ours to add to
+    local ka=$out/hrx-keepalive kalog=$out/keepalive-$name.log
+    if [ "${HW_GATE_HRX_KEEPALIVE:-1}" = 0 ]; then
+      echo "hw-gate: hrx-keepalive off for $name (HW_GATE_HRX_KEEPALIVE=0; engine#4452)" >&2; return 0
+    fi
+    if [ ! -x "$ka" ] && ! cc -O2 -o "$ka" "$ROOT/tools/hrx-keepalive.c" -ldl >> "$kalog" 2>&1; then
+      echo "hw-gate: hrx-keepalive did not build (see $kalog); $name serves without it (engine#4452)" >&2; return 0
+    fi
+    env "${place_env[@]}" "$ka" --lib-dir "$BIN" --watch "$srv" >> "$kalog" 2>&1 &
+    echo "hw-gate: hrx-keepalive pid $! holds HRX0 idle beside $name's server (engine#4452 comment 7726343982; log $kalog)" >&2
+}
 # engine#4452: start the serve step's llama-server and wait for /health (log appended). Used twice: once for the
 # pre-warm and once for the fresh server kat/needle run on -- see the restart below.
 serve_up() {
@@ -167,6 +187,8 @@ serve_up() {
       --host 127.0.0.1 --port "$PORT" --no-webui "${srvargs[@]}" "${place_args[@]}" >> "$log" 2>&1 &
     srv=$!
     trap 'kill $srv 2>/dev/null; wait $srv 2>/dev/null' EXIT
+    keepalive_up
+
     for _ in $(seq 600); do
       curl -sf "http://127.0.0.1:$PORT/health" > /dev/null 2>&1 && break
       kill -0 $srv 2>/dev/null || { echo "llama-server died while loading (see $log)"; tail -n 20 "$log"; exit 3; }

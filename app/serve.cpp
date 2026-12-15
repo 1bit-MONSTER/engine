@@ -1867,6 +1867,40 @@ static std::vector<std::string> hrx_backend_module_env(const std::string& server
     return out;
 }
 
+#if defined(__linux__)
+// engine#4452 (comment 7726343982): an HRX code publication on an otherwise idle device can be left unexecuted until
+// ANOTHER process creates and destroys KFD queues -- on the appliance that was the console TUI's 121 s probe, so a
+// first long prefill took 121, 242 ... 1100 s. Measured: fresh 27B servers stalled in 30/30 rounds with no second
+// process on HRX0 and in 0/20 with an idle second process holding queues. A KFD process is one per address space, so
+// serve cannot do this from its own process (the model may be in it): tools/hrx-keepalive.c is that second process.
+// It opens HRX0 through the HRX server's own libggml/libggml-hrx (--lib-dir), holds it idle, and dies with serve
+// (PR_SET_PDEATHSIG + a parent poll; Child adds its own). One per serve, started before the backends load, since a
+// publication can stall inside the load too. ONEBIT_HRX_KEEPALIVE=0 turns it off; ONEBIT_HRX_KEEPALIVE_BIN names
+// the binary (default: hrx-keepalive beside this executable). A missing binary or a keep-alive that cannot open the
+// device is reported and changes nothing else. A mitigation: the runtime cause is still open on engine#4452.
+static std::unique_ptr<Child> start_hrx_keepalive(const Options& o, const Launch& hrx) {
+    if (const char* off = std::getenv("ONEBIT_HRX_KEEPALIVE"); off != nullptr && std::string(off) == "0") {
+        std::fprintf(stderr, "1bit serve: hrx-keepalive off (ONEBIT_HRX_KEEPALIVE=0); HRX code publications may wait "
+                             "for another process on an idle device (engine#4452)\n");
+        return nullptr;
+    }
+    std::error_code ec;
+    fs::path bin;
+    if (const char* b = std::getenv("ONEBIT_HRX_KEEPALIVE_BIN"); b != nullptr && *b != '\0') bin = b;
+    else bin = onebit_self_executable_path().parent_path() / "hrx-keepalive";
+    const fs::path lib_dir = fs::path(o.llama_server.empty() ? default_llama_server() : o.llama_server).parent_path();
+    if (bin.empty() || !fs::exists(bin, ec) || lib_dir.empty() || !fs::exists(lib_dir, ec)) {
+        std::fprintf(stderr, "1bit serve: hrx-keepalive not started (binary '%s', HRX libraries '%s'): HRX code "
+                             "publications may wait for another process on an idle device (engine#4452)\n",
+                     bin.string().c_str(), lib_dir.string().c_str());
+        return nullptr;
+    }
+    // the HRX launch's environment, so the keep-alive loads the same HSA runtime and backend module as the server
+    return std::make_unique<Child>(std::vector<std::string>{bin.string(), "--lib-dir", lib_dir.string()}, hrx.env, 0,
+                                   "/health", nullptr, hrx.env_override);
+}
+#endif
+
 // P2 (owner 12-13 16:00): can this request be served from THIS process, or does it need the llama-server child?
 //
 // The measured answer is "yes" for a plain GGUF on hrx/cpu: the payload comparison on main (`Qwen3-0.6B`, both routes on
@@ -5008,6 +5042,12 @@ int serve_child(const Options& given) {
             }
         };
     };
+#if defined(__linux__)
+    // engine#4452: one idle second process on HRX0 for as long as this serve runs (start_hrx_keepalive)
+    std::unique_ptr<Child> hrx_keepalive;
+    for (const auto& b : backends)
+        if (b.device == "hrx" || b.device == "hybrid") { hrx_keepalive = start_hrx_keepalive(o, b); break; }
+#endif
     if (!laya) {
         for (size_t k = 0; k < backends.size(); ++k) {
             auto& b = backends[k];  // mutable: the fall-back below clears `inproc`, or dispatch would keep answering from

@@ -56,6 +56,8 @@ put() {
 }
 
 cp -a "$build/1bit" "$stage/"
+# engine#4452: `1bit serve` starts hrx-keepalive from beside itself for every HRX route (app/serve.cpp start_hrx_keepalive)
+[ -f "$build/hrx-keepalive" ] && cp -a "$build/hrx-keepalive" "$stage/"
 # P2 (owner 12-12 07:50): with GGML_BACKEND_DL -- the default now -- the binary carries NO backend, CPU included: every
 # backend is a module it loads from beside itself. The build places them in <build>/ (copied there by CMakeLists.txt) and
 # this is the step that puts them in the tarball at the same path relative to 1bit, which is where app/built_path.h and

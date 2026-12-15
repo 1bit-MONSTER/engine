@@ -2821,6 +2821,10 @@ if(Python3_Interpreter_FOUND)
     # repo that went upstream stays a human decision: the step shipped with an unterminated quote that
     # nothing executed until a pin moved, i.e. until its first scheduled run (engine #1148)
     add_test(NAME workflow_shell COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/workflow_shell_test.py)
+    # BACKLOG 12-15 (pi-recut): on a pin PR hrx_build's device rows died at the 90-min box-hold wait behind the PR's
+    # own hw_gate (2700 s tickets); the ctest step now waits for this PR's hw-gate run before taking the ticket. Driven
+    # against a stubbed gh: live runs -> waits; none live -> immediate; gh missing/failing -> fail-open.
+    add_test(NAME hrx_build_gate_order COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/hrx_build_gate_order_test.py)
     # engine#1070: every configured test that starts a server holds RESOURCE_LOCK route_ports, so
     # the list at the end of this file cannot drift away from the tests it protects. Reads the
     # configured test list (ctest -N --show-only=json-v1); no device, no model, no build products.

@@ -31,6 +31,9 @@ files
       measured: Same top p 95.784 ± 0.445 %, Median KLD 0.005344
   ZAYA1-base-Q4_K_M.gguf   sha256 55bbf16aa995805feb797b1946101ddda4f0d9d8afce865e440000f020f78c1e
       measured: Same top p 80.000 ± 0.886 %, Median KLD 0.123799
+  ZAYA1-base-Q6_K.gguf     sha256 3cccbfed6b49fdf6d77ef1786d61a9cfcd56f1f35da18fc33ee8611fe3d2575b
+      added 2026-12-15 (engine#3723, the third ladder rung): Same top p 89.020 ± 0.692 %, Mean KLD 0.043834,
+      Median KLD 0.037128 -- under the bar, published as a rung, not as the pick
 
 convention   the registry row carries the Q8_0 number (the ZAYA1 91.6 % held case was measured on Q8_0).
              This repo also publishes Q4_K_M at 80.000 % -- far under the bar, and worth knowing before
@@ -77,3 +80,48 @@ convention   the registry row carries the Q8_0 number (the ZAYA1 91.6 % held cas
   [1]5.1628,[2]7.2842,[3]5.2338,[4]5.6267,[5]6.0733,[6]6.5744,[7]7.0772,[8]7.5074,
   1.49.369.248 I Final estimate: PPL = 7.5074 +/- 0.42928
 ```
+
+## 2026-12-15 additions (cl-closer, strixhalo, CPU under `box-hold both`)
+
+Same instrument rebuilt from the same commit (`llama-perplexity` / `llama-quantize` 0.8.0-dev, commit 345dbad3c, GNU 15.2.0,
+x86_64, `-ngl 0 -t 4`, under `scripts/thermal-run.sh`), same corpus (sha256 verified), same window, the reference logits
+re-recorded from the same BF16 file (sha256 verified against the line above). **Instrument check:** the reference PPL and
+the published Q4_K_M row reproduce this record exactly (PPL 7.5074 +/- 0.42928; Q4_K_M Mean KLD 0.179826, Same top p
+80.000 %), so the new rows sit on the same instrument as the two above.
+
+Q6_K was quantized from the BF16 file: `llama-quantize ZAYA1-base-BF16.gguf ZAYA1-base-Q6_K.gguf Q6_K 4` (no importance matrix).
+The BF16 file scored against its own logits gives the ladder's top row.
+
+### `reference-c8.log`
+
+```
+0.28.489.013 I Final estimate: PPL = 7.5074 +/- 0.42928
+```
+
+### `kld-c8-ZAYA1-base-Q6_K.log`
+
+```
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:   0.043834 ±   0.001086
+Median  KLD:   0.037128
+Same top p: 89.020 ± 0.692 %
+```
+
+### `kld-c8-ZAYA1-base-Q4_K_M.log` (instrument check)
+
+```
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:   0.179826 ±   0.005672
+Median  KLD:   0.123799
+Same top p: 80.000 ± 0.886 %
+```
+
+### `kld-c8-ZAYA1-base-BF16-self.log`
+
+```
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:  -0.000000 ±   0.000000
+Median  KLD:  -0.000000
+Same top p: 100.000 ± 0.000 %
+```
+

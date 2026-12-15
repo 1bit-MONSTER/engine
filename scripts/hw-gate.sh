@@ -267,11 +267,39 @@ drift_row_verdict() {  # <repeat_pair exit code> <the pair's text>
 # instead of leaving the reader to guess which gate script produced a verdict. Also driven by
 # tests/hw_gate_base_test.sh through --base-line.
 gate_base_lines() {  # <root>
-  local root=$1 head base nparents ref main
+  local root=$1 head fullhead base nparents ref main shallow parents tmp
   head=$(git -C "$root" rev-parse --short HEAD 2>/dev/null) || { echo "base: none (no git checkout at $root)"; return 0; }
   nparents=$(git -C "$root" rev-list --parents -n 1 HEAD 2>/dev/null | wc -w)
   if [ "$nparents" -lt 3 ]; then
-    echo "base: none (HEAD $head is not a merge commit - dispatched, or a plain ref: no PR base in this checkout)"
+    # A depth-1 checkout (the hw_gate job: actions/checkout has fetch-depth unset) holds no parent object, so
+    # rev-list is one word even for GitHub's merge commit (BACKLOG 12-15 line 225). Ask the API for the parents --
+    # the same source the workflow's identity step uses -- and compare the base's copy of this script the same way
+    # (the object is not in the clone to `git diff` against). GH_TOKEN is in the gate step's env for this read.
+    shallow=$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null) || shallow=false
+    if [ "$shallow" = true ] && [ -n "${GITHUB_REPOSITORY:-}" ] && command -v gh >/dev/null 2>&1; then
+      fullhead=$(git -C "$root" rev-parse HEAD 2>/dev/null)
+      parents=$(gh api "repos/$GITHUB_REPOSITORY/commits/$fullhead" --jq '.parents | map(.sha) | join(" ")' 2>/dev/null) || parents=""
+      set -- $parents
+      if [ "$#" -ge 2 ]; then
+        base=${1:0:7}
+        echo "base: $base (first parent of the PR merge, from the API - shallow checkout, the object is not in the clone)"
+        tmp=""
+        tmp=$(mktemp "${TMPDIR:-/tmp}/hw-gate.base.XXXXXX") || tmp=""
+        if [ -n "$tmp" ] && gh api "repos/$GITHUB_REPOSITORY/contents/scripts/hw-gate.sh?ref=$1" --jq .content 2>/dev/null \
+             | base64 -d > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+          cmp -s "$tmp" "$root/scripts/hw-gate.sh" ||
+            echo "::warning::scripts/hw-gate.sh differs from base $base's copy: this run executes the branch script, not the base's"
+        fi
+        [ -z "$tmp" ] || rm -f "$tmp"
+        # origin/main's copy is the workflow identity step's comparison; a shallow clone has no origin/main ref
+        return 0
+      fi
+    fi
+    if [ "$shallow" = true ]; then
+      echo "base: none (shallow checkout: HEAD $head has no parent object in the clone and no base came back from the API)"
+    else
+      echo "base: none (HEAD $head is not a merge commit - dispatched, or a plain ref: no PR base in this checkout)"
+    fi
     return 0
   fi
   base=$(git -C "$root" rev-parse --short 'HEAD^1')

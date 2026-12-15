@@ -911,18 +911,28 @@ def baseline_of(pin, entries, accepted=None, prev_entries=None):
 
 
 def diff(snapshot, baseline):
-    """[(id, kind, was, now, detail)]: kind is regressed | new-unloadable | recovered | gone | arch-changed |
-    accepted (a red row matching a baseline `accepted` entry) | accepted-stale (an acceptance that no longer matches)."""
+    """[(id, kind, was, now, detail)]: kind is regressed | new-unloadable | new-non-text | recovered | gone |
+    arch-changed | accepted (a red row matching a baseline `accepted` entry) | accepted-stale (an acceptance that no
+    longer matches).
+    A NEW row on a recipe that does not serve a GGUF at all (status `non-text`: strata, thenoise, sd-cpp, vllm, ...)
+    is `new-non-text`, NOT red: "recipe strata does not serve a GGUF" is not a claim that the engine cannot load a
+    text model Lemonade advertises (BACKLOG 12-14 pi-lemsync: the v2026.51.4 catalogue's 27 strata + thenoise rows
+    were 31 `new-unloadable` reds on a catalogue that is entirely fine). A new `no-gguf` row on a GGUF recipe
+    (e.g. a loom card that names nothing resolvable) stays `new-unloadable`, red."""
     now = snapshot.get("entries") or {}
     was = baseline.get("entries") or {}
     rows = []
     for model_id in sorted(now):
         n, b = now[model_id], was.get(model_id)
         if b is None:
-            if n["status"] != "supported":
-                rows.append((model_id, "new-unloadable", "", n["status"], n.get("detail", "")))
-            else:
+            if n["status"] == "supported":
                 rows.append((model_id, "new", "", "supported", ""))
+            elif n["status"] == "non-text":
+                # a recipe that does not serve a GGUF at all: not a claim about what our engine can load (BACKLOG
+                # 12-14 pi-lemsync -- new strata/thenoise rows were red `new-unloadable` on a fine catalogue)
+                rows.append((model_id, "new-non-text", "", "non-text", n.get("detail", "")))
+            else:
+                rows.append((model_id, "new-unloadable", "", n["status"], n.get("detail", "")))
             continue
         if b["status"] == "supported" and n["status"] != "supported":
             rows.append((model_id, "regressed", "supported", n["status"], n.get("detail", "")))
@@ -1194,6 +1204,16 @@ def self_test():
         eq(kinds, {"B": "regressed", "E": "new"}, "a new supported entry is not red")
         if report_diff(diff(snap3, base), type("A", (), {"verbose": False})()) != 1:
             raise AssertionError("a regression must return rc 1")
+        # BACKLOG 12-14 (pi-lemsync): a NEW row on a recipe that does not serve a GGUF at all (strata, thenoise,
+        # sd-cpp, vllm, ...) is new-non-text, not a red new-unloadable -- the v2026.51.4 catalogue's 27 strata + 4
+        # thenoise rows were 33 reds on a fine catalogue, while a new `no-gguf` lumen row stays red (snap2 above).
+        snap4 = {"entries": {"A": snap["entries"]["A"], "B": base["entries"]["B"], "C": snap["entries"]["C"],
+                             "F": {"status": "non-text", "arch": "", "recipe": "strata",
+                                   "detail": "recipe strata does not serve a GGUF"}}}
+        kinds = {r[0]: r[1] for r in diff(snap4, base)}
+        eq(kinds, {"F": "new-non-text"}, "a new non-text entry is not red")
+        if report_diff(diff(snap4, base), type("A", (), {"verbose": False})()) != 0:
+            raise AssertionError("a new non-text entry alone must be rc 0")
 
     def arm_non_text_note():
         # non-text resolves before any fetch, so the note is checkable hermetically

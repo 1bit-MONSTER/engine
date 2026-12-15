@@ -911,18 +911,31 @@ def baseline_of(pin, entries, accepted=None, prev_entries=None):
 
 
 def diff(snapshot, baseline):
-    """[(id, kind, was, now, detail)]: kind is regressed | new-unloadable | recovered | gone | arch-changed |
-    accepted (a red row matching a baseline `accepted` entry) | accepted-stale (an acceptance that no longer matches)."""
+    """[(id, kind, was, now, detail)]: kind is regressed | new-unloadable | new-non-text | recovered | gone |
+    arch-changed | accepted (a red row matching a baseline `accepted` entry) | accepted-stale (an acceptance that no
+    longer matches).
+    A NEW row on a recipe that does not serve a GGUF at all (status `non-text`: strata, thenoise, sd-cpp, vllm, ...)
+    is `new-non-text`, NOT red: "recipe strata does not serve a GGUF" is not a claim that the engine cannot load a
+    text model Lemonade advertises (BACKLOG 12-14 pi-lemsync: the v2026.51.4 catalogue's 27 strata + 4 thenoise
+    rows = 31 `new-unloadable` reds on a catalogue that is entirely fine; the run's 33 reds include 2 others).
+    `onebit` and `ryzenai-llm` (text engines whose models are not GGUF: `TRACKED_NON_TEXT_RECIPES`) are excluded
+    from the exemption. A new `no-gguf` row on a GGUF recipe (e.g. a loom card that names nothing resolvable) stays
+    `new-unloadable`, red."""
     now = snapshot.get("entries") or {}
     was = baseline.get("entries") or {}
     rows = []
     for model_id in sorted(now):
         n, b = now[model_id], was.get(model_id)
         if b is None:
-            if n["status"] != "supported":
-                rows.append((model_id, "new-unloadable", "", n["status"], n.get("detail", "")))
-            else:
+            if n["status"] == "supported":
                 rows.append((model_id, "new", "", "supported", ""))
+            elif n["status"] == "non-text" and n.get("recipe") not in TRACKED_NON_TEXT_RECIPES:
+                # a recipe that does not serve a GGUF at all: not a claim about what our engine can load (BACKLOG
+                # 12-14 pi-lemsync -- new strata/thenoise rows were red `new-unloadable` on a fine catalogue). A new
+                # row on `onebit`/`ryzenai-llm` (text engines, non-GGUF format) is NOT exempt: it stays red below.
+                rows.append((model_id, "new-non-text", "", "non-text", n.get("detail", "")))
+            else:
+                rows.append((model_id, "new-unloadable", "", n["status"], n.get("detail", "")))
             continue
         if b["status"] == "supported" and n["status"] != "supported":
             rows.append((model_id, "regressed", "supported", n["status"], n.get("detail", "")))
@@ -953,6 +966,14 @@ def diff(snapshot, baseline):
 
 
 RED = ("regressed", "new-unloadable")
+
+# `non-text` covers 173 baseline rows across 15 recipes, and two of them are text engines whose models are simply
+# not GGUF: `onebit` runs THIS engine (q4nx packs, 58 rows) and `ryzenai-llm` is AMD's NPU LLM runtime (42 rows).
+# A NEW catalogue row on either is a real change to track, so they stay out of the new-non-text exemption and
+# still come out red `new-unloadable`; only recipes that serve no text model at all (strata, thenoise, sd-cpp,
+# vllm, whispercpp, kokoro, ...) are exempt. Review on engine#4522: keying the exemption on status alone turned
+# a new `onebit` row green.
+TRACKED_NON_TEXT_RECIPES = ("onebit", "ryzenai-llm")
 
 
 def load_json(path):
@@ -1194,6 +1215,26 @@ def self_test():
         eq(kinds, {"B": "regressed", "E": "new"}, "a new supported entry is not red")
         if report_diff(diff(snap3, base), type("A", (), {"verbose": False})()) != 1:
             raise AssertionError("a regression must return rc 1")
+        # BACKLOG 12-14 (pi-lemsync): a NEW row on a recipe that does not serve a GGUF at all (strata, thenoise,
+        # sd-cpp, vllm, ...) is new-non-text, not a red new-unloadable -- the v2026.51.4 catalogue's 27 strata + 4
+        # thenoise rows = 31 reds on a fine catalogue, while a new `no-gguf` loom row stays red (snap2 above).
+        snap4 = {"entries": {"A": snap["entries"]["A"], "B": base["entries"]["B"], "C": snap["entries"]["C"],
+                             "F": {"status": "non-text", "arch": "", "recipe": "strata",
+                                   "detail": "recipe strata does not serve a GGUF"}}}
+        kinds = {r[0]: r[1] for r in diff(snap4, base)}
+        eq(kinds, {"F": "new-non-text"}, "a new non-text entry is not red")
+        if report_diff(diff(snap4, base), type("A", (), {"verbose": False})()) != 0:
+            raise AssertionError("a new non-text entry alone must be rc 0")
+        # review on #4522: `onebit` (our engine, q4nx) and `ryzenai-llm` (AMD's NPU runtime) are `non-text` too --
+        # a NEW row on either is a real change to track and must stay red `new-unloadable`, not green.
+        for recipe in ("onebit", "ryzenai-llm"):
+            snap5 = {"entries": {"A": snap["entries"]["A"], "B": base["entries"]["B"], "C": snap["entries"]["C"],
+                                 "G": {"status": "non-text", "arch": "", "recipe": recipe,
+                                       "detail": f"recipe {recipe} does not serve a GGUF"}}}
+            kinds = {r[0]: r[1] for r in diff(snap5, base)}
+            eq(kinds, {"G": "new-unloadable"}, f"a new {recipe} non-text entry stays red")
+            if report_diff(diff(snap5, base), type("A", (), {"verbose": False})()) != 1:
+                raise AssertionError(f"a new {recipe} entry alone must be rc 1")
 
     def arm_non_text_note():
         # non-text resolves before any fetch, so the note is checkable hermetically

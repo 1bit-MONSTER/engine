@@ -77,8 +77,10 @@ def step_script(text, name):
     return found[0][1] if found else None
 
 
-text = open(HRX).read()
-gate_text = open(GATE).read()
+with open(HRX) as _f:
+    text = _f.read()
+with open(GATE) as _f:
+    gate_text = _f.read()
 script = step_script(text, "Run the fork's own ctest rows")
 check("hrx-build: has the fork ctest step", script is not None)
 if script:
@@ -131,13 +133,13 @@ def drive(env_extra, gh_body, gh_exists=True):
             gh = os.path.join(bindir, "gh")
             with open(gh, "w") as f:
                 f.write("#!/bin/sh\n" + gh_body.replace("@LOG@", log) + "\n")
-            os.chmod(gh, 0o755)
+            os.chmod(gh, 0o700)
         sl = os.path.join(bindir, "sleep")
         with open(sl, "w") as f:
             # logs the call and really sleeps 1 s (bounded by GATE_WAIT_S=2 in the driven arms), so the wait's
             # SECONDS deadline is exercised instead of spinning
             f.write('#!/bin/sh\necho "sleep $1" >> "' + log + '"\n/usr/bin/sleep 1\n')
-        os.chmod(sl, 0o755)
+        os.chmod(sl, 0o700)
         snip = os.path.join(d, "wait.sh")
         with open(snip, "w") as f:
             f.write(wait + "\n")
@@ -145,7 +147,10 @@ def drive(env_extra, gh_body, gh_exists=True):
                "PR_HEAD_SHA": "deadbeef" * 5, "GATE_WAIT_S": "2", "GITHUB_REPOSITORY": "o/r"}
         env.update(env_extra)
         r = subprocess.run(["bash", snip], env=env, capture_output=True, text=True, timeout=30)
-        sleeps = len(re.findall("sleep", open(log).read())) if os.path.exists(log) else 0
+        sleeps = 0
+        if os.path.exists(log):
+            with open(log) as _f:
+                sleeps = len(re.findall("sleep", _f.read()))
         return r.returncode, r.stdout, sleeps
 
 

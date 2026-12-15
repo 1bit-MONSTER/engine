@@ -114,5 +114,125 @@ class OnBranchTest(unittest.TestCase):
         self.assertIn("1bit/main", out)
 
 
+class StaleBranchTest(unittest.TestCase):
+    """A PR that does not touch a pin must not go red because main moved a pin ahead of its branch.
+
+    #4540 (parity-row) and #4542 (hf_release_check) were both reported as
+    "third_party/llama.cpp: b0c51303e -> 060a1c645 is behind" -- neither touched a pin: main had bumped
+    llama.cpp (#4537) and lemonade (#4539) under a branch cut before those bumps. What a PR can roll back
+    is what its own diff moves, merge-base(base, HEAD)..HEAD, not `base`'s value against HEAD's.
+    """
+
+    OLD = "1" * 40
+    NEW = "2" * 40
+
+    def sh(self, *args, cwd=None):
+        import subprocess
+        return subprocess.run(["git", "-C", cwd or self.repo, *args], check=True,
+                              capture_output=True, text=True, env=self.env).stdout.strip()
+
+    def write(self, name, text):
+        path = os.path.join(self.repo, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def commit(self, msg, add_all=True):
+        # no `add -A` after a --cacheinfo gitlink: the submodule has no work-tree directory here and add -A would
+        # stage its removal, leaving the commit without the pin the test is about
+        if add_all:
+            self.sh("add", "-A")
+        self.sh("commit", "-q", "-m", msg)
+        return self.sh("rev-parse", "HEAD")
+
+    def setUp(self):
+        import contextlib, io, shutil, subprocess, tempfile
+        self._ctx = (contextlib, io, subprocess)
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.repo = self._dir.name
+        self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        self.cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, self.cwd)
+        self.sh("init", "-q", "-b", "main")
+        for rel in (*check_pins.HOLD_FILES, check_pins.HRX_VALIDATED_PIN, *(p for p, *_ in check_pins.FILE_PINS)):
+            os.makedirs(os.path.dirname(os.path.join(self.repo, rel)), exist_ok=True)
+            shutil.copy(os.path.join(root, rel), os.path.join(self.repo, rel))
+        self.write(".gitmodules",
+                   '[submodule "llama.cpp"]\n\tpath = third_party/llama.cpp\n'
+                   '\turl = https://github.com/1bit-MONSTER/llama.cpp\n'
+                   '\tbranch = 1bit/hrx-vulkan-patched\n')
+        self.write("README.md", "repo\n")
+        # commit A: the pin the branch will be cut at
+        self.sh("update-index", "--add", "--cacheinfo", f"160000,{self.OLD},third_party/llama.cpp")
+        self.write("config/lemonade-pin.json", '{\n "fork": "' + "a" * 40 + '"\n}\n')
+        self.sh("add", "config/lemonade-pin.json")
+        self.a = self.commit("A: pin " + self.OLD[:9], add_all=False)
+        # main moves both pins (gitlink + the lemonade FILE_PINS entry) -- what #4537/#4539 did under #4540
+        self.sh("update-index", "--add", "--cacheinfo", f"160000,{self.NEW},third_party/llama.cpp")
+        self.write("config/lemonade-pin.json", '{\n "fork": "' + "b" * 40 + '"\n}\n')
+        self.sh("add", "config/lemonade-pin.json")
+        self.b = self.commit("B: main moves both pins", add_all=False)
+        # a PR branch cut BEFORE B, touching no pin at all
+        self.sh("checkout", "-q", "-b", "pr", self.a)
+        self.write("notes.txt", "unrelated change\n")
+        self.sh("add", "notes.txt")
+        self.commit("pr: unrelated", add_all=False)
+        self.pr_head = self.sh("rev-parse", "HEAD")
+
+    def run_check(self, base, status="behind", behind_by=0):
+        """main() with compare() stubbed: `status` is what a MOVED pin's compare answers, calls are recorded."""
+        contextlib, io, subprocess = self._ctx
+        calls = []
+
+        def fake_compare(repo, old, new):
+            calls.append((repo, old, new))
+            if old == new:
+                return {"status": "identical", "behind_by": behind_by}
+            return {"status": status, "behind_by": behind_by}
+
+        real_compare, real_argv = check_pins.compare, sys.argv
+        check_pins.compare, sys.argv = fake_compare, ["check_pins.py", base]
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = check_pins.main()
+        finally:
+            check_pins.compare, sys.argv = real_compare, real_argv
+        return rc, out.getvalue(), calls
+
+    def test_the_merge_base_is_what_a_pr_s_diffs_against(self):
+        self.assertEqual(check_pins.diff_base(self.b), self.a)
+        self.assertEqual(check_pins.diff_base("HEAD"), self.pr_head)
+
+    def test_a_stale_branch_that_touches_no_pin_is_not_a_rollback(self):
+        # sanity: the commits carry the pins the fixture talks about (a --cacheinfo gitlink an `add -A` dropped
+        # would make this test vacuous)
+        self.assertEqual(self.sh("ls-tree", self.a, "--", "third_party/llama.cpp").split()[2], self.OLD)
+        self.assertEqual(self.sh("ls-tree", self.b, "--", "third_party/llama.cpp").split()[2], self.NEW)
+        self.assertEqual(self.sh("ls-tree", "HEAD", "--", "third_party/llama.cpp").split()[2], self.OLD)
+        rc, out, calls = self.run_check(self.b, status="behind")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("is behind", out)
+        self.assertNotIn("FAIL", out)
+        # the gitlink was never compared OLD->NEW as a move (only the branch containment asked about NEW)
+        self.assertFalse(any(old == self.NEW and new == self.OLD for _, old, new in calls), calls)
+
+    def test_a_branch_that_really_moves_a_pin_backwards_still_fails(self):
+        # the control: a PR cut at A that DOES move the gitlink, to a commit compare() calls "behind"
+        self.sh("checkout", "-q", "-b", "back", self.a)
+        self.sh("update-index", "--add", "--cacheinfo", f"160000,{'3' * 40},third_party/llama.cpp")
+        self.commit("back: moves the pin", add_all=False)
+        rc, out, _calls = self.run_check(self.b, status="behind")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("is behind", out)
+
+    def test_no_merge_base_falls_back_to_the_base_ref(self):
+        self.assertEqual(check_pins.diff_base("no-such-ref-xyz"), "no-such-ref-xyz")
+
+
 if __name__ == "__main__":
     unittest.main()

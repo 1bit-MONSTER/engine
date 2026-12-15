@@ -17,8 +17,10 @@
 
 usage: tools/check_pins.py <base-commit>
 
-For every submodule whose gitlink differs between <base-commit> and HEAD, GitHub's compare API
-must say the new commit is ahead of the old one. A pin that is behind or has diverged drops
+For every submodule whose gitlink differs between the PR's own diff (merge-base(<base-commit>, HEAD)) and
+HEAD -- i.e. the pins the PR actually moves, so a branch that simply predates a pin bump on <base-commit>
+is not read as a rollback -- GitHub's compare API must say the new commit is ahead of the old one. A pin that
+is behind or has diverged drops
 commits the engine already shipped, as #154 did to third_party/llama.cpp (it lost ZAYA1-VL);
 a deliberate rollback is merged with the "pin rollback" label, which skips this check.
 An hrx-system pin must also match the commit recorded as passing the long-prompt
@@ -173,6 +175,20 @@ def gitlink(commit, path):
     return out[2] if len(out) >= 3 and out[1] == "commit" else None
 
 
+def diff_base(base):
+    """The commit the PR's own diff is measured against: merge-base(base, HEAD), or `base` when there is none.
+
+    CI runs `check_pins.py origin/main` on a PR branch, and a branch that predates a pin bump on main carries the
+    OLDER pin: comparing `base`'s gitlink directly against HEAD's read that as the PR rolling the pin back
+    ("b0c51303e -> 060a1c645 is behind", #4540 and #4542, neither touching a pin: main had moved under them).
+    What a PR can roll back is what its own diff moves -- merge-base(base, HEAD)..HEAD. On a branch that is up to
+    date (or on main itself) the merge-base is `base`, so nothing else changes.
+    """
+    r = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True)
+    mb = r.stdout.strip()
+    return mb if r.returncode == 0 and mb else base
+
+
 def compare(repo, old, new):
     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/compare/{old}...{new}",
                                  headers={"Accept": "application/vnd.github+json"})
@@ -196,6 +212,9 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     base = sys.argv[1]
+    # the pins to compare are the ones THIS PR's diff moves: merge-base(base, HEAD), not `base` itself (a stale
+    # branch whose main moved a pin ahead of it is not a PR that rolls the pin back -- see diff_base)
+    against = diff_base(base)
     cfg = git("config", "-f", ".gitmodules", "--get-regexp", r"submodule\..*\.(path|url|branch)")
     subs = {}
     for line in cfg.splitlines():
@@ -216,7 +235,7 @@ def main():
             bad += 1
     for sub in subs.values():
         path, url = sub.get("path"), sub.get("url", "")
-        old, new = gitlink(base, path), gitlink("HEAD", path)
+        old, new = gitlink(against, path), gitlink("HEAD", path)
         if not old or not new:
             continue
         moved = old != new
@@ -266,7 +285,7 @@ def main():
         elif not moved:
             print(f"ok   {path}: pinned {new[:9]} is contained in `{branch}`")
     for path, repo_pattern, default_repo, pattern in FILE_PINS:
-        before, after = git_show(f"{base}:{path}"), git_show(f"HEAD:{path}")
+        before, after = git_show(f"{against}:{path}"), git_show(f"HEAD:{path}")
         if before is None or after is None:
             print(f"skip {path}: not in both the base and HEAD")
             continue

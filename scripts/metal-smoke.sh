@@ -39,6 +39,19 @@
 # Arm 5 needs a model to serve. Without --model it is reported as SKIP, never as a
 # pass: a smoke that silently omits the only arm that proves loading is worse than
 # no smoke.
+#
+# Arm 5a reads /v1/route's `available.metal`. In this engine that key is emitted but
+# its value is never computed: `RouteFacts::metal` defaults to false and no line in
+# app/ sets it (app/serve.cpp fills loom/hip/vulkan/cuda; only tests/loom_route_test
+# writes f.metal), so on **every** run -- macOS included -- it answers false. A
+# rented Mac whose module built and loaded perfectly would therefore see arm 5a
+# fail and arm 5b trip behind it, and the hour would end blaming the module.
+#
+# So `false` (and `absent`) is a REFUSE, not a FAIL: exit 2 with the engine gap
+# named (engine#3883 P5: populate `facts.metal`), so nobody books a Mac to watch a
+# script fail for a reason the Mac cannot fix. A refusal is counted and makes the
+# run INCOMPLETE exactly like a skip. `true` still passes, and an unreadable answer
+# is still a failure -- the script could not look, versus the engine could not say.
 
 set -euo pipefail
 
@@ -82,12 +95,16 @@ cd "$engine"
 
 fails=0
 skips=0
+refuses=0
 pass() { printf 'ok    %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
 # A skip is not a pass: the whole point of this script is the arms that need Apple
 # hardware, so a run that skips one of them proved less than the header claims and
 # must not exit 0. Counting them is what makes that checkable (review on #4472).
 skip() { printf 'skip  %s\n' "$1"; skips=$((skips + 1)); }
+# A refusal is the script saying "this arm cannot prove its claim in THIS engine,
+# and the gap is named" -- distinct from a failure (something is wrong here).
+refuse() { printf 'REFUSE %s\n' "$1"; refuses=$((refuses + 1)); }
 
 # --- arm 1: Apple, and the toolchain that a configure will otherwise fail on ---
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -187,8 +204,10 @@ PYEOF
 )
         case "$loaded" in
             true)    pass "arm 5a: /v1/route says metal is AVAILABLE -- ggml-metal loaded and registered a device" ;;
-            false)   fail "arm 5a: /v1/route says metal is NOT available -- the module did not register a device (device present? dylib beside the binary? GGML_METAL_BUILD=1?)" ;;
-            absent)  fail "arm 5a: /v1/route has no 'metal' key -- stale binary, or the route map was built by an older engine" ;;
+            false)   a5_refused=1
+                     refuse "arm 5a: /v1/route says available.metal=false, but that value is not measured: RouteFacts::metal defaults to false and nothing in app/ sets it (serve.cpp has no facts.metal line; only tests/loom_route_test.cpp writes it) -- engine#3883 P5 must populate it. This is the engine gap, not the module (module on disk: $(for m in "$build"/libggml-metal*.dylib; do [ -f "$m" ] && basename "$m"; done | head -1 | grep . || echo none))" ;;
+            absent)  a5_refused=1
+                     refuse "arm 5a: /v1/route has no 'metal' key at all -- the route map was built without it (stale binary, or an engine older than #4414); arm 5a cannot read availability here" ;;
             *)       fail "arm 5a: /v1/route was unreadable -- cannot tell whether the module loaded" ;;
         esac
     else
@@ -199,7 +218,9 @@ PYEOF
     wait "$spid" 2>/dev/null || true
 
     # ... and only now the decision: with metal available it must outrank cpu in the order.
-    if out=$("$bin" serve -m "$model" --route-order metal,cpu --print-backend 2>&1); then
+    if [ "${a5_refused:-0}" = 1 ]; then
+        refuse "arm 5b: not observed -- arm 5a refused, so any route decision is about a fact that is never set, not about ggml-metal"
+    elif out=$("$bin" serve -m "$model" --route-order metal,cpu --print-backend 2>&1); then
         printf '%s\n' "$out" | tail -3
         if printf '%s' "$out" | grep -qi 'no Metal backend on this box'; then
             fail "arm 5b: the route skipped metal while /v1/route claimed it available -- the two disagree"
@@ -214,14 +235,19 @@ PYEOF
     rm -rf "$scratch"
 fi
 echo
-echo "metal-smoke: $fails failure(s), $skips skipped"
+echo "metal-smoke: $fails failure(s), $skips skipped, $refuses refused"
 if [ "$fails" -ne 0 ]; then
     exit 1
 fi
-if [ "$skips" -ne 0 ]; then
+if [ "$skips" -ne 0 ] || [ "$refuses" -ne 0 ]; then
     # Exit 2, not 0: this run did not prove what the header promises. engine#2876's
     # convention for "the check could not look" -- and the reason #4472 exists at all.
-    echo "metal-smoke: INCOMPLETE -- $skips arm(s) skipped, so the module's load was not proven; pass --model to run arms 5a/5b"
+    if [ "$refuses" -ne 0 ]; then
+        echo "metal-smoke: INCOMPLETE -- $refuses arm(s) REFUSED: the engine does not populate facts.metal yet (engine#3883 P5), so available.metal is false on every run and the module's load cannot be proven; fix that before booking a Mac"
+    fi
+    if [ "$skips" -ne 0 ]; then
+        echo "metal-smoke: INCOMPLETE -- $skips arm(s) skipped, so the module's load was not proven; pass --model to run arms 5a/5b"
+    fi
     exit 2
 fi
 echo "metal-smoke: ok -- quote arms 1-5 with the macOS version and the module's size on #3883; nothing here is a tok/s or agreement row, and route 5 stays OFF until those exist"

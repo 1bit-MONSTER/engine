@@ -105,6 +105,7 @@ import urllib.request
 API = "https://huggingface.co/api/models"
 RAW = "https://huggingface.co/%s/raw/main/%s"
 USER_AGENT = "1bit-engine-hf-release-check/1 (+https://github.com/1bit-MONSTER/engine)"
+ENGINE_REPO = "1bit-MONSTER/engine"
 TOKEN_VARS = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
 DEPTH_LIMIT = 6
 
@@ -685,6 +686,23 @@ class HF:
             self.cache[key] = r.read().decode("utf-8", "replace")
         return self.cache[key]
 
+    def github_issue_exists(self, issue):
+        """Whether `#issue` exists in the engine repository (BACKLOG line 232: the hatch's issue must be real)."""
+        key = "ghissue:%d" % issue
+        if key in self.cache:
+            return self.cache[key]
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+        token = os.environ.get("GITHUB_TOKEN")
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        url = "https://api.github.com/repos/%s/issues/%d" % (ENGINE_REPO, issue)
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            data = json.load(r)
+        found = isinstance(data, dict) and data.get("number") == issue
+        self.cache[key] = found
+        return found
+
 
 def repo_detail(hf, repo, revision=None):
     q = "/" + urllib.parse.quote(repo, safe="/") + "?blobs=true"
@@ -864,6 +882,23 @@ def hatch_arch_known(hf, repo, arch):
 
 
 DECLINED_LINE = re.compile(r"\bdeclined\b", re.I)
+
+
+def hatch_issue_known(hf, issue):
+    """Whether the tracking issue a `no-loom-yet` hatch names exists on the engine repository.
+
+    True / False, or None when the probe cannot tell (no client method, GitHub unreachable, rate limit): the hatch
+    still waives in that case but records `issue_checked: false`, because an unreadable GitHub is not a missing issue.
+    """
+    probe = getattr(hf, "github_issue_exists", None)
+    if probe is None:
+        return None
+    try:
+        return bool(probe(issue))
+    except urllib.error.HTTPError as e:
+        return False if e.code == 404 else None
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+        return None
 
 
 def declined_hatch(text):
@@ -1342,17 +1377,26 @@ def check(hf, repo, org, card_dir=None):
         # card exists"), with the architecture and the issue that will move it -- but only for the architecture
         # the repo is actually built of: an invented one waived the box for anything (BACKLOG 12-11)
         known = hatch_arch_known(hf, repo, nl["arch"])
+        issue_known = hatch_issue_known(hf, nl["issue"])
         if known is False:
             box.update(verdict="fail", arch=nl["arch"], issue=nl["issue"], arch_checked=True,
+                       issue_checked=issue_known is True,
                        refusal="no-loom-yet-arch-mismatch",
                        why="`no-loom-yet: %s` does not match this repo's own config.json architecture, so the "
                            "hatch would waive the Loom box for an architecture the repo is not built of" % nl["arch"])
+        elif issue_known is False:
+            box.update(verdict="fail", arch=nl["arch"], issue=nl["issue"], arch_checked=known is True,
+                       issue_checked=True,
+                       refusal="no-loom-yet-issue-missing",
+                       why="`no-loom-yet: %s` tracks #%d, which does not exist on %s -- the hatch needs a real "
+                           "tracking issue" % (nl["arch"], nl["issue"], ENGINE_REPO))
         else:
             box.update(verdict="waived", arch=nl["arch"], issue=nl["issue"],
-                       arch_checked=known is True,
+                       arch_checked=known is True, issue_checked=issue_known is True,
                        why="no-loom-yet: %s; tracks #%d" % (nl["arch"], nl["issue"])
                            + ("" if known else " (config.json unreadable: the declared architecture was not "
-                                              "checked against it)"))
+                                              "checked against it)")
+                           + ("" if issue_known else " (issue existence not checked: GitHub probe unavailable)"))
     elif nl:
         box.update(verdict="fail", why=nl["why"])
     else:
@@ -1610,8 +1654,17 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
 """
 
     class FakeHF:
-        def __init__(self, models):
+        def __init__(self, models, missing_issues=(), issue_probe_down=False):
             self.models = models
+            self.missing_issues = set(missing_issues)
+            self.issue_probe_down = issue_probe_down
+
+        def github_issue_exists(self, issue):
+            if self.issue_probe_down:
+                raise urllib.error.URLError("probe down")
+            if issue in self.missing_issues:
+                raise urllib.error.HTTPError("gh", 404, "not found", {}, None)
+            return True
 
         def json(self, path):
             if path.startswith("/?"):
@@ -1846,6 +1899,23 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "the architecture key ignores case, separators and the ForCausalLM suffix")
     ok(hatch_arch_known(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-NOCFG", "qwen4exp") is None,
        "an unreadable config is cannot-tell, never a refusal")
+    # The tracking issue must exist on the engine repo (BACKLOG line 232): 404 fails the hatch, an unreachable GitHub
+    # cannot tell and keeps the waiver with issue_checked false.
+    base["1bit-MONSTER/Qwen3.8-27B-NOLOOM-GHOST"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                           ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                                           readme=nolo.replace("#3491", "#987654"))
+    hf.missing_issues.add(987654)
+    nghost = check(hf, "1bit-MONSTER/Qwen3.8-27B-NOLOOM-GHOST", "1bit-MONSTER")
+    hf.missing_issues.discard(987654)
+    ok(nghost["boxes"]["loom"]["verdict"] == "fail"
+       and nghost["boxes"]["loom"].get("refusal") == "no-loom-yet-issue-missing",
+       "a no-loom-yet issue that does not exist fails the Loom box: %s" % nghost["boxes"]["loom"])
+    hf_down = FakeHF(base, issue_probe_down=True)
+    ndown = check(hf_down, "1bit-MONSTER/Qwen3.8-27B-NOLOOM", "1bit-MONSTER")
+    ok(ndown["boxes"]["loom"]["verdict"] == "waived"
+       and ndown["boxes"]["loom"].get("issue_checked") is False
+       and "issue existence not checked" in ndown["boxes"]["loom"]["why"],
+       "an unreachable GitHub issue probe cannot tell and keeps the waiver: %s" % ndown["boxes"]["loom"])
     # The architecture is the token the declaration LEADS with, not the first backticked thing in the rest of
     # the paragraph. Measured 2026-12-02: on cards whose `gate:` line also cites a reference path and an
     # instrument (`base-bf16.kld`, `llama-bench`), the old search reported one of those as the architecture.

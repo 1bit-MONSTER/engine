@@ -39,10 +39,11 @@ ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 scan() { bash "$gate" --scan-repeat "$1"; }
 
-# one prompt evaluation, as llama-server prints it
-ev() { # <task> <tokens> <tok/s>
+# one request's prompt + decode timings, as llama-server prints them
+ev() { # <task> <prompt tokens> <prompt tok/s> [decode tokens] [decode tok/s]
+    local dtok=${4:-3} dsp=${5:-13.79}
     printf '0.01.519.813 I slot print_timing: id  0 | task %s | prompt eval time =     311.41 ms / %s tokens (   12.98 ms per token, %s tokens per second)\n' "$1" "$2" "$3"
-    printf '0.01.519.815 I slot print_timing: id  0 | task %s |        eval time =     145.00 ms /     3 tokens (   72.50 ms per token,    13.79 tokens per second)\n' "$1"
+    printf '0.01.519.815 I slot print_timing: id  0 | task %s |        eval time =     145.00 ms /     %s tokens (   72.50 ms per token,    %s tokens per second)\n' "$1" "$dtok" "$dsp"
 }
 
 # 1. A same-prompt pair on a quiet row passes, and says what it compared.
@@ -73,10 +74,21 @@ scan "$tmp/one.log" > /dev/null; rc=$?
 scan "$tmp/nope.log" > /dev/null; rc=$?
 [ "$rc" = 2 ] && ok "a missing log cannot be judged (exit 2)" || bad "a missing log cannot be judged (exit 2), got $rc"
 
-# 6. Generation speed is not part of the comparison: a row whose decode halves but whose prompt is steady passes, because
-#    only the prompt evaluation is like-for-like across the two requests.
-{ ev 0 24 77.07; printf '0.09.000.000 I slot print_timing: id 0 | task 9 | eval time = 9000.00 ms / 3 tokens (3000.00 ms per token, 0.33 tokens per second)\n'; ev 1 24 76.00; } > "$tmp/decode.log"
-if scan "$tmp/decode.log" > /dev/null; then ok "a slow decode sample does not fail the prompt comparison"; else bad "a slow decode sample does not fail the prompt comparison"; fi
+# 6. The decode pair is compared too (BACKLOG line 94, engine#4185): the row already asks both timings in the same two
+#    requests, so a collapse on generation alone -- the 12-09 shape, 271 -> 26 tok/s with a normal prefill -- must fail.
+{ ev 0 24 77.07 271 246.36; ev 1 24 78.00 271 26.00; } > "$tmp/decode-drift.log"
+if out=$(scan "$tmp/decode-drift.log"); then bad "a decode-only collapse reads as a drift"; else ok "a decode-only collapse reads as a drift"; fi
+case $out in *"246.36"*"26.00"*) ok "and the row carries both decode numbers" ;; *) bad "and the row carries both decode numbers (got: $out)" ;; esac
+case $out in *"271-token decode"*) ok "and the verdict names the decode measurement" ;; *) bad "and the verdict names the decode measurement (got: $out)" ;; esac
+
+# 6b. The decode pair obeys the same same-prompt rule: two evaluations whose decode token counts differ are an absent
+#     pair (exit 3), not a drift and not a pass; a drift on the prompt still outranks that absence (exit 1).
+{ ev 0 24 77.07 3 13.79; ev 1 24 78.00 4 13.79; } > "$tmp/decode-sizes.log"
+scan "$tmp/decode-sizes.log" > /dev/null; rc=$?
+[ "$rc" = 3 ] && ok "two different decode sizes are 'the pair is absent' (exit 3)" || bad "two different decode sizes are 'the pair is absent' (exit 3), got $rc"
+{ ev 0 24 77.07 3 13.79; ev 1 24 4.83 4 13.79; } > "$tmp/drift-and-missing.log"
+scan "$tmp/drift-and-missing.log" > /dev/null; rc=$?
+[ "$rc" = 1 ] && ok "a drift outranks an absent decode pair (exit 1)" || bad "a drift outranks an absent decode pair (exit 1), got $rc"
 
 # 7. The threshold is the row's own knob, and the default is 2x.
 { ev 0 24 300.00; ev 1 24 100.00; } > "$tmp/three-x.log"

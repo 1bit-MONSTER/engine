@@ -142,17 +142,19 @@ fatal_line_in_log() {   # <log>
 # A statistic over a log full of mixed samples cannot see that: the four tried here and on the archived logs either
 # flagged healthy rows (8/45 and 17/45, the second set including 12 of 39 healthy) or missed this very case (1.42x on the
 # motivating log; 0/45 blind). tok/s is comparable only between samples of the SAME task. So the row asks its own
-# question twice: the last two prompt evaluations in a server log must be the same prompt (same token count) and within
-# a factor of each other. Measured on a quiet box, five repetitions of one prompt spread 1.1-2.6 %, and two processes
+# question twice: the last two prompt and decode evaluations in a server log must each be the same task (same token
+# count) and within a factor of each other; the worse one decides, so a decode-only collapse is caught too (BACKLOG
+# line 94). Measured on a quiet box, five repetitions of one prompt spread 1.1-2.6 %, and two processes
 # 1.5 %, so the default 2x is ~30x the honest spread.
 #
 # The factor is deliberately generous: a 2.6 % honest spread against a 2x threshold means "the row did not *change*
 # inside itself", which is the claim a repeat pair can make. Do not tighten it to catch more - on a shared box 1.9x is
 # contention, not a defect, and a tighter knob reds every row the box shares.
 #
-# Returns 0 same-prompt pair within the factor (prints it), 1 the repeat is slower by more than HW_GATE_DRIFT_MAX,
-# 2 nothing to judge (no log, or fewer than two prompt evaluations), 3 the row's own pair is not in the log: the last two
-# prompt evaluations exist but disagree in token count. That is NOT "cannot judge" when this row asked for the pair
+# Returns 0 every present pair within the factor (prints the prompt pair), 1 either pair's repeat is slower by more
+# than HW_GATE_DRIFT_MAX (prints the worse pair), 2 nothing to judge (no log, or fewer than two evaluations in
+# total), 3 the row's own pair is not in the log: the last two evaluations of a kind exist but disagree in token count
+# (or one kind is missing). A drift (1) outranks an absent pair (3). That is NOT "cannot judge" when this row asked for the pair
 # itself (engine#4185 review) -- it means a request did not land, was filtered, or the log is not the one this row
 # wrote, and the caller decides: FAIL for a pair it asked for, SKIP for a log it merely found.
 # engine#4452 (measured 12-14 17:2x): the first big prefill after a pin rebuild publishes the HRX kernel set, and
@@ -203,19 +205,45 @@ warm_prompt() {   # <chars> -> a deterministic, JSON-safe prompt of at least tha
 }
 repeat_pair_in_log() {   # <log>
     [ -f "$1" ] || return 2
+    # Both timings the same pair of requests prints are compared (engine#4185, BACKLOG line 94): a row that collapses
+    # on decode alone passes a prompt-only guard (the 12-09 shape was 271 -> 26 tok/s with a normal prefill). Each kind
+    # keeps the same-prompt rule: the last two evaluations must have the same token count, or that pair is absent.
     awk -v max="${HW_GATE_DRIFT_MAX:-2}" '
-        match($0, /prompt eval time = *[0-9.]+ ms \/ *[0-9]+ tokens *\( *[0-9.]+ ms per token, *[0-9.]+ tokens per second\)/) {
+        match($0, /eval time = *[0-9.]+ ms \/ *[0-9]+ tokens *\( *[0-9.]+ ms per token, *[0-9.]+ tokens per second\)/) {
             cell = substr($0, RSTART, RLENGTH)
+            kind = (index($0, "prompt eval time") > 0) ? "prompt" : "decode"
             tok = cell; sub(/^.*\/ */, "", tok); sub(/ tokens.*/, "", tok)
             sp = cell; sub(/^.*, */, "", sp); sub(/ tokens per second.*/, "", sp)
-            if (tok ~ /^[0-9]+$/ && sp ~ /^[0-9]+\.[0-9]+$/) { ptok[++n] = tok + 0; pspeed[n] = sp + 0 }
+            if (tok ~ /^[0-9]+$/ && sp ~ /^[0-9]+\.[0-9]+$/) {
+                n[kind]++
+                ktok[kind, n[kind]] = tok + 0
+                kspeed[kind, n[kind]] = sp + 0
+            }
         }
         END {
-            if (n < 2) exit 2
-            if (ptok[n] != ptok[n - 1]) exit 3          # two evaluations, but not the same prompt: the pair is absent
-            ratio = (pspeed[n] > 0) ? pspeed[n - 1] / pspeed[n] : 0
-            printf "same %d-token prompt: first %.2f tok/s / repeat %.2f tok/s, ratio %.2f (max %s)\n", ptok[n], pspeed[n - 1], pspeed[n], ratio, max
-            exit (ratio > max + 0) ? 1 : 0
+            if (n["prompt"] + n["decode"] < 2) exit 2
+            worst = 0; detail = ""; prompt_detail = ""; drift = 0; missing = 0; pairs = 0
+            split("prompt decode", kinds, " ")
+            for (i = 1; i <= 2; i++) {
+                kind = kinds[i]
+                if (n[kind] < 2) { missing = 1; continue }          # the row asked for both timings; one is absent
+                pairs++
+                if (ktok[kind, n[kind]] != ktok[kind, n[kind] - 1]) { missing = 1; continue }  # not the same prompt
+                ratio = (kspeed[kind, n[kind]] > 0) ? kspeed[kind, n[kind] - 1] / kspeed[kind, n[kind]] : 0
+                if (ratio > max + 0) drift = 1
+                if (ratio > worst) {
+                    worst = ratio
+                    detail = sprintf("same %d-token %s: first %.2f tok/s / repeat %.2f tok/s, ratio %.2f (max %s)", \
+                                     ktok[kind, n[kind]], kind, kspeed[kind, n[kind] - 1], kspeed[kind, n[kind]], ratio, max)
+                    if (kind == "prompt") prompt_detail = detail
+                }
+            }
+            if (pairs == 0) exit 2
+            if (drift) { print detail; exit 1 }                 # drift outranks an absent pair; worst ratio wins
+            if (missing) exit 3
+            if (prompt_detail != "") print prompt_detail
+            else if (detail != "") print detail
+            exit 0
         }' "$1"
 }
 
@@ -227,8 +255,8 @@ drift_row_verdict() {  # <repeat_pair exit code> <the pair's text>
   case ${1:-} in
     0) printf 'PASS\t%s\n' "${2:-}" ;;
     1) printf 'FAIL\tthe box drifted mid-row: %s\n' "${2:-}" ;;
-    3) printf 'FAIL\tthe row asked its prompt twice and the last two prompt evaluations differ in token count, so its own pair is not in the log\n' ;;
-    *) printf 'SKIP\tfewer than two prompt evaluations in the server log (cannot judge)\n' ;;
+    3) printf 'FAIL\tthe row asked its prompt twice and the last two prompt or decode evaluations differ in token count, so its own pair is not in the log\n' ;;
+    *) printf 'SKIP\tfewer than two prompt/decode evaluations in the server log (cannot judge)\n' ;;
   esac
 }
 

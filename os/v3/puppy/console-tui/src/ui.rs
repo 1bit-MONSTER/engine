@@ -43,17 +43,33 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use ratatui::Terminal;
 
+/// Row 5 has two labels, exactly as the menu script's `item5_label()` prints it: an installed machine gets the
+/// updater, every other boot gets the installer.
+pub const ITEM5_INSTALL: &str = "Install 1bit OS to a disk";
+pub const ITEM5_UPDATE: &str = "Update / roll back 1bit OS";
+
 pub const ACTIONS: [&str; 9] = [
     "Show the API key",
     "Quick chat test (GPU and NPU)",
     "Network (DHCP, static, hostname)",
     "Models (list, pull, delete)",
-    "Install 1bit OS to a disk",
+    ITEM5_INSTALL,
     "Start the desktop (JWM) for this session",
     "Shell (bash, returns here on exit)",
     "Logs (Lemonade, kernel)",
     "Reboot / power off",
 ];
+
+/// `item5_label()` in 1bit-console-menu: `if installed_mode; then echo "Update / roll back 1bit OS"; else echo
+/// "Install 1bit OS to a disk"; fi`. `installed_mode` is true only for an installed boot, so Unknown reads as the
+/// installer label, the same way the script's `return 1` does.
+pub fn item5_label(mode: Mode) -> &'static str {
+    if mode == Mode::Installed {
+        ITEM5_UPDATE
+    } else {
+        ITEM5_INSTALL
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum Modal {
@@ -479,20 +495,23 @@ pub fn panels(f: &Facts) -> Vec<(&'static str, Vec<String>)> {
 /// 7), and `vm-check.sh:417` greps `Show the API key` off tty1, so a mode-dependent label turns `U2 menu` (and
 /// pi-release's c15 menugate) red on every shipped image. The blank-key offer belongs where the item-7 work puts it
 /// - the CONNECT block and item 1's own dialog, on `os/v3-c20` - not in the label the gates know.
-pub fn menu_lines() -> Vec<String> {
+pub fn menu_lines(mode: Mode) -> Vec<String> {
     ACTIONS
         .iter()
         .enumerate()
-        .map(|(i, label)| format!("{} {label}", i + 1))
+        .map(|(i, label)| {
+            let label = if i == 4 { item5_label(mode) } else { label };
+            format!("{} {label}", i + 1)
+        })
         .collect()
 }
 
 /// The same rows as drawn: wrapped (never clipped) with a continuation indent, should the screen be narrower
 /// than the longest label. The indent is spent out of the wrap, not added after it: a row indented to the pane
 /// width is a row the widget clips (`wrap_hanging`).
-pub fn menu_rows(width: usize) -> Vec<Line<'static>> {
+pub fn menu_rows(width: usize, mode: Mode) -> Vec<Line<'static>> {
     let mut out = Vec::new();
-    for row in menu_lines() {
+    for row in menu_lines(mode) {
         for (i, part) in wrap_hanging(&row, width, width.saturating_sub(2))
             .into_iter()
             .enumerate()
@@ -871,7 +890,7 @@ pub fn draw(f: &mut Frame, a: &App, out_links: &mut Vec<Link>) {
     let actions = if a.full_logs {
         Vec::new()
     } else {
-        menu_rows(w)
+        menu_rows(w, a.facts.mode)
     };
     let full = keys_segments(a);
     let mut segments = full.clone();
@@ -1151,7 +1170,7 @@ pub fn status_text(f: &Facts) -> Vec<String> {
     for (title, values) in panels(f) {
         out.push(format!("{title}  {}", values.join("  ")));
     }
-    for l in menu_lines() {
+    for l in menu_lines(f.mode) {
         out.push(l);
     }
     out
@@ -1201,6 +1220,11 @@ mod tests {
     /// NUMBER, and a label that drifts turns "5 Install 1bit OS to a disk" into a row that runs something else.
     /// The anchor is the main dialog's own title - the script has three other `--menu` calls (network, models,
     /// reboot) whose rows are a different thing, and `1bit OS console` appears exactly once in it.
+    ///
+    /// A row written `5 "$(item5_label)"` is not a label but a call: it is resolved from the function's own body,
+    /// whose `if installed_mode; then echo "A"; else echo "B"` gives the two labels and the one condition, instead
+    /// of comparing the raw `$(item5_label)` text (which is how the parity test went red in 2026-12-15: the script
+    /// worded row 5 by mode in #3445 and this side still held one fixed string).
     fn menu_script_items(text: &str) -> Vec<String> {
         let mut in_main_menu = false;
         let mut items = Vec::new();
@@ -1224,9 +1248,37 @@ mod tests {
                 break;
             };
             let Some(end) = rest.find('"') else { break };
-            items.push(rest[..end].to_string());
+            items.push(resolve_label(text, &rest[..end]));
         }
         items
+    }
+
+    /// A row's quoted text: literal as written, or, for `$(name)`, the two labels `name()` prints for an installed
+    /// boot and for every other boot, joined by `" | "` in that order. Panics when the function is not the simple
+    /// `if installed_mode; then echo "A"; else echo "B"; fi` shape - a new shape must be read, not guessed at.
+    fn resolve_label(script: &str, cell: &str) -> String {
+        let Some(name) = cell.strip_prefix("$(").and_then(|r| r.strip_suffix(')')) else {
+            return cell.to_string();
+        };
+        let line = script
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with(&format!("{name}()")))
+            .unwrap_or_else(|| panic!("{name}() is called by the menu but not defined in it"));
+        let mut echoes = line.split("echo \"").skip(1);
+        let first = echoes
+            .next()
+            .and_then(|c| c.split('"').next())
+            .unwrap_or_else(|| panic!("{name}() has no then-echo: {line}"));
+        let second = echoes
+            .next()
+            .and_then(|c| c.split('"').next())
+            .unwrap_or_else(|| panic!("{name}() has no else-echo: {line}"));
+        assert!(
+            line.starts_with(&format!("{name}() {{ if installed_mode; then echo \"{first}\"; else echo \"{second}\"")),
+            "{name}() is not the installed_mode rule this test reads: {line}"
+        );
+        format!("{first} | {second}")
     }
 
     #[test]
@@ -1244,13 +1296,44 @@ mod tests {
             )
         });
         let items = menu_script_items(&text);
-        assert_eq!(
-            items,
-            ACTIONS.to_vec(),
-            "row-for-row parity with {} is broken: {items:?}",
-            path.display()
-        );
         assert_eq!(items.len(), 9, "the dialog menu is nine items: {items:?}");
+        let live = menu_lines(Mode::Live);
+        let installed = menu_lines(Mode::Installed);
+        for (i, script) in items.iter().enumerate() {
+            let (live_row, inst_row) = (&live[i], &installed[i]);
+            if let Some((a, b)) = script.split_once(" | ") {
+                // the script's row 5 prints one of two labels by mode; both must be the ones this side draws
+                assert_eq!(
+                    (live_row.clone(), inst_row.clone()),
+                    (format!("{} {b}", i + 1), format!("{} {a}", i + 1)),
+                    "row {} is worded by mode in {}: script {script:?}",
+                    i + 1,
+                    path.display()
+                );
+            } else {
+                let want = format!("{} {script}", i + 1);
+                assert_eq!(want, live_row.clone(), "row {} differs from {}: {items:?}", i + 1, path.display());
+                assert_eq!(want, inst_row.clone(), "row {} differs from {}: {items:?}", i + 1, path.display());
+            }
+        }
+    }
+
+    #[test]
+    fn item5_follows_the_installed_mode_like_the_script() {
+        // #3445 gave row 5 two labels in the script (installed = updater, else = installer); the screen said
+        // "Install 1bit OS to a disk" on an installed box. Same rule here, and Unknown falls to the installer
+        // label the way the script's installed_mode returns 1.
+        let mut f = c16_board();
+        f.mode = Mode::Installed;
+        let flat = render_snapshot(&app(f.clone()), 240, 67);
+        assert!(flat.contains("5 Update / roll back 1bit OS"), "installed: {flat}");
+        assert!(!flat.contains("5 Install 1bit OS to a disk"), "installed: {flat}");
+        for m in [Mode::Live, Mode::Unknown] {
+            f.mode = m;
+            let flat = render_snapshot(&app(f.clone()), 240, 67);
+            assert!(flat.contains("5 Install 1bit OS to a disk"), "{m:?}: {flat}");
+            assert!(!flat.contains("5 Update / roll back 1bit OS"), "{m:?}: {flat}");
+        }
     }
 
     #[test]
@@ -1508,7 +1591,7 @@ mod tests {
     fn the_gates_action_labels_are_on_their_own_rows() {
         // vm-check's `U2 menu` row looks for these two strings on tty1, and the owner reads the MENU block, so
         // both sizes carry all nine labels whole, one numbered row each
-        let rows = menu_lines();
+        let rows = menu_lines(Mode::Live);
         assert_eq!(rows.len(), 9, "one row per action: {rows:?}");
         for w in [80usize, 100, 120, 240] {
             for row in &rows {
@@ -1634,8 +1717,8 @@ mod tests {
         let keyed = c16_board();
         let mut blank = c16_board();
         blank.key = None;
-        // menu_lines() takes no facts at all any more, which is the structural half of the guarantee
-        let rows = menu_lines();
+        // menu_lines(mode) varies only row 5 (the script's installed-mode label), so item 1 is still one string
+        let rows = menu_lines(keyed.mode);
         assert_eq!(rows.len(), 9, "{rows:?}");
         assert_eq!(rows[0], "1 Show the API key");
         for (name, f) in [("keyed", keyed), ("blank", blank)] {

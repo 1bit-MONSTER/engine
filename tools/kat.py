@@ -172,6 +172,10 @@ def run(a, golden=None):
         sys.exit(2)
     report = {"url": a.url, "repeat": a.repeat, "cases": [], "pass": True, "time": time.strftime("%FT%T%z")}
     for case in cases(a.needle_words):
+        # engine#4452: measured on zaya1-8b at both pins, the three identical requests of `varied-1620w`
+        # after a long warm prefill were [x, A, A] -- the FIRST request differs, the repeats agree. With
+        # --prime that first request is sent and discarded here, so the pair compares steady-state answers.
+        prime = ask(a, case) if a.prime else None
         runs = [ask(a, case) for _ in range(a.repeat)]
         fails, warns = [], []
         g = golden.get(case["name"]) if golden is not None else None
@@ -196,10 +200,17 @@ def run(a, golden=None):
             w, f, cache = cache_check(a, case, runs[0])
             warns += w
             fails += f
+        # the known bug, reported and never folded into the pair: the prime answer (the first request of this
+        # prompt after the warm) differs from the repeat answers (BACKLOG: HRX state-dependent nondeterminism)
+        prime_diff = bool(prime is not None and "error" not in prime and "error" not in runs[0]
+                          and prime.get("text") != runs[0].get("text"))
         entry = {"name": case["name"], "prompt_tokens": runs[0].get("prompt_tokens"),
                  "text": runs[0].get("text"), "tokens": runs[0].get("tokens"),
                  "expect_ok": "error" not in runs[0] and any(e in runs[0].get("text", "") for e in case["expect"]),
                  "secs": [round(r["secs"], 2) for r in runs], "fails": fails, "warns": warns, "cache_path": cache}
+        if prime is not None:
+            entry["prime"] = {"text": prime.get("text"), "secs": round(prime.get("secs", 0), 2),
+                              "differs": prime_diff}
         if golden is not None:
             if g is None:
                 entry["drift"] = "no golden entry"
@@ -223,6 +234,10 @@ def run(a, golden=None):
             print(f"     - {f}")
         for w in warns:
             print(f"     ~ WARN {w}")
+        if prime_diff:
+            print(f"known {case['name']}: the first request after the warm differs from the repeat answers "
+                  f"({str(prime.get('text'))[:40]!r} vs {str(entry['text'])[:40]!r}) -- known HRX state-dependent "
+                  f"nondeterminism, not a pair failure")
     return report
 
 
@@ -241,6 +256,10 @@ def main():
     p.add_argument("--cache-margin", type=float, default=1.0,
                    help="cache path: a divergence where the fresh run's top-2 logprob margin is above this fails")
     p.add_argument("--no-cache-check", action="store_true", help="skip the fresh-vs-cached comparison")
+    p.add_argument("--prime", action="store_true",
+                   help="send one discard request per case before the repeat runs: the first request of a prompt "
+                        "after a long warm prefill can differ from the repeats (engine#4452), so the pair must not "
+                        "straddle it; a prime answer that still differs is reported (known) and never fails the pair")
     p.add_argument("--out")
     a = p.parse_args()
     golden = None

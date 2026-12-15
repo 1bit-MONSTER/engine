@@ -48,9 +48,9 @@ working files under `./parity-example-dry-run/`, gitignored, unless `--out` says
   process group, killed on the way out; the run's tag is checked afterwards and a leftover reported
   and killed).
 - **prefill + decode tok/s**, median over the rounds with each arm's measured spread printed as
-  `±(max-min)/2` and the **pass band** (`max-min` of the larger-spread arm) in its own column, from
-  the engine's `timings` (`prompt_per_second`, `predicted_per_second`), with a streamed-timing
-  fallback for an engine that reports no timings.
+  `±(max-min)/2` and the **pass band** (half of the larger arm's spread — the same `±`) in its own
+  column, from the engine's `timings` (`prompt_per_second`, `predicted_per_second`), with a
+  streamed-timing fallback for an engine that reports no timings.
 - **same-top-1 + KLD vs the named reference** with `tools/logprob_agree.py`: the reference, theirs and
   ours are each run alone and combined from their JSON reports, so three big models are never up at
   once; `same_top_token_pct` and `mean_kld` (KL(arm || reference)) are reported for both arms.
@@ -64,16 +64,19 @@ working files under `./parity-example-dry-run/`, gitignored, unless `--out` says
 **PASS** only when both hold:
 
 - **speed**: ours >= theirs **within the measured spread** — `ours_decode >= theirs_decode - band`
-  and `ours_prefill >= theirs_prefill - band`, where `band` is the larger spread (`max-min`) of the
-  two arms in that metric — the column `pass band`, not the `±` beside a median (which is
-  `band/2` of that arm's own spread) — so a finding inside the noise is not a regression and a gap
-  bigger than the noise is;
+  and `ours_prefill >= theirs_prefill - band`, where `band` is **half** the larger spread
+  (`max-min / 2`) of the two arms in that metric — exactly the `±` the row prints beside a median
+  and the `pass band` column (a full `max-min` band passed a 10 % slower engine: theirs 95/100/105,
+  ours 90, passed at band 10; at band 5 it fails) — so a finding inside the noise is not a
+  regression and a gap bigger than the noise is;
 - **quality**: `same-top-1(ours vs reference) >= min_top1` (default 95 %) **and** not below theirs.
 
 Anything else is FAIL with the reason named on the row. A half that could not be measured — quality
-with no log-probs on a route or a missing logprob_agree report, or an arm that failed to start or
-answer (no traceback: the row still prints, marked INCOMPLETE) — is **INCOMPLETE (exit 2)**, never
-PASS.
+with no log-probs on a route or a missing logprob_agree report, an arm that failed to start or
+answer (no traceback: the row still prints, marked INCOMPLETE), or **fewer than `rounds` measured
+samples for either arm** (one surviving round with spread 0 must not carry a row) — is **INCOMPLETE
+(exit 2)**, never PASS. `wait_ready` reports a process that exited during load at once (its rc and
+log tail) rather than holding `--load-timeout`.
 Exit 0 PASS, 1 FAIL, 2 INCOMPLETE / usage.
 
 ## The row descriptor
@@ -107,4 +110,6 @@ Placeholders in `start`: `{bin}` (the arm's own `bin`, else the row's top-level 
 `tests/parity_row_test.sh` does exactly that (PASS faster, PASS equal, FAIL slower, FAIL below the
 95 % same-top-1 bar, the alternating order in the call log, the TSV/markdown rows, box-hold taken
 once and never with `--no-ticket`, no leftover process, the shipped `docs/parity-rows/example.json`
-running and PASSing, and an arm that cannot start giving INCOMPLETE with a row and no traceback).
+running and PASSing, an arm that cannot start giving INCOMPLETE with a row and no traceback, a round
+whose arm fails to start giving INCOMPLETE (never PASS), and theirs 95/100/105 against ours 90 giving
+FAIL on decode with a 5-point band).

@@ -17,7 +17,7 @@
 # fake_parity_engine.py: a fake OpenAI-compatible engine for the parity-row CPU dry run (tests/parity_row_test.sh and
 # docs/parity-rows/example.json): /v1/models, /v1/chat/completions with fixed `timings` and logprobs, no model at all.
 #!/usr/bin/env python3
-import argparse, json
+import argparse, json, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ap = argparse.ArgumentParser()
@@ -27,7 +27,24 @@ ap.add_argument("--prefill", type=float, default=100.0)
 ap.add_argument("--decode", type=float, default=50.0)
 ap.add_argument("--top", default="a")
 ap.add_argument("--log", default="")
+ap.add_argument("--counter", default="", help="file counting this engine's starts (one line per start)")
+ap.add_argument("--fail-at", default="", help="comma list of start ordinals (1-based) at which to exit 3 before serving")
+ap.add_argument("--decode-cycle", default="", help="comma list of decode tok/s values, one per start, cycling")
 a = ap.parse_args()
+
+# The arms that need a server to fail in a later round, or to drift in speed across the rounds, count their starts.
+if a.counter:
+    try:
+        ordinal = len(open(a.counter).read().splitlines()) + 1
+    except FileNotFoundError:
+        ordinal = 1
+    with open(a.counter, "a") as f:
+        f.write("%d\n" % ordinal)
+    if a.fail_at and ordinal in [int(x) for x in a.fail_at.split(",") if x.strip()]:
+        sys.exit(3)
+    if a.decode_cycle:
+        vals = [float(x) for x in a.decode_cycle.split(",") if x.strip()]
+        a.decode = vals[(ordinal - 1) % len(vals)]
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *x):

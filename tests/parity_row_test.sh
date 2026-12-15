@@ -171,5 +171,49 @@ chk 1 "$(grep -q 'did not answer /v1/models' "$d/err-urldead.txt" && echo 1 || e
 chk 0 "$(grep -c 'Traceback' "$d/err-urldead.txt")" "and no traceback"
 chk 1 "$(printf '%s\n' "$out" | grep -c '| INCOMPLETE')" "the row still prints, marked INCOMPLETE"
 
+# 13. a round whose arm fails to start is INCOMPLETE (never PASS): one surviving round must not carry a row
+cat > "$d/failrounds.json" <<JSON
+{
+  "id": "failrounds",
+  "file": "$d/model.gguf",
+  "ours":   {"name": "ours-fake",   "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ours",
+             "--prefill", "120", "--decode", "60", "--counter", "$d/failrounds.cnt", "--fail-at", "2,3"]},
+  "theirs": {"name": "theirs-fake", "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "theirs",
+             "--prefill", "100", "--decode", "50"]},
+  "reference": {"name": "ref-fake", "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ref",
+                "--prefill", "10", "--decode", "10"]},
+  "decode_tokens": 128
+}
+JSON
+out=$(bash "$script" "$d/failrounds.json" --no-ticket --no-keepalive --load-timeout 20 --out "$d/out-failrounds" \
+      --tag t-failrounds 2> "$d/err-failrounds.txt")
+rc=$?
+chk 2 "$rc" "a round whose arm fails to start -> exit 2 (INCOMPLETE), never PASS"
+chk 0 "$(printf '%s\n' "$out" | grep -c '| PASS |')" "and the row is not PASS"
+chk 1 "$(printf '%s\n' "$out" | grep -c '| INCOMPLETE —')" "the row prints INCOMPLETE"
+chk 1 "$(grep -c 'fewer than 3 measured round' "$d/err-failrounds.txt")" "the reason names the missing rounds"
+chk 1 "$(grep -q 'process exited rc 3' "$d/err-failrounds.txt" && echo 1 || echo 0)" "wait_ready reports the exited process at once (rc 3)"
+
+# 14. the band is half the larger spread: theirs 95/100/105 against ours 90 must FAIL on decode
+cat > "$d/band.json" <<JSON
+{
+  "id": "band",
+  "file": "$d/model.gguf",
+  "ours":   {"name": "ours-fake",   "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ours",
+             "--prefill", "100", "--decode", "90"]},
+  "theirs": {"name": "theirs-fake", "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "theirs",
+             "--prefill", "100", "--decode", "100", "--counter", "$d/band.cnt", "--decode-cycle", "95,100,105"]},
+  "reference": {"name": "ref-fake", "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ref",
+                "--prefill", "10", "--decode", "10"]},
+  "decode_tokens": 128
+}
+JSON
+out=$(bash "$script" "$d/band.json" --no-ticket --no-keepalive --out "$d/out-band" --tag t-band 2> "$d/err-band.txt")
+rc=$?
+chk 1 "$rc" "theirs 95/100/105 vs ours 90 -> exit 1 (FAIL)"
+chk 1 "$(grep -E '^parity_row: ' "$d/err-band.txt" | grep -c 'decode 90.0 < theirs 100.0 - spread 5.0')" \
+    "the FAIL names decode against the 5-point band"
+chk 0 "$(printf '%s\n' "$out" | grep -c '| PASS |')" "and the row is not PASS"
+
 if [ "$fails" != 0 ]; then echo "parity_row_test: $fails failure(s)"; exit 1; fi
 echo "parity_row_test: ok"

@@ -77,7 +77,7 @@ PARITY_PROMPT = (
 )
 
 TSV_COLS = ["row", "file", "theirs", "ours", "theirs_prefill", "ours_prefill", "theirs_decode", "ours_decode",
-            "decode_spread", "prefill_band", "theirs_top1", "ours_top1", "theirs_kld", "ours_kld", "peak_gtt_mib",
+            "decode_band", "prefill_band", "theirs_top1", "ours_top1", "theirs_kld", "ours_kld", "peak_gtt_mib",
             "peak_ram_mib", "verdict", "why"]
 MD_COLS = ["row", "theirs", "ours", "theirs prefill / decode tok/s", "ours prefill / decode tok/s",
            "pass band (prefill / decode)", "same-top-1 theirs / ours vs ref", "KLD theirs / ours",
@@ -98,17 +98,30 @@ def http_json(url, timeout=30.0, body=None):
         return json.loads(r.read())
 
 
-def wait_ready(base, timeout):
-    """(ok, why): a llama-server answers /v1/models once it serves; /health can report 503 'stalled' on an idle one."""
+def wait_ready(base, timeout, proc=None, log_path=None):
+    """(ok, why): a llama-server answers /v1/models once it serves; /health can report 503 'stalled' on an idle one.
+
+    With `proc`, a server that died during load is reported at once (its rc and the log tail) instead of holding the
+    whole --load-timeout, which inside a 3600 s box-hold ticket is the difference between one round and the ticket.
+    """
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            tail = ""
+            if log_path is not None:
+                try:
+                    lines = log_path.read_text(errors="replace").splitlines()
+                    tail = " | log tail: " + " / ".join(lines[-3:]) if lines else ""
+                except OSError:
+                    pass
+            return False, f"process exited rc {proc.returncode} before answering /v1/models{tail}"
         try:
             http_json(base + "/v1/models", timeout=5)
             return True, None
         except Exception as e:  # noqa: BLE001
             last = e
-            time.sleep(0.5)
+            time.sleep(0.25)
     return False, (last if last else f"no answer in {timeout} s")
 
 
@@ -216,7 +229,7 @@ class Arm:
         env["PARITY_ROW_ARM"] = self.label
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      start_new_session=True, env=env)
-        ok, why = wait_ready(base, self.args.load_timeout)
+        ok, why = wait_ready(base, self.args.load_timeout, proc=self.proc, log_path=logp)
         if not ok:
             raise RuntimeError(f"{self.label}: not ready after {self.args.load_timeout} s ({why}); see {logp}")
         return base
@@ -531,14 +544,22 @@ def run(args):
     qres = result["quality"]
     why = []
     speed_ok = None
+    measured = {label: len(result["speed"][label]) for label in ("theirs", "ours")}
+    short = {label: rounds - n for label, n in measured.items() if n < rounds}
     if result["errors"]:
         why.append("arm(s) failed: " + "; ".join(result["errors"][:3]))
+    if short:
+        why.append("fewer than %d measured round(s): %s" % (rounds, ", ".join(f"{k} {measured[k]}/{rounds}"
+                                                                            for k in short)))
     if None in (tpre, opre, tdec, odec):
         why.append("speed could not be measured")
+    if result["errors"] or short:
+        speed_ok = None  # one sample with spread 0 must not carry a row: no full set of rounds, no speed verdict
     else:
-        # ours >= theirs within the measured spread: the noise band is the larger spread of the two arms in that metric
-        pre_band = max(tpre_sp or 0.0, opre_sp or 0.0)
-        dec_band = max(tdec_sp or 0.0, odec_sp or 0.0)
+        # ours >= theirs within the measured spread: the noise band is HALF the larger spread of the two arms in that
+        # metric -- the same +/- the row prints beside a median (a full max-min band passed a 10 % slower engine once)
+        pre_band = max(tpre_sp or 0.0, opre_sp or 0.0) / 2.0
+        dec_band = max(tdec_sp or 0.0, odec_sp or 0.0) / 2.0
         dec_ok = odec >= tdec - dec_band
         pre_ok = opre >= tpre - pre_band
         speed_ok = dec_ok and pre_ok
@@ -575,7 +596,7 @@ def run(args):
     tsv_vals = {
         "row": row["id"], "file": row["file"], "theirs": arms["theirs"].name(), "ours": arms["ours"].name(),
         "theirs_prefill": fmt(tpre), "ours_prefill": fmt(opre), "theirs_decode": fmt(tdec), "ours_decode": fmt(odec),
-        "decode_spread": fmt(result.get("spread", {}).get("decode")),
+        "decode_band": fmt(result.get("spread", {}).get("decode")),
         "prefill_band": fmt(result.get("spread", {}).get("prefill")), "theirs_top1": fmt(qres["theirs_top1"]),
         "ours_top1": fmt(qres["ours_top1"]), "theirs_kld": fmt(qres["theirs_kld"], ".4f"),
         "ours_kld": fmt(qres["ours_kld"], ".4f"), "peak_gtt_mib": fmt(gtt, ".0f"), "peak_ram_mib": fmt(ram, ".0f"),

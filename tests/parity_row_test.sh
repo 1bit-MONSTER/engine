@@ -215,5 +215,53 @@ chk 1 "$(grep -E '^parity_row: ' "$d/err-band.txt" | grep -c 'decode 90.0 < thei
     "the FAIL names decode against the 5-point band"
 chk 0 "$(printf '%s\n' "$out" | grep -c '| PASS |')" "and the row is not PASS"
 
+# 15. an arm with a pre-made logprob_agree route report ("report"): its quality half comes from the file and the arm
+#     is not started for quality (an engine with no log-probs over HTTP but a CLI dump); its speed rounds still run.
+cat > "$d/rep_arm.json" <<JSON
+{
+  "id": "rep_arm",
+  "file": "$d/model.gguf",
+  "ours":   {"name": "ours-fake",   "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ours",
+             "--prefill", "120", "--decode", "60", "--top", "a"]},
+  "theirs": {"name": "theirs-fake", "report": "$d/out-pass_faster/quality-theirs.json",
+             "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "theirs",
+             "--prefill", "100", "--decode", "50", "--top", "a", "--log", "$d/calls-rep-theirs.log"]},
+  "reference": {"name": "ref-fake", "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ref",
+                "--prefill", "10", "--decode", "10", "--top", "a"]},
+  "decode_tokens": 128
+}
+JSON
+out=$(bash "$script" "$d/rep_arm.json" --no-ticket --no-keepalive --out "$d/out-rep_arm" --tag t-rep_arm \
+      2> "$d/err-rep_arm.txt")
+rc=$?
+chk 0 "$rc" "a pre-made report arm still PASSes (the report supplies the quality half)"
+chk 1 "$(grep -q 'quality theirs: from report .*quality-theirs.json (arm not started)' "$d/err-rep_arm.txt" && echo 1 || echo 0)" \
+    "quality copies the report and does not start the arm"
+chk 0 "$(grep -c 'logprobs' "$d/calls-rep-theirs.log")" "the report arm is never queried for log-probs"
+chk 1 "$(grep -q '^theirs timed' "$d/calls-rep-theirs.log" && echo 1 || echo 0)" "but its speed rounds still run"
+chk 1 "$(grep -q 'from report .*quality-theirs.json' "$d/out-rep_arm/quality-theirs.txt" && echo 1 || echo 0)" \
+    "the copied report records where it came from"
+
+# 16. a report that is not there is INCOMPLETE (no PASS, no traceback)
+cat > "$d/rep_missing.json" <<JSON
+{
+  "id": "rep_missing",
+  "file": "$d/model.gguf",
+  "ours":   {"name": "ours-fake",   "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ours"]},
+  "theirs": {"name": "theirs-fake", "report": "$d/no-such-report.json",
+             "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "theirs"]},
+  "reference": {"name": "ref-fake", "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ref"]},
+  "decode_tokens": 128
+}
+JSON
+out=$(bash "$script" "$d/rep_missing.json" --no-ticket --no-keepalive --out "$d/out-rep_missing" --tag t-rep_missing \
+      2> "$d/err-rep_missing.txt")
+rc=$?
+chk 2 "$rc" "a missing report -> exit 2 (INCOMPLETE)"
+chk 1 "$(grep -q 'report .*no-such-report.json does not exist' "$d/err-rep_missing.txt" && echo 1 || echo 0)" \
+    "the reason names the report file"
+chk 0 "$(grep -c 'Traceback' "$d/err-rep_missing.txt")" "and no traceback"
+chk 1 "$(printf '%s\n' "$out" | grep -c '| INCOMPLETE —')" "the row prints INCOMPLETE"
+
 if [ "$fails" != 0 ]; then echo "parity_row_test: $fails failure(s)"; exit 1; fi
 echo "parity_row_test: ok"

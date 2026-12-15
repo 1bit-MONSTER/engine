@@ -69,7 +69,9 @@ working files under `./parity-example-dry-run/`, gitignored, unless `--out` says
   and the `pass band` column (a full `max-min` band passed a 10 % slower engine: theirs 95/100/105,
   ours 90, passed at band 10; at band 5 it fails) — so a finding inside the noise is not a
   regression and a gap bigger than the noise is;
-- **quality**: `same-top-1(ours vs reference) >= min_top1` (default 95 %) **and** not below theirs.
+- **quality**: `same-top-1(ours vs reference) >= min_top1` (default 95 %) **and** not below theirs; both
+  arms' same-top-1 must be measured (an arm with no log-probs — or a `report` that cannot be loaded — is
+  INCOMPLETE, never PASS).
 
 Anything else is FAIL with the reason named on the row. A half that could not be measured — quality
 with no log-probs on a route or a missing logprob_agree report, an arm that failed to start or
@@ -103,6 +105,38 @@ Placeholders in `start`: `{bin}` (the arm's own `bin`, else the row's top-level 
 `tests/fake_parity_engine.py`). A `reference` may instead be an already-served
 `{"name": "...", "url": "http://127.0.0.1:18110"}`. `prompt` overrides the fixed speed prompt;
 `quality` overrides `max_tokens`/`repeat` of the accuracy arms.
+
+An arm may instead carry `"report": "<path>"` when that engine has no log-probs over HTTP but can dump them from
+a CLI (the first user's DwarfStar `ds4-server` answers chat only and `ds4 --dump-logprobs` writes the steps): the
+quality half copies the pre-made `logprob_agree` route report to the output directory and **does not start the
+arm** for quality, while its speed rounds still start it from `start`/`url` as usual (see "An arm with no
+log-probs over HTTP" below).
+
+## An arm with no log-probs over HTTP
+
+A `report` on an arm is a `tools/logprob_agree.py --route LABEL=URL --json` report (or one built to that
+shape) for that arm's label:
+
+```json
+{"model": "<id>", "max_tokens": 16, "top_logprobs": 5, "thinking": "off", "with_reasoning": false,
+ "routes_body": {"theirs": "full"},
+ "routes": {"theirs": [
+   {"prompt": "What is the capital of France? Answer in one word.",
+    "runs": [{"text": "Paris", "tokens": [
+      {"id": 123, "token": "Paris", "lp": -0.05,
+       "top": [{"id": 123, "token": "Paris", "lp": -0.05}, {"id": 456, "token": "The", "lp": -3.2}]}]}]},
+   "… one entry per prompt, in logprob_agree's own PROMPTS order …"]}}
+```
+
+- The report must answer **`logprob_agree`'s PROMPTS** (the eight prompts in its `PROMPTS` list, in order) with
+  `max_tokens`, `top_logprobs` (5), `thinking` (`off`) and `with_reasoning` (`false`) equal to the row's
+  `quality`/defaults. `logprob_agree --load-route` refuses a report made with other prompts or settings
+  (engine#3482); `quality_combine` then reports cannot-tell and the row is **INCOMPLETE**, never PASS.
+- `tokens` uses `lp` and `top[].lp` (log-probs), `id` for `--match-by id`; `text` is the reply text.
+- A `"report"` path may use `{root}`, `{dir}`, `{file}`, `{tag}`. A report that is missing, unreadable, or lacks
+  the arm's label fails that half → **INCOMPLETE** (exit 2) with the reason.
+- Both arms' same-top-1 must be measured (ours >= `min_top1` and >= theirs): a missing or unmeasured `theirs`
+  report is INCOMPLETE, not a pass.
 
 ## Dry run on CPU
 

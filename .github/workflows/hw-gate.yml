@@ -256,8 +256,11 @@ jobs:
             set -- $parents
             if [ "$#" -ge 2 ]; then
               base=$1
-              subj=$(git log -1 --format=%s "$base" 2> /dev/null | cut -c1-90)
-              [ -n "$subj" ] || subj=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$base" --jq '.commit.message | split("\n")[0]' 2> /dev/null | cut -c1-90)
+              # The runner's default shell is `bash -e`: a `subj=$(git log ...)` whose git exits 128 (a shallow checkout
+              # holds no $base object -- measured 12-15: hw_gate step died in 7 s on every PR merge ref) would kill the
+              # step before the API fallback ran. Every assignment below is guarded with `|| ...=""`.
+              subj=$(git log -1 --format=%s "$base" 2> /dev/null | cut -c1-90) || subj=""
+              [ -n "$subj" ] || subj=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$base" --jq '.commit.message | split("\n")[0]' 2> /dev/null | cut -c1-90) || subj=""
               echo "hw-gate: base commit $base ($subj)"
               echo "hw-gate: a merge ref; if that base is behind origin/main, main moved after the ref was built"
             else

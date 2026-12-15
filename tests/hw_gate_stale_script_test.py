@@ -29,6 +29,10 @@ origin/main's, warning when they differ (or when that could not be checked).
   * base == origin/main with a differing script is this PR's own change (info line, no stale wording): the warning
     would otherwise fire on every PR that edits the gate script;
   * a differing script with base != origin/main is the stale-merge-ref warning;
+  * a failing `git log` on `$base` cannot end the step: the runner runs it under `bash -e`, and a shallow checkout has
+    no `$base` object (`git log` exits 128) -- measured at 5b2a52aa, hw_gate died in 7 s on every PR merge ref
+    (BACKLOG line 222). Every `subj=` assignment is `|| subj=""`-guarded, and the driven arms run under `bash -e`
+    like the runner;
   * lint: step order, GH_TOKEN, bash -n, mktemp for the temp file (no predictable fixed path).
 """
 import base64
@@ -105,6 +109,11 @@ if script:
           "/commits/$head" in code and ".parents" in code and "HEAD^1" not in code)
     check("hw-gate: the temp file is mktemp's, not a predictable fixed path",
           "mktemp" in script and 'hw-gate.main.sh"' not in script)
+    # the runner runs the step under `bash -e`: a bare `subj=$(git log ... "$base")` exiting 128 in a shallow
+    # checkout killed the job at 5b2a52aa (BACKLOG line 222); both subject assignments carry `|| subj=""`
+    check("hw-gate: the base-subject assignments are guarded so a failing git log cannot end the step under bash -e",
+          re.search(r'subj=\$\(git log[^\n]*\|\| subj=""', script) is not None
+          and re.search(r'subj=\$\(gh api[^\n]*\|\| subj=""', script) is not None)
     with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
         f.write(script)
         p = f.name
@@ -152,10 +161,11 @@ def build_repo(repo, main_script, pr_script):
             git(repo, "rev-parse", "HEAD^1") + " " + git(repo, "rev-parse", "HEAD^2"))
 
 
-def run_step(tmp, script, cwd, head, parents, main_sha, main_content, gh_fail=None):
+def run_step(tmp, script, cwd, head, parents, main_sha, main_content, gh_fail=None, git_fail=False):
     bindir = os.path.join(tmp, "bin")
     os.makedirs(bindir, exist_ok=True)
     b64 = base64.b64encode(main_content.encode()).decode()
+    base = parents.split()[0] if parents else ""
     with open(os.path.join(bindir, "gh"), "w") as f:
         f.write("""#!/bin/sh
 # gh api <url> --jq <expr> -- the stub prints the raw value the jq expression would select
@@ -163,11 +173,22 @@ url="$2"
 case "$url" in
   */commits/main) [ -n "$GH_FAIL_MAIN" ] && exit 1; echo "%s" ;;
   */contents/scripts/hw-gate.sh*) [ -n "$GH_FAIL_CONTENTS" ] && exit 1; echo "%s" ;;
+  */commits/%s) [ -n "$GH_FAIL_BASE" ] && exit 1; echo "base commit subject" ;;
   */commits/*) [ -n "$GH_FAIL_PARENTS" ] && exit 1; echo "%s" ;;
   *) exit 1 ;;
 esac
-""" % (main_sha, b64, parents))
+""" % (main_sha, b64, base, parents))
     os.chmod(os.path.join(bindir, "gh"), 0o700)
+    if git_fail:
+        # a `git log <base>` that fails the way a shallow checkout's does (128: the object is not in the clone)
+        with open(os.path.join(bindir, "git"), "w") as f:
+            f.write("""#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = "%s" ]; then exit 128; fi
+done
+exec /usr/bin/git "$@"
+""" % base)
+        os.chmod(os.path.join(bindir, "git"), 0o700)
     if gh_fail and "FAIL_MKTEMP" in gh_fail:
         with open(os.path.join(bindir, "mktemp"), "w") as f:
             f.write("#!/bin/sh\nexit 1\n")
@@ -179,7 +200,9 @@ esac
     if gh_fail:
         for k in gh_fail:
             env[k] = "1"
-    r = subprocess.run(["bash", snip], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+    # `bash -e`, like the runner's default shell for a `run:` step with no `shell:` (the bug was invisible under a
+    # plain `bash`: the failing `subj=$(git log ...)` was only an exit status there, and killed the job on the runner)
+    r = subprocess.run(["bash", "-e", snip], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -228,6 +251,23 @@ if script:
         rc, out = run_step(tmp, script, shallow, head, parents, FAKE_MAIN, "#!/bin/sh\necho old\n")
         check("driven: in a depth-1 shallow clone the base commit still prints (from the API)",
               rc == 0 and f"base commit {base}" in out and "no base parent" not in out, out[-300:])
+
+    # BACKLOG 12-15 line 222: hw_gate at 5b2a52aa died in 7 s with exit 128 on every PR-event merge ref -- the
+    # runner runs the step under `bash -e`, and `subj=$(git log -1 --format=%s "$base")` exits 128 in a shallow
+    # checkout that holds no $base object. The failing git log must not end the step; the API names the base.
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = os.path.join(tmp, "repo")
+        head, base, parents = build_repo(repo, "#!/bin/sh\necho old\n", "#!/bin/sh\necho new\n")
+        rc, out = run_step(tmp, script, repo, head, parents, FAKE_MAIN, "#!/bin/sh\necho old\n", git_fail=True)
+        check("driven: a git log that exits 128 on the shallow base does not kill the step (API fallback names it)",
+              rc == 0 and f"base commit {base} (base commit subject)" in out, f"rc={rc} out={out[-300:]!r}")
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = os.path.join(tmp, "repo")
+        head, base, parents = build_repo(repo, "#!/bin/sh\necho old\n", "#!/bin/sh\necho new\n")
+        rc, out = run_step(tmp, script, repo, head, parents, FAKE_MAIN, "#!/bin/sh\necho old\n",
+                           gh_fail=["GH_FAIL_BASE"], git_fail=True)
+        check("driven: git log and the API fallback both failing prints the base sha with no subject and exits 0",
+              rc == 0 and f"base commit {base} ()" in out, f"rc={rc} out={out[-300:]!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         repo = os.path.join(tmp, "repo")

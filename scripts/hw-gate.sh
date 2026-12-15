@@ -260,6 +260,35 @@ drift_row_verdict() {  # <repeat_pair exit code> <the pair's text>
   esac
 }
 
+# The gate's base: on a pull_request checkout HEAD is GitHub's merge commit (HEAD^1 = the base branch tip at the
+# PR's last push, HEAD^2 = the PR head), so the base sha is readable from the checkout itself. A re-run keeps the
+# merge ref from that last push, so main's later gate fixes are absent until the branch is rebased (BACKLOG 12-14):
+# naming the base sha and saying when scripts/hw-gate.sh is not the base's copy makes that visible in the log
+# instead of leaving the reader to guess which gate script produced a verdict. Also driven by
+# tests/hw_gate_base_test.sh through --base-line.
+gate_base_lines() {  # <root>
+  local root=$1 head base nparents ref main
+  head=$(git -C "$root" rev-parse --short HEAD 2>/dev/null) || { echo "base: none (no git checkout at $root)"; return 0; }
+  nparents=$(git -C "$root" rev-list --parents -n 1 HEAD 2>/dev/null | wc -w)
+  if [ "$nparents" -lt 3 ]; then
+    echo "base: none (HEAD $head is not a merge commit - dispatched, or a plain ref: no PR base in this checkout)"
+    return 0
+  fi
+  base=$(git -C "$root" rev-parse --short 'HEAD^1')
+  echo "base: $base (HEAD^1 of the PR merge)"
+  if ! git -C "$root" diff --quiet 'HEAD^1' HEAD -- scripts/hw-gate.sh 2>/dev/null; then
+    echo "::warning::scripts/hw-gate.sh differs from base $base's copy: this run executes the branch script, not the base's"
+  fi
+  # the base the merge was made against is only as new as the PR's last push; when the checkout also carries a
+  # base branch ref (a dispatch of main, a fetched branch), say when the script differs from THAT copy too
+  ref=${HW_GATE_BASE_REF:-origin/main}
+  main=$(git -C "$root" rev-parse --verify -q "$ref" 2>/dev/null) || main=
+  if [ -n "$main" ] && [ "$main" != "$(git -C "$root" rev-parse 'HEAD^1')" ] &&
+     ! git -C "$root" diff --quiet "$ref" HEAD -- scripts/hw-gate.sh 2>/dev/null; then
+    echo "::warning::scripts/hw-gate.sh differs from $ref ($(git -C "$root" rev-parse --short "$ref")): main's later gate fixes are absent until the PR is rebased"
+  fi
+}
+
 if [ "${1:-}" = --scan-repeat ]; then   # internal: tests/hw_gate_drift_test.sh; before the GPU queue
   repeat_pair_in_log "$2"
   exit $?
@@ -267,6 +296,11 @@ fi
 
 if [ "${1:-}" = --drift-verdict ]; then   # internal: tests/hw_gate_drift_test.sh; prints the row's verdict
   drift_row_verdict "${2:-}" "${3:-}"
+  exit 0
+fi
+
+if [ "${1:-}" = --base-line ]; then   # internal: tests/hw_gate_base_test.sh; before the GPU queue
+  gate_base_lines "${2:-$PWD}"
   exit 0
 fi
 
@@ -1106,6 +1140,7 @@ gpu() {
   return $rc
 }
 
+while IFS= read -r _l; do [ -n "$_l" ] && note "$_l"; done <<< "$(gate_base_lines "$ROOT")"
 note "hw-gate $MODE at $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null): llama.cpp $(git -C "$ROOT" ls-tree HEAD third_party/llama.cpp | awk '{print substr($3,1,12)}'), hrx-system $(git -C "$ROOT" ls-tree HEAD third_party/hrx-system | awk '{print substr($3,1,12)}'); logs $OUT"
 
 # ---- build ---------------------------------------------------------------------------------

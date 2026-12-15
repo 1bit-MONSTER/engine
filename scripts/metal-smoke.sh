@@ -226,12 +226,16 @@ PYEOF
         fail "arm 5b: not observed -- arm 5a did not answer true, so a route decision would be about a device that is not there"
     elif out=$("$bin" serve -m "$model" --route-order metal,cpu --print-backend 2>&1); then
         printf '%s\n' "$out" | tail -3
-        if printf '%s' "$out" | grep -qi 'no Metal backend on this box'; then
-            fail "arm 5b: the route skipped metal while /v1/route claimed it available -- the two disagree"
-        elif printf '%s' "$out" | grep -qi 'metal'; then
+        # Match the DECISION, not the word "metal": the route line's own shape is
+        # `1bit serve: route order metal,cpu -> metal` / `-> cpu (skipped metal: ...)`
+        # (app/serve.cpp), and every skip sentence names the route it skipped -- so a
+        # grep for "metal" passes the exact disagreement this arm exists to catch
+        # (review on #4498: available.metal=true with `-> cpu (skipped metal: the
+        # ggml-metal module is beside the binary but registered no device)` passed).
+        if printf '%s' "$out" | grep -qE -- '-> metal( |$)'; then
             pass "arm 5b: the route took metal"
         else
-            fail "arm 5b: the route line neither names metal nor explains a skip -- cannot tell"
+            fail "arm 5b: the route did not take metal although /v1/route claimed it available -- the two disagree (decision: $(printf '%s' "$out" | grep -- '-> ' | tail -1))"
         fi
     else
         fail "arm 5b: 'serve --print-backend' exited non-zero"

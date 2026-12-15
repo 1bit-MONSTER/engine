@@ -310,6 +310,9 @@ jobs:
         env:
           HW_GATE_OUT: ${{ runner.temp }}/hw-gate
           PHASES: ${{ inputs.phases || 'build,ops,kat,kld,needle,placement' }}
+          # gate_base_lines reads the merge ref's base from the API on a shallow checkout (BACKLOG 12-15 line 225);
+          # contents: read is all it uses (top-level permissions)
+          GH_TOKEN: ${{ github.token }}
         run: scripts/hw-gate.sh --phases "$PHASES"
 
       - name: Which trees and ui dist the build read (engine#2868)

@@ -78,5 +78,61 @@ case $out in *"::warning::scripts/hw-gate.sh differs from origin/main ($short): 
 # 5. the script the gate actually runs calls gate_base_lines in its startup note (text-level, the row wiring)
 grep -q 'gate_base_lines "\$ROOT"' "$gate" && ok "the gate's startup note prints the base line" || bad "the startup note does not print the base line"
 
+# 6. a depth-1 checkout (what the hw_gate job gets: actions/checkout has fetch-depth unset): rev-list is one word
+#    even for the merge commit, so the base sha comes from the API (BACKLOG 12-15 line 225) and the base's copy of
+#    the gate script is compared through the API as well. Stub gh answers commits/<head> and contents/<ref>.
+g2() { git -C "$T/repo2" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
+mkdir -p "$T/repo2/scripts"
+printf 'a\n' > "$T/repo2/scripts/hw-gate.sh"
+g2 init -q -b main
+g2 add -A && g2 commit -qm base
+g2 checkout -q -b pr
+printf 'b\n' > "$T/repo2/scripts/hw-gate.sh"
+g2 add -A && g2 commit -qm script
+g2 checkout -q main
+g2 merge -q --no-ff -m merge pr
+base2=$(g2 rev-parse HEAD^1)
+head2=$(g2 rev-parse HEAD)
+g2 branch merge-ref HEAD
+git clone -q --depth 1 --branch merge-ref "file://$T/repo2" "$T/shallow"
+if [ "$(git -C "$T/shallow" rev-parse --is-shallow-repository)" = true ] &&
+   [ "$(git -C "$T/shallow" rev-list --parents -n 1 HEAD | wc -w)" = 1 ]; then
+  ok "(precondition) the depth-1 clone is shallow with a one-word rev-list"
+else
+  bad "(precondition) the depth-1 clone is shallow with a one-word rev-list"
+fi
+mkdir -p "$T/bin"
+b64=$(printf 'a\n' | base64)
+printf '#!/bin/sh\ncase "$2" in\n  */commits/%s) echo "%s %s" ;;\n  */contents/scripts/hw-gate.sh?ref=%s) echo "%s" ;;\n  *) exit 1 ;;\nesac\n' \
+  "$head2" "$base2" "$head2" "$base2" "$b64" > "$T/bin/gh"
+chmod +x "$T/bin/gh"
+short2=${base2:0:7}
+out=$(PATH="$T/bin:$PATH" GITHUB_REPOSITORY=o/r bash "$gate" --base-line "$T/shallow")
+case $out in "base: $short2 (first parent of the PR merge, from the API"*) ok "shallow: the base sha is read from the API" ;; *) bad "shallow base sha (got: $out)" ;; esac
+case $out in *"::warning::scripts/hw-gate.sh differs from base $short2's copy"*) ok "shallow: a branch script that differs from the base's copy warns, naming the base" ;; *) bad "shallow differs warning (got: $out)" ;; esac
+
+# 7. shallow checkout whose script equals the base's copy: no warning
+cp -r "$T/shallow" "$T/shallow2"
+printf 'a\n' > "$T/shallow2/scripts/hw-gate.sh"
+out=$(PATH="$T/bin:$PATH" GITHUB_REPOSITORY=o/r bash "$gate" --base-line "$T/shallow2")
+case $out in *::warning::*) bad "shallow: no warning when the script equals the base's copy (got: $out)" ;; *) ok "shallow: no warning when the script equals the base's copy" ;; esac
+
+# 8. shallow checkout and the API gives nothing: says so (shallow, not "not a merge commit") and exits 0
+mkdir -p "$T/bin2"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin2/gh"
+chmod +x "$T/bin2/gh"
+out=$(PATH="$T/bin2:$PATH" GITHUB_REPOSITORY=o/r bash "$gate" --base-line "$T/shallow")
+case $out in "base: none (shallow checkout: HEAD "*) ok "shallow: an API failure says shallow, not 'not a merge commit'" ;; *) bad "shallow API failure (got: $out)" ;; esac
+out=$(PATH="$T/bin2:$PATH" GITHUB_REPOSITORY=o/r bash "$gate" --base-line "$T/shallow"); rc=$?
+[ "$rc" = 0 ] && ok "shallow: an API failure still exits 0" || bad "shallow API failure rc=$rc"
+
+# 9. the gate step carries GH_TOKEN (the API read above has no token otherwise)
+python3 - "$here/../.github/workflows/hw-gate.yml" <<'PY' && ok "the HRX hardware gate step passes GH_TOKEN" || bad "the gate step has no GH_TOKEN"
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"- name: HRX hardware gate\n(?:.*\n)*?\s+run: ", t)
+sys.exit(0 if m and re.search(r"GH_TOKEN: \$\{\{ github\.token \}\}", m.group(0)) else 1)
+PY
+
 [ "$fails" = 0 ] || { echo "$fails FAIL"; exit 1; }
 echo ok

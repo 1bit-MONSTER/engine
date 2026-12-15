@@ -26,6 +26,7 @@ bad() { printf 'FAIL %s\n' "$1"; fail=1; }
 
 sed -n '/^preflight_submodules() {$/,/^}$/p' "$root/scripts/weekly.sh" > "$tmp/fn.sh"
 grep -q 'submodule_pin_check.py exit' "$tmp/fn.sh" || { bad "could not cut preflight_submodules() out of scripts/weekly.sh"; echo "weekly_submodule_preflight: FAIL"; exit 1; }
+grep -q -- '--require-pins' "$tmp/fn.sh" || bad "scripts/weekly.sh's submodule gate no longer passes --require-pins (backlog line 393 downgrades off-pin outside CI)"
 # WHERE the call is, not merely that it exists: this gate was a silent no-op once because it lived in preflight(), which runs
 # before `checkout` creates $SRC -- the file was not there to run, the function returned 0, and a green run meant nothing. A
 # "present anywhere in weekly.sh" assertion passes in exactly that state, so pin the function it belongs to.

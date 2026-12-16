@@ -24,7 +24,9 @@ The gate is six boxes, each one an artefact rather than a promise:
                   text is a positive mismatch (fail) rather than a pass a file name bought. Text whose marks no
                   family carries is cannot-tell -- never a pass, never a fail -- and a custom licence is made
                   judgeable by registering its family (`license: other` + `license_name: <key>`, required file
-                  name, marks); unregistered, it stays red.
+                  name, marks); unregistered, it stays red. Where the upstream ships NO licence text, the
+                  owner's waiver (2026-12-15) is the card line `licence-file-waived: <repo>@<40-hex> -- why`:
+                  `waived` only if that repo is in the chain and ships no non-empty licence file at that rev.
   2. base_model   metadata chain present and terminating at a source repo outside our org -- a quant of an
                   unknown parent is not a release.
   3. gguf         GGUF bytes in the repo, or a Loom card that pins a GGUF by repo + revision + sha256; and a
@@ -160,6 +162,13 @@ LICENCES = {
                                   "label": "NVIDIA Open Model License",
                                   "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
                                   "marks": ("nvidia open model license",)},
+    # DeepSeek-Coder-V2's own card key for the DEEPSEEK LICENSE AGREEMENT: an alias of `deepseek` (no marks of its
+    # own, so the text still fingerprints as `deepseek`). Unregistered, the chain reached no family -> cannot-tell.
+    "deepseek-license": {"family": "deepseek", "label": "DeepSeek License Agreement",
+                         "files": ("LICENSE", "LICENSE.md", "LICENSE.txt")},
+    "tongyi-qianwen": {"family": "tongyi-qianwen", "label": "Tongyi Qianwen License Agreement",
+                       "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
+                       "marks": ("tongyi qianwen license agreement",)},
     "apple-amlr": {"family": "apple-amlr", "label": "Apple Machine Learning Research licence",
                    "files": ("LICENSE", "LICENSE.md", "LICENSE.txt"),
                    "marks": ("apple machine learning research",)},
@@ -976,6 +985,77 @@ def mirror_hatch(text, org="1bit-MONSTER"):
     return declared
 
 
+LICWAIVE_LINE = re.compile(r"(?:^|\n)[ \t>*-]*`?licen[cs]e-file-waived\s*[:：][ \t]*(.+(?:\n[ \t]+\S.*){0,3})", re.I)
+
+
+def licence_file_waiver(text):
+    """The licence-file hatch: (upstream, 40-hex revision, reason) when the card records the owner's waiver.
+
+    Owner ruling 2026-12-15 (engine#3723), "declare license and publish": where the upstream ships NO licence text
+    (no licence file, or an empty one), the repo stays published, declares the licence the upstream card states and
+    names the upstream repo@revision; we never invent a text. The hatch waives only the "file present" part of box
+    1 and only when that is checkably true -- the declared licence must still match the chain, and the named
+    upstream at that revision must ship no non-empty licence file. Same shape as `mirror:`.
+    """
+    m = LICWAIVE_LINE.search(text or "")
+    if not m:
+        return None
+    tail = " ".join(m.group(1).split()).strip().rstrip("`\\*_ ")
+    t = MIRROR_TARGET.match(tail)
+    upstream = t.group(1) if t else None
+    rev = (t.group(2) or "") if t else ""
+    rest = tail[t.end():] if t else tail
+    rm = re.match(r"\s*(?:[—–]|\s-{1,2}\s|:)\s*(.*)$", rest)
+    reason = rm.group(1).strip(" `*_") if rm else ""
+    missing = []
+    if not upstream:
+        missing.append("the upstream `<owner>/<repo>@<40-hex revision>`")
+    if not MIRROR_HEX.fullmatch(rev or ""):
+        missing.append("a full 40-hex revision")
+    if len(reason) < 20 or len(reason.split()) < 5:
+        missing.append("the reason (one sentence)")
+    out = {"ok": not missing, "upstream": upstream, "revision": rev.lower() or None, "reason": reason}
+    if missing:
+        out["why"] = "`licence-file-waived` is declared but missing " + ", ".join(missing)
+    return out
+
+
+def licence_waiver_box(hf, wv, chain, mirror, declared_fam):
+    """box-1 fields for a repo with no licence file that carries the `licence-file-waived` hatch.
+
+    Reached only once the declared family already equals the chain's, so the hatch never excuses a wrong licence.
+    `waived` (counted as satisfied, printed apart from `ok`), `fail` for a hatch that is malformed, names a repo
+    outside the chain, or names an upstream that DOES ship a text (copy it instead), `cannot-tell` when the
+    upstream cannot be read at the pinned revision."""
+    if not wv["ok"]:
+        return {"verdict": "fail", "why": wv["why"], "waiver": wv}
+    up = wv["upstream"]
+    linked = {n.get("repo") for n in chain} | ({mirror.get("upstream")} if mirror and mirror.get("ok") else set())
+    if up not in linked:
+        return {"verdict": "fail", "waiver": wv,
+                "why": "`licence-file-waived` names %s, which is not in this repo's base chain or its mirror source"
+                       % up}
+    try:
+        d = repo_detail(hf, up, wv["revision"])
+    except (urllib.error.HTTPError, urllib.error.URLError) as e:
+        return {"verdict": "cannot-tell", "waiver": wv,
+                "why": "`licence-file-waived`: %s@%s could not be read (%s)" % (up, wv["revision"][:10], e)}
+    sibs = d.get("siblings") or []
+    shipped = [s["rfilename"] for s in sibs if s.get("rfilename") in licence_files([s.get("rfilename", "")])
+               and s.get("size") != 0]
+    if shipped:
+        return {"verdict": "fail", "waiver": wv,
+                "why": "`licence-file-waived`, but %s@%s ships %s: copy that text instead of waiving the file"
+                       % (up, wv["revision"][:10], ", ".join(shipped))}
+    up_fam = norm_licence(d.get("cardData") or {})[1]
+    if up_fam and up_fam != declared_fam:
+        return {"verdict": "fail", "waiver": wv,
+                "why": "`licence-file-waived`: %s declares family %r, this card %r" % (up, up_fam, declared_fam)}
+    return {"verdict": "waived", "waiver": wv,
+            "why": "owner waiver (2026-12-15, engine#3723): %s@%s ships no licence text; the card declares its "
+                   "licence and invents none" % (up, wv["revision"][:10])}
+
+
 def draft_card(card_dir, repo):
     """(path, text) of a local README for REPO under CARD_DIR, or (None, ""). `<root>/<org>/<name>/` or `<root>/<name>/`."""
     if not card_dir:
@@ -1168,6 +1248,8 @@ def check(hf, repo, org, card_dir=None):
         else:
             box.update(verdict="fail", why="declares %r (family %r); the base requires %r (family %r)"
                                        % (declared, declared_fam, required.get("licence"), want))
+    elif not files and licence_file_waiver(readme):
+        box.update(licence_waiver_box(hf, licence_file_waiver(readme), chain, r.get("mirror"), declared_fam))
     elif not files:
         box.update(verdict="fail", why="%s requires a licence file (%s); none is present" %
                                      (required.get("licence"), ", ".join(required_files(want)) or "LICENSE"))
@@ -2590,6 +2672,81 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                 _f.write("x\n")
             ok(run_resolves({"run": "run.md"}, root=_ng) is True,
                "run_resolves: a root that is not a git work tree falls back to exists()")
+
+    # -- licence: the owner's waiver for an upstream that ships no licence text (owner ruling 2026-12-15, engine#3723)
+    # "declare license and publish": the card declares the upstream's licence and names the upstream repo@revision
+    # that ships no licence file; the box reads `waived`, never `pass`, and only when that is checkably true.
+    UP_REV = "0d32489ecb9db6d2a4fc93bd27ef01519f95474d"
+    MIT_TEXT = "MIT License\n\nCopyright (c) 2025 Z\n\nPermission is hereby granted, free of charge, to any person " + "x " * 120
+
+    def lw_readme(line):
+        return GGUF_README + "\n## License\n\n" + line + "\n"
+
+    def lw_up(sibs):
+        return {"id": "zai-org/GLM-4.7-Flash", "cardData": card("mit"), "siblings": sibs}
+
+    def lw(line, up_sibs, lic="mit", name=None):
+        return FakeHF({"1bit-MONSTER/GLM-4.7-Flash-GGUF": model(lic, ["zai-org/GLM-4.7-Flash"], ["README.md", "M-Q4_K_M.gguf"],
+                                                               readme=lw_readme(line), name=name),
+                       "zai-org/GLM-4.7-Flash": lw_up(up_sibs)})
+
+    HATCH = ("licence-file-waived: zai-org/GLM-4.7-Flash@%s -- upstream ships no licence file; we declare the "
+             "licence its card states and invent no text" % UP_REV)
+    w = check(lw(HATCH, [{"rfilename": "README.md", "size": 10}]), "1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER")
+    ok(w["boxes"]["licence"]["verdict"] == "waived" and w["boxes"]["licence"].get("waiver", {}).get("upstream")
+       == "zai-org/GLM-4.7-Flash", "licence-file-waived over an upstream with no licence file is waived: %s"
+       % w["boxes"]["licence"])
+    w0 = check(lw("no hatch here", [{"rfilename": "README.md", "size": 10}]), "1bit-MONSTER/GLM-4.7-Flash-GGUF",
+               "1bit-MONSTER")
+    ok(w0["boxes"]["licence"]["verdict"] == "fail", "without the hatch a missing licence file still fails: %s"
+       % w0["boxes"]["licence"])
+    wz = check(lw(HATCH, [{"rfilename": "README.md", "size": 10}, {"rfilename": "LICENSE", "size": 0}]),
+               "1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER")
+    ok(wz["boxes"]["licence"]["verdict"] == "waived",
+       "an upstream whose LICENSE is an EMPTY file ships no text (Nemotron), so the hatch waives: %s"
+       % wz["boxes"]["licence"])
+    wf = check(lw(HATCH, [{"rfilename": "README.md", "size": 10}, {"rfilename": "LICENSE", "size": 1070}]),
+               "1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER")
+    ok(wf["boxes"]["licence"]["verdict"] == "fail" and "LICENSE" in wf["boxes"]["licence"]["why"],
+       "the hatch cannot waive a text upstream DOES ship (copy it instead): %s" % wf["boxes"]["licence"])
+    wo = check(lw(HATCH.replace("zai-org/GLM-4.7-Flash", "someone/Else"), [{"rfilename": "README.md", "size": 10}]),
+               "1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER")
+    ok(wo["boxes"]["licence"]["verdict"] == "fail" and "chain" in wo["boxes"]["licence"]["why"],
+       "the hatch must name a repo in the base chain (or the mirror source): %s" % wo["boxes"]["licence"])
+    ws = check(lw(HATCH.replace(UP_REV, UP_REV[:8]), [{"rfilename": "README.md", "size": 10}]),
+               "1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER")
+    ok(ws["boxes"]["licence"]["verdict"] == "fail" and "40-hex" in ws["boxes"]["licence"]["why"],
+       "a short revision is a malformed hatch and fails: %s" % ws["boxes"]["licence"])
+    wa = check(lw(HATCH, [{"rfilename": "README.md", "size": 10}], lic="apache-2.0"), "1bit-MONSTER/GLM-4.7-Flash-GGUF",
+               "1bit-MONSTER")
+    ok(wa["boxes"]["licence"]["verdict"] == "fail",
+       "the hatch never excuses a declared licence that differs from the chain's: %s" % wa["boxes"]["licence"])
+    wt = check(FakeHF({"1bit-MONSTER/GLM-4.7-Flash-GGUF": model("mit", ["zai-org/GLM-4.7-Flash"],
+                                                                ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                                                readme=lw_readme(HATCH), files={"LICENSE": MIT_TEXT}),
+                       "zai-org/GLM-4.7-Flash": lw_up([{"rfilename": "README.md", "size": 10}])}),
+               "1bit-MONSTER/GLM-4.7-Flash-GGUF", "1bit-MONSTER")
+    ok(wt["boxes"]["licence"]["verdict"] == "pass",
+       "a repo that ships the real text passes on the text; the hatch is not needed: %s" % wt["boxes"]["licence"])
+
+    # -- two custom families the org's cards already declare, registered so their real texts are judged ----------
+    DS_TEXT = "DEEPSEEK LICENSE AGREEMENT\n\nVersion 1.0, 23 October 2023\n\nCopyright (c) 2023 DeepSeek\n" + "y " * 150
+    TQ_TEXT = "Tongyi Qianwen LICENSE AGREEMENT\n\nTongyi Qianwen Release Date: August 3, 2023\n" + "z " * 150
+
+    def cf(lic_name, text):
+        return FakeHF({"1bit-MONSTER/X-GGUF": model("other", ["up/X"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                                    name=lic_name, files={"LICENSE": text}),
+                       "up/X": {"id": "up/X", "cardData": card("other", lic_name), "siblings": [{"rfilename": "README.md"}]}})
+    ds = check(cf("deepseek-license", DS_TEXT), "1bit-MONSTER/X-GGUF", "1bit-MONSTER")
+    ok(ds["boxes"]["licence"]["verdict"] == "pass",
+       "`license_name: deepseek-license` (DeepSeek-Coder-V2's own key) is the deepseek family: %s" % ds["boxes"]["licence"])
+    tq = check(cf("tongyi-qianwen", TQ_TEXT), "1bit-MONSTER/X-GGUF", "1bit-MONSTER")
+    ok(tq["boxes"]["licence"]["verdict"] == "pass",
+       "`license_name: tongyi-qianwen` with the Tongyi Qianwen agreement passes: %s" % tq["boxes"]["licence"])
+    tqm = check(cf("tongyi-qianwen", MIT_TEXT), "1bit-MONSTER/X-GGUF", "1bit-MONSTER")
+    ok(tqm["boxes"]["licence"]["verdict"] == "fail",
+       "`tongyi-qianwen` over an MIT text is a known mismatch: %s" % tqm["boxes"]["licence"])
+    ok(fingerprint(DS_TEXT) == "deepseek", "the deepseek-license alias does not change what the text fingerprints as")
 
     for f in fails:
         print("FAIL:", f)

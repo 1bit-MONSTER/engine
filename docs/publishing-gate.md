@@ -76,6 +76,14 @@ the box; that is the point.
       agreement text, the licence named on the card, and the commercial clause recorded as moot for
       our non-profit open-source use (recorded, not omitted).
 - [ ] Where the source ships a NOTICE, a NOTICE travels with the derivative.
+- [ ] Where the upstream ships **no licence text at all** (no licence file, or an empty one), the repo stays
+      published under the owner's waiver (2026-12-15, engine#3723, "declare license and publish"): the card
+      declares the licence the upstream card states, says in a `## License` section that upstream ships no
+      text, and carries one line
+      `licence-file-waived: <owner>/<repo>@<40-hex revision> -- <one sentence>`. We never invent a text.
+      The checker reports the box `waived` (never `ok`) only when the declared licence matches the chain, the
+      named repo is in the base chain or is the mirror source, and that repo at that revision ships no
+      non-empty licence file; a hatch over an upstream that does ship a text fails (copy the text instead).
 
 Evidence: the base repo id and its `license` / `license_name` tag; the licence filename in `siblings`;
 the one line on the card that names the licence and its obligations.

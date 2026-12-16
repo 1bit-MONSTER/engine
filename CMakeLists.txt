@@ -1632,6 +1632,11 @@ add_python_test(hf_tensor_self ${CMAKE_SOURCE_DIR}/tools/hf_tensor.py --self-tes
 # HF_TOKEN and the network, so the ctest row is the offline self-test -- one arm per box (licence obligation, broken
 # base_model chain, a GGUF with no recipe, a missing Loom card, a missing measured row, a sweet spot with no ladder).
 add_python_test(hf_release_check_self ${CMAKE_SOURCE_DIR}/tools/hf_release_check.py --self-test)
+# BACKLOG line 416: `.gitignore:19` is `*.log`, so a registry commit could register its `run` pointer without
+# the log (`git add -A` skips ignored files silently) and the gate only refused it per card when the gate ran.
+# This is the registry's own check: every row of registry/quality-runs.json must resolve (present, not ignored).
+# Offline (no network); the firing arms are in hf_release_check --self-test.
+add_python_test(quality_runs_resolve ${CMAKE_SOURCE_DIR}/tools/hf_release_check.py --check-registry)
 # fleet BACKLOG 12-11: `tools/bench.py` witnessed the box at a round's two boundaries, so a CI sweep that started and
 # finished inside one round left no trace — the shape engine#4109 measured (equal counters, 2.2x wall time). The
 # witness now samples for the round's duration; this row holds the sampler's arms (a holder seen only mid-round is

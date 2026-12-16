@@ -89,6 +89,7 @@ the report, not in an error. A repo it cannot judge exits 2, not 0: "could not l
 
     tools/hf_release_check.py 1bit-MONSTER/A 1bit-MONSTER/B [--org 1bit-MONSTER] [--json] [--verbose]
     tools/hf_release_check.py 1bit-MONSTER/A --card-dir ~/hf-card-drafts   # judge a local draft, prove before upload
+    tools/hf_release_check.py --check-registry   # no network: every quality-runs row's `run` must resolve
     tools/hf_release_check.py --self-test
 
 Exit: 0 every repo passes, 1 a repo fails the gate (named, with the box), 2 cannot tell (no token, no network,
@@ -443,6 +444,33 @@ def run_resolves(run: dict | None, root: str = REPO_ROOT) -> bool:
     if _git_ignored(where, root):
         return False
     return os.path.exists(os.path.join(root, where))
+
+
+def quality_run_problems(registry_path: str = QUALITY_RUNS_PATH, root: str = REPO_ROOT) -> list[str]:
+    """Every registry row whose `run` a reader cannot open -- missing or git-ignored (BACKLOG line 416).
+
+    `run_resolves` already refuses such a row when the gate checks that repo's card, but nothing failed the commit
+    that added the row: `.gitignore:19` is `*.log`, `git add -A` skips it silently, the JSON is committed with its
+    evidence absent. This is the registry's own check -- the gate predicate applied to every row of the file.
+    """
+    try:
+        with open(registry_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return ["registry %s unreadable: %s" % (registry_path, exc)]
+    if not isinstance(data, dict):
+        return ["registry %s: top level is not an object" % registry_path]
+    problems = []
+    for repo, run in sorted(data.items()):
+        if repo.startswith("_"):
+            continue
+        if not isinstance(run, dict):
+            problems.append("%s: row is not an object" % repo)
+            continue
+        if not run_resolves(run, root=root):
+            problems.append("%s: run %r does not resolve to a file a reader can open (missing or git-ignored)"
+                            % (repo, str(run.get("run") or "")))
+    return problems
 # `93.627 ± 0.382 %` is a mean and its uncertainty: the MEAN is the number followed by `±`, so a cell is read
 # left to right for the first number followed by `±` or `%` -- reading `0.382 %` instead cost a 93.6 % card a
 # 0.4 % verdict (measured 2026-12-11).
@@ -2882,6 +2910,22 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
                 _f.write("x\n")
             ok(run_resolves({"run": "run.md"}, root=_ng) is True,
                "run_resolves: a root that is not a git work tree falls back to exists()")
+        # BACKLOG line 416: the registry FILE is checked too, not only the row a gate lookup happens to reach.
+        _reg = os.path.join(_t, "quality-runs.json")
+        with open(_reg, "w") as _f:
+            json.dump({"_doc": {"run": "ignored: a comment"}, "A/tracked": {"top1": 97.0, "run": "run.md"},
+                       "B/ghost": {"top1": 97.0, "run": "quant-Q8_0.log"},
+                       "C/missing": {"top1": 97.0, "run": "gone.md"},
+                       "D/url": {"top1": 97.0, "run": "https://example.invalid/run.log"}}, _f)
+        _probs = quality_run_problems(_reg, root=_t)
+        ok(len(_probs) == 2 and any("B/ghost" in p for p in _probs) and any("C/missing" in p for p in _probs),
+           "quality_run_problems: an ignored or missing run pointer fails; tracked and URL rows do not")
+        with open(_reg, "w") as _f:
+            json.dump({"A/tracked": {"top1": 97.0, "run": "run.md"}}, _f)
+        ok(quality_run_problems(_reg, root=_t) == [],
+           "quality_run_problems: a registry whose runs resolve is clean")
+        ok(quality_run_problems(os.path.join(_t, "no-such-registry.json"), root=_t) != [],
+           "quality_run_problems: an unreadable registry fails, never passes")
 
     # -- licence: the owner's waiver for an upstream that ships no licence text (owner ruling 2026-12-15, engine#3723)
     # "declare license and publish": the card declares the upstream's licence and names the upstream repo@revision
@@ -3067,10 +3111,20 @@ def main():
                                         "live README (metadata and the file listing still come from HF). Point it at "
                                         "the root, not one draft's directory: a flag that matches no draft at all is "
                                         "refused (exit 3) rather than judged against the live cards")
+    ap.add_argument("--check-registry", action="store_true",
+                    help="no network: fail when any registry/quality-runs.json row's `run` is missing or git-ignored")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    if a.check_registry:
+        problems = quality_run_problems()
+        for p in problems:
+            print("hf_release_check --check-registry: " + p, file=sys.stderr)
+        if problems:
+            return 1
+        print("hf_release_check --check-registry: %d run(s) resolve" % len(quality_runs()))
+        return 0
     if not a.repos:
         ap.error("name at least one repo id (or --self-test); --org names our org for card lookup, it does "
                  "not enumerate one")

@@ -273,7 +273,7 @@ scripts, and each of those is named by a commit or a digest too, so a release is
 
 | input | pinned where | example |
 |---|---|---|
-| CI container | `.github/workflows/ci.yml` `image:` | `ubuntu:26.04@sha256:d66b366d…` (the tag moved three times: 2026-11-09, 2026-11-13, 2026-11-16T01:04Z) |
+| CI container | `.github/workflows/ci.yml` `image:` | `public.ecr.aws/docker/library/ubuntu:26.04@sha256:d66b366d…` (same digest as Docker Hub's `ubuntu:26.04`; pulled from the AWS public mirror since 2026-12-16, when Hub refused the hosted runner's pulls) (the tag moved three times: 2026-11-09, 2026-11-13, 2026-11-16T01:04Z) |
 | CI Python packages | the `pip install` line | `numpy==2.5.4 gguf==0.19.0`, the versions CI resolved on 2026-11-09 and 2026-11-13 |
 | GitHub Actions | every `uses:` | a 40-hex commit |
 | package-build containers | `scripts/pack-distro.sh` | `fedora:45@sha256:…`, `archlinux:base-20261108.0.623074@sha256:…` |

@@ -53,7 +53,11 @@ jobs:
       # `last_updated`), so two runs of one commit built on two images. This is the OCI index digest, so
       # the runner still picks its own architecture. A new image is a reviewed bump of this line
       # (tools/ci/moving_ref_check.py, docs/model-pins.md "Build inputs").
-      image: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      # Pulled from the AWS public mirror of the Docker official images, not from Docker Hub: on 2026-12-16 Hub refused
+      # the hosted runner's pull three runs in a row (`toomanyrequests: too many failed login attempts`, then
+      # `unauthorized`), before any step of ours ran. Same OCI index digest, so it is the same image, byte for byte
+      # (checked 2026-12-16: the mirror's manifest for this digest hashes to this digest).
+      image: public.ecr.aws/docker/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
       # A real init as PID 1 reaps orphans, as systemd does on a host: smoke_serve SIGKILLs
       # serve and checks that its backend is gone, and without a reaper the exited backend
       # stays a zombie that kill -0 still finds.

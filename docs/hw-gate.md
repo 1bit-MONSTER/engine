@@ -186,19 +186,16 @@ kat repeats every case and fails on any of:
 
 The gate calls kat with `--prime` (engine#4452): one request per case runs FIRST - the **fresh**
 answer - and the repeats after it form the determinism pair. After the long pre-warm the fresh
-request of a prompt can answer differently from the repeats (`varied-1620w` on zaya1-8b: the fresh
-answer is the golden's `7341. Answer with the number only.`, the repeats say `7341.` - the HRX
-nondeterminism the fork is bisecting, BACKLOG line 197). The allowance for that difference is
-**named, not general**: `KAT_KNOWN_FRESH_NONDET` in `scripts/hw-gate.sh` lists the measured
-`<model>:<case>` pairs (`zaya1-8b:varied-1620w`) and only those cases are passed to kat as
-`--known-fresh-nondet`; for them the golden drift is compared against the fresh answer and the pair
-still compares the repeats, and a fresh-vs-repeat difference prints `known <case>: the fresh answer
-and the repeats differ ...` (never blessed into a golden). Every other case keeps the
-golden-vs-repeat drift FAIL, and an errored prime FAILs by name.
+request of a prompt could answer differently from the repeats (`varied-1620w` on zaya1-8b: the fresh
+answer was the golden's `7341. Answer with the number only.`, the repeats said `7341.`).
 
-The gate always reports the named pair's own row, `kat-first-request-nondet <model>`: **KNOWN** while
-the mismatch is seen (shown in the table, not a `FAIL`), and **FAIL** when it is gone - *"the known
-mismatch is gone: drop the allowance"* - so the allowance is removed the day the fork fix lands.
+That difference had a **named, not general** allowance for engine#4452: `KAT_KNOWN_FRESH_NONDET` in
+`scripts/hw-gate.sh` passed `--known-fresh-nondet <cases>` to kat for the measured pair only, and the
+gate reported its own row, `kat-first-request-nondet <model>`: **KNOWN** while the mismatch was seen,
+**FAIL** ("the known mismatch is gone: drop the allowance") the day it disappeared. It did: the
+zaya1-8b `varied-1620w` fresh answer and repeats agree on gpu-kernels #3 (the `fa_prompt_f16`
+masked-V fix, pinned by engine#4598), so the allowance table, the row and the `--known-fresh-nondet`
+pass-through were removed with that pin bump. Every case now keeps the golden-vs-repeat drift FAIL.
 
 KLD thresholds live per model in `tests/golden/hw-gate/manifest.json` (`limits`). The defaults are:
 - mean KLD at most 0.01;

@@ -150,6 +150,14 @@ jobs:
           if [ "$(git -C third_party/llama.cpp rev-parse --is-shallow-repository)" = true ]; then
             git -C third_party/llama.cpp fetch --unshallow
           fi
+          # fork #659 (llama.cpp 206d4601): ggml-hrx's configure checks hrx-system against its recorded
+          # minimum commit (ggml/src/ggml-hrx/tools/check_hrx_revision.py + hrx-minimum-commit.txt) with a
+          # git merge-base ancestry test, so hrx-system needs that commit in its history too -- a depth-1
+          # checkout fails configure with "fatal: Not a valid object name 8d78611874...". Deepen it like
+          # llama.cpp above (guarded, no-op on a cached full checkout).
+          if [ "$(git -C third_party/hrx-system rev-parse --is-shallow-repository)" = true ]; then
+            git -C third_party/hrx-system fetch --unshallow
+          fi
           git submodule status -- third_party/llama.cpp third_party/hrx-system
 
       - name: Prepare the appliance runner (tools, HSA loader path)

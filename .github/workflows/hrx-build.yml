@@ -158,9 +158,18 @@ jobs:
           # runner made find_package(Python3) pick ~/.local/bin/python3.13 (first on the runner PATH)
           # and the gguf-py import died on `import numpy`. The first runner only escaped it because its
           # long-lived tree's cache already had /usr/bin/python3 from an earlier configure.
+          # ONEBIT_LLAMA_HRX_DL=OFF is pinned here, not left to the default: this job exists to build and run the
+          # fork's HRX test suites (test-hrx-ops, hrx-ops-test), and the fork guards its whole HRX test block with
+          # `if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (cmake/hrx.cmake:267-277 prints the same thing). The
+          # default flipped to ON in #4356 (12-12) but the ~/.cache/hrx-build/bench-build tree predated it and its
+          # CMakeCache kept ONEBIT_LLAMA_HRX_DL=OFF; when the 03:00Z disk cleanup wiped ~/.cache, a fresh configure
+          # picked ON -> the HRX suites vanished and four rows went red on #4573 (test-sched-unplaced and
+          # test-backend-tensor-get-abort failed to link ggml_backend_cpu_init -- ggml-cpu is a module under DL --
+          # plus test-kv-zero and test-hrx-no-device). The dynamic-backend (module) build is hw-gate's job; this
+          # one is the static HRX tree with its suites.
           scripts/thermal-run.sh cmake -S . -B "$HRX_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DPython3_EXECUTABLE=/usr/bin/python3 \
+            -DPython3_EXECUTABLE=/usr/bin/python3 -DONEBIT_LLAMA_HRX_DL=OFF \
             -DONEBIT_HRX=ON -DONEBIT_HRX_BUILD_TESTS=ON
 
       - name: Configure only (test registration, no compile)

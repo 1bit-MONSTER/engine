@@ -112,7 +112,8 @@ def main():
     # 52 -> 53 at the ddd944da refresh (engine#3811): + Qwen4-35B-A3B-Loom, nothing removed
     # 53 -> 56 at the 9b220f6313 refresh (upstream v2026.50.10): the three Qwen4 UD rows, nothing removed
     check_that(len(loom) == 56, f"arm 7: the snapshot holds 56 loom entries (found {len(loom)})")
-    check_that(len(hrx) == 29, f"arm 7: the snapshot holds 29 llamacpp-hrx entries (found {len(hrx)})")
+    # 29 -> 102 at the aeeea1fc47c7 refresh (fork v2026.51.5): the fork catalogue now carries 102 llamacpp-hrx rows
+    check_that(len(hrx) == 102, f"arm 7: the snapshot holds 102 llamacpp-hrx entries (found {len(hrx)})")
     unresolved = [k for k in loom + hrx if not entries[k].get("file") and entries[k].get("status") == "supported"]
     check_that(not unresolved, f"arm 7: every supported loom/hrx entry names the file it was read from "
                                f"(unresolved: {unresolved[:3]})")
@@ -149,7 +150,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         def add_nontext(s, b):
             edit(s, lambda d: d["entries"].update(
-                {"Qwen3.8-Flash-Next-Gyro-S-Strata": {"recipe": "strata", "status": "non-text", "arch": "",
+                {"A-New-Strata-Model-Not-In-Catalogue": {"recipe": "strata", "status": "non-text", "arch": "",
                                                       "file": "", "detail": "recipe strata does not serve a GGUF"}}))
         args = with_copy(tmp, add_nontext)
         r = run(args)
@@ -157,7 +158,7 @@ def main():
                    f"arm 3b: a new non-text entry is not red (got {r.returncode}: {r.stdout[-160:]!r})")
         check_that("new-unloadable" not in r.stdout, "arm 3b: it is not reported as new-unloadable")
         rv = run(args + ["--verbose"])
-        check_that("Qwen3.8-Flash-Next-Gyro-S-Strata" in rv.stdout and "new-non-text" in rv.stdout,
+        check_that("A-New-Strata-Model-Not-In-Catalogue" in rv.stdout and "new-non-text" in rv.stdout,
                    "arm 3b: --verbose names the new non-text entry as new-non-text")
 
     # arm 3c: the exemption is scoped to recipes that serve no TEXT model at all -- a NEW row on our own engine's

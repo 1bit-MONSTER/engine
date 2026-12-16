@@ -30,6 +30,10 @@ ap.add_argument("--log", default="")
 ap.add_argument("--counter", default="", help="file counting this engine's starts (one line per start)")
 ap.add_argument("--fail-at", default="", help="comma list of start ordinals (1-based) at which to exit 3 before serving")
 ap.add_argument("--decode-cycle", default="", help="comma list of decode tok/s values, one per start, cycling")
+ap.add_argument("--no-models", action="store_true", help="404 on /v1/models (an engine whose readiness is its stdout line)")
+ap.add_argument("--announce-ready", action="store_true", help="print 'ds4-server: listening on http://...' at start, like DwarfStar")
+ap.add_argument("--require-think-false", action="store_true", help="400 unless the body carries top-level think:false (DwarfStar's spelling)")
+ap.add_argument("--require-no-ctk", action="store_true", help="400 when chat_template_kwargs is sent (the default llama.cpp spelling)")
 a = ap.parse_args()
 
 # The arms that need a server to fail in a later round, or to drift in speed across the rounds, count their starts.
@@ -57,13 +61,21 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def do_GET(self):
-        if self.path.rstrip("/") == "/v1/models":
+        if self.path.rstrip("/") == "/v1/models" and not a.no_models:
             self._send({"data": [{"id": "fake-" + a.name}]})
         else:
             self.send_response(404); self.end_headers()
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(n) or b"{}")
+        if (a.require_think_false and body.get("think") is not False) or (a.require_no_ctk and "chat_template_kwargs" in body):
+            data = json.dumps({"error": "bad chat body"}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if a.log:
             with open(a.log, "a") as f:
                 f.write("%s %s %s\n" % (a.name, "timed" if body.get("max_tokens", 0) >= 64 else "short",
@@ -81,4 +93,6 @@ class H(BaseHTTPRequestHandler):
             reply["choices"][0]["logprobs"] = {"content": toks}
         self._send(reply)
 
+if a.announce_ready:
+    print("ds4-server: listening on http://127.0.0.1:%d" % a.port, flush=True)
 ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()

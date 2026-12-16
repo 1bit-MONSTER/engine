@@ -263,5 +263,67 @@ chk 1 "$(grep -q 'report .*no-such-report.json does not exist' "$d/err-rep_missi
 chk 0 "$(grep -c 'Traceback' "$d/err-rep_missing.txt")" "and no traceback"
 chk 1 "$(printf '%s\n' "$out" | grep -c '| INCOMPLETE —')" "the row prints INCOMPLETE"
 
+# 17. an engine whose chat body needs its own spelling (DwarfStar's top-level "think": false, no chat_template_kwargs):
+#     the arm's chat_extra replaces the default; without it the fake answers 400 and the row is INCOMPLETE
+cat > "$d/chat_extra.json" <<JSON
+{
+  "id": "chat_extra",
+  "file": "$d/model.gguf",
+  "ours":   {"name": "ours-fake",   "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ours",
+             "--prefill", "120", "--decode", "60", "--top", "a"]},
+  "theirs": {"name": "theirs-fake", "chat_extra": {"think": false},
+             "report": "$d/out-pass_faster/quality-theirs.json",
+             "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "theirs",
+             "--prefill", "100", "--decode", "50", "--top", "a", "--require-think-false", "--require-no-ctk"]},
+  "reference": {"name": "ref-fake", "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ref",
+                "--prefill", "10", "--decode", "10", "--top", "a"]},
+  "decode_tokens": 128
+}
+JSON
+out=$(bash "$script" "$d/chat_extra.json" --no-ticket --no-keepalive --out "$d/out-chat_extra" --tag t-chat_extra \
+      2> "$d/err-chat_extra.txt")
+rc=$?
+chk 0 "$rc" "an arm with chat_extra {think:false} PASSes against an engine that requires it"
+python3 - "$d/chat_extra.json" "$d/chat_extra_missing.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1])); r["id"] = "chat_extra_missing"; r["theirs"].pop("chat_extra")
+json.dump(r, open(sys.argv[2], "w"))
+PY
+out=$(bash "$script" "$d/chat_extra_missing.json" --no-ticket --no-keepalive --out "$d/out-chat_missing" --tag t-chat_missing \
+      2> "$d/err-chat_missing.txt")
+rc=$?
+chk 2 "$rc" "the same arm without chat_extra -> exit 2 (INCOMPLETE, the engine refused the body)"
+
+# 18. an engine with no /v1/models answer (readiness is its stdout line, as DwarfStar's ds4-server prints it):
+#     ready_regex makes it ready from the log; without it the arm waits --load-timeout and is INCOMPLETE
+cat > "$d/ready_regex.json" <<JSON
+{
+  "id": "ready_regex",
+  "file": "$d/model.gguf",
+  "ours":   {"name": "ours-fake",   "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ours",
+             "--prefill", "120", "--decode", "60", "--top", "a"]},
+  "theirs": {"name": "theirs-fake", "ready_regex": "listening on http://",
+             "report": "$d/out-pass_faster/quality-theirs.json",
+             "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "theirs",
+                       "--prefill", "100", "--decode", "50", "--top", "a", "--no-models", "--announce-ready"]},
+  "reference": {"name": "ref-fake", "start": ["python3", "$d/fake_engine.py", "--port", "{port}", "--name", "ref",
+                "--prefill", "10", "--decode", "10", "--top", "a"]},
+  "decode_tokens": 128
+}
+JSON
+out=$(bash "$script" "$d/ready_regex.json" --no-ticket --no-keepalive --load-timeout 20 --out "$d/out-ready_regex" \
+      --tag t-ready_regex 2> "$d/err-ready_regex.txt")
+rc=$?
+chk 0 "$rc" "an arm whose readiness is its stdout line PASSes with ready_regex (no /v1/models answer)"
+python3 - "$d/ready_regex.json" "$d/ready_missing.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1])); r["id"] = "ready_missing"; r["theirs"].pop("ready_regex")
+json.dump(r, open(sys.argv[2], "w"))
+PY
+out=$(bash "$script" "$d/ready_missing.json" --no-ticket --no-keepalive --load-timeout 3 --out "$d/out-ready_missing" \
+      --tag t-ready_missing 2> "$d/err-ready_missing.txt")
+rc=$?
+chk 2 "$rc" "the same arm without ready_regex -> exit 2 (INCOMPLETE, never ready on /v1/models)"
+
 if [ "$fails" != 0 ]; then echo "parity_row_test: $fails failure(s)"; exit 1; fi
 echo "parity_row_test: ok"

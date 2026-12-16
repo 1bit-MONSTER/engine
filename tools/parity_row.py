@@ -42,6 +42,8 @@ The row descriptor is JSON (scripts/parity-row.sh <row.json> runs it inside ONE 
     "quality": {"max_tokens": 16, "repeat": 1},         // optional; these are the defaults
     // an arm with no log-probs over HTTP: "report": "<logprob_agree route report.json>" -- its quality half is
     // loaded from the file (the arm is not started for quality; its speed rounds still run); docs/parity-row.md
+    // engine quirks: "ready_regex": "<stdout line>" (ready from the log once the port accepts, e.g. DwarfStar)
+    // and "chat_extra": {"think": false} (replaces the default chat_template_kwargs in the speed prompts)
   }
 
 Placeholders in `start`: {bin} (the arm's own bin, or the row's top-level "bin"), {file}, {port}, {dir} (the output
@@ -101,12 +103,28 @@ def http_json(url, timeout=30.0, body=None):
         return json.loads(r.read())
 
 
-def wait_ready(base, timeout, proc=None, log_path=None):
+def _port_open(base):
+    """Whether a TCP connect to the arm's port succeeds (the socket is accepting, not only a log line printed)."""
+    try:
+        u = urllib.parse.urlparse(base)
+        with socket.create_connection((u.hostname or "127.0.0.1", u.port or 80), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def wait_ready(base, timeout, proc=None, log_path=None, ready_regex=None, log_from=0):
     """(ok, why): a llama-server answers /v1/models once it serves; /health can report 503 'stalled' on an idle one.
 
     With `proc`, a server that died during load is reported at once (its rc and the log tail) instead of holding the
     whole --load-timeout, which inside a 3600 s box-hold ticket is the difference between one round and the ticket.
+
+    With `ready_regex`, an arm whose stdout says it is listening (DwarfStar `ds4-server: listening on http://...`)
+    is ready on that line too -- once the port actually accepts -- without waiting for /v1/models to start
+    answering. Only the bytes logged since this start (`log_from`) are searched, so a previous round's line cannot
+    make the next round's arm look ready before it is.
     """
+    pat = re.compile(ready_regex) if ready_regex else None
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
@@ -119,6 +137,12 @@ def wait_ready(base, timeout, proc=None, log_path=None):
                 except OSError:
                     pass
             return False, f"process exited rc {proc.returncode} before answering /v1/models{tail}"
+        if pat is not None and log_path is not None:
+            try:
+                if pat.search(log_path.read_text(errors="replace")[log_from:]) and _port_open(base):
+                    return True, None
+            except OSError:
+                pass  # the log may not exist yet in the first milliseconds
         try:
             http_json(base + "/v1/models", timeout=5)
             return True, None
@@ -230,9 +254,11 @@ class Arm:
         env = dict(os.environ)
         env["PARITY_ROW_TAG"] = self.tag
         env["PARITY_ROW_ARM"] = self.label
+        log_from = logp.stat().st_size if logp.exists() else 0
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      start_new_session=True, env=env)
-        ok, why = wait_ready(base, self.args.load_timeout, proc=self.proc, log_path=logp)
+        ok, why = wait_ready(base, self.args.load_timeout, proc=self.proc, log_path=logp,
+                             ready_regex=self.spec.get("ready_regex"), log_from=log_from)
         if not ok:
             raise RuntimeError(f"{self.label}: not ready after {self.args.load_timeout} s ({why}); see {logp}")
         return base
@@ -257,17 +283,33 @@ class Arm:
             self.log = None
 
 
-def ask_timings(base, content, max_tokens, timeout):
+def chat_body(content, max_tokens, extra=None, stream=False):
+    """The chat request body for the speed prompts.
+
+    Without `extra` it disables thinking the llama.cpp way (`chat_template_kwargs.enable_thinking: false`). An arm
+    with its own spelling passes `chat_extra` (e.g. DwarfStar's top-level `{"think": false}`); that map is merged
+    into the body instead of the default `chat_template_kwargs`.
+    """
     body = {"messages": [{"role": "user", "content": content}], "temperature": 0, "top_k": 1,
-            "max_tokens": max_tokens, "cache_prompt": False, "chat_template_kwargs": {"enable_thinking": False}}
+            "max_tokens": max_tokens, "cache_prompt": False}
+    if isinstance(extra, dict) and extra:
+        body.update(extra)
+    else:
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    if stream:
+        body["stream"] = True
+    return body
+
+
+def ask_timings(base, content, max_tokens, timeout, extra=None):
+    body = chat_body(content, max_tokens, extra)
     reply = http_json(base + "/v1/chat/completions", timeout=timeout, body=body)
     return reply.get("timings")
 
 
-def ask_stream(base, content, max_tokens, timeout):
+def ask_stream(base, content, max_tokens, timeout, extra=None):
     """Fallback when the engine reports no `timings`: stream the reply and time the first and last content chunk."""
-    body = {"messages": [{"role": "user", "content": content}], "temperature": 0, "top_k": 1, "max_tokens": max_tokens,
-            "cache_prompt": False, "stream": True}
+    body = chat_body(content, max_tokens, extra, stream=True)
     req = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     t0 = time.time()
@@ -308,15 +350,15 @@ def ask_stream(base, content, max_tokens, timeout):
     return {"prompt_per_second": prefill, "predicted_per_second": decode}
 
 
-def measure(base, prompt, decode_tokens, timeout):
+def measure(base, prompt, decode_tokens, timeout, extra=None):
     """Warm-up (discarded) then one timed request: prefill + decode tok/s. `timings` when the engine reports them."""
     try:
-        ask_timings(base, "hi", 4, timeout)   # warm-up, discarded
+        ask_timings(base, "hi", 4, timeout, extra)   # warm-up, discarded
     except Exception:  # noqa: BLE001
         pass
-    t = ask_timings(base, prompt, decode_tokens, timeout)
+    t = ask_timings(base, prompt, decode_tokens, timeout, extra)
     if not t or t.get("predicted_per_second") is None:
-        t = ask_stream(base, prompt, decode_tokens, timeout)
+        t = ask_stream(base, prompt, decode_tokens, timeout, extra)
     return {"prefill": t.get("prompt_per_second"), "decode": t.get("predicted_per_second")}
 
 
@@ -508,7 +550,8 @@ def run(args):
                     with Peaks() as pk:
                         base = arm.start()
                         try:
-                            m = measure(base, prompt, decode_tokens, args.request_timeout)
+                            m = measure(base, prompt, decode_tokens, args.request_timeout,
+                                        arm.spec.get("chat_extra"))
                         finally:
                             arm.stop()
                 except Exception as e:  # noqa: BLE001
@@ -708,6 +751,32 @@ def selftest():
     chk(not route_report_ok({"routes": {"theirs": [{"runs": []}]}}, "theirs")[0]
         and not route_report_ok({"routes": {"theirs": []}}, "theirs")[0] and not route_report_ok([], "theirs")[0],
         "route_report_ok: a report whose route is not a list of {prompt, runs} is refused")
+    b0 = chat_body("hi", 8)
+    chk(b0.get("chat_template_kwargs") == {"enable_thinking": False} and "think" not in b0 and "stream" not in b0,
+        "chat_body: default disables thinking via chat_template_kwargs")
+    b1 = chat_body("hi", 8, {"think": False}, stream=True)
+    chk(b1.get("think") is False and "chat_template_kwargs" not in b1 and b1.get("stream") is True
+        and b1.get("max_tokens") == 8 and b1.get("messages"),
+        "chat_body: an arm's chat_extra replaces the default (top-level think:false, stream kept)")
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as td:
+        lp = pathlib.Path(td) / "arm.log"
+        lp.write_text("loading model...\nds4-server: listening on http://127.0.0.1:5\n")
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        live = "http://127.0.0.1:%d" % srv.getsockname()[1]
+        try:
+            ok_r, why_r = wait_ready(live, 3, log_path=lp, ready_regex="listening on http://")
+            chk(ok_r and why_r is None, "wait_ready: a ready_regex line in the log is ready once the port accepts")
+            ok_n, _ = wait_ready(live, 0.3, log_path=lp, ready_regex="never printed")
+            chk(not ok_n, "wait_ready: a regex that does not match does not make an arm ready")
+            ok_o, _ = wait_ready(live, 0.3, log_path=lp, ready_regex="listening on http://", log_from=10 ** 6)
+            chk(not ok_o, "wait_ready: bytes logged before this start are not matched (no stale ready line)")
+        finally:
+            srv.close()
+        ok_c, _ = wait_ready("http://127.0.0.1:1", 0.4, log_path=lp, ready_regex="listening on http://")
+        chk(not ok_c, "wait_ready: a matching line does not make a dead port ready")
     return 0 if ok else 1
 
 

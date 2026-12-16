@@ -85,6 +85,15 @@ hrx-system) through `cmake/hrx.cmake`, then links `onebit` with its HRX wiring.
 - **What it is not.** It is a compile and link check of the public plumbing only. It does not build the private HIP
   add-on (the gate builds that) and does not dispatch anything. Green means the pinned pair builds into the engine. It
   does not replace the `hw-gate` label on a pin bump.
+- **Two trees: static and dynamic-backend (the shipped default).** The main tree is `-DONEBIT_HRX=ON
+  -DONEBIT_LLAMA_HRX_DL=OFF` (`~/.cache/hrx-build/bench-build`), the only configuration in which the fork's HRX test
+  suites (`test-hrx-ops`, `hrx-ops-test`) exist (engine#4575). A second tree, `~/.cache/hrx-build/bench-dl`, is
+  configured `-DONEBIT_HRX=ON` with the default `ONEBIT_LLAMA_HRX_DL=ON` — the shipped shape, `libggml-hrx.so` a
+  module beside `1bit` (engine#4356, BACKLOG 12-16) — and its `fork_ctest_known_fail` row runs against
+  `tools/ci/ctest_known_fail_dl.txt`, which `tools/ci/fork_ctest_known_fail.sh` picks from the build tree's CMakeCache
+  (`GGML_BACKEND_DL:BOOL=ON`). Under DL `ggml-cpu` is a module, so the four fork tests that assume a statically linked
+  CPU backend (`test-sched-unplaced`, `test-backend-tensor-get-abort`, `test-kv-zero`, `test-hrx-no-device`) are
+  triaged in that list with their reasons; any other failure there is new.
 
 > **From 20:01 to 21:52Z on 2026-11-09 this job failed on every branch that ran it, and a red badge was not a signal** (engine #1733).
 > Three errors sat in `third_party/llama.cpp`'s own HRX backend — `ggml-hrx.cpp:517,610,854`: a `void` return tested as

@@ -1,0 +1,38 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# Known failures of the fork ctest suite in the DYNAMIC-BACKEND tree: ONEBIT_HRX=ON with ONEBIT_LLAMA_HRX_DL=ON,
+# the shipped default since #4356 (BACKLOG 12-16, the #4575 review). One per line: <test name>    # <reason>.
+#
+# tools/ci/fork_ctest_known_fail.sh picks this list when the fork build tree's CMakeCache says
+# GGML_BACKEND_DL:BOOL=ON, and the static tree (ONEBIT_LLAMA_HRX_DL=OFF, `hrx-build`'s main tree) keeps
+# tools/ci/ctest_known_fail.txt. Regenerate with:
+#   tools/ci/ctest_known_fail.py --log build/ctest.log --write --baseline tools/ci/ctest_known_fail_dl.txt
+#
+# Measured in the #4573 hrx_build run 49749661887 (job 153257651389) on that configuration -- the fresh DL=ON
+# tree before #4575 pinned hrx-build to OFF:
+#   ctest_known_fail: 99 row(s): 85 passed, 3 known failure(s), 4 new, 7 skipped, 0 without a device
+# The fork's HRX suites (test-hrx-ops, hrx-ops-test, hrx-backend-test, ...) do not exist under GGML_BACKEND_DL=ON
+# (the fork guards them out), so this list is the rows that DO run there.
+test-llama-context                     # Subprocess aborted -- same as tools/ci/ctest_known_fail.txt (main behavior backend)
+test-tokenizers-ggml-vocabs            # Failed -- same as the static list: no git-lfs on the runner, the vocabs clone lands 131-byte LFS pointers
+test-rocmfp4-load                      # Failed -- same as the static list: the loader keeps the codes, the test expects a refusal (fork #574)
+# The four STATIC-CPU rows (triaged here 12-16); NOT defects of the DL build. Under GGML_BACKEND_DL=ON `ggml-cpu` is
+# a MODULE: `ggml_backend_cpu_init` is not a symbol the test binaries can link, and the CPU backend is not in the
+# registry until the module loads. The fork-side fix (link the module, or skip under GGML_BACKEND_DL) removes each
+# line; until then they are declared so the DL-with-HRX row gates every OTHER failure.
+test-sched-unplaced                    # Not Run -- link: undefined symbol ggml_backend_cpu_init (links ggml-cpu statically; module under DL)
+test-backend-tensor-get-abort          # Not Run -- link: undefined symbol ggml_backend_cpu_init (same static-CPU link)
+test-kv-zero                           # Subprocess aborted -- test-kv-zero.cpp:59 requirement failed: backend != nullptr (asks the static CPU backend)
+test-hrx-no-device                     # Failed -- "the registry still has a device (the CPU)" (expects the CPU backend registered without loading the module)

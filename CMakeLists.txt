@@ -288,8 +288,9 @@ if(ONEBIT_JINJA)
         # jinja/value.cpp includes the fork's unicode.h, and these are its implementation
         ${_onebit_jinja_dir}/unicode.cpp)
     # engine#2138: from llama.cpp #327 on, jinja/value.cpp works through common_json (common/json.cpp),
-    # whose JSON_ASSERT is GGML_ASSERT. The binary does not link ggml, so the one function that needs,
-    # ggml_abort(), comes from app/jinja_ggml_abort.cpp; ggml.h is read for its declaration only.
+    # whose JSON_ASSERT is GGML_ASSERT, which calls the one function that needs defining, ggml_abort();
+    # app/jinja_ggml_abort.cpp carries it (weak: with ONEBIT_LLAMA_INPROC the in-process fork links ggml
+    # and libggml-base.a defines ggml_abort too, so a static build would fail the link on a duplicate).
     target_sources(onebit_jinja PRIVATE ${_onebit_jinja_dir}/json.cpp ${CMAKE_SOURCE_DIR}/app/jinja_ggml_abort.cpp)
     target_include_directories(onebit_jinja PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/include)
     target_include_directories(onebit_jinja PUBLIC ${_onebit_jinja_dir})
@@ -297,6 +298,10 @@ if(ONEBIT_JINJA)
     target_compile_definitions(onebit_jinja PUBLIC ONEBIT_JINJA=1)
     target_compile_definitions(onebit PRIVATE ONEBIT_JINJA=1)
     target_link_libraries(onebit PRIVATE onebit_jinja)
+    # the weak ggml_abort above only shows at link time, and only in a static build, which CI does not do:
+    # hold the property on the built archive (W ggml_abort) and prove it links beside a strong definition.
+    add_test(NAME jinja_ggml_abort_weak COMMAND bash ${CMAKE_SOURCE_DIR}/tests/jinja_ggml_abort_weak_test.sh
+             $<TARGET_FILE:onebit_jinja> ${CMAKE_CXX_COMPILER})
     message(STATUS "ONEBIT_JINJA=ON — the NPU chat route renders the container's own chat template")
 else()
     message(STATUS "ONEBIT_JINJA=OFF — no chat-template renderer: the NPU chat route keeps ChatML (#963 option 1)")

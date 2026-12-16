@@ -910,6 +910,67 @@ def hatch_issue_known(hf, issue):
         return None
 
 
+GATE_WAIVED_LINE = re.compile(r"(?:^|\n)[ \t>*-]*`?gate-waived\s*[:：][ \t]*(.+(?:\n[ \t]+\S.*){0,3})", re.I)
+# The boxes a recorded decision may waive. `loom` has its own hatch (no-loom-yet), `format` is the bytes' own manifest
+# and `base_model` is the provenance chain: none of those is a decision, so none is waivable by this line.
+WAIVABLE_BOXES = ("licence", "gguf", "measured", "sweet_spot")
+
+
+def gate_waivers(text):
+    """[{boxes, issue, reason, ok, why}] for each `gate-waived:` line on the card.
+
+    Form: `gate-waived: <box>[, <box>] -- <reason, one sentence> -- #<engine issue>`. The orchestrator's decisions under
+    the owner's 2026-12-15 delegation (engine#3723) waive named boxes for named reasons; the line is the record. Like
+    `no-loom-yet`, it needs a real reason and an issue that exists, and it only ever turns a box into `waived`."""
+    out = []
+    for m in GATE_WAIVED_LINE.finditer(text or ""):
+        tail = " ".join(m.group(1).split()).strip().rstrip("`\\*_ ")
+        head = re.match(r"([a-z_ ,]+?)\s*(?:--|[—–]|:)\s*(.*)$", tail, re.I)
+        names = [b.strip().lower().replace(" ", "_") for b in (head.group(1) if head else "").split(",") if b.strip()]
+        rest = head.group(2) if head else ""
+        issue_m = ISSUE_REF.search(rest)
+        reason = re.sub(r"(?:--|[—–])?\s*(?:#|issues/)\d{2,6}\b.*$", "", rest).strip(" -—–`*_")
+        bad = [b for b in names if b not in WAIVABLE_BOXES]
+        missing = []
+        if not names:
+            missing.append("the box(es) it waives")
+        if bad:
+            missing.append("only %s can be waived (not %s)" % ("/".join(WAIVABLE_BOXES), ", ".join(bad)))
+        if not issue_m:
+            missing.append("the decision's issue (`#NNNN`)")
+        if len([w for w in re.split(r"\W+", reason) if len(w) > 1]) < 6:
+            missing.append("the reason (one sentence)")
+        w = {"boxes": [b for b in names if b in WAIVABLE_BOXES], "issue": int(issue_m.group(1)) if issue_m else None,
+             "reason": reason, "ok": not missing, "declared": tail}
+        if missing:
+            w["why"] = "`gate-waived` is declared but missing " + "; ".join(missing)
+        out.append(w)
+    return out
+
+
+def apply_gate_waivers(hf, r, readme):
+    """Turn the boxes a well-formed, issue-backed `gate-waived` line names into `waived`; note every refusal."""
+    for w in gate_waivers(readme):
+        if not w["ok"]:
+            r["notes"].append(w["why"])
+            continue
+        known = hatch_issue_known(hf, w["issue"])
+        if known is False:
+            r["notes"].append("`gate-waived` cites #%d, which does not exist on %s: nothing waived" % (w["issue"], ENGINE_REPO))
+            continue
+        for name in w["boxes"]:
+            box = r["boxes"].get(name)
+            if not box or box.get("verdict") in ("pass", "waived"):
+                continue
+            if name == "licence" and box.get("verdict") == "fail":
+                # a positive mismatch is a wrong licence on the card, not an open question a decision can settle
+                r["notes"].append("`gate-waived: licence` cannot waive a positive licence mismatch: %s" % box.get("why"))
+                continue
+            box.update(waived_from=box.get("verdict"), waived_why=box.get("why"), verdict="waived",
+                       why="decision recorded on the card (#%d): %s" % (w["issue"], w["reason"]),
+                       issue_checked=known is True)
+
+
 def declined_hatch(text):
     """The `declined` hatch: the reason, when the card says it declined to publish this as a release.
 
@@ -1558,6 +1619,7 @@ def check(hf, repo, org, card_dir=None):
                           ss["verdict"], "sweet spot not shown")
         box["refusal"] = "sweet-spot-unmeasured"
     r["boxes"]["sweet_spot"] = box
+    apply_gate_waivers(hf, r, readme)
 
     # `waived` is the loom box's hatch verdict (no-loom-yet recorded with arch + reason + issue): the docs make it
     # a pass -- "the line moves to a pass the day the card exists" -- so it satisfies the repo, and the report
@@ -1584,7 +1646,9 @@ def check(hf, repo, org, card_dir=None):
         r["status"] = "mirrored"
         r["ok"] = False
     elif r["ok"]:
-        r["status"] = "pass"
+        # a box a recorded decision waived (`gate-waived`, which keeps `waived_from`) is satisfied but not passed:
+        # the repo row reads `waived` so the org table never counts a decision as a pass (engine#3723)
+        r["status"] = "waived" if any(b.get("waived_from") for b in r["boxes"].values()) else "pass"
     else:
         r["status"] = "cannot-tell" if r["untold"] else "fail"
     return r
@@ -1650,7 +1714,7 @@ def report(results, out=sys.stdout):
         rev = (r.get("revision") or "")[:12]
         status = r.get("status") or ("pass" if r["ok"] else "fail")
         label = {"pass": "PASS  ", "fail": "FAIL  ", "declined": "DECLINED  ", "mirrored": "MIRRORED  ",
-                 "cannot-tell": "?     "}[status]
+                 "waived": "WAIVED  ", "cannot-tell": "?     "}[status]
         print(label + r["repo"] + ("  @ " + rev if rev else "") + ("  card " + r["card"] if r.get("card") else ""),
               file=out)
         if r.get("declined"):
@@ -1681,9 +1745,11 @@ def report(results, out=sys.stdout):
             for n in r["notes"]:
                 print("      note       " + n, file=out)
     counts = {k: sum(1 for r in results if r.get("status") == k)
-              for k in ("pass", "mirrored", "declined", "fail", "cannot-tell")}
-    print("%d repo(s), %d pass, %d mirrored, %d declined, %d fail%s" % (
+              for k in ("pass", "waived", "mirrored", "declined", "fail", "cannot-tell")}
+    # `waived` is appended only when non-zero, like cannot-tell, so the line other tools parse keeps its shape
+    print("%d repo(s), %d pass, %d mirrored, %d declined, %d fail%s%s" % (
         len(results), counts["pass"], counts["mirrored"], counts["declined"], counts["fail"],
+        ", %d waived" % counts["waived"] if counts["waived"] else "",
         ", %d cannot-tell" % counts["cannot-tell"] if counts["cannot-tell"] else ""), file=out)
     return exit_code(results)
 
@@ -2747,6 +2813,67 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(tqm["boxes"]["licence"]["verdict"] == "fail",
        "`tongyi-qianwen` over an MIT text is a known mismatch: %s" % tqm["boxes"]["licence"])
     ok(fingerprint(DS_TEXT) == "deepseek", "the deepseek-license alias does not change what the text fingerprints as")
+
+    # -- `gate-waived`: a recorded decision waives named boxes (orchestrator decision under the owner's 12-15
+    # delegation, engine#3723). The box reads `waived` with the verdict it replaced; it never reads `pass`.
+    HELD_README = "# M\nBase: Qwen/Qwen3.8-27B.\n\n| metric | value |\n|---|---|\n| Same top-1 | 90.5 % |\n"
+    WV = ("gate-waived: measured, sweet_spot -- the pick is under the 95 % bar and the larger rung was measured "
+          "and also misses, so the below-bar warning stays on the card -- #3723")
+
+    def gw(readme, missing=()):
+        return FakeHF({"1bit-MONSTER/W-GGUF": model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                                    readme=readme, files={"LICENSE": "Apache License\nVersion 2.0\n" + "a " * 150}),
+                       "Qwen/Qwen3.8-27B": base["Qwen/Qwen3.8-27B"]}, missing_issues=missing)
+    g0 = check(gw(HELD_README), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    ok(g0["boxes"]["measured"]["verdict"] == "fail", "precondition: the held card fails measured: %s" % g0["boxes"]["measured"])
+    g1 = check(gw(HELD_README + "\n" + WV + "\n"), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    ok(g1["boxes"]["measured"]["verdict"] == "waived" and g1["boxes"]["measured"].get("waived_from") == "fail"
+       and g1["boxes"]["sweet_spot"]["verdict"] == "waived",
+       "gate-waived turns the named failing boxes into `waived`, keeping what they were: %s / %s"
+       % (g1["boxes"]["measured"], g1["boxes"]["sweet_spot"]))
+    ok(g1["boxes"]["gguf"]["verdict"] == g0["boxes"]["gguf"]["verdict"],
+       "a box the line does not name is untouched: %s" % g1["boxes"]["gguf"])
+    g2 = check(gw(HELD_README + "\n" + WV.replace(" -- #3723", "") + "\n"), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    ok(g2["boxes"]["measured"]["verdict"] == "fail" and any("gate-waived" in n for n in g2["notes"]),
+       "a waiver with no decision issue waives nothing and says why: %s" % g2["notes"])
+    g3 = check(gw(HELD_README + "\ngate-waived: measured -- later -- #3723\n"), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    ok(g3["boxes"]["measured"]["verdict"] == "fail", "a waiver with no real reason waives nothing")
+    g4 = check(gw(HELD_README + "\n" + WV.replace("measured, sweet_spot", "format") + "\n"), "1bit-MONSTER/W-GGUF",
+               "1bit-MONSTER")
+    ok(any("format" in n for n in g4["notes"]) and g4["boxes"]["format"]["verdict"] == g0["boxes"]["format"]["verdict"],
+       "format (and base_model, loom) cannot be waived by this line: %s" % g4["notes"])
+    g5 = check(gw(HELD_README + "\n" + WV + "\n", missing=(3723,)), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    ok(g5["boxes"]["measured"]["verdict"] == "fail", "a waiver citing an issue that does not exist waives nothing")
+    g6 = check(gw(GGUF_README + "\n" + WV + "\n"), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    ok(g6["boxes"]["measured"]["verdict"] == "pass", "a box that passes stays `pass`; the waiver is not needed")
+    ok(g0["status"] != "waived", "precondition: no waiver, no `waived` status: %s" % g0["status"])
+    gall = check(gw(HELD_README + "\ngate-waived: measured, sweet_spot, gguf -- the pick is under the 95 % bar and "
+                    "every larger rung was measured and also misses it -- #3723\n"
+                    "\nno-loom-yet: qwen3 -- no Loom path exists for this architecture at our pin yet -- #3741\n"),
+                 "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    if gall["ok"]:
+        ok(gall["status"] == "waived", "a repo cleared only by a recorded decision reports status `waived`, never `pass`: %s"
+           % gall["status"])
+        buf = io.StringIO()
+        rc_w = report([gall], out=buf)
+        ok("WAIVED" in buf.getvalue() and "1 waived" in buf.getvalue() and rc_w == 0,
+           "the report prints a waived row, counts it apart from pass, and exits 0: %r" % buf.getvalue()[-160:])
+    else:
+        ok(False, "fixture: the fully waived repo should clear its boxes: %s"
+           % {k: v["verdict"] for k, v in gall["boxes"].items()})
+    # licence: a waiver may settle a cannot-tell, never a positive mismatch
+    MISLIC = check(gw(HELD_README + "\ngate-waived: licence -- the base licence cannot be told from our cited text "
+                                    "and the decision accepts it -- #3723\n"), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    ok(MISLIC["boxes"]["licence"]["verdict"] == "pass", "precondition: that repo's licence already passes")
+    lf = FakeHF({"1bit-MONSTER/L-GGUF": model("mit", ["Qwen/Backed"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+                                              readme=GGUF_README + "\ngate-waived: licence -- we declare mit over an "
+                                              "apache chain and the decision accepts it -- #3723\n",
+                                              files={"LICENSE": MIT_TEXT}),
+                 "Qwen/Backed": {"id": "Qwen/Backed", "cardData": card("apache-2.0"),
+                                 "siblings": [{"rfilename": "README.md"}, {"rfilename": "LICENSE"}]}})
+    lfr = check(lf, "1bit-MONSTER/L-GGUF", "1bit-MONSTER")
+    ok(lfr["boxes"]["licence"]["verdict"] == "fail", "a waiver never excuses a positive licence mismatch: %s"
+       % lfr["boxes"]["licence"])
 
     for f in fails:
         print("FAIL:", f)

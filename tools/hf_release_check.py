@@ -1646,7 +1646,9 @@ def check(hf, repo, org, card_dir=None):
         r["status"] = "mirrored"
         r["ok"] = False
     elif r["ok"]:
-        r["status"] = "pass"
+        # a box a recorded decision waived (`gate-waived`, which keeps `waived_from`) is satisfied but not passed:
+        # the repo row reads `waived` so the org table never counts a decision as a pass (engine#3723)
+        r["status"] = "waived" if any(b.get("waived_from") for b in r["boxes"].values()) else "pass"
     else:
         r["status"] = "cannot-tell" if r["untold"] else "fail"
     return r
@@ -1712,7 +1714,7 @@ def report(results, out=sys.stdout):
         rev = (r.get("revision") or "")[:12]
         status = r.get("status") or ("pass" if r["ok"] else "fail")
         label = {"pass": "PASS  ", "fail": "FAIL  ", "declined": "DECLINED  ", "mirrored": "MIRRORED  ",
-                 "cannot-tell": "?     "}[status]
+                 "waived": "WAIVED  ", "cannot-tell": "?     "}[status]
         print(label + r["repo"] + ("  @ " + rev if rev else "") + ("  card " + r["card"] if r.get("card") else ""),
               file=out)
         if r.get("declined"):
@@ -1743,9 +1745,11 @@ def report(results, out=sys.stdout):
             for n in r["notes"]:
                 print("      note       " + n, file=out)
     counts = {k: sum(1 for r in results if r.get("status") == k)
-              for k in ("pass", "mirrored", "declined", "fail", "cannot-tell")}
-    print("%d repo(s), %d pass, %d mirrored, %d declined, %d fail%s" % (
+              for k in ("pass", "waived", "mirrored", "declined", "fail", "cannot-tell")}
+    # `waived` is appended only when non-zero, like cannot-tell, so the line other tools parse keeps its shape
+    print("%d repo(s), %d pass, %d mirrored, %d declined, %d fail%s%s" % (
         len(results), counts["pass"], counts["mirrored"], counts["declined"], counts["fail"],
+        ", %d waived" % counts["waived"] if counts["waived"] else "",
         ", %d cannot-tell" % counts["cannot-tell"] if counts["cannot-tell"] else ""), file=out)
     return exit_code(results)
 
@@ -2842,6 +2846,21 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(g5["boxes"]["measured"]["verdict"] == "fail", "a waiver citing an issue that does not exist waives nothing")
     g6 = check(gw(GGUF_README + "\n" + WV + "\n"), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
     ok(g6["boxes"]["measured"]["verdict"] == "pass", "a box that passes stays `pass`; the waiver is not needed")
+    ok(g0["status"] != "waived", "precondition: no waiver, no `waived` status: %s" % g0["status"])
+    gall = check(gw(HELD_README + "\ngate-waived: measured, sweet_spot, gguf -- the pick is under the 95 % bar and "
+                    "every larger rung was measured and also misses it -- #3723\n"
+                    "\nno-loom-yet: qwen3 -- no Loom path exists for this architecture at our pin yet -- #3741\n"),
+                 "1bit-MONSTER/W-GGUF", "1bit-MONSTER")
+    if gall["ok"]:
+        ok(gall["status"] == "waived", "a repo cleared only by a recorded decision reports status `waived`, never `pass`: %s"
+           % gall["status"])
+        buf = io.StringIO()
+        rc_w = report([gall], out=buf)
+        ok("WAIVED" in buf.getvalue() and "1 waived" in buf.getvalue() and rc_w == 0,
+           "the report prints a waived row, counts it apart from pass, and exits 0: %r" % buf.getvalue()[-160:])
+    else:
+        ok(False, "fixture: the fully waived repo should clear its boxes: %s"
+           % {k: v["verdict"] for k, v in gall["boxes"].items()})
     # licence: a waiver may settle a cannot-tell, never a positive mismatch
     MISLIC = check(gw(HELD_README + "\ngate-waived: licence -- the base licence cannot be told from our cited text "
                                     "and the decision accepts it -- #3723\n"), "1bit-MONSTER/W-GGUF", "1bit-MONSTER")

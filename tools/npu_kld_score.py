@@ -92,7 +92,8 @@ def load_base(path: str) -> dict:
 def load_row(path: str, n_vocab: int) -> list[float]:
     if not os.path.isfile(path):
         raise Bad(f"{path}: missing row logits")
-    raw = open(path, "rb").read()
+    with open(path, "rb") as f:
+        raw = f.read()
     if len(raw) % 4 != 0:
         raise Bad(f"{path}: {len(raw)} bytes is not a whole number of float32 values")
     n = len(raw) // 4
@@ -192,7 +193,6 @@ def self_test() -> int:
     # synthetic base: n_ctx=8 -> scored positions 4..6 (3 per chunk), n_vocab=16, one chunk
     n_ctx, n_vocab, n_chunk = 8, 16, 1
     n_pos = n_ctx - 1 - n_ctx // 2
-    nv = 2 * ((n_vocab + 1) // 2) + 4
     tokens = list(range(1, n_ctx + 1))
     with tempfile.TemporaryDirectory() as td:
         base_path = os.path.join(td, "b.kld")
@@ -221,7 +221,8 @@ def self_test() -> int:
             p = n_ctx // 2 + k
             scale, min_lp, codes = base["rows"][0][k]
             logits = [scale * float(code) + min_lp for code in codes]
-            open(os.path.join(cdir, f"row_{p}.bin"), "wb").write(struct.pack(f"<{n_vocab}f", *logits))
+            with open(os.path.join(cdir, f"row_{p}.bin"), "wb") as f:
+                f.write(struct.pack(f"<{n_vocab}f", *logits))
         r = score(base, [cdir])
         check(r["positions"] == n_pos, f"score counts {n_pos} positions")
         check(r["same_top_pct"] == 100.0, "identical distributions -> same-top-1 100 %")
@@ -232,12 +233,14 @@ def self_test() -> int:
             scale, min_lp, codes = base["rows"][0][k]
             logits = [scale * float(code) + min_lp for code in codes]
             logits[2] += 5.0
-            open(os.path.join(cdir, f"row_{p}.bin"), "wb").write(struct.pack(f"<{n_vocab}f", *logits))
+            with open(os.path.join(cdir, f"row_{p}.bin"), "wb") as f:
+                f.write(struct.pack(f"<{n_vocab}f", *logits))
         r2 = score(base, [cdir])
         check(r2["same_top_pct"] == 0.0, "a shifted argmax gives same-top-1 0 %")
         check(r2["mean_kld"] > 0.0, "and a positive KLD")
         # a row with fewer floats than the vocabulary is refused
-        open(os.path.join(cdir, "row_4.bin"), "wb").write(struct.pack("<4f", 0, 0, 0, 0))
+        with open(os.path.join(cdir, "row_4.bin"), "wb") as f:
+            f.write(struct.pack("<4f", 0, 0, 0, 0))
         try:
             score(base, [cdir])
             check(False, "short row refused")

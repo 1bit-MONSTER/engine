@@ -669,8 +669,10 @@ def sweet_spot(text, siblings=()):
             out["verdict"] = "pick-not-published"
         # The advertised pick is itself under the owner's bar: the ladder brackets one candidate, but that
         # candidate is a rung the gate holds back, so the card cannot present it as the sweet spot (fleet BACKLOG
-        # line 245). A declared speed-first / quality-first pick is the honest alternative and takes the qualifier
-        # branch below; a recorded `gate-waived: sweet_spot` decision still waives this box like any other fail.
+        # line 245). This runs only when the card names a quality selection rule, so a qualifying sentence does not
+        # override it (the Mamba-370M card that raised line 245 says "Below our quality bar" while bolding a 77.6 %
+        # pick); the declared speed-first / quality-first qualifier branch below is for a card with no such rule,
+        # and a recorded `gate-waived: sweet_spot` decision waives this box like any other fail.
         under = [l for l in ladders if l["both_sides"] and l.get("pick_top1") is not None
                  and l["pick_top1"] < TOPP1_BAR]
         if under:
@@ -2530,6 +2532,21 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(sweet_spot(_ladder_top1.replace("Same top-1", "Notes"),
                   ["Q8_0.gguf", "M-Q6_K.gguf"])["verdict"] == "measured",
        "a ladder with no top-1 column does not invent a pick percentage")
+    # The qualifier branch and the pick-under-bar rule: a card that names a quality selection rule is judged on
+    # its pick row, so a qualifying sentence does not override the bar (the Mamba-370M card that raised fleet
+    # BACKLOG line 245 says "Below our quality bar" and still advertised a 77.6 % pick); without a named rule the
+    # declared speed-first/quality-first sentence is the pass path.
+    ok(sweet_spot(_ladder_top1 + "\nThis is a speed experiment, not a quality pick.\n",
+                  ["Q8_0.gguf", "M-Q6_K.gguf"])["verdict"] == "pick-under-bar",
+       "a qualifier does not override a named quality rule whose pick is under the bar")
+    ok(sweet_spot(_ladder_top1 + "\n> **Below our quality bar.**\n\nThis is a speed experiment, not a quality pick.\n",
+                  ["Q8_0.gguf", "M-Q6_K.gguf"])["verdict"] == "pick-under-bar",
+       "the Mamba-370M warning sentence does not turn an under-bar bold pick into a pass")
+    ok(sweet_spot(_ladder_top1.replace("Q6_K, sweet spot", "Q6_K")
+                  .replace("Selection: best KLD per GiB at held decode.\n", "")
+                  + "\nThis is a speed experiment, not a quality pick.\n",
+                  ["Q8_0.gguf", "M-Q6_K.gguf"])["verdict"] == "declared-speed-first",
+       "a declared speed-first card with no named quality rule still takes the qualifier branch")
     _under = GGUF_README.replace(
         "## Ladder\n| quant | size GiB | mean KLD | decode tok/s |\n|---|---|---|---|\n"
         "| Q4_K_M | 15.0 | 0.020 | 18.9 |\n"

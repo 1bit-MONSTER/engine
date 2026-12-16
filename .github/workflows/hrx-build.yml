@@ -111,6 +111,13 @@ jobs:
           set -euo pipefail
           git submodule sync -- third_party/llama.cpp third_party/hrx-system
           git -c protocol.version=2 submodule update --init --depth 1 third_party/llama.cpp third_party/hrx-system
+          # fork #659 (llama.cpp 206d4601): ggml-hrx's configure validates hrx-system against its recorded
+          # minimum commit with a git merge-base ancestry test (check_hrx_revision.py + hrx-minimum-commit.txt);
+          # a depth-1 checkout does not hold that commit, so deepen hrx-system before the build (guarded, a no-op
+          # on a cached full checkout).
+          if [ "$(git -C third_party/hrx-system rev-parse --is-shallow-repository)" = true ]; then
+            git -C third_party/hrx-system fetch --unshallow
+          fi
           git submodule status -- third_party/llama.cpp third_party/hrx-system
           # outside the checkout, which actions/checkout cleans: the tree persists across runs
           # A tree per runner. The bench tree was configured from the OLD runner's checkout

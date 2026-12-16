@@ -151,9 +151,10 @@ void usage(FILE* out) {
 #ifdef ONEBIT_NPU
 // Token ids in, token ids out. Prints one id per line on stdout and the timing
 // on stderr; --dump-logits writes each step's logits as float32
-// (decode_logits_idx<N>.bin, N = decode step), for comparison with a reference.
+// (decode_logits_idx<N>.bin, N = decode step), for comparison with a reference; --dump-rows
+// (sealed route) writes every row's float32 vocabulary-wide logits to <dir>/row_<i>.bin.
 int run_npu(int argc, char** argv) {
-    std::string model_dir, kernel_dir, ids, dump;
+    std::string model_dir, kernel_dir, ids, dump, dump_rows;
     onebit::npu::GenerateOptions opt;
     opt.max_tokens = 24;
     for (int i = 0; i < argc; ++i) {
@@ -169,14 +170,18 @@ int run_npu(int argc, char** argv) {
         else if (a == "--repetition-penalty") opt.repetition_penalty = std::stof(next());
         else if (a == "--no-eos") opt.stop_at_eos = false;
         else if (a == "--dump-logits") dump = next();
+        else if (a == "--dump-rows") dump_rows = next();
         else if (a == "--help" || a == "-h") {
             std::printf("usage: 1bit npu-run --model <dir> --kernels <dir> --ids \"<id> <id> ...\"\n"
-                        "                    [-n 24] [--repetition-penalty 1.1] [--no-eos] [--dump-logits <dir>]\n"
+                        "                    [-n 24] [--repetition-penalty 1.1] [--no-eos] [--dump-logits <dir>] [--dump-rows <dir>]\n"
                         "  --model    directory with model.q4nx and config.json\n"
                         "  --kernels  the pack's kernel directory. Two generations are driven: the per-role lane set\n"
                         "             (layer_ctx{1,2,17}.elf, lmhead.elf, layer.pdi) as a token loop, and the sealed set\n"
                         "             (SEALED-*/full_i8_*) through the in-tree forward as ONE multi-row pass, printing each\n"
-                        "             row's choice (engine#1862; -n does not apply to the sealed route)\n");
+                        "             row's choice (engine#1862; -n does not apply to the sealed route)\n"
+                        "  --dump-rows <dir>  sealed route: write every row's float32 vocabulary-wide logits to\n"
+                        "             <dir>/row_<i>.bin (i = the id's position in --ids) -- per-position distributions\n"
+                        "             for a KLD comparison against a reference (tools/npu_kld_score.py)\n");
             return 0;
         } else throw std::runtime_error("unknown option " + a);
     }
@@ -206,7 +211,8 @@ int run_npu(int argc, char** argv) {
                 std::fprintf(stderr, "1bit npu-run: sealed kernel set (%d ELF(s)), one multi-row pass through the "
                                      "in-tree forward\n", sealed);
                 return onebit::run_forward_ids(model_dir, kernel_dir, prompt, opt.max_tokens,
-                                               opt.repetition_penalty, std::getenv("NPU_INFER_HOST_GEMM") != nullptr);
+                                               opt.repetition_penalty, std::getenv("NPU_INFER_HOST_GEMM") != nullptr,
+                                               dump_rows);
             }
             throw std::runtime_error("no kernel set in " + kernel_dir +
                                      ": neither layer_ctx1.elf (the per-role set npu-run drives) nor a SEALED-*/full_i8_* "
@@ -215,6 +221,9 @@ int run_npu(int argc, char** argv) {
     }
 
     const onebit::npu::Model model(model_dir);
+    if (!dump_rows.empty())
+        throw std::runtime_error("--dump-rows: the per-role lane set (layer_ctx*.elf) does not take it; --dump-rows is the "
+                                 "sealed (SEALED-*/full_i8_*) route's. Use --dump-logits for the lane set's steps");
     auto t0 = std::chrono::steady_clock::now();
     onebit::npu::Lane lane(model, kernel_dir);
     const double load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

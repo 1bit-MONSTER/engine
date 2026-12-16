@@ -147,8 +147,7 @@ jobs:
             printf '%s' "$body_b64" | base64 -d > /tmp/bodies/body.md
             # Dedupe on the marker, which carries (repo, verdict, target): the same model never files
             # twice, and a verdict that CHANGED (alias -> runs-as-is after a pin bump) is new information
-            # and lands as one comment. Only open issues are considered -- a closed day-0 issue means the
-            # work is done, and reopening it on the next hourly run would be noise.
+            # and lands as one comment. An OPEN issue is the one that gets the comment.
             open_issue=$(gh issue list --label day0 --state open --limit 100 --json number,title \
               --jq '.[] | select(.title == "'"${title//\"/\\\"}"'") | .number' | head -n 1)
             if [ -n "$open_issue" ]; then
@@ -160,6 +159,17 @@ jobs:
               gh issue comment "$open_issue" --body-file /tmp/bodies/body.md
               echo "appended ${repos} to #${open_issue}"
               n=$((n + 1))
+              continue
+            fi
+            # A CLOSED day-0 issue for the same release is the end of the row, not a reason to open another one.
+            # The hourly window re-lists the same release, so consulting only `--state open` left a closed issue
+            # invisible and ran the create branch again: unsloth/DeepSeek-V4.1-Flash-1214 was filed as #4502,
+            # closed, and re-filed as #4561 for the same release. Any state reason counts (completed, not
+            # planned, duplicate): the issue was decided by a human, and a re-file is the noise it asked to stop.
+            closed_issue=$(gh issue list --label day0 --state closed --limit 500 --json number,title,stateReason \
+              --jq '.[] | select(.title == "'"${title//\"/\\\"}"'") | "#\(.number) (\(.stateReason // "closed"))"' | head -n 1)
+            if [ -n "$closed_issue" ]; then
+              echo "${title} already has a closed day-0 issue ${closed_issue}: not re-filing"
               continue
             fi
             {

@@ -42,6 +42,8 @@
 #   ggml_q4k/q6k_native_row64_f32_vector4 once at the helper's vector<4xf16> return.
 #   q6_k_f16.loom 5 -> 7 are ggml_q6k_native_row64_f16_pair's two fptruncs of f32 math
 #   (centered Q6_K codes x combined scale) immediately before returning the vector<16xf16> pair.
+#   ops/binary_f32.loom 1 -> 2 (fork #667, pin ba31314c): ggml_add_f16 narrows the f32 sum once at its
+#   final store (vector<4xf16> return), the same shape as #663's ggml_fill_f16 in that body.
 #   ops/binary_f32.loom (new body, 1 line) is fork #663's ggml_fill_f16 kernel: it narrows the
 #   FILL scalar %value = config.get @ggml.fill_f16.value : f32 once (scalar.fptrunc -> f16) and
 #   stores it into the F16 FILL output tensor (DeepSeek-V4 dsv4_csa_kq_mask fills with -INFINITY).
@@ -124,7 +126,7 @@ loom-libs/ops/llm/llm_attention_v_matmul_set_rows_vector_f32_f32.loom	2
 loom-libs/ops/llm_attention_k_matmul_rope_set_rows_decode_f32_f32.loom	1
 loom-libs/ops/llm_attention_v_matmul_set_rows_decode_f32_f32.loom	2
 loom-libs/ops/mul_mat_id_swiglu_f32_f32_wmma.loom	1
-loom-libs/ops/binary_f32.loom	1
+loom-libs/ops/binary_f32.loom	2
 loom-libs/ops/mul_mat_q6_k_packed_f16_wmma.loom	16
 loom-libs/ops/mul_mat_swiglu_f32_f32_wmma.loom	5
 loom-libs/ops/mul_mat_swiglu_symmetric_i4_wmma.loom	5

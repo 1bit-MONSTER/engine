@@ -55,7 +55,7 @@ Other backend options, all **OFF** and all for a reason:
 `ONEBIT_HRX_BUILD_TESTS` is **ON** ([#4355](https://github.com/1bit-MONSTER/engine/pull/4355)), but the suites it
 configures exist only in the **linked** configuration: the fork puts its whole HRX test block behind
 `if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (`third_party/llama.cpp/tests/CMakeLists.txt:668` at the pin this
-page is written against, `cd95aa6d`), because with DL on `ggml-hrx` is a module and CMake will not link a module
+page is written against, `ba31314c`), because with DL on `ggml-hrx` is a module and CMake will not link a module
 into a test executable: at that pin **22** `target_link_libraries(... ggml-hrx)` lines sit inside the guarded block,
 and the count moves whenever the submodule moves. So the default build does not
 produce those rows. [#4399](https://github.com/1bit-MONSTER/engine/pull/4399) is merged and says so at configure

@@ -349,6 +349,10 @@ checks=(
     # here is the offline self-test: a lane's pre-PR run must not depend on huggingface.co answering. The audit itself
     # is run per release against the repo ids being published.
     "tools/hf_release_check.py --self-test"
+    # BACKLOG 12-14 (pi-gufo): `.gitignore:19` is `*.log`, so a registry commit could register a `run` pointer
+    # whose file `git add -A` skipped. The gate refuses such a row per card; this is the registry's own check, over
+    # every row of registry/quality-runs.json, offline.
+    "tools/hf_release_check.py --check-registry"
     # engine#3857: the conversion accuracy gate. Its live half needs llama-perplexity and two GGUFs;
     # this row is the offline half (parse, bar, exit codes), so a change to the parser cannot go quiet.
     "tools/hf2gguf/top1_agree.py --self-test"

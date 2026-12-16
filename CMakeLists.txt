@@ -1459,6 +1459,9 @@ add_python_test(pr_conflict_check_self ${CMAKE_SOURCE_DIR}/tools/ci/pr_conflict_
 add_python_test(self_test_flag ${CMAKE_SOURCE_DIR}/tests/self_test_flag_test.py)
 add_python_test(tool_selftest_spelling ${CMAKE_SOURCE_DIR}/tests/tool_selftest_spelling_test.py)
 add_python_test(parity_row_self ${CMAKE_SOURCE_DIR}/tools/parity_row.py --selftest)
+# tools/hf_download.py: the streaming HF download lanes run instead of hf_hub_download (whose xet path held 4.7-6.6 GiB
+# RSS for a 5 GiB GGUF and the RAM-window guard killed it, 2026-12-16). One fixed 4 MiB chunk buffer, resumable, verified.
+add_python_test(hf_download_self ${CMAKE_SOURCE_DIR}/tools/hf_download.py --selftest)
 
 add_python_test(hyperloom_benchmark_test ${CMAKE_SOURCE_DIR}/tests/hyperloom_benchmark_test.py)
 # Hyperloom 1.2.0 workloads (tools/hyperloom/box_ticket.sh, inkling-loom/, custom/): Hyperloom runs on ryzen and every
@@ -2746,6 +2749,10 @@ if(Python3_Interpreter_FOUND)
     # ModelScope as a fallback source for pinned files, against a fake mirror: a same-named file with other bytes is
     # refused, an unverified fetch never lands, a non-LFS pin is compared by its git blob id, and no request carries a token
     add_test(NAME pin_mirror COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/pin_mirror_test.py)
+    # tools/hf_download.py against a fake Hub serving a 128 MiB streamed file: the bytes/hash land while the child's
+    # peak RSS stays flat (33 MiB, under half the file), a .part resumes with Range and still verifies the whole file,
+    # an already-verified file is not fetched again, and a sha256 mismatch exits 1 without placing anything.
+    add_test(NAME hf_download COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/hf_download_test.py)
     # the 1.9 measurement tool's own paths, on synthetic packs: the "trying next" line it shipped broken (its
     # only real pair verified on the first candidate, so the line never ran) and the residual tolerance it
     # accepts and refuses at. Fixtures are ~200 KB each and built from the rule, so they can be wrong on purpose.

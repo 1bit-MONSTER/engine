@@ -239,6 +239,33 @@ Measured 2026-11-16 against `models/pins.json` (72 pins outside our orgs):
 - 9 have no mirror under that id: two RichardErkhov repos, three mradermacher repos, mys, nomic-ai, nvidia and pqnet.
 - One real fetch, `unsloth/Qwen3-0.6B-GGUF` `Qwen3-0.6B-Q4_K_M.gguf` (397 MB, 36 s), verified against its pin.
 
+## Downloading a file: stream to disk, bounded memory
+
+`tools/hf_download.py REPO FILE REVISION` is the download the lanes run instead of `huggingface_hub.hf_hub_download`:
+that library's xet path held 4.7-6.6 GiB RSS for a 5 GiB GGUF and the RAM-window guard
+(`/usr/local/bin/box-memguard`) killed the download mid-transfer (2026-12-16; measured peak for this tool: 33.7 MiB for
+a 128 MiB file).
+
+```bash
+tools/hf_download.py unsloth/LFM2-8B-A1B-GGUF LFM2-8B-A1B-Q4_K_M.gguf 145e98524a2ed11d35a45e0080febcee063749b6
+# -> ~/.cache/hf-lane/hub/models--unsloth--LFM2-8B-A1B-GGUF/snapshots/<rev>/LFM2-8B-A1B-Q4_K_M.gguf
+```
+
+- One fixed 4 MiB chunk buffer (`--chunk-bytes`): the whole file is never in memory, whatever its size.
+- Resumable: an existing `.part` is continued with a `Range` request (a server that answers 200 restarts the file
+  rather than appending a second copy); the sha256 covers the bytes already on disk too.
+- Verified against the Hub's own listing before the file is moved into place — an LFS file's `lfs.oid` sha256, or the
+  git blob id of a plain file. A mismatch deletes the `.part` and exits 1, printing both digests; nothing is placed.
+- Default destination is the HF cache snapshot path as a **regular file** (no `blobs/` symlink chain, which lemond's
+  guard refuses to write through) plus `refs/main` = the revision; `--dest FILE` writes exactly there instead;
+  `--cache DIR` overrides the cache (default `$HF_LANE_CACHE` or `~/.cache/hf-lane/hub`); `--hub URL` points at another
+  base (the test's fake Hub).
+- `--log` prints one `HF_DOWNLOAD {json}` line with the path, bytes, sha256, `resumed_from` and the process's peak RSS
+  (`VmHWM`).
+- Exit codes: **0** verified (or already there), **1** bytes/size do not match the listing, **2** usage or the listing
+  could not be read.
+- An optional `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` is sent as a bearer token when set; anonymous otherwise.
+
 ## Build inputs
 
 The model pins above are one kind of input. A build or CI run also takes inputs written inline in workflows and

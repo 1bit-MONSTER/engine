@@ -47,6 +47,10 @@ std::string onebit_llama_device_name(const char * needle);
 // `onebit_llama_module_device` loads ONLY the named module and asks IT for devices: no llama_backend_init, so an
 // HRX build does not open libggml-hrx.so just to decide where a request would go.
 bool onebit_llama_module_sane(const std::string & path, std::string * why = nullptr);
+// The path gate onebit_llama_module_sane() applies before opening: absolute as written, no "..", canonical to an
+// existing regular file named like a backend module (lib*.so, lib*.so.<version>, lib*.dylib, ggml-*.dll).
+// Returns the canonical path, or "" with *why set when refused (CodeQL cpp/path-injection, alert #214).
+std::string onebit_llama_module_path(const std::string & path, std::string * why = nullptr);
 std::string onebit_llama_module_device(const std::string & path, const char * needle);  // "" = not registered
 
 }  // namespace onebit

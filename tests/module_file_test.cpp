@@ -25,7 +25,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -33,6 +35,7 @@ namespace {
 
 int fails = 0;
 std::vector<std::string> written;
+std::string tmpdir;
 void check(bool ok, const char * what) {
     if (ok) {
         std::printf("PASS %s\n", what);
@@ -45,19 +48,29 @@ void check(bool ok, const char * what) {
 // 64 bytes of zeroes, filled in by the caller.
 std::vector<unsigned char> blank(size_t n = 64) { return std::vector<unsigned char>(n, 0); }
 
-// mkstemp: 0600, a name nobody can plant in advance, never through a symlink -- and no fopen("wb") site in the
-// tree, which is what tools/ci/file_create_check.py refuses (the fixtures here are 64 bytes of header).
-std::string write_tmp(const std::string & name, const std::vector<unsigned char> & bytes) {
-    char tmpl[128];
-    std::snprintf(tmpl, sizeof(tmpl), "/tmp/module_file_test_%s_XXXXXX", name.c_str());
-    const int fd = ::mkstemp(tmpl);
+// One private temp dir, and each fixture a module-named regular file inside it (lib<name>.so): the path gate
+// (onebit_llama_module_path) requires an absolute path that canonicalises to a regular file named like a shared
+// object. open(O_CREAT|O_EXCL, 0600), not fopen("wb") -- no fopen("wb") site in the tree, which is what
+// tools/ci/file_create_check.py refuses.
+std::string write_named(const std::string & name, const std::vector<unsigned char> & bytes) {
+    if (tmpdir.empty()) {
+        char d[] = "/tmp/module_file_test_XXXXXX";
+        if (::mkdtemp(d) == nullptr) return "";
+        tmpdir = d;
+    }
+    const std::string path = tmpdir + "/" + name;
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) return "";
     const ssize_t want = (ssize_t) bytes.size();
     const ssize_t got = want > 0 ? ::write(fd, bytes.data(), (size_t) want) : 0;
     ::close(fd);
     if (got != want) return "";
-    written.push_back(tmpl);
-    return std::string(tmpl);
+    written.push_back(path);
+    return path;
+}
+
+std::string write_tmp(const std::string & name, const std::vector<unsigned char> & bytes) {
+    return write_named("libmft_" + name + ".so", bytes);
 }
 
 // ELF64 header: e_shoff at 40, e_shentsize at 58, e_shnum at 60.
@@ -127,7 +140,42 @@ int main() {
     check(!onebit::onebit_llama_module_sane(p, &why) && why.find("too short") != std::string::npos,
           "three bytes are too short to be a module");
 
+    // The path gate (CodeQL cpp/path-injection, alert #214): the env that names a module is untrusted, so the
+    // file is opened only through an absolute path, no "..", canonical to a regular file named like a shared object.
+    std::string ok_mod = write_tmp("gate_ok", elf64(0, 0, 0));
+    check(!ok_mod.empty() && onebit::onebit_llama_module_sane(ok_mod, &why), "a module-named fixture in the temp dir passes the gate");
+    check(!onebit::onebit_llama_module_sane("libmft_relative.so", &why) && why.find("absolute") != std::string::npos,
+          "a relative path is refused as not absolute");
+    const std::string dotted = tmpdir + "/../" + tmpdir.substr(tmpdir.rfind('/') + 1) + "/" + "libmft_gate_ok.so";
+    check(!onebit::onebit_llama_module_sane(dotted, &why) && why.find("'..'") != std::string::npos,
+          "a path with a '..' component is refused");
+    std::string txt = write_named("notes.txt", elf64(0, 0, 0));
+    check(!onebit::onebit_llama_module_sane(txt, &why) && why.find("not named like a backend module") != std::string::npos,
+          "an ELF file NOT named like a module (notes.txt) is refused");
+    const std::string dirmod = tmpdir + "/libmft_dir.so";
+    check(::mkdir(dirmod.c_str(), 0700) == 0, "made a directory named like a module");
+    check(!onebit::onebit_llama_module_sane(dirmod, &why) && why.find("not a regular file") != std::string::npos,
+          "a directory named lib*.so is refused as not a regular file");
+    const std::string linkbad = tmpdir + "/libmft_link_txt.so";
+    check(::symlink(txt.c_str(), linkbad.c_str()) == 0, "made a lib*.so symlink to notes.txt");
+    check(!onebit::onebit_llama_module_sane(linkbad, &why) && why.find("not named like a backend module") != std::string::npos,
+          "a lib*.so symlink to a non-module file is refused after canonicalising");
+    const std::string linkok = tmpdir + "/libmft_link_ok.so";
+    check(::symlink(ok_mod.c_str(), linkok.c_str()) == 0, "made a lib*.so symlink to the real module");
+    check(onebit::onebit_llama_module_sane(linkok, &why), "a lib*.so symlink to a module-named regular file is accepted");
+    const std::string gone = tmpdir + "/libmft_gone.so";
+    check(!onebit::onebit_llama_module_sane(gone, &why) && why.find("does not resolve") != std::string::npos,
+          "a missing absolute lib*.so path is refused");
+    check(!onebit::onebit_llama_module_sane("", &why) && why.find("has no path") != std::string::npos,
+          "an empty path is refused");
+
     for (const std::string & path : written) std::remove(path.c_str());
+    if (!tmpdir.empty()) {
+        std::remove((tmpdir + "/libmft_dir.so").c_str());
+        std::remove((tmpdir + "/libmft_link_txt.so").c_str());
+        std::remove((tmpdir + "/libmft_link_ok.so").c_str());
+        ::rmdir(tmpdir.c_str());
+    }
     if (fails != 0) { std::printf("module_file_test: %d failure(s)\n", fails); return 1; }
     std::printf("module_file_test: ok\n");
     return 0;

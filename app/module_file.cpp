@@ -25,6 +25,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 namespace onebit {
@@ -52,8 +53,46 @@ bool macho_magic(unsigned int m) {
 
 }  // namespace
 
+// The path gate before the fopen below (CodeQL cpp/path-injection, alert #214): the same shape user_libhsa()
+// (app/serve.cpp, engine#3314) applies to IREE_HAL_AMDGPU_LIBHSA_PATH. The environment can name a backend module
+// (GGML_BACKEND_PATH; ONEBIT_HRX_BACKEND feeds ggml_backend_load directly, app/llama_backends.cpp:71), so a path
+// is accepted only when it is
+//   * absolute as written, with no ".." component;
+//   * canonical (symlinks resolved) to an existing regular file;
+//   * named like a module the loader would accept: lib*.so, lib*.so.<version>, lib*.dylib, or ggml-*.dll.
+// Anything else is refused with the reason and never opened. No network-reachable code sets either variable:
+// both are read from the process environment only (app/serve.cpp:1761/1785/1826, app/llama_backends.cpp:71).
+std::string onebit_llama_module_path(const std::string & path, std::string * why) {
+    namespace fs = std::filesystem;
+    const auto refuse = [why](const char * reason) -> std::string {
+        if (why) *why = reason;
+        return {};
+    };
+    if (path.empty()) return refuse("has no path");
+    const fs::path given = fs::path(path).lexically_normal();
+    if (!given.is_absolute() || !fs::path(path).is_absolute())
+        return refuse("is not an absolute path to a shared object (lib*.so)");
+    for (const auto & part : fs::path(path))
+        if (part == "..") return refuse("has a '..' component, so it does not name one file");
+    std::error_code ec;
+    const fs::path real = fs::canonical(given, ec);
+    if (ec) return refuse("does not resolve to an existing file");
+    if (!fs::is_regular_file(real, ec) || ec) return refuse("is not a regular file");
+    const std::string name = real.filename().string();
+    const auto ends = [&name](const char * suffix) {
+        const size_t n = std::strlen(suffix);
+        return name.size() > n && name.compare(name.size() - n, n, suffix) == 0;
+    };
+    const bool named = (name.rfind("lib", 0) == 0 || name.rfind("ggml-", 0) == 0) &&
+                       (ends(".so") || ends(".dylib") || ends(".dll") || name.find(".so.") != std::string::npos);
+    if (!named) return refuse("is not named like a backend module (lib*.so, lib*.so.<version> or lib*.dylib)");
+    return real.string();
+}
+
 bool onebit_llama_module_sane(const std::string & path, std::string * why) {
-    std::FILE * f = std::fopen(path.c_str(), "rb");
+    const std::string real_path = onebit_llama_module_path(path, why);
+    if (real_path.empty()) return false;
+    std::FILE * f = std::fopen(real_path.c_str(), "rb");
     if (f == nullptr) { if (why) *why = "cannot be opened"; return false; }
     unsigned char eh[64];
     std::memset(eh, 0, sizeof(eh));

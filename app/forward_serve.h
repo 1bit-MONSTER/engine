@@ -53,7 +53,9 @@ std::string usage_json_text(const UsageCounters& c);
 // every pack since that route shipped. Runs the ids through ONE multi-row pass of the same forward `forward-serve`
 // drives -- the pass the k-row identity check needs -- and prints each row's argmax. `host_gemm` (NPU_INFER_HOST_GEMM)
 // takes no device lock, exactly as forward-serve decides it. Returns the process exit code.
+// `dump_rows` (non-empty) writes each row's float32, vocabulary-wide logits to `<dump_rows>/row_<i>.bin`
+// (i = the row's position in `ids`), the per-position distribution a KLD comparison against a reference reads.
 int run_forward_ids(const std::string& model_dir, const std::string& kernels, const std::vector<int>& ids,
-                    int max_tokens, float penalty, bool host_gemm);
+                    int max_tokens, float penalty, bool host_gemm, const std::string& dump_rows = std::string());
 
 }  // namespace onebit

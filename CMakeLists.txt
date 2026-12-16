@@ -1318,6 +1318,10 @@ add_python_test(iommu_map_side_self ${CMAKE_SOURCE_DIR}/tools/diag/iommu_map_sid
 # the four cases a KLD implementation gets wrong (identical -> exactly 0, a shift is positive and directional, a
 # uniform shift stays 0, and an asymmetric file set is refused by name).
 add_python_test(logits_kld_self ${CMAKE_SOURCE_DIR}/tools/logits_kld.py --self-test)
+# the NPU route's quality score (same-top-1 + mean KLD against a llama-perplexity --kl-divergence-base file): reads
+# the row logits `1bit npu-run --dump-rows` writes and applies the same arithmetic as llama-perplexity's
+# kl_divergence(). No device, no model, no container; the self-test pins the arithmetic with a synthetic base file.
+add_python_test(npu_kld_score_self ${CMAKE_SOURCE_DIR}/tools/npu_kld_score.py --self-test)
 # engine#2542: the sampler's rate arithmetic (a frozen printed count with a growing dropped count is FAULTING,
 # and a falling total is the ring buffer rotating, not a negative rate) is why the file is not a two-line shell
 # loop. `tests_referenced` requires a row for any tools/**/*.py that declares --self-test, and it caught this

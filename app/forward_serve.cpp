@@ -1363,10 +1363,16 @@ void handle_systemone(ForwardEngine& e, const httplib::Request& req, httplib::Re
 // SEALED-*.elf / full_i8_* driven by this forward. So an id run on a current pack goes through the SAME forward, and
 // the pass it makes is the one the k-row identity check needs -- one launch, M rows, per-row logits.
 int run_forward_ids(const std::string& model_dir, const std::string& kernels, const std::vector<int>& ids,
-                    int max_tokens, float penalty, bool host_gemm) {
+                    int max_tokens, float penalty, bool host_gemm, const std::string& dump_rows) {
     if (ids.empty()) throw std::runtime_error("--ids: no token ids");
     const std::string model = model_dir + "/model.q4nx";
     if (!std::filesystem::exists(model)) throw std::runtime_error(model + " does not exist");
+    if (!dump_rows.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(dump_rows, ec);
+        if (ec || !std::filesystem::is_directory(dump_rows))
+            throw std::runtime_error("--dump-rows: cannot use " + dump_rows + " as a directory");
+    }
     // The tokenizer's size bounds the printed ids (engine#2017); a container without tokenizer.json keeps the whole row.
     int tok_vocab = 0;
     if (const std::string tj = model_dir + "/tokenizer.json"; std::filesystem::exists(tj))
@@ -1386,6 +1392,7 @@ int run_forward_ids(const std::string& model_dir, const std::string& kernels, co
         std::fprintf(stderr, "1bit npu-run: %zu ids, so this runs in passes of %d rows (the kernel's width)\n", ids.size(),
                      width);
     int done = 0;
+    int row_nv = 0;
     while (done < int(ids.size())) {
         const int m = std::min(width, int(ids.size()) - done);
         std::vector<int> chunk(ids.begin() + done, ids.begin() + done + m);
@@ -1401,6 +1408,16 @@ int run_forward_ids(const std::string& model_dir, const std::string& kernels, co
             throw std::runtime_error("forward returned a logits block of the wrong size (" + std::to_string(all.size()) +
                                      " floats for " + std::to_string(m) + " rows)");
         const int nv = int(all.size() / size_t(m));
+        row_nv = nv;
+        if (!dump_rows.empty()) {
+            for (int r = 0; r < m; ++r) {
+                const std::string path = dump_rows + "/row_" + std::to_string(done + r) + ".bin";
+                std::FILE* fp = onebit_fopen_private_wb(path.c_str());   // 0600, no symlink (file_create.h)
+                if (!fp) throw std::runtime_error("--dump-rows: cannot create " + path);
+                std::fwrite(all.data() + size_t(r) * size_t(nv), sizeof(float), size_t(nv), fp);
+                std::fclose(fp);
+            }
+        }
         for (int r = 0; r < m; ++r) {
             // Bounded by the tokenizer like the served route (engine#2017): an id past it is a padding position.
             const int best = npu::argmax_token(all.data() + size_t(r) * size_t(nv), size_t(nv), tok_vocab);
@@ -1408,6 +1425,9 @@ int run_forward_ids(const std::string& model_dir, const std::string& kernels, co
         }
         done += m;
     }
+    if (!dump_rows.empty())
+        std::fprintf(stderr, "1bit npu-run: wrote %zu row logits (%d floats each) to %s/row_<i>.bin\n",
+                     ids.size(), row_nv, dump_rows.c_str());
     // -n only matters for a continuation, which this route does not do: say so rather than ignore the option.
     if (max_tokens > 0)
         std::fprintf(stderr,

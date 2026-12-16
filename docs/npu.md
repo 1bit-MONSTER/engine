@@ -3914,6 +3914,27 @@ scripts/families/compare-logits.py /tmp/g/i8 /tmp/g/dev      # BIT-EXACT at tole
 per run. Repeat the device arm three times for determinism, and add an edge case (a two-token prompt), which is
 what the table above did.
 
+**Scoring a container's quality against a reference (same-top-1 + mean KLD).** A registry quality row compares a
+route with a full-precision reference on the llama-perplexity convention: the reference saves its base
+log-probabilities once (`llama-perplexity --kl-divergence-base ref.kld`, the `_logits_` file: n_ctx, n_vocab,
+n_chunk, the evaluation tokens, then the quantised base log-probs at positions n_ctx/2 .. n_ctx-2 of every chunk)
+and every candidate is scored on those positions. A Q4NX container is not a llama.cpp file, so the NPU route is
+scored with the same arithmetic by `tools/npu_kld_score.py`: `1bit npu-run --ids ... --dump-rows <dir>` runs the
+sealed route's one multi-row pass per chunk and writes every row's float32 vocabulary-wide logits
+(`row_<i>.bin`, i = the row's position in `--ids`), and the tool reads them against the same `ref.kld` and scores
+the same positions with llama-perplexity's own formulas (KL(base||model) over p_base > -16, same-top-1 = argmax
+equal, mean ± standard error):
+
+```
+tools/npu_kld_score.py --base ref-c8.kld --run --bin build-npu/1bit \
+    --model <container dir> --kernels <container dir>/npu --work <rows> \
+    --chunk-start-bos <BOS id if the reference tokenizer adds BOS>
+```
+
+`--chunk-dir` scores rows already dumped (one per chunk); `--self-test` pins the arithmetic (identical -> same-top-1
+100 %, a shifted argmax -> 0 % and positive KLD, a short row refused). The output is the route's `Mean    KLD` and
+`Same top p` in the same units as the GGUF ladder's lines.
+
 **What it costs.** The arm warms up slowly (it builds one image per tensor, ~35 s on a 7B container) and is not
 a speed path: it exists to be a reference. It is off by default and `=1` (f32) keeps its old meaning.
 

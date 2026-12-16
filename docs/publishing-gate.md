@@ -96,6 +96,8 @@ the one line on the card that names the licence and its obligations.
 - [ ] The **selection rule is named**, with the arithmetic that picks it ("best KLD per GiB at held
       decode", "highest decode at KLD ≤ X"). A ladder whose pick sits at one end has no neighbour on
       that side and does not pass.
+- [ ] The pick is a file this repo publishes. For a Loom card that is the GGUF its `model.json.lock`
+      pins with repo + revision + sha256 (the same pin box 3 accepts), not a file the repo hosts.
 - [ ] If the pick is deliberately **not** the middle — quality-first or speed-first — the card says
       so in one line, and does not imply it is the optimum.
 

@@ -160,13 +160,14 @@ def on_branch_error(path, branch, new, behind_by, moved=True):
     """
     if behind_by == 0:
         return None
-    # `behind_by` is from compare(new, branch): the commits `new` has that `branch` does not.
+    # `behind_by` is from compare(new, branch): GitHub counts the commits in the base (`new`) that the head
+    # (`branch`) does not contain -- commits only on the pin's line, not commits only on the branch.
     if not moved:
         return (f"{path}: pinned {new[:9]} is not contained in `{branch}` ({behind_by} commit(s) not on the branch): "
                 f"the pin is off the advertised line (a fork rewrite orphans it) -- re-pin to `{branch}`")
     # Saying "behind main" pointed the reader the wrong way (engine#4464).
     return (f"{path}: {new[:9]} is ahead of the old pin but not on `{branch}` yet "
-            f"({behind_by} commit(s) only on the branch): it is a branch tip rather than a pin, so land "
+            f"({behind_by} commit(s) not on `{branch}`): it is a branch tip rather than a pin, so land "
             f"the fork PR that carries it first")
 
 
@@ -381,6 +382,8 @@ def self_test():
     chk("an unchanged pin contained in the branch passes", on_branch_error("p", "main", new, 0, moved=False), None)
     moved_err = on_branch_error("p", "main", new, 4, moved=True) or ""
     chk("a moved branch tip is refused as a tip", "branch tip rather than a pin" in moved_err, True)
+    chk("a moved branch tip counts commits not on the branch, not the reverse",
+        "4 commit(s) not on `main`" in moved_err and "only on the branch" not in moved_err, True)
     orphan_err = on_branch_error("p", "main", new, 42, moved=False) or ""
     chk("an unchanged orphan pin is refused as off the advertised line",
         "not contained in `main`" in orphan_err and "re-pin" in orphan_err, True)

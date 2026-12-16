@@ -28,7 +28,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -142,7 +141,6 @@ def main():
             base = [REPO, FILE, REV, "--cache", cache, "--hub", hub]
 
             # 1. a 128 MiB file streams to the cache snapshot path with bounded RSS
-            before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
             r = run_tool(base + ["--log"])
             after = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
             check(r.returncode == 0, "the 128 MiB download exits 0 (%s)" % (r.stderr.strip()[:160] or "ok"))
@@ -153,8 +151,9 @@ def main():
                 for b in iter(lambda: f.read(BLOCK), b""):
                     h.update(b)
             check(h.hexdigest() == SHA, "the bytes hash to the listing's sha256")
-            check(open(os.path.join(cache, "models--org--fake-model-GGUF", "refs", "main")).read().strip() == REV,
-                  "refs/main names the revision")
+            with open(os.path.join(cache, "models--org--fake-model-GGUF", "refs", "main"), encoding="utf-8") as f:
+                ref = f.read().strip()
+            check(ref == REV, "refs/main names the revision")
             check(not os.path.exists(final + ".part"), "no .part is left behind")
             line = [x for x in r.stdout.splitlines() if x.startswith("HF_DOWNLOAD ")]
             info = json.loads(line[0][len("HF_DOWNLOAD "):]) if line else {}
@@ -205,7 +204,6 @@ def main():
 
             # 5. --dest writes exactly where asked
             dst = os.path.join(d, "somewhere", "model.gguf")
-            n = len(REQS)
             r = run_tool([REPO, FILE, REV, "--dest", dst, "--hub", hub])
             check(r.returncode == 0 and os.path.exists(dst) and os.path.getsize(dst) == TOTAL,
                   "--dest writes exactly the requested path")

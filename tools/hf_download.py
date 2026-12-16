@@ -103,7 +103,7 @@ def listing(hub: str, repo: str, rev: str, tries: int = 4):
         except Exception as e:  # noqa: BLE001 - transient, back off and retry
             last = e
         time.sleep(1.0 * (attempt + 1))
-    raise last  # type: ignore[misc]
+    raise last if last is not None else RuntimeError(f"no listing attempt was made for {repo}@{rev}")
 
 
 def range_header(have: int) -> dict:
@@ -191,7 +191,7 @@ def download(repo: str, path: str, rev: str, cache: str = DEFAULT_CACHE, dest: s
     if not ok:
         try:
             os.remove(part)
-        except OSError:
+        except OSError:  # it was never created (the fetch failed before the first write)
             pass
         print(f"hf_download: {repo} {path} is {got_size} B {got[:12]}..., the listing says {size} B "
               f"{(digest or '?')[:12]}...: deleted, not used", file=sys.stderr)

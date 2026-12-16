@@ -106,6 +106,23 @@ Placeholders in `start`: `{bin}` (the arm's own `bin`, else the row's top-level 
 `{"name": "...", "url": "http://127.0.0.1:18110"}`. `prompt` overrides the fixed speed prompt;
 `quality` overrides `max_tokens`/`repeat` of the accuracy arms.
 
+An arm may carry two optional engine-quirk fields:
+
+- `"ready_regex": "<regex>"` — an engine that has no `/v1/models` answer to poll (DwarfStar `ds4-server` prints
+  `ds4-server: listening on http://127.0.0.1:{port}` on stdout): once that line appears **in this start's** log
+  and the port accepts a TCP connection, the arm is ready. `/v1/models` is still polled as the usual path.
+- `"chat_extra": { ... }` — extra JSON merged into the chat request body of the speed prompts **instead of** the
+  default `chat_template_kwargs: {"enable_thinking": false}` (DwarfStar needs top-level `{"think": false}` and
+  refuses `chat_template_kwargs`). The quality half is unaffected; an arm with no HTTP log-probs uses `report`
+  together with it.
+
+```json
+"theirs": {"name": "DwarfStar ds4-server", "bin": "/path/ds4-src",
+           "ready_regex": "listening on http://", "chat_extra": {"think": false},
+           "report": "/path/ds4-route-report.json",
+           "start": ["{bin}/ds4-server", "--rocm", "-m", "{file}", "--host", "127.0.0.1", "--port", "{port}", "-c", "4096"]}
+```
+
 An arm may instead carry `"report": "<path>"` when that engine has no log-probs over HTTP but can dump them from
 a CLI (the first user's DwarfStar `ds4-server` answers chat only and `ds4 --dump-logprobs` writes the steps): the
 quality half copies the pre-made `logprob_agree` route report to the output directory and **does not start the
@@ -145,5 +162,7 @@ shape) for that arm's label:
 95 % same-top-1 bar, the alternating order in the call log, the TSV/markdown rows, box-hold taken
 once and never with `--no-ticket`, no leftover process, the shipped `docs/parity-rows/example.json`
 running and PASSing, an arm that cannot start giving INCOMPLETE with a row and no traceback, a round
-whose arm fails to start giving INCOMPLETE (never PASS), and theirs 95/100/105 against ours 90 giving
-FAIL on decode with a 5-point band).
+whose arm fails to start giving INCOMPLETE (never PASS), theirs 95/100/105 against ours 90 giving
+FAIL on decode with a 5-point band, an arm with `chat_extra` PASSing against an engine that
+requires `think:false` and the same arm without it INCOMPLETE, and an arm whose readiness is its
+stdout line PASSing with `ready_regex` and INCOMPLETE without it).

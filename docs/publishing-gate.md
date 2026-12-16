@@ -104,7 +104,7 @@ the sentence naming the rule. A comparison against arms of a different family (e
 the candidate is a k-quant, with Q4_K_XL / Q5_K_M / Q6_K unmeasured) is **not** a ladder on the same
 reference and is refused as `sweet-spot-unmeasured`.
 
-## The three escape hatches
+## The escape hatches
 
 The first two are recorded on the card **and** in the repo's tracking issue; a box with neither a pass nor one
 of these is a missing box. The checker reads them off the card, so they are written as a line — a
@@ -132,9 +132,11 @@ mirror: TheBloke/phi-2-GGUF@5a454d977c64a5f6a4d1c3f4e0b2a8916f4b7d02 — re-host
 | `no-loom-yet` | no Loom path exists for this architecture today (unported arch, no card programs, an upstream that does not register) | the architecture string, why no path exists, and the **issue number** that tracks the port (checked to exist on the engine repository when GitHub is reachable; 404 fails, an unreachable GitHub cannot tell). The line moves to a pass the day the card exists, and the checker reports the box `waived` until then — never `ok`, so nobody reads it as a card existing. A line with an architecture but no issue or no reason **fails** and names what is missing. |
 | `declined` | we decided not to publish this as a model release (an experiment, a data sub-artifact that only feeds a card, a superseded quant) | one sentence of why, and what supersedes it if anything. Nothing is retro-published under this hatch; it records a decision, it does not make one. A repo that declares it is reported `DECLINED`, counted apart from pass and fail, and exits 0 — its boxes stay in the JSON for the audit. A bare "declined" with no reason is not a declaration. |
 | `mirror` | we host bytes we did not make: an upstream GGUF re-uploaded unchanged, with no local quantisation, conversion or Loom card | `mirror: <upstream-owner>/<repo>@<full 40-hex revision>` followed by a dash and **what we did not do**. The upstream repo, the full revision and the reason are all required; `mirror: yes`, a short revision, or a missing reason is malformed and fails. A repo whose bytes differ from upstream, or that carries our own quantisation recipe, is not a mirror: the first stays red, the second is reported `mirrored` **with a warning that a recipe contradicts the claim**. A proper declaration is reported `mirrored` in its own column and the summary tally, is **never** counted as `ok`, and exits 0. |
+| `gate-waived` | a recorded decision waives named boxes (orchestrator decisions under the owner's 2026-12-15 delegation, engine#3723): a pick held under the bar with its ladder measured, a reference that cannot exist, a licence the gate cannot tell | `gate-waived: <box>[, <box>] -- <one-sentence reason> -- #<issue>`. Only `licence`, `gguf`, `measured` and `sweet_spot` can be named; `loom` has its own hatch, and `format` / `base_model` cannot be waived. The issue must exist (404 waives nothing). The box reads `waived` with the verdict it replaced (`waived_from`), never `ok`; a licence waiver settles only a cannot-tell, never a positive mismatch. A box that already passes is left `pass`. |
 
-`sweet-spot-unmeasured` is **not** an escape hatch: box 5 has no waiver, only a measurement or a
-declared quality-first / speed-first choice.
+`sweet-spot-unmeasured` is **not** an escape hatch: box 5 has no self-service waiver, only a measurement or a
+declared quality-first / speed-first choice. The one exception is a recorded decision (`gate-waived`, above),
+which names the box, the reason and the issue the decision was taken in.
 
 An honest `unmeasured` row is not a missing instrument: `| prefill | unmeasured | not measured for these
 files |` says why there is no number, so the checker does not demand `speed_instrument`/`device` for that

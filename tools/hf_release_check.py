@@ -1605,7 +1605,9 @@ def check(hf, repo, org, card_dir=None):
     r["boxes"]["measured"] = box
 
     # -- 6 sweet spot ------------------------------------------------------------------------------------
-    ss = sweet_spot(readme, sibs)
+    # a Loom card's pick is the GGUF its lock pins with repo + revision + sha256 (the same pins box 3 accepts), not
+    # a file the repo hosts; only fully pinned files count (engine#3723, O8)
+    ss = sweet_spot(readme, sibs + [o.rsplit("/", 1)[-1] for o in pinned_provenance])
     box: dict[str, object] = dict(ss)
     box["verdict"] = {"measured": "pass", "declared-speed-first": "pass", "declared-quality-first": "pass"}.get(
         ss["verdict"], "fail")
@@ -2874,6 +2876,35 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     lfr = check(lf, "1bit-MONSTER/L-GGUF", "1bit-MONSTER")
     ok(lfr["boxes"]["licence"]["verdict"] == "fail", "a waiver never excuses a positive licence mismatch: %s"
        % lfr["boxes"]["licence"])
+
+    # -- a Loom card's pick is the GGUF its lock pins, not a file it hosts (engine#3723, O8) -----------------------
+    # A loom-card/3 repo hosts model.json + model.json.lock and fetches the GGUF from its own repo; the gguf box
+    # already accepts that pin as the bytes. The sweet-spot box looked only at hosted files, so every Loom card's
+    # ladder read pick-not-published (measured 2026-12-16 on Qwen3.8-27B-GGUF-loom).
+    def loom_lock(fname, rev="4af51b3542f775b0a8e4b310bfb3f17e01c306c9"):
+        req = {"repository": "unsloth/Qwen3.8-27B-GGUF"}
+        if rev:
+            req["revision"] = rev
+        return json.dumps({"files": [{"origin": "@ckpt/" + fname, "sha256": "2a" * 32}],
+                           "origins": {"ckpt": {"requested": req}}})
+
+    def loom_card(lock):
+        return FakeHF({"1bit-MONSTER/Q-GGUF-loom": model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                         ["README.md", "LICENSE", "model.json", "model.json.lock"],
+                                                         readme=GGUF_README,
+                                                         files={"model.json.lock": lock,
+                                                                "LICENSE": "Apache License\nVersion 2.0\n" + "a " * 150}),
+                       "Qwen/Qwen3.8-27B": base["Qwen/Qwen3.8-27B"]})
+    lp = check(loom_card(loom_lock("M-Q4_K_M.gguf")), "1bit-MONSTER/Q-GGUF-loom", "1bit-MONSTER")
+    ok(lp["boxes"]["sweet_spot"]["verdict"] == "pass",
+       "a Loom card whose ladder pick is the GGUF its lock pins passes sweet_spot: %s" % lp["boxes"]["sweet_spot"])
+    lo = check(loom_card(loom_lock("M-Q8_0.gguf")), "1bit-MONSTER/Q-GGUF-loom", "1bit-MONSTER")
+    ok(lo["boxes"]["sweet_spot"]["verdict"] == "fail",
+       "a lock pinning a different quant than the ladder's pick still fails: %s" % lo["boxes"]["sweet_spot"])
+    lr = check(loom_card(loom_lock("M-Q4_K_M.gguf", rev=None)), "1bit-MONSTER/Q-GGUF-loom", "1bit-MONSTER")
+    ok(lr["boxes"]["sweet_spot"]["verdict"] == "fail",
+       "a pin without a revision is not the card's bytes, so it does not count as published: %s"
+       % lr["boxes"]["sweet_spot"])
 
     for f in fails:
         print("FAIL:", f)

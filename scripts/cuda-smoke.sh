@@ -268,8 +268,13 @@ PYEOF
     elif out=$("$bin" serve -m "$model" --route-order cuda,cpu --print-backend 2>&1); then
         printf '%s\n' "$out" | tail -3
         # Match the DECISION (`-> cuda`), not the word cuda: the skip line names the route it skipped.
-        if printf '%s' "$out" | grep -qE -- '-> cuda( |$)'; then
-            pass "arm 5b: the route took cuda (--route-order cuda,cpu)"
+        # ... and the PLAN it launched (the printed JSON's "device":"cuda"): engine#3883 ledger 5.1 -- route_device()
+        # had no Cuda case, so `-> cuda` was printed while the launched device was "cpu" and this arm passed on the
+        # printed line alone.
+        if printf '%s' "$out" | grep -qE -- '-> cuda( |$)' && printf '%s' "$out" | grep -qE -- '"device":"cuda"'; then
+            pass "arm 5b: the route took cuda and the plan launches device cuda (--route-order cuda,cpu --print-backend)"
+        elif printf '%s' "$out" | grep -qE -- '-> cuda( |$)'; then
+            fail "arm 5b: the route decision says cuda but the printed plan does not launch device cuda -- the decision is not wired into the child (plan: $(printf '%s' "$out" | grep -oE -- '\"device\":\"[^\"]*\"' | head -1))"
         else
             fail "arm 5b: the route did not take cuda although /v1/route claimed it available -- the two disagree (decision: $(printf '%s' "$out" | grep -- '-> ' | tail -1 | cut -c1-160))"
         fi

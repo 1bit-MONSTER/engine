@@ -29,6 +29,10 @@ files
       reference
   BlackMamba-1.5B-Q8_0.gguf          sha256 d1ca5507bdeee51a8d6a56c0a550aab2a136bcd2da02acaf4dd9dd5ce3867b8f
       measured: Same top p 97.794 ± 0.325 %, Median KLD 0.000730
+  BlackMamba-1.5B-Q6_K.gguf          sha256 7b61c4e0bdd802f50d59a326c7b00529a852f62aa44c4486fc141fc794afac55
+      measured: Same top p 96.471 ± 0.409 %, Median KLD 0.002117   (2026-12-15 addition, below)
+  BlackMamba-1.5B-Q5_K_M.gguf        sha256 0a2bd43c05e8a709022ee69333bdbe89106a6f9462d092092f9648c97f6b2af3
+      measured: Same top p 94.412 ± 0.509 %, Median KLD 0.004999   (2026-12-15 addition, below)
   BlackMamba-1.5B-IQ2_M.gguf         sha256 11fd573c92976cbc62487b4b8b89bf5f5fb30870db05c3f9ca51c33c89fd5734
       measured: Same top p 76.324 ± 0.941 %, Median KLD 0.136003
 
@@ -116,4 +120,55 @@ convention   the registry row carries the Q8_0 number (the closest published qua
   0.06.797.167 I perplexity: 2.45 seconds per pass - ETA 0.32 minutes
   [1]12.1802,[2]14.7506,[3]15.5346,[4]15.3905,[5]15.1257,[6]15.3789,[7]16.2931,[8]17.0279,
   0.17.061.874 I Final estimate: PPL = 17.0279 +/- 1.04223
+```
+
+## 2026-12-15 additions (cl-closer, strixhalo, CPU, no device)
+
+Same instrument rebuilt from the same commit (`llama-perplexity` 0.8.0-dev, commit 345dbad3c, GNU 15.2.0, x86_64,
+`-ngl 0 -t 4`, under `scripts/thermal-run.sh`), same corpus (sha256 verified), same window, the reference logits
+re-recorded from the same BF16 file (sha256 verified against the line above). **Instrument check:** the published Q8_0 row
+reproduces this record exactly (Same top p 97.794 %, Median KLD 0.000730). The Q6_K and Q5_K_M files are the ones published
+in the repo (sha256 above, repo revision aaddc3b2), not re-quantized. They are the card's pick (Q6_K, above the 95 % bar)
+and its lower neighbour (Q5_K_M, below the bar); Q8_0 is the upper neighbour.
+
+### `kld-c8-BF16-base.log`
+
+```
+0.06.343.205 I Final estimate: PPL = 17.0279 +/- 1.04223
+```
+
+### `kld-c8-Q6_K.log`
+
+```
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:   0.004741 ±   0.000308
+Median  KLD:   0.002117
+Same top p: 96.471 ± 0.409 %
+```
+
+### `kld-c8-Q5_K_M.log`
+
+```
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:   0.014839 ±   0.003238
+Median  KLD:   0.004999
+Same top p: 94.412 ± 0.509 %
+```
+
+### `kld-c8-Q8_0.log` (instrument check)
+
+```
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:   0.005857 ±   0.003730
+Median  KLD:   0.000730
+Same top p: 97.794 ± 0.325 %
+```
+
+### `kld-c8-BF16.log` (the BF16 against its own logits)
+
+```
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:  -0.000000 ±   0.000000
+Median  KLD:   0.000000
+Same top p: 100.000 ± 0.000 %
 ```

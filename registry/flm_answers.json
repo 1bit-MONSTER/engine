@@ -140,6 +140,14 @@
   "FastFlowLM/smolvla-NPU2": {
    "answer": "not a pack: a config-less VLA repo with no *.q4nx file, so there is no architecture to map and nothing for the route to load",
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve"
+  },
+  "FastFlowLM/Hy-MT2-1.8B": {
+   "answer": "not served: a translation pack whose config and model.q4nx sit in q4_k/ (nothing at the root for the route to load: no config, no model.q4nx); the q4_k/config.json declares HunYuanDenseV1ForCausalLM (model_type hunyuan_v1_dense), whose family hunyuan-dense the NPU route serves from FastFlowLM's own Hy-MT2-1.8B-NPU2 pack (per-op route, measured), not from this layout",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve"
+  },
+  "FastFlowLM/Hy-MT3-1.8B": {
+   "answer": "not served: a translation pack whose config and model.q4nx sit in q4_k/ (nothing at the root for the route to load: no config, no model.q4nx); the q4_k/config.json declares HunYuanDenseV1ForCausalLM (model_type hunyuan_v1_dense), whose family hunyuan-dense the NPU route serves from FastFlowLM's own Hy-MT2-1.8B-NPU2 pack (per-op route, measured), not from this layout",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve"
   }
  }
 }

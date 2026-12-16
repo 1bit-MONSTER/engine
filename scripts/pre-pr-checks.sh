@@ -163,11 +163,11 @@ if [ "${1:-}" = "--self-test" ]; then
     # engine#4294: adding a row updates BOTH numbers here -- the count is the arm's whole point (a filter that drops a
     # row silently is what it guards), so the number is written down rather than derived. 28/25 after the gitlink-title
     # row and the CONFLICTING-PR row joined; both new rows are open-PR rows, so the tree count stays 25.
-    # 30/27 after `file_create_check` and `vacuous_test_check` joined: both are tree-only rows, so BOTH numbers move.
-    if [ "$nfull" = 30 ] && [ "$ntree" = 27 ]; then
+    # 31/28 after `quality_runs_resolve` joined: a tree-only row, so BOTH numbers move.
+    if [ "$nfull" = 31 ] && [ "$ntree" = 28 ]; then
         echo "  [PASS] --list $nfull rows, --list --tree-only $ntree"
     else
-        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 30 / 27)"
+        echo "  [FAIL] --list $nfull rows, --list --tree-only $ntree (want 31 / 28)"
         fails=$((fails + 1))
     fi
     if [ "$(printf '%s\n' "$full" | grep -cE 'duplicate_fixes_check|pr_branch_stale_check|pr_conflict_check')" = 3 ] &&

@@ -135,9 +135,9 @@ check "the shallow line does not turn a cannot-tell into a pass or a skip" \
 # the open-PR row AND the next one leaves every one of them green -- it was measured: 7 green where the tree gives 8,
 # announced == noted still true, rc 0. So pin the other direction too: every row `--list --tree-only` names must appear
 # in the run with a verdict, which is a statement about the rows that SHOULD have run rather than the two that should not.
-listed=$(scripts/pre-pr-checks.sh --list --tree-only | awk '{print $2}' | sort -u)
-seen=$(printf '%s\n' "$out" | awk '/^(ok|FAIL|cannot-tell|skip) +tools\// {print $2}' | sort -u)
-missing=$(comm -23 <(printf '%s\n' "$listed") <(printf '%s\n' "$seen") | tr '\n' ' ')
+listed=$(scripts/pre-pr-checks.sh --list --tree-only | awk '{print $2}' | sort)
+seen=$(printf '%s\n' "$out" | awk '/^(ok|FAIL|cannot-tell|skip) +tools\// {print $2}' | sort)
+missing=$(comm -23 <(printf '%s\n' "$listed" | sort -u) <(printf '%s\n' "$seen" | sort -u) | tr '\n' ' ')
 check "every row --list --tree-only names actually ran (a swallowed row is not a clean run)" '[ -z "$missing" ]'
 # ...and the set comparison above is SELF-CONSISTENT with the code under test: a `continue` that swallows a row drops it
 # from `--list` too, so `listed` and `seen` shrink together and the two arms stay green. Measured: that mutant (cl-review's,
@@ -163,7 +163,7 @@ check "--list --tree-only names the ${want_tree:-?} rows the runner's own self-t
 listed_total=$(bash scripts/pre-pr-checks.sh --list | wc -l)
 check "every listed row produces exactly one line (no filter swallowed or doubled a row)" \
       '[ "$(printf "%s\n" "$out" | grep -cE "^(ok|FAIL|skip|cannot-tell) ")" -eq "$listed_total" ]'
-extra=$(comm -13 <(printf '%s\n' "$listed") <(printf '%s\n' "$seen") | sort -u | tr '\n' ' ')
+extra=$(comm -13 <(printf '%s\n' "$listed" | sort -u) <(printf '%s\n' "$seen" | sort -u) | sort -u | tr '\n' ' ')
 want_extra=$(printf '%s\n' $open_rows | sort -u | tr '\n' ' ')
 check "...and the only names outside --list are the two open-PR rows it announced" '[ "$extra" = "$want_extra" ]'
 for row in $base_rows; do

@@ -435,6 +435,7 @@ def write_baseline(path: pathlib.Path, names, log_text: str):
 
 
 def self_test():
+    global BASELINE
     import shutil, tempfile   # bound here because a later local import makes the name local to this function
     cases = 0
     bad = 0
@@ -894,6 +895,24 @@ Errors while running CTest
         if set(baseline(troot)) != {"plain-fail", "not-built"}:
             print(f"  SELF-TEST FAIL: --write recorded a row that did not run on a device -> {sorted(baseline(troot))}")
             bad += 1
+        # --baseline: the dynamic-backend tree (ONEBIT_HRX=ON + ONEBIT_LLAMA_HRX_DL=ON) has its own list; the flag
+        # swaps the file the tool reads and the name it prints, and the default is the static one.
+        (troot / "tools" / "ci").mkdir(parents=True, exist_ok=True)
+        (troot / "tools" / "ci" / "ctest_known_fail_dl.txt").write_text("# header\ndl-only    # Failed\n")
+        (troot / "dl.log").write_text("0% tests passed, 1 tests failed out of 1\n"
+                                      "The following tests FAILED:\n\t  1 - dl-only (Failed)\n")
+        saved_base = BASELINE
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc_wrong = main(["--log", str(troot / "dl.log"), "--root", str(troot)])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc_dl = main(["--log", str(troot / "dl.log"), "--root", str(troot),
+                          "--baseline", "tools/ci/ctest_known_fail_dl.txt"])
+        BASELINE = saved_base
+        cases += 1
+        if rc_wrong != 1 or rc_dl != 0 or BASELINE != saved_base:
+            print(f"  SELF-TEST FAIL: --baseline (static list on a dl row {rc_wrong}, dl list {rc_dl}, "
+                  f"default back to {BASELINE})")
+            bad += 1
     # The skip line is the fork's, so it is checked against the fork when this tree has it checked out. A line
     # reworded there (fork #439's first version moved it) would leave every arm above green and the tool blind.
     header = TOOL_ROOT / "third_party" / "llama.cpp" / "tests" / "testing_suite.h"
@@ -907,6 +926,7 @@ Errors while running CTest
 
 
 def main(argv=None):
+    global BASELINE
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--log", default="build/ctest.log")
     ap.add_argument("--root", default=str(TOOL_ROOT))
@@ -918,10 +938,15 @@ def main(argv=None):
     ap.add_argument("--no-device", choices=("fail", "skip"), default="fail",
                     help="what a row that did not run on a device does to the exit code: fail (1, the default -- "
                          "the suite's subject is the hardware) or skip (77, for a box that is allowed to have none)")
+    ap.add_argument("--baseline", default=str(BASELINE),
+                    help="the known-failure list to judge against, relative to --root (default the static fork tree's "
+                         f"{BASELINE}; the dynamic-backend tree's list is tools/ci/ctest_known_fail_dl.txt, picked by "
+                         "tools/ci/fork_ctest_known_fail.sh from the build tree's GGML_BACKEND_DL)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
     if args.self_test:
         return 1 if self_test() else 0
+    BASELINE = pathlib.Path(args.baseline)
     root = pathlib.Path(args.root)
     log_path = pathlib.Path(args.log)
     if not log_path.exists():

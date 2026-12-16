@@ -392,6 +392,29 @@ def main():
            "and reaches the job log too, so the ratchet's own message carries it",
            f"rc {p.returncode}: {(p.stdout + p.stderr).strip()[-200:]}")
 
+        # 16. THE DL=ON TREE HAS ITS OWN BASELINE (BACKLOG 12-16, the #4575 review): under GGML_BACKEND_DL=ON
+        #     ggml-cpu is a module, so the fork's static-CPU tests fail in their own way (test-kv-zero is triaged in
+        #     tools/ci/ctest_known_fail_dl.txt, not in the static list). The script picks the list from the fork
+        #     build tree's own CMakeCache: GGML_BACKEND_DL:BOOL=ON -> the DL list; a failing triaged row there exits 0
+        #     and the same log against the static list exits 1 naming it.
+        case_dl, root_dl, build_dl = pinned_case(tmp, "dl-baseline")
+        shutil.copy2(REPO / "tools" / "ci" / "ctest_known_fail_dl.txt", root_dl / "tools" / "ci" / "ctest_known_fail_dl.txt")
+        cache = build_dl / "hrx" / "llama" / "CMakeCache.txt"
+        cache.write_text("CMAKE_HOME_DIRECTORY:INTERNAL=/x/third_party/llama.cpp\nGGML_BACKEND_DL:BOOL=ON\n")
+        body_dl = ("The following tests FAILED:\n"
+                   "\t  1 - test-kv-zero (Subprocess aborted)\n"
+                   "Errors while running CTest\n"
+                   "99% tests passed, 1 tests failed out of 99\n")
+        p = run(root_dl, build_dl, {"ONEBIT_FORK_CTEST": "1", "stub": stub_ctest(case_dl, body_dl)})
+        ok(p.returncode == 0 and "ctest_known_fail_dl.txt" in p.stdout,
+           "a GGML_BACKEND_DL=ON tree judges against ctest_known_fail_dl.txt (a triaged static-CPU row exits 0)",
+           f"rc {p.returncode}: {p.stdout.strip()[-200:]} {p.stderr.strip()[-200:]}")
+        cache.write_text("CMAKE_HOME_DIRECTORY:INTERNAL=/x/third_party/llama.cpp\nGGML_BACKEND_DL:BOOL=OFF\n")
+        p_off = run(root_dl, build_dl, {"ONEBIT_FORK_CTEST": "1", "stub": stub_ctest(case_dl, body_dl)})
+        ok(p_off.returncode == 1 and "test-kv-zero" in p_off.stderr and "ctest_known_fail_dl" not in p_off.stdout,
+           "the same failure in a static tree (GGML_BACKEND_DL=OFF) is a NEW failure against the static list",
+           f"rc {p_off.returncode}: {p_off.stderr.strip()[-200:]}")
+
     print("fork_ctest_row: ok" if not fails else f"fork_ctest_row: {fails} failure(s)")
     return 0 if not fails else 1
 

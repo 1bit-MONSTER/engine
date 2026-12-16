@@ -77,6 +77,9 @@ LINE_STYLES = [
       # engine#2761: the known-failure baseline for the same suite -- same shape, same reason. CI
       # caught this on the PR, exactly as the comment above describes, and the refusal is the point.
       "ctest_known_fail.txt",
+      # BACKLOG 12-16: the same baseline for the dynamic-backend tree (ONEBIT_HRX=ON + ONEBIT_LLAMA_HRX_DL=ON),
+      # same '#'-comment data shape -- and CI caught it the same way.
+      "ctest_known_fail_dl.txt",
       # engine#2018: the test-registration baseline of `tests/*_test.py`, same shape and the same reason -- data,
       "unreferenced_py_tests.txt",
       # Gantt "Kernel 7.4 readiness": the moving-ref baseline, same shape and the same reason -- '#'-comment data.

@@ -79,8 +79,19 @@ case "$NO_DEVICE" in
 esac
 
 [ -f "$ROOT/tools/ci/ctest_known_fail.py" ] || skip "tools/ci/ctest_known_fail.py is not on this tree (engine#2825 lands it)"
-[ -f "$ROOT/tools/ci/ctest_known_fail.txt" ] || skip "tools/ci/ctest_known_fail.txt is not on this tree"
 [ -d "$FORK" ] || skip "no fork build tree at $FORK"
+
+# Which baseline: the DYNAMIC-BACKEND tree (ONEBIT_HRX=ON + the default ONEBIT_LLAMA_HRX_DL=ON, the shipped shape
+# since #4356) has its own list, tools/ci/ctest_known_fail_dl.txt, because under GGML_BACKEND_DL=ON ggml-cpu is a
+# module -- the fork's tests that assume a statically linked CPU backend fail there in their own way (the four
+# static-CPU rows triaged in that file, BACKLOG 12-16 / #4575 review). The static tree (GGML_BACKEND_DL=OFF) keeps
+# tools/ci/ctest_known_fail.txt. The build tree's own CMakeCache says which it is.
+BASELINE="tools/ci/ctest_known_fail.txt"
+if grep -q '^GGML_BACKEND_DL:BOOL=ON' "$FORK/CMakeCache.txt" 2>/dev/null; then
+    BASELINE="tools/ci/ctest_known_fail_dl.txt"
+fi
+[ -f "$ROOT/$BASELINE" ] || skip "$BASELINE is not on this tree"
+echo "fork_ctest_known_fail: baseline $BASELINE"
 
 cd "$FORK"
 
@@ -179,7 +190,7 @@ env -u ONEBIT_FORK_CTEST timeout 1500 ctest -j 4 --timeout 600 --output-on-failu
 # re-derive the failure from scratch -- which is what cost this one two wrong explanations.
 rc=0
 python3 "$ROOT/tools/ci/ctest_known_fail.py" --log ctest.log --root "$ROOT" \
-    --outputs "$OUTPUTS" --no-device "$NO_DEVICE" || rc=$?
+    --outputs "$OUTPUTS" --no-device "$NO_DEVICE" --baseline "$BASELINE" || rc=$?
 if [ "$rc" != 0 ]; then
     # NOT `tail`: --output-on-failure prints each failing row's block inline, at its position in the log, so an early
     # failure sits in the part a tail drops (measured on a 121-row run: marker at line 4 of 253, absent from the last

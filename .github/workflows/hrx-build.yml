@@ -218,6 +218,50 @@ jobs:
               [ $? -eq 2 ] || { echo "::error::the tree stamp does not match this build"; exit 1; }
           "$HRX_BUILD/1bit" --version | grep -q "engine ${ENGINE_SHA:0:12}" || {
               echo "::error::1bit --version does not name this build's head sha"; exit 1; }
+
+      # BACKLOG 12-16 (the #4575 review): #4575 pinned the tree above to ONEBIT_LLAMA_HRX_DL=OFF so the fork's HRX
+      # suites exist; that left ONEBIT_HRX=ON + the DL=ON default -- the shipped shape of the binary (libggml-hrx.so
+      # a module beside 1bit) -- built by no job. This second tree IS that configuration: no -DONEBIT_LLAMA_HRX_DL.
+      - name: Configure the dynamic-backend tree (ONEBIT_HRX=ON, ONEBIT_LLAMA_HRX_DL=ON the default)
+        if: steps.scope.outputs.build == 'true'
+        env:
+          ONEBIT_BUILD_ENGINE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          DL_BUILD=$HOME/.cache/hrx-build/bench-dl
+          echo "HRX_BUILD_DL=$DL_BUILD" >> "$GITHUB_ENV"
+          scripts/thermal-run.sh cmake -S . -B "$DL_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DPython3_EXECUTABLE=/usr/bin/python3 \
+            -DONEBIT_HRX=ON -DONEBIT_HRX_BUILD_TESTS=ON
+
+      - name: Build the dynamic-backend tree and its fork test binaries
+        if: steps.scope.outputs.build == 'true'
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          scripts/mem-guard.sh --term 12 scripts/thermal-run.sh cmake --build "$HRX_BUILD_DL" --target onebit -j 4
+          # In the DL=ON tree libggml-hrx.so is a MODULE_LIBRARY built by the fork (hrx/llama/bin/), not the shared
+          # library the static tree links; the 15 libggml-{base,cpu-*}.so modules are the ones copied beside 1bit.
+          ls -l "$HRX_BUILD_DL/1bit" "$HRX_BUILD_DL/hrx/llama/bin/libggml-hrx.so" "$HRX_BUILD_DL/hrx/llama/bin/llama-server"
+          ls "$HRX_BUILD_DL"/libggml-cpu-*.so > /dev/null
+          # -k 0 like the static tree: the DL=ON baseline (tools/ci/ctest_known_fail_dl.txt) names the two rows
+          # whose targets fail to link (test-sched-unplaced, test-backend-tensor-get-abort) as `Not Run`.
+          scripts/mem-guard.sh --term 12 scripts/thermal-run.sh cmake --build "$HRX_BUILD_DL/hrx/llama" -j 4 -- -k 0 \
+            || echo "one or more fork test targets did not build in the DL=ON tree; ctest reports them as Not Run"
+
+      - name: Stamp the dynamic-backend tree
+        if: steps.scope.outputs.build == 'true'
+        env:
+          ENGINE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/bench_stamp.py write --tree "$HRX_BUILD_DL" --root "$PWD" \
+              --engine "${ENGINE_SHA:0:12}"
+          "$HRX_BUILD_DL/1bit" --version | grep -q "engine ${ENGINE_SHA:0:12}" || {
+              echo "::error::the DL=ON 1bit --version does not name this build's head sha"; exit 1; }
+
       - name: Run the fork's own ctest rows
         if: steps.scope.outputs.build == 'true'
         env:
@@ -355,6 +399,31 @@ jobs:
             grep -h "ctest_known_fail:" "$log" | tail -3
           else
             echo "note: no ctest_known_fail summary in $log -- the row passed without saying what it read"
+          fi
+          # ---- the dynamic-backend tree (ONEBIT_HRX=ON + the default ONEBIT_LLAMA_HRX_DL=ON) --------------------
+          # Its fork_ctest_known_fail row picks tools/ci/ctest_known_fail_dl.txt from that tree's CMakeCache
+          # (GGML_BACKEND_DL:BOOL=ON): the four static-CPU fork rows are triaged there (BACKLOG 12-16). Same
+          # ticket, same HSA env (libhsa and LD_LIBRARY_PATH are already exported above).
+          if [ -n "${HRX_BUILD_DL:-}" ]; then
+            echo "hrx-build: DL=ON tree $HRX_BUILD_DL (ONEBIT_LLAMA_HRX_DL=ON, the shipped default)"
+            rc_dl=0
+            row_dl=$(ONEBIT_FORK_CTEST=1 HRX_BUILD="$HRX_BUILD_DL" "${ticket[@]}" \
+                     ctest --test-dir "$HRX_BUILD_DL" -R '^fork_ctest_known_fail$' --output-on-failure 2>&1) || rc_dl=$?
+            if [ "$rc_dl" = 4 ] && [ "${#ticket[@]}" -gt 0 ]; then
+              printf '%s\n' "$row_dl"; echo "::error::box-hold: no GPU ticket within 90 min for the DL=ON rows"; exit 1
+            fi
+            [ "$rc_dl" = 0 ] || { printf '%s\n' "$row_dl"; exit 1; }
+            printf '%s\n' "$row_dl"
+            case "$row_dl" in
+              *"fork_ctest_known_fail"*"***Skipped"*)
+                echo "::error::fork_ctest_known_fail SKIPPED in the DL=ON tree -- the ratchet did not run"; exit 1 ;;
+            esac
+            log_dl="$HRX_BUILD_DL/Testing/Temporary/LastTest.log"
+            if grep -q "ctest_known_fail:" "$log_dl" 2>/dev/null; then
+              grep -h "ctest_known_fail:" "$log_dl" | tail -3
+            else
+              echo "note: no ctest_known_fail summary in $log_dl -- the DL row passed without saying what it read"
+            fi
           fi
       # engine#2858: a tree that cannot say where it came from is not a measurement. On 11-18 this tree
       # reported IQ1_S prefill at 11.22 tok/s where four local builds of the same source on the same box gave

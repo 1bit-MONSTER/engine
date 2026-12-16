@@ -284,10 +284,12 @@ are read.
   but its quality is the 3.0–3.8 rows above (70–84 % top-1), far under 95 %. The bandwidth win is real
   and unusable at the same gate.
 
-    # one arm, same flags as the rows above (quality), then HRX speed
-    llama-perplexity -m ARM.gguf -f wiki.test.raw -c 512 -b 2048 -ub 512 -t 16 -ngl 0 \
-        --chunks 64 --kl-divergence-base base-bf16-64x512.kld --kl-divergence
-    llama-bench -m ARM.gguf -ngl 99 -p 512 -n 128 -r 3 -t 16
+```sh
+# one arm, same flags as the rows above (quality), then HRX speed
+llama-perplexity -m ARM.gguf -f wiki.test.raw -c 512 -b 2048 -ub 512 -t 16 -ngl 0 \
+    --chunks 64 --kl-divergence-base base-bf16-64x512.kld --kl-divergence
+llama-bench -m ARM.gguf -ngl 99 -p 512 -n 128 -r 3 -t 16
+```
 
 Files kept: base `.kld` and per-arm logs on `strixhalo` under `/data/dev/st-bpw/` (the arms themselves
 were deleted after measuring).

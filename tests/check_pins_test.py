@@ -100,6 +100,14 @@ class OnBranchTest(unittest.TestCase):
         self.assertIn("b" * 9, error)
         self.assertIn("4 commit(s)", error)
 
+    def test_the_count_is_commits_not_on_the_branch(self):
+        # compare(new, branch) puts `new` in GitHub's base and `branch` in its head: behind_by counts the
+        # commits the base (`new`, the pin) has that the head (`branch`, the trunk) lacks. Saying "only on
+        # the branch" inverted the direction and described a branch-ahead tip as trunk-only commits.
+        error = check_pins.on_branch_error("third_party/llama.cpp", self.BRANCH, "b" * 40, 4)
+        self.assertIn("4 commit(s) not on `1bit/hrx-vulkan-patched`", error)
+        self.assertNotIn("only on the branch", error)
+
     def test_one_commit_behind_is_refused_too(self):
         self.assertIsNotNone(check_pins.on_branch_error("third_party/hrx-system", "1bit/main", "c" * 40, 1))
 

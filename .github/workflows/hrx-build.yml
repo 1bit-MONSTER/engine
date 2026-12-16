@@ -242,7 +242,10 @@ jobs:
         run: |
           set -euo pipefail
           scripts/mem-guard.sh --term 12 scripts/thermal-run.sh cmake --build "$HRX_BUILD_DL" --target onebit -j 4
-          ls -l "$HRX_BUILD_DL"/bin/libggml-hrx.so "$HRX_BUILD_DL"/hrx/llama/bin/llama-server
+          # In the DL=ON tree libggml-hrx.so is a MODULE_LIBRARY built by the fork (hrx/llama/bin/), not the shared
+          # library the static tree links; the 15 libggml-{base,cpu-*}.so modules are the ones copied beside 1bit.
+          ls -l "$HRX_BUILD_DL/1bit" "$HRX_BUILD_DL/hrx/llama/bin/libggml-hrx.so" "$HRX_BUILD_DL/hrx/llama/bin/llama-server"
+          ls "$HRX_BUILD_DL"/libggml-cpu-*.so > /dev/null
           # -k 0 like the static tree: the DL=ON baseline (tools/ci/ctest_known_fail_dl.txt) names the two rows
           # whose targets fail to link (test-sched-unplaced, test-backend-tensor-get-abort) as `Not Run`.
           scripts/mem-guard.sh --term 12 scripts/thermal-run.sh cmake --build "$HRX_BUILD_DL/hrx/llama" -j 4 -- -k 0 \

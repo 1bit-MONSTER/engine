@@ -76,7 +76,11 @@ The gate is six boxes, each one an artefact rather than a promise:
                   measured anything.
   6. sweet spot   the candidate shown against at least one higher-quality and one faster/smaller rung on the
                   same reference and instrument, with the selection rule and its arithmetic named -- or a
-                  one-line declaration that the pick is deliberately quality-first or speed-first.
+                  one-line declaration that the pick is deliberately quality-first or speed-first. The pick
+                  row the ladder advertises must itself measure >= 95 % same-top-1 in the ladder's top-1
+                  column: a bold pick under the bar is held (`sweet-spot-pick-under-bar`, `held`), because
+                  the bar was otherwise read only from box 5's summary row while the card pointed at a
+                  worse rung.
 
 This tool reads; it never writes a repo, a card or a file. Every request is a GET on the public HF API (plus
 `/raw/main/README.md`), the token comes from HF_TOKEN (or HUGGING_FACE_HUB_TOKEN) and is never printed -- not in
@@ -473,6 +477,24 @@ def same_top1_pct(text):
     return None
 
 
+def top1_cell_pct(cell):
+    """the same-top-1 percentage a single table cell states, or None when it states no percentage.
+
+    Only a stated percentage counts: `77.6 %` is one, `0.776` is the fraction form of the same number, and an
+    admission (`unmeasured`) is no number at all. A bare integer in a test ladder (`| 9 |`) is not a percentage
+    and is not read as one -- the ladder examples in the self-test use small integers as stand-ins, and reading
+    `9` as 9 % would fail ladders that never claimed a same-top-1 at all."""
+    if not cell or UNMEASURED_CELL.search(cell):
+        return None
+    m = TOPP1_PCT.search(cell)
+    if m:
+        return float(m.group(1))
+    if "%" in cell:
+        return None
+    m = TOPP1_FRACTION.search(cell)
+    return float(m.group(1)) * 100.0 if m else None
+
+
 def readme_evidence(text):
     """What the README actually shows: a quality row, a speed row, and how complete the sweep is.
 
@@ -625,8 +647,16 @@ def sweet_spot(text, siblings=()):
                                     for sib in siblings)
                 else:
                     published = True  # "this file": no quant token to look for, so the row is the artifact
+            # The pick row's OWN same-top-1, read from the ladder's top-1 column when the ladder has one: a card
+            # that advertises a rung under the owner's bar as its pick is held back (fleet BACKLOG line 245,
+            # measured 2026-12-15: the Mamba-370M-GGUF card bolded its 77.6 % Q6_K rung as the pick and box 6 read
+            # it as a pass because the bar was only checked against the single summary row box 5 reads).
+            top1_col = next((i for i, c in enumerate(head) if re.search(r"top[- ]?1|same top", c, re.I)), None)
+            pick_top1 = None
+            if pick is not None and top1_col is not None and top1_col < len(rows[pick]):
+                pick_top1 = top1_cell_pct(rows[pick][top1_col])
             ladders.append({"rows": len(rows), "pick": pick, "both_sides": pick is not None and 0 < pick < len(rows) - 1,
-                            "published": published, "header": head})
+                            "published": published, "header": head, "pick_top1": pick_top1})
     out = {"ladders": ladders, "criterion": crit.group(0) if crit else None, "qualifier": qual.group(0) if qual else None}
     # A qualifier is a one-line claim ABOUT a pick, so it needs a pick to qualify: a ladder with both neighbours, or a
     # named selection rule. Without either it is prose that no row backs -- "This repo publishes quality-first." on a
@@ -637,6 +667,15 @@ def sweet_spot(text, siblings=()):
         out["verdict"] = "measured"
         if not all(l["published"] is not False for l in ladders):
             out["verdict"] = "pick-not-published"
+        # The advertised pick is itself under the owner's bar: the ladder brackets one candidate, but that
+        # candidate is a rung the gate holds back, so the card cannot present it as the sweet spot (fleet BACKLOG
+        # line 245). A declared speed-first / quality-first pick is the honest alternative and takes the qualifier
+        # branch below; a recorded `gate-waived: sweet_spot` decision still waives this box like any other fail.
+        under = [l for l in ladders if l["both_sides"] and l.get("pick_top1") is not None
+                 and l["pick_top1"] < TOPP1_BAR]
+        if under:
+            out["verdict"] = "pick-under-bar"
+            out["pick_top1"] = under[0]["pick_top1"]
     elif qual and backed:
         out["verdict"] = "declared-speed-first" if re.search(r"speed[- ]first|speed experiment|speed variant|not a quality pick|below our quality bar", low) else "declared-quality-first"
     elif qual:
@@ -1617,9 +1656,14 @@ def check(hf, repo, org, card_dir=None):
                       "ladder-no-both-sides": "the pick is at an end of the ladder, so one neighbour is missing",
                       "prose-only": "neighbours named in prose, not a table row with its own instrument",
                       "qualifier-unbacked": "a qualifier with no ladder and no named selection rule, so no row backs it",
-                      "pick-not-published": "the ladder's pick is not a file this repo publishes"}.get(
+                      "pick-not-published": "the ladder's pick is not a file this repo publishes",
+                      "pick-under-bar": "the ladder's pick measures %.2f %% same top-1, under the %.0f %% bar "
+                                        "(owner ruling 2026-12-11): the rung the card advertises is held back, not "
+                                        "published" % (ss.get("pick_top1", -1.0), TOPP1_BAR)}.get(
                           ss["verdict"], "sweet spot not shown")
-        box["refusal"] = "sweet-spot-unmeasured"
+        box["refusal"] = "sweet-spot-pick-under-bar" if ss["verdict"] == "pick-under-bar" else "sweet-spot-unmeasured"
+        if ss["verdict"] == "pick-under-bar":
+            box["held"] = True
     r["boxes"]["sweet_spot"] = box
     apply_gate_waivers(hf, r, readme)
 
@@ -2466,6 +2510,52 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(up["boxes"]["sweet_spot"]["verdict"] == "fail", "a ladder whose pick is not published fails box 6")
     ok(sweet_spot("| q | size | KLD |\n|---|---|---|\n| a | 1 | 2 |\n| **x-Q8_0, best overall** | 2 | 1 |\n| c | 3 | 0 |",
                   ["x-Q4_K_M.gguf"])["verdict"] == "pick-not-published", "pick-not-published is detected directly")
+    # The advertised pick's OWN same-top-1 is checked against the bar (fleet BACKLOG line 245): the bar used to be
+    # read only from box 5's single summary row, so a card could bold a 77.6 % rung as its pick and still pass
+    # box 6. A ladder whose pick row states a same-top-1 under the bar is `pick-under-bar` (held).
+    _ladder_top1 = ("| **Qwen3.8-27B** | size | Mean KLD | Same top-1 |\n|---|---|---|---|\n"
+                    "| Q8_0 | 1 | 0.0186 | 92.16 % |\n"
+                    "| **Q6_K, sweet spot** | 2 | 0.1320 | 78.78 % |\n"
+                    "| Q4_K_M | 3 | 0.2546 | 72.21 % |\n"
+                    "\nSelection: best KLD per GiB at held decode.\n")
+    _st = sweet_spot(_ladder_top1, ["Q8_0.gguf", "M-Q6_K.gguf"])
+    ok(_st["verdict"] == "pick-under-bar" and abs(_st.get("pick_top1", -1.0) - 78.78) < 1e-9,
+       "a ladder whose pick row measures under the 95 %% bar is pick-under-bar: %s" % _st)
+    ok(sweet_spot(_ladder_top1.replace("| 78.78 % |", "| 96.2 % |"),
+                  ["Q8_0.gguf", "M-Q6_K.gguf"])["verdict"] == "measured",
+       "a pick row at or above the bar stays measured")
+    ok(sweet_spot(_ladder_top1.replace("| 78.78 % |", "| unmeasured |"),
+                  ["Q8_0.gguf", "M-Q6_K.gguf"])["verdict"] == "measured",
+       "an admitted pick top-1 is not read as a number")
+    ok(sweet_spot(_ladder_top1.replace("Same top-1", "Notes"),
+                  ["Q8_0.gguf", "M-Q6_K.gguf"])["verdict"] == "measured",
+       "a ladder with no top-1 column does not invent a pick percentage")
+    _under = GGUF_README.replace(
+        "## Ladder\n| quant | size GiB | mean KLD | decode tok/s |\n|---|---|---|---|\n"
+        "| Q4_K_M | 15.0 | 0.020 | 18.9 |\n"
+        "| **Q4_K_M+MTP** | **15.7** | **0.020** | **18.9** |\n"
+        "| Q5_K_M | 17.0 | 0.014 | 17.0 |\n",
+        "## Ladder\n| quant | size GiB | mean KLD | same top-1 | decode tok/s |\n|---|---|---|---|---|\n"
+        "| Q4_K_M | 15.0 | 0.020 | 96.1 % | 18.9 |\n"
+        "| **Q4_K_M+MTP** | **15.7** | **0.020** | **77.6 %** | **18.9** |\n"
+        "| Q5_K_M | 17.0 | 0.014 | 95.8 % | 17.0 |\n")
+    base["1bit-MONSTER/Qwen3.8-27B-UNDERPICK"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                      ["README.md", "LICENSE", "M-Q4_K_M.gguf"], _under)
+    upk = check(hf, "1bit-MONSTER/Qwen3.8-27B-UNDERPICK", "1bit-MONSTER")
+    ok(upk["boxes"]["sweet_spot"]["verdict"] == "fail" and upk["boxes"]["sweet_spot"].get("held") is True,
+       "box 6 holds a card whose bold pick is under the bar: %s" % upk["boxes"]["sweet_spot"])
+    ok(upk["boxes"]["sweet_spot"].get("refusal") == "sweet-spot-pick-under-bar",
+       "the held refusal is named sweet-spot-pick-under-bar")
+    ok("77.60" in upk["boxes"]["sweet_spot"]["why"], "the refusal names the pick's measured number")
+    ok(upk["boxes"]["measured"]["verdict"] == "pass", "the summary row box 5 reads is untouched")
+    base["1bit-MONSTER/Qwen3.8-27B-UNDERPICKW"] = model(
+        "apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],
+        _under + "\ngate-waived: sweet_spot -- the pick is under the 95 % bar and every rung above it was "
+                 "measured and also misses -- #3723\n")
+    upw = check(hf, "1bit-MONSTER/Qwen3.8-27B-UNDERPICKW", "1bit-MONSTER")
+    ok(upw["boxes"]["sweet_spot"]["verdict"] == "waived"
+       and upw["boxes"]["sweet_spot"].get("waived_from") == "fail",
+       "a recorded gate-waived: sweet_spot decision still waives the held pick: %s" % upw["boxes"]["sweet_spot"])
 
     speed = GGUF_README + "\nThis is a speed experiment, not a quality pick.\n"
     base["1bit-MONSTER/Qwen3.8-27B-SPEED"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"], speed)

@@ -109,7 +109,8 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     path = a.file or os.path.join(root, "docs", "milestones.md")
     try:
-        text = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
     except OSError as e:
         print("doc_milestone_check: cannot read %s: %s" % (path, e))
         return 2

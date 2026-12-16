@@ -116,10 +116,11 @@ jobs:
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'pin rollback')
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # alert #218 (actions/untrusted-checkout): base ref and PR number come through env, never interpolated into
-          # the shell script (${{ }} in a run: block is text from the event; env values are not).
+          # alert #218 (actions/untrusted-checkout): base ref and the merge commit come through env, never interpolated
+          # into the shell script (${{ }} in a run: block is text from the event; env values are not). No pull ref is
+          # fetched by hand either: HEAD already IS GitHub's merge ref, checked out by actions/checkout.
           BASE_REF: ${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           # Compare against the base BRANCH as it is now, not `pull_request.base.sha`. That field is frozen at the
           # event that triggered the run, so a branch that fell behind an unrelated pin bump passes this required
@@ -135,7 +136,11 @@ jobs:
           # a few commits for the merge ref (its two parents and the base it was merged into) and the base branch
           # down to that point.
           git fetch -q --no-tags --deepen=50 origin "$BASE_REF"
-          git fetch -q --no-tags --deepen=10 origin "+refs/pull/$PR_NUMBER/merge:refs/remotes/pull/$PR_NUMBER/merge"
+          # alert #218: the second deepen names the commit that is already checked out (the merge ref's sha), not
+          # `refs/pull/<N>/merge` as a fetch refspec -- a hand-fetched pull ref is what CodeQL's
+          # actions/untrusted-checkout flags. Deepening by sha gives HEAD's two parents and their ancestry, which
+          # is all merge-base(base, HEAD) needs.
+          git fetch -q --no-tags --deepen=10 origin "$HEAD_SHA"
           # alert #218: this step is a required gate ON the PR, so it must run the checker the BASE branch carries,
           # not the copy in the PR's own tree -- a PR that edits tools/check_pins.py could otherwise pass its own
           # gate (the checker imports only the standard library: json/os/re/subprocess/sys/urllib). The base ref

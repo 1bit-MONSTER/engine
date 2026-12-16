@@ -57,7 +57,8 @@ The gate is six boxes, each one an artefact rather than a promise:
                   provenance. Waived, not failed, on a repo whose bytes are GGUF (`applies=False`), so it never
                   prints a box it does not have.
 
-  4. loom         a Loom card in the same model family (a repo carrying model.json + model.json.lock), or one of
+  4. loom         a PUBLIC Loom card in the same model family (a repo carrying model.json + model.json.lock; a
+                  private card is visible only to an authenticated reader, so it counts for none), or one of
                   the two documented hatches: `no-loom-yet: <arch> -- #issue` (no Loom path exists for this
                   architecture yet) or `declined: <reason>` (not a release: an input to a card, an experiment, a
                   superseded quant). A hatch is recorded on the card with its reason, or it does not exist.
@@ -1540,6 +1541,15 @@ def check(hf, repo, org, card_dir=None):
         shared = same_family(repo, m["id"])
         if not shared:
             continue
+        if m.get("private"):
+            # The org listing is per-token: a private card appears only for an authenticated reader (measured
+            # 2026-12-15, fleet BACKLOG line 242: 1bit-MONSTER/GLM-4.7-Flash-GGUF-loom answered 401 anonymous,
+            # so the loom box passed on ryzen's token and failed on strixhalo's). A card a reader cannot open
+            # is no evidence for that reader -- count public cards only, so the verdict is the same for every
+            # reader. Not `gated`: a gated repo's listing/metadata is public, only its files need acceptance.
+            r["notes"].append("loom card %s is private: not counted, so the verdict does not depend on the "
+                              "reader's token" % m["id"])
+            continue
         try:
             md = repo_detail(hf, m["id"])
         except urllib.error.HTTPError:
@@ -1864,7 +1874,8 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
 
         def json(self, path):
             if path.startswith("/?"):
-                return [{"id": k} for k in self.models]
+                return [dict({"id": k}, **{f: self.models[k][f] for f in ("private", "gated")
+                                            if f in self.models[k]}) for k in self.models]
             repo = urllib.parse.unquote(path.split("?")[0].lstrip("/"))
             if repo not in self.models:
                 raise urllib.error.HTTPError(repo, 404, "not found", {}, None)
@@ -1970,6 +1981,30 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     ok(card_repo["boxes"]["loom"]["verdict"] == "pass" and card_repo["boxes"]["loom"].get("why") == "this repo is the card",
        "a card repo is its own Loom evidence")
     ok(card_repo["boxes"]["gguf"]["verdict"] == "fail", "a card repo with no gguf and no lock does not pass gguf")
+
+    # The org listing is per-token: a private card shows up only for an authenticated reader (fleet BACKLOG
+    # line 242, measured 2026-12-15: 1bit-MONSTER/GLM-4.7-Flash-GGUF-loom -> 401 anonymous, so the loom box
+    # passed on an authenticated run and failed on an anonymous one). Only public cards count, so the verdict
+    # is the same for every reader.
+    base["1bit-MONSTER/Inkling-2-Mini-Q4_K_M-GGUF"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                            ["README.md", "LICENSE", "M-Q4_K_M.gguf"])
+    base["1bit-MONSTER/Inkling-2-Mini-GGUF-loom"] = dict(
+        model("apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "model.json", "model.json.lock"]),
+        private=True)
+    auth = check(FakeHF(dict(base)), "1bit-MONSTER/Inkling-2-Mini-Q4_K_M-GGUF", "1bit-MONSTER")
+    anon = check(FakeHF({k: v for k, v in base.items() if not v.get("private")}),
+                 "1bit-MONSTER/Inkling-2-Mini-Q4_K_M-GGUF", "1bit-MONSTER")
+    ok(auth["boxes"]["loom"]["verdict"] == anon["boxes"]["loom"]["verdict"] == "fail"
+       and not auth["boxes"]["loom"].get("cards"),
+       "a private family card does not satisfy the Loom box for an authenticated reader: %s" % auth["boxes"]["loom"])
+    ok(any("private" in n for n in auth["notes"]), "the private-card skip is noted, not silent: %s" % auth["notes"])
+    base["1bit-MONSTER/Inkling-2-Mini-Q4_K_M-GGUF-pub"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                               ["README.md", "LICENSE", "M-Q4_K_M.gguf"])
+    base["1bit-MONSTER/Inkling-2-Mini-GGUF-loom-pub"] = model("apache-2.0", ["Qwen/Qwen3.8-27B"],
+                                                             ["README.md", "LICENSE", "model.json", "model.json.lock"])
+    pub = check(FakeHF(dict(base)), "1bit-MONSTER/Inkling-2-Mini-Q4_K_M-GGUF-pub", "1bit-MONSTER")
+    ok(pub["boxes"]["loom"]["verdict"] == "pass" and pub["boxes"]["loom"].get("nearest") == "1bit-MONSTER/Inkling-2-Mini-GGUF-loom-pub",
+       "a public card in the family still satisfies the Loom box, the private one beside it is skipped: %s" % pub["boxes"]["loom"])
 
     noc = check(hf, "1bit-MONSTER/Qwen3.8-27B-NORECIPE", "1bit-MONSTER")
     ok(noc["boxes"]["gguf"]["verdict"] == "fail", "bytes with no recipe fail gguf")

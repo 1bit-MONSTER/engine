@@ -36,10 +36,12 @@ Evidence: the file in `siblings`, the command line in the README, the 64-hex sou
 
 ### 2. A Loom package, or `no-loom-yet`
 
-- [ ] A Loom card in the model's family: a repo carrying `model.json` **and** `model.json.lock`
-      (generated through loom-skills, `loom-card/3`), whose checkpoint is the same model — byte-exact
-      or same-model-other-quant — and whose gate row was measured on the device. A README that says
-      the word "Loom" is not a card.
+- [ ] A **public** Loom card in the model's family: a repo carrying `model.json` **and**
+      `model.json.lock` (generated through loom-skills, `loom-card/3`), whose checkpoint is the same
+      model — byte-exact or same-model-other-quant — and whose gate row was measured on the device. A
+      README that says the word "Loom" is not a card. A private card is visible only to an
+      authenticated reader (the org listing is per-token), so it counts for no reader — the checker
+      skips `private: true` cards and notes it, and the verdict is the same for every reader.
 - [ ] Or the `no-loom-yet` hatch below, recorded with a reason and a tracking issue.
 
 Evidence: the card repo id, its revision, and the `model.json.lock` checkpoint sha256; or the

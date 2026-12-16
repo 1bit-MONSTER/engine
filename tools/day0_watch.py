@@ -428,6 +428,65 @@ def slim_config(cfg):
     return out
 
 
+def filing_plan(index, issues):
+    """Decide what the filing job does for each release in `index`, given the repo's day-0 issues.
+
+    `issues` is the `gh issue list --label day0 --state all --json number,title,state,body,comments` array: every
+    day-0 issue in ANY state. Matching is on the exact issue title.
+
+    A CLOSED issue with the same title means that release is already handed off and its issue closed (triaged, or
+    the row landed). The hourly window still lists the release for a day, so the filing job re-filed the same
+    model every hour (#4561 re-filed unsloth/DeepSeek-V4.1-Flash-1214 after #4502 was closed). That case is a
+    skip, never a new issue. An open issue with the marker is a skip, an open issue without it is a comment (the
+    verdict changed), and no issue at all is a create.
+
+    Returns [(action, number, why, row)] in index order with action `create` | `comment` | `skip`.
+    """
+    by_title = {}
+    for it in issues or []:
+        if isinstance(it, dict):
+            by_title.setdefault(it.get("title") or "", []).append(it)
+    plan = []
+    for row in index or []:
+        title = row.get("title") or ""
+        marker = row.get("marker") or ""
+        matches = by_title.get(title, [])
+        closed = [it for it in matches if str(it.get("state") or "").lower() == "closed"]
+        if closed:
+            num = closed[0].get("number")
+            plan.append(("skip", num, "closed #%s already settles %s: not re-filed" % (num, title), row))
+            continue
+        opened = [it for it in matches if str(it.get("state") or "").lower() != "closed"]
+        if not opened:
+            plan.append(("create", None, "", row))
+            continue
+        it = opened[0]
+        num = it.get("number")
+        text = "\n".join([str(it.get("body") or "")] +
+                         [str(c.get("body") or "") for c in (it.get("comments") or []) if isinstance(c, dict)])
+        if marker and marker in text:
+            plan.append(("skip", num, "#%s already carries %s" % (num, marker), row))
+        else:
+            plan.append(("comment", num, "", row))
+    return plan
+
+
+def plan_tsv(index, issues):
+    """The plan as the filing job reads it: one tab-separated row per release, in index order.
+
+    Columns: action, issue number (or -), title, marker, body_b64, repos (comma), why. Every field is a single
+    line with no tab (the body is base64), so the shell reads it with `IFS=$'\t' read`.
+    """
+    def clean(v):
+        return " ".join(str(v if v is not None else "").split())
+    out = []
+    for action, number, why, row in filing_plan(index, issues):
+        out.append("\t".join([action, str(number if number is not None else "-"), clean(row.get("title")),
+                              clean(row.get("marker")), str(row.get("body_b64") or ""),
+                              clean(",".join(row.get("repos") or [])), clean(why)]))
+    return "\n".join(out) + ("\n" if out else "")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Hourly HF release watch with automatic day-0 triage.")
     ap.add_argument("--since-days", type=float, default=1.0, help="window to re-check (default 24 h)")
@@ -440,6 +499,9 @@ def main():
     ap.add_argument("--self-test", action="store_true", help="offline 7-day replay from tests/fixtures/day0")
     ap.add_argument("--capture-fixture", metavar="PATH",
                     help="rewrite the self-test fixture from a live 7-day listing (needs network)")
+    ap.add_argument("--filing-plan", metavar="ISSUES.json",
+                    help="TSV filing plan for --index against the repo's day-0 issues in any state (gh issue list json)")
+    ap.add_argument("--index", metavar="INDEX.json", help="the --issue-bodies index the filing job files from")
     ap.add_argument("--fixture", default=FIXTURES, help=argparse.SUPPRESS)
     args = ap.parse_args()
 
@@ -447,6 +509,19 @@ def main():
         return capture_fixture(args.capture_fixture, args.limit)
     if args.self_test:
         return self_test(args.fixture)
+    if args.filing_plan:
+        if not args.index:
+            ap.error("--filing-plan needs --index")
+        try:
+            with open(args.filing_plan, encoding="utf-8") as f:
+                issues = json.load(f)
+            with open(args.index, encoding="utf-8") as f:
+                index = json.load(f)
+        except (OSError, ValueError) as e:
+            print("day0-watch: cannot read the filing plan inputs: %s" % e, file=sys.stderr)
+            return 2
+        sys.stdout.write(plan_tsv(index, issues))
+        return 0
 
     orgs = [o.strip() for o in args.orgs.split(",") if o.strip()] or list(ORGS)
     try:

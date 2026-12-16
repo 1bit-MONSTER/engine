@@ -210,6 +210,55 @@ check("workflow: no step reads the watch runner's path", '"$file"' not in wt and
 check("workflow: a dispatch is a dry run unless asked to file",
       "dry_run" in wt and "inputs.dry_run" in wt, "")
 
+# --- 6. the filing plan: a CLOSED day-0 issue settles its release, so the hourly window does not re-file it --
+# #4561 re-filed unsloth/DeepSeek-V4.1-Flash-1214 at 02:17Z after #4502 was closed: the old dedupe looked at
+# OPEN issues only, so once the issue closed the next hourly window filed the same release again.
+def _row(repo="Acme/Widget-4B", verdict="new-arch", marker="<!-- day0: Acme/Widget-4B new-arch -->"):
+    return {"title": "day0: " + repo, "marker": marker, "body_b64": "", "repos": [repo], "verdict": verdict}
+
+idx = [_row()]
+closed_issue = {"number": 4502, "title": "day0: Acme/Widget-4B", "state": "CLOSED", "body": "x", "comments": []}
+p = dw.filing_plan(idx, [closed_issue])
+check("plan: a closed day-0 issue for the title is a skip, not a re-file (#4561 after #4502)",
+      len(p) == 1 and p[0][0] == "skip" and p[0][1] == 4502 and "closed #4502" in p[0][2], repr(p))
+check("plan: no day-0 issue at all is a create", dw.filing_plan(idx, [])[0][0] == "create")
+open_issue = {"number": 77, "title": "day0: Acme/Widget-4B", "state": "OPEN", "body": "", "comments": []}
+check("plan: an open issue without the marker is a comment",
+      dw.filing_plan(idx, [open_issue])[0][0:2] == ("comment", 77))
+marked = dict(open_issue, body="text\n<!-- day0: Acme/Widget-4B new-arch -->\n")
+check("plan: an open issue carrying the marker is a skip", dw.filing_plan(idx, [marked])[0][0] == "skip")
+commented = dict(open_issue, comments=[{"body": "<!-- day0: Acme/Widget-4B new-arch -->"}])
+check("plan: the marker in a comment also dedupes", dw.filing_plan(idx, [commented])[0][0] == "skip")
+other_closed = {"number": 12, "title": "day0: Other/Thing-1B", "state": "CLOSED", "body": "", "comments": []}
+check("plan: a closed issue for a DIFFERENT release does not skip this one",
+      dw.filing_plan(idx, [other_closed])[0][0] == "create")
+p2 = dw.filing_plan(idx, [dict(closed_issue, number=4561), closed_issue])
+check("plan: two closed issues for the title -> one skip naming a closed one",
+      len(p2) == 1 and p2[0][0] == "skip" and p2[0][1] in (4502, 4561), repr(p2))
+tsv = dw.plan_tsv(idx, [closed_issue])
+check("plan_tsv: one tab-separated line, action first, why last, title intact",
+      tsv.count("\n") == 1 and tsv.split("\t")[0] == "skip" and tsv.split("\t")[1] == "4502"
+      and tsv.split("\t")[2] == "day0: Acme/Widget-4B" and "closed #4502" in tsv, repr(tsv))
+with tempfile.TemporaryDirectory() as td:
+    ij = os.path.join(td, "issues.json")
+    xj = os.path.join(td, "index.json")
+    with open(ij, "w", encoding="utf-8") as f:
+        json.dump([closed_issue], f)
+    with open(xj, "w", encoding="utf-8") as f:
+        json.dump(idx, f)
+    saved = sys.argv
+    try:
+        sys.argv = ["day0_watch.py", "--filing-plan", ij, "--index", xj]
+        rc_p, out_p = quiet(dw.main)
+    finally:
+        sys.argv = saved
+    check("--filing-plan CLI: prints the TSV plan for a closed issue and exits 0",
+          rc_p == 0 and out_p.startswith("skip\t4502\t"), repr((rc_p, out_p[:80])))
+check("workflow: the watch job lists day-0 issues in ANY state and plans via --filing-plan",
+      "--state all" in wt and "issues: read" in wt and "--filing-plan" in wt, "")
+check("workflow: the file job executes the plan and no longer looks up open issues itself",
+      "--state open" not in wt and "plan.tsv" in wt, "")
+
 print()
 if failures:
     print("%d check(s) failed" % len(failures))

@@ -57,13 +57,16 @@ Each hourly run that has something to say writes one issue per **release** (`day
 checkpoint: a family published at four sizes is one day-0 event with four downloads. The issue carries the
 verdict, the table row that decided it, the Loom/checked state, and the clock above. Re-filing is deduped by
 an HTML marker per (repo, verdict, target), so the same model never comments twice and a changed verdict
-still lands.
+still lands. The plan is made against **every** day-0 issue in any state: a closed issue for the same release
+means the hand-off is done, so the next hourly window that still lists the release skips it instead of filing
+it again (engine#4561 re-filed `unsloth/DeepSeek-V4.1-Flash-1214` after #4502 was closed).
 
 ```bash
 tools/day0_watch.py                    # last 24 h, human rows
 tools/day0_watch.py --json             # machine rows (the workflow's input)
 tools/day0_watch.py --since-days 7     # what an hourly window would have caught this week
 tools/day0_watch.py --issue-bodies DIR # one body per release + index.json (the bodies also travel in it)
+tools/day0_watch.py --filing-plan ISSUES.json --index INDEX.json   # the plan: create / comment / skip per release
 tools/day0_watch.py --self-test        # offline replay of tests/fixtures/day0/replay-7d.json
 tools/day0_watch.py --capture-fixture tests/fixtures/day0/replay-7d.json   # re-record the replay (network)
 ```

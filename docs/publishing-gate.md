@@ -100,11 +100,21 @@ the one line on the card that names the licence and its obligations.
       pins with repo + revision + sha256 (the same pin box 3 accepts), not a file the repo hosts.
 - [ ] If the pick is deliberately **not** the middle — quality-first or speed-first — the card says
       so in one line, and does not imply it is the optimum.
+- [ ] The pick row itself measures **at or above the 95 % same-top-1 bar** in the ladder's top-1
+      column. A card that bolds a rung under the bar as its pick is held: `sweet-spot-pick-under-bar`
+      with `held`, naming the pick's number. The bar is not read only from the card's single summary
+      row (box 5) — the rung the card advertises as its pick is what a reader downloads. This applies
+      when the card names a quality selection rule, so a qualifying sentence does not override it (the
+      Mamba-370M card that raised the finding says "Below our quality bar" while bolding a 77.6 % pick);
+      a card with no named rule takes the declared speed-first / quality-first qualifier branch, and a
+      recorded `gate-waived: sweet_spot` decision waives box 6.
 
 Evidence: the ladder table (rows = arms, one column = the cost, one = the quality), the pick row, and
 the sentence naming the rule. A comparison against arms of a different family (e.g. NVFP4 arms when
 the candidate is a k-quant, with Q4_K_XL / Q5_K_M / Q6_K unmeasured) is **not** a ladder on the same
-reference and is refused as `sweet-spot-unmeasured`.
+reference and is refused as `sweet-spot-unmeasured`. A ladder whose bold pick states a same-top-1 below
+the bar is refused as `sweet-spot-pick-under-bar` (`held`); a ladder with no top-1 column is judged as
+before.
 
 ## The escape hatches
 

@@ -59,11 +59,13 @@ cp -a "$build/1bit" "$stage/"
 # engine#4452: `1bit serve` starts hrx-keepalive from beside itself for every HRX route (app/serve.cpp start_hrx_keepalive)
 [ -f "$build/hrx-keepalive" ] && cp -a "$build/hrx-keepalive" "$stage/"
 # P2 (owner 12-12 07:50): with GGML_BACKEND_DL -- the default now -- the binary carries NO backend, CPU included: every
-# backend is a module it loads from beside itself. The build places them in <build>/ (copied there by CMakeLists.txt) and
-# this is the step that puts them in the tarball at the same path relative to 1bit, which is where app/built_path.h and
-# ggml's loader look once the build tree is gone. Omitting them would ship a binary that starts with "no backends are
-# loaded" -- and pack-check.sh would still pass, because it checks the ELF's own dependencies, not the modules.
-for so in "$build"/libggml*.so; do
+# backend is a module it loads from beside itself. The build places them in <build>/ (copied there by CMakeLists.txt,
+# libggml-hrx.so included: copy_ggml_modules runs after cmake/hrx.cmake so TARGET llama_hrx is known) and this is the step that puts them in the tarball
+# at the same path relative to 1bit, which is where app/built_path.h and ggml's loader look once the build tree is gone.
+# Omitting them would ship a binary that starts with "no backends are loaded" -- and pack-check.sh would still pass,
+# because it checks the ELF's own dependencies, not the modules. Every name of the chain is copied (libggml-base.so ->
+# .so.0 -> .so.0.28.0): a *.so-only glob staged a dangling symlink (measured 12-17, DL=ON stage).
+for so in "$build"/libggml-*.so*; do
     [ -f "$so" ] || continue
     cp -a "$so" "$stage/"
 done
@@ -148,9 +150,14 @@ provenance_bad=$(pack_require_provenance "$stage" "$build" || true)
 # (libomp.so, which ggml's CPU code links when TheRock's amdclang builds llama.cpp) is copied beside
 # it; every RUNPATH becomes $ORIGIN alone (engine#3287: the SDK entries named build-host-only dirs).
 pack_localize "$stage" "$build"
-# pack_localize gives every program and library $ORIGIN plus whatever SDK entries its link needed; the
-# engine binary at the top of the tree is the one it does not visit (depth 1), so drop its rpath here.
-patchelf --remove-rpath "$stage/1bit"
+# pack_localize gives every program and library $ORIGIN. A non-DL 1bit links no build library, so its rpath is dropped
+# as before; a DL one (GGML_BACKEND_DL=ON) NEEDs the fork's shared libllama.so.0 / libggml.so.0 / libggml-base.so.0,
+# which pack_localize copied beside it from <build>/bin, so it keeps $ORIGIN.
+if grep -q '^GGML_BACKEND_DL:BOOL=ON' "$build/CMakeCache.txt" 2>/dev/null; then
+    patchelf --set-rpath '$ORIGIN' "$stage/1bit"
+else
+    patchelf --remove-rpath "$stage/1bit"
+fi
 
 # every program the release promises has to load from the package; one that does not is a build problem, not
 # something to drop silently (the 2026-10-23 rc shipped llama-perplexity without its implementation library)

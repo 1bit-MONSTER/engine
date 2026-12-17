@@ -2246,31 +2246,6 @@ if(ONEBIT_GPU_PRIVATE AND NOT ONEBIT_HRX)
     message(FATAL_ERROR "ONEBIT_GPU_PRIVATE needs ONEBIT_HRX=ON")
 endif()
 
-# P2 / engine#3848 item 1, blocker 1: with ONEBIT_LLAMA_HRX_DL the backends are MODULES and ggml loads them from the
-# executable's directory. Our ggml-cpu lands in `<build>/bin` and the fork's ggml-hrx in `<build>/hrx/llama/bin`, so a bare
-# build tree gave `1bit` no modules at all and every row running `$<TARGET_FILE:onebit>` from build/ ran on the CPU.
-# Copy them beside the binary at build time; the drop case takes them from the drop instead.
-#
-# Deliberately OUTSIDE `if(ONEBIT_HRX)` (this branch): the modules are a property of the DL *build*, not of the HRX tree.
-# ci.yml sets neither option and ONEBIT_LLAMA_HRX_DL is the default, so a runner builds DL-without-HRX -- and with this
-# block inside the HRX conditional that tree placed nothing, i.e. its `1bit` would have started with "no backends are
-# loaded" while every check stayed green. `TARGET llama_hrx` decides only whether *our* module is among the sources.
-if(ONEBIT_LLAMA_HRX_DL)
-    set(_onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/bin")
-    if(TARGET llama_hrx)
-        list(APPEND _onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/hrx/llama/bin")
-    endif()
-    if(ONEBIT_BINARY_DROP_HRX_BIN)
-        list(APPEND _onebit_dl_src_dirs "${ONEBIT_BINARY_DROP_HRX_BIN}")
-    endif()
-    add_custom_command(TARGET onebit POST_BUILD
-        COMMAND ${CMAKE_COMMAND}
-                "-DSRC_DIRS=${_onebit_dl_src_dirs}"
-                "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
-                -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
-        COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_HRX_DL=ON)"
-        VERBATIM)
-endif()
 if(ONEBIT_HRX)
     include(cmake/hrx.cmake)
     # A drop build has no llama_hrx target: the prebuilt server and its libraries come from the drop.
@@ -2315,6 +2290,35 @@ if(ONEBIT_HRX)
         set_tests_properties(hybrid_kvshare_e2e PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
+endif()
+
+# P2 / engine#3848 item 1, blocker 1: with ONEBIT_LLAMA_HRX_DL the backends are MODULES and ggml loads them from the
+# executable's directory. Our ggml-cpu lands in `<build>/bin` and the fork's ggml-hrx in `<build>/hrx/llama/bin`, so a bare
+# build tree gave `1bit` no modules at all and every row running `$<TARGET_FILE:onebit>` from build/ ran on the CPU.
+# Copy them beside the binary at build time; the drop case takes them from the drop instead.
+#
+# Deliberately OUTSIDE `if(ONEBIT_HRX)` (this branch): the modules are a property of the DL *build*, not of the HRX tree.
+# ci.yml sets neither option and ONEBIT_LLAMA_HRX_DL is the default, so a runner builds DL-without-HRX -- and with this
+# block inside the HRX conditional that tree placed nothing, i.e. its `1bit` would have started with "no backends are
+# loaded" while every check stayed green. `TARGET llama_hrx` decides only whether *our* module is among the sources.
+# It has to come AFTER include(cmake/hrx.cmake) above: that is where ExternalProject_Add(llama_hrx) defines the
+# target, so with the block before it `TARGET llama_hrx` was false and libggml-hrx.so was never copied beside 1bit
+# (measured 12-17, DL=ON stage: 17 modules beside 1bit, none of them the HRX one).
+if(ONEBIT_LLAMA_HRX_DL)
+    set(_onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/bin")
+    if(TARGET llama_hrx)
+        list(APPEND _onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/hrx/llama/bin")
+    endif()
+    if(ONEBIT_BINARY_DROP_HRX_BIN)
+        list(APPEND _onebit_dl_src_dirs "${ONEBIT_BINARY_DROP_HRX_BIN}")
+    endif()
+    add_custom_command(TARGET onebit POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+                "-DSRC_DIRS=${_onebit_dl_src_dirs}"
+                "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
+        COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_HRX_DL=ON)"
+        VERBATIM)
 endif()
 
     # engine#1779: these two are registered OUTSIDE both `if(ONEBIT_SERVE_TEST_GGUF)` and `if(ONEBIT_HRX)` on purpose.
@@ -3697,6 +3701,10 @@ add_test(NAME pack_modes COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_modes_test.
 # The HSA runtime set's RUNPATH (engine#3287): TheRock links it into its own pip tree, so package-linux.sh gives every
 # file of the set $ORIGIN alone (pack_origin_rpath) - what the tested c35 payload shipped. Compiled fixtures, no build.
 add_test(NAME pack_origin_rpath COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_origin_rpath_test.sh)
+# The DL=ON (default) package shape: the fork's shared core libs and the root ggml modules beside 1bit are localized
+# (pack_localize's top level), libggml-hrx.so is copied beside 1bit (copy_ggml_modules after include(cmake/hrx.cmake)),
+# and package-linux.sh keeps $ORIGIN on a DL 1bit. Compiled fixtures + text arms, no build.
+add_test(NAME pack_dl_shape COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_dl_shape_test.sh ${CMAKE_SOURCE_DIR})
 # patch-sfs must not destroy the artifact it was asked to replace (#1491: two pre-pack refusals did `rm -f "$out"` before the
 # output had been reassigned to its .partial name, so a failed cut deleted the previous good SFS). Skips without root, since
 # patch-sfs needs uid/gid and setuid bits - this is the only test here that does, hence the property.

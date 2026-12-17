@@ -18,8 +18,9 @@
 # build-tree programs and libraries into a tree that must run once the build tree is gone.
 #
 #   pack_is_elf <file>              true for an ELF file
-#   pack_localize <stage> <build>   every ELF under <stage> (below its top level; <stage>/<rel> was
-#                                   copied from <build>/<rel>) finds its libraries beside itself:
+#   pack_localize <stage> <build>   every ELF under <stage> (<stage>/<rel> was copied from <build>/<rel>;
+#                                   the top level included -- the DL build's 1bit and its libggml modules
+#                                   sit there) finds its libraries beside itself:
 #                                   a library it loads from the build tree (HRX's libhrx, libloomc)
 #                                   or a toolchain runtime named in PACK_BUNDLE_LIBS (default
 #                                   libomp.so*: LLVM's OpenMP runtime, which ggml's CPU code links
@@ -80,7 +81,12 @@ pack_localize() {
         # matching and the runtime, which verifies the manifest at load, would refuse the set.
         case "$f" in */npu/kernels/*) continue ;; esac
         pack_is_dynelf "$f" && queue+=("$f|$build/${f#"$stage"/}")
-    done < <(find "$stage" -mindepth 2 -type f -print0)
+    # The top level is walked too: with ONEBIT_LLAMA_HRX_DL=ON the ggml backend modules (libggml-cpu-*.so,
+    # libggml-hrx.so) and the fork's shared core libraries sit beside `1bit` at the stage root, and each of them has to
+    # resolve from $ORIGIN like anything deeper in the tree (the DL=ON package failed `pack_build_rpaths` on all 17
+    # modules still carrying the build tree's RUNPATH, measured 12-17). `1bit` itself is localized here as well and
+    # package-linux.sh then sets its rpath by build shape.
+    done < <(find "$stage" -type f -print0)
     while [ ${#queue[@]} -gt 0 ]; do
         item=${queue[0]}; queue=("${queue[@]:1}")
         f=${item%%|*} orig=${item#*|}

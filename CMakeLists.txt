@@ -2088,6 +2088,10 @@ add_test(NAME llama_reasoning COMMAND llama_reasoning_test)
 if(ONEBIT_LLAMA_INPROC)
     add_test(NAME inproc_default COMMAND bash ${CMAKE_SOURCE_DIR}/tests/inproc_default_test.sh $<TARGET_FILE:onebit>)
     set_tests_properties(inproc_default PROPERTIES SKIP_RETURN_CODE 77)
+    # engine#4611 follow-up: an in-process route asked for --device hrx with no HRX device in this process must fall
+    # back to the child (which has HRX) with the reason printed, never run the model on the CPU as "on hrx".
+    add_test(NAME inproc_hrx_guard COMMAND bash ${CMAKE_SOURCE_DIR}/tests/inproc_hrx_guard_test.sh $<TARGET_FILE:onebit>)
+    set_tests_properties(inproc_hrx_guard PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 add_dependencies(npu_sampling_test llama_reasoning_test)
 # P2: a DL build has no embedded backends, so "the modules are beside the binary" is a runtime fact that nothing else

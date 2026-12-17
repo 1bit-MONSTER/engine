@@ -1926,6 +1926,20 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     // the child's own line).
     if (!o.llama_server.empty()) { why_not = "--llama-server"; return false; }
     if (device != "hrx" && device != "cpu") { why_not = "--device " + device; return false; }
+    // engine#4611 follow-up (orchestrator 12-17 06:20): an in-process route that ASKED for hrx but has NO HRX device
+    // in THIS process used to load the whole model on the CPU and still print "on hrx (1bit)". Measured 12-17 on the
+    // shipped package 1bit (a build without ONEBIT_LLAMA_HRX_DL): `1bit llama-probe` -> "ggml devices (1): [0] CPU",
+    // `load_tensors: layer N assigned to device CPU` for every layer, Swift-1.5 IQ2_XS answered at 8.0 tok/s on the
+    // CPU. The child route HAS HRX (the hrx llama-server), so ask the roster - after the module is loaded - and fall
+    // back to the child with the reason printed (launch_for names it on the "on the llama-server child" line).
+    if (device == "hrx") {
+        onebit::onebit_llama_backends_ready();
+        if (!onebit::onebit_llama_has_device("HRX")) {
+            why_not = "no HRX device in this process (libggml-hrx.so is not loaded: a build without "
+                      "ONEBIT_LLAMA_HRX_DL, or the module is not beside the binary)";
+            return false;
+        }
+    }
     if (!o.ple.empty() || !o.ple_sidecar.empty()) { why_not = "PLE (--ple/--ple-sidecar) is the child's"; return false; }
     if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }

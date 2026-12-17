@@ -35,6 +35,12 @@ for a in "arm 1a:" "arm 1b:" "arm 2:" "arm 3a:" "arm 3b:" "arm 4:" "arm 5a:" "ar
     chk 1 "$ok" "the script has $a"
 done
 
+# arm 1b's fix-it names both toolchain paths: Xcode 16.3+ downloads MetalToolchain, older Xcode needs the app
+grep -q 'on Xcode 16.3+' "$script" && ok=1 || ok=0
+chk 1 "$ok" "arm 1b names the Xcode 16.3+ toolchain download"
+grep -q 'full Xcode app' "$script" && ok=1 || ok=0
+chk 1 "$ok" "and the older-Xcode path (full app + xcode-select)"
+
 # --help prints the usage and exits 2 (usage() exits 2 everywhere)
 out=$(bash "$script" --help 2>&1); rc=$?
 chk 2 "$rc" "--help exits 2"

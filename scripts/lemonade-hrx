@@ -46,7 +46,12 @@ done
 # no model (--version, --help): nothing to plan
 [ -n "$model" ] || exec "$server" "$@"
 
-plan=(serve -m "$model" --device hrx --llama-server "$server" --print-backend-env)
+# --no-loom: this recipe IS the llama.cpp HRX one. Without it a model whose sha256 matches a row of
+# config/loom-routes.json is redirected to a Loom card even under --device hrx, and the planning call
+# exits 5 ("not a llama-server model") -- measured on Qwen3.5-4B and Qwen3-VL-8B (#3741 comments
+# 7773906344, 7797178419). Loom-first stays the default for a plain `1bit serve`; only this wrapper,
+# which is named after the llamacpp-hrx recipe, asks for the llama.cpp route.
+plan=(serve -m "$model" --device hrx --llama-server "$server" --print-backend-env --no-loom)
 [ -n "$port" ] && plan+=(--port "$port")
 [ -n "$ctx" ] && [ "$ctx" -gt 0 ] 2>/dev/null && plan+=(--ctx-size "$ctx")
 [ -n "$parallel" ] && plan+=(--parallel "$parallel")

@@ -2139,9 +2139,10 @@ strata_payload_verdict() {  # <payload dir> -> FAIL naming the missing pieces, o
 }
 
 # ── flm-runtime: Lemonade's flm.runtime config value (xrt|hrx) ───────────────────────────────────────────────────
-# The pinned fork validates `flm.runtime` (`'flm.runtime' must be 'xrt' or 'hrx'`, runtime_config.cpp) and defaults an
-# older config without the key to xrt. A bad value leaves the config refused at startup, so this row reads the image's
-# own config.json before lemond does. Pure, so --self-test drives it against fixtures.
+# The pinned fork's config API accepts `flm.runtime` only as 'xrt' or 'hrx' (`'flm.runtime' must be 'xrt' or 'hrx'`,
+# runtime_config.cpp validate), and an older config without the key defaults to xrt. Startup does not validate the loaded
+# config.json: fastflowlm_server.cpp treats anything but 'hrx' as xrt (the xrt asset path). This row reads the image's
+# own config.json as a hygiene check for a hand-edited bad value. Pure, so --self-test drives it against fixtures.
 flm_runtime_verdict() {  # <config.json path>
     python3 -I - "$1" <<'PY'
 import json, sys
@@ -2166,7 +2167,7 @@ if rt is None:
     print("PASS no flm.runtime in %s: Lemonade defaults it to xrt" % p); sys.exit(0)
 if rt in ("xrt", "hrx"):
     print("PASS flm.runtime=%s in %s" % (rt, p)); sys.exit(0)
-print("FAIL flm.runtime=%s in %s: Lemonade accepts only 'xrt' or 'hrx' and refuses the config otherwise" % (json.dumps(rt), p))
+print("FAIL flm.runtime=%s in %s: the config API accepts only 'xrt' or 'hrx' and rejects this value; a config.json value is read as xrt (the only special value is 'hrx') - fix it or the setting will not match the UI" % (json.dumps(rt), p))
 PY
 }
 # --self-test: assert the lemonade verdict on the cases that matter (tests/release_check_row.sh runs

@@ -5084,6 +5084,12 @@ int serve_child(const Options& given) {
                     std::fprintf(stderr, "1bit serve: %s in-process on cpu: ngl 0, GGML_HRX_DISABLE=%s\n", id.c_str(),
                                  dis != nullptr ? dis : "unset");
                 }
+                // engine #390: the llama-server child gets hrx_placement_env in ITS environment (launch_for); this
+                // process must ask for the same policy or strict placement is off on the default route (measured
+                // 12-17: Swift-1.5 IQ2_XS, 68 of 144 routed-expert tensors iq2_s -- the child route refuses it at
+                // load, the in-process route loaded it and ran those GEMMs on the CPU at 8.0 tok/s). A value the
+                // caller set still wins (overwrite 0), the child's rule.
+                if (!on_cpu) apply_hrx_placement_env(o.strict, o.placement_report);
                 inproc_cfg cfg{ o.model.c_str(), id.c_str(), on_cpu ? 0 : 999, o.ctx_size > 0 ? o.ctx_size : 0,
                                 fa.c_str() };
                 std::string err;

@@ -1226,7 +1226,7 @@
   },
   "Qwen2.5-VL-7B-Instruct-GGUF": {
    "arch": "qwen2vl",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen2.5-VL-7B-Instruct-Loom": {
@@ -2295,5 +2295,5 @@
    "status": "supported"
   }
  },
- "pin": "aeeea1fc47c76bf4a748165ac483f5e2c5510d8e"
+ "pin": "861b88bf750c93ec18d7aad4c1af18f97c03e658"
 }

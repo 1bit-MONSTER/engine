@@ -2163,3 +2163,27 @@ engine#3866's 18.
 * **Demand.** One uploader, one repo, created the day it was reviewed, no GGUF repack: `watch: report`, nothing
   scheduled; revisit if the class reaches the watcher's three-uploader alert or the pin gains the arch. (The earlier
   `KeuralMoECausalLM`, `hossain0909/keural-dpo2-final`, is a different family that shares the name.)
+
+## 2026-12-17: `SDARDLoopForCausalLM` and `JanusQwen35ForConditionalGeneration` — no upstream converter yet (engine#4612)
+
+The 2026-12-17 census run alerted on two `!! UNCOVERED` classes, both from one-uploader repos created the
+day they were reviewed and both read from `config.json` alone (no weight bytes fetched).
+
+**`SDARDLoopForCausalLM`** (`ameyades/sdar-dloop-b32-gsm8k-unlooped-tuned-step50`, 6 models from 1 uploader;
+`model_type: sdar_dloop`). The config is a block-diffusion looped decoder: hidden 2048, 28 layers, 16 heads /
+8 KV, head_dim 128, vocab 151936, 32768 positions, `block_length 32`, `loop_start 14`, `loop_end 20`,
+`loop_lora_rank 32` / `loop_lora_alpha 32`, `apply_lora_on_pass0: true`, `default_extra_loops 0`,
+`max_extra_loops 0`, `mask_token_id 151669`, base `JetLM/SDAR-1.7B-Chat-b32`. Card tags: `sdar_dloop`,
+`dllm`, `block-diffusion`, `grpo`; the repo ships config, safetensors and `training_log.json`, no modeling code.
+No upstream converter registers the class — `conversion/` has no sdar module and `src/llama-arch.cpp` has no
+`sdar_dloop` arch — so the row is `watch: report`: not mappable yet. It is not an alias of a llama/qwen stack
+because the looped LoRA passes and mask-token block diffusion are a graph the engine does not have, not extra
+config keys around attention.
+
+**`JanusQwen35ForConditionalGeneration`** (`Sehong/nirnav-v1-weights`, 1 model, `model_type: qwen3_5`). A
+vision-language wrapper over a Qwen3.5 dense text tower (hidden 2560, head_dim 256, mixed linear/full_attention
+`layer_types`), `janus_base_model Qwen/Qwen3.5-4B`, `janus_lora {alpha 128, r 64, merged true, layers 248}`,
+`image_token_id 248056`, `janus_max_pixels 200000` / `janus_min_pixels 196608`, `lam 0.2`,
+`reference_frame first`. No upstream converter registers the class, and the composite wrapper (Qwen3.5 tower
+plus Janus image/embedding path and merged LoRA) is not an alias of `Qwen3.5ForCausalLM`. Recorded as
+`watch: report`, not mappable yet; revisit if a backend ports Janus.

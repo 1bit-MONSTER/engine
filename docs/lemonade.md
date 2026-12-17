@@ -53,6 +53,10 @@ Two ways, and the rest of this page is what sits under them.
   backend and nothing else changes; on Ubuntu 26.04 the engine plugs into the stock `lemond` from
   Lemonade's own PPA ([below](#ubuntu-2604-the-ppas-lemond)).
 
+The fork's config API accepts `flm.runtime` only as `xrt` or `hrx` (writing another value through the API is rejected), and
+an existing config without the key defaults to `xrt`; at startup a `config.json` value other than `hrx` is read as
+`xrt` (`fastflowlm_server.cpp`), so an existing config keeps working after an upgrade.
+
 Either way, the models Lemonade routes to 1bit are served on the Radeon 8060S iGPU or on the XDNA 2 NPU
 ([models.md](models.md), [npu.md](npu.md), [the Strix Halo guide](https://1bit.gg/strix-halo.html)).
 

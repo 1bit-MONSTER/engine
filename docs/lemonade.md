@@ -53,6 +53,9 @@ Two ways, and the rest of this page is what sits under them.
   backend and nothing else changes; on Ubuntu 26.04 the engine plugs into the stock `lemond` from
   Lemonade's own PPA ([below](#ubuntu-2604-the-ppas-lemond)).
 
+The fork validates `flm.runtime` in `config.json`: it accepts `xrt` or `hrx` and defaults to `xrt` when the key is
+absent, so an existing config keeps working after an upgrade.
+
 Either way, the models Lemonade routes to 1bit are served on the Radeon 8060S iGPU or on the XDNA 2 NPU
 ([models.md](models.md), [npu.md](npu.md), [the Strix Halo guide](https://1bit.gg/strix-halo.html)).
 

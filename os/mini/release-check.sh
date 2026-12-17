@@ -2138,6 +2138,37 @@ strata_payload_verdict() {  # <payload dir> -> FAIL naming the missing pieces, o
     fi
 }
 
+# ── flm-runtime: Lemonade's flm.runtime config value (xrt|hrx) ───────────────────────────────────────────────────
+# The pinned fork validates `flm.runtime` (`'flm.runtime' must be 'xrt' or 'hrx'`, runtime_config.cpp) and defaults an
+# older config without the key to xrt. A bad value leaves the config refused at startup, so this row reads the image's
+# own config.json before lemond does. Pure, so --self-test drives it against fixtures.
+flm_runtime_verdict() {  # <config.json path>
+    python3 -I - "$1" <<'PY'
+import json, sys
+p = sys.argv[1]
+try:
+    with open(p) as f: d = json.load(f)
+except FileNotFoundError:
+    print("SKIP no config.json at %s: Lemonade will seed one on first boot" % p); sys.exit(0)
+except OSError:
+    print("FAIL %s cannot be read, so Lemonade's flm.runtime cannot be checked" % p); sys.exit(0)
+except ValueError:
+    print("FAIL %s is not valid JSON: lemond refuses to start with this config" % p); sys.exit(0)
+if not isinstance(d, dict):
+    print("FAIL %s is not a JSON object: lemond refuses to start with this config" % p); sys.exit(0)
+flm = d.get("flm")
+if flm is None:
+    print("PASS no flm section in %s: Lemonade defaults flm.runtime to xrt" % p); sys.exit(0)
+if not isinstance(flm, dict):
+    print("FAIL %s has a non-object flm value: lemond refuses the config" % p); sys.exit(0)
+rt = flm.get("runtime")
+if rt is None:
+    print("PASS no flm.runtime in %s: Lemonade defaults it to xrt" % p); sys.exit(0)
+if rt in ("xrt", "hrx"):
+    print("PASS flm.runtime=%s in %s" % (rt, p)); sys.exit(0)
+print("FAIL flm.runtime=%s in %s: Lemonade accepts only 'xrt' or 'hrx' and refuses the config otherwise" % (json.dumps(rt), p))
+PY
+}
 # --self-test: assert the lemonade verdict on the cases that matter (tests/release_check_row.sh runs
 # this in CI). The unprepared-stick case is the one that used to false-PASS: 200 with the key, an empty
 # body and no status without it.
@@ -2877,6 +2908,13 @@ next')
             printf 'FAIL the row judged a model the boot step must leave alone: %s\n' "$_ieg"; rc=1 ;;
         *) printf 'ok   a GPU model, the ryzenai-llm entry and a person entry are not judged by the row\n' ;; esac
     fi
+    # flm.runtime config arms: absent -> default xrt PASS, xrt/hrx PASS, other value FAIL.
+    _fc=$(mktemp -d)
+    printf '{}' > "$_fc/a.json"; check PASS "$(flm_runtime_verdict "$_fc/a.json")"
+    printf '{"flm":{"runtime":"hrx"}}' > "$_fc/b.json"; check PASS "$(flm_runtime_verdict "$_fc/b.json")"
+    printf '{"flm":{"runtime":"bogus"}}' > "$_fc/c.json"; check FAIL "$(flm_runtime_verdict "$_fc/c.json")"
+    check SKIP "$(flm_runtime_verdict "$_fc/missing.json")"
+    rm -rf "$_fc"
     rm -rf "$IE"
     # engine#3399: the *-HRX recipe's backend, as the running lemond's environment names it. The empty value is
     # v2026.48's state - the one every -HRX row failed in - and is deliberately the arm a "row exists" check misses.
@@ -3646,6 +3684,24 @@ else
         PASS*) pass npu-idle-evict "${_ie_v#PASS }" ;;
         SKIP*) skip npu-idle-evict "${_ie_v#SKIP }" ;;
         *) fail npu-idle-evict "${_ie_v#FAIL }" ;;
+    esac
+fi
+
+# ── flm-runtime: the image's config.json flm.runtime is what the pinned fork accepts ──────────────────────────────
+_fr_cfg=/data/lemonade/config/config.json
+if [ ! -f "$_fr_cfg" ] && [ -f /var/lib/lemonade/config/config.json ]; then
+    _fr_cfg=/var/lib/lemonade/config/config.json
+fi
+if [ ! -f "$_fr_cfg" ]; then
+    skip flm-runtime "no Lemonade config.json on this system: nothing sets flm.runtime before first boot"
+elif ! command -v python3 > /dev/null 2>&1; then
+    skip flm-runtime "no python3 to read $_fr_cfg, so flm.runtime cannot be checked"
+else
+    _fr_v=$(flm_runtime_verdict "$_fr_cfg")
+    case "$_fr_v" in
+        PASS*) pass flm-runtime "${_fr_v#PASS }" ;;
+        SKIP*) skip flm-runtime "${_fr_v#SKIP }" ;;
+        *)     fail flm-runtime "${_fr_v#FAIL }" ;;
     esac
 fi
 # Three different situations used to share one message. On candidate 10's first hardware run the gguf row

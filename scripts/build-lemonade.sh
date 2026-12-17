@@ -25,6 +25,36 @@
 # Run it with the engine on PATH, or point the recipe at it:
 #   LEMONADE_ONEBIT_BIN=/path/to/1bit <prefix>/bin/lemond
 set -euo pipefail
+# Fork Lemonade requires OpenSSL 3 (CMake: find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL Crypto)).
+# pkg-config is absent for a /usr/local OpenSSL install (measured on strixhalo: headers in /usr/local/include,
+# no openssl.pc, while CMake's find_package succeeds), so fall back to the compiler's header, then `openssl version`.
+openssl_preflight() {
+    _opc=${PKG_CONFIG:-pkg-config}
+    _ov=
+    if command -v "$_opc" > /dev/null 2>&1; then _ov=$("$_opc" --modversion openssl 2> /dev/null || true); fi
+    case "$_ov" in 3.*|4.*) printf '%s' "$_ov"; return 0 ;; esac
+    _occ=${CC:-cc}
+    _oh=
+    if command -v "$_occ" > /dev/null 2>&1; then
+        _oh=$(printf '#include <openssl/opensslv.h>\nOPENSSL_VERSION_MAJOR\n' | \
+              "$_occ" -E -P -I"${OPENSSL_INC:-/usr/local/include}" - 2> /dev/null | tail -1 | tr -dc '0-9' || true)
+    fi
+    case "$_oh" in 3|4) printf '%s.0' "$_oh"; return 0 ;; esac
+    _ovc=$(${OPENSSL_BIN:-openssl} version 2> /dev/null | awk '{print $2}' || true)
+    case "$_ovc" in 3.*|4.*) printf '%s' "$_ovc"; return 0 ;; esac
+    printf '%s' "${_ov:-missing}"; return 1
+}
+if [ "${1:-}" = --self-test ]; then
+    _tmp=$(mktemp -d); trap 'rm -rf "$_tmp"' EXIT
+    mkdir -p "$_tmp/openssl"; printf '#define OPENSSL_VERSION_MAJOR 3\n' > "$_tmp/openssl/opensslv.h"
+    _g=$(PKG_CONFIG=false OPENSSL_INC="$_tmp" openssl_preflight) || { echo "self-test FAIL: PKG_CONFIG=false with header present"; exit 1; }
+    case "$_g" in 3.*) ;; *) echo "self-test FAIL: got $_g"; exit 1 ;; esac
+    if (PKG_CONFIG=false OPENSSL_INC="$_tmp/none" CC=false OPENSSL_BIN=false openssl_preflight > /dev/null 2>&1); then
+        echo "self-test FAIL: missing OpenSSL accepted"; exit 1
+    fi
+    echo "build-lemonade preflight self-test PASS (PKG_CONFIG=false + header present -> $_g; missing -> refused)"
+    exit 0
+fi
 prefix=${1:?usage: build-lemonade.sh <prefix>}
 root=$(cd "$(dirname "$0")/.." && pwd)
 src=$root/third_party/lemonade
@@ -33,6 +63,11 @@ if [ ! -f "$src/CMakeLists.txt" ] && git -C "$root" rev-parse --git-dir > /dev/n
     git -C "$root" submodule update --init third_party/lemonade
 fi
 [ -f "$src/CMakeLists.txt" ] || { echo "third_party/lemonade is empty and could not be fetched: git submodule update --init third_party/lemonade"; exit 1; }
+_openssl_v=$(openssl_preflight || true)
+case "$_openssl_v" in
+    3.*|4.*) ;;
+    *) echo "build-lemonade: OpenSSL 3 development files are required (pkg-config openssl or compiler header reports '${_openssl_v:-missing}'); install libssl-dev / libssl3t64"; exit 1 ;;
+esac
 mkdir -p "$prefix/bin"
 prefix=$(cd "$prefix" && pwd)
 web=OFF; targets="lemond lemonade"

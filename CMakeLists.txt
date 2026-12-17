@@ -1800,6 +1800,9 @@ add_test(NAME hw_gate_warm COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_warm_t
 # engine#4452: the known fresh-vs-repeat allowance is scoped to the measured pair and its named row is KNOWN
 # with the mismatch and FAIL when it is gone (cl-review on #4506).
 add_test(NAME hw_gate_known_nondet COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_known_nondet_test.sh ${CMAKE_SOURCE_DIR})
+# engine#3883 P5 (Metal): the CPU-side contract of scripts/metal-smoke.sh -- the arms a rented Mac needs,
+# the non-Darwin refusal by name, and metal-compile.yml staying disabled with its reason in the header.
+add_test(NAME metal_smoke COMMAND bash ${CMAKE_SOURCE_DIR}/tests/metal_smoke_test.sh ${CMAKE_SOURCE_DIR})
 # engine#4452-sibling: the generic third-party parity row (owner principle 12-15 10:50 AST) — THEIR engine vs OURS
 # on one file, 3 alternating warm rounds, prefill+decode spread, same-top-1 + KLD vs a named reference, peak
 # GTT/RAM, one TSV/markdown row. CPU dry run with fake engines (no device, no ticket).

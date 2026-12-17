@@ -126,7 +126,7 @@
    "detail": "llama4 (Llama4ForCausalLM, +1)",
    "file": "unsloth/cogito-v2-preview-llama-109B-MoE-GGUF@08e6eda7:Q4_K_M/cogito-v2-preview-llama-109B-MoE-Q4_K_M-00001-of-00002.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "DeepSeek-Qwen3-8B-1bit": {
@@ -143,6 +143,14 @@
    "file": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF@eb48357c:DeepSeek-R1-0528-Qwen3-8B-Q4_1.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "DeepSeek-Qwen3-8B-HRX": {
+   "arch": "qwen3",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "file": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF@eb48357c:DeepSeek-R1-0528-Qwen3-8B-Q4_1.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "DeepSeek-V4-Flash-Hybrid-Q2Q4-DS4": {
@@ -219,7 +227,7 @@
   "DeepSeek-V4.1-Flash-Q2-DS4": {
    "arch": "deepseek41",
    "detail": "deepseek41 (DeepseekV41ForCausalLM)",
-   "file": "antirez/deepseek-v4.1-flash-gguf@9dcee516:DeepSeek-V4.1-Flash-Q2.gguf",
+   "file": "antirez/deepseek-v4.1-flash-gguf@430c6440:DeepSeek-V4.1-Flash-Q2.gguf",
    "file_type": null,
    "recipe": "ds4",
    "status": "supported",
@@ -248,12 +256,28 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Devstral-Small-2507-HRX": {
+   "arch": "llama",
+   "detail": "llama (Eagle3DraftModel, +25)",
+   "file": "mistralai/Devstral-Small-2507_gguf@ee2f0c00:Devstral-Small-2507-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
+  "Fibo-2.0-Edit-Turbo-INT8": {
+   "arch": "",
+   "detail": "recipe thenoise does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
   "Flint-GGUF": {
    "arch": "flint",
    "detail": "flint (FlintForCausalLM)",
    "file": "unsloth/flint-GGUF@20468edf:flint-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Flint-Loom": {
@@ -310,7 +334,7 @@
    "detail": "glm4moe (Glm4MoeForCausalLM, +2)",
    "file": "unsloth/GLM-4.5-Air-GGUF@506d64aa:UD-Q4_K_XL/GLM-4.5-Air-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "GLM-4.7-Flash-1bit": {
@@ -335,6 +359,14 @@
    "file": "unsloth/GLM-4.7-Flash-GGUF@0d32489e:GLM-4.7-Flash-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "GLM-4.7-Flash-HRX": {
+   "arch": "deepseek2",
+   "detail": "deepseek2 (DeepseekOCRForCausalLM, +8)",
+   "file": "unsloth/GLM-4.7-Flash-GGUF@0d32489e:GLM-4.7-Flash-UD-Q4_K_XL.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "GLM-5.3-Flash-Q2-DS4": {
@@ -377,12 +409,20 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Gemma-3-4b-it-HRX": {
+   "arch": "gemma3",
+   "detail": "gemma3 (Gemma3ForCausalLM, +2)",
+   "file": "ggml-org/gemma-3-4b-it-GGUF@d0976223:gemma-3-4b-it-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "Gemma-4-12B-it-GGUF": {
    "arch": "gemma4",
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-12b-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Gemma-4-12B-it-MTP-GGUF": {
@@ -390,7 +430,7 @@
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-12b-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Gemma-4-12B-it-NPU": {
@@ -406,7 +446,7 @@
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-26B-A4B-it-GGUF@c099eb48:gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Gemma-4-26B-A4B-it-MTP-GGUF": {
@@ -430,7 +470,7 @@
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-31B-it-GGUF@c1ac76e9:gemma-4-31B-it-Q4_K_M.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Gemma-4-31B-it-MTP-GGUF": {
@@ -438,7 +478,7 @@
    "detail": "gemma4 (Gemma4ForCausalLM, +1)",
    "file": "unsloth/gemma-4-31B-it-GGUF@c1ac76e9:gemma-4-31B-it-Q4_K_M.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Gemma-4-E2B-it-GGUF": {
@@ -447,6 +487,14 @@
    "file": "unsloth/gemma-4-E2B-it-GGUF@0314792d:gemma-4-E2B-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-E2B-it-HRX": {
+   "arch": "gemma4",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "file": "unsloth/gemma-4-E2B-it-GGUF@0314792d:gemma-4-E2B-it-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Gemma-4-E2B-it-NPU": {
@@ -463,6 +511,14 @@
    "file": "unsloth/gemma-4-E4B-it-GGUF@bfc15c38:gemma-4-E4B-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Gemma-4-E4B-it-HRX": {
+   "arch": "gemma4",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "file": "unsloth/gemma-4-E4B-it-GGUF@bfc15c38:gemma-4-E4B-it-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Gemma-4-E4B-it-NPU": {
@@ -482,6 +538,14 @@
    "status": "non-text"
   },
   "H3-Image-INT8": {
+   "arch": "",
+   "detail": "recipe thenoise does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
+  "H3-Video-Turbo-INT8": {
    "arch": "",
    "detail": "recipe thenoise does not serve a GGUF",
    "file": "",
@@ -562,6 +626,14 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "Ideogram-4.6": {
+   "arch": "",
+   "detail": "recipe thenoise does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "thenoise",
+   "status": "non-text"
+  },
   "Inkling-2-Mini-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -575,7 +647,7 @@
    "detail": "inkling2_loop (Inkling2LoopForCausalLM, +1)",
    "file": "unsloth/Inkling-2-Mini-GGUF@8078d149:Inkling-2-Mini-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Inkling-2-Mini-Loom": {
@@ -627,6 +699,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Julia-1-HRX": {
+   "arch": "modern-bert",
+   "detail": "modern-bert (ModernBertDecisionModel, +3)",
+   "file": "ggml-org/Julia-1-GGUF@28ada039:Julia-1-Q8_0.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "K2-Horizon-0.9B-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -641,6 +721,14 @@
    "file": "IFM/K2-Horizon-0.9B-GGUF@8055ef2d:K2-Horizon-1B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "K2-Horizon-0.9B-HRX": {
+   "arch": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
+   "file": "IFM/K2-Horizon-0.9B-GGUF@8055ef2d:K2-Horizon-1B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "K2-Horizon-3.7B-1bit": {
@@ -659,6 +747,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "K2-Horizon-3.7B-HRX": {
+   "arch": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
+   "file": "IFM/K2-Horizon-3.7B-GGUF@839b82cd:K2-Horizon-4B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "K2-Horizon-32B-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -673,6 +769,14 @@
    "file": "IFM/K2-Horizon-32B-GGUF@3b21146f:K2-Horizon-32B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "K2-Horizon-32B-HRX": {
+   "arch": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
+   "file": "IFM/K2-Horizon-32B-GGUF@3b21146f:K2-Horizon-32B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "K2-Horizon-7B-1bit": {
@@ -691,6 +795,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "K2-Horizon-7B-HRX": {
+   "arch": "k2-horizon",
+   "detail": "k2-horizon (K2HorizonForCausalLM)",
+   "file": "IFM/K2-Horizon-7B-GGUF@d263b697:K2-Horizon-7B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "K2-Horizon-MoVA-36B-A4B-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -704,7 +816,7 @@
    "detail": "k2-horizon (K2HorizonForCausalLM)",
    "file": "IFM/K2-Horizon-MoVA-36B-A4B-GGUF@ee39be74:K2-Horizon-MoVA-36B-A4B-Q4_K_M.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Krea-2-Turbo": {
@@ -755,6 +867,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "LFM2-24B-A2B-HRX": {
+   "arch": "lfm2moe",
+   "detail": "lfm2moe (Lfm2MoEForCausalLM, +1)",
+   "file": "LiquidAI/LFM2-24B-A2B-GGUF@6247d03b:LFM2-24B-A2B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "LFM2-8B-A1B-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -769,6 +889,14 @@
    "file": "LiquidAI/LFM2-8B-A1B-GGUF@145e9852:LFM2-8B-A1B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM2-8B-A1B-HRX": {
+   "arch": "lfm2moe",
+   "detail": "lfm2moe (Lfm2MoEForCausalLM, +1)",
+   "file": "LiquidAI/LFM2-8B-A1B-GGUF@145e9852:LFM2-8B-A1B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "LFM2.5-1.2B-Instruct-GGUF": {
@@ -793,6 +921,14 @@
    "file": "unsloth/LFM2.5-24B-A2B-GGUF@aacc7783:LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM2.5-24B-A2B-HRX": {
+   "arch": "lfm2moe",
+   "detail": "lfm2moe (Lfm2MoEForCausalLM, +1)",
+   "file": "unsloth/LFM2.5-24B-A2B-GGUF@aacc7783:LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "LFM2.5-24B-A2B-Loom": {
@@ -820,6 +956,14 @@
    "recipe": "onebit",
    "status": "non-text"
   },
+  "LFM2.5-8B-A1B-HRX": {
+   "arch": "lfm2moe",
+   "detail": "lfm2moe (Lfm2MoEForCausalLM, +1)",
+   "file": "LiquidAI/LFM2.5-8B-A1B-GGUF@49c14831:LFM2.5-8B-A1B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "LFM2.5-Encoder-350M-Prompt-Router-ONNX": {
    "arch": "",
    "detail": "recipe onnxruntime does not serve a GGUF",
@@ -834,6 +978,14 @@
    "file": "LiquidAI/LFM3-1.7B-GGUF@cd0c74c5:LFM3-1.7B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM3-1.7B-HRX": {
+   "arch": "lfm3",
+   "detail": "lfm3 (Lfm3D1Model, +3)",
+   "file": "LiquidAI/LFM3-1.7B-GGUF@cd0c74c5:LFM3-1.7B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "LFM3-1.7B-Loom": {
@@ -868,6 +1020,14 @@
    "file": "LiquidAI/LFM3-VL-2B-GGUF@1add221a:LFM3-VL-2B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "LFM3-VL-2B-HRX": {
+   "arch": "lfm3",
+   "detail": "lfm3 (Lfm3D1Model, +3)",
+   "file": "LiquidAI/LFM3-VL-2B-GGUF@1add221a:LFM3-VL-2B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "LMX-Omni-5.5B-Lite": {
@@ -925,6 +1085,14 @@
    "file": "ggml-org/Laya-GGUF@83d83a17:Laya-Q8_0.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Laya-HRX": {
+   "arch": "modern-bert",
+   "detail": "modern-bert (ModernBertDecisionModel, +3)",
+   "file": "ggml-org/Laya-GGUF@83d83a17:Laya-Q8_0.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Llama-3.1-8B-NPU": {
@@ -1021,7 +1189,7 @@
    "detail": "llama4 (Llama4ForCausalLM, +1)",
    "file": "unsloth/Llama-4-Scout-17B-16E-Instruct-GGUF@72a6853f:Q4_K_S/Llama-4-Scout-17B-16E-Instruct-Q4_K_S-00001-of-00002.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "MOSS-Image-Base-8-Steps": {
@@ -1113,6 +1281,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "MiniCPM-V-4-HRX": {
+   "arch": "llama",
+   "detail": "llama (Eagle3DraftModel, +25)",
+   "file": "OpenBMB/MiniCPM-V-4-gguf@60090eec:ggml-model-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "MiniCPM-V-4.5-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -1127,6 +1303,14 @@
    "file": "OpenBMB/MiniCPM-V-4_5-gguf@6c477db4:MiniCPM-V-4_5-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM-V-4.5-HRX": {
+   "arch": "qwen3",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "file": "OpenBMB/MiniCPM-V-4_5-gguf@6c477db4:MiniCPM-V-4_5-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "MiniCPM-V-4.6-1bit": {
@@ -1178,12 +1362,28 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "MiniCPM-o-2.6-HRX": {
+   "arch": "qwen2",
+   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
+   "file": "openbmb/MiniCPM-o-2_6-gguf@4659f577:Model-7.6B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "MiniCPM-o-2.6-Vision-GGUF": {
    "arch": "qwen2",
    "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
    "file": "OpenBMB/MiniCPM-o-2_6-gguf@4659f577:Model-7.6B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM-o-4.5-HRX": {
+   "arch": "qwen3",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "file": "openbmb/MiniCPM-o-4_5-gguf@47eeee5b:MiniCPM-o-4_5-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "MiniCPM-o-4.5-Vision-GGUF": {
@@ -1226,6 +1426,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "MiniCPM4-8B-HRX": {
+   "arch": "minicpm",
+   "detail": "minicpm (MiniCPMForCausalLM)",
+   "file": "OpenBMB/MiniCPM4-8B-GGUF@5e4751f5:MiniCPM4-8B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "MiniCPM4.1-8B-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -1240,6 +1448,14 @@
    "file": "OpenBMB/MiniCPM4.1-8B-GGUF@ebb834d0:MiniCPM4.1-8B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "MiniCPM4.1-8B-HRX": {
+   "arch": "minicpm",
+   "detail": "minicpm (MiniCPMForCausalLM)",
+   "file": "OpenBMB/MiniCPM4.1-8B-GGUF@ebb834d0:MiniCPM4.1-8B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "MiniCPM5-1B-1bit": {
@@ -1335,7 +1551,7 @@
    "detail": "muse-glimmer (MuseGlimmerForConditionalGeneration)",
    "file": "unsloth/Muse-Glimmer-30B-GGUF@faa5b025:Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Muse-Glimmer-30B-Loom": {
@@ -1358,8 +1574,8 @@
   "NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-Loom": {
    "arch": "",
    "card": "loom-fun/nvidia-NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-loom",
-   "detail": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf: HTTP 403",
-   "file": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB@1db54d5b:Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+   "detail": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB listing: HTTP 404",
+   "file": "",
    "file_type": null,
    "recipe": "loom",
    "status": "fetch-failed"
@@ -1377,7 +1593,7 @@
    "detail": "nemotron_h_moe (NemotronHPuzzleForCausalLM)",
    "file": "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF@f2d3fe36:NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Nanbeige4.3-33B-Loom": {
@@ -1402,7 +1618,7 @@
    "detail": "nemotron_h_moe (NemotronHPuzzleForCausalLM)",
    "file": "unsloth/Nemotron-3-Nano-30B-A3B-GGUF@9ad8b366:Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "OpenMOSS-TTS": {
@@ -1445,7 +1661,7 @@
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "ornith-ai/Ornith-1.5-35B-A3B-GGUF@12393612:Ornith-1.5-35B-Q4_K_M.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Ornith-1.5-35B-A3B-Loom": {
@@ -1463,6 +1679,14 @@
    "file": "ornith-ai/Ornith-1.5-9B-GGUF@abdd624b:Ornith-1.5-9B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Ornith-1.5-9B-HRX": {
+   "arch": "qwen35",
+   "detail": "qwen35 (H2OLightningModel, +15)",
+   "file": "ornith-ai/Ornith-1.5-9B-GGUF@abdd624b:Ornith-1.5-9B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Ornith-1.5-9B-Loom": {
@@ -1544,6 +1768,14 @@
    "file": "playable/Playable1-GGUF@4763506d:Playable1-q4_k_m.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Playable1-HRX": {
+   "arch": "qwen2",
+   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
+   "file": "playable/Playable1-GGUF@4763506d:Playable1-q4_k_m.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "PromptBridge-0.6b-Alpha-GGUF": {
@@ -1702,6 +1934,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen2.5-Coder-32B-Instruct-HRX": {
+   "arch": "qwen2",
+   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
+   "file": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF@9d3053fc:qwen2.5-coder-32b-instruct-q4_k_m.gguf",
+   "file_type": 15,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "Qwen2.5-Coder-7B-Instruct-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -1726,12 +1966,28 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen2.5-Omni-3B-HRX": {
+   "arch": "qwen2vl",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "file": "ggml-org/Qwen2.5-Omni-3B-GGUF@75f1b73b:Qwen2.5-Omni-3B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "Qwen2.5-Omni-7B-GGUF": {
    "arch": "qwen2vl",
    "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
    "file": "ggml-org/Qwen2.5-Omni-7B-GGUF@89b78543:Qwen2.5-Omni-7B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen2.5-Omni-7B-HRX": {
+   "arch": "qwen2vl",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "file": "ggml-org/Qwen2.5-Omni-7B-GGUF@89b78543:Qwen2.5-Omni-7B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen2.5-VL-3B-Instruct-1bit": {
@@ -1748,6 +2004,14 @@
    "file": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF@5037fcf1:Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen2.5-VL-3B-Instruct-HRX": {
+   "arch": "qwen2vl",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "file": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF@5037fcf1:Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen2.5-VL-7B-Instruct-GGUF": {
@@ -1865,6 +2129,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen3-14B-HRX": {
+   "arch": "qwen3",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "file": "unsloth/Qwen3-14B-GGUF@a04a82c4:Qwen3-14B-Q4_0.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "Qwen3-14B-Loom": {
    "arch": "qwen3",
    "card": "loom-fun/ggml-org-Qwen3-14B-loom",
@@ -1880,6 +2152,14 @@
    "file": "unsloth/Qwen3-30B-A3B-GGUF@d5b1d57b:Qwen3-30B-A3B-Q4_0.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-30B-A3B-HRX": {
+   "arch": "qwen3moe",
+   "detail": "qwen3moe (Qwen3MoeForCausalLM, +1)",
+   "file": "Qwen/Qwen3-30B-A3B-GGUF@e4d4bafd:Qwen3-30B-A3B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3-30B-A3B-Instruct-2507-GGUF": {
@@ -2013,6 +2293,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen3-8B-HRX": {
+   "arch": "qwen3",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "file": "Qwen/Qwen3-8B-GGUF@7c41481f:Qwen3-8B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "Qwen3-8B-Loom": {
    "arch": "qwen3",
    "card": "loom-fun/unsloth-Qwen3-8B-loom",
@@ -2068,7 +2356,7 @@
    "detail": "qwen3next (Qwen3NextForCausalLM)",
    "file": "unsloth/Qwen3-Coder-Next-GGUF@ce09c67b:Qwen3-Coder-Next-MXFP4_MOE.gguf",
    "file_type": 38,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported",
    "tensors": {
     "0": 361,
@@ -2095,6 +2383,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen3-Embedding-0.6B-HRX": {
+   "arch": "qwen3",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "file": "Qwen/Qwen3-Embedding-0.6B-GGUF@370f27d7:Qwen3-Embedding-0.6B-Q8_0.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "Qwen3-Embedding-4B-GGUF": {
    "arch": "qwen3",
    "detail": "qwen3 (Qwen3ForCausalLM, +3)",
@@ -2103,12 +2399,28 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen3-Embedding-4B-HRX": {
+   "arch": "qwen3",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "file": "Qwen/Qwen3-Embedding-4B-GGUF@f4602530:Qwen3-Embedding-4B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "Qwen3-Embedding-8B-GGUF": {
    "arch": "qwen3",
    "detail": "qwen3 (Qwen3ForCausalLM, +3)",
    "file": "Qwen/Qwen3-Embedding-8B-GGUF@69d0e58a:Qwen3-Embedding-8B-Q8_0.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-Embedding-8B-HRX": {
+   "arch": "qwen3",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "file": "Qwen/Qwen3-Embedding-8B-GGUF@69d0e58a:Qwen3-Embedding-8B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3-Next-80B-A3B-Instruct-1bit": {
@@ -2124,7 +2436,7 @@
    "detail": "qwen3next (Qwen3NextForCausalLM)",
    "file": "unsloth/Qwen3-Next-80B-A3B-Instruct-GGUF@6688872b:Qwen3-Next-80B-A3B-Instruct-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3-Reranker-0.6B-1bit": {
@@ -2141,6 +2453,14 @@
    "file": "Qwen/Qwen3-VL-4B-Instruct-GGUF@1cd86afb:Qwen3VL-4B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3-VL-4B-Instruct-HRX": {
+   "arch": "qwen3vl",
+   "detail": "qwen3vl (Qwen3ASRForConditionalGeneration, +1)",
+   "file": "Qwen/Qwen3-VL-4B-Instruct-GGUF@1cd86afb:Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3-VL-4B-Instruct-Loom": {
@@ -2223,7 +2543,7 @@
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "unsloth/Qwen3.5-122B-A10B-GGUF@51eab4d5:UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00001-of-00003.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3.5-122B-A10B-MTP-GGUF": {
@@ -2231,7 +2551,7 @@
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "unsloth/Qwen3.5-122B-A10B-MTP-GGUF@907becb3:UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00001-of-00003.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3.5-27B-1bit": {
@@ -2248,6 +2568,14 @@
    "file": "unsloth/Qwen3.5-27B-GGUF@3221f178:Qwen3.5-27B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "Qwen3.5-27B-HRX": {
+   "arch": "qwen35",
+   "detail": "qwen35 (H2OLightningModel, +15)",
+   "file": "unsloth/Qwen3.5-27B-GGUF@3221f178:Qwen3.5-27B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3.5-2B-FP16-vLLM": {
@@ -2349,6 +2677,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Qwen3.5-4B-MTP-HRX": {
+   "arch": "qwen35",
+   "detail": "qwen35 (H2OLightningModel, +15)",
+   "file": "unsloth/Qwen3.5-4B-MTP-GGUF@86835bf9:Qwen3.5-4B-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "Qwen3.5-4B-NPU": {
    "arch": "",
    "detail": "recipe ryzenai-llm does not serve a GGUF",
@@ -2370,7 +2706,7 @@
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "unsloth/Qwen3.5-9B-GGUF@3885219b:Qwen3.5-9B-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3.5-9B-Loom": {
@@ -2419,7 +2755,7 @@
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "unsloth/Qwen3.6-27B-GGUF@82d411ac:Qwen3.6-27B-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3.6-27B-Loom": {
@@ -2436,7 +2772,7 @@
    "detail": "qwen35 (H2OLightningModel, +15)",
    "file": "unsloth/Qwen3.6-27B-MTP-GGUF@5cb35eb3:Qwen3.6-27B-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3.6-35B-A3B-FP16-vLLM": {
@@ -2468,7 +2804,7 @@
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3.6-35B-A3B-Loom": {
@@ -2485,7 +2821,7 @@
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
    "file": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF@5bc3e238:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen3.6-35B-A3B-NPU-1bit": {
@@ -2496,6 +2832,14 @@
    "recipe": "onebit",
    "status": "non-text"
   },
+  "Qwen3.6-35B-A3B-Q8_0-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
   "Qwen3.6-35B-A3B-ROCmFP4-MTP": {
    "arch": "qwen35moe",
    "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
@@ -2503,6 +2847,22 @@
    "file_type": null,
    "recipe": "rocmfpx",
    "status": "supported"
+  },
+  "Qwen3.6-35B-A3B-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.6-35B-A3B-UD-Q6_K_XL-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
   },
   "Qwen3.8-27B-1bit": {
    "arch": "",
@@ -2548,10 +2908,18 @@
   "Qwen3.8-27B-ROCmFP4-STRIX-MTP": {
    "arch": "qwen35",
    "detail": "qwen35 (H2OLightningModel, +15)",
-   "file": "kingjones777/Qwen3.8-27B-ROCmFP4-STRIX-MTP-GGUF@dcba5906:Qwen3.8-27B-Q4_0_ROCMFP4_STRIX.gguf",
+   "file": "kingjones777/Qwen3.8-27B-ROCmFP4-STRIX-MTP-GGUF@e3a9e48d:Qwen3.8-27B-Q4_0_ROCMFP4_STRIX.gguf",
    "file_type": null,
    "recipe": "rocmfpx",
    "status": "supported"
+  },
+  "Qwen3.8-Flash-Next-Coder-IQ1_M-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
   },
   "Qwen3.8-Flash-Next-Gufo": {
    "arch": "qwen4exp",
@@ -2561,12 +2929,52 @@
    "recipe": "gufo",
    "status": "supported"
   },
+  "Qwen3.8-Flash-Next-Gyro-M-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Gyro-S-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
   "Qwen3.8-Flash-Next-Halogen": {
    "arch": "",
-   "detail": "recipe halogen serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF",
+   "detail": "recipe halogen serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF, and BOTH catalogue rows on this recipe (Qwen3.8-Flash-Next-Halogen, Qwen4-35B-A3B-Halogen) have their base model supported on loom, so a count of text models we do not serve has to say which of the two it means",
    "file": "",
    "file_type": null,
    "recipe": "halogen",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-IQ2_XS-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-IQ3_S-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-IQ3_XXS-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
    "status": "non-text"
   },
   "Qwen3.8-Flash-Next-Loom": {
@@ -2578,25 +2986,145 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "Qwen3.8-Flash-Next-NVFP4-NVIDIA-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-NVFP4-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Q2_0-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-Q8_0-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ1_M-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ2_XS-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ3_XXS-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ4_XS-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ4_XS-v31-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q2_0-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q2_K_XL-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q3_K_XL-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q4_K_XL-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q5_K_XL-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q6_K_XL-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
   "Qwen4-35B-A3B-GGUF": {
    "arch": "qwen4exp",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
-   "file": "unsloth/Qwen4-35B-A3B-GGUF@252c8a4e:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+   "file": "unsloth/Qwen4-35B-A3B-GGUF@3260a77d:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "Qwen4-35B-A3B-Gufo": {
    "arch": "qwen4exp",
    "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
-   "file": "unsloth/Qwen4-35B-A3B-GGUF@252c8a4e:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+   "file": "unsloth/Qwen4-35B-A3B-GGUF@3260a77d:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "gufo",
    "status": "supported"
   },
   "Qwen4-35B-A3B-Halogen": {
    "arch": "",
-   "detail": "recipe halogen serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF",
+   "detail": "recipe halogen serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF, and BOTH catalogue rows on this recipe (Qwen3.8-Flash-Next-Halogen, Qwen4-35B-A3B-Halogen) have their base model supported on loom, so a count of text models we do not serve has to say which of the two it means",
    "file": "",
    "file_type": null,
    "recipe": "halogen",
@@ -2785,6 +3313,30 @@
    "recipe": "loom",
    "status": "supported"
   },
+  "Swift-1.5-IQ2_XS-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Swift-1.5-IQ3_S-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
+  "Swift-1.5-IQ3_XXS-Strata": {
+   "arch": "",
+   "detail": "recipe strata does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "strata",
+   "status": "non-text"
+  },
   "TRELLIS-3D": {
    "arch": "",
    "detail": "recipe trellis does not serve a GGUF",
@@ -2823,6 +3375,14 @@
    "file": "",
    "file_type": null,
    "recipe": "sd-cpp",
+   "status": "non-text"
+  },
+  "Wan2.2-I2V-A14B-Turbo-INT8": {
+   "arch": "",
+   "detail": "recipe thenoise does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "thenoise",
    "status": "non-text"
   },
   "Wan2.2-T2V-A14B-TheNoise": {
@@ -2953,6 +3513,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "bge-reranker-v2-m3-HRX": {
+   "arch": "bert",
+   "detail": "bert (BertForMaskedLM, +12)",
+   "file": "pqnet/bge-reranker-v2-m3-Q8_0-GGUF@40b702f0:bge-reranker-v2-m3-q8_0.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "flint-40b-a2.5b": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -3028,7 +3596,7 @@
    "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
    "file": "unsloth/gpt-oss-120b-GGUF@ff1a82da:Q4_K_M/gpt-oss-120b-Q4_K_M-00001-of-00002.gguf",
    "file_type": null,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "gpt-oss-120b-mxfp-GGUF": {
@@ -3036,7 +3604,7 @@
    "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
    "file": "ggml-org/gpt-oss-120b-GGUF@f5999036:gpt-oss-120b-MXFP4.gguf",
    "file_type": 38,
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "status": "supported",
    "tensors": {
     "0": 433,
@@ -3058,6 +3626,14 @@
    "file": "unsloth/gpt-oss-20b-GGUF@d449b42d:gpt-oss-20b-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "gpt-oss-20b-HRX": {
+   "arch": "gpt-oss",
+   "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
+   "file": "unsloth/gpt-oss-20b-GGUF@d449b42d:gpt-oss-20b-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "gpt-oss-20b-Loom": {
@@ -3098,6 +3674,19 @@
     "8": 98
    }
   },
+  "gpt-oss-20b-mxfp4-HRX": {
+   "arch": "gpt-oss",
+   "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
+   "file": "ggml-org/gpt-oss-20b-GGUF@41e8a94d:gpt-oss-20b-MXFP4.gguf",
+   "file_type": 38,
+   "recipe": "llamacpp-hrx",
+   "status": "supported",
+   "tensors": {
+    "0": 289,
+    "39": 72,
+    "8": 98
+   }
+  },
   "granite-4.0-h-tiny-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -3112,6 +3701,14 @@
    "file": "unsloth/granite-4.0-h-tiny-GGUF@56b37fdc:granite-4.0-h-tiny-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "granite-4.0-h-tiny-HRX": {
+   "arch": "granitehybrid",
+   "detail": "granitehybrid (BambaForCausalLM, +1)",
+   "file": "unsloth/granite-4.0-h-tiny-GGUF@56b37fdc:granite-4.0-h-tiny-Q4_K_M.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "jina-reranker-v1-tiny-en-1bit": {
@@ -3130,6 +3727,14 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "jina-reranker-v1-tiny-en-HRX": {
+   "arch": "jina-bert-v2",
+   "detail": "jina-bert-v2 (JinaBertForMaskedLM, +1)",
+   "file": "mradermacher/jina-reranker-v1-tiny-en-GGUF@a76777c8:jina-reranker-v1-tiny-en.Q4_K_M.gguf",
+   "file_type": 15,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
+  },
   "kokoro-v1": {
    "arch": "",
    "detail": "recipe kokoro does not serve a GGUF",
@@ -3144,6 +3749,14 @@
    "file": "nomic-ai/nomic-embed-text-v1-GGUF@90c80ac5:nomic-embed-text-v1.Q4_K_S.gguf",
    "file_type": 14,
    "recipe": "llamacpp",
+   "status": "supported"
+  },
+  "nomic-embed-text-v1-HRX": {
+   "arch": "nomic-bert",
+   "detail": "nomic-bert",
+   "file": "nomic-ai/nomic-embed-text-v1-GGUF@90c80ac5:nomic-embed-text-v1.Q4_K_M.gguf",
+   "file_type": 15,
+   "recipe": "llamacpp-hrx",
    "status": "supported"
   },
   "nomic-embed-text-v2-moe-1bit": {
@@ -3161,9 +3774,17 @@
    "file_type": null,
    "recipe": "llamacpp",
    "status": "supported"
+  },
+  "nomic-embed-text-v2-moe-HRX": {
+   "arch": "nomic-bert-moe",
+   "detail": "nomic-bert-moe",
+   "file": "nomic-ai/nomic-embed-text-v2-moe-GGUF@ffbcf4c9:nomic-embed-text-v2-moe.Q8_0.gguf",
+   "file_type": null,
+   "recipe": "llamacpp-hrx",
+   "status": "supported"
   }
  },
- "fetched": "2026-12-09T07:22:58Z",
+ "fetched": "2026-12-16T22:59:58Z",
  "models": {
   "ACE-Step-Music": {
    "checkpoints": {
@@ -3322,7 +3943,7 @@
     "vision"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 65.4,
    "suggested": false
   },
@@ -3345,6 +3966,16 @@
    "recipe": "llamacpp",
    "size": 5.25,
    "suggested": true
+  },
+  "DeepSeek-Qwen3-8B-HRX": {
+   "checkpoint": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:DeepSeek-R1-0528-Qwen3-8B-Q4_1.gguf",
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 5.25,
+   "suggested": false
   },
   "DeepSeek-V4-Flash-Hybrid-Q2Q4-DS4": {
    "checkpoint": "antirez/deepseek-v4-gguf:DeepSeek-V4-Flash-Layers37-42Q4KExperts-OtherExpertLayersIQ2XXSGateUp-Q2KDown-AProjQ8-SExpQ8-OutQ8-chat-v2-imatrix-fixed-0731.gguf",
@@ -3481,6 +4112,37 @@
    "size": 14.3,
    "suggested": true
   },
+  "Devstral-Small-2507-HRX": {
+   "checkpoint": "mistralai/Devstral-Small-2507_gguf:Devstral-Small-2507-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "coding",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 14.3,
+   "suggested": false
+  },
+  "Fibo-2.0-Edit-Turbo-INT8": {
+   "checkpoints": {
+    "main": "Comfy-Org/Fibo-2.0:diffusion_models/fibo2_edit_turbo_int8_convrot.safetensors",
+    "text_encoder": "Comfy-Org/Fibo-2.0:text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+    "vae": "Comfy-Org/Fibo-2.0:vae/flux2-vae.safetensors"
+   },
+   "labels": [
+    "image",
+    "edit"
+   ],
+   "recipe": "thenoise",
+   "recipe_options": {
+    "cfg_scale": 1,
+    "height": 1024,
+    "steps": 4,
+    "width": 1024
+   },
+   "size": 12.67,
+   "suggested": true
+  },
   "Flint-GGUF": {
    "checkpoint": "unsloth/flint-GGUF:flint-UD-Q4_K_XL.gguf",
    "labels": [
@@ -3489,7 +4151,7 @@
     "reasoning",
     "tool-calling"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 25.1,
    "suggested": true
   },
@@ -3605,7 +4267,7 @@
     "chat",
     "reasoning"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 67.7,
    "suggested": true
   },
@@ -3640,6 +4302,16 @@
    "recipe": "llamacpp",
    "size": 17.5,
    "suggested": true
+  },
+  "GLM-4.7-Flash-HRX": {
+   "checkpoint": "unsloth/GLM-4.7-Flash-GGUF:GLM-4.7-Flash-UD-Q4_K_XL.gguf",
+   "labels": [
+    "chat",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 17.5,
+   "suggested": false
   },
   "GLM-5.3-Flash-Q2-DS4": {
    "checkpoint": "antirez/glm-5.3-flash-gguf:GLM-5.3-Flash-Q2.gguf",
@@ -3685,6 +4357,15 @@
    "size": 3.34,
    "suggested": true
   },
+  "Gemma-3-4b-it-HRX": {
+   "checkpoint": "ggml-org/gemma-3-4b-it-GGUF:gemma-3-4b-it-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 2.49,
+   "suggested": false
+  },
   "Gemma-4-12B-it-GGUF": {
    "checkpoint": "unsloth/gemma-4-12b-it-GGUF:Q4_K_M",
    "labels": [
@@ -3694,7 +4375,7 @@
     "llamacpp"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 7.29,
    "suggested": true
   },
@@ -3711,7 +4392,7 @@
     "vision",
     "mtp"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 7.75,
    "suggested": true
   },
@@ -3734,7 +4415,7 @@
     "llamacpp"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 18.1,
    "suggested": true
   },
@@ -3781,7 +4462,7 @@
     "llamacpp"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 19.5,
    "suggested": true
   },
@@ -3799,7 +4480,7 @@
     "llamacpp",
     "mtp"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 20.0,
    "suggested": true
   },
@@ -3815,6 +4496,16 @@
    "recipe": "llamacpp",
    "size": 4.09,
    "suggested": true
+  },
+  "Gemma-4-E2B-it-HRX": {
+   "checkpoint": "unsloth/gemma-4-E2B-it-GGUF:gemma-4-E2B-it-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 3.11,
+   "suggested": false
   },
   "Gemma-4-E2B-it-NPU": {
    "checkpoint": "amd/gemma-4-e2b-it-mobius-int4_rai_1.9.0_npu",
@@ -3837,6 +4528,16 @@
    "recipe": "llamacpp",
    "size": 5.97,
    "suggested": true
+  },
+  "Gemma-4-E4B-it-HRX": {
+   "checkpoint": "unsloth/gemma-4-E4B-it-GGUF:gemma-4-E4B-it-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 4.98,
+   "suggested": false
   },
   "Gemma-4-E4B-it-NPU": {
    "checkpoint": "amd/gemma-4-e4b-it-mobius-int4_rai_1.9.0_npu",
@@ -3878,6 +4579,31 @@
     "width": 2048
    },
    "size": 49.29,
+   "suggested": true
+  },
+  "H3-Video-Turbo-INT8": {
+   "checkpoints": {
+    "audio_vae": "Comfy-Org/MiniMax-H3:vae/minimax_h3_audio_vae_fp32.safetensors",
+    "main": "Kijai/MiniMax-H3_comfy:diffusion_models/minimax_h3_fl2va_turboh3_i2va_pruned_int8_convrot.safetensors",
+    "text_encoder": "Comfy-Org/MiniMax-H3:text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "vae": "Comfy-Org/MiniMax-H3:vae/minimax_h3_video_vae_fp16.safetensors"
+   },
+   "labels": [
+    "video",
+    "image-to-video"
+   ],
+   "recipe": "thenoise",
+   "recipe_options": {
+    "cfg_scale": 1.0,
+    "flow_shift": 12.0,
+    "fps": 24,
+    "height": 480,
+    "sampler": "euler",
+    "steps": 4,
+    "video_frames": 124,
+    "width": 832
+   },
+   "size": 50.22,
    "suggested": true
   },
   "HY-MT1.5-1.8B-NPU": {
@@ -3970,6 +4696,26 @@
    "size": 1.1,
    "suggested": true
   },
+  "Ideogram-4.6": {
+   "checkpoints": {
+    "main": "AcademiaSD/Ideogram4.6_weights:Ideogram-4.6-dev_transformer_bf16.safetensors",
+    "text_encoder": "Comfy-Org/Qwen-Image-2.1:text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+    "vae": "Comfy-Org/Fibo-2.0:vae/flux2-vae.safetensors"
+   },
+   "labels": [
+    "image",
+    "edit"
+   ],
+   "recipe": "thenoise",
+   "recipe_options": {
+    "cfg_scale": 1,
+    "height": 1024,
+    "steps": 12,
+    "width": 1024
+   },
+   "size": 26.31,
+   "suggested": true
+  },
   "Inkling-2-Mini-1bit": {
    "checkpoints": {
     "draft": "unsloth/Inkling-2-Mini-GGUF:dspark-Inkling-2-Mini-Q8_0_Old.gguf",
@@ -3992,7 +4738,7 @@
     "reasoning"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 18.3,
    "suggested": true
   },
@@ -4052,6 +4798,16 @@
    "recipe": "llamacpp",
    "size": 0.17
   },
+  "Julia-1-HRX": {
+   "checkpoint": "ggml-org/Julia-1-GGUF:Julia-1-Q8_0.gguf",
+   "labels": [
+    "classification",
+    "systemone"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 0.17,
+   "suggested": false
+  },
   "K2-Horizon-0.9B-1bit": {
    "checkpoint": "IFM/K2-Horizon-0.9B-GGUF:K2-Horizon-1B-Q4_K_M.gguf",
    "labels": [
@@ -4076,6 +4832,18 @@
    "size": 0.67,
    "suggested": true
   },
+  "K2-Horizon-0.9B-HRX": {
+   "checkpoint": "IFM/K2-Horizon-0.9B-GGUF:K2-Horizon-1B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling",
+    "hot"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 0.67,
+   "suggested": false
+  },
   "K2-Horizon-3.7B-1bit": {
    "checkpoint": "IFM/K2-Horizon-3.7B-GGUF:K2-Horizon-4B-Q4_K_M.gguf",
    "labels": [
@@ -4098,6 +4866,17 @@
    "size": 3.16,
    "suggested": true
   },
+  "K2-Horizon-3.7B-HRX": {
+   "checkpoint": "IFM/K2-Horizon-3.7B-GGUF:K2-Horizon-4B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 3.16,
+   "suggested": false
+  },
   "K2-Horizon-32B-1bit": {
    "checkpoint": "IFM/K2-Horizon-32B-GGUF:K2-Horizon-32B-Q4_K_M.gguf",
    "labels": [
@@ -4117,6 +4896,17 @@
     "tool-calling"
    ],
    "recipe": "llamacpp",
+   "size": 21.08,
+   "suggested": false
+  },
+  "K2-Horizon-32B-HRX": {
+   "checkpoint": "IFM/K2-Horizon-32B-GGUF:K2-Horizon-32B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
    "size": 21.08,
    "suggested": false
   },
@@ -4142,6 +4932,17 @@
    "size": 5.59,
    "suggested": true
   },
+  "K2-Horizon-7B-HRX": {
+   "checkpoint": "IFM/K2-Horizon-7B-GGUF:K2-Horizon-7B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 5.59,
+   "suggested": false
+  },
   "K2-Horizon-MoVA-36B-A4B-1bit": {
    "checkpoint": "IFM/K2-Horizon-MoVA-36B-A4B-GGUF:K2-Horizon-MoVA-36B-A4B-Q4_K_M.gguf",
    "labels": [
@@ -4160,7 +4961,7 @@
     "reasoning",
     "tool-calling"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 22.37,
    "suggested": false
   },
@@ -4230,6 +5031,15 @@
    "size": 14.4,
    "suggested": true
   },
+  "LFM2-24B-A2B-HRX": {
+   "checkpoint": "LiquidAI/LFM2-24B-A2B-GGUF:LFM2-24B-A2B-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 14.4,
+   "suggested": false
+  },
   "LFM2-8B-A1B-1bit": {
    "checkpoint": "LiquidAI/LFM2-8B-A1B-GGUF:Q4_K_M",
    "labels": [
@@ -4247,6 +5057,15 @@
    "recipe": "llamacpp",
    "size": 5.04,
    "suggested": true
+  },
+  "LFM2-8B-A1B-HRX": {
+   "checkpoint": "LiquidAI/LFM2-8B-A1B-GGUF:LFM2-8B-A1B-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 5.04,
+   "suggested": false
   },
   "LFM2.5-1.2B-Instruct-GGUF": {
    "checkpoint": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF:LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
@@ -4277,6 +5096,17 @@
    "size": 14.9,
    "suggested": true
   },
+  "LFM2.5-24B-A2B-HRX": {
+   "checkpoint": "unsloth/LFM2.5-24B-A2B-GGUF:LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 14.9,
+   "suggested": false
+  },
   "LFM2.5-24B-A2B-Loom": {
    "checkpoint": "loom-fun/ggml-org-LFM2.5-24B-A2B-loom",
    "labels": [
@@ -4306,6 +5136,15 @@
    "size": 5.16,
    "suggested": false
   },
+  "LFM2.5-8B-A1B-HRX": {
+   "checkpoint": "LiquidAI/LFM2.5-8B-A1B-GGUF:LFM2.5-8B-A1B-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 5.16,
+   "suggested": false
+  },
   "LFM2.5-Encoder-350M-Prompt-Router-ONNX": {
    "checkpoint": "lemonade-sdk/LFM2.5-Encoder-350M-Prompt-Router-ONNX",
    "labels": [
@@ -4325,6 +5164,17 @@
    "recipe": "llamacpp",
    "size": 1.1,
    "suggested": true
+  },
+  "LFM3-1.7B-HRX": {
+   "checkpoint": "LiquidAI/LFM3-1.7B-GGUF:LFM3-1.7B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 1.1,
+   "suggested": false
   },
   "LFM3-1.7B-Loom": {
    "checkpoint": "loom-fun/bartowski-LFM3-1.7B-loom",
@@ -4371,6 +5221,16 @@
    "recipe": "llamacpp",
    "size": 1.48,
    "suggested": true
+  },
+  "LFM3-VL-2B-HRX": {
+   "checkpoint": "LiquidAI/LFM3-VL-2B-GGUF:LFM3-VL-2B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 1.1,
+   "suggested": false
   },
   "LMX-Omni-5.5B-Lite": {
    "checkpoint": "lemonade-sdk/LMX-Omni-5.5B-Lite",
@@ -4476,6 +5336,16 @@
    ],
    "recipe": "llamacpp",
    "size": 0.45
+  },
+  "Laya-HRX": {
+   "checkpoint": "ggml-org/Laya-GGUF:Laya-Q8_0.gguf",
+   "labels": [
+    "classification",
+    "systemone"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 0.45,
+   "suggested": false
   },
   "Llama-3.1-8B-NPU": {
    "checkpoint": "amd/Llama-3.1-8B_rai_1.9.0_npu",
@@ -4586,7 +5456,7 @@
     "vision"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 63.2,
    "suggested": false
   },
@@ -4748,6 +5618,15 @@
    "source": "modelscope",
    "suggested": true
   },
+  "MiniCPM-V-4-HRX": {
+   "checkpoint": "OpenBMB/MiniCPM-V-4-gguf:ggml-model-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 2.19,
+   "suggested": false
+  },
   "MiniCPM-V-4.5-1bit": {
    "checkpoint": "OpenBMB/MiniCPM-V-4_5-gguf:MiniCPM-V-4_5-Q4_K_M.gguf",
    "labels": [
@@ -4770,6 +5649,15 @@
    "size": 6.12,
    "source": "modelscope",
    "suggested": true
+  },
+  "MiniCPM-V-4.5-HRX": {
+   "checkpoint": "OpenBMB/MiniCPM-V-4_5-gguf:MiniCPM-V-4_5-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 5.03,
+   "suggested": false
   },
   "MiniCPM-V-4.6-1bit": {
    "checkpoint": "OpenBMB/MiniCPM-V-4.6-gguf:MiniCPM-V-4_6-Q4_K_M.gguf",
@@ -4836,6 +5724,15 @@
    "size": 22.3,
    "suggested": true
   },
+  "MiniCPM-o-2.6-HRX": {
+   "checkpoint": "openbmb/MiniCPM-o-2_6-gguf:Model-7.6B-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 4.68,
+   "suggested": false
+  },
   "MiniCPM-o-2.6-Vision-GGUF": {
    "checkpoint": "OpenBMB/MiniCPM-o-2_6-gguf:Model-7.6B-Q4_K_M.gguf",
    "labels": [
@@ -4847,6 +5744,15 @@
    "size": 5.73,
    "source": "modelscope",
    "suggested": true
+  },
+  "MiniCPM-o-4.5-HRX": {
+   "checkpoint": "openbmb/MiniCPM-o-4_5-gguf:MiniCPM-o-4_5-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 5.03,
+   "suggested": false
   },
   "MiniCPM-o-4.5-Vision-GGUF": {
    "checkpoint": "OpenBMB/MiniCPM-o-4_5-gguf:MiniCPM-o-4_5-Q4_K_M.gguf",
@@ -4898,6 +5804,15 @@
    "source": "modelscope",
    "suggested": true
   },
+  "MiniCPM4-8B-HRX": {
+   "checkpoint": "OpenBMB/MiniCPM4-8B-GGUF:MiniCPM4-8B-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 4.97,
+   "suggested": false
+  },
   "MiniCPM4.1-8B-1bit": {
    "checkpoint": "OpenBMB/MiniCPM4.1-8B-GGUF:MiniCPM4.1-8B-Q4_K_M.gguf",
    "labels": [
@@ -4918,6 +5833,16 @@
    "size": 4.97,
    "source": "modelscope",
    "suggested": true
+  },
+  "MiniCPM4.1-8B-HRX": {
+   "checkpoint": "OpenBMB/MiniCPM4.1-8B-GGUF:MiniCPM4.1-8B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 4.97,
+   "suggested": false
   },
   "MiniCPM5-1B-1bit": {
    "checkpoint": "OpenBMB/MiniCPM5-1B-GGUF:MiniCPM5-1B-Q4_K_M.gguf",
@@ -5047,7 +5972,7 @@
     "llamacpp",
     "dflash"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 19.9,
    "suggested": true
   },
@@ -5112,7 +6037,7 @@
     "mtp",
     "hot"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 25.5,
    "suggested": true
   },
@@ -5141,7 +6066,7 @@
    "labels": [
     "chat"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 22.8,
    "suggested": true
   },
@@ -5210,7 +6135,7 @@
     "vision"
    ],
    "mmproj": "mmproj-Ornith-1.5-35B-BF16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 22.6,
    "suggested": true
   },
@@ -5240,6 +6165,18 @@
    "recipe": "llamacpp",
    "size": 6.7,
    "suggested": true
+  },
+  "Ornith-1.5-9B-HRX": {
+   "checkpoint": "ornith-ai/Ornith-1.5-9B-GGUF:Ornith-1.5-9B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "coding",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 5.78,
+   "suggested": false
   },
   "Ornith-1.5-9B-Loom": {
    "checkpoint": "loom-fun/bartowski-Ornith-1.5-9B-loom",
@@ -5333,6 +6270,16 @@
     "coding"
    ],
    "recipe": "llamacpp",
+   "size": 4.68,
+   "suggested": false
+  },
+  "Playable1-HRX": {
+   "checkpoint": "playable/Playable1-GGUF:Playable1-q4_k_m.gguf",
+   "labels": [
+    "chat",
+    "coding"
+   ],
+   "recipe": "llamacpp-hrx",
    "size": 4.68,
    "suggested": false
   },
@@ -5555,6 +6502,16 @@
    "size": 19.9,
    "suggested": true
   },
+  "Qwen2.5-Coder-32B-Instruct-HRX": {
+   "checkpoint": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF:qwen2.5-coder-32b-instruct-q4_k_m.gguf",
+   "labels": [
+    "chat",
+    "coding"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 19.85,
+   "suggested": false
+  },
   "Qwen2.5-Coder-7B-Instruct-1bit": {
    "checkpoint": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:qwen2.5-coder-7b-instruct-q4_k_m.gguf",
    "labels": [
@@ -5589,6 +6546,15 @@
    "size": 4.73,
    "suggested": true
   },
+  "Qwen2.5-Omni-3B-HRX": {
+   "checkpoint": "ggml-org/Qwen2.5-Omni-3B-GGUF:Qwen2.5-Omni-3B-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 2.1,
+   "suggested": false
+  },
   "Qwen2.5-Omni-7B-GGUF": {
    "checkpoint": "ggml-org/Qwen2.5-Omni-7B-GGUF:Q4_K_M",
    "hf_load": true,
@@ -5601,6 +6567,15 @@
    "recipe": "llamacpp",
    "size": 7.33,
    "suggested": true
+  },
+  "Qwen2.5-Omni-7B-HRX": {
+   "checkpoint": "ggml-org/Qwen2.5-Omni-7B-GGUF:Qwen2.5-Omni-7B-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 4.68,
+   "suggested": false
   },
   "Qwen2.5-VL-3B-Instruct-1bit": {
    "checkpoint": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF:Q4_K_M",
@@ -5623,6 +6598,15 @@
    "recipe": "llamacpp",
    "size": 3.27,
    "suggested": true
+  },
+  "Qwen2.5-VL-3B-Instruct-HRX": {
+   "checkpoint": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF:Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 1.93,
+   "suggested": false
   },
   "Qwen2.5-VL-7B-Instruct-GGUF": {
    "checkpoint": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF:Q4_K_M",
@@ -5771,6 +6755,16 @@
    "size": 8.54,
    "suggested": true
   },
+  "Qwen3-14B-HRX": {
+   "checkpoint": "unsloth/Qwen3-14B-GGUF:Qwen3-14B-Q4_0.gguf",
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 8.54,
+   "suggested": false
+  },
   "Qwen3-14B-Loom": {
    "checkpoint": "loom-fun/ggml-org-Qwen3-14B-loom",
    "labels": [
@@ -5791,6 +6785,16 @@
    "recipe": "llamacpp",
    "size": 17.4,
    "suggested": true
+  },
+  "Qwen3-30B-A3B-HRX": {
+   "checkpoint": "Qwen/Qwen3-30B-A3B-GGUF:Qwen3-30B-A3B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 18.56,
+   "suggested": false
   },
   "Qwen3-30B-A3B-Instruct-2507-GGUF": {
    "checkpoint": "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:Qwen3-30B-A3B-Instruct-2507-Q4_0.gguf",
@@ -5955,6 +6959,16 @@
    "size": 5.25,
    "suggested": true
   },
+  "Qwen3-8B-HRX": {
+   "checkpoint": "Qwen/Qwen3-8B-GGUF:Qwen3-8B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 5.03,
+   "suggested": false
+  },
   "Qwen3-8B-Loom": {
    "checkpoint": "loom-fun/unsloth-Qwen3-8B-loom",
    "labels": [
@@ -6032,7 +7046,7 @@
     "tool-calling",
     "hot"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 48.0,
    "suggested": true
   },
@@ -6054,6 +7068,15 @@
    "size": 0.64,
    "suggested": true
   },
+  "Qwen3-Embedding-0.6B-HRX": {
+   "checkpoint": "Qwen/Qwen3-Embedding-0.6B-GGUF:Qwen3-Embedding-0.6B-Q8_0.gguf",
+   "labels": [
+    "embeddings"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 0.64,
+   "suggested": false
+  },
   "Qwen3-Embedding-4B-GGUF": {
    "checkpoint": "Qwen/Qwen3-Embedding-4B-GGUF:Qwen3-Embedding-4B-Q8_0.gguf",
    "labels": [
@@ -6063,6 +7086,15 @@
    "size": 4.28,
    "suggested": true
   },
+  "Qwen3-Embedding-4B-HRX": {
+   "checkpoint": "Qwen/Qwen3-Embedding-4B-GGUF:Qwen3-Embedding-4B-Q4_K_M.gguf",
+   "labels": [
+    "embeddings"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 2.5,
+   "suggested": false
+  },
   "Qwen3-Embedding-8B-GGUF": {
    "checkpoint": "Qwen/Qwen3-Embedding-8B-GGUF:Qwen3-Embedding-8B-Q8_0.gguf",
    "labels": [
@@ -6071,6 +7103,15 @@
    "recipe": "llamacpp",
    "size": 8.05,
    "suggested": true
+  },
+  "Qwen3-Embedding-8B-HRX": {
+   "checkpoint": "Qwen/Qwen3-Embedding-8B-GGUF:Qwen3-Embedding-8B-Q4_K_M.gguf",
+   "labels": [
+    "embeddings"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 4.68,
+   "suggested": false
   },
   "Qwen3-Next-80B-A3B-Instruct-1bit": {
    "checkpoint": "unsloth/Qwen3-Next-80B-A3B-Instruct-GGUF:Qwen3-Next-80B-A3B-Instruct-UD-Q4_K_XL.gguf",
@@ -6088,7 +7129,7 @@
     "chat",
     "tool-calling"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 46.1,
    "suggested": true
   },
@@ -6111,6 +7152,15 @@
    "recipe": "llamacpp",
    "size": 3.33,
    "suggested": true
+  },
+  "Qwen3-VL-4B-Instruct-HRX": {
+   "checkpoint": "Qwen/Qwen3-VL-4B-Instruct-GGUF:Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+   "labels": [
+    "chat"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 2.5,
+   "suggested": false
   },
   "Qwen3-VL-4B-Instruct-Loom": {
    "checkpoint": "loom-fun/unsloth-Qwen3-VL-4B-Instruct-loom",
@@ -6218,7 +7268,7 @@
     "tool-calling"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 77.9,
    "suggested": true
   },
@@ -6231,7 +7281,7 @@
     "mtp"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 79.6,
    "suggested": true
   },
@@ -6258,6 +7308,16 @@
    "recipe": "llamacpp",
    "size": 18.5,
    "suggested": true
+  },
+  "Qwen3.5-27B-HRX": {
+   "checkpoint": "unsloth/Qwen3.5-27B-GGUF:Qwen3.5-27B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 16.74,
+   "suggested": false
   },
   "Qwen3.5-2B-FP16-vLLM": {
    "checkpoint": "Qwen/Qwen3.5-2B",
@@ -6401,6 +7461,17 @@
    "size": 3.66,
    "suggested": true
   },
+  "Qwen3.5-4B-MTP-HRX": {
+   "checkpoint": "unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "tool-calling",
+    "mtp"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 2.83,
+   "suggested": false
+  },
   "Qwen3.5-4B-NPU": {
    "checkpoint": "amd/Qwen3.5_4B_rai_1.9.0_npu",
    "labels": [
@@ -6430,7 +7501,7 @@
     "tool-calling"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 6.88,
    "suggested": true
   },
@@ -6503,7 +7574,7 @@
     "tool-calling"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 18.5,
    "suggested": true
   },
@@ -6530,7 +7601,7 @@
     "hot"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 18.8,
    "suggested": true
   },
@@ -6581,7 +7652,7 @@
     "hot"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 23.3,
    "suggested": true
   },
@@ -6607,7 +7678,7 @@
     "mtp"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 23.8,
    "suggested": true
   },
@@ -6622,6 +7693,28 @@
     "onebit_backend": "npu"
    },
    "size": 23.2,
+   "suggested": true
+  },
+  "Qwen3.6-35B-A3B-Q8_0-Strata": {
+   "checkpoint": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF:Qwen3.6-35B-A3B-Q8_0.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling",
+    "mtp"
+   ],
+   "min_resident_gb": 52,
+   "recipe": "strata",
+   "size": 37.8,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm"
+    ],
+    "family": "qwen36",
+    "model": "Q8_0",
+    "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d"
+   },
    "suggested": true
   },
   "Qwen3.6-35B-A3B-ROCmFP4-MTP": {
@@ -6640,6 +7733,50 @@
    "size": 21.7,
    "suggested": true,
    "uploaded_by": "plunderstruck"
+  },
+  "Qwen3.6-35B-A3B-Strata": {
+   "checkpoint": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling",
+    "mtp"
+   ],
+   "min_resident_gb": 32,
+   "recipe": "strata",
+   "size": 22.9,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm"
+    ],
+    "family": "qwen36",
+    "model": "UD-Q4_K_XL",
+    "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d"
+   },
+   "suggested": true
+  },
+  "Qwen3.6-35B-A3B-UD-Q6_K_XL-Strata": {
+   "checkpoint": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF:Qwen3.6-35B-A3B-UD-Q6_K_XL.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling",
+    "mtp"
+   ],
+   "min_resident_gb": 44,
+   "recipe": "strata",
+   "size": 32.6,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm"
+    ],
+    "family": "qwen36",
+    "model": "UD-Q6_K_XL",
+    "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d"
+   },
+   "suggested": true
   },
   "Qwen3.8-27B-1bit": {
    "checkpoint": "unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-Q4_K_XL.gguf",
@@ -6724,6 +7861,31 @@
    "suggested": true,
    "uploaded_by": "kingjones777"
   },
+  "Qwen3.8-Flash-Next-Coder-IQ1_M-Strata": {
+   "checkpoints": {
+    "main": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF:IQ1_M/Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf",
+    "shard_2": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF:IQ1_M/Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 32,
+   "recipe": "strata",
+   "size": 58.4,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl"
+    ],
+    "family": "coder",
+    "model": "IQ1_M",
+    "revision": "5348543e0147355ac9cbcb031184a3546350988e"
+   },
+   "suggested": true
+  },
   "Qwen3.8-Flash-Next-Gufo": {
    "checkpoints": {
     "draft": "unsloth/Qwen3.8-Flash-Next-GGUF:MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
@@ -6738,6 +7900,56 @@
    ],
    "recipe": "gufo",
    "size": 115.0,
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Gyro-M-Strata": {
+   "checkpoints": {
+    "main": "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF:Qwen3.8-Flash-Next-Gyro-M-TQ2_0.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 35.0,
+   "recipe": "strata",
+   "size": 92.0,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "gyro",
+    "model": "Gyro-M",
+    "revision": "1ada08422e404aca51ab9df665f089f34c419c6b"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Gyro-S-Strata": {
+   "checkpoints": {
+    "main": "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF:Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 27.6,
+   "recipe": "strata",
+   "size": 58.5,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "gyro",
+    "model": "Gyro-S",
+    "revision": "1ada08422e404aca51ab9df665f089f34c419c6b"
+   },
    "suggested": true
   },
   "Qwen3.8-Flash-Next-Halogen": {
@@ -6764,6 +7976,83 @@
    "size": 120.3,
    "suggested": true
   },
+  "Qwen3.8-Flash-Next-IQ2_XS-Strata": {
+   "checkpoints": {
+    "main": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+    "shard_2": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00002-of-00002.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 68.0,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl"
+    ],
+    "family": "qwen",
+    "model": "IQ2_XS",
+    "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-IQ3_S-Strata": {
+   "checkpoints": {
+    "main": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "shard_2": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 62,
+   "recipe": "strata",
+   "size": 83.6,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "qwen",
+    "model": "IQ3_S",
+    "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-IQ3_XXS-Strata": {
+   "checkpoints": {
+    "main": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+    "shard_2": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 60,
+   "recipe": "strata",
+   "size": 75.8,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "qwen",
+    "model": "IQ3_XXS",
+    "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+   },
+   "suggested": true
+  },
   "Qwen3.8-Flash-Next-Loom": {
    "checkpoint": "loom-fun/unsloth-Qwen3.8-Flash-Next-loom",
    "labels": [
@@ -6777,6 +8066,430 @@
    "size": 116.4,
    "suggested": true
   },
+  "Qwen3.8-Flash-Next-NVFP4-NVIDIA-Strata": {
+   "checkpoints": {
+    "dense": "Maximilian228/Qwen3.8-Flash-Next-NVIDIA-NVFP4-Strata:qwen-nvidia-nvfp4-dense.gguf",
+    "embd": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata:token-embd-bf16.gguf",
+    "main": "Maximilian228/Qwen3.8-Flash-Next-NVIDIA-NVFP4-Strata:pack",
+    "ple": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata:ple-fp8.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 80,
+   "recipe": "strata",
+   "size": 128.0,
+   "strata": {
+    "backends": [
+     "cuda"
+    ],
+    "family": "nvfp4",
+    "format": "ready",
+    "model": "NVFP4-NVIDIA",
+    "revisions": {
+     "dense": "cca8f7fee5ce0af932097340a75e06df25c4e57d",
+     "embd": "640a1db97446ddd5e89d2b70ecd0297987192c93",
+     "main": "cca8f7fee5ce0af932097340a75e06df25c4e57d",
+     "ple": "640a1db97446ddd5e89d2b70ecd0297987192c93"
+    }
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-NVFP4-Strata": {
+   "checkpoints": {
+    "dense": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata:qwen-nvfp4-gptq-dense.gguf",
+    "embd": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata:token-embd-bf16.gguf",
+    "main": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata:pack",
+    "ple": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata:ple-fp8.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 80,
+   "recipe": "strata",
+   "size": 128.0,
+   "strata": {
+    "backends": [
+     "cuda"
+    ],
+    "family": "nvfp4",
+    "format": "ready",
+    "model": "NVFP4",
+    "revisions": {
+     "dense": "640a1db97446ddd5e89d2b70ecd0297987192c93",
+     "embd": "640a1db97446ddd5e89d2b70ecd0297987192c93",
+     "main": "640a1db97446ddd5e89d2b70ecd0297987192c93",
+     "ple": "640a1db97446ddd5e89d2b70ecd0297987192c93"
+    }
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Q2_0-Strata": {
+   "checkpoints": {
+    "main": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf",
+    "shard_2": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 66.4,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "qwen",
+    "model": "Q2_0",
+    "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-Q8_0-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0/Qwen3.8-Flash-Next-Q8_0-00002-of-00006.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0/Qwen3.8-Flash-Next-Q8_0-00003-of-00006.gguf",
+    "shard_4": "unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0/Qwen3.8-Flash-Next-Q8_0-00004-of-00006.gguf",
+    "shard_5": "unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0/Qwen3.8-Flash-Next-Q8_0-00005-of-00006.gguf",
+    "shard_6": "unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0/Qwen3.8-Flash-Next-Q8_0-00006-of-00006.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 136,
+   "recipe": "strata",
+   "size": 188.2,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl"
+    ],
+    "family": "unsloth",
+    "model": "Q8_0",
+    "revision": "38bb39ee97821de2c9009abb7e93950eec396e66"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ1_M-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-00001-of-00003.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-00002-of-00003.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-00003-of-00003.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 68.0,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-IQ1_M",
+    "revision": "d96201194f103c906994f283f504209dc8d2a10c"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ2_XS-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00001-of-00003.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00003-of-00003.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 75.8,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-IQ2_XS",
+    "revision": "d96201194f103c906994f283f504209dc8d2a10c"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ3_XXS-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS/Qwen3.8-Flash-Next-UD-IQ3_XXS-00002-of-00004.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS/Qwen3.8-Flash-Next-UD-IQ3_XXS-00003-of-00004.gguf",
+    "shard_4": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS/Qwen3.8-Flash-Next-UD-IQ3_XXS-00004-of-00004.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 83.6,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-IQ3_XXS",
+    "revision": "d96201194f103c906994f283f504209dc8d2a10c"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ4_XS-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00003.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00003.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 93.7,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl"
+    ],
+    "family": "unsloth",
+    "model": "UD-IQ4_XS",
+    "revision": "38bb39ee97821de2c9009abb7e93950eec396e66"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-IQ4_XS-v31-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00004.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00004.gguf",
+    "shard_4": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00004-of-00004.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 93.7,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-IQ4_XS-v31",
+    "revision": "d96201194f103c906994f283f504209dc8d2a10c"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q2_0-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00001-of-00003.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00002-of-00003.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00003-of-00003.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 70.5,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-Q2_0",
+    "revision": "d96201194f103c906994f283f504209dc8d2a10c"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q2_K_XL-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q2_K_XL/Qwen3.8-Flash-Next-UD-Q2_K_XL-00001-of-00004.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q2_K_XL/Qwen3.8-Flash-Next-UD-Q2_K_XL-00002-of-00004.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q2_K_XL/Qwen3.8-Flash-Next-UD-Q2_K_XL-00003-of-00004.gguf",
+    "shard_4": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q2_K_XL/Qwen3.8-Flash-Next-UD-Q2_K_XL-00004-of-00004.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 79.6,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-Q2_K_XL",
+    "revision": "d96201194f103c906994f283f504209dc8d2a10c"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q3_K_XL-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00004.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00002-of-00004.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00003-of-00004.gguf",
+    "shard_4": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00004-of-00004.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 89.5,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-Q3_K_XL",
+    "revision": "d96201194f103c906994f283f504209dc8d2a10c"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q4_K_XL-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf",
+    "shard_4": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 111.3,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-Q4_K_XL",
+    "revision": "38bb39ee97821de2c9009abb7e93950eec396e66"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q5_K_XL-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00001-of-00006.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00002-of-00006.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00003-of-00006.gguf",
+    "shard_4": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00004-of-00006.gguf",
+    "shard_5": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00005-of-00006.gguf",
+    "shard_6": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00006-of-00006.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 108,
+   "recipe": "strata",
+   "size": 158.3,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-Q5_K_XL",
+    "revision": "38bb39ee97821de2c9009abb7e93950eec396e66"
+   },
+   "suggested": true
+  },
+  "Qwen3.8-Flash-Next-Unsloth-UD-Q6_K_XL-Strata": {
+   "checkpoints": {
+    "main": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf",
+    "shard_2": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00002-of-00006.gguf",
+    "shard_3": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00003-of-00006.gguf",
+    "shard_4": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00004-of-00006.gguf",
+    "shard_5": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00005-of-00006.gguf",
+    "shard_6": "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00006-of-00006.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 118,
+   "recipe": "strata",
+   "size": 169.2,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl",
+     "metal"
+    ],
+    "family": "unsloth",
+    "model": "UD-Q6_K_XL",
+    "revision": "38bb39ee97821de2c9009abb7e93950eec396e66"
+   },
+   "suggested": true
+  },
   "Qwen4-35B-A3B-GGUF": {
    "checkpoint": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL",
    "labels": [
@@ -6786,7 +8499,7 @@
     "hot"
    ],
    "mmproj": "mmproj-F16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 37.1,
    "suggested": true
   },
@@ -7103,6 +8816,81 @@
    "size": 2.6,
    "suggested": true
   },
+  "Swift-1.5-IQ2_XS-Strata": {
+   "checkpoints": {
+    "main": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+    "shard_2": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00002-of-00002.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 48,
+   "recipe": "strata",
+   "size": 68.0,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl"
+    ],
+    "family": "swift",
+    "model": "IQ2_XS",
+    "revision": "99bb8f7f95c7aa7b24a36a7786a4f657b30f5d3d"
+   },
+   "suggested": true
+  },
+  "Swift-1.5-IQ3_S-Strata": {
+   "checkpoints": {
+    "main": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+    "shard_2": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 62,
+   "recipe": "strata",
+   "size": 83.6,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl"
+    ],
+    "family": "swift",
+    "model": "IQ3_S",
+    "revision": "99bb8f7f95c7aa7b24a36a7786a4f657b30f5d3d"
+   },
+   "suggested": true
+  },
+  "Swift-1.5-IQ3_XXS-Strata": {
+   "checkpoints": {
+    "main": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+    "shard_2": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+   },
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "min_resident_gb": 60,
+   "recipe": "strata",
+   "size": 75.8,
+   "strata": {
+    "backends": [
+     "cuda",
+     "rocm",
+     "sycl"
+    ],
+    "family": "swift",
+    "model": "IQ3_XXS",
+    "revision": "99bb8f7f95c7aa7b24a36a7786a4f657b30f5d3d"
+   },
+   "suggested": true
+  },
   "TRELLIS-3D": {
    "checkpoint": "ilintar/trellis2-gguf",
    "labels": [
@@ -7167,6 +8955,31 @@
     "width": 832
    },
    "size": 8.8,
+   "suggested": true
+  },
+  "Wan2.2-I2V-A14B-Turbo-INT8": {
+   "checkpoints": {
+    "dit_low": "thenoise-ai/diffusion-models:wan2.2_i2v_low_noise_14B_4step_int8_convrot.safetensors",
+    "main": "thenoise-ai/diffusion-models:wan2.2_i2v_high_noise_14B_4step_int8_convrot.safetensors",
+    "text_encoder": "thenoise-ai/diffusion-models:umt5_xxl_int8_convrot.safetensors",
+    "vae": "Comfy-Org/Wan-2.2:split_files/vae/wan_2.1_vae.safetensors"
+   },
+   "labels": [
+    "video",
+    "image-to-video"
+   ],
+   "recipe": "thenoise",
+   "recipe_options": {
+    "cfg_scale": 1.0,
+    "flow_shift": 5.0,
+    "fps": 16,
+    "height": 480,
+    "sampler": "euler",
+    "steps": 4,
+    "video_frames": 33,
+    "width": 832
+   },
+   "size": 33.59,
    "suggested": true
   },
   "Wan2.2-T2V-A14B-TheNoise": {
@@ -7423,6 +9236,15 @@
    "size": 0.636,
    "suggested": true
   },
+  "bge-reranker-v2-m3-HRX": {
+   "checkpoint": "pqnet/bge-reranker-v2-m3-Q8_0-GGUF:bge-reranker-v2-m3-q8_0.gguf",
+   "labels": [
+    "reranking"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 0.636,
+   "suggested": false
+  },
   "flint-40b-a2.5b": {
    "checkpoint": "unsloth/flint-GGUF:flint-UD-Q4_K_XL.gguf",
    "labels": [
@@ -7520,7 +9342,7 @@
     "reasoning",
     "tool-calling"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 62.8,
    "suggested": false
   },
@@ -7532,7 +9354,7 @@
     "reasoning",
     "tool-calling"
    ],
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 63.4,
    "suggested": true
   },
@@ -7556,6 +9378,17 @@
     "tool-calling"
    ],
    "recipe": "llamacpp",
+   "size": 11.6,
+   "suggested": false
+  },
+  "gpt-oss-20b-HRX": {
+   "checkpoint": "unsloth/gpt-oss-20b-GGUF:gpt-oss-20b-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
    "size": 11.6,
    "suggested": false
   },
@@ -7602,6 +9435,18 @@
    "size": 12.1,
    "suggested": true
   },
+  "gpt-oss-20b-mxfp4-HRX": {
+   "checkpoint": "ggml-org/gpt-oss-20b-GGUF:gpt-oss-20b-MXFP4.gguf",
+   "labels": [
+    "chat",
+    "hot",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 12.1,
+   "suggested": false
+  },
   "granite-4.0-h-tiny-1bit": {
    "checkpoint": "unsloth/granite-4.0-h-tiny-GGUF:Q4_K_M",
    "labels": [
@@ -7622,6 +9467,16 @@
    "size": 4.25,
    "suggested": true
   },
+  "granite-4.0-h-tiny-HRX": {
+   "checkpoint": "unsloth/granite-4.0-h-tiny-GGUF:granite-4.0-h-tiny-Q4_K_M.gguf",
+   "labels": [
+    "chat",
+    "tool-calling"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 4.25,
+   "suggested": false
+  },
   "jina-reranker-v1-tiny-en-1bit": {
    "checkpoint": "mradermacher/jina-reranker-v1-tiny-en-GGUF:Q8_0",
    "labels": [
@@ -7638,6 +9493,15 @@
    ],
    "recipe": "llamacpp",
    "size": 0.0367,
+   "suggested": false
+  },
+  "jina-reranker-v1-tiny-en-HRX": {
+   "checkpoint": "mradermacher/jina-reranker-v1-tiny-en-GGUF:jina-reranker-v1-tiny-en.Q4_K_M.gguf",
+   "labels": [
+    "reranking"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 0.0333,
    "suggested": false
   },
   "kokoro-v1": {
@@ -7658,6 +9522,15 @@
    "size": 0.0781,
    "suggested": true
   },
+  "nomic-embed-text-v1-HRX": {
+   "checkpoint": "nomic-ai/nomic-embed-text-v1-GGUF:nomic-embed-text-v1.Q4_K_M.gguf",
+   "labels": [
+    "embeddings"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 0.0841,
+   "suggested": false
+  },
   "nomic-embed-text-v2-moe-1bit": {
    "checkpoint": "nomic-ai/nomic-embed-text-v2-moe-GGUF:Q8_0",
    "labels": [
@@ -7675,8 +9548,17 @@
    "recipe": "llamacpp",
    "size": 0.51,
    "suggested": true
+  },
+  "nomic-embed-text-v2-moe-HRX": {
+   "checkpoint": "nomic-ai/nomic-embed-text-v2-moe-GGUF:nomic-embed-text-v2-moe.Q8_0.gguf",
+   "labels": [
+    "embeddings"
+   ],
+   "recipe": "llamacpp-hrx",
+   "size": 0.51,
+   "suggested": false
   }
  },
- "pin": "0ee29534bdf7897cede0e90289b7594268fa02bb",
+ "pin": "aeeea1fc47c76bf4a748165ac483f5e2c5510d8e",
  "source": "lemonade-sdk/lemonade:src/cpp/resources/server_models.json"
 }

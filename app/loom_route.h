@@ -1369,6 +1369,29 @@ inline const char* route_kind_name(RouteKind k) {
     return "?";
 }
 
+// The device name `1bit serve` launches a model on once pick_route() chose the route (app/serve.cpp
+// route_device). It is the thing the route decision MEANS, so it lives beside route_kind_name and is
+// unit-tested there: a route that prints `-> cuda` and then launches the CPU is the bug the ledger of
+// engine#3883 found (`route_device()` had no Cuda case, so --route-order cuda,cpu printed `-> cuda` and
+// ran `dev = "cpu"`).
+//   Hip    -> "hrx"     our HRX child
+//   Vulkan -> "vulkan"  the fork's in-process llama-serve surface (its module beside the binary)
+//   Cuda   -> "cuda"    the same in-process surface for ggml-cuda (P4, engine#3883)
+//   Cpu    -> "cpu"
+//   Metal  -> ""        no Metal launch branch exists yet (P5); serve keeps the CPU and says so
+//   Loom   -> ""        the Loom route is its own backend, not a llama device
+inline const char* route_device_name(RouteKind k) {
+    switch (k) {
+        case RouteKind::Hip:    return "hrx";
+        case RouteKind::Vulkan: return "vulkan";
+        case RouteKind::Cuda:   return "cuda";
+        case RouteKind::Cpu:    return "cpu";
+        case RouteKind::Loom:   return "";
+        case RouteKind::Metal:  return "";
+    }
+    return "";
+}
+
 // What every build tries when --route-order is not given. Vulkan and CUDA are in the order although no build can
 // run either yet (hrx.cmake forces GGML_VULKAN=OFF, P3, and no shipped build enables GGML_CUDA, P4): leaving a slot
 // out would let a future module arrive unranked, and pick_route skips it with a reason today instead of silently

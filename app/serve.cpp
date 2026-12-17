@@ -3072,13 +3072,12 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
 // The llama-server device a route in the order runs on (P1). Vulkan maps to the device name the fork's
 // llama-server knows; no shipped build has the module, so pick_route only reaches it if a build grows one.
 std::string route_device(loom::RouteKind k) {
-    switch (k) {
-        case loom::RouteKind::Hip:    return "hrx";
-        case loom::RouteKind::Vulkan: return "vulkan";
-        case loom::RouteKind::Cpu:    return "cpu";
-        case loom::RouteKind::Loom:   break;
-    }
-    return "cpu";
+    // The mapping lives in loom_route.h (loom::route_device_name) so the unit test can hold every RouteKind to the
+    // device it launches: this switch had no Cuda case, so `--route-order cuda,cpu` printed `-> cuda` (the pick) and
+    // then launched `dev = "cpu"` (engine#3883 ledger 5.1). Metal answers "" (no Metal launch branch yet, P5): the
+    // caller warns and keeps the CPU rather than calling the route served.
+    const char * dev = loom::route_device_name(k);
+    return (dev != nullptr && *dev != '\0') ? std::string(dev) : "cpu";
 }
 
 std::vector<std::string> gguf_devices() {
@@ -3503,7 +3502,7 @@ int print_backend(const Options& o, const Launch& l) {
     // --print-backend must be able to show it: it is the one place a route's child argv can be inspected without a
     // device, and a route that cannot be inspected is a route nobody can debug from a ticket.
     const bool llama = l.device.rfind("hrx", 0) == 0 || l.device.rfind("cpu", 0) == 0 ||
-                       l.device.rfind("vulkan", 0) == 0;
+                       l.device.rfind("vulkan", 0) == 0 || l.device.rfind("cuda", 0) == 0;
     if (!llama) return serve_only("--device " + l.device + " is not a llama-server");
     std::vector<std::string> argv = l.argv;
     auto has = [&argv](const char* flag) { return std::find(argv.begin(), argv.end(), flag) != argv.end(); };
@@ -3513,7 +3512,8 @@ int print_backend(const Options& o, const Launch& l) {
     // A recipe's own --cache-reuse wins; recurrent models ignore it (llama.cpp checks can_shift).
     // ... but not for the in-process surface: llama-serve has no --cache-reuse, and handing it one would kill the
     // child at startup with its usage line. The vulkan arm's flags are the surface's own, by construction.
-    if (o.role.empty() && l.device.rfind("vulkan", 0) != 0 && !has("--cache-reuse"))
+    // cuda is the same in-process llama-serve surface as vulkan: llama-serve has no --cache-reuse either
+    if (o.role.empty() && l.device.rfind("vulkan", 0) != 0 && l.device.rfind("cuda", 0) != 0 && !has("--cache-reuse"))
         argv.insert(argv.end(), {"--cache-reuse", "256"});
     json env = json::object();
     // A value the user set wins for the entries serve merely *offers* -- and the entries serve OWNS (`env_override`,
@@ -4143,6 +4143,9 @@ int serve_child(const Options& given) {
         } else {
             const std::string dev = route_chosen ? route_device(*route_chosen)
                                                  : (o.device == "auto" ? auto_gguf_device(o) : o.device);
+            if (route_chosen && *route_chosen == loom::RouteKind::Metal)
+                std::fprintf(stderr, "1bit serve: route chosen metal, but this build has no Metal serving path yet "
+                                     "(engine#3883 P5); serving on the CPU\n");
             backends.push_back(launch_for(o, dev, o.print_backend ? o.port : free_port()));
         }
     }

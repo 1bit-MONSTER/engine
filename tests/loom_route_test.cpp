@@ -1505,6 +1505,25 @@ int main() {
               onebit::loom::parse_route_order("cpu,loom", order, err) &&
               onebit::loom::pick_route(order, onebit::loom::RouteFacts{true, true, true, true, true}).kind ==
                   onebit::loom::RouteKind::Cpu);
+
+        // engine#3883 ledger 5.1: a route decision has a LAUNCH device, not only a name. route_device() in
+        // app/serve.cpp had no Cuda case, so `--route-order cuda,cpu` printed `-> cuda` and launched `dev = "cpu"`.
+        // The mapping is loom::route_device_name() so it is checked for every RouteKind in a CPU-only unit test:
+        // an arm on the smoke script alone could only grep the `->` line (as arm 5b did).
+        check("route device: CUDA launches the in-process cuda surface, not the CPU",
+              std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Cuda)) == "cuda");
+        check("route device: HIP launches hrx, Vulkan vulkan, the CPU cpu",
+              std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Hip)) == "hrx" &&
+              std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Vulkan)) == "vulkan" &&
+              std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Cpu)) == "cpu");
+        check("route device: Metal has no launch device yet (P5) and Loom is not a llama device",
+              std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Metal)).empty() &&
+              std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Loom)).empty());
+        check("route device: every route that is not Loom/Metal names a device (no silent CPU fall-through)",
+              onebit::loom::route_device_name(onebit::loom::RouteKind::Cuda)[0] != '\0' &&
+              onebit::loom::route_device_name(onebit::loom::RouteKind::Vulkan)[0] != '\0' &&
+              onebit::loom::route_device_name(onebit::loom::RouteKind::Hip)[0] != '\0' &&
+              onebit::loom::route_device_name(onebit::loom::RouteKind::Cpu)[0] != '\0');
     }
 
     return failures ? 1 : 0;

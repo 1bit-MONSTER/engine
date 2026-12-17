@@ -195,6 +195,14 @@ for dev in cuda nvidia; do
     check "--device $dev says where the module is missing" 'refused "no ggml-cuda module beside this binary" plain --device $dev'
     check "  and names the module build flag" 'refused "ONEBIT_LLAMA_CUDA_DL=ON" plain --device $dev'
 done
+# engine#3883 ledger 5.1: an unearned/unavailable cuda route in an explicit order is SKIPPED with the reason and the
+# line still ends on the CPU plan -- the decision and the launched device have to agree (route_device() maps cuda to
+# "cuda" when the route wins; with no module here it cannot win).
+route_cuda=$(timeout 20 "$bin" serve -m "$scratch/plain.gguf" --route-order cuda,cpu --print-backend --port 0 2>&1)
+check "--route-order cuda,cpu without the module skips cuda with the reason" \
+      '[[ "$route_cuda" == *"-> cpu"* && "$route_cuda" == *"no ggml-cuda module beside the binary"* ]]'
+check "  and the printed plan is the CPU, not a cuda the route did not take" \
+      'printf "%s" "$route_cuda" | grep -q "\"device\":\"cpu\""'
 for flag in --lean --adaptive "--long-model x.gguf" "--prefill-device hrx" "--zinc x" "--mlx-server x"; do
     # shellcheck disable=SC2086
     check "$flag is refused as removed" 'refused "${flag%% *} was removed" plain $flag'

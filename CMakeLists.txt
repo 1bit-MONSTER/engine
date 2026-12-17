@@ -1134,6 +1134,11 @@ add_python_test(census_counters_self ${CMAKE_SOURCE_DIR}/tools/ci/census_counter
 add_python_test(doc_pin_citation_self ${CMAKE_SOURCE_DIR}/tools/ci/doc_pin_citation_check.py --self-test)
 # docs/milestones.md is the week's record: a row must carry a date, stay newest-last and cite its source.
 add_python_test(doc_milestone_self ${CMAKE_SOURCE_DIR}/tools/ci/doc_milestone_check.py --self-test)
+# BACKLOG 12-16 (pi-notes): the site renders docs/*.md with python-markdown and exits 1 on a page with
+# other than one <h1>. docs/quant-ladder.md:287 (a 4-space `# ` line after a list item) rendered a second
+# <h1> and broke the public site's build from 12-15 until #4596; nothing on the engine side rendered the docs.
+add_python_test(doc_h1 ${CMAKE_SOURCE_DIR}/tools/ci/doc_h1_check.py --check --root ${CMAKE_SOURCE_DIR})
+add_python_test(doc_h1_self ${CMAKE_SOURCE_DIR}/tools/ci/doc_h1_check.py --self-test)
 # BACKLOG 12-13: --report is print-only, so the file a gate checks is the file the reader looked at.
 add_python_test(census_report_self ${CMAKE_SOURCE_DIR}/tools/census.py --self-test)
 # A config pin is not a gitlink, so the submodule walk cannot see it and a stale branch can revert one invisibly

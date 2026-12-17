@@ -1803,6 +1803,10 @@ add_test(NAME hw_gate_known_nondet COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gat
 # engine#3883 P5 (Metal): the CPU-side contract of scripts/metal-smoke.sh -- the arms a rented Mac needs,
 # the non-Darwin refusal by name, and metal-compile.yml staying disabled with its reason in the header.
 add_test(NAME metal_smoke COMMAND bash ${CMAKE_SOURCE_DIR}/tests/metal_smoke_test.sh ${CMAKE_SOURCE_DIR})
+# engine#3883 P4 (CUDA): the CPU-side contract of scripts/cuda-smoke.sh -- the arms a rented NVIDIA box needs,
+# the no-NVIDIA-device refusal by name, arm 5b's plan-device check (#4601), the Q6_K gate, and cuda-compile.yml's
+# CPU-runner module build with the pinned arch and its clean no-device load line.
+add_test(NAME cuda_smoke COMMAND bash ${CMAKE_SOURCE_DIR}/tests/cuda_smoke_test.sh ${CMAKE_SOURCE_DIR})
 # engine#4452-sibling: the generic third-party parity row (owner principle 12-15 10:50 AST) — THEIR engine vs OURS
 # on one file, 3 alternating warm rounds, prefill+decode spread, same-top-1 + KLD vs a named reference, peak
 # GTT/RAM, one TSV/markdown row. CPU dry run with fake engines (no device, no ticket).

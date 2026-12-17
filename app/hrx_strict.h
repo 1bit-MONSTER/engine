@@ -20,6 +20,7 @@
 // keeps the old fallback; --strict-device also asks for the every-graph report and checks it.
 #pragma once
 
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -53,6 +54,19 @@ inline std::vector<std::string> hrx_placement_env(StrictDevice s, bool report) {
     std::vector<std::string> env{report || s == StrictDevice::On ? "GGML_HRX_REPORT=2" : "GGML_HRX_REPORT=1"};
     if (strict_for(s, "hrx")) env.push_back("GGML_HRX_STRICT=1");
     return env;
+}
+
+// The same environment a child gets (hrx_placement_env), applied to THIS process -- for the in-process route.
+// The backend reads GGML_HRX_STRICT at load (llama_hrx_strict_requested, src/llama-model.cpp) and at every graph
+// (placement_observer, ggml-hrx.cpp), and only the CHILD launch (launch_for) used to set it: the default route
+// therefore skipped strict placement entirely (measured 12-17: Swift-1.5 IQ2_XS, 68 of 144 routed-expert tensors
+// iq2_s -- the child route refuses it before the weights load, the in-process route loaded it and ran those
+// expert GEMMs on the CPU at 8.0 tok/s). A value the caller already set wins (overwrite 0), the child's rule.
+inline void apply_hrx_placement_env(StrictDevice s, bool report) {
+    for (const auto& e : hrx_placement_env(s, report)) {
+        const size_t eq = e.find('=');
+        if (eq != std::string::npos) ::setenv(e.substr(0, eq).c_str(), e.c_str() + eq + 1, 0);
+    }
 }
 
 // llama-server drops the library's INFO lines below -lv 4, so the report reaches serve only when a

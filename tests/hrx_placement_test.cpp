@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -156,6 +157,27 @@ int main() {
         expect(!has(off_report, "GGML_HRX_STRICT=1") && has(off_report, "GGML_HRX_REPORT=2") &&
                    onebit::hrx_placement_verbose(StrictDevice::Off, true),
                "--no-strict-device --placement-report: counts, no abort");
+
+        // the in-process route (the default since #4392) applied hrx_placement_env NOWHERE: only the child launch
+        // did, so the loader's strict admission (llama-model.cpp) and the backend's placement observer both saw
+        // strict off and a model the child refuses (Swift-1.5 IQ2_XS, 68 of 144 routed-expert iq2_s tensors) loaded
+        // and ran those experts on the CPU at 8.0 tok/s. Same env, applied in this process, with the caller winning.
+        ::unsetenv("GGML_HRX_STRICT");
+        ::unsetenv("GGML_HRX_REPORT");
+        onebit::apply_hrx_placement_env(StrictDevice::Default, false);
+        expect(std::getenv("GGML_HRX_STRICT") && std::string(std::getenv("GGML_HRX_STRICT")) == "1",
+               "in-process default: GGML_HRX_STRICT=1 in this process, as the child's env gets");
+        expect(std::getenv("GGML_HRX_REPORT") && std::string(std::getenv("GGML_HRX_REPORT")) == "1",
+               "in-process default: GGML_HRX_REPORT=1 in this process");
+        ::setenv("GGML_HRX_STRICT", "0", 1);
+        onebit::apply_hrx_placement_env(StrictDevice::Default, false);
+        expect(std::string(std::getenv("GGML_HRX_STRICT")) == "0", "in-process: a caller's GGML_HRX_STRICT=0 wins");
+        ::unsetenv("GGML_HRX_STRICT");
+        ::setenv("GGML_HRX_REPORT", "0", 1);
+        onebit::apply_hrx_placement_env(StrictDevice::Off, false);
+        expect(std::getenv("GGML_HRX_STRICT") == nullptr, "in-process --no-strict-device: no GGML_HRX_STRICT");
+        expect(std::string(std::getenv("GGML_HRX_REPORT")) == "0", "in-process: a caller's GGML_HRX_REPORT=0 wins");
+        ::unsetenv("GGML_HRX_REPORT");
 
         expect(onebit::strict_from_env(nullptr) == StrictDevice::Default, "ONEBIT_STRICT_DEVICE unset: default");
         expect(onebit::strict_from_env("") == StrictDevice::Default, "ONEBIT_STRICT_DEVICE empty: default");

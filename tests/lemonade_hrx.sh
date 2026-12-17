@@ -98,6 +98,27 @@ if [ -r /proc/meminfo ]; then
     check "a model that does not fit: exit 3, nothing started" '[ "$rc" = 3 ] && [ ! -e "$scratch/run.argv" ] && grep -q "exited 3" "$scratch/err"'
 fi
 
+# 12-17: this wrapper IS the llamacpp-hrx recipe, so its planning call to `1bit serve` must ask for the llama.cpp
+# route (--no-loom). Without it a model whose sha256 matches a row of config/loom-routes.json is redirected to a
+# Loom card even under --device hrx and the planning call exits 5 ("not a llama-server model") -- measured on
+# Qwen3.5-4B and Qwen3-VL-8B (#3741). A stub 1bit records the argv the wrapper hands it.
+mkdir -p "$scratch/stubpkg/hrx/llama/bin"
+cp "$here/../scripts/lemonade-hrx" "$scratch/stubpkg/"
+cp "$pkg/hrx/llama/bin/llama-server" "$scratch/stubpkg/hrx/llama/bin/llama-server"
+cat >"$scratch/stubpkg/1bit" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >"$LEMONADE_HRX_TEST_PLAN"
+printf 'GGML_HRX_STRICT=1\n'
+EOF
+chmod +x "$scratch/stubpkg/1bit"
+rm -f "$scratch/plan.argv"
+LEMONADE_HRX_TEST_PLAN="$scratch/plan.argv" run "$scratch/stubpkg/lemonade-hrx" "${lemond[@]}"; rc=$?
+check "the planning call asks for the llama.cpp route (--no-loom), not a Loom card (exit $rc)" \
+    '[ "$rc" = 0 ] && grep -qx -- --no-loom "$scratch/plan.argv"'
+check "the planning call keeps --device hrx, --llama-server and --print-backend-env" \
+    'grep -qx -- --device "$scratch/plan.argv" && grep -qx hrx "$scratch/plan.argv" && \
+     grep -qx -- --llama-server "$scratch/plan.argv" && grep -qx -- --print-backend-env "$scratch/plan.argv"'
+
 run "$pkg/lemonade-hrx" --version; rc=$?
 check "no model (--version): straight to llama-server (exit $rc)" '[ "$rc" = 0 ] && argv | grep -qx -- --version'
 

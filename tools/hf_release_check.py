@@ -200,6 +200,10 @@ def norm_licence(card):
         return None, None
     lic = (card.get("license") or "").strip().lower() or None
     name = (card.get("license_name") or "").strip().lower() or None
+    # a front matter that names its licence only by `license_name:` (Qwen/Qwen2.5-VL-3B-Instruct: no `license:` key)
+    # declares a custom licence all the same; reading it as no licence left the chain with nothing to reach (#3723)
+    if lic is None and name:
+        lic = "other"
     if lic == "other":
         key = name or "other"
         return ("other:" + name if name else "other"), (LICENCES.get(key) or {}).get("family")
@@ -2521,6 +2525,23 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     backed = check(hf, "1bit-MONSTER/Qwen3.8-27B-BACKEDCARD", "1bit-MONSTER")
     ok(backed["boxes"]["licence"]["verdict"] == "fail",
        "a backed base claim still fails a different cited text: " + str(backed["boxes"]["licence"]))
+
+    # a base whose front matter names its licence only by `license_name:` (no `license:` key, as
+    # Qwen/Qwen2.5-VL-3B-Instruct does) still declares a custom licence: read it as `other:<name>`, or the chain
+    # reaches no licence and a correct card reads cannot-tell (engine#3723, 1bit-MONSTER/Qwen2.5-VL-3B-Instruct-GGUF)
+    hf.models["Qwen/Qwen2.5-VL-3B-NAMEONLY"] = {"id": "Qwen/Qwen2.5-VL-3B-NAMEONLY", "cardData": {"license_name": "qwen-research"},
+                                                "siblings": [{"rfilename": "README.md"}, {"rfilename": "LICENSE"}],
+                                                "__files": {"LICENSE": qwen_research_txt}}
+    ok(norm_licence({"license_name": "qwen-research"}) == ("other:qwen-research", "qwen-research"),
+       "a card with only license_name reads as other:<name>: " + str(norm_licence({"license_name": "qwen-research"})))
+    hf.models["1bit-MONSTER/Qwen2.5-VL-3B-NAMEONLY-GGUF"] = model(
+        "other", ["Qwen/Qwen2.5-VL-3B-NAMEONLY"], ["README.md", "LICENSE", "M-Q8_0.gguf"],
+        name="qwen-research", files={"LICENSE": qwen_research_txt})
+    nameonly = check(hf, "1bit-MONSTER/Qwen2.5-VL-3B-NAMEONLY-GGUF", "1bit-MONSTER")
+    ok(nameonly["boxes"]["licence"]["verdict"] == "pass",
+       "a base declaring only license_name reaches its licence through the chain: " + str(nameonly["boxes"]["licence"]))
+    ok(norm_licence({}) == (None, None) and norm_licence({"license": "mit"}) == ("mit", "mit"),
+       "no licence keys still reads as none, and a plain licence is unchanged")
 
     hf.models["1bit-MONSTER/Qwen3.8-27B-MIXLIC"] = model(
         "apache-2.0", ["Qwen/Qwen3.8-27B"], ["README.md", "LICENSE", "M-Q4_K_M.gguf"],

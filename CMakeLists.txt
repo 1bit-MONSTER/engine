@@ -4746,6 +4746,9 @@ endforeach()
 # claim is that its refusals hold, so it has to run somewhere other than by hand.
 add_test(NAME window_run_self COMMAND ${CMAKE_SOURCE_DIR}/scripts/window-run.sh --self-test)
 
+# build-lemonade's OpenSSL 3 preflight: pkg-config missing but header present (strixhalo /usr/local OpenSSL)
+add_test(NAME build_lemonade_preflight COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/build-lemonade.sh --self-test)
+
 # engine#1070 (review of #4255): the hand-registered route rows live in ONE file, not in twenty conditional
 # `set_tests_properties` calls scattered through this file. A row registered by hand needs one line there, and the census
 # (tests/route_port_lock_test.py) fails by name when a configured route row is missing from it. Rows that `_onebit_route_tests`

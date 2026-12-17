@@ -2249,28 +2249,8 @@ endif()
 # P2 / engine#3848 item 1, blocker 1: with ONEBIT_LLAMA_HRX_DL the backends are MODULES and ggml loads them from the
 # executable's directory. Our ggml-cpu lands in `<build>/bin` and the fork's ggml-hrx in `<build>/hrx/llama/bin`, so a bare
 # build tree gave `1bit` no modules at all and every row running `$<TARGET_FILE:onebit>` from build/ ran on the CPU.
-# Copy them beside the binary at build time; the drop case takes them from the drop instead.
-#
-# Deliberately OUTSIDE `if(ONEBIT_HRX)` (this branch): the modules are a property of the DL *build*, not of the HRX tree.
-# ci.yml sets neither option and ONEBIT_LLAMA_HRX_DL is the default, so a runner builds DL-without-HRX -- and with this
-# block inside the HRX conditional that tree placed nothing, i.e. its `1bit` would have started with "no backends are
-# loaded" while every check stayed green. `TARGET llama_hrx` decides only whether *our* module is among the sources.
-if(ONEBIT_LLAMA_HRX_DL)
-    set(_onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/bin")
-    if(TARGET llama_hrx)
-        list(APPEND _onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/hrx/llama/bin")
-    endif()
-    if(ONEBIT_BINARY_DROP_HRX_BIN)
-        list(APPEND _onebit_dl_src_dirs "${ONEBIT_BINARY_DROP_HRX_BIN}")
-    endif()
-    add_custom_command(TARGET onebit POST_BUILD
-        COMMAND ${CMAKE_COMMAND}
-                "-DSRC_DIRS=${_onebit_dl_src_dirs}"
-                "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
-                -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
-        COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_HRX_DL=ON)"
-        VERBATIM)
-endif()
+# The copy that puts them beside the binary lives AFTER the `if(ONEBIT_HRX)` block below: it needs `TARGET llama_hrx`,
+# which only `include(cmake/hrx.cmake)` creates -- see the block at the end of that guard.
 if(ONEBIT_HRX)
     include(cmake/hrx.cmake)
     # A drop build has no llama_hrx target: the prebuilt server and its libraries come from the drop.
@@ -2315,6 +2295,38 @@ if(ONEBIT_HRX)
         set_tests_properties(hybrid_kvshare_e2e PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
+endif()
+
+# P2 / engine#3848 item 1, blocker 1: with ONEBIT_LLAMA_HRX_DL the backends are MODULES and ggml loads them from the
+# executable's directory. Our ggml-cpu lands in `<build>/bin` and the fork's ggml-hrx in `<build>/hrx/llama/bin`, so a bare
+# build tree gave `1bit` no modules at all and every row running `$<TARGET_FILE:onebit>` from build/ ran on the CPU.
+# Copy them beside the binary at build time; the drop case takes them from the drop instead.
+#
+# Deliberately OUTSIDE `if(ONEBIT_HRX)` (this branch): the modules are a property of the DL *build*, not of the HRX tree.
+# ci.yml sets neither option and ONEBIT_LLAMA_HRX_DL is the default, so a runner builds DL-without-HRX -- and with this
+# block inside the HRX conditional that tree placed nothing, i.e. its `1bit` would have started with "no backends are
+# loaded" while every check stayed green.
+#
+# AFTER `if(ONEBIT_HRX)` on purpose (12-17): `TARGET llama_hrx` is created by `include(cmake/hrx.cmake)` above
+# (ExternalProject_Add in cmake/hrx.cmake:291), so a check for it BEFORE that include is always false and the fork's
+# module directory was never in SRC_DIRS: the DL=ON tree placed 17 modules (base + cpu only) and `libggml-hrx.so` stayed
+# in hrx/llama/bin, so `1bit llama-probe` there printed "no libggml-hrx.so beside ..." and "ggml devices (1): [0] CPU"
+# (measured on the CI tree ~/.cache/hrx-build/bench-dl, bench-stamp engine=180c0d405062; docs/hw-gate.md:89-91).
+if(ONEBIT_LLAMA_HRX_DL)
+    set(_onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/bin")
+    if(TARGET llama_hrx)
+        list(APPEND _onebit_dl_src_dirs "${CMAKE_BINARY_DIR}/hrx/llama/bin")
+    endif()
+    if(ONEBIT_BINARY_DROP_HRX_BIN)
+        list(APPEND _onebit_dl_src_dirs "${ONEBIT_BINARY_DROP_HRX_BIN}")
+    endif()
+    add_custom_command(TARGET onebit POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+                "-DSRC_DIRS=${_onebit_dl_src_dirs}"
+                "-DDST_DIR=$<TARGET_FILE_DIR:onebit>"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_ggml_modules.cmake"
+        COMMENT "Copying the ggml backend modules beside 1bit (ONEBIT_LLAMA_HRX_DL=ON)"
+        VERBATIM)
 endif()
 
     # engine#1779: these two are registered OUTSIDE both `if(ONEBIT_SERVE_TEST_GGUF)` and `if(ONEBIT_HRX)` on purpose.

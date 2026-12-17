@@ -837,8 +837,12 @@ def base_names(detail):
     bm = card.get("base_model")
     names = [bm] if isinstance(bm, str) else list(bm or [])
     for t in detail.get("tags") or []:
+        # relation tags (`base_model:finetune:<repo>`, and HF's `base_model:drafter:<repo>` on DFlash cards)
+        # name a relationship, not another base-model link; taking split(":", 1)[1] would make `drafter:owner/repo`
+        # a repo id, which HF answers HTTP 401 (measured 2026-12-17 on qwen3.5-35b-a3b-loom live tags).
         if t.startswith("base_model:") and not t.startswith(("base_model:quantized:", "base_model:finetune:",
-                                                           "base_model:adapter:", "base_model:merge:")):
+                                                           "base_model:adapter:", "base_model:merge:",
+                                                           "base_model:drafter:")):
             names.append(t.split(":", 1)[1])
     return sorted({n.strip() for n in names if n and "/" in n})
 
@@ -1971,6 +1975,12 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
     good = check(hf, "1bit-MONSTER/Qwen3.8-27B-Q4_K_M-MTP-GGUF", "1bit-MONSTER")
     ok(good["boxes"]["licence"]["verdict"] == "pass", "apache base + LICENSE passes licence: %s" % good["boxes"]["licence"])
     ok(good["boxes"]["base_model"]["source"] == "Qwen/Qwen3.8-27B", "chain terminates at the upsthat source")
+    # HF emits `base_model:drafter:<repo>` as a relation tag on DFlash cards; treating the text after the first
+    # colon as a repo id asks HF for `drafter:owner/repo` and gets HTTP 401, making base_model cannot-tell
+    # (measured 2026-12-17: qwen3.5-35b-a3b-loom and qwen3.6-27b-mtp-loom)
+    bn = {"cardData": {}, "tags": ["base_model:Qwen/Qwen3.8-27B", "base_model:drafter:unsloth/Qwen3.5-35B-A3B-GGUF"]}
+    ok(base_names(bn) == ["Qwen/Qwen3.8-27B"],
+       "base_names ignores the base_model:drafter: relation tag: %s" % base_names(bn))
     ok(good["boxes"]["gguf"]["verdict"] == "pass", "gguf + recipe passes: %s" % good["boxes"]["gguf"])
     ok(good["boxes"]["loom"]["verdict"] == "pass" and good["boxes"]["loom"]["nearest"] == "1bit-MONSTER/Qwen3.8-27B-loom",
        "card in the family is found: %s" % good["boxes"]["loom"])

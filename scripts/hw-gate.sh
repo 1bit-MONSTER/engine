@@ -698,29 +698,6 @@ qwen3-4b-iq4xs|Qwen3-4B-IQ4_XS.gguf|2|0
 qwen3-0.6b-kq8|Qwen3-0.6B-Q4_K_M.gguf|2|1|-fa on -ctk q8_0
 qwen3-0.6b-kvq8|Qwen3-0.6B-Q4_K_M.gguf|2|1|-fa on -ctk q8_0 -ctv q8_0"
 
-# engine#4452 (12-15): the measured pair whose FRESH (prime) answer and repeats differ on the HRX path until the
-# fork bug is fixed (BACKLOG line 197; st-onnx bisecting). Listed as <model>:<case>[,<case>]. The gate names it to
-# kat with --known-fresh-nondet for that model only, and ALWAYS reports a row for it: KNOWN while the mismatch is
-# seen, FAIL the day it is gone ("the known mismatch is gone: drop the allowance") so the allowance goes with the
-# fix. Nothing else gets an allowance -- every other case keeps the golden-vs-repeat FAIL.
-KAT_KNOWN_FRESH_NONDET="zaya1-8b:varied-1620w"
-kat_known_cases() {   # <model> -> the allowed case list for that model, empty when the model has none
-    local e
-    for e in $KAT_KNOWN_FRESH_NONDET; do
-        case "$e" in "$1":*) printf '%s' "${e#*:}"; return 0 ;; esac
-    done
-}
-kat_known_row() {   # <model> <nk: the `known` lines kat printed> -> "<status>\t<detail>" or nothing
-    local cases
-    cases=$(kat_known_cases "$1")
-    [ -n "$cases" ] || return 0
-    if [ "${2:-0}" != 0 ]; then
-        printf 'KNOWN\t%s known fresh-vs-repeat case(s) of %s -- the HRX bug, BACKLOG line 197, engine#4452\n' "$2" "$cases"
-    else
-        printf 'FAIL\tthe known mismatch is gone: %s has no fresh-vs-repeat difference -- drop the allowance (engine#4452, BACKLOG line 197)\n' "$cases"
-    fi
-}
-
 # tools/mem_budget.py (through hw_gate_manifest.py): never start a GPU step that would push the box into
 # the engine#315 regime (faults seen only at GTT >= 95 GiB) or past MemAvailable. "-" = no model.
 memcheck() {
@@ -797,16 +774,15 @@ if [ "$SERVE_STEP" = 1 ]; then
     # bought nothing: the publication is per-process, a fresh server paid 486 s + 364 s inside kat). So there is
     # ONE server, the warm stays in it, and kat.py --prime sends one discarded request before each case's
     # determinism repeats -- the pair compares steady-state answers (proved both models: no nondet) and a prime
-    # that still differs is reported as the known HRX bug, not a pair failure.
+    # that still differs is a pair failure like any other: the engine#4452 fresh-vs-repeat allowance was dropped
+    # with gpu-kernels #3 (the fa_prompt masked-V fix, engine#4598), after the row said so itself.
     if [ "$dokat" = 1 ]; then
-      knn=$(kat_known_cases "$name"); knn_args=()
-      [ -n "$knn" ] && knn_args=(--known-fresh-nondet "$knn")
       if [ "$MODE" = record ]; then
         python3 "$ROOT/tools/kat.py" run --url "http://127.0.0.1:$PORT" --repeat "$repeat" --prime \
-          "${knn_args[@]}" --out "$GOLDEN/kat-$name.json" > "$out/kat-$name.txt" 2>&1 || rc=1
+          --out "$GOLDEN/kat-$name.json" > "$out/kat-$name.txt" 2>&1 || rc=1
       else
         python3 "$ROOT/tools/kat.py" check --url "http://127.0.0.1:$PORT" --repeat "$repeat" --prime \
-          "${knn_args[@]}" --golden "$GOLDEN/kat-$name.json" --out "$out/kat-$name.json" > "$out/kat-$name.txt" 2>&1 || rc=1
+          --golden "$GOLDEN/kat-$name.json" --out "$out/kat-$name.json" > "$out/kat-$name.txt" 2>&1 || rc=1
       fi
     fi
     if [ "$needle" = 1 ]; then
@@ -1659,16 +1635,6 @@ if has kat || has needle || has kld || has placement; then
       [ "$MODE" = record ] && st=REC
       nw=$(grep -c '~ WARN' "$OUT/kat-$name.txt" || true)
       result "kat $name" $st "$held" "$(grep -cE '^(ok|warn|FAIL) ' "$OUT/kat-$name.txt") cases, ${nw} warnings; $(grep -E '^ *- ' "$OUT/kat-$name.txt" | head -n 3 | sed -E 's/^ *- //' | tr '\n' ';' | cut -c1-240)"
-      # engine#4452: a prime answer that differs from the repeats is the known HRX state-dependent nondeterminism
-      # (BACKLOG), not a failure and not hidden: its own named row, status KNOWN, so the table shows it until the
-      # fork fixes it.
-      nk=$(grep -c '^known ' "$OUT/kat-$name.txt" || true)
-      krow=$(kat_known_row "$name" "$nk")
-      if [ -n "$krow" ]; then
-        IFS=$'\t' read -r kst kdt <<< "$krow"
-        [ "$kst" = KNOWN ] && kdt="$kdt: $(grep -E '^known ' "$OUT/kat-$name.txt" | head -n 3 | sed -E 's/^known //' | tr '\n' ';' | cut -c1-200)"
-        result "kat-first-request-nondet $name" "$kst" 0 "$kdt"
-      fi
     fi
     if [ $needle = 1 ]; then
       st=PASS; [ $((rc & 4)) = 4 ] && st=FAIL

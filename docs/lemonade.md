@@ -60,6 +60,13 @@ Building `lemond` from this repository's fork needs OpenSSL 3 development files 
 Ubuntu); the built binary links `libssl.so.3` and `libcrypto.so.3`, and the appliance image ships
 `libssl3t64` for them.
 
+A moved Loom bundle is read from `extra_models_dir` only in its fetched cache layout: its `models--<org>--<repo>`
+folder directly under `extra_models_dir`, with the weights beside `model.json` and `model.json.lock`. A bundle in a
+subfolder, or one missing those weights or the lock, is not read there (with no complete managed copy it reads as not
+downloaded and `pull` fetches it into `models_dir`); the managed copy wins when both exist, and the bundle's GGUFs are
+not listed as imported models. The appliance stages its Loom cards in `/data/loom-cards`, which stays outside
+`extra_models_dir`, so those cards are unaffected.
+
 Either way, the models Lemonade routes to 1bit are served on the Radeon 8060S iGPU or on the XDNA 2 NPU
 ([models.md](models.md), [npu.md](npu.md), [the Strix Halo guide](https://1bit.gg/strix-halo.html)).
 

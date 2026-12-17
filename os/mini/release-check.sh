@@ -2190,6 +2190,61 @@ openssl3_ldd_verdict() {  # <ldd output for lemond>
     printf 'PASS lemond resolves OpenSSL 3 (libssl.so.3 and libcrypto.so.3)'
 }
 
+# ── loom-extra-bundle: a moved Loom bundle under extra_models_dir ───────────────────────────────────────────────────
+# The pinned fork reads a Loom bundle cache folder (`models--<org>--<repo>`) directly under extra_models_dir, with the
+# weights beside `model.json` and `model.json.lock`; subfolders are not searched and a missing lock/weights is ignored
+# (pull fetches into the managed models_dir instead). The appliance stages cards in /data/loom-cards, outside
+# extra_models_dir, so this row checks whichever moved bundles are present there. Pure, so --self-test runs it.
+loom_extra_bundle_verdict() {  # <extra_models_dir>
+    python3 -I - "$1" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+if not os.path.isdir(root):
+    print("SKIP extra_models_dir %s is not a directory: no moved Loom bundle can be read there" % root); sys.exit(0)
+found = []
+for dp, dn, fn in os.walk(root):
+    if "model.json" not in fn: continue
+    card_path = os.path.join(dp, "model.json")
+    try:
+        with open(card_path) as f: card = json.load(f)
+    except Exception:
+        continue
+    if not (isinstance(card, dict) and isinstance(card.get("schema_version"), int)
+            and card.get("schema_version") >= 1):
+        continue
+    rel = os.path.relpath(dp, root).split(os.sep)
+    mi = next((i for i, part in enumerate(rel) if part.startswith("models--")), None)
+    bundle = "/".join(rel[mi:]) if mi is not None else dp
+    if mi != 0:
+        print("FAIL Loom bundle %s sits in a subfolder of extra_models_dir %s: the fork does not search recursively, so it is not read there; move its models--... cache folder directly under %s" % (bundle, root, root))
+        sys.exit(0)
+    if len(rel) != 3 or rel[1] != "snapshots":
+        print("FAIL Loom bundle %s has model.json at %s, not at snapshots/<revision>/model.json: the fork only reads a cache snapshot beside its card and lock" % (rel[0], "/".join(rel)))
+        sys.exit(0)
+    lock_path = os.path.join(dp, "model.json.lock")
+    if not os.path.isfile(lock_path):
+        print("FAIL Loom bundle %s has model.json but no model.json.lock: the fork treats it as incomplete and pulls into models_dir instead" % rel[0])
+        sys.exit(0)
+    others = 0
+    for sdp, sdn, sfn in os.walk(dp):
+        for f in sfn:
+            fp = os.path.join(sdp, f)
+            if fp in (card_path, lock_path): continue
+            try:
+                if os.path.getsize(fp) > 0: others += 1
+            except OSError:
+                pass
+    if not others:
+        print("FAIL Loom bundle %s has only model.json and model.json.lock, no weights beside them: the fork does not read it from extra_models_dir and pulls into models_dir instead" % rel[0])
+        sys.exit(0)
+    found.append(rel[0])
+if not found:
+    print("PASS no moved Loom bundle under extra_models_dir %s (cards staged in /data/loom-cards stay outside it)" % root)
+else:
+    print("PASS moved Loom bundle(s) directly under extra_models_dir %s with weights beside card and lock: %s" % (root, ", ".join(sorted(set(found)))))
+PY
+}
+
 # --self-test: assert the lemonade verdict on the cases that matter (tests/release_check_row.sh runs
 # this in CI). The unprepared-stick case is the one that used to false-PASS: 200 with the key, an empty
 # body and no status without it.
@@ -2959,6 +3014,19 @@ next')
     check PASS "$(openssl3_ldd_verdict $'\tlibssl.so.3 => /lib/x86_64-linux-gnu/libssl.so.3 (0x1)\n\tlibcrypto.so.3 => /lib/x86_64-linux-gnu/libcrypto.so.3 (0x2)')"
     check FAIL "$(openssl3_ldd_verdict $'\tlibssl.so.3 => not found\n\tlibcrypto.so.3 => /lib/x86_64-linux-gnu/libcrypto.so.3 (0x2)')"
     check FAIL "$(openssl3_ldd_verdict $'\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x1)')"
+    # Loom bundle under extra_models_dir arms: direct complete bundle PASS; nested, lockless and weightless FAIL.
+    _lb=$(mktemp -d)
+    _lbd="$_lb/models--loom-fun--Qwen-Qwen4-35B-A3B-loom/snapshots/rev1"
+    mkdir -p "$_lbd"; printf '{"schema_version":1}' > "$_lbd/model.json"; printf '{}' > "$_lbd/model.json.lock"; printf x > "$_lbd/weights.bin"
+    check PASS "$(loom_extra_bundle_verdict "$_lb")"
+    mkdir -p "$_lb/sub/models--loom-fun--Qwen-Qwen4-35B-A3B-loom/snapshots/rev1"
+    cp "$_lbd/model.json" "$_lbd/model.json.lock" "$_lbd/weights.bin" "$_lb/sub/models--loom-fun--Qwen-Qwen4-35B-A3B-loom/snapshots/rev1/"
+    check FAIL "$(loom_extra_bundle_verdict "$_lb")"
+    rm -rf "$_lb/sub"
+    rm "$_lbd/model.json.lock"; check FAIL "$(loom_extra_bundle_verdict "$_lb")"
+    printf '{}' > "$_lbd/model.json.lock"; rm "$_lbd/weights.bin"; check FAIL "$(loom_extra_bundle_verdict "$_lb")"
+    rm -rf "$_lb"
+    check SKIP "$(loom_extra_bundle_verdict "$_lb-not-there")"
 
     [ $rc = 0 ] && echo "release-check self-test PASS" || echo "release-check self-test FAIL"
     # ── kernel_cve_verdict: the pinned CVE table's standing on a kernel release ──────────────────────────
@@ -3728,6 +3796,40 @@ else
         SKIP*) skip flm-runtime "${_fr_v#SKIP }" ;;
         *)     fail flm-runtime "${_fr_v#FAIL }" ;;
     esac
+fi
+
+# ── loom-extra-bundle: moved Loom bundles under extra_models_dir are in the layout the fork reads ─────────────────
+_lb_cfg=/data/lemonade/config/config.json
+if [ ! -f "$_lb_cfg" ] && [ -f /var/lib/lemonade/config/config.json ]; then
+    _lb_cfg=/var/lib/lemonade/config/config.json
+fi
+if [ ! -f "$_lb_cfg" ]; then
+    skip loom-extra-bundle "no Lemonade config.json on this system: nothing sets extra_models_dir"
+elif ! command -v python3 > /dev/null 2>&1; then
+    skip loom-extra-bundle "no python3 to read $_lb_cfg, so extra_models_dir and moved Loom bundles cannot be checked"
+else
+    _lb_extra=$(python3 -I - "$_lb_cfg" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1]) as f: d = json.load(f)
+    v = d.get("extra_models_dir", "") if isinstance(d, dict) else ""
+except Exception:
+    v = ""
+print(v if isinstance(v, str) else "")
+PY
+)
+    if [ -z "$_lb_extra" ]; then
+        skip loom-extra-bundle "extra_models_dir is not set in $_lb_cfg: the appliance stages Loom cards in /data/loom-cards, outside extra_models_dir"
+    elif [ ! -d "$_lb_extra" ]; then
+        skip loom-extra-bundle "extra_models_dir=$_lb_extra does not exist on this system: no moved Loom bundle there"
+    else
+        _lb_v=$(loom_extra_bundle_verdict "$_lb_extra")
+        case "$_lb_v" in
+            PASS*) pass loom-extra-bundle "${_lb_v#PASS }" ;;
+            SKIP*) skip loom-extra-bundle "${_lb_v#SKIP }" ;;
+            *)     fail loom-extra-bundle "${_lb_v#FAIL }" ;;
+        esac
+    fi
 fi
 # Three different situations used to share one message. On candidate 10's first hardware run the gguf row
 # said "no /data/models/*.gguf on the data partition" while `ls /data/models/*.gguf` plainly found the

@@ -3713,6 +3713,10 @@ add_test(NAME pack_modes COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_modes_test.
 # The HSA runtime set's RUNPATH (engine#3287): TheRock links it into its own pip tree, so package-linux.sh gives every
 # file of the set $ORIGIN alone (pack_origin_rpath) - what the tested c35 payload shipped. Compiled fixtures, no build.
 add_test(NAME pack_origin_rpath COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_origin_rpath_test.sh)
+# The DL=ON (default) package shape: the fork's shared core libraries and the root ggml modules beside 1bit are given
+# $ORIGIN, the modules' build-tree deps and 1bit's core libs are copied beside them, and package-linux.sh keeps $ORIGIN on
+# a DL 1bit. Compiled fixtures + text arms, no build.
+add_test(NAME pack_dl_shape COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_dl_shape_test.sh ${CMAKE_SOURCE_DIR})
 # patch-sfs must not destroy the artifact it was asked to replace (#1491: two pre-pack refusals did `rm -f "$out"` before the
 # output had been reassigned to its .partial name, so a failed cut deleted the previous good SFS). Skips without root, since
 # patch-sfs needs uid/gid and setuid bits - this is the only test here that does, hence the property.

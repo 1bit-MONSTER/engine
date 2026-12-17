@@ -78,4 +78,5 @@ for b in lemond lemonade; do
 done
 # lemond reads resources/ (defaults.json, the model list) beside itself
 rm -rf "$prefix/bin/resources" && cp -r "$prefix/build/resources" "$prefix/bin/"
+[ -f "$prefix/bin/resources/strata_prepare.py" ] || { echo "build-lemonade: the fork's build/resources has no strata_prepare.py - a Strata catalogue row cannot start without it"; exit 1; }
 echo "built $prefix/bin/lemond (lemonade $(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo unknown))"

@@ -2115,6 +2115,29 @@ hrx_recipe_verdict() {  # <LEMONADE_HRX_HRX_BIN from lemond's environ, or empty>
     printf "PASS lemond runs the payload's own HRX backend for its llamacpp-hrx recipe: %s" "$1"
 }
 
+# Strata is a Python backend: strata_server.cpp copies resources/strata_prepare.py beside lemond before it starts
+# the downloaded Strata pack, and backend_versions.json names the pack it fetches. A payload whose catalogue ships a
+# `recipe: strata` row needs both, or the first Strata request fails after the model is selected. Pure, so --self-test
+# drives it against fixture trees.
+strata_payload_missing() {  # <payload dir> -> the Strata pieces absent from it, payload-relative and space-separated
+    _sp_dir=${1:-} _sp_out=
+    [ -f "$_sp_dir/bin/resources/strata_prepare.py" ] || _sp_out="$_sp_out bin/resources/strata_prepare.py"
+    if [ ! -f "$_sp_dir/bin/resources/backend_versions.json" ] || \
+       ! grep -qE '"strata"[[:space:]]*:[[:space:]]*\{' "$_sp_dir/bin/resources/backend_versions.json" 2>/dev/null; then
+        _sp_out="$_sp_out bin/resources/backend_versions.json(strata)"
+    fi
+    printf '%s' "$_sp_out"
+}
+
+strata_payload_verdict() {  # <payload dir> -> FAIL naming the missing pieces, or PASS
+    _spv_miss=$(strata_payload_missing "$1")
+    if [ -n "$_spv_miss" ]; then
+        printf 'FAIL the payload ships Strata catalogue rows but its Strata resources are incomplete:%s - the first Strata request fails after model selection' "$_spv_miss"
+    else
+        printf 'PASS strata_prepare.py and backend_versions.json(strata) are both in the payload beside the catalog that needs them'
+    fi
+}
+
 # --self-test: assert the lemonade verdict on the cases that matter (tests/release_check_row.sh runs
 # this in CI). The unprepared-stick case is the one that used to false-PASS: 200 with the key, an empty
 # body and no status without it.
@@ -2863,6 +2886,16 @@ next')
     check FAIL "$(hrx_recipe_verdict /opt/1bit-package/1bit/lemonade-hrx 1 0)"     # present, not executable
     check FAIL "$(hrx_recipe_verdict hrx-b99 0 0)"                                  # a release tag: Lemonade installs its own
     check SKIP "$(hrx_recipe_verdict builtin 0 0)"                                  # the documented opt-out
+    # Strata payload resources: when the catalogue ships a recipe: strata row, the payload must carry the Python
+    # helper and the backend_versions entry the Strata server reads. Both directions, so a checker that always fails
+    # or always passes cannot satisfy these arms.
+    _st=$(mktemp -d); mkdir -p "$_st/p/bin/resources"
+    check FAIL "$(strata_payload_verdict "$_st/p")"
+    printf 'x' > "$_st/p/bin/resources/strata_prepare.py"
+    check FAIL "$(strata_payload_verdict "$_st/p")"
+    printf '{"strata":{"rocm":"v0.2.13"}}' > "$_st/p/bin/resources/backend_versions.json"
+    check PASS "$(strata_payload_verdict "$_st/p")"
+    rm -rf "$_st"
 
     [ $rc = 0 ] && echo "release-check self-test PASS" || echo "release-check self-test FAIL"
     # ── kernel_cve_verdict: the pinned CVE table's standing on a kernel release ──────────────────────────
@@ -4595,6 +4628,24 @@ else
     else
         pass payload-backend "llama-server and libggml-hrx are both in the payload beside the catalog that needs them"
     fi
+fi
+
+# ── strata-payload: the Python helper and version table for catalogue `recipe: strata` rows ──────────────────────
+# The payload-backend row above is for HRX executables. Strata is a downloaded Python backend whose helper is copied
+# from resources/ beside lemond (strata_server.cpp); a payload with a Strata row but no helper fails the first request.
+_cat=$PDIR/bin/resources/server_models.json
+if [ ! -d "$PDIR" ]; then
+    skip strata-payload "no $PDIR on this system: the payload is not unpacked where an appliance keeps it"
+elif [ ! -f "$_cat" ]; then
+    skip strata-payload "the payload has no catalog at $_cat, so what it will spawn cannot be read"
+elif ! grep -qE '"recipe"[[:space:]]*:[[:space:]]*"strata"' "$_cat" 2> /dev/null; then
+    skip strata-payload "the payload's catalog ships no Strata model, so it needs no Strata resources"
+else
+    _sp_v=$(strata_payload_verdict "$PDIR")
+    case "$_sp_v" in
+        PASS*) pass strata-payload "${_sp_v#PASS }" ;;
+        *)     fail strata-payload "${_sp_v#FAIL }" ;;
+    esac
 fi
 
 # ── hrx-recipe: the *-HRX catalogue rows run the payload's own HRX backend (engine#3399) ─────────────────────────

@@ -113,7 +113,8 @@ def main():
     # 53 -> 56 at the 9b220f6313 refresh (upstream v2026.50.10): the three Qwen4 UD rows, nothing removed
     check_that(len(loom) == 56, f"arm 7: the snapshot holds 56 loom entries (found {len(loom)})")
     # 29 -> 102 at the aeeea1fc47c7 refresh (fork v2026.51.5): the fork catalogue now carries 102 llamacpp-hrx rows
-    check_that(len(hrx) == 102, f"arm 7: the snapshot holds 102 llamacpp-hrx entries (found {len(hrx)})")
+    # 102 -> 103 at the 861b88bf750c refresh (#4617): Qwen2.5-VL-7B-Instruct-GGUF returned to llamacpp-hrx
+    check_that(len(hrx) == 103, f"arm 7: the snapshot holds 103 llamacpp-hrx entries (found {len(hrx)})")
     unresolved = [k for k in loom + hrx if not entries[k].get("file") and entries[k].get("status") == "supported"]
     check_that(not unresolved, f"arm 7: every supported loom/hrx entry names the file it was read from "
                                f"(unresolved: {unresolved[:3]})")

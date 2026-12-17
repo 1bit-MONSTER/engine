@@ -115,7 +115,7 @@ pass "arm 1a: Darwin ($(sw_vers -productVersion 2>/dev/null || echo 'version unk
 if xcrun -f metal >/dev/null 2>&1; then
     pass "arm 1b: the Metal toolchain is present ($(xcrun -f metal))"
 else
-    fail "arm 1b: no 'metal' compiler -- run: xcodebuild -downloadComponent MetalToolchain (688 MB; without it the configure fails, which cost a rented hour on 2026-09-23)"
+    fail "arm 1b: no 'metal' compiler -- on Xcode 16.3+ run: xcodebuild -downloadComponent MetalToolchain (688 MB); on older Xcode install the full Xcode app and xcode-select it (the Command Line Tools alone lack the metal compiler). Without it the configure fails, which cost a rented hour on 2026-09-23)"
 fi
 
 # --- arm 2: configure through the engine's own option ---

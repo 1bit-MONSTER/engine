@@ -44,12 +44,17 @@
 #   (centered Q6_K codes x combined scale) immediately before returning the vector<16xf16> pair.
 #   ops/binary_f32.loom 1 -> 2 (fork #667, pin ba31314c): ggml_add_f16 narrows the f32 sum once at its
 #   final store (vector<4xf16> return), the same shape as #663's ggml_fill_f16 in that body.
+#   R7 (fork #670, pin 0d405c59): the #194 FP32 accumulation removes f16 narrowing from three flash attention
+#   bodies -- motifs/flash_attention/pv_block_wmma.loom (2 -> 0, line dropped: no narrowing left),
+#   motifs/flash_attention/publish_f32.loom (8 -> 4: inverse-sum f16 truncate + normalized f16 round-trip gone,
+#   f32 normalize remains), ops/flash_attention_f32_f16_wmma.loom (9 -> 3: old_scale f16 truncate + normalized
+#   f16 round-trip gone in the monolithic body/publish path). Narrowing bodies 87 -> 86; no new entries.
 #   ops/binary_f32.loom (new body, 1 line) is fork #663's ggml_fill_f16 kernel: it narrows the
 #   FILL scalar %value = config.get @ggml.fill_f16.value : f32 once (scalar.fptrunc -> f16) and
 #   stores it into the F16 FILL output tensor (DeepSeek-V4 dsv4_csa_kq_mask fills with -INFINITY).
 #   All of these are final stores of f16 outputs, no accumulator or intermediate narrowing.
 #   ATTENTION probabilities and softmax scales (in [0,1] or a 1/sum): flash_attention/{online_softmax,decode_partials,
-#   qk_block_wmma,pv_block_wmma,publish_f32}.
+#   qk_block_wmma,publish_f32} (pv_block_wmma left this list with R7 / #670: its P*V tile is widened, not narrowed).
 #   PUBLISHED OUTPUTS stored as f16 (a result's own range; a KV cache or a normalized row): rows/cache_publish,
 #   attention/rmsnorm_neox_cache_f16, ops/llm/llm_attention_{k_matmul_rope,v_matmul}_set_rows_vector_f32_f32,
 #   matmul/{tiled,vector}_publish, matmul_id/f16_pair_binary_publish, normalization/{publish_f16,rmsnorm_binary}.
@@ -72,8 +77,7 @@ loom-libs/motifs/dequant_prism.loom	2
 loom-libs/motifs/f32_f16.loom	1
 loom-libs/motifs/flash_attention/decode_partials.loom	2
 loom-libs/motifs/flash_attention/online_softmax.loom	1
-loom-libs/motifs/flash_attention/publish_f32.loom	8
-loom-libs/motifs/flash_attention/pv_block_wmma.loom	2
+loom-libs/motifs/flash_attention/publish_f32.loom	4
 loom-libs/motifs/flash_attention/qk_block_wmma.loom	1
 loom-libs/motifs/gated_delta_net/rmsnorm_gate.loom	1
 loom-libs/motifs/gated_delta_net/scan_state_head128.loom	54
@@ -118,7 +122,7 @@ loom-libs/motifs/rows/cache_publish.loom	2
 loom-libs/ops/copy_f32.loom	2
 loom-libs/ops/flash_attention/decode_split_next_q8_test.loom	3
 loom-libs/ops/flash_attention_decode_split_f32_f16_wmma.loom	2
-loom-libs/ops/flash_attention_f32_f16_wmma.loom	9
+loom-libs/ops/flash_attention_f32_f16_wmma.loom	3
 loom-libs/ops/gated_delta_net_f32_wmma.loom	56
 loom-libs/ops/im2col_f32_f16.loom	1
 loom-libs/ops/llm/llm_attention_k_matmul_rope_set_rows_vector_f32_f32.loom	1

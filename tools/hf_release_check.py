@@ -81,7 +81,11 @@ The gate is six boxes, each one an artefact rather than a promise:
                   row the ladder advertises must itself measure >= 95 % same-top-1 in the ladder's top-1
                   column: a bold pick under the bar is held (`sweet-spot-pick-under-bar`, `held`), because
                   the bar was otherwise read only from box 5's summary row while the card pointed at a
-                  worse rung.
+                  worse rung. Under `--card-dir`, a `model.json.lock` staged beside the draft README is the
+                  lock boxes 3 and 6 read (as the draft's licence files are), so a re-quant card whose new
+                  quant is not live yet is judged on the package it will publish (measured 2026-12-17,
+                  engine#3723: O8 qwen2.5-vl-3b Q8_0 read `pick-not-published` while the live lock still
+                  pinned Q4_K_M).
 
 This tool reads; it never writes a repo, a card or a file. Every request is a GET on the public HF API (plus
 `/raw/main/README.md`), the token comes from HF_TOKEN (or HUGGING_FACE_HUB_TOKEN) and is never printed -- not in
@@ -1310,7 +1314,8 @@ def check(hf, repo, org, card_dir=None):
     """{'repo','boxes':{...},'ok','status'} -- one dict per gate box, each with a verdict and its evidence.
 
     CARD_DIR reads the card text from a local draft instead of `/raw/main/README.md`, so a fix can be proven to flip
-    its boxes before it is uploaded; the repo metadata, the file listing and the base chain still come from HF."""
+    its boxes before it is uploaded; a `model.json.lock` staged in that draft directory is read from the draft too
+    (the lock that will ship), while the repo metadata, the file listing and the base chain still come from HF."""
     r = {"repo": repo, "boxes": {}, "notes": [], "revision": None}
     d = repo_detail(hf, repo)
     r["revision"] = d.get("sha")
@@ -1425,9 +1430,28 @@ def check(hf, repo, org, card_dir=None):
     # -- 3 gguf + recipe --------------------------------------------------------------------------------
     ggufs = [s for s in sibs if is_gguf(s)]
     pinned, pinned_provenance = [], []
-    if "model.json.lock" in sibs:
+    # a lock staged beside the draft README is the lock that will ship, so it is the one read (as the draft's licence
+    # files are): a re-quant card whose new quant is not live yet read `pick-not-published` in box 6 while the live
+    # lock still pinned the previous quant (measured 2026-12-17, engine#3723: O8 qwen2.5-vl-3b Q8_0, live lock Q4_K_M)
+    draft_dir   = os.path.dirname(r["card"]) if r["card"] else None
+    staged_lock = os.path.join(draft_dir, "model.json.lock") if draft_dir else None
+    lock_text, lock_from = None, None
+    if staged_lock and os.path.isfile(staged_lock):
+        lock_from = "draft"
         try:
-            lock = json.loads(hf.text(repo, "model.json.lock"))
+            with open(staged_lock, encoding="utf-8", errors="replace") as fh:
+                lock_text = fh.read()
+        except OSError:
+            r["notes"].append("draft model.json.lock present but unreadable")
+    elif "model.json.lock" in sibs:
+        lock_from = "live"
+        try:
+            lock_text = hf.text(repo, "model.json.lock")
+        except urllib.error.HTTPError:
+            r["notes"].append("model.json.lock present but unreadable")
+    if lock_text is not None:
+        try:
+            lock = json.loads(lock_text)
             origins = lock.get("origins") or {}
             for f in lock.get("files") or []:
                 origin = str(f.get("origin", ""))
@@ -1440,8 +1464,9 @@ def check(hf, repo, org, card_dir=None):
                                "repo": req.get("repository"), "revision": req.get("revision")})
                 if req.get("repository") and req.get("revision") and f.get("sha256"):
                     pinned_provenance.append(origin)
-        except (urllib.error.HTTPError, ValueError):
-            r["notes"].append("model.json.lock present but unreadable")
+        except ValueError:
+            r["notes"].append("model.json.lock present but unreadable" if lock_from == "live"
+                              else "draft model.json.lock present but unreadable")
     recipe = bool(re.search(r"llama-quantize|quantize(?:_gguf)?\.py|convert_hf_to_gguf|tensor-type", readme, re.I))
     source_sha = bool(re.search(r"source sha256|sha256[^\n]{0,40}source", readme, re.I))
 
@@ -1465,8 +1490,9 @@ def check(hf, repo, org, card_dir=None):
         """Tier 2 provenance: a run of our own at or above the bar witnesses the bytes. A card's number does not."""
         return (run is not None and run_resolves(run)
                 and float(run.get("top1", -1)) >= TOPP1_BAR)
-    box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "recipe": recipe, "source_sha256": source_sha,
-                              "card_top1": card_top1, "our_run": run.get("run") if run else None}
+    box: dict[str, object] = {"gguf_files": ggufs, "pinned": pinned, "lock": lock_from, "recipe": recipe,
+                              "source_sha256": source_sha, "card_top1": card_top1,
+                              "our_run": run.get("run") if run else None}
     mirror = r.get("mirror") or {}
     if ggufs and mirror.get("ok"):
         # A declared mirror's obligation is that the bytes are upstream's, unchanged (owner decision 2026-12-11).
@@ -3092,6 +3118,62 @@ llama-quantize, source sha256 abc, tensor overrides blk.64.
        "a pin without a revision is not the card's bytes, so it does not count as published: %s"
        % lr["boxes"]["sweet_spot"])
 
+    # -- --card-dir reads a STAGED model.json.lock beside the draft README (engine#3723, O8, 2026-12-17) ---------
+    # A staged re-quant card whose new quant is not live yet: the live lock pins the previous quant, so box 6 read
+    # `pick-not-published` until README and lock were both uploaded (O8 qwen2.5-vl-3b Q8_0: live lock pinned Q4_K_M).
+    DRAFT_Q8_README = GGUF_README.replace("| **Q4_K_M+MTP** | **15.7** | **0.020** | **18.9** |",
+                                          "| **Q8_0** | **15.7** | **0.020** | **18.9** |")
+    ok(DRAFT_Q8_README != GGUF_README, "precondition: the draft ladder's bold pick is Q8_0, not live's Q4_K_M")
+    dlroot = tempfile.mkdtemp(prefix="hfcheck-draft-lock-")
+    try:
+        ddraft = os.path.join(dlroot, "Q-GGUF-loom")
+        os.makedirs(ddraft)
+        dREADME = os.path.join(ddraft, "README.md")
+        dLOCK = os.path.join(ddraft, "model.json.lock")
+        live_q4 = loom_card(loom_lock("M-Q4_K_M.gguf"))
+        with open(dREADME, "w", encoding="utf-8") as f:
+            f.write(DRAFT_Q8_README)
+        # precondition: no staged lock -> the live lock (Q4_K_M) is still read, so the Q8_0 pick is not published
+        nolock = check(live_q4, "1bit-MONSTER/Q-GGUF-loom", "1bit-MONSTER", card_dir=dlroot)
+        ok(nolock["boxes"]["sweet_spot"]["verdict"] == "fail"
+           and (nolock["boxes"]["sweet_spot"].get("ladders") or [{}])[0].get("published") is False,
+           "--card-dir without a staged lock keeps the live lock, so the new quant reads pick-not-published: %s"
+           % nolock["boxes"]["sweet_spot"])
+        # a draft README whose pick the live lock pins still passes with no staged lock
+        with open(dREADME, "w", encoding="utf-8") as f:
+            f.write(GGUF_README)
+        fallback = check(live_q4, "1bit-MONSTER/Q-GGUF-loom", "1bit-MONSTER", card_dir=dlroot)
+        ok(fallback["boxes"]["sweet_spot"]["verdict"] == "pass"
+           and fallback["boxes"]["gguf"].get("lock") == "live",
+           "--card-dir with no staged lock falls back to the live lock: %s / %s"
+           % (fallback["boxes"]["gguf"].get("lock"), fallback["boxes"]["sweet_spot"]["verdict"]))
+        # stage the lock that will ship: the Q8_0 pin now backs both box 3 and the Q8_0 pick in box 6
+        with open(dREADME, "w", encoding="utf-8") as f:
+            f.write(DRAFT_Q8_README)
+        with open(dLOCK, "w", encoding="utf-8") as f:
+            f.write(loom_lock("M-Q8_0.gguf"))
+        staged = check(live_q4, "1bit-MONSTER/Q-GGUF-loom", "1bit-MONSTER", card_dir=dlroot)
+        ok(staged["boxes"]["sweet_spot"]["verdict"] == "pass",
+           "--card-dir reads the staged lock, so the staged Q8_0 pick passes box 6 before upload: %s"
+           % staged["boxes"]["sweet_spot"])
+        ok(staged["boxes"]["gguf"]["verdict"] == "pass" and staged["boxes"]["gguf"].get("lock") == "draft"
+           and any(p.get("origin") == "@ckpt/M-Q8_0.gguf" for p in staged["boxes"]["gguf"].get("pinned") or []),
+           "--card-dir box 3 reads the staged lock's pins, not the live ones, and says the lock is the draft's: %s"
+           % staged["boxes"]["gguf"])
+        ok(check(live_q4, "1bit-MONSTER/Q-GGUF-loom", "1bit-MONSTER")["boxes"]["sweet_spot"]["verdict"] == "pass",
+           "without --card-dir the live README and live lock are still what is judged")
+        # a malformed staged lock is the draft's problem, not hidden by a fall-back to the live lock
+        with open(dLOCK, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        badlock = check(live_q4, "1bit-MONSTER/Q-GGUF-loom", "1bit-MONSTER", card_dir=dlroot)
+        ok(badlock["boxes"]["gguf"]["verdict"] == "fail" and badlock["boxes"]["sweet_spot"]["verdict"] == "fail",
+           "a staged lock that does not parse is not replaced by the live lock: %s / %s"
+           % (badlock["boxes"]["gguf"].get("verdict"), badlock["boxes"]["sweet_spot"].get("verdict")))
+        ok(any("draft" in n and "unreadable" in n for n in badlock.get("notes") or []),
+           "the note names the staged lock as unreadable: %s" % badlock.get("notes"))
+    finally:
+        shutil.rmtree(dlroot, ignore_errors=True)
+
     for f in fails:
         print("FAIL:", f)
     print("hf_release_check self-test: %d checks, %d failed" % (len(arms), len(fails)))
@@ -3108,7 +3190,8 @@ def main():
     ap.add_argument("--json", action="store_true", help="machine-readable report")
     ap.add_argument("--verbose", action="store_true", help="print every box, not just the failures")
     ap.add_argument("--card-dir", help="root of local card drafts: <root>/<repo>/README.md is checked instead of the "
-                                        "live README (metadata and the file listing still come from HF). Point it at "
+                                        "live README, and a model.json.lock staged beside it is read from the "
+                                        "draft (metadata and the file listing still come from HF). Point it at "
                                         "the root, not one draft's directory: a flag that matches no draft at all is "
                                         "refused (exit 3) rather than judged against the live cards")
     ap.add_argument("--check-registry", action="store_true",

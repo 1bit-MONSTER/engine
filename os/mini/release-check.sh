@@ -2170,6 +2170,26 @@ if rt in ("xrt", "hrx"):
 print("FAIL flm.runtime=%s in %s: the config API accepts only 'xrt' or 'hrx' and rejects this value; a config.json value is read as xrt (the only special value is 'hrx') - fix it or the setting will not match the UI" % (json.dumps(rt), p))
 PY
 }
+# Fork Lemonade links OpenSSL 3 dynamically (libssl.so.3 and libcrypto.so.3). An image without the runtime loads
+# lemond only until the dynamic loader stops it; this verdict reads `ldd` of the payload's lemond. Pure, so
+# --self-test drives it against the two failure shapes and the resolved one.
+openssl3_ldd_verdict() {  # <ldd output for lemond>
+    _ol=${1:-}
+    if printf '%s\n' "$_ol" | grep -qE '(libssl\.so\.3|libcrypto\.so\.3).*not found'; then
+        printf 'FAIL lemond cannot resolve OpenSSL 3: %s - the image lacks libssl3t64' "$(printf '%s\n' "$_ol" | grep -E '(libssl\.so\.3|libcrypto\.so\.3).*not found' | tr '\n' ';' | sed 's/;[[:space:]]*$//')"
+        return 0
+    fi
+    if ! printf '%s\n' "$_ol" | grep -q 'libssl\.so\.3'; then
+        printf 'FAIL lemond does not link libssl.so.3: the fork requires OpenSSL 3, so this binary is not the pinned build or was linked without it'
+        return 0
+    fi
+    if ! printf '%s\n' "$_ol" | grep -q 'libcrypto\.so\.3'; then
+        printf 'FAIL lemond does not link libcrypto.so.3: the fork requires OpenSSL 3, so this binary is not the pinned build or was linked without it'
+        return 0
+    fi
+    printf 'PASS lemond resolves OpenSSL 3 (libssl.so.3 and libcrypto.so.3)'
+}
+
 # --self-test: assert the lemonade verdict on the cases that matter (tests/release_check_row.sh runs
 # this in CI). The unprepared-stick case is the one that used to false-PASS: 200 with the key, an empty
 # body and no status without it.
@@ -2935,6 +2955,10 @@ next')
     printf '{"strata":{"rocm":"v0.2.13"}}' > "$_st/p/bin/resources/backend_versions.json"
     check PASS "$(strata_payload_verdict "$_st/p")"
     rm -rf "$_st"
+    # OpenSSL 3 ldd arms: both libraries resolved, one missing, and a binary that never linked them.
+    check PASS "$(openssl3_ldd_verdict $'\tlibssl.so.3 => /lib/x86_64-linux-gnu/libssl.so.3 (0x1)\n\tlibcrypto.so.3 => /lib/x86_64-linux-gnu/libcrypto.so.3 (0x2)')"
+    check FAIL "$(openssl3_ldd_verdict $'\tlibssl.so.3 => not found\n\tlibcrypto.so.3 => /lib/x86_64-linux-gnu/libcrypto.so.3 (0x2)')"
+    check FAIL "$(openssl3_ldd_verdict $'\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x1)')"
 
     [ $rc = 0 ] && echo "release-check self-test PASS" || echo "release-check self-test FAIL"
     # ── kernel_cve_verdict: the pinned CVE table's standing on a kernel release ──────────────────────────
@@ -4702,6 +4726,22 @@ else
     case "$_sp_v" in
         PASS*) pass strata-payload "${_sp_v#PASS }" ;;
         *)     fail strata-payload "${_sp_v#FAIL }" ;;
+    esac
+fi
+
+# ── lemond-openssl: the payload's lemond resolves the OpenSSL 3 runtime it links ─────────────────────────────────
+# Fork Lemonade's CMake requires OpenSSL 3 and the built lemond has NEEDED libssl.so.3 and libcrypto.so.3. An
+# appliance rootfs without libssl3t64 stops at the loader; read what the shipped binary actually resolves.
+_lo_bin=$LEMDIR/bin/lemond
+if [ ! -x "$_lo_bin" ]; then
+    skip lemond-openssl "no executable $_lo_bin on this system: the Lemonade payload is not installed here"
+elif ! command -v ldd > /dev/null 2>&1; then
+    skip lemond-openssl "ldd is not installed, so lemond's shared-library resolution cannot be read"
+else
+    _lo_v=$(openssl3_ldd_verdict "$(ldd "$_lo_bin" 2>&1)")
+    case "$_lo_v" in
+        PASS*) pass lemond-openssl "${_lo_v#PASS }" ;;
+        *)     fail lemond-openssl "${_lo_v#FAIL }" ;;
     esac
 fi
 

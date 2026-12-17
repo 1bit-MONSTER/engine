@@ -56,6 +56,9 @@ Two ways, and the rest of this page is what sits under them.
 The fork's config API accepts `flm.runtime` only as `xrt` or `hrx` (writing another value through the API is rejected), and
 an existing config without the key defaults to `xrt`; at startup a `config.json` value other than `hrx` is read as
 `xrt` (`fastflowlm_server.cpp`), so an existing config keeps working after an upgrade.
+Building `lemond` from this repository's fork needs OpenSSL 3 development files (`libssl-dev` on
+Ubuntu); the built binary links `libssl.so.3` and `libcrypto.so.3`, and the appliance image ships
+`libssl3t64` for them.
 
 Either way, the models Lemonade routes to 1bit are served on the Radeon 8060S iGPU or on the XDNA 2 NPU
 ([models.md](models.md), [npu.md](npu.md), [the Strix Halo guide](https://1bit.gg/strix-halo.html)).

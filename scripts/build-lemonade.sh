@@ -33,6 +33,13 @@ if [ ! -f "$src/CMakeLists.txt" ] && git -C "$root" rev-parse --git-dir > /dev/n
     git -C "$root" submodule update --init third_party/lemonade
 fi
 [ -f "$src/CMakeLists.txt" ] || { echo "third_party/lemonade is empty and could not be fetched: git submodule update --init third_party/lemonade"; exit 1; }
+# Fork Lemonade requires OpenSSL 3 (CMake: find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL Crypto)).
+_openssl_v=
+if command -v pkg-config > /dev/null 2>&1; then _openssl_v=$(pkg-config --modversion openssl 2> /dev/null || true); fi
+case "$_openssl_v" in
+    3.*|4.*) ;;
+    *) echo "build-lemonade: OpenSSL 3 development files are required (pkg-config openssl reports '${_openssl_v:-missing}'); install libssl-dev / libssl3t64"; exit 1 ;;
+esac
 mkdir -p "$prefix/bin"
 prefix=$(cd "$prefix" && pwd)
 web=OFF; targets="lemond lemonade"

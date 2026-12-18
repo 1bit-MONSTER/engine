@@ -98,7 +98,7 @@ jobs:
           except Exception as e:
               print("could not read the watch output: %s" % e)
               raise SystemExit(0)
-          hot = [r for r in rows if r["significant"] and r["verdict"] in ("runs-as-is", "alias", "new-arch")]
+          hot = [r for r in rows if r["significant"] and r["verdict"] in ("runs-as-is", "alias", "new-arch", "draft")]
           for r in hot:
               print("%-10s %-52s %s" % (r["verdict"], r["repo"],
                                         ("-> " + r["target"]) if r["target"] else ""))

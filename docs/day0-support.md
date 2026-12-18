@@ -40,6 +40,7 @@ GGUF is what we actually load) and answers one question per new repo: **which la
 | `runs-as-is` | the class (or the nested `text_config` class of a VLM/MoE wrapper) is mapped in `registry/architectures.json` against a backend we ship | S2 is a load + probe, not a port |
 | `alias` | the class is unmapped, but an architecture of the **same family and version** is (Qwen4MoeForConditionalGeneration -> `qwen4exp`) | one converter entry in `conversion/`, a one-file PR with a test |
 | `new-arch` | no architecture of that family is in the registry | a real port, not an alias |
+| `draft` | the class names a speculative-decoding drafter (`*DraftModel`, `DSpark*`, `*Speculator`) that is not mapped | its own converter/`model_arch` (dflash, or llama for Eagle3), not a family alias |
 | `quant` | a re-upload of someone else's bytes (`base_model:quantized:`, a `gguf` tag, a `-GGUF`/`-loom` name) | quiet: the base repo is the T0 event |
 | `no-config` | `config.json` carries no architecture yet | quiet: the next hourly run re-checks |
 | `not-generative` | a reranker/embedder/VLA pipeline from a watched org | not a day-0 port |

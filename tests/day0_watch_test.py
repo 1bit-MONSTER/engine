@@ -115,6 +115,47 @@ lmn = dw.triage({"id": "acme/Llama-8B-Wrapper", "config": {"architectures": ["Ll
 check("a versionless wrapper class aliases the versionless arch of the same word",
       lmn["verdict"] == "alias" and lmn["target"] == "llama", lmn["verdict"])
 
+# --- 2b. a draft model is not an alias of the family's serve model (engine#4633) ---------------
+# tencent/Qwen4-35B-A3B-DSpine2-b8 was filed ALIAS -> qwen4exp on the family prefix; it is a
+# 5-layer DSpine2 speculative drafter (has_embed_tokens false, no output head, 244 qsa_*/gdn_*/
+# clsm_*/bridge.*/tail_corrector.* tensors). engine#4636 recorded it not-an-alias; this rule makes
+# the watch say so at T0 instead of waiting for the review.
+with open(os.path.join(ROOT, "tests", "fixtures", "day0", "qwen4-dspine2-draft.json"), encoding="utf-8") as f:
+    dsp = json.load(f)
+check("fixture: the DSpine2 checkpoint is 244 tensors and names the drafter class",
+      len(dsp["tensors"]) == 244 and dsp["config"]["architectures"] == ["Qwen4DSpine2DraftModel"],
+      str(len(dsp["tensors"])))
+check("fixture: the checkpoint has no embed_tokens and no output head",
+      dsp["config"].get("has_embed_tokens") is False and
+      not any(("embed_tokens" in t or "lm_head" in t or "output" in t) for t in dsp["tensors"]))
+check("fixture: the tensors are the drafter's own (qsa_*/gdn_*/clsm_*/bridge.*)",
+      any(t.startswith("layers.0.qsa_reader.") for t in dsp["tensors"])
+      and any(t.startswith("bridge.") for t in dsp["tensors"])
+      and any("clsm_gate" in t for t in dsp["tensors"])
+      and any("gdn_reader" in t for t in dsp["tensors"]))
+dr = dw.triage({"id": dsp["model"], "config": dsp["config"]}, tab)
+check("draft: Qwen4DSpine2DraftModel is draft, not alias -> qwen4exp",
+      dr["verdict"] == "draft" and dr["target"] == "", json.dumps(dr)[:300])
+check("draft: the row says why (a speculative drafter, not the family's serve model)",
+      any("speculative drafter" in e for e in dr.get("evidence") or []))
+check("draft: the issue body carries the drafter text, not the one-file alias text",
+      "speculative-decoding drafter" in dw.body(dr, tab) and "one converter entry" not in dw.body(dr, tab))
+q4 = dw.triage({"id": "Qwen/Qwen4-35B-A3B", "config": {"architectures": ["Qwen4MoeForConditionalGeneration"]}}, tab)
+check("draft: the family's serve class in the same table still aliases qwen4exp",
+      q4["verdict"] == "alias" and q4["target"] == "qwen4exp", q4["verdict"])
+check("draft: DraftModel, DSpark and Speculator names are drafters",
+      dw.is_drafter("Qwen4DSpine2DraftModel") and dw.is_drafter("Qwen3DSparkModel")
+      and dw.is_drafter("Eagle3Speculator") and not dw.is_drafter("Qwen4MoeForConditionalGeneration"))
+for cls in ("Qwen4DSparkModel", "Qwen4Speculator"):
+    d2 = dw.triage({"id": "Qwen/Qwen4-drafter", "config": {"architectures": [cls]}}, tab)
+    check("draft: %s of qwen4 is draft, not an alias of qwen4exp" % cls, d2["verdict"] == "draft", d2["verdict"])
+tab_dflash = {"classes": {"Qwen3DSparkModel": ("dflash", ("hrx",))}, "arches": {"dflash"},
+              "checked": set(), "pin": "", "loom": set()}
+mapped = dw.triage({"id": "Qwen/Qwen3DSpark", "config": {"architectures": ["Qwen3DSparkModel"]}}, tab_dflash)
+check("draft: a mapped drafter class is runs-as-is (the pin loads it), not draft",
+      mapped["verdict"] == "runs-as-is", mapped["verdict"])
+check("draft: a draft verdict alerts (it is in ALERTS, so it files an issue)", "draft" in dw.ALERTS)
+
 # --- 3. config reading -----------------------------------------------------------------------
 check("classes_of: the nested text_config class is read (a VLM/MoE wrapper)",
       dw.classes_of({"architectures": ["Qwen4ExpForConditionalGeneration"],

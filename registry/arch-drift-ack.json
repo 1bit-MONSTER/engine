@@ -1,7 +1,7 @@
 {
   "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
-  "reviewed": "2026-12-17",
-  "upstream_snapshot": "a48159cd9903ccaaa585f393ec086a0a921d89b5",
+  "reviewed": "2026-12-18",
+  "upstream_snapshot": "8142a9c76663bf117b3583eea5c25f170f9e47f6",
   "classes": {
     "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
     "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
@@ -16,11 +16,23 @@
       "commit": "",
       "why": "the table's placeholder entry, which names no model and has no llama_model_mapping case"
     },
+    "aion": {
+      "class": "needs-pin-bump",
+      "since": "2026-12-17",
+      "commit": "77aef257b30c",
+      "why": "text decoder upstream builds: src/models/aion.cpp, conversion/aion.py and LLM_ARCH_AION \"aion\" in llama-arch.cpp, added upstream 2026-12-17 in 77aef257b30c (#34205 \"models: add Aion Instruct support\"); our pin e73d0230d predates it and registry/architectures.json has no aion, so it arrives with the next pin bump"
+    },
     "clip": {
       "class": "non-text",
       "since": "2025-10-15",
       "commit": "3e3cb19f6",
       "why": "vision/projector graph only (the LLM_ARCH_NAMES entry says so); runtime_archs() deliberately excludes it"
+    },
+    "nemochonk": {
+      "class": "needs-pin-bump",
+      "since": "2026-12-17",
+      "commit": "80ca635e13fe",
+      "why": "text decoder upstream builds: src/models/nemochonk.cpp, conversion/nemochonk.py and LLM_ARCH_NEMOCHONK \"nemochonk\" in llama-arch.cpp, added upstream 2026-12-17 in 80ca635e13fe (#35028 \"model : add Mistral NemoChonk Nano and Flash support\"); our pin e73d0230d predates it and registry/architectures.json has no nemochonk, so it arrives with the next pin bump"
     },
     "cohere_asr_v2": {
       "class": "non-text",

@@ -3,9 +3,9 @@
  "upstream": {
   "repo": "ggml-org/llama.cpp",
   "branch": "master",
-  "commit": "e2dd959dea2a65f86019e6e99ad0c593d58eded1",
+  "commit": "8142a9c76663bf117b3583eea5c25f170f9e47f6",
   "source": "src/llama-arch.cpp",
-  "sampled": "2026-12-17"
+  "sampled": "2026-12-18"
  },
  "architectures": [
   "clip",
@@ -37,6 +37,7 @@
   "qwen2vl",
   "sensenova_u1",
   "qwen3",
+  "aion",
   "flint",
   "qwen3moe",
   "clover_moe",
@@ -166,6 +167,7 @@
   "dflash",
   "mistral4",
   "mistral-large4",
+  "nemochonk",
   "paddleocr",
   "mimo2",
   "step35",

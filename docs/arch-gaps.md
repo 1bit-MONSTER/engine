@@ -2187,3 +2187,18 @@ vision-language wrapper over a Qwen3.5 dense text tower (hidden 2560, head_dim 2
 `reference_frame first`. No upstream converter registers the class, and the composite wrapper (Qwen3.5 tower
 plus Janus image/embedding path and merged LoRA) is not an alias of `Qwen3.5ForCausalLM`. Recorded as
 `watch: report`, not mappable yet; revisit if a backend ports Janus.
+
+
+## 2026-12-18: `BartLSForConditionalGeneration` — no upstream converter yet (engine#4628)
+
+The 2026-12-18 census run alerted on one `!! UNCOVERED` class from a one-uploader repo created the day it was
+reviewed (`joshuaxia/bart-ls`, 0 downloads, apache/unknown license, config read from `config.json` alone; no
+weight bytes fetched).
+
+**`BartLSForConditionalGeneration`** (`model_type: bart_ls`, 1 model). An encoder-decoder BART variant —
+`is_encoder_decoder: true`, `d_model 1024`, 12 encoder + 12 decoder layers, 16 heads, ffn 4096, vocab 50606,
+`block_size 1024`, `pooling_layers 4`, `max_position_embeddings 16384`, `max_decoder_position_embeddings 1024`,
+`tie_word_embeddings: true`, float32 weights. No upstream converter registers the class (`conversion/` has no
+`bart_ls` module, `src/llama-arch.cpp` has no `bart_ls` arch), and the graph is a BART encoder-decoder, not a
+decoder-only llama/qwen stack, so it is not an alias of any mapped class. Recorded as `watch: report`, not
+mappable yet; revisit if a backend ports the converter.

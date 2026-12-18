@@ -322,6 +322,11 @@
       "model_type": "qwen3_5",
       "family": "JanusQwen35 vision-language wrapper (Sehong/nirnav-v1-weights, 1 model from 1 uploader, repo created 2026-12-17T03:16Z). config.json declares architectures [JanusQwen35ForConditionalGeneration] with model_type qwen3_5 over a Qwen3.5 dense text tower (hidden 2560, head_dim 256, mixed linear/full_attention layer_types), janus_base_model Qwen/Qwen3.5-4B, janus_lora {alpha 128, r 64, merged true, layers 248}, image_token_id 248056, janus_max_pixels 200000, janus_min_pixels 196608, lam 0.2, reference_frame first; ships processor_config.json + weights, no modeling code; card tags vision-language-navigation, near-infrared. Not mappable yet: no upstream converter registers the class (conversion/ has no janus module, src/llama-arch.cpp has no arch) and the class is a composite wrapper -- Qwen3.5 text tower plus a Janus image/embedding path and merged LoRA -- not an alias of Qwen3.5ForCausalLM, so mapping it would claim an image-token path the engine cannot run. Recorded as reviewed, watch: report; revisit if a backend ports Janus.",
       "watch": "report"
+    },
+    "BartLSForConditionalGeneration": {
+      "model_type": "bart_ls",
+      "family": "BartLS encoder-decoder (joshuaxia/bart-ls, 1 model from 1 uploader, repo created 2026-12-18T01:41Z). config.json declares architectures [BartLSForConditionalGeneration], model_type bart_ls, is_encoder_decoder true, d_model 1024, 12 encoder + 12 decoder layers, 16 heads, ffn 4096, vocab 50606, block_size 1024, pooling_layers 4, max_position_embeddings 16384, max_decoder_position_embeddings 1024, tie_word_embeddings true; ships model.safetensors + tokenizer, no modeling code; dtype float32, 0 downloads. Not mappable yet: no upstream converter registers the class (conversion/ has no bart_ls module, src/llama-arch.cpp has no bart_ls arch) and the graph is an encoder-decoder BART variant, not a decoder-only llama/qwen stack, so an alias would advertise a graph the engine does not run. Recorded as reviewed, watch: report; revisit if a backend ports the converter.",
+      "watch": "report"
     }
   }
 }

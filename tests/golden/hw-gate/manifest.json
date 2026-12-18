@@ -119,7 +119,7 @@
   "zaya1-8b": {
    "args": "-c 512 --chunks 8 -b 512 -ub 512 --device HRX0 -ngl 99",
    "base_bytes": 1069596564,
-   "base_sha256": "017898e89e8dd15cf66fb4ad91fd05c47026ab80dcdc7f288554b76fdde7bab1",
+   "base_sha256": "08a731199f17c74b20e6205b52d75ae0274004b0ce21847f71c65c4c1aacd44b",
    "limits": {
     "max_kld_p99": 0.2,
     "max_mean_kld": 0.01,
@@ -131,8 +131,8 @@
     "size": 5567582048
    },
    "recorded_at": {
-    "hrx-system": "82804197bcbe060b1371d6548337fdc842034cdd",
-    "llama.cpp": "4a58da9b087d23ac3596b35e58f3e69e29cd9f4b"
+    "hrx-system": "aa5d8466f50f0bce33534bc6056464c25158c127",
+    "llama.cpp": "48cf740cb9cfd3762f1b7a18ccc454bdf6ce55e8"
    },
    "text": {
     "file": "wiki.test.raw",

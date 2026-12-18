@@ -377,7 +377,10 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
     // `{"max_tokens": "8"}` used to reach std::terminate from a worker thread and take the server down
     // (review, 12-12). A wrong type is a request error, the same 400 as every other guard below.
     json body;
-    int  n_predict   = 256;
+    // llama-server's default is n_predict -1 (no limit), and gen_start resolves -1 to "what the context
+    // has left"; a fixed 256 cut every client that omits max_tokens (pr-agent got "completion 256" and a
+    // truncated review on every request, engine, 12-18).
+    int  n_predict   = -1;
     float temperature = 0.0f;
     int   top_k       = 40;
     float top_p       = 0.95f;
@@ -604,7 +607,8 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
     // and nothing installs an httplib handler, so it would terminate the process from a worker thread.
     json  body;
     std::string prompt;
-    int   n_predict   = 128;
+    // llama-server's /completion default is n_predict -1 (no limit), the same as the chat route (12-18).
+    int   n_predict   = -1;
     float temperature = 0.0f;
     int   top_k       = 40;
     float top_p       = 0.95f;

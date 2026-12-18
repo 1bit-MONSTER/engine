@@ -361,7 +361,9 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
     // cannot honour is a 400 rather than a silently ignored key.
     npu::Options opts;
     std::unique_ptr<npu::Grammar> grammar;
-    int max_tokens = 256;
+    // llama-server's default is -1 (no limit); npu::token_limit turns a negative budget into the room the
+    // context has left (engine#2897), so this route can take the same default as the in-process GGUF route.
+    int max_tokens = -1;
     bool cache_prompt = true;
     try {
         // Both read here, not before: a wrong type must be the 400 below, not a json::type_error that escapes
@@ -372,7 +374,7 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         // 0- and 2-token requests were generating 256. OpenAI's field stays first, so nothing that works today moves.
         max_tokens = npu::int_field(body, "max_completion_tokens",
                                     npu::int_field(body, "n_predict",
-                                                   npu::int_field(body, "max_tokens", 256)));
+                                                   npu::int_field(body, "max_tokens", -1)));
         // llama.cpp's `cache_prompt` (default true): false means this request neither reuses a cached prefix nor leaves
         // one behind. The in-process route has the prefix cache ON by default (8 slots) and nothing read this field, so
         // a client asking not to be cached was served from the cache anyway -- and our own two warm-up bodies

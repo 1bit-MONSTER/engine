@@ -2081,6 +2081,8 @@ add_test(NAME q4nx_gdn_ring COMMAND q4nx_gdn_ring_test)
 # (owner 12-13 15:00). Header only, no model, no device.
 add_executable(llama_reasoning_test tests/llama_reasoning_test.cpp)
 target_include_directories(llama_reasoning_test PRIVATE app)
+# llama_reasoning.h now carries the template-family split (npu_answer_parser.h), which includes nlohmann/json.hpp.
+target_link_libraries(llama_reasoning_test PRIVATE nlohmann_json::nlohmann_json)
 add_test(NAME llama_reasoning COMMAND llama_reasoning_test)
 # engine#3847 / P2 (owner 12-13 16:00): the GGUF route serves from this process by default, with the llama-server child
 # behind --llama-child for one release. Needs a real GGUF (the in-process loader checks metadata a header-only fixture

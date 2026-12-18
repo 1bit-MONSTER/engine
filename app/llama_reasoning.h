@@ -30,6 +30,8 @@
 #ifndef ONEBIT_LLAMA_REASONING_H
 #define ONEBIT_LLAMA_REASONING_H
 
+#include "npu_answer_parser.h"
+
 #include <string>
 
 namespace onebit {
@@ -96,6 +98,19 @@ inline ReasonedText split_reasoning(const std::string & text) {
     }
     if (first > 0) out.content.erase(0, first);
     return out;
+}
+
+// The same split, with the family chosen by the template the container declares. gemma-4 writes its
+// reasoning channel as `<|channel>thought … <channel|>` (and a completed think block as `<think>…
+// </think>` only on a Qwen3 template); the marker tokens are USER_DEFINED, so the detokenizer prints
+// them and a raw completion carries them in `text` unless they are split out here. The NPU route has
+// split them this way since npu_answer_parser.h existed; this is the in-process route using the same
+// parser so the two routes cannot disagree (engine#374 / BACKLOG line 374). An empty template keeps
+// the <think>-only rule above, bit for bit.
+inline ReasonedText split_reasoning_for(const std::string & text, const std::string & chat_template) {
+    if (chat_template.empty()) return split_reasoning(text);
+    const npu::ParsedAnswer a = npu::parse_answer(text, npu::answer_family_of_template(chat_template), false);
+    return ReasonedText{a.reasoning, a.content};
 }
 
 }  // namespace onebit

@@ -380,6 +380,17 @@ def main(argv):
             check(status == 200 and usage.get("completion_tokens", 0) > 0,
                   "max_tokens -1 decodes instead of returning an empty completion",
                   f"status {status} usage {usage!r}")
+
+            # 5c. a request that omits the limit gets llama-server's default: no limit. The server used to
+            # default to 256 here, which silently cut every client that leaves the field out (pr-agent got
+            # "completion 256" on every review and failed with "Review response was truncated", 12-18).
+            # At --ctx 512 and a 25-token prompt the answer can run to ~487 tokens; 256 would prove the cut.
+            status, _, body = chat(small)
+            usage = body.get("usage") or {}
+            check(status == 200 and usage.get("completion_tokens", 0) > 256,
+                  "a chat that omits max_tokens is not cut at 256 (llama-server's default is no limit)",
+                  f"status {status} usage {usage!r}")
+            check(small.alive(), "the server survives a no-limit chat", f"exit code {small.proc.returncode}")
         finally:
             small.stop()
 
@@ -418,6 +429,10 @@ def main(argv):
             status, body = post("/completion", {"prompt": "2 + 2 =", "n_predict": 4, "temperature": 0})
             check(status == 200 and isinstance(body.get("content"), str),
                   "/completion answers llama.cpp's content shape", f"status {status} body {str(body)[:120]}")
+            status, body = post("/completion", {"prompt": "2 + 2 =", "temperature": 0})
+            check(status == 200 and body.get("tokens_predicted", 0) > 256,
+                  "/completion without n_predict is not cut at 256 (llama-server's default is no limit)",
+                  f"status {status} tokens_predicted {body.get('tokens_predicted')!r}")
             check(body.get("tokens_predicted", 0) > 0 and body.get("tokens_evaluated", 0) > 0,
                   "/completion reports its counters", f"{body!r}")
             # A gap must be LOUD: a client that asks to stream gets a message, not a body shaped like a stream.

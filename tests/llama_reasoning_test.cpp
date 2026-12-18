@@ -20,6 +20,8 @@
 
 #include <cstdio>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -69,6 +71,59 @@ int main() {
 
     // Empty input.
     expect("", "", "", "empty");
+
+    // ---- the template-declared family (BACKLOG line 374) --------------------------------------------
+    // gemma-4 writes its reasoning channel as <|channel>thought ... <channel|>; those tokens are USER_DEFINED, so
+    // the detokenizer prints them and a raw completion carried them in `text` (unsloth/gemma-4-12b-it-GGUF,
+    // gemma-4-12b-it-Q4_K_M.gguf: " a<|channel>thought\n<channel|>The capital of Germany is **Berlin**.").
+    const std::string gemma_tmpl = "<|tool_call>call:foo{}<|tool_call|><|channel>thought";
+    const std::string qwen_tmpl = "<think>\n</think>";
+    auto expect_for = [&](const std::string & text, const std::string & tmpl, const std::string & reasoning,
+                          const std::string & content, const std::string & label) {
+        const onebit::ReasonedText got = onebit::split_reasoning_for(text, tmpl);
+        check(got.reasoning == reasoning && got.content == content,
+              label + ": reasoning " + (got.reasoning == reasoning ? "ok" : "'" + got.reasoning + "'") +
+                  ", content " + (got.content == content ? "ok" : "'" + got.content + "'"));
+    };
+    expect_for(" a<|channel>thought\n<channel|>The capital of Germany is **Berlin**.", gemma_tmpl,
+               "", " aThe capital of Germany is **Berlin**.",
+               "gemma-4 measured completion: markers gone, model's leading text kept");
+    expect_for("<|channel>thought\nThe user asks the capital\n<channel|>\nBerlin.", gemma_tmpl,
+               "The user asks the capital\n", "Berlin.", "gemma-4 reasoning channel split");
+    expect_for("<|channel>thought\nstill thinking", gemma_tmpl, "still thinking", "",
+               "gemma-4 truncated inside the channel: content stays empty");
+    expect_for("<think>r</think>c", gemma_tmpl, "", "<think>r</think>c",
+               "a <think> block is text for a gemma-4 template, not reasoning");
+    expect_for("<think>r</think>c", qwen_tmpl, "r", "c", "qwen3 template: same split as split_reasoning");
+    expect_for("plain", "", "", "plain", "no template: falls back to the <think>-only rule");
+
+    // The stream and the one-shot body are the same parser: every gemma-4 and qwen3 case above, fed one byte at a
+    // time into AnswerStream, must produce the same reasoning and content. A stream that disagrees with the body is
+    // the failure this whole header exists to prevent.
+    struct StreamCase { const char * text; const char * tmpl; };
+    const StreamCase stream_cases[] = {
+        {" a<|channel>thought\n<channel|>The capital of Germany is **Berlin**.", gemma_tmpl.c_str()},
+        {"<|channel>thought\nThe user asks\n<channel|>\nBerlin.", gemma_tmpl.c_str()},
+        {"<think>\nreason\n</think>\n\nfinal", qwen_tmpl.c_str()},
+        {"plain answer", qwen_tmpl.c_str()},
+        {"<think>abc", qwen_tmpl.c_str()},
+    };
+    for (const StreamCase & sc : stream_cases) {
+        const onebit::ReasonedText whole = onebit::split_reasoning_for(sc.text, sc.tmpl);
+        onebit::npu::AnswerStream stream(onebit::npu::answer_family_of_template(sc.tmpl), false);
+        std::string reasoning, content;
+        for (size_t i = 0; i < std::string(sc.text).size(); i++) {
+            std::vector<std::pair<bool, std::string>> out;
+            stream.feed(std::string(sc.text).substr(i, 1), out);
+            for (const auto & [is_reasoning, part] : out) (is_reasoning ? reasoning : content) += part;
+        }
+        std::vector<std::pair<bool, std::string>> out;
+        stream.finish(out);
+        for (const auto & [is_reasoning, part] : out) (is_reasoning ? reasoning : content) += part;
+        check(reasoning == whole.reasoning && content == whole.content,
+              std::string("stream == one-shot for '") + sc.text + "': reasoning '" + reasoning + "' content '" +
+                  content + "'");
+    }
 
     if (failures) {
         std::printf("%d check(s) failed\n", failures);

@@ -41,6 +41,7 @@
 #include <cstring>
 #include <ctime>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -54,6 +55,9 @@ struct inproc {
     llama_context     * ctx     = nullptr;
     const llama_vocab * vocab   = nullptr;
     std::string         name;
+    // The GGUF's chat_template, read once at load: it names the answer family (npu_answer_parser.h),
+    // which decides the reasoning-channel tags the completion and chat routes split out.
+    std::string         chat_template;
     int                 n_ctx   = 0;
     int                 n_batch = 0;   // what one llama_decode accepts; a prompt goes in as ONE batch
     std::mutex          mu;
@@ -266,6 +270,10 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
     // cp.n_batch would pass a 1500-token prompt that then aborts in llama_decode (review, 12-11).
     s.n_batch = static_cast<int>(llama_n_batch(s.ctx));
     s.name    = alias.empty() ? "inproc" : alias;
+    {
+        const char * tmpl = llama_model_chat_template(s.model, nullptr);
+        s.chat_template = tmpl ? tmpl : "";
+    }
     return true;
 }
 
@@ -322,6 +330,7 @@ void close_locked() {
     g.n_ctx   = 0;
     g.n_batch = 0;
     g.name.clear();
+    g.chat_template.clear();
     g.loaded.store(false, std::memory_order_release);
 }
 
@@ -443,7 +452,7 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
 
             // The child path splits a thinking model's output into reasoning_content + content (owner 12-13 15:00:
             // one binary must not change what a client sees). A model with no think block takes this path unchanged.
-            const onebit::ReasonedText split = onebit::split_reasoning(text);
+            const onebit::ReasonedText split = onebit::split_reasoning_for(text, g.chat_template);
             json message = {{"role", "assistant"}, {"content", split.content}};
             if (!split.reasoning.empty()) message["reasoning_content"] = split.reasoning;
             // cached_tokens is reported truthfully: this server clears its memory before every request, so it reuses
@@ -472,10 +481,11 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         std::unique_lock<std::mutex> lock;
         gen                          st{};
         bool                         sent_role = false;
-        // Reasoning split for a STREAM (owner 12-13 15:00: the same split the non-streaming response does, or the two
-        // would disagree). phase 0 = not decided yet, 1 = inside the think block, 2 = in the answer.
-        int                          phase = 0;
-        std::string                  pending;
+        // Reasoning split for a STREAM: the one-shot parser itself (npu_answer_parser.h), driven by the family
+        // the template declares, so a streamed reply and the one-shot body are the same split and gemma-4's
+        // channel markers cannot stream out as content. A held-back tail is the parser's own, not a fixed window.
+        onebit::npu::AnswerFamily   family = onebit::npu::AnswerFamily::qwen3;
+        std::optional<onebit::npu::AnswerStream> stream;
         explicit sse_state(std::unique_lock<std::mutex> && lk) : lock(std::move(lk)) {}
     };
 
@@ -488,6 +498,8 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         state->lock.unlock();
         return fail(400, err);
     }
+    state->family = onebit::npu::answer_family_of_template(g.chat_template);
+    state->stream.emplace(state->family, /*tools_sent=*/false);
 
     res.set_chunked_content_provider(
         "text/event-stream",
@@ -515,58 +527,23 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
 
             std::string piece, err;
             if (gen_step(g, state->st, piece, err)) {
-                state->pending += piece;
-                auto emit_reasoning = [&](const std::string & r) { return send(chunk({{"reasoning_content", r}}, json(nullptr))); };
-                auto emit_content   = [&](const std::string & c) { return send(chunk({{"content", c}}, json(nullptr))); };
-
-                if (state->phase == 0) {
-                    // Enough seen to decide? Leading whitespace is skipped, exactly as split_reasoning() does for the
-                    // one-shot body, and the decision waits while the buffer could still become "<think>".
-                    size_t at = 0;
-                    while (at < state->pending.size() && std::strchr(" \t\r\n", state->pending[at]) != nullptr) at++;
-                    const std::string rest = state->pending.substr(at);
-                    if (rest.size() < 7 && std::string("<think>").compare(0, rest.size(), rest) == 0) return true;
-                    if (rest.rfind("<think>", 0) == 0) {
-                        state->phase = 1;
-                        state->pending = rest.substr(7);
-                        // the newline the template puts after <think> is not part of what the child hands the client
-                        while (!state->pending.empty() &&
-                               std::strchr(" \t\r\n", state->pending[0]) != nullptr) state->pending.erase(0, 1);
-                    } else {
-                        state->phase = 2;
-                        state->pending = state->pending;  // everything buffered is content
-                    }
-                }
-                if (state->phase == 1) {
-                    const size_t close = state->pending.find("</think>");
-                    if (close != std::string::npos) {
-                        const std::string r = state->pending.substr(0, close);
-                        state->pending = state->pending.substr(close + 8);
-                        state->phase = 2;
-                        if (!r.empty() && !emit_reasoning(r)) return false;
-                    } else {
-                        // hold back a tail that could still be part of "</think>"
-                        const size_t hold = 7;
-                        if (state->pending.size() > hold) {
-                            const std::string r = state->pending.substr(0, state->pending.size() - hold);
-                            state->pending.erase(0, state->pending.size() - hold);
-                            return emit_reasoning(r);
-                        }
-                        return true;
-                    }
-                }
-                if (!state->pending.empty()) {
-                    const std::string c = state->pending;
-                    state->pending.clear();
-                    return emit_content(c);
+                std::vector<std::pair<bool, std::string>> out;
+                state->stream->feed(piece, out);
+                for (const auto & [is_reasoning, part] : out) {
+                    if (part.empty()) continue;
+                    const json delta = is_reasoning ? json{{"reasoning_content", part}} : json{{"content", part}};
+                    if (!send(chunk(delta, json(nullptr)))) return false;
                 }
                 return true;
             }
-            if (!state->pending.empty()) {
-                // nothing left to generate but a held-back tail: flush it as content, the phase it ended in
-                const std::string tail = state->pending;
-                state->pending.clear();
-                send(chunk(state->phase == 1 ? json{{"reasoning_content", tail}} : json{{"content", tail}}, json(nullptr)));
+            {
+                std::vector<std::pair<bool, std::string>> out;
+                state->stream->finish(out);
+                for (const auto & [is_reasoning, part] : out) {
+                    if (part.empty()) continue;
+                    const json delta = is_reasoning ? json{{"reasoning_content", part}} : json{{"content", part}};
+                    send(chunk(delta, json(nullptr)));
+                }
             }
 
             if (!err.empty()) {
@@ -719,6 +696,11 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
         const int  pt      = st.prompt_tokens;
         const int  ct      = st.completion_tokens;
         gen_free(st);
+
+        // The answer family's own reasoning markers are not text: a gemma-4 completion otherwise returns
+        // "a<|channel>thought\n<channel|>The capital…" in `text` (BACKLOG line 374). Same splitter as the
+        // chat route, so `text` and the chat route's `content` are the same answer.
+        text = onebit::split_reasoning_for(text, g.chat_template).content;
 
         if (openai) {
             res.set_content(

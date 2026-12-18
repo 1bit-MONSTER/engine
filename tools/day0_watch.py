@@ -289,9 +289,9 @@ def triage(model, tab):
                 verdict="draft",
                 evidence=["registry/architectures.json has no class %s" % cls,
                           "the class names a speculative drafter (*DraftModel / DSpark* / *Speculator), "
-                          "not the family's serve model",
+                          + "not the family's serve model",
                           "a drafter carries its own converter model_arch (dflash, or llama for Eagle3) "
-                          "and its own tensors; a family match is not an alias"])
+                          + "and its own tensors; a family match is not an alias"])
             return row
 
     best = None

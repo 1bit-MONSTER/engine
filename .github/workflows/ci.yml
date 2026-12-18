@@ -364,6 +364,8 @@ jobs:
         # says "clean" on exactly the push that creates the thread, which is the one case the row exists for. Waiting for
         # the analysis on this sha closes that; the reverse staleness (a thread resolved long after the push) cannot be
         # closed here -- resolving fires no workflow event -- so the message says "as of this run" instead.
+        # 900 s, not 300: on #4631 (2026-12-18) CodeQL finished ~4 min after this job started and the 300 s deadline
+        # had already exited 2, leaving a PR red with zero threads for a scan that passed.
         # Not adding `pull_request_review` triggers: they re-run the WHOLE ci.yml, 20-30 minute build included, and the
         # saturation note above is exactly why that stays a separate decision.
         env:
@@ -371,7 +373,7 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
         run: |
-          deadline=$((SECONDS + 300))
+          deadline=$((SECONDS + 900))
           while :; do
             pending=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
               --jq '[.check_runs[] | select((.name|test("CodeQL")) or (.name|test("Analyze \\("))) | select(.status != "completed")] | length' 2>/dev/null) || pending=error
@@ -380,7 +382,7 @@ jobs:
               error) echo "cannot read the check runs on $SHA -- cannot tell, not clean"; exit 2 ;;
             esac
             if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "$pending code-scanning run(s) on $SHA still pending after 300s -- cannot tell, not clean"
+              echo "$pending code-scanning run(s) on $SHA still pending after 900s -- cannot tell, not clean"
               exit 2
             fi
             sleep 10

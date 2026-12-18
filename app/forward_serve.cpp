@@ -199,7 +199,8 @@ struct CallStats {
     double predicted_ms = 0;
     npu::PrefixDecision prefix{-1, 0, "off"};  // "off" when --prefix-slots 0
     // engine#2111: each generated token's text, in order, and how many of them were reasoning. -1 = not counted (a
-    // /v1/completions reply is raw text with no split), so the usage object then carries no details at all.
+    // /v1/completions reply has no reasoning field and is split like the chat content), so the usage object then
+    // carries no details at all.
     std::vector<std::string> pieces;
     int reasoning_tokens = -1;
 };
@@ -1050,7 +1051,12 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
             }
             out["choices"] = json::array({choice});
         } else {
-            out["choices"] = json::array({{{"index", 0}, {"text", content}, {"finish_reason", finish}}});
+            // Same splitter as the chat branch (one parser, one family): a gemma-4 completion otherwise returns
+            // its `<|channel>thought … <channel|>` markers in `text` (BACKLOG line 437, 12-18). The completion
+            // shapes have no reasoning field, so the reasoning is dropped as the chat route's `content` drops it.
+            const npu::ParsedAnswer ans =
+                npu::parse_answer(content, family, opts.tools_sent, starts_in_reasoning);
+            out["choices"] = json::array({{{"index", 0}, {"text", ans.content}, {"finish_reason", finish}}});
         }
         out["usage"] = usage_json(stats);
         out["timings"] = timings_json(stats);
@@ -1094,6 +1100,9 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
                 std::vector<std::pair<bool, std::string>> pieces;
                 stream.feed(t, pieces);
                 for (const auto& [is_reasoning, text] : pieces) {
+                    // A completion stream is `text` only: its reasoning is not sent, as the non-streamed
+                    // completion drops it (and the chat stream sends it as reasoning_content instead).
+                    if (!chat && is_reasoning) continue;
                     json chunk = chunk_tpl;
                     json delta = is_reasoning ? json{{"reasoning_content", text}} : json{{"content", text}};
                     if (chat)
@@ -1113,9 +1122,13 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
                 std::vector<std::pair<bool, std::string>> tail;
                 stream.finish(tail);
                 for (const auto& [is_reasoning, text] : tail) {
+                    if (!chat && is_reasoning) continue;
                     json chunk = chunk_tpl;
                     json delta = is_reasoning ? json{{"reasoning_content", text}} : json{{"content", text}};
-                    chunk["choices"] = json::array({{{"index", 0}, {"delta", delta}, {"finish_reason", nullptr}}});
+                    if (chat)
+                        chunk["choices"] = json::array({{{"index", 0}, {"delta", delta}, {"finish_reason", nullptr}}});
+                    else
+                        chunk["choices"] = json::array({{{"index", 0}, {"text", text}, {"finish_reason", nullptr}}});
                     send("data: " + chunk.dump(-1, ' ', false, json::error_handler_t::replace) + "\n\n");
                 }
                 if (!stream.calls().empty()) {

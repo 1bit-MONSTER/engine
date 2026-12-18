@@ -102,6 +102,12 @@ LEAD = re.compile(r"^([A-Za-z]+)(.*)$")
 CAMEL = re.compile(r"[A-Z][a-z]+|[A-Z]+")
 VERSION = re.compile(r"[._]?(\d+(?:[._]\d+)*)")
 
+# A class whose name says it is a speculative-decoding drafter (DFlashDraftModel, DSparkDraftModel,
+# Qwen4DSpine2DraftModel, Eagle3Speculator, ...). A drafter has its own converter model_arch and its
+# own tensors, and is not the family's serve model: a same-family same-version match says nothing about
+# its keys (Qwen4DSpine2DraftModel was filed ALIAS -> qwen4exp on the family prefix, engine#4633).
+DRAFTER = re.compile(r"(DraftModel|DSpark|Speculator)")
+
 
 def fetch(url, tries=3):
     for attempt in range(tries):
@@ -166,6 +172,10 @@ def family(name):
         word = (CAMEL.match(word) or re.match(r".*", word)).group(0)
     v = VERSION.match(rest)
     return (word.lower(), re.sub(r"\D", "", v.group(1)) if v else "")
+
+
+def is_drafter(cls):
+    return bool(DRAFTER.search(cls or ""))
 
 
 def family_match(cls, tab):
@@ -273,6 +283,17 @@ def triage(model, tab):
                                  % (cls, arch, ", ".join(backends) or "no backend")])
             return row
 
+    for cls in classes:
+        if is_drafter(cls):
+            row.update(
+                verdict="draft",
+                evidence=["registry/architectures.json has no class %s" % cls,
+                          "the class names a speculative drafter (*DraftModel / DSpark* / *Speculator), "
+                          "not the family's serve model",
+                          "a drafter carries its own converter model_arch (dflash, or llama for Eagle3) "
+                          "and its own tensors; a family match is not an alias"])
+            return row
+
     best = None
     for cls in classes:
         cands = family_match(cls, tab)
@@ -321,9 +342,9 @@ def rows_for(orgs, tab, since, limit=100):
 
 
 VERDICT_WORD = {"runs-as-is": "RUNS-AS-IS", "alias": "ALIAS", "new-arch": "NEW-ARCH",
-                "quant": "QUANT", "no-config": "NO-CONFIG", "not-generative": "NOT-GEN",
-                "watch-failed": "WATCH-FAILED"}
-ALERTS = ("runs-as-is", "alias", "new-arch")
+                "draft": "DRAFT", "quant": "QUANT", "no-config": "NO-CONFIG",
+                "not-generative": "NOT-GEN", "watch-failed": "WATCH-FAILED"}
+ALERTS = ("runs-as-is", "alias", "new-arch", "draft")
 
 
 def row_line(r):
@@ -360,9 +381,9 @@ def self_test(path=FIXTURES):
                          % (want["repo"], row["significant"], want["significant"]))
     for r in sorted(got.values(), key=lambda r: r["created"]):
         print("  %s  %s" % (r["created"][:10], row_line(r)))
-    printed = {r["repo"] for r in got.values() if r["verdict"] in ("alias", "new-arch")}
+    printed = {r["repo"] for r in got.values() if r["verdict"] in ALERTS}
     for want in fx["expect"]:
-        if want.get("verdict") in ("alias", "new-arch") and want["repo"] not in printed:
+        if want.get("verdict") in ALERTS and want["repo"] not in printed:
             fails.append("%s: never printed as an alert row" % want["repo"])
     print("day0_watch: %d model(s) replayed, %d alert row(s), %d fail(s)"
           % (len(got), len(printed), len(fails)))
@@ -619,9 +640,15 @@ def body(r, tab):
     elif r["verdict"] == "new-arch":
         rows.append("Not the same family as anything we map: this is a real port (S2/S3), so it needs an "
                     "arch ticket, not an alias.")
+    elif r["verdict"] == "draft":
+        rows.append("A speculative-decoding drafter, not an alias of the family's serve model: its tensors "
+                    "and model_arch belong to the drafter route (dflash, or llama for Eagle3), so it needs "
+                    "its own converter/model_arch, not a one-file family alias.")
     want = {"runs-as-is": "none -- S2 is a load + probe for the lane that owns the family",
             "alias": "assign the one-file converter PR to whoever holds S2 today",
-            "new-arch": "assign a port lane and a box-hold `day0` slot for S2"}.get(r["verdict"], "")
+            "new-arch": "assign a port lane and a box-hold `day0` slot for S2",
+            "draft": "assign a drafter check (its own converter/model_arch), not a one-file family alias"
+            }.get(r["verdict"], "")
     # One sentence, one line: the clock reads as a single paragraph in the issue, so it is built here
     # rather than as adjacent literals inside the list below (where a missing comma would silently
     # split it in two, and a reader cannot tell the difference from the source).

@@ -134,6 +134,16 @@
    "answer": "not served: an embedding pack (text, vision and audio towers: EmbeddingGemma2Model -> gemma-embedding2, hrx only), not a text decoder; the route has no gemma-embedding2 model type or kernels, and the pack's public text names no NPU method beyond saying it is quantized for the Ryzen AI NPU and run by FastFlowLM",
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
    "issue": 1786
+  },
+  "Qwen3TTSForConditionalGeneration": {
+   "answer": "not served: a text-to-speech family (Qwen3-TTS: talker + code predictor + speaker encoder, tokenizer_type qwen3_tts_tokenizer_12hz, 12 Hz tokenizer), not a text decoder; the pin does not register qwen3_tts and the route has no TTS model type or kernels",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 1786
+  },
+  "FlintForCausalLM": {
+   "answer": "not served: flint is mapped for hrx only; no flint model type or kernels in the NPU route",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 1786
   }
  },
  "repos": {

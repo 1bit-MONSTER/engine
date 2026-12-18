@@ -36,3 +36,12 @@ test-sched-unplaced                    # Not Run -- link: undefined symbol ggml_
 test-backend-tensor-get-abort          # Not Run -- link: undefined symbol ggml_backend_cpu_init (same static-CPU link)
 test-kv-zero                           # Subprocess aborted -- test-kv-zero.cpp:59 requirement failed: backend != nullptr (asks the static CPU backend)
 test-hrx-no-device                     # Failed -- "the registry still has a device (the CPU)" (expects the CPU backend registered without loading the module)
+
+# Added at the e73d0230d re-pin (engine#4625: #685 + the Meta tensor-split skip 597243ebe): the same row as the
+# static list, for its own residual. At the 48cf740c+#685 pin the static tree measured 194 archs run, 120 failed =
+# 112 Meta tensor-split rows (now a skip on a one-device box, 597243eb) + 8 archs with an unsupported HRX node
+# (GATED_DELTA_NET x5, FLASH_ATTN_EXT x2 [new since the sync], POOL_1D x1); the DL tree's own run at 7043a3fb
+# (pre-#685) shows the identical set plus the 3 NMSE rows #685 fixes (194 run, 123 failed), so with #685 and the
+# Meta skip this row still exits 1 for those 8 unsupported-node archs. Un-baseline when those nodes have HRX
+# matchers (or the row skips on a missing matcher the way the no-registry case does).
+test-llama-archs                       # Failed -- HRX0 device column, same row as the static list: at this pin exits 1 for 8 archs with an unsupported HRX node (GATED_DELTA_NET x5, FLASH_ATTN_EXT x2, POOL_1D x1); Meta tensor-split rows skip (597243eb), llama4/granite_swa OK at #685

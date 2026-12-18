@@ -352,7 +352,7 @@ sha256) and its full sha256 recorded on the box (`sha256sum`, 2026-11-27):
 | `kld/qwen3-coder-30b-a3b.kld` | 619,931,604 | `0d90e13f5fe99e22f64ddc50653596597b0860f4aab3d2f010735676d5a05c72` | same |
 | `kld/qwen3.6-35b-a3b.kld` | 1,013,178,324 | `9a4b5a7b29debdaf2a47db9aeb8d1803aec8f14e33cd4cecf1548c05e0f2f2a1` | same |
 | `kld/qwen3.8-27b.kld` | 1,013,178,324 | `8b54bd01647a21134e6d87a799b26ff72a28cf7fc4c89fc59413803085903695` | same |
-| `kld/zaya1-8b.kld` | 1,069,596,564 | `017898e89e8dd15cf66fb4ad91fd05c47026ab80dcdc7f288554b76fdde7bab1` | same |
+| `kld/zaya1-8b.kld` | 1,069,596,564 | `08a731199f17c74b20e6205b52d75ae0274004b0ce21847f71c65c4c1aacd44b` | same |
 
 The gate itself still checks each input against the manifest at run time, so this table records the files' origin;
 the manifest decides what is accepted. Re-recording at a release pin (`--record`) writes the `.kld` files, which needs
@@ -522,6 +522,20 @@ check run straight after it gives:
 The A/B measured the new file against the old base: mean KLD 0.0064, p99 0.065, same top 96.2 %. That is inside
 the row's own `limits` in `manifest.json` (`max_mean_kld` 0.01, `max_kld_p99` 0.2, `min_same_top_p` 95.0), and it
 is the size of the re-quantization, not a kernel change.
+
+The `zaya1-8b` route (`kat` + `kld` goldens) was re-recorded on HRX at the engine pin bump that crosses the fork's
+v1.1.1 sync (llama.cpp 48cf740cb9cf / hrx-system aa5d8466f50f, gpu-kernels fd64d3bee6; 2026-12-17). The reason is
+upstream `12ab59798` (`ggml : switch to F32 src1 in the CPU backend`, upstream PR #31854, in the v1.1.1 sync): it is
+a correction, not a kernel change — ZAYA1-8B's 40 F16 `cca_conv_grp.weight` tensors were the only F16 matmuls on that
+path, so the old-pin CPU base carried the F16-src1 rounding error. The gate's base is an HRX-recorded golden
+(`--device HRX0 -ngl 99`, `-c 512 --chunks 8 -b 512 -ub 512`, same GGUF + `wiki.test.raw`), and the HRX path was not
+that CPU change, so it was recorded on the device at the new pin rather than substituted with a CPU `.kld`: the
+corrected new-pin CPU logits (KLD 0.000000 / 100 % same top against themselves) differ from the device at 0.0403 /
+92.9 % — the size of `12ab59798` — which is outside this row's `limits`. The re-record used
+`scripts/hw-gate.sh --phases build,kat,kld --models zaya1-8b --record` and a check run straight after it gives:
+kat 9/9 with 0 warnings; needle PASS (7341); KLD mean 0.000000, p99 0.00004, same top 100.00 % against the new
+base (`[golden llama.cpp 48cf740cb9cf, tested 48cf740cb9cf: same commit]`). The old base (sha256 `017898e8…`) is
+backed up at `~/backups/hw-gate-kld-017898e8…/zaya1-8b.kld` on the gate box.
 
 The MoE and IQ rows (`qwen3-coder-30b-a3b`, `qwen3-4b-iq4xs`) were recorded on 2026-10-20 at
 llama.cpp 00f2a68d / hrx-system 82804197 (`manifest.json` `recorded_at`; a submodule whose pin could not be read is

@@ -2202,3 +2202,46 @@ weight bytes fetched).
 `bart_ls` module, `src/llama-arch.cpp` has no `bart_ls` arch), and the graph is a BART encoder-decoder, not a
 decoder-only llama/qwen stack, so it is not an alias of any mapped class. Recorded as `watch: report`, not
 mappable yet; revisit if a backend ports the converter.
+
+## 2026-12-18: `Qwen4DSpine2DraftModel` — a Qwen4 DSpine2 speculative drafter, not a `Qwen4ExpTextModel` alias (engine#4633)
+
+`tencent/Qwen4-35B-A3B-DSpine2-b8` (published 2026-12-17, 0 downloads, 4 likes, base
+`Qwen/Qwen4-35B-A3B-FP8`). Its `config.json` says `architectures: ["Qwen4DSpine2DraftModel"]` with
+`model_type: qwen3`, five layers, `hidden_size` 2048, 16 heads over 2 KV, `head_dim` 256,
+`intermediate_size` 6144, `draft_vocab_size` 248320, `block_size: 8`, `num_proposals: 7`,
+`has_embed_tokens: false`, `tie_word_embeddings: false`, **no token embedding and no output head** — and two
+config blocks the mapped family does not have:
+
+```
+dflash_config   target_layer_ids [19, 23, 27, 31, 35] of 40, attention_mode gqa, conv_kernel_size 2,
+                conv_group_size 16, mask_token_id 248077
+dspine2_config  version 2, qsa_target_layers [23, 27, 31, 35, 39], qsa_head_dim 256, qsa_rotary_dim 64,
+                qsa_num_heads 16 / 2 KV, qsa_use_qo_adapter true, aux_fusion_rank 512, ctx_slot_rank 512,
+                enable_clsm_gdn true (gdn_layer_map [null, null, 34, 34, 38], gdn_modes
+                ["none", "none", "readonly", "inblock_wy", "inblock_wy"]), enable_qsp_bridge true
+                (qsp_core_k 8192, qsp_num_clusters 1024, qsp_cluster_cap 256, qsp_top_clusters 2,
+                qsp_translator_rank 384, qsp_spine_dim 512, qsp_num_heads 8), tail_mode causal_dual,
+                tail_intermediate_size 2048, tail_num_heads 16, k_sel 2048, w_loc 512,
+                pass1_topk_cand 1024, use_fp8_weights true
+```
+
+The 244-tensor `model.safetensors` is its own architecture: `layers.*` 147 (`qsa_reader.*`, `gdn_reader.*`,
+`clsm_gate.*`, `attn_conv.*`, `mlp_conv.*`, `ctx_inject_*`), `bridge.*` 66 (`core_ids`, `cluster_token_ids`
+[1024, 256], `centroids_raw/unit`, `cluster_routers.*`, `gate/write/read/steer_*`, `spine_norm`, ...),
+`tail_corrector.*` 11, `aux_fusion.*` 7, `slot_init.*` 5, `mtp_slot0.*` 4, plus `context_proj`/`context_norm`
+and `layer_fusion_weights`.
+
+**Why it is not an alias.** The day-0 watch called `Qwen4DSpine2DraftModel -> qwen4exp` an ALIAS on the family
+prefix, but none of those tensor names exist in `conversion/qwen4exp.py`; `TEXT_MODEL_MAP` only routes to the
+module, and the fork's drafter convention is its own architecture (`DFlashDraftModel`/`DFlash2DraftModel` at
+`conversion/qwen.py:819` with `MODEL_ARCH.DFLASH`, `Eagle3DraftModel` -> `llama.py`, `DSparkDraftModel` ->
+`qwen.py`). Registering the name on `Qwen4ExpTextModel` would let `convert_hf_to_gguf.py` accept the checkpoint
+and write a GGUF with none of these tensors mapped and no embeddings — worse than refusing. The 2026-12-12
+`DSpineDraftModel` review above reached the same conclusion for the first DSpine generation.
+
+**What real support requires:** its own `MODEL_ARCH` and GGUF keys/writers for the qsa/gdn/clsm/bridge/tail
+tensors, a loader group for them, a graph tap of the target's post-norm hidden at `target_layer_ids`
+[19, 23, 27, 31, 35], and an acceptance-rate gate rather than same-top-1.
+
+**Demand.** One uploader, one repo, published the day before review, no GGUF repack: `watch: report`, nothing
+scheduled, a demand-gated item on engine#3866 and deliberately not one of its 18.

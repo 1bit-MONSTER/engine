@@ -38,11 +38,3 @@ test-tokenizers-ggml-vocabs            # Failed -- behavior, and it is the RUNNE
 # failure and not a missing device: `FAIL flag off, mmap on : accepted, mmap on` / `FAIL flag off, mmap off: accepted,
 # mmap off` / `ok flag on, mmap on` / `ok flag on, mmap off`.
 test-rocmfp4-load                      # Failed -- fork #574's own test: its two flag-off arms demand a load-time refusal (message carrying `engine#3851` and the tensor name), while the loader #574 ships keeps the 4-bit codes and prints an INFO naming `--dequant-rocmfp4 f16`. Keeping the codes is what HRX needs -- it is the backend the PR adds, and it has the kernel -- so the refusal belongs at backend selection, not in `llama_model_loader`. Either the test's flag-off arms assert warn-and-load, or the loader refuses once a kernel-less backend is selected. Owner: the fork, not the engine -- 1bit-MONSTER/llama.cpp#574 issuecomment-7504072087. Un-baseline when that fix lands and the pin moves.
-
-# Added at the e73d0230d re-pin (engine#4625): the two runner/env rows measured in hrx_build run 50215136649
-# (job 154868911536) on the bench runner; neither is a fork-code regression (the upstream python tests import torch,
-# the runner installs only python3-jinja2 + python3-numpy). Un-baseline when the runner has
-# requirements-convert_hf_to_gguf.txt / torch. (The three #678 path rows are gone at this pin: test-jinja,
-# test-jinja-py, test-mtmd-impl pass; test-hrx-mul-mat-id-k32 now passes too and left this list.)
-test-conversion-fp8                    # Failed -- runner/env gap, not a fork defect: the upstream conversion test imports torch and safetensors, while the bench runner installs only python3-jinja2 + python3-numpy. Install requirements-convert_hf_to_gguf.txt on the runner and un-baseline.
-test-kv-cache-scales                   # Failed -- same runner/env gap: imports torch; no fork defect. Install torch/safetensors on the bench runner and un-baseline.

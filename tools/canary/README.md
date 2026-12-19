@@ -28,8 +28,9 @@ only persistent outputs are local files:
   we patch, build rc, failing tests, CPU/HRX status)
 - `~/briefs/canary/STATUS.md` — one status line for the latest pass, also echoed
   to stdout and appended to `~/briefs/canary/status.log`
-- `~/fleet/BACKLOG.md` — on failure, one `[st-bpw canary YYYY-MM-DD]` line;
-  failures are backlog items, not GitHub issues
+- `~/fleet/BACKLOG.md` — on a new failure set, one appended
+  `[st-bpw canary YYYY-MM-DD]` line (append-only under a lock; never rewrites
+  the shared ledger); failures are backlog items, not GitHub issues
 
 ## What it does
 
@@ -47,9 +48,12 @@ only persistent outputs are local files:
      stop that fork's build phase — this is the first signal.
 3. On a clean merge:
    - **llama.cpp**: CPU configure/build with `LLAMA_BUILD_TESTS=ON` and the CPU
-     `ctest` rows; then an HRX configure/build (`GGML_HRX=ON`, pinned
-     `hrx-system`) of `llama-server llama-bench llama-perplexity`. No device
-     tests and no GPU ticket: v1 is compile/link for HRX.
+     `ctest` rows; failing rows already baselined in the engine's
+     `tools/ci/ctest_known_fail.txt` are reported as `known` and do not fail the
+     canary, only `new` failures do (`tests=0new/119(known=3)`); then an HRX
+     configure/build (`GGML_HRX=ON`, pinned `hrx-system`) of `llama-server
+     llama-bench llama-perplexity`. No device tests and no GPU ticket: v1 is
+     compile/link for HRX.
    - **Lemonade**: configure/build `lemond`, `lemonade` and `cpp-ci-tests`, then
      `ctest -L '^cpp-ci$'` unit tests.
 4. Removes the throwaway work tree before exit (unless `--keep-work` for

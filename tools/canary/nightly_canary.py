@@ -39,6 +39,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -115,29 +116,40 @@ def run_logged(
     timeout: float = 600,
     env: dict[str, str] | None = None,
 ) -> dict:
-    """Run a command with stdout/stderr in log_path; return rc, elapsed, tail."""
+    """Run a command with stdout/stderr in log_path; return rc, elapsed, tail.
+
+    The child starts its own process group so a timeout kills cmake's ninja
+    descendants too, not just the direct child.
+    """
     log_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     with open(log_path, "a", encoding="utf-8", errors="replace") as log:
         log.write(f"\n$ ({utc_stamp()}) {' '.join(cmd)}\n")
         log.flush()
         try:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 cmd,
                 cwd=str(cwd) if cwd else None,
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                timeout=timeout,
                 env=env,
                 text=True,
+                start_new_session=True,
             )
-            rc = proc.returncode
-        except subprocess.TimeoutExpired:
-            log.write(f"\n[canary] TIMEOUT after {timeout}s\n")
-            rc = 124
         except FileNotFoundError as exc:
             log.write(f"\n[canary] command not found: {exc}\n")
             rc = 127
+        else:
+            try:
+                rc = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                log.write(f"\n[canary] TIMEOUT after {timeout}s: killing process group {proc.pid}\n")
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+                rc = 124
     elapsed = round(time.monotonic() - start, 1)
     tail = tail_lines(log_path, 25)
     return {"rc": rc, "elapsed": elapsed, "log": str(log_path), "tail": tail}
@@ -313,8 +325,50 @@ def cmake_env(work_root: pathlib.Path) -> dict[str, str]:
     return env
 
 
-def build_llama_cpu(repo: pathlib.Path, work: pathlib.Path, logs: pathlib.Path, jobs: int, timeout: float) -> dict:
-    out: dict = {"configure_rc": None, "build_rc": None, "tests_rc": None, "test_summary": "", "failed": [], "error": None}
+def read_known_fail_names(engine_repo: pathlib.Path, engine_ref: str) -> set[str]:
+    """Read the engine's fork ctest baseline (names before the first whitespace/#).
+
+    The canary's llama CPU build runs the same fork tests as the engine's HRX
+    build; the rows already baselined there are known debt, not a new upstream
+    break. A new upstream failure is anything not in this set.
+    """
+    try:
+        text = git_out(engine_repo, "show", f"{engine_ref}:tools/ci/ctest_known_fail.txt")
+    except CanaryError:
+        return set()
+    names: set[str] = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        names.add(stripped.split()[0])
+    return names
+
+
+def classify_failures(failed: list[str], known: set[str]) -> tuple[list[str], list[str]]:
+    new = [name for name in failed if name not in known]
+    known_hit = [name for name in failed if name in known]
+    return new, known_hit
+
+
+def build_llama_cpu(
+    repo: pathlib.Path,
+    work: pathlib.Path,
+    logs: pathlib.Path,
+    jobs: int,
+    timeout: float,
+    known_failures: set[str] | None = None,
+) -> dict:
+    out: dict = {
+        "configure_rc": None,
+        "build_rc": None,
+        "tests_rc": None,
+        "test_summary": "",
+        "failed": [],
+        "known_failed": [],
+        "error": None,
+    }
+    known = known_failures or set()
     build = work / "llama-cpu"
     cfg_log = logs / "llama-cpu-configure.log"
     cmd = [
@@ -375,11 +429,13 @@ def build_llama_cpu(repo: pathlib.Path, work: pathlib.Path, logs: pathlib.Path, 
     summary, failed_from_log = ctest_counts_from_log(ctest_log)
     parsed = parse_junit(junit)
     out["test_summary"] = summary
-    out["failed"] = parsed["failed"] or failed_from_log
+    all_failed = parsed["failed"] or failed_from_log
+    out["failed"], out["known_failed"] = classify_failures(all_failed, known)
+    out["known_baseline"] = sorted(known)
     out["skipped"] = parsed["skipped"]
     out["total"] = parsed["total"]
     out["passed"] = parsed["passed"]
-    if res["rc"] != 0 and not out["failed"]:
+    if res["rc"] != 0 and not all_failed:
         out["error"] = "ctest rc nonzero: " + " | ".join(res["tail"][-4:])
     return out
 
@@ -705,12 +761,17 @@ def render_report(
         if cpu.get("error"):
             lines.append(f"  - error: {cpu['error']}")
         if cpu.get("tests_rc") is not None:
+            known_hit = cpu.get("known_failed") or []
             lines.append(
                 f"- CPU tests: rc={cpu.get('tests_rc')}; {cpu.get('test_summary')} "
-                f"(passed={cpu.get('passed')}, failed={len(cpu.get('failed') or [])}, skipped={len(cpu.get('skipped') or [])})"
+                f"(passed={cpu.get('passed')}, new={len(cpu.get('failed') or [])}, "
+                f"known={len(known_hit)}, skipped={len(cpu.get('skipped') or [])}; "
+                f"baseline=tools/ci/ctest_known_fail.txt)"
             )
             if cpu.get("failed"):
-                lines.append("  - failing tests: " + ", ".join(f"`{x}`" for x in cpu["failed"]))
+                lines.append("  - new failing tests: " + ", ".join(f"`{x}`" for x in cpu["failed"]))
+            if known_hit:
+                lines.append("  - known failing tests: " + ", ".join(f"`{x}`" for x in known_hit))
         hrx = build.get("hrx") or {}
         lines.append(f"- HRX build rc: configure={hrx.get('configure_rc')} build={hrx.get('build_rc')} (no device tests)")
         if hrx.get("error"):
@@ -756,21 +817,21 @@ def render_report(
 
 
 def update_backlog(path: pathlib.Path, date: str, line: str | None) -> None:
-    """Replace today's canary line with line (or remove it when line is None)."""
-    if path.parent.exists() is False:
+    """Append one canary line under a lock; never rewrite the shared ledger."""
+    if line is None or path.parent.exists() is False:
         return
     lock_path = path.with_name(path.name + ".lock")
     with open(lock_path, "a", encoding="utf-8") as lock_file:
         fcntl.flock(lock_file, fcntl.LOCK_EX)
         try:
-            lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
             marker = f"[st-bpw canary {date}]"
-            new_lines = [ln for ln in lines if marker not in ln]
-            if line is not None:
-                new_lines.append(line)
-            tmp = path.with_name(path.name + f".canary-{os.getpid()}.tmp")
-            tmp.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-            os.replace(tmp, path)
+            existing = path.read_text(encoding="utf-8") if path.exists() else ""
+            if marker in existing:
+                return
+            with open(path, "a", encoding="utf-8") as out:
+                if existing and not existing.endswith("\n"):
+                    out.write("\n")
+                out.write(line + "\n")
         finally:
             fcntl.flock(lock_file, fcntl.LOCK_UN)
 
@@ -798,14 +859,16 @@ def build_failure_lines(llama: dict, lemonade: dict) -> list[str]:
                 failures.append(f"llama.cpp CPU configure rc={cpu.get('configure_rc')}")
             elif cpu and cpu.get("build_rc") not in (None, 0):
                 failures.append(f"llama.cpp CPU build rc={cpu.get('build_rc')}")
-            if cpu.get("tests_rc") not in (None, 0):
+            if cpu.get("tests_rc") not in (None, 0) and cpu.get("failed"):
                 fails = cpu.get("failed") or []
                 failures.append(
-                    f"llama.cpp CPU tests rc={cpu.get('tests_rc')} ({len(fails)} failing: "
+                    f"llama.cpp CPU tests rc={cpu.get('tests_rc')} ({len(fails)} new failing: "
                     + ", ".join(fails[:6])
                     + (", ..." if len(fails) > 6 else "")
                     + ")"
                 )
+            elif cpu.get("tests_rc") not in (None, 0) and not cpu.get("known_failed"):
+                failures.append(f"llama.cpp CPU ctest rc={cpu.get('tests_rc')} with no named new failure")
             if hrx and hrx.get("configure_rc") not in (None, 0):
                 failures.append(f"llama.cpp HRX configure rc={hrx.get('configure_rc')}")
             elif hrx and hrx.get("build_rc") not in (None, 0):
@@ -842,7 +905,10 @@ def status_line(started: _dt.datetime, llama: dict, lemonade: dict, failures: li
             bits = []
             bits.append("cpu=" + ("ok" if cpu.get("build_rc") == 0 and cpu.get("configure_rc") == 0 else "fail"))
             if cpu.get("tests_rc") is not None:
-                bits.append(f"tests={len(cpu.get('failed') or [])}fail/{cpu.get('total', '?')}")
+                bits.append(
+                    f"tests={len(cpu.get('failed') or [])}new/{cpu.get('total', '?')}"
+                    f"(known={len(cpu.get('known_failed') or [])})"
+                )
             else:
                 bits.append("tests=skip")
             bits.append("hrx=" + ("ok" if hrx.get("build_rc") == 0 and hrx.get("configure_rc") == 0 else "fail"))
@@ -889,6 +955,8 @@ def self_test() -> int:
         conflicts = parse_unmerged(repo)
         assert len(conflicts) == 1 and conflicts[0][1] == "a.txt", conflicts
         git(repo, "merge", "--abort")
+    new, known = classify_failures(["a", "b"], {"b"})
+    assert new == ["a"] and known == ["b"], (new, known)
     with tempfile.TemporaryDirectory() as td:
         junit = pathlib.Path(td) / "junit.xml"
         junit.write_text(
@@ -939,6 +1007,7 @@ def main(argv: list[str] | None = None) -> int:
             if len(parts) < 3 or parts[0] != "160000":
                 raise CanaryError(f"engine {args.engine_ref} has no gitlink third_party/{name}: {out!r}")
             pins[name] = parts[2]
+        known_fail_names = read_known_fail_names(engine_repo, args.engine_ref)
     except Exception as exc:  # noqa: BLE001
         print(f"CANARY ERROR: {exc}", file=sys.stderr)
         return 2
@@ -962,23 +1031,23 @@ def main(argv: list[str] | None = None) -> int:
     work = pathlib.Path(tempfile.mkdtemp(prefix=f"run-{date_utc}-", dir=str(work_root)))
     logs = report_dir / "logs" / date_utc
     logs.mkdir(parents=True, exist_ok=True)
-    hrx_source: pathlib.Path | None = None
     llama: dict = {"name": "llama.cpp", "fork_sha": pins["llama.cpp"]}
     lemonade: dict = {"name": "Lemonade", "fork_sha": pins["lemonade"]}
 
     try:
-        # HRX source is needed only by the llama HRX build; fetch it up front
-        # so a merge-clean tree can go straight to configure.
-        try:
-            hrx_source = fetch_hrx_system(work, pins["hrx-system"], args.fetch_timeout)
-        except Exception as exc:  # noqa: BLE001
-            hrx_source = None
-            hrx_error = str(exc)
-        else:
-            hrx_error = None
+        hrx_source: pathlib.Path | None = None
+        hrx_error: str | None = None
 
         def llama_build(repo: pathlib.Path) -> dict:
-            cpu = build_llama_cpu(repo, work, logs, args.jobs, args.build_timeout)
+            nonlocal hrx_source, hrx_error
+            cpu = build_llama_cpu(repo, work, logs, args.jobs, args.build_timeout, known_fail_names)
+            # Fetch hrx-system only after a clean llama merge: a conflict night
+            # stops at the first signal and does not need it.
+            if hrx_source is None and hrx_error is None:
+                try:
+                    hrx_source = fetch_hrx_system(work, pins["hrx-system"], args.fetch_timeout)
+                except Exception as exc:  # noqa: BLE001
+                    hrx_error = str(exc)
             if hrx_source is None:
                 hrx = {"configure_rc": None, "build_rc": None, "error": f"hrx-system fetch failed: {hrx_error}"}
             else:

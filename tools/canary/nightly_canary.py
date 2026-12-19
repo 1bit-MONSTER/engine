@@ -735,7 +735,7 @@ def unmerged_files(repo: pathlib.Path) -> list[str]:
 
 def reject_files(repo: pathlib.Path) -> list[str]:
     try:
-        out = git_out(repo, "ls-files", "--others", "--exclude-standard", "*.rej", timeout=60)
+        out = git_out(repo, "ls-files", "--others", "*.rej", timeout=60)
     except CanaryError:
         return []
     return [line.strip()[:-4] if line.strip().endswith(".rej") else line.strip() for line in out.splitlines() if line.strip()]
@@ -768,8 +768,15 @@ def replay_patchstack(
         "landed": [],
         "summary": {},
     }
+    raw_topics = list(enumerate(manifest.get("topics", []), start=1))
+    raw_topics.sort(
+        key=lambda it: (
+            it[1].get("order") if isinstance(it[1].get("order"), int) else it[0],
+            it[0],
+        )
+    )
     with open(log_path, "a", encoding="utf-8", errors="replace") as log:
-        for index, topic in enumerate(manifest.get("topics", []), start=1):
+        for index, topic in raw_topics:
             tid = topic["id"]
             cls = topic.get("classification", "mixed")
             files = topic.get("files", [])
@@ -782,6 +789,7 @@ def replay_patchstack(
                 "conflict_files": [],
                 "detail": "",
             }
+            committed: subprocess.CompletedProcess | None = None
             log.write(f"\n=== topic {topic.get('order', index)} {tid} ({cls}) [{len(files)} files] ===\n")
             safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", tid)
             patch_file = patch_dir / f"{safe_id}.patch"
@@ -799,7 +807,9 @@ def replay_patchstack(
             )
             patch_text = patch_bytes.decode("utf-8", errors="replace")
             patch_file.write_bytes(patch_bytes)
-            log.write(f"patch {len(patch_bytes)} B sha256={hashlib.sha256(patch_bytes).hexdigest()}\n")
+            entry["patch_sha256"] = hashlib.sha256(patch_bytes).hexdigest()
+            entry["patch_bytes"] = len(patch_bytes)
+            log.write(f"patch {len(patch_bytes)} B sha256={entry['patch_sha256']}\n")
             if not patch_bytes.strip():
                 entry["status"] = "empty"
                 entry["detail"] = "empty patch (landed upstream)"
@@ -808,14 +818,32 @@ def replay_patchstack(
                 continue
 
             def run_patch_cmd(cmd: list[str]) -> subprocess.CompletedProcess:
-                proc = subprocess.run(
-                    cmd,
-                    cwd=str(repo),
-                    text=True,
-                    capture_output=True,
-                    timeout=max(timeout, 900),
-                    env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
-                )
+                patch_timeout = max(timeout, 900)
+                env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+                try:
+                    child = subprocess.Popen(
+                        cmd,
+                        cwd=str(repo),
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        env=env,
+                        start_new_session=True,
+                    )
+                except FileNotFoundError as exc:
+                    proc = subprocess.CompletedProcess(cmd, 127, "", str(exc))
+                else:
+                    try:
+                        stdout, stderr = child.communicate(timeout=patch_timeout)
+                        proc = subprocess.CompletedProcess(cmd, child.returncode, stdout, stderr)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(child.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            # the command exited between timeout and killpg
+                            pass
+                        stdout, stderr = child.communicate()
+                        proc = subprocess.CompletedProcess(cmd, 124, stdout, (stderr or "") + f"\n[canary] timeout after {patch_timeout}s")
                 log.write(f"$ {' '.join(cmd)}\nrc={proc.returncode}\n")
                 if proc.stdout:
                     log.write(proc.stdout[-3000:])
@@ -861,7 +889,12 @@ def replay_patchstack(
                         result["topics"].append(entry)
                         continue
                 entry["status"] = "conflict"
-                entry["error"] = (applied.stderr or applied.stdout).strip()[-800:]
+                entry["error"] = (
+                    applied.stderr
+                    or applied.stdout
+                    or (committed.stderr if committed else "")
+                    or (committed.stdout if committed else "")
+                ).strip()[-800:]
                 cf = parse_conflict_files(entry["error"], "", patch_text) + unmerged_files(repo)
                 entry["conflict_files"] = list(dict.fromkeys(cf))
                 run_patch_cmd(["git", "reset", "--hard", "-q", "HEAD"])
@@ -922,7 +955,12 @@ def replay_patchstack(
                         result["topics"].append(entry)
                         continue
                 entry["status"] = "conflict"
-                entry["error"] = (apply.stderr or apply.stdout).strip()[-800:]
+                entry["error"] = (
+                    apply.stderr
+                    or apply.stdout
+                    or (committed.stderr if committed else "")
+                    or (committed.stdout if committed else "")
+                ).strip()[-800:]
                 cf = parse_conflict_files(entry["error"] + fuzz_out, fuzz_out, patch_text) + rej
                 entry["conflict_files"] = list(dict.fromkeys(cf))
                 run_patch_cmd(["git", "reset", "--hard", "-q", "HEAD"])
@@ -934,6 +972,7 @@ def replay_patchstack(
             three = run_patch_cmd(
                 ["git", "apply", "--3way", "--index", "--whitespace=nowarn", str(patch_file)]
             )
+            three_commit_err = ""
             if three.returncode == 0:
                 run_patch_cmd(["git", "add", "-A"])
                 committed = run_patch_cmd(
@@ -955,6 +994,7 @@ def replay_patchstack(
                     result["applied"].append(tid)
                     result["topics"].append(entry)
                     continue
+                three_commit_err = (committed.stderr or committed.stdout).strip()
 
             git_err = direct.stderr + direct.stdout
             entry["status"] = "conflict"
@@ -964,7 +1004,7 @@ def replay_patchstack(
                 + reject_files(repo)
             )
             entry["conflict_files"] = list(dict.fromkeys(cf))
-            entry["detail"] = (three.stderr or three.stdout or direct.stderr or direct.stdout).strip()[:400]
+            entry["detail"] = (three_commit_err or three.stderr or three.stdout or direct.stderr or direct.stdout).strip()[:400]
             run_patch_cmd(["git", "reset", "--hard", "-q", "HEAD"])
             run_patch_cmd(["git", "clean", "-fdq"])
             result["topics"].append(entry)
@@ -1145,15 +1185,16 @@ def render_report(
         )
         out += [
             "",
-            "| # | topic | class | status | files | conflict files | detail |",
-            "|---:|---|---|---|---:|---|---|",
+            "| # | topic | class | status | files | patch sha256 | conflict files | detail |",
+            "|---:|---|---|---|---:|---|---|---|",
         ]
         for t in st.get("topics") or []:
             cf = "<br>".join(t.get("conflict_files") or [])
+            sha = (t.get("patch_sha256") or "")[:12]
             detail = (t.get("detail") or t.get("error") or "").replace("\n", " ").replace("|", "\\|")[:200]
             out.append(
                 f"| {t.get('order')} | `{t.get('id')}` | {t.get('classification')} | "
-                f"**{t.get('status')}** | {t.get('files')} | {cf} | {detail} |"
+                f"**{t.get('status')}** | {t.get('files')} | `{sha}` | {cf} | {detail} |"
             )
         return out
 

@@ -58,8 +58,14 @@ only persistent outputs are local files:
      - `conflict` — neither applies; the conflicting files are listed and the
        topic is skipped, while later topics continue to apply.
      The report states the applied and left-out topics so a red build/test is
-     attributable. The plain merge of the fork pin onto upstream is measured
-     too, but only as one summary conflict-count line (never a build gate).
+     attributable, and each topic row carries its regenerated patch sha256.
+     The plain merge of the fork pin onto upstream is measured too, but only
+     as one summary conflict-count line (never a build gate).
+     The canary embeds this replay (it needs the applied tree to build); the
+     `tools/patchstack/patchstack.py` tool remains the manifest validator,
+     patch exporter and manual replay/verify tool. Its status names map to the
+     report as `clean` -> `clean`, `rebased` -> `fuzz`, `landed-upstream` ->
+     `empty`, `conflict` -> `conflict`.
    - without a manifest (until one is committed) the fallback is the old plain
      merge; conflicts are listed by file with unmerged status and stop the
      build phase.

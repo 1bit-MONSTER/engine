@@ -85,6 +85,16 @@
   },
   {
    "backend": "hrx",
+   "model": "Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+   "arch": "muse-glimmer",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2026-12-19",
+   "engine": "a08a8b21500f"
+  },
+  {
+   "backend": "hrx",
    "model": "qwen2.5-7b-instruct-q4_k_m-merged.gguf",
    "arch": "qwen2",
    "passed": true,

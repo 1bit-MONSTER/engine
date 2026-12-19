@@ -1661,6 +1661,14 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                 # (285212672 = 256 experts x 512 rows x 2048 K x 1.0625 B, the whole half).
                 lo, hi = row["slice"]
                 experts, per_expert = fd[0], fd[1]
+                if row["dtype"] == 16 and str(row.get("orig", "")).endswith("mlp.experts.gate_up_proj.weight"):
+                    # A fused gate_up ht stack has its own tile layout (engine#4170): 1024-tile blocks of
+                    # gate/up 128-row chunks x 1024-column blocks, not flat 128-row bands.
+                    for e in range(experts):
+                        for values in ht_gate_up_chunks(src, row, by_name, use_range=use_src, expert=e,
+                                                        lo=lo, hi=hi):
+                            out.write(quantise_q8_0(values))
+                    return
                 for e in range(experts):
                     band = (e * per_expert + lo, e * per_expert + hi)
                     if row["dtype"] == 23:
@@ -3436,6 +3444,56 @@ def self_test():
                 assert banded == whole, (dims, band, len(banded), len(whole))
             assert len(whole) == q8_0_size(_numpy().prod(dims))
 
+    def ht_gate_up_stack_has_its_own_tile_layout():
+        """A fused gate_up ht stack (engine#4170) is 1024-tile blocks B(e,c,h) = (e*chunks + c)*hcount + h of 64
+        column-tiles x (8 gate row-tiles + 8 up row-tiles); the flat 128-row-band reading gets 0.00 on the real
+        container, this layout 0.996-0.997 against the Q8_0 reference."""
+        np = _numpy()
+        E, half, k = 2, 256, 2048
+        R = 2 * half
+        chunks, hcount = half // HT_BAND, k // 1024
+        per_block = 1024 * HT_TILE
+        rng = np.random.default_rng(11)
+        payload = rng.integers(0, 256, size=E * chunks * hcount * per_block, dtype=np.uint8).tobytes()
+        su = (rng.integers(0, 2, size=k) * 2 - 1).astype("<f2")
+        sv = (rng.integers(0, 2, size=E * R) * 2 - 1).astype("<f2")
+        path = synth([("layers.0.mlp.experts.gate_up_proj.weight", 16, (E, R, k), len(payload), 0, 0x1308),
+                      ("layers.0.mlp.experts.gate_up_proj.svh", 2, (E, R), sv.nbytes, 0, 0),
+                      ("layers.0.mlp.experts.su", 2, (k,), su.nbytes, 0, 0)])
+        _, rows = _container(path, False)
+        by = {r["name"]: r for r in rows}
+        with open(path, "r+b") as fh:                       # build_container fills 0x5a; put the random bytes in
+            for name, data in (("layers.0.mlp.experts.gate_up_proj.weight", payload),
+                               ("layers.0.mlp.experts.gate_up_proj.svh", sv.tobytes()),
+                               ("layers.0.mlp.experts.su", su.tobytes())):
+                fh.seek(by[name]["offset"])
+                fh.write(data)
+        row = dict(by["layers.0.mlp.experts.gate_up_proj.weight"], name="blk.0.ffn_gate_exps.weight",
+                   orig="layers.0.mlp.experts.gate_up_proj.weight", full_dims=[E, R, k],
+                   dims=[E, half, k], elements=E * half * k)
+        gate = np.concatenate(list(ht_gate_up_chunks(path, row, by, expert=0, lo=0, hi=half)))
+        up = np.concatenate(list(ht_gate_up_chunks(path, row, by, expert=0, lo=half, hi=R)))
+        assert gate.shape == (half, k) and up.shape == (half, k), (gate.shape, up.shape)
+        h128 = _h128()
+        at = np.arange(256)
+        lane, col = at // 8, at % 8
+        want = np.zeros((HT_BAND, k), np.float64)
+        for hb in range(hcount):
+            v = ht_tiles(payload[hb * per_block:(hb + 1) * per_block], 3).astype(np.float64)
+            x = np.zeros((HT_BAND, 1024))
+            for j in range(64):
+                for rt in range(8):
+                    t = np.zeros((16, 16))
+                    t[lane & 15, 8 * (lane >> 4) + col] = v[16 * j + rt]
+                    x[rt * 16:(rt + 1) * 16, j * 16:(j + 1) * 16] = t
+            w = h128 @ ((x.reshape(HT_BAND, 8, 128) @ h128).reshape(HT_BAND, 1024))
+            want[:, hb * 1024:(hb + 1) * 1024] = (w * sv[:HT_BAND].astype(np.float64)[:, None]
+                                                  * su[hb * 1024:(hb + 1) * 1024].astype(np.float64)[None, :])
+        assert np.allclose(gate[:HT_BAND], want, atol=1e-4), "gate band 0 must be the hand assembly of blocks (0,0,h)"
+        assert abs(float(np.corrcoef(gate.ravel(), up.ravel())[0, 1])) < 0.2, "gate and up read different tiles"
+        gate1 = np.concatenate(list(ht_gate_up_chunks(path, row, by, expert=1, lo=0, hi=half)))
+        assert abs(float(np.corrcoef(gate.ravel(), gate1.ravel())[0, 1])) < 0.2, "the expert selects different blocks"
+
     def ht_bands_are_fetched_in_groups():
         """A 128-row band is one range read's worth of tiles, but a read costs a round trip whatever its length
         (0.75 s for a 327 KB band against 0.9 s for sixteen), so `ht_chunks` asks for `HT_GROUP` bands at once --
@@ -3624,7 +3682,9 @@ def self_test():
              ("a q4c tensor read in bands is the tensor read whole",
               a_q4c_tensor_reads_the_same_in_bands, False),
              ("ht bands are fetched a group at a time, and land in their own rows",
-              ht_bands_are_fetched_in_groups, False)]
+              ht_bands_are_fetched_in_groups, False),
+             ("ht gate_up stack has its own tile layout (engine#4170)",
+              ht_gate_up_stack_has_its_own_tile_layout, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:
@@ -3873,6 +3933,82 @@ def ht_chunks(source, row, by_name, use_range=False, rows=None):
             start = first + b * HT_BAND
             su_b = su[(start // dims[1]) * k:(start // dims[1] + 1) * k] if per_expert_su else su
             yield ht_block(raw[b * per_band:(b + 1) * per_band], k, su_b, sv[start:start + HT_BAND], codebook)
+
+
+
+def ht_gate_up_chunks(source, row, by_name, use_range=False, expert=0, lo=0, hi=None):
+    """Rows lo..hi of ONE expert of the fused gate_up ht stack [E, 2*n_ff, K], in the tile layout measured on
+    qwen4-35b-a3b-ht4 (engine#4170).
+
+    The stack is not read as E*R flat rows of 128-row bands: its payload is 1024-tile blocks, block
+    B(e,c,h) = (e*chunks + c)*hcount + h, where c is the 128-row chunk inside the 512-row half and h the
+    1024-column block (hcount = K // 1024, 2 for K=2048).  Inside a block, for column-tile j 0..63: the
+    8 gate row-tiles (rt 0..7) then the 8 up row-tiles -- slot 16*j + t, t < 8 gate, t >= 8 up.  Measured
+    against the Q8_0 reference: corr 0.996-0.997 on expert 0 (all chunks, both halves, gate and up) and
+    expert 1 (chunks 0-1); the flat 128-row band reading got 0.00 there.
+    """
+    np = _numpy()
+    dims = tuple(row.get("full_dims", row["dims"]))
+    if len(dims) != 3:
+        raise H.BadContainer(f"{row['name']}: a fused gate_up stack is 3-D, got {dims}")
+    experts, rows_of_expert, k = dims[0], dims[1], dims[2]
+    kblock = 1024                                # columns per block: 64 column-tiles
+    if rows_of_expert % 2 or (rows_of_expert // 2) % HT_BAND or k % kblock:
+        raise H.BadContainer(f"{row['name']}: gate_up stack {dims} is not on the 128-row / 1024-column block grid")
+    half = rows_of_expert // 2
+    chunks, hcount = half // HT_BAND, k // kblock
+    if hi is None:
+        hi = rows_of_expert
+    if expert < 0 or expert >= experts:
+        raise H.BadContainer(f"{row['name']}: expert {expert} out of range for {experts} experts")
+    if lo < 0 or hi > rows_of_expert or lo % HT_BAND or hi % HT_BAND or lo >= hi:
+        raise H.BadContainer(f"{row['name']}: rows {lo}..{hi} are not on the {HT_BAND} band grid")
+    part = 0 if hi <= half else 1
+    if lo < part * half or hi > part * half + half:
+        raise H.BadContainer(f"{row['name']}: rows {lo}..{hi} straddle the gate/up halves of {half} rows")
+    orig = row.get("orig", row["name"])
+    su_name = resolve_plane(orig, by_name, "suh")
+    sv_name = resolve_plane(orig, by_name, "svh")
+    for key, got in (("suh", su_name), ("svh", sv_name)):
+        if got is None:
+            tried = ", ".join(plane_candidates(orig, key))
+            raise H.BadContainer(f"{row['name']}: its rotation plane is not in the container (tried {tried}), so "
+                                 f"its values cannot be un-rotated")
+        if by_name[got]["dtype"] != 2:
+            raise H.BadContainer(f"{row['name']}: {got} is dtype {by_name[got]['dtype']}, not the f16 vector "
+                                 f"the layout describes")
+    su = np.frombuffer(_region(source, by_name[su_name]["offset"], by_name[su_name]["bytes"],
+                               use_range=use_range), "<f2").astype(np.float64)
+    sv = np.frombuffer(_region(source, by_name[sv_name]["offset"], by_name[sv_name]["bytes"],
+                               use_range=use_range), "<f2").astype(np.float64)
+    if su.size != k or sv.size != experts * rows_of_expert:
+        raise H.BadContainer(f"{row['name']}: rotation vectors of {su.size}/{sv.size}, not {k}/"
+                             f"{experts * rows_of_expert}")
+    codebook = ht_qparam(row.get("codec_param", 0x1208))[1]
+    h128 = _h128()
+    at = np.arange(256)
+    lane, col = at // 8, at % 8
+    per_block = 64 * 16 * HT_TILE               # 1024 tiles of 128 B
+    c0, c1 = (lo - part * half) // HT_BAND, (hi - part * half) // HT_BAND
+    for c in range(c0, c1):
+        halves = []
+        for hb in range(hcount):
+            block = (expert * chunks + c) * hcount + hb
+            raw = _region(source, row["offset"] + block * per_block, per_block, use_range=use_range)
+            v = ht_tiles(raw, codebook).astype(np.float64)          # (1024, 256) stream order
+            tile = np.zeros((1024, 16, 16), np.float64)
+            tile[:, lane & 15, 8 * (lane >> 4) + col] = v
+            x_stored = np.zeros((HT_BAND, kblock), np.float64)
+            for j in range(64):
+                for rt in range(8):
+                    x_stored[rt * 16:(rt + 1) * 16, j * 16:(j + 1) * 16] = tile[16 * j + part * 8 + rt]
+            x = (x_stored.reshape(HT_BAND, kblock // 128, 128) @ h128).reshape(HT_BAND, kblock)
+            w = h128 @ x
+            svb = sv[expert * rows_of_expert + part * half + c * HT_BAND:
+                     expert * rows_of_expert + part * half + (c + 1) * HT_BAND]
+            sub = su[hb * kblock:(hb + 1) * kblock]
+            halves.append(svb[:, None] * w * sub[None, :])
+        yield np.concatenate(halves, axis=1).astype(np.float32)
 
 
 def i4r_chunks(source, row, by_name, use_range=False, chunk_experts=None, jobs=8, rows=None):

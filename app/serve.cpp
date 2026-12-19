@@ -5139,7 +5139,13 @@ int serve_child(const Options& given) {
                 Options o_child = o;
                 o_child.llama_child = true;
                 Launch fb = launch_for(o_child, b.device, b.port);
-                if (fb.device.rfind("hrx", 0) == 0) hrx_apply_default_ctx(fb, o_child, sysinfo::memory(), /*report=*/true);
+                // engine#4644: the fallback child keeps the context this arm was capped to (free memory may have
+                // moved since startup, and the arm's choice must not change on the fallback); without one, the
+                // same cap rule applies.
+                if (fb.device.rfind("hrx", 0) == 0) {
+                    if (b.ctx > 0) { fb.argv.push_back("-c"); fb.argv.push_back(std::to_string(b.ctx)); }
+                    else hrx_apply_default_ctx(fb, o_child, sysinfo::memory(), /*report=*/true);
+                }
                 std::fprintf(stderr, "1bit serve: %s on %s (%s), fallback\n", id.c_str(), fb.device.c_str(),
                              fb.argv.empty() ? "?" : fb.argv[0].c_str());
                 b.inproc = false;   // dispatch must go to the child now, not to the model that is not in this process

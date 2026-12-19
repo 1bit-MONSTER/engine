@@ -505,6 +505,28 @@ int main() {
                         c.model_ctx, gib(c.need_model), c.ctx, gib(c.need_ctx), c.capped ? 1 : 0, c.roomy ? 1 : 0);
             expect("inkling with no --ctx-size is served at the 65536 default ceiling, not its own 1,048,576",
                    c.capped && c.ctx == admit::kDefaultCtxCeiling && c.roomy && c.model_ctx == 1048576);
+            // engine#4644: the in-process arm's argv carries no --device (it is a description, "1bit in-process <model>"),
+            // so the device is passed to default_ctx explicitly and the arm is priced from the child-equivalent argv.
+            const std::vector<std::string> ip_argv = {"llama-server", "-m", ink, "-ngl", "999", "--device", "HRX0", "--jinja",
+                                                      "-fa", "off"};
+            const admit::CtxChoice ip = admit::default_ctx(ip_argv, sh, admit::kDefaultCtxFloor, /*device_is_hrx=*/true);
+            expect("in-process arm, 1M-ctx no-FA model: default_ctx caps at <= 65536 with the device passed explicitly",
+                   ip.capped && ip.ctx == admit::kDefaultCtxCeiling && ip.roomy && ip.model_ctx == 1048576);
+            std::vector<std::string> ip_c = ip_argv;
+            ip_c.insert(ip_c.end(), {"-c", "1048576"});
+            expect("in-process arm, explicit --ctx-size 1048576: left alone (no cap chosen)",
+                   admit::default_ctx(ip_c, sh, admit::kDefaultCtxFloor, true).ctx == 0 && !admit::default_ctx(ip_c, sh, admit::kDefaultCtxFloor, true).capped);
+            const std::vector<std::string> ip_nodev = {"llama-server", "-m", ink, "-ngl", "999", "--jinja", "-fa", "off"};
+            expect("in-process arm shape without --device and without the explicit device: left alone",
+                   admit::default_ctx(ip_nodev, sh).ctx == 0);
+            const admit::CtxChoice ipd = admit::default_ctx(ip_nodev, sh, admit::kDefaultCtxFloor, /*device_is_hrx=*/true);
+            expect("explicit device_is_hrx alone caps the 1M-ctx no-FA model at <= 65536 (no --device token)",
+                   ipd.capped && ipd.ctx <= admit::kDefaultCtxCeiling && ipd.ctx >= admit::kDefaultCtxFloor);
+            const std::string note = admit::default_ctx_notice(ip);
+            expect("the cap notice is the serving-ctx-by-default line (--ctx-size to choose)",
+                   note.find("the model's own ctx 1048576") != std::string::npos && note.find("is above 262144") != std::string::npos &&
+                   note.find("serving ctx 65536") != std::string::npos && note.find("by default") != std::string::npos &&
+                   note.find("--ctx-size") != std::string::npos);
             // a smaller box: the largest roomy context below the ceiling
             sysinfo::Memory small = sh;
             small.gtt_total = 32ull << 30;
@@ -527,6 +549,8 @@ int main() {
                         k.model_ctx, gib(k.need_model), k.ctx, k.capped ? 1 : 0);
             expect("a model above 262144 that fits at its own context with flash attention keeps it (not capped)",
                    k.ctx == 0 && !k.capped);
+            expect("in-process arm, FA model: unchanged (not capped)",
+                   admit::default_ctx({"llama-server", "-m", longfa, "-ngl", "999"}, sh, admit::kDefaultCtxFloor, true).ctx == 0);
             // Qwen4-35B-A3B-Q4_K_M (ggml-org, strixhalo /data/dev/qwen4-rc, 36007915136 B; the header keys model_need reads)
             // with the recipe's -ub 2048: main gave it 916,736 of its 1,048,576 (measured with the main package's 1bit
             // --print-backend, 6 Dec); the cap must not take that to 65,536
@@ -545,6 +569,10 @@ int main() {
             // (the exact step moves with the box's free bytes: 916,736 on the box, 916,992 at these rounded figures)
             expect("Qwen4-35B-A3B keeps main's ~917k default context, not the 65536 cap",
                    q.ctx > 900000 && q.ctx < 1048576 && !q.capped && q.roomy);
+            const admit::CtxChoice qip = admit::default_ctx({"llama-server", "-m", q4, "-ngl", "999", "--jinja", "-ub", "2048"}, sh6,
+                                                           admit::kDefaultCtxFloor, true);
+            expect("in-process arm, Qwen4-35B-A3B FA model keeps main's ~917k default, not the 65536 cap",
+                   qip.ctx > 900000 && qip.ctx < 1048576 && !qip.capped && qip.roomy);
         }
         // a plain architecture keeps the flat term unless -fa off is asked for (the default context of every other model
         // is unchanged)

@@ -1413,6 +1413,9 @@ struct Launch {
     std::string device;
     int port = 0;
     std::vector<std::string> argv, env;
+    // engine#4644: the default context default_ctx chose for an HRX launch, when the command line carries none.
+    // The in-process arm has no `-c` in its descriptive argv, so the choice travels here (0 = the model's own).
+    long long ctx = 0;
     // true: this backend runs in THIS process (onebit_llama_inproc_open), not as a child. argv/env are then a
     // description for --print-backend rather than something to exec.
     bool inproc = false;
@@ -2370,6 +2373,30 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
             std::fprintf(stderr, "1bit serve: recipe %s\n", line.c_str());
     }
     return l;
+}
+
+// engine#4644: ONE default-context rule for both HRX routes (child and in-process). The child's argv already
+// names its device; the in-process arm's argv is a description only ("1bit in-process <model>"), so it is
+// priced from the equivalent child command line (with the -fa it will load with) and the device is passed
+// explicitly to default_ctx instead of sniffed from argv. --ctx-size still wins (default_ctx returns 0 then)
+// and a CPU launch is never capped. The chosen context is appended to a child's argv or kept on the Launch
+// for the in-process load; the same "serving ctx N by default" line is printed for both.
+static admit::CtxChoice hrx_apply_default_ctx(Launch& l, const Options& o, const sysinfo::Memory& box_memory, bool report) {
+    std::vector<std::string> priced = l.argv;
+    if (l.inproc) {
+        priced = {"llama-server", "-m", o.model, "-ngl", "999", "--device", "HRX0"};
+        const std::string fa = default_flash_attn(gguf_architecture(o.model));
+        if (!fa.empty()) { priced.push_back("-fa"); priced.push_back(fa); }
+        // --ctx-size always wins: name it so default_ctx leaves the command line alone (it returns 0 on -c)
+        if (o.ctx_size > 0) { priced.push_back("-c"); priced.push_back(std::to_string(o.ctx_size)); }
+    }
+    const admit::CtxChoice c = admit::default_ctx(priced, box_memory, admit::kDefaultCtxFloor, /*device_is_hrx=*/true);
+    if (c.ctx > 0) {
+        if (l.inproc) l.ctx = c.ctx;
+        else { l.argv.push_back("-c"); l.argv.push_back(std::to_string(c.ctx)); }
+        if (report) std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(c).c_str());
+    }
+    return c;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -4236,26 +4263,8 @@ int serve_child(const Options& given) {
         const sysinfo::Memory box_memory = sysinfo::memory();
         // engine#2986: no --ctx-size on HRX and the model's own context is beyond this machine -> the largest
         // context that fits with room (app/mem_admit.h, default_ctx), said in one line
-        if (!backends.empty() && backends[0].device.rfind("hrx", 0) == 0) {
-            const admit::CtxChoice c = admit::default_ctx(backends[0].argv, box_memory);
-            if (c.ctx > 0) {
-                backends[0].argv.push_back("-c");
-                backends[0].argv.push_back(std::to_string(c.ctx));
-                if (c.capped)
-                    // engine#3905: a model whose own context is above kDefaultCtxHuge is capped by default, roomy or not
-                    std::fprintf(stderr, "1bit serve: memory: no --ctx-size: the model's own ctx %lld (%.2f GiB) is above %lld with no flash "
-                                 "attention, so serving ctx %lld (%.2f GiB) by default%s - pass --ctx-size to choose\n",
-                                 c.model_ctx, double(c.need_model) / double(admit::kGiB), admit::kDefaultCtxHuge, c.ctx,
-                                 double(c.need_ctx) / double(admit::kGiB),
-                                 c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");
-                else
-                    std::fprintf(stderr, "1bit serve: memory: no --ctx-size: the model's own ctx %lld needs %.2f GiB, more than this "
-                                 "machine has room for; serving ctx %lld (%.2f GiB)%s - pass --ctx-size to choose\n",
-                                 c.model_ctx, double(c.need_model) / double(admit::kGiB), c.ctx,
-                                 double(c.need_ctx) / double(admit::kGiB),
-                                 c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");
-            }
-        }
+        if (!backends.empty() && backends[0].device.rfind("hrx", 0) == 0)
+            hrx_apply_default_ctx(backends[0], o, box_memory, /*report=*/true);
         admit::Need need;
         std::vector<const Launch*> launches;
         if (!backends.empty()) launches.push_back(&backends[0]);
@@ -4270,7 +4279,12 @@ int serve_child(const Options& given) {
                 // at the model's own context on every arm (app/mem_admit.h: measured against the pinned llama-server,
                 // which allocates n_ctx_train with no -c), so this line and a CPU child's line price the same way.
                 std::vector<std::string> as_child = {"llama-server", "-m", o.model, "-ngl", "999"};
-                if (o.ctx_size > 0) { as_child.push_back("-c"); as_child.push_back(std::to_string(o.ctx_size)); }
+                // engine#4644: the in-process route is priced at the context it will actually load with -- the
+                // user's --ctx-size, else the default_ctx cap kept on the Launch -- and it names its HRX device
+                // so the estimate is judged against the GTT pool like the child's (not only MemAvailable).
+                const long long ctx = o.ctx_size > 0 ? o.ctx_size : l->ctx;
+                if (ctx > 0) { as_child.push_back("-c"); as_child.push_back(std::to_string(ctx)); }
+                if (l->device.rfind("hrx", 0) == 0) as_child.insert(as_child.end(), {"--device", "HRX0"});
                 admit::add_llama_server(need, as_child);
             } else if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) {
                 admit::add_llama_server(need, l->argv);
@@ -5104,8 +5118,9 @@ int serve_child(const Options& given) {
                 // load, the in-process route loaded it and ran those GEMMs on the CPU at 8.0 tok/s). A value the
                 // caller set still wins (overwrite 0), the child's rule.
                 if (!on_cpu) apply_hrx_placement_env(o.strict, o.placement_report);
-                inproc_cfg cfg{ o.model.c_str(), id.c_str(), on_cpu ? 0 : 999, o.ctx_size > 0 ? o.ctx_size : 0,
-                                fa.c_str() };
+                // engine#4644: the default context default_ctx chose for this arm (0 = the model's own); --ctx-size wins.
+                const long long chosen_ctx = o.ctx_size > 0 ? o.ctx_size : b.ctx;
+                inproc_cfg cfg{ o.model.c_str(), id.c_str(), on_cpu ? 0 : 999, int(chosen_ctx), fa.c_str() };
                 std::string err;
                 if (onebit_llama_inproc_open(cfg, err)) {
                     std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "
@@ -5123,7 +5138,8 @@ int serve_child(const Options& given) {
                              err.c_str());
                 Options o_child = o;
                 o_child.llama_child = true;
-                const Launch fb = launch_for(o_child, b.device, b.port);
+                Launch fb = launch_for(o_child, b.device, b.port);
+                if (fb.device.rfind("hrx", 0) == 0) hrx_apply_default_ctx(fb, o_child, sysinfo::memory(), /*report=*/true);
                 std::fprintf(stderr, "1bit serve: %s on %s (%s), fallback\n", id.c_str(), fb.device.c_str(),
                              fb.argv.empty() ? "?" : fb.argv[0].c_str());
                 b.inproc = false;   // dispatch must go to the child now, not to the model that is not in this process

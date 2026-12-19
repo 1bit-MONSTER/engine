@@ -99,5 +99,36 @@ check "--mem-check on a small model: fits, rc 0" '[ "$rc" = 0 ] && [[ "$out" == 
 out=$("$bin" serve -m "$scratch/huge.gguf" --device cpu -c 4096 --mem-check); rc=$?
 check "--mem-check on a huge one: does not fit, rc 3" '[ "$rc" = 3 ] && [[ "$out" == "huge: does not fit: need"* ]]'
 
+# engine#4644: the in-process HRX arm (the default GGUF route: its Launch argv is a description, "1bit in-process
+# <model>", with no --device token) is priced and capped by default_ctx like the child route. A 1M-ctx no-FA model
+# (inkling2_loop header) must print the serving-ctx-by-default cap line and --mem-check must price the capped ctx.
+# Needs the box's GTT reading; without one default_ctx leaves the command line alone and this part is skipped.
+if ls /sys/class/drm/card*/device/mem_info_gtt_total >/dev/null 2>&1; then
+python3 - "$scratch/cap.gguf" <<'PY'
+import os, struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+def u32(k, v): return s(k) + struct.pack("<I", 4) + struct.pack("<I", v)
+def u32s(k, vs): return s(k) + struct.pack("<I", 9) + struct.pack("<I", 4) + struct.pack("<Q", len(vs)) + b"".join(struct.pack("<I", v) for v in vs)
+kv = [s("general.architecture") + struct.pack("<I", 8) + s("inkling2_loop"),
+      u32("inkling2_loop.block_count", 24), u32("inkling2_loop.context_length", 1048576),
+      u32("inkling2_loop.embedding_length", 2304), u32s("inkling2_loop.attention.head_count", [24] * 24),
+      u32s("inkling2_loop.attention.head_count_kv", [8] * 24), u32("inkling2_loop.attention.key_length", 128),
+      u32("inkling2_loop.attention.value_length", 128), u32("inkling2_loop.attention.sliding_window", 1024)]
+p = sys.argv[1]
+with open(p, "wb") as f:
+    f.write(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv)) + b"".join(kv))
+os.truncate(p, 2 << 30)
+PY
+    out=$("$bin" serve -m "$scratch/cap.gguf" --device hrx --mem-check 2>&1); rc=$?
+    check "in-process HRX arm, 1M-ctx no-FA model, --mem-check: fits (rc $rc)" '[ "$rc" = 0 ]'
+    check "  prints the serving-ctx-by-default cap line" 'echo "$out" | grep -q "is above 262144 with no flash attention, so serving ctx .* by default"'
+    sc=$(echo "$out" | sed -n 's/.*serving ctx \([0-9]*\) .*/\1/p' | head -1)
+    mc=$(echo "$out" | sed -n 's/.* at ctx \([0-9]*\),.*/\1/p' | head -1)
+    check "  --mem-check is priced at the capped ctx: serving ctx $sc, estimate at ctx $mc (4096..65536)" \
+        '[ -n "$sc" ] && [ "$sc" = "$mc" ] && [ "$sc" -le 65536 ] && [ "$sc" -ge 4096 ]'
+else
+    echo "SKIP in-process HRX default-ctx cap: no amdgpu GTT reading on this box"
+fi
+
 if [ $fail -ne 0 ]; then for f in "$scratch"/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi
 echo PASS

@@ -507,9 +507,12 @@ struct CtxChoice {
 };
 
 inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo::Memory& mem,
-                             long long floor = kDefaultCtxFloor) {
+                             long long floor = kDefaultCtxFloor, bool device_is_hrx = false) {
     CtxChoice c;
-    bool gpu = false;
+    // engine#4644: the device can be passed explicitly (device_is_hrx) for a route whose argv does not carry
+    // `--device HRX0` -- the in-process arm is priced from a synthesised command line. The argv sniff stays for
+    // the child launches, which already name their device.
+    bool gpu = device_is_hrx;
     for (size_t i = 0; i < argv.size(); i++) {
         if (argv[i] == "-c" || argv[i] == "--ctx-size") return c;   // the user's context wins, refused or not
         if ((argv[i] == "--device" || argv[i] == "-dev") && i + 1 < argv.size() && argv[i + 1].rfind("HRX", 0) == 0) gpu = true;
@@ -520,6 +523,7 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
         std::vector<std::string> a = argv;
         if (ctx > 0) { a.push_back("-c"); a.push_back(std::to_string(ctx)); }
         add_llama_server(n, a);
+        n.gpu = true;   // engine#4644: this route is HRX (the device was passed explicitly): judge() prices the GTT pool
         return n;
     };
     const Need whole = plan(0);
@@ -540,6 +544,26 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
     c.ctx = ctx;
     c.need_ctx = plan(ctx).total;
     return c;
+}
+
+// engine#4644: the one line serve prints when default_ctx chose a context on its own (the child route and
+// the in-process route print the same text; `1bit serve: memory: ` is the caller's prefix).
+inline std::string default_ctx_notice(const CtxChoice& c) {
+    char t[256];
+    if (c.capped)
+        // engine#3905: a model whose own context is above kDefaultCtxHuge is capped by default, roomy or not
+        std::snprintf(t, sizeof t,
+                      "no --ctx-size: the model's own ctx %lld (%.2f GiB) is above %lld with no flash attention, so serving ctx %lld "
+                      "(%.2f GiB) by default%s - pass --ctx-size to choose\n",
+                      c.model_ctx, double(c.need_model) / double(kGiB), kDefaultCtxHuge, c.ctx, double(c.need_ctx) / double(kGiB),
+                      c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");
+    else
+        std::snprintf(t, sizeof t,
+                      "no --ctx-size: the model's own ctx %lld needs %.2f GiB, more than this machine has room for; serving ctx %lld "
+                      "(%.2f GiB)%s - pass --ctx-size to choose\n",
+                      c.model_ctx, double(c.need_model) / double(kGiB), c.ctx, double(c.need_ctx) / double(kGiB),
+                      c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");
+    return std::string(t);
 }
 
 // engine#3905: a backend that dies at load because llama.cpp could not allocate its buffers said only "backend 0

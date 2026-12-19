@@ -1,0 +1,565 @@
+diff --git a/src/cpp/include/lemon/backends/hrx/hrx.h b/src/cpp/include/lemon/backends/hrx/hrx.h
+index d07f6d1ccaab42300b7403f2c4332520425a3f99..c1f2ab92fb89ed11022647cfe665aa7dae185bc1 100644
+--- a/src/cpp/include/lemon/backends/hrx/hrx.h
++++ b/src/cpp/include/lemon/backends/hrx/hrx.h
+@@ -18,6 +18,8 @@ inline const std::set<std::string>& reserved_custom_arg_flags() {
+         "-hff",
+         "-hfr",
+         "-m",
++        "-md",
++        "-mm",
+         "-mu",
+         "--ctx-size",
+         "--device",
+@@ -26,10 +28,15 @@ inline const std::set<std::string>& reserved_custom_arg_flags() {
+         "--hf-repo",
+         "--jinja",
+         "--metrics",
++        "--mmproj",
+         "--model",
++        "--model-draft",
+         "--model-url",
+         "--no-jinja",
+         "--port",
++        "--rerank",
++        "--reranking",
++        "--spec-draft-model",
+     };
+     return kReservedCustomArgFlags;
+ }
+@@ -56,12 +63,17 @@ inline const BackendDescriptor descriptor = {
+           {"gfx1151", {/*os*/ {"linux"}, /*channels*/ {}}}}},
+     },
+     /*about*/ {
+-        {"hrx", {"Early access for AMD's experimental HRX GPU backend for llama.cpp.",
+-                 "AMD ROCm", "AMD ROCm", "MIT", "https://github.com/ROCm/ggml-staging-automation"}},
++        // Our build owns the slot: the artifact is built by 1bit-MONSTER from our
++        // llama.cpp fork at the engine pin (AMD's HRX b148 merged into our 1bit
++        // tree); AMD's HRX backend stays credited. AMD's own downloadable
++        // hrx-b129 cannot load the Qwen2.5-Omni rows, so those rows need this
++        // build (cl-3741 acceptance list: docs/dev/hrx-catalog-proofs.md).
++        {"hrx", {"AMD's experimental HRX GPU backend for llama.cpp, built by 1bit-MONSTER from our llama.cpp fork (AMD HRX b148 merged into our 1bit tree). AMD's downloadable hrx-b129 cannot load the Qwen2.5-Omni rows; this build owns the slot.",
++                 "AMD ROCm", "1bit-MONSTER", "MIT", "https://github.com/1bit-MONSTER/llama.cpp"}},
+     },
+-    /*supported_modes*/ {"chat"},
++    /*supported_modes*/ {"chat", "embeddings", "reranking", "classification"},
+     /*required_checkpoints*/ {"main"},
+-    /*optional_checkpoints*/ {},
++    /*optional_checkpoints*/ {"mmproj", "draft"},
+     /*default_capabilities*/ {},
+     /*web_display_name*/ "",
+     /*rocm_channels*/   {},
+@@ -73,6 +85,11 @@ inline const BackendDescriptor descriptor = {
+     /*arg_variants*/    {},
+     /*bin_variants*/    {"hrx"},
+     /*config_extra*/    nlohmann::json::object(),
++    /*streams_model_from_storage*/ false,
++    /*containers*/ {},
++    // SystemOne decision models (ISystemOneServer); validate_load refuses a
++    // zero-shot prompt router, whose rule head only the llamacpp recipe applies.
++    /*mode_capability_requirements*/ {{"classification", {"systemone"}}},
+ };
+ 
+ }  // namespace hrx
+diff --git a/src/cpp/include/lemon/backends/hrx/hrx_server.h b/src/cpp/include/lemon/backends/hrx/hrx_server.h
+index a7af2aef90b3c2be4d0b24bf9ea5c59db3645e5e..c19d15f14a8532b19c8e38496d83537c8be30db2 100644
+--- a/src/cpp/include/lemon/backends/hrx/hrx_server.h
++++ b/src/cpp/include/lemon/backends/hrx/hrx_server.h
+@@ -2,7 +2,9 @@
+ 
+ #include "lemon/backends/backend_registry.h"
+ #include "lemon/backends/llamacpp/llamacpp_server.h"
++#include "lemon/backends/llamacpp/llamacpp_systemone.h"
+ 
++#include <optional>
+ #include <string>
+ #include <utility>
+ #include <vector>
+@@ -25,17 +27,23 @@ public:
+ 
+ namespace hrx {
+ std::vector<std::string> build_server_argv(const std::string& gguf_path,
++                                           const std::string& mmproj_path,
++                                           const std::string& draft_path,
+                                            int ctx_size,
+                                            int port,
+-                                           const std::string& hrx_args);
++                                           const std::string& hrx_args,
++                                           bool embeddings = false,
++                                           const std::optional<llamacpp::SingleBatchPlan>&
++                                               single_batch = std::nullopt,
++                                           bool reranking = false,
++                                           bool mtp = false);
+ std::vector<std::pair<std::string, std::string>> build_server_environment();
+ 
+ std::unique_ptr<WrappedServer> create(const BackendContext& ctx);
+ const BackendSpec* spec();
+ const BackendOps* ops();
+ constexpr uint32_t capabilities() {
+-    return capability_mask_of<HrxServer>() &
+-           ~(CAP_EMBEDDINGS | CAP_RERANKING | CAP_CLASSIFICATION);
++    return capability_mask_of<HrxServer>();
+ }
+ }  // namespace hrx
+ 
+diff --git a/src/cpp/include/lemon/swa_cache_profile.h b/src/cpp/include/lemon/swa_cache_profile.h
+index 914550c6d02e44f69b690dce5930b9116cf87f64..742058fff8055801ceb338e041051d7edcc6bdc8 100644
+--- a/src/cpp/include/lemon/swa_cache_profile.h
++++ b/src/cpp/include/lemon/swa_cache_profile.h
+@@ -95,7 +95,7 @@ inline std::optional<ArchitectureLayout> layout_for(const GgufMetadata& m,
+     if (a == "olmo2")        return ArchitectureLayout{4, false, 0}; // OLMo 3 SWA
+     if (a == "exaone4" && m.block_count == 64)
+                               return ArchitectureLayout{4, false, 4096};
+-    // Granite SWA has not been validated against the pinned HRX hrx-b129
++    // Granite SWA has not been validated against the pinned HRX 1bit-hrx-206d4601
+     // build, so only enable its bounded estimate for bundled llama.cpp.
+     if (a == "granite_swa" && recipe == "llamacpp")
+                               return ArchitectureLayout{-1, false, 0};
+diff --git a/src/cpp/resources/benchmark_forks.json b/src/cpp/resources/benchmark_forks.json
+index b100b01d5bb8b87500354ea7a7508fb05b29afc2..84676fef09fdc813e250f43d6dff7cd8fe9ea995 100644
+--- a/src/cpp/resources/benchmark_forks.json
++++ b/src/cpp/resources/benchmark_forks.json
+@@ -73,16 +73,16 @@
+     },
+     {
+       "fork_id": "llamacpp-hrx",
+-      "label": "llama.cpp HRX (ROCm/ggml-staging-automation)",
++      "label": "llama.cpp HRX (1bit-MONSTER/llama.cpp)",
+       "recipe": "llamacpp-hrx",
+       "config_section": "hrx",
+       "backend": "hrx",
+       "install_as": "hrx",
+-      "repo": "ROCm/ggml-staging-automation",
++      "repo": "1bit-MONSTER/llama.cpp",
+       "version_source": "github_latest",
+-      "version_fallback": "hrx-b59",
++      "version_fallback": "1bit-hrx-206d4601",
+       "binary_url_windows": "",
+-      "binary_url_linux": "https://github.com/ROCm/ggml-staging-automation/releases/download/{version}/llama-{version}-bin-manylinux-hrx-x64.tar.gz",
++      "binary_url_linux": "https://github.com/1bit-MONSTER/llama.cpp/releases/download/{version}/llama-{version}-bin-manylinux-hrx-x64.tar.gz",
+       "binary_exe_windows": "",
+       "binary_exe_linux": "llama-server",
+       "runner_os": "linux",
+diff --git a/src/cpp/server/backends/hrx/hrx_server.cpp b/src/cpp/server/backends/hrx/hrx_server.cpp
+index 726e2f59ebb4c7549ec09565546add351b6ce981..845cf5ff2611599cd9ae196ff9e92b91353463f5 100644
+--- a/src/cpp/server/backends/hrx/hrx_server.cpp
++++ b/src/cpp/server/backends/hrx/hrx_server.cpp
+@@ -1,15 +1,17 @@
+ /**
+- * HRX reuses llama-server's protocol but supports only its local-GGUF chat
+- * startup branch, including embedded MTP heads. HF loading, vision/mmproj,
+- * separate draft checkpoints, embeddings, reranking,
+- * and generic GPU-runtime setup stay omitted because the qualified bundle owns
+- * those choices. The test-visible launch builders remain local until both HRX
+- * and llama.cpp can share a startup seam without either recipe's policy leaking
+- * into the other.
++ * HRX reuses llama-server's protocol but supports only its local-GGUF chat,
++ * embeddings, reranking and SystemOne decision-model startup branches, including
++ * embedded MTP heads, a model's own mmproj, and a separate MTP draft checkpoint
++ * (Gemma-4's MTP head ships as its own `mtp-*.gguf`). HF loading, prompt-router
++ * rule heads, and generic GPU-runtime setup stay omitted because the qualified
++ * bundle owns those choices. The test-visible launch builders remain local until
++ * both HRX and llama.cpp can share a startup seam without either recipe's policy
++ * leaking into the other.
+  */
+ 
+ #include "lemon/backends/hrx/hrx_server.h"
+ 
++#include "lemon/auto_tune.h"
+ #include "lemon/backend_manager.h"
+ #include "lemon/backends/backend_ops.h"
+ #include "lemon/backends/backend_utils.h"
+@@ -41,9 +43,16 @@ void validate_supported_build_host() {
+ namespace hrx {
+ 
+ std::vector<std::string> build_server_argv(const std::string& gguf_path,
++                                           const std::string& mmproj_path,
++                                           const std::string& draft_path,
+                                            int ctx_size,
+                                            int port,
+-                                           const std::string& hrx_args) {
++                                           const std::string& hrx_args,
++                                           bool embeddings,
++                                           const std::optional<llamacpp::SingleBatchPlan>&
++                                               single_batch,
++                                           bool reranking,
++                                           bool mtp) {
+     std::vector<std::string> argv = {
+         "-m", gguf_path,
+         "--ctx-size", std::to_string(ctx_size),
+@@ -53,6 +62,45 @@ std::vector<std::string> build_server_argv(const std::string& gguf_path,
+         "--metrics",
+     };
+ 
++    // A vision model carries its projector as a second file; without it the
++    // server answers every image request with an error even though the model
++    // advertises vision (llamacpp, rocmfpx and gufo pass it the same way).
++    if (!mmproj_path.empty()) {
++        argv.insert(argv.end(), {"--mmproj", mmproj_path});
++    }
++
++    // A separate MTP draft checkpoint (Gemma-4's `mtp-*.gguf`): the mtp label
++    // already adds --spec-type draft-mtp; without this flag llama-server asks
++    // the target GGUF for MTP layers and fails `failed to create MTP context`.
++    // Only the MTP label forwards a separate draft: a shipped proven row such as
++    // Muse-Glimmer-30B-GGUF (label `dflash`, draft `dflash-kquant.gguf`) was
++    // proven without drafting, and passing its draft would enable speculative
++    // decoding there for the first time without a row.
++    if (!draft_path.empty() && mtp) {
++        argv.insert(argv.end(), {"--model-draft", draft_path});
++    }
++
++    if (embeddings) {
++        argv.push_back("--embeddings");
++    }
++
++    // A reranker answers /v1/rerank only when started with --reranking (llamacpp
++    // passes the same flag); the user cannot add or drop it through hrx_args.
++    if (reranking) {
++        argv.push_back("--reranking");
++    }
++
++    // An encoder decision model reads its whole input in one physical batch;
++    // the plan leaves out a flag the user set in hrx_args.
++    if (single_batch) {
++        if (single_batch->add_batch_size) {
++            argv.insert(argv.end(), {"-b", std::to_string(single_batch->batch_size)});
++        }
++        if (single_batch->add_ubatch_size) {
++            argv.insert(argv.end(), {"-ub", std::to_string(single_batch->batch_size)});
++        }
++    }
++
+     if (!hrx_args.empty()) {
+         const std::string validation_error =
+             utils::validate_custom_args(hrx_args, reserved_custom_arg_flags());
+@@ -92,7 +140,10 @@ InstallParams HrxServer::get_install_params(const std::string& backend,
+     validate_supported_build_host();
+ 
+     InstallParams params;
+-    params.repo = "ROCm/ggml-staging-automation";
++    // Own the slot: the llamacpp-hrx artifact is our build, released from our
++    // llama.cpp fork at the engine pin (version 1bit-hrx-<pin>). AMD's
++    // ROCm/ggml-staging-automation hrx-b129 is no longer the slot's source.
++    params.repo = "1bit-MONSTER/llama.cpp";
+     params.filename =
+         "llama-" + version + "-bin-manylinux-hrx-x64.tar.gz";
+     return params;
+@@ -116,14 +167,36 @@ void HrxServer::load(const std::string& model_name,
+         throw std::runtime_error(
+             "GGUF file not found for checkpoint: " + model_info.checkpoint());
+     }
+-
+-    const int ctx_size = options.get_option("ctx_size");
++    const std::string mmproj_path = model_info.resolved_path("mmproj");
++    const std::string draft_path = model_info.resolved_path("draft");
++    const bool uses_mtp =
++        std::find(model_info.labels.begin(), model_info.labels.end(), "mtp") != model_info.labels.end();
++
++    const bool embeddings = model_info.type == ModelType::EMBEDDING;
++    const bool reranking = model_info.type == ModelType::RERANKING;
++    int ctx_size = options.get_option("ctx_size");
++    // Each string of an embeddings batch must fit the context on its own;
++    // llamacpp raises its floor the same way.
++    if (embeddings && ctx_size < EMBEDDING_CTX_SIZE) {
++        ctx_size = static_cast<int>(EMBEDDING_CTX_SIZE);
++    }
+     const std::string hrx_args = options.get_option("hrx_args");
++
++    // A SystemOne decision model answers /v1/systemone and /v1/classify; an
++    // encoder one is sized as llamacpp sizes it (trained context, one batch).
++    std::optional<llamacpp::SingleBatchPlan> single_batch;
++    if (is_encoder_decision_model(model_info)) {
++        ctx_size = llamacpp::encoder_decision_ctx_size(ctx_size, model_info.max_context_window);
++        single_batch = llamacpp::plan_single_batch(ctx_size, utils::parse_custom_args(hrx_args));
++    }
++    set_decision_model_state(model_info, single_batch ? single_batch->max_input_tokens : 0);
++
+     const int backend_port = choose_port();
+     const std::string executable =
+         BackendUtils::get_backend_binary_path(*hrx::spec(), "hrx");
+-    const std::vector<std::string> argv =
+-        hrx::build_server_argv(gguf_path, ctx_size, backend_port, hrx_args);
++    const std::vector<std::string> argv = hrx::build_server_argv(
++        gguf_path, mmproj_path, draft_path, ctx_size, backend_port, hrx_args, embeddings,
++        single_batch, reranking, uses_mtp);
+     const std::vector<std::pair<std::string, std::string>> environment =
+         hrx::build_server_environment();
+ 
+@@ -190,6 +263,15 @@ public:
+         const std::string& resolved_path) const override {
+         return llamacpp::ops()->validate_checkpoint_file(resolved_path);
+     }
++
++    std::string validate_load(const ModelInfo& info) const override {
++        // lemond applies a prompt router's rule head only on the llamacpp recipe.
++        if (is_rule_head_router_model(info)) {
++            return "model '" + info.model_name + "' has a 'rulehead' checkpoint, which the "
++                   "llamacpp-hrx recipe does not apply; use the llamacpp recipe";
++        }
++        return llamacpp::ops()->validate_load(info);
++    }
+ };
+ 
+ }  // namespace
+diff --git a/test/cpp/test_hrx_contract.cpp b/test/cpp/test_hrx_contract.cpp
+index 5c35955c39964b4a80f2abd98af1d45331e0debc..ef6677d4757f9cf2251d4281b2e89ca1525d808a 100644
+--- a/test/cpp/test_hrx_contract.cpp
++++ b/test/cpp/test_hrx_contract.cpp
+@@ -2,6 +2,7 @@
+ // contract. These checks resolve runtime options and call the launch helpers without
+ // starting the backend or duplicating descriptor-derived data tables.
+ 
++#include "lemon/backends/backend_descriptor_registry.h"
+ #include "lemon/backends/backend_ops.h"
+ #include "lemon/backends/hrx/hrx.h"
+ #include "lemon/backends/hrx/hrx_server.h"
+@@ -10,6 +11,7 @@
+ #include "lemon/recipe_options.h"
+ #include "lemon/utils/custom_args.h"
+ 
++#include <algorithm>
+ #include <cstdio>
+ #include <exception>
+ #include <fstream>
+@@ -24,7 +26,7 @@ namespace {
+ namespace hrx = lemon::backends::hrx;
+ using lemon::backends::HrxServer;
+ 
+-constexpr const char* kReleaseVersion = "hrx-b129";
++constexpr const char* kReleaseVersion = "1bit-hrx-f8c98e95";
+ 
+ int failures = 0;
+ 
+@@ -57,7 +59,8 @@ void check_launch_contract() {
+         "--parallel", "1",
+     };
+     const auto argv = hrx::build_server_argv(
+-        "/models/qualified.gguf", 32768, 14123, "--threads 7 --load-mode none");
++        "/models/qualified.gguf", "", "", 32768, 14123,
++        "--threads 7 --load-mode none");
+     check("HRX builds the complete managed argv with a benign custom tail",
+           argv == expected_argv);
+ 
+@@ -71,7 +74,7 @@ void check_launch_contract() {
+         "--parallel", "1",
+     };
+     check("HRX pins --parallel 1 when no custom args are given",
+-          hrx::build_server_argv("/models/qualified.gguf", 32768, 14123, "") ==
++          hrx::build_server_argv("/models/qualified.gguf", "", "", 32768, 14123, "") ==
+               expected_default_argv);
+ 
+     const std::vector<std::string> expected_override_argv = {
+@@ -84,9 +87,136 @@ void check_launch_contract() {
+         "-np", "2",
+     };
+     check("HRX lets a custom -np override the --parallel default",
+-          hrx::build_server_argv("/models/qualified.gguf", 32768, 14123,
++          hrx::build_server_argv("/models/qualified.gguf", "", "", 32768, 14123,
+                                  "-np 2") == expected_override_argv);
+ 
++    const std::vector<std::string> expected_vision_argv = {
++        "-m", "/models/qualified.gguf",
++        "--ctx-size", "32768",
++        "--device", "HRX0",
++        "--port", "14123",
++        "--jinja",
++        "--metrics",
++        "--mmproj", "/models/qualified-mmproj.gguf",
++        "--parallel", "1",
++    };
++    check("HRX passes the model's mmproj so a vision model can serve images",
++          hrx::build_server_argv("/models/qualified.gguf",
++                                 "/models/qualified-mmproj.gguf", "", 32768, 14123,
++                                 "") == expected_vision_argv);
++    check("HRX omits --mmproj for a text-only model",
++          lemon::utils::custom_args_has_flag(
++              hrx::build_server_argv("/models/qualified.gguf", "", "", 32768, 14123,
++                                     ""),
++              "--mmproj") == false);
++
++    const std::vector<std::string> expected_draft_argv = {
++        "-m", "/models/qualified.gguf",
++        "--ctx-size", "32768",
++        "--device", "HRX0",
++        "--port", "14123",
++        "--jinja",
++        "--metrics",
++        "--mmproj", "/models/qualified-mmproj.gguf",
++        "--model-draft", "/models/qualified-mtp.gguf",
++        "--parallel", "1",
++    };
++    check("HRX passes a separate MTP draft checkpoint so Gemma-4 MTP rows can load",
++          hrx::build_server_argv("/models/qualified.gguf",
++                                 "/models/qualified-mmproj.gguf",
++                                 "/models/qualified-mtp.gguf", 32768, 14123,
++                                 "", false, std::nullopt, false, true) == expected_draft_argv);
++    const auto dflash_draft_argv = hrx::build_server_argv(
++        "/models/qualified.gguf", "", "/models/dflash-kquant.gguf", 32768, 14123, "");
++    check("HRX leaves a non-MTP (dflash) draft checkpoint out of the launch",
++          lemon::utils::custom_args_has_flag(dflash_draft_argv, "--model-draft") == false);
++
++    const std::vector<std::string> expected_embeddings_argv = {
++        "-m", "/models/embedder.gguf",
++        "--ctx-size", "8192",
++        "--device", "HRX0",
++        "--port", "14123",
++        "--jinja",
++        "--metrics",
++        "--embeddings",
++        "--parallel", "1",
++    };
++    check("HRX starts an embedding model with --embeddings",
++          hrx::build_server_argv("/models/embedder.gguf", "", "", 8192, 14123, "",
++                                 true) == expected_embeddings_argv);
++    check("HRX serves embeddings through its capability mask",
++          (hrx::capabilities() & lemon::CAP_EMBEDDINGS) != 0);
++    check("HRX serves reranking through its capability mask",
++          (hrx::capabilities() & lemon::CAP_RERANKING) != 0);
++    check("HRX descriptor lists the reranking mode",
++          std::find(hrx::descriptor.supported_modes.begin(),
++                    hrx::descriptor.supported_modes.end(),
++                    "reranking") != hrx::descriptor.supported_modes.end());
++    const std::vector<std::string> expected_reranking_argv = {
++        "-m", "/models/reranker.gguf",
++        "--ctx-size", "4096",
++        "--device", "HRX0",
++        "--port", "14123",
++        "--jinja",
++        "--metrics",
++        "--reranking",
++        "--parallel", "1",
++    };
++    check("HRX starts a reranker with --reranking",
++          hrx::build_server_argv("/models/reranker.gguf", "", "", 4096, 14123, "", false,
++                                 std::nullopt, true) == expected_reranking_argv);
++    check("HRX omits --reranking for a chat model",
++          lemon::utils::custom_args_has_flag(
++              hrx::build_server_argv("/models/qualified.gguf", "", "", 4096, 14123, ""),
++              "--reranking") == false);
++    check("HRX descriptor lists the embeddings mode",
++          std::find(hrx::descriptor.supported_modes.begin(),
++                    hrx::descriptor.supported_modes.end(),
++                    "embeddings") != hrx::descriptor.supported_modes.end());
++
++    // An encoder decision model gets llamacpp's single physical batch.
++    const std::vector<std::string> expected_encoder_argv = {
++        "-m", "/models/decider.gguf",
++        "--ctx-size", "4096",
++        "--device", "HRX0",
++        "--port", "14123",
++        "--jinja",
++        "--metrics",
++        "-b", "4096",
++        "-ub", "4096",
++        "--parallel", "1",
++    };
++    check("HRX starts an encoder decision model in one physical batch",
++          hrx::build_server_argv("/models/decider.gguf", "", "", 4096, 14123, "", false,
++                                 lemon::backends::llamacpp::plan_single_batch(4096, {})) ==
++              expected_encoder_argv);
++    const std::vector<std::string> user_batch = {"-b", "2048"};
++    const auto user_batch_argv = hrx::build_server_argv(
++        "/models/decider.gguf", "", "", 4096, 14123, "-b 2048", false,
++        lemon::backends::llamacpp::plan_single_batch(4096, user_batch));
++    const auto ub = std::find(user_batch_argv.begin(), user_batch_argv.end(), "-ub");
++    check("HRX keeps a user -b and sizes -ub to it",
++          std::count(user_batch_argv.begin(), user_batch_argv.end(), "-b") == 1 &&
++              ub != user_batch_argv.end() && std::next(ub) != user_batch_argv.end() &&
++              *std::next(ub) == "2048");
++    check("HRX serves SystemOne classification through its capability mask",
++          (hrx::capabilities() & lemon::CAP_CLASSIFICATION) != 0);
++    check("HRX descriptor lists the classification mode",
++          std::find(hrx::descriptor.supported_modes.begin(),
++                    hrx::descriptor.supported_modes.end(),
++                    "classification") != hrx::descriptor.supported_modes.end());
++    check("HRX gates the classification mode on the systemone label",
++          lemon::backends::recipe_gates_mode_on("llamacpp-hrx", "systemone") &&
++              !lemon::backends::recipe_gates_mode_on("llamacpp-hrx", "zero-shot"));
++    lemon::ModelInfo router;
++    router.model_name = "router";
++    router.recipe = "llamacpp-hrx";
++    router.labels = {"classification", "zero-shot"};
++    router.checkpoints["main"] = "org/router:router.gguf";
++    router.checkpoints["rulehead"] = "org/router:rulehead.bin";
++    check("HRX refuses a prompt router's rule head",
++          hrx::ops()->validate_load(router).find("rulehead") != std::string::npos);
++
+     const std::vector<std::pair<std::string, std::string>> expected_environment = {
+         {"GGML_DISABLE_VULKAN", "1"},
+     };
+@@ -96,23 +226,30 @@ void check_launch_contract() {
+ 
+ void check_admission_contract() {
+     const std::set<std::string> expected_reserved_flags = {
+-        "-c", "-dev", "-dr", "-hf", "-hff", "-hfr", "-m", "-mu",
++        "-c", "-dev", "-dr", "-hf", "-hff", "-hfr", "-m", "-md", "-mm", "-mu",
+         "--ctx-size", "--device", "--docker-repo", "--hf-file",
+-        "--hf-repo", "--jinja", "--metrics", "--model", "--model-url",
+-        "--no-jinja", "--port",
++        "--hf-repo", "--jinja", "--metrics", "--mmproj", "--model",
++        "--model-draft", "--model-url", "--no-jinja", "--port", "--rerank",
++        "--reranking", "--spec-draft-model",
+     };
+     check("HRX reserves exactly its managed flags and aliases",
+           hrx::reserved_custom_arg_flags() == expected_reserved_flags);
+ 
+     const bool spaced_flag_rejected = throws_exception([] {
+         (void)hrx::build_server_argv(
+-            "/models/qualified.gguf", 4096, 14123, "-m replacement.gguf");
++            "/models/qualified.gguf", "", "", 4096, 14123, "-m replacement.gguf");
+     });
+     check("HRX rejects a space-form managed argument", spaced_flag_rejected);
++    const bool rerank_flag_rejected = throws_exception([] {
++        (void)hrx::build_server_argv(
++            "/models/qualified.gguf", "", "", 4096, 14123, "--reranking");
++    });
++    check("HRX rejects a user --reranking (the model's mode decides it)",
++          rerank_flag_rejected);
+ 
+     const bool equals_flag_rejected = throws_exception([] {
+         (void)hrx::build_server_argv(
+-            "/models/qualified.gguf", 4096, 14123, "--port=1");
++            "/models/qualified.gguf", "", "", 4096, 14123, "--port=1");
+     });
+     check("HRX rejects an equals-form managed argument", equals_flag_rejected);
+ }
+@@ -143,7 +280,8 @@ void check_mtp_contract() {
+     lemon::RecipeOptions options("llamacpp-hrx", lemon::json::object());
+     hrx::ops()->resolve_runtime_options(info, options);
+     const auto args = hrx::build_server_argv(
+-        "/models/qualified.gguf", 4096, 14123, options.get_option("hrx_args"));
++        "/models/qualified.gguf", "", "", 4096, 14123,
++        options.get_option("hrx_args"));
+     check("MTP capability automatically reaches the HRX launch command",
+           lemon::utils::custom_args_has_flag(args, "--spec-type"));
+     check("MTP selects draft-mtp without overriding backend draft defaults",
+@@ -176,11 +314,11 @@ void check_mtp_contract() {
+ void check_installer_contract() {
+ #if defined(__linux__) && (defined(__x86_64__) || defined(__amd64__))
+     const auto params = HrxServer::get_install_params("hrx", kReleaseVersion);
+-    check("HRX installer selects the exact release repository",
+-          params.repo == "ROCm/ggml-staging-automation");
+-    check("HRX installer maps the version to the exact release asset",
++    check("HRX installer selects our fork's release repository",
++          params.repo == "1bit-MONSTER/llama.cpp");
++    check("HRX installer maps the version to our fork's release asset",
+           params.filename ==
+-              "llama-hrx-b129-bin-manylinux-hrx-x64.tar.gz");
++              "llama-1bit-hrx-f8c98e95-bin-manylinux-hrx-x64.tar.gz");
+ #else
+     const bool unsupported_host_rejected = throws_exception([] {
+         (void)HrxServer::get_install_params("hrx", kReleaseVersion);
+diff --git a/tools/modelscope_mirror/modelscope_mirror.py b/tools/modelscope_mirror/modelscope_mirror.py
+index de1a12d8ddf46fc7b5120ca96ff96f0a55246e90..3df0e23347f4efb97f2f6c839fd0860220928f1d 100644
+--- a/tools/modelscope_mirror/modelscope_mirror.py
++++ b/tools/modelscope_mirror/modelscope_mirror.py
+@@ -87,7 +87,7 @@ SOURCES: dict[str, dict[str, tuple[str, str]]] = {
+         "cuda": ("lemonade-sdk/llama.cpp", "llamacpp-lemonade"),
+         "rocm-nightly": ("lemonade-sdk/llamacpp-rocm", "llamacpp-nightly"),
+     },
+-    "llamacpp-hrx": {"*": ("ROCm/ggml-staging-automation", "small")},
++    "llamacpp-hrx": {"*": ("1bit-MONSTER/llama.cpp", "small")},
+     "whispercpp": {"*": ("lemonade-sdk/whisper.cpp-rocm", "whispercpp")},
+     "sd-cpp": {"*": ("lemonade-sdk/stable-diffusion.cpp", "sdcpp")},
+     "ryzenai-llm": {"*": ("lemonade-sdk/ryzenai-server", "npu")},

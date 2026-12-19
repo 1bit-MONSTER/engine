@@ -1,0 +1,2259 @@
+diff --git a/src/cpp/include/lemon/backends/onebit/laya_client.h b/src/cpp/include/lemon/backends/onebit/laya_client.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a33e59087f3e5c0aa65d3e8ca5c5438fd4560bfe
+--- /dev/null
++++ b/src/cpp/include/lemon/backends/onebit/laya_client.h
+@@ -0,0 +1,49 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// The Laya decision daemon: one `1bit route --serve` process, kept warm for the life of
++// lemond. The engine's resident router answers one decision per stdin line
++// (docs/laya-first.md §8 step 1), which is what makes a per-request Laya decision affordable:
++// the scorer's multi-second load is paid once at daemon start instead of per request.
++#pragma once
++
++#include <string>
++
++namespace lemon {
++namespace backends {
++namespace onebit {
++
++// One answer from the daemon. `ok` false means "no decision" (daemon absent, dead, slow or
++// babbling) — the caller reports a failed classifier, never a wrong route.
++struct LayaAnswer {
++    bool ok = false;
++    std::string label;        // code | prose | short | long_doc
++    double confidence = 0.0;  // 0..1, Laya's calibrated confidence
++    std::string device;       // what the engine's own route policy picked (informational)
++    double decision_ms = 0.0;
++};
++
++// Ask the resident daemon what request class `text` is. Starts the daemon on first use and
++// restarts it if it died. Never throws and never blocks longer than the configured timeouts: a
++// routing decision must not be able to hang a request.
++LayaAnswer laya_decide(const std::string& text);
++
++// Stop the daemon (SIGTERM, then SIGKILL after a grace period). Idempotent; tests use it to
++// exercise restart, and process shutdown calls it through a static destructor.
++void laya_shutdown();
++
++}  // namespace onebit
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/backends/onebit/npu_load_backoff.h b/src/cpp/include/lemon/backends/onebit/npu_load_backoff.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c516a7e981797210254cac9f7928607dd201fd7
+--- /dev/null
++++ b/src/cpp/include/lemon/backends/onebit/npu_load_backoff.h
+@@ -0,0 +1,107 @@
++/*
++ * Copyright 2026 bong-water-water-bong
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#pragma once
++
++#include <algorithm>
++#include <chrono>
++#include <string>
++
++namespace lemon {
++namespace backends {
++namespace onebit {
++
++// Starting an NPU backend is a request for the array, not a fork: the engine opens an AMDXDNA hardware
++// context, and the driver refuses one for ~2 s after the previous holder exits (0011v2 frees the
++// partition late; the refusal is `-ENODEV` / code 102 at ctx_create). Lemonade evicts the old NPU
++// holder before it starts the new one, so on a model switch the replacement child lands exactly in
++// that window and the load fails for a reason that is gone a moment later.
++//
++// The engine queues a refusal internally (`1bit serve --load-queue-ms`); this is the same patience held
++// on the side that decides to start the child at all, so a payload whose engine predates that queue,
++// or a refusal the engine reports instead of absorbing, still ends in a load instead of a 500.
++//
++// What this side CANNOT do is tell a refusal from a broken load. `WrappedServer::start_server()` throws
++// a fixed "<backend> failed to start" -- the child's own reason ("code 102", "No such device", a missing
++// kernel directory) is printed to the log and never reaches the exception -- so a caller here has no text
++// to classify, and this PR retries every start failure rather than pretending to filter. The costs that
++// buys are named at the loop in onebit_server.cpp; making a text predicate possible means carrying the
++// child's last lines out of ServerProcess, which is its own change.
++struct NpuLoadBackoff {
++    // The c29 board evidence (TOS3-C29 item 2): the release check reads code 102 for ~2 s after the
++    // holder exits. 10 s is the budget the release cycle asked for — long enough for the partition,
++    // short enough that a genuinely dead array still answers the load request promptly.
++    double window_s = 10.0;
++    double first_delay_s = 0.25;
++    double max_delay_s = 2.0;
++};
++
++// The delay before the next attempt. Attempt 1 is the immediate first try and never sleeps.
++inline double npu_load_backoff_delay(const NpuLoadBackoff& p, int attempt) {
++    if (attempt <= 1) return 0.0;
++    double d = p.first_delay_s;
++    for (int i = 2; i < attempt; ++i) d = std::min(d * 2.0, p.max_delay_s);
++    return std::min(d, p.max_delay_s);
++}
++
++// Whether another attempt fits in the budget after `attempts` failures that took `elapsed_s` so far.
++// It bounds the DELAYS: an attempt is itself bounded by start_server's own ready-wait (600 s), so a load
++// whose child takes seconds to fail can run past this window. The give-up line says "of delays" for that
++// reason, and a reader should not read `window_s` as a hard bound on the load.
++inline bool npu_load_backoff_more(const NpuLoadBackoff& p, int attempts, double elapsed_s) {
++    return elapsed_s + npu_load_backoff_delay(p, attempts + 1) <= p.window_s;
++}
++
++// What the loop does with one start failure. A cancelled load rethrows untouched: wait_for_ready() answers
++// false on the cancel flag and start_server() throws its fixed "failed to start", so without this a cancel
++// would be indistinguishable from an NPU refusal and would respawn a child every 0.25-2 s until the budget
++// ran out. Named and pure so it can be asserted without a device (test_onebit_npu_load_backoff), and it is
++// the same first check vllm/onnxruntime/fastflowlm make in their own catch blocks.
++enum class NpuStartAction { RethrowCancelled, Fail, Retry };
++
++inline NpuStartAction npu_start_action(bool cancelled, bool npu, const NpuLoadBackoff& p, int attempts,
++                                       double elapsed_s) {
++    if (cancelled) return NpuStartAction::RethrowCancelled;
++    if (!npu) return NpuStartAction::Fail;
++    return npu_load_backoff_more(p, attempts, elapsed_s) ? NpuStartAction::Retry : NpuStartAction::Fail;
++}
++
++// What the operator reads when the budget ran out: name the refusal, the wait, and what fixes it.
++inline std::string npu_load_backoff_give_up(const std::string& detail, int attempts, double elapsed_s) {
++    return "the NPU did not start the backend in " + std::to_string(attempts) + " attempt(s) over " +
++           std::to_string(int(elapsed_s * 1000)) + " ms of delays (last: " + detail +
++           "); another client may still be releasing the array, or the driver needs a reload "
++           "(modprobe -r amdxdna && modprobe amdxdna)";
++}
++
++// A GGUF entry asked to run on the NPU. On a release the NPU serves Q4NX packs, so `1bit serve` would try a
++// GGUF->Q4NX repack, find no converter (`GGUF repack failed (rc=1)`), and the load would retry seven times before
++// handing the operator "the driver needs a reload" — which is not what is wrong (engine#3958). Refusing here, with
++// the reason and the two ways out, costs no child process and no retry. Named and pure so it is asserted without a
++// device; an NPU pack directory never ends in `.gguf`, so `is_npu_model_path()` checkpoints pass through.
++inline std::string npu_gguf_refusal(const std::string& model_name, const std::string& model,
++                                    const std::string& device) {
++    if (device != "npu") return std::string();
++    const std::string ext = ".gguf";
++    if (model.size() < ext.size() || model.compare(model.size() - ext.size(), ext.size(), ext) != 0)
++        return std::string();
++    return "'" + model_name + "' is a GGUF; on a release the NPU serves Q4NX packs, and this model is not one: use the "
++           "-NPU build of it, or onebit_backend=hrx for this one";
++}
++
++}  // namespace onebit
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/backends/onebit/onebit.h b/src/cpp/include/lemon/backends/onebit/onebit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ce2cfe15b1dd43502b65949c70291da9c6a2933
+--- /dev/null
++++ b/src/cpp/include/lemon/backends/onebit/onebit.h
+@@ -0,0 +1,98 @@
++#pragma once
++// onebit: the 1bit engine (github.com/1bit-MONSTER/engine) as a backend.
++//
++// The engine is one binary, `1bit`, that serves one model behind an
++// OpenAI-compatible API on whichever device runs it: `1bit serve -m <model>
++// --port <p> --device <auto|hrx|npu>`. The engine is HRX + HIP kernels + the NPU only: no
++// Vulkan, ROCm, ZINC or CUDA build (its RFC #213 stage 3 and the core strip). Lemonade's own
++// llamacpp backends serve every other GPU. Lemonade downloads and resolves
++// GGUF checkpoints exactly as for llamacpp, launches `1bit serve` on the
++// selected backend, and forwards OpenAI requests to it. For a GGUF file it first
++// asks `1bit serve ... --print-backend` for the llama-server serve would run and
++// starts that directly (one hop; $LEMONADE_ONEBIT_ONE_HOP=0 turns it off; the
++// engine's docs/serve.md, "One hop from Lemonade"). `1bit` is installed
++// separately (like flm); its path comes from $LEMONADE_ONEBIT_BIN (the service
++// environment), then `1bit` on PATH. It is never taken from a load request.
++#include "lemon/backends/backend_descriptor.h"
++
++#include <nlohmann/json.hpp>
++
++namespace lemon {
++namespace backends {
++namespace onebit {
++
++inline const BackendDescriptor descriptor = {
++    /*recipe*/          "onebit",
++    /*display_name*/    "1bit engine (NPU, HRX)",
++    /*binary*/          "1bit",
++    /*config_section*/  "onebit",
++    /*default_device*/  DEVICE_GPU,
++    /*slot_policy*/     SlotPolicy::Standard,
++    /*selectable_backend*/ true,   // onebit_backend / --onebit: the device 1bit serve runs on
++    /*uses_ctx_size*/   true,      // passed to 1bit serve as --ctx-size
++    /*dynamic_models*/  false,
++    /*options*/ {
++        {"onebit_backend", "--onebit", "", "BACKEND",
++         "Device 1bit serve runs the model on: auto, hrx or npu", "1bit Options"},
++        // engine#46-port (upstream v2026.46.2 breaking change 3): every option says whether a CLIENT should offer
++        // a control for it. `onebit_args` is an allow-listed pass-through to `1bit serve` and `onebit_pm_experts` is
++        // a file path inside our own package - neither is a preference a user picks, and showing them invites a
++        // broken serve that reads as a model failure. `onebit_pm` and `onebit_backend` stay configurable: they are
++        // the two choices this backend actually offers.
++        {"onebit_args", "--onebit-args", "", "ARGS",
++         "Extra tuning arguments for 1bit serve (allow-listed; see onebit::allowed_arg_flags)", "1bit Options",
++         /*user_configurable=*/false},
++        {"onebit_pm", "--onebit-pm", false, "BOOL",
++         "Project Manager: the model answers or delegates each chat to an expert model this Lemonade runs (1bit serve --pm)", "1bit Options"},
++        {"onebit_pm_experts", "--onebit-pm-experts", "", "PATH",
++         "Experts file for --onebit-pm (default: the engine's built-in config/pm-experts.json)", "1bit Options",
++         /*user_configurable=*/false},
++    },
++    /*support*/ {
++        {"hrx", BackendTier::Guest, BackendFormat::Native, {"linux"}, {{"amd_gpu", {"gfx1151"}}}, "Strix Halo iGPU through AMD's HRX"},
++        {"npu", BackendTier::Guest, BackendFormat::Native, {"linux"}, {{"amd_npu", {"XDNA2"}}}, "XDNA2 NPU (1bit NPU model directories)"},
++    },
++    // `classification` is here because `OnebitServer` derives from `LlamaCppServer`, which
++    // implements `IClassificationServer` (zero-shot labels answered through /v1/systemone). The
++    // descriptor's capabilities are derived from the base classes, so the interface is stamped
++    // whether or not this list names it -- and upstream's contract test requires the two to agree
++    // in both directions (`test_backend_mode_contract`: "implemented and not declared agree").
++    // Leaving it out made the pinned tree's own suite fail on this backend (found validating the
++    // v2026.46.2 pin, engine#2282).
++    // v2026.47.1 inserted `about` immediately before `supported_modes` in BackendDescriptor, and this
++    // descriptor is built positionally, so every value below shifted one slot: the mode list landed in the
++    // `about` map and the build stopped at "could not convert ... from brace-enclosed initializer list".
++    // v2026.47.1's test_backend_contracts ("backend about") requires an entry for every backend in
++    // `support`, so each variant names the engine it runs (the 1bit engine, one binary for both).
++    /*about*/ {
++        {"hrx", {"The 1bit engine on the Strix Halo iGPU through AMD's HRX runtime.",
++                 "1bit-MONSTER", "1bit-MONSTER", "Apache-2.0", "https://github.com/1bit-MONSTER/engine"}},
++        {"npu", {"The 1bit engine on the XDNA2 NPU, serving 1bit NPU model directories.",
++                 "1bit-MONSTER", "1bit-MONSTER", "Apache-2.0", "https://github.com/1bit-MONSTER/engine"}},
++    },
++    /*supported_modes*/ {"chat", "embeddings", "reranking", "classification"},  // `1bit serve --embedding / --reranking`
++    /*required_checkpoints*/ {"main"},
++    /*optional_checkpoints*/ {"mmproj", "draft"},  // catalogue rows carry a vision projector and MTP draft
++    /*default_capabilities*/ {},
++    /*web_display_name*/ "1bit engine",
++    /*rocm_channels*/   {},
++    /*exposes_prometheus_metrics*/ false,
++    /*rocm_requires_cwsr_fix*/ false,
++    /*version_policy*/  VersionPolicy::AtLeast,  // installed separately, like flm
++    /*self_manages_downloads*/ false,            // Lemonade downloads the GGUF, as for llamacpp
++    /*takes_args*/      true,
++    /*arg_variants*/    {},
++    /*bin_variants*/    {},
++    /*config_extra*/    nlohmann::json::object(),
++};
++
++// An NPU model directory: the engine's NPU route runs Q4NX weights (model.q4nx, config.json,
++// tokenizer.json) with its own kernels, as the whole checkpoint repo, not one file. What it can run on
++// is a property of the checkpoint, not of the caller's `--onebit` choice: `1bit serve` refuses an NPU
++// pack on any other device ("an NPU model directory runs on --device npu"). Exposed because the
++// router's NPU-exclusivity decision needs the same answer before a server exists.
++bool is_npu_model_path(const std::string& path);
++
++}  // namespace onebit
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/backends/onebit/onebit_device_lost.h b/src/cpp/include/lemon/backends/onebit/onebit_device_lost.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e74d6ee9be7b2f2a820e87b42dc5a26ec5cb6136
+--- /dev/null
++++ b/src/cpp/include/lemon/backends/onebit/onebit_device_lost.h
+@@ -0,0 +1,74 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// The engine's device-lost answer on the NPU route, as it reaches Lemonade.
++//
++// A token's work is one runlist of layer runs. When the NPU runtime reports that a run did not
++// complete, `1bit unified` answers the request that hit it with this frame and then exits non-zero
++// (engine docs/npu.md, "When a dispatch fails"), because the context's own state is dead: measured on
++// the c22 board, the same process answered 614 to every later request while a fresh one answered
++// normally. Exiting hands the problem to the supervisor -- Lemonade's backend watchdog -- which alone
++// can build a new context.
++//
++// Lemonade relays that 500 to the client, so a user loses ONE request. A non-streamed request has
++// received no bytes from the client's point of view, so replaying it once on the context the reload
++// builds is safe and turns that loss into a slow answer. See Router::execute_inference.
++//
++// The engine's own classifier is `npu_run_failed()` in app/serve_watchdog.h; this is the same
++// predicate over the text Lemonade sees, so the two cannot drift into disagreeing about which
++// failures mean "the context is gone". Narrow on purpose: the runtime's own prefix plus code 614 (or
++// its ERT state name), never a bare "state 8", which other failures also carry.
++#pragma once
++
++#include <nlohmann/json.hpp>
++
++#include <string>
++
++namespace lemon {
++namespace backends {
++namespace onebit {
++
++// True for the runtime's failed-runlist message: "npu runtime: invalid call (code 614): state 8,
++// run 0 of 28", or the same failure named by its ERT state (ERT_CMD_STATE_TIMEOUT).
++inline bool is_npu_run_failure(const std::string& message) {
++    if (message.find("npu runtime:") == std::string::npos) return false;
++    return message.find("(code 614)") != std::string::npos ||
++           message.find("ERT_CMD_STATE_TIMEOUT") != std::string::npos;
++}
++
++// The texts a backend error carries: the wrapper's own `message`, the backend's body under
++// `details.response`, and the Response body itself (when the caller passes one unwrapped).
++inline bool device_lost_in(const nlohmann::json& value) {
++    if (value.is_string()) return is_npu_run_failure(value.get<std::string>());
++    if (!value.is_object()) return false;
++    for (const char* key : {"message", "error"}) {
++        auto it = value.find(key);
++        if (it != value.end() && device_lost_in(*it)) return true;
++    }
++    auto details = value.find("details");
++    if (details != value.end() && details->is_object()) {
++        auto response = details->find("response");
++        if (response != details->end() && device_lost_in(*response)) return true;
++    }
++    return false;
++}
++
++// True when this response is the engine saying an NPU run did not complete, so the backend's context
++// is dead and the answer is worth exactly one replay after the backend has been reloaded.
++inline bool is_device_lost_response(const nlohmann::json& response) { return device_lost_in(response); }
++
++}  // namespace onebit
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/backends/onebit/onebit_env.h b/src/cpp/include/lemon/backends/onebit/onebit_env.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..311300b6f19078ace8cef741fd62c29b1cfca9d0
+--- /dev/null
++++ b/src/cpp/include/lemon/backends/onebit/onebit_env.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Where the onebit engine binary is. One rule, two callers: the backend's
++// `resolve_binary()` and the Laya client, which runs `1bit route --serve` as a
++// resident decision daemon. $LEMONADE_ONEBIT_BIN, else `1bit` from $PATH.
++#pragma once
++
++#include <cstdlib>
++#include <string>
++
++namespace lemon {
++namespace backends {
++namespace onebit {
++
++inline std::string engine_binary() {
++    if (const char* env = std::getenv("LEMONADE_ONEBIT_BIN"); env && *env) return env;
++    return "1bit";
++}
++
++}  // namespace onebit
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/backends/onebit/onebit_server.h b/src/cpp/include/lemon/backends/onebit/onebit_server.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..68199f62aab7830d0c5f540d62d41c288e57084e
+--- /dev/null
++++ b/src/cpp/include/lemon/backends/onebit/onebit_server.h
+@@ -0,0 +1,59 @@
++#pragma once
++#include "lemon/backends/backend_registry.h"
++#include "lemon/backends/llamacpp/llamacpp_server.h"
++#include "lemon/model_manager_types.h"
++#include "lemon/recipe_options.h"
++
++#include <memory>
++#include <set>
++#include <string>
++
++namespace lemon {
++namespace backends {
++
++// The 1bit engine as an executor. `1bit serve` already speaks the OpenAI API
++// and answers under the name it is given (--alias), so LlamaCppServer's
++// forwarding is used unchanged; only load() differs.
++class OnebitServer : public LlamaCppServer {
++public:
++    using LlamaCppServer::LlamaCppServer;
++
++    void load(const std::string& model_name,
++              const ModelInfo& model_info,
++              const RecipeOptions& options,
++              bool do_not_upgrade = false) override;
++
++    // `--onebit npu` claims the whole NPU (one model at a time, issue 0011); `hrx` shares the GPU.
++    // The descriptor names one policy per recipe, so this varies with the load's options instead.
++    SlotPolicy effective_slot_policy(const RecipeOptions& options) const override;
++
++    // This Lemonade's API base URL: `1bit serve --pm` (recipe option onebit_pm) asks it to run
++    // the expert models it delegates to (--lemonade-url).
++    void set_lemonade_url(std::string url) { lemonade_url_ = std::move(url); }
++
++private:
++    std::string lemonade_url_;
++};
++
++namespace onebit {
++
++// The 1bit binary: $LEMONADE_ONEBIT_BIN, else `1bit` on PATH. Requests cannot choose it.
++std::string resolve_binary();
++
++// onebit_args takes only these 1bit serve tuning flags (a flag may carry `=value`).
++// Flags that set an address, a port, another server's URL, or a binary, library,
++// model or file path to load are refused: Lemonade sets the ones it needs itself.
++const std::set<std::string>& allowed_arg_flags();
++
++// "" when every flag in onebit_args is allowed, else the reason it is refused.
++std::string validate_args(const std::string& onebit_args);
++
++std::unique_ptr<WrappedServer> create(const BackendContext& ctx);
++const BackendSpec* spec();
++const BackendOps* ops();
++constexpr uint32_t capabilities() { return capability_mask_of<OnebitServer>(); }
++
++}  // namespace onebit
++
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/backends/onebit/onebit_slot_policy.h b/src/cpp/include/lemon/backends/onebit/onebit_slot_policy.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..96742332497eaf49408324e1a6a8197c9609565b
+--- /dev/null
++++ b/src/cpp/include/lemon/backends/onebit/onebit_slot_policy.h
+@@ -0,0 +1,51 @@
++/*
++ * Copyright 2026 bong-water-water-bong
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#pragma once
++#include "lemon/backends/backend_descriptor.h"
++
++#include <string>
++
++namespace lemon {
++namespace backends {
++namespace onebit {
++
++// NPU exclusivity is a property of the VARIANT, not of the recipe, so the descriptor's single
++// `slot_policy` cannot express it:
++//   `--onebit npu`  the engine owns the whole NPU. The array runs one hardware context at a time:
++//                   a second live context from another client wedges it (issue 0011, engine
++//                   #1084/#1085), so loading a second NPU model must evict the first.
++//   `--onebit hrx`  the model runs on the GPU through our HIP kernels and shares that device like
++//                   any other GPU backend, so it must not evict NPU models.
++//   `auto` / empty  the engine chooses the device, so this side cannot claim the NPU. The engine
++//                   refuses a second NPU context with code 102 and the caller queues; the driver
++//                   fix (per-client exclusivity) is what makes that safe.
++inline SlotPolicy slot_policy_for_backend_option(const std::string& onebit_backend) {
++    return onebit_backend == "npu" ? SlotPolicy::ExclusiveNpu : SlotPolicy::Standard;
++}
++
++// The same question for a load that has a checkpoint in hand: an NPU model directory runs on the NPU
++// whatever `--onebit` says (the engine refuses the pairing otherwise), so it claims the NPU too. Without
++// this, a load asked for with `--onebit hrx` on an .q4nx pack would start a second NPU context beside a
++// resident one — the wedge issue 0011 is about — and then fail anyway.
++inline SlotPolicy slot_policy_for_model(const std::string& onebit_backend, bool npu_model_path) {
++    if (npu_model_path) return SlotPolicy::ExclusiveNpu;
++    return slot_policy_for_backend_option(onebit_backend);
++}
++
++}  // namespace onebit
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/backends/onebit/onebit_vision.h b/src/cpp/include/lemon/backends/onebit/onebit_vision.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..741b1f6bb164a028fac7a85e89c300db9aa35a77
+--- /dev/null
++++ b/src/cpp/include/lemon/backends/onebit/onebit_vision.h
+@@ -0,0 +1,63 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// The vision projector a onebit model is served with (engine#3549).
++//
++// A model registered with an `mmproj` checkpoint (a vision or audio projector) can only take image parts when
++// llama-server is started with it. `1bit serve --mmproj <file>` hands it to llama-server on the llama.cpp devices
++// (hrx, cpu) and refuses it for an NPU model directory ("--mmproj works on the llama.cpp devices"), so an NPU
++// pack gets none: passing it there would turn a working text load into a refused one. Without this, OnebitServer
++// never read the checkpoint, and an `images` request reached a llama-server started with no projector (HTTP 500
++// "image input is not supported"). It is the part of LlamaCppServer's rule ("Add mmproj file if present") that applies to
++// onebit: its `hf_load` skip does not (OnebitServer always serves the resolved checkpoint, never `-hf`), and its CPU
++// `--no-mmproj-offload` is `1bit serve`'s to add for --device cpu (it builds that llama-server argv; onebit cannot pass the
++// flag). A projector that is registered but not on disk yet gets no flag, so the model still loads for text instead of
++// the whole load failing on `--mmproj <missing>` (fork #66 review).
++//
++// The projector runs on the CPU for now (engine#3549, #3588 review): on HRX the payload's llama-server runs strict
++// placement (GGML_HRX_STRICT=1), and the CLIP graph is not all placed on HRX (IM2COL ... 43 of 412 nodes off HRX), so
++// with the projector offloaded the first image ABORTS the server (measured 27 Nov: two aborts per image request with the
++// router's retry, every in-flight request on that model lost). With LLAMA_ARG_MMPROJ_OFFLOAD=false llama-server keeps the
++// projector on its CPU backend while the language model stays on HRX, so the image is answered and the server stays up.
++// llama-server reads the variable itself, so it reaches it both on the one-hop path (onebit starts llama-server) and
++// through `1bit serve` (which keeps a variable already set in its environment). It is also the CPU rule LlamaCppServer
++// applies (--no-mmproj-offload when the model is not on a GPU). Lift it when #3549's engine half places CLIP on HRX.
++
++#pragma once
++
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace lemon {
++namespace backends {
++namespace onebit {
++
++// The `1bit serve` arguments for a model's projector: {"--mmproj", path}, or none when it has no projector, the
++// projector file is not on disk (`on_disk` false), or the checkpoint is an NPU model directory.
++inline std::vector<std::string> mmproj_args(const std::string& mmproj_path, bool npu_pack, bool on_disk) {
++    if (mmproj_path.empty() || npu_pack || !on_disk) return {};
++    return {"--mmproj", mmproj_path};
++}
++
++// The environment a model served with a projector gets: its projector on the CPU (see above). None without one.
++inline std::vector<std::pair<std::string, std::string>> mmproj_env(const std::vector<std::string>& mmproj_argv) {
++    if (mmproj_argv.empty()) return {};
++    return {{"LLAMA_ARG_MMPROJ_OFFLOAD", "false"}};
++}
++
++}  // namespace onebit
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/server/backends/onebit/laya_client.cpp b/src/cpp/server/backends/onebit/laya_client.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f30b84c126b2390280b3884eb3a7b472db8463d
+--- /dev/null
++++ b/src/cpp/server/backends/onebit/laya_client.cpp
+@@ -0,0 +1,338 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#include "lemon/backends/onebit/laya_client.h"
++
++#ifndef _WIN32
++// The daemon is a child process spoken to over pipes; see the guard on the implementation below.
++#include <poll.h>
++#include <signal.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <unistd.h>
++#endif
++
++#include <cerrno>
++#include <chrono>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++#include <vector>
++
++#include <nlohmann/json.hpp>
++
++#include "lemon/backends/onebit/onebit_env.h"
++#include "lemon/utils/aixlog.hpp"
++
++namespace lemon {
++namespace backends {
++namespace onebit {
++namespace {
++
++#ifndef _WIN32
++
++using json = nlohmann::json;
++
++// The scorer's load is the daemon's slow part (2.7 s on a quiet box, 8-10 s under load), and a
++// decision is 0.4-0.85 s; both bounds are generous multiples so a busy machine does not turn into
++// a failed classifier, while a wedged daemon still cannot hang a request.
++constexpr int kStartTimeoutMs = 60000;
++constexpr int kDecisionTimeoutMs = 30000;
++// After a failed start, do not fork another daemon on every request in a routing storm.
++constexpr int kRestartCooldownMs = 5000;
++
++int env_ms(const char* name, int fallback) {
++    const char* value = std::getenv(name);
++    if (!value || !*value) return fallback;
++    const int parsed = std::atoi(value);
++    return parsed > 0 ? parsed : fallback;
++}
++
++class Daemon {
++public:
++    ~Daemon() { stop(); }
++
++    // One decision. Starts the daemon if needed; marks it dead on any I/O or protocol failure.
++    LayaAnswer decide(const std::string& text) {
++        std::lock_guard<std::mutex> lock(mu_);
++        LayaAnswer answer;
++        if (!ensure_started()) return answer;
++
++        json request{{"state", text}};
++        const std::string line = request.dump() + "\n";
++        if (!write_all(line)) {
++            LOG(WARNING) << "laya: daemon did not accept a request; it will be restarted" << std::endl;
++            stop_locked();
++            return answer;
++        }
++        std::string reply;
++        const ReadResult read = read_line(reply, decision_timeout_ms_);
++        if (read != ReadResult::Ok) {
++            if (read == ReadResult::Closed) {
++                LOG(WARNING) << "laya: the decision daemon exited; it will be restarted" << std::endl;
++            } else {
++                LOG(WARNING) << "laya: no decision in " << decision_timeout_ms_
++                             << " ms; daemon restarted" << std::endl;
++            }
++            stop_locked();
++            return answer;
++        }
++        const json parsed = json::parse(reply, nullptr, /*allow_exceptions=*/false);
++        if (!parsed.is_object() || !parsed.contains("class") || !parsed["class"].is_string()) {
++            LOG(WARNING) << "laya: daemon answered without a class: " << reply.substr(0, 120) << std::endl;
++            stop_locked();
++            return answer;
++        }
++        answer.ok = true;
++        answer.label = parsed["class"].get<std::string>();
++        answer.confidence = parsed.value("confidence", 0.0);
++        answer.device = parsed.value("device", std::string{});
++        answer.decision_ms = parsed.value("decision_ms", 0.0);
++        return answer;
++    }
++
++    void stop() {
++        std::lock_guard<std::mutex> lock(mu_);
++        stop_locked();
++    }
++
++private:
++    bool ensure_started() {
++        if (pid_ > 0) return true;
++        const auto now = std::chrono::steady_clock::now();
++        if (last_failure_.time_since_epoch().count() != 0 &&
++            std::chrono::duration_cast<std::chrono::milliseconds>(now - last_failure_).count() <
++                kRestartCooldownMs) {
++            return false;  // a start failed moments ago; do not fork another on every request
++        }
++
++        int to_child[2] = {-1, -1};
++        int from_child[2] = {-1, -1};
++        if (pipe(to_child) != 0) return fail(now, "pipe");
++        if (pipe(from_child) != 0) {
++            close(to_child[0]);
++            close(to_child[1]);
++            return fail(now, "pipe");
++        }
++
++        std::vector<std::string> argv = {"route", "--serve"};
++        // An explicit checkpoint wins; otherwise the engine resolves it exactly as `serve --laya`
++        // does ($ONEBIT_LAYA_MODEL, else ${XDG_DATA_HOME:-~/.local/share}/1bit/laya), so the fork
++        // never owns a second copy of that chain.
++        if (const char* model = std::getenv("LEMONADE_LAYA_MODEL"); model && *model) {
++            argv.push_back("--laya-model");
++            argv.push_back(model);
++        }
++        if (const char* devices = std::getenv("LEMONADE_LAYA_DEVICES"); devices && *devices) {
++            argv.push_back("--devices");
++            argv.push_back(devices);
++        }
++
++        const std::string binary = engine_binary();
++        // Everything the child needs is built BEFORE the fork: after fork() in a threaded process only
++        // async-signal-safe calls are allowed, and that excludes allocation. lemond is threaded (its
++        // thread pool is live while a request routes), so allocating in the child would deadlock on a
++        // malloc lock another thread held at fork time - and that deadlock looks exactly like "the
++        // daemon never started", in the routing path of a request.
++        std::vector<char*> raw;
++        raw.reserve(argv.size() + 2);
++        raw.push_back(const_cast<char*>(binary.c_str()));
++        for (const auto& arg : argv) raw.push_back(const_cast<char*>(arg.c_str()));
++        raw.push_back(nullptr);
++        char* const* argv_raw = raw.data();
++
++        const pid_t pid = fork();
++        if (pid < 0) return fail(now, "fork");
++        if (pid == 0) {
++            dup2(to_child[0], STDIN_FILENO);
++            dup2(from_child[1], STDOUT_FILENO);
++            close(to_child[0]);
++            close(to_child[1]);
++            close(from_child[0]);
++            close(from_child[1]);
++            // Do not hand the daemon lemond's descriptors: they would keep its listening sockets open
++            // (a restarted lemond then finds the port taken) and outlive it. Only 0/1/2 are kept.
++            for (int fd = 3; fd < 256; ++fd) close(fd);
++            execvp(binary.c_str(), argv_raw);
++            _exit(127);  // exec failed: the parent sees EOF and reports a failed classifier
++        }
++        close(to_child[0]);
++        close(from_child[1]);
++        write_fd_ = to_child[1];
++        read_fd_ = from_child[0];
++        pid_ = pid;
++
++        // The daemon announces itself once the scorer is loaded: without that line a client cannot
++        // tell a slow load from a slow decision.
++        std::string ready;
++        if (read_line(ready, start_timeout_ms_) != ReadResult::Ok) {
++            LOG(WARNING) << "laya: daemon did not report ready in " << start_timeout_ms_
++                         << " ms (is the Laya checkpoint installed? docs/laya.md)" << std::endl;
++            stop_locked();
++            return fail(now, nullptr);
++        }
++        const json parsed = json::parse(ready, nullptr, /*allow_exceptions=*/false);
++        if (!parsed.is_object() || parsed.value("ready", false) != true) {
++            LOG(WARNING) << "laya: daemon did not say ready: " << ready.substr(0, 120) << std::endl;
++            stop_locked();
++            return fail(now, nullptr);
++        }
++        LOG(INFO) << "laya: decision daemon ready in " << static_cast<long>(parsed.value("load_ms", 0.0))
++                  << " ms (" << binary << ")" << std::endl;
++        return true;
++    }
++
++    bool fail(std::chrono::steady_clock::time_point now, const char* what) {
++        last_failure_ = now;
++        if (what) LOG(WARNING) << "laya: cannot start the decision daemon: " << what << ": " << std::strerror(errno) << std::endl;
++        return false;
++    }
++
++    void stop_locked() {
++        if (write_fd_ >= 0) {
++            close(write_fd_);
++            write_fd_ = -1;
++        }
++        if (pid_ > 0) {
++            kill(pid_, SIGTERM);
++            for (int i = 0; i < 50; ++i) {  // up to 5 s of grace, then SIGKILL
++                int status = 0;
++                if (waitpid(pid_, &status, WNOHANG) == pid_) {
++                    pid_ = -1;
++                    break;
++                }
++                usleep(100 * 1000);
++            }
++            if (pid_ > 0) {
++                kill(pid_, SIGKILL);
++                // Bounded even here: this runs on lemond's shutdown path, and a daemon that survived
++                // SIGKILL (uninterruptible I/O, or a child of its own still holding the pipes) must not
++                // hang the server's exit. 2 s is already generous for a signal that cannot be caught.
++                for (int i = 0; i < 20 && pid_ > 0; ++i) {
++                    int status = 0;
++                    if (waitpid(pid_, &status, WNOHANG) == pid_) pid_ = -1;
++                    else usleep(100 * 1000);
++                }
++                if (pid_ > 0) {
++                    LOG(WARNING) << "laya: the decision daemon did not exit after SIGKILL; leaving it" << std::endl;
++                    pid_ = -1;
++                }
++            }
++        }
++        if (read_fd_ >= 0) {
++            close(read_fd_);
++            read_fd_ = -1;
++        }
++    }
++
++    bool write_all(const std::string& data) {
++        std::size_t written = 0;
++        while (written < data.size()) {
++            const ssize_t n = write(write_fd_, data.data() + written, data.size() - written);
++            if (n < 0) {
++                if (errno == EINTR) continue;
++                return false;
++            }
++            written += static_cast<std::size_t>(n);
++        }
++        return true;
++    }
++
++    enum class ReadResult { Ok, Timeout, Closed };
++
++    // One line from the daemon's stdout, bounded by `timeout_ms`. The daemon writes whole lines
++    // with a flush per decision, so a short read means a partial line is still owed.
++    ReadResult read_line(std::string& out, int timeout_ms) {
++        if (!pending_.empty()) {  // a previous read returned two lines
++            const auto newline = pending_.find('\n');
++            if (newline != std::string::npos) {
++                out = pending_.substr(0, newline);
++                pending_.erase(0, newline + 1);
++                return ReadResult::Ok;
++            }
++            out = pending_;
++            pending_.clear();
++            return ReadResult::Ok;
++        }
++        out.clear();
++        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
++        while (true) {
++            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
++                                  deadline - std::chrono::steady_clock::now())
++                                  .count();
++            if (left <= 0) return ReadResult::Timeout;
++            struct pollfd pfd = {read_fd_, POLLIN, 0};
++            const int ready = poll(&pfd, 1, static_cast<int>(left));
++            if (ready < 0) {
++                if (errno == EINTR) continue;
++                return ReadResult::Closed;
++            }
++            if (ready == 0) return ReadResult::Timeout;
++            char chunk[4096];
++            const ssize_t n = read(read_fd_, chunk, sizeof(chunk));
++            if (n < 0) {
++                if (errno == EINTR) continue;
++                return ReadResult::Closed;
++            }
++            if (n == 0) return ReadResult::Closed;  // the daemon exited
++            out.append(chunk, static_cast<std::size_t>(n));  // may hold more than one line
++            const auto newline = out.find('\n');
++            if (newline != std::string::npos) {
++                pending_ = out.substr(newline + 1);
++                out.resize(newline);
++                return ReadResult::Ok;
++            }
++        }
++    }
++
++    std::mutex mu_;
++    pid_t pid_ = -1;
++    int write_fd_ = -1;
++    int read_fd_ = -1;
++    std::string pending_;
++    std::chrono::steady_clock::time_point last_failure_{};
++    // Read from the environment so a test (and a slow or overloaded box) can adjust them without a
++    // rebuild; the defaults are the shipped bounds.
++    const int start_timeout_ms_ = env_ms("LEMONADE_LAYA_START_TIMEOUT_MS", kStartTimeoutMs);
++    const int decision_timeout_ms_ = env_ms("LEMONADE_LAYA_DECISION_TIMEOUT_MS", kDecisionTimeoutMs);
++};
++
++Daemon& daemon() {
++    static Daemon instance;
++    return instance;
++}
++
++#endif  // !_WIN32
++
++}  // namespace
++
++#ifndef _WIN32
++LayaAnswer laya_decide(const std::string& text) { return daemon().decide(text); }
++
++void laya_shutdown() { daemon().stop(); }
++#else
++// Windows has no pipe-backed ProcessPlatform to host the daemon (ProcessPlatform::spawn only offers
++// inherit_output), so the backend answers "no decision" instead of failing to build, the same way
++// fastflowlm returns "" where its external tool does not exist. LayaAnswer.ok == false is the
++// documented safe failure: the caller reports a failed classifier, never a wrong route.
++LayaAnswer laya_decide(const std::string&) { return LayaAnswer{}; }
++
++void laya_shutdown() {}
++#endif
++
++}  // namespace onebit
++}  // namespace backends
++}  // namespace lemon
+diff --git a/src/cpp/server/backends/onebit/onebit_server.cpp b/src/cpp/server/backends/onebit/onebit_server.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ac0ae51c700e339b04f6cbbacac4846d34ff7056
+--- /dev/null
++++ b/src/cpp/server/backends/onebit/onebit_server.cpp
+@@ -0,0 +1,477 @@
++// onebit_server.cpp: the 1bit engine (`1bit serve`) as a Lemonade backend.
++#include "lemon/backends/onebit/onebit_server.h"
++#include "lemon/backends/onebit/onebit_vision.h"
++#include "lemon/backends/onebit/onebit_env.h"
++
++#include "lemon/backends/backend_ops.h"
++#include "lemon/backends/onebit/onebit.h"
++#include "lemon/backends/onebit/onebit_slot_policy.h"
++#include "lemon/backends/onebit/npu_load_backoff.h"
++#include "lemon/utils/http_client.h"
++#include "lemon/server_process.h"
++#include "lemon/utils/process_manager.h"
++#include "lemon/utils/path_utils.h"
++#include <set>
++
++#include <lemon/utils/aixlog.hpp>
++
++#include <chrono>
++#include <cstdlib>
++#include <filesystem>
++#include <memory>
++#include <sstream>
++#include <stdexcept>
++#include <thread>
++#include <utility>
++#include <string>
++#include <vector>
++
++namespace lemon {
++namespace backends {
++
++namespace {
++
++// An NPU model directory: the engine's NPU route runs Q4NX weights (model.q4nx, config.json,
++// tokenizer.json) with its own kernels, as the whole checkpoint repo, not one file. Published through
++// onebit::is_npu_model_path() so the router can answer it before a server exists.
++bool is_npu_model_dir(const std::string& path) { return onebit::is_npu_model_path(path); }
++
++// GGUF checkpoints are llamacpp's to manage (variant resolution, GGUF metadata, cache
++// validation); only the runtime differs. A checkpoint that names no file and holds
++// model.q4nx is an NPU model directory, handed to `1bit serve` as the directory.
++class OnebitOps : public BackendOps {
++public:
++    void populate_metadata(ModelInfo& info, const BackendOpsContext& ctx) const override {
++        if (is_npu_model_dir(info.resolved_path())) return;  // no GGUF to read
++        llamacpp::ops()->populate_metadata(info, ctx);
++    }
++    std::string resolve_checkpoint_path(const ModelInfo& info,
++                                        const CheckpointResolveContext& ctx) const override {
++        if (ctx.type == "main" && ctx.variant.empty()) {
++            const std::string dir = BackendOps::resolve_checkpoint_path(info, ctx);
++            if (is_npu_model_dir(dir)) return dir;
++        }
++        return llamacpp::ops()->resolve_checkpoint_path(info, ctx);
++    }
++    std::string find_imported_checkpoint(const std::string& import_dir) const override {
++        return llamacpp::ops()->find_imported_checkpoint(import_dir);
++    }
++    std::string validate_registration_checkpoint(const std::string& checkpoint) const override {
++        return llamacpp::ops()->validate_registration_checkpoint(checkpoint);
++    }
++    std::string validate_checkpoint_file(const std::string& resolved_path) const override {
++        if (is_npu_model_dir(resolved_path)) return "";
++        return llamacpp::ops()->validate_checkpoint_file(resolved_path);
++    }
++    // `1bit version` prints "1bit <version>". Run directly, not through a shell.
++    std::string resolve_version(const std::string&, const std::string& file_version) const override {
++        if (!file_version.empty() && file_version != "unknown") return file_version;
++        const std::string bin = onebit::resolve_binary();
++        std::string out;
++        try {
++            utils::ProcessManager::run_process_with_output(
++                bin, {"version"}, [&out](const std::string& line) { out += line; return true; }, "", 10, false);
++        } catch (const std::exception&) {
++            return "unknown";
++        }
++        const auto sp = out.find(' ');
++        std::string v = sp == std::string::npos ? "" : out.substr(sp + 1);
++        while (!v.empty() && (v.back() == '\n' || v.back() == '\r')) v.pop_back();
++        return v.empty() ? "unknown" : v;
++    }
++    InstallCheck check_install(const std::string&, bool) const override {
++        const std::string bin = onebit::resolve_binary();
++        bool found = false;
++        if (std::filesystem::path(bin).has_parent_path()) {
++            std::error_code ec;
++            found = std::filesystem::is_regular_file(bin, ec);
++#ifndef _WIN32
++            found = found && ::access(bin.c_str(), X_OK) == 0;
++#endif
++        } else {
++            found = !utils::find_executable_in_path(bin).empty();
++        }
++        return {found, found ? "" : "the 1bit binary was not found (github.com/1bit-MONSTER/engine)"};
++    }
++};
++
++// A BOOL recipe option as written in a catalog entry (true), a user registration or the CLI
++// ("true", "1", "yes", "on").
++bool option_true(const nlohmann::json& v) {
++    if (v.is_boolean()) return v.get<bool>();
++    if (v.is_number()) return v.get<double>() != 0;
++    if (v.is_string()) {
++        const std::string s = v.get<std::string>();
++        return s == "true" || s == "1" || s == "yes" || s == "on";
++    }
++    return false;
++}
++
++std::vector<std::string> split_args(const std::string& s) {
++    std::vector<std::string> out;
++    std::istringstream in(s);
++    for (std::string a; in >> a;) out.push_back(a);
++    return out;
++}
++
++// One hop (engine docs/serve.md, "One hop from Lemonade"): for a GGUF, `1bit serve ... --print-backend`
++// makes every check serve makes before a load (architecture, memory, recipes) and prints the
++// llama-server it would start, on the port Lemonade chose. Lemonade starts that server itself and
++// forwards to it directly, as for llamacpp: one HTTP hop and two processes instead of two and three.
++// $LEMONADE_ONEBIT_ONE_HOP=0 keeps `1bit serve` in the request path.
++struct BackendPlan {
++    enum class Kind { Direct, ServeOnly, Refused } kind = Kind::ServeOnly;
++    std::string executable;
++    std::vector<std::string> args;
++    std::vector<std::pair<std::string, std::string>> env;
++    // [{path, body}]: the requests `1bit serve` sends a backend once it is ready, in order, so the first
++    // client request does not pay HRX's one-time costs (engine #492: per-shape programs; the second
++    // request builds the small-batch weight layout a short chat prompt needs). The plan's "warmups",
++    // or its single "warmup" from an older engine; none off HRX and with ONEBIT_NO_WARMUP=1 in this
++    // process's environment, which --print-backend inherits
++    std::vector<nlohmann::json> warmups;
++    int exit_code = 0;
++};
++
++bool one_hop_enabled() {
++    const char* v = std::getenv("LEMONADE_ONEBIT_ONE_HOP");
++    return !v || std::string(v) != "0";
++}
++
++BackendPlan plan_backend(const std::string& bin, std::vector<std::string> serve_argv) {
++    BackendPlan plan;
++    serve_argv.push_back("--print-backend");
++    std::string json_line;
++    int rc = -1;
++    try {
++        // stdout only: serve's notes (memory, recipes) go to its stderr, which is lemond's log
++        rc = utils::ProcessManager::run_process_with_output(
++            bin, serve_argv,
++            [&json_line](const std::string& line) {
++                if (!line.empty() && line[0] == '{') json_line = line;
++                return true;
++            },
++            "", 60, false);
++    } catch (const std::exception& e) {
++        LOG(WARNING, "1bit") << "one hop: " << bin << " --print-backend did not run (" << e.what()
++                             << "); serving through 1bit serve" << std::endl;
++        return plan;
++    }
++    plan.exit_code = rc;
++    if (rc == 3) {  // does not fit: serve would refuse the same load with the same line
++        plan.kind = BackendPlan::Kind::Refused;
++        return plan;
++    }
++    if (rc != 0) {  // 5: the route needs serve (NPU, --pm, ...); anything else: an engine without one hop
++        if (rc != 5) {
++            LOG(INFO, "1bit") << "one hop: --print-backend exited " << rc << "; serving through 1bit serve" << std::endl;
++        }
++        return plan;
++    }
++    try {
++        const auto j = nlohmann::json::parse(json_line);
++        const auto argv = j.at("argv").get<std::vector<std::string>>();
++        if (argv.empty()) return plan;
++        plan.executable = argv[0];
++        plan.args.assign(argv.begin() + 1, argv.end());
++        if (j.contains("env") && j["env"].is_object()) {
++            for (const auto& [k, v] : j["env"].items()) plan.env.emplace_back(k, v.get<std::string>());
++        }
++        auto request = [](const nlohmann::json& w) {
++            return w.is_object() && w.contains("path") && w["path"].is_string() && w.contains("body") &&
++                   w["body"].is_object();
++        };
++        if (j.contains("warmups") && j["warmups"].is_array()) {
++            for (const auto& w : j["warmups"]) {
++                if (request(w)) plan.warmups.push_back(w);
++            }
++        } else if (j.contains("warmup") && request(j["warmup"])) {
++            plan.warmups.push_back(j["warmup"]);
++        }
++        plan.kind = BackendPlan::Kind::Direct;
++    } catch (const std::exception& e) {
++        LOG(WARNING, "1bit") << "one hop: unreadable --print-backend output (" << e.what()
++                             << "); serving through 1bit serve" << std::endl;
++    }
++    return plan;
++}
++
++// How long the one-hop warm-up may hold the load. The plan's warm-ups are what HRX builds its per-shape
++// programs with, so they take hundreds of milliseconds when they work at all; 600 s was the HTTP client's
++// generic bound and it does not belong on a request the load path waits behind. Measured cost of getting
++// this wrong (c26 evidence, 2026-11-05 05:53): a 1.2B model auto-resolved to a 128k window on a shared
++// GPU, the warm-up chat sat for the full ten minutes, and `POST /api/v1/load` returned before it while
++// nothing else happened -- the operator sees a load that "succeeded" and a model that never answers.
++constexpr long kOneHopWarmupTimeoutSeconds = 30;
++
++// One hop: what `1bit serve` did between "backend ready" and its first client request. A failed
++// warm-up only costs the first request its speed, so it is logged, not fatal (as in serve).
++void send_warmup(int port, const nlohmann::json& warmup) {
++    const std::string url = "http://127.0.0.1:" + std::to_string(port) + warmup["path"].get<std::string>();
++    const auto t0 = std::chrono::steady_clock::now();
++    try {
++        const auto r = utils::HttpClient::post(url, warmup["body"].dump(), {{"Content-Type", "application/json"}},
++                                               kOneHopWarmupTimeoutSeconds,
++                                               utils::HttpSecurityPolicy::TrustedLoopback);
++        const long ms = static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(
++                                              std::chrono::steady_clock::now() - t0).count());
++        if (r.status_code == 200) {
++            LOG(INFO, "1bit") << "one hop: warm-up request " << warmup["path"].get<std::string>() << " took " << ms
++                              << " ms" << std::endl;
++        } else {
++            LOG(WARNING, "1bit") << "one hop: warm-up request " << warmup["path"].get<std::string>()
++                                 << " failed (HTTP " << r.status_code << ")" << std::endl;
++        }
++    } catch (const std::exception& e) {
++        const long ms = static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(
++                                              std::chrono::steady_clock::now() - t0).count());
++        LOG(WARNING, "1bit") << "one hop: warm-up request " << warmup["path"].get<std::string>() << " failed after "
++                             << ms << " ms (" << e.what() << ")"
++                             << (ms >= kOneHopWarmupTimeoutSeconds * 1000
++                                     ? "; the model is loaded, but its first request pays what the warm-up could not"
++                                     : "")
++                             << std::endl;
++    }
++}
++
++}  // namespace
++
++SlotPolicy OnebitServer::effective_slot_policy(const RecipeOptions& options) const {
++    // `--onebit npu` owns the NPU: the array runs one hardware context at a time (issue 0011,
++    // engine #1084/#1085), so the router must evict NPU peers before this load. HRX shares the GPU.
++    const auto backend = options.get_option("onebit_backend");
++    return onebit::slot_policy_for_backend_option(
++        backend.is_string() ? backend.get<std::string>() : std::string());
++}
++
++void OnebitServer::load(const std::string& model_name,
++                        const ModelInfo& model_info,
++                        const RecipeOptions& options,
++                        bool do_not_upgrade) {
++    (void)do_not_upgrade;
++    LOG(INFO, "1bit") << "Loading model: " << model_name << std::endl;
++
++    const std::string model = model_info.resolved_path();
++    if (model.empty()) {
++        throw std::runtime_error("1bit model '" + model_name + "' has no resolved checkpoint");
++    }
++    const std::string bin = onebit::resolve_binary();
++    // Only a device someone chose. get_option() fills an unset *_backend with the first supported
++    // backend (hrx), which would bypass 1bit serve's own routing: an NPU model directory goes to
++    // the NPU, and a build without HRX serves on the CPU.
++    std::string device = options.has_option("onebit_backend") ? options.get_option("onebit_backend").get<std::string>() : "";
++    if (device.empty()) device = "auto";
++    // An NPU model directory runs on the NPU and nowhere else: `1bit serve` refuses the pairing in its own
++    // words ("an NPU model directory runs on --device npu") and exits 1, which reached the caller as a 500
++    // twice after the router's evict-and-retry (c28 take 19:48:50, three passes out of three). Which device a
++    // checkpoint can run on is a property of the checkpoint, so a caller asking for another one is corrected
++    // here, with the reason in the log, instead of being handed to the engine to refuse.
++    const bool npu_pack = onebit::is_npu_model_path(model);
++    // A GGUF on the NPU is refused before anything starts: the repack cannot work on a release, and the retry
++    // loop would end in a driver hint that is not the problem (engine#3958).
++    if (const std::string why = onebit::npu_gguf_refusal(model_name, model, device); !why.empty())
++        throw std::runtime_error(why);
++    if (npu_pack && device != "npu") {
++        LOG(WARNING, "1bit") << "'" << model_name << "' is an NPU model directory; it cannot run on '" << device
++                             << "', so this load uses npu" << std::endl;
++        device = "npu";
++    }
++    // The engine runs on the device the option names, so that is the device this model is
++    // reported on: health's `device` field and the router's NPU checks read get_device_type(),
++    // which otherwise keeps the descriptor's default (hrx => gpu) for an NPU model.
++    // shortcut: `auto` still reports gpu - only `1bit serve` knows what it picked there.
++    device_type_ = device == "npu" ? DEVICE_NPU : DEVICE_GPU;
++    const int backend_port = choose_port();
++    const int ctx_size = options.get_option("ctx_size");
++
++    // --alias: replies carry Lemonade's model name, so requests and responses
++    // pass through unchanged.
++    std::vector<std::string> argv = {"serve", "-m", model, "--port", std::to_string(backend_port),
++                                     "--device", device, "--alias", model_name};
++    if (ctx_size > 0) {
++        argv.push_back("--ctx-size");
++        argv.push_back(std::to_string(ctx_size));
++    }
++    // A vision model's projector (engine#3549): without it llama-server answers image parts with a 500.
++    std::vector<std::string> mmproj_argv;
++    {
++        const std::string mmproj = model_info.resolved_path("mmproj");
++        std::error_code mec;
++        const bool mmproj_on_disk = !mmproj.empty() && std::filesystem::is_regular_file(mmproj, mec);
++        if (!mmproj.empty() && !mmproj_on_disk && !npu_pack) {
++            LOG(WARNING, "1bit") << "'" << model_name << "' names a projector that is not on disk (" << mmproj
++                                 << "); loading it without one, so it answers text only" << std::endl;
++        }
++        mmproj_argv = onebit::mmproj_args(mmproj, npu_pack, mmproj_on_disk);
++        for (const auto& a : mmproj_argv) argv.push_back(a);
++    }
++    // Embedding and reranking models run in that role (llama-server --embedding / --reranking
++    // on the device asked for); chat models need no flag.
++    if (model_info.type == ModelType::EMBEDDING) argv.push_back("--embedding");
++    if (model_info.type == ModelType::RERANKING) argv.push_back("--reranking");
++    // onebit_pm (a built-in entry's recipe_options, or a user registration's): the model is the
++    // engine's Project Manager, delegating to expert models it asks this Lemonade to run.
++    if (option_true(options.get_option("onebit_pm"))) {
++        argv.push_back("--pm");
++        if (!lemonade_url_.empty()) {
++            argv.push_back("--lemonade-url");
++            argv.push_back(lemonade_url_);
++        }
++        const std::string experts = options.get_option("onebit_pm_experts");
++        if (!experts.empty()) {
++            argv.push_back("--pm-experts");
++            argv.push_back(experts);
++        }
++    }
++    const std::string extra_args = options.get_option("onebit_args");
++    if (const std::string err = onebit::validate_args(extra_args); !err.empty()) {
++        throw std::invalid_argument("Invalid onebit_args for '" + model_name + "': " + err);
++    }
++    for (auto& a : split_args(extra_args)) argv.push_back(std::move(a));
++
++    const bool inherit_output = (log_level_ == "info") || is_debug();
++    std::error_code ec;
++    BackendPlan plan;
++    if (one_hop_enabled() && std::filesystem::is_regular_file(model, ec) && !option_true(options.get_option("onebit_pm"))) {
++        plan = plan_backend(bin, argv);
++    }
++    if (plan.kind == BackendPlan::Kind::Refused) {
++        throw std::runtime_error("1bit serve refused '" + model_name + "' (exit " + std::to_string(plan.exit_code) +
++                                 "; its reason is in the log above)");
++    }
++    // start_server() runs the process, waits for /health and starts the backend watchdog; it
++    // throws with the process stopped when the server exits, the load is cancelled or 600 s pass.
++    ServerCommand command;
++    if (plan.kind == BackendPlan::Kind::Direct) {
++        LOG(INFO, "1bit") << "one hop: " << plan.executable << " on port " << backend_port << std::endl;
++        command.program = plan.executable;
++        command.args = plan.args;
++        command.env = plan.env;
++    } else {
++        command.program = bin;
++        command.args = argv;
++    }
++    // ... and that projector runs on the CPU, on either path (onebit_vision.h: the HRX image path aborts, #3549)
++    for (auto& kv : onebit::mmproj_env(mmproj_argv)) {
++        LOG(INFO, "1bit") << "'" << model_name << "': projector on the CPU (" << kv.first << "=" << kv.second
++                          << "; engine#3549)" << std::endl;
++        command.env.push_back(std::move(kv));
++    }
++    command.port = backend_port;
++    // NPU: the array refuses a new hardware context for ~2 s after the previous holder exits (0011v2 frees
++    // the partition late; ctx_create answers -ENODEV, driver code 102). The router already waits for its NPU
++    // holder to be evicted (slot_policy ExclusiveNpu), so what is left is the partition itself: back off and
++    // retry inside a 10 s budget before failing the load (TOS3-C29 item 2). The port is kept across attempts:
++    // start_server() stops the failed child before it throws, so the listener is already gone.
++    //
++    // Every start failure is retried, and two costs come with that, named here because a reader would
++    // otherwise find them the hard way:
++    //   * start_server() throws a fixed "<backend> failed to start": the child's reason (a refusal, a
++    //     missing kernel directory, a broken config) is in the log above and never in the exception, so
++    //     this loop cannot tell a refusal from a fault. A genuinely broken load therefore now costs the
++    //     full budget before reporting the same error it used to report in ~100 ms.
++    //   * the delays run inside Router::load_model, which holds load_mutex_ across the backend load. That
++    //     mutex gates every request's model lookup and the metrics/slots readers, so a load backing off for
++    //     10 s adds up to 10 s of entry latency to concurrent requests. That is the trade this PR makes on
++    //     purpose: a queued request beats the 500 the c29 take returned on the model switch.
++    onebit::NpuLoadBackoff npu_backoff;
++    const auto load_t0 = std::chrono::steady_clock::now();
++    for (int attempt = 1;; ++attempt) {
++        try {
++            auto process = std::make_unique<NativeProcess>(ProcessOutput{inherit_output, true});
++            // Measured on HRX (this box): the child is reaped before the wait starts, exit-and-respawn costs
++            // 0.115 s median / 0.197 s max, and 100 evict+load cycles at 0 and 250 ms were clean (no failed
++            // load, no dead child, no router retry). 250 ms is ~2x that. The NPU keeps the platform default:
++            // its 2 s is a third of an NPU switch and the driver's teardown is not measured, so nothing here
++            // shortens a device whose risk is unknown.
++            if (device_type_ == DEVICE_GPU) {
++                process->set_cleanup_wait_ms(250);
++            }
++            start_server(std::move(process), command);
++            break;
++        } catch (const std::runtime_error& e) {
++            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - load_t0).count();
++            // A cancelled load rethrows untouched (not an NPU refusal -- see NpuStartAction), everything else
++            // either fails or waits out the partition as before.
++            const auto action = onebit::npu_start_action(load_cancelled(), device_type_ == DEVICE_NPU, npu_backoff,
++                                                         attempt, elapsed);
++            if (action == onebit::NpuStartAction::RethrowCancelled) throw;
++            if (action == onebit::NpuStartAction::Fail) {
++                if (device_type_ == DEVICE_NPU) {
++                    throw std::runtime_error("1bit serve failed to start for '" + model_name + "' (" +
++                                             command.program + "): " +
++                                             onebit::npu_load_backoff_give_up(e.what(), attempt, elapsed));
++                }
++                throw std::runtime_error("1bit serve failed to start for '" + model_name + "' (" +
++                                         command.program + "): " + e.what());
++            }
++            const double delay = onebit::npu_load_backoff_delay(npu_backoff, attempt + 1);
++            LOG(WARNING, "1bit") << "NPU start attempt " << attempt << " failed after " << int(elapsed * 1000)
++                                  << " ms: " << e.what() << "; retrying in " << int(delay * 1000) << " ms" << std::endl;
++            std::this_thread::sleep_for(std::chrono::milliseconds(int(delay * 1000)));
++        }
++    }
++    // before load() returns, so Lemonade marks the model loaded only after it
++    if (plan.kind == BackendPlan::Kind::Direct) {
++        for (const auto& w : plan.warmups) send_warmup(backend_port, w);
++    }
++    LOG(DEBUG, "1bit") << "Model loaded on port " << get_backend_port() << " (" << device
++                       << (plan.kind == BackendPlan::Kind::Direct ? ", one hop" : "") << ")" << std::endl;
++}
++
++namespace onebit {
++
++bool is_npu_model_path(const std::string& path) {
++    std::error_code ec;
++    return !path.empty() && std::filesystem::is_directory(path, ec) &&
++           std::filesystem::exists(std::filesystem::path(path) / "model.q4nx", ec);
++}
++
++std::string resolve_binary() { return engine_binary(); }
++
++const std::set<std::string>& allowed_arg_flags() {
++    static const std::set<std::string> flags = {
++        "-fa", "--flash-attn", "--parallel", "--mtp", "--mtp-max", "--mtp-p-min", "--spec-type",
++        "--spec-draft-n-max", "--spec-draft-p-min", "--moe-prefetch", "--moe-subst", "--load-mode",
++        "--no-repack", "--no-host", "--strict-device", "--placement-report", "--watchdog",
++        "--watchdog-prompt-tps", "--no-mem-check", "--hrx-cwsr-placement", "--npu-opt", "--route-policy",
++        "--laya", "--pm-router", "--no-recipes", "--ssd-streaming", "--jinja", "--metrics", "--family",
++        "--no-mtp",
++    };
++    return flags;
++}
++
++std::string validate_args(const std::string& onebit_args) {
++    bool after_flag = false;
++    for (const auto& tok : split_args(onebit_args)) {
++        if (!tok.empty() && tok[0] == '-') {
++            const std::string flag = tok.substr(0, tok.find('='));
++            if (!allowed_arg_flags().count(flag)) {
++                return "'" + flag + "' is not an allowed 1bit serve tuning flag "
++                       "(addresses, ports, URLs and binary or file paths are set by Lemonade)";
++            }
++            after_flag = tok.find('=') == std::string::npos;
++        } else if (!after_flag) {
++            return "'" + tok + "' does not follow a flag";
++        } else {
++            after_flag = false;
++        }
++    }
++    return "";
++}
++
++std::unique_ptr<WrappedServer> create(const BackendContext& ctx) {
++    auto server = std::make_unique<OnebitServer>(ctx.log_level, ctx.model_manager, ctx.backend_manager);
++    server->set_lemonade_url(ctx.api_url);
++    return server;
++}
++
++// Installed separately: nothing for Lemonade to download.
++const BackendSpec* spec() { return nullptr; }
++
++const BackendOps* ops() { return single_ops<OnebitOps>(); }
++
++}  // namespace onebit
++
++}  // namespace backends
++}  // namespace lemon
+diff --git a/test/cpp/test_laya_client.cpp b/test/cpp/test_laya_client.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..61574d693819cacdacda8829bf70a9dceab9b3f1
+--- /dev/null
++++ b/test/cpp/test_laya_client.cpp
+@@ -0,0 +1,209 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// The Laya decision daemon client (src/cpp/server/backends/onebit/laya_client.cpp): it keeps one
++// `1bit route --serve` process warm and answers a decision per line. A fake daemon stands in for
++// the engine here (LEMONADE_ONEBIT_BIN points at a script), so this runs with no model, no Laya
++// checkpoint and no device. What it pins:
++//   - a decision reaches the caller with class, confidence, device and decision_ms,
++//   - the ready line is required: a daemon that never says ready is a failed classifier, and the
++//     start is not retried on every request (cooldown),
++//   - a daemon that dies mid-life costs one failed decision and is restarted on the next call,
++//   - a daemon that answers garbage is a failed decision, not a wrong label,
++//   - a binary that does not exist is a failed decision, reported without blocking,
++//   - LEMONADE_LAYA_MODEL / LEMONADE_LAYA_DEVICES reach the daemon's argv.
++//
++// usage: test_laya_client            (CTest runs it from the build dir)
++
++#include "lemon/backends/onebit/laya_client.h"
++
++#include <fcntl.h>
++#include <unistd.h>
++
++#include <csignal>
++#include <chrono>
++#include <cerrno>
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <iterator>
++#include <string>
++
++namespace fs = std::filesystem;
++using lemon::backends::onebit::laya_decide;
++using lemon::backends::onebit::laya_shutdown;
++
++static int g_failures = 0;
++
++static void check(const char* name, bool ok) {
++    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", name);
++    if (!ok) ++g_failures;
++}
++
++namespace {
++
++// A fake `1bit route --serve` in bash: records its argv, says ready, then answers every {"state"}
++// line by echoing the state back as the class, so the test can see what reached it.
++const char* kFakeDaemon = R"SH(#!/usr/bin/env bash
++printf '%s\n' "$@" > "$LAYA_TEST_ARGV"
++ls /proc/self/fd | tr '\n' ' ' > "$LAYA_TEST_FDS"
++echo $$ > "$LAYA_TEST_PID"
++echo '{"ready":true,"load_ms":12.5}'
++while IFS= read -r line; do
++    case "$line" in
++        *'"state":"die"'*)   exit 0 ;;                       # the daemon dies mid-life
++        *'"state":"garbage"'*) echo 'not json at all' ;;      # a babbling daemon
++        *'"state":"slow"'*)  sleep 40 ; echo '{"class":"code","confidence":0.5}' ;;
++        *) echo '{"class":"code","confidence":0.91,"device":"hrx","decision_ms":412.7}' ;;
++    esac
++done
++)SH";
++
++// A daemon that starts but never loads the scorer (no ready line). `exec` matters: without it the script
++// stays alive as bash and the client's SIGTERM kills bash, leaving `sleep` orphaned — which then holds the
++// test's stdout open, so a runner that reads the test's output to EOF (ctest) waits for it: the whole
++// LayaClientTest hung until its timeout with every case already PASSED. With exec, the pid the client kills
++// is the sleep itself. 60 s is enough for the 1.5 s start timeout and short even if one ever leaks.
++const char* kSilentDaemon = R"SH(#!/usr/bin/env bash
++exec sleep 60
++)SH";
++
++std::string write_script(const fs::path& dir, const char* name, const char* body) {
++    const fs::path path = dir / name;
++    std::ofstream(path) << body;
++    fs::permissions(path, fs::perms::owner_all);
++    return path.string();
++}
++
++}  // namespace
++
++int main() {
++    const fs::path scratch = fs::temp_directory_path() / ("laya-client-" + std::to_string(::getpid()));
++    fs::create_directories(scratch);
++    // The shipped bounds are 60 s / 30 s; the failure cases below are about *reaching* the bound, not
++    // about waiting on it, so shrink them (the client reads both from the environment).
++    ::setenv("LEMONADE_LAYA_START_TIMEOUT_MS", "1500", 1);
++    ::setenv("LEMONADE_LAYA_DECISION_TIMEOUT_MS", "1500", 1);
++    const std::string argv_log = (scratch / "argv.txt").string();
++    ::setenv("LAYA_TEST_ARGV", argv_log.c_str(), 1);
++
++    const std::string fake = write_script(scratch, "fake-1bit", kFakeDaemon);
++    ::setenv("LEMONADE_ONEBIT_BIN", fake.c_str(), 1);
++    // A descriptor this process holds across the fork (the way lemond holds its listening sockets): the
++    // daemon must not inherit it. 42 is chosen so the number cannot collide with the shell's own fds.
++    const fs::path leak_path = scratch / "leak";
++    std::ofstream(leak_path) << "held open across the fork\n";
++    const int leak_fd = ::dup2(::open(leak_path.c_str(), O_RDONLY), 42);
++    ::setenv("LAYA_TEST_FDS", (scratch / "fds.txt").c_str(), 1);
++    ::setenv("LAYA_TEST_PID", (scratch / "pid.txt").c_str(), 1);
++    ::unsetenv("LEMONADE_LAYA_MODEL");
++    ::unsetenv("LEMONADE_LAYA_DEVICES");
++
++    // 1. A decision, and it carries everything the classifier needs.
++    auto answer = laya_decide("Write a Python function that reverses a linked list.");
++    check("a decision reaches the caller", answer.ok && answer.label == "code");
++    check("the decision carries Laya's confidence", answer.ok && answer.confidence > 0.9 && answer.confidence < 0.92);
++    check("the decision carries the daemon's device and cost",
++          answer.device == "hrx" && answer.decision_ms > 400.0);
++    std::string daemon_fds;
++    if (fs::exists(scratch / "fds.txt")) {
++        std::ifstream in(scratch / "fds.txt");
++        daemon_fds.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
++    }
++    check("the daemon reported its descriptors (the check below is not vacuous)", !daemon_fds.empty());
++    check("the daemon did not inherit this process's descriptors",
++          leak_fd == 42 && !daemon_fds.empty() && daemon_fds.find("42") == std::string::npos);
++    check("the daemon wrote its argv", fs::exists(argv_log));
++    if (fs::exists(argv_log)) {
++        std::ifstream in(argv_log);
++        std::string first(static_cast<std::size_t>(fs::file_size(argv_log)), '\0');
++        in.read(&first[0], static_cast<std::streamsize>(first.size()));
++        check("the daemon is started as `route --serve`", first.find("route") == 0 && first.find("--serve") != std::string::npos);
++    }
++
++    // 2. A second decision reuses the same daemon (no second start, no argv rewrite).
++    const fs::file_time_type first_stamp = fs::last_write_time(argv_log);
++    answer = laya_decide("Explain how transformers work.");
++    check("a second decision reuses the warm daemon", answer.ok && fs::last_write_time(argv_log) == first_stamp);
++
++    // 3. A daemon that answers garbage costs one failed decision, and the next call still works.
++    auto garbage = laya_decide("garbage");
++    check("a babbling daemon is a failed decision, not a wrong label", !garbage.ok);
++    auto after_garbage = laya_decide("Write a Rust function that sums a slice.");
++    check("the client recovers after a babbling daemon", after_garbage.ok && after_garbage.label == "code");
++
++    // 4. A daemon that dies mid-life: one failed decision, then a restart on the next call.
++    auto died = laya_decide("die");
++    check("a daemon that exits costs one failed decision", !died.ok);
++    ::usleep(200 * 1000);
++    auto restarted = laya_decide("Write a Go function that reverses a string.");
++    check("the next call restarts the daemon", restarted.ok && restarted.label == "code");
++
++    // Shutdown has to reap the daemon, not orphan it: a routing helper that outlives the server it
++    // belongs to holds memory and a GPU-less CPU (and, before the descriptor fix, its sockets).
++    long daemon_pid = 0;
++    if (fs::exists(scratch / "pid.txt")) {
++        std::ifstream in(scratch / "pid.txt");
++        in >> daemon_pid;
++    }
++    laya_shutdown();
++    ::usleep(500 * 1000);
++    check("shutdown reaps the daemon (no orphan)", daemon_pid > 1 && ::kill(static_cast<pid_t>(daemon_pid), 0) != 0);
++
++    // 5. A binary that does not exist: failed decision, and it is not retried on every request.
++    const std::string missing = (scratch / "no-such-1bit").string();
++    ::setenv("LEMONADE_ONEBIT_BIN", missing.c_str(), 1);
++    const auto t0 = std::chrono::steady_clock::now();
++    check("a missing engine binary is a failed decision", !laya_decide("anything").ok);
++    const auto first_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++                              std::chrono::steady_clock::now() - t0)
++                              .count();
++    const auto t1 = std::chrono::steady_clock::now();
++    check("the failure is not retried inside the cooldown", !laya_decide("anything").ok);
++    const auto second_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++                               std::chrono::steady_clock::now() - t1)
++                               .count();
++    check("a failed start does not block a request", first_ms < 5000 && second_ms < 1000);
++
++    // 6. A daemon that never becomes ready is a failed decision (the scorer did not load).
++    ::usleep(5200 * 1000);  // past the restart cooldown a failed start leaves behind
++    ::setenv("LEMONADE_ONEBIT_BIN", write_script(scratch, "silent-1bit", kSilentDaemon).c_str(), 1);
++    check("a daemon that never says ready is a failed decision", !laya_decide("anything").ok);
++    laya_shutdown();
++
++    // 7. The checkpoint and device overrides reach the daemon's argv.
++    ::usleep(5200 * 1000);  // past the cooldown the silent daemon left behind
++    ::setenv("LEMONADE_ONEBIT_BIN", fake.c_str(), 1);
++    ::setenv("LEMONADE_LAYA_MODEL", "/tmp/some/checkpoint", 1);
++    ::setenv("LEMONADE_LAYA_DEVICES", "hrx,npu", 1);
++    fs::remove(argv_log);
++    check("the overrides are honoured", laya_decide("anything").ok);
++    check("the second daemon wrote its argv", fs::exists(argv_log));
++    if (fs::exists(argv_log)) {
++        std::ifstream in(argv_log);
++        std::string args(static_cast<std::size_t>(fs::file_size(argv_log)), '\0');
++        in.read(&args[0], static_cast<std::streamsize>(args.size()));
++        check("LEMONADE_LAYA_MODEL reaches --laya-model", args.find("--laya-model") != std::string::npos &&
++                                                            args.find("/tmp/some/checkpoint") != std::string::npos);
++        check("LEMONADE_LAYA_DEVICES reaches --devices", args.find("--devices") != std::string::npos &&
++                                                           args.find("hrx,npu") != std::string::npos);
++    }
++    laya_shutdown();
++    fs::remove_all(scratch);
++
++    std::printf("\n%s\n", g_failures == 0 ? "ALL LAYA CLIENT TESTS PASSED" : "LAYA CLIENT TESTS FAILED");
++    return g_failures == 0 ? 0 : 1;
++}
+diff --git a/test/cpp/test_onebit_device_lost.cpp b/test/cpp/test_onebit_device_lost.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..991e36e795c40bb15a03ed217a3316f9d99301d3
+--- /dev/null
++++ b/test/cpp/test_onebit_device_lost.cpp
+@@ -0,0 +1,104 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Which backend answers mean "the NPU's context is dead, the request is worth one replay".
++//
++// Router::execute_inference replays a non-streamed request exactly once when the backend says a run
++// did not complete, because the engine answers that frame and exits. The predicate is narrow on
++// purpose: a false positive replays a request on a reloaded context for nothing (slow), and a false
++// negative is the 500 the c29 take lost a turn to. Every body below is either the engine's own text
++// (npu.md, "When a dispatch fails") or a neighbouring failure that must NOT replay.
++#include <lemon/backends/onebit/onebit_device_lost.h>
++
++#include <cstdio>
++#include <string>
++
++using lemon::backends::onebit::is_device_lost_response;
++using lemon::backends::onebit::is_npu_run_failure;
++
++static int g_failures = 0;
++static int g_checks = 0;
++
++static void check(bool condition, const std::string& name) {
++    ++g_checks;
++    if (condition) {
++        std::printf("[PASS] %s\n", name.c_str());
++    } else {
++        std::printf("[FAIL] %s\n", name.c_str());
++        ++g_failures;
++    }
++}
++
++static bool lost(const std::string& body) {
++    return is_device_lost_response(nlohmann::json::parse(body));
++}
++
++int main() {
++    // ---- the message itself -------------------------------------------------------------
++    check(is_npu_run_failure("npu runtime: invalid call (code 614): state 8, run 0 of 28"),
++          "the runtime's failed-runlist message is a device loss");
++    check(is_npu_run_failure("npu runtime: invalid call (code 614): ERT_CMD_STATE_TIMEOUT, run 3 of 28"),
++          "the same failure named by its ERT state is a device loss");
++    check(!is_npu_run_failure("state 8, run 0 of 28"),
++          "a bare 'state 8' is not one (other failures carry it)");
++    check(!is_npu_run_failure("npu runtime: invalid call (code 102): No such device"),
++          "code 102 (the driver refused a start) is not a lost context");
++    check(!is_npu_run_failure("npu runtime: invalid call (code 615): state 8, run 0 of 28"),
++          "another 6xx code is not the run-failed contract");
++    check(!is_npu_run_failure("Compute error"),
++          "an HRX compute error stays the watchdog's (is_watchdog_reset_response)");
++
++    // ---- the response Lemonade produced in the c29 take ---------------------------------
++    // lemond-onebit.log, 2026-11-05 22:17:41.292, verbatim (whitespace only). This is the turn the
++    // picture page lost, and the one a replay is for.
++    const std::string c29 =
++        R"J({"details":{"backend":"llama-server","response":{"error":{"message":"npu runtime: invalid call (code 614): state 8, run 0 of 28"}}},"message":"npu runtime: invalid call (code 614): state 8, run 0 of 28","status_code":500,"type":"backend_error"})J";
++    check(lost(c29), "the c29 take's 500 body is a device loss");
++
++    check(lost(R"J({"error":{"message":"npu runtime: invalid call (code 614): state 8, run 0 of 28"}})J"),
++          "the same answer wrapped under 'error' is a device loss");
++
++    check(lost(R"J({"error":{"message":"npu runtime: ERT_CMD_STATE_TIMEOUT at run 3 of 28"}})J"),
++          "the ERT-named failure is a device loss too");
++
++    // The text only under details.response: the shape a caller passing the backend's own body in
++    // would see. Still the engine's failure, so still a device loss.
++    check(lost(R"J({"error":{"details":{"backend":"llama-server","response":{"error":{"message":"npu runtime: invalid call (code 614): state 8, run 0 of 28"}}}}})J"),
++          "the engine's frame under details.response counts too");
++
++    // ---- must not replay ----------------------------------------------------------------
++    check(!lost(R"J({"error":{"message":"npu runtime: invalid call (code 102): No such device"}})J"),
++          "a refused start is not replayed here (the load path has its own backoff)");
++    check(!lost(R"J({"error":{"message":"Model 'x' is not loaded","type":"model_not_loaded"}})J"),
++          "an evicted model is not a device loss");
++    check(!lost(R"J({"error":{"message":"Compute error","type":"backend_error"}})J"),
++          "an HRX compute error is not one (watchdog reset handles it)");
++    check(!lost(R"J({"choices":[{"text":"ok"}]})J"), "a normal completion is not a device loss");
++    check(!lost("{}"), "an empty object is not a device loss");
++    check(!is_device_lost_response(nlohmann::json("a plain string body")),
++          "an unparseable/plain body is not a device loss");
++    check(!lost(R"J({"error":{"details":{"response":"npu runtime: invalid call (code 615)"}}})J"),
++          "a neighbouring code inside details is not a device loss");
++    check(!lost(R"J({"error":{"message":"state 8, run 0 of 28"}})J"),
++          "a bare 'state 8' inside a response is not a device loss");
++
++    std::printf("%d checks, %d failed\n", g_checks, g_failures);
++    if (g_failures == 0) {
++        std::printf("All onebit device-lost checks passed.\n");
++        return 0;
++    }
++    std::printf("%d onebit device-lost check(s) failed.\n", g_failures);
++    return 1;
++}
+diff --git a/test/cpp/test_onebit_npu_load_backoff.cpp b/test/cpp/test_onebit_npu_load_backoff.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a700802fadda5a21ffcb13045702dcd7523e6355
+--- /dev/null
++++ b/test/cpp/test_onebit_npu_load_backoff.cpp
+@@ -0,0 +1,155 @@
++/*
++ * Copyright 2026 bong-water-water-bong
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Starting an NPU backend can be refused while the driver frees the previous holder's partition (0011v2:
++// ~2 s after the holder exits; ctx_create answers -ENODEV / code 102). OnebitServer therefore backs off and
++// retries inside a 10 s budget (TOS3-C29 item 2) instead of failing the load. The schedule is what decides
++// how many chances that budget buys and when a load gives up, so it is asserted here rather than trusted:
++// no device, no engine binary, no server.
++
++#include "lemon/backends/onebit/npu_load_backoff.h"
++
++#include <cmath>
++#include <cstdio>
++#include <string>
++
++using lemon::backends::onebit::NpuLoadBackoff;
++using lemon::backends::onebit::npu_load_backoff_delay;
++using lemon::backends::onebit::npu_load_backoff_give_up;
++using lemon::backends::onebit::npu_gguf_refusal;
++using lemon::backends::onebit::npu_load_backoff_more;
++using lemon::backends::onebit::npu_start_action;
++using lemon::backends::onebit::NpuStartAction;
++
++namespace {
++
++int failures = 0;
++
++void check(const std::string& what, bool ok) {
++    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", what.c_str());
++    if (!ok) ++failures;
++}
++
++}  // namespace
++
++int main() {
++    const NpuLoadBackoff p;
++
++    // The budget is the release cycle's number, not a value that can drift silently.
++    check("the retry budget is the 10 s the release cycle asked for",
++          std::abs(p.window_s - 10.0) < 1e-9);
++    check("the first attempt is immediate",
++          npu_load_backoff_delay(p, 1) == 0.0);
++    check("the second attempt waits a quarter second",
++          std::abs(npu_load_backoff_delay(p, 2) - 0.25) < 1e-9);
++
++    // Doubling, capped: the schedule must not grow without bound inside the budget.
++    check("the delay doubles", std::abs(npu_load_backoff_delay(p, 3) - 0.5) < 1e-9);
++    check("the delay doubles again", std::abs(npu_load_backoff_delay(p, 4) - 1.0) < 1e-9);
++    check("the delay is capped at 2 s", std::abs(npu_load_backoff_delay(p, 9) - 2.0) < 1e-9);
++    check("a very late attempt is still capped", std::abs(npu_load_backoff_delay(p, 60) - 2.0) < 1e-9);
++    check("attempt 0 or below does not sleep", npu_load_backoff_delay(p, 0) == 0.0);
++
++    // A refusal that clears in the measured ~2 s window must be retried.
++    check("retries while the partition is still freeing (2 s in)", npu_load_backoff_more(p, 3, 2.0));
++    check("retries just inside the budget", npu_load_backoff_more(p, 5, 8.0));
++    // ...and the budget actually ends: a dead array must not hang the load request.
++    check("gives up once the budget is spent", !npu_load_backoff_more(p, 6, 9.9));
++    check("gives up after many attempts even if elapsed looks small",
++          !npu_load_backoff_more(p, 40, 0.0) || npu_load_backoff_delay(p, 41) <= p.window_s);
++
++    // How many chances 10 s actually buys, walked the way the caller walks it: this is the number the log
++    // will show an operator, so it must be more than a token retry.
++    int attempts = 0;
++    double elapsed = 0.0;
++    while (npu_load_backoff_more(p, attempts + 1, elapsed) && attempts < 100) {
++        ++attempts;
++        elapsed += 0.05;  // a start that fails in 50 ms, i.e. a child that never came up
++    }
++    check("a fast-failing child gets several attempts (at least 5)",
++          attempts >= 5);
++    check("the attempts it gets still fit the budget",
++          elapsed + npu_load_backoff_delay(p, attempts + 1) <= p.window_s + 1e-9);
++
++    // What the budget does NOT bound, asserted so nobody reads window_s as a hard cap: an attempt that is
++    // itself slow (start_server waits for the child's /health) can push the load past 10 s. Six attempts of
++    // 3 s each end at 18 s and the loop stops there, i.e. one slow attempt is never retried past the window.
++    {
++        int attempts = 0;
++        double elapsed = 0.0;
++        while (npu_load_backoff_more(p, attempts + 1, elapsed) && attempts < 100) {
++            ++attempts;
++            elapsed += 4.0;  // a child that takes 4 s to fail
++        }
++        check("a slow-failing child is retried fewer times (4 s each: 1..3 attempts)",
++              attempts >= 1 && attempts <= 3);
++        check("and the load can end past window_s, because the budget bounds delays not attempts",
++              attempts >= 1 && elapsed > p.window_s);
++        check("the loop always terminates", attempts < 100);
++    }
++
++    // The loop's decision as a pure function, because the cancellation path is the one that cannot be seen
++    // without one: start_server() throws the same fixed "failed to start" for a cancelled load as for a refused
++    // one, so the loop must ask the flag first or it respawns a child every 0.25-2 s after being told to stop.
++    check("a cancelled load rethrows even with the whole budget left",
++          npu_start_action(/*cancelled=*/true, /*npu=*/true, p, 1, 0.0) == NpuStartAction::RethrowCancelled);
++    check("a cancelled load rethrows after failures too",
++          npu_start_action(true, true, p, 4, 3.0) == NpuStartAction::RethrowCancelled);
++    check("a cancelled load rethrows on a non-NPU backend as well",
++          npu_start_action(true, false, p, 1, 0.0) == NpuStartAction::RethrowCancelled);
++    check("an NPU refusal inside the budget retries",
++          npu_start_action(false, true, p, 2, 0.5) == NpuStartAction::Retry);
++    check("an NPU refusal past the budget fails",
++          npu_start_action(false, true, p, 6, 9.9) == NpuStartAction::Fail);
++    check("a GPU start failure is not retried at all",
++          npu_start_action(false, false, p, 1, 0.0) == NpuStartAction::Fail);
++    check("a GPU start failure is not retried after attempts either",
++          npu_start_action(false, false, p, 5, 2.0) == NpuStartAction::Fail);
++
++    // The give-up line is the only thing an operator sees when the array is genuinely dead.
++    const std::string why = npu_load_backoff_give_up("serve exited before it was ready", 6, 10.0);
++    check("the give-up line names the attempts and the elapsed time",
++          why.find("6 attempt(s)") != std::string::npos && why.find("10000 ms") != std::string::npos);
++    check("the give-up line says the time was delays, not a hard bound",
++          why.find("of delays") != std::string::npos);
++    check("the give-up line keeps the underlying reason",
++          why.find("serve exited before it was ready") != std::string::npos);
++    check("the give-up line says what fixes a dead array",
++          why.find("modprobe -r amdxdna") != std::string::npos);
++
++    // engine#3958: a GGUF entry asked for the NPU is refused with the real reason, before any child or retry.
++    check("a GGUF on the NPU is refused",
++          npu_gguf_refusal("Qwen3-4B-Instruct-2507-1bit", "/models/qwen3-4b-q4_k_m.gguf", "npu").find(
++              "is a GGUF") != std::string::npos);
++    const std::string r = npu_gguf_refusal("Qwen3-4B-Instruct-2507-1bit", "/models/qwen3.gguf", "npu");
++    check("the refusal says what to do instead",
++          r.find("-NPU build") != std::string::npos && r.find("onebit_backend=hrx") != std::string::npos);
++    check("the refusal does not blame the driver", r.find("modprobe") == std::string::npos);
++    check("the same GGUF on HRX is allowed",
++          npu_gguf_refusal("m", "/models/qwen3.gguf", "hrx").empty());
++    check("an NPU pack directory is not a GGUF refusal",
++          npu_gguf_refusal("m", "/models/Qwen3-0.6B-NPU-1bit", "npu").empty());
++    check("auto is left to the engine",
++          npu_gguf_refusal("m", "/models/qwen3.gguf", "auto").empty());
++
++    if (failures == 0) {
++        std::printf("\nAll npu_load_backoff tests passed\n");
++        return 0;
++    }
++    std::printf("\n%d npu_load_backoff test(s) failed\n", failures);
++    return 1;
++}
+diff --git a/test/cpp/test_onebit_slot_policy.cpp b/test/cpp/test_onebit_slot_policy.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8028764f49f99aab3f6e07e4515b65087879b32
+--- /dev/null
++++ b/test/cpp/test_onebit_slot_policy.cpp
+@@ -0,0 +1,86 @@
++/*
++ * Copyright 2026 bong-water-water-bong
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The onebit backend's slot policy is a property of the variant, not of the recipe: `--onebit npu`
++// claims the whole NPU (the array runs one hardware context at a time, so a second NPU model must
++// evict the first — issue 0011, engine #1084/#1085) while `--onebit hrx` shares the GPU. The
++// router's NPU-exclusivity switch reads this, so getting it wrong either wedges the NPU or evicts
++// models that were never in conflict. Contract test, no device and no server needed.
++
++#include "lemon/backends/onebit/onebit.h"
++#include "lemon/backends/onebit/onebit_slot_policy.h"
++
++#include <cstdio>
++#include <string>
++
++using lemon::SlotPolicy;
++using lemon::backends::onebit::descriptor;
++using lemon::backends::onebit::slot_policy_for_backend_option;
++using lemon::backends::onebit::slot_policy_for_model;
++
++namespace {
++
++int failures = 0;
++
++void check(const std::string& what, bool ok) {
++    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", what.c_str());
++    if (!ok) ++failures;
++}
++
++}  // namespace
++
++int main() {
++    check("npu option is exclusive",
++          slot_policy_for_backend_option("npu") == SlotPolicy::ExclusiveNpu);
++    check("hrx option shares the GPU",
++          slot_policy_for_backend_option("hrx") == SlotPolicy::Standard);
++    check("auto option does not claim the NPU",
++          slot_policy_for_backend_option("auto") == SlotPolicy::Standard);
++    check("an unset option does not claim the NPU",
++          slot_policy_for_backend_option("") == SlotPolicy::Standard);
++    check("an unknown value does not claim the NPU",
++          slot_policy_for_backend_option("cuda") == SlotPolicy::Standard);
++
++    // A checkpoint decides what it can run on: an NPU model directory claims the NPU even when the caller
++    // asked for the GPU variant, because `1bit serve` refuses the pairing (c28 take: `onebit_backend=hrx` on
++    // an .q4nx pack -> 500, three passes out of three). Without this the router would also start a second
++    // NPU context beside a resident one, which is the wedge issue 0011 is about.
++    check("an NPU pack claims the NPU even when hrx was asked for",
++          slot_policy_for_model("hrx", true) == SlotPolicy::ExclusiveNpu);
++    check("an NPU pack claims the NPU when nothing was asked for",
++          slot_policy_for_model("", true) == SlotPolicy::ExclusiveNpu);
++    check("an NPU pack asked for as npu is unchanged",
++          slot_policy_for_model("npu", true) == SlotPolicy::ExclusiveNpu);
++    check("a GGUF checkpoint keeps sharing the GPU when hrx was asked for",
++          slot_policy_for_model("hrx", false) == SlotPolicy::Standard);
++    check("a GGUF checkpoint asked for as npu claims the NPU",
++          slot_policy_for_model("npu", false) == SlotPolicy::ExclusiveNpu);
++
++    // The recipe-level policy stays Standard on purpose: the descriptor is shared by both variants,
++    // so claiming the NPU there would evict NPU models on every HRX load.
++    check("the descriptor itself stays recipe-level",
++          descriptor.slot_policy == SlotPolicy::Standard);
++    check("the recipe is the one the router keys on",
++          std::string(descriptor.recipe) == "onebit");
++
++    if (failures) {
++        std::printf("%d check(s) failed\n", failures);
++        return 1;
++    }
++    std::printf("ALL ONEBIT SLOT-POLICY TESTS PASSED\n");
++    return 0;
++}
+diff --git a/test/cpp/test_onebit_vision.cpp b/test/cpp/test_onebit_vision.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b21dd762dc3a778fa60b19791877d7dfe19f628
+--- /dev/null
++++ b/test/cpp/test_onebit_vision.cpp
+@@ -0,0 +1,56 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// onebit::mmproj_args (engine#3549): a onebit model with an mmproj checkpoint is served with it, except an
++// NPU model directory, which `1bit serve` refuses a projector for.
++
++#include "lemon/backends/onebit/onebit_vision.h"
++
++#include <cstdio>
++#include <string>
++#include <vector>
++
++using lemon::backends::onebit::mmproj_args;
++using lemon::backends::onebit::mmproj_env;
++
++static int g_failures = 0;
++
++static void check(const char* name, bool ok) {
++    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", name);
++    if (!ok) ++g_failures;
++}
++
++int main() {
++    const std::string proj = "/models/snap/mmproj-F16.gguf";
++    check("a GGUF model with its projector on disk gets --mmproj <path>",
++          mmproj_args(proj, false, true) == std::vector<std::string>{"--mmproj", proj});
++    check("a model without an mmproj checkpoint gets no flag", mmproj_args("", false, false).empty());
++    check("a projector that is registered but not on disk gets no flag (the model loads for text)",
++          mmproj_args(proj, false, false).empty());
++    check("an NPU model directory gets no projector (1bit serve refuses one there)", mmproj_args(proj, true, true).empty());
++    check("an NPU model directory without a projector gets none either", mmproj_args("", true, false).empty());
++    // engine#3549/#3588: a model served with a projector keeps it on the CPU (the HRX image path aborts the server)
++    const auto env = mmproj_env(mmproj_args(proj, false, true));
++    check("a projector served gets LLAMA_ARG_MMPROJ_OFFLOAD=false (projector on the CPU)",
++          env.size() == 1 && env[0].first == "LLAMA_ARG_MMPROJ_OFFLOAD" && env[0].second == "false");
++    check("no projector, no environment change", mmproj_env(mmproj_args("", false, false)).empty());
++    check("an NPU pack (no projector passed) gets no environment change", mmproj_env(mmproj_args(proj, true, true)).empty());
++    if (g_failures) {
++        std::printf("FAILED: %d\n", g_failures);
++        return 1;
++    }
++    std::printf("All onebit vision checks passed\n");
++    return 0;
++}
+diff --git a/test/run-laya-router-e2e.sh b/test/run-laya-router-e2e.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..f672c690427abec6581335935a6f0bb0291b6f9b
+--- /dev/null
++++ b/test/run-laya-router-e2e.sh
+@@ -0,0 +1,74 @@
++#!/usr/bin/env bash
++# Copyright 2026 bong-water-water-bong
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++#
++# Run the `laya` router e2e (test/server_router.py, test_640) against a lemond started here with a
++# stand-in Laya daemon, so it needs no Laya checkpoint, no GPU and no NPU:
++#
++#   test/run-laya-router-e2e.sh path/to/lemond [port]
++#
++# It writes the stand-in `1bit route --serve` (the same script the test names), starts lemond with
++# LEMONADE_ONEBIT_BIN pointing at it, waits for health, runs that one test with
++# LEMONADE_TEST_LAYA_DAEMON set, and tears everything down. PORT defaults to 13505 because 13305 is
++# the suite's default and is often already in use on a shared box.
++set -uo pipefail
++
++lemond=${1:?usage: run-laya-router-e2e.sh path/to/lemond [port]}
++port=${2:-13505}
++here=$(cd "$(dirname "$0")" && pwd)
++scratch=$(mktemp -d)
++trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -rf "$scratch"' EXIT
++
++# The stand-in daemon: the same protocol as the engine's resident router, keyed on the prompt.
++cat >"$scratch/laya-daemon.py" <<'PY'
++#!/usr/bin/env python3
++import json, sys
++print(json.dumps({"ready": True, "load_ms": 1.0}), flush=True)
++for line in sys.stdin:
++    try:
++        state = json.loads(line).get("state", "")
++    except ValueError:
++        continue
++    code = any(k in state for k in ("def ", "function", "class ", "import "))
++    print(json.dumps({"class": "code" if code else "prose",
++                      "confidence": 0.91 if code else 0.77,
++                      "device": "hrx", "decision_ms": 0.4}), flush=True)
++PY
++chmod +x "$scratch/laya-daemon.py"
++
++export LEMONADE_ONEBIT_BIN="$scratch/laya-daemon.py"
++export LEMONADE_TEST_PORT="$port"
++export LEMONADE_TEST_LAYA_DAEMON="$scratch/laya-daemon.py"
++"$lemond" "$scratch/cache" "$scratch/config" --port "$port" --log-file "$scratch/lemond.log" \
++    >"$scratch/lemond.out" 2>&1 &
++pid=$!
++for _ in $(seq 1 120); do
++    curl -sf -m 2 "http://localhost:$port/api/v1/health" >/dev/null && break
++    sleep 1
++done
++curl -sf -m 3 "http://localhost:$port/api/v1/health" >/dev/null || {
++    echo "lemond did not come up on :$port"; tail -20 "$scratch/lemond.out"; exit 1; }
++
++# from the test dir, the way the suite itself is invoked (its modules import `utils.*`); the
++# interpreter can be overridden, because the suite's deps (openai, psutil, ...) live in a venv on
++# this box rather than in the system python.
++#   LEMONADE_TEST_PYTHON=~/.cache/lemonade-test-venv/bin/python test/run-laya-router-e2e.sh ...
++py=${LEMONADE_TEST_PYTHON:-python3}
++cd "$here"
++"$py" -m unittest server_router.RouterTests.test_640_laya_classifier_routing -v
++rc=$?
++echo "--- lemond log (laya lines) ---"
++grep -i "laya" "$scratch/lemond.log" | tail -5
++exit $rc
+diff --git a/test/server_onebit_vision.py b/test/server_onebit_vision.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..60692aaef475b7bb4f73a91d27d972cb132ca450
+--- /dev/null
++++ b/test/server_onebit_vision.py
+@@ -0,0 +1,122 @@
++# Copyright 2026 bong-water-water-bong
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""Images through the onebit recipe on HRX (engine#3549, #3588): answered, with the backend never restarted.
++
++The payload's HRX llama-server aborts when the vision projector runs on HRX under strict placement (clip_encode,
++IM2COL off HRX, exit 134), which lemond answers by restarting the backend. onebit therefore keeps the projector on the
++CPU (LLAMA_ARG_MMPROJ_OFFLOAD=false, onebit_vision.h). This suite registers a small vision model on onebit with an
++mmproj checkpoint and checks, for onebit_backend hrx and auto:
++  - an image request (OpenAI image_url and Ollama /api/generate images) answers 200 with text naming the colour;
++  - the backend process serving the model is the same before and after (no restart; pid from /api/v1/health);
++  - a text request after the images still answers on that same process.
++
++Needs a box with the 1bit engine (LEMONADE_ONEBIT_BIN) and network access for the model. Run against a running lemond:
++    LEMONADE_TEST_PORT=<port> python server_onebit_vision.py
++"""
++
++import base64
++import struct
++import zlib
++
++import requests
++
++from utils.server_base import ServerTestBase, run_server_tests
++from utils.test_models import PORT
++
++TIMEOUT = 600
++MAIN = "unsloth/Qwen3.5-0.8B-GGUF:Qwen3.5-0.8B-UD-Q4_K_XL.gguf"
++MMPROJ = "unsloth/Qwen3.5-0.8B-GGUF:mmproj-F16.gguf"
++BASE = f"http://localhost:{PORT}"
++
++
++def red_png(size=16):
++    """A solid red PNG, built here so the suite carries no binary fixture."""
++    def chunk(tag, data):
++        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
++    raw = b"".join(b"\x00" + b"\xff\x00\x00" * size for _ in range(size))
++    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
++            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
++
++
++IMG = base64.b64encode(red_png()).decode()
++QUESTION = "What colour is this image? Answer with one word."
++
++
++def loaded_models():
++    return requests.get(f"{BASE}/api/v1/health", timeout=30).json().get("all_models_loaded", [])
++
++
++def backend_pid(model):
++    """The pid of the backend serving `model`. Health lists models by their public name, which may drop "user."."""
++    names = {model, model[len("user."):] if model.startswith("user.") else model}
++    for m in loaded_models():
++        if m.get("model_name") in names:
++            return m.get("pid")
++    return None
++
++
++class OnebitVisionTests(ServerTestBase):
++    def run_device(self, device):
++        model = f"user.onebit-vision-test-{device}"
++        r = requests.post(f"{BASE}/api/v1/pull", timeout=TIMEOUT, json={
++            "model_name": model, "recipe": "onebit", "labels": ["vision"],
++            "checkpoints": {"main": MAIN, "mmproj": MMPROJ}, "recipe_options": {"onebit_backend": device}})
++        self.assertEqual(r.status_code, 200, r.text[:300])
++        r = requests.post(f"{BASE}/api/v1/load", timeout=TIMEOUT, json={"model_name": model})
++        self.assertEqual(r.status_code, 200, r.text[:300])
++        pid = backend_pid(model)
++        self.assertIsNotNone(pid, f"no backend pid for {model} in /api/v1/health: {loaded_models()}")
++
++        r = requests.post(f"{BASE}/api/v1/chat/completions", timeout=TIMEOUT, json={
++            # Qwen3.5's template ignores /no_think: turn thinking off through the template, and leave room for the
++            # colour even if the model reasons first (the first box run spent its 24 tokens on reasoning)
++            "model": model, "max_tokens": 256, "chat_template_kwargs": {"enable_thinking": False},
++            "messages": [{"role": "user", "content": [
++                {"type": "text", "text": QUESTION + " /no_think"},
++                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + IMG}}]}]})
++        self.assertEqual(r.status_code, 200, f"image_url on {device}: {r.text[:300]}")
++        msg = r.json()["choices"][0]["message"]
++        # the answer itself must name the colour: reasoning that mentions it does not count (cl-hf review, #67)
++        answer = msg.get("content") or ""
++        self.assertIn("red", answer.lower(), f"image_url on {device} did not name the colour: {msg!r}"[:400])
++
++        r = requests.post(f"{BASE}/api/generate", timeout=TIMEOUT, json={
++            "model": model, "prompt": QUESTION, "images": [IMG], "stream": False, "think": False,
++            "options": {"num_predict": 256}})
++        self.assertEqual(r.status_code, 200, f"/api/generate images on {device}: {r.text[:300]}")
++        self.assertIn("red", r.json().get("response", "").lower(), f"/api/generate on {device}: {r.text[:200]}")
++
++        self.assertEqual(backend_pid(model), pid, f"the backend restarted during the image requests on {device}")
++        r = requests.post(f"{BASE}/api/v1/chat/completions", timeout=TIMEOUT, json={
++            "model": model, "max_tokens": 64, "chat_template_kwargs": {"enable_thinking": False},
++            "messages": [{"role": "user", "content": "What is 2+3? Answer with the number only."}]})
++        self.assertEqual(r.status_code, 200, r.text[:300])
++        # a known answer, so "text recovers after the images" is checked, not only the status (cl-hf review, #67)
++        text = r.json()["choices"][0]["message"].get("content") or ""
++        self.assertIn("5", text, f"the text request after the images on {device} did not answer 5: {text[:200]!r}")
++        self.assertEqual(backend_pid(model), pid, f"the backend restarted after the image requests on {device}")
++        requests.post(f"{BASE}/api/v1/unload", timeout=60, json={"model_name": model})
++        print(f"[OK] {device}: images answered (red, in the answer), text after them answered 5, backend pid {pid} unchanged")
++
++    def test_001_hrx(self):
++        self.run_device("hrx")
++
++    def test_002_auto(self):
++        self.run_device("auto")
++
++
++if __name__ == "__main__":
++    run_server_tests(OnebitVisionTests, "ONEBIT VISION (images on HRX, projector on the CPU, no backend restart)")

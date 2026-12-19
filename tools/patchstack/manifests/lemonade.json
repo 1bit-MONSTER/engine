@@ -1,0 +1,301 @@
+{
+  "schema": "patchstack/v1",
+  "name": "lemonade",
+  "upstream": "lemonade-sdk/lemonade",
+  "fork": "1bit-MONSTER/lemonade",
+  "base": "f4080ebd4060f9fc0688336a6572a0db40c0acd6",
+  "base_name": "v2026.51.5",
+  "fork_ref": "a14683cd56337a4854a54806cdbdde2b4bc52c23",
+  "fork_branch": "main",
+  "engine_pin": "e6998351632608e81deafab067792fea6fdda4d3",
+  "ignore_whitespace": true,
+  "notes": "Fork delta vs upstream release v2026.51.5; patches regenerated from base/fork_ref, not committed. Path-sliced first cut; hunk splits required before upstream PRs (see README).",
+  "topics": [
+    {
+      "id": "01-generic-server-fixes",
+      "order": 1,
+      "classification": "generic",
+      "files": [
+        "src/cpp/include/lemon/model_size.h",
+        "src/cpp/include/lemon/server/load_caller.h",
+        "src/cpp/include/lemon/server/model_options.h",
+        "src/cpp/include/lemon/server_process.h",
+        "src/cpp/include/lemon/utils/json_utils.h",
+        "src/cpp/include/lemon/utils/process_manager.h",
+        "src/cpp/include/lemon/utils/process_platform.h",
+        "src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp",
+        "src/cpp/server/core/api_route.cpp",
+        "src/cpp/server/models/scan_catalog.cpp",
+        "src/cpp/server/models/sync_service.cpp",
+        "src/cpp/server/routes/lemonade/load/load.cpp",
+        "src/cpp/server/routes/ollama/tags.cpp",
+        "src/cpp/server/routes/openai/models/models_id_options_post.cpp",
+        "src/cpp/server/server_process.cpp",
+        "src/cpp/server/utils/json_utils.cpp",
+        "src/cpp/server/utils/platform/process_linux.cpp",
+        "src/cpp/server/utils/platform/process_macos.cpp",
+        "src/cpp/server/utils/platform/process_windows.cpp",
+        "src/cpp/server/utils/process_manager.cpp",
+        "src/cpp/server/wrapped_server.cpp",
+        "test/cpp/test_json_utf8.cpp",
+        "test/cpp/test_load_caller.cpp",
+        "test/cpp/test_model_size_units.cpp",
+        "test/cpp/test_option_rejection.cpp",
+        "test/cpp/test_process_manager.cpp"
+      ],
+      "deps": [],
+      "tests": [
+        "test/cpp/test_model_size_units.cpp",
+        "test/cpp/test_option_rejection.cpp",
+        "test/cpp/test_json_utf8.cpp",
+        "test/cpp/test_load_caller.cpp",
+        "test/cpp/test_process_manager.cpp",
+        "test/server_endpoints.py"
+      ],
+      "pr": {
+        "slug": "lemonade-generic-server-fixes",
+        "title": "Generic server fixes (size units, option reasons, UTF-8, load caller, Retry-After, process cleanup)"
+      },
+      "notes": "Path-sliced; split into one PR per fix (#82/#84/#85/#41/#57/#37/#39) and hunk-split shared files before filing upstream."
+    },
+    {
+      "id": "02-hold-api",
+      "order": 2,
+      "classification": "feature-candidate",
+      "files": [
+        "src/cpp/include/lemon/heavy_work_hold.h",
+        "src/cpp/server/heavy_work_hold.cpp",
+        "src/cpp/server/routes/lemonade/hold/hold.cpp",
+        "test/cpp/test_heavy_work_hold.cpp"
+      ],
+      "deps": [],
+      "tests": [
+        "test/cpp/test_heavy_work_hold.cpp"
+      ],
+      "pr": {
+        "slug": "lemonade-hold-api",
+        "title": "Add hold API for backend work admission (RFC candidate)"
+      },
+      "notes": "Feature/RFC candidate; keep unless Lemonade WG accepts scope."
+    },
+    {
+      "id": "03-hrx-backend",
+      "order": 3,
+      "classification": "backend-only",
+      "files": [
+        "src/cpp/include/lemon/backends/hrx/hrx.h",
+        "src/cpp/include/lemon/backends/hrx/hrx_server.h",
+        "src/cpp/include/lemon/swa_cache_profile.h",
+        "src/cpp/resources/benchmark_forks.json",
+        "src/cpp/server/backends/hrx/hrx_server.cpp",
+        "test/cpp/test_hrx_contract.cpp",
+        "tools/modelscope_mirror/modelscope_mirror.py"
+      ],
+      "deps": [],
+      "tests": [
+        "test/cpp/test_hrx_contract.cpp"
+      ],
+      "pr": {
+        "slug": "lemonade-hrx-backend",
+        "title": "HRX backend descriptor/pin/separate MTP draft",
+        "coordinate": "AMD/Lemonade"
+      },
+      "notes": "Depends on our llama.cpp HRX fork; coordinate with AMD/Lemonade."
+    },
+    {
+      "id": "04-onebit-backend",
+      "order": 4,
+      "classification": "backend-only",
+      "files": [
+        "src/cpp/include/lemon/backends/onebit/laya_client.h",
+        "src/cpp/include/lemon/backends/onebit/npu_load_backoff.h",
+        "src/cpp/include/lemon/backends/onebit/onebit.h",
+        "src/cpp/include/lemon/backends/onebit/onebit_device_lost.h",
+        "src/cpp/include/lemon/backends/onebit/onebit_env.h",
+        "src/cpp/include/lemon/backends/onebit/onebit_server.h",
+        "src/cpp/include/lemon/backends/onebit/onebit_slot_policy.h",
+        "src/cpp/include/lemon/backends/onebit/onebit_vision.h",
+        "src/cpp/server/backends/onebit/laya_client.cpp",
+        "src/cpp/server/backends/onebit/onebit_server.cpp",
+        "test/cpp/test_laya_client.cpp",
+        "test/cpp/test_onebit_device_lost.cpp",
+        "test/cpp/test_onebit_npu_load_backoff.cpp",
+        "test/cpp/test_onebit_slot_policy.cpp",
+        "test/cpp/test_onebit_vision.cpp",
+        "test/run-laya-router-e2e.sh",
+        "test/server_onebit_vision.py"
+      ],
+      "deps": [],
+      "tests": [
+        "test/cpp/test_onebit_*.cpp",
+        "test/cpp/test_laya_client.cpp"
+      ],
+      "pr": {
+        "slug": "lemonade-onebit-backend",
+        "title": "1bit backend integration",
+        "keep_private": true
+      },
+      "notes": "Private 1bit engine/NPU dependency; never upstream."
+    },
+    {
+      "id": "05-onebit-core-and-router",
+      "order": 5,
+      "classification": "backend-only",
+      "files": [
+        "CMakeLists.txt",
+        "src/cpp/include/lemon/backends/backend_registry.h",
+        "src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h",
+        "src/cpp/include/lemon/router.h",
+        "src/cpp/include/lemon/routing_policy.h",
+        "src/cpp/include/lemon/server.h",
+        "src/cpp/include/lemon/server/api_route.h",
+        "src/cpp/include/lemon/server/model_loader.h",
+        "src/cpp/include/lemon/server/server_context.h",
+        "src/cpp/resources/backend_versions.json",
+        "src/cpp/resources/defaults.json",
+        "src/cpp/resources/schemas/route_policy.schema.json",
+        "src/cpp/resources/schemas/schema-lock.json",
+        "src/cpp/server/backends/llamacpp/llamacpp_server.cpp",
+        "src/cpp/server/models/artifact_store.cpp",
+        "src/cpp/server/models/store_builder.cpp",
+        "src/cpp/server/router.cpp",
+        "src/cpp/server/routes/openai/text/chat_completions.cpp",
+        "src/cpp/server/routes/openai/text/completions.cpp",
+        "src/cpp/server/routes/openai/text/responses.cpp",
+        "src/cpp/server/routing_classifier_services_router.cpp",
+        "src/cpp/server/routing_policy.cpp",
+        "src/cpp/server/runtime_config.cpp",
+        "src/cpp/server/server.cpp",
+        "src/cpp/server/services/model_loader.cpp"
+      ],
+      "deps": [],
+      "tests": [
+        "test/cpp/test_routing_policy_engine.cpp",
+        "test/server_router.py"
+      ],
+      "pr": {
+        "slug": "lemonade-onebit-core-router",
+        "title": "1bit core registration and router plumbing",
+        "keep_private": true
+      },
+      "notes": "Path-sliced; AMX/router/CMake/defaults shared with generic fixes need hunk split before any upstream PR."
+    },
+    {
+      "id": "06-catalog-and-proofs",
+      "order": 6,
+      "classification": "project-only",
+      "files": [
+        "docs/dev/hrx-catalog-proofs.md",
+        "docs/dev/onebit-catalog-proofs.md",
+        "src/cpp/resources/server_models.json",
+        "test/hrx_golden_tiebreak.py",
+        "test/test_hrx_catalogue_rows.py",
+        "test/test_hrx_recipe_proof.py",
+        "test/test_onebit_catalogue_rows.py",
+        "tools/port_fork_delta_sweep.py"
+      ],
+      "deps": [],
+      "tests": [
+        "test/test_hrx_catalogue_rows.py",
+        "test/test_hrx_recipe_proof.py",
+        "test/test_onebit_catalogue_rows.py",
+        "test/hrx_golden_tiebreak.py"
+      ],
+      "pr": {
+        "slug": "lemonade-catalog-proofs",
+        "title": "HRX/1bit catalogue and proof gate",
+        "keep_private": true
+      },
+      "notes": "Project-only catalogue/proof harness; never upstream."
+    },
+    {
+      "id": "07-app-ui",
+      "order": 7,
+      "classification": "project-only",
+      "files": [
+        "src/app/package-lock.json",
+        "src/app/package.json",
+        "src/app/src-tauri/Cargo.lock",
+        "src/app/src/components/BackendManager.tsx",
+        "src/app/src/components/ChatReadinessProgress.tsx",
+        "src/app/src/components/ChatView.tsx",
+        "src/app/src/components/OnebitEngineLogo.tsx",
+        "src/app/tests/chat-readiness-progress.runtime.cjs",
+        "src/app/tests/onebit-logo.runtime.cjs",
+        "src/web-app/package-lock.json",
+        "src/web-app/package.json"
+      ],
+      "deps": [],
+      "tests": [
+        "src/app/tests/onebit-logo.runtime.cjs",
+        "src/app/tests/chat-readiness-progress.runtime.cjs"
+      ],
+      "pr": {
+        "slug": "lemonade-app-ui",
+        "title": "1bit/HRX app UI",
+        "keep_private": true
+      },
+      "notes": "Project-only 1bit UI; never upstream."
+    },
+    {
+      "id": "08-docs-tests-ci",
+      "order": 8,
+      "classification": "mixed",
+      "files": [
+        ".github/workflows/benchmark-regression.yml",
+        ".github/workflows/cpp_server_build_test_release.yml",
+        ".github/workflows/repo-manager.yml",
+        ".github/workflows/runner_heartbeat.yml",
+        ".github/workflows/validate_llamacpp.yml",
+        ".github/workflows/validate_sdcpp.yml",
+        ".github/workflows/validate_vllm.yml",
+        "README.md",
+        "docs/tools/api_examples_cache.json",
+        "mkdocs.yml",
+        "test/api_contract_manifest.json",
+        "test/cpp/test_machine_fit.cpp",
+        "test/cpp/test_routing_policy_engine.cpp",
+        "test/server_endpoints.py",
+        "test/server_llm.py",
+        "test/server_router.py",
+        "test/test_routing_fixtures.py",
+        "test/utils/capabilities.py",
+        "test/utils/server_base.py"
+      ],
+      "deps": [],
+      "tests": [
+        ".github/workflows/*"
+      ],
+      "pr": {
+        "slug": "lemonade-docs-tests-ci",
+        "title": "Mixed docs/tests/CI after release",
+        "split_required": true
+      },
+      "notes": "MIXED: CRLF baseline required git apply --ignore-whitespace; split generic CI/test exits before upstream PR; onebit fixtures stay ours."
+    },
+    {
+      "id": "09-docs-and-rest",
+      "order": 9,
+      "classification": "backend-only",
+      "files": [
+        "docs/api/internal.md",
+        "docs/api/lemonade.md",
+        "docs/assets/models.js",
+        "docs/dev/backends-reference.md",
+        "docs/dev/router-policy.md",
+        "docs/guide/cli.md",
+        "docs/guide/configuration/README.md",
+        "docs/guide/configuration/custom-models.md",
+        "docs/guide/configuration/multi-model.md"
+      ],
+      "deps": [],
+      "tests": [],
+      "pr": {
+        "slug": "lemonade-docs-rest",
+        "title": "Docs and remaining backend files",
+        "split_required": true
+      },
+      "notes": "MIXED: docs for onebit/backend plus generic API docs; split before upstream PR."
+    }
+  ]
+}

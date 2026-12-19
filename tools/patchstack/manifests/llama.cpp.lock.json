@@ -1,0 +1,69 @@
+{
+  "schema": "patchstack-lock/v1",
+  "manifest": "llama.cpp",
+  "base": "1579b02545274244eb159d204218d8dfab37baf0",
+  "fork_ref": "e4e9fc057c9b24238acf605fdccb2bfc39e83b8c",
+  "fork_tree": "b6b3e25e67a8b3ae24d37f5e61c735ffa710859a",
+  "index_tree": "b6b3e25e67a8b3ae24d37f5e61c735ffa710859a",
+  "tree_equal": true,
+  "generated_at": "2026-12-19T20:10:54Z",
+  "patches_committed": false,
+  "patches_committed_note": "not committed: 40 MB; regenerate with patchstack.py export",
+  "patches_total_bytes": 40714162,
+  "patches": [
+    {
+      "id": "01-ci-workflows",
+      "sha256": "1edcdb1879ab9dcce52f47b50caa46e602b5a3e8c6f71f0f517026781e45a22b",
+      "patch_id": "ccaeaa30ba9656a7a99794c2597c6e7fdea081aa",
+      "bytes": 420876
+    },
+    {
+      "id": "02-hrx-loom-kernels",
+      "sha256": "973b99dccde86b36c8685d41c168fe52627bf0fd5810116ed9970e1ff8859230",
+      "patch_id": "dcc14441e831c6340f509deff63729db43605e18",
+      "bytes": 9074916
+    },
+    {
+      "id": "03-hrx-backend-cpp",
+      "sha256": "ca2b9275e9a569c5c72e9751481f8095554db44bd01f63ccd341c517c5d41610",
+      "patch_id": "4d4f0b1f410c8d3e2b57b7ae79505e63fd538d5f",
+      "bytes": 4764256
+    },
+    {
+      "id": "04-hrx-tests",
+      "sha256": "f1769bf79f9af1348cf6ce9250fc7a00cd2c2f1b957f8297052d74f62531c9d8",
+      "patch_id": "749fb2dcbf0a250488f4a410c549fda2a75e5d77",
+      "bytes": 2907073
+    },
+    {
+      "id": "05-generic-build-windows",
+      "sha256": "617bda862a24d326c1e4953b0167f785bb2bb549b0a9a48e76d67f973493fe4e",
+      "patch_id": "f826371982fbcb0b3718a9647c91516ecd11e34e",
+      "bytes": 21991
+    },
+    {
+      "id": "06-generic-test-harness",
+      "sha256": "6a94b970e2621815ce75d911f0eb599043d9553cd53107b95995f8e519f355bb",
+      "patch_id": "67278cc4c98d7b3d7ed32a243323cbd14f35fd5f",
+      "bytes": 2145586
+    },
+    {
+      "id": "07-generic-llama-ggml",
+      "sha256": "596a360f074cad7d282bc8bf8588a106a4e84d66288409b78968c7e9adbe6239",
+      "patch_id": "276d61c865f84df21c12834c09a6818c8691691f",
+      "bytes": 567380
+    },
+    {
+      "id": "08-fork-model-features",
+      "sha256": "0c208a06ba280c3327126cb2f2f5246564063919d0765dd3a1be5cee9cecd7ea",
+      "patch_id": "becb173277441216ca7b44eabaa1b2942fdb6f94",
+      "bytes": 11942622
+    },
+    {
+      "id": "09-docs-and-benchmarks",
+      "sha256": "a80477dd8cc24fff6a17f819bb7402ad0aaf43ae178b52e81026b304db48632a",
+      "patch_id": "827ae5b2d047bd4dd70a3220958856b37a2626c7",
+      "bytes": 8869462
+    }
+  ]
+}

@@ -1,0 +1,1437 @@
+diff --git a/src/cpp/include/lemon/model_size.h b/src/cpp/include/lemon/model_size.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7d1377d181711bdbf37d92737d56f5d6160ec12
+--- /dev/null
++++ b/src/cpp/include/lemon/model_size.h
+@@ -0,0 +1,78 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// The unit of `size` in server_models.json: ONE definition, so a reader cannot
++// disagree with the writer again (engine#1381, found in lemonade#43's review).
++//
++// The field is **decimal gigabytes** (1e9 bytes). The writer is
++// tools/model_sizes.py, which sums the HF repo's blob bytes and divides by 1e9
++// and says so in its own docstring; all 293 rows have followed that convention
++// since lemonade#43.
++//
++// Two readers assumed 2^30 instead, so every tool-written row disagreed with
++// what those readers reported by 7.4 % (2^30 / 1e9 = 1.0737): the Ollama
++// /api/tags route reported a 10.0 GB model as 10 737 418 240 bytes, and
++// artifact_store rounded by 1024^3. Both now convert through this header, and
++// router.cpp's "is this model too big for the NPU driver" threshold names its
++// unit in bytes rather than a bare 10.0.
++//
++// Why decimal and not binary: the number is a *display* of "how big is this
++// model", computed from bytes, and HF (its source) reports bytes. A binary
++// gigabyte would be equally defensible as a unit - but then the writer changes,
++// ~293 rows are rewritten, and every consumer of the field has to move at once.
++// Fixing two readers to the convention the data already has is the smaller and
++// safer correction, and it is the one that leaves the field's meaning written
++// down in exactly one place.
++#pragma once
++
++#include <cstdint>
++
++namespace lemon {
++namespace units {
++
++// Bytes in one gigabyte of the `size` field: decimal, not binary.
++inline constexpr double kBytesPerGigabyte = 1e9;
++
++// The ratio a 2^30 reader used to apply, kept named so a test can assert the
++// readers do *not* apply it (10.0 in the field is 1e10 bytes, never 1.0737e10).
++inline constexpr double kBytesPerGibibyte = 1073741824.0;
++
++// `size` (decimal GB) -> bytes, as an integer count. A non-positive size is 0
++// bytes (no magnitude, and no negative cast); there is no upper clamp, so a
++// caller feeding an absurd size gets an absurd count rather than a wrapped one.
++inline int64_t gigabyte_to_bytes(double gigabytes) {
++    if (!(gigabytes > 0.0)) {
++        return 0;
++    }
++    return static_cast<int64_t>(gigabytes * kBytesPerGigabyte);
++}
++
++// bytes -> `size` (decimal GB) in the field's own unit, unrounded: callers that
++// display it choose their own precision, as artifact_store does.
++inline double bytes_to_gigabyte(uint64_t bytes) {
++    return static_cast<double>(bytes) / kBytesPerGigabyte;
++}
++
++// The system-info figures this field is compared against - the device memory pool
++// (system_info.cpp: pool_size / 1024^3) and system RAM (mem_bytes / 1024^3) - are
++// **binary** gigabytes, so a `size` must be converted before it meets one of them.
++// Comparing the raw field against those numbers measured every catalog row 7.4 %
++// too large and filtered models out that fit (engine#1381 review, store_builder's
++// memory-fit filter). Both directions are named so a caller never multiplies by a
++// bare 1024 somewhere.
++inline double gigabyte_to_gibibyte(double gigabytes) {
++    return gigabytes * kBytesPerGigabyte / kBytesPerGibibyte;
++}
++
++inline double gibibyte_to_gigabyte(double gibibytes) {
++    return gibibytes * kBytesPerGibibyte / kBytesPerGigabyte;
++}
++
++// router.cpp's NPU guard: a model larger than this, in the field's unit, is
++// refused when the auto-context budget fell back. Stated in bytes and derived,
++// so the constant cannot drift from the unit.
++inline constexpr double kNpuModelTooLargeBytes = 10.0 * kBytesPerGigabyte;
++inline constexpr double kNpuModelTooLargeGigabytes = kNpuModelTooLargeBytes / kBytesPerGigabyte;
++
++}  // namespace units
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/server/load_caller.h b/src/cpp/include/lemon/server/load_caller.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad8ba9327ce42eaac518c08f295c0209b4a975e0
+--- /dev/null
++++ b/src/cpp/include/lemon/server/load_caller.h
+@@ -0,0 +1,73 @@
++/*
++ * Copyright 2026 bong-water-water-bong
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#pragma once
++
++#include <cstdio>
++#include <sstream>
++#include <string>
++
++#include <httplib.h>
++
++namespace lemon {
++
++// Who asked for a load. A load that fails is otherwise anonymous in the log: the c28 take has three
++// `POST /api/v1/load` requests carrying `onebit_backend=hrx` that no shipped script admits to sending
++// (the release check, puppy-check and the image all lack the string), and nothing in lemond could name
++// the caller. The access log records the path, not the body or the client, so this names all three:
++// the peer address, the User-Agent, and the request body.
++//
++// Bounded on purpose: a load body is a model name plus options, and a stray megabyte must not become a
++// log line. The clip marker carries the true length so a truncated body is never mistaken for a short one.
++//
++// One line, always: a body or User-Agent that carries a newline would otherwise write extra lines, and
++// the last of them can read as any other log record. That is not an attack scenario -- `curl -d @load.json`
++// with a pretty-printed body does it by accident, and the `-A` header is the client's to set. So control
++// characters are escaped, and so are the quote and the backslash, which otherwise make the escapes
++// themselves ambiguous.
++inline std::string load_field(const std::string& s, size_t max_chars) {
++    std::string escaped;
++    escaped.reserve(s.size());
++    for (unsigned char c : s) {
++        switch (c) {
++            case '\n': escaped += "\\n"; break;
++            case '\r': escaped += "\\r"; break;
++            case '\t': escaped += "\\t"; break;
++            case '"': escaped += "\\\""; break;
++            case '\\': escaped += "\\\\"; break;
++            default:
++                if (c < 0x20 || c == 0x7f) {
++                    char buf[8];
++                    std::snprintf(buf, sizeof(buf), "\\x%02x", c);
++                    escaped += buf;
++                } else {
++                    escaped += static_cast<char>(c);
++                }
++        }
++    }
++    if (escaped.size() <= max_chars) return escaped;
++    return escaped.substr(0, max_chars) + "\u2026(" + std::to_string(s.size()) + " bytes)";
++}
++
++inline std::string load_caller(const httplib::Request& http) {
++    std::ostringstream out;
++    out << "from " << (http.remote_addr.empty() ? std::string("?") : http.remote_addr)
++        << " ua=\"" << load_field(http.get_header_value("User-Agent"), 120) << "\""
++        << " body=" << load_field(http.body, 512);
++    return out.str();
++}
++
++}  // namespace lemon
+diff --git a/src/cpp/include/lemon/server/model_options.h b/src/cpp/include/lemon/server/model_options.h
+index 6bbaa14548c972b4a4a610fbb302cb72c402ac84..f7598f187e75f8ee76b136036c96376f80f46369 100644
+--- a/src/cpp/include/lemon/server/model_options.h
++++ b/src/cpp/include/lemon/server/model_options.h
+@@ -1,6 +1,8 @@
+ #pragma once
+ 
++#include <cstdint>
+ #include <functional>
++#include <set>
+ #include <string>
+ #include <vector>
+ 
+@@ -28,4 +30,28 @@ void respond_with_model_options(ServerContext& ctx, const std::string& id,
+                                 httplib::Response& res, const ModelOptionsMutation& mutation);
+ std::vector<RouteError> model_options_errors();
+ 
++// 'ctx_size' is a settable option only for recipes that launch with a server-side
++// context flag. A recipe that sizes its context from the model's own bundle (loom,
++// whispercpp, kokoro, trellis) would answer "unknown option", which reads like a
++// typo and hides both the reason and the capacity the model already has.
++//
++// The four recipes whose bundle really carries the context capacity, measured by
++// POSTing ctx_size at each and reading the reply. Any other recipe without a
++// ctx_size key keeps the generic "unknown option": it may lack the key for a
++// different reason (a backend that takes no context, or one supplied from
++// outside), and a wrong reason is worse than an unspecific one.
++inline bool ctx_size_comes_from_bundle(const std::string& recipe) {
++    static const std::set<std::string> kMeasured{"loom", "whispercpp", "kokoro", "trellis"};
++    return kMeasured.count(recipe) > 0;
++}
++
++inline std::string ctx_size_fixed_message(const std::string& recipe, std::int64_t context_window) {
++    std::string message = "'ctx_size' is not settable for the '" + recipe +
++        "' recipe: its context capacity comes from the model bundle, not from a server flag";
++    if (context_window > 0) {
++        message += " (" + std::to_string(context_window) + " tokens)";
++    }
++    return message;
++}
++
+ } // namespace lemon
+diff --git a/src/cpp/include/lemon/server_process.h b/src/cpp/include/lemon/server_process.h
+index 0bf433f6404171834951e8f3c5acc361fee948d8..8591de7d45801b12cf5b4c5aa56bbb16827efcd4 100644
+--- a/src/cpp/include/lemon/server_process.h
++++ b/src/cpp/include/lemon/server_process.h
+@@ -44,6 +44,10 @@ public:
+     utils::ProcessHandle handle() const { return handle_; }
+     const std::vector<std::string>& command_line() const { return command_line_; }
+ 
++    // The wait after this server's child exits, before the next child may start. -1 keeps the
++    // platform default (2 s); a backend whose child is reaped before the wait passes its own.
++    void set_cleanup_wait_ms(int ms) { cleanup_wait_ms_ = ms; }
++
+ protected:
+     void spawn(std::vector<std::string> command_line, const std::string& working_dir,
+                const std::vector<std::pair<std::string, std::string>>& env);
+@@ -53,6 +57,7 @@ protected:
+ 
+ private:
+     ProcessOutput output_;
++    int cleanup_wait_ms_ = -1;
+ };
+ 
+ class NativeProcess : public ServerProcess {
+diff --git a/src/cpp/include/lemon/utils/json_utils.h b/src/cpp/include/lemon/utils/json_utils.h
+index 72a4de3110230ddfcfed83afc7aad28d61ccf6cd..84f4c22314c195326cdf18a50e86159a81c192d7 100644
+--- a/src/cpp/include/lemon/utils/json_utils.h
++++ b/src/cpp/include/lemon/utils/json_utils.h
+@@ -45,6 +45,15 @@ public:
+         return default_value;
+     }
+ 
++    // Replace bytes that are not valid UTF-8 with U+FFFD, in place, for every string in
++    // the value (root included). nlohmann::json refuses to serialize such a string at all
++    // (type_error.316), and the strings in a status object can come from the OS: a Windows
++    // path or a localized message is in the ANSI code page, not UTF-8.
++    static void sanitize_strings(json& value);
++
++    // The same conversion for one string, used where a value is built by hand.
++    static std::string sanitize_string(const std::string& text);
++
+     // Encode binary data to base64 string
+     static std::string base64_encode(const std::string& input);
+ 
+diff --git a/src/cpp/include/lemon/utils/process_manager.h b/src/cpp/include/lemon/utils/process_manager.h
+index b2ad14d7ce5409be82ae4c65203a43fd4f0e9a3f..f16c4976a0faabcaff357bb2431d3cf1b286022a 100644
+--- a/src/cpp/include/lemon/utils/process_manager.h
++++ b/src/cpp/include/lemon/utils/process_manager.h
+@@ -36,7 +36,7 @@ public:
+         bool capture_stderr = true,
+         const std::vector<std::pair<std::string, std::string>>& env_vars = {});
+ 
+-    static void stop_process(ProcessHandle handle);
++    static void stop_process(ProcessHandle handle, int cleanup_wait_ms = -1);
+ 
+     // Must be non-mutating: on POSIX it must not reap the child, because
+     // status/health checks may call this frequently.
+diff --git a/src/cpp/include/lemon/utils/process_platform.h b/src/cpp/include/lemon/utils/process_platform.h
+index b41fa7e6fa9601897539bbff46cdeda117d70b42..23e4e554f65a6424a50f7f84b5e5957c33d9c22b 100644
+--- a/src/cpp/include/lemon/utils/process_platform.h
++++ b/src/cpp/include/lemon/utils/process_platform.h
+@@ -21,7 +21,10 @@ public:
+         bool filter_health_logs,
+         const std::vector<std::pair<std::string, std::string>>& env_vars) = 0;
+ 
+-    virtual void terminate(ProcessHandle handle) = 0;
++    // cleanup_wait_ms is the wait after the child exits, before the next child may start:
++    // -1 keeps the platform default (on Linux, LEMONADE_GPU_CLEANUP_WAIT_MS or 2 s), and a
++    // backend that has measured its own child passes its value.
++    virtual void terminate(ProcessHandle handle, int cleanup_wait_ms) = 0;
+     virtual bool is_running(ProcessHandle handle) = 0;
+     virtual int get_exit_code(ProcessHandle handle) = 0;
+     virtual int wait_for_exit(ProcessHandle handle, int timeout_seconds) = 0;
+diff --git a/src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp b/src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp
+index 119c64f15a26c9522639a3003125248f170ba14b..a3fae301553467f36ee4c7027ec81dcfe988c18f 100644
+--- a/src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp
++++ b/src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp
+@@ -39,6 +39,26 @@ namespace backends {
+ 
+ static const std::string DRIVER_INSTALL_URL = "https://lemonade-server.ai/driver_install.html";
+ 
++// FLM's NPU attention layout allocates ctx + 128 and walks at most 16384 chunks (MAX_L_LIMIT), so its 16384
++// tier never loads ("max_len 16512 ... past the 1024 its 10-bit BD dimension can walk"). 8192 is the largest
++// tier it can build: 10240, 12288, 14336, 16256, 16384, 32768 and 57139 were all rejected on device while
++// 8192 answered. Handing a model's declared window through unclamped (57139 for qwen3.8-mtp:27b) made every
++// FLM model whose config.json is bigger fail to load and answer HTTP 500 (issue #587).
++constexpr int64_t FLM_NPU_MAX_CTX = 8192;
++
++namespace {
++
++int clamp_ctx_for_flm(int ctx_size) {
++    if (ctx_size <= 0 || ctx_size <= FLM_NPU_MAX_CTX) {
++        return ctx_size;
++    }
++    LOG(WARNING, "FastFlowLM") << "ctx_size " << ctx_size << " is above what the NPU attention layout can "
++                               << "allocate; using " << FLM_NPU_MAX_CTX << " instead" << std::endl;
++    return static_cast<int>(FLM_NPU_MAX_CTX);
++}
++
++}  // namespace
++
+ 
+ InstallParams FastFlowLMServer::get_install_params(const std::string& backend, const std::string& version) {
+     InstallParams params;
+@@ -151,7 +171,7 @@ void FastFlowLMServer::load(const std::string& model_name,
+                             bool do_not_upgrade) {
+     LOG(INFO, "FastFlowLM") << "Loading model: " << model_name << std::endl;
+ 
+-    int ctx_size = options.get_option("ctx_size");
++    int ctx_size = clamp_ctx_for_flm(options.get_option("ctx_size"));
+     std::string flm_args = options.get_option("flm_args");
+     FLMArgResolution flm_arg_resolution = resolve_flm_args(flm_args, ctx_size);
+ 
+@@ -493,7 +513,8 @@ namespace {
+ class FlmOps : public BackendOps {
+ public:
+     void populate_metadata(ModelInfo& info, const BackendOpsContext&) const override {
+-        info.max_context_window = read_flm_max_context_window(info);
++        // advertise what the backend can serve, not the window its config.json declares
++        info.max_context_window = std::min<int64_t>(read_flm_max_context_window(info), FLM_NPU_MAX_CTX);
+     }
+ 
+     std::string resolve_checkpoint_path(const ModelInfo&,
+diff --git a/src/cpp/server/core/api_route.cpp b/src/cpp/server/core/api_route.cpp
+index 6388f2c8f5773361e40ddaf15677424f58d48527..b1b6e2a31f7b8f5d2b904ece92f8ca0cef3c4e61 100644
+--- a/src/cpp/server/core/api_route.cpp
++++ b/src/cpp/server/core/api_route.cpp
+@@ -11,6 +11,7 @@
+ #include "../telemetry.h"
+ #include "lemon/anthropic_error.h"
+ #include "lemon/error_types.h"
++#include "lemon/heavy_work_hold.h"
+ #include "lemon/model_manager.h"
+ #include "lemon/route_decision_response.h"
+ #include "lemon/router.h"
+@@ -676,6 +677,72 @@ bool ApiRoute::check_args(RouteRequest& req, httplib::Response& res, bool query_
+     return true;
+ }
+ 
++namespace {
++
++// The keepalive a parked streaming request sends: an SSE comment line, so no client reads it as data. The hold's
++// reason is arbitrary text, and a CR or LF in it would end the comment and inject a line into the stream.
++bool write_hold_comment(httplib::DataSink& sink, const HeavyWorkHold* hold) {
++    std::string comment = ": held";
++    if (hold) {
++        const json status = hold->status();
++        if (status.value("active", false)) {
++            std::string reason = status.value("reason", "");
++            for (char& c : reason) {
++                if (c == '\r' || c == '\n') c = ' ';
++            }
++            if (!reason.empty()) comment += " " + reason;
++        }
++    }
++    comment += "\n\n";
++    return sink.write(comment.c_str(), comment.size());
++}
++
++// A load that fails after the 200 cannot set a status any more, so the stream carries the error instead.
++bool write_stream_load_error(httplib::DataSink& sink, ErrorFormat format, const std::string& message) {
++    std::string body;
++    switch (format) {
++        case ErrorFormat::OpenAi: {
++            json payload;
++            payload["error"] = {{"message", message}, {"type", "model_load_error"}};
++            body = "data: " + payload.dump() + "\n\ndata: [DONE]\n\n";
++            break;
++        }
++        case ErrorFormat::Anthropic: {
++            json payload;
++            payload["type"] = "error";
++            payload["error"] = {{"type", "api_error"}, {"message", message}};
++            body = "event: error\ndata: " + payload.dump() + "\n\n";
++            break;
++        }
++        case ErrorFormat::Plain:
++            return false;
++    }
++    return sink.write(body.c_str(), body.size());
++}
++
++// The auto-load of a streaming route, run once its answer has started so the client sees the wait.
++std::function<bool(httplib::DataSink&)> defer_model_load(
++    ModelLoader* loader, HeavyWorkHold* hold, const std::string& model, const json& options,
++    std::shared_ptr<telemetry::InferenceSpan> span, ErrorFormat format) {
++    return [loader, hold, model, options, span, format](httplib::DataSink& sink) {
++        auto on_hold_wait = [&sink, hold] { return write_hold_comment(sink, hold); };
++        try {
++            loader->ensure_loaded(model, options, LoadPurpose::UserInference, nullptr, on_hold_wait);
++            if (span) span->cancel();
++            return true;
++        } catch (const std::exception& e) {
++            LOG(ERROR, "Server") << "Failed to load model: " << e.what() << std::endl;
++            if (span) span->end_with_error(e.what());
++            write_stream_load_error(sink, format, e.what());
++            // End the chunked body properly: a bare EOF here reads as a broken stream, not as the error event.
++            if (sink.done) sink.done();
++            return false;
++        }
++    };
++}
++
++} // namespace
++
+ void ApiRoute::stream_response(RouteRequest& req, httplib::Response& res, StreamFn fn,
+                                const std::string& content_type) {
+     res.set_header("Cache-Control", "no-cache");
+@@ -690,12 +757,13 @@ void ApiRoute::stream_response(RouteRequest& req, httplib::Response& res, Stream
+         : json(nullptr);
+     std::string body = req.body.is_null() ? req.http.body : req.body.dump();
+     std::function<bool()> is_closed = req.http.is_connection_closed;
++    std::function<bool(httplib::DataSink&)> deferred_load = std::move(req.deferred_model_load);
+ 
+     res.set_chunked_content_provider(
+         content_type,
+         [body = std::move(body), route_decision_json = std::move(route_decision_json),
+-         is_closed = std::move(is_closed), fn = std::move(fn)](size_t offset,
+-                                                                httplib::DataSink& sink) {
++         is_closed = std::move(is_closed), fn = std::move(fn),
++         deferred_load = std::move(deferred_load)](size_t offset, httplib::DataSink& sink) {
+             if (offset > 0) {
+                 return false;
+             }
+@@ -705,7 +773,8 @@ void ApiRoute::stream_response(RouteRequest& req, httplib::Response& res, Stream
+             }
+             WrappedServer::RequestCancelScope cancel_scope(token);
+             stream_with_route_decision(sink, route_decision_json,
+-                                       [&body, &fn](httplib::DataSink& route_sink) {
++                                       [&body, &fn, &deferred_load](httplib::DataSink& route_sink) {
++                                           if (deferred_load && !deferred_load(route_sink)) return;
+                                            fn(body, route_sink);
+                                        });
+             return false;
+@@ -740,17 +809,23 @@ void ModelRoute::handle(RouteRequest& req, httplib::Response& res) {
+                 : telemetry::TelemetryTracker::start_span(load_span_name.kind,
+                                                           load_span_name.name, req.model,
+                                                           req.body);
++            const json load_options = ModelLoader::load_options(req.arg(model_loading::kCtxSize));
+             if (span) telemetry::apply_route_attributes(*span);
+-            try {
+-                ctx_.model_loader->ensure_loaded(req.model,
+-                                                 ModelLoader::load_options(req.arg(model_loading::kCtxSize)));
+-            } catch (const std::exception& e) {
+-                LOG(ERROR, "Server") << "Failed to load model: " << e.what() << std::endl;
+-                ctx_.model_loader->write_load_error(res, req.model, e.what());
+-                if (span) span->end_with_error(e.what());
+-                return;
++            if (answer_streams(req) && ctx_.router->slot_section_active()) {
++                // A hold has the slots: start the answer now, so the wait is visible, and load from inside it.
++                req.deferred_model_load = defer_model_load(ctx_.model_loader, ctx_.hold, req.model,
++                                                            load_options, span, req.spec.error_format);
++            } else {
++                try {
++                    ctx_.model_loader->ensure_loaded(req.model, load_options);
++                } catch (const std::exception& e) {
++                    LOG(ERROR, "Server") << "Failed to load model: " << e.what() << std::endl;
++                    ctx_.model_loader->write_load_error(res, req.model, e.what());
++                    if (span) span->end_with_error(e.what());
++                    return;
++                }
++                if (span) span->cancel();
+             }
+-            if (span) span->cancel();
+         }
+ 
+         run(req, res);
+@@ -863,6 +938,11 @@ void ApiRoute::record_usage(const json& response, const RouteRequest& req) const
+ 
+ void set_error_response(const json& response, httplib::Response& res, const RouteError& fallback) {
+     res.status = get_error_status_code(response, fallback.status);
++    // the backend's Retry-After, carried as error.retry_after by create_backend_error_response
++    if (response.is_object() && response.contains("error") && response["error"].is_object() &&
++        response["error"].contains("retry_after") && response["error"]["retry_after"].is_number_integer()) {
++        res.set_header("Retry-After", std::to_string(response["error"]["retry_after"].get<int>()));
++    }
+     res.set_content(response.dump(), "application/json");
+ }
+ 
+diff --git a/src/cpp/server/models/scan_catalog.cpp b/src/cpp/server/models/scan_catalog.cpp
+index 54197788dbb5b977f817ec661828bf89fc681503..913054c0887bb3d696610214137a3a3db4ed3f09 100644
+--- a/src/cpp/server/models/scan_catalog.cpp
++++ b/src/cpp/server/models/scan_catalog.cpp
+@@ -6,6 +6,7 @@
+ #include "lemon/gguf_reader.h"
+ #include "lemon/gguf_shard_utils.h"
+ #include "lemon/hf_variants.h"
++#include "lemon/model_size.h"
+ #include "lemon/models/model_index.h"
+ #include "lemon/utils/aixlog.hpp"
+ #include "lemon/utils/path_utils.h"
+@@ -306,7 +307,7 @@ std::map<std::string, ModelInfo> ScanCatalog::enumerate(
+                 total_size += fs::file_size(model_file);
+             } catch (...) {}
+         }
+-        info.size = static_cast<double>(total_size) / (1024.0 * 1024.0 * 1024.0);
++        info.size = lemon::units::bytes_to_gigabyte(total_size);
+ 
+         if (!mmproj_file.empty()) {
+             info.checkpoints["mmproj"] = mmproj_file.filename().string();
+@@ -427,7 +428,7 @@ void ScanCatalog::scan_directory(
+         uint64_t file_size = 0;
+         try {
+             file_size = static_cast<uint64_t>(fs::file_size(gguf_path));
+-            total_size += static_cast<double>(file_size) / (1024.0 * 1024.0 * 1024.0);
++            total_size += lemon::units::bytes_to_gigabyte(file_size);
+         } catch (...) {}
+ 
+         if (gguf_reader_detail::contains_ignore_case(gguf_path.filename().string(), "mmproj")) {
+@@ -488,7 +489,7 @@ void ScanCatalog::scan_directory(
+             ModelInfo info = init_info(variant_id);
+             info.checkpoints["main"] = path.string();
+             info.resolved_paths["main"] = path.string();
+-            info.size = static_cast<double>(v.size_bytes) / (1024.0 * 1024.0 * 1024.0);
++            info.size = lemon::units::bytes_to_gigabyte(v.size_bytes);
+ 
+             if (!deployment_label.empty()) {
+                 add_label_once(info.labels, deployment_label);
+diff --git a/src/cpp/server/models/sync_service.cpp b/src/cpp/server/models/sync_service.cpp
+index 7f3697228f543003de4707c8c6cf2ee4abf2a1c8..57e026cf1ded650180d606723f9a8e9fd42ea9bf 100644
+--- a/src/cpp/server/models/sync_service.cpp
++++ b/src/cpp/server/models/sync_service.cpp
+@@ -4,6 +4,7 @@
+ #include <lemon/models/store.h>
+ #include <lemon/runtime_config.h>
+ #include <lemon/utils/aixlog.hpp>
++#include <lemon/utils/json_utils.h>
+ 
+ #include <algorithm>
+ #include <utility>
+@@ -81,7 +82,7 @@ json SyncService::sync(const std::vector<std::string>& target_models, bool dry_r
+ 
+         json status_info = status();
+         bool running = status_info.value("already_in_progress", false);
+-        return json{
++        json result{
+             {"status", running ? "in_progress" : (failed_models.empty() ? "success" : "failed")},
+             {"dry_run", true},
+             {"already_in_progress", running},
+@@ -93,6 +94,8 @@ json SyncService::sync(const std::vector<std::string>& target_models, bool dry_r
+             {"models_up_to_date", models_up_to_date},
+             {"failed_models", failed_models}
+         };
++        utils::JsonUtils::sanitize_strings(result);
++        return result;
+     }
+ 
+     const Enqueued enqueue_res = enqueue(target_models, attach_if_running);
+@@ -198,6 +201,10 @@ json SyncService::status_locked() const {
+             {"percent", state_.percent}
+         };
+     }
++    // Model names, file paths and error text reach this object from the OS and from
++    // backends, so a non-UTF-8 byte (a Windows path in the ANSI code page, a localized
++    // message) would make the route's dump() throw instead of answering.
++    utils::JsonUtils::sanitize_strings(j);
+     return j;
+ }
+ 
+diff --git a/src/cpp/server/routes/lemonade/load/load.cpp b/src/cpp/server/routes/lemonade/load/load.cpp
+index f67847cf1a001752d6cc887a30f9079e8e2ff6e1..dfb83b8d75c0f6b056ec7bf0b01106fd49b37152 100644
+--- a/src/cpp/server/routes/lemonade/load/load.cpp
++++ b/src/cpp/server/routes/lemonade/load/load.cpp
+@@ -10,6 +10,7 @@
+ #include "lemon/recipe_options.h"
+ #include "lemon/router.h"
+ #include "lemon/server/api_route.h"
++#include "lemon/server/load_caller.h"
+ #include "lemon/server/model_loader.h"
+ #include "lemon/server/shared_args.h"
+ 
+@@ -186,6 +187,8 @@ public:
+ 
+         auto thread_id = std::this_thread::get_id();
+         LOG(DEBUG, "Server") << "===== LOAD ENDPOINT ENTERED (Thread: " << thread_id << ") =====" << std::endl;
++        // Before anything can fail, so a load that is rejected is attributable too.
++        LOG(INFO, "Server") << "Load request " << load_caller(req.http) << std::endl;
+ 
+         ModelManager& model_manager = *ctx_.model_manager;
+ 
+diff --git a/src/cpp/server/routes/ollama/tags.cpp b/src/cpp/server/routes/ollama/tags.cpp
+index ad894cf323da8c166bbfd734370b189c73775a51..c13d1b3d3169ad95a118db39ef3659342bf28d05 100644
+--- a/src/cpp/server/routes/ollama/tags.cpp
++++ b/src/cpp/server/routes/ollama/tags.cpp
+@@ -1,6 +1,7 @@
+ #include <lemon/utils/aixlog.hpp>
+ 
+ #include "lemon/model_manager.h"
++#include "lemon/model_size.h"
+ #include "lemon/server/api_route.h"
+ #include "lemon/server/gateway_conversion.h"
+ 
+@@ -62,8 +63,9 @@ public:
+             response["models"] = json::array();
+ 
+             for (const auto& [id, info] : models) {
+-                // info.size is in GB (2^30 bytes).
+-                int64_t size_bytes = static_cast<int64_t>(info.size * 1073741824.0);
++                // info.size is decimal gigabytes (1e9 bytes) - see lemon/model_size.h. It used to be
++                // read as 2^30, which reported every tool-written row 7.4 % too large (engine#1381).
++                int64_t size_bytes = lemon::units::gigabyte_to_bytes(info.size);
+                 response["models"].push_back({
+                     {"name", id + ":latest"},
+                     {"model", id + ":latest"},
+diff --git a/src/cpp/server/routes/openai/models/models_id_options_post.cpp b/src/cpp/server/routes/openai/models/models_id_options_post.cpp
+index 1064d48147f72c5f1c3c48f9f5b58c372924b286..c3398d44501d4ac8db4b5ec6b47d80fd779a3c6e 100644
+--- a/src/cpp/server/routes/openai/models/models_id_options_post.cpp
++++ b/src/cpp/server/routes/openai/models/models_id_options_post.cpp
+@@ -138,8 +138,13 @@ public:
+                 for (const auto& [key, value] : body.items()) {
+                     if (key == kModelName.name) continue;
+                     if (!allowed.count(key)) {
+-                        write_plain_error(r, kUnknownOption, "Unknown option '" + key +
+-                                          "' for recipe '" + info.recipe + "'");
++                        // ctx_size has its own answer for a recipe that cannot take it:
++                        // "unknown option" would hide why the value cannot be honoured.
++                        write_plain_error(r, kUnknownOption,
++                                          key == model_options::kCtxSize.name &&
++                                                  ctx_size_comes_from_bundle(info.recipe)
++                                              ? ctx_size_fixed_message(info.recipe, info.max_context_window)
++                                              : "Unknown option '" + key + "' for recipe '" + info.recipe + "'");
+                         return false;
+                     }
+                     if (is_live_process_option(key)) {
+diff --git a/src/cpp/server/server_process.cpp b/src/cpp/server/server_process.cpp
+index 127b44660e5ab34503fad278da7fa911347dae6d..8408e45d4e5b0b1f3516cb27d5af67e667605f3b 100644
+--- a/src/cpp/server/server_process.cpp
++++ b/src/cpp/server/server_process.cpp
+@@ -71,7 +71,7 @@ void ServerProcess::stop() {
+     if (ProcessManager::is_running(handle_)) {
+         LOG(INFO, "ServerProcess") << "Stopping " << command_line_.front() << " (PID "
+                                    << handle_.pid << ")" << std::endl;
+-        ProcessManager::stop_process(handle_);
++        ProcessManager::stop_process(handle_, cleanup_wait_ms_);
+     } else {
+         const int exit_code = ProcessManager::reap_process(handle_);
+         LOG(ERROR, "ServerProcess") << command_line_.front() << " (PID " << handle_.pid
+diff --git a/src/cpp/server/utils/json_utils.cpp b/src/cpp/server/utils/json_utils.cpp
+index 1cf1616787703691751f6508f33ad764f827e541..df66e84c5ae567c86fd8d0e226053d51257efcdd 100644
+--- a/src/cpp/server/utils/json_utils.cpp
++++ b/src/cpp/server/utils/json_utils.cpp
+@@ -116,6 +116,84 @@ bool JsonUtils::has_key(const json& j, const std::string& key) {
+     return j.contains(key) && !j[key].is_null();
+ }
+ 
++namespace {
++
++// Length of the UTF-8 sequence that starts at text[i], or 0 when the byte there
++// does not start a well-formed sequence (overlong, surrogate, out of range, or
++// truncated).
++size_t utf8_sequence_length(const std::string& text, size_t i) {
++    const unsigned char lead = static_cast<unsigned char>(text[i]);
++    size_t length = 0;
++    unsigned int codepoint = 0;
++    if (lead < 0x80) return 1;
++    if ((lead & 0xE0) == 0xC0) { length = 2; codepoint = lead & 0x1F; }
++    else if ((lead & 0xF0) == 0xE0) { length = 3; codepoint = lead & 0x0F; }
++    else if ((lead & 0xF8) == 0xF0) { length = 4; codepoint = lead & 0x07; }
++    else return 0;
++    if (i + length > text.size()) return 0;
++    for (size_t k = 1; k < length; ++k) {
++        const unsigned char continuation = static_cast<unsigned char>(text[i + k]);
++        if ((continuation & 0xC0) != 0x80) return 0;
++        codepoint = (codepoint << 6) | (continuation & 0x3F);
++    }
++    if (length == 2 && codepoint < 0x80) return 0;                       // overlong
++    if (length == 3 && codepoint < 0x800) return 0;                      // overlong
++    if (length == 4 && codepoint < 0x10000) return 0;                    // overlong
++    if (codepoint > 0x10FFFF) return 0;                                  // beyond Unicode
++    if (codepoint >= 0xD800 && codepoint <= 0xDFFF) return 0;            // surrogate half
++    return length;
++}
++
++} // namespace
++
++std::string JsonUtils::sanitize_string(const std::string& text) {
++    const char* const replacement = "\xEF\xBF\xBD";  // U+FFFD
++    std::string out;
++    out.reserve(text.size());
++    size_t i = 0;
++    while (i < text.size()) {
++        const size_t length = utf8_sequence_length(text, i);
++        if (length == 0) {
++            out += replacement;
++            ++i;
++            continue;
++        }
++        out.append(text, i, length);
++        i += length;
++    }
++    return out;
++}
++
++void JsonUtils::sanitize_strings(json& value) {
++    if (value.is_string()) {
++        const std::string text = value.get<std::string>();
++        const std::string safe = sanitize_string(text);
++        if (safe != text) {
++            value = safe;
++        }
++        return;
++    }
++    if (value.is_array()) {
++        for (auto& element : value) {
++            sanitize_strings(element);
++        }
++        return;
++    }
++    if (value.is_object()) {
++        // Keys are data too: `sync` status maps are keyed by model name, and a name
++        // that came from a CP1250 path is bytes, not UTF-8. Rebuild instead of walking
++        // in place, because sanitising a key moves the entry. Two keys that collapse
++        // onto the same sanitised name keep the later one, which is what a status
++        // object wants (one entry per model, last write wins).
++        json rebuilt = json::object();
++        for (auto it = value.begin(); it != value.end(); ++it) {
++            sanitize_strings(it.value());
++            rebuilt[sanitize_string(it.key())] = it.value();
++        }
++        value = std::move(rebuilt);
++    }
++}
++
+ std::string JsonUtils::base64_encode(const std::string& input) {
+     static const char base64_chars[] =
+         "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+diff --git a/src/cpp/server/utils/platform/process_linux.cpp b/src/cpp/server/utils/platform/process_linux.cpp
+index 57b0a84fcabc37b9e9a1f9576854f4d52bbde02e..1c00e21967ab3a89a5f1937afb3328eccd7f5427 100644
+--- a/src/cpp/server/utils/platform/process_linux.cpp
++++ b/src/cpp/server/utils/platform/process_linux.cpp
+@@ -15,6 +15,7 @@
+ #include <fcntl.h>
+ #include <errno.h>
+ #include <cstring>
++#include <cstdlib>
+ #include <thread>
+ #include <chrono>
+ #include <algorithm>
+@@ -103,7 +104,7 @@ public:
+         bool filter_health_logs,
+         const std::vector<std::pair<std::string, std::string>>& env_vars) override;
+ 
+-    void terminate(ProcessHandle handle) override;
++    void terminate(ProcessHandle handle, int cleanup_wait_ms) override;
+     bool is_running(ProcessHandle handle) override;
+     int get_exit_code(ProcessHandle handle) override;
+     int wait_for_exit(ProcessHandle handle, int timeout_seconds) override;
+@@ -305,7 +306,29 @@ ProcessHandle LinuxProcessPlatform::spawn(
+     return handle;
+ }
+ 
+-void LinuxProcessPlatform::terminate(ProcessHandle handle) {
++// The wait after a child exits exists for Vulkan/ROCm contexts that can outlive the process (upstream #514). On the
++// onebit/HRX one-hop path the child is reaped before the wait begins: 0 ms measured clean over 20 evict+load cycles
++// (no failed load, no dead child, no router retry), while exit-and-respawn itself costs 0.12 s. Shipped default stays
++// at 2 s; a deploy whose backends are all HRX can lower it.
++// Layering: an explicit LEMONADE_GPU_CLEANUP_WAIT_MS is the operator's word and wins over a backend's own value;
++// with nothing set, the backend's measured value wins over the 2 s default.
++static std::chrono::milliseconds gpu_cleanup_wait(int backend_ms) {
++    constexpr int kDefaultMs = 2000;
++    const char* raw = std::getenv("LEMONADE_GPU_CLEANUP_WAIT_MS");
++    if (raw && raw[0] != '\0') {
++        try {
++            return std::chrono::milliseconds(std::max(0, std::stoi(raw)));
++        } catch (...) {
++            return std::chrono::milliseconds(kDefaultMs);
++        }
++    }
++    if (backend_ms >= 0) {
++        return std::chrono::milliseconds(backend_ms);
++    }
++    return std::chrono::milliseconds(kDefaultMs);
++}
++
++void LinuxProcessPlatform::terminate(ProcessHandle handle, int backend_wait_ms) {
+     if (handle.pid <= 0) {
+         return;
+     }
+@@ -319,7 +342,7 @@ void LinuxProcessPlatform::terminate(ProcessHandle handle) {
+             LOG(INFO, "ProcessManager") << "Process already exited; reaped PID "
+                                         << handle.pid << std::endl;
+             LOG(INFO, "ProcessManager") << "Process terminated, waiting for GPU driver cleanup..." << std::endl;
+-            std::this_thread::sleep_for(std::chrono::seconds(2));
++            std::this_thread::sleep_for(gpu_cleanup_wait(backend_wait_ms));
+             return;
+         }
+     } else if (errno == ECHILD) {
+@@ -361,7 +384,7 @@ void LinuxProcessPlatform::terminate(ProcessHandle handle) {
+     }
+ 
+     LOG(INFO, "ProcessManager") << "Process terminated, waiting for GPU driver cleanup..." << std::endl;
+-    std::this_thread::sleep_for(std::chrono::seconds(2));
++    std::this_thread::sleep_for(gpu_cleanup_wait(backend_wait_ms));
+ }
+ 
+ bool LinuxProcessPlatform::is_running(ProcessHandle handle) {
+diff --git a/src/cpp/server/utils/platform/process_macos.cpp b/src/cpp/server/utils/platform/process_macos.cpp
+index 4765e8a573061614b50206e4d07a47c34654256e..8ff5de2f857d7f80f5d2065f2bb85a6218928df2 100644
+--- a/src/cpp/server/utils/platform/process_macos.cpp
++++ b/src/cpp/server/utils/platform/process_macos.cpp
+@@ -62,7 +62,7 @@ public:
+         bool filter_health_logs,
+         const std::vector<std::pair<std::string, std::string>>& env_vars) override;
+ 
+-    void terminate(ProcessHandle handle) override;
++    void terminate(ProcessHandle handle, int cleanup_wait_ms) override;
+     bool is_running(ProcessHandle handle) override;
+     int get_exit_code(ProcessHandle handle) override;
+     int wait_for_exit(ProcessHandle handle, int timeout_seconds) override;
+@@ -273,7 +273,13 @@ ProcessHandle MacOSProcessPlatform::spawn(
+ }
+ 
+ // Reuse Unix implementations for other methods
+-void MacOSProcessPlatform::terminate(ProcessHandle handle) {
++// Same wait as Linux (a Vulkan/ROCm context can outlive the child, upstream #514); a backend that has
++// measured its own child passes its value, and -1 keeps the 2 s default.
++static std::chrono::milliseconds cleanup_wait(int backend_ms) {
++    return std::chrono::milliseconds(backend_ms >= 0 ? backend_ms : 2000);
++}
++
++void MacOSProcessPlatform::terminate(ProcessHandle handle, int backend_wait_ms) {
+     if (handle.pid <= 0) {
+         return;
+     }
+@@ -287,7 +293,7 @@ void MacOSProcessPlatform::terminate(ProcessHandle handle) {
+             LOG(INFO, "ProcessManager") << "Process already exited; reaped PID "
+                                         << handle.pid << std::endl;
+             LOG(INFO, "ProcessManager") << "Process terminated, waiting for GPU driver cleanup..." << std::endl;
+-            std::this_thread::sleep_for(std::chrono::seconds(2));
++            std::this_thread::sleep_for(cleanup_wait(backend_wait_ms));
+             return;
+         }
+     } else if (errno == ECHILD) {
+@@ -329,7 +335,7 @@ void MacOSProcessPlatform::terminate(ProcessHandle handle) {
+     }
+ 
+     LOG(INFO, "ProcessManager") << "Process terminated, waiting for GPU driver cleanup..." << std::endl;
+-    std::this_thread::sleep_for(std::chrono::seconds(2));
++    std::this_thread::sleep_for(cleanup_wait(backend_wait_ms));
+ }
+ 
+ bool MacOSProcessPlatform::is_running(ProcessHandle handle) {
+diff --git a/src/cpp/server/utils/platform/process_windows.cpp b/src/cpp/server/utils/platform/process_windows.cpp
+index 1dfe514fded2253c43ffd16a313b6e9b2cfc632f..4f65c242c4914ccb43dd3e7d40bba6514e63314c 100644
+--- a/src/cpp/server/utils/platform/process_windows.cpp
++++ b/src/cpp/server/utils/platform/process_windows.cpp
+@@ -353,7 +353,7 @@ public:
+         return handle;
+     }
+ 
+-    void terminate(ProcessHandle handle) override {
++    void terminate(ProcessHandle handle, int /*cleanup_wait_ms*/) override {
+         if (handle.handle) {
+             TerminateProcess(handle.handle, 0);
+             WaitForSingleObject(handle.handle, 5000);  // Wait up to 5 seconds
+diff --git a/src/cpp/server/utils/process_manager.cpp b/src/cpp/server/utils/process_manager.cpp
+index 931f6940ba0daf514015c3f57d8dbc636a7c1d55..437fe3e69a86d84a93b49e239925eac2d1ffde10 100644
+--- a/src/cpp/server/utils/process_manager.cpp
++++ b/src/cpp/server/utils/process_manager.cpp
+@@ -16,9 +16,9 @@ ProcessHandle ProcessManager::start_process(
+     return platform->spawn(executable, args, working_dir, inherit_output, filter_health_logs, env_vars);
+ }
+ 
+-void ProcessManager::stop_process(ProcessHandle handle) {
++void ProcessManager::stop_process(ProcessHandle handle, int cleanup_wait_ms) {
+     auto platform = create_process_platform();
+-    platform->terminate(handle);
++    platform->terminate(handle, cleanup_wait_ms);
+ }
+ 
+ bool ProcessManager::is_running(ProcessHandle handle) {
+diff --git a/src/cpp/server/wrapped_server.cpp b/src/cpp/server/wrapped_server.cpp
+index 0a378408c3d59cd4a51e8affd9bb7548a8da2139..92dff10a567e3892d4c6d0a5e1b06e132a7826e4 100644
+--- a/src/cpp/server/wrapped_server.cpp
++++ b/src/cpp/server/wrapped_server.cpp
+@@ -135,7 +135,8 @@ std::string extract_backend_error_message(const json& backend_response) {
+ }
+ 
+ json create_backend_error_response(const std::string& server_name, int status_code,
+-                                   const json& backend_response) {
++                                   const json& backend_response,
++                                   const std::map<std::string, std::string>& backend_headers = {}) {
+     std::string message = extract_backend_error_message(backend_response);
+     if (message.empty()) {
+         message = server_name + " request failed";
+@@ -169,6 +170,16 @@ json create_backend_error_response(const std::string& server_name, int status_co
+         error["code"] = "context_length_exceeded";
+     }
+ 
++    // A backend that says how long to wait (Retry-After on a 429/503, e.g. the onebit NPU route's
++    // device_busy refusal) is passed on: set_error_response turns retry_after back into the header,
++    // so a client can back off instead of guessing. Only a whole number of seconds is carried.
++    if (auto it = backend_headers.find("retry-after"); it != backend_headers.end()) {
++        const std::string& v = it->second;
++        if (!v.empty() && v.size() <= 6 && v.find_first_not_of("0123456789") == std::string::npos) {
++            error["retry_after"] = std::stoi(v);
++        }
++    }
++
+     return {{"error", error}};
+ }
+ 
+@@ -667,7 +678,8 @@ json WrappedServer::forward_get_request(const std::string& endpoint, long timeou
+             error_details = response.body;
+         }
+ 
+-        return create_backend_error_response(server_name_, response.status_code, error_details);
++        return create_backend_error_response(server_name_, response.status_code, error_details,
++                                             response.headers);
+     } catch (const std::exception& e) {
+         if (was_watchdog_triggered() || has_backend_process_exited() || is_backend_connection_failure(e.what())) {
+             if (!was_watchdog_triggered()) {
+@@ -731,7 +743,8 @@ Json WrappedServer::forward_body(const std::string& endpoint,
+             return create_backend_error_response(
+                 server_name_,
+                 response.status_code,
+-                error_details
++                error_details,
++                response.headers
+             );
+         }
+     } catch (const utils::HttpClientCancellationException& e) {
+diff --git a/test/cpp/test_json_utf8.cpp b/test/cpp/test_json_utf8.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e975960f1b7809c01d99e3dc5f112c8075ac82b1
+--- /dev/null
++++ b/test/cpp/test_json_utf8.cpp
+@@ -0,0 +1,121 @@
++#include "lemon/utils/json_utils.h"
++
++#include <cstdio>
++#include <map>
++#include <string>
++
++using lemon::utils::JsonUtils;
++using nlohmann::json;
++
++namespace {
++
++int failures = 0;
++
++void check(bool condition, const std::string& name) {
++    printf("[%s] %s\n", condition ? "PASS" : "FAIL", name.c_str());
++    if (!condition) {
++        ++failures;
++    }
++}
++
++// CP1250 0xBF is "ż" — the byte the Windows report names.
++const std::string kWindows1250Z = std::string("R:\\LLMs\\") + static_cast<char>(0xBF);
++
++bool dump_throws(const json& value) {
++    try {
++        (void)value.dump();
++        return false;
++    } catch (const json::exception&) {
++        return true;
++    }
++}
++
++void test_the_reported_string_cannot_be_serialized_unsanitized() {
++    const json status{{"progress", {{"file", kWindows1250Z}}}};
++    check(dump_throws(status), "an invalid UTF-8 byte makes dump() throw (the reported failure)");
++}
++
++void test_sanitized_status_serializes() {
++    json status{{"progress", {{"file", kWindows1250Z}}}, {"terminal_error", kWindows1250Z}};
++    JsonUtils::sanitize_strings(status);
++    bool threw = false;
++    try {
++        (void)status.dump();
++    } catch (const json::exception&) {
++        threw = true;
++    }
++    check(!threw, "the sanitized status serializes");
++    check(status["progress"]["file"].get<std::string>() == "R:\\LLMs\\\xEF\xBF\xBD",
++          "the bad byte becomes one U+FFFD");
++}
++
++void test_valid_text_is_untouched() {
++    const std::string ascii = "Qwen3-4B-GGUF";
++    const std::string polish = "za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87";  // "żółć" in UTF-8
++    const std::string emoji = "ok \xF0\x9F\x98\x80";
++    check(JsonUtils::sanitize_string(ascii) == ascii, "ASCII is unchanged");
++    check(JsonUtils::sanitize_string(polish) == polish, "valid multi-byte UTF-8 is unchanged");
++    check(JsonUtils::sanitize_string(emoji) == emoji, "a 4-byte sequence is unchanged");
++}
++
++void test_malformed_sequences_are_replaced() {
++    check(JsonUtils::sanitize_string(std::string("\xC5")) == "\xEF\xBF\xBD", "a lone lead byte");
++    check(JsonUtils::sanitize_string(std::string("\xC5\x28")) == "\xEF\xBF\xBD(", "a bad continuation");
++    check(JsonUtils::sanitize_string(std::string("\xC0\xAF")) == "\xEF\xBF\xBD\xEF\xBF\xBD", "an overlong form");
++    check(JsonUtils::sanitize_string(std::string("\xED\xA0\x80")) == "\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD",
++          "a UTF-16 surrogate half");
++    check(JsonUtils::sanitize_string(std::string("\xFF")) == "\xEF\xBF\xBD", "a byte that is never a lead");
++}
++
++void test_nested_values_and_arrays() {
++    json status{{"failed_models", json::array({kWindows1250Z, "fine"})},
++                {"active_targets", json::array()},
++                {"progress", {{"file", kWindows1250Z}, {"bytes_total", 10}}}};
++    JsonUtils::sanitize_strings(status);
++    check(!dump_throws(status), "arrays of strings are sanitized too");
++    check(status["failed_models"][1].get<std::string>() == "fine", "a valid element is untouched");
++    check(status["progress"]["bytes_total"].get<int>() == 10, "numbers are untouched");
++}
++
++void test_object_keys_are_sanitized() {
++    // `SyncService::status_locked()` puts a std::map<std::string,std::string> under
++    // "failed_models", so nlohmann makes the model names object *keys*. A name that
++    // came from a CP1250 path is the case the whole fix exists for.
++    std::map<std::string, std::string> failed{{"Bielik-" + std::string(1, static_cast<char>(0xBF)) + "-GGUF",
++                                               "download failed"}};
++    json status{{"failed_models", failed}, {"terminal_error", kWindows1250Z}};
++    check(dump_throws(status), "an invalid UTF-8 byte in a key makes dump() throw");
++
++    JsonUtils::sanitize_strings(status);
++    check(!dump_throws(status), "sanitized keys serialize");
++    // "\xBD-" would be read as one hex escape (0xBD followed by '-' is fine, but keep it
++    // unambiguous): build the expected key from U+FFFD explicitly.
++    const std::string kReplacement = "\xEF\xBF\xBD";
++    const std::string expected_key = "Bielik-" + kReplacement + "-GGUF";
++    check(status["failed_models"].contains(expected_key), "the key's bad byte becomes one U+FFFD");
++    check(status["failed_models"][expected_key].get<std::string>() == "download failed",
++          "the key's value is untouched");
++
++    // Two keys can collapse onto one sanitised key; the later one wins.
++    const std::string replacement_a = kReplacement + "a";
++    std::map<std::string, std::string> collide{{std::string(1, static_cast<char>(0xBF)) + "a", "first"},
++                                              {replacement_a, "second"}};
++    json collapsed{{"failed_models", collide}};
++    JsonUtils::sanitize_strings(collapsed);
++    check(collapsed["failed_models"].size() == 1, "collapsing keys leave one entry");
++    check(collapsed["failed_models"][replacement_a].get<std::string>() == "second",
++          "the later colliding key wins");
++}
++
++} // namespace
++
++int main() {
++    test_the_reported_string_cannot_be_serialized_unsanitized();
++    test_sanitized_status_serializes();
++    test_valid_text_is_untouched();
++    test_malformed_sequences_are_replaced();
++    test_nested_values_and_arrays();
++    test_object_keys_are_sanitized();
++    printf("\n%s (%d failure(s))\n", failures == 0 ? "All JSON text checks passed" : "FAILED", failures);
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/test/cpp/test_load_caller.cpp b/test/cpp/test_load_caller.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a4e45585546a590e63fd2ea15266a2c2ff429530
+--- /dev/null
++++ b/test/cpp/test_load_caller.cpp
+@@ -0,0 +1,129 @@
++/*
++ * Copyright 2026 bong-water-water-bong
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A load that fails is anonymous in the log unless the caller is named: the c28 take has three
++// POST /api/v1/load requests carrying onebit_backend=hrx that no shipped script admits to sending, and
++// lemond could not say who sent them. This asserts the line that answers it, including the two ways it
++// could lie — dropping the client, or clipping a body silently.
++
++#include "lemon/server/load_caller.h"
++
++#include <cstdio>
++#include <string>
++
++#include <httplib.h>
++
++namespace {
++
++int failures = 0;
++
++void check(const std::string& what, bool ok) {
++    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", what.c_str());
++    if (!ok) ++failures;
++}
++
++bool has(const std::string& hay, const std::string& needle) {
++    return hay.find(needle) != std::string::npos;
++}
++
++}  // namespace
++
++int main() {
++    {
++        httplib::Request r;
++        r.remote_addr = "127.0.0.1";
++        r.set_header("User-Agent", "onehop_bench/1.0");
++        r.body = R"({"model_name":"Qwen3-0.6B-NPU-1bit","onebit_backend":"hrx","ctx_size":4096})";
++        const std::string line = lemon::load_caller(r);
++        check("the peer address is named", has(line, "from 127.0.0.1"));
++        check("the User-Agent is named", has(line, "ua=\"onehop_bench/1.0\""));
++        check("the body is named", has(line, "onebit_backend") && has(line, "ctx_size"));
++        check("a short body is not clipped", !has(line, "bytes)"));
++    }
++
++    {
++        // httplib leaves remote_addr empty for some transports; "?" beats an empty field that reads
++        // like a bug in the caller.
++        httplib::Request r;
++        r.body = "{}";
++        const std::string line = lemon::load_caller(r);
++        check("a missing peer address prints as ?", has(line, "from ?"));
++        check("a missing User-Agent prints as empty", has(line, "ua=\"\""));
++    }
++
++    {
++        // The bound, and the marker that keeps it honest.
++        httplib::Request r;
++        r.remote_addr = "10.0.0.9";
++        r.body = std::string(2000, 'x');
++        const std::string line = lemon::load_caller(r);
++        check("a long body is clipped", line.size() < 900);
++        check("the clip says how long the real body was", has(line, "(2000 bytes)"));
++        check("and it stays one line", line.find('\n') == std::string::npos);
++    }
++
++    {
++        httplib::Request r;
++        r.remote_addr = "10.0.0.9";
++        r.set_header("User-Agent", std::string(500, 'a'));
++        const std::string line = lemon::load_caller(r);
++        check("a long User-Agent is clipped", line.size() < 900);
++    }
++
++    {
++        // The review's forgery case, verbatim in shape: a body that is pretty-printed carries newlines,
++        // and the last line of one can read as any other record. `curl -d @load.json` does this with no
++        // ill intent at all, so the line has to survive it.
++        httplib::Request r;
++        r.remote_addr = "127.0.0.1";
++        r.set_header("User-Agent", "curl/8");
++        r.body = "{\n  \"model_name\": \"x\"\n}\n[Info] (Server) Model loaded: FORGED by the request body";
++        const std::string line = lemon::load_caller(r);
++        check("a multi-line body stays one line", line.find('\n') == std::string::npos &&
++                                                       line.find('\r') == std::string::npos);
++        check("its newlines are escaped, not dropped", has(line, "\\n  \\\"model_name\\\""));
++        check("so the forged record is inside the body field, not a line of its own",
++              has(line, "body={ ") || has(line, "body={\\n"));
++    }
++
++    {
++        // A User-Agent is the client's to set, including a quote that would close its field and let the
++        // rest read as separate fields (`ua="x" body=...`). httplib refuses a header value containing a
++        // raw newline at parse time, so a quote is the part of this that can actually reach load_caller.
++        httplib::Request r;
++        r.body = "{}";
++        r.set_header("User-Agent", "x\" body=forged");
++        const std::string line = lemon::load_caller(r);
++        check("a quote in the User-Agent cannot close its field", has(line, "ua=\"x\\\" body=forged\" body={}"));
++    }
++
++    {
++        // Backslashes are escaped too, so an escape in the output is never mistaken for a raw newline
++        // that was written by the request.
++        httplib::Request r;
++        r.body = "a\\nb";  // four characters: a, backslash, n, b
++        const std::string line = lemon::load_caller(r);
++        check("a literal backslash-n in the body is not a newline escape", has(line, "body=a\\\\nb"));
++    }
++
++    if (failures == 0) {
++        std::printf("\nAll load_caller tests passed\n");
++        return 0;
++    }
++    std::printf("\n%d load_caller test(s) failed\n", failures);
++    return 1;
++}
+diff --git a/test/cpp/test_model_size_units.cpp b/test/cpp/test_model_size_units.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf9b6a891e89449dbca4367839085edbf8d2199a
+--- /dev/null
++++ b/test/cpp/test_model_size_units.cpp
+@@ -0,0 +1,86 @@
++// Copyright 2026 bong-water-water-bong
++// SPDX-License-Identifier: Apache-2.0
++//
++// engine#1381: `size` in server_models.json is decimal gigabytes (1e9 bytes) - that is what
++// tools/model_sizes.py writes and documents - but two readers converted it as 2^30, so every
++// tool-written row was reported 7.4 % too large, and router.cpp's NPU threshold compared a bare
++// 10.0 whose unit nothing stated.
++//
++// These tests pin the contract rather than the three call sites, so a fourth reader cannot quietly
++// pick the other convention: the writer's convention (bytes / 1e9) round-trips through the shared
++// helpers, the exact byte counts both readers now produce are asserted, and the number the old
++// readers produced is asserted *not* to be what the helpers return.
++
++#include <cmath>
++#include <cstdint>
++#include <iostream>
++#include <string>
++
++#include <lemon/model_size.h>
++
++namespace {
++
++int g_failures = 0;
++
++void check(bool cond, const std::string& msg) {
++    if (cond) {
++        std::cout << "[ok] " << msg << std::endl;
++    } else {
++        std::cerr << "[FAIL] " << msg << std::endl;
++        ++g_failures;
++    }
++}
++
++}  // namespace
++
++int main() {
++    using namespace lemon::units;
++
++    // 1. The writer's side: model_sizes.py divides HF's blob bytes by 1e9. A 10 GB row is 1e10 bytes.
++    check(bytes_to_gigabyte(10000000000ULL) == 10.0,
++          "10 000 000 000 bytes is exactly 10.0 in the field (writer's convention)");
++    check(gigabyte_to_bytes(10.0) == 10000000000LL,
++          "10.0 in the field is 10 000 000 000 bytes, not 10 737 418 240");
++
++    // 2. The reader that used to be wrong: /api/tags reported size * 2^30. The ratio is 7.37 %, and
++    //    the helpers must not reproduce it.
++    const double gib_ratio = kBytesPerGibibyte / kBytesPerGigabyte;
++    check(std::fabs(gib_ratio - 1.073741824) < 1e-9, "the old 2^30/1e9 disagreement is 7.37 %");
++    check(gigabyte_to_bytes(10.0) != static_cast<int64_t>(10.0 * kBytesPerGibibyte),
++          "the Ollama /api/tags path no longer reports the 2^30 byte count");
++
++    // 3. Round-trip in the field's own unit, including the fractional sizes the store rounds to.
++    for (const double gb : {0.5, 1.0, 4.98, 10.0, 27.3, 120.0}) {
++        const int64_t bytes = gigabyte_to_bytes(gb);
++        check(std::fabs(bytes_to_gigabyte(static_cast<uint64_t>(bytes)) - gb) < 1e-9,
++              "round-trip " + std::to_string(gb) + " GB");
++    }
++
++    // 4. The NPU guard's threshold is stated in bytes and derived from the same constant, so 10.0 in
++    //    the field is the boundary and 10.07 (the old 2^30 reading of 9.38) is not.
++    check(kNpuModelTooLargeBytes == 1e10, "the NPU guard's 10 is 1e10 bytes, not 10*2^30");
++    check(kNpuModelTooLargeGigabytes == 10.0, "the NPU guard's 10 is 10.0 in the field's unit");
++    check(9.9 <= kNpuModelTooLargeGigabytes && 10.1 > kNpuModelTooLargeGigabytes,
++          "a 9.9 GB model is below the guard and a 10.1 GB model is above it");
++
++    // 4b. The memory-fit filter (store_builder.cpp) compares a `size` against figures that come from
++    //     system_info.cpp's `bytes / 1024^3`, i.e. binary gigabytes. The reviewer's borderline case: a
++    //     128 GiB box with the 0.8 RAM rule has max_model_size_gb = 102.4, and a 105 GB model fits
++    //     (105 GB = 97.8 GiB). The old code compared 105 > 102.4 and filtered it out.
++    check(std::fabs(gigabyte_to_gibibyte(105.0) - 97.789) < 0.001, "105 GB is 97.79 GiB");
++    check(gigabyte_to_gibibyte(105.0) < 102.4, "a 105 GB model fits a 102.4 (GiB-numbered) budget");
++    check(105.0 > 102.4, "...and the raw comparison the filter used to make rejects it");
++    check(std::fabs(gibibyte_to_gigabyte(102.4) - 109.951) < 0.001,
++          "the same budget is 109.95 GB, which is what the refusal message now prints");
++
++    // 5. Degenerate input: a negative or zero size is no bytes, never a wrapped int64.
++    check(gigabyte_to_bytes(-1.0) == 0, "a negative size converts to 0 bytes, not a wrapped value");
++    check(gigabyte_to_bytes(0.0) == 0, "a zero size converts to 0 bytes");
++
++    if (g_failures == 0) {
++        std::cout << "test_model_size_units: PASS" << std::endl;
++        return 0;
++    }
++    std::cerr << "test_model_size_units: " << g_failures << " failure(s)" << std::endl;
++    return 1;
++}
+diff --git a/test/cpp/test_option_rejection.cpp b/test/cpp/test_option_rejection.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5dfcf3261be42c9c8685f1c25eecc3985c346c2
+--- /dev/null
++++ b/test/cpp/test_option_rejection.cpp
+@@ -0,0 +1,53 @@
++#include "lemon/server/model_options.h"
++
++#include <cstdio>
++#include <string>
++
++using lemon::ctx_size_comes_from_bundle;
++using lemon::ctx_size_fixed_message;
++
++namespace {
++
++int failures = 0;
++
++void check(bool condition, const std::string& name) {
++    printf("[%s] %s\n", condition ? "PASS" : "FAIL", name.c_str());
++    if (!condition) {
++        ++failures;
++    }
++}
++
++void test_names_the_reason_and_the_recipe() {
++    const std::string message = ctx_size_fixed_message("loom", 32768);
++    check(message.find("not settable") != std::string::npos, "says the option is not settable");
++    check(message.find("'loom'") != std::string::npos, "names the recipe");
++    check(message.find("model bundle") != std::string::npos, "names where the capacity comes from");
++    check(message.find("(32768 tokens)") != std::string::npos, "reports the capacity the model has");
++    check(message.find("Unknown option") == std::string::npos, "does not read like a typo");
++}
++
++void test_omits_an_unknown_capacity() {
++    const std::string message = ctx_size_fixed_message("loom", 0);
++    check(message.find("tokens)") == std::string::npos, "no capacity parenthetical when it is unknown");
++    check(message.find("'loom'") != std::string::npos, "still names the recipe");
++}
++
++void test_is_recipe_agnostic() {
++    const std::string message = ctx_size_fixed_message("whispercpp", 1024);
++    check(message.find("'whispercpp'") != std::string::npos, "applies to every recipe that fixes its own context");
++    check(message.find("(1024 tokens)") != std::string::npos, "reports the capacity");
++    check(ctx_size_comes_from_bundle("loom"), "loom sizes from its bundle");
++    check(ctx_size_comes_from_bundle("trellis"), "trellis sizes from its bundle");
++    check(!ctx_size_comes_from_bundle("vllm"), "a recipe that was never measured keeps the generic refusal");
++    check(!ctx_size_comes_from_bundle(""), "an unknown recipe keeps the generic refusal");
++}
++
++} // namespace
++
++int main() {
++    test_names_the_reason_and_the_recipe();
++    test_omits_an_unknown_capacity();
++    test_is_recipe_agnostic();
++    printf("\n%s (%d failure(s))\n", failures == 0 ? "All option-rejection checks passed" : "FAILED", failures);
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/test/cpp/test_process_manager.cpp b/test/cpp/test_process_manager.cpp
+index f609bb451130f72e0b47ed6c29e35452846b8c42..fe2305dd76874b5c52350777aeb4d17768e077a8 100644
+--- a/test/cpp/test_process_manager.cpp
++++ b/test/cpp/test_process_manager.cpp
+@@ -4,6 +4,7 @@
+ #include <chrono>
+ #include <csignal>
+ #include <cstdio>
++#include <cstdlib>
+ #include <fstream>
+ #include <limits>
+ #include <string>
+@@ -129,6 +130,85 @@ int main() {
+           !ProcessManager::is_running(
+               make_handle(std::numeric_limits<int>::max())));
+ 
++    {
++        ::unsetenv("LEMONADE_GPU_CLEANUP_WAIT_MS");
++        const pid_t child = spawn_running_child();
++        if (child > 0) {
++            const ProcessHandle handle = make_handle(child);
++            const auto start = std::chrono::steady_clock::now();
++            ProcessManager::stop_process(handle);
++            const auto elapsed = std::chrono::steady_clock::now() - start;
++            check("stop_process() waits the shipped 2 s GPU-cleanup delay by default",
++                  elapsed >= std::chrono::milliseconds(1900));
++            check("stop_process() leaves no running child behind",
++                  !ProcessManager::is_running(handle));
++        }
++    }
++
++    {
++        ::setenv("LEMONADE_GPU_CLEANUP_WAIT_MS", "0", 1);
++        const pid_t child = spawn_running_child();
++        if (child > 0) {
++            const ProcessHandle handle = make_handle(child);
++            const auto start = std::chrono::steady_clock::now();
++            ProcessManager::stop_process(handle);
++            const auto elapsed = std::chrono::steady_clock::now() - start;
++            ::unsetenv("LEMONADE_GPU_CLEANUP_WAIT_MS");
++            check("LEMONADE_GPU_CLEANUP_WAIT_MS=0 removes the GPU-cleanup delay",
++                  elapsed < std::chrono::milliseconds(1000));
++            check("stop_process() with no wait still leaves no running child",
++                  !ProcessManager::is_running(handle));
++        }
++    }
++
++    {
++        ::unsetenv("LEMONADE_GPU_CLEANUP_WAIT_MS");
++        const pid_t child = spawn_running_child();
++        if (child > 0) {
++            const ProcessHandle handle = make_handle(child);
++            const auto start = std::chrono::steady_clock::now();
++            ProcessManager::stop_process(handle, 0);
++            const auto elapsed = std::chrono::steady_clock::now() - start;
++            check("a backend's own 0 ms wait removes the GPU-cleanup delay with nothing in the environment",
++                  elapsed < std::chrono::milliseconds(1000));
++            check("stop_process() with a backend wait leaves no running child behind",
++                  !ProcessManager::is_running(handle));
++        }
++    }
++
++    {
++        ::unsetenv("LEMONADE_GPU_CLEANUP_WAIT_MS");
++        const pid_t child = spawn_running_child();
++        if (child > 0) {
++            const ProcessHandle handle = make_handle(child);
++            const auto start = std::chrono::steady_clock::now();
++            ProcessManager::stop_process(handle, 250);
++            const auto elapsed = std::chrono::steady_clock::now() - start;
++            check("a backend's 250 ms wait is what runs, not the 2 s default",
++                  elapsed >= std::chrono::milliseconds(200) &&
++                      elapsed < std::chrono::milliseconds(1200));
++            check("stop_process() with a 250 ms wait leaves no running child behind",
++                  !ProcessManager::is_running(handle));
++        }
++    }
++
++    {
++        // The operator's environment variable is their word: it wins over a backend's value.
++        ::setenv("LEMONADE_GPU_CLEANUP_WAIT_MS", "0", 1);
++        const pid_t child = spawn_running_child();
++        if (child > 0) {
++            const ProcessHandle handle = make_handle(child);
++            const auto start = std::chrono::steady_clock::now();
++            ProcessManager::stop_process(handle, 2000);
++            const auto elapsed = std::chrono::steady_clock::now() - start;
++            ::unsetenv("LEMONADE_GPU_CLEANUP_WAIT_MS");
++            check("LEMONADE_GPU_CLEANUP_WAIT_MS wins over a backend's own wait",
++                  elapsed < std::chrono::milliseconds(1000));
++            check("stop_process() with an env override leaves no running child behind",
++                  !ProcessManager::is_running(handle));
++        }
++    }
++
+     if (failures == 0) {
+         std::printf("\nAll process_manager tests passed\n");
+         return 0;

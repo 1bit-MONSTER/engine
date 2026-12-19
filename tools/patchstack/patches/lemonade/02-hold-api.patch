@@ -1,0 +1,709 @@
+diff --git a/src/cpp/include/lemon/heavy_work_hold.h b/src/cpp/include/lemon/heavy_work_hold.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..62e6168882ed1468710be28c663cc4a3c9020d90
+--- /dev/null
++++ b/src/cpp/include/lemon/heavy_work_hold.h
+@@ -0,0 +1,90 @@
++#pragma once
++
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <functional>
++#include <map>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include <nlohmann/json.hpp>
++
++namespace lemon {
++
++// Frees every model slot while work outside lemond needs the GPU, the NPU or the RAM (a build, a quantization, a
++// benchmark, a second large model), and brings the same models back with the same options afterwards.
++//
++// A hold runs on its own thread for its whole life, because the router's exclusive section is owned by a thread: it
++// takes the section (in-flight turns finish first), captures and evicts every loaded model, and keeps the section
++// until it is released or `max_seconds` passes. Requests that arrive meanwhile wait in the router's load path instead
++// of loading a model, and run once the captured models are back. At most one hold is active.
++class HeavyWorkHold {
++public:
++    using json = nlohmann::json;
++
++    struct Hooks {
++        // takes the router's exclusive section; returns false when *cancel becomes true before it is taken (the
++        // caller of begin() gave up), and then nothing is evicted
++        std::function<bool(std::atomic<bool>* cancel)> begin_exclusive;
++        std::function<void()> end_exclusive;
++        // model name -> {"options": {...}, "pinned": bool}, for every model it evicted
++        std::function<std::map<std::string, json>()> evict_all;
++        // reloads one captured model; throws on failure
++        std::function<void(const std::string& model, const json& captured)> reload;
++        std::function<std::chrono::steady_clock::time_point()> now = [] { return std::chrono::steady_clock::now(); };
++    };
++
++    explicit HeavyWorkHold(Hooks hooks);
++    ~HeavyWorkHold();
++
++    HeavyWorkHold(const HeavyWorkHold&) = delete;
++    HeavyWorkHold& operator=(const HeavyWorkHold&) = delete;
++
++    // Blocks until the models are out. On success fills {"hold_id", "reason", "max_seconds", "unloaded"}; returns
++    // false with `error` when a hold is already active or the exclusive section could not be taken.
++    // wait_seconds bounds how long begin() waits for the section (in-flight requests, a running job). On that deadline
++    // the attempt is cancelled and nothing is unloaded: a hold must never start after its caller has given up, or every
++    // model would stay out for max_seconds with no one left to release it.
++    bool begin(const std::string& reason, int max_seconds, json& out, std::string& error,
++               int wait_seconds = kDefaultWaitSeconds);
++
++    // Blocks until the captured models are reloaded. Fills {"hold_id", "reloaded", "failed", "expired"}; false when
++    // `hold_id` is not the active hold.
++    bool release(const std::string& hold_id, json& out);
++
++    // {"active": false} or {"active": true, "hold_id", "reason", "since_s", "max_seconds", "phase", "unloaded"}
++    json status() const;
++
++    static constexpr int kMaxSecondsLimit = 24 * 3600;
++    static constexpr int kDefaultWaitSeconds = 300;   // below 1bit-heavy's 600 s client timeout
++    static constexpr int kMaxWaitSeconds = 3600;
++
++private:
++    enum class Phase { Idle, Starting, Holding, Releasing };
++
++    void run(std::string id, int max_seconds);
++    void join_finished_locked(std::unique_lock<std::mutex>& lock);
++
++    Hooks hooks_;
++    mutable std::mutex mutex_;
++    std::condition_variable cv_;
++    std::thread worker_;
++    Phase phase_ = Phase::Idle;
++    bool release_requested_ = false;
++    bool shutting_down_ = false;
++    bool start_failed_ = false;
++    std::atomic<bool> cancel_start_{false};   // set when begin() gives up waiting for the section
++    bool expired_ = false;
++    std::string id_;
++    std::string reason_;
++    int max_seconds_ = 0;
++    std::chrono::steady_clock::time_point since_{};
++    std::vector<std::string> unloaded_;
++    json last_result_ = json::object();
++    unsigned long counter_ = 0;
++};
++
++} // namespace lemon
+diff --git a/src/cpp/server/heavy_work_hold.cpp b/src/cpp/server/heavy_work_hold.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..878bfe66fad0eeb56a743647b5763311fe4b15dc
+--- /dev/null
++++ b/src/cpp/server/heavy_work_hold.cpp
+@@ -0,0 +1,157 @@
++#include "lemon/heavy_work_hold.h"
++
++#include <utility>
++
++#include "lemon/utils/aixlog.hpp"
++
++namespace lemon {
++
++HeavyWorkHold::HeavyWorkHold(Hooks hooks) : hooks_(std::move(hooks)) {}
++
++HeavyWorkHold::~HeavyWorkHold() {
++    std::unique_lock<std::mutex> lock(mutex_);
++    // lemond is going down: end the hold, but do not start models that would be stopped again at once.
++    shutting_down_ = true;
++    release_requested_ = true;
++    cv_.notify_all();
++    lock.unlock();
++    if (worker_.joinable()) worker_.join();
++}
++
++void HeavyWorkHold::join_finished_locked(std::unique_lock<std::mutex>& lock) {
++    if (phase_ != Phase::Idle || !worker_.joinable()) return;
++    std::thread done = std::move(worker_);
++    lock.unlock();
++    done.join();
++    lock.lock();
++}
++
++bool HeavyWorkHold::begin(const std::string& reason, int max_seconds, json& out, std::string& error,
++                          int wait_seconds) {
++    if (max_seconds <= 0 || max_seconds > kMaxSecondsLimit) {
++        error = "max_seconds must be between 1 and " + std::to_string(kMaxSecondsLimit);
++        return false;
++    }
++    if (wait_seconds <= 0 || wait_seconds > kMaxWaitSeconds) {
++        error = "wait_seconds must be between 1 and " + std::to_string(kMaxWaitSeconds);
++        return false;
++    }
++    std::unique_lock<std::mutex> lock(mutex_);
++    join_finished_locked(lock);
++    if (phase_ != Phase::Idle) {
++        error = "a hold is already active (" + id_ + ": " + reason_ + ")";
++        return false;
++    }
++    id_ = "hold-" + std::to_string(++counter_);
++    reason_ = reason;
++    max_seconds_ = max_seconds;
++    phase_ = Phase::Starting;
++    release_requested_ = false;
++    start_failed_ = false;
++    expired_ = false;
++    unloaded_.clear();
++    last_result_ = json::object();
++    cancel_start_ = false;
++    worker_ = std::thread(&HeavyWorkHold::run, this, id_, max_seconds);
++    bool gave_up = false;
++    if (!cv_.wait_for(lock, std::chrono::seconds(wait_seconds), [&] { return phase_ != Phase::Starting; })) {
++        // the deadline: cancel the attempt and wait for the worker to come back. It either returns without evicting
++        // anything, or it took the section in the same instant - then the hold stands, and this caller still gets it
++        gave_up = true;
++        cancel_start_ = true;
++        cv_.wait(lock, [&] { return phase_ != Phase::Starting; });
++    }
++    if (start_failed_) {
++        join_finished_locked(lock);
++        error = gave_up ? "the model slots could not be taken within " + std::to_string(wait_seconds) +
++                              " s (requests in flight or a job hold them); nothing was unloaded"
++                        : "the model slots could not be taken";
++        return false;
++    }
++    out = {{"hold_id", id_}, {"reason", reason_}, {"max_seconds", max_seconds_}, {"unloaded", unloaded_}};
++    return true;
++}
++
++bool HeavyWorkHold::release(const std::string& hold_id, json& out) {
++    std::unique_lock<std::mutex> lock(mutex_);
++    if (phase_ == Phase::Idle || hold_id != id_) {
++        join_finished_locked(lock);
++        // A hold that expired on its own still answers its own release, so a wrapper that outlived it is told.
++        if (hold_id == id_ && last_result_.contains("hold_id")) {
++            out = last_result_;
++            return true;
++        }
++        return false;
++    }
++    release_requested_ = true;
++    cv_.notify_all();
++    cv_.wait(lock, [&] { return phase_ == Phase::Idle; });
++    out = last_result_;
++    join_finished_locked(lock);
++    return true;
++}
++
++HeavyWorkHold::json HeavyWorkHold::status() const {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (phase_ == Phase::Idle) return {{"active", false}};
++    const char* phase = phase_ == Phase::Starting ? "starting" : phase_ == Phase::Holding ? "holding" : "releasing";
++    const double since = std::chrono::duration<double>(hooks_.now() - since_).count();
++    return {{"active", true},     {"hold_id", id_},        {"reason", reason_},     {"since_s", since},
++            {"max_seconds", max_seconds_}, {"phase", phase}, {"unloaded", unloaded_}};
++}
++
++void HeavyWorkHold::run(std::string id, int max_seconds) {
++    if (!hooks_.begin_exclusive(&cancel_start_)) {
++        std::lock_guard<std::mutex> lock(mutex_);
++        start_failed_ = true;
++        phase_ = Phase::Idle;
++        cv_.notify_all();
++        return;
++    }
++    std::map<std::string, json> captured;
++    try {
++        captured = hooks_.evict_all();
++    } catch (const std::exception& e) {
++        LOG(WARNING, "Hold") << "evicting the models for " << id << " failed: " << e.what() << std::endl;
++    }
++    std::unique_lock<std::mutex> lock(mutex_);
++    for (const auto& kv : captured) unloaded_.push_back(kv.first);
++    since_ = hooks_.now();
++    const auto deadline = since_ + std::chrono::seconds(max_seconds);
++    phase_ = Phase::Holding;
++    LOG(INFO, "Hold") << id << " (" << reason_ << "): " << unloaded_.size()
++                      << " model(s) unloaded, requests wait until it is released" << std::endl;
++    cv_.notify_all();
++    while (!release_requested_) {
++        if (cv_.wait_until(lock, deadline) == std::cv_status::timeout && hooks_.now() >= deadline) {
++            expired_ = true;
++            LOG(WARNING, "Hold") << id << " reached max_seconds=" << max_seconds << " without a release; releasing it"
++                                 << std::endl;
++            break;
++        }
++    }
++    phase_ = Phase::Releasing;
++    const bool reload = !shutting_down_;
++    lock.unlock();
++
++    json reloaded = json::array();
++    json failed = json::array();
++    for (const auto& kv : captured) {
++        if (!reload) break;
++        try {
++            hooks_.reload(kv.first, kv.second);
++            reloaded.push_back(kv.first);
++        } catch (const std::exception& e) {
++            LOG(WARNING, "Hold") << id << ": could not bring " << kv.first << " back: " << e.what() << std::endl;
++            failed.push_back({{"model", kv.first}, {"error", e.what()}});
++        }
++    }
++    hooks_.end_exclusive();
++
++    lock.lock();
++    last_result_ = {{"hold_id", id}, {"reloaded", reloaded}, {"failed", failed}, {"expired", expired_}};
++    phase_ = Phase::Idle;
++    cv_.notify_all();
++}
++
++} // namespace lemon
+diff --git a/src/cpp/server/routes/lemonade/hold/hold.cpp b/src/cpp/server/routes/lemonade/hold/hold.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1aae8713f83af5fa9e9b888ecee2ead129bcd39
+--- /dev/null
++++ b/src/cpp/server/routes/lemonade/hold/hold.cpp
+@@ -0,0 +1,192 @@
++#include "lemon/heavy_work_hold.h"
++#include "lemon/server/api_route.h"
++#include "lemon/server/route_registry.h"
++
++namespace lemon {
++namespace {
++
++using json = nlohmann::json;
++using ordered_json = nlohmann::ordered_json;
++
++const RouteError kHoldActive{409, "", "a hold is already active; release it first"};
++const RouteError kHoldNotStarted{503, "", "the model slots could not be taken"};
++const RouteError kUnknownHold{404, "", "`hold_id` is not the active hold, or the last one"};
++
++const RouteArg kReason{"reason", ArgIn::JsonBody, {{"type", "string"}, {"maxLength", 200}}, false, Support::Available,
++                       "What the slots are freed for, shown in `GET /v1/hold` and the log."};
++const RouteArg kMaxSeconds{"max_seconds",
++                           ArgIn::JsonBody,
++                           {{"type", "integer"}, {"minimum", 1}, {"maximum", HeavyWorkHold::kMaxSecondsLimit}},
++                           false,
++                           Support::Available,
++                           "Releases the hold by itself after this many seconds, so a caller that died cannot "
++                           "keep every model out. Default 3600."};
++const RouteArg kWaitSeconds{"wait_seconds",
++                            ArgIn::JsonBody,
++                            {{"type", "integer"}, {"minimum", 1}, {"maximum", HeavyWorkHold::kMaxWaitSeconds}},
++                            false,
++                            Support::Available,
++                            "How long to wait for in-flight requests (or a running job) to let go of the model slots. "
++                            "On the deadline the attempt is cancelled, nothing is unloaded, and the answer is 503, so a "
++                            "hold never starts after its caller has given up. Default 300."};
++const RouteArg kHoldId{"hold_id", ArgIn::JsonBody, {{"type", "string"}, {"minLength", 1}}, true, Support::Available,
++                       "The `hold_id` that `POST /v1/hold` returned."};
++
++ordered_json status_schema() {
++    return ordered_json::parse(R"({
++        "type": "object",
++        "required": ["active"],
++        "properties": {
++            "active": {"type": "boolean", "description": "Whether a hold keeps the model slots free."},
++            "hold_id": {"type": "string", "description": "The active hold's id."},
++            "reason": {"type": "string", "description": "The `reason` the hold was taken with."},
++            "since_s": {"type": "number", "description": "Seconds since the models were unloaded."},
++            "max_seconds": {"type": "integer", "description": "When the hold releases itself."},
++            "phase": {"enum": ["starting", "holding", "releasing"], "description": "`starting` while in-flight requests finish, `holding` while the slots are free, `releasing` while the models come back."},
++            "unloaded": {"type": "array", "items": {"type": "string"}, "description": "The models the hold unloaded and will load again."}
++        }
++    })");
++}
++
++class HoldRoute : public ApiRoute {
++public:
++    using ApiRoute::ApiRoute;
++
++    RouteSpec spec() const override {
++        RouteSpec s;
++        s.id = "lemonade.hold";
++        s.methods = {"POST"};
++        s.paths = {"hold"};
++        s.summary = "Free every model slot for heavy work";
++        s.experimental = true;
++        s.description =
++            "Waits for in-flight requests to finish, unloads every loaded model and keeps the slots free until "
++            "[`POST /v1/hold/release`](#post-v1holdrelease) or `max_seconds`. Requests that arrive meanwhile wait "
++            "instead of loading a model, and run once the same models are back with the same options. Use it "
++            "around a build, a quantization or a benchmark that needs the GPU, the NPU or the memory.";
++        s.request_format = RequestFormat::OptionalJson;
++        s.args = {kReason, kMaxSeconds, kWaitSeconds};
++        RouteResponse response;
++        response.format = ResponseFormat::Json;
++        response.schema = ordered_json::parse(R"({
++            "type": "object",
++            "required": ["hold_id", "reason", "max_seconds", "unloaded"],
++            "properties": {
++                "hold_id": {"type": "string", "description": "Pass it to `POST /v1/hold/release`."},
++                "reason": {"type": "string", "description": "The `reason` given."},
++                "max_seconds": {"type": "integer", "description": "When the hold releases itself."},
++                "unloaded": {"type": "array", "items": {"type": "string"}, "description": "The models that were unloaded."}
++            }
++        })");
++        s.responses = {response};
++        RouteExample example;
++        example.format = ResponseFormat::Json;
++        example.args = {{"reason", "quantize a checkpoint"}, {"max_seconds", 1}};
++        s.examples = {example};
++        s.errors = {kBodyNotJson, kArgInvalid, kHoldActive, kHoldNotStarted};
++        return s;
++    }
++
++    void handle(RouteRequest& req, httplib::Response& res) override {
++        const std::string reason = req.has(kReason) ? req.arg(kReason).get<std::string>() : std::string("heavy work");
++        const int max_seconds = req.has(kMaxSeconds) ? req.arg(kMaxSeconds).get<int>() : 3600;
++        const int wait_seconds =
++            req.has(kWaitSeconds) ? req.arg(kWaitSeconds).get<int>() : HeavyWorkHold::kDefaultWaitSeconds;
++        json out;
++        std::string error;
++        if (!ctx_.hold->begin(reason, max_seconds, out, error, wait_seconds)) {
++            const bool active = ctx_.hold->status().value("active", false);
++            write_plain_error(res, active ? kHoldActive : kHoldNotStarted, error);
++            return;
++        }
++        res.set_content(out.dump(), "application/json");
++    }
++};
++
++class HoldReleaseRoute : public ApiRoute {
++public:
++    using ApiRoute::ApiRoute;
++
++    RouteSpec spec() const override {
++        RouteSpec s;
++        s.id = "lemonade.hold_release";
++        s.methods = {"POST"};
++        s.paths = {"hold/release"};
++        s.summary = "Bring the held models back";
++        s.experimental = true;
++        s.description =
++            "Loads the models a hold unloaded again, with the options they had, then lets the waiting requests run. "
++            "Answers once they are loaded. Releasing a hold that already expired answers how it ended.";
++        s.request_format = RequestFormat::Json;
++        s.args = {kHoldId};
++        RouteResponse response;
++        response.format = ResponseFormat::Json;
++        response.schema = ordered_json::parse(R"({
++            "type": "object",
++            "required": ["hold_id", "reloaded", "failed", "expired"],
++            "properties": {
++                "hold_id": {"type": "string", "description": "The released hold."},
++                "reloaded": {"type": "array", "items": {"type": "string"}, "description": "Models loaded again."},
++                "failed": {"type": "array", "items": {"type": "object", "properties": {"model": {"type": "string", "description": "The model."}, "error": {"type": "string", "description": "Why it did not load."}}}, "description": "Models that could not be loaded again; a later request loads them as usual."},
++                "expired": {"type": "boolean", "description": "Whether `max_seconds` ended the hold before this call."}
++            }
++        })");
++        s.responses = {response};
++        RouteExample example;
++        example.format = ResponseFormat::Json;
++        example.setup = {{"lemonade.hold", ""}};
++        example.args = {{"hold_id", "$lemonade.hold/hold_id"}};
++        s.examples = {example};
++        s.errors = {kBodyNotJson, kArgMissing, kArgInvalid, kUnknownHold};
++        return s;
++    }
++
++    void handle(RouteRequest& req, httplib::Response& res) override {
++        json out;
++        if (!ctx_.hold->release(req.arg(kHoldId).get<std::string>(), out)) {
++            write_plain_error(res, kUnknownHold, "no such hold");
++            return;
++        }
++        res.set_content(out.dump(), "application/json");
++    }
++};
++
++class HoldStatusRoute : public ApiRoute {
++public:
++    using ApiRoute::ApiRoute;
++
++    RouteSpec spec() const override {
++        RouteSpec s;
++        s.id = "lemonade.hold_status";
++        s.methods = {"GET"};
++        s.paths = {"hold"};
++        s.summary = "Whether a hold keeps the model slots free";
++        s.experimental = true;
++        s.description = "The active hold, if any: why, since when, and which models it will bring back.";
++        RouteResponse response;
++        response.format = ResponseFormat::Json;
++        response.schema = status_schema();
++        s.responses = {response};
++        RouteExample example;
++        example.format = ResponseFormat::Json;
++        example.args = json::object();
++        s.examples = {example};
++        return s;
++    }
++
++    void handle(RouteRequest&, httplib::Response& res) override {
++        res.set_content(ctx_.hold->status().dump(), "application/json");
++    }
++};
++
++} // namespace
++
++void register_lemonade_hold_routes(RouteRegistry& registry, ServerContext& ctx) {
++    // The docs generator runs examples in this order and has no teardown: the release example opens and closes its
++    // own hold, and the hold example's hold, which nothing releases, ends after its one second.
++    registry.add(std::make_unique<HoldStatusRoute>(ctx));
++    registry.add(std::make_unique<HoldReleaseRoute>(ctx));
++    registry.add(std::make_unique<HoldRoute>(ctx));
++}
++
++} // namespace lemon
+diff --git a/test/cpp/test_heavy_work_hold.cpp b/test/cpp/test_heavy_work_hold.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ba6d998efda3196ac003d138cef9561f17dcc7d
+--- /dev/null
++++ b/test/cpp/test_heavy_work_hold.cpp
+@@ -0,0 +1,246 @@
++// HeavyWorkHold over fake router hooks, and the router's exclusive section shared between two owners.
++//
++// The hold's promise is: in-flight work finishes, every loaded model is captured and evicted, the slots stay free
++// until a release or max_seconds, and the same models come back with the options they had. Requests waiting in
++// Router::load_model during the section is the router's existing behaviour; what changed there is that a second
++// begin_exclusive (a job while a hold is active) now waits for the first owner instead of taking it over.
++#include "lemon/heavy_work_hold.h"
++#include "lemon/router.h"
++#include "lemon/runtime_config.h"
++
++#include <nlohmann/json.hpp>
++
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <map>
++#include <mutex>
++#include <stdexcept>
++#include <string>
++#include <thread>
++#include <vector>
++
++using json = nlohmann::json;
++using lemon::HeavyWorkHold;
++
++static int g_failures = 0;
++#define CHECK(cond, msg)                                         \
++    do {                                                         \
++        if (cond) {                                              \
++            std::printf("ok   %s\n", msg);                       \
++        } else {                                                 \
++            std::printf("FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); \
++            ++g_failures;                                        \
++        }                                                        \
++    } while (0)
++
++struct FakeRouter {
++    std::mutex m;
++    bool exclusive = false;
++    int begins = 0, ends = 0;
++    bool refuse_begin = false;
++    bool busy_until_cancel = false;
++    int cancelled = 0;
++    int evicts = 0;
++    std::map<std::string, json> loaded;
++    std::vector<std::pair<std::string, json>> reloads;
++    std::string fail_reload;
++
++    HeavyWorkHold::Hooks hooks() {
++        HeavyWorkHold::Hooks h;
++        h.begin_exclusive = [this](std::atomic<bool>* cancel) {
++            // busy_until_cancel: the section stays held by in-flight work until the attempt is cancelled (a router
++            // that never frees up within the caller's wait)
++            for (;;) {
++                {
++                    std::lock_guard<std::mutex> l(m);
++                    if (refuse_begin) return false;
++                    if (!busy_until_cancel) break;
++                    if (cancel && cancel->load()) { ++cancelled; return false; }
++                }
++                std::this_thread::sleep_for(std::chrono::milliseconds(10));
++            }
++            std::lock_guard<std::mutex> l(m);
++            exclusive = true;
++            ++begins;
++            return true;
++        };
++        h.end_exclusive = [this] {
++            std::lock_guard<std::mutex> l(m);
++            exclusive = false;
++            ++ends;
++        };
++        h.evict_all = [this] {
++            std::lock_guard<std::mutex> l(m);
++            ++evicts;
++            auto out = loaded;
++            loaded.clear();
++            return out;
++        };
++        h.reload = [this](const std::string& model, const json& captured) {
++            std::lock_guard<std::mutex> l(m);
++            if (model == fail_reload) throw std::runtime_error("no memory");
++            reloads.emplace_back(model, captured);
++            loaded[model] = captured;
++        };
++        return h;
++    }
++};
++
++static void test_hold_and_release() {
++    FakeRouter fr;
++    fr.loaded["Qwen3-0.6B-1bit"] = {{"options", {{"ctx_size", 8192}}}, {"pinned", true}};
++    fr.loaded["ZAYA1-8B-1bit"] = {{"options", json::object()}, {"pinned", false}};
++    HeavyWorkHold hold(fr.hooks());
++    json out;
++    std::string err;
++    CHECK(hold.begin("quantize", 60, out, err), "begin succeeds");
++    CHECK(out["unloaded"].size() == 2 && fr.loaded.empty(), "every loaded model is evicted and reported");
++    CHECK(fr.exclusive, "the exclusive section stays taken while held");
++    json st = hold.status();
++    CHECK(st["active"] == true && st["phase"] == "holding" && st["reason"] == "quantize", "status says holding");
++    json again;
++    CHECK(!hold.begin("second", 60, again, err) && err.find("already active") != std::string::npos,
++          "a second hold is refused while one is active");
++    json rel;
++    CHECK(hold.release(out["hold_id"].get<std::string>(), rel), "release succeeds");
++    CHECK(rel["reloaded"].size() == 2 && rel["failed"].empty() && rel["expired"] == false,
++          "both models come back, none failed, not expired");
++    CHECK(fr.loaded.at("Qwen3-0.6B-1bit")["options"]["ctx_size"] == 8192 &&
++              fr.loaded.at("Qwen3-0.6B-1bit")["pinned"] == true,
++          "a model comes back with its options and its pin");
++    CHECK(!fr.exclusive && fr.begins == 1 && fr.ends == 1, "the section is given back exactly once");
++    CHECK(hold.status()["active"] == false, "status is inactive after the release");
++}
++
++// engine review of #58: a hold whose caller gives up before the section is taken must NOT start later - otherwise it
++// evicts every model and holds for max_seconds with no one left to release it.
++static void test_abandoned_wait_is_cancelled() {
++    FakeRouter fr;
++    fr.loaded["Qwen3-0.6B-1bit"] = {{"options", json::object()}, {"pinned", false}};
++    fr.busy_until_cancel = true;
++    HeavyWorkHold hold(fr.hooks());
++    json out;
++    std::string err;
++    const auto t0 = std::chrono::steady_clock::now();
++    const bool ok = hold.begin("heavy", 3600, out, err, /*wait_seconds=*/1);
++    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
++    CHECK(!ok && err.find("within 1 s") != std::string::npos && err.find("nothing was unloaded") != std::string::npos,
++          "a section that stays busy past wait_seconds is refused, and says nothing was unloaded");
++    CHECK(took >= 0.9 && took < 3.0, "begin() returns at the deadline, not when the router frees up");
++    CHECK(fr.cancelled == 1 && fr.evicts == 0 && fr.loaded.size() == 1 && !fr.exclusive,
++          "the attempt was cancelled inside the router: no eviction, no section taken, the model still loaded");
++    CHECK(hold.status()["active"] == false, "no hold is left behind");
++    {
++        std::lock_guard<std::mutex> l(fr.m);
++        fr.busy_until_cancel = false;   // the router frees up later...
++    }
++    std::this_thread::sleep_for(std::chrono::milliseconds(200));
++    CHECK(fr.evicts == 0 && fr.loaded.size() == 1, "...and the abandoned attempt does not start then");
++    json out2;
++    CHECK(hold.begin("next", 60, out2, err, 5) && out2["unloaded"].size() == 1, "a later hold works normally");
++    json rel;
++    CHECK(hold.release(out2["hold_id"].get<std::string>(), rel), "and releases");
++    json bad;
++    CHECK(!hold.begin("x", 60, bad, err, 0) && err.find("wait_seconds") != std::string::npos, "wait_seconds 0 is refused");
++}
++
++static void test_expiry() {
++    FakeRouter fr;
++    fr.loaded["Qwen3-0.6B-1bit"] = {{"options", json::object()}, {"pinned", false}};
++    HeavyWorkHold hold(fr.hooks());
++    json out;
++    std::string err;
++    CHECK(hold.begin("forgotten", 1, out, err), "a 1 s hold starts");
++    for (int i = 0; i < 40 && hold.status()["active"] == true; ++i)
++        std::this_thread::sleep_for(std::chrono::milliseconds(100));
++    CHECK(hold.status()["active"] == false && fr.loaded.size() == 1 && !fr.exclusive,
++          "max_seconds releases the hold by itself and brings the model back");
++    json rel;
++    CHECK(hold.release(out["hold_id"].get<std::string>(), rel) && rel["expired"] == true,
++          "a late release of the expired hold answers expired=true");
++    json none;
++    CHECK(!hold.release("hold-999", none), "an unknown hold_id is refused");
++}
++
++static void test_failed_reload_and_refusal() {
++    FakeRouter fr;
++    fr.loaded["Qwen3-0.6B-1bit"] = {{"options", json::object()}, {"pinned", false}};
++    fr.loaded["Qwen3.8-27B-1bit"] = {{"options", json::object()}, {"pinned", false}};
++    fr.fail_reload = "Qwen3.8-27B-1bit";
++    {
++        HeavyWorkHold hold(fr.hooks());
++        json out, rel;
++        std::string err;
++        hold.begin("build", 60, out, err);
++        hold.release(out["hold_id"].get<std::string>(), rel);
++        CHECK(rel["reloaded"].size() == 1 && rel["failed"].size() == 1 &&
++                  rel["failed"][0]["model"] == "Qwen3.8-27B-1bit",
++              "a model that cannot come back is reported, the others still do, the section is given back");
++        CHECK(!fr.exclusive, "the section is given back after a failed reload");
++    }
++    FakeRouter refusing;
++    refusing.refuse_begin = true;
++    HeavyWorkHold hold(refusing.hooks());
++    json out;
++    std::string err;
++    CHECK(!hold.begin("x", 60, out, err) && hold.status()["active"] == false,
++          "a section that cannot be taken fails the begin and leaves no hold behind");
++    CHECK(!hold.begin("x", 0, out, err) && !hold.begin("x", HeavyWorkHold::kMaxSecondsLimit + 1, out, err),
++          "max_seconds outside 1..limit is refused");
++}
++
++static void test_destructor_does_not_reload() {
++    FakeRouter fr;
++    fr.loaded["Qwen3-0.6B-1bit"] = {{"options", json::object()}, {"pinned", false}};
++    {
++        HeavyWorkHold hold(fr.hooks());
++        json out;
++        std::string err;
++        hold.begin("shutdown", 60, out, err);
++    }
++    CHECK(fr.reloads.empty() && !fr.exclusive, "lemond shutting down ends the hold without starting models again");
++}
++
++static void test_router_exclusive_waits_for_owner(lemon::RuntimeConfig& config) {
++    lemon::Router router(&config, nullptr, nullptr);
++    CHECK(router.begin_exclusive(), "the first owner takes the section");
++    std::atomic<bool> second_in{false};
++    std::thread second([&] {
++        router.begin_exclusive();
++        second_in = true;
++        router.end_exclusive();
++    });
++    std::this_thread::sleep_for(std::chrono::milliseconds(300));
++    CHECK(!second_in.load(), "a second begin_exclusive waits while the first owner holds the section");
++    router.end_exclusive();
++    second.join();
++    CHECK(second_in.load(), "it gets the section once the first owner ends it");
++    std::atomic<bool> cancel{false};
++    CHECK(router.begin_exclusive(), "the section can be taken again");
++    std::thread cancelled([&] {
++        cancel = true;
++        CHECK(!router.begin_exclusive(&cancel), "a cancelled waiter gives up instead of taking the section");
++    });
++    cancelled.join();
++    router.end_exclusive();
++}
++
++int main() {
++    json cfg = json::object();
++    cfg["max_loaded_models"] = 4;
++    cfg["log_level"] = "error";
++    lemon::RuntimeConfig config(cfg);
++    lemon::RuntimeConfig::set_global(&config);
++
++    test_hold_and_release();
++    test_abandoned_wait_is_cancelled();
++    test_expiry();
++    test_failed_reload_and_refusal();
++    test_destructor_does_not_reload();
++    test_router_exclusive_waits_for_owner(config);
++
++    lemon::RuntimeConfig::set_global(nullptr);
++    std::printf("%s\n", g_failures == 0 ? "heavy_work_hold: ok" : "heavy_work_hold: FAIL");
++    return g_failures == 0 ? 0 : 1;
++}

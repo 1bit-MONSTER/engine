@@ -71,6 +71,15 @@ diffusers layout, the SD3.5 `common/` + `normal/` layout, FLUX's `text_encoder_3
 by `-DONEBIT_SD=ON` (the default when `third_party/stable-diffusion.cpp` is checked out recursively);
 `serve`'s `POST /v1/images/generations` is the next slice.
 
+**Build note (`ONEBIT_SD=ON` + `ONEBIT_LLAMA_INPROC=ON`):** stable-diffusion.cpp compiles its own
+target with `-DGGML_MAX_NAME=160` (`third_party/stable-diffusion.cpp/CMakeLists.txt:385`), while the
+fork's ggml headers default `GGML_MAX_NAME` to `64` on pins before fork PR
+[#733](https://github.com/1bit-MONSTER/llama.cpp/pull/733). Because the image and in-process llama
+routes share one `struct ggml_tensor`, both sides must use the same value; the build now sets
+`GGML_MAX_NAME=160` for the whole tree when both options are on, so a source build works out of the box.
+Without a matching value SD generation aborts in `ggml binary-ops` at
+`GGML_ASSERT(nb0 == sizeof(dst_t))` (engine#3864).
+
 ```console
 $ 1bit image stabilityai/sd-turbo -p "a lovely cat" --steps 1 --cfg 1.0 --seed 42 -o cat.png
 1bit image: stabilityai/sd-turbo 512x512, 1 step, seed 42 -> cat.png (635010 B)

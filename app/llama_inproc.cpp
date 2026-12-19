@@ -41,10 +41,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <condition_variable>
+#include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 using json = nlohmann::json;
@@ -69,6 +73,81 @@ struct inproc {
 };
 
 inproc g;
+
+// engine#3848 follow-up: all llama.cpp work that enters an OpenMP parallel region must run on ONE persistent
+// thread.  ggml_graph_compute() with GGML_OPENMP uses `#pragma omp parallel` on the calling thread, and an OpenMP
+// runtime creates a thread team for each new master thread; cpp-httplib serves each new TCP connection on a new
+// worker thread, so a server whose handler decodes on that thread leaked 16 threads per request and slowed from
+// 0.38 s to 0.6 s per 62-token completion (measured 2026-12-19).  llama-server avoids this by running all decode
+// on its single server loop thread.  This worker is that thread for the in-process surface: every gen_start and
+// gen_step runs here, so the same OpenMP team is reused for every request and every connection.
+class infer_worker {
+public:
+    infer_worker() : th_([this] { loop(); }) {}
+    ~infer_worker() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        if (th_.joinable()) th_.join();
+    }
+    infer_worker(const infer_worker &) = delete;
+    infer_worker & operator=(const infer_worker &) = delete;
+
+    void run(const std::function<void()> & fn) {
+        if (std::this_thread::get_id() == th_.get_id()) {
+            fn();
+            return;
+        }
+        std::lock_guard<std::mutex> submit(submit_mu_);
+        bool done = false;
+        std::exception_ptr eptr;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            task_ = [&] {
+                try { fn(); } catch (...) { eptr = std::current_exception(); }
+                std::lock_guard<std::mutex> lk2(mu_);
+                done = true;
+            };
+            has_ = true;
+        }
+        cv_.notify_all();
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            cv_.wait(lk, [&] { return done; });
+        }
+        if (eptr) std::rethrow_exception(eptr);
+    }
+
+private:
+    void loop() {
+        for (;;) {
+            std::function<void()> fn;
+            {
+                std::unique_lock<std::mutex> lk(mu_);
+                cv_.wait(lk, [&] { return stop_ || has_; });
+                if (stop_) return;
+                fn = std::move(task_);
+                has_ = false;
+            }
+            fn();
+            cv_.notify_all();
+        }
+    }
+    std::mutex submit_mu_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::function<void()> task_;
+    bool has_ = false;
+    bool stop_ = false;
+    std::thread th_;
+};
+
+void run_on_infer_thread(const std::function<void()> & fn) {
+    static infer_worker worker;
+    worker.run(fn);
+}
 
 std::string detok(const llama_vocab * vocab, llama_token tok) {
     char buf[256];
@@ -110,8 +189,8 @@ struct gen {
 
 void gen_free(gen & s) { s.smpl.reset(); }
 
-bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temperature, int top_k,
-               float top_p, gen & st, std::string & err, uint32_t seed = LLAMA_DEFAULT_SEED) {
+bool gen_start_impl(inproc & s, const std::string & prompt, int n_predict, float temperature, int top_k,
+                    float top_p, gen & st, std::string & err, uint32_t seed = LLAMA_DEFAULT_SEED) {
     std::vector<llama_token> tokens(prompt.size() + 8);
     int n = llama_tokenize(s.vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), tokens.data(),
                            static_cast<int32_t>(tokens.size()), /*add_special*/ true,
@@ -176,7 +255,7 @@ bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temp
 
 // Produce one token. Returns false when the generation is over; the caller reads st.hit_eog and err.
 // The limit is st.n_predict, resolved in gen_start against the prompt.
-bool gen_step(inproc & s, gen & st, std::string & piece, std::string & err) {
+bool gen_step_impl(inproc & s, gen & st, std::string & piece, std::string & err) {
     if (st.finished) {
         return false;
     }
@@ -203,6 +282,12 @@ bool gen_step(inproc & s, gen & st, std::string & piece, std::string & err) {
         return false;
     }
     return true;
+}
+
+bool gen_step(inproc & s, gen & st, std::string & piece, std::string & err) {
+    bool ok = false;
+    run_on_infer_thread([&] { ok = gen_step_impl(s, st, piece, err); });
+    return ok;
 }
 
 // Model output is bytes, not text: one token piece can be half a UTF-8 sequence, and nlohmann's dump()
@@ -286,6 +371,15 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
         s.chat_template = tmpl ? tmpl : "";
     }
     return true;
+}
+
+bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temperature, int top_k,
+               float top_p, gen & st, std::string & err, uint32_t seed = LLAMA_DEFAULT_SEED) {
+    bool ok = false;
+    run_on_infer_thread([&] {
+        ok = gen_start_impl(s, prompt, n_predict, temperature, top_k, top_p, st, err, seed);
+    });
+    return ok;
 }
 
 // Build the prompt with the model's own template, so the tuning matches the GGUF. Falls back to a

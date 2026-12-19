@@ -21,8 +21,11 @@ When the engine ref carries a patch-stack manifest
 (tools/patchstack/manifests/{lemonade,llama.cpp}.json), it replays the manifest
 topics in order onto upstream HEAD (clean / fuzz / empty / conflict, continuing
 past conflicts), then builds and runs the CPU-side checks on the accumulated
-tree.  The plain fork merge is measured only as one conflict-count summary line;
-without a manifest it remains the fallback.  The checks are:
+tree.  If any topic conflicts, it does not build the partial newest tree: it
+replays the full last-known-good topic set on the manifest base (the tree-proven
+fork_ref tree), builds/tests that, and names the newest-upstream conflict topics
+as the gap.  The plain fork merge is measured only as one conflict-count summary
+line; without a manifest it remains the fallback.  The checks are:
 
   llama.cpp: CPU build + ctest, HRX build (compile/link only, no device tests)
   Lemonade:  cpp-ci build + `ctest -L '^cpp-ci$'` unit tests
@@ -748,15 +751,20 @@ def replay_patchstack(
     stack: dict,
     name: str,
     timeout: float,
+    *,
+    label: str = "newest",
+    checkout_ref: str | None = None,
 ) -> dict:
     manifest = stack["manifest"]
     base = manifest["base"]
     fork_ref = manifest["fork_ref"]
-    patch_dir = work / "patchstack" / name
+    patch_dir = work / "patchstack" / f"{name}-{label}"
     patch_dir.mkdir(parents=True, exist_ok=True)
-    log_path = logs / f"{name}-patchstack.log"
+    log_path = logs / f"{name}-patchstack-{label}.log"
     result: dict = {
         "source": stack["source"],
+        "label": label,
+        "checkout_ref": checkout_ref or "newest",
         "name": manifest.get("name", name),
         "upstream": manifest.get("upstream", ""),
         "fork": manifest.get("fork", ""),
@@ -768,6 +776,10 @@ def replay_patchstack(
         "landed": [],
         "summary": {},
     }
+    if checkout_ref:
+        git(repo, "checkout", "-q", "-f", "--detach", checkout_ref, timeout=timeout)
+        git(repo, "reset", "--hard", "-q", "HEAD", timeout=timeout)
+        git(repo, "clean", "-fdq", timeout=timeout)
     raw_topics = list(enumerate(manifest.get("topics", []), start=1))
     raw_topics.sort(
         key=lambda it: (
@@ -776,6 +788,7 @@ def replay_patchstack(
         )
     )
     with open(log_path, "a", encoding="utf-8", errors="replace") as log:
+        log.write(f"\n=== replay {name} label={label} checkout_ref={checkout_ref or 'newest'} ===\n")
         for index, topic in raw_topics:
             tid = topic["id"]
             cls = topic.get("classification", "mixed")
@@ -1050,6 +1063,9 @@ def canary_repo(
         "new_upstream_commits": [],
         "merge": {"clean": None, "merged_sha": None, "conflicts": [], "error": None},
         "stack": None,
+        "last_known_good": None,
+        "build_basis": None,
+        "last_known_good_tree_matches_fork_ref": None,
         "plain_merge": None,
         "error": None,
         "build": None,
@@ -1104,7 +1120,33 @@ def canary_repo(
             git(repo, "checkout", "-q", "-f", "--detach", "refs/canary/upstream", timeout=timeout)
             git(repo, "reset", "--hard", "-q", "HEAD", timeout=timeout)
             git(repo, "clean", "-fdq", timeout=timeout)
-            out["stack"] = replay_patchstack(repo, work, logs, stack, name, timeout)
+            newest_stack = replay_patchstack(repo, work, logs, stack, name, timeout, label="newest")
+            out["stack"] = newest_stack
+            if newest_stack.get("left_out"):
+                # A conflicting topic must not zero the build: build the
+                # last-known-good full topic set on the manifest base (which
+                # reproduces the tree-proven fork_ref tree) and name the
+                # newest-upstream gap in the report.
+                lkg = replay_patchstack(
+                    repo,
+                    work,
+                    logs,
+                    stack,
+                    name,
+                    timeout,
+                    label="last-known-good",
+                    checkout_ref=manifest["base"],
+                )
+                out["last_known_good"] = lkg
+                out["build_basis"] = "last-known-good"
+                try:
+                    tree_now = git_out(repo, "rev-parse", "HEAD^{tree}")
+                    tree_fork = git_out(repo, "rev-parse", f"{manifest['fork_ref']}^{{tree}}")
+                    out["last_known_good_tree_matches_fork_ref"] = tree_now == tree_fork
+                except CanaryError:
+                    out["last_known_good_tree_matches_fork_ref"] = None
+            else:
+                out["build_basis"] = "newest"
             out["build"] = build_cb(repo)
         else:
             delta = collect_delta(repo, upstream_sha, fetched["fork_sha"])
@@ -1170,13 +1212,32 @@ def render_report(
         else:
             out.append("- Plain merge of fork pin onto upstream (summary only): **not run**")
         out.append(
-            f"- Stack replay: topics={s.get('topics', 0)} clean={s.get('clean', 0)} "
+            f"- Stack replay (newest upstream): topics={s.get('topics', 0)} clean={s.get('clean', 0)} "
             f"fuzz={s.get('fuzz', 0)} conflict={s.get('conflict', 0)} empty={s.get('empty', 0)} "
             f"(applied={s.get('applied', 0)}, left_out={s.get('left_out', 0)})"
         )
         applied = st.get("applied") or []
         left_out = st.get("left_out") or []
         landed = st.get("landed") or []
+        basis = res.get("build_basis")
+        if basis == "last-known-good":
+            lkg = res.get("last_known_good") or {}
+            ls = lkg.get("summary") or {}
+            out.append(
+                f"- Build basis: **last-known-good full topic set on manifest base `{fmt_sha(lkg.get('base') or st.get('base'))}`** "
+                f"(newest replay has conflicts; build/tests below run on the last-known-good tree)"
+            )
+            out.append(
+                f"- Last-known-good replay: topics={ls.get('topics', 0)} clean={ls.get('clean', 0)} "
+                f"fuzz={ls.get('fuzz', 0)} conflict={ls.get('conflict', 0)} empty={ls.get('empty', 0)} "
+                f"(applied={ls.get('applied', 0)}, left_out={ls.get('left_out', 0)}; "
+                f"tree_matches_fork_ref={res.get('last_known_good_tree_matches_fork_ref')})"
+            )
+            out.append(
+                "- Gap on newest upstream: " + (", ".join(f"`{x}`" for x in left_out) if left_out else "none")
+            )
+        elif basis == "newest":
+            out.append("- Build basis: **newest upstream tree with applied topics**")
         out.append("- Applied topics: " + (", ".join(f"`{x}`" for x in applied) if applied else "none"))
         out.append("- Left out topics (conflict): " + (", ".join(f"`{x}`" for x in left_out) if left_out else "none"))
         out.append(
@@ -1333,6 +1394,8 @@ def build_failure_lines(llama: dict, lemonade: dict) -> list[str]:
                     f"{name}: patchstack conflict in {len(left)} topic(s): " + ", ".join(left[:8])
                     + (", ..." if len(left) > 8 else "")
                 )
+            if res.get("last_known_good_tree_matches_fork_ref") is False:
+                failures.append(f"{name}: last-known-good tree does not match fork_ref tree")
         merge = res.get("merge") or {}
         if not stack and merge.get("clean") is False:
             conflicts = merge.get("conflicts") or []
@@ -1392,6 +1455,8 @@ def status_line(started: _dt.datetime, llama: dict, lemonade: dict, failures: li
                 f"stack={s.get('clean', 0)}c/{s.get('fuzz', 0)}f/"
                 f"{s.get('conflict', 0)}x/{s.get('empty', 0)}e"
             )
+            if res.get("build_basis") == "last-known-good":
+                bits.append("basis=last-known-good")
         else:
             merge = res.get("merge") or {}
             if merge.get("clean") is False:

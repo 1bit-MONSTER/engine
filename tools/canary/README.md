@@ -69,7 +69,17 @@ only persistent outputs are local files:
    - without a manifest (until one is committed) the fallback is the old plain
      merge; conflicts are listed by file with unmerged status and stop the
      build phase.
-3. On the applied tree (or clean plain merge):
+3. Build/test basis:
+   - if **no topic conflicts** on newest upstream, build/test the applied
+     newest-upstream tree;
+   - if any topic **conflicts**, do not build the partial newest tree; instead
+     replay the full **last-known-good** topic set on the manifest `base`
+     (the tree-proven `fork_ref` tree), build/test that, and report the
+     conflicting newest-upstream topics/files as the **gap** (the topic table
+     still shows the newest conflicts; the status line carries
+     `basis=last-known-good`).  A conflict is still a reported failure/gap, but
+     it no longer zeroes the build/test signal.
+4. On the chosen tree (or clean plain merge):
    - **llama.cpp**: CPU configure/build with `LLAMA_BUILD_TESTS=ON` and the CPU
      `ctest` rows; failing rows already baselined in the engine's
      `tools/ci/ctest_known_fail.txt` are reported as `known` and do not fail the
@@ -79,10 +89,11 @@ only persistent outputs are local files:
      compile/link for HRX.
    - **Lemonade**: configure/build `lemond`, `lemonade` and `cpp-ci-tests`, then
      `ctest -L '^cpp-ci$'` unit tests.
-   - Any skipped (left-out) patch topic is reported in the status line and
-     failure summary; build/test failures on the accumulated tree name those
-     topics so they are attributable.
-4. Removes the throwaway work tree before exit (unless `--keep-work` for
+   - Any skipped (left-out) patch topic is named in the report/status and
+     failure summary so a red build/test is attributable; with conflicts the
+     build runs on the last-known-good tree and the newest conflict set is
+     named as the gap.
+5. Removes the throwaway work tree before exit (unless `--keep-work` for
    debugging), writes the report/status/BACKLOG line, and exits 0 only when
    both forks merge, build and test cleanly.
 

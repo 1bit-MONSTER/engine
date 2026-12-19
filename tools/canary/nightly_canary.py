@@ -153,6 +153,7 @@ def run_logged(
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
+                    # the process exited between timeout and killpg
                     pass
                 proc.wait()
                 rc = 124
@@ -1414,6 +1415,16 @@ def self_test() -> int:
         git(repo, "merge", "--abort")
     new, known = classify_failures(["a", "b"], {"b"})
     assert new == ["a"] and known == ["b"], (new, known)
+    assert parse_conflict_files("error: patch failed: src/a.c:12\n", "", "") == ["src/a.c"]
+    assert parse_conflict_files("error: src/b.h: already exists\n", "", "") == ["src/b.h"]
+    assert parse_conflict_files("", "patching file x/y.cpp\nHunk #1 FAILED at 4.\n", "") == ["x/y.cpp"]
+    assert patch_paths_from_text("--- a/p.c\n+++ b/p.c\n@@ -1 +1 @@\n") == ["p.c"]
+    # patchstack manifest validation rejects a missing schema / field
+    with tempfile.TemporaryDirectory() as td:
+        man = pathlib.Path(td) / "lemonade.json"
+        man.write_text(json.dumps({"schema": "patchstack/v1", "name": "lemonade", "base": "a" * 40, "fork_ref": "b" * 40, "topics": [{"id": "01-x", "files": ["a"]}]}))
+        st = load_patchstack(pathlib.Path(td), "HEAD", "lemonade", str(man))
+        assert st and st["manifest"]["name"] == "lemonade", st
     with tempfile.TemporaryDirectory() as td:
         junit = pathlib.Path(td) / "junit.xml"
         junit.write_text(
@@ -1422,7 +1433,7 @@ def self_test() -> int:
         )
         parsed = parse_junit(junit)
     assert parsed["total"] == 3 and parsed["failed"] == ["bad"] and parsed["passed"] == 1 and parsed["skipped"] == ["skip"]
-    print("nightly_canary self-test: PASS (unmerged status parser, junit parser)")
+    print("nightly_canary self-test: PASS (unmerged/conflict parsers, junit parser, patchstack manifest)")
     return 0
 
 

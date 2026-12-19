@@ -325,6 +325,22 @@ def main(argv):
             check(any("content" in d for d in deltas), "SSE carries at least one content delta",
                   f"{len(deltas)} deltas")
 
+            # engine#3848 follow-up: decode runs on one persistent worker thread so the CPU backend's OpenMP team
+            # is created once, not once per HTTP connection. Before the worker each fresh connection grew the
+            # process by ~16 threads (35 -> 51 -> 67 -> 81 -> 97 on the 16-core box) and later requests slowed to
+            # 0.72x the child; here three fresh-connection requests must not create another team.
+            thread_dir = f"/proc/{small.proc.pid}/task"
+            if os.path.isdir(thread_dir):
+                chat(small, max_tokens=4)   # the team already exists after the first decode
+                before = len(os.listdir(thread_dir))
+                for _ in range(3):
+                    fstatus, _, _ = chat(small, max_tokens=4)
+                    check(fstatus == 200, "a follow-up chat answers 200", f"status {fstatus}")
+                after = len(os.listdir(thread_dir))
+                check(after - before <= 4,
+                      "new connections reuse the inference thread's OpenMP team (no per-request thread growth)",
+                      f"threads {before} -> {after} over 3 requests")
+
             # 3b. WRONG TYPES are requests errors, not crashes (review, 12-12): nlohmann's value()/get<T>()
             # throw type_error, and nothing installs an httplib exception handler, so one POST used to reach
             # std::terminate from a worker thread.

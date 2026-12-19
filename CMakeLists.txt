@@ -320,6 +320,17 @@ endif()
 # option text here said "ggml-hrx", which was wrong. Serving in-process ON HRX needs the fork built
 # with its HIP ggml and *that* single ggml linked -- the same one-ggml constraint that decided the
 # stable-diffusion block below, not a flag on this one.
+# engine#3864: image generation, in-process. `third_party/stable-diffusion.cpp` (MIT) is the ggml
+# UNet/VAE/CLIP implementation this binary runs; the engine owns the pack recognition, the CLI and the
+# OpenAI route, not a second diffusion stack. The submodule is optional exactly as llama.cpp is: a tree
+# that never initialised it still builds and `1bit image` says the lane is not in this build.
+set(_onebit_sd_default OFF)
+if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/stable-diffusion.cpp/CMakeLists.txt)
+    set(_onebit_sd_default ON)
+endif()
+option(ONEBIT_SD "Build stable-diffusion.cpp in-process for image generation (engine#3864)" ${_onebit_sd_default})
+option(ONEBIT_SD_HIP "Build stable-diffusion.cpp's HIP backend for image generation (TheRock/ROCm; needs hip_DIR, AMDDeviceLibs_DIR, CMAKE_HIP_COMPILER)" OFF)
+
 option(ONEBIT_LLAMA_INPROC "Link the pinned llama.cpp fork (llama, ggml) into 1bit -- CPU only today" ON)
 if(ONEBIT_LLAMA_INPROC)
     if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/CMakeLists.txt)
@@ -410,6 +421,16 @@ if(ONEBIT_LLAMA_INPROC)
             message(STATUS "ONEBIT_LLAMA_HRX_DL=ON with ONEBIT_HRX=OFF: dynamic CPU backends only, no HRX module in this build")
         endif()
     endif()
+    # engine#3864: stable-diffusion.cpp's own CMake adds -DGGML_MAX_NAME=160 to its SD target
+    # (third_party/stable-diffusion.cpp/CMakeLists.txt:385), while older fork pins default the
+    # header to 64. With ONEBIT_SD + ONEBIT_LLAMA_INPROC the SD objects and the fork's ggml share
+    # one struct ggml_tensor, so every target in this build must see the same layout or SD
+    # generation aborts in ggml binary-ops (GGML_ASSERT(nb0 == sizeof(dst_t))). Fork PR #733
+    # makes 160 the header default; pass it here as well so source builds at pins before #733
+    # work out of the box.
+    if(ONEBIT_SD)
+        add_compile_definitions(GGML_MAX_NAME=160)
+    endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
     target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp app/llama_backends.cpp app/module_file.cpp)
     target_link_libraries(onebit PRIVATE llama ggml)
@@ -461,16 +482,6 @@ endif()
 # its patched one, which turns off SD's INT8 tensorwise/convrot paths (SD prints the
 # warning itself). That is a quality/perf trade in the image lane, made deliberately: the
 # alternative is no in-process llama at all.
-# engine#3864: image generation, in-process. `third_party/stable-diffusion.cpp` (MIT) is the ggml
-# UNet/VAE/CLIP implementation this binary runs; the engine owns the pack recognition, the CLI and the
-# OpenAI route, not a second diffusion stack. The submodule is optional exactly as llama.cpp is: a tree
-# that never initialised it still builds and `1bit image` says the lane is not in this build.
-set(_onebit_sd_default OFF)
-if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/stable-diffusion.cpp/CMakeLists.txt)
-    set(_onebit_sd_default ON)
-endif()
-option(ONEBIT_SD "Build stable-diffusion.cpp in-process for image generation (engine#3864)" ${_onebit_sd_default})
-option(ONEBIT_SD_HIP "Build stable-diffusion.cpp's HIP backend for image generation (TheRock/ROCm; needs hip_DIR, AMDDeviceLibs_DIR, CMAKE_HIP_COMPILER)" OFF)
 if(ONEBIT_SD)
     if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/stable-diffusion.cpp/ggml/CMakeLists.txt)
         message(FATAL_ERROR "ONEBIT_SD=ON but third_party/stable-diffusion.cpp is not checked out recursively: "

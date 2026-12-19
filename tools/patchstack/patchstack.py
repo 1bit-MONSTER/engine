@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 # Copyright 2026 bong-water-water-bong
 # SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 """Replay the per-fork patch stack against a new upstream commit.
 
 A manifest (schema patchstack/v1) partitions the fork delta between a chosen
@@ -30,7 +42,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 SCHEMA = "patchstack/v1"
 REPORT_SCHEMA = "patchstack-report/v1"
@@ -306,7 +317,8 @@ def _error_conflict_files(error_text: str, patch_file: pathlib.Path) -> list[str
                 if len(found) >= 40:
                     break
         except OSError:
-            pass
+            # Unreadable patch file: report whatever paths we found so far.
+            return sorted(found)
     return sorted(found)
 
 

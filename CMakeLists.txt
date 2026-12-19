@@ -1255,6 +1255,8 @@ add_python_test(python_test_order_check_self ${CMAKE_SOURCE_DIR}/tests/python_te
 # backend returned nothing my client reads" from "my client cannot read what it returned". Wired here because
 # tool_selftest_wired refuses a tool whose arms nothing ever runs.
 add_python_test(unsloth_probe_self ${CMAKE_SOURCE_DIR}/tools/unsloth_probe.py --self-test)
+# engine#3741 owner 12-19: nightly upstream canary pure-function arms (conflict status and JUnit parsers).
+add_python_test(canary_self ${CMAKE_SOURCE_DIR}/tools/canary/nightly_canary.py --self-test)
 # engine#2893 counted key-string mentions in one file and read zero as "cannot be reading it", which is how
 # `temperature` and `top_k` were filed as silently dropped when app/npu_sampling.h reads both. This row classifies
 # every request field by where its disposition lives (route parse, options parse, named refusal) and fails on a field

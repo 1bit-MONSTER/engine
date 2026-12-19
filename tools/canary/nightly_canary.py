@@ -744,6 +744,11 @@ def reject_files(repo: pathlib.Path) -> list[str]:
     return [line.strip()[:-4] if line.strip().endswith(".rej") else line.strip() for line in out.splitlines() if line.strip()]
 
 
+def needs_last_known_good(stack_result: dict) -> bool:
+    """A newest-upstream conflict means build/test the last-known-good set instead."""
+    return bool(stack_result.get("left_out"))
+
+
 def replay_patchstack(
     repo: pathlib.Path,
     work: pathlib.Path,
@@ -1066,6 +1071,9 @@ def canary_repo(
         "last_known_good": None,
         "build_basis": None,
         "last_known_good_tree_matches_fork_ref": None,
+        "manifest_fork_ref": None,
+        "manifest_fork_ref_desc": "",
+        "fork_ref_vs_pin": None,
         "plain_merge": None,
         "error": None,
         "build": None,
@@ -1099,6 +1107,15 @@ def canary_repo(
                 git_out(repo, "rev-list", "--count", f"{manifest['base']}..{manifest['fork_ref']}")
             )
             out["stack_fork_desc"] = repo_desc(repo, manifest["fork_ref"])
+            out["manifest_fork_ref"] = manifest["fork_ref"]
+            out["manifest_fork_ref_desc"] = out["stack_fork_desc"]
+            counts = git_out(
+                repo, "rev-list", "--left-right", "--count", f"{fork_sha}...{manifest['fork_ref']}"
+            ).split()
+            if len(counts) == 2:
+                # left = commits in the engine pin not in fork_ref (behind),
+                # right = commits in fork_ref not in the engine pin (ahead)
+                out["fork_ref_vs_pin"] = {"ahead": int(counts[1]), "behind": int(counts[0])}
             if patched_files:
                 fmt = "%H%x1f%ci%x1f%s"
                 log_out = git_out(
@@ -1122,7 +1139,7 @@ def canary_repo(
             git(repo, "clean", "-fdq", timeout=timeout)
             newest_stack = replay_patchstack(repo, work, logs, stack, name, timeout, label="newest")
             out["stack"] = newest_stack
-            if newest_stack.get("left_out"):
+            if needs_last_known_good(newest_stack):
                 # A conflicting topic must not zero the build: build the
                 # last-known-good full topic set on the manifest base (which
                 # reproduces the tree-proven fork_ref tree) and name the
@@ -1201,7 +1218,17 @@ def render_report(
         out = [
             f"- Patch stack: `{st.get('source', '?')}`; base `{fmt_sha(st.get('base'))}`; "
             f"fork_ref `{fmt_sha(st.get('fork_ref'))}` — {res.get('stack_fork_desc', '')}",
+            f"- Engine pin (shipped gitlink): `{fmt_sha(res.get('fork_sha'))}` — {res.get('fork_desc', '')}",
+            f"- Manifest fork_ref (replay / last-known-good basis): `{fmt_sha(res.get('manifest_fork_ref') or st.get('fork_ref'))}` — {res.get('manifest_fork_ref_desc', '')}",
         ]
+        diff = res.get("fork_ref_vs_pin") or {}
+        if diff:
+            ahead = diff.get("ahead", 0)
+            behind = diff.get("behind", 0)
+            out.append(
+                f"- fork_ref vs engine pin: **ahead {ahead}, behind {behind}**"
+                + (" — the replay/LKG tree is manifest fork_ref, NOT the shipped engine pin" if (ahead or behind) else " (same commit)")
+            )
         pm = res.get("plain_merge") or {}
         if pm.get("clean") is True:
             out.append("- Plain merge of fork pin onto upstream (summary only): **clean**")
@@ -1272,9 +1299,10 @@ def render_report(
         "",
         "## llama.cpp",
         f"- Upstream newest: `{fmt_sha(llama.get('upstream_sha'))}` — {llama.get('upstream_desc', '')}",
-        f"- Our fork pin: `{fmt_sha(llama.get('fork_sha'))}` — {llama.get('fork_desc', '')}",
+        f"- Our fork pin (engine gitlink): `{fmt_sha(llama.get('fork_sha'))}` — {llama.get('fork_desc', '')}",
         f"- Merge base: `{fmt_sha(llama.get('merge_base'))}`",
-        f"- Fork delta: {llama.get('delta_commits')} commits touching {len(llama.get('patched_files') or [])} files",
+        f"- Fork delta: {llama.get('delta_commits')} commits touching {len(llama.get('patched_files') or [])} files"
+        + (" (base .. manifest fork_ref)" if llama.get("stack") else ""),
     ]
     if llama.get("error"):
         lines.append(f"- ERROR: {llama['error']}")
@@ -1322,9 +1350,10 @@ def render_report(
         "",
         "## Lemonade",
         f"- Upstream newest: `{fmt_sha(lemonade.get('upstream_sha'))}` — {lemonade.get('upstream_desc', '')}",
-        f"- Our fork pin: `{fmt_sha(lemonade.get('fork_sha'))}` — {lemonade.get('fork_desc', '')}",
+        f"- Our fork pin (engine gitlink): `{fmt_sha(lemonade.get('fork_sha'))}` — {lemonade.get('fork_desc', '')}",
         f"- Merge base: `{fmt_sha(lemonade.get('merge_base'))}`",
-        f"- Fork delta: {lemonade.get('delta_commits')} commits touching {len(lemonade.get('patched_files') or [])} files",
+        f"- Fork delta: {lemonade.get('delta_commits')} commits touching {len(lemonade.get('patched_files') or [])} files"
+        + (" (base .. manifest fork_ref)" if lemonade.get("stack") else ""),
     ]
     if lemonade.get("error"):
         lines.append(f"- ERROR: {lemonade['error']}")
@@ -1526,6 +1555,8 @@ def self_test() -> int:
     assert parse_conflict_files("", "patching file x/y.cpp\nHunk #1 FAILED at 4.\n", "") == ["x/y.cpp"]
     assert patch_paths_from_text("--- a/p.c\n+++ b/p.c\n@@ -1 +1 @@\n") == ["p.c"]
     # patchstack manifest validation rejects a missing schema / field
+    assert needs_last_known_good({"left_out": []}) is False
+    assert needs_last_known_good({"left_out": ["05-x"]}) is True
     with tempfile.TemporaryDirectory() as td:
         man = pathlib.Path(td) / "lemonade.json"
         man.write_text(json.dumps({"schema": "patchstack/v1", "name": "lemonade", "base": "a" * 40, "fork_ref": "b" * 40, "topics": [{"id": "01-x", "files": ["a"]}]}))

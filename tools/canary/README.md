@@ -59,6 +59,10 @@ only persistent outputs are local files:
        topic is skipped, while later topics continue to apply.
      The report states the applied and left-out topics so a red build/test is
      attributable, and each topic row carries its regenerated patch sha256.
+     Because the replay/LKG tree is `fork_ref^{tree}`, the report prints the
+     engine gitlink pin and the manifest `fork_ref` separately with their
+     ahead/behind relation (and notes when they differ; the replay tree is not
+     the shipped pin).
      The plain merge of the fork pin onto upstream is measured too, but only
      as one summary conflict-count line (never a build gate).
      The canary embeds this replay (it needs the applied tree to build); the

@@ -15,10 +15,14 @@
 # limitations under the License.
 """Nightly upstream canary for our llama.cpp and Lemonade forks.
 
-For each fork, this reads the pinned gitlink from the engine repo, fetches the
-fork commit and the newest upstream commit into a throwaway repository, merges
-the fork delta onto upstream in a throwaway worktree, and -- when the merge is
-clean -- builds and runs the CPU-side checks:
+For each fork, this reads the pinned gitlink from the engine repo and fetches
+the fork commit and the newest upstream commit into a throwaway repository.
+When the engine ref carries a patch-stack manifest
+(tools/patchstack/manifests/{lemonade,llama.cpp}.json), it replays the manifest
+topics in order onto upstream HEAD (clean / fuzz / empty / conflict, continuing
+past conflicts), then builds and runs the CPU-side checks on the accumulated
+tree.  The plain fork merge is measured only as one conflict-count summary line;
+without a manifest it remains the fallback.  The checks are:
 
   llama.cpp: CPU build + ctest, HRX build (compile/link only, no device tests)
   Lemonade:  cpp-ci build + `ctest -L '^cpp-ci$'` unit tests
@@ -35,6 +39,8 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import fcntl
+import hashlib
+import json
 import os
 import pathlib
 import re
@@ -630,6 +636,351 @@ def repo_desc(repo: pathlib.Path, ref: str) -> str:
         return ""
 
 
+def git_bytes(repo: pathlib.Path, *args: str, timeout: float = 300) -> bytes:
+    env = dict(os.environ)
+    env.setdefault("GIT_TERMINAL_PROMPT", "0")
+    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, timeout=timeout, env=env)
+    if proc.returncode != 0:
+        raise CanaryError(f"git {' '.join(args)} failed (rc={proc.returncode}): {proc.stderr.decode(errors='replace')[-800:]}")
+    return proc.stdout
+
+
+def load_patchstack(
+    engine_repo: pathlib.Path,
+    engine_ref: str,
+    fork_name: str,
+    local_manifest: str | None = None,
+) -> dict | None:
+    """Load tools/patchstack/manifests/<fork>.json from the engine ref (or a local override)."""
+    source = local_manifest or f"{engine_ref}:tools/patchstack/manifests/{fork_name}.json"
+    try:
+        if local_manifest:
+            text = pathlib.Path(local_manifest).read_text(encoding="utf-8")
+        else:
+            text = git_out(engine_repo, "show", f"{engine_ref}:tools/patchstack/manifests/{fork_name}.json")
+    except FileNotFoundError as exc:
+        raise CanaryError(f"patchstack manifest override {local_manifest} not found") from exc
+    except (OSError, CanaryError):
+        return None
+    try:
+        manifest = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise CanaryError(f"patchstack manifest {source} is not valid JSON: {exc}") from exc
+    if manifest.get("schema") != "patchstack/v1":
+        raise CanaryError(f"patchstack manifest {source} has schema {manifest.get('schema')!r}, expected patchstack/v1")
+    for field in ("name", "base", "fork_ref", "topics"):
+        if not manifest.get(field):
+            raise CanaryError(f"patchstack manifest {source} is missing {field}")
+    return {"manifest": manifest, "source": source}
+
+
+def ensure_commit(repo: pathlib.Path, sha: str, remote: str, refname: str, timeout: float) -> None:
+    if git_ok(repo, "cat-file", "-e", f"{sha}^{{commit}}"):
+        return
+    git(repo, "fetch", "--no-tags", "--filter=blob:none", remote, f"{sha}:refs/canary/{refname}", timeout=timeout)
+    if not git_ok(repo, "cat-file", "-e", f"{sha}^{{commit}}"):
+        raise CanaryError(f"commit {sha} is not available after fetching {remote}")
+
+
+def patch_paths_from_text(patch_text: str) -> list[str]:
+    paths: list[str] = []
+    for line in patch_text.splitlines():
+        if line.startswith("+++ b/"):
+            p = line[6:].split("\t")[0]
+            if p != "/dev/null" and p not in paths:
+                paths.append(p)
+        elif line.startswith("--- a/"):
+            p = line[6:].split("\t")[0]
+            if p != "/dev/null" and p not in paths:
+                paths.append(p)
+    return paths
+
+
+def parse_conflict_files(git_err: str, patch_out: str, patch_text: str) -> list[str]:
+    files: list[str] = []
+
+    def add(p: str) -> None:
+        p = p.strip().strip('"')
+        if p and p not in files:
+            files.append(p)
+
+    for rx in (
+        r"error: patch failed: ([^:\n]+):\d+",
+        r"error: ([^:\n]+): patch does not apply",
+        r"error: ([^:\n]+): (?:already exists|No such file or directory)",
+    ):
+        for m in re.finditer(rx, git_err):
+            add(m.group(1))
+    current = None
+    for line in patch_out.splitlines():
+        m = re.match(r"^\s*(?:patching file|File to patch:)\s+(.+?)\s*$", line)
+        if m:
+            current = m.group(1).strip()
+            continue
+        if current and ("FAILED" in line or "rejected" in line.lower() or "can't find file" in line):
+            add(current)
+    if not files:
+        files = patch_paths_from_text(patch_text)
+    return files
+
+
+def unmerged_files(repo: pathlib.Path) -> list[str]:
+    try:
+        out = git_out(repo, "diff", "--name-only", "--diff-filter=U", timeout=60)
+    except CanaryError:
+        return []
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def reject_files(repo: pathlib.Path) -> list[str]:
+    try:
+        out = git_out(repo, "ls-files", "--others", "--exclude-standard", "*.rej", timeout=60)
+    except CanaryError:
+        return []
+    return [line.strip()[:-4] if line.strip().endswith(".rej") else line.strip() for line in out.splitlines() if line.strip()]
+
+
+def replay_patchstack(
+    repo: pathlib.Path,
+    work: pathlib.Path,
+    logs: pathlib.Path,
+    stack: dict,
+    name: str,
+    timeout: float,
+) -> dict:
+    manifest = stack["manifest"]
+    base = manifest["base"]
+    fork_ref = manifest["fork_ref"]
+    patch_dir = work / "patchstack" / name
+    patch_dir.mkdir(parents=True, exist_ok=True)
+    log_path = logs / f"{name}-patchstack.log"
+    result: dict = {
+        "source": stack["source"],
+        "name": manifest.get("name", name),
+        "upstream": manifest.get("upstream", ""),
+        "fork": manifest.get("fork", ""),
+        "base": base,
+        "fork_ref": fork_ref,
+        "topics": [],
+        "applied": [],
+        "left_out": [],
+        "landed": [],
+        "summary": {},
+    }
+    with open(log_path, "a", encoding="utf-8", errors="replace") as log:
+        for index, topic in enumerate(manifest.get("topics", []), start=1):
+            tid = topic["id"]
+            cls = topic.get("classification", "mixed")
+            files = topic.get("files", [])
+            entry: dict = {
+                "id": tid,
+                "order": topic.get("order", index),
+                "classification": cls,
+                "files": len(files),
+                "status": "conflict",
+                "conflict_files": [],
+                "detail": "",
+            }
+            log.write(f"\n=== topic {topic.get('order', index)} {tid} ({cls}) [{len(files)} files] ===\n")
+            safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", tid)
+            patch_file = patch_dir / f"{safe_id}.patch"
+            patch_bytes = git_bytes(
+                repo,
+                "diff",
+                "--no-renames",
+                "--binary",
+                "--full-index",
+                base,
+                fork_ref,
+                "--",
+                *files,
+                timeout=max(timeout, 900),
+            )
+            patch_text = patch_bytes.decode("utf-8", errors="replace")
+            patch_file.write_bytes(patch_bytes)
+            log.write(f"patch {len(patch_bytes)} B sha256={hashlib.sha256(patch_bytes).hexdigest()}\n")
+            if not patch_bytes.strip():
+                entry["status"] = "empty"
+                entry["detail"] = "empty patch (landed upstream)"
+                result["topics"].append(entry)
+                result["landed"].append(tid)
+                continue
+
+            def run_patch_cmd(cmd: list[str]) -> subprocess.CompletedProcess:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(repo),
+                    text=True,
+                    capture_output=True,
+                    timeout=max(timeout, 900),
+                    env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
+                )
+                log.write(f"$ {' '.join(cmd)}\nrc={proc.returncode}\n")
+                if proc.stdout:
+                    log.write(proc.stdout[-3000:])
+                if proc.stderr:
+                    log.write(proc.stderr[-3000:])
+                return proc
+
+            reverse = run_patch_cmd(
+                ["git", "apply", "--reverse", "--check", "--whitespace=nowarn", str(patch_file)]
+            )
+            if reverse.returncode == 0:
+                entry["status"] = "empty"
+                entry["detail"] = "reverse-apply check succeeded (landed upstream)"
+                result["topics"].append(entry)
+                result["landed"].append(tid)
+                continue
+
+            direct = run_patch_cmd(
+                ["git", "apply", "--check", "--whitespace=nowarn", str(patch_file)]
+            )
+            if direct.returncode == 0:
+                applied = run_patch_cmd(
+                    ["git", "apply", "--whitespace=nowarn", "--index", str(patch_file)]
+                )
+                if applied.returncode == 0:
+                    run_patch_cmd(["git", "add", "-A"])
+                    committed = run_patch_cmd(
+                        [
+                            "git",
+                            "-c",
+                            "user.name=nightly-canary",
+                            "-c",
+                            "user.email=nightly-canary@localhost",
+                            "commit",
+                            "-q",
+                            "-m",
+                            f"[canary] {tid} (clean)",
+                        ]
+                    )
+                    if committed.returncode == 0:
+                        entry["status"] = "clean"
+                        result["applied"].append(tid)
+                        result["topics"].append(entry)
+                        continue
+                entry["status"] = "conflict"
+                entry["error"] = (applied.stderr or applied.stdout).strip()[-800:]
+                cf = parse_conflict_files(entry["error"], "", patch_text) + unmerged_files(repo)
+                entry["conflict_files"] = list(dict.fromkeys(cf))
+                run_patch_cmd(["git", "reset", "--hard", "-q", "HEAD"])
+                run_patch_cmd(["git", "clean", "-fdq"])
+                result["topics"].append(entry)
+                result["left_out"].append(tid)
+                continue
+
+            # Git apply's exact context failed: try GNU patch with fuzz, then 3-way.
+            dry = run_patch_cmd(
+                [
+                    "patch",
+                    "-p1",
+                    "--dry-run",
+                    "--batch",
+                    "--forward",
+                    "--fuzz=3",
+                    "--no-backup-if-mismatch",
+                    "-i",
+                    str(patch_file),
+                ]
+            )
+            if dry.returncode == 0:
+                fuzz_out = dry.stdout + dry.stderr
+                apply = run_patch_cmd(
+                    [
+                        "patch",
+                        "-p1",
+                        "--batch",
+                        "--forward",
+                        "--fuzz=3",
+                        "--no-backup-if-mismatch",
+                        "-i",
+                        str(patch_file),
+                    ]
+                )
+                rej = reject_files(repo)
+                if apply.returncode == 0 and not rej:
+                    run_patch_cmd(["git", "add", "-A"])
+                    committed = run_patch_cmd(
+                        [
+                            "git",
+                            "-c",
+                            "user.name=nightly-canary",
+                            "-c",
+                            "user.email=nightly-canary@localhost",
+                            "commit",
+                            "-q",
+                            "-m",
+                            f"[canary] {tid} (fuzz)",
+                        ]
+                    )
+                    if committed.returncode == 0:
+                        entry["status"] = "fuzz"
+                        lines = [ln.strip() for ln in fuzz_out.splitlines() if "fuzz" in ln.lower() or "offset" in ln.lower()]
+                        entry["detail"] = "; ".join(lines[:3])
+                        result["applied"].append(tid)
+                        result["topics"].append(entry)
+                        continue
+                entry["status"] = "conflict"
+                entry["error"] = (apply.stderr or apply.stdout).strip()[-800:]
+                cf = parse_conflict_files(entry["error"] + fuzz_out, fuzz_out, patch_text) + rej
+                entry["conflict_files"] = list(dict.fromkeys(cf))
+                run_patch_cmd(["git", "reset", "--hard", "-q", "HEAD"])
+                run_patch_cmd(["git", "clean", "-fdq"])
+                result["topics"].append(entry)
+                result["left_out"].append(tid)
+                continue
+
+            three = run_patch_cmd(
+                ["git", "apply", "--3way", "--index", "--whitespace=nowarn", str(patch_file)]
+            )
+            if three.returncode == 0:
+                run_patch_cmd(["git", "add", "-A"])
+                committed = run_patch_cmd(
+                    [
+                        "git",
+                        "-c",
+                        "user.name=nightly-canary",
+                        "-c",
+                        "user.email=nightly-canary@localhost",
+                        "commit",
+                        "-q",
+                        "-m",
+                        f"[canary] {tid} (fuzz/3way)",
+                    ]
+                )
+                if committed.returncode == 0:
+                    entry["status"] = "fuzz"
+                    entry["detail"] = "3-way apply without conflict"
+                    result["applied"].append(tid)
+                    result["topics"].append(entry)
+                    continue
+
+            git_err = direct.stderr + direct.stdout
+            entry["status"] = "conflict"
+            cf = (
+                unmerged_files(repo)
+                + parse_conflict_files(git_err + (three.stderr or ""), dry.stdout + dry.stderr, patch_text)
+                + reject_files(repo)
+            )
+            entry["conflict_files"] = list(dict.fromkeys(cf))
+            entry["detail"] = (three.stderr or three.stdout or direct.stderr or direct.stdout).strip()[:400]
+            run_patch_cmd(["git", "reset", "--hard", "-q", "HEAD"])
+            run_patch_cmd(["git", "clean", "-fdq"])
+            result["topics"].append(entry)
+            result["left_out"].append(tid)
+
+    result["summary"] = {
+        "topics": len(result["topics"]),
+        "clean": sum(1 for t in result["topics"] if t["status"] == "clean"),
+        "fuzz": sum(1 for t in result["topics"] if t["status"] == "fuzz"),
+        "conflict": sum(1 for t in result["topics"] if t["status"] == "conflict"),
+        "empty": sum(1 for t in result["topics"] if t["status"] == "empty"),
+        "applied": len(result["applied"]),
+        "left_out": len(result["left_out"]),
+    }
+    return result
+
+
 def canary_repo(
     name: str,
     *,
@@ -642,6 +993,7 @@ def canary_repo(
     upstream_ref: str,
     timeout: float,
     build_cb,
+    stack: dict | None = None,
 ) -> dict:
     rel = f"{name}.log"
     log = logs / rel
@@ -656,6 +1008,8 @@ def canary_repo(
         "patched_files": [],
         "new_upstream_commits": [],
         "merge": {"clean": None, "merged_sha": None, "conflicts": [], "error": None},
+        "stack": None,
+        "plain_merge": None,
         "error": None,
         "build": None,
     }
@@ -672,23 +1026,60 @@ def canary_repo(
             upstream_ref=upstream_ref,
             timeout=timeout,
         )
-        out["upstream_sha"] = fetched["upstream_sha"]
+        upstream_sha = fetched["upstream_sha"]
+        out["upstream_sha"] = upstream_sha
         out["upstream_desc"] = repo_desc(repo, "refs/canary/upstream")
         out["fork_desc"] = repo_desc(repo, "refs/canary/fork")
-        delta = collect_delta(repo, fetched["upstream_sha"], fetched["fork_sha"])
-        out.update(delta)
-        merged = merge_fork_on_upstream(repo, log, timeout=timeout)
-        out["merge"] = {
-            "clean": merged["clean"],
-            "merged_sha": merged["merged_sha"],
-            "conflicts": merged["conflicts"],
-            "error": None if merged["clean"] else None,
-            "log": merged["log"]["log"],
-            "merge_rc": merged["log"]["rc"],
-            "tail": merged["log"]["tail"] if not merged["clean"] else [],
-        }
-        if merged["clean"]:
+
+        if stack is not None:
+            manifest = stack["manifest"]
+            ensure_commit(repo, manifest["base"], "upstream", "stack-base", timeout)
+            ensure_commit(repo, manifest["fork_ref"], "fork", "stack-fork-ref", timeout)
+            out["merge_base"] = manifest["base"]
+            patched_files = sorted({p for t in manifest.get("topics", []) for p in t.get("files", [])})
+            out["patched_files"] = patched_files
+            out["delta_commits"] = int(
+                git_out(repo, "rev-list", "--count", f"{manifest['base']}..{manifest['fork_ref']}")
+            )
+            out["stack_fork_desc"] = repo_desc(repo, manifest["fork_ref"])
+            if patched_files:
+                fmt = "%H%x1f%ci%x1f%s"
+                log_out = git_out(
+                    repo,
+                    "log",
+                    f"--format={fmt}",
+                    f"{manifest['base']}..{upstream_sha}",
+                    "--",
+                    *patched_files,
+                    timeout=180,
+                )
+                out["new_upstream_commits"] = [
+                    tuple(line.split("\x1f", 2)) for line in log_out.splitlines() if line.count("\x1f") == 2
+                ]
+            # Keep the plain-merge count as one summary line; replay is the
+            # actual canary on the patch stack.
+            plain = merge_fork_on_upstream(repo, logs / f"{name}-plain-merge.log", timeout=timeout)
+            out["plain_merge"] = {"clean": plain["clean"], "conflict_files": len(plain["conflicts"])}
+            git(repo, "checkout", "-q", "-f", "--detach", "refs/canary/upstream", timeout=timeout)
+            git(repo, "reset", "--hard", "-q", "HEAD", timeout=timeout)
+            git(repo, "clean", "-fdq", timeout=timeout)
+            out["stack"] = replay_patchstack(repo, work, logs, stack, name, timeout)
             out["build"] = build_cb(repo)
+        else:
+            delta = collect_delta(repo, upstream_sha, fetched["fork_sha"])
+            out.update(delta)
+            merged = merge_fork_on_upstream(repo, log, timeout=timeout)
+            out["merge"] = {
+                "clean": merged["clean"],
+                "merged_sha": merged["merged_sha"],
+                "conflicts": merged["conflicts"],
+                "error": None if merged["clean"] else None,
+                "log": merged["log"]["log"],
+                "merge_rc": merged["log"]["rc"],
+                "tail": merged["log"]["tail"] if not merged["clean"] else [],
+            }
+            if merged["clean"]:
+                out["build"] = build_cb(repo)
     except Exception as exc:  # noqa: BLE001 - one repo's failure must not hide the other
         out["error"] = str(exc)
     return out
@@ -721,6 +1112,50 @@ def render_report(
             return ["- none"]
         return [f"- `{sha[:12]}` {date} — {subject}" for sha, date, subject in commits]
 
+    def stack_lines(res: dict) -> list[str]:
+        st = res.get("stack") or {}
+        s = st.get("summary") or {}
+        out = [
+            f"- Patch stack: `{st.get('source', '?')}`; base `{fmt_sha(st.get('base'))}`; "
+            f"fork_ref `{fmt_sha(st.get('fork_ref'))}` — {res.get('stack_fork_desc', '')}",
+        ]
+        pm = res.get("plain_merge") or {}
+        if pm.get("clean") is True:
+            out.append("- Plain merge of fork pin onto upstream (summary only): **clean**")
+        elif pm.get("clean") is False:
+            out.append(
+                f"- Plain merge of fork pin onto upstream (summary only): **{pm.get('conflict_files', 0)} conflicting file(s)**"
+            )
+        else:
+            out.append("- Plain merge of fork pin onto upstream (summary only): **not run**")
+        out.append(
+            f"- Stack replay: topics={s.get('topics', 0)} clean={s.get('clean', 0)} "
+            f"fuzz={s.get('fuzz', 0)} conflict={s.get('conflict', 0)} empty={s.get('empty', 0)} "
+            f"(applied={s.get('applied', 0)}, left_out={s.get('left_out', 0)})"
+        )
+        applied = st.get("applied") or []
+        left_out = st.get("left_out") or []
+        landed = st.get("landed") or []
+        out.append("- Applied topics: " + (", ".join(f"`{x}`" for x in applied) if applied else "none"))
+        out.append("- Left out topics (conflict): " + (", ".join(f"`{x}`" for x in left_out) if left_out else "none"))
+        out.append(
+            "- Landed upstream (empty, not applied): "
+            + (", ".join(f"`{x}`" for x in landed) if landed else "none")
+        )
+        out += [
+            "",
+            "| # | topic | class | status | files | conflict files | detail |",
+            "|---:|---|---|---|---:|---|---|",
+        ]
+        for t in st.get("topics") or []:
+            cf = "<br>".join(t.get("conflict_files") or [])
+            detail = (t.get("detail") or t.get("error") or "").replace("\n", " ").replace("|", "\\|")[:200]
+            out.append(
+                f"| {t.get('order')} | `{t.get('id')}` | {t.get('classification')} | "
+                f"**{t.get('status')}** | {t.get('files')} | {cf} | {detail} |"
+            )
+        return out
+
     lines = [
         f"# Nightly canary — {started.strftime('%Y-%m-%d')}",
         "",
@@ -740,15 +1175,18 @@ def render_report(
     ]
     if llama.get("error"):
         lines.append(f"- ERROR: {llama['error']}")
-    merge = llama.get("merge") or {}
-    if merge.get("clean") is True:
-        lines.append(f"- Merge onto upstream: **clean** (`{fmt_sha(merge.get('merged_sha'))}`)")
-    elif merge.get("clean") is False:
-        lines.append(f"- Merge onto upstream: **CONFLICTS** ({len(merge.get('conflicts') or [])} file(s))")
-        lines.extend(conflict_lines(merge.get("conflicts") or []))
-        lines.append("- CPU build / CPU tests / HRX build: **not run (merge conflicts)**")
+    if llama.get("stack"):
+        lines.extend(stack_lines(llama))
     else:
-        lines.append("- Merge onto upstream: **not run** (fetch/merge error)")
+        merge = llama.get("merge") or {}
+        if merge.get("clean") is True:
+            lines.append(f"- Merge onto upstream: **clean** (`{fmt_sha(merge.get('merged_sha'))}`)")
+        elif merge.get("clean") is False:
+            lines.append(f"- Merge onto upstream: **CONFLICTS** ({len(merge.get('conflicts') or [])} file(s))")
+            lines.extend(conflict_lines(merge.get("conflicts") or []))
+            lines.append("- CPU build / CPU tests / HRX build: **not run (merge conflicts)**")
+        else:
+            lines.append("- Merge onto upstream: **not run** (fetch/merge error)")
     new_up = llama.get("new_upstream_commits") or []
     lines.append(f"- New upstream commits touching files we patch: {len(new_up)}")
     lines.extend(upstream_lines(new_up))
@@ -787,15 +1225,18 @@ def render_report(
     ]
     if lemonade.get("error"):
         lines.append(f"- ERROR: {lemonade['error']}")
-    lmerge = lemonade.get("merge") or {}
-    if lmerge.get("clean") is True:
-        lines.append(f"- Merge onto upstream: **clean** (`{fmt_sha(lmerge.get('merged_sha'))}`)")
-    elif lmerge.get("clean") is False:
-        lines.append(f"- Merge onto upstream: **CONFLICTS** ({len(lmerge.get('conflicts') or [])} file(s))")
-        lines.extend(conflict_lines(lmerge.get("conflicts") or []))
-        lines.append("- Build / unit tests: **not run (merge conflicts)**")
+    if lemonade.get("stack"):
+        lines.extend(stack_lines(lemonade))
     else:
-        lines.append("- Merge onto upstream: **not run** (fetch/merge error)")
+        lmerge = lemonade.get("merge") or {}
+        if lmerge.get("clean") is True:
+            lines.append(f"- Merge onto upstream: **clean** (`{fmt_sha(lmerge.get('merged_sha'))}`)")
+        elif lmerge.get("clean") is False:
+            lines.append(f"- Merge onto upstream: **CONFLICTS** ({len(lmerge.get('conflicts') or [])} file(s))")
+            lines.extend(conflict_lines(lmerge.get("conflicts") or []))
+            lines.append("- Build / unit tests: **not run (merge conflicts)**")
+        else:
+            lines.append("- Merge onto upstream: **not run** (fetch/merge error)")
     lnew = lemonade.get("new_upstream_commits") or []
     lines.append(f"- New upstream commits touching files we patch: {len(lnew)}")
     lines.extend(upstream_lines(lnew))
@@ -842,8 +1283,16 @@ def build_failure_lines(llama: dict, lemonade: dict) -> list[str]:
         if res.get("error"):
             failures.append(f"{name}: {res['error']}")
             continue
+        stack = res.get("stack")
+        if stack:
+            left = stack.get("left_out") or []
+            if left:
+                failures.append(
+                    f"{name}: patchstack conflict in {len(left)} topic(s): " + ", ".join(left[:8])
+                    + (", ..." if len(left) > 8 else "")
+                )
         merge = res.get("merge") or {}
-        if merge.get("clean") is False:
+        if not stack and merge.get("clean") is False:
             conflicts = merge.get("conflicts") or []
             sample = ", ".join(path for _xy, path in conflicts[:4])
             failures.append(
@@ -893,16 +1342,24 @@ def status_line(started: _dt.datetime, llama: dict, lemonade: dict, failures: li
     def phase(res: dict, name: str) -> str:
         if res.get("error"):
             return "error"
-        merge = res.get("merge") or {}
-        if merge.get("clean") is False:
-            return f"conflict({len(merge.get('conflicts') or [])})"
-        if merge.get("clean") is not True:
-            return "merge-skip"
+        stack = res.get("stack")
+        bits = []
+        if stack:
+            s = stack.get("summary") or {}
+            bits.append(
+                f"stack={s.get('clean', 0)}c/{s.get('fuzz', 0)}f/"
+                f"{s.get('conflict', 0)}x/{s.get('empty', 0)}e"
+            )
+        else:
+            merge = res.get("merge") or {}
+            if merge.get("clean") is False:
+                return f"conflict({len(merge.get('conflicts') or [])})"
+            if merge.get("clean") is not True:
+                return "merge-skip"
         build = res.get("build") or {}
         if name == "llama":
             cpu = build.get("cpu") or build
             hrx = build.get("hrx") or {}
-            bits = []
             bits.append("cpu=" + ("ok" if cpu.get("build_rc") == 0 and cpu.get("configure_rc") == 0 else "fail"))
             if cpu.get("tests_rc") is not None:
                 bits.append(
@@ -914,7 +1371,7 @@ def status_line(started: _dt.datetime, llama: dict, lemonade: dict, failures: li
             bits.append("hrx=" + ("ok" if hrx.get("build_rc") == 0 and hrx.get("configure_rc") == 0 else "fail"))
             return ",".join(bits)
         if name == "lemonade":
-            bits = ["build=" + ("ok" if build.get("build_rc") == 0 and build.get("configure_rc") == 0 else "fail")]
+            bits.append("build=" + ("ok" if build.get("build_rc") == 0 and build.get("configure_rc") == 0 else "fail"))
             if build.get("tests_rc") is not None:
                 bits.append(f"tests={len(build.get('failed') or [])}fail/{build.get('total', '?')}")
             else:
@@ -983,6 +1440,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-work", action="store_true", help="keep the throwaway trees (debug only)")
     ap.add_argument("--llama-upstream-ref", default="refs/heads/master")
     ap.add_argument("--lemonade-upstream-ref", default="refs/heads/main")
+    ap.add_argument("--lemonade-manifest", default=None, help="override path for tools/patchstack/manifests/lemonade.json")
+    ap.add_argument("--llama-manifest", default=None, help="override path for tools/patchstack/manifests/llama.cpp.json")
     ap.add_argument("--fetch-timeout", type=float, default=300)
     ap.add_argument("--build-timeout", type=float, default=3600)
     ap.add_argument("--disk-floor-gb", type=float, default=DEFAULT_DATA_FLOOR_GB)
@@ -1008,6 +1467,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise CanaryError(f"engine {args.engine_ref} has no gitlink third_party/{name}: {out!r}")
             pins[name] = parts[2]
         known_fail_names = read_known_fail_names(engine_repo, args.engine_ref)
+        lemonade_stack = load_patchstack(engine_repo, args.engine_ref, "lemonade", args.lemonade_manifest)
+        llama_stack = load_patchstack(engine_repo, args.engine_ref, "llama.cpp", args.llama_manifest)
     except Exception as exc:  # noqa: BLE001
         print(f"CANARY ERROR: {exc}", file=sys.stderr)
         return 2
@@ -1068,6 +1529,7 @@ def main(argv: list[str] | None = None) -> int:
             upstream_ref=args.llama_upstream_ref,
             timeout=args.fetch_timeout,
             build_cb=llama_build,
+            stack=llama_stack,
         )
         lemonade = canary_repo(
             "lemonade",
@@ -1080,6 +1542,7 @@ def main(argv: list[str] | None = None) -> int:
             upstream_ref=args.lemonade_upstream_ref,
             timeout=args.fetch_timeout,
             build_cb=lemonade_build,
+            stack=lemonade_stack,
         )
         failures = build_failure_lines(llama, lemonade)
         finished = utc_now()

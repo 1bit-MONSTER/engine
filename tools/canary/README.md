@@ -17,15 +17,18 @@ limitations under the License.
 # Nightly upstream canary
 
 `nightly_canary.py` answers one question every night: **do our llama.cpp and
-Lemonade forks still merge and build against the newest upstream commits?**
+Lemonade patch stacks still apply, build and pass their CPU tests against the
+newest upstream commits?** The plain fork merge is still measured and reported
+as one conflict-count line, but the build runs on the replayed patch stack.
 
 It is read-only toward upstreams. It never changes a pin in this repository,
 never pushes anywhere, and never opens an upstream issue or pull request. The
 only persistent outputs are local files:
 
 - `~/briefs/canary/YYYY-MM-DD.md` — the dated report (upstream SHAs, fork pins,
-  merge base, fork delta, conflicts by file, new upstream commits touching files
-  we patch, build rc, failing tests, CPU/HRX status)
+  patch-stack base/fork refs, per-topic replay status, plain-merge conflict
+  count, new upstream commits touching patched files, build rc, failing tests,
+  CPU/HRX status)
 - `~/briefs/canary/STATUS.md` — one status line for the latest pass, also echoed
   to stdout and appended to `~/briefs/canary/status.log`
 - `~/fleet/BACKLOG.md` — on a new failure set, one appended
@@ -43,10 +46,24 @@ only persistent outputs are local files:
      throwaway repository (`--filter=blob:none`; no trees are kept);
    - computes the merge base, fork delta files, and the new upstream commits
      that touch any of those files;
-   - merges the fork delta onto upstream in the throwaway tree. **Conflicts are
-     listed by file with their unmerged status (`UU`, `UD`, `DU`, ...)** and
-     stop that fork's build phase — this is the first signal.
-3. On a clean merge:
+   - reads the patch-stack manifest from the engine ref
+     (`tools/patchstack/manifests/lemonade.json`, and `llama.cpp.json` when
+     present; see `tools/patchstack/README.md`). If a manifest exists, the
+     fork's base/fork-ref commits are fetched and each topic is regenerated as
+     `git diff --no-renames --binary --full-index <base> <fork_ref> -- <files>`
+     and replayed in order onto upstream HEAD:
+     - `clean` — exact `git apply`;
+     - `fuzz` — GNU patch with fuzz/offset, or a conflict-free 3-way apply;
+     - `empty` — reverse-apply succeeds (the topic already landed upstream);
+     - `conflict` — neither applies; the conflicting files are listed and the
+       topic is skipped, while later topics continue to apply.
+     The report states the applied and left-out topics so a red build/test is
+     attributable. The plain merge of the fork pin onto upstream is measured
+     too, but only as one summary conflict-count line (never a build gate).
+   - without a manifest (until one is committed) the fallback is the old plain
+     merge; conflicts are listed by file with unmerged status and stop the
+     build phase.
+3. On the applied tree (or clean plain merge):
    - **llama.cpp**: CPU configure/build with `LLAMA_BUILD_TESTS=ON` and the CPU
      `ctest` rows; failing rows already baselined in the engine's
      `tools/ci/ctest_known_fail.txt` are reported as `known` and do not fail the
@@ -56,6 +73,9 @@ only persistent outputs are local files:
      compile/link for HRX.
    - **Lemonade**: configure/build `lemond`, `lemonade` and `cpp-ci-tests`, then
      `ctest -L '^cpp-ci$'` unit tests.
+   - Any skipped (left-out) patch topic is reported in the status line and
+     failure summary; build/test failures on the accumulated tree name those
+     topics so they are attributable.
 4. Removes the throwaway work tree before exit (unless `--keep-work` for
    debugging), writes the report/status/BACKLOG line, and exits 0 only when
    both forks merge, build and test cleanly.
@@ -66,8 +86,8 @@ only persistent outputs are local files:
 # manual, quiet-hour style
 ~/lb/thermal-run.sh python3 tools/canary/nightly_canary.py --jobs 4
 
-# user cron example (03:15 local); update the engine checkout before the run
-15 3 * * * cd /data/dev/st-bpw/canary-repo && git fetch -q origin main && git reset -q --hard origin/main && /home/bcloud/lb/thermal-run.sh python3 tools/canary/nightly_canary.py --engine-ref HEAD --jobs 4 >> /home/bcloud/briefs/canary/cron.log 2>&1
+# user cron example (03:15 local); the timer runs the merged script from main
+15 3 * * * git -C /data/dev/st-bpw/canary-repo fetch -q origin main && git -C /data/dev/st-bpw/canary-repo reset -q --hard origin/main && /home/bcloud/lb/thermal-run.sh python3 /data/dev/st-bpw/canary-repo/tools/canary/nightly_canary.py --engine-repo /data/dev/st-bpw/canary-repo --engine-ref origin/main --work-dir /data/dev/st-bpw/canary-work --report-dir /home/bcloud/briefs/canary --backlog /home/bcloud/fleet/BACKLOG.md --jobs 4 >> /home/bcloud/briefs/canary/cron.log 2>&1
 ```
 
 Options worth knowing:
@@ -81,7 +101,10 @@ Options worth knowing:
 - `--no-backlog` / `--backlog PATH`: control the BACKLOG.md failure line.
 - `--report-dir DIR`: output directory (default `~/briefs/canary`).
 - `--keep-work`: leave the throwaway trees for inspection (debug only).
+- `--lemonade-manifest PATH` / `--llama-manifest PATH`: local manifest
+  overrides for validating replay before the manifest PR lands (defaults are
+  read from `--engine-ref:tools/patchstack/manifests/<fork>.json`).
 - `--self-test`: pure-function checks of the conflict and JUnit parsers.
 
-Exit codes: `0` clean, `1` conflicts/build/test failure, `2` cannot tell
+Exit codes: `0` clean, `1` patch-stack conflict/build/test failure, `2` cannot tell
 (engine pins unreadable or invocation error), `77` skipped for disk floor.

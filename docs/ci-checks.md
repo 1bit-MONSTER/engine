@@ -58,6 +58,16 @@ its subject is the hardware. `ONEBIT_FORK_CTEST_NO_DEVICE=skip` is the explicit 
 have no device. Do not add `SKIP_RETURN_CODE 77` to a row that relies on that regex: on ctest 4.2.3 the skip code wins,
 and the red row becomes a green one (engine#2912).
 
+**`test-llama-archs` is baselined per arch, strictly both ways.** Its ctest row prints one verdict line per
+architecture, so a row-level baseline could not see an arch move. The row's line in `ctest_known_fail.txt` /
+`ctest_known_fail_dl.txt` carries `archlist=tools/ci/test_llama_archs_known_fail.json`: every measured arch failure
+(the `unsupported HRX node ...` key the row prints, or `<check>: FAIL` from its HRX0 table columns `NMSE vs. CPU` /
+`Roundtrip` / `Mixed batch`) must be declared for the build flavour (`static` or `dl`), and every declared entry must
+still fail — a declared arch that now passes is an **unexpected pass** and fails the gate too, the contract of
+pytest's `xfail(strict=True)` XPASS, LLVM lit's XPASS and IREE CTS's `IREE_CTS_VERIFY_XFAILS` (stale entries are
+flagged so they get removed). Each entry pins arch + flavour + failing node/op + reason. The check needs `--outputs`
+(the row's `LastTest.log` block); without it the tool answers "cannot tell" (exit 2), never a pass.
+
 ## The questions, by family
 
 **Is the thing we shipped the thing we reviewed?** `merged_tail_check` (a commit pushed after its PR merged),

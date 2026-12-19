@@ -1527,7 +1527,12 @@ check("an acknowledged pin-behind class is reported (PIN-BEHIND), exit 0",
 rc, text = text_with_verdict(clef, "unknown")
 check("…but an unknown upstream verdict still alerts", rc == 1 and "!! UNCOVERED FixtureBumpForConditionalLM" in text)
 rc, text = text_with_verdict(clef, "upstream")
-check("…and so does a class upstream does not convert", rc == 1)
+# engine#4646: a converter upstream dispatches on config predicates (NemoChonkModel) names no HF class, so
+# upstream_classes() reads `upstream` for a class upstream builds; the ledger's needs-pin-bump entry is the record.
+check("…a class upstream builds by config predicate (verdict upstream) whose model_type the ledger records is "
+      "PIN-BEHIND", rc == 0 and "PIN-BEHIND FixtureBumpForConditionalLM" in text)
+rc, text = text_with_verdict([typed("x/unconverted", "FixtureBumpForConditionalLM", "not-in-ledger")], "upstream")
+check("…and so does a class upstream does not convert", rc == 1 and "!! UNCOVERED FixtureBumpForConditionalLM" in text)
 rc, text = text_with_verdict(clef[:1] + [typed("x/odd", "FixtureBumpForConditionalLM", "fixture-bump-v2")], "pin-behind")
 check("…and so does a class whose models disagree on model_type", rc == 1)
 cw.ARCH_DRIFT_ACK_PATH = _real_ack_path

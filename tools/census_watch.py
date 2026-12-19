@@ -62,8 +62,9 @@ whose entry says `"watch": "report"`: a research architecture reviewed as not an
 nothing upstream implements, so a new upload of it needs no action. It is reported, not alerted.
 A class upstream llama.cpp converts while our pin does not, whose configs' `model_type` names an architecture
 registry/arch-drift-ack.json records as `needs-pin-bump`, is reported as PIN-BEHIND, not alerted (engine#3816): the
-gap already has its entry, and the pin bump that carries the architecture maps the class. An unknown upstream verdict
-still alerts.
+gap already has its entry, and the pin bump that carries the architecture maps the class. That holds whether the
+converter registers the class by name or dispatches on config predicates, which `upstream_classes()` cannot see and
+so reads as an `upstream` verdict (engine#4646). An unknown upstream verdict (failed fetch) still alerts.
 
 The FastFlowLM watch (engine#588) reads their HF org and their runtime releases, because
 that is where a model family arrives that this engine may have to serve on the NPU. One
@@ -461,7 +462,12 @@ def acknowledged_pin_behind(models, res, acks=None):
     by_id = {m.get("id"): m for m in models}
     out = {}
     for cls, ids in res.get("classes", {}).items():
-        if res.get("upstream_verdict", {}).get(cls) != "pin-behind":
+        # engine#4646: a converter upstream dispatches on config predicates (NemoChonkModel is selected by
+        # `gdp`/`hybrid_layer_pattern` in convert_hf_to_gguf.py and never names the HF class in TEXT_MODEL_MAP)
+        # is invisible to upstream_classes(), so the verdict reads `upstream` for a class upstream builds. The
+        # ledger's needs-pin-bump entry against the models' model_type is the reviewed record that upstream has
+        # the architecture; only a failed fetch (`unknown`) still alerts.
+        if res.get("upstream_verdict", {}).get(cls) not in ("pin-behind", "upstream"):
             continue
         mts = {str(((by_id.get(i) or {}).get("config") or {}).get("model_type") or "").lower().replace("-", "_")
                for i in ids}

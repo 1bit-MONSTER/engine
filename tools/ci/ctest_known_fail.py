@@ -62,12 +62,21 @@ Relational: `ctest_skips.txt` is the "did not run" list for the same suite. Both
 `.github/workflows/ci.yml`; a test may appear in one or the other, never both, because a test that
 neither ran nor failed is filed under the reason it did not get the chance.
 
+A row whose baseline line carries `archlist=<path>` (today: `test-llama-archs`, the arch verdicts inside one ctest
+row) is judged against that JSON list both ways: every measured arch failure (the `unsupported HRX node` key the
+row prints, or `<check>: FAIL` from its HRX0 table columns) must be declared for the build flavour (`static` from
+ctest_known_fail.txt, `dl` from ctest_known_fail_dl.txt) AND every declared entry must still fail -- a declared
+arch that now passes is an UNEXPECTED PASS and fails the gate too, like pytest's `xfail(strict=True)` XPASS and
+LLVM lit's XPASS. Each entry pins arch + flavour + failing node/op (or check) + reason. The comparison needs
+`--outputs`: without the row's LastTest.log block the answer is "cannot tell" (exit 2), never a pass.
+
 `--root` defaults to the tree this file lives in, resolved from `__file__`. A tool whose answer
 depends on the caller's cwd reports every known failure as a new one the moment it is run from
 elsewhere, which reads exactly like a broken baseline (ctest_skips.py, 2026-11-15).
 """
 
 import argparse
+import json
 import pathlib
 import re
 import shutil
@@ -346,7 +355,7 @@ def check(log_text: str, known, want_total=None, changed=None):
     return new, fixed, None
 
 
-def judge(log_text: str, known, last_test_log=None, want_total=None):
+def judge(log_text: str, known, last_test_log=None, want_total=None, root=None, flavour="static"):
     """check(), with the rows that did not run on a device taken out of BOTH columns.
 
     Returns a dict: new, fixed, known_failed, skipped, no_device, not_in_run (sets), passed and total (ints),
@@ -397,7 +406,171 @@ def judge(log_text: str, known, last_test_log=None, want_total=None):
     out["skipped"] = did_not_run - no_device
     out["total"] = total
     out["passed"] = total - len(names | did_not_run | no_device)
+    # strict both-ways arch lists for rows whose baseline line carries archlist=<path> (test-llama-archs)
+    if root is not None and last_test_log is None:
+        for name in sorted(names & set(known)):
+            if ARCH_DECL.search(known[name]):
+                out["cannot"] = (f"{name} carries an arch list ({ARCH_DECL.search(known[name]).group(1)}) but no "
+                                 f"--outputs LastTest.log was given: the per-arch verdicts cannot be compared")
+                return out
+    if root is not None and last_test_log is not None:
+        arches = {}
+        for name in sorted(names & set(known)):
+            if ARCH_DECL.search(known[name]):
+                got_arch = arch_check(pathlib.Path(root), known[name], flavour, last_test_log, name)
+                if "cannot" in got_arch:
+                    out["cannot"] = f"{name}: {got_arch['cannot']}"
+                    return out
+                arches[name] = got_arch
+        if arches:
+            out["arches"] = arches
     return out
+
+
+# engine#4641 follow-up (orchestrator 00:50, 2026-12-19): test-llama-archs prints per-arch verdicts inside one
+# ctest row, and a row-level baseline cannot see an arch move -- a newly failing arch reads "known failure" and a
+# fixed arch reads nothing. The row's baseline line opts into a STRICT BOTH-WAYS arch list with `archlist=<path>`
+# (tools/ci/test_llama_archs_known_fail.json): every actual failure must be declared for the build flavour
+# (static | dl, from the baseline file) AND every declared entry must still fail. A passing declared arch is an
+# UNEXPECTED PASS and fails the gate too -- the same contract as pytest's xfail(strict=True) XPASS and LLVM lit's
+# XPASS ("unexpectedly passed ... considered failures"); IREE's CTS spells it out (IREE_CTS_VERIFY_XFAILS=1 flags
+# unexpected passes "so stale entries can be detected and removed"). Each entry pins arch + flavour + the failing
+# node/op (or numeric check) + reason, not just the arch name.
+ARCH_DECL = re.compile(r"\barchlist=([^\s;)]+)")
+ARCH_TABLE = re.compile(r"^\|\s*([A-Za-z0-9_.\-]+)\s*\|([^|]*)\|")
+ARCH_CHECKS = ("NMSE vs. CPU", "Roundtrip", "Mixed batch")
+ARCH_UNSUP = re.compile(r"unsupported HRX node (\d+): (\S+) output=([^<]*)<-(\S+) inputs=\[(.*?)\]\s*consumers=\[([^\]]*)\]")
+ARCH_RUN = re.compile(r"Summary:\s*(\d+) architecture\(s\) run,\s*(\d+) failed \((\d+) crashed\)")
+
+
+def _arch_unsup_key(line: str):
+    """Canonical failure key for an `unsupported HRX node` line, or None when the line is not one."""
+    m = ARCH_UNSUP.search(line)
+    if not m:
+        return None
+    node, op, output, _op_out, inputs, consumers = m.groups()
+    shape = ""
+    sm = re.search(r"f32\[[0-9,]+\]", output)
+    if sm:
+        shape = sm.group(0)
+    # the producer op of the input tensor: the `<-XXX` after `inputs=[<id>:<type>`
+    pm = re.search(r"<-([A-Z0-9_]+)", inputs)
+    src = pm.group(1) if pm else ""
+    consumers = consumers.strip()
+    return f"unsupported HRX node: {op} node={node} shape={shape} from={src} consumers={consumers}"
+
+
+def arch_failures(last_test_log: str, row: str = "test-llama-archs"):
+    """(status, failures, cannot) from the row's own output block (ctest's LastTest.log).
+
+    status: {arch: "fail" | "pass" | "skip"} from the arch's HRX0 table line: any FAIL cell or a following
+    `unsupported HRX node` line is "fail"; an HRX0 line with OK cells and no such line is "pass"; a line whose
+    cells are all SKIP is "skip" (the arch did not run: neither a pass nor a failure).
+    failures: sorted list of (arch, key); key is one of ARCH_CHECKS + ": FAIL" or the canonical
+    `_arch_unsup_key()` string.
+    cannot: a string when the block is absent or its Summary line disagrees with the parsed failures (truncated).
+    """
+    block = outputs(last_test_log or "").get(row)
+    if block is None:
+        return {}, [], f"the outputs file has no block for {row}, so its arch list cannot be compared"
+    body = ANSI.sub("", block)
+    status = {}
+    failures = []
+    cur = None
+    for line in body.splitlines():
+        if line.lstrip().startswith("|"):
+            m = ARCH_TABLE.match(line)
+            if not m:
+                cur = None
+                continue
+            arch, device = m.group(1).strip(), m.group(2)
+            if "(HRX0)" not in device:
+                cur = None
+                continue
+            cur = arch
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            checks = cells[3:6]
+            unsup = _arch_unsup_key(line)
+            if unsup:
+                failures.append((arch, unsup))
+                status[arch] = "fail"
+                continue
+            fails = [ARCH_CHECKS[i] for i, c in enumerate(checks) if i < len(ARCH_CHECKS) and "FAIL" in c]
+            if fails:
+                failures.extend((arch, chk + ": FAIL") for chk in fails)
+                status[arch] = "fail"
+            elif any("OK" in c for c in checks):
+                status[arch] = status.get(arch, "pass") if status.get(arch) != "fail" else "fail"
+            else:
+                status[arch] = "skip"
+            continue
+        if cur is not None:
+            unsup = _arch_unsup_key(line)
+            if unsup:
+                failures.append((cur, unsup))
+                status[cur] = "fail"
+    m = ARCH_RUN.search(body)
+    if not m:
+        return {}, [], (f"the {row} output has no 'Summary: N architecture(s) run, M failed' line -- truncated, "
+                        f"cannot compare the arch list")
+    n_run, n_failed_archs = int(m.group(1)), int(m.group(2))
+    parsed_failed_archs = len({a for a, _ in failures})
+    if parsed_failed_archs != n_failed_archs:
+        return {}, [], (f"the {row} summary says {n_failed_archs} failed arch(s) of {n_run} run, this reader parsed "
+                        f"{parsed_failed_archs} -- one of the two is truncated")
+    return status, sorted(failures), None
+
+
+def arch_known(root: pathlib.Path, rel: str, flavour: str):
+    """({(arch, failure_key): reason}, cannot) for one build flavour from the JSON arch list."""
+    path = root / rel
+    try:
+        data = json.loads(path.read_text())
+    except Exception as exc:
+        return {}, f"cannot read the arch list {rel}: {exc!r}"
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return {}, f"the arch list {rel} has no 'entries' list"
+    out = {}
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict) or not all(isinstance(e.get(k), str) and e.get(k) for k in ("arch", "failure", "reason")):
+            return {}, f"the arch list {rel} entry {i} lacks arch/failure/reason strings"
+        flavours = e.get("flavours", e.get("flavour"))
+        if isinstance(flavours, str):
+            flavours = [flavours]
+        if not isinstance(flavours, list) or not all(f in ("static", "dl") for f in flavours):
+            return {}, f"the arch list {rel} entry {i} names no valid build flavour (static|dl)"
+        if flavour in flavours:
+            key = (e["arch"], e["failure"])
+            if key in out:
+                return {}, f"the arch list {rel} lists {e['arch']!r} {e['failure']!r} twice for {flavour}"
+            out[key] = e["reason"]
+    return out, None
+
+
+def arch_check(root: pathlib.Path, known_line: str, flavour: str, last_test_log: str, row: str = "test-llama-archs"):
+    """Strict both-ways comparison of the row's measured arch failures with the JSON arch list.
+
+    Returns {"list": rel, "new": [(arch, key)], "unexpected": [(arch, key, reason)], "not_run": [(arch, key)],
+    "declared": n, "failure_keys": [...]} or {"cannot": str}.
+    """
+    dm = ARCH_DECL.search(known_line)
+    rel = dm.group(1)
+    declared, cannot = arch_known(root, rel, flavour)
+    if cannot:
+        return {"cannot": cannot}
+    status, failures, cannot = arch_failures(last_test_log, row)
+    if cannot:
+        return {"cannot": cannot}
+    actual = set(failures)
+    failed_archs = {a for a, _ in failures}
+    new = sorted(actual - set(declared))
+    unexpected = sorted((a, k, declared[(a, k)]) for (a, k) in declared if (a, k) not in actual)
+    not_run = sorted((a, k) for (a, k) in declared if (a, k) not in actual and a not in failed_archs
+                     and status.get(a, "skip") == "skip")
+    unexpected = [u for u in unexpected if u not in [(a, k, declared[(a, k)]) for (a, k) in not_run]]
+    return {"list": rel, "new": new, "unexpected": unexpected, "not_run": not_run,
+            "declared": len(declared), "actual": len(actual)}
 
 
 def write_baseline(path: pathlib.Path, names, log_text: str):
@@ -913,6 +1086,82 @@ Errors while running CTest
             print(f"  SELF-TEST FAIL: --baseline (static list on a dl row {rc_wrong}, dl list {rc_dl}, "
                   f"default back to {BASELINE})")
             bad += 1
+    # ---- strict both-ways arch list (test-llama-archs, archlist=<json>): pytest xfail(strict=True) / lit XPASS ----
+    def arch_last(rows):
+        return ("1/1 Testing: test-llama-archs\nCommand: x\n\nOutput:\n"
+                "|     Model arch.|                                     Device|Config|   NMSE vs. CPU|Roundtrip|    Mixed batch|\n"
+                "|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n<end of output>\n")
+    def arow(arch, cells, device="AMD Radeon 8060S Graphics (gfx1151) (HRX0)", cls="MoE"):
+        return f"|{arch:>16}|{device}|{cls}|" + "|".join(cells) + "|"
+    def asummary(run, failed):
+        return f"Summary: {run} architecture(s) run, {failed} failed (0 crashed), 0 skipped (no dispatch registry for the target device)"
+    arch_json = ('{"entries": ['
+                 '{"arch": "arch_a", "flavours": ["static"], "failure": "NMSE vs. CPU: FAIL", "reason": "r-a"},'
+                 '{"arch": "arch_c", "flavours": ["static"], "failure": "unsupported HRX node: L2_NORM node=7 shape=f32[64,2,64,1] from=ADD consumers=10:RESHAPE", "reason": "r-c"}]}')
+    with tempfile.TemporaryDirectory() as tmp:
+        aroot = pathlib.Path(tmp)
+        (aroot / "tools" / "ci").mkdir(parents=True)
+        (aroot / "tools" / "ci" / "arch.json").write_text(arch_json)
+        decl = "known-row  # Failed; archlist=tools/ci/arch.json"
+        a_ok = arow("arch_a", ["OK (1.00e-07)", "OK", "OK (0.00e+00)"])
+        a_nmse = arow("arch_a", ["FAIL (1.00e+00)", "OK", "OK (0.00e+00)"])
+        a_rt = arow("arch_a", ["OK (1.00e-07)", "FAIL", "OK (0.00e+00)"])
+        a_skip = arow("arch_a", ["SKIP", "SKIP", "SKIP"])
+        c_unsup = ("|           arch_c|" + "AMD Radeon 8060S Graphics (gfx1151) (HRX0)| Dense|"
+                   "graph_compute: unsupported HRX node 7: L2_NORM output=9:f32[64,2,64,1]<-L2_NORM "
+                   "inputs=[8:f32[64,2,64,1]<-ADD] consumers=[10:RESHAPE]")
+        d_nmse = arow("arch_d", ["FAIL (2.00e+00)", "OK", "OK (0.00e+00)"])
+        exact = arch_last([a_nmse, c_unsup, asummary(2, 2)])
+        got = arch_check(aroot, decl, "static", exact)
+        cases += 1
+        if "cannot" in got or got["new"] or got["unexpected"] or got["declared"] != 2 or got["actual"] != 2:
+            print(f"  SELF-TEST FAIL: arch list exact match -> {got}")
+            bad += 1
+        # unexpected pass: the declared arch_a now passes (stale entry) -> fails the gate
+        got = arch_check(aroot, decl, "static", arch_last([a_ok, c_unsup, asummary(2, 1)]))
+        cases += 1
+        if "cannot" in got or [u[0] for u in got["unexpected"]] != ["arch_a"] or got["new"]:
+            print(f"  SELF-TEST FAIL: arch unexpected pass -> {got}")
+            bad += 1
+        # new failure: an undeclared arch_d fails
+        got = arch_check(aroot, decl, "static", arch_last([a_nmse, c_unsup, d_nmse, asummary(3, 3)]))
+        cases += 1
+        if "cannot" in got or got["new"] != [("arch_d", "NMSE vs. CPU: FAIL")] or got["unexpected"]:
+            print(f"  SELF-TEST FAIL: arch new failure -> {got}")
+            bad += 1
+        # pinned failure changed (NMSE -> Roundtrip): the old entry is stale AND the new one is undeclared
+        got = arch_check(aroot, decl, "static", arch_last([a_rt, c_unsup, asummary(2, 2)]))
+        cases += 1
+        if "cannot" in got or got["new"] != [("arch_a", "Roundtrip: FAIL")] or [u[0] for u in got["unexpected"]] != ["arch_a"]:
+            print(f"  SELF-TEST FAIL: arch pinned failure changed -> {got}")
+            bad += 1
+        # skipped arch: neither a pass nor a failure
+        got = arch_check(aroot, decl, "static", arch_last([a_skip, c_unsup, asummary(2, 1)]))
+        cases += 1
+        if "cannot" in got or got["unexpected"] or got["new"] or [n[0] for n in got["not_run"]] != ["arch_a"]:
+            print(f"  SELF-TEST FAIL: arch skipped -> {got}")
+            bad += 1
+        # truncated output: Summary count disagrees with the parsed failures -> cannot tell
+        got = arch_check(aroot, decl, "static", arch_last([a_nmse, asummary(2, 2)]))
+        cases += 1
+        if "cannot" not in got:
+            print(f"  SELF-TEST FAIL: arch summary mismatch not caught -> {got}")
+            bad += 1
+        # an arch-list row without --outputs is cannot-tell, not a pass
+        gotj = judge("1% tests passed, 1 tests failed out of 1\nThe following tests FAILED:\n\t  1 - known-row (Failed)\n",
+                     {"known-row": decl}, None, None, root=aroot, flavour="static")
+        cases += 1
+        if "cannot" not in gotj:
+            print(f"  SELF-TEST FAIL: an arch-list row without --outputs was not cannot-tell -> {gotj.get('new')}")
+            bad += 1
+        # a missing arch list file is cannot-tell, not a pass
+        (aroot / "tools" / "ci" / "arch.json").unlink()
+        got = arch_check(aroot, decl, "static", exact)
+        cases += 1
+        if "cannot" not in got:
+            print(f"  SELF-TEST FAIL: missing arch list not caught -> {got}")
+            bad += 1
+
     # The skip line is the fork's, so it is checked against the fork when this tree has it checked out. A line
     # reworded there (fork #439's first version moved it) would leave every arm above green and the tool blind.
     header = TOOL_ROOT / "third_party" / "llama.cpp" / "tests" / "testing_suite.h"
@@ -984,7 +1233,8 @@ def main(argv=None):
         for name in sorted(absent & set(failed(text))):
             print(f"  not written, it did not run on a device: {name}")
         return 0
-    got = judge(text, known, last, args.tests)
+    flavour = "dl" if pathlib.Path(args.baseline).name == "ctest_known_fail_dl.txt" else "static"
+    got = judge(text, known, last, args.tests, root=root, flavour=flavour)
     if got["cannot"]:
         print(f"ctest_known_fail: cannot tell: {got['cannot']}", file=sys.stderr)
         return 2
@@ -1013,11 +1263,28 @@ def main(argv=None):
         if name in got.get("class_changed", {}) or name in got.get("case_growth", {}):
             continue      # stated above; "not in the baseline" would be untrue
         print(f"  NEW failure: {name} -- not in {BASELINE}", file=sys.stderr)
+    arch_new, arch_unexpected = [], []
+    for name, info in sorted(got.get("arches", {}).items()):
+        for arch, key in info["new"]:
+            arch_new.append(f"{name}[{arch}]")
+            print(f"  NEW ARCH FAILURE: {name} arch={arch} -- {key} is not in {info['list']} ({flavour})",
+                  file=sys.stderr)
+        for arch, key, reason in info["unexpected"]:
+            arch_unexpected.append(f"{name}[{arch}]")
+            print(f"  UNEXPECTED PASS: {name} arch={arch} -- {info['list']} ({flavour}) declares {key!r} "
+                  f"({reason}) but the arch is no longer failing; remove the stale entry", file=sys.stderr)
+        for arch, key in info["not_run"]:
+            print(f"  arch did not run: {name} arch={arch} -- {key} was declared, the run skipped this arch "
+                  f"(neither a pass nor a failure)")
+        print(f"ctest_known_fail: arch list {info['list']} ({flavour}): {info['declared']} declared, "
+              f"{info['actual']} measured, {len(info['new'])} new, {len(info['unexpected'])} unexpected pass(es)")
+    arch_note = (f" (+{len(arch_new)} arch failure(s), {len(arch_unexpected)} unexpected arch pass(es))"
+                 if got.get("arches") else "")
     print(f"ctest_known_fail: {got['total']} row(s): {got['passed']} passed, {len(got['known_failed'])} known "
-          f"failure(s), {len(new)} new, {len(got['skipped'])} skipped, {len(no_device)} without a device")
-    rc = exit_code(new, no_device, args.no_device)
-    if new:
-        return rc
+          f"failure(s), {len(new)} new, {len(got['skipped'])} skipped, {len(no_device)} without a device{arch_note}")
+    rc = exit_code(new or arch_new or arch_unexpected, no_device, args.no_device)
+    if new or arch_new or arch_unexpected:
+        return 1
     if no_device:
         verdict = ("SKIP (77): this box is allowed to have no device" if rc == SKIP_RC else
                    "this check needs a device, so it FAILS; nothing is known about those rows")

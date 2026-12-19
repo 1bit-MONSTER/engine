@@ -4359,8 +4359,11 @@ if(ONEBIT_NPU)
     target_link_libraries(embeds_equiv_probe PRIVATE onebit_npu_forward onebit_npu_rt)
     add_executable(embed_npu_gate_probe npu/embed/embed_gate_probe.cpp app/embed_model.cpp
                    npu/ort/onebit_npu_gemm.cpp)
+    # npu/ort/onebit_npu_gemm.cpp includes "q4nx_pack.h": npu/forward/include has the forward pack API
+    # (q4nx_elf_arg_sizes_for / q4nx_gemv_family / q4nx_pack_B_int8_blocked) while npu/q4nx_pack.h is the
+    # pack-side API with the same name, so forward/include must come first (BACKLOG 422).
     target_include_directories(embed_npu_gate_probe PRIVATE ${CMAKE_SOURCE_DIR}/app
-        ${CMAKE_SOURCE_DIR}/npu ${CMAKE_SOURCE_DIR}/npu/forward/include
+        ${CMAKE_SOURCE_DIR}/npu/forward/include ${CMAKE_SOURCE_DIR}/npu
         ${CMAKE_SOURCE_DIR}/npu/forward/engine-src ${CMAKE_SOURCE_DIR}/npu/ort ${CMAKE_SOURCE_DIR}/npu/embed)
     target_compile_definitions(embed_npu_gate_probe PRIVATE ONEBIT_NPU_RUNTIME_OWN)
     target_link_libraries(embed_npu_gate_probe PRIVATE onebit_npu_forward onebit_npu_rt

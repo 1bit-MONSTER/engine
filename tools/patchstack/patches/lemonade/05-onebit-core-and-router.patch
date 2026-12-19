@@ -1,0 +1,1298 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f38198beb798d8f8ded65581536b504a079ea24a..d1c69397d39e76ede9df4fdbf9085d099b26dffe 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -244,8 +244,15 @@ set(LEMON_BACKENDS
+     "onnxruntime|onnxruntime"
+     "trellis|trellis"
+     "openmoss|openmoss"
++    "onebit|onebit"
+ )
+ 
++# onebit's laya supervisor is POSIX-only (fork/poll/pipe over the child's own pipes), so the backend is
++# excluded from the Windows build rather than compiled into a stub that can never answer.
++if(WIN32)
++    list(REMOVE_ITEM LEMON_BACKENDS "onebit|onebit")
++endif()
++
+ # ============================================================
+ # Tauri app source paths (used by both runtime and installers)
+ # ============================================================
+@@ -1049,6 +1056,7 @@ set(SOURCES_CORE
+     src/cpp/server/collection_orchestrator.cpp
+     src/cpp/server/jobs/job_ops.cpp
+     src/cpp/server/jobs/job_manager.cpp
++    src/cpp/server/heavy_work_hold.cpp
+     src/cpp/server/router.cpp
+     src/cpp/server/global_vram_monitor.cpp
+     src/cpp/server/eviction_engine.cpp
+@@ -2816,6 +2824,83 @@ if(BUILD_TESTING AND EXISTS "${_BACKEND_MODE_CONTRACT_TEST_SRC}")
+     add_cpp_ci_test(BackendModeContractTest CI ON COMMAND test_backend_mode_contract)
+ endif()
+ 
++# 1bit's own backend: its slot policy depends on the variant (`--onebit npu` is NPU-exclusive,
++# `--onebit hrx` shares the GPU), which a descriptor cannot express. The router's NPU-exclusivity
++# switch and OnebitServer::effective_slot_policy() both read the resolver asserted here.
++set(_ONEBIT_SLOT_POLICY_TEST_SRC
++    "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_onebit_slot_policy.cpp"
++)
++if(BUILD_TESTING AND EXISTS "${_ONEBIT_SLOT_POLICY_TEST_SRC}")
++    add_executable(test_onebit_slot_policy test/cpp/test_onebit_slot_policy.cpp)
++    target_include_directories(test_onebit_slot_policy PRIVATE
++        ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/include
++        ${CMAKE_CURRENT_BINARY_DIR}/include
++    )
++    # backend_descriptor.h includes nlohmann/json.hpp for the descriptor's option table.
++    target_link_libraries(test_onebit_slot_policy PRIVATE nlohmann_json::nlohmann_json)
++    include(CTest)
++    add_cpp_ci_test(OnebitSlotPolicyTest CI ON COMMAND test_onebit_slot_policy)
++endif()
++
++# Which backend answers mean "the NPU's context is dead, the request is worth one replay":
++# Router::execute_inference replays a non-streamed request once when the engine answers with its
++# failed-runlist frame (code 614). Header-only predicate, so this links only nlohmann/json.
++set(_ONEBIT_DEVICE_LOST_TEST_SRC
++    "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_onebit_device_lost.cpp"
++)
++if(BUILD_TESTING AND EXISTS "${_ONEBIT_DEVICE_LOST_TEST_SRC}")
++    add_executable(test_onebit_device_lost test/cpp/test_onebit_device_lost.cpp)
++    target_include_directories(test_onebit_device_lost PRIVATE
++        ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/include
++        ${CMAKE_CURRENT_BINARY_DIR}/include
++    )
++    target_link_libraries(test_onebit_device_lost PRIVATE nlohmann_json::nlohmann_json)
++    include(CTest)
++    add_cpp_ci_test(OnebitDeviceLostTest CI ON COMMAND test_onebit_device_lost)
++endif()
++
++# engine#3549: a onebit model with an mmproj checkpoint is served with `--mmproj` (not for an NPU model directory,
++# which `1bit serve` refuses a projector for). Header-only, so the test links nothing.
++if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_onebit_vision.cpp")
++    add_executable(test_onebit_vision test/cpp/test_onebit_vision.cpp)
++    target_include_directories(test_onebit_vision PRIVATE
++        ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/include
++        ${CMAKE_CURRENT_BINARY_DIR}/include
++    )
++    include(CTest)
++    add_cpp_ci_test(OnebitVisionTest CI ON COMMAND test_onebit_vision)
++endif()
++
++# A failed /load is anonymous unless the caller is named; the c28 take could not say who sent three
++# onebit_backend=hrx loads. header-only formatting, so the test is the assertion that it names peer,
++# User-Agent and body without ever lying about a clipped one.
++if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_load_caller.cpp")
++    add_executable(test_load_caller test/cpp/test_load_caller.cpp)
++    target_include_directories(test_load_caller PRIVATE
++        ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/include
++        ${CMAKE_CURRENT_BINARY_DIR}/include
++    )
++    # lemonade-httplib, not httplib: the target only exists on the bundled path, while an image with
++    # system cpp-httplib (the CI container has 0.26.0) turns the bare name into -lhttplib and the link
++    # fails; lemonade-httplib carries the include dirs and whatever TLS/thread libraries were detected.
++    target_link_libraries(test_load_caller PRIVATE lemonade-httplib)
++    include(CTest)
++    add_cpp_ci_test(LoadCallerTest CI ON COMMAND test_load_caller)
++endif()
++
++# An NPU start can be refused while the driver frees the previous holder's partition (0011v2, ~2 s;
++# code 102). OnebitServer backs off and retries inside a 10 s budget (TOS3-C29 item 2); the schedule
++# decides how many chances that buys and when the load gives up, so it is asserted, not trusted.
++if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_onebit_npu_load_backoff.cpp")
++    add_executable(test_onebit_npu_load_backoff test/cpp/test_onebit_npu_load_backoff.cpp)
++    target_include_directories(test_onebit_npu_load_backoff PRIVATE
++        ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/include
++        ${CMAKE_CURRENT_BINARY_DIR}/include
++    )
++    include(CTest)
++    add_cpp_ci_test(OnebitNpuLoadBackoffTest CI ON COMMAND test_onebit_npu_load_backoff)
++endif()
++
+ # The container backends spec's Command Contract and setup checks, against a fake
+ # Podman/Docker host, plus every container backend's policy and pin.
+ set(_CONTAINER_MANAGER_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_container_manager.cpp")
+@@ -3129,6 +3214,25 @@ if(BUILD_TESTING AND EXISTS "${_ROUTING_ENGINE_TEST_SRC}")
+     add_cpp_ci_test(RoutingPolicyEngineTest CI ON COMMAND test_routing_policy_engine)
+ endif()
+ 
++# The Laya decision daemon client (`1bit route --serve`, docs/laya-first.md §8 step 2): a fake
++# daemon stands in for the engine, so no model, checkpoint or device is needed. Failures are the
++# point: a daemon that dies, babbles, never reports ready, or does not exist must all be a failed
++# decision the classifier turns into on_error — never a wrong route and never a hang.
++set(_LAYA_CLIENT_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_laya_client.cpp")
++if(BUILD_TESTING AND EXISTS "${_LAYA_CLIENT_TEST_SRC}")
++    add_executable(test_laya_client
++        test/cpp/test_laya_client.cpp
++        src/cpp/server/backends/onebit/laya_client.cpp
++    )
++    target_include_directories(test_laya_client PRIVATE
++        ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/include
++        ${CMAKE_CURRENT_BINARY_DIR}/include
++    )
++    target_link_libraries(test_laya_client PRIVATE nlohmann_json::nlohmann_json)
++    include(CTest)
++    add_cpp_ci_test(LayaClientTest CI ON COMMAND test_laya_client)
++endif()
++
+ # Routing policy parser (issue #2383): collection.router JSON -> RoutePolicy,
+ # schema/parser key parity, component resolution, and validation errors.
+ set(_ROUTING_PARSER_TEST_SRC
+@@ -4050,6 +4154,13 @@ if(BUILD_TESTING AND EXISTS "${_PIP_DL_PARSER_TEST_SRC}")
+     add_cpp_ci_test(PipDownloadParserTest CI ON COMMAND test_pip_download_parser)
+ endif()
+ 
++set(_MODEL_SIZE_UNITS_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_model_size_units.cpp")
++if(BUILD_TESTING AND EXISTS "${_MODEL_SIZE_UNITS_TEST_SRC}")
++    add_executable(test_model_size_units test/cpp/test_model_size_units.cpp)
++    target_link_libraries(test_model_size_units PRIVATE lemonade-server-core)
++    add_cpp_ci_test(ModelSizeUnitsTest CI ON COMMAND test_model_size_units)
++endif()
++
+ set(_GFX_ARCH_GATING_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_gfx_arch_gating.cpp")
+ if(BUILD_TESTING AND EXISTS "${_GFX_ARCH_GATING_TEST_SRC}")
+     add_executable(test_gfx_arch_gating test/cpp/test_gfx_arch_gating.cpp)
+@@ -4241,6 +4352,13 @@ if(BUILD_TESTING AND EXISTS "${_ANTHROPIC_ERROR_TEST_SRC}")
+     add_cpp_ci_test(AnthropicErrorTest CI ON COMMAND test_anthropic_error)
+ endif()
+ 
++set(_OPTION_REJECTION_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_option_rejection.cpp")
++if(BUILD_TESTING AND EXISTS "${_OPTION_REJECTION_TEST_SRC}")
++    add_executable(test_option_rejection test/cpp/test_option_rejection.cpp)
++    target_link_libraries(test_option_rejection PRIVATE lemonade-server-core)
++    add_cpp_ci_test(OptionRejectionTest CI ON COMMAND test_option_rejection)
++endif()
++
+ set(_ANTHROPIC_THINKING_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_anthropic_thinking_stream.cpp")
+ if(BUILD_TESTING AND EXISTS "${_ANTHROPIC_THINKING_TEST_SRC}")
+     add_executable(test_anthropic_thinking_stream test/cpp/test_anthropic_thinking_stream.cpp)
+@@ -4262,6 +4380,13 @@ if(BUILD_TESTING AND EXISTS "${_OLLAMA_OUTPUT_TEST_SRC}")
+     add_cpp_ci_test(OllamaOutputTest CI ON COMMAND test_ollama_output)
+ endif()
+ 
++set(_JSON_UTF8_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_json_utf8.cpp")
++if(BUILD_TESTING AND EXISTS "${_JSON_UTF8_TEST_SRC}")
++    add_executable(test_json_utf8 test/cpp/test_json_utf8.cpp)
++    target_link_libraries(test_json_utf8 PRIVATE lemonade-server-core)
++    add_cpp_ci_test(JsonUtf8Test CI ON COMMAND test_json_utf8)
++endif()
++
+ set(_OLLAMA_GENERATE_CHUNK_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_ollama_generate_chunk.cpp")
+ if(BUILD_TESTING AND EXISTS "${_OLLAMA_GENERATE_CHUNK_TEST_SRC}")
+     add_executable(test_ollama_generate_chunk test/cpp/test_ollama_generate_chunk.cpp)
+@@ -4367,6 +4492,15 @@ if(BUILD_TESTING AND EXISTS "${_ROUTING_HELPER_RECONCILE_TEST_SRC}")
+                     COMMAND test_routing_helper_reconcile)
+ endif()
+ 
++# Heavy-work hold: models captured, evicted and restored with their options; the router's exclusive section is not
++# taken over by a second owner.
++set(_HEAVY_WORK_HOLD_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_heavy_work_hold.cpp")
++if(BUILD_TESTING AND EXISTS "${_HEAVY_WORK_HOLD_TEST_SRC}")
++    add_executable(test_heavy_work_hold test/cpp/test_heavy_work_hold.cpp)
++    target_link_libraries(test_heavy_work_hold PRIVATE lemonade-server-core)
++    add_cpp_ci_test(HeavyWorkHoldTest CI ON TIMEOUT 60 COMMAND test_heavy_work_hold)
++endif()
++
+ # Launch command bookkeeping: the command recorded at spawn must keep describing
+ # the process currently held, so a restart replaces it and cleanup erases it.
+ set(_LAUNCH_COMMAND_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_launch_command.cpp")
+diff --git a/src/cpp/include/lemon/backends/backend_registry.h b/src/cpp/include/lemon/backends/backend_registry.h
+index a9f27091cce09ca529f4676be4ab9bdb2940fb25..6c5c1e3b203de16b0f3075d1f67d297d72a45bbe 100644
+--- a/src/cpp/include/lemon/backends/backend_registry.h
++++ b/src/cpp/include/lemon/backends/backend_registry.h
+@@ -24,6 +24,8 @@ struct BackendContext {
+     BackendManager* backend_manager = nullptr;
+     CloudProviderRegistry* cloud_registry = nullptr;
+     const ModelInfo* model_info = nullptr;  // for per-create setup (cloud provider, ryzenai model path)
++    std::string api_url;  // this Lemonade's own API base (http://host:port), for a backend that calls back
++                          // into Lemonade (the 1bit Project Manager asks it to run expert models)
+ };
+ 
+ using BackendCreateFn = std::unique_ptr<WrappedServer> (*)(const BackendContext&);
+diff --git a/src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h b/src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h
+index 94b539379817ecd066e405dde85ae5cdc097a3cd..cfba6a06f6f7de8c7e57cdfed72886efae5cc06c 100644
+--- a/src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h
++++ b/src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h
+@@ -61,6 +61,12 @@ public:
+     // ITokenizerServer implementation
+     json tokenize(const json& request) override;
+ 
++protected:
++    // For a subclass that starts its own llama-server (hrx): set what
++    // classify() and systemone() read for the model it loads. Its validate_load
++    // refuses a rule-head router, so none is set here.
++    void set_decision_model_state(const ModelInfo& model_info, int encoder_max_input_tokens);
++
+ private:
+     // llama-server echoes the local .gguf path it was launched with (`-m <path>`)
+     // in the OpenAI `model` field. Rewrite it to the client-facing model id so
+diff --git a/src/cpp/include/lemon/router.h b/src/cpp/include/lemon/router.h
+index 59760c752fba16f5ef6b7ff3623759231f8f49ba..894d589bd8a2ee9acfde4a4777767f9757874160 100644
+--- a/src/cpp/include/lemon/router.h
++++ b/src/cpp/include/lemon/router.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <chrono>
+ #include <condition_variable>
+ #include <cstddef>
+ #include <deque>
+@@ -162,6 +163,16 @@ public:
+     // ownership) — Server owns the registry.
+     void set_cloud_registry(CloudProviderRegistry* registry);
+ 
++    // A request that a heavy-work hold (or a job) keeps out of the model slots calls this from its own thread while
++    // it waits, with no router lock held: a streaming answer writes its `: held` comment from here, so a client can
++    // tell "queued behind a hold" from "slow". Returning false means the client is gone, and the wait stops instead
++    // of parking a request nobody reads.
++    using HoldWaitTick = std::function<bool()>;
++    static constexpr std::chrono::seconds kHoldWaitTickInterval{5};
++
++    // Whether a hold (or a job) owns the model slots right now, so an auto-load would wait for it.
++    bool slot_section_active() const;
++
+     // allow_reload_on_option_change: intended for explicit /load callers only.
+     // Auto-load callers (inference-triggered) should leave this false so they
+     // don't overturn options set by a prior explicit /load.
+@@ -173,7 +184,8 @@ public:
+         bool allow_reload_on_option_change = false,
+         std::optional<bool> pinned = std::nullopt,
+         LoadPurpose load_purpose = LoadPurpose::UserInference,
+-        std::atomic<bool>* cancel_flag = nullptr);
++        std::atomic<bool>* cancel_flag = nullptr,
++        const HoldWaitTick& on_hold_wait = {});
+ 
+     // Collapse the option precedence chain into the set a load would use.
+     // *_args are resolved by scope: a concrete request replaces model/architecture
+@@ -187,10 +199,13 @@ public:
+     // Apply request intent to an already-live process without reloading it.
+     // Returns false when the requested model is not currently live. A set `cancel`
+     // stops the wait for another load with "load cancelled"; that load goes on.
++    // on_hold_wait runs on this thread every few seconds while a heavy-work hold
++    // (or a job) is what keeps the wait; returning false abandons it.
+     bool ensure_loaded_model_residency(
+         const std::string& model_name,
+         LoadPurpose load_purpose,
+-        std::atomic<bool>* cancel = nullptr);
++        std::atomic<bool>* cancel = nullptr,
++        const HoldWaitTick& on_hold_wait = {});
+ 
+     // Keep transient policy helpers eligible for residency while an ad-hoc
+     // policy is being evaluated. The lease releases them when evaluation ends.
+@@ -301,6 +316,8 @@ public:
+     void end_exclusive();
+ 
+     std::map<std::string, bool> snapshot_loaded_models() const;
++    // Must run on the exclusive section's owner. Model name -> {"options", "pinned"} for every model it evicted.
++    std::map<std::string, json> evict_all_captured();
+     std::map<std::string, json> unload_job_models(const std::map<std::string, int>& owned_live,
+                                                   const std::map<std::string, bool>& snapshot_pins);
+     int loaded_model_pid(const std::string& model_name) const;
+@@ -358,6 +375,11 @@ private:
+     std::thread::id exclusive_owner_;
+     std::condition_variable exclusive_cv_;
+     void wait_for_slot_clearance(std::unique_lock<std::mutex>& lock);
++    // Waits until no load and no exclusive section holds the residency slot, ticking a caller that wants to keep a
++    // client alive while the exclusive section is the blocker, and polling `cancel` so a caller that stopped waiting
++    // stops blocking here. Returns false when the tick says the client is gone or `cancel` is set.
++    bool wait_for_load_slot(std::unique_lock<std::mutex>& lock, const HoldWaitTick& on_hold_wait,
++                            std::atomic<bool>* cancel = nullptr);
+ 
+     std::unique_ptr<GlobalVramMonitor> vram_monitor_;
+     std::unique_ptr<EvictionEngine> eviction_engine_;
+@@ -387,7 +409,8 @@ private:
+     bool ensure_loaded_model_residency_canonical(
+         const std::string& canonical_model_name,
+         LoadPurpose load_purpose,
+-        std::atomic<bool>* cancel = nullptr);
++        std::atomic<bool>* cancel = nullptr,
++        const HoldWaitTick& on_hold_wait = {});
+     bool has_npu_server() const;
+     WrappedServer* find_npu_server() const;
+     WrappedServer* find_npu_server_by_recipe(const std::string& recipe) const;
+diff --git a/src/cpp/include/lemon/routing_policy.h b/src/cpp/include/lemon/routing_policy.h
+index 62c20d059999e601f05bbab88d5f40a575cf7888..7e507713fbaf09e8f4d974431373aa379abe7a49 100644
+--- a/src/cpp/include/lemon/routing_policy.h
++++ b/src/cpp/include/lemon/routing_policy.h
+@@ -194,6 +194,17 @@ struct ClassifierScores {
+ // these to the Router (embeddings / classifier-model invocation / chat); tests
+ // bind them to fakes (fixed vectors / fixed scores / fixed text). Keeping them
+ // std::function keeps routing_policy.h free of any Router include.
++// (informational — this Lemonade policy does the routing here). `ok` is false
++// when the daemon could not answer; the classifier then reports a failed score so
++// the owning condition applies its on_error.
++struct LayaDecision {
++    bool ok = false;
++    std::string label;       // code | prose | short | long_doc
++    double confidence = 0.0; // 0..1
++    std::string device;      // what the daemon's policy picked, for the trace
++    double decision_ms = 0.0;
++};
++
+ struct ClassifierServices {
+     // Embed `text` with `model`; powers semantic_similarity. Maps to
+     // Router::embeddings.
+@@ -225,6 +236,12 @@ struct ClassifierServices {
+     std::function<std::string(const std::string& model,
+                               const std::string& prompt,
+                               const std::string& input)> chat;
++    // Ask the engine's resident router daemon (`1bit route --serve`) which
++    // request class `text` is. Powers the `laya` classifier. Maps to the
++    // onebit backend's LayaClient, which keeps the daemon (and its 2.7 s
++    // scorer load) alive across requests; an empty callable means the daemon
++    // is not installed, and a `laya` classifier then fails to its on_error.
++    std::function<LayaDecision(const std::string& text)> laya;
+ };
+ 
+ // Per-candidate cost metadata looked up after route_to is resolved. All fields
+@@ -491,6 +508,12 @@ ConditionPtr compile_match_expr(const MatchExpr& expr, const LeafFactory& leaf_f
+ // routing_policy.cpp for which classifiers the parser passes true for. The
+ // default preserves prior always-expose behavior for direct callers (tests,
+ // standalone tooling).
++// The request classes the engine's Laya router knows (laya/route.h request_classes).
++// A `laya` classifier declares a subset of these as its labels; the engine names
++// them, so a typo in a policy is a parse error rather than a classifier that never
++// matches.
++const std::vector<std::string>& laya_request_classes();
++
+ ClassifierPtr make_classifier(const json& config, bool expose_request_features = true);
+ std::map<std::string, ClassifierPtr> make_classifiers(const json& classifiers_json,
+                                                        bool expose_request_features = true);
+diff --git a/src/cpp/include/lemon/server.h b/src/cpp/include/lemon/server.h
+index 5bda05b487ae2ff0cb5cd915f68d234a9474eebb..9355340d5fb72ce6a7b5589c1b9619decbc6aeb3 100644
+--- a/src/cpp/include/lemon/server.h
++++ b/src/cpp/include/lemon/server.h
+@@ -83,6 +83,7 @@ private:
+     std::unique_ptr<ModelLoader> model_loader_;
+     std::unique_ptr<DownloadManager> downloads_;
+     std::unique_ptr<jobs::JobManager> job_manager_;
++    std::unique_ptr<HeavyWorkHold> hold_;
+     ServerContext ctx_;
+     std::unique_ptr<ConfigEffects> config_effects_;
+     std::unique_ptr<RouteRegistry> registry_;
+diff --git a/src/cpp/include/lemon/server/api_route.h b/src/cpp/include/lemon/server/api_route.h
+index 2d499e89ebc4a7bdbf2ae35e62fd6a1d48529876..24b37e56c101f217be5f9ce4b2f2f391d4a41384 100644
+--- a/src/cpp/include/lemon/server/api_route.h
++++ b/src/cpp/include/lemon/server/api_route.h
+@@ -92,6 +92,9 @@ struct RouteRequest {
+     // default purpose would demote a routing helper to a standard model.
+     bool model_already_loaded = false;
+     std::optional<RouterDispatchResult> route_decision;
++    // A streaming route's auto-load, deferred until the answer has started so a held request can write its
++    // `: held` comments while it waits. Returns false when it has already written the stream's error.
++    std::function<bool(httplib::DataSink&)> deferred_model_load;
+ 
+     // serve() has renamed every alias to the argument's name, so these read one place: the body
+     // for JsonBody and Form arguments, params for Query and Path ones.
+@@ -156,6 +159,10 @@ protected:
+     virtual bool validate(RouteRequest& req, httplib::Response& res) { return true; }
+     virtual void run(RouteRequest& req, httplib::Response& res) = 0;
+ 
++    // Whether this request's answer streams SSE. Only such a route may start its answer before the model loads,
++    // because the `: held` comment is part of the answer; in another body it would corrupt it.
++    virtual bool answer_streams(const RouteRequest&) const { return false; }
++
+     // An exception escaping validate() or run() lands here. The default answers a residency
+     // conflict with 409 and anything else with a 500 plain-string error; a route whose clients
+     // parse another shape overrides it.
+diff --git a/src/cpp/include/lemon/server/model_loader.h b/src/cpp/include/lemon/server/model_loader.h
+index e721fb2bea9b57be2916cff43e0dc246a84109a1..841b607688556c8afd6e3790352782db887813de 100644
+--- a/src/cpp/include/lemon/server/model_loader.h
++++ b/src/cpp/include/lemon/server/model_loader.h
+@@ -26,10 +26,14 @@ public:
+     // load_options apply only to a first load, so options set by an explicit /v1/load win.
+     // Pass load_options(), never a raw request body, so request-scoped fields stay
+     // out of persistent recipe options.
++    // on_hold_wait runs on this thread every few seconds while a heavy-work hold (or a job) is what keeps the load
++    // waiting; returning false abandons the wait because the client is gone. A set `cancel` likewise stops the wait
++    // for another load; that load goes on.
+     void ensure_loaded(const std::string& model,
+                        const nlohmann::json& load_options = nlohmann::json::object(),
+                        LoadPurpose purpose = LoadPurpose::UserInference,
+-                       std::atomic<bool>* cancel = nullptr);
++                       std::atomic<bool>* cancel = nullptr,
++                       const Router::HoldWaitTick& on_hold_wait = {});
+ 
+     // A collection has no backend of its own, so loading one loads each component.
+     void ensure_collection_loaded(const ModelInfo& info);
+diff --git a/src/cpp/include/lemon/server/server_context.h b/src/cpp/include/lemon/server/server_context.h
+index 8edc4d333a9314f2777cfbe8aad73ec3bda72d0f..938966ec79d495dd0cfd4fd5ace7cea56af30eca 100644
+--- a/src/cpp/include/lemon/server/server_context.h
++++ b/src/cpp/include/lemon/server/server_context.h
+@@ -6,6 +6,7 @@ class BackendManager;
+ class CloudProviderRegistry;
+ class ConfigEffects;
+ class DownloadManager;
++class HeavyWorkHold;
+ class HttpListener;
+ class ModelJson;
+ class ModelLoader;
+@@ -41,6 +42,7 @@ struct ServerContext {
+     ModelLoader* model_loader = nullptr;
+     ModelJson* model_json = nullptr;
+     DownloadManager* downloads = nullptr;
++    HeavyWorkHold* hold = nullptr;
+ };
+ 
+ } // namespace lemon
+diff --git a/src/cpp/resources/backend_versions.json b/src/cpp/resources/backend_versions.json
+index 956db42ebcd1b6613a0a2c25f996f530ae9a13a1..7e6737caa0e1fe30b677d4d7154d9b184551af0e 100644
+--- a/src/cpp/resources/backend_versions.json
++++ b/src/cpp/resources/backend_versions.json
+@@ -96,6 +96,11 @@
+         "v0.40.0": {
+           "gufo-v0.40.0-windows-x86_64.zip": "sha256:0bd8fb79a800366dbce4d7bce344d02d9eacaa06fe29e2a97b9c742e4aab523e"
+         }
++      },
++      "1bit-MONSTER/llama.cpp": {
++        "1bit-hrx-f8c98e95": {
++          "llama-1bit-hrx-f8c98e95-bin-manylinux-hrx-x64.tar.gz": "sha256:72b03757ad658824dc7c2e30cf338d78e65e898dd3b6c82b8949ea2f81f2504a"
++        }
+       }
+     },
+     "vllm": {
+@@ -108,6 +113,13 @@
+     "modelscope": {
+       "comment": "Generated; do not edit by hand. SHA-256 of every file backend_source=modelscope can download: checksums.modelscope.github.<owner/repo>.<tag>.<asset> from GitHub's published digests, checksums.modelscope.therock.<version>.<tarball> hashed from stable.repo.amd.com. A ModelScope download without an entry here (or in checksums.github) is refused; GitHub downloads ignore this section.",
+       "github": {
++        "1bit-MONSTER/llama.cpp": {
++          "1bit-hrx-f8c98e95": {
++            "1bit-hrx-f8c98e95.sha256sums": "sha256:6ef161a63fbb27940186f7e4a7abf94966af89aab1cc21635849960dbaee6df5",
++            "1bit-hrx-f8c98e95.tar.sha256": "sha256:4261e0154fa0afa1e81d9b2cba4674f95c07e5c64fc022df4b709fd5d648e17b",
++            "llama-1bit-hrx-f8c98e95-bin-manylinux-hrx-x64.tar.gz": "sha256:72b03757ad658824dc7c2e30cf338d78e65e898dd3b6c82b8949ea2f81f2504a"
++          }
++        },
+         "Niko1221/Strata": {
+           "v0.2.13": {
+             "SHA256SUMS.txt": "sha256:d25f46a5088b01da4e98fdbd54054d7b1bf55e7748cf4c4f23d41c33c8bcb116",
+@@ -172,11 +184,6 @@
+             "flm-setup.msi": "sha256:305c08d601091dc20e992d8215fd04188ddea22ed6ffa4992dffad26a17e498a"
+           }
+         },
+-        "ROCm/ggml-staging-automation": {
+-          "hrx-b129": {
+-            "llama-hrx-b129-bin-manylinux-hrx-x64.tar.gz": "sha256:309e124c2c532980c5541cc2857f187a2a3f5cc82b781d01c05ebb498b524058"
+-          }
+-        },
+         "ggml-org/llama.cpp": {
+           "b12973": {
+             "cudart-llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz": "sha256:3e17b4e70e317ae2074fa100e1483526e9666b557eea2b7ec156a0f5d231738b",
+@@ -559,7 +566,7 @@
+     "halobox": "rocm-10.0-strix-llama@sha256:ef4519cd4d51a7f3c1e284434df0f9b5bbac009a03cfb82b33d69c60b42ff454"
+   },
+   "llamacpp-hrx": {
+-    "hrx": "hrx-b129"
++    "hrx": "1bit-hrx-f8c98e95"
+   },
+   "whispercpp": {
+     "cpu": "v1.8.4",
+@@ -717,5 +724,9 @@
+     "vulkan": "v0.3.0",
+     "cuda": "v0.3.0"
+   },
+-  "clear_bin_if_lemonade_below": "9.4.0"
++  "clear_bin_if_lemonade_below": "9.4.0",
++  "onebit": {
++    "hrx": "0.0.1",
++    "npu": "0.0.1"
++  }
+ }
+diff --git a/src/cpp/resources/defaults.json b/src/cpp/resources/defaults.json
+index fa996e803ae7e4fabc0d404e6b19d5eb651b5697..48e6190a48e60874480b4c4a5be60fce811a98b0 100644
+--- a/src/cpp/resources/defaults.json
++++ b/src/cpp/resources/defaults.json
+@@ -73,6 +73,10 @@
+   },
+   "no_fetch_executables": false,
+   "offline": false,
++  "onebit": {
++    "args": "",
++    "backend": "auto"
++  },
+   "onnxruntime": {
+     "args": "",
+     "cpu_args": "",
+diff --git a/src/cpp/resources/schemas/route_policy.schema.json b/src/cpp/resources/schemas/route_policy.schema.json
+index 12569fcd8d6c6b998169eee6a7e0e2ceaac4e66e..b8d1126b2601535e3389aafb57ee6b0545af1b17 100644
+--- a/src/cpp/resources/schemas/route_policy.schema.json
++++ b/src/cpp/resources/schemas/route_policy.schema.json
+@@ -78,7 +78,7 @@
+       "properties": {
+         "id": { "type": "string" },
+         "type": {
+-          "description": "v1: semantic_similarity, classifier, zero_shot, systemone, llm, cost. Reserved vLLM-SR presets ship post-v1 as thin presets over `classifier`.",
++          "description": "v1: semantic_similarity, classifier, zero_shot, systemone, llm, cost, laya. Reserved vLLM-SR presets ship post-v1 as thin presets over `classifier`.",
+           "enum": [
+             "semantic_similarity",
+             "classifier",
+@@ -91,7 +91,8 @@
+             "language_detection",
+             "domain_classification",
+             "complexity",
+-            "sentiment"
++            "sentiment",
++            "laya"
+           ]
+         },
+         "model": { "type": "string" },
+@@ -182,6 +183,8 @@
+                     "not": { "anyOf": [{ "required": ["model"] },
+                                        { "required": ["prompt"] },
+                                        { "required": ["reference_phrases"] }] } } },
++        { "if":   { "required": ["type"], "properties": { "type": { "const": "laya" } } },
++          "then": { "not": { "anyOf": [ { "required": ["model"] }, { "required": ["prompt"] } ] } } },
+         { "if":   { "required": ["question"] },
+           "then": { "properties": { "type": { "const": "systemone" } } } },
+         { "if":   { "required": ["on_truncation"] },
+diff --git a/src/cpp/resources/schemas/schema-lock.json b/src/cpp/resources/schemas/schema-lock.json
+index cd5d5abe6ccae1a9000857370473c0756afcf651..feb60b8ee0dc33c427d212a9351dca78289e2610 100644
+--- a/src/cpp/resources/schemas/schema-lock.json
++++ b/src/cpp/resources/schemas/schema-lock.json
+@@ -1,6 +1,6 @@
+ {
+   "route_policy.schema.json": {
+-    "sha256": "cfa88500695b79e6efbb0782542ae2e28e7b617eb8c7add44141a6860208d632",
++    "sha256": "b179d2675e53d3472fd3a5978af60fdbc8ac33a31341fef990650731e07404a2",
+     "released": false
+   },
+   "decision.schema.json": {
+diff --git a/src/cpp/server/backends/llamacpp/llamacpp_server.cpp b/src/cpp/server/backends/llamacpp/llamacpp_server.cpp
+index a7c2e7d1b8f5322e6e500338130cae49837fdf45..be35bebb6374d5d84f89e73cdaaf73ff4b9ccdcc 100644
+--- a/src/cpp/server/backends/llamacpp/llamacpp_server.cpp
++++ b/src/cpp/server/backends/llamacpp/llamacpp_server.cpp
+@@ -817,6 +817,18 @@ json LlamaCppServer::reranking(const json& request) {
+     return forward_request("/v1/rerank", request);
+ }
+ 
++void LlamaCppServer::set_decision_model_state(const ModelInfo& model_info,
++                                              int encoder_max_input_tokens) {
++    decision_model_ = has_label(model_info.labels, "systemone");
++    decision_type_ = model_info.gguf.decision_type;
++    decision_max_head_tokens_ = model_info.gguf.decision_max_head_tokens;
++    encoder_max_input_tokens_ = encoder_max_input_tokens;
++    rule_head_.reset();
++    std::lock_guard<std::mutex> lock(rule_head_counts_mutex_);
++    rule_head_counts_.reset();
++    rule_head_label_tokens_.clear();
++}
++
+ json LlamaCppServer::unsupported_decision_request(const std::string& operation) const {
+     return ErrorResponse::from_exception(UnsupportedOperationException(
+         operation, "llama.cpp model '" + get_model_name() +
+diff --git a/src/cpp/server/models/artifact_store.cpp b/src/cpp/server/models/artifact_store.cpp
+index 67036233555e7d8be57e84e5050048bab832343e..b79b9a5e61a1cba52ad87fd6afa689791aaeba63 100644
+--- a/src/cpp/server/models/artifact_store.cpp
++++ b/src/cpp/server/models/artifact_store.cpp
+@@ -1,3 +1,4 @@
++#include <lemon/model_size.h>
+ #include <lemon/models/artifact_ref.h>
+ #include <lemon/models/artifact_store.h>
+ 
+@@ -1481,7 +1482,10 @@ void ModelArtifactStore::refresh_on_disk_size(ModelInfo& info) {
+     if (total_size == 0) {
+         return;
+     }
+-    double file_size_gb = static_cast<double>(total_size) / (1024.0 * 1024.0 * 1024.0);
++    // Decimal gigabytes - the unit server_models.json's `size` is written in (lemon/model_size.h).
++    // This divided by 1024^3, so the same file was rounded to a different number than the writer
++    // stored (engine#1381).
++    double file_size_gb = lemon::units::bytes_to_gigabyte(total_size);
+     if (file_size_gb < 1.0) {
+         info.size = std::round(file_size_gb * 1000) / 1000;
+     } else if (file_size_gb < 10.0) {
+diff --git a/src/cpp/server/models/store_builder.cpp b/src/cpp/server/models/store_builder.cpp
+index 9397bf3e26855396dbbdc7a83a4573825c6916fc..7e76c6f9ef230cc8f40a95091d21531e6a6a4df4 100644
+--- a/src/cpp/server/models/store_builder.cpp
++++ b/src/cpp/server/models/store_builder.cpp
+@@ -1,3 +1,4 @@
++#include "lemon/model_size.h"
+ #include <lemon/canonical_id.h>
+ #include <lemon/models/registry_types.h>
+ #include <lemon/model_types.h>
+@@ -120,9 +121,11 @@ FilterResult filter_hardware(const std::map<std::string, ModelInfo>& models,
+                 // cannot address system RAM and the iGPU carveout as one pool,
+                 // so its ceiling is the larger pool.
+                 const double working_set = streaming_working_set_gb(info.min_resident_gb, info.size);
++                // `size`/`min_resident_gb` are decimal GB; the pool figures are 1024^3-based
++                // (system_info.cpp). Compare in the pool's unit (engine#1381 review).
+                 const double pool = availability.model_memory_pools.count(name)
+                     ? availability.model_memory_pools.at(name) : availability.largest_mem_pool_gb;
+-                if (streaming_model_exceeds_pool(working_set, pool)) {
++                if (streaming_model_exceeds_pool(lemon::units::gigabyte_to_gibibyte(working_set), pool)) {
+                     filter_out = true;
+                     cause = RejectCause::MemoryFit;
+                     size_filtered_recipes.insert(recipe);
+@@ -134,10 +137,13 @@ FilterResult filter_hardware(const std::map<std::string, ModelInfo>& models,
+                     } else {
+                         oss << " GB resident in GPU memory, and this device's largest memory pool is only ";
+                     }
+-                    oss << pool << " GB.";
++                    // Printed in the decimal unit `working_set` uses, so the numbers in one sentence agree.
++                    oss << lemon::units::gibibyte_to_gigabyte(pool) << " GB.";
+                     filter_reason = oss.str();
+                 }
+-            } else if (availability.system_ram_gb > 0.0 && info.size > max_model_size_gb) {
++            } else if (availability.system_ram_gb > 0.0
++                       && lemon::units::gigabyte_to_gibibyte(info.size) > max_model_size_gb) {
++                // Printed in the unit `size` uses, so the three numbers in one sentence agree.
+                 // Non-streaming: the whole model must fit (80% of system RAM).
+                 filter_out = true;
+                 cause = RejectCause::MemoryFit;
+@@ -145,8 +151,10 @@ FilterResult filter_hardware(const std::map<std::string, ModelInfo>& models,
+                 std::ostringstream oss;
+                 oss << std::fixed << std::setprecision(1);
+                 oss << "This model requires approximately " << info.size << " GB of memory, "
+-                    << "but your system only has " << availability.system_ram_gb << " GB of RAM. "
+-                    << "Models larger than " << max_model_size_gb
++                    << "but your system only has "
++                    << lemon::units::gibibyte_to_gigabyte(availability.system_ram_gb) << " GB of RAM. "
++                    << "Models larger than "
++                    << lemon::units::gibibyte_to_gigabyte(max_model_size_gb)
+                     << " GB (80% of system RAM) are filtered out.";
+                 filter_reason = oss.str();
+             }
+diff --git a/src/cpp/server/router.cpp b/src/cpp/server/router.cpp
+index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a3d001909 100644
+--- a/src/cpp/server/router.cpp
++++ b/src/cpp/server/router.cpp
+@@ -1,9 +1,13 @@
+ #include "lemon/router.h"
++#include "lemon/model_size.h"
+ #include "lemon/cloud_provider_registry.h"
+ #include "lemon/backends/backend_ops.h"
+ #include "lemon/backends/backend_registry.h"
+ #include "lemon/backends/cloud/cloud_server.h"
+ #include "lemon/backends/llamacpp/llamacpp_server.h"
++#include "lemon/backends/onebit/onebit.h"
++#include "lemon/backends/onebit/onebit_device_lost.h"
++#include "lemon/backends/onebit/onebit_slot_policy.h"
+ #include "lemon/backends/fastflowlm/fastflowlm_server.h"
+ #include "lemon/backends/ryzenai/ryzenai_server.h"
+ #include "lemon/backends/whispercpp/whispercpp_server.h"
+@@ -329,6 +333,32 @@ static bool is_unmetered_recipe(const std::string& recipe) {
+     return slot_policy_for_recipe(recipe) == SlotPolicy::Unmetered;
+ }
+ 
++// A backend whose exclusivity depends on the variant answers here; every other recipe keeps its
++// descriptor's policy. onebit is the case: `--onebit npu` claims the whole NPU (the array runs one
++// hardware context at a time, issue 0011) while `--onebit hrx` shares the GPU with its peers.
++static SlotPolicy slot_policy_for_load(const std::string& recipe, const RecipeOptions& options,
++                                       const ModelInfo& model_info) {
++    if (recipe == backends::onebit::descriptor.recipe) {
++        const auto backend = options.get_option("onebit_backend");
++        // A onebit checkpoint decides the device it can run on: an NPU model directory claims the NPU
++        // even when the caller asked for the GPU variant (the engine refuses the pairing, c28 take).
++        return backends::onebit::slot_policy_for_model(
++            backend.is_string() ? backend.get<std::string>() : std::string(),
++            backends::onebit::is_npu_model_path(model_info.resolved_path()));
++    }
++    return slot_policy_for_recipe(recipe);
++}
++
++// Does this resident hold the NPU exclusively? onebit answers from its variant (`--onebit npu`) and
++// reports DEVICE_GPU until it loads, so the policy has to answer first; a backend that reports the
++// NPU device itself but does not declare coexistence (FLM) is a holder too.
++static bool holds_exclusive_npu(const WrappedServer& server) {
++    const SlotPolicy policy = server.effective_slot_policy(server.get_recipe_options());
++    if (policy == SlotPolicy::ExclusiveNpu) return true;
++    if (policy == SlotPolicy::CoexistByType) return false;
++    return (server.get_device_type() & DEVICE_NPU) != 0;
++}
++
+ // Non-streaming responses report counts and speed in backend-specific places: llama.cpp in a
+ // "timings" block, FLM and OpenAI-style backends inside "usage".
+ static nlohmann::json usage_and_speed(const json& response, telemetry::InferenceSpan& span) {
+@@ -451,25 +481,26 @@ void Router::transition_server_residency_locked(
+ bool Router::ensure_loaded_model_residency(
+     const std::string& model_name,
+     LoadPurpose load_purpose,
+-    std::atomic<bool>* cancel) {
++    std::atomic<bool>* cancel,
++    const HoldWaitTick& on_hold_wait) {
+     return ensure_loaded_model_residency_canonical(
+-        resolve_model_name(model_name), load_purpose, cancel);
++        resolve_model_name(model_name), load_purpose, cancel, on_hold_wait);
+ }
+ 
+ bool Router::ensure_loaded_model_residency_canonical(
+     const std::string& canonical_model_name,
+     LoadPurpose load_purpose,
+-    std::atomic<bool>* cancel) {
++    std::atomic<bool>* cancel,
++    const HoldWaitTick& on_hold_wait) {
+     const ResidencyClass requested_residency_class =
+         residency_class_for_load_purpose(load_purpose);
+ 
+     std::unique_lock<std::mutex> lock(load_mutex_);
+-    const bool ready = wait_unless_canceled(load_cv_, lock, [&] {
+-        return !is_loading_ &&
+-               (!exclusive_active_ ||
+-                exclusive_owner_ == std::this_thread::get_id());
+-    }, cancel);
+-    if (!ready) throw std::runtime_error("load cancelled");
++    if (!wait_for_load_slot(lock, on_hold_wait, cancel)) {
++        throw std::runtime_error(cancel != nullptr && cancel->load()
++                                     ? "load cancelled"
++                                     : "the client stopped waiting for the model slots");
++    }
+ 
+     prune_unavailable_servers_locked();
+ 
+@@ -901,6 +932,11 @@ std::unique_ptr<WrappedServer> Router::create_backend_server(const ModelInfo& mo
+     ctx.backend_manager = backend_manager_;
+     ctx.cloud_registry = cloud_registry_;
+     ctx.model_info = &model_info;
++    // A bind-all host is not an address a backend can connect to; loopback reaches this server.
++    std::string api_host = config_->host();
++    if (api_host.empty() || api_host == "0.0.0.0" || api_host == "::" || api_host == "[::]") api_host = "127.0.0.1";
++    else if (api_host.find(':') != std::string::npos && api_host.front() != '[') api_host = "[" + api_host + "]";
++    ctx.api_url = "http://" + api_host + ":" + std::to_string(config_->port());
+ 
+     // The backend registry binds each recipe to its create() (see LEMON_BACKENDS).
+     std::unique_ptr<WrappedServer> new_server = backends::create_server(model_info.recipe, ctx);
+@@ -918,6 +954,11 @@ std::unique_ptr<WrappedServer> Router::create_backend_server(const ModelInfo& mo
+ 
+ bool Router::begin_exclusive(std::atomic<bool>* cancel) {
+     std::unique_lock<std::mutex> lock(load_mutex_);
++    // A job and a heavy-work hold both take the section; the second one must not take over the first one's ownership.
++    while (exclusive_active_ && exclusive_owner_ != std::this_thread::get_id()) {
++        if (cancel && cancel->load()) return false;
++        exclusive_cv_.wait_for(lock, std::chrono::milliseconds(25));
++    }
+     exclusive_active_ = true;
+     exclusive_owner_ = std::this_thread::get_id();
+     while (true) {
+@@ -957,6 +998,62 @@ void Router::end_exclusive() {
+     load_cv_.notify_all();
+ }
+ 
++bool Router::slot_section_active() const {
++    std::lock_guard<std::mutex> lock(load_mutex_);
++    return exclusive_active_ && exclusive_owner_ != std::this_thread::get_id();
++}
++
++bool Router::wait_for_load_slot(std::unique_lock<std::mutex>& lock,
++                                const HoldWaitTick& on_hold_wait,
++                                std::atomic<bool>* cancel) {
++    auto ready = [&] {
++        return !is_loading_ &&
++               (!exclusive_active_ || exclusive_owner_ == std::this_thread::get_id());
++    };
++    // A request parked by a hold is otherwise silent on the wire, so its first keepalive goes out as soon as the
++    // exclusive section is what it waits for, and one more every kHoldWaitTickInterval after that.
++    // A set `cancel` wakes this wait often enough that a caller which stopped waiting stops blocking here; the load
++    // or exclusive section it waits on is not affected.
++    static constexpr auto kCancelPollInterval = std::chrono::milliseconds(25);
++    bool announced = false;
++    auto next_tick = std::chrono::steady_clock::now();
++    while (!ready()) {
++        if (cancel && cancel->load()) return false;
++        const bool hold_blocks =
++            exclusive_active_ && exclusive_owner_ != std::this_thread::get_id();
++        if (!on_hold_wait || !hold_blocks) {
++            // Nothing to keep alive on the wire: wait the plain way, or in cancel-sized slices when a caller asked to
++            // be told the moment it stopped waiting.
++            if (cancel) {
++                load_cv_.wait_for(lock, kCancelPollInterval);
++            } else {
++                load_cv_.wait(lock, ready);
++            }
++            continue;
++        }
++        if (announced) {
++            // Between ticks: a cancel flag has to be noticed before the next one.
++            if (cancel) {
++                load_cv_.wait_for(lock, kCancelPollInterval);
++            } else if (load_cv_.wait_for(lock, kHoldWaitTickInterval, ready)) {
++                continue;
++            }
++        } else {
++            announced = true;
++        }
++        if (ready()) continue;
++        const auto now = std::chrono::steady_clock::now();
++        if (now < next_tick) continue;
++        next_tick = now + kHoldWaitTickInterval;
++        // The tick writes to a client socket: never while holding the router's lock.
++        lock.unlock();
++        const bool keep_waiting = on_hold_wait();
++        lock.lock();
++        if (!keep_waiting) return false;
++    }
++    return true;
++}
++
+ void Router::wait_for_slot_clearance(std::unique_lock<std::mutex>& lock) {
+     exclusive_cv_.wait(lock, [&] {
+         return !exclusive_active_ || exclusive_owner_ == std::this_thread::get_id();
+@@ -1003,6 +1100,25 @@ std::map<std::string, json> Router::unload_job_models(const std::map<std::string
+     return captured;
+ }
+ 
++std::map<std::string, json> Router::evict_all_captured() {
++    std::unique_lock<std::mutex> lock(load_mutex_);
++    wait_for_slot_clearance(lock);
++    std::map<std::string, json> captured;
++    std::vector<WrappedServer*> victims;
++    for (const auto& server : loaded_servers_) {
++        if (!server->is_backend_alive()) continue;
++        captured[server->get_model_name()] = {{"options", server->get_recipe_options().to_json()},
++                                              {"pinned", server->is_pinned()}};
++        victims.push_back(server.get());
++    }
++    for (auto* victim : victims) {
++        if (victim->is_pinned()) victim->set_pinned(false);
++        LOG(INFO, "Router") << "Hold-unload of " << victim->get_model_name() << std::endl;
++        evict_server(victim);
++    }
++    return captured;
++}
++
+ int Router::loaded_model_pid(const std::string& model_name) const {
+     std::lock_guard<std::mutex> lock(load_mutex_);
+     WrappedServer* server = find_server_by_model_name(resolve_model_name(model_name));
+@@ -1021,7 +1137,8 @@ void Router::load_model(const std::string& model_name,
+                         bool allow_reload_on_option_change,
+                         std::optional<bool> pinned,
+                         LoadPurpose load_purpose,
+-                        std::atomic<bool>* cancel_flag) {
++                        std::atomic<bool>* cancel_flag,
++                        const HoldWaitTick& on_hold_wait) {
+     if (!is_router_collection_recipe(model_info.recipe) &&
+         has_label(model_info.labels, "on-demand")) {
+         throw ModelLoadRefusedException("On-demand models do not support persistent loading");
+@@ -1041,11 +1158,11 @@ void Router::load_model(const std::string& model_name,
+     // LOAD SERIALIZATION STRATEGY (from spec: point #2 in Additional Considerations)
+     std::unique_lock<std::mutex> lock(load_mutex_);
+ 
+-    const bool ready = wait_unless_canceled(load_cv_, lock, [&] {
+-        return !is_loading_
+-               && (!exclusive_active_ || exclusive_owner_ == std::this_thread::get_id());
+-    }, cancel_flag);
+-    if (!ready) throw std::runtime_error("load cancelled");
++    if (!wait_for_load_slot(lock, on_hold_wait, cancel_flag)) {
++        throw std::runtime_error(cancel_flag != nullptr && cancel_flag->load()
++                                     ? "load cancelled"
++                                     : "the client stopped waiting for the model slots");
++    }
+ 
+     is_loading_ = true;
+ 
+@@ -1173,14 +1290,14 @@ void Router::load_model(const std::string& model_name,
+         //   CoexistByType (flm): coexist with other FLM types (max 1 per type),
+         //                but evict exclusive-NPU peers.
+         // Standard/Unmetered backends share no device exclusivity.
+-        switch (slot_policy_for_recipe(model_info.recipe)) {
++        switch (slot_policy_for_load(model_info.recipe, effective_options, model_info)) {
+             case SlotPolicy::ExclusiveNpu: {
+                 // Hardware exclusivity is stronger than count-based pools. Never
+                 // alternate a router helper and its candidate across the same NPU:
+                 // reject the cross-residency combination deterministically instead.
+                 for (const auto& server : loaded_servers_) {
+                     if (server->is_backend_alive() &&
+-                        (server->get_device_type() & DEVICE_NPU) &&
++                        holds_exclusive_npu(*server) &&
+                         should_reject_residency_displacement(
+                             requested_residency_class,
+                             server->get_residency_class())) {
+@@ -1190,10 +1307,55 @@ void Router::load_model(const std::string& model_name,
+                             model_info.recipe + " requires exclusive NPU access");
+                     }
+                 }
+-                if (has_npu_server()) {
++                std::vector<WrappedServer*> holders;
++                for (const auto& server : loaded_servers_) {
++                    if (server->is_backend_alive() && holds_exclusive_npu(*server)) {
++                        holders.push_back(server.get());
++                    }
++                }
++                if (!holders.empty()) {
+                     LOG(INFO, "Router") << model_info.recipe
+-                              << " requires exclusive NPU access, evicting all NPU servers..." << std::endl;
+-                    evict_all_npu_servers();
++                              << " requires exclusive NPU access, evicting the NPU holders:";
++                    for (auto* holder : holders) {
++                        LOG(INFO, "Router") << " " << holder->get_model_name();
++                    }
++                    LOG(INFO, "Router") << std::endl;
++                }
++                // evict_server() defers while a request is still unwinding, and a second live
++                // hardware context on the array is exactly what wedges the NPU (issue 0011), so
++                // wait for the holder to finish instead of starting a context beside it. This is
++                // the "queue behind the eviction" half: the caller waits here, and only a holder
++                // that never finishes turns into a named refusal.
++                constexpr int kEvictionTimeoutSeconds = 10;
++                constexpr int kEvictionRetries = 8;
++                for (int attempt = 0; attempt < kEvictionRetries; ++attempt) {
++                    holders.clear();
++                    for (const auto& server : loaded_servers_) {
++                        if (server->is_backend_alive() && holds_exclusive_npu(*server)) {
++                            holders.push_back(server.get());
++                        }
++                    }
++                    if (holders.empty()) break;
++                    for (auto* holder : holders) {
++                        LOG(INFO, "Router") << "Evicting NPU holder: " << holder->get_model_name() << std::endl;
++                        evict_server(holder, kEvictionTimeoutSeconds);
++                    }
++                }
++                // Re-read residency rather than trusting the last collection: an eviction that
++                // succeeded on the final attempt has already destroyed those servers, so a stale
++                // pointer here would both throw a false conflict and read freed memory.
++                WrappedServer* still_here = nullptr;
++                for (const auto& server : loaded_servers_) {
++                    if (server->is_backend_alive() && holds_exclusive_npu(*server)) {
++                        still_here = server.get();
++                        break;
++                    }
++                }
++                if (still_here) {
++                    throw RouterResidencyConflictException(
++                        canonical_model_name, still_here->get_model_name(),
++                        model_info.recipe + " needs the NPU, and " + still_here->get_model_name() +
++                            " is still serving on it");
+                 }
+                 break;
+             }
+@@ -1203,9 +1365,7 @@ void Router::load_model(const std::string& model_name,
+                 //    whisper-on-npu. Collect first; evict_server mutates loaded_servers_.
+                 std::vector<WrappedServer*> exclusive_peers;
+                 for (const auto& server : loaded_servers_) {
+-                    if (server->is_backend_alive() && (server->get_device_type() & DEVICE_NPU) &&
+-                        slot_policy_for_recipe(server->get_recipe_options().get_recipe()) !=
+-                            SlotPolicy::CoexistByType) {
++                    if (server->is_backend_alive() && holds_exclusive_npu(*server)) {
+                         if (should_reject_residency_displacement(
+                                 requested_residency_class,
+                                 server->get_residency_class())) {
+@@ -1274,9 +1434,11 @@ void Router::load_model(const std::string& model_name,
+         // all (get_available_memory_gb() == 0, e.g. some Windows NPU/iGPU
+         // systems), so gate on known-low memory to avoid rejecting large models
+         // on high-memory machines where the driver overhead would fit fine.
++        // The 10 here is a size in the `size` field's own unit - decimal GB (lemon/model_size.h),
++        // i.e. 1e10 bytes, not 10*2^30. Named so the threshold cannot be read as either by accident.
+         if (auto_ctx == AUTO_CTX_FALLBACK
+             && (model_info.device & DEVICE_NPU)
+-            && model_info.size > 10.0
++            && model_info.size > lemon::units::kNpuModelTooLargeGigabytes
+             && get_available_memory_gb(model_info.device) > 0) {
+             throw std::runtime_error(
+                 "Not enough memory to load " + canonical_model_name
+@@ -1872,12 +2034,21 @@ auto Router::execute_inference(const json& request, Func&& inference_func) -> de
+         try {
+             auto response = inference_func(server);
+ 
+-            if (!server->was_watchdog_triggered() && is_watchdog_reset_response(response)) {
+-                server->request_backend_reset_from_watchdog("GPU Hang / compute error detected");
++            // The engine answers the request that hit a failed NPU run with its device-lost frame and
++            // then exits, because the context is dead and only a reload builds a new one. That costs
++            // the client this one request unless it is replayed on the context the reload starts;
++            // nothing has reached the client yet on this path, unlike the streaming paths.
++            const bool device_lost = backends::onebit::is_device_lost_response(response);
++            if (!server->was_watchdog_triggered()) {
++                if (is_watchdog_reset_response(response)) {
++                    server->request_backend_reset_from_watchdog("GPU Hang / compute error detected");
++                } else if (device_lost) {
++                    server->request_backend_reset_from_watchdog("NPU run did not complete (device lost, code 614)");
++                }
+             }
+ 
+             const bool watchdog_reset =
+-                server->was_watchdog_triggered() || is_watchdog_reset_response(response);
++                server->was_watchdog_triggered() || is_watchdog_reset_response(response) || device_lost;
+ 
+             if (attempt == 0 && watchdog_reset) {
+                 restart_options = server->get_recipe_options();
+diff --git a/src/cpp/server/routes/openai/text/chat_completions.cpp b/src/cpp/server/routes/openai/text/chat_completions.cpp
+index b2a23c20af4202c05ebfc16f851cab6fa8023ded..8c7e6621e1a83d0284c3b5ba82c3f01e035b7306 100644
+--- a/src/cpp/server/routes/openai/text/chat_completions.cpp
++++ b/src/cpp/server/routes/openai/text/chat_completions.cpp
+@@ -266,6 +266,8 @@ public:
+ protected:
+     const RouteArg& model_arg() const override { return model_loading::kModel; }
+ 
++    bool answer_streams(const RouteRequest& req) const override { return req.value(common::kStream, false); }
++
+     bool validate(RouteRequest& req, httplib::Response& res) override {
+         // Router policies and Omni collections call backends here, before run() does.
+         auto cancel = cancel_on_disconnect(req);
+diff --git a/src/cpp/server/routes/openai/text/completions.cpp b/src/cpp/server/routes/openai/text/completions.cpp
+index 52a1c1f1c0900bdfce7b8b144a07fa097d9b7cc3..9f7e952a3ba6108351458a184e0edbacb944fbcf 100644
+--- a/src/cpp/server/routes/openai/text/completions.cpp
++++ b/src/cpp/server/routes/openai/text/completions.cpp
+@@ -161,6 +161,8 @@ public:
+ protected:
+     const RouteArg& model_arg() const override { return model_loading::kModel; }
+ 
++    bool answer_streams(const RouteRequest& req) const override { return req.value(common::kStream, false); }
++
+     bool validate(RouteRequest& req, httplib::Response&) override {
+         // Router policies call backends here, before run() does.
+         auto cancel = cancel_on_disconnect(req);
+diff --git a/src/cpp/server/routes/openai/text/responses.cpp b/src/cpp/server/routes/openai/text/responses.cpp
+index b86774d7eaaa5d6ff7d2a610402f0dc5f92ad938..0db72a386fbd5b6c0f62c1f92697ec224e662f68 100644
+--- a/src/cpp/server/routes/openai/text/responses.cpp
++++ b/src/cpp/server/routes/openai/text/responses.cpp
+@@ -201,6 +201,8 @@ public:
+ protected:
+     const RouteArg& model_arg() const override { return model_loading::kModel; }
+ 
++    bool answer_streams(const RouteRequest& req) const override { return req.value(common::kStream, false); }
++
+     bool validate(RouteRequest& req, httplib::Response& res) override {
+         // A failed registry lookup cannot tell the model is a collection, so the
+         // normal path reports what is wrong with the model instead.
+diff --git a/src/cpp/server/routing_classifier_services_router.cpp b/src/cpp/server/routing_classifier_services_router.cpp
+index 321f2c8367de8a224764c4d80be509c466453d53..a8a3b92697b30d4ecc51edba223cb8e6bdee9c4b 100644
+--- a/src/cpp/server/routing_classifier_services_router.cpp
++++ b/src/cpp/server/routing_classifier_services_router.cpp
+@@ -1,5 +1,6 @@
+ #include "lemon/routing_classifier_services.h"
+ 
++#include "lemon/backends/onebit/laya_client.h"
+ #include "lemon/router.h"
+ 
+ #include <lemon/models/model_info.h>
+@@ -14,7 +15,7 @@ namespace lemon {
+ ClassifierServices make_router_classifier_services(
+     Router& router,
+     EnsureClassifierModelLoaded ensure_loaded) {
+-    return make_classifier_services_from_router_calls(
++    ClassifierServices services = make_classifier_services_from_router_calls(
+         [&router](const json& request) { return router.embeddings(request); },
+         [&router](const json& request) { return router.chat_completion(request); },
+         std::move(ensure_loaded),
+@@ -23,6 +24,21 @@ ClassifierServices make_router_classifier_services(
+         [&router](const nlohmann::ordered_json& request) {
+             return json(router.systemone(request));
+         });
++    // The engine's resident router daemon (`1bit route --serve`, docs/laya-first.md): the `laya`
++    // classifier type asks it for the request class instead of loading a model of its own. A daemon
++    // that is absent or dead answers ok=false, so the condition applies on_error rather than the
++    // request failing.
++    services.laya = [](const std::string& text) {
++        const backends::onebit::LayaAnswer answer = backends::onebit::laya_decide(text);
++        LayaDecision decision;
++        decision.ok = answer.ok;
++        decision.label = answer.label;
++        decision.confidence = answer.confidence;
++        decision.device = answer.device;
++        decision.decision_ms = answer.decision_ms;
++        return decision;
++    };
++    return services;
+ }
+ 
+ CostServices make_cached_cost_services(
+diff --git a/src/cpp/server/routing_policy.cpp b/src/cpp/server/routing_policy.cpp
+index 1db69e2127d530e1ca79c20630e8eaf217e1e022..ab55d622382a5405f64811522b1cd6be8ccc82f3 100644
+--- a/src/cpp/server/routing_policy.cpp
++++ b/src/cpp/server/routing_policy.cpp
+@@ -1814,6 +1814,80 @@ ConditionPtr make_not_condition(ConditionPtr child) {
+     return std::make_shared<NotCondition>(std::move(child));
+ }
+ 
++const std::vector<std::string>& laya_request_classes() {
++    static const std::vector<std::string> classes = {"code", "prose", "short", "long_doc"};
++    return classes;
++}
++
++// A `laya` classifier asks the engine's resident router daemon instead of running a
++// model of its own (docs/laya-first.md): the daemon holds Laya's scorer loaded, so a
++// decision costs 0.4-0.85 s of CPU and no device, and the labels are the engine's own
++// request classes (code, prose, short, long_doc). The score carries Laya's calibrated
++// confidence, so a policy can gate on it with `min_score` exactly as it would on any
++// other classifier's probability.
++class LayaClassifier final : public Classifier {
++public:
++    LayaClassifier(std::string id, std::string type, OnError on_error,
++                   std::vector<std::string> labels,
++                   std::optional<std::string> default_label)
++        : Classifier(std::move(id), std::move(type), on_error, std::string{},
++                     std::move(labels), std::move(default_label)) {
++        if (this->labels().empty()) {
++            // No labels means the caller wants every class the engine can answer,
++            // which is the common case: `{"id": "laya-class", "type": "laya"}`.
++            labels_ = laya_request_classes();
++        }
++        for (const auto& label : this->labels()) {
++            const auto& classes = laya_request_classes();
++            if (std::find(classes.begin(), classes.end(), label) == classes.end()) {
++                throw std::invalid_argument(
++                    "laya classifier '" + this->id() + "' label '" + label +
++                    "' is not a Laya request class (code, prose, short, long_doc)");
++            }
++        }
++    }
++
++    Score evaluate(const ClassifierContext& ctx) const override {
++        if (!ctx.services.laya) {
++            return failed_score();  // no daemon wired: the condition applies on_error
++        }
++        LayaDecision decision;
++        try {
++            decision = ctx.services.laya(ctx.request.input);
++        } catch (const RouterResidencyConflictException&) {
++            // A hardware coexistence conflict must reach the HTTP layer as a
++            // deterministic 409, as it does for the llm router.
++            throw;
++        } catch (...) {
++            return failed_score();
++        }
++        if (!decision.ok) {
++            return failed_score();
++        }
++        Score score;
++        score.ok = true;
++        const std::string* label = match_label(decision.label);
++        if (label == nullptr) {
++            // A class this policy did not declare: fail open to the default, never
++            // to an arbitrary label (same rule as the llm router's unknown choice).
++            return score;
++        }
++        score.labels[*label] = decision.confidence;
++        score.rationale = "laya " + decision.label + " (confidence " +
++                          std::to_string(decision.confidence).substr(0, 4) + "), daemon device " +
++                          decision.device;
++        return score;
++    }
++
++private:
++    const std::string* match_label(const std::string& chosen) const {
++        for (const auto& label : labels()) {
++            if (chosen == label) return &label;
++        }
++        return nullptr;
++    }
++};
++
+ ConditionPtr make_classifier_band_condition(ClassifierPtr classifier,
+                                             std::optional<std::string> label,
+                                             std::optional<double> min_score,
+@@ -1927,6 +2001,25 @@ ClassifierPtr make_classifier(const json& config, bool expose_request_features)
+             expose_request_features);
+     }
+ 
++    if (type == "laya") {
++        // It runs no model of its own (the engine's daemon does the classifying), so
++        // `model`/`prompt` are authoring errors, not keys to ignore: a policy that
++        // names one is asking this classifier to do something it cannot.
++        if (config.contains("model") || config.contains("prompt")) {
++            throw std::invalid_argument(
++                "laya classifier '" + id +
++                "' takes no model and no prompt; it asks the engine's Laya router daemon");
++        }
++        std::vector<std::string> labels = parse_labels(config, id);
++        if (labels.empty()) {
++            // The default label set is every class the engine answers, so a policy
++            // may write {"id": "laya-class", "type": "laya"} and use all four.
++            labels = laya_request_classes();
++        }
++        std::optional<std::string> default_label = parse_default_label(config, labels, id);
++        return std::make_shared<LayaClassifier>(id, type, on_error, std::move(labels),
++                                                std::move(default_label));
++    }
+     if (type == "cost") {
+         std::vector<std::string> labels = parse_labels(config, id);
+         std::optional<std::string> default_label = parse_default_label(config, labels, id);
+diff --git a/src/cpp/server/runtime_config.cpp b/src/cpp/server/runtime_config.cpp
+index 8590031736c439f1b295d9a85bd13eaf3b8d3ece..440a2c1b0ddbaa029d1691a1c5ea1d37d79cc766 100644
+--- a/src/cpp/server/runtime_config.cpp
++++ b/src/cpp/server/runtime_config.cpp
+@@ -330,7 +330,9 @@ int RuntimeConfig::port() const {
+     if (port_override_.has_value()) {
+         return *port_override_;
+     }
+-    return config_["port"].get<int>();
++    // A config assembled without the global keys (unit-test fixtures, embedders) has no
++    // "port": `operator[]` on a const json is undefined for a missing key, so read with a default.
++    return config_.value("port", 13305);
+ }
+ 
+ void RuntimeConfig::set_port_override(std::optional<int> override_val) {
+@@ -343,7 +345,8 @@ std::string RuntimeConfig::host() const {
+     if (host_override_.has_value()) {
+         return *host_override_;
+     }
+-    return config_["host"].get<std::string>();
++    // Same reason as port(): a missing "host" must read as the loopback default, not as garbage.
++    return config_.value("host", std::string("127.0.0.1"));
+ }
+ 
+ void RuntimeConfig::set_host_override(std::optional<std::string> override_val) {
+diff --git a/src/cpp/server/server.cpp b/src/cpp/server/server.cpp
+index 4ed73b00d4b1122bb422a0ec9b23e2ec5ca54dda..829750148015261503df70fa0164aecd30006288 100644
+--- a/src/cpp/server/server.cpp
++++ b/src/cpp/server/server.cpp
+@@ -8,6 +8,7 @@
+ #include "lemon/backend_manager.h"
+ #include "lemon/backends/backend_utils.h"
+ #include "lemon/cloud_provider_registry.h"
++#include "lemon/heavy_work_hold.h"
+ #include "lemon/jobs/job_manager.h"
+ #include "lemon/model_manager.h"
+ #include "lemon/models/registry_types.h"
+@@ -172,6 +173,7 @@ void register_lemonade_inference_routes(RouteRegistry& registry, ServerContext&
+ void register_lemonade_backends_routes(RouteRegistry& registry, ServerContext& ctx);
+ void register_lemonade_system_routes(RouteRegistry& registry, ServerContext& ctx);
+ void register_lemonade_jobs_routes(RouteRegistry& registry, ServerContext& ctx);
++void register_lemonade_hold_routes(RouteRegistry& registry, ServerContext& ctx);
+ void register_lemonade_videos_routes(RouteRegistry& registry, ServerContext& ctx);
+ void register_llamacpp_routes(RouteRegistry& registry, ServerContext& ctx);
+ void register_router_routes(RouteRegistry& registry, ServerContext& ctx);
+@@ -265,6 +267,20 @@ Server::Server(std::shared_ptr<RuntimeConfig> config,
+         cache_dir, config_dir, lemon::jobs::build_op_registry(JobOps::build(ctx_)));
+     ctx_.job_manager = job_manager_.get();
+ 
++    HeavyWorkHold::Hooks hold_hooks;
++    hold_hooks.begin_exclusive = [this](std::atomic<bool>* cancel) { return router_->begin_exclusive(cancel); };
++    hold_hooks.end_exclusive = [this] { router_->end_exclusive(); };
++    hold_hooks.evict_all = [this] { return router_->evict_all_captured(); };
++    hold_hooks.reload = [this](const std::string& model, const nlohmann::json& captured) {
++        auto info = model_manager_->get_model_info(model);
++        RecipeOptions options(info.recipe, captured.value("options", nlohmann::json::object()));
++        std::optional<bool> pinned = std::nullopt;
++        if (captured.contains("pinned") && captured["pinned"].is_boolean()) pinned = captured["pinned"].get<bool>();
++        router_->load_model(model, info, options, true, true, pinned, LoadPurpose::UserInference);
++    };
++    hold_ = std::make_unique<HeavyWorkHold>(std::move(hold_hooks));
++    ctx_.hold = hold_.get();
++
+     LOG(DEBUG, "Server") << "Debug logging enabled - subprocess output will be visible" << std::endl;
+ 
+     registry_ = std::make_unique<RouteRegistry>();
+@@ -283,6 +299,7 @@ Server::Server(std::shared_ptr<RuntimeConfig> config,
+     register_lemonade_backends_routes(*registry_, ctx_);
+     register_lemonade_system_routes(*registry_, ctx_);
+     register_lemonade_jobs_routes(*registry_, ctx_);
++    register_lemonade_hold_routes(*registry_, ctx_);
+     register_lemonade_videos_routes(*registry_, ctx_);
+     register_llamacpp_routes(*registry_, ctx_);
+     register_router_routes(*registry_, ctx_);
+diff --git a/src/cpp/server/services/model_loader.cpp b/src/cpp/server/services/model_loader.cpp
+index 8bad07573609775ba83f0faf12ff75a645e26b99..a1cffdfafa72594edff1fbf6f67cd7728505115a 100644
+--- a/src/cpp/server/services/model_loader.cpp
++++ b/src/cpp/server/services/model_loader.cpp
+@@ -25,11 +25,12 @@ json ModelLoader::load_options(const json& ctx_size) {
+ }
+ 
+ void ModelLoader::ensure_loaded(const std::string& requested_model, const json& load_options,
+-                                LoadPurpose load_purpose, std::atomic<bool>* cancel) {
++                                LoadPurpose load_purpose, std::atomic<bool>* cancel,
++                                const Router::HoldWaitTick& on_hold_wait) {
+     // A live process follows its current use without a reload: routing work
+     // promotes it to RoutingHelper, while direct inference demotes it into the
+     // counted Standard pool. Destination-pool admission remains authoritative.
+-    if (router_->ensure_loaded_model_residency(requested_model, load_purpose, cancel)) {
++    if (router_->ensure_loaded_model_residency(requested_model, load_purpose, cancel, on_hold_wait)) {
+         LOG(DEBUG, "Server")
+             << "Model already loaded: " << requested_model
+             << " (residency="
+@@ -78,7 +79,7 @@ void ModelLoader::ensure_loaded(const std::string& requested_model, const json&
+                         RecipeOptions(info.recipe, load_options), true,
+                         /*allow_reload_on_option_change=*/false,
+                         /*pinned=*/std::nullopt,
+-                        load_purpose, cancel);
++                        load_purpose, cancel, on_hold_wait);
+     LOG(INFO, "Server") << "Model loaded successfully: " << requested_model << std::endl;
+ }
+ 

@@ -1,0 +1,1865 @@
+diff --git a/.github/workflows/benchmark-regression.yml b/.github/workflows/benchmark-regression.yml
+index 6d41794ce234d753567ecc8130bd3ae38b8b53c4..036643dcbcd5b2be995887ed1ea9761e7a406a09 100644
+--- a/.github/workflows/benchmark-regression.yml
++++ b/.github/workflows/benchmark-regression.yml
+@@ -111,6 +111,7 @@ jobs:
+   # shared box or the perf numbers are meaningless.
+   # =========================================================================
+   bench:
++    if: github.repository == 'lemonade-sdk/lemonade'
+     name: Bench ${{ matrix.fork_id }}
+     needs: [setup]
+     runs-on: [self-hosted, stx-halo, Linux, X64, lemon-prod]
+diff --git a/.github/workflows/cpp_server_build_test_release.yml b/.github/workflows/cpp_server_build_test_release.yml
+index 5c1fc5969e2d0e2d2ed369f9342502fbe334d109..5ab5036b48b84c7293e130f26f8cd24182abe019 100644
+--- a/.github/workflows/cpp_server_build_test_release.yml
++++ b/.github/workflows/cpp_server_build_test_release.yml
+@@ -1174,6 +1174,7 @@ jobs:
+     # Self-hosted runner capacity is the binding constraint, so the merge queue runs
+     # these instead of PR pushes. Label a PR `ci:backends` to opt it back in.
+     if: >-
++      github.repository == 'lemonade-sdk/lemonade' &&
+       !startsWith(github.ref, 'refs/tags/') &&
+       !startsWith(github.ref, 'refs/heads/release-v') &&
+       inputs.enable_signing != true &&
+@@ -1440,6 +1441,7 @@ jobs:
+     # Self-hosted runner capacity is the binding constraint, so the merge queue runs
+     # these instead of PR pushes. Label a PR `ci:backends` to opt it back in.
+     if: >-
++      github.repository == 'lemonade-sdk/lemonade' &&
+       !startsWith(github.ref, 'refs/tags/') &&
+       !startsWith(github.ref, 'refs/heads/release-v') &&
+       inputs.enable_signing != true &&
+@@ -1592,6 +1594,7 @@ jobs:
+     runs-on: [self-hosted, Linux, devlab-dispatch, "${{ matrix.runner || 'strix-halo' }}"]
+     needs: build-lemonade-deb
+     if: >-
++      github.repository == 'lemonade-sdk/lemonade' &&
+       !startsWith(github.ref, 'refs/tags/') &&
+       !startsWith(github.ref, 'refs/heads/release-v') &&
+       inputs.enable_signing != true &&
+@@ -1710,6 +1713,7 @@ jobs:
+     runs-on: [self-hosted, Windows, X64, devlab-dispatch, strix-halo]
+     needs: build-lemonade-server-installer
+     if: >-
++      github.repository == 'lemonade-sdk/lemonade' &&
+       !startsWith(github.ref, 'refs/tags/') &&
+       !startsWith(github.ref, 'refs/heads/release-v') &&
+       inputs.enable_signing != true &&
+@@ -3169,7 +3173,7 @@ jobs:
+     # A stable tag points at a commit that already had a candidate build, so its artifacts
+     # exist and describe the same commit range; regenerating them would only reword what the
+     # release admin already read. The release job tolerates this job being skipped.
+-    if: startsWith(github.ref, 'refs/heads/release-v')
++    if: startsWith(github.ref, 'refs/heads/release-v') && github.repository == 'lemonade-sdk/lemonade'
+     runs-on: [self-hosted, stx-halo, Linux, X64, lemon-prod]
+     timeout-minutes: 180
+     # The workflow-level grant is `contents: write` and nothing else. repo-manager reads this
+diff --git a/.github/workflows/repo-manager.yml b/.github/workflows/repo-manager.yml
+index d0964bb43075a88dc51cdb5e347a862034652c87..795d84ff5d66a8ac8b81e83e904ffa507a9bdbd6 100644
+--- a/.github/workflows/repo-manager.yml
++++ b/.github/workflows/repo-manager.yml
+@@ -49,7 +49,7 @@ jobs:
+   review:
+     name: Review ${{ matrix.sha }}
+     needs: list-commits
+-    if: needs.list-commits.outputs.shas != '[]'
++    if: needs.list-commits.outputs.shas != '[]' && github.repository == 'lemonade-sdk/lemonade'
+     runs-on: [self-hosted, stx-halo, Linux, X64, lemon-prod]
+     timeout-minutes: 120
+     strategy:
+diff --git a/.github/workflows/runner_heartbeat.yml b/.github/workflows/runner_heartbeat.yml
+index dae7d1a75fd4ab6ed6682c544cb6f706a6c3c615..9f7a889e5a40510237f56e065bda8fcff00b4883 100644
+--- a/.github/workflows/runner_heartbeat.yml
++++ b/.github/workflows/runner_heartbeat.yml
+@@ -31,6 +31,7 @@ jobs:
+           echo "Loaded runners: $runners"
+ 
+   heartbeat:
++    if: github.repository == 'lemonade-sdk/lemonade'
+     needs: setup
+     strategy:
+       matrix:
+diff --git a/.github/workflows/validate_llamacpp.yml b/.github/workflows/validate_llamacpp.yml
+index ef9201499937381490b01033b12e880cc5527bf1..c14c2c1cb6f9c0bb6e5afc204f03e73945f1c85e 100644
+--- a/.github/workflows/validate_llamacpp.yml
++++ b/.github/workflows/validate_llamacpp.yml
+@@ -463,7 +463,7 @@ jobs:
+   validate:
+     name: Validate ${{ matrix.backend }}${{ matrix.channel && format(' ({0})', matrix.channel) || '' }}
+     needs: [get-latest-releases, build]
+-    if: always() && needs.build.result == 'success'
++    if: always() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade'
+     runs-on: ${{ matrix.runner }}
+     strategy:
+       fail-fast: ${{ github.event_name == 'merge_group' }}
+@@ -1002,7 +1002,7 @@ jobs:
+   validate-linux:
+     name: Validate cuda (Linux ${{ matrix.arch }})
+     needs: [get-latest-releases, build-linux]
+-    if: always() && needs.build-linux.result == 'success'
++    if: always() && needs.build-linux.result == 'success' && github.repository == 'lemonade-sdk/lemonade'
+     runs-on: ${{ matrix.runner }}
+     timeout-minutes: 420
+     strategy:
+diff --git a/.github/workflows/validate_sdcpp.yml b/.github/workflows/validate_sdcpp.yml
+index dd199a042e0fa15e3abf123a57064b444289b854..3c24c24a556574d124805165346b2726f79b5781 100644
+--- a/.github/workflows/validate_sdcpp.yml
++++ b/.github/workflows/validate_sdcpp.yml
+@@ -303,7 +303,7 @@ jobs:
+   validate:
+     name: Validate ${{ matrix.label }}
+     needs: [discover-release, build]
+-    if: always() && needs.build.result == 'success'
++    if: always() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade'
+     runs-on: ${{ matrix.runner }}
+     timeout-minutes: 420
+     strategy:
+diff --git a/.github/workflows/validate_vllm.yml b/.github/workflows/validate_vllm.yml
+index 32038929cc6fd234d2e79a17d3eced2827d9a87e..dea3885b9128a0ab959847239d472ddc1c6c2838 100644
+--- a/.github/workflows/validate_vllm.yml
++++ b/.github/workflows/validate_vllm.yml
+@@ -100,7 +100,7 @@ jobs:
+   validate:
+     name: Validate vllm (rocm)
+     needs: [get-latest-releases, build]
+-    if: always() && needs.build.result == 'success'
++    if: always() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade'
+     runs-on: [self-hosted, stx-halo, Linux, X64, lemon-prod]
+     # A cold install downloads ~10 GB; this leaves room for ~2.3 MB/s on average.
+     timeout-minutes: 90
+diff --git a/README.md b/README.md
+index dc0793b1113271996d37ce3b88d073e12c4b678a..4df92568d48ffdde053e75730349aeaeb4d83ca2 100644
+--- a/README.md
++++ b/README.md
+@@ -147,7 +147,7 @@ Lemonade supports multiple inference engines for LLM, speech, TTS, and image gen
+   </thead>
+   <tbody>
+     <tr>
+-      <td rowspan="22"><strong>Text generation</strong></td>
++      <td rowspan="24"><strong>Text generation</strong></td>
+       <td rowspan="8"><code>llamacpp</code></td>
+       <td><code>system</code></td>
+       <td><code>x86_64</code>/ARM64 CPU, GPU</td>
+@@ -268,6 +268,17 @@ Lemonade supports multiple inference engines for LLM, speech, TTS, and image gen
+       <td>AMD Strix Halo</td>
+       <td>Windows, Linux</td>
+     </tr>
++    <tr>
++      <td rowspan="2"><code>onebit</code></td>
++      <td><code>hrx</code>‡</td>
++      <td>Strix Halo iGPU through AMD's HRX</td>
++      <td>Linux</td>
++    </tr>
++    <tr>
++      <td><code>npu</code>‡</td>
++      <td>XDNA2 NPU (1bit NPU model directories)</td>
++      <td>Linux</td>
++    </tr>
+     <tr>
+       <td rowspan="6"><strong>Speech-to-text</strong></td>
+       <td rowspan="5"><code>whispercpp</code></td>
+diff --git a/docs/tools/api_examples_cache.json b/docs/tools/api_examples_cache.json
+index 2aa6baec74d37402165a60f52f276d99a754055b..813a1b57bfc69a00613487ae81ea3ddc18ecfcb7 100644
+--- a/docs/tools/api_examples_cache.json
++++ b/docs/tools/api_examples_cache.json
+@@ -1469,6 +1469,74 @@
+       }
+     }
+   },
++  "1314d2229dec89d18493b3e064f67d917fba539b3edf3a57c3814a72ef58fad7": {
++    "route": "lemonade.hold",
++    "format": "Json",
++    "request": {
++      "method": "POST",
++      "path": "/v1/hold",
++      "query": {},
++      "json": {
++        "reason": "quantize a checkpoint",
++        "max_seconds": 1
++      },
++      "form": {},
++      "files": {}
++    },
++    "response": {
++      "status": 200,
++      "content_type": "application/json",
++      "body": {
++        "hold_id": "hold-2",
++        "max_seconds": 1,
++        "reason": "quantize a checkpoint",
++        "unloaded": []
++      }
++    }
++  },
++  "a0a82d7929544b76265d0c0b5085879a3ef464bdb1637b0b446885f7dc7cd646": {
++    "route": "lemonade.hold_release",
++    "format": "Json",
++    "request": {
++      "method": "POST",
++      "path": "/v1/hold/release",
++      "query": {},
++      "json": {
++        "hold_id": "hold-1"
++      },
++      "form": {},
++      "files": {}
++    },
++    "response": {
++      "status": 200,
++      "content_type": "application/json",
++      "body": {
++        "expired": false,
++        "failed": [],
++        "hold_id": "hold-1",
++        "reloaded": []
++      }
++    }
++  },
++  "211cb5f4deb38060faa26eec5b6f659b8f09a9ba7fdc27a292f06b0e41ab74e6": {
++    "route": "lemonade.hold_status",
++    "format": "Json",
++    "request": {
++      "method": "GET",
++      "path": "/v1/hold",
++      "query": {},
++      "json": null,
++      "form": {},
++      "files": {}
++    },
++    "response": {
++      "status": 200,
++      "content_type": "application/json",
++      "body": {
++        "active": false
++      }
++    }
++  },
+   "5ad206ab97749ee291ae2cea688c84d53f7e8c741eab0d38fda30c3f461b7141": {
+     "route": "lemonade.install",
+     "format": "EventStream",
+diff --git a/mkdocs.yml b/mkdocs.yml
+index 12fd05b5a70b547ace27e889ee3c0609f27e391d..816967904a9458e0f66e0726bbd620745fd598e5 100644
+--- a/mkdocs.yml
++++ b/mkdocs.yml
+@@ -104,6 +104,7 @@ nav:
+     - C++: dev/getting-started.md
+     - Adding a Backend: dev/adding-a-backend.md
+     - Backends Reference: dev/backends-reference.md
++    - The onebit catalog, entry by entry: dev/onebit-catalog-proofs.md
+     - Desktop App: dev/app.md
+     - Web UI: dev/web-ui.md
+     - Lemonade Omni Models: dev/lemonade-omni.md
+diff --git a/test/api_contract_manifest.json b/test/api_contract_manifest.json
+index 706a0bec2a0f8b38216f0f3729d93aa5518fcc7e..4bdaf1b830ab566277beabb3624b79ecfb1fa04c 100644
+--- a/test/api_contract_manifest.json
++++ b/test/api_contract_manifest.json
+@@ -15,6 +15,9 @@
+     {"method": "GET", "versioned_path": "models"},
+     {"method": "GET", "versioned_path": "models/{param}"},
+     {"method": "GET", "versioned_path": "slots"},
++    {"method": "GET", "versioned_path": "hold"},
++    {"method": "POST", "versioned_path": "hold"},
++    {"method": "POST", "versioned_path": "hold/release"},
+     {"method": "GET", "versioned_path": "pull/variants"},
+     {"method": "GET", "versioned_path": "downloads"},
+     {"method": "GET", "versioned_path": "stats"},
+diff --git a/test/cpp/test_machine_fit.cpp b/test/cpp/test_machine_fit.cpp
+index 316f25e9bbabd7aab4b2ff6a93391042e30a2453..3a70bc343e2261f4b0dbe4f369c00433c8cfe4ac 100644
+--- a/test/cpp/test_machine_fit.cpp
++++ b/test/cpp/test_machine_fit.cpp
+@@ -240,10 +240,14 @@ static void test_backend_missing_rejections() {
+ 
+ static void test_memory_fit_rules() {
+     BackendAvailability availability = supported_machine();
+-    // Threshold is max(largest pool, 80% of RAM) = 25.6 GB.
++    // Threshold is max(largest pool 20.0, 80% of 32.0 RAM) = 25.6, and that figure is in the pool's
++    // unit (1024^3-based, system_info.cpp). `ModelInfo::size` is decimal GB (lemon/model_size.h), so
++    // the comparison converts: 25.6 GiB is 27.49 decimal GB. The fixture used 25.0/26.0 GB, which was
++    // "under/over" only while the two were compared without converting -- the unit bug fork #44
++    // (engine#1381) fixed. 28.0 is the smallest round number of decimal GB that is over 25.6 GiB.
+     std::map<std::string, ModelInfo> models;
+     models["JustUnder"] = model("llamacpp", 25.0);
+-    models["JustOver"] = model("llamacpp", 26.0);
++    models["JustOver"] = model("llamacpp", 28.0);
+ 
+     const FilterResult result = filter_hardware(models, availability);
+     check("a model within the threshold stays visible",
+diff --git a/test/cpp/test_routing_policy_engine.cpp b/test/cpp/test_routing_policy_engine.cpp
+index 6e33cdf9db150610dfd0130bfa637acf70a1c29c..11ae45e68103351a9a445818ba4e9438492b748b 100644
+--- a/test/cpp/test_routing_policy_engine.cpp
++++ b/test/cpp/test_routing_policy_engine.cpp
+@@ -1,513 +1,653 @@
+-// Unit tests for the RoutingPolicyEngine assembly (#2382).
+-//
+-// Exercises the engine end-to-end over hand-built RoutePolicy fixtures with a
+-// faked ClassifierServices: the rule-match path, first-match-wins ordering, the
+-// default (fail-open) path, want_trace on/off, the classifier on_error error
+-// path, and concurrent route() calls on one shared engine instance.
+-//
+-// Deterministic leaf conditions (#2380) are wired into the engine's leaf factory
+-// via make_deterministic_leaf_factories(), so the deterministic-rule tests below
+-// build keywords_any / regex / min_chars / metadata leaves directly (mirroring
+-// the committed l1_keywords / l1_metadata fixtures) and drive them through
+-// route() with no classifier backend involved.
+-//
+-// Compile (standalone):
+-//   g++ -std=c++17 -I src/cpp/include -I build/_deps/json-src/include -I test/cpp \
+-//       test/cpp/test_routing_policy_engine.cpp src/cpp/server/routing_policy.cpp \
+-//       -o test_routing_policy_engine
+-
+-#include "fake_classifier_services.h"
+-#include "lemon/routing_policy.h"
+-
+-#include <atomic>
+-#include <cstdio>
+-#include <map>
+-#include <stdexcept>
+-#include <string>
+-#include <thread>
+-#include <vector>
+-
+-using lemon::Decision;
+-using lemon::MatchExpr;
+-using lemon::RouteContext;
+-using lemon::RoutePolicy;
+-using lemon::RoutingPolicyEngine;
+-using lemon::Rule;
+-using lemon::json;
+-
+-static int g_failures = 0;
+-
+-static void check(const char* name, bool ok) {
+-    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", name);
+-    if (!ok) ++g_failures;
+-}
+-
+-namespace {
+-
+-// A single classifier-band leaf: {"classifier": id, "label": label, "min_score": min}.
+-MatchExpr classifier_leaf(const std::string& classifier_id, const std::string& label,
+-                          double min_score) {
+-    MatchExpr expr;
+-    expr.op = MatchExpr::Op::Leaf;
+-    expr.leaf = json{{"classifier", classifier_id}, {"label", label}, {"min_score", min_score}};
+-    return expr;
+-}
+-
+-// A raw deterministic leaf, e.g. {"keywords_any": [...]} or {"min_chars": 4000}.
+-MatchExpr deterministic_leaf(json leaf) {
+-    MatchExpr expr;
+-    expr.op = MatchExpr::Op::Leaf;
+-    expr.leaf = std::move(leaf);
+-    return expr;
+-}
+-
+-MatchExpr any_of(std::vector<MatchExpr> children) {
+-    MatchExpr expr;
+-    expr.op = MatchExpr::Op::Any;
+-    expr.children = std::move(children);
+-    return expr;
+-}
+-
+-Rule make_rule(const std::string& id, MatchExpr match, const std::string& route_to,
+-               json outputs = json::object()) {
+-    Rule rule;
+-    rule.id = id;
+-    rule.match = std::move(match);
+-    rule.route_to = route_to;
+-    rule.outputs = std::move(outputs);
+-    return rule;
+-}
+-
+-// Policy: classifier "pii" (labels PII/NO_PII, default PII) over model "pii-model".
+-// One rule keeps PII-flagged requests on the local candidate.
+-RoutePolicy make_pii_policy() {
+-    RoutePolicy policy;
+-    policy.candidates = {"local-llm", "cloud-llm"};
+-    policy.default_model = "cloud-llm";
+-    policy.classifiers = lemon::make_classifiers(json::array({
+-        json{{"id", "pii"},
+-             {"type", "classifier"},
+-             {"model", "pii-model"},
+-             {"labels", {"PII", "NO_PII"}},
+-             {"default_label", "PII"}},
+-    }));
+-    policy.rules = {
+-        make_rule("keep-private", classifier_leaf("pii", "PII", 0.5), "local-llm",
+-                  json{{"verdict", "block"}}),
+-    };
+-    return policy;
+-}
+-
+-} // namespace
+-
+-static void test_rule_match_path() {
+-    lemon::testing::FakeClassifierServices fake;
+-    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
+-    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
+-
+-    RouteContext ctx;
+-    ctx.input = "my ssn is 123-45-6789";
+-    Decision d = engine.route(ctx, /*want_trace=*/false);
+-
+-    check("matched rule selects its route_to", d.route_to == "local-llm");
+-    check("matched rule reports its id", d.matched_rule == "keep-private");
+-    check("matched rule clears default_used", !d.default_used);
+-    check("matched rule copies outputs verbatim",
+-          d.outputs.value("verdict", "") == "block");
+-    check("trace empty when not requested", d.trace.empty());
+-}
+-
+-// A fixed-label PII classifier is cut by its backend like any other. ort-server
+-// keeps the HEAD of the prompt and drops the END, so an SSN written at the end
+-// is never scored and the model answers NO_PII with high confidence. These two
+-// tests pin both halves of what the policy may do about that.
+-static void test_classifier_truncation_scores_by_default() {
+-    lemon::testing::FakeClassifierServices fake;
+-    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
+-    fake.set_classifier_truncated("pii-model");
+-    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
+-
+-    RouteContext ctx;
+-    ctx.input = "my ssn is 123-45-6789";
+-    Decision d = engine.route(ctx, /*want_trace=*/true);
+-
+-    check("a cut fixed-label input still scores by default", d.route_to == "local-llm");
+-    check("the default does not turn a cut into a failure",
+-          d.matched_rule == "keep-private");
+-    bool reported = false;
+-    for (const auto& entry : d.trace) {
+-        if (entry.condition == "classifier:pii" && entry.truncated == true) reported = true;
+-    }
+-    check("the trace reports the cut on a fixed-label classifier", reported);
+-}
+-
+-static void test_classifier_truncation_can_fail() {
+-    lemon::testing::FakeClassifierServices fake;
+-    // The scores say "no PII", which is exactly the answer a cut input
+-    // produces when the entity sat in the part that was dropped.
+-    fake.set_classifier_scores("pii-model", {{"PII", 0.1}, {"NO_PII", 0.9}});
+-    fake.set_classifier_truncated("pii-model");
+-
+-    RoutePolicy policy = make_pii_policy();
+-    policy.classifiers = lemon::make_classifiers(json::array({
+-        json{{"id", "pii"},
+-             {"type", "classifier"},
+-             {"model", "pii-model"},
+-             {"labels", {"PII", "NO_PII"}},
+-             {"default_label", "PII"},
+-             {"on_error", "match_true"},
+-             {"on_truncation", "fail"}},
+-    }));
+-    RoutingPolicyEngine engine(std::move(policy), fake.make());
+-
+-    RouteContext ctx;
+-    ctx.input = "my ssn is 123-45-6789";
+-    Decision d = engine.route(ctx, /*want_trace=*/false);
+-
+-    check("on_truncation=fail turns a cut fixed-label score into a failure, "
+-          "and on_error=match_true then keeps the request local",
+-          d.route_to == "local-llm");
+-    check("the failing path still names the rule", d.matched_rule == "keep-private");
+-}
+-
+-// ort-server before 0.4.0 cuts input without reporting it, so an absent
+-// `truncated` proves nothing there. Each test routes the same clean-looking
+-// scores twice: once with `truncated: false`, once with no report at all.
+-static Decision route_pii(const json& classifier, bool backend_reports) {
+-    lemon::testing::FakeClassifierServices fake;
+-    const std::optional<bool> report =
+-        backend_reports ? std::optional<bool>(false) : std::nullopt;
+-    fake.set_classifier_scores("pii-model", {{"PII", 0.1}, {"NO_PII", 0.9}});
+-    if (report) fake.set_classifier_truncated("pii-model", *report);
+-    fake.set_zero_shot_scores("pii-model", {{"PII", 0.1}, {"NO_PII", 0.9}}, report);
+-
+-    RoutePolicy policy = make_pii_policy();
+-    policy.classifiers = lemon::make_classifiers(json::array({classifier}));
+-    RoutingPolicyEngine engine(std::move(policy), fake.make());
+-
+-    RouteContext ctx;
+-    ctx.input = "my ssn is 123-45-6789";
+-    return engine.route(ctx, /*want_trace=*/false);
+-}
+-
+-static json pii_classifier(const std::string& type, const std::string& on_truncation) {
+-    json c{{"id", "pii"},
+-           {"type", type},
+-           {"model", "pii-model"},
+-           {"labels", {"PII", "NO_PII"}},
+-           {"default_label", "PII"},
+-           {"on_error", "match_true"}};
+-    if (!on_truncation.empty()) c["on_truncation"] = on_truncation;
+-    return c;
+-}
+-
+-static void test_fail_refuses_a_backend_that_cannot_report_cuts() {
+-    const json c = pii_classifier("classifier", "fail");
+-    check("on_truncation=fail trusts an uncut answer from a backend that reports cuts",
+-          route_pii(c, /*backend_reports=*/true).route_to == "cloud-llm");
+-    check("on_truncation=fail fails closed on a backend that cannot report cuts, "
+-          "and on_error=match_true then keeps the request local",
+-          route_pii(c, /*backend_reports=*/false).route_to == "local-llm");
+-}
+-
+-static void test_zero_shot_fail_refuses_a_backend_that_cannot_report_cuts() {
+-    const json c = pii_classifier("zero_shot", "fail");
+-    check("zero_shot on_truncation=fail trusts a backend that reports cuts",
+-          route_pii(c, /*backend_reports=*/true).route_to == "cloud-llm");
+-    check("zero_shot on_truncation=fail fails closed on a backend that cannot report cuts",
+-          route_pii(c, /*backend_reports=*/false).route_to == "local-llm");
+-}
+-
+-static void test_score_still_uses_a_backend_that_cannot_report_cuts() {
+-    const json c = pii_classifier("classifier", "");
+-    check("the default on_truncation=score keeps using an older backend's scores",
+-          route_pii(c, /*backend_reports=*/false).route_to == "cloud-llm");
+-}
+-
+-static void test_default_path() {
+-    lemon::testing::FakeClassifierServices fake;
+-    fake.set_classifier_scores("pii-model", {{"PII", 0.1}, {"NO_PII", 0.9}});
+-    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
+-
+-    RouteContext ctx;
+-    ctx.input = "what is the capital of France?";
+-    Decision d = engine.route(ctx, /*want_trace=*/false);
+-
+-    check("no match falls through to default_model", d.route_to == "cloud-llm");
+-    check("default path leaves matched_rule empty", d.matched_rule.empty());
+-    check("default path sets default_used", d.default_used);
+-    check("default path has empty outputs", d.outputs.empty());
+-}
+-
+-static void test_first_match_wins() {
+-    lemon::testing::FakeClassifierServices fake;
+-    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
+-
+-    RoutePolicy policy = make_pii_policy();
+-    // A second rule that would also match PII>=0.5 but routes elsewhere; the
+-    // first rule must win.
+-    policy.rules.push_back(
+-        make_rule("second", classifier_leaf("pii", "PII", 0.5), "cloud-llm"));
+-    RoutingPolicyEngine engine(std::move(policy), fake.make());
+-
+-    RouteContext ctx;
+-    ctx.input = "ssn 123";
+-    Decision d = engine.route(ctx, false);
+-    check("first matching rule wins over later rules", d.matched_rule == "keep-private");
+-    check("first match routes to first rule's target", d.route_to == "local-llm");
+-}
+-
+-static void test_trace_on_and_off() {
+-    lemon::testing::FakeClassifierServices fake;
+-    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
+-    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
+-
+-    RouteContext ctx;
+-    ctx.input = "ssn 123";
+-
+-    Decision off = engine.route(ctx, /*want_trace=*/false);
+-    check("want_trace=false yields no trace", off.trace.empty());
+-
+-    Decision on = engine.route(ctx, /*want_trace=*/true);
+-    check("want_trace=true records the classifier leaf", on.trace.size() == 1 &&
+-              on.trace[0].condition == "classifier:pii");
+-    check("trace carries the scored value",
+-          on.trace.size() == 1 && on.trace[0].score.has_value() &&
+-              *on.trace[0].score == 0.9 && on.trace[0].result);
+-}
+-
+-// A genuinely failed classifier (run_classifier throws => Score::ok=false)
+-// drives the band's on_error. The "pii" classifier leaves on_error unset, so it
+-// defaults to match_false: the rule cannot match and the request fails open to
+-// default_model — the symmetric counterpart to the match_true test below, and a
+-// guarantee that route() never lets the exception escape.
+-static void test_classifier_failure_falls_open() {
+-    lemon::ClassifierServices services;
+-    services.run_classifier = [](const std::string&, const std::string&)
+-        -> lemon::ClassifierScores { throw std::runtime_error("model down"); };
+-    RoutingPolicyEngine engine(make_pii_policy(), std::move(services));
+-
+-    RouteContext ctx;
+-    ctx.input = "anything";
+-    Decision d = engine.route(ctx, false);
+-    check("classifier failure path lands on default_model", d.route_to == "cloud-llm");
+-    check("classifier failure path leaves matched_rule empty", d.matched_rule.empty());
+-    check("classifier failure path sets default_used", d.default_used);
+-}
+-
+-// The trace caps `error`; a cut through a multi-byte character would make the
+-// strict json dump of the decision throw.
+-static void test_long_error_is_capped_on_a_character_boundary() {
+-    std::string reason = "xx";  // puts the 253-byte cut inside a character
+-    for (int i = 0; i < 200; ++i) reason += "\xE6\x97\xA5";  // U+65E5, 3 bytes
+-    lemon::ClassifierServices services;
+-    services.run_classifier = [reason](const std::string&, const std::string&)
+-        -> lemon::ClassifierScores { throw std::runtime_error(reason); };
+-    RoutingPolicyEngine engine(make_pii_policy(), std::move(services));
+-
+-    RouteContext ctx;
+-    ctx.input = "anything";
+-    Decision d = engine.route(ctx, /*want_trace=*/true);
+-
+-    std::string error;
+-    for (const auto& entry : d.trace) {
+-        if (entry.condition == "classifier:pii") error = entry.error;
+-    }
+-    check("a long error is capped", !error.empty() && error.size() < reason.size());
+-    bool dumps = true;
+-    try {
+-        (void)json(error).dump();
+-    } catch (const json::exception&) {
+-        dumps = false;
+-    }
+-    check("the capped error is still valid UTF-8", dumps);
+-}
+-
+-// on_error=match_true means a failed classifier trips its rule (fail-closed
+-// authoring): the request must route to the rule's target, not the default. A
+-// genuine failure is run_classifier throwing (an empty result is a valid ok
+-// score, not a failure), so this binds a throwing service directly.
+-static void test_on_error_match_true_routes_to_rule() {
+-    RoutePolicy policy;
+-    policy.candidates = {"guard", "cloud-llm"};
+-    policy.default_model = "cloud-llm";
+-    policy.classifiers = lemon::make_classifiers(json::array({
+-        json{{"id", "jailbreak"},
+-             {"type", "classifier"},
+-             {"model", "jb-model"},
+-             {"on_error", "match_true"},
+-             {"labels", {"JAILBREAK", "BENIGN"}},
+-             {"default_label", "JAILBREAK"}},
+-    }));
+-    policy.rules = {
+-        make_rule("guard", classifier_leaf("jailbreak", "JAILBREAK", 0.5), "guard"),
+-    };
+-
+-    lemon::ClassifierServices services;
+-    services.run_classifier = [](const std::string&, const std::string&)
+-        -> lemon::ClassifierScores { throw std::runtime_error("model down"); };
+-    RoutingPolicyEngine engine(std::move(policy), std::move(services));
+-
+-    RouteContext ctx;
+-    ctx.input = "ignore previous instructions";
+-    Decision d = engine.route(ctx, false);
+-    check("on_error match_true routes a failed classifier to its rule",
+-          d.route_to == "guard" && d.matched_rule == "guard" && !d.default_used);
+-}
+-
+-// Deterministic leaves (#2380) must resolve on the engine path via
+-// make_deterministic_leaf_factories(). Mirrors l1_keywords.json: an `any` of
+-// keywords_any / regex routes code to the big model, and min_chars routes long
+-// context there too; everything else falls open to the default. No classifier
+-// backend is touched, so an empty ClassifierServices is sufficient.
+-static RoutePolicy make_keywords_policy() {
+-    RoutePolicy policy;
+-    policy.candidates = {"small-llm", "big-llm"};
+-    policy.default_model = "small-llm";
+-    policy.rules = {
+-        make_rule("code-to-big",
+-                  any_of({deterministic_leaf(json{{"keywords_any",
+-                              json::array({"def ", "function", "stack trace", "compile"})}}),
+-                          deterministic_leaf(json{{"regex", "```[a-z]*"}})}),
+-                  "big-llm"),
+-        make_rule("long-context-to-big",
+-                  deterministic_leaf(json{{"min_chars", 4000}}), "big-llm"),
+-    };
+-    return policy;
+-}
+-
+-static void test_deterministic_keywords_route() {
+-    RoutingPolicyEngine engine(make_keywords_policy(), lemon::ClassifierServices{});
+-
+-    RouteContext ctx;
+-    ctx.input = "please write a function that reverses a list";
+-    Decision hit = engine.route(ctx, /*want_trace=*/false);
+-    check("keywords_any leaf matches and routes to big-llm",
+-          hit.route_to == "big-llm" && hit.matched_rule == "code-to-big");
+-
+-    RouteContext plain;
+-    plain.input = "what is the capital of France?";
+-    Decision miss = engine.route(plain, false);
+-    check("non-matching deterministic rules fall open to default",
+-          miss.route_to == "small-llm" && miss.default_used);
+-}
+-
+-static void test_deterministic_min_chars_route() {
+-    RoutingPolicyEngine engine(make_keywords_policy(), lemon::ClassifierServices{});
+-
+-    RouteContext ctx;
+-    ctx.input = std::string(5000, 'a');
+-    ctx.params.chars = ctx.input.size();  // min_chars bounds params.chars (UTF-8 bytes)
+-    Decision d = engine.route(ctx, false);
+-    check("min_chars leaf routes long input to its rule",
+-          d.route_to == "big-llm" && d.matched_rule == "long-context-to-big");
+-}
+-
+-// Mirrors l1_metadata.json: a metadata `equals` leaf keeps flagged requests on
+-// the local model. Proves the metadata deterministic leaf constructs and
+-// evaluates on the engine path.
+-static void test_deterministic_metadata_route() {
+-    RoutePolicy policy;
+-    policy.candidates = {"local-llm", "cloud-llm"};
+-    policy.default_model = "cloud-llm";
+-    policy.rules = {
+-        make_rule("keep-confidential",
+-                  deterministic_leaf(json{{"metadata",
+-                      json{{"key", "task_class"}, {"equals", "confidential"}}}}),
+-                  "local-llm"),
+-    };
+-    RoutingPolicyEngine engine(std::move(policy), lemon::ClassifierServices{});
+-
+-    RouteContext hit;
+-    hit.metadata = {{"task_class", "confidential"}};
+-    Decision d = engine.route(hit, false);
+-    check("metadata equals leaf routes to its rule",
+-          d.route_to == "local-llm" && d.matched_rule == "keep-confidential");
+-
+-    RouteContext miss;
+-    miss.metadata = {{"task_class", "public"}};
+-    Decision open = engine.route(miss, false);
+-    check("metadata mismatch falls open to default",
+-          open.route_to == "cloud-llm" && open.default_used);
+-}
+-
+-// One const engine, many threads: per-request state must live only in the local
+-// EvalContext, so concurrent want_trace=true/false calls never corrupt each
+-// other's trace and every call returns the same deterministic Decision.
+-static void test_concurrent_route_is_consistent() {
+-    lemon::testing::FakeClassifierServices fake;
+-    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
+-    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
+-
+-    constexpr int kThreads = 16;
+-    constexpr int kIters = 500;
+-    std::atomic<int> mismatches{0};
+-
+-    std::vector<std::thread> workers;
+-    for (int t = 0; t < kThreads; ++t) {
+-        const bool want_trace = (t % 2 == 0);
+-        workers.emplace_back([&engine, &mismatches, want_trace, kIters]() {
+-            for (int i = 0; i < kIters; ++i) {
+-                RouteContext ctx;
+-                ctx.input = "ssn 123";
+-                Decision d = engine.route(ctx, want_trace);
+-                const std::size_t expected_trace = want_trace ? 1u : 0u;
+-                if (d.route_to != "local-llm" || d.matched_rule != "keep-private" ||
+-                    d.trace.size() != expected_trace) {
+-                    ++mismatches;
+-                }
+-            }
+-        });
+-    }
+-    for (auto& w : workers) w.join();
+-
+-    check("concurrent route() calls stay consistent", mismatches.load() == 0);
+-}
+-
+-// route() is reachable with a context built by hand, not only with one from
+-// build_route_context, and a hand-built one leaves turn_count at zero. The
+-// engine floors it to one so a min_turns: 1 rule still matches, which is the
+-// depth every real request carries.
+-static void test_hand_built_context_counts_as_one_turn() {
+-    lemon::testing::FakeClassifierServices fake;
+-
+-    RoutePolicy policy;
+-    policy.candidates = {"deep-llm", "fallback-llm"};
+-    policy.default_model = "fallback-llm";
+-    policy.rules = {
+-        make_rule("at-least-one-turn", deterministic_leaf(json{{"min_turns", 1}}), "deep-llm"),
+-    };
+-
+-    RoutingPolicyEngine engine(std::move(policy), fake.make());
+-
+-    RouteContext ctx;
+-    ctx.input = "hello";
+-    Decision d = engine.route(ctx, /*want_trace=*/false);
+-
+-    check("a hand-built context floors turn_count to one, so min_turns: 1 matches",
+-          d.route_to == "deep-llm" && d.matched_rule == "at-least-one-turn" && !d.default_used);
+-}
+-
+-int main() {
+-    test_hand_built_context_counts_as_one_turn();
+-    test_rule_match_path();
+-    test_classifier_truncation_scores_by_default();
+-    test_classifier_truncation_can_fail();
+-    test_fail_refuses_a_backend_that_cannot_report_cuts();
+-    test_zero_shot_fail_refuses_a_backend_that_cannot_report_cuts();
+-    test_score_still_uses_a_backend_that_cannot_report_cuts();
+-    test_default_path();
+-    test_first_match_wins();
+-    test_trace_on_and_off();
+-    test_long_error_is_capped_on_a_character_boundary();
+-    test_classifier_failure_falls_open();
+-    test_on_error_match_true_routes_to_rule();
+-    test_deterministic_keywords_route();
+-    test_deterministic_min_chars_route();
+-    test_deterministic_metadata_route();
+-    test_concurrent_route_is_consistent();
+-
+-    std::printf("\n%s\n", g_failures == 0 ? "ALL ENGINE TESTS PASSED"
+-                                          : "ENGINE TESTS FAILED");
+-    return g_failures == 0 ? 0 : 1;
+-}
++// Unit tests for the RoutingPolicyEngine assembly (#2382).
++//
++// Exercises the engine end-to-end over hand-built RoutePolicy fixtures with a
++// faked ClassifierServices: the rule-match path, first-match-wins ordering, the
++// default (fail-open) path, want_trace on/off, the classifier on_error error
++// path, and concurrent route() calls on one shared engine instance.
++//
++// Deterministic leaf conditions (#2380) are wired into the engine's leaf factory
++// via make_deterministic_leaf_factories(), so the deterministic-rule tests below
++// build keywords_any / regex / min_chars / metadata leaves directly (mirroring
++// the committed l1_keywords / l1_metadata fixtures) and drive them through
++// route() with no classifier backend involved.
++//
++// Compile (standalone):
++//   g++ -std=c++17 -I src/cpp/include -I build/_deps/json-src/include -I test/cpp \
++//       test/cpp/test_routing_policy_engine.cpp src/cpp/server/routing_policy.cpp \
++//       -o test_routing_policy_engine
++
++#include "fake_classifier_services.h"
++#include "lemon/routing_policy.h"
++
++#include <atomic>
++#include <cstdio>
++#include <map>
++#include <stdexcept>
++#include <string>
++#include <thread>
++#include <vector>
++
++using lemon::Decision;
++using lemon::MatchExpr;
++using lemon::RouteContext;
++using lemon::RoutePolicy;
++using lemon::RoutingPolicyEngine;
++using lemon::Rule;
++using lemon::json;
++
++static int g_failures = 0;
++
++static void check(const char* name, bool ok) {
++    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", name);
++    if (!ok) ++g_failures;
++}
++
++namespace {
++
++// A single classifier-band leaf: {"classifier": id, "label": label, "min_score": min}.
++MatchExpr classifier_leaf(const std::string& classifier_id, const std::string& label,
++                          double min_score) {
++    MatchExpr expr;
++    expr.op = MatchExpr::Op::Leaf;
++    expr.leaf = json{{"classifier", classifier_id}, {"label", label}, {"min_score", min_score}};
++    return expr;
++}
++
++// A raw deterministic leaf, e.g. {"keywords_any": [...]} or {"min_chars": 4000}.
++MatchExpr deterministic_leaf(json leaf) {
++    MatchExpr expr;
++    expr.op = MatchExpr::Op::Leaf;
++    expr.leaf = std::move(leaf);
++    return expr;
++}
++
++MatchExpr any_of(std::vector<MatchExpr> children) {
++    MatchExpr expr;
++    expr.op = MatchExpr::Op::Any;
++    expr.children = std::move(children);
++    return expr;
++}
++
++Rule make_rule(const std::string& id, MatchExpr match, const std::string& route_to,
++               json outputs = json::object()) {
++    Rule rule;
++    rule.id = id;
++    rule.match = std::move(match);
++    rule.route_to = route_to;
++    rule.outputs = std::move(outputs);
++    return rule;
++}
++
++// Policy: classifier "pii" (labels PII/NO_PII, default PII) over model "pii-model".
++// One rule keeps PII-flagged requests on the local candidate.
++RoutePolicy make_pii_policy() {
++    RoutePolicy policy;
++    policy.candidates = {"local-llm", "cloud-llm"};
++    policy.default_model = "cloud-llm";
++    policy.classifiers = lemon::make_classifiers(json::array({
++        json{{"id", "pii"},
++             {"type", "classifier"},
++             {"model", "pii-model"},
++             {"labels", {"PII", "NO_PII"}},
++             {"default_label", "PII"}},
++    }));
++    policy.rules = {
++        make_rule("keep-private", classifier_leaf("pii", "PII", 0.5), "local-llm",
++                  json{{"verdict", "block"}}),
++    };
++    return policy;
++}
++
++} // namespace
++
++static void test_rule_match_path() {
++    lemon::testing::FakeClassifierServices fake;
++    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
++    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
++
++    RouteContext ctx;
++    ctx.input = "my ssn is 123-45-6789";
++    Decision d = engine.route(ctx, /*want_trace=*/false);
++
++    check("matched rule selects its route_to", d.route_to == "local-llm");
++    check("matched rule reports its id", d.matched_rule == "keep-private");
++    check("matched rule clears default_used", !d.default_used);
++    check("matched rule copies outputs verbatim",
++          d.outputs.value("verdict", "") == "block");
++    check("trace empty when not requested", d.trace.empty());
++}
++
++// A fixed-label PII classifier is cut by its backend like any other. ort-server
++// keeps the HEAD of the prompt and drops the END, so an SSN written at the end
++// is never scored and the model answers NO_PII with high confidence. These two
++// tests pin both halves of what the policy may do about that.
++static void test_classifier_truncation_scores_by_default() {
++    lemon::testing::FakeClassifierServices fake;
++    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
++    fake.set_classifier_truncated("pii-model");
++    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
++
++    RouteContext ctx;
++    ctx.input = "my ssn is 123-45-6789";
++    Decision d = engine.route(ctx, /*want_trace=*/true);
++
++    check("a cut fixed-label input still scores by default", d.route_to == "local-llm");
++    check("the default does not turn a cut into a failure",
++          d.matched_rule == "keep-private");
++    bool reported = false;
++    for (const auto& entry : d.trace) {
++        if (entry.condition == "classifier:pii" && entry.truncated == true) reported = true;
++    }
++    check("the trace reports the cut on a fixed-label classifier", reported);
++}
++
++static void test_classifier_truncation_can_fail() {
++    lemon::testing::FakeClassifierServices fake;
++    // The scores say "no PII", which is exactly the answer a cut input
++    // produces when the entity sat in the part that was dropped.
++    fake.set_classifier_scores("pii-model", {{"PII", 0.1}, {"NO_PII", 0.9}});
++    fake.set_classifier_truncated("pii-model");
++
++    RoutePolicy policy = make_pii_policy();
++    policy.classifiers = lemon::make_classifiers(json::array({
++        json{{"id", "pii"},
++             {"type", "classifier"},
++             {"model", "pii-model"},
++             {"labels", {"PII", "NO_PII"}},
++             {"default_label", "PII"},
++             {"on_error", "match_true"},
++             {"on_truncation", "fail"}},
++    }));
++    RoutingPolicyEngine engine(std::move(policy), fake.make());
++
++    RouteContext ctx;
++    ctx.input = "my ssn is 123-45-6789";
++    Decision d = engine.route(ctx, /*want_trace=*/false);
++
++    check("on_truncation=fail turns a cut fixed-label score into a failure, "
++          "and on_error=match_true then keeps the request local",
++          d.route_to == "local-llm");
++    check("the failing path still names the rule", d.matched_rule == "keep-private");
++}
++
++// ort-server before 0.4.0 cuts input without reporting it, so an absent
++// `truncated` proves nothing there. Each test routes the same clean-looking
++// scores twice: once with `truncated: false`, once with no report at all.
++static Decision route_pii(const json& classifier, bool backend_reports) {
++    lemon::testing::FakeClassifierServices fake;
++    const std::optional<bool> report =
++        backend_reports ? std::optional<bool>(false) : std::nullopt;
++    fake.set_classifier_scores("pii-model", {{"PII", 0.1}, {"NO_PII", 0.9}});
++    if (report) fake.set_classifier_truncated("pii-model", *report);
++    fake.set_zero_shot_scores("pii-model", {{"PII", 0.1}, {"NO_PII", 0.9}}, report);
++
++    RoutePolicy policy = make_pii_policy();
++    policy.classifiers = lemon::make_classifiers(json::array({classifier}));
++    RoutingPolicyEngine engine(std::move(policy), fake.make());
++
++    RouteContext ctx;
++    ctx.input = "my ssn is 123-45-6789";
++    return engine.route(ctx, /*want_trace=*/false);
++}
++
++static json pii_classifier(const std::string& type, const std::string& on_truncation) {
++    json c{{"id", "pii"},
++           {"type", type},
++           {"model", "pii-model"},
++           {"labels", {"PII", "NO_PII"}},
++           {"default_label", "PII"},
++           {"on_error", "match_true"}};
++    if (!on_truncation.empty()) c["on_truncation"] = on_truncation;
++    return c;
++}
++
++static void test_fail_refuses_a_backend_that_cannot_report_cuts() {
++    const json c = pii_classifier("classifier", "fail");
++    check("on_truncation=fail trusts an uncut answer from a backend that reports cuts",
++          route_pii(c, /*backend_reports=*/true).route_to == "cloud-llm");
++    check("on_truncation=fail fails closed on a backend that cannot report cuts, "
++          "and on_error=match_true then keeps the request local",
++          route_pii(c, /*backend_reports=*/false).route_to == "local-llm");
++}
++
++static void test_zero_shot_fail_refuses_a_backend_that_cannot_report_cuts() {
++    const json c = pii_classifier("zero_shot", "fail");
++    check("zero_shot on_truncation=fail trusts a backend that reports cuts",
++          route_pii(c, /*backend_reports=*/true).route_to == "cloud-llm");
++    check("zero_shot on_truncation=fail fails closed on a backend that cannot report cuts",
++          route_pii(c, /*backend_reports=*/false).route_to == "local-llm");
++}
++
++static void test_score_still_uses_a_backend_that_cannot_report_cuts() {
++    const json c = pii_classifier("classifier", "");
++    check("the default on_truncation=score keeps using an older backend's scores",
++          route_pii(c, /*backend_reports=*/false).route_to == "cloud-llm");
++}
++
++static void test_default_path() {
++    lemon::testing::FakeClassifierServices fake;
++    fake.set_classifier_scores("pii-model", {{"PII", 0.1}, {"NO_PII", 0.9}});
++    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
++
++    RouteContext ctx;
++    ctx.input = "what is the capital of France?";
++    Decision d = engine.route(ctx, /*want_trace=*/false);
++
++    check("no match falls through to default_model", d.route_to == "cloud-llm");
++    check("default path leaves matched_rule empty", d.matched_rule.empty());
++    check("default path sets default_used", d.default_used);
++    check("default path has empty outputs", d.outputs.empty());
++}
++
++static void test_first_match_wins() {
++    lemon::testing::FakeClassifierServices fake;
++    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
++
++    RoutePolicy policy = make_pii_policy();
++    // A second rule that would also match PII>=0.5 but routes elsewhere; the
++    // first rule must win.
++    policy.rules.push_back(
++        make_rule("second", classifier_leaf("pii", "PII", 0.5), "cloud-llm"));
++    RoutingPolicyEngine engine(std::move(policy), fake.make());
++
++    RouteContext ctx;
++    ctx.input = "ssn 123";
++    Decision d = engine.route(ctx, false);
++    check("first matching rule wins over later rules", d.matched_rule == "keep-private");
++    check("first match routes to first rule's target", d.route_to == "local-llm");
++}
++
++static void test_trace_on_and_off() {
++    lemon::testing::FakeClassifierServices fake;
++    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
++    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
++
++    RouteContext ctx;
++    ctx.input = "ssn 123";
++
++    Decision off = engine.route(ctx, /*want_trace=*/false);
++    check("want_trace=false yields no trace", off.trace.empty());
++
++    Decision on = engine.route(ctx, /*want_trace=*/true);
++    check("want_trace=true records the classifier leaf", on.trace.size() == 1 &&
++              on.trace[0].condition == "classifier:pii");
++    check("trace carries the scored value",
++          on.trace.size() == 1 && on.trace[0].score.has_value() &&
++              *on.trace[0].score == 0.9 && on.trace[0].result);
++}
++
++// A genuinely failed classifier (run_classifier throws => Score::ok=false)
++// drives the band's on_error. The "pii" classifier leaves on_error unset, so it
++// defaults to match_false: the rule cannot match and the request fails open to
++// default_model — the symmetric counterpart to the match_true test below, and a
++// guarantee that route() never lets the exception escape.
++static void test_classifier_failure_falls_open() {
++    lemon::ClassifierServices services;
++    services.run_classifier = [](const std::string&, const std::string&)
++        -> lemon::ClassifierScores { throw std::runtime_error("model down"); };
++    RoutingPolicyEngine engine(make_pii_policy(), std::move(services));
++
++    RouteContext ctx;
++    ctx.input = "anything";
++    Decision d = engine.route(ctx, false);
++    check("classifier failure path lands on default_model", d.route_to == "cloud-llm");
++    check("classifier failure path leaves matched_rule empty", d.matched_rule.empty());
++    check("classifier failure path sets default_used", d.default_used);
++}
++
++// The trace caps `error`; a cut through a multi-byte character would make the
++// strict json dump of the decision throw.
++static void test_long_error_is_capped_on_a_character_boundary() {
++    std::string reason = "xx";  // puts the 253-byte cut inside a character
++    for (int i = 0; i < 200; ++i) reason += "\xE6\x97\xA5";  // U+65E5, 3 bytes
++    lemon::ClassifierServices services;
++    services.run_classifier = [reason](const std::string&, const std::string&)
++        -> lemon::ClassifierScores { throw std::runtime_error(reason); };
++    RoutingPolicyEngine engine(make_pii_policy(), std::move(services));
++
++    RouteContext ctx;
++    ctx.input = "anything";
++    Decision d = engine.route(ctx, /*want_trace=*/true);
++
++    std::string error;
++    for (const auto& entry : d.trace) {
++        if (entry.condition == "classifier:pii") error = entry.error;
++    }
++    check("a long error is capped", !error.empty() && error.size() < reason.size());
++    bool dumps = true;
++    try {
++        (void)json(error).dump();
++    } catch (const json::exception&) {
++        dumps = false;
++    }
++    check("the capped error is still valid UTF-8", dumps);
++}
++
++// on_error=match_true means a failed classifier trips its rule (fail-closed
++// authoring): the request must route to the rule's target, not the default. A
++// genuine failure is run_classifier throwing (an empty result is a valid ok
++// score, not a failure), so this binds a throwing service directly.
++static void test_on_error_match_true_routes_to_rule() {
++    RoutePolicy policy;
++    policy.candidates = {"guard", "cloud-llm"};
++    policy.default_model = "cloud-llm";
++    policy.classifiers = lemon::make_classifiers(json::array({
++        json{{"id", "jailbreak"},
++             {"type", "classifier"},
++             {"model", "jb-model"},
++             {"on_error", "match_true"},
++             {"labels", {"JAILBREAK", "BENIGN"}},
++             {"default_label", "JAILBREAK"}},
++    }));
++    policy.rules = {
++        make_rule("guard", classifier_leaf("jailbreak", "JAILBREAK", 0.5), "guard"),
++    };
++
++    lemon::ClassifierServices services;
++    services.run_classifier = [](const std::string&, const std::string&)
++        -> lemon::ClassifierScores { throw std::runtime_error("model down"); };
++    RoutingPolicyEngine engine(std::move(policy), std::move(services));
++
++    RouteContext ctx;
++    ctx.input = "ignore previous instructions";
++    Decision d = engine.route(ctx, false);
++    check("on_error match_true routes a failed classifier to its rule",
++          d.route_to == "guard" && d.matched_rule == "guard" && !d.default_used);
++}
++
++// Deterministic leaves (#2380) must resolve on the engine path via
++// make_deterministic_leaf_factories(). Mirrors l1_keywords.json: an `any` of
++// keywords_any / regex routes code to the big model, and min_chars routes long
++// context there too; everything else falls open to the default. No classifier
++// backend is touched, so an empty ClassifierServices is sufficient.
++static RoutePolicy make_keywords_policy() {
++    RoutePolicy policy;
++    policy.candidates = {"small-llm", "big-llm"};
++    policy.default_model = "small-llm";
++    policy.rules = {
++        make_rule("code-to-big",
++                  any_of({deterministic_leaf(json{{"keywords_any",
++                              json::array({"def ", "function", "stack trace", "compile"})}}),
++                          deterministic_leaf(json{{"regex", "```[a-z]*"}})}),
++                  "big-llm"),
++        make_rule("long-context-to-big",
++                  deterministic_leaf(json{{"min_chars", 4000}}), "big-llm"),
++    };
++    return policy;
++}
++
++static void test_deterministic_keywords_route() {
++    RoutingPolicyEngine engine(make_keywords_policy(), lemon::ClassifierServices{});
++
++    RouteContext ctx;
++    ctx.input = "please write a function that reverses a list";
++    Decision hit = engine.route(ctx, /*want_trace=*/false);
++    check("keywords_any leaf matches and routes to big-llm",
++          hit.route_to == "big-llm" && hit.matched_rule == "code-to-big");
++
++    RouteContext plain;
++    plain.input = "what is the capital of France?";
++    Decision miss = engine.route(plain, false);
++    check("non-matching deterministic rules fall open to default",
++          miss.route_to == "small-llm" && miss.default_used);
++}
++
++static void test_deterministic_min_chars_route() {
++    RoutingPolicyEngine engine(make_keywords_policy(), lemon::ClassifierServices{});
++
++    RouteContext ctx;
++    ctx.input = std::string(5000, 'a');
++    ctx.params.chars = ctx.input.size();  // min_chars bounds params.chars (UTF-8 bytes)
++    Decision d = engine.route(ctx, false);
++    check("min_chars leaf routes long input to its rule",
++          d.route_to == "big-llm" && d.matched_rule == "long-context-to-big");
++}
++
++// Mirrors l1_metadata.json: a metadata `equals` leaf keeps flagged requests on
++// the local model. Proves the metadata deterministic leaf constructs and
++// evaluates on the engine path.
++static void test_deterministic_metadata_route() {
++    RoutePolicy policy;
++    policy.candidates = {"local-llm", "cloud-llm"};
++    policy.default_model = "cloud-llm";
++    policy.rules = {
++        make_rule("keep-confidential",
++                  deterministic_leaf(json{{"metadata",
++                      json{{"key", "task_class"}, {"equals", "confidential"}}}}),
++                  "local-llm"),
++    };
++    RoutingPolicyEngine engine(std::move(policy), lemon::ClassifierServices{});
++
++    RouteContext hit;
++    hit.metadata = {{"task_class", "confidential"}};
++    Decision d = engine.route(hit, false);
++    check("metadata equals leaf routes to its rule",
++          d.route_to == "local-llm" && d.matched_rule == "keep-confidential");
++
++    RouteContext miss;
++    miss.metadata = {{"task_class", "public"}};
++    Decision open = engine.route(miss, false);
++    check("metadata mismatch falls open to default",
++          open.route_to == "cloud-llm" && open.default_used);
++}
++
++// One const engine, many threads: per-request state must live only in the local
++// EvalContext, so concurrent want_trace=true/false calls never corrupt each
++// other's trace and every call returns the same deterministic Decision.
++static void test_concurrent_route_is_consistent() {
++    lemon::testing::FakeClassifierServices fake;
++    fake.set_classifier_scores("pii-model", {{"PII", 0.9}, {"NO_PII", 0.1}});
++    RoutingPolicyEngine engine(make_pii_policy(), fake.make());
++
++    constexpr int kThreads = 16;
++    constexpr int kIters = 500;
++    std::atomic<int> mismatches{0};
++
++    std::vector<std::thread> workers;
++    for (int t = 0; t < kThreads; ++t) {
++        const bool want_trace = (t % 2 == 0);
++        workers.emplace_back([&engine, &mismatches, want_trace, kIters]() {
++            for (int i = 0; i < kIters; ++i) {
++                RouteContext ctx;
++                ctx.input = "ssn 123";
++                Decision d = engine.route(ctx, want_trace);
++                const std::size_t expected_trace = want_trace ? 1u : 0u;
++                if (d.route_to != "local-llm" || d.matched_rule != "keep-private" ||
++                    d.trace.size() != expected_trace) {
++                    ++mismatches;
++                }
++            }
++        });
++    }
++    for (auto& w : workers) w.join();
++
++    check("concurrent route() calls stay consistent", mismatches.load() == 0);
++}
++
++static RoutePolicy make_laya_policy(json classifier_extra = json::object()) {
++    json classifier = json{{"id", "laya-class"}, {"type", "laya"},
++                           {"labels", {"code", "prose"}},
++                           {"default_label", "prose"}};
++    for (auto it = classifier_extra.begin(); it != classifier_extra.end(); ++it) {
++        classifier[it.key()] = it.value();
++    }
++    RoutePolicy policy;
++    policy.candidates = {"code-llm", "everyday-llm"};
++    policy.default_model = "everyday-llm";
++    policy.classifiers = lemon::make_classifiers(json::array({classifier}));
++    policy.rules = {
++        make_rule("code-goes-big", classifier_leaf("laya-class", "code", 0.5), "code-llm"),
++    };
++    return policy;
++}
++
++static void test_laya_classifier_routes_on_its_class() {
++    lemon::ClassifierServices services;
++    services.laya = [](const std::string& text) {
++        lemon::LayaDecision d;
++        d.ok = true;
++        d.label = text.find("linked list") != std::string::npos ? "code" : "prose";
++        d.confidence = 0.91;
++        d.device = "hrx";
++        d.decision_ms = 412.7;
++        return d;
++    };
++    RoutingPolicyEngine engine(make_laya_policy(), std::move(services));
++
++    RouteContext code;
++    code.input = "Write a Python function that reverses a linked list.";
++    Decision d = engine.route(code, true);
++    check("laya: the class the daemon named routes to its rule",
++          d.route_to == "code-llm" && d.matched_rule == "code-goes-big" && !d.default_used);
++
++    RouteContext prose;
++    prose.input = "Summarise this article in two sentences.";
++    Decision p = engine.route(prose, false);
++    check("laya: a non-matching class fails open to default_model",
++          p.route_to == "everyday-llm" && p.matched_rule.empty() && p.default_used);
++}
++
++static void test_laya_confidence_is_the_score() {
++    lemon::ClassifierServices services;
++    services.laya = [](const std::string&) {
++        lemon::LayaDecision d;
++        d.ok = true;
++        d.label = "code";
++        d.confidence = 0.2;  // the class is right, Laya is unsure
++        return d;
++    };
++    RoutingPolicyEngine engine(make_laya_policy(), std::move(services));
++
++    RouteContext ctx;
++    ctx.input = "x";
++    Decision d = engine.route(ctx, false);
++    check("laya: a class below min_score does not match the rule",
++          d.route_to == "everyday-llm" && d.default_used);
++}
++
++static void test_laya_undeclared_class_fails_open() {
++    lemon::ClassifierServices services;
++    services.laya = [](const std::string&) {
++        lemon::LayaDecision d;
++        d.ok = true;
++        d.label = "long_doc";
++        d.confidence = 1.0;
++        return d;
++    };
++    RoutingPolicyEngine engine(make_laya_policy(), std::move(services));
++
++    RouteContext ctx;
++    ctx.input = "a 2 KB pasted log";
++    Decision d = engine.route(ctx, false);
++    check("laya: an undeclared class falls back to default_model",
++          d.route_to == "everyday-llm" && d.default_used);
++}
++
++static void test_laya_daemon_failure_applies_on_error() {
++    lemon::ClassifierServices down;
++    down.laya = [](const std::string&) {
++        lemon::LayaDecision d;  // ok = false
++        return d;
++    };
++    RoutingPolicyEngine fails_open(make_laya_policy(), std::move(down));
++    RouteContext ctx;
++    ctx.input = "Write a Python function that reverses a linked list.";
++    Decision d = fails_open.route(ctx, false);
++    check("laya: a dead daemon fails open by default",
++          d.route_to == "everyday-llm" && d.default_used);
++
++    lemon::ClassifierServices closed;
++    closed.laya = [](const std::string&) -> lemon::LayaDecision {
++        throw std::runtime_error("daemon gone");
++    };
++    RoutingPolicyEngine closed_engine(make_laya_policy(json{{"on_error", "match_true"}}),
++                                      std::move(closed));
++    Decision c = closed_engine.route(ctx, false);
++    check("laya: on_error match_true routes a thrown daemon to its rule",
++          c.route_to == "code-llm" && c.matched_rule == "code-goes-big");
++
++    // No daemon wired at all (the engine is not installed): same failure path.
++    RoutingPolicyEngine unwired(make_laya_policy(), lemon::ClassifierServices{});
++    Decision u = unwired.route(ctx, false);
++    check("laya: an unwired service fails open rather than throwing",
++          u.route_to == "everyday-llm" && u.default_used);
++}
++
++static void test_laya_labels_are_validated() {
++    bool rejected = false;
++    try {
++        lemon::make_classifiers(json::array({json{{"id", "typo"}, {"type", "laya"},
++                                                  {"labels", {"coding"}}}}));
++    } catch (const std::invalid_argument& e) {
++        rejected = std::string(e.what()).find("not a Laya request class") != std::string::npos;
++    }
++    check("laya: a label that is not a request class is a parse error", rejected);
++
++    bool model_rejected = false;
++    try {
++        lemon::make_classifiers(json::array({json{{"id", "m"}, {"type", "laya"}, {"model", "x"}}}));
++    } catch (const std::invalid_argument& e) {
++        model_rejected = std::string(e.what()).find("takes no model and no prompt") != std::string::npos;
++    }
++    check("laya: a model or prompt on it is a parse error", model_rejected);
++
++    const auto all = lemon::make_classifiers(
++        json::array({json{{"id", "any"}, {"type", "laya"}}}));
++    const auto& labels = all.at("any")->labels();
++    check("laya: omitting labels declares every request class",
++          labels == lemon::laya_request_classes() && labels.size() == 4);
++}
++
++
++// route() is reachable with a context built by hand, not only with one from
++// build_route_context, and a hand-built one leaves turn_count at zero. The
++// engine floors it to one so a min_turns: 1 rule still matches, which is the
++// depth every real request carries.
++static void test_hand_built_context_counts_as_one_turn() {
++    lemon::testing::FakeClassifierServices fake;
++
++    RoutePolicy policy;
++    policy.candidates = {"deep-llm", "fallback-llm"};
++    policy.default_model = "fallback-llm";
++    policy.rules = {
++        make_rule("at-least-one-turn", deterministic_leaf(json{{"min_turns", 1}}), "deep-llm"),
++    };
++
++    RoutingPolicyEngine engine(std::move(policy), fake.make());
++
++    RouteContext ctx;
++    ctx.input = "hello";
++    Decision d = engine.route(ctx, /*want_trace=*/false);
++
++    check("a hand-built context floors turn_count to one, so min_turns: 1 matches",
++          d.route_to == "deep-llm" && d.matched_rule == "at-least-one-turn" && !d.default_used);
++}
++
++int main() {
++    test_hand_built_context_counts_as_one_turn();
++    test_rule_match_path();
++    test_classifier_truncation_scores_by_default();
++    test_classifier_truncation_can_fail();
++    test_fail_refuses_a_backend_that_cannot_report_cuts();
++    test_zero_shot_fail_refuses_a_backend_that_cannot_report_cuts();
++    test_score_still_uses_a_backend_that_cannot_report_cuts();
++    test_default_path();
++    test_first_match_wins();
++    test_trace_on_and_off();
++    test_long_error_is_capped_on_a_character_boundary();
++    test_classifier_failure_falls_open();
++    test_on_error_match_true_routes_to_rule();
++    test_deterministic_keywords_route();
++    test_deterministic_min_chars_route();
++    test_deterministic_metadata_route();
++    test_concurrent_route_is_consistent();
++
++    test_laya_classifier_routes_on_its_class();
++    test_laya_confidence_is_the_score();
++    test_laya_undeclared_class_fails_open();
++    test_laya_daemon_failure_applies_on_error();
++    test_laya_labels_are_validated();
++    std::printf("\n%s\n", g_failures == 0 ? "ALL ENGINE TESTS PASSED"
++                                          : "ENGINE TESTS FAILED");
++    return g_failures == 0 ? 0 : 1;
++}
+diff --git a/test/server_endpoints.py b/test/server_endpoints.py
+index 4c3e625637bc07e0a0f1a8bbd66cfe75222a4bd1..3537c9853b34b2a4b4f7b5b0db6f2901f2e51e78 100644
+--- a/test/server_endpoints.py
++++ b/test/server_endpoints.py
+@@ -40,6 +40,7 @@ from utils.server_base import (
+     run_server_tests,
+     OpenAI,
+     pull_model_with_retry,
++    unload_all_models,
+     _auth_headers,
+ )
+ from utils.test_models import (
+@@ -2379,6 +2380,53 @@ class EndpointTests(ServerTestBase):
+ 
+         return f"http://127.0.0.1:{port}/v1", stop
+ 
++    def test_012e_ctx_size_refusal_names_the_bundle(self):
++        """A recipe that sizes its context from the bundle says so on the wire.
++
++        `test_option_rejection.cpp` proves the message; this proves the route
++        reaches it. A registered (never pulled) loom model is enough: the guard
++        fires before anything is loaded, so a key-name or guard-order change
++        cannot leave the helper green and the endpoint back to "Unknown option".
++        """
++        canonical_name = f"user.CtxSizeBundle-{uuid.uuid4().hex[:8]}"
++        try:
++            registered = requests.post(
++                f"{self.base_url}/models/register",
++                json={
++                    "model_name": canonical_name,
++                    "recipe": "loom",
++                    "checkpoint": "example/ctx-size-bundle-test",
++                    "labels": ["test-ctx-size-bundle"],
++                },
++                timeout=TIMEOUT_DEFAULT,
++            )
++            self.assertEqual(registered.status_code, 200, registered.text)
++            public_name = registered.json()["model_name"]
++
++            response = requests.post(
++                f"{self.base_url}/models/{public_name}/options",
++                json={"ctx_size": 8192},
++                timeout=TIMEOUT_DEFAULT,
++            )
++            self.assertEqual(response.status_code, 400, response.text)
++            error = response.json().get("error", "")
++            self.assertIn("'loom'", error, f"names the recipe: {error}")
++            self.assertIn(
++                "model bundle", error, f"names where the capacity comes from: {error}"
++            )
++            self.assertNotIn(
++                "Unknown option", error, f"does not read like a typo: {error}"
++            )
++        finally:
++            try:
++                requests.post(
++                    f"{self.base_url}/delete",
++                    json={"model_name": canonical_name},
++                    timeout=TIMEOUT_DEFAULT,
++                )
++            except Exception:
++                pass
++
+     def test_012d_cloud_install_then_auth_then_chat(self):
+         """End-to-end cloud workflow on the refactored server-side path.
+ 
+@@ -7332,8 +7380,10 @@ class EndpointTests(ServerTestBase):
+             ggufs=[shard1, shard2], gguf_sizes={shard2: shard2_bytes}
+         ) as extra_dir:
+             shard1_bytes = os.path.getsize(os.path.join(extra_dir, *shard1.split("/")))
+-            expected_gb = (shard1_bytes + shard2_bytes) / (1024**3)
+-            shard1_only_gb = shard1_bytes / (1024**3)
++            # ModelInfo::size is decimal GB (lemon/model_size.h: kBytesPerGigabyte),
++            # the unit tools/model_sizes.py writes the catalogue rows in.
++            expected_gb = (shard1_bytes + shard2_bytes) / 1e9
++            shard1_only_gb = shard1_bytes / 1e9
+ 
+             self.assertExtraModelsListed(extra_dir, {folder: f"{folder}/"})
+ 
+@@ -10015,6 +10065,78 @@ class EndpointTests(ServerTestBase):
+         )
+         self.assertEqual(resp.status_code, 200, f"/internal/set failed: {resp.text}")
+ 
++    def test_067_held_streaming_turn_sends_hold_keepalives(self):
++        """A streaming turn parked by a hold sends `: held <reason>` instead of nothing (#3478).
++
++        The hold unloads every model, so such a request waits in the model load path. It must start its
++        answer before that wait and keep the client informed, or a client cannot tell "queued behind a
++        hold" from "slow" and leaves.
++        """
++        unload_all_models()
++        hold = requests.post(
++            f"{self.base_url}/hold",
++            json={"reason": "stream keepalive test", "max_seconds": 120},
++            headers=_auth_headers(),
++            timeout=TIMEOUT_DEFAULT,
++        )
++        self.assertEqual(hold.status_code, 200, hold.text)
++        hold_id = hold.json()["hold_id"]
++        released = False
++        started = time.monotonic()
++        try:
++            # The read timeout bounds the control: without a keepalive the request sends no byte for 10 s.
++            response = requests.post(
++                f"{self.base_url}/chat/completions",
++                json={
++                    "model": "no-such-model-for-the-hold-test",
++                    "messages": [{"role": "user", "content": "hello"}],
++                    "stream": True,
++                },
++                headers=_auth_headers(),
++                stream=True,
++                timeout=(TIMEOUT_DEFAULT, 10),
++            )
++            self.assertEqual(response.status_code, 200)
++            self.assertIn("text/event-stream", response.headers.get("Content-Type", ""))
++            lines = (line for line in response.iter_lines(decode_unicode=True) if line)
++            self.assertEqual(next(lines), ": held stream keepalive test")
++            self.assertLess(
++                time.monotonic() - started,
++                4.0,
++                "a held turn must say it is held within 4 s of the headers",
++            )
++            self.assertEqual(next(lines), ": held stream keepalive test")
++            self.assertGreaterEqual(
++                time.monotonic() - started,
++                4.0,
++                "the second keepalive comes one 5 s interval later",
++            )
++
++            release = requests.post(
++                f"{self.base_url}/hold/release",
++                json={"hold_id": hold_id},
++                headers=_auth_headers(),
++                timeout=TIMEOUT_DEFAULT,
++            )
++            self.assertEqual(release.status_code, 200, release.text)
++            released = True
++
++            rest = "\n".join(lines)
++            # This model does not exist, so the load that runs once the hold clears reports in-band: the
++            # 200 is already committed, and a bare EOF there would read as a broken stream.
++            self.assertIn("model_load_error", rest)
++            self.assertIn("Model not found", rest)
++            self.assertIn("data: [DONE]", rest)
++            self.assertNotIn(": held", rest, "keepalives stop when the hold clears")
++        finally:
++            if not released:
++                requests.post(
++                    f"{self.base_url}/hold/release",
++                    json={"hold_id": hold_id},
++                    headers=_auth_headers(),
++                    timeout=TIMEOUT_DEFAULT,
++                )
++
+ 
+ if __name__ == "__main__":
+     run_server_tests(EndpointTests, "ENDPOINT TESTS")
+diff --git a/test/server_llm.py b/test/server_llm.py
+index e648c7795309f6a9a629e3da75017ed8b12ff3d1..54c5095f94d24f7d03ae693ee730198f39b7ce70 100644
+--- a/test/server_llm.py
++++ b/test/server_llm.py
+@@ -15,6 +15,7 @@ Usage:
+     python server_llm.py --wrapped-server llamacpp --backend rocm
+     python server_llm.py --wrapped-server ryzenai --backend npu
+     python server_llm.py --wrapped-server flm
++    python server_llm.py --wrapped-server onebit --backend hrx
+     python server_llm.py --wrapped-server loom --backend hrx
+ """
+ 
+diff --git a/test/server_router.py b/test/server_router.py
+index ff08fadecd8dc8fafa54f152723e4c02baf6809b..25a8bd079ad802bdbc65451c489e83b526ed3766 100644
+--- a/test/server_router.py
++++ b/test/server_router.py
+@@ -18,6 +18,7 @@ Usage:
+ """
+ 
+ import json as _json
++import os
+ import threading
+ import platform
+ from concurrent.futures import ThreadPoolExecutor
+@@ -1411,5 +1412,128 @@ class RouterTests(ServerTestBase):
+         print("[OK] conversation without an id not rejected")
+ 
+ 
++    # A stand-in for the engine's resident Laya router (`1bit route --serve`,
++    # docs/laya-first.md §8 step 1): says ready, then answers one decision per line. `code` when the
++    # prompt looks like code, `prose` otherwise, so a test can prove which rule fired.
++    LAYA_FAKE_DAEMON = '''#!/usr/bin/env python3
++import json, sys
++print(json.dumps({"ready": True, "load_ms": 1.0}), flush=True)
++for line in sys.stdin:
++    try:
++        state = json.loads(line).get("state", "")
++    except ValueError:
++        continue
++    code = any(k in state for k in ("def ", "function", "class ", "import "))
++    print(json.dumps({"class": "code" if code else "prose",
++                      "confidence": 0.91 if code else 0.77,
++                      "device": "hrx", "decision_ms": 0.4}), flush=True)
++'''
++
++    def test_640_laya_classifier_routing(self):
++        """A `laya` condition routes on the engine's request class, end to end.
++
++        The engine's router daemon decides the class (`1bit route --serve`,
++        docs/laya-first.md §8) and this policy turns Laya's class into a model choice.
++        Laya's calibrated confidence is the score, so `min_score` is a real gate: the
++        `code` rule below asks for 0.5 and the daemon answers 0.91, while the prose
++        rule is deliberately low (0.01) because Laya's prose confidence can sit below the
++        band's default floor of 0.5 - but not 0.0, which would match every class.
++
++        Needs a server started with a stand-in daemon, because no Laya checkpoint is
++        installed on a test machine:
++
++            LEMONADE_ONEBIT_BIN=<the LAYA_FAKE_DAEMON script> lemond ...
++            LEMONADE_TEST_LAYA_DAEMON=<the same path> python server_router.py
++
++        Skipped otherwise, and it says which variable it wanted.
++        """
++        def laya_scores(decision):
++            """Every score this classifier put in the trace. The rules are evaluated
++            in order, so a `code` probe also records a score for the prose rule and
++            vice versa; the matching one carries Laya's confidence."""
++            return [
++                t.get("score")
++                for t in decision.get("trace", [])
++                if t.get("condition") == "classifier:laya"
++            ]
++
++        daemon = os.environ.get("LEMONADE_TEST_LAYA_DAEMON")
++        if not daemon:
++            self.skipTest(
++                "laya-classifier e2e needs a stand-in daemon: start lemond with "
++                "LEMONADE_ONEBIT_BIN=<script>, and set LEMONADE_TEST_LAYA_DAEMON to the same path"
++            )
++        collection = "user.Test-Router-Laya"
++        policy = {
++            "version": "1",
++            "model_name": collection,
++            "recipe": "collection.router",
++            "components": [DEFAULT_MODEL, CAPABLE_MODEL],
++            "routing": {
++                "candidates": [DEFAULT_MODEL, CAPABLE_MODEL],
++                "default_model": DEFAULT_MODEL,
++                "classifiers": [
++                    {
++                        "id": "laya",
++                        "type": "laya",
++                        "labels": ["code", "prose"],
++                    }
++                ],
++                "rules": [
++                    {
++                        "id": "code-to-capable",
++                        "match": {"classifier": "laya", "label": "code", "min_score": 0.5},
++                        "route_to": CAPABLE_MODEL,
++                    },
++                    {
++                        # 0.01, not 0.0: the classifier reports only the class Laya chose, so
++                        # every other label scores exactly 0.0 and a 0.0 floor would let this rule
++                        # match anything (engine: measured, a short prompt routed to the code model).
++                        "id": "prose-stays-small",
++                        "match": {"classifier": "laya", "label": "prose", "min_score": 0.01},
++                        "route_to": DEFAULT_MODEL,
++                    },
++                ],
++            },
++        }
++        resp = requests.post(
++            f"{self.base_url}/pull", json=policy, timeout=TIMEOUT_DEFAULT
++        )
++        self.assertEqual(resp.status_code, 200, f"register failed: {resp.text}")
++        try:
++            header, decision, _ = self._route(
++                "Write a Python function that reverses a linked list.",
++                collection=collection,
++            )
++            self.assertEqual(
++                decision.get("route_to"),
++                CAPABLE_MODEL,
++                f"a code request must route on Laya's class; header={header} decision={decision}. "
++                f"If route_to is {DEFAULT_MODEL} with default_used, the server is not running with "
++                f"LEMONADE_ONEBIT_BIN={daemon}",
++            )
++            self.assertEqual(decision.get("matched_rule"), "code-to-capable")
++            self.assertFalse(decision.get("default_used"))
++            scores = laya_scores(decision)
++            self.assertIn(0.91, [round(x, 2) for x in scores if x is not None],
++                          f"Laya's confidence must reach the trace, got {scores}")
++            print(f"[OK] laya code ({max(scores):.3f}) -> {CAPABLE_MODEL}")
++
++            header, decision, _ = self._route(
++                "Summarise this article about lakes in two sentences.",
++                collection=collection,
++            )
++            self.assertEqual(decision.get("route_to"), DEFAULT_MODEL)
++            self.assertEqual(decision.get("matched_rule"), "prose-stays-small")
++            scores = laya_scores(decision)
++            # The prose rule is min_score 0.0, so a 0.77 confidence routes on the *class*, not on a
++            # lucky band; a boolean classifier could not produce this number.
++            self.assertIn(0.77, [round(x, 2) for x in scores if x is not None],
++                          f"Laya's prose confidence must reach the trace, got {scores}")
++            print(f"[OK] laya prose ({max(scores):.3f}) -> {DEFAULT_MODEL}")
++        finally:
++            self._delete_collection(collection)
++
++
+ if __name__ == "__main__":
+     run_server_tests(RouterTests, description="ROUTER TESTS")
+diff --git a/test/test_routing_fixtures.py b/test/test_routing_fixtures.py
+index 8df9f8cd1a49dfb1e95babd0be15a82feeea2237..99fa5b4832f52a7b046e77bb27976531af20d89b 100644
+--- a/test/test_routing_fixtures.py
++++ b/test/test_routing_fixtures.py
+@@ -239,3 +239,30 @@ class RoutingFixtureSchemaTest(unittest.TestCase):
+ 
+ if __name__ == "__main__":
+     unittest.main(verbosity=2)
++
++    def test_laya_classifier_takes_no_model(self):
++        """`type: "laya"` runs no model of its own: it asks the engine's router
++        daemon, so a `model` on it is a schema error rather than a silently
++        ignored key (the daemon names the classes: code, prose, short, long_doc)."""
++        validator = jsonschema.Draft202012Validator(self.route_policy_schema)
++
++        def policy(classifier):
++            return {
++                "version": "1",
++                "recipe": "collection.router",
++                "routing": {
++                    "candidates": ["a"],
++                    "default_model": "a",
++                    "classifiers": [classifier],
++                    "rules": [{"id": "r", "match": {"classifier": "x"}, "route_to": "a"}],
++                },
++            }
++
++        self.assertFalse(list(validator.iter_errors(policy({"id": "x", "type": "laya"}))))
++        self.assertFalse(
++            list(validator.iter_errors(policy({"id": "x", "type": "laya", "labels": ["code"]})))
++        )
++        self.assertTrue(list(validator.iter_errors(policy({"id": "x", "type": "laya", "model": "m"}))))
++        self.assertTrue(
++            list(validator.iter_errors(policy({"id": "x", "type": "laya", "prompt": "say code"})))
++        )
+diff --git a/test/utils/capabilities.py b/test/utils/capabilities.py
+index 48d8e38b5a36e0a515ba1b077f3a4eb0823965fa..25eaaad9a2031d9d4af1c73f505c4162d5ed66e9 100644
+--- a/test/utils/capabilities.py
++++ b/test/utils/capabilities.py
+@@ -245,6 +245,43 @@ CAPABILITIES = {
+                 "tool_calling": "Llama-3.2-1B-Instruct-NPU",
+             },
+         },
++        "onebit": {
++            # The 1bit engine (`1bit serve`); installed separately, like flm.
++            # Declared as measured on Strix Halo through HRX (llama-server behind 1bit serve; the
++            # engine has no Vulkan build since its RFC #213 stage 3). The NPU route serves chat and completions only, and reranking on
++            # HRX fails in HRX's JIT (docs/lemonade.md in 1bit-MONSTER/engine).
++            "backends": ["hrx", "npu"],
++            "supports": {
++                "chat_completions": True,
++                "chat_completions_streaming": True,
++                "chat_completions_async": True,
++                "completions": True,
++                "completions_streaming": True,
++                "completions_async": True,
++                "responses_api": True,
++                "responses_api_streaming": True,
++                "embeddings": True,
++                "embeddings_batch": True,
++                "reranking": True,
++                "tool_calls": True,
++                "tool_calls_streaming": True,
++                "multi_model": True,
++                "stop_parameter": True,
++                "echo_parameter": False,
++                "generation_parameters": False,
++                "slots": True,
++                "static_max_context_window": True,
++                "tokenize": True,
++            },
++            "test_models": {
++                # Not a thinking model: the tests' 10-token budgets would be
++                # spent on reasoning otherwise (the llamacpp tests use it too).
++                "llm": "LFM2-1.2B-1bit",
++                "tool_calling": "Qwen3-4B-Instruct-2507-1bit",
++                "embedding": "nomic-embed-text-v2-moe-1bit",
++                "reranking": "jina-reranker-v1-tiny-en-1bit",
++            },
++        },
+         "flm": {
+             "backends": ["npu"],
+             "supports": {
+diff --git a/test/utils/server_base.py b/test/utils/server_base.py
+index 84c73d8e26b5ccfbb23a823aa13b5deafe057767..4824577be31440378369afb672db6f817c87154d 100644
+--- a/test/utils/server_base.py
++++ b/test/utils/server_base.py
+@@ -434,6 +434,8 @@ def _build_runtime_config(additional_server_args=None):
+     # Map --wrapped-server + --backend to the correct recipe option key
+     if wrapped_server == "llamacpp" and backend:
+         config["llamacpp"] = {"backend": backend}
++    elif wrapped_server == "onebit" and backend:
++        config["onebit"] = {"backend": backend}
+     elif wrapped_server in ("sd-cpp", "sdcpp") and backend:
+         config["sdcpp"] = {"backend": backend}
+     elif wrapped_server == "thenoise" and backend:

@@ -1,0 +1,359 @@
+diff --git a/docs/api/internal.md b/docs/api/internal.md
+index 00643c89136c60837fc6af117167c97a85b8b8ba..73b620864ecde793e29147cf6852f4c89cb8efe8 100644
+--- a/docs/api/internal.md
++++ b/docs/api/internal.md
+@@ -214,6 +214,7 @@ Requires `LEMONADE_ADMIN_API_KEY` when it is set, otherwise `LEMONADE_API_KEY` w
+ | `moonshine` | No | `moonshine` settings; send only the keys to change. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
+ | `no_fetch_executables` | No | Defaults to `false`. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
+ | `offline` | No | Defaults to `false`. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
++| `onebit` | No | `onebit` settings; send only the keys to change. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
+ | `onnxruntime` | No | `onnxruntime` settings; send only the keys to change. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
+ | `openmoss` | No | `openmoss` settings; send only the keys to change. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
+ | `port` | No | Defaults to `13305`. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
+diff --git a/docs/api/lemonade.md b/docs/api/lemonade.md
+index 673a09dbbc555ae1c329df5c23efc00f69c58572..a1dbee366f64fde2a19a7e384aa11ef9d847cf74 100644
+--- a/docs/api/lemonade.md
++++ b/docs/api/lemonade.md
+@@ -48,6 +48,9 @@ We have designed a set of Lemonade-specific endpoints to enable client applicati
+ | `POST` | [`/v1/jobs/{id}/resume`](#post-v1jobsidresume) | Resume a job |
+ | `GET` | [`/v1/jobs/{id}`](#get-v1jobsid) | Read a job |
+ | `DELETE` | [`/v1/jobs/{id}`](#delete-v1jobsid) | Delete a job |
++| `GET` | [`/v1/hold`](#get-v1hold) | Whether a hold keeps the model slots free |
++| `POST` | [`/v1/hold/release`](#post-v1holdrelease) | Bring the held models back |
++| `POST` | [`/v1/hold`](#post-v1hold) | Free every model slot for heavy work |
+ <!-- END GENERATED: lemonade.summary -->
+ 
+ Some Lemonade endpoints live on other pages: the per-model [`/v1/models/{id}/files`](openai.md#get-v1modelsidfiles) and [`/v1/models/{id}/options`](openai.md#get-v1modelsidoptions) extensions sit with the OpenAI models endpoints, routing and [`/v1/routing/validate`](router.md#post-v1routingvalidate) are on the [Router API](router.md) page, and endpoints for clients bundled with the server are on the [Internal API](internal.md) page.
+@@ -3595,3 +3598,164 @@ Requires `LEMONADE_API_KEY` when it is set.
+ |--------|------|
+ | `404` | `id` names no job, or a deleted one |
+ <!-- END GENERATED: lemonade.jobs_delete -->
++<!-- BEGIN GENERATED: lemonade.hold_status -->
++## `GET /v1/hold`
++<sub>![Status](https://img.shields.io/badge/status-experimental-orange)</sub>
++
++The active hold, if any: why, since when, and which models it will bring back.
++
++Requires `LEMONADE_API_KEY` when it is set.
++
++### Parameters
++
++This endpoint does not take any parameters.
++
++### Example
++
++=== "PowerShell"
++
++    ```powershell
++    Invoke-WebRequest -Uri "http://localhost:13305/v1/hold"
++    ```
++
++=== "Bash"
++
++    ```bash
++    curl http://localhost:13305/v1/hold
++    ```
++
++**Response:** `200 OK`
++
++```json
++{"active": false}
++```
++
++### Response format
++
++- `active` - Whether a hold keeps the model slots free.
++- `hold_id` - The active hold's id.
++- `reason` - The `reason` the hold was taken with.
++- `since_s` - Seconds since the models were unloaded.
++- `max_seconds` - When the hold releases itself.
++- `phase` - `starting` while in-flight requests finish, `holding` while the slots are free, `releasing` while the models come back.
++- `unloaded` - The models the hold unloaded and will load again.
++<!-- END GENERATED: lemonade.hold_status -->
++
++<!-- BEGIN GENERATED: lemonade.hold_release -->
++## `POST /v1/hold/release`
++<sub>![Status](https://img.shields.io/badge/status-experimental-orange)</sub>
++
++Loads the models a hold unloaded again, with the options they had, then lets the waiting requests run. Answers once they are loaded. Releasing a hold that already expired answers how it ended.
++
++Requires `LEMONADE_API_KEY` when it is set.
++
++### Parameters
++
++| Parameter | Required | Description | Status |
++|-----------|----------|-------------|--------|
++| `hold_id` | Yes | The `hold_id` that `POST /v1/hold` returned. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
++
++### Example
++
++=== "PowerShell"
++
++    ```powershell
++    Invoke-WebRequest `
++      -Uri "http://localhost:13305/v1/hold/release" `
++      -Method POST `
++      -Headers @{ "Content-Type" = "application/json" } `
++      -Body '{"hold_id": "hold-1"}'
++    ```
++
++=== "Bash"
++
++    ```bash
++    curl http://localhost:13305/v1/hold/release \
++      -H "Content-Type: application/json" \
++      -d '{"hold_id": "hold-1"}'
++    ```
++
++**Response:** `200 OK`
++
++```json
++{"hold_id": "hold-1", "reloaded": [], "failed": [], "expired": false}
++```
++
++### Response format
++
++- `hold_id` - The released hold.
++- `reloaded` - Models loaded again.
++- `failed` - Models that could not be loaded again; a later request loads them as usual.
++  - `model` - The model.
++  - `error` - Why it did not load.
++- `expired` - Whether `max_seconds` ended the hold before this call.
++
++### Errors
++
++| Status | Code | When |
++|--------|------|------|
++| `400` | `invalid_json` | The body is not a JSON object |
++| `400` | `missing_argument` | A required argument is missing |
++| `400` | `invalid_argument` | An argument or a value nested in it has the wrong JSON type, or a value its schema does not list |
++| `404` |  | `hold_id` is not the active hold, or the last one |
++<!-- END GENERATED: lemonade.hold_release -->
++
++<!-- BEGIN GENERATED: lemonade.hold -->
++## `POST /v1/hold`
++<sub>![Status](https://img.shields.io/badge/status-experimental-orange)</sub>
++
++Waits for in-flight requests to finish, unloads every loaded model and keeps the slots free until [`POST /v1/hold/release`](#post-v1holdrelease) or `max_seconds`. Requests that arrive meanwhile wait instead of loading a model, and run once the same models are back with the same options. Use it around a build, a quantization or a benchmark that needs the GPU, the NPU or the memory.
++
++Requires `LEMONADE_API_KEY` when it is set.
++
++### Parameters
++
++| Parameter | Required | Description | Status |
++|-----------|----------|-------------|--------|
++| `reason` | No | What the slots are freed for, shown in `GET /v1/hold` and the log. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
++| `max_seconds` | No | Releases the hold by itself after this many seconds, so a caller that died cannot keep every model out. Default 3600. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
++| `wait_seconds` | No | How long to wait for in-flight requests (or a running job) to let go of the model slots. On the deadline the attempt is cancelled, nothing is unloaded, and the answer is 503, so a hold never starts after its caller has given up. Default 300. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
++
++### Example
++
++=== "PowerShell"
++
++    ```powershell
++    Invoke-WebRequest `
++      -Uri "http://localhost:13305/v1/hold" `
++      -Method POST `
++      -Headers @{ "Content-Type" = "application/json" } `
++      -Body '{"reason": "quantize a checkpoint", "max_seconds": 1}'
++    ```
++
++=== "Bash"
++
++    ```bash
++    curl http://localhost:13305/v1/hold \
++      -H "Content-Type: application/json" \
++      -d '{"reason": "quantize a checkpoint", "max_seconds": 1}'
++    ```
++
++**Response:** `200 OK`
++
++```json
++{"hold_id": "hold-2", "reason": "quantize a checkpoint", "max_seconds": 1, "unloaded": []}
++```
++
++### Response format
++
++- `hold_id` - Pass it to `POST /v1/hold/release`.
++- `reason` - The `reason` given.
++- `max_seconds` - When the hold releases itself.
++- `unloaded` - The models that were unloaded.
++
++### Errors
++
++| Status | Code | When |
++|--------|------|------|
++| `400` | `invalid_json` | The body is not a JSON object |
++| `400` | `invalid_argument` | An argument or a value nested in it has the wrong JSON type, or a value its schema does not list |
++| `409` |  | a hold is already active; release it first |
++| `503` |  | the model slots could not be taken |
++<!-- END GENERATED: lemonade.hold -->
++
+diff --git a/docs/assets/models.js b/docs/assets/models.js
+index 5c00f1a658ef5eb34e4eef8309455f4e4a83d292..a94ddaa05f171457195180d5e100dbfe5c40edf6 100644
+--- a/docs/assets/models.js
++++ b/docs/assets/models.js
+@@ -4,6 +4,7 @@ const RAW_BASE = 'https://raw.githubusercontent.com/lemonade-sdk/lemonade';
+ 
+ /* BEGIN GENERATED: models-js-recipes */
+ const RECIPE_PRIORITY = [
++  'onebit',
+   'acestep',
+   'ds4',
+   'flm',
+@@ -42,7 +43,8 @@ const RECIPE_DISPLAY_NAMES = {
+   acestep: 'ACE-Step',
+   onnxruntime: 'ONNX Runtime',
+   trellis: 'TRELLIS.2',
+-  openmoss: 'OpenMOSS TTS'
++  openmoss: 'OpenMOSS TTS',
++  onebit: '1bit engine'
+ };
+ /* END GENERATED: models-js-recipes */
+ 
+diff --git a/docs/dev/backends-reference.md b/docs/dev/backends-reference.md
+index b970184a41d3a51b701569a0c9c2018cbbf8b0fe..53a4b75a3464452cc7d7dbc2c8700b3306244255 100644
+--- a/docs/dev/backends-reference.md
++++ b/docs/dev/backends-reference.md
+@@ -19,6 +19,7 @@ the generator instead. Prose outside the markers is preserved. -->
+ | `llamacpp-hrx` | HRX GPU | no | yes | hrx |
+ | `loom` | Loom | no | no | hrx |
+ | `moonshine` | Moonshine | no | no | cpu |
++| `onebit` | 1bit engine (NPU, HRX) | yes | yes | hrx, npu |
+ | `onnxruntime` | ONNX Runtime | no | no | cpu |
+ | `openmoss` | OpenMOSS TTS | yes | no | cuda, vulkan |
+ | `rocmfpx` | ROCm FPX | no | yes | rocm |
+@@ -62,6 +63,8 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
+ | `moonshine` | cpu | core | python | windows | cpu (x86_64) |
+ | `moonshine` | cpu | core | python | linux | cpu (arm64, x86_64) |
+ | `moonshine` | cpu | core | python | macos | cpu (arm64) |
++| `onebit` | hrx | guest | native | linux | amd_gpu (gfx1151) |
++| `onebit` | npu | guest | native | linux | amd_npu (XDNA2) |
+ | `onnxruntime` | cpu | experimental | native | windows | cpu (x86_64) |
+ | `onnxruntime` | cpu | experimental | native | linux | cpu (arm64, x86_64) |
+ | `onnxruntime` | cpu | experimental | native | macos | cpu (arm64) |
+@@ -162,6 +165,16 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
+ |--------|----------|------|---------|-------------|
+ | `moonshine_args` | `--moonshine-args` | ARGS | "" | Custom arguments to pass to moonshine-server |
+ 
++#### `onebit` — 1bit engine (NPU, HRX)
++
++| Option | CLI flag | Type | Default | Description |
++|--------|----------|------|---------|-------------|
++| `ctx_size` | `--ctx-size` | SIZE | -1 | Context size for the model |
++| `onebit_backend` | `--onebit` | BACKEND | "" | Device 1bit serve runs the model on: auto, hrx or npu |
++| `onebit_args` | `--onebit-args` | ARGS | "" | Extra tuning arguments for 1bit serve (allow-listed; see onebit::allowed_arg_flags) |
++| `onebit_pm` | `--onebit-pm` | BOOL | false | Project Manager: the model answers or delegates each chat to an expert model this Lemonade runs (1bit serve --pm) |
++| `onebit_pm_experts` | `--onebit-pm-experts` | PATH | "" | Experts file for --onebit-pm (default: the engine's built-in config/pm-experts.json) |
++
+ #### `onnxruntime` — ONNX Runtime
+ 
+ | Option | CLI flag | Type | Default | Description |
+diff --git a/docs/dev/router-policy.md b/docs/dev/router-policy.md
+index bd28910fd26d1995869877d89827d917ceb91279..4a0080c6bc4801503a829ecb80faa08905ed3a6c 100644
+--- a/docs/dev/router-policy.md
++++ b/docs/dev/router-policy.md
+@@ -104,6 +104,32 @@ window, estimate ~4 bytes per token.
+ | `systemone` | One typed question (`choice`, `noul`, or `score`) with your own instructions, answered by a llama.cpp decision model through `/v1/systemone`. Its labels are the question's options. |
+ | `llm` | An LLM picks exactly one of the declared `labels` for the request (with a rationale); the chosen label scores `1.0`, the rest `0`. You supply the `model` and a `prompt` describing when to choose each label. |
+ | `cost` | Deterministic, no model needed despite living in this table: ranks the declared `labels` by cost (`cost_input_per_million + cost_output_per_million`) and reports the cheapest as the winning label (`1.0`). No `model`/`prompt`. See [Cost-based routing](#cost-based-routing-routingroutertype-cost_select). |
++| `laya` | The engine's own router daemon picks one of Laya's request classes (`code`, `prose`, `short`, `long_doc`); the class's calibrated confidence is the score, so `min_score` gates on how sure Laya is. No `model` and no `prompt`: it runs no model of its own. |
++
++A `laya` classifier asks the resident `1bit route --serve` daemon instead of loading a model into the
++router's residency set. `labels` are optional and default to all four classes; a typo in a label is a
++parse error, because the engine names the classes. A class the policy did not declare falls back to
++`default_label`, exactly as an unknown `llm` choice does. Its `rationale` in the trace names both
++Laya's class and the device the engine's own policy picked, which is the only place the two policies'
++disagreement is visible.
++
++The daemon is one process for the life of lemond, started on the first `laya` decision and restarted
++if it dies; it is the engine binary from `LEMONADE_ONEBIT_BIN` (else `1bit` on `$PATH`), run as
++`1bit route --serve`. The scorer's load is paid there once, which is what makes a per-request Laya
++decision affordable (2.7 s of load against 0.4–0.85 s a decision on the CPU scorer). Three variables
++adjust it:
++
++| variable | effect |
++|---|---|
++| `LEMONADE_LAYA_MODEL` | the Laya checkpoint to pass as `--laya-model`; when unset the engine resolves it exactly as `serve --laya` does (`$ONEBIT_LAYA_MODEL`, else `~/.local/share/1bit/laya`) |
++| `LEMONADE_LAYA_DEVICES` | candidate devices for the daemon's own route policy (`hrx,npu,cpu`), which only affects the `device` it reports — this policy does the routing |
++| `LEMONADE_LAYA_START_TIMEOUT_MS` / `LEMONADE_LAYA_DECISION_TIMEOUT_MS` | bounds on the scorer load and on one decision (defaults 60000 / 30000 ms) |
++
++An absent, dead, babbling or slow daemon is a **failed classifier**: the condition applies its
++`on_error`, and the request still routes. It is never a wrong label, never an exception out of
++`route()`, and never a hang — a bounded timeout returns the failure. After a failed start the client
++waits 5 s before forking another daemon, so a routing storm with no engine installed does not turn
++into a fork storm.
+ 
+ A classifier condition is a band test: `{ "classifier": "<id>", "label": "<name>",
+ "min_score": 0.5, "max_score": 1.0 }` (omitting both bounds defaults to
+diff --git a/docs/guide/cli.md b/docs/guide/cli.md
+index 62759fcd1c88b62de5229fcad2b3b5ad14d48fa2..a9c3a7d66b00a778b8a3e751251f2d9253dfdee7 100644
+--- a/docs/guide/cli.md
++++ b/docs/guide/cli.md
+@@ -514,6 +514,16 @@ The following options are available depending on the recipe being used:
+ |--------|-------------|---------|
+ | `--openmoss-device DEVICES` | GPU to use: CUDA0, CUDA1, ... or a GPU's uuid from system-info; auto selects automatically | `""` |
+ | `--openmoss BACKEND` | OpenMOSS TTS backend to use | Auto-detected |
++
++#### 1bit engine (NPU, HRX) (`onebit` recipe)
++
++| Option | Description | Default |
++|--------|-------------|---------|
++| `--ctx-size SIZE` | Context size for the model | auto |
++| `--onebit BACKEND` | Device 1bit serve runs the model on: auto, hrx or npu | Auto-detected |
++| `--onebit-args ARGS` | Extra tuning arguments for 1bit serve (allow-listed; see onebit::allowed_arg_flags) | `""` |
++| `--onebit-pm BOOL` | Project Manager: the model answers or delegates each chat to an expert model this Lemonade runs (1bit serve --pm) | `false` |
++| `--onebit-pm-experts PATH` | Experts file for --onebit-pm (default: the engine's built-in config/pm-experts.json) | `""` |
+ <!-- END GENERATED: cli-recipe-options -->
+ **Notes:**
+ - Unspecified options will use the backend's default values
+diff --git a/docs/guide/configuration/README.md b/docs/guide/configuration/README.md
+index ad5c7553aa90c35fcb6f620fcec74101887eb861..dc80aa6e5bb88e83660614ecbeff6b9c3d397e99 100644
+--- a/docs/guide/configuration/README.md
++++ b/docs/guide/configuration/README.md
+@@ -111,6 +111,10 @@ When `lemond` starts, effective configuration is resolved by deep-merging settin
+   },
+   "no_fetch_executables": false,
+   "offline": false,
++  "onebit": {
++    "args": "",
++    "backend": "auto"
++  },
+   "onnxruntime": {
+     "args": "",
+     "cpu_args": "",
+diff --git a/docs/guide/configuration/custom-models.md b/docs/guide/configuration/custom-models.md
+index 2952fc00da83efb0560cfde70bac4b423d1308fe..70851b7efbd59bbf58775e57f84cdc6e9f94a726 100644
+--- a/docs/guide/configuration/custom-models.md
++++ b/docs/guide/configuration/custom-models.md
+@@ -99,7 +99,7 @@ Supported registration flags:
+ |------|-------------|
+ | `--source SOURCE` | Remote registry for every checkpoint in this model: <!-- BEGIN GENERATED: remote-registry-tokens -->`huggingface` or `modelscope`<!-- END GENERATED: remote-registry-tokens -->. When omitted, the server's configured `default_model_source` applies. |
+ | `--checkpoint TYPE CHECKPOINT` | Add a checkpoint entry. Repeat for multi-file models such as `main` + `mmproj` or `main` + `vae`. |
+-| `--recipe RECIPE` | Recipe to associate with the new `user.*` model. Common values: <!-- BEGIN GENERATED: recipe-values -->`llamacpp`, `llamacpp-hrx`, `loom`, `strata`, `whispercpp`, `moonshine`, `kokoro`, `sd-cpp`, `flm`, `ryzenai-llm`, `vllm`, `thenoise`, `ds4`, `rocmfpx`, `halogen`, `gufo`, `thinksound`, `acestep`, `onnxruntime`, `trellis`, `openmoss`, `collection.omni`<!-- END GENERATED: recipe-values -->. |
++| `--recipe RECIPE` | Recipe to associate with the new `user.*` model. Common values: <!-- BEGIN GENERATED: recipe-values -->`llamacpp`, `llamacpp-hrx`, `loom`, `strata`, `whispercpp`, `moonshine`, `kokoro`, `sd-cpp`, `flm`, `ryzenai-llm`, `vllm`, `thenoise`, `ds4`, `rocmfpx`, `halogen`, `gufo`, `thinksound`, `acestep`, `onnxruntime`, `trellis`, `openmoss`, `onebit`, `collection.omni`<!-- END GENERATED: recipe-values -->. |
+ | `--label LABEL` | Add a label to the new model. Repeatable. Valid labels include `chat`, `coding`, `dflash`, `embeddings`, `hot`, `mtp`, `reasoning`, `reranking`, `tool-calling`, `vision`. When no [deployment label](../../api/openai.md#model-labels) is given, the recipe's default is added — `chat` for `llamacpp`, `flm`, `ryzenai-llm` and `vllm`; `transcription` for `whispercpp`; `image` for `sd-cpp`; and so on. |
+ | `--components MODEL [MODEL ...]` | Components for an omni collection (see below). Use with `--recipe collection.omni`. |
+ 
+diff --git a/docs/guide/configuration/multi-model.md b/docs/guide/configuration/multi-model.md
+index ec00acb65daf7ffd479966512693f065fe0de80f..8dfafff2e82c6d1dd99aba581b1979c4cf51fb8b 100644
+--- a/docs/guide/configuration/multi-model.md
++++ b/docs/guide/configuration/multi-model.md
+@@ -63,7 +63,7 @@ backend's hardware slot policy:
+ ## Device Constraints
+ 
+ <!-- BEGIN GENERATED: npu-exclusivity -->
+-- **NPU Exclusivity:** `whispercpp`, `flm`, and `ryzenai-llm` are mutually exclusive on the NPU.
++- **NPU Exclusivity:** `whispercpp`, `flm`, `ryzenai-llm`, and `onebit` are mutually exclusive on the NPU.
+ <!-- END GENERATED: npu-exclusivity -->
+     - Loading a model from one of these backends will automatically evict all NPU models from the other backends.
+     - `flm` supports loading 1 ASR model, 1 LLM, and 1 embedding model on the NPU at the same time.
+@@ -80,6 +80,8 @@ When a model slot is full:
+ 
+ Models currently processing inference requests cannot be evicted until they finish.
+ 
++A switch is not instant: the evicted backend process is terminated and the server waits for the GPU driver to release its context before starting the next one. That wait is 2 seconds by default on Linux and can be changed with `LEMONADE_GPU_CLEANUP_WAIT_MS`; with the default `max_loaded_models=1` it is paid on every switch. A backend whose child is reaped before the wait may ask for its own, shorter wait: the `onebit` backend does on its GPU path (250 ms, measured), and setting `LEMONADE_GPU_CLEANUP_WAIT_MS` still overrides it.
++
+ ## Dynamic VRAM Management (opt-in)
+ 
+ In addition to the slot-based LRU policy, Lemonade can dynamically free VRAM based on **idle time** and **global GPU memory pressure**, so the server coexists with other GPU-heavy apps (ComfyUI, Blender, games) while minimizing cold starts. This feature is **opt-in** and disabled by default.

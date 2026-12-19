@@ -1,0 +1,888 @@
+diff --git a/src/app/package-lock.json b/src/app/package-lock.json
+index 2e9109e1cae4119785e9600a22780f345764a9eb..b4288a0eccc7eb20751c8061acf3efa02921d0cf 100644
+--- a/src/app/package-lock.json
++++ b/src/app/package-lock.json
+@@ -13,10 +13,10 @@
+         "@tauri-apps/plugin-deep-link": "^2.0.0",
+         "@tauri-apps/plugin-opener": "^2.0.0",
+         "@types/dompurify": "^3.0.5",
+-        "dompurify": "^3.4.7",
++        "dompurify": "^3.5.1",
+         "highlight.js": "^11.11.1",
+-        "katex": "^0.16.25",
+-        "markdown-it": "^14.1.0",
++        "katex": "^0.18.2",
++        "markdown-it": "^14.3.3",
+         "markdown-it-texmath": "^1.0.0",
+         "react": "^19.2.0",
+         "react-dom": "^19.2.0"
+@@ -25,7 +25,6 @@
+         "@axe-core/playwright": "^4.11.3",
+         "@playwright/test": "^1.60.0",
+         "@tauri-apps/cli": "^2.0.0",
+-        "@types/katex": "^0.16.7",
+         "@types/markdown-it": "^14.1.2",
+         "@types/node": "^22.20.1",
+         "@types/react": "^19.2.2",
+@@ -414,12 +413,6 @@
+       "integrity": "sha512-r8Tayk8HJnX0FztbZN7oVqGccWgw98T/0neJphO91KkmOzug1KkofZURD4UaD5uH8AqcFLfdPErnBod0u71/qg==",
+       "dev": true
+     },
+-    "node_modules/@types/katex": {
+-      "version": "0.16.8",
+-      "resolved": "https://registry.npmjs.org/@types/katex/-/katex-0.16.8.tgz",
+-      "integrity": "sha512-trgaNyfU+Xh2Tc+ABIb44a5AYUpicB3uwirOioeOkNPPbmgRNtcWyDeeFRzjPZENO9Vq8gvVqfhaaXWLlevVwg==",
+-      "dev": true
+-    },
+     "node_modules/@types/linkify-it": {
+       "version": "5.0.0",
+       "resolved": "https://registry.npmjs.org/@types/linkify-it/-/linkify-it-5.0.0.tgz",
+@@ -928,6 +921,7 @@
+       "version": "8.3.0",
+       "resolved": "https://registry.npmjs.org/commander/-/commander-8.3.0.tgz",
+       "integrity": "sha512-OkTL9umf+He2DZkUq8f8J9of7yL6RJKI24dVITBmNfZBmri9zYZQrKkuXiKhyfPSu8tUhnVBB1iKXevvnlR4Ww==",
++      "dev": true,
+       "engines": {
+         "node": ">= 12"
+       }
+@@ -1158,9 +1152,10 @@
+       "dev": true
+     },
+     "node_modules/dompurify": {
+-      "version": "3.4.11",
+-      "resolved": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.11.tgz",
+-      "integrity": "sha512-zhlUV12GsaRzMsf9q5M254YhA4+VuF0fG+QFqu6aYpoGlKtz+w8//jBcGVYBgQkR5GHjUomejY84AV+/uPbWdw==",
++      "version": "3.5.1",
++      "resolved": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
++      "integrity": "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==",
++      "license": "(MPL-2.0 OR Apache-2.0)",
+       "optionalDependencies": {
+         "@types/trusted-types": "^2.0.7"
+       }
+@@ -2569,20 +2564,30 @@
+       }
+     },
+     "node_modules/katex": {
+-      "version": "0.16.47",
+-      "resolved": "https://registry.npmjs.org/katex/-/katex-0.16.47.tgz",
+-      "integrity": "sha512-Eeo8Ys1doU1z+x8AZsPpQu+p/QcZBI5PeOo7QGQdy2x2m0MU/hYagBbGOmXwr5KVbEfVuWv9LpnQWeehogurjg==",
++      "version": "0.18.10",
++      "resolved": "https://registry.npmjs.org/katex/-/katex-0.18.10.tgz",
++      "integrity": "sha512-/B6p9eY9DX7aHBfpkHdpirDTZ5QH9xTwL9y837PWuzuv41O5jFdqNQwVQEQsimY0/iVNkwBY4+4hMfhQ7d4Dbw==",
+       "funding": [
+         "https://opencollective.com/katex",
+         "https://github.com/sponsors/katex"
+       ],
++      "license": "MIT",
+       "dependencies": {
+-        "commander": "^8.3.0"
++        "commander": "^15.0.0"
+       },
+       "bin": {
+         "katex": "cli.js"
+       }
+     },
++    "node_modules/katex/node_modules/commander": {
++      "version": "15.1.0",
++      "resolved": "https://registry.npmjs.org/commander/-/commander-15.1.0.tgz",
++      "integrity": "sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
+     "node_modules/launch-editor": {
+       "version": "2.14.1",
+       "resolved": "https://registry.npmjs.org/launch-editor/-/launch-editor-2.14.1.tgz",
+@@ -2612,9 +2617,9 @@
+       }
+     },
+     "node_modules/linkify-it": {
+-      "version": "5.0.1",
+-      "resolved": "https://registry.npmjs.org/linkify-it/-/linkify-it-5.0.1.tgz",
+-      "integrity": "sha512-wVoTjP4Q6R0NW5hiZkVJaFZPWgtXfoGF+6LucL3/FtiNjmcHhYjEr5f1Kqjirc1nBW07J/ZuRFumqr2oqccEWg==",
++      "version": "5.0.2",
++      "resolved": "https://registry.npmjs.org/linkify-it/-/linkify-it-5.0.2.tgz",
++      "integrity": "sha512-ONTm2jCMAVZjgQa/Fy1kScXsuOoF5NPTsoFBdE1KVIZ2vAh/r9+Bqo+0jINCBYnavTPQZz38QzFTme79ENoN3Q==",
+       "funding": [
+         {
+           "type": "github",
+@@ -2625,6 +2630,7 @@
+           "url": "https://github.com/sponsors/markdown-it"
+         }
+       ],
++      "license": "MIT",
+       "dependencies": {
+         "uc.micro": "^2.0.0"
+       }
+@@ -2636,9 +2642,9 @@
+       "dev": true
+     },
+     "node_modules/markdown-it": {
+-      "version": "14.2.0",
+-      "resolved": "https://registry.npmjs.org/markdown-it/-/markdown-it-14.2.0.tgz",
+-      "integrity": "sha512-1TGiQiJVRQ3NPmZH6sx5Cfnmg6GQm9jvC1ch4TK511NjSJvjzKLzn5pPfZRNZkRPZP0HqCioSndqH8v2nRaWVQ==",
++      "version": "14.3.3",
++      "resolved": "https://registry.npmjs.org/markdown-it/-/markdown-it-14.3.3.tgz",
++      "integrity": "sha512-L//tDAkjTjJCU6pBUSBTgs3Kg4InVaZuUZog/b6V12UKhcDQ7S78877ibbCanRExwPuYP1CZD7Gd2dxSy1GXRg==",
+       "funding": [
+         {
+           "type": "github",
+@@ -2649,10 +2655,11 @@
+           "url": "https://github.com/sponsors/markdown-it"
+         }
+       ],
++      "license": "MIT",
+       "dependencies": {
+         "argparse": "^2.0.1",
+-        "entities": "^4.4.0",
+-        "linkify-it": "^5.0.1",
++        "entities": "^4.5.0",
++        "linkify-it": "^5.0.2",
+         "mdurl": "^2.0.0",
+         "punycode.js": "^2.3.1",
+         "uc.micro": "^2.1.0"
+@@ -4378,7 +4385,8 @@
+     "node_modules/uc.micro": {
+       "version": "2.1.0",
+       "resolved": "https://registry.npmjs.org/uc.micro/-/uc.micro-2.1.0.tgz",
+-      "integrity": "sha512-ARDJmphmdvUk6Glw7y9DQ2bFkKBHwQHLi2lsaH6PPmz/Ka9sFOBsBluozhDltWmnv9u/cF6Rt87znRTPV+yp/A=="
++      "integrity": "sha512-ARDJmphmdvUk6Glw7y9DQ2bFkKBHwQHLi2lsaH6PPmz/Ka9sFOBsBluozhDltWmnv9u/cF6Rt87znRTPV+yp/A==",
++      "license": "MIT"
+     },
+     "node_modules/undici-types": {
+       "version": "6.21.0",
+diff --git a/src/app/package.json b/src/app/package.json
+index afda8ab753c591a3f0a3eaf1a86b89a0701a4af9..9397c8161d85102eecb0738ea05bfc6dadfba0f5 100644
+--- a/src/app/package.json
++++ b/src/app/package.json
+@@ -51,7 +51,6 @@
+     "@axe-core/playwright": "^4.11.3",
+     "@playwright/test": "^1.60.0",
+     "@tauri-apps/cli": "^2.0.0",
+-    "@types/katex": "^0.16.7",
+     "@types/markdown-it": "^14.1.2",
+     "@types/node": "^22.20.1",
+     "@types/react": "^19.2.2",
+@@ -71,10 +70,10 @@
+     "@tauri-apps/plugin-deep-link": "^2.0.0",
+     "@tauri-apps/plugin-opener": "^2.0.0",
+     "@types/dompurify": "^3.0.5",
+-    "dompurify": "^3.4.7",
++    "dompurify": "^3.5.1",
+     "highlight.js": "^11.11.1",
+-    "katex": "^0.16.25",
+-    "markdown-it": "^14.1.0",
++    "katex": "^0.18.2",
++    "markdown-it": "^14.3.3",
+     "markdown-it-texmath": "^1.0.0",
+     "react": "^19.2.0",
+     "react-dom": "^19.2.0"
+diff --git a/src/app/src-tauri/Cargo.lock b/src/app/src-tauri/Cargo.lock
+index 5712ba3fe7b31fac1e0fa3b1f6e3e3fce2e2a1a9..ff786fab22c1953f652193ca2f1b68571c35fa23 100644
+--- a/src/app/src-tauri/Cargo.lock
++++ b/src/app/src-tauri/Cargo.lock
+@@ -378,6 +378,15 @@ dependencies = [
+  "alloc-stdlib",
+ ]
+ 
++[[package]]
++name = "bs58"
++version = "0.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
++dependencies = [
++ "tinyvec",
++]
++
+ [[package]]
+ name = "bumpalo"
+ version = "3.20.2"
+@@ -595,9 +604,9 @@ checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
+ 
+ [[package]]
+ name = "cookie"
+-version = "0.18.1"
++version = "0.18.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4ddef33a339a91ea89fb53151bd0a4689cfce27055c291dfa69945475d22c747"
++checksum = "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a"
+ dependencies = [
+  "time",
+  "version_check",
+@@ -1830,7 +1839,7 @@ dependencies = [
+  "js-sys",
+  "log",
+  "wasm-bindgen",
+- "windows-core 0.62.2",
++ "windows-core",
+ ]
+ 
+ [[package]]
+@@ -3680,11 +3689,12 @@ dependencies = [
+ 
+ [[package]]
+ name = "serde_with"
+-version = "3.18.0"
++version = "3.21.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "dd5414fad8e6907dbdd5bc441a50ae8d6e26151a03b1de04d89a5576de61d01f"
++checksum = "76a5c54c7310e7b8b9577c286d7e399ddd876c3e12b3ed917a8aabc4b96e9e8c"
+ dependencies = [
+  "base64 0.22.1",
++ "bs58",
+  "chrono",
+  "hex",
+  "indexmap 1.9.3",
+@@ -3699,9 +3709,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "serde_with_macros"
+-version = "3.18.0"
++version = "3.21.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d3db8978e608f1fe7357e211969fd9abdcae80bac1ba7a3369bb7eb6b404eb65"
++checksum = "84d57bc0c8b9a17920c178daa6bb924850d54a9c97ab45194bb8c17ad66bb660"
+ dependencies = [
+  "darling",
+  "proc-macro2",
+@@ -4025,7 +4035,7 @@ dependencies = [
+  "unicode-segmentation",
+  "url",
+  "windows",
+- "windows-core 0.61.2",
++ "windows-core",
+  "windows-version",
+  "x11-dl",
+ ]
+@@ -4213,7 +4223,7 @@ dependencies = [
+  "tracing",
+  "url",
+  "windows-registry",
+- "windows-result 0.3.4",
++ "windows-result",
+ ]
+ 
+ [[package]]
+@@ -4491,6 +4501,12 @@ dependencies = [
+  "zerovec",
+ ]
+ 
++[[package]]
++name = "tinyvec"
++version = "1.13.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
++
+ [[package]]
+ name = "tokio"
+ version = "1.51.1"
+@@ -5217,7 +5233,7 @@ dependencies = [
+  "webview2-com-macros",
+  "webview2-com-sys",
+  "windows",
+- "windows-core 0.61.2",
++ "windows-core",
+  "windows-implement",
+  "windows-interface",
+ ]
+@@ -5241,7 +5257,7 @@ checksum = "381336cfffd772377d291702245447a5251a2ffa5bad679c99e61bc48bacbf9c"
+ dependencies = [
+  "thiserror 2.0.18",
+  "windows",
+- "windows-core 0.61.2",
++ "windows-core",
+ ]
+ 
+ [[package]]
+@@ -5303,7 +5319,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9babd3a767a4c1aef6900409f85f5d53ce2544ccdfaa86dad48c91782c6d6893"
+ dependencies = [
+  "windows-collections",
+- "windows-core 0.61.2",
++ "windows-core",
+  "windows-future",
+  "windows-link 0.1.3",
+  "windows-numerics",
+@@ -5315,7 +5331,7 @@ version = "0.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3beeceb5e5cfd9eb1d76b381630e82c4241ccd0d27f1a39ed41b2760b255c5e8"
+ dependencies = [
+- "windows-core 0.61.2",
++ "windows-core",
+ ]
+ 
+ [[package]]
+@@ -5327,21 +5343,8 @@ dependencies = [
+  "windows-implement",
+  "windows-interface",
+  "windows-link 0.1.3",
+- "windows-result 0.3.4",
+- "windows-strings 0.4.2",
+-]
+-
+-[[package]]
+-name = "windows-core"
+-version = "0.62.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+-dependencies = [
+- "windows-implement",
+- "windows-interface",
+- "windows-link 0.2.1",
+- "windows-result 0.4.1",
+- "windows-strings 0.5.1",
++ "windows-result",
++ "windows-strings",
+ ]
+ 
+ [[package]]
+@@ -5350,7 +5353,7 @@ version = "0.2.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "fc6a41e98427b19fe4b73c550f060b59fa592d7d686537eebf9385621bfbad8e"
+ dependencies = [
+- "windows-core 0.61.2",
++ "windows-core",
+  "windows-link 0.1.3",
+  "windows-threading",
+ ]
+@@ -5395,7 +5398,7 @@ version = "0.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9150af68066c4c5c07ddc0ce30421554771e528bde427614c61038bc2c92c2b1"
+ dependencies = [
+- "windows-core 0.61.2",
++ "windows-core",
+  "windows-link 0.1.3",
+ ]
+ 
+@@ -5406,8 +5409,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "5b8a9ed28765efc97bbc954883f4e6796c33a06546ebafacbabee9696967499e"
+ dependencies = [
+  "windows-link 0.1.3",
+- "windows-result 0.3.4",
+- "windows-strings 0.4.2",
++ "windows-result",
++ "windows-strings",
+ ]
+ 
+ [[package]]
+@@ -5419,15 +5422,6 @@ dependencies = [
+  "windows-link 0.1.3",
+ ]
+ 
+-[[package]]
+-name = "windows-result"
+-version = "0.4.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+-dependencies = [
+- "windows-link 0.2.1",
+-]
+-
+ [[package]]
+ name = "windows-strings"
+ version = "0.4.2"
+@@ -5437,15 +5431,6 @@ dependencies = [
+  "windows-link 0.1.3",
+ ]
+ 
+-[[package]]
+-name = "windows-strings"
+-version = "0.5.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+-dependencies = [
+- "windows-link 0.2.1",
+-]
+-
+ [[package]]
+ name = "windows-sys"
+ version = "0.45.0"
+@@ -5940,7 +5925,7 @@ dependencies = [
+  "webkit2gtk-sys",
+  "webview2-com",
+  "windows",
+- "windows-core 0.61.2",
++ "windows-core",
+  "windows-version",
+  "x11-dl",
+ ]
+diff --git a/src/app/src/components/BackendManager.tsx b/src/app/src/components/BackendManager.tsx
+index 2fc620c8bfdcef2925fc5629f37685d59ab1952b..6e4b77bb6100f3a2b8c170d9eba7cb1417a25a66 100644
+--- a/src/app/src/components/BackendManager.tsx
++++ b/src/app/src/components/BackendManager.tsx
+@@ -3,6 +3,7 @@ import api, { friendlyErrorMessage } from '../api';
+ import { BackendTuning } from '../modelConfiguration';
+ import { Icon, type IconName } from './Icon';
+ import { WorkspaceCatalogLayout, WorkspaceCatalogSection } from './WorkspaceCatalogLayout';
++import { OnebitEngineLogo } from './OnebitEngineLogo';
+ import { useFocusTrap } from '../hooks/useFocusTrap';
+ import { recipeCapability } from '../features/backends/recipeMetadata';
+ import { DownloadListItem, downloadStore, isDownloadActive } from '../features/downloadManager/downloadStore';
+@@ -89,6 +90,9 @@ const RECIPE_LABELS: Record<string, string> = {
+   gufo:            'Gufo',
+   ds4:             'DwarfStar4',
+   thenoise:        'TheNoise',
++  // 1bit's own engine: the card's label is the site's wordmark, so the mark beside it reads
++  // "1bit engine" instead of the recipe id.
++  onebit:          '1bit engine',
+   loom:            'Loom',
+ };
+ 
+@@ -1230,7 +1234,7 @@ const BackendManager: React.FC<BackendManagerProps> = ({ isActive = true }) => {
+                 aria-hidden="true"
+                 data-backend-logo
+               >
+-                {logo && (
++                {logo ? (
+                   <img
+                     src={`${ENGINE_LOGO_BASE}${logo.file}`}
+                     alt=""
+@@ -1240,7 +1244,11 @@ const BackendManager: React.FC<BackendManagerProps> = ({ isActive = true }) => {
+                       event.currentTarget.parentElement!.className = 'backend-card__logo';
+                     }}
+                   />
+-                )}
++                ) : recipe === 'onebit' ? (
++                  // Upstream engines' logos are fetched from raw.githubusercontent, which the
++                  // appliance cannot reach; ours is inlined and needs no font or network.
++                  <OnebitEngineLogo />
++                ) : null}
+                 <span className="backend-card__logo-name">{engineName}</span>
+               </div>
+             </>
+diff --git a/src/app/src/components/ChatReadinessProgress.tsx b/src/app/src/components/ChatReadinessProgress.tsx
+index fc07dfbb91e83382b57e6f16416ff2c410041aa4..01a91eba5a26b10169879380e1910f57806c4f34 100644
+--- a/src/app/src/components/ChatReadinessProgress.tsx
++++ b/src/app/src/components/ChatReadinessProgress.tsx
+@@ -15,15 +15,17 @@ type RelevantDownload = {
+ interface ChatReadinessProgressProps {
+   modelName: string;
+   recipe: string;
+-  modelSizeGiB?: number;
++  modelSizeGb?: number;
+   phase: PreparationPhase | null;
+   isLoaded: boolean;
+ }
+ 
+-/** ModelInfo.size is GiB; the UX estimate assumes 1 decimal GB/s + 1 s startup. */
+-export function estimatedModelLoadPercent(sizeGiB: number | undefined, elapsedMs: number): number | null {
+-  if (sizeGiB === undefined || !Number.isFinite(sizeGiB) || sizeGiB <= 0) return null;
+-  const estimatedMs = 1000 + sizeGiB * (1024 ** 3 / 1_000_000_000) * 1000;
++/** ModelInfo.size is decimal GB (see src/cpp/include/lemon/model_size.h); the UX estimate assumes
++ *  1 GB/s + 1 s startup. This used to multiply by 1024^3/1e9, i.e. read the field as GiB — a third copy
++ *  of the unit engine#1381 wrote down once. */
++export function estimatedModelLoadPercent(sizeGb: number | undefined, elapsedMs: number): number | null {
++  if (sizeGb === undefined || !Number.isFinite(sizeGb) || sizeGb <= 0) return null;
++  const estimatedMs = 1000 + sizeGb * 1000;
+   return Math.max(0, Math.min(99, Math.floor(Math.max(0, elapsedMs) / estimatedMs * 99)));
+ }
+ 
+@@ -57,7 +59,7 @@ export function relevantChatDownload(
+ 
+ /** Isolated from ChatView: 1 Hz download updates never rerender the message thread. */
+ const ChatReadinessProgress: React.FC<ChatReadinessProgressProps> = React.memo(({
+-  modelName, recipe, modelSizeGiB, phase, isLoaded,
++  modelName, recipe, modelSizeGb, phase, isLoaded,
+ }) => {
+   const { t } = useI18n();
+   const [download, setDownload] = useState<RelevantDownload | null>(null);
+@@ -101,7 +103,7 @@ const ChatReadinessProgress: React.FC<ChatReadinessProgressProps> = React.memo((
+     : stage === 'loading' ? t('Loading model') : t('Waiting for model');
+   const percent = download ? download.percent
+     : stage === 'downloading' ? 0
+-    : stage === 'loading' ? estimatedModelLoadPercent(modelSizeGiB, elapsedMs) : null;
++    : stage === 'loading' ? estimatedModelLoadPercent(modelSizeGb, elapsedMs) : null;
+ 
+   return (
+     <div className="composer__readiness-anchor">
+diff --git a/src/app/src/components/ChatView.tsx b/src/app/src/components/ChatView.tsx
+index 385638908b0297508000fb849bf027fe2932f3a3..f17e371c6f700f45ba685c832c2cad6cc5c636a9 100644
+--- a/src/app/src/components/ChatView.tsx
++++ b/src/app/src/components/ChatView.tsx
+@@ -4623,7 +4623,7 @@ ${index}`;
+                 <ChatReadinessProgress
+                   modelName={progressModelName}
+                   recipe={progressRecipe}
+-                  modelSizeGiB={progressModelInfo?.size}
++                  modelSizeGb={progressModelInfo?.size}
+                   phase={modelPreparation?.phase || (modelPickerLoading ? 'loading' : null)}
+                   isLoaded={loadedModels.some(model => model.model_name.toLowerCase() === progressModelName.toLowerCase())}
+                 />
+diff --git a/src/app/src/components/OnebitEngineLogo.tsx b/src/app/src/components/OnebitEngineLogo.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..b46a2a4c1b80d7270371a6d29e09c0aa5c9cadac
+--- /dev/null
++++ b/src/app/src/components/OnebitEngineLogo.tsx
+@@ -0,0 +1,65 @@
++/*
++ * Copyright 2026 bong-water-water-bong
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++import React from 'react';
++
++/**
++ * The 1bit engine mark: the site's 2x2 relay cubes (site/assets/favicon.svg), one cube lit
++ * brand-blue at a time, on the card's white logo plate. Inlined rather than fetched because the
++ * appliance has no network and GUI3 downloads the other engines' logos from raw.githubusercontent;
++ * the wordmark beside it is the card's own label ("1bit engine"), so it stays real text.
++ */
++export const OnebitEngineLogo: React.FC = () => (
++  <svg
++    className="onebit-engine-logo"
++    viewBox="0 0 24 24"
++    role="img"
++    aria-label="1bit engine"
++    focusable="false"
++    data-backend-logo-mark
++    style={{ height: 32, width: 32, flex: 'none' }}
++  >
++    <style>{`
++      .onebit-engine-logo .cube {
++        fill: #010202;
++        stroke: #0230c0;
++        stroke-opacity: 0.55;
++        animation: onebit-relay 8s ease-in-out infinite;
++      }
++      .onebit-engine-logo .cube--1 { animation-delay: 0s; }
++      .onebit-engine-logo .cube--2 { animation-delay: 2s; }
++      .onebit-engine-logo .cube--3 { animation-delay: 4s; }
++      .onebit-engine-logo .cube--4 { animation-delay: 6s; }
++      @keyframes onebit-relay {
++        0%   { fill: #010202; }
++        6%   { fill: #0230c0; }
++        22%  { fill: #0230c0; }
++        28%  { fill: #010202; }
++        100% { fill: #010202; }
++      }
++      @media (prefers-reduced-motion: reduce) {
++        .onebit-engine-logo .cube { animation: none; }
++        .onebit-engine-logo .cube--1 { fill: #0230c0; }
++      }
++    `}</style>
++    <rect className="cube cube--1" x="2" y="2" width="9" height="9" rx="2" />
++    <rect className="cube cube--2" x="13" y="2" width="9" height="9" rx="2" />
++    <rect className="cube cube--3" x="2" y="13" width="9" height="9" rx="2" />
++    <rect className="cube cube--4" x="13" y="13" width="9" height="9" rx="2" />
++  </svg>
++);
++
++export default OnebitEngineLogo;
+diff --git a/src/app/tests/chat-readiness-progress.runtime.cjs b/src/app/tests/chat-readiness-progress.runtime.cjs
+index 9b3a093a64f312b34d3de8df72fb721bdb20eb19..2bf64f72275a3d757465de81f2e5c7c399fd6909 100644
+--- a/src/app/tests/chat-readiness-progress.runtime.cjs
++++ b/src/app/tests/chat-readiness-progress.runtime.cjs
+@@ -28,9 +28,10 @@ vm.runInNewContext(compiled.outputText, context);
+ const { estimatedModelLoadPercent: estimate, relevantChatDownload: select } = context.module.exports;
+ 
+ assert.equal(estimate(1, 0), 0);
+-assert.equal(estimate(1, 1000 + 1024 ** 3 / 1_000_000_000 * 1000), 99);
++// ModelInfo.size is decimal GB on the fork (lemon/model_size.h): 1 GB at 1 GB/s + 1 s startup = 2 s.
++assert.equal(estimate(1, 2000), 99);
+ assert.equal(estimate(1, 1_000_000), 99, 'loading must never show 100%');
+-assert.equal(estimate(8, 1000), 10, 'larger models take proportionally longer');
++assert.equal(estimate(8, 1000), 11, 'larger models take proportionally longer');
+ assert.equal(estimate(undefined, 2000), null, 'unknown size is indeterminate');
+ assert.equal(estimate(0, 2000), null);
+ assert.equal(estimate(-1, 2000), null);
+@@ -50,7 +51,7 @@ assert.equal(select([{ ...model, status: 'completed', running: true }], 'My-Mode
+   'server finalization is still considered active');
+ 
+ const chatSource = fs.readFileSync(path.join(root, 'src/components/ChatView.tsx'), 'utf8');
+-assert.match(chatSource, /<ChatReadinessProgress[\s\S]*modelSizeGiB=/);
++assert.match(chatSource, /<ChatReadinessProgress[\s\S]*modelSizeGb=/);
+ const indicatorAt = chatSource.indexOf('<ChatReadinessProgress');
+ const modelStackAt = chatSource.indexOf('<div className="composer__model-stack">');
+ const entryAt = chatSource.indexOf('<div className={`composer__entry${hasComposerSettings');
+diff --git a/src/app/tests/onebit-logo.runtime.cjs b/src/app/tests/onebit-logo.runtime.cjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..401b97a6da326134a2ae5459357b17294a099efa
+--- /dev/null
++++ b/src/app/tests/onebit-logo.runtime.cjs
+@@ -0,0 +1,78 @@
++/*
++ * Copyright 2026 bong-water-water-bong
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The onebit backend card's logo (TOS3-C26 item 2): the 1bit engine mark is ours, inlined, and
++// rendered on the card for the `onebit` recipe. Rendered here rather than pattern-matched, so a
++// component that stops drawing the mark fails instead of still looking wired up.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const ts = require('typescript');
++const React = require('react');
++const { renderToStaticMarkup } = require('react-dom/server');
++
++const componentPath = path.resolve(__dirname, '../src/components/OnebitEngineLogo.tsx');
++const managerPath = path.resolve(__dirname, '../src/components/BackendManager.tsx');
++const componentSource = fs.readFileSync(componentPath, 'utf8');
++const managerSource = fs.readFileSync(managerPath, 'utf8');
++
++// Our own file, so it carries the notice.
++assert.match(componentSource, /Copyright 2026 bong-water-water-bong/);
++assert.match(componentSource, /SPDX-License-Identifier: Apache-2\.0/);
++
++// The appliance has no network: the mark may not be fetched, and it may not need a font either.
++// (the only URL allowed is the license header's)
++assert.doesNotMatch(componentSource, /https?:\/\/(?!www\.apache\.org)/);
++assert.doesNotMatch(componentSource, /fetch\(|<img|url\(|\.png|\.woff|XMLHttpRequest/);
++
++const compiled = ts.transpileModule(componentSource, {
++  compilerOptions: {
++    target: ts.ScriptTarget.ES2022,
++    module: ts.ModuleKind.CommonJS,
++    jsx: ts.JsxEmit.React,
++    esModuleInterop: true,
++  },
++  fileName: componentPath,
++  reportDiagnostics: true,
++});
++const errors = (compiled.diagnostics || []).filter(d => d.category === ts.DiagnosticCategory.Error);
++assert.equal(errors.length, 0, errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')).join('\n'));
++
++const module_ = { exports: {} };
++new Function('require', 'module', 'exports', compiled.outputText)(require, module_, module_.exports);
++const markup = renderToStaticMarkup(React.createElement(module_.exports.OnebitEngineLogo));
++
++// 2x2 relay cubes = four rects, one lit at a time, and the reduced-motion branch that keeps a
++// still frame meaningful.
++assert.equal((markup.match(/<rect/g) || []).length, 4, markup);
++assert.match(markup, /aria-label="1bit engine"/);
++assert.match(markup, /viewBox="0 0 24 24"/);
++assert.match(markup, /@keyframes onebit-relay/);
++assert.match(markup, /prefers-reduced-motion/);
++// The relay animation names a different delay per cube, or all four light together.
++const delays = new Set(markup.match(/animation-delay: \d+s/g) || []);
++assert.equal(delays.size, 4, [...delays].join(','));
++assert.match(markup, /data-backend-logo-mark/);
++
++// And it reaches the card: the `onebit` recipe has the label the logo's wordmark needs, and the
++// card's logo branch renders our mark instead of going to the remote engines directory.
++assert.match(managerSource, /import \{ OnebitEngineLogo \} from '\.\/OnebitEngineLogo';/);
++assert.match(managerSource, /onebit:\s+'1bit engine',/);
++assert.match(managerSource, /recipe === 'onebit' \? \(\s*(?:\/\/[^\n]*\n\s*)*<OnebitEngineLogo \/>/);
++assert.doesNotMatch(managerSource, /ENGINE_LOGOS[\s\S]{0,400}onebit:/, 'onebit must not be a remote logo');
++
++console.log('onebit logo: PASS');
+diff --git a/src/web-app/package-lock.json b/src/web-app/package-lock.json
+index 46f2cfed70bbc42f8545da7540041debe0b22f45..f822e6c37b0c37cd9ec194a921c67c780ecfa8f1 100644
+--- a/src/web-app/package-lock.json
++++ b/src/web-app/package-lock.json
+@@ -10,18 +10,17 @@
+       "license": "Apache-2.0",
+       "devDependencies": {
+         "@types/dompurify": "^3.0.5",
+-        "@types/katex": "^0.16.7",
+         "@types/markdown-it": "^14.1.2",
+         "@types/react": "^19.2.2",
+         "@types/react-dom": "^19.2.2",
+         "axios": "^1.6.2",
+         "css-loader": "^7.1.2",
+-        "dompurify": "^3.4.7",
++        "dompurify": "^3.5.1",
+         "highlight.js": "^11.11.1",
+         "html-webpack-plugin": "^5.6.4",
+-        "katex": "^0.16.25",
++        "katex": "^0.18.2",
+         "lucide-react": "1.25.0",
+-        "markdown-it": "^14.1.0",
++        "markdown-it": "^14.3.3",
+         "markdown-it-texmath": "^1.0.0",
+         "react": "^19.2.0",
+         "react-dom": "^19.2.0",
+@@ -135,12 +134,6 @@
+       "integrity": "sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==",
+       "dev": true
+     },
+-    "node_modules/@types/katex": {
+-      "version": "0.16.8",
+-      "resolved": "https://registry.npmjs.org/@types/katex/-/katex-0.16.8.tgz",
+-      "integrity": "sha512-trgaNyfU+Xh2Tc+ABIb44a5AYUpicB3uwirOioeOkNPPbmgRNtcWyDeeFRzjPZENO9Vq8gvVqfhaaXWLlevVwg==",
+-      "dev": true
+-    },
+     "node_modules/@types/linkify-it": {
+       "version": "5.0.0",
+       "resolved": "https://registry.npmjs.org/@types/linkify-it/-/linkify-it-5.0.0.tgz",
+@@ -887,10 +880,11 @@
+       }
+     },
+     "node_modules/dompurify": {
+-      "version": "3.4.10",
+-      "resolved": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.10.tgz",
+-      "integrity": "sha512-0xzNv0e7oYC6yyuOGZIABPM4qtg3QxLFniDNPP4ZP90wR8Yq3zgwpRbrNiT4N3IKqDbbYFEJLV+JWEs19aZ//w==",
++      "version": "3.5.1",
++      "resolved": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
++      "integrity": "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==",
+       "dev": true,
++      "license": "(MPL-2.0 OR Apache-2.0)",
+       "optionalDependencies": {
+         "@types/trusted-types": "^2.0.7"
+       }
+@@ -1533,21 +1527,32 @@
+       "dev": true
+     },
+     "node_modules/katex": {
+-      "version": "0.16.45",
+-      "resolved": "https://registry.npmjs.org/katex/-/katex-0.16.45.tgz",
+-      "integrity": "sha512-pQpZbdBu7wCTmQUh7ufPmLr0pFoObnGUoL/yhtwJDgmmQpbkg/0HSVti25Fu4rmd1oCR6NGWe9vqTWuWv3GcNA==",
++      "version": "0.18.10",
++      "resolved": "https://registry.npmjs.org/katex/-/katex-0.18.10.tgz",
++      "integrity": "sha512-/B6p9eY9DX7aHBfpkHdpirDTZ5QH9xTwL9y837PWuzuv41O5jFdqNQwVQEQsimY0/iVNkwBY4+4hMfhQ7d4Dbw==",
+       "dev": true,
+       "funding": [
+         "https://opencollective.com/katex",
+         "https://github.com/sponsors/katex"
+       ],
++      "license": "MIT",
+       "dependencies": {
+-        "commander": "^8.3.0"
++        "commander": "^15.0.0"
+       },
+       "bin": {
+         "katex": "cli.js"
+       }
+     },
++    "node_modules/katex/node_modules/commander": {
++      "version": "15.1.0",
++      "resolved": "https://registry.npmjs.org/commander/-/commander-15.1.0.tgz",
++      "integrity": "sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
+     "node_modules/kind-of": {
+       "version": "6.0.3",
+       "resolved": "https://registry.npmjs.org/kind-of/-/kind-of-6.0.3.tgz",
+@@ -1558,10 +1563,21 @@
+       }
+     },
+     "node_modules/linkify-it": {
+-      "version": "5.0.0",
+-      "resolved": "https://registry.npmjs.org/linkify-it/-/linkify-it-5.0.0.tgz",
+-      "integrity": "sha512-5aHCbzQRADcdP+ATqnDuhhJ/MRIqDkZX5pyjFHRRysS8vZ5AbqGEoFIb6pYHPZ+L/OC2Lc+xT8uHVVR5CAK/wQ==",
++      "version": "5.0.2",
++      "resolved": "https://registry.npmjs.org/linkify-it/-/linkify-it-5.0.2.tgz",
++      "integrity": "sha512-ONTm2jCMAVZjgQa/Fy1kScXsuOoF5NPTsoFBdE1KVIZ2vAh/r9+Bqo+0jINCBYnavTPQZz38QzFTme79ENoN3Q==",
+       "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/puzrin"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/markdown-it"
++        }
++      ],
++      "license": "MIT",
+       "dependencies": {
+         "uc.micro": "^2.0.0"
+       }
+@@ -1617,14 +1633,25 @@
+       }
+     },
+     "node_modules/markdown-it": {
+-      "version": "14.1.1",
+-      "resolved": "https://registry.npmjs.org/markdown-it/-/markdown-it-14.1.1.tgz",
+-      "integrity": "sha512-BuU2qnTti9YKgK5N+IeMubp14ZUKUUw7yeJbkjtosvHiP0AZ5c8IAgEMk79D0eC8F23r4Ac/q8cAIFdm2FtyoA==",
++      "version": "14.3.3",
++      "resolved": "https://registry.npmjs.org/markdown-it/-/markdown-it-14.3.3.tgz",
++      "integrity": "sha512-L//tDAkjTjJCU6pBUSBTgs3Kg4InVaZuUZog/b6V12UKhcDQ7S78877ibbCanRExwPuYP1CZD7Gd2dxSy1GXRg==",
+       "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/puzrin"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/markdown-it"
++        }
++      ],
++      "license": "MIT",
+       "dependencies": {
+         "argparse": "^2.0.1",
+-        "entities": "^4.4.0",
+-        "linkify-it": "^5.0.0",
++        "entities": "^4.5.0",
++        "linkify-it": "^5.0.2",
+         "mdurl": "^2.0.0",
+         "punycode.js": "^2.3.1",
+         "uc.micro": "^2.1.0"
+@@ -2390,7 +2417,8 @@
+       "version": "2.1.0",
+       "resolved": "https://registry.npmjs.org/uc.micro/-/uc.micro-2.1.0.tgz",
+       "integrity": "sha512-ARDJmphmdvUk6Glw7y9DQ2bFkKBHwQHLi2lsaH6PPmz/Ka9sFOBsBluozhDltWmnv9u/cF6Rt87znRTPV+yp/A==",
+-      "dev": true
++      "dev": true,
++      "license": "MIT"
+     },
+     "node_modules/undici-types": {
+       "version": "7.19.2",
+diff --git a/src/web-app/package.json b/src/web-app/package.json
+index bfbff8d07daa525fa696dc37495275709235d60a..35df9c6c4326c8a5762b3409c6514e888e3e18f0 100644
+--- a/src/web-app/package.json
++++ b/src/web-app/package.json
+@@ -14,28 +14,27 @@
+   "author": "",
+   "license": "Apache-2.0",
+   "devDependencies": {
+-    "@types/katex": "^0.16.7",
++    "@types/dompurify": "^3.0.5",
+     "@types/markdown-it": "^14.1.2",
+     "@types/react": "^19.2.2",
+     "@types/react-dom": "^19.2.2",
+     "axios": "^1.6.2",
+     "css-loader": "^7.1.2",
++    "dompurify": "^3.5.1",
+     "highlight.js": "^11.11.1",
+     "html-webpack-plugin": "^5.6.4",
+-    "katex": "^0.16.25",
++    "katex": "^0.18.2",
+     "lucide-react": "1.25.0",
+-    "markdown-it": "^14.1.0",
++    "markdown-it": "^14.3.3",
+     "markdown-it-texmath": "^1.0.0",
+     "react": "^19.2.0",
+     "react-dom": "^19.2.0",
++    "react-icons": "5.7.0",
+     "style-loader": "^4.0.0",
+     "ts-loader": "^9.5.4",
+     "typescript": "^5.3.3",
+     "webpack": "^5.102.1",
+-    "webpack-cli": "^6.0.1",
+-    "@types/dompurify": "^3.0.5",
+-    "dompurify": "^3.4.7",
+-    "react-icons": "5.7.0"
++    "webpack-cli": "^6.0.1"
+   },
+   "overrides": {
+     "lodash": "~4.17.21"

@@ -70,7 +70,7 @@ wait_up() {  # <port>
     return 1
 }
 
-"$bin" serve -m "$model" --device cpu --port 0 >"$scratch/inproc.log" 2>&1 &
+env -u LLAMA_ARG_THREADS "$bin" serve -m "$model" --device cpu --port 0 >"$scratch/inproc.log" 2>&1 &
 p1=$!; PIDS="$PIDS $p1"
 port=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1 | grep . && break; sleep 0.25; done)
 if [ -z "${port:-}" ] || ! wait_up "$port"; then
@@ -79,6 +79,10 @@ else
     check "the default route starts" "true"
     check "the default route says it serves in this process" 'grep -q "served in this process" "$scratch/inproc.log"'
     check "the default route spawns no llama-server child" '! grep -q "llama-server$" "$scratch/inproc.log"'
+    # engine#3848 follow-up: the child's default is common_cpu_get_num_math() (physical cores), not llama.cpp's
+    # library default GGML_DEFAULT_N_THREADS=4; the in-process route must resolve the same number at defaults.
+    inproc_threads=$(sed -n 's/.*in-process n_threads = \([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1)
+    check "the in-process default reports its resolved n_threads (${inproc_threads:-?})" '[ -n "${inproc_threads:-}" ]'
     # BACKLOG cl-3849 12-13 18:5xZ: the in-process route opened every --device cpu serve with ngl 999, so the "CPU" route
     # put the whole model on HRX (4-5 GiB of GTT per process). It must ask for the child's -ngl 0, and an explicit
     # --device cpu must keep the HRX runtime closed in THIS process (engine#3590's rule, which only the child env had).
@@ -116,11 +120,14 @@ fi
 fi
 kill -9 $p1 2>/dev/null; wait $p1 2>/dev/null; p1=
 
-"$bin" serve -m "$model" --device cpu --llama-child --port 0 >"$scratch/child.log" 2>&1 &
+env -u LLAMA_ARG_THREADS "$bin" serve -m "$model" --device cpu --llama-child --port 0 >"$scratch/child.log" 2>&1 &
 p2=$!; PIDS="$PIDS $p2"
 port2=$(for _ in $(seq 1 120); do sed -n 's/.*ready on http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$scratch/child.log" | head -1 | grep . && break; sleep 0.25; done)
 if [ -n "${port2:-}" ] && wait_up "$port2"; then
     check "--llama-child spawns the child again" 'grep -q "llama-server" "$scratch/child.log"'
+    child_threads=$(sed -n 's/.*llama threadpool init, n_threads = \([0-9]*\).*/\1/p' "$scratch/child.log" | head -1)
+    check "in-process default n_threads equals the child default (${inproc_threads:-?} vs ${child_threads:-?})" \
+        '[ -n "${inproc_threads:-}" ] && [ -n "${child_threads:-}" ] && [ "$inproc_threads" = "$child_threads" ]'
     check "--llama-child answers chat" \
         'curl -s -m 60 -X POST "http://127.0.0.1:$port2/v1/chat/completions" -H "content-type: application/json" -d "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":2}" | grep -q choices'
 else
@@ -128,6 +135,19 @@ else
     check "--llama-child without a child binary names the problem" 'grep -qi "llama-server\|no child" "$scratch/child.log"'
 fi
 kill -9 $p2 2>/dev/null; wait $p2 2>/dev/null; p2=
+
+# LLAMA_ARG_THREADS is the child's `-t` override (common/arg.cpp:set_env); the in-process route must use the
+# same value instead of falling back to its own default on the same command line.
+LLAMA_ARG_THREADS=3 "$bin" serve -m "$model" --device cpu --port 0 >"$scratch/env-inproc.log" 2>&1 &
+pe1=$!; PIDS="$PIDS $pe1"
+for _ in $(seq 1 120); do grep -q "served in this process" "$scratch/env-inproc.log" && break; sleep 0.25; done
+check "LLAMA_ARG_THREADS=3 reaches the in-process route" 'grep -q "in-process n_threads = 3 (n_threads_batch = 3)" "$scratch/env-inproc.log"'
+kill -9 $pe1 2>/dev/null; wait $pe1 2>/dev/null; pe1=
+LLAMA_ARG_THREADS=3 "$bin" serve -m "$model" --device cpu --llama-child --port 0 >"$scratch/env-child.log" 2>&1 &
+pe2=$!; PIDS="$PIDS $pe2"
+for _ in $(seq 1 120); do grep -q "ready on http" "$scratch/env-child.log" && break; sleep 0.25; done
+check "the child sees the same LLAMA_ARG_THREADS=3" 'grep -q "llama threadpool init, n_threads = 3" "$scratch/env-child.log"'
+kill -9 $pe2 2>/dev/null; wait $pe2 2>/dev/null; pe2=
 
 # a flag nobody can find is a flag that does not exist: the help has to name it, next to the default it replaces
 check "--help documents --llama-child" '"$bin" serve --help 2>&1 | grep -q -- "--llama-child"'

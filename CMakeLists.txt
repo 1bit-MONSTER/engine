@@ -2110,6 +2110,13 @@ add_test(NAME gguf_meta COMMAND gguf_meta_test)
 add_executable(fa_default_test tests/fa_default_test.cpp)
 target_include_directories(fa_default_test PRIVATE app)
 add_test(NAME fa_default COMMAND fa_default_test)
+# engine#3848 follow-up: the in-process route's default CPU threads must match the llama-server child's
+# (common_cpu_get_num_math: physical cores, LLAMA_ARG_THREADS wins). Header only, fake sysfs, runs in CI.
+add_executable(llama_threads_test tests/llama_threads_test.cpp)
+target_include_directories(llama_threads_test PRIVATE app)
+add_test(NAME llama_threads COMMAND llama_threads_test)
+add_dependencies(onebit llama_threads_test)
+add_dependencies(npu_sampling_test llama_threads_test)
 # the PLE/engram table a Qwen4-class model ships beside itself (app/ple_shards.h, engine#3852): which
 # file serve hands llama-server as --ple, worked out as data; runs in CI, no model needed.
 add_executable(ple_shards_test tests/ple_shards_test.cpp app/ple_shards.cpp)

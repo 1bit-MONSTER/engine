@@ -26,6 +26,7 @@
 
 #include "llama_backends.h"
 #include "llama_reasoning.h"
+#include "llama_threads.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -243,6 +244,14 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
     if (n_ctx <= 0)
         std::fprintf(stderr, "1bit serve: ctx %u is the model's own (no --ctx-size; --ctx N caps it)\n", ctx);
     cp.n_ctx   = ctx;
+    // engine#3848 follow-up: llama_context_default_params() leaves n_threads/n_threads_batch at 4, while the
+    // llama-server child uses common_cpu_get_num_math() (physical cores) and honours LLAMA_ARG_THREADS; on a
+    // 16-core box the default in-process route therefore ran 4-threaded at 0.73x the child. Take the child's
+    // rule so the default answers (and measures) the same way; the log line below prints the resolved values
+    // because the test row compares them with the child's own `llama threadpool init, n_threads = N` line.
+    const int n_threads = onebit::llama_threads::default_threads();
+    cp.n_threads       = n_threads;
+    cp.n_threads_batch = n_threads;
     // A prompt is ONE llama_batch here, and llama_decode asserts n_tokens <= n_batch: sizing the batch at a
     // fixed 2048 meant any conversation past 2048 tokens aborted the process on the shipped --ctx 4096
     // (review, 12-10). Item 3 revisits the batch for real concurrency; until then it tracks the context.
@@ -264,6 +273,8 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
     }
 
     s.vocab   = llama_model_get_vocab(s.model);
+    std::fprintf(stderr, "1bit serve: in-process n_threads = %d (n_threads_batch = %d)\n",
+                 static_cast<int>(llama_n_threads(s.ctx)), static_cast<int>(llama_n_threads_batch(s.ctx)));
     s.n_ctx   = static_cast<int>(llama_n_ctx(s.ctx));
     // ASK THE CONTEXT, not the params: llama-context.cpp clamps what it keeps to min(n_ctx, n_batch), so
     // `--ctx 1024` gets an effective batch of 1024 no matter what was requested -- and a guard reading

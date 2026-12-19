@@ -41,5 +41,5 @@ test-hrx-no-device                     # Failed -- "the registry still has a dev
 # (#728 fixed qwen4exp / minimax-m3 / glm5-next) are gone; the 6 pre-existing archs remain: minimax-01
 # (Roundtrip FAIL) and zaya1 (node 13), raon1 (node 64), limite (node 37), inkling2 / inkling2_loop
 # (node 50) with `graph_compute: unsupported HRX node ... L2_NORM`. Kept until those are fixed; the
-# baseline format cannot name archs for this table-printing test (BACKLOG asks for an arch-list ratchet).
-test-llama-archs                       # Failed -- HRX0 device column, same 6 pre-existing archs as the static list: minimax-01 Roundtrip FAIL; zaya1/raon1/limite/inkling2/inkling2_loop unsupported HRX node L2_NORM Strict both-ways arch list (arch, flavour, failing node/op, reason; an unexpected pass fails too): archlist=tools/ci/test_llama_archs_known_fail.json
+# strict arch list is enabled on the static row first - this DL row follows once its arch set is measured.
+test-llama-archs                       # Failed -- HRX0 device column, same 6 pre-existing archs as the static list: minimax-01 Roundtrip FAIL; zaya1/raon1/limite/inkling2/inkling2_loop unsupported HRX node L2_NORM. The strict both-ways arch list is enabled on the static row only for now (tools/ci/test_llama_archs_known_fail.json entries are declared for the static flavour); this DL tree's arch set has not been measured through the parser yet -- add the archlist pointer (see the static row) here once it is

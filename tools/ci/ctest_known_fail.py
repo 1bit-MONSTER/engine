@@ -1110,7 +1110,6 @@ Errors while running CTest
         c_unsup = ("|           arch_c|" + "AMD Radeon 8060S Graphics (gfx1151) (HRX0)| Dense|"
                    "graph_compute: unsupported HRX node 7: L2_NORM output=9:f32[64,2,64,1]<-L2_NORM "
                    "inputs=[8:f32[64,2,64,1]<-ADD] consumers=[10:RESHAPE]")
-        c_ok = arow("arch_c", ["OK (1.00e-07)", "OK", "OK (0.00e+00)"], cls="Dense")
         d_nmse = arow("arch_d", ["FAIL (2.00e+00)", "OK", "OK (0.00e+00)"])
         exact = arch_last([a_nmse, c_unsup, asummary(2, 2)])
         got = arch_check(aroot, decl, "static", exact)

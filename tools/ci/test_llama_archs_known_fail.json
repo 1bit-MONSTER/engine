@@ -1,39 +1,51 @@
 {
-  "about": "Strict both-ways known-fail list for the test-llama-archs ctest row (orchestrator 2026-12-19; the pytest xfail(strict=True) / LLVM lit XFAIL+XPASS / IREE CTS IREE_CTS_VERIFY_XFAILS contract): a measured arch failure NOT listed here is a NEW failure and fails the gate; a listed entry whose arch no longer fails is an UNEXPECTED PASS and fails the gate too, so a stale entry cannot go quiet. Read by tools/ci/ctest_known_fail.py when the row's baseline line carries archlist=tools/ci/test_llama_archs_known_fail.json. Every entry pins the arch, the build flavour (static = tools/ci/ctest_known_fail.txt, dl = tools/ci/ctest_known_fail_dl.txt), the measured failure (the `unsupported HRX node ...` key the row prints, or `<check>: FAIL` from the HRX0 table columns NMSE vs. CPU / Roundtrip / Mixed batch) and the reason. Update both this file and the row's comment when a pin fixes or breaks an arch.",
+  "about": "Strict both-ways known-fail list for the test-llama-archs ctest row (orchestrator 2026-12-19; the pytest xfail(strict=True) / LLVM lit XFAIL+XPASS / IREE CTS IREE_CTS_VERIFY_XFAILS contract): a measured arch failure NOT listed here is a NEW failure and fails the gate; a listed entry whose arch no longer fails is an UNEXPECTED PASS and fails the gate too, so a stale entry cannot go quiet. Read by tools/ci/ctest_known_fail.py when the row's baseline line carries archlist=tools/ci/test_llama_archs_known_fail.json. Every entry pins the arch, the build flavour (static = tools/ci/ctest_known_fail.txt, dl = tools/ci/ctest_known_fail_dl.txt; the tool filters by the baseline filename), the measured failure (the `unsupported HRX node ...` key the row prints, or `<check>: FAIL` from the HRX0 table columns NMSE vs. CPU / Roundtrip / Mixed batch) and the reason. All entries here are declared for the static flavour only: that is the set measured through the parser at f8c98e95a (hrx_build LastTest.log). The DL tree runs the same row but its arch set has not been measured through the parser yet, so ctest_known_fail_dl.txt does not carry archlist= until it is; when measured, add dl to the flavours and the pointer to the DL row. Update this file and the row's comment when a pin fixes or breaks an arch.",
   "entries": [
     {
       "arch": "zaya1",
-      "flavours": ["static", "dl"],
+      "flavours": [
+        "static"
+      ],
       "failure": "unsupported HRX node: L2_NORM node=13 shape=f32[128,2,64,1] from=ADD consumers=14:SCALE",
-      "reason": "standalone L2_NORM (consumed by SCALE): ggml-hrx had L2_NORM in the bare capability list and an in-tree matcher only inside the gated-delta-net fused patterns - then 'unsupported HRX node ... L2_NORM'. The HIP add-on serves it as hip.l2_norm_f32; the in-tree loom-libs ops/l2_norm_f32.loom kernel ggml_l2_norm_f32 + common.l2_norm_f32 matcher is the fix - remove this entry at the pin that carries it."
+      "reason": "Standalone L2_NORM (f32, from ADD, consumed by SCALE) - ggml-hrx keeps L2_NORM in its bare capability list but has an in-tree matcher only inside the gated-delta-net/qwen fused patterns, so the standalone node stops the graph with 'unsupported HRX node'. The HIP add-on serves it as hip.l2_norm_f32 in add-on builds. Fix on owner direction (2026-12-19 23:25/23:40): upstream llama.cpp's experimental HRX backend is built in beside ours and takes only what ours refuses (see ~/briefs/UPSTREAM-HRX-INVENTORY.md), or any standalone in-tree L2_NORM matcher - remove this entry at the pin that carries it."
     },
     {
       "arch": "raon1",
-      "flavours": ["static", "dl"],
+      "flavours": [
+        "static"
+      ],
       "failure": "unsupported HRX node: L2_NORM node=64 shape=f32[128,1,64,1] from=RESHAPE consumers=",
-      "reason": "standalone L2_NORM (from RESHAPE, no consumer recorded): same gap as zaya1 - in-tree matcher only in the gated-delta-net patterns; add-on hip.l2_norm_f32 serves it. Fixed by ggml_l2_norm_f32 + common.l2_norm_f32 - remove at that pin."
+      "reason": "Standalone L2_NORM (f32, from RESHAPE, no consumer recorded) - ggml-hrx keeps L2_NORM in its bare capability list but has an in-tree matcher only inside the gated-delta-net/qwen fused patterns, so the standalone node stops the graph with 'unsupported HRX node'. The HIP add-on serves it as hip.l2_norm_f32 in add-on builds. Fix on owner direction (2026-12-19 23:25/23:40): upstream llama.cpp's experimental HRX backend is built in beside ours and takes only what ours refuses (see ~/briefs/UPSTREAM-HRX-INVENTORY.md), or any standalone in-tree L2_NORM matcher - remove this entry at the pin that carries it."
     },
     {
       "arch": "limite",
-      "flavours": ["static", "dl"],
+      "flavours": [
+        "static"
+      ],
       "failure": "unsupported HRX node: L2_NORM node=37 shape=f32[64,2,64,1] from=ADD consumers=38:RESHAPE",
-      "reason": "standalone L2_NORM (from ADD, consumed by RESHAPE): same gap as zaya1 - in-tree matcher only in the gated-delta-net patterns; add-on hip.l2_norm_f32 serves it. Fixed by ggml_l2_norm_f32 + common.l2_norm_f32 - remove at that pin."
+      "reason": "Standalone L2_NORM (f32, from ADD, consumed by RESHAPE) - ggml-hrx keeps L2_NORM in its bare capability list but has an in-tree matcher only inside the gated-delta-net/qwen fused patterns, so the standalone node stops the graph with 'unsupported HRX node'. The HIP add-on serves it as hip.l2_norm_f32 in add-on builds. Fix on owner direction (2026-12-19 23:25/23:40): upstream llama.cpp's experimental HRX backend is built in beside ours and takes only what ours refuses (see ~/briefs/UPSTREAM-HRX-INVENTORY.md), or any standalone in-tree L2_NORM matcher - remove this entry at the pin that carries it."
     },
     {
       "arch": "inkling2",
-      "flavours": ["static", "dl"],
+      "flavours": [
+        "static"
+      ],
       "failure": "unsupported HRX node: L2_NORM node=50 shape=f32[32,4,64,1] from=MUL consumers=51:SCALE",
-      "reason": "standalone L2_NORM (from MUL, consumed by SCALE): same gap as zaya1 - in-tree matcher only in the gated-delta-net patterns; add-on hip.l2_norm_f32 serves it. Fixed by ggml_l2_norm_f32 + common.l2_norm_f32 - remove at that pin."
+      "reason": "Standalone L2_NORM (f32, from MUL, consumed by SCALE) - ggml-hrx keeps L2_NORM in its bare capability list but has an in-tree matcher only inside the gated-delta-net/qwen fused patterns, so the standalone node stops the graph with 'unsupported HRX node'. The HIP add-on serves it as hip.l2_norm_f32 in add-on builds. Fix on owner direction (2026-12-19 23:25/23:40): upstream llama.cpp's experimental HRX backend is built in beside ours and takes only what ours refuses (see ~/briefs/UPSTREAM-HRX-INVENTORY.md), or any standalone in-tree L2_NORM matcher - remove this entry at the pin that carries it."
     },
     {
       "arch": "inkling2_loop",
-      "flavours": ["static", "dl"],
+      "flavours": [
+        "static"
+      ],
       "failure": "unsupported HRX node: L2_NORM node=50 shape=f32[32,4,64,1] from=MUL consumers=51:SCALE",
-      "reason": "standalone L2_NORM (from MUL, consumed by SCALE): same gap as zaya1 - in-tree matcher only in the gated-delta-net patterns; add-on hip.l2_norm_f32 serves it. Fixed by ggml_l2_norm_f32 + common.l2_norm_f32 - remove at that pin."
+      "reason": "Standalone L2_NORM (f32, from MUL, consumed by SCALE) - ggml-hrx keeps L2_NORM in its bare capability list but has an in-tree matcher only inside the gated-delta-net/qwen fused patterns, so the standalone node stops the graph with 'unsupported HRX node'. The HIP add-on serves it as hip.l2_norm_f32 in add-on builds. Fix on owner direction (2026-12-19 23:25/23:40): upstream llama.cpp's experimental HRX backend is built in beside ours and takes only what ours refuses (see ~/briefs/UPSTREAM-HRX-INVENTORY.md), or any standalone in-tree L2_NORM matcher - remove this entry at the pin that carries it."
     },
     {
       "arch": "minimax-01",
-      "flavours": ["static", "dl"],
+      "flavours": [
+        "static"
+      ],
       "failure": "Roundtrip: FAIL",
       "reason": "HRX0 Roundtrip column FAIL (NMSE vs. CPU OK 2.27e-07, Mixed batch OK 3.61e-08) at pin f8c98e95a - the serialized-state roundtrip diverges on HRX0; cause not yet measured (needs a triage row, not the L2_NORM gap)."
     }

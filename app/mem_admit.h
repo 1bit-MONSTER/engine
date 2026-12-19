@@ -549,7 +549,7 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
 // engine#4644: the one line serve prints when default_ctx chose a context on its own (the child route and
 // the in-process route print the same text; `1bit serve: memory: ` is the caller's prefix).
 inline std::string default_ctx_notice(const CtxChoice& c) {
-    char t[256];
+    char t[512];
     if (c.capped)
         // engine#3905: a model whose own context is above kDefaultCtxHuge is capped by default, roomy or not
         std::snprintf(t, sizeof t,

@@ -699,6 +699,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
         f"clean={s['clean']} rebased={s['rebased']} landed={s['landed-upstream']} "
         f"conflict={s['conflict']} blocked={s['blocked']} error={s['error']}"
     )
+    if args.fail_on_conflict and (s["conflict"] or s["blocked"] or s["error"]):
+        return 1
     return 0
 
 
@@ -736,6 +738,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--report-json")
     r.add_argument("--report-md")
     r.add_argument("--fail-fast", action="store_true")
+    r.add_argument(
+        "--fail-on-conflict",
+        action="store_true",
+        help="exit 1 when any topic conflicts, is blocked, or errors (default: rc 0 = report written)",
+    )
     r.set_defaults(func=cmd_replay)
     return p
 

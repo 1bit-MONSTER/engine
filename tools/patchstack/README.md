@@ -44,9 +44,10 @@ results.
   its own first topic so its upstream conflicts cannot mask code topics.
 - `manifests/lemonade.lock.json`, `manifests/llama.cpp.lock.json` — regenerated
   patch SHA-256/patch-id table and tree-equality proof for the pinned refs.
-- `patches/lemonade/*.patch` — exported proof artifact for the small Lemonade
-  stack (1.0 MB).  **The manifest + pinned base/fork commit SHAs are the source
-  of truth**; `patchstack.py export` regenerates these patches byte-identically.
+- `patches/lemonade/*.patch` — **generated data, evidence only; do not
+  hand-edit**: the exported proof artifact for the small Lemonade stack
+  (1.0 MB).  **The manifest + pinned base/fork commit SHAs are the source of
+  truth**; `patchstack.py export` regenerates these patches byte-identically.
   llama.cpp patches are **not committed** (40.7 MB total); they regenerate from
   `manifests/llama.cpp.json`.
 
@@ -162,6 +163,17 @@ not a script failure); `patchstack.py` exits 2 on invocation/manifest/IO errors.
 - **`blocked` / `error`** — skipped after an earlier conflict (`--fail-fast`),
   or patch generation failure.
 
+### Exit codes
+
+- `validate`, `export`, `verify`: `0` on success; `2` on invocation, manifest,
+  git or tree-proof failure.
+- `replay`: `0` when the report was written — **conflicts/errors are data in
+  the report, not a script failure**. Pass `--fail-on-conflict` to make
+  `conflict`/`blocked`/`error` exit `1` instead; `2` still means the report
+  could not be produced.
+- `--fail-fast` stops applying after the first conflict and marks remaining
+  topics `blocked`; by default replay continues past conflicts.
+
 ### Report format (`patchstack-report/v1`)
 
 The JSON report has top-level `schema`, `generated_at`, `manifest`, `upstream`,
@@ -175,15 +187,27 @@ a compact table for `~/briefs/canary/YYYY-MM-DD.md`.
 ### Canary integration
 
 The nightly canary (`tools/canary/nightly_canary.py`, engine PR #4658) reads
-`tools/patchstack/manifests/<fork>.json`, fetches the manifest `base` and
-`fork_ref` commits read-only into its throwaway repo, then runs `replay` with
-that repo and the fetched newest upstream SHA.  No lane-directory dependency:
-the committed manifest + pinned SHAs regenerate the patches byte-identically.
+`tools/patchstack/manifests/<fork>.json` and fetches the manifest `base` and
+`fork_ref` commits read-only into its throwaway repo.  At #4658 it embeds its
+own `replay_patchstack` implementation rather than invoking `patchstack.py`;
+both consume the same `patchstack/v1` manifest and regenerate the same
+path-sliced patches, so there is no lane-directory dependency.  Status mapping
+between the two vocabularies:
+
+| `patchstack.py` report | canary (`#4658`) status | meaning |
+|---|---|---|
+| `clean` | `clean` | direct `git apply` exact |
+| `rebased` | `fuzz` | GNU patch fuzz or 3-way apply without conflict |
+| `landed-upstream` | `empty` | change already present / dropped |
+| `conflict` | `conflict` | did not apply; conflict files listed |
+
 A `landed-upstream` topic is a candidate to drop from the next manifest refresh
 (after the corresponding upstream PR is merged by the human submitter); a
-`conflict` topic is a rebase item, not an upstream issue.  The canary must keep
-its own full-delta merge report for context, but the topic report is the
-actionable signal.
+`conflict` topic is a rebase item, not an upstream issue.  The canary keeps its
+own full-delta merge report for context; the per-topic report is the actionable
+signal.  `patchstack.py` is the standalone verifier/CLI (including `verify` and
+`replay --report-json`); if the canary is switched to call it later, the JSON
+shape is documented above.
 
 ## Current proofs (2026-12-19)
 
@@ -202,7 +226,9 @@ actionable signal.
 
 ```sh
 python3 -m unittest tools/patchstack/tests/test_patchstack.py
+# ctest -R '^patchstack_self$'
 ```
 
 The test creates a tiny temporary git repo; it does not touch the network,
-upstreams, or the engine pin.
+upstreams, or the engine pin. It is registered in `CMakeLists.txt` as
+`patchstack_self`.

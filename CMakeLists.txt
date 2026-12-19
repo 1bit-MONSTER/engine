@@ -1589,6 +1589,9 @@ add_python_test(tool_selftest_amdxdna_tdr_report ${CMAKE_SOURCE_DIR}/tools/amdxd
 # value-head permutation), and a pack + verify of a small qwen35 GGUF the test writes itself, with the three inputs it
 # has to refuse. numpy only: no gguf package, no model, no device.
 add_python_test(tool_selftest_qwen35_to_q4nx ${CMAKE_SOURCE_DIR}/tools/qwen35_to_q4nx.py selftest)
+# tools/patchstack/: manifest validator, tree-proof verifier and replay for the nightly canary.
+# The unittest file creates tiny temporary git repositories; no network, no device, no fork checkout.
+add_python_test(patchstack_self ${CMAKE_SOURCE_DIR}/tools/patchstack/tests/test_patchstack.py)
 add_python_test(qwen35_to_q4nx ${CMAKE_SOURCE_DIR}/tests/qwen35_to_q4nx_test.py)
 # engine#1777: the release row's own arm, which merged unregistered -- this sweep is what found it (engine#1820).
 add_test(NAME release_check_hrx_init_reason COMMAND bash ${CMAKE_SOURCE_DIR}/tests/release_check_hrx_init_reason_test.sh ${CMAKE_SOURCE_DIR}/os/mini/release-check.sh)

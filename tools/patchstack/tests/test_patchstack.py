@@ -170,6 +170,20 @@ class PatchstackTest(unittest.TestCase):
         self.assertIn("d.txt", report["topics"][2]["conflict_files"])
         # Replay continued past the earlier topics and reported the conflict.
         self.assertIn("**conflict**", report_md.read_text())
+        # --fail-on-conflict turns a conflict report into a non-zero exit.
+        p = self.run_cli(
+            "replay",
+            "--manifest",
+            str(self.manifest_path),
+            "--repo",
+            str(self.repo),
+            "--upstream-ref",
+            upstream,
+            "--work-dir",
+            str(self.root / "replay-work-strict"),
+            "--fail-on-conflict",
+        )
+        self.assertEqual(p.returncode, 1, p.stderr)
 
 
 if __name__ == "__main__":

@@ -27,7 +27,11 @@ constants this repository uses are the ones its public headers declare.
 
 A third ONNX-shaped thing needs none of this: an **ORT GenAI package** (`genai_config.json`, int4
 `MatMulNBits` weights) is read by `1bit onnx-info` to plan a repack onto the GGUF route, with no ONNX
-Runtime linked and no device opened — [onnx-genai.md](onnx-genai.md). The ORT-linking path below is
+Runtime linked and no device opened — [onnx-genai.md](onnx-genai.md). **That route is below this
+engine's 95 % same-top-1 bar against F32** on the recorded `Qwen3-0.6B-ONNX` package: **67.941 % ±
+0.731 %** with the model config's rope base (`rope_theta = 1000000`) and **85.588 % ± 0.550 %** with
+the package graph's baked base (`10000`), on the registry-standard 16 × 512 CPU window; the 95.196 %
+ORT-CPU-EP row measures only the repack's own error on the same package. The ORT-linking path below is
 what runs a graph *on* ONNX Runtime; that one never loads it.
 
 ## The pin

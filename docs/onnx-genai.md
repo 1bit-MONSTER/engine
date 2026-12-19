@@ -22,6 +22,14 @@ external), tokenizer files, and quantised projections as `MatMulNBits` nodes who
 and zero points are plain initializers. `onnx-community/*-ONNX` and `amd/*-onnx-*` are this shape
 (2,884 repos, 281 tagged `onnxruntime-genai`).
 
+> **Below this engine's 95 % same-top-1 bar against F32 (engine#3859, measured 2026-12-19).** On the
+> recorded `Qwen3-0.6B-ONNX` package the repack scores **67.941 % ± 0.731 %** against the model's F32
+> reference with its config `rope_theta = 1000000`, and **85.588 % ± 0.550 %** against the same F32
+> with the package graph's baked `rope.freq_base = 10000` (registry-standard 16 × 512 CPU window,
+> 4,080 scored positions, `wiki.test.raw` sha256 `173c87a5…`; both more than 1.5 points below 95, so no
+> 80-chunk escalation). The 95.196 % ± 0.670 % ORT-CPU-EP row below is the repack's own error against
+> the same package weights, not the route's accuracy against F32.
+
 `1bit onnx-info <dir>` reads one and prints the plan for turning it into our GGUF route: every
 quantised weight with the tensor it becomes, every tensor copied unchanged, and every weight it
 cannot express **refused by name**. Nothing is written and no device is opened — and, unlike
@@ -126,21 +134,26 @@ back (`gguf` blocks → f32) and comparing with `(code - zp) * s` from the `.onn
 The Q4_1 rows deviate by the f16 storage of `(d, m)` alone; the Q8_0 rows by that export's own
 `zp`-does-not-fit blocks.
 
-### The rotary base is in the graph, not in config.json
+### The rotary base: config.json is right, this export's cache is wrong
 
-The export bakes its RoPE tables as `cos_cache`/`sin_cache` initializers, and those were built with the
-theta the model was **trained** with. The package's `config.json` does not have to agree: this one
-declares `rope_theta: 1000000` and its own cache fits **10000** (Pearson r = 1.000000 against
-cos(p * 1e4^(-2i/d)); the same fit at 1e6 gives r = 0.17). The cache wins — the same rule `1bit npu-pack`
-has applied to Ryzen AI packs since engine#2561 (`rope_cache_best_theta`) — and `onnx-info` says which
+The export bakes its RoPE tables as `cos_cache`/`sin_cache` initializers built at theta **10000**,
+while its `config.json` declares `rope_theta: 1000000`. For Qwen3-0.6B **the config is the model**:
+`Qwen/Qwen3-0.6B`'s `config.json` declares `rope_theta: 1000000`, and the official
+`Qwen/Qwen3-0.6B-GGUF` Q8_0 file carries `qwen3.rope.freq_base = 1000000`
+(`9465e63a…`, revision `23749fefcc72…`). The graph's cache fits 10000 (Pearson r = 1.000000 against
+cos(p * 1e4^(-2i/d)); the same fit at 1e6 gives r = 0.17), so the **ONNX export baked the wrong rotary
+base**; attention on the package differs from the checkpoint from the first long position. `1bit
+npu-pack`'s cache-wins rule (engine#2561, `rope_cache_best_theta`) keeps the repack faithful to what
+the package actually computes (the same thing the ORT CPU EP computes), and `onnx-info` says which
 source won:
 
 ```
   rope     : theta 10000 from the graph's cos_cache (config.json disagrees: attention depends on this)
 ```
 
-That is not a detail: with 1e6 in the GGUF, attention is wrong from the first long position, and it is
-also why this package is not the same model the Hub's `Qwen3-0.6B` checkpoint is.
+That keeps the repack internally consistent; it does not make the export right. This is an upstream
+package defect recorded on engine#3859, not one the engine repairs (and the reason the package is not
+the same model as `Qwen/Qwen3-0.6B`).
 
 ### Accuracy, measured
 
@@ -149,13 +162,18 @@ Two questions, two measurements (`llama-perplexity`, CPU, no device):
 | compared with | same top 1 | what it measures |
 |---|---|---|
 | the **ORT CPU EP on the same package** | **95.196 % ± 0.670** | the repack itself: same weights, same numbers. 1020 scored tokens, KLD 1e-6 |
-| `Qwen/Qwen3-0.6B-GGUF` Q8_0 (the checkpoint) | 72.647 % ± 1.396 | the PACKAGE's own loss (it is a 4-/8-bit derivative, and it was exported at theta 1e4) |
-| the same reference with `qwen3.rope.freq_base` set to 10000 | 85.882 % ± 1.091 | the same, with the rotary base isolated |
+| **F32 reference, model config `rope_theta = 1000000`** (`Qwen/Qwen3-0.6B` → F32) | **67.941 % ± 0.731** | **the route vs the model; below the 95 % bar** — registry-standard 16 × 512 CPU window, 4,080 positions, KLD 0.408024; includes the package's int4/int8 loss and its wrong baked rope base |
+| **the same F32 with `qwen3.rope.freq_base = 10000`** (the graph's baked base) | **85.588 % ± 0.550** | **below the 95 % bar** — same window, KLD 0.073774; isolates the package's quantisation loss with the graph's rope base |
+| `Qwen/Qwen3-0.6B-GGUF` Q8_0 (the checkpoint) | 72.647 % ± 1.396 | earlier 1020-token row: checkpoint mismatch incl. rope |
+| the same reference with `qwen3.rope.freq_base` set to 10000 | 85.882 % ± 1.091 | earlier row, rotary base isolated |
 
-The first row is the one this repack owns, and it is the issue's own bar (`95 %` for a quant). The other
-two are properties of the package, not of the repack: rewriting the reference's metadata to the value the
-export used moves it 13 points, and the remaining gap is the int4/int8 quantisation the package already
-carried.
+The ORT-CPU-EP row is the one this repack owns: it is the repack's own error against the package, not
+the route's accuracy against F32. **The route as shipped is below this engine's 95 % same-top-1 bar
+against F32** on the recorded package: **67.941 %** against the model's F32 (config rope base) and
+**85.588 %** against F32 with the graph's baked rope base; both are >1.5 points below 95, so no
+80-chunk extension was needed. The two F32 rows are the registry-standard 16 × 512 CPU measurement
+posted on engine#3859 (same token stream, `tokens_equal=True`); the remaining gap is the int4/int8
+quantisation the package already carried plus the export's wrong rope base.
 
 The int8 half has a choice. `--int8 q8_0` (the default) writes Q8_0 at block 32: exact wherever
 `code - zero` fits an int8, re-quantised to the block's own amax/127 elsewhere — in this export most

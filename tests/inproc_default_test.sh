@@ -77,17 +77,17 @@ if [ -z "${port:-}" ] || ! wait_up "$port"; then
     check "the default route starts" "false"
 else
     check "the default route starts" "true"
-    check "the default route says it serves in this process" 'grep -q "served in this process" "$scratch/inproc.log"'
+    check "the default route says it serves in this process (embedded server)" 'grep -q "embedded in this process" "$scratch/inproc.log"'
     check "the default route spawns no llama-server child" '! grep -q "llama-server$" "$scratch/inproc.log"'
     # engine#3848 follow-up: the child's default is common_cpu_get_num_math() (physical cores), not llama.cpp's
     # library default GGML_DEFAULT_N_THREADS=4; the in-process route must resolve the same number at defaults.
-    inproc_threads=$(sed -n 's/.*in-process n_threads = \([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1)
+    inproc_threads=$(sed -n 's/.*llama threadpool init, n_threads = \([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1)
     check "the in-process default reports its resolved n_threads (${inproc_threads:-?})" '[ -n "${inproc_threads:-}" ]'
     # BACKLOG cl-3849 12-13 18:5xZ: the in-process route opened every --device cpu serve with ngl 999, so the "CPU" route
     # put the whole model on HRX (4-5 GiB of GTT per process). It must ask for the child's -ngl 0, and an explicit
     # --device cpu must keep the HRX runtime closed in THIS process (engine#3590's rule, which only the child env had).
     check "--device cpu in-process asks for ngl 0 with HRX disabled" \
-        'grep -q "in-process on cpu: ngl 0, GGML_HRX_DISABLE=1" "$scratch/inproc.log"'
+        'grep -q "embedded in this process on cpu: ngl 0, GGML_HRX_DISABLE=1" "$scratch/inproc.log"'
     check "--device cpu in-process holds no /dev/kfd (vacuous on a box without one)" \
         '[ "$(ls -l /proc/$p1/fd 2>/dev/null | grep -c /dev/kfd)" = 0 ]'
     body=$(curl -s -m 60 -X POST "http://127.0.0.1:$port/v1/chat/completions" -H 'content-type: application/json' \
@@ -99,14 +99,12 @@ plan=$(env -u GGML_BACKEND_PATH "$bin" serve -m "$model" --device cpu --print-ba
 check "--print-backend still prints a runnable llama-server plan by default" \
     'echo "$plan" | grep -q "llama-server" && ! echo "$plan" | grep -q "in-process"'  
 
-# the sibling routes the child implements: with no child running they must SAY SO and name the flag, not answer a
-# dead-port "backend did not answer" (review, 12-13: /slots forwarded to an unbound port and 502'd)
-body=$(curl -s -m 10 -w '\n%{http_code}' "http://127.0.0.1:$port/slots")
-code=$(echo "$body" | tail -1)
-check "GET /slots on the in-process route is a 501 naming --llama-child" \
-    '[ "$code" = 501 ] && echo "$body" | grep -q -- "--llama-child"'
-code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/tokenize" -d '{}')
-check "POST /tokenize on the in-process route is a 501 too" '[ "$code" = 501 ]'
+# engine#3848 PR 0: the embedded fork server answers the sibling routes itself (serve forwards to its loopback
+# port, exactly as for the child), so /slots and /tokenize are 200 rather than the old small loop's 501.
+code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/slots")
+check "GET /slots on the embedded route is answered by the embedded server" '[ "$code" = 200 ]'
+code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "http://127.0.0.1:$port/tokenize")
+check "POST /tokenize on the embedded route is answered too" '[ "$code" = 200 ]'
 
 # /metrics on the in-process route must not wait on a port nothing listens on (review on #4419): the route reserves the
 # child's port and never binds it, so probing it spent the whole 1 s connection timeout on every request -- for a backend
@@ -140,8 +138,8 @@ kill -9 $p2 2>/dev/null; wait $p2 2>/dev/null; p2=
 # same value instead of falling back to its own default on the same command line.
 LLAMA_ARG_THREADS=3 "$bin" serve -m "$model" --device cpu --port 0 >"$scratch/env-inproc.log" 2>&1 &
 pe1=$!; PIDS="$PIDS $pe1"
-for _ in $(seq 1 120); do grep -q "served in this process" "$scratch/env-inproc.log" && break; sleep 0.25; done
-check "LLAMA_ARG_THREADS=3 reaches the in-process route" 'grep -q "in-process n_threads = 3 (n_threads_batch = 3)" "$scratch/env-inproc.log"'
+for _ in $(seq 1 120); do grep -q "llama threadpool init, n_threads = 3" "$scratch/env-inproc.log" && break; sleep 0.25; done
+check "LLAMA_ARG_THREADS=3 reaches the in-process route" 'grep -q "llama threadpool init, n_threads = 3" "$scratch/env-inproc.log"'
 kill -9 $pe1 2>/dev/null; wait $pe1 2>/dev/null; pe1=
 LLAMA_ARG_THREADS=3 "$bin" serve -m "$model" --device cpu --llama-child --port 0 >"$scratch/env-child.log" 2>&1 &
 pe2=$!; PIDS="$PIDS $pe2"
@@ -164,9 +162,11 @@ GGUF
 "$bin" serve -m "$scratch/header-only.gguf" --device cpu --port 0 >"$scratch/fallback.log" 2>&1 &
 pf=$!; PIDS="$PIDS $pf"
 sleep 3
-check "a file the in-process loader refuses falls back to the child, and says why" \
-    'grep -q "in-process load failed" "$scratch/fallback.log" && grep -q "falling back to the llama-server child" "$scratch/fallback.log"'
-check "and the fallback is not logged as an in-process route" '! grep -q "served in this process" "$scratch/fallback.log"'
+# engine#3848 PR 0: the embedded server is the fork's own loader; a file it refuses ends serve with the loader's
+# error instead of falling back to a child process.
+check "a file the embedded loader refuses runs the embedded route and names the loader error" \
+    'grep -q "embedded in this process" "$scratch/fallback.log" && grep -q "failed to load model" "$scratch/fallback.log"'
+check "and no child fallback is started" '! grep -q "falling back to the llama-server child" "$scratch/fallback.log"'
 # The DISPATCH, not the log (review, 12-13): the regression was "503 model is loading forever", which a grep cannot catch.
 # A header-only GGUF cannot be served by EITHER route -- the child refuses it too (`key not found in model:
 # llama.context_length`) -- so the separating signal is what serve does next: stuck dispatch keeps the process up and
@@ -240,7 +240,7 @@ kill -9 $pfa 2>/dev/null; wait $pfa 2>/dev/null
 GGML_HRX_DISABLE=0 "$bin" serve -m "$scratch/inkling2.gguf" --device cpu --port 0 >"$scratch/dis.log" 2>&1 &
 pdis=$!; PIDS="$PIDS $pdis"
 sleep 3
-check "a GGML_HRX_DISABLE the caller set wins in-process" 'grep -q "in-process on cpu: ngl 0, GGML_HRX_DISABLE=0" "$scratch/dis.log"'
+check "a GGML_HRX_DISABLE the caller set wins in-process" 'grep -q "embedded in this process on cpu: ngl 0, GGML_HRX_DISABLE=0" "$scratch/dis.log"'
 kill -9 $pdis 2>/dev/null; wait $pdis 2>/dev/null
 
 # a child-only feature must be named rather than silently served differently

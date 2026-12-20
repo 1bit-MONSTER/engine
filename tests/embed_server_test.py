@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# Copyright 2026 The 1bit Authors
+#
+#
+#
+"""engine#3848 PR 0: `1bit serve --device cpu` runs the fork's llama-server inside this process and
+answers like the same-build child (no llama-server child process).
+
+Bars from cl-strixguide's PR0 review (comment 7890620462):
+  * 3 greedy prompts with non-empty content, streamed and not, equal to the same-build child
+    (`1bit serve --llama-child --llama-server <same-build llama-server>`);
+  * after stop/join no embedded server thread is left (`server_tid=... gone=1`), and serve exits 0.
+
+usage: tests/embed_server_test.py path/to/1bit path/to/llama-server
+"""
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+try:
+    import numpy as np
+except ImportError:
+    print("skip: numpy is not installed")
+    sys.exit(77)
+try:
+    import gguf  # noqa: F401
+except ImportError:
+    sys.path.insert(0, os.path.join(HERE, os.pardir, "third_party", "llama.cpp", "gguf-py"))
+    try:
+        import gguf  # noqa: F401
+    except ImportError:
+        print("skip: no gguf module and no third_party/llama.cpp/gguf-py")
+        sys.exit(77)
+from gguf import GGUFWriter, TokenType  # noqa: E402
+
+
+def write_model(path, seed=7):
+    """Tiny seeded GGUF (original byte-token vocab so SPM tokenization works) whose output logits are
+    engineered to pick printable-ASCII byte tokens: greedy output is always valid UTF-8, so both the
+    non-streamed and SSE arms have non-empty content to compare."""
+    tokens = ["<unk>", "<s>", "</s>"] + ["<0x%02X>" % i for i in range(256)]
+    types = [TokenType.UNKNOWN, TokenType.CONTROL, TokenType.CONTROL] + [TokenType.BYTE] * 256
+    n_vocab = len(tokens)
+    w = GGUFWriter(path, "llama")
+    w.add_name("tiny-embed")
+    w.add_context_length(512)
+    w.add_embedding_length(64)
+    w.add_block_count(2)
+    w.add_feed_forward_length(128)
+    w.add_head_count(4)
+    w.add_head_count_kv(4)
+    w.add_layer_norm_rms_eps(1e-5)
+    w.add_rope_dimension_count(16)
+    w.add_tokenizer_model("llama")
+    w.add_token_list(tokens)
+    w.add_token_types(types)
+    w.add_token_scores([0.0] * n_vocab)
+    w.add_bos_token_id(1)
+    w.add_eos_token_id(2)
+    w.add_unk_token_id(0)
+    w.add_chat_template("{% for m in messages %}{{ m['role'] }}: {{ m['content'] }}\n{% endfor %}assistant:")
+    emb = np.zeros((n_vocab, 64), np.float32)
+    emb[:, 0] = 1.0
+    out = np.zeros((n_vocab, 64), np.float32)
+    for c in range(32, 127):       # printable ASCII byte tokens: id 3 + byte value
+        out[3 + c, 0] = 10.0
+    z = np.zeros((64, 64), np.float32)
+    zff = np.zeros((128, 64), np.float32)
+    zff2 = np.zeros((64, 128), np.float32)
+    w.add_tensor("token_embd.weight", emb)
+    w.add_tensor("output_norm.weight", np.ones(64, np.float32))
+    w.add_tensor("output.weight", out)
+    for i in range(2):
+        w.add_tensor(f"blk.{i}.attn_norm.weight", np.ones(64, np.float32))
+        w.add_tensor(f"blk.{i}.attn_q.weight", z)
+        w.add_tensor(f"blk.{i}.attn_k.weight", z)
+        w.add_tensor(f"blk.{i}.attn_v.weight", z)
+        w.add_tensor(f"blk.{i}.attn_output.weight", z)
+        w.add_tensor(f"blk.{i}.ffn_norm.weight", np.ones(64, np.float32))
+        w.add_tensor(f"blk.{i}.ffn_gate.weight", zff)
+        w.add_tensor(f"blk.{i}.ffn_up.weight", zff)
+        w.add_tensor(f"blk.{i}.ffn_down.weight", zff2)
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+
+
+FAIL = []
+
+
+def check(ok, what, why=""):
+    if ok:
+        print("ok  ", what)
+        return
+    FAIL.append(what)
+    print("FAIL", what, ("  -- " + why) if why else "")
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def post(port, path, body=None, timeout=180):
+    payload = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=payload,
+                                 headers={"Content-Type": "application/json"} if body is not None else {})
+    with urllib.request.urlopen(req, timeout=timeout) as f:
+        return f.status, f.headers.get("Content-Type", ""), f.read()
+
+
+def wait_health(port, proc, timeout=120):
+    end = time.time() + timeout
+    while time.time() < end:
+        if proc.poll() is not None:
+            return False
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as f:
+                if f.status == 200:
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.1)
+    return False
+
+
+class Serve:
+    def __init__(self, binary, model, extra, log_path):
+        self.port = free_port()
+        self.log_path = log_path
+        self.log = open(log_path, "w")
+        cmd = [binary, "serve", "-m", model, "--device", "cpu", "--no-loom",
+               "--host", "127.0.0.1", "--port", str(self.port)] + extra
+        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT)
+        self.ready = wait_health(self.port, self.proc)
+
+    def stop(self):
+        if self.proc.poll() is None:
+            self.proc.send_signal(signal.SIGTERM)
+            try:
+                rc = self.proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                rc = self.proc.wait()
+        else:
+            rc = self.proc.returncode
+        self.log.close()
+        return rc
+
+    def log_text(self):
+        try:
+            return open(self.log_path).read()
+        except OSError:
+            return ""
+
+
+def chat(port, prompt, stream):
+    body = {
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 16, "temperature": 0.0, "top_k": 1, "seed": 1234,
+        "ignore_eos": True, "cache_prompt": False, "stream": stream,
+    }
+    status, ctype, raw = post(port, "/v1/chat/completions", body)
+    if not stream:
+        j = json.loads(raw)
+        ch = j["choices"][0]
+        msg = ch.get("message") or {}
+        return status, msg.get("content", ""), msg.get("reasoning_content", ""), ch.get("finish_reason")
+    # SSE: accumulate delta.content and delta.reasoning_content
+    content, reasoning, finish = "", "", None
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if not line.startswith("data: "):
+            continue
+        data = line[len("data: "):].strip()
+        if data == "[DONE]":
+            break
+        ev = json.loads(data)
+        ch = (ev.get("choices") or [{}])[0]
+        d = ch.get("delta") or {}
+        content += d.get("content") or ""
+        reasoning += d.get("reasoning_content") or ""
+        if ch.get("finish_reason") is not None:
+            finish = ch.get("finish_reason")
+    return status, content, reasoning, finish
+
+
+def main(argv):
+    if len(argv) < 3:
+        raise SystemExit("usage: embed_server_test.py path/to/1bit path/to/llama-server")
+    binary, child = argv[1], argv[2]
+    if not os.path.exists(binary) or not os.path.exists(child):
+        print("skip: 1bit or same-build llama-server binary missing")
+        return 77
+    scratch = tempfile.mkdtemp(prefix="embed-server-")
+    model = os.path.join(scratch, "tiny-inproc.gguf")
+    write_model(model)
+    emb = Serve(binary, model, [], os.path.join(scratch, "embed.log"))
+    ref = Serve(binary, model, ["--llama-child", "--llama-server", child], os.path.join(scratch, "child.log"))
+    try:
+        check(emb.ready, "embedded 1bit serve becomes ready")
+        check(ref.ready, "same-build child 1bit serve becomes ready")
+        elog = emb.log_text()
+        check("embedded in this process" in elog, "embedded route says it runs in this process",
+              [l for l in elog.splitlines() if "1bit serve:" in l][:3])
+        check("llama-server child" not in elog or "embedded in this process" in elog,
+              "embedded route did not fall back to the child", elog[:200])
+        if emb.ready and ref.ready:
+            prompts = ["alpha", "beta gamma", "hello world"]
+            for i, prompt in enumerate(prompts, 1):
+                se, ce, re_, fe = chat(emb.port, prompt, False)
+                sr, cr, rr, fr = chat(ref.port, prompt, False)
+                check(se == 200 and sr == 200, f"prompt {i}: both non-stream answers 200", f"{se}/{sr}")
+                check(bool(ce), f"prompt {i}: embedded non-stream content is non-empty", repr(ce[:80]))
+                check((ce, re_, fe) == (cr, rr, fr), f"prompt {i}: non-stream equals same-build child",
+                      f"embedded={ce!r}/{re_!r}/{fe!r} child={cr!r}/{rr!r}/{fr!r}")
+                sse, cse, rse, fse = chat(emb.port, prompt, True)
+                ssr, csr, rsr, fsr = chat(ref.port, prompt, True)
+                check(sse == 200 and ssr == 200, f"prompt {i}: both streamed answers 200", f"{sse}/{ssr}")
+                check((cse, rse) == (ce, re_), f"prompt {i}: streamed equals non-stream on embedded",
+                      f"stream={cse!r}/{rse!r} nonstream={ce!r}/{re_!r}")
+                check((cse, rse) == (csr, rsr), f"prompt {i}: streamed equals same-build child",
+                      f"embedded={cse!r}/{rse!r} child={csr!r}/{rsr!r}")
+        emb_log_before_stop = emb.log_text()
+        rc_emb = emb.stop()
+        rc_ref = ref.stop()
+        check(rc_emb == 0, "embedded 1bit serve exits 0 on SIGTERM", f"rc {rc_emb}")
+        check(rc_ref == 0, "child-route 1bit serve exits 0 on SIGTERM", f"rc {rc_ref}")
+        final_log = emb.log_text()
+        check("embedded llama-server stopped" in final_log, "embedded server stop is logged", final_log[-400:])
+        check("gone=1" in final_log, "embedded server thread is gone after stop/join",
+              [l for l in final_log.splitlines() if "embedded llama-server stopped" in l])
+        check("llama-server child" not in final_log,
+              "embedded run never started a llama-server child", final_log[:300])
+    finally:
+        try: emb.stop()
+        except Exception: pass
+        try: ref.stop()
+        except Exception: pass
+        shutil.rmtree(scratch, ignore_errors=True)
+    print()
+    if FAIL:
+        print(f"{len(FAIL)} FAILED")
+        return 1
+    print("all embed_server arms passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

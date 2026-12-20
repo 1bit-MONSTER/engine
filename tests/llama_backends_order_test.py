@@ -35,7 +35,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CALL = "onebit_llama_load_out_of_tree_backends"
-PATHS = ["app/llama_inproc.cpp", "app/llama_probe.cpp"]
+PATHS = ["app/llama_inproc.cpp", "app/llama_probe.cpp", "app/llama_embed.cpp"]
 
 
 def strip_comments(text: str) -> str:
@@ -112,7 +112,7 @@ def main() -> int:
     for f in failures:
         print("FAIL:", f)
     if not failures:
-        print("ok: both fork start paths register out-of-tree backends after llama_backend_init()")
+        print("ok: all fork start paths register out-of-tree backends after llama_backend_init()")
     return 1 if failures else 0
 
 

@@ -93,7 +93,7 @@ RECORD="$scratch/child.json" run "$scratch/hrx.log" --device hrx
 check "hrx route with no HRX device: serve names the reason" \
     'grep -q "on the llama-server child: no HRX device in this process" "$scratch/hrx.log"'
 check "and it does NOT claim the model is served in this process" \
-    '! grep -q "served in this process" "$scratch/hrx.log"'
+    '! grep -q "embedded in this process" "$scratch/hrx.log"'
 check "the llama-server child (which has HRX) was started instead" \
     '[ -s "$scratch/child.json" ]'
 
@@ -104,11 +104,13 @@ RECORD="$scratch/child.json" run "$scratch/cpu.log" --device cpu
 check "cpu route: the hrx guard's reason is not printed" \
     '! grep -q "no HRX device in this process" "$scratch/cpu.log"'
 if [ "$real_gguf" = yes ]; then
-    check "cpu route: the in-process load still serves the model here (positive control)" \
-        'grep -q "served in this process" "$scratch/cpu.log"'
+    check "cpu route: the embedded server still serves the model here (positive control)" \
+        'grep -q "embedded in this process" "$scratch/cpu.log"'
 else
-    check "cpu route: still reaches the child (header-only fixture fails the in-process load)" \
-        '[ -s "$scratch/child.json" ]'
+    # engine#3848 PR 0: the embedded fork loader is the route; a header-only fixture ends serve with its load
+    # error instead of spawning a child (the guard's subject is the hrx reason, not this fallback).
+    check "cpu route: the embedded route is selected (no HRX guard reason, no child)" \
+        'grep -q "embedded in this process" "$scratch/cpu.log" && [ ! -s "$scratch/child.json" ]'
 fi
 
 if [ $fail = 0 ]; then echo "inproc_hrx_guard: OK"; else echo "inproc_hrx_guard: FAILED"; fi

@@ -126,6 +126,11 @@
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
    "issue": 3335
   },
+  "MuseGlimmerForConditionalGeneration": {
+   "answer": "not served: `muse-glimmer`, hrx only; the route has no muse-glimmer model type or kernels, so a Q4NX directory cannot load",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 1786
+  },
   "MiniCPM5MoEForCausalLM": {
    "answer": "not served: the pin does not register this MoE class (upstream does; registry/arch-drift-ack.json records minicpm5_moe as needs-pin-bump), and the route has no minicpm5_moe model type or kernels",
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve"

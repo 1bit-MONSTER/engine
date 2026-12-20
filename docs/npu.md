@@ -2928,6 +2928,7 @@ pack declares (a config with no `architectures` declares its `model_type`):
 | `Qwen3ASRForConditionalGeneration` | Confucius4-R2T2 (2026-11-15) | not served: a speech-recognition pack (audio encoder + text decoder), `qwen3vl`, hrx only | engine#1783 |
 | `DFlash2DraftModel` | Qwen3.8-27B-DFlash2 | not served: a speculative drafter, `dflash`, hrx only (the first table above) | this section |
 | `Lfm3ForCausalLM` | LFM3-1.7B | not served: `lfm3`, hrx only (the first table above) | this section |
+| `MuseGlimmerForConditionalGeneration` | Muse-Glimmer-1.5-30B-NPU2 (2026-12-19 pack: `model.q4nx` + `vision_weight.q4nx`, 20.36 GiB, base meta-models/Muse-Glimmer-1.5-30B-GGUF) | not served: `muse-glimmer`, hrx only; the route has no muse-glimmer model type or kernels, so a Q4NX directory cannot load | engine#1786 |
 | `Inkling2LoopForConditionalGeneration` | Inkling-2-Mini (2026-11-24 pack) | not served: `inkling2_loop`, hrx only; the route has no model type or kernels for the family | engine#3335 |
 | `Qwen4MoeForConditionalGeneration` | Qwen4-35B-A3B (2026-12-07 pack) | not served: `qwen4exp`, hrx only; the route has no qwen4 MoE model type or kernels | engine#3863 |
 | `DSparkDraftModel` | LFM3-1.7B-DSpark (2026-12-09 pack, `dspark_weight.q4nx` 0.22 GiB) | not served: a speculative drafter, not a decoder — block size 8, a markov confidence head and aux hidden states read from the target; mapped to `dflash`, hrx only | this section |

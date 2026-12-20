@@ -38,8 +38,9 @@ test-kv-zero                           # Subprocess aborted -- test-kv-zero.cpp:
 test-hrx-no-device                     # Failed -- "the registry still has a device (the CPU)" (expects the CPU backend registered without loading the module)
 
 # Same row as the static list, for its own residual. At the f8c98e95a pin the three numeric regressions
-# (#728 fixed qwen4exp / minimax-m3 / glm5-next) are gone; the 6 pre-existing archs remain: minimax-01
-# (Roundtrip FAIL) and zaya1 (node 13), raon1 (node 64), limite (node 37), inkling2 / inkling2_loop
-# (node 50) with `graph_compute: unsupported HRX node ... L2_NORM`. Kept until those are fixed; the
-# strict arch list is enabled on the static row first - this DL row follows once its arch set is measured.
-test-llama-archs                       # Failed -- HRX0 device column, same 6 pre-existing archs as the static list: minimax-01 Roundtrip FAIL; zaya1/raon1/limite/inkling2/inkling2_loop unsupported HRX node L2_NORM. The strict both-ways arch list is enabled on the static row only for now (tools/ci/test_llama_archs_known_fail.json entries are declared for the static flavour); this DL tree's arch set has not been measured through the parser yet -- add the archlist pointer (see the static row) here once it is
+# (#728 fixed qwen4exp / minimax-m3 / glm5-next) were gone and 6 pre-existing archs failed. At 0cff47d09
+# the static row measured only ONE: minimax-01 Roundtrip FAIL (NMSE OK 2.26e-07, Mixed OK 3.77e-08); the
+# five L2_NORM archs (zaya1/raon1/limite/inkling2/inkling2_loop) now pass (#731). Kept baselined for the
+# minimax-01 residual; the strict arch list is enabled on the static row first - this DL row follows once
+# its arch set is measured through the parser.
+test-llama-archs                       # Failed -- HRX0 device column; static row at 0cff47d09 has only minimax-01 Roundtrip FAIL (five L2_NORM archs now pass, #731). The strict both-ways arch list is enabled on the static row only for now (tools/ci/test_llama_archs_known_fail.json entries are declared for the static flavour); this DL tree's arch set has not been measured through the parser yet -- add the archlist pointer (see the static row) here once it is

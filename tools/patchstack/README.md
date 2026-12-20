@@ -39,9 +39,16 @@ results.
 - `manifests/llama.cpp.json` — llama.cpp fork delta on merge base
   `1579b02545274244eb159d204218d8dfab37baf0`, fork ref
   `e4e9fc057c9b24238acf605fdccb2bfc39e83b8c`, engine pin
-  `f8c98e95ae6af8000438c7426fba969b26ee97c9`; 9 topics, 1,166 no-renames
+  `f8c98e95ae6af8000438c7426fba969b26ee97c9`; **15 topics**, 1,166 no-renames
   paths (1149 default rename paths).  The CI-workflow delta (`.github/**`) is
   its own first topic so its upstream conflicts cannot mask code topics.
+  The former `03-hrx-backend-cpp` is split into `03-hrx-backend-cpp` (our
+  backend) and `04-hrx-upstream-glue` (vendored upstream snapshot + glue); the
+  former `07-generic-llama-ggml` is split into `08-generic-ggml-llama-fixes`
+  (37 generic files that replay clean on upstream `a5377922`),
+  `09-fork-quant-types`, `10-hrx-load-and-page-cache`,
+  `11-model-feature-hooks`, `12-server-multi-instance`, and
+  `13-generic-rebase-and-drops` (per UPSTREAM-PLAN.md §6.7).
 - `manifests/lemonade.lock.json`, `manifests/llama.cpp.lock.json` — regenerated
   patch SHA-256/patch-id table and tree-equality proof for the pinned refs.
 - `patches/lemonade/*.patch` — **generated data, evidence only; do not
@@ -215,12 +222,14 @@ shape is documented above.
   `19cd34f5c0727313d442dc8069c56a9ab8b4367e` equals fork tree
   (`verify` rc 0; 1,028,492 patch bytes total); replay on upstream main
   `71cf0135` gives clean=3, rebased=3, conflict=3.
-- llama.cpp: 1,166 no-renames paths, 9 topics; exported stack index tree
+- llama.cpp: 1,166 no-renames paths, 15 topics; exported stack index tree
   `b6b3e25e67a8b3ae24d37f5e61c735ffa710859a` equals fork tree
   (`verify` rc 0; 40,714,162 patch bytes total, patches not committed);
-  replay on upstream master `5ceda6df` gives clean=1, rebased=2, conflict=6
-  (conflicts are expected: upstream is 553 commits newer than the merge base;
-  topic 01 is isolated and replay continues past it).
+  replay on upstream `a5377922` gives clean=3 (02-hrx-loom-kernels,
+  04-hrx-upstream-glue, 08-generic-ggml-llama-fixes), rebased=3
+  (05-hrx-tests, 06-generic-build-windows, 10-hrx-load-and-page-cache),
+  conflict=9 (01, 03, 07, 09, 11, 12, 13, 14, 15; replay continues past each
+  conflict).
 
 ## Tests
 

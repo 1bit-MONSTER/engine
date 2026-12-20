@@ -6,9 +6,9 @@
   "fork_tree": "b6b3e25e67a8b3ae24d37f5e61c735ffa710859a",
   "index_tree": "b6b3e25e67a8b3ae24d37f5e61c735ffa710859a",
   "tree_equal": true,
-  "generated_at": "2026-12-19T20:10:54Z",
+  "generated_at": "2026-12-20T09:38:22Z",
   "patches_committed": false,
-  "patches_committed_note": "not committed: 40 MB; regenerate with patchstack.py export",
+  "patches_committed_note": "not committed: ~40 MB split over 15 topics; regenerate with patchstack.py export",
   "patches_total_bytes": 40714162,
   "patches": [
     {
@@ -25,42 +25,78 @@
     },
     {
       "id": "03-hrx-backend-cpp",
-      "sha256": "ca2b9275e9a569c5c72e9751481f8095554db44bd01f63ccd341c517c5d41610",
-      "patch_id": "4d4f0b1f410c8d3e2b57b7ae79505e63fd538d5f",
-      "bytes": 4764256
+      "sha256": "824d92dd21670cd6e75ad7d60ce1d8611bca3f1bb6bd48b44a2a92d2cc5d70a2",
+      "patch_id": "df7407d403f143f510047bae90ac292623724daa",
+      "bytes": 4552764
     },
     {
-      "id": "04-hrx-tests",
+      "id": "04-hrx-upstream-glue",
+      "sha256": "5836e03be9e1eec1efe3f3aa3a8513fdec7c99f7e5f6fb71b47f75219441fab4",
+      "patch_id": "6eda034b3d1b49491a533c00e9a3343ddae13fb5",
+      "bytes": 211492
+    },
+    {
+      "id": "05-hrx-tests",
       "sha256": "f1769bf79f9af1348cf6ce9250fc7a00cd2c2f1b957f8297052d74f62531c9d8",
       "patch_id": "749fb2dcbf0a250488f4a410c549fda2a75e5d77",
       "bytes": 2907073
     },
     {
-      "id": "05-generic-build-windows",
+      "id": "06-generic-build-windows",
       "sha256": "617bda862a24d326c1e4953b0167f785bb2bb549b0a9a48e76d67f973493fe4e",
       "patch_id": "f826371982fbcb0b3718a9647c91516ecd11e34e",
       "bytes": 21991
     },
     {
-      "id": "06-generic-test-harness",
+      "id": "07-generic-test-harness",
       "sha256": "6a94b970e2621815ce75d911f0eb599043d9553cd53107b95995f8e519f355bb",
       "patch_id": "67278cc4c98d7b3d7ed32a243323cbd14f35fd5f",
       "bytes": 2145586
     },
     {
-      "id": "07-generic-llama-ggml",
-      "sha256": "596a360f074cad7d282bc8bf8588a106a4e84d66288409b78968c7e9adbe6239",
-      "patch_id": "276d61c865f84df21c12834c09a6818c8691691f",
-      "bytes": 567380
+      "id": "08-generic-ggml-llama-fixes",
+      "sha256": "341fccdab8b0028b30a81e1ff489bc7368390b053ce4b7502f89adc423f68142",
+      "patch_id": "4b310dd07423ef3f3e6097bd314d68f827f8773f",
+      "bytes": 143951
     },
     {
-      "id": "08-fork-model-features",
+      "id": "09-fork-quant-types",
+      "sha256": "0b2b55f47db24fe9500253e55155b7bdb055e121d5a4842538ccef55a4095a35",
+      "patch_id": "f7a595faf9076703df256479a051c95dc6ed6a99",
+      "bytes": 67646
+    },
+    {
+      "id": "10-hrx-load-and-page-cache",
+      "sha256": "eeae65647eed9ad8857f4d0df5585b9c6b8cb6ee0e9839f4765aa2df1f77db98",
+      "patch_id": "b919eb3dbcb60f667c30ec6bd701488c83bef5e9",
+      "bytes": 2319
+    },
+    {
+      "id": "11-model-feature-hooks",
+      "sha256": "8c87725b112cc5ec832c7a8e9b8625fafe93aa2e3d0b3ed3ead0b4959a8eafcb",
+      "patch_id": "294848bdb9463ac86b2ddd315f38db55a1c1979d",
+      "bytes": 261926
+    },
+    {
+      "id": "12-server-multi-instance",
+      "sha256": "8a7e82ed5a311180be28272cfdf85febd3ac4c03b2e6fe8aa98ba4c54b2194c7",
+      "patch_id": "280a8d78fb06ec9906c6f618391ab85a14bc88e8",
+      "bytes": 65237
+    },
+    {
+      "id": "13-generic-rebase-and-drops",
+      "sha256": "3a753ece85a2455c53c7655aef2d24c1e886bf9d085be6071cef7ccf4125c3ac",
+      "patch_id": "db29fe8985c8c1e61068c75ec7b274f95e6f70d6",
+      "bytes": 26301
+    },
+    {
+      "id": "14-fork-model-features",
       "sha256": "0c208a06ba280c3327126cb2f2f5246564063919d0765dd3a1be5cee9cecd7ea",
       "patch_id": "becb173277441216ca7b44eabaa1b2942fdb6f94",
       "bytes": 11942622
     },
     {
-      "id": "09-docs-and-benchmarks",
+      "id": "15-docs-and-benchmarks",
       "sha256": "a80477dd8cc24fff6a17f819bb7402ad0aaf43ae178b52e81026b304db48632a",
       "patch_id": "827ae5b2d047bd4dd70a3220958856b37a2626c7",
       "bytes": 8869462

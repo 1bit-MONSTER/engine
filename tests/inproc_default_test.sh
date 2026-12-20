@@ -287,6 +287,18 @@ sleep 3
 check "a child-only feature (--parallel 4) names why the child is used" 'grep -q "on the llama-server child: --parallel" "$scratch/childonly.log"'
 kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
 
+# engine#3848 PLE row: --ple and --ple-sidecar stay in the embedded server (the old gate selected the child).
+mkdir -p "$scratch/ple-sidecar"
+for pleflag in "--ple $model" "--ple-sidecar $scratch/ple-sidecar"; do
+    tag=$(echo "$pleflag" | cut -d' ' -f1 | tr -d '-')
+    "$bin" serve -m "$model" --device cpu $pleflag --port 0 >"$scratch/$tag.log" 2>&1 &
+    pple=$!; PIDS="$PIDS $pple"
+    for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/$tag.log" && break; sleep 0.25; done
+    check "PLE ($tag) stays in the embedded server" \
+        'grep -q "embedded in this process" "$scratch/$tag.log" && ! grep -q "on the llama-server child: PLE" "$scratch/$tag.log"'
+    kill -9 $pple 2>/dev/null; wait $pple 2>/dev/null; pple=
+done
+
 # ... and the ones that change WHAT IS ANSWERED rather than how fast: --lora is the worst, because serving unadapted
 # weights is a wrong answer nobody can see. Each names itself; none of them may be accepted and ignored.
 for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do

@@ -403,8 +403,7 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     };
     const bool kv_unified = has({"-kvu", "--kv-unified"}) || np.empty();
     const double kb = cache_type_bytes(arg({"-ctk", "--cache-type-k"})), vb = cache_type_bytes(arg({"-ctv", "--cache-type-v"}));
-    const std::string dev = arg({"--device", "-dev"});
-    const bool gpu = dev.rfind("HRX", 0) == 0 || dev == "hybrid";
+    const bool gpu = arg({"--device", "-dev"}).rfind("HRX", 0) == 0;
     need.gpu = need.gpu || gpu;
     // 0 below = resolve from the model's own context_length, which is what an unset -c allocates on every
     // arm (see this function's header comment for the measurement that retired the 4096 CPU floor).

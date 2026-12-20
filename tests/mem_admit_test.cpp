@@ -608,6 +608,13 @@ int main() {
             admit::add_llama_server(hrx_auto, hrx_a);
             expect("an HRX launch of nemotron_h_moe is priced no-FA even without an explicit -fa off",
                    hrx_auto.fa_off && hrx_auto.total - m.weights - m.kv - m.state >= 60000ull * (1ull << 20));
+            // engine#4644 review: admission's gpu flag stays the `--device HRX*` test it always was. No serve argv names
+            // "--device hybrid" (the hybrid child carries --device HRX0 and is priced through that), so a hypothetical
+            // hybrid argv must not change the admission class for any architecture.
+            admit::Need hyb_n;
+            admit::add_llama_server(hyb_n, {"llama-server", "-m", nem, "--device", "hybrid", "-ngl", "99", "-c", "1048576"});
+            expect("a --device hybrid argv is not counted as an HRX vehicle by admission (need.gpu false, flat compute)",
+                   !hyb_n.gpu && !hyb_n.fa_off && hyb_n.total == m.weights + m.kv + m.state + admit::kComputeBase);
             const admit::CtxChoice c = admit::default_ctx({"llama-server", "-m", nem, "--device", "HRX0", "-ngl", "99",
                                                            "--jinja", "-fa", "off"}, sh);
             std::printf("     nemotron_h_moe, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld (%.2f GiB), capped %d roomy %d\n",

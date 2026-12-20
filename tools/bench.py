@@ -50,16 +50,73 @@ def free_port():
         return s.getsockname()[1]
 
 
-def ask(port, content, max_tokens, timeout):
+def _chat_body(content, max_tokens, stream=False):
     body = {"messages": [{"role": "user", "content": content}], "temperature": 0, "max_tokens": max_tokens,
             "cache_prompt": False, "chat_template_kwargs": {"enable_thinking": False}}
+    if stream:
+        body["stream"] = True
+    return body
+
+
+def _open_chat(port, body, timeout):
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", json.dumps(body).encode(),
                                  {"content-type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        reply = json.load(r)
-    if "timings" not in reply:
-        raise RuntimeError("the backend reported no timings (a llama-server route is needed)")
-    return reply["timings"]
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def client_timings(port, content, max_tokens, timeout, want):
+    """Rates timed by this client, for a route that reports no `timings` (the in-process GGUF route of
+    `1bit serve` since engine#4392; engine#3847: rows must be measured in-process, not via --llama-child).
+
+    prompt: one non-streaming request with max_tokens 1; usage.prompt_tokens / wall time. It includes one
+    decode step and the HTTP hop, so it reads slightly below the server's own prompt rate.
+    decode: one streaming request; (content chunks - 1) / (last chunk - first chunk). Prefill and the
+    first token are outside that interval, as in llama-server's predicted_per_second.
+    """
+    if want == "prompt":
+        t0 = time.perf_counter()
+        with _open_chat(port, _chat_body(content, 1), timeout) as r:
+            reply = json.load(r)
+        wall = time.perf_counter() - t0
+        n = (reply.get("usage") or {}).get("prompt_tokens")
+        if not n or wall <= 0:
+            raise RuntimeError("client timing: the reply carries no usage.prompt_tokens")
+        return {"prompt_per_second": n / wall}
+    first = last = None
+    chunks = 0
+    with _open_chat(port, _chat_body(content, max_tokens, stream=True), timeout) as r:
+        for raw in r:
+            line = raw.strip()
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                break
+            delta = (json.loads(data).get("choices") or [{}])[0].get("delta") or {}
+            if delta.get("content") or delta.get("reasoning_content"):
+                now = time.perf_counter()
+                first = now if first is None else first
+                last = now
+                chunks += 1
+    if chunks < 2 or last <= first:
+        raise RuntimeError(f"client timing: {chunks} streamed chunk(s), too few to time decode")
+    return {"predicted_per_second": (chunks - 1) / (last - first)}
+
+
+def ask(port, content, max_tokens, timeout, want="prompt", source=None):
+    """The rates for one request. `source` (a dict, one per serve) remembers which side times them:
+    "server" (llama-server's `timings`) or "client" (client_timings, for a route that has none)."""
+    source = {} if source is None else source
+    if source.get("timing") != "client":
+        with _open_chat(port, _chat_body(content, max_tokens), timeout) as r:
+            reply = json.load(r)
+        if "timings" in reply:
+            source["timing"] = "server"
+            return reply["timings"]
+        if source.get("timing") == "server":
+            raise RuntimeError("the backend stopped reporting timings mid-run")
+        source["timing"] = "client"
+    return client_timings(port, content, max_tokens, timeout, want)
 
 
 @contextlib.contextmanager
@@ -95,11 +152,13 @@ def serve(args, name, cfg_args, log_dir):
 
 
 def measure(port, args, prompt):
-    ask(port, "hi", 4, args.request_timeout)  # warm-up
-    pp = [ask(port, prompt, 8, args.request_timeout)["prompt_per_second"] for _ in range(args.prompt_reps)]
-    tg = {k: [ask(port, p, args.decode_tokens, args.request_timeout)["predicted_per_second"]
+    src = {}
+    ask(port, "hi", 4, args.request_timeout, "decode", src)  # warm-up; also finds who times the rates
+    pp = [ask(port, prompt, 8, args.request_timeout, "prompt", src)["prompt_per_second"]
+          for _ in range(args.prompt_reps)]
+    tg = {k: [ask(port, p, args.decode_tokens, args.request_timeout, "decode", src)["predicted_per_second"]
               for _ in range(args.decode_reps)] for k, p in DECODE_PROMPTS.items()}
-    return {"prompt": pp, **tg}
+    return {"prompt": pp, **tg, "timing": [src["timing"]]}
 
 
 def box_witness():
@@ -365,7 +424,7 @@ def main():
         print(f"waiting for {args.lock} ...", file=sys.stderr)
         fcntl.flock(lock, fcntl.LOCK_EX)
 
-    results = {name: {"prompt": [], "witness": [], **{k: [] for k in DECODE_PROMPTS}}
+    results = {name: {"prompt": [], "witness": [], "timing": [], **{k: [] for k in DECODE_PROMPTS}}
                for name, _ in configs}
     for rnd in range(args.rounds):
         for name, cfg_args in configs:
@@ -396,6 +455,10 @@ def main():
             delta = "" if name == base else f" ({(med / bmed - 1) * 100:+.1f}%)"
             cells.append(f"{max(v):.1f} / {med:.1f}{delta}")
         print(f"| {name} | " + " | ".join(cells) + " |")
+    client = [n for n, _ in configs if "client" in results[n]["timing"]]
+    if client:
+        print(f"\ntimed by this client (the route reports no `timings`): {', '.join(client)}; prompt rates include "
+              "one decode step and the HTTP hop, so they read slightly low against server-timed rows")
     shared = box_shared_of(results, configs, args.strict_render)
     if shared:
         print("\n**the box was shared while these rows ran** — a foreign compute holder was seen while the round "

@@ -240,10 +240,15 @@ class H(BaseHTTPRequestHandler):
             msg = {"message": {"role": "assistant", "content": text}} if "chat" in self.path else {"text": text}
             # llama-server's timings, fixed, for tools/bench.py (tests/bench_selftest.sh)
             timings = {"prompt_per_second": 500.0, "predicted_per_second": 20.0}
+            # FAKE_BACKEND_NO_TIMINGS: a route with no `timings`, only OpenAI usage (the in-process GGUF route);
+            # bench.py must then time the request itself (tests/bench_selftest.sh)
+            no_timings = bool(os.environ.get("FAKE_BACKEND_NO_TIMINGS"))
             # the slot the request was pinned to and whether it may reuse the slot's prompt
             # (what the hybrid handoff sets; tests/hybrid_route.sh reads them back)
             self._json(200, {"id": "x", "model": "fake-backend-id", "choices": [dict(index=0, finish_reason="stop", **msg)],
-                             "timings": timings, "fake_id_slot": req.get("id_slot", -1),
+                             **({"usage": {"prompt_tokens": 100, "completion_tokens": len(WORDS)}} if no_timings
+                                else {"timings": timings}),
+                             "fake_id_slot": req.get("id_slot", -1),
                              "fake_cache_prompt": req.get("cache_prompt", None),
                              # the sampling fields serve forwards (tests/greedy_shortcut.sh)
                              "fake_top_k": req.get("top_k", None),

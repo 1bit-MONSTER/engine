@@ -105,6 +105,15 @@ a box where the pool budget is the scarce resource (engine#1711), which is why t
 
   Drafters behave differently on the three, so all three are reported.
 - Thinking is off and the prompt cache is off for every request.
+- **Who times it.** Rates come from the backend's `timings` (llama-server's `prompt_per_second` and
+  `predicted_per_second`) when the reply has them. The in-process GGUF route of `1bit serve` (no
+  `--llama-child`) reports none, so bench.py times those requests itself:
+  - prompt is `usage.prompt_tokens` over the wall time of a `max_tokens` 1 request. That includes one
+    decode step and the HTTP hop, so it reads slightly low.
+  - decode is streamed chunks minus one over the time from the first chunk to the last.
+
+  The table names every client-timed config, and the JSON records `timing: "server"` or `"client"`
+  per round. Compare client-timed rows with each other, not with server-timed ones.
 
 `--json FILE` keeps every raw measurement with the configurations and the time. Serve's own log
 for each configuration goes to `--log-dir` (default `bench-logs/`), including the

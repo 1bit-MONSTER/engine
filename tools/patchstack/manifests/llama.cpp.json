@@ -9,7 +9,7 @@
   "fork_branch": "1bit/hrx-vulkan-patched",
   "engine_pin": "f8c98e95ae6af8000438c7426fba969b26ee97c9",
   "ignore_whitespace": true,
-  "notes": "Fork delta from merge base 1579b025 to fork tip e4e9fc05 covers 1166 no-renames paths (1149 default rename paths, 1110 in canary wording); engine pin f8c98e95 is 6 commits behind fork tip. Path-sliced first cut; CI-workflow delta is its own first topic. Plan section 6 topics 08-already-upstream-backports and 09-merge-sync-history are commit-history classifications, not file slices: replay reports already-landed/empty topics and the manifest excludes merge commits.\n2026-12-20 split from the first 9-topic cut: 03 -> 03 ours + 04 upstream glue; 07 -> 08 generic clean + 09 quant + 10 HRX load + 11 model hooks + 12 server + 13 generic rebase/drops (per UPSTREAM-PLAN.md \u00a76.7). Topics renumbered 01..15; tree proof unchanged (fill partition only).",
+  "notes": "Fork delta from merge base 1579b025 to fork tip e4e9fc05 covers 1166 no-renames paths (1149 default rename paths, 1110 in canary wording); engine pin f8c98e95 is 6 commits behind fork tip. Path-sliced first cut; CI-workflow delta is its own first topic. Plan section 6 topics 08-already-upstream-backports and 09-merge-sync-history are commit-history classifications, not file slices: replay reports already-landed/empty topics and the manifest excludes merge commits.\n2026-12-20 split from the first 9-topic cut: 03 -> 03 ours + 04 upstream glue; 07 -> 08 generic clean + 09 quant + 10 HRX load + 11 model hooks + 12 server + 13 generic rebase/drops (per UPSTREAM-PLAN.md \u00a76.7). Topics renumbered 01..15; tree proof unchanged (fill partition only).\n2026-12-20 split 14-fork-model-features -> 14-fork-model-families (62) + 15-qwen4exp-dflash-model-hooks (15) + 16-inkling-and-other-model-hooks (7) + 17-mtmd-model-fixes (9); moved common/onebit-* + kvshare-* (10) -> 12-server-multi-instance and loop-adapter (1) -> 11-model-feature-hooks; 15-docs-and-benchmarks -> 18-docs-and-benchmarks; 18 topics/1166 files, tree proof unchanged (partition only).",
   "topics": [
     {
       "id": "01-ci-workflows",
@@ -1207,7 +1207,8 @@
         "src/llama-model.cpp",
         "src/llama-model.h",
         "src/llama-zha-dump.cpp",
-        "src/llama-zha-dump.h"
+        "src/llama-zha-dump.h",
+        "tools/loop-adapter/convert_loop_adapter.py"
       ],
       "deps": [
         "06-generic-build-windows"
@@ -1224,6 +1225,16 @@
       "id": "12-server-multi-instance",
       "classification": "backend-only",
       "files": [
+        "common/onebit-mtp-budget.h",
+        "common/onebit-no-gpu.h",
+        "tools/kvshare-adopt-check/CMakeLists.txt",
+        "tools/kvshare-adopt-check/kvshare-adopt-check.cpp",
+        "tools/kvshare-layout-roundtrip/CMakeLists.txt",
+        "tools/kvshare-layout-roundtrip/kvshare-layout-roundtrip.cpp",
+        "tools/kvshare-prefill/CMakeLists.txt",
+        "tools/kvshare-prefill/kvshare-prefill.cpp",
+        "tools/kvshare-tensor-map/CMakeLists.txt",
+        "tools/kvshare-tensor-map/kvshare-tensor-map.cpp",
         "tools/server/server-context.cpp",
         "tools/server/server-context.h",
         "tools/server/server-device-lost.cpp",
@@ -1271,12 +1282,9 @@
       "order": 13
     },
     {
-      "id": "14-fork-model-features",
+      "id": "14-fork-model-families",
       "classification": "backend-only",
       "files": [
-        "common/onebit-mtp-budget.h",
-        "common/onebit-no-gpu.h",
-        "common/parsers/inkling.cpp",
         "conversion/__init__.py",
         "conversion/base.py",
         "conversion/bert.py",
@@ -1305,8 +1313,6 @@
         "conversion/ouro.py",
         "conversion/phi.py",
         "conversion/pico.py",
-        "conversion/qwen.py",
-        "conversion/qwen4exp.py",
         "conversion/rwkv.py",
         "conversion/stablelm.py",
         "conversion/starcoder.py",
@@ -1331,23 +1337,44 @@
         "models/templates/thinkingmachines-Inkling-2-Mini.jinja",
         "src/models/bienenelfe1.cpp",
         "src/models/blackmamba.cpp",
-        "src/models/clef.cpp",
         "src/models/codegen.cpp",
+        "src/models/gptj.cpp",
+        "src/models/gptneo.cpp",
+        "src/models/kolibri1.cpp",
+        "src/models/models.h",
+        "src/models/opt.cpp",
+        "src/models/ouro.cpp",
+        "src/models/zamba.cpp",
+        "src/models/zamba2.cpp",
+        "src/models/zaya.cpp"
+      ],
+      "deps": [
+        "08-generic-ggml-llama-fixes",
+        "09-fork-quant-types",
+        "10-hrx-load-and-page-cache",
+        "11-model-feature-hooks",
+        "12-server-multi-instance",
+        "13-generic-rebase-and-drops"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "14-fork-model-families",
+        "title": "14 fork model families"
+      },
+      "notes": "Module slice of old 08-fork-model-features (new 14): fork model families/converters/cpps, mappings, fixtures/template, converter/gguf-py wiring and shared models.h declarations; also contains upstream-now rename duplicates (Bienenelfe/Kolibri) for later hunk-level drop. Mixed files keep one path slice in this first cut (hunk-split later per UPSTREAM-PLAN \u00a76.7.7 14a).",
+      "order": 14
+    },
+    {
+      "id": "15-qwen4exp-dflash-model-hooks",
+      "classification": "backend-only",
+      "files": [
+        "conversion/qwen.py",
+        "conversion/qwen4exp.py",
         "src/models/deepseek4.cpp",
         "src/models/deepseek41.cpp",
         "src/models/delta-net-base.cpp",
         "src/models/dflash.cpp",
         "src/models/dflash2.cpp",
-        "src/models/flint.cpp",
-        "src/models/gptj.cpp",
-        "src/models/gptneo.cpp",
-        "src/models/inkling2-loop.cpp",
-        "src/models/kolibri1.cpp",
-        "src/models/lfm-base.cpp",
-        "src/models/models.h",
-        "src/models/nanbeige.cpp",
-        "src/models/opt.cpp",
-        "src/models/ouro.cpp",
         "src/models/qwen2vl.cpp",
         "src/models/qwen4exp-draft-vocab.cpp",
         "src/models/qwen4exp-draft-vocab.h",
@@ -1355,20 +1382,56 @@
         "src/models/qwen4exp-loop.h",
         "src/models/qwen4exp-ple-sidecar.cpp",
         "src/models/qwen4exp-ple-sidecar.h",
-        "src/models/qwen4exp.cpp",
-        "src/models/raon1-mini.cpp",
-        "src/models/zamba.cpp",
-        "src/models/zamba2.cpp",
-        "src/models/zaya.cpp",
-        "tools/kvshare-adopt-check/CMakeLists.txt",
-        "tools/kvshare-adopt-check/kvshare-adopt-check.cpp",
-        "tools/kvshare-layout-roundtrip/CMakeLists.txt",
-        "tools/kvshare-layout-roundtrip/kvshare-layout-roundtrip.cpp",
-        "tools/kvshare-prefill/CMakeLists.txt",
-        "tools/kvshare-prefill/kvshare-prefill.cpp",
-        "tools/kvshare-tensor-map/CMakeLists.txt",
-        "tools/kvshare-tensor-map/kvshare-tensor-map.cpp",
-        "tools/loop-adapter/convert_loop_adapter.py",
+        "src/models/qwen4exp.cpp"
+      ],
+      "deps": [
+        "08-generic-ggml-llama-fixes",
+        "09-fork-quant-types",
+        "10-hrx-load-and-page-cache",
+        "11-model-feature-hooks",
+        "12-server-multi-instance",
+        "13-generic-rebase-and-drops"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "15-qwen4exp-dflash-model-hooks",
+        "title": "15 qwen4exp dflash model hooks"
+      },
+      "notes": "Module slice of old 08-fork-model-features (new 14): qwen4exp sidecar/loop/draft-vocab/MTP, DFlash/DMTP, DeepSeek4/41 bits, qwen2vl type, delta-net HRX snapshots (UPSTREAM-PLAN \u00a76.7.7 14b); shared-file hunk splits later.",
+      "order": 15
+    },
+    {
+      "id": "16-inkling-and-other-model-hooks",
+      "classification": "backend-only",
+      "files": [
+        "common/parsers/inkling.cpp",
+        "src/models/clef.cpp",
+        "src/models/flint.cpp",
+        "src/models/inkling2-loop.cpp",
+        "src/models/lfm-base.cpp",
+        "src/models/nanbeige.cpp",
+        "src/models/raon1-mini.cpp"
+      ],
+      "deps": [
+        "08-generic-ggml-llama-fixes",
+        "09-fork-quant-types",
+        "10-hrx-load-and-page-cache",
+        "11-model-feature-hooks",
+        "12-server-multi-instance",
+        "13-generic-rebase-and-drops"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "16-inkling-and-other-model-hooks",
+        "title": "16 inkling and other model hooks"
+      },
+      "notes": "Module slice of old 08-fork-model-features (new 14): Inkling parser/loop and clef/flint/lfm-base/nanbeige/raon1-mini model hooks (UPSTREAM-PLAN \u00a76.7.7 14c).",
+      "order": 16
+    },
+    {
+      "id": "17-mtmd-model-fixes",
+      "classification": "backend-only",
+      "files": [
         "tools/mtmd/models/ling3vl.cpp",
         "tools/mtmd/models/qwen3vl.cpp",
         "tools/mtmd/models/soprano.cpp",
@@ -1389,14 +1452,14 @@
       ],
       "tests": [],
       "pr": {
-        "slug": "08-fork-model-features",
-        "title": "08 fork model features"
+        "slug": "17-mtmd-model-fixes",
+        "title": "17 mtmd model fixes"
       },
-      "notes": "Fork-specific model/converter/tooling features (Qwen4/ZAYA/Inkling2/Zamba2/kv-share/Hadamard/ROCmFP4/mtmd); keep or choose individual upstream model PRs by owner; plan 08-already-upstream-backports are detected as landed during replay.",
-      "order": 14
+      "notes": "Module slice of old 08-fork-model-features (new 14): mtmd model/audio fixes and decode-non-causal plumbing (UPSTREAM-PLAN \u00a76.7.7 14d).",
+      "order": 17
     },
     {
-      "id": "15-docs-and-benchmarks",
+      "id": "18-docs-and-benchmarks",
       "classification": "project-only",
       "files": [
         "MERGE-NOTES.md",
@@ -1409,11 +1472,11 @@
       "deps": [],
       "tests": [],
       "pr": {
-        "slug": "09-docs-and-benchmarks",
-        "title": "09 docs and benchmarks"
+        "slug": "18-docs-and-benchmarks",
+        "title": "18 docs and benchmarks"
       },
       "notes": "Docs/benchmarks/notes; stays ours.",
-      "order": 15
+      "order": 18
     }
   ]
 }

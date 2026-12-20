@@ -64,6 +64,21 @@ KV_ARRAY = 9
 OVERLAY_ARCH = "qwen4exp"
 OVERLAY_MODES = {0: ("ssm_out", "ffn_down_shexp"), 1: ("ssm_out", "attn_output"),
                  2: ("ssm_out", "attn_output", "ffn_down_shexp")}
+# libosmos' qtype.h table (name -> ggml id, block values, block bytes); dspark.json names types by these names
+DSPARK_TYPES = {
+    "F32": (0, 1, 4), "F16": (1, 1, 2), "Q4_0": (2, 32, 18), "Q4_1": (3, 32, 20),
+    "Q5_1": (7, 32, 24), "Q8_0": (8, 32, 34), "Q4_K": (12, 256, 144), "Q5_K": (13, 256, 176),
+    "Q2_K": (10, 256, 84), "Q3_K": (11, 256, 110), "Q6_K": (14, 256, 210),
+    "IQ2_XXS": (16, 256, 66), "IQ2_XS": (17, 256, 74), "IQ3_XXS": (18, 256, 98),
+    "IQ1_S": (19, 256, 50), "IQ3_S": (21, 256, 110), "IQ4_NL": (20, 32, 18),
+    "IQ2_S": (22, 256, 82), "IQ4_XS": (23, 256, 136), "I32": (26, 1, 4), "I64": (27, 1, 8),
+    "IQ1_M": (29, 256, 56), "BF16": (30, 1, 2), "MXFP4": (39, 32, 17), "NVFP4": (40, 64, 36),
+    "Q2_0": (42, 64, 18), "MXFP8": (43, 32, 33), "FP8_128": (60, 128, 132), "F8_E4M3": (0x12B, 1, 1),
+}
+DSPARK_NAME_MAX = 64
+DSPARK_MAX_DIMS = 4
+DSPARK_MAX_TARGETS = 16
+DSPARK_JSON_MAX = 16 << 20
 
 
 class OsmosError(Exception):
@@ -364,6 +379,86 @@ def build_overlay(model_shards: list, patch_path: str, key_path: str, mode: int,
 
 # ----------------------------------------------------------------------------- osmos.json
 
+def parse_dspark_index(dir_path: str) -> dict:
+    """Read a DSpark drafter directory's dspark.json + dspark.bin index (libosmos' dspark_index rules).
+
+    dspark.json: {"tensors": [[name, type, offset, bytes, [dims ...]], ...], "target_layers": [ascending ...]?}
+    Validate unique tensor names, disjoint byte ranges in dspark.bin, type sizes for dims (last dim block-aligned),
+    at most 4 dims of positive integers without 64-bit overflow, targets strictly ascending (<=16).
+    """
+    bin_path = os.path.join(dir_path, "dspark.bin")
+    json_path = os.path.join(dir_path, "dspark.json")
+    if not os.path.isfile(bin_path):
+        raise OsmosError(f"{dir_path}: no dspark.bin")
+    bin_bytes = os.path.getsize(bin_path)
+    if not os.path.isfile(json_path) or not (0 < os.path.getsize(json_path) <= DSPARK_JSON_MAX):
+        raise OsmosError(f"{json_path}: dspark.json could not be read")
+
+    def no_dup(pairs):
+        out = {}
+        for k, v in pairs:
+            if k in out:
+                raise OsmosError(f"dspark.json: duplicate JSON key {k!r}")
+            out[k] = v
+        return out
+
+    try:
+        with open(json_path, encoding="utf-8") as f:
+            root = json.load(f, object_pairs_hook=no_dup)
+    except OsmosError:
+        raise
+    except Exception as exc:
+        raise OsmosError(f"dspark.json: {exc}") from None
+    if not isinstance(root, dict):
+        raise OsmosError("dspark.json: not a JSON object")
+    targets = []
+    if "target_layers" in root:
+        tl = root["target_layers"]
+        if not isinstance(tl, list) or not (1 <= len(tl) <= DSPARK_MAX_TARGETS):
+            raise OsmosError("dspark.json: target_layers is not a non-empty list of ascending layers")
+        for v in tl:
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > 0xFFFFFFFF or (targets and v <= targets[-1]):
+                raise OsmosError("dspark.json: target_layers is not a list of ascending layers")
+            targets.append(v)
+    ts = root.get("tensors")
+    if not isinstance(ts, list):
+        raise OsmosError("dspark.json: tensors missing or not a list")
+    tensors = []
+    for row in ts:
+        if not isinstance(row, list) or len(row) != 5:
+            raise OsmosError("dspark.json: a tensor entry it cannot read")
+        name, typ, off, nbytes, dims = row
+        if not isinstance(name, str) or not name or len(name) >= DSPARK_NAME_MAX or "\0" in name:
+            raise OsmosError("dspark.json: a tensor entry it cannot read")
+        if not isinstance(typ, str) or typ not in DSPARK_TYPES:
+            raise OsmosError("dspark.json: a tensor of a type it does not know")
+        if any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in (off, nbytes)):
+            raise OsmosError("dspark.json: a tensor entry it cannot read")
+        if not isinstance(dims, list) or not (1 <= len(dims) <= DSPARK_MAX_DIMS):
+            raise OsmosError("dspark.json: a tensor's dims it cannot read")
+        values = 1
+        for d in dims:
+            if isinstance(d, bool) or not isinstance(d, int) or d <= 0:
+                raise OsmosError("dspark.json: a tensor's dims of 0, or more values than 64 bits count")
+            if values > ((1 << 64) - 1) // d:
+                raise OsmosError("dspark.json: a tensor's dims of 0, or more values than 64 bits count")
+            values *= d
+        ty_id, per_block, block_bytes = DSPARK_TYPES[typ]
+        if dims[-1] % per_block != 0 or values // per_block * block_bytes != nbytes:
+            raise OsmosError("dspark.json: a tensor's bytes are not its type's for its dims")
+        if off > bin_bytes or nbytes > bin_bytes - off:
+            raise OsmosError("dspark.json: a tensor past the end of dspark.bin")
+        tensors.append({"name": name, "type": typ, "type_id": ty_id, "offset": off, "bytes": nbytes, "dims": list(dims)})
+    by_off = sorted(tensors, key=lambda t: t["offset"])
+    for a, b in zip(by_off, by_off[1:]):
+        if b["offset"] < a["offset"] + a["bytes"]:
+            raise OsmosError("dspark.json: two tensors' bytes overlap")
+    names = [t["name"] for t in tensors]
+    if len(set(names)) != len(names):
+        raise OsmosError("dspark.json: duplicate tensor name")
+    return {"bin": bin_path, "bin_bytes": bin_bytes, "tensors": tensors, "targets": targets}
+
+
 def is_osmos_pack(path: str) -> bool:
     if os.path.isdir(path):
         return os.path.isfile(os.path.join(path, "osmos.json"))
@@ -588,6 +683,57 @@ def _self_test() -> int:
             check("reject osmos.json without model", False, "no error")
         except OsmosError:
             check("reject osmos.json without model", True)
+
+        # DSpark drafter index: dspark.json + dspark.bin synthetic fixtures
+        dsp = os.path.join(td, "dspark")
+        os.makedirs(dsp)
+        with open(os.path.join(dsp, "dspark.bin"), "wb") as f:
+            f.write(bytes(4096))
+        good_j = {"target_layers": [37, 38, 39], "tensors": [
+            ["mtp.0.main_norm.weight", "BF16", 0, 8, [4]],
+            ["mtp.0.ffn.experts.0.w1.weight", "MXFP4", 64, 34, [2, 32]],
+            ["mtp.1.attn.weight", "IQ2_XS", 128, 74, [1, 256]],
+        ]}
+        with open(os.path.join(dsp, "dspark.json"), "w", encoding="utf-8") as f:
+            json.dump(good_j, f)
+        idx = parse_dspark_index(dsp)
+        check("dspark good index", len(idx["tensors"]) == 3 and idx["targets"] == [37, 38, 39]
+              and idx["tensors"][1]["type_id"] == 39 and idx["tensors"][2]["bytes"] == 74)
+        dspark_bad = [
+            ("unknown type", {"tensors": [["a", "Q5_0", 0, 22, [32]]]}),
+            ("wrong bytes", {"tensors": [["a", "Q8_0", 0, 35, [32]]]}),
+            ("ragged innermost", {"tensors": [["a", "Q8_0", 0, 68, [4, 16]]]}),
+            ("past end", {"tensors": [["a", "F32", 4000, 400, [100]]]}),
+            ("no tensors", {"other": 1}),
+            ("dim zero", {"tensors": [["a", "F32", 0, 0, [0, 4]]]}),
+            ("wrapping dims", {"tensors": [["a", "F32", 0, 1024, [256, 72057594037927937]]]}),
+            ("dup name", {"tensors": [["a", "F32", 0, 16, [4]], ["a", "F32", 16, 16, [4]]]}),
+            ("overlap", {"tensors": [["a", "F32", 0, 16, [4]], ["b", "F32", 8, 16, [4]]]}),
+            ("targets not ascending", {"target_layers": [38, 37], "tensors": [["b", "BF16", 0, 8, [4]]]}),
+            ("targets not list", {"target_layers": 37, "tensors": [["b", "BF16", 0, 8, [4]]]}),
+            ("targets empty", {"target_layers": [], "tensors": [["b", "BF16", 0, 8, [4]]]}),
+            ("too many targets", {"target_layers": list(range(17)), "tensors": [["b", "BF16", 0, 8, [4]]]}),
+        ]
+        for label, bad_j in dspark_bad:
+            with open(os.path.join(dsp, "dspark.json"), "w", encoding="utf-8") as f:
+                json.dump(bad_j, f)
+            try:
+                parse_dspark_index(dsp)
+                check(f"dspark reject {label}", False, "no error")
+            except OsmosError:
+                check(f"dspark reject {label}", True)
+        with open(os.path.join(dsp, "dspark.json"), "w", encoding="utf-8") as f:
+            f.write('{"tensors": [["a", "F32", 0, 4, [1]]')  # truncated
+        try:
+            parse_dspark_index(dsp)
+            check("dspark reject truncated json", False, "no error")
+        except OsmosError:
+            check("dspark reject truncated json", True)
+        with open(os.path.join(dsp, "dspark.json"), "w", encoding="utf-8") as f:
+            # a string value mentioning target_layers must not be taken for the key
+            json.dump({"note": '"target_layers": [0]', "tensors": [["b", "BF16", 0, 8, [4]]]}, f)
+        idx = parse_dspark_index(dsp)
+        check("dspark note string not target_layers", idx["targets"] == [] and len(idx["tensors"]) == 1)
     print(f"osmos_pack_reader self-test: {'ok' if fails == 0 else 'FAIL'} ({fails} failed)")
     return 0 if fails == 0 else 1
 

@@ -61,6 +61,7 @@ PAGE_16K = 16384
 TABLE_OFFSET_4K = 0x10
 TABLE_OFFSET_16K = 0x20
 SECTION_FMT = struct.Struct("<QQ32sIIQ")          # 64 bytes: offset, length, sha256, section_id, flags, reserved
+EXPERT_FMT = struct.Struct("<HBBHHQIIII")         # 32 bytes: id, gu, dn, cluster, flags, body_offset, body_bytes, dn_offset, aux[2]
 SECTION_NAMES = ("manifest", "trunk", "pre_knowing", "expert_directory", "expert_bodies", "selfcheck")
 PROFILES = {0: "tiered", 1: "unified", 2: "engram_shard", 3: "vision_shard"}
 HEADER_NEED = 0x20 + NUM_SECTIONS * SECTION_FMT.size + 32
@@ -259,6 +260,57 @@ def read_manifest(path: str, hdr: dict | None = None) -> dict:
         raise StrataError(f"Section 0 manifest cannot be read: {exc}") from None
 
 
+def _manifest_expert_count(manifest: dict):
+    """num_physical_layers x num_experts_per_layer when both are top-level positive numbers (None when absent);
+    out-of-range factors raise, as in strata_layout.hpp."""
+    if "num_physical_layers" not in manifest or "num_experts_per_layer" not in manifest:
+        return None
+    nl, ne = manifest["num_physical_layers"], manifest["num_experts_per_layer"]
+    if not isinstance(nl, int) or not isinstance(ne, int) or nl <= 0 or ne <= 0 or nl > (1 << 20) or ne > (1 << 20):
+        raise StrataError("manifest's num_physical_layers/num_experts_per_layer is not a usable expert count")
+    return nl * ne
+
+
+def read_expert_directory(path: str, hdr: dict, manifest: dict) -> dict:
+    """Read Section 3: 32-byte StrataExpertEntry records, plus a u16 vram_load_order per entry when flag bit 0 is set.
+
+    The 4 KiB layout carries the exact byte length; the 16 KiB layout pads Section 3 to a page, so the
+    entry count is the manifest's (layers x experts) when it names both. Without a manifest count the
+    length is exact, except a 16 KiB table without vram order may end in zero padding entries (trimmed).
+    """
+    if hdr["sections"][3]["byte_length"] == 0:
+        return {"entries": [], "vram_load_order": []}
+    s3 = read_section(path, hdr, 3, verify=True)
+    has_order = (hdr["sections"][3]["flags"] & 1) != 0
+    entry_size = EXPERT_FMT.size + (2 if has_order else 0)
+    manifest_n = _manifest_expert_count(manifest) if hdr["layout"] == "16k" else None
+    if hdr["layout"] == "16k" and manifest_n is not None:
+        exact = len(s3) // entry_size
+        if manifest_n > exact or len(s3) - manifest_n * entry_size >= hdr["page_size"]:
+            raise StrataError(f"Section 3 ({len(s3)} B) does not match the manifest's {manifest_n} expert entries")
+        n = manifest_n
+    else:
+        if len(s3) % entry_size != 0:
+            raise StrataError("Section 3 " + ("v1.1 byte_length not a multiple of 34 B (32 B entry + 2 B vram_load_order)"
+                                               if has_order else "byte_length not a multiple of 32 B StrataExpertEntry"))
+        n = len(s3) // entry_size
+    entries = []
+    for i in range(n):
+        vals = EXPERT_FMT.unpack_from(s3, i * EXPERT_FMT.size)
+        entries.append({"expert_id": vals[0], "gu_code_id": vals[1], "dn_code_id": vals[2],
+                        "cluster_id": vals[3], "flags": vals[4], "body_offset": vals[5],
+                        "body_bytes": vals[6], "dn_offset": vals[7], "aux_offsets": [vals[8], vals[9]]})
+    order = []
+    if has_order:
+        base = n * EXPERT_FMT.size
+        order = list(struct.unpack_from(f"<{n}H", s3, base)) if n else []
+    elif hdr["layout"] == "16k" and manifest_n is None:
+        # padded 16 KiB Section 3 without a manifest count: trailing all-zero records are padding
+        while entries and all(v == 0 for v in EXPERT_FMT.unpack_from(s3, (len(entries) - 1) * EXPERT_FMT.size)):
+            entries.pop()
+    return {"entries": entries, "vram_load_order": order}
+
+
 def _zstd_stored_frame(data: bytes) -> bytes:
     """A zstd frame with one stored block (the public test fixtures' shape; synthetic manifests are small)."""
     if len(data) < 256:
@@ -270,10 +322,12 @@ def _zstd_stored_frame(data: bytes) -> bytes:
 
 
 def build_fixture(path: str, layout: str, manifest: dict, section_data: dict, profile: int = 0,
-                  flags: int = 1, tile_layout_id: int = 0x1234) -> dict:
+                  flags: int = 1, tile_layout_id: int = 0x1234, section_flags: dict | None = None) -> dict:
     """Write a synthetic .strata file in the given layout ('4k'/'16k') and return its expected header.
-    section_data maps section_id -> bytes for non-manifest sections; Section 0 is the stored-zstd manifest."""
+    section_data maps section_id -> bytes for non-manifest sections; Section 0 is the stored-zstd manifest.
+    section_flags maps section_id -> flags (e.g. 1 for a Section 3 with vram_load_order)."""
     page, table_off = (PAGE_4K, TABLE_OFFSET_4K) if layout == "4k" else (PAGE_16K, TABLE_OFFSET_16K)
+    section_flags = section_flags or {}
     sections = {0: _zstd_stored_frame(json.dumps(manifest, separators=(",", ":")).encode())}
     sections.update({k: bytes(v) for k, v in section_data.items() if k != 0})
     cur = page
@@ -287,7 +341,7 @@ def build_fixture(path: str, layout: str, manifest: dict, section_data: dict, pr
         if sid == 3 and layout == "16k":
             data = data + b"\0" * (-len(data) % PAGE_16K)  # Section 3 is padded to the page in the 16 KiB layout
         entries.append({"file_offset": cur, "byte_length": len(data), "sha256": hashlib.sha256(data).digest(),
-                        "section_id": sid, "flags": 0, "reserved": 0})
+                        "section_id": sid, "flags": section_flags.get(sid, 0), "reserved": 0})
         cur += len(data)
         cur += -cur % page
     frame = bytearray(page)
@@ -419,6 +473,46 @@ def _self_test() -> int:
             check("reject later split part without header", False, "no error")
         except StrataError:
             check("reject later split part without header", True)
+        # Section 3 expert directory: 32-byte records, optional 2-byte vram order per entry, manifest count in 16k
+        rec = lambda eid, gu, dn, off, nbytes: EXPERT_FMT.pack(eid, gu, dn, 7, 0, off, nbytes, 0, 3, 4)
+        s3_entries = rec(0, 1, 2, 4096, 100) + rec(1, 3, 4, 4196, 200) + rec(2, 5, 6, 4396, 300)
+        for layout in ("4k", "16k"):
+            p = os.path.join(td, f"s3-{layout}.strata")
+            man = {"arch": "qwen4_moe", "num_physical_layers": 1, "num_experts_per_layer": 3}
+            build_fixture(p, layout, man, {1: b"trunk" * 64, 3: s3_entries, 5: b"ok"})
+            hdr = read_header(p)
+            fd = read_expert_directory(p, hdr, man)
+            check(f"{layout}: S3 entries", len(fd["entries"]) == 3 and fd["entries"][1]["expert_id"] == 1
+                  and fd["entries"][2]["body_offset"] == 4396 and fd["entries"][0]["aux_offsets"] == [3, 4],
+                  str(fd["entries"][:2]))
+            check(f"{layout}: S3 no vram order", fd["vram_load_order"] == [])
+            # v1.1 flag bit 0: 2-byte order after the records
+            p2 = os.path.join(td, f"s3-order-{layout}.strata")
+            order = struct.pack("<3H", 20, 10, 30)
+            build_fixture(p2, layout, man, {1: b"trunk" * 64, 3: s3_entries + order, 5: b"ok"}, section_flags={3: 1})
+            fd2 = read_expert_directory(p2, read_header(p2), man)
+            check(f"{layout}: S3 v1.1 vram order", fd2["vram_load_order"] == [20, 10, 30] and len(fd2["entries"]) == 3,
+                  str(fd2["vram_load_order"]))
+        # 4k bad length refused; 16k padded without manifest count trims zero tail; count mismatch refused
+        p = os.path.join(td, "s3-bad.strata")
+        build_fixture(p, "4k", {"arch": "x"}, {1: b"t" * 64, 3: s3_entries + b"\0"})
+        try:
+            read_expert_directory(p, read_header(p), {"arch": "x"})
+            check("reject 4k S3 non-multiple length", False, "no error")
+        except StrataError:
+            check("reject 4k S3 non-multiple length", True)
+        p = os.path.join(td, "s3-pad.strata")
+        build_fixture(p, "16k", {"arch": "x"}, {1: b"t" * 64, 3: s3_entries})  # build_fixture pads to 16 KiB
+        fd = read_expert_directory(p, read_header(p), {"arch": "x"})
+        check("16k padded S3 zero tail trimmed", len(fd["entries"]) == 3, str(len(fd["entries"])))
+        p = os.path.join(td, "s3-mismatch.strata")
+        man_bad = {"arch": "qwen4_moe", "num_physical_layers": 2, "num_experts_per_layer": 300}
+        build_fixture(p, "16k", man_bad, {1: b"t" * 64, 3: s3_entries})
+        try:
+            read_expert_directory(p, read_header(p), man_bad)
+            check("reject 16k S3 manifest count mismatch", False, "no error")
+        except StrataError:
+            check("reject 16k S3 manifest count mismatch", True)
     print(f"strata_reader self-test: {'ok' if fails == 0 else 'FAIL'} ({fails} failed)")
     return 0 if fails == 0 else 1
 

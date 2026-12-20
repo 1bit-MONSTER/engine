@@ -1021,6 +1021,13 @@ def is_centred_norm(name):
     """
     if name.endswith(("linear_attn.norm.weight", "ssm_norm.weight")):
         return False
+    # The PLE block's three norm weights are zero-centred too: measured on qwen4-35b-a3b-ht4, every element is
+    # `reference = container + 1.0` (slope 1.000000, mean_offset -1.000000, corr 1.000000), while the name check
+    # matched only suffixes "norm.weight"/"pre_fc_norm_*" and left them as stored.  Correlation is 1.0 for a pure
+    # +1 shift, which is how it hid until a slope/offset comparison (pi-formats, engine#4170).
+    if name.endswith(("ple.norm_conv.weight", "ple.norm_key.weight", "ple.norm_query.weight",
+                      "ple_norm_conv.weight", "ple_norm_key.weight", "ple_norm_query.weight")):
+        return True
     return name.endswith(("norm.weight", "pre_fc_norm_hidden.weight", "pre_fc_norm_embedding.weight"))
 
 
@@ -2718,6 +2725,43 @@ def self_test():
         assert np.array_equal(got, want), "the 32 head blocks must be gathered with inv"
         assert np.array_equal(v[:32 * 128], got[:32 * 128]), "the 32 skip blocks stay put"
 
+    def every_norm_name_in_the_reference_is_classified():
+        """Every norm name the UD-Q4_K_M reference carries (163 tensors, 14 patterns) against is_centred_norm().
+
+        Measured on qwen4-35b-a3b-ht4 (pi-formats' slope/offset row): all 14 patterns are zero-centred
+        (reference = container + 1.0) except ssm_norm, the gated delta-net norm (applied as stored).  The three
+        blk.N.ple_norm_* names were the ones the suffix rule missed (mean_offset -1.000000, slope 1.000000,
+        corr 1.000000 -- correlation is 1.0 for a pure shift).  This arm enumerates the reference's list rather
+        than the three, so another norm spelling cannot slip through uncounted.
+        """
+        ref = {  # pattern (llama.cpp spelling) -> (tensors in the reference, centred?)
+            "blk.N.attn_k_norm.weight": (11, True),
+            "blk.N.attn_q_norm.weight": (11, True),
+            "blk.N.hc_attn_norm.weight": (41, True),
+            "blk.N.hc_ffn_norm.weight": (41, True),
+            "blk.N.indexer.k_norm.weight": (11, True),
+            "blk.N.indexer.q_norm.weight": (11, True),
+            "blk.N.nextn.enorm.weight": (1, True),
+            "blk.N.nextn.hc_head_norm.weight": (1, True),
+            "blk.N.nextn.hnorm.weight": (1, True),
+            "blk.N.ple_norm_conv.weight": (1, True),
+            "blk.N.ple_norm_key.weight": (1, True),
+            "blk.N.ple_norm_query.weight": (1, True),
+            "blk.N.ssm_norm.weight": (30, False),
+            "output_hc_norm.weight": (1, True),
+        }
+        assert sum(c for c, _ in ref.values()) == 163, sum(c for c, _ in ref.values())
+        for pat, (_, want) in ref.items():
+            name = pat.replace("blk.N.", "blk.7.") if "blk.N." in pat else pat
+            assert is_centred_norm(name) is want, (pat, name, want)
+        # the container spellings the writer calls is_centred_norm with (row["orig"]):
+        for n in ("layers.1.ple.norm_conv.weight", "layers.1.ple.norm_key.weight", "layers.1.ple.norm_query.weight"):
+            assert is_centred_norm(n), n
+        for n in ("layers.0.linear_attn.norm.weight", "layers.0.linear_attn.conv1d.weight"):
+            assert is_centred_norm(n) is False, n
+        assert is_centred_norm("layers.1.ple.key_proj.weight") is False
+        assert is_centred_norm("layers.1.ple.norm_conv.bias") is False
+
     def ht_golden_vector():
         np = _numpy()
         want = np.array([bits for _, bits in GOLD_HT_STATES], np.uint16)
@@ -3826,6 +3870,8 @@ def self_test():
               a_32_head_container_reorders_its_per_head_vectors_and_conv, False),
              ("the forced-F32 conv1d row is reordered on the real _llamacpp_rows shape",
               the_forced_f32_conv1d_row_is_reordered, False),
+             ("every norm name in the reference is classified (centred or not)",
+              every_norm_name_in_the_reference_is_classified, False),
              ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False),
              ("the zero-centred norms are written as 1 + w, and the gated delta-net norm is not",
               the_zero_centred_norms_are_written_as_one_plus_w, False),

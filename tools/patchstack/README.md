@@ -39,7 +39,7 @@ results.
 - `manifests/llama.cpp.json` — llama.cpp fork delta on merge base
   `1579b02545274244eb159d204218d8dfab37baf0`, fork ref
   `e4e9fc057c9b24238acf605fdccb2bfc39e83b8c`, engine pin
-  `f8c98e95ae6af8000438c7426fba969b26ee97c9`; **15 topics**, 1,166 no-renames
+  `f8c98e95ae6af8000438c7426fba969b26ee97c9`; **18 topics**, 1,166 no-renames
   paths (1149 default rename paths).  The CI-workflow delta (`.github/**`) is
   its own first topic so its upstream conflicts cannot mask code topics; it is
   marked `replay: false` (stale upstream `.github` snapshot frozen at upstream
@@ -52,7 +52,13 @@ results.
   (37 generic files that replay clean on upstream `a5377922`),
   `09-fork-quant-types`, `10-hrx-load-and-page-cache`,
   `11-model-feature-hooks`, `12-server-multi-instance`, and
-  `13-generic-rebase-and-drops` (per UPSTREAM-PLAN.md §6.7).
+  `13-generic-rebase-and-drops` (per UPSTREAM-PLAN.md §6.7). The former
+  `08-fork-model-features` (topic 14) is split by module into
+  `14-fork-model-families`, `15-qwen4exp-dflash-model-hooks`,
+  `16-inkling-and-other-model-hooks`, and `17-mtmd-model-fixes`; the
+  onebit-MTP/kvshare files move to `12-server-multi-instance`, loop-adapter
+  moves to `11-model-feature-hooks`, and `15-docs-and-benchmarks` renumbers to
+  `18-docs-and-benchmarks` (per §6.7.7).
 - `manifests/lemonade.lock.json`, `manifests/llama.cpp.lock.json` — regenerated
   patch SHA-256/patch-id table and tree-equality proof for the pinned refs.
 - `patches/lemonade/*.patch` — **generated data, evidence only; do not
@@ -134,8 +140,9 @@ results.
   `07-generic-test-harness` → `08-generic-ggml-llama-fixes` (generic clean) →
   `09-fork-quant-types` → `10-hrx-load-and-page-cache` →
   `11-model-feature-hooks` → `12-server-multi-instance` →
-  `13-generic-rebase-and-drops` → `14-fork-model-features` →
-  `15-docs-and-benchmarks`.
+  `13-generic-rebase-and-drops` → `14-fork-model-families` →
+  `15-qwen4exp-dflash-model-hooks` → `16-inkling-and-other-model-hooks` →
+  `17-mtmd-model-fixes` → `18-docs-and-benchmarks`.
   Plan §6 topics `08-already-upstream-backports` and `09-merge-sync-history`
   are commit-history classifications, not path slices: replay flags topics
   that became empty/landed upstream, and merge commits are not in the file

@@ -6,9 +6,9 @@
   "fork_tree": "b6b3e25e67a8b3ae24d37f5e61c735ffa710859a",
   "index_tree": "b6b3e25e67a8b3ae24d37f5e61c735ffa710859a",
   "tree_equal": true,
-  "generated_at": "2026-12-20T09:38:22Z",
+  "generated_at": "2026-12-20T11:04:20Z",
   "patches_committed": false,
-  "patches_committed_note": "not committed: ~40 MB split over 15 topics; regenerate with patchstack.py export",
+  "patches_committed_note": "not committed: ~40 MB split over 18 topics; regenerate with patchstack.py export",
   "patches_total_bytes": 40714162,
   "patches": [
     {
@@ -73,15 +73,15 @@
     },
     {
       "id": "11-model-feature-hooks",
-      "sha256": "8c87725b112cc5ec832c7a8e9b8625fafe93aa2e3d0b3ed3ead0b4959a8eafcb",
-      "patch_id": "294848bdb9463ac86b2ddd315f38db55a1c1979d",
-      "bytes": 261926
+      "sha256": "d4251e5abbb6cafe91c1810b9742088a7d3474022301f81122bb1e76991f5870",
+      "patch_id": "036efb8211d95876bd5dfa7fa643895ad8b8ee65",
+      "bytes": 269011
     },
     {
       "id": "12-server-multi-instance",
-      "sha256": "8a7e82ed5a311180be28272cfdf85febd3ac4c03b2e6fe8aa98ba4c54b2194c7",
-      "patch_id": "280a8d78fb06ec9906c6f618391ab85a14bc88e8",
-      "bytes": 65237
+      "sha256": "3e8a72fa325b8ffe722e727ff570ddf93684a1563c2e611862a31fd0e003096e",
+      "patch_id": "86d30b0d7b99ec1b05ffb51ac48b24807c86d67a",
+      "bytes": 114358
     },
     {
       "id": "13-generic-rebase-and-drops",
@@ -90,13 +90,31 @@
       "bytes": 26301
     },
     {
-      "id": "14-fork-model-features",
-      "sha256": "0c208a06ba280c3327126cb2f2f5246564063919d0765dd3a1be5cee9cecd7ea",
-      "patch_id": "becb173277441216ca7b44eabaa1b2942fdb6f94",
-      "bytes": 11942622
+      "id": "14-fork-model-families",
+      "sha256": "f79a59d20d1a8e31eb416ad0c6a7cfd7530650abe9a5986114bd37fdf879582f",
+      "patch_id": "cd8a7b74bab212548fc372af6fb553701858e2ed",
+      "bytes": 11740718
     },
     {
-      "id": "15-docs-and-benchmarks",
+      "id": "15-qwen4exp-dflash-model-hooks",
+      "sha256": "98a3fa2814f297630fd18955563ba78a31ca3983b611607fde84a86e9bd7afc7",
+      "patch_id": "286a574cb3c439f822b606066e75098841294165",
+      "bytes": 120052
+    },
+    {
+      "id": "16-inkling-and-other-model-hooks",
+      "sha256": "feeffd973ef7edc3f5894bd546808f8c505f798831e9509e36e0d424468ec9f0",
+      "patch_id": "2a0e0dd1b24bdb7417b96132d0132f5767b3553d",
+      "bytes": 18060
+    },
+    {
+      "id": "17-mtmd-model-fixes",
+      "sha256": "9e54ca725b72ef5284fff7e07b00f72876e01723f308e34b9a5aafed0f49ea1c",
+      "patch_id": "67d905467f5ccb24b0df8cb23ae60b1bcfe451a9",
+      "bytes": 7586
+    },
+    {
+      "id": "18-docs-and-benchmarks",
       "sha256": "a80477dd8cc24fff6a17f819bb7402ad0aaf43ae178b52e81026b304db48632a",
       "patch_id": "827ae5b2d047bd4dd70a3220958856b37a2626c7",
       "bytes": 8869462

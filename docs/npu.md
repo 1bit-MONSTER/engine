@@ -2958,7 +2958,12 @@ release does not cover that size. `tools/q4nx_coverage.py` answers the size ques
 
 Measured 2026-12-10 against the v2026.50 payload (`1bit-engine-2026.50-linux-x86_64.tar.zst`, sha256
 `edcc022f…`, five sealed sets) and the FastFlowLM org's 71 repos that ship a `*.q4nx` file (73 pack directories:
-`MiniCPM-V-4.7-1B` carries three variants of its own):
+`MiniCPM-V-4.7-1B` carries three variants of its own). **Re-snapshot 2026-12-20 (engine#3863 full-bar):** the
+org grew to **98 repos / 100 pack dirs** (91 with `model.q4nx`, 9 components/draft heads), asking for **34 distinct
+dense shapes**; against v2026.51-stpin12dl (the same 5 sets) **6 are served**, **23 dense packs ask for 13 shapes
+with no set**, 41 are families not on the NPU route, 9 declare only a `model_type` (`gemma3_text` 5, `qwen3_5_text`
+4), 10 are MoE, 9 are components and 2 have no dense shape (Whisper/ASR). The frozen per-pack table for that
+snapshot is on engine#3847 (comment 7889282892) and `~/briefs/3863-Q4NX-MATRIX-20261220.md`.
 
 | | count |
 |---|---|
@@ -2972,14 +2977,21 @@ Measured 2026-12-10 against the v2026.50 payload (`1bit-engine-2026.50-linux-x86
 | draft heads and components (no `model.q4nx`) | **6** |
 | a config with no text shape (Whisper) | **1** |
 
-The 16 are sizes, not families, so a set is the whole work: `4096x12288x32x8` (`Qwen3-8B`,
-`DeepSeek-R1-0528-Qwen3-8B`), `1024x3584x8x2` (`Qwen3.5-0.8B`, `D3-Edge`, `D3-Lite`), `5120x17408x24x4`
-(`Qwen3.8-27B`, `D3-Turbo`, `D3-Ultra`), `4096x12288x16x4` (`Qwen3.5-9B`, `D3-Flash`), `4096x14336x32x8`
-(`Llama-3.1-8B`, `Deepseek-R1-Distill-Llama-8B`), `2048x8192x32x8` (`Llama-3.2-1B`), `3072x8192x24x8`
-(`Llama-3.2-3B`), `2560x10752x20x4` (`Nanbeige4.1-3B`), `2048x11264x16x2` (`Qwen2.5-3B-Instruct`). Adding one is
-a kernel set built and signed (private, `addons/release-kernels.sh` names the shapes it ships) beside the shape
-in that list; nothing in the engine has to learn a size, which is why the table and the shape in the refusal are
-the engine's share of it.
+The 12-20 missing sets are sizes, not families, so a set is the whole work: `4096x12288x32x8` (`Bonsai-8B`,
+`DeepSeek-R1-0528-Qwen3-8B`, `Qwen3-8B`, `Qwen3-Reranker-8B`), `1024x3584x8x2` (`Qwen3.5-0.8B`, `D3-Edge`,
+`D3-Lite`), `4096x12288x16x4` (`Qwen3.5-9B`, `D3-Flash`, `Ornith-1.5-9B`), `5120x17408x24x4` (`Qwen3.8-27B`,
+`D3-Turbo`, `D3-Ultra`), `4096x14336x32x8` (`Llama-3.1-8B`, `Deepseek-R1-Distill-Llama-8B`), plus one each
+`1024x5120x16x4`, `1536x9216x12x4`, `2048x11264x16x2`, `2048x6144x8x2`, `2048x8192x32x8`, `2560x10752x20x4`,
+`2560x9216x16x4`, `3072x8192x24x8`. Adding one is a kernel set built and signed (private, `addons/release-kernels.sh`
+names the shapes it ships) beside the shape in that list; nothing in the engine has to learn a size, which is why the
+table and the shape in the refusal are the engine's share of it.
+
+**Release-set gate (engine#3863).** `config/npu-release-sets.config` names the Q4NX shapes every release payload must
+carry (`1024x3072x16x8`, `2048x6144x16x8`, `2560x9728x32x8`). `tools/q4nx_coverage.py --kernels <payload>/npu/kernels
+--release-sets config/npu-release-sets.config` exits 1 naming any missing set; `scripts/weekly.sh` runs it right after
+`release-kernels.sh` and `scripts/package-linux.sh` runs it on the staged payload, so a build that drops a set
+(the v2026.50 1.7B payload loss) stops before the tarball is written. The two `-dx4k6` Q4_K sets are conditional on
+`ONEBIT_NPU_DX4K6_PACKS` and stay with the package tests.
 
 The 28 are the families the two tables above already answer; several of them *do* run on the per-op forward with
 a kernel directory built for their geometry (the `lfm2` and `hunyuan-dense` rows below), and the local build step

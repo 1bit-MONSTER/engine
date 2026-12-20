@@ -746,6 +746,21 @@ add_test(NAME hgn_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/h
 # tensor with no twin stops the write (engine#3856, step 3).
 add_test(NAME hgn_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn_to_gguf.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# A Strata `.strata` pack is refused by name today (engine#3854); the full-bar row loads it. `tools/strata_reader.py`
+# reads the v1.x container from the public MIT layout facts: both 4 KiB/16 KiB header layouts (strict section table
+# probe, ambiguous/neither refused), the six-section table, and the zstd Section 0 manifest (stored-block frames work
+# without a zstd module). Its self-test writes synthetic fixtures in both layouts, checks sections/manifest/engram sha,
+# corrupts a section and checks the sha, and breaks magic/length/count/alignment/overlap/truncation and a split part.
+add_test(NAME strata_reader_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/strata_reader.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# A libosmos pack is refused by structure today (engine#3855); the full-bar row reads `osmos.json`, assembles
+# base/delta/patch shards bit-exactly (gguf_delta/gguf_assemble rules: same tensor order/metadata, offsets modulo
+# 4096 preserved, untouched shards copied) and decodes the XOR abliteration overlay. `tools/osmos_pack_reader.py`
+# self-tests with synthetic GGUFs: delta metadata replace/append, bit-exact tensor bytes and offset layout,
+# determinism, refusal of missing/mismatched replacements, multi-shard linking, overlay modes/XOR decode and
+# manifest validation.
+add_test(NAME osmos_pack_reader_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/osmos_pack_reader.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # EXL3 (ExLlamaV3's quantised format, MIT) needs no container work: an EXL3 model is safetensors, so its whole
 # inventory is in the tables at the front of each shard -- the trellis shape carries the bitrate
 # (`K = dims[-1] / 16`, integer 1..8 or a half step only `mul1` can carry), and a codebook is named by which

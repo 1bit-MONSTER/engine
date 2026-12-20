@@ -85,6 +85,7 @@
 
 #include "gguf_meta.h"
 #include "fa_default.h"   // the -fa serve adds when the user gave none (engine#3709)
+#include "arch_guard.h"   // layouts that load at the pin but must not be placed on HRX (engine#3847/#3866)
 #include "q4nx_cache.h"
 #include "repack.h"  // onnx::repack: what serve runs once per GenAI package (engine#3859)
 #include "hrx_archs.h"
@@ -2046,6 +2047,10 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 }
 
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
+    if (onebit::hrx_arch_guard_vehicle(device)) {
+        const std::string why = onebit::hrx_arch_guard_refusal(gguf_architecture(o.model), o.model);
+        if (!why.empty()) throw std::runtime_error(why);
+    }
     if (const std::string why = own_mtp_not_drafted(o, device); !why.empty())
         std::fprintf(stderr, "1bit serve: %s carries its own MTP head; serving without drafting: %s\n",
                      o.model.c_str(), why.c_str());
@@ -3241,6 +3246,9 @@ std::vector<std::string> gguf_devices() {
 //    if it fails there, this goes back to the CPU.
 // --mtp now runs on HRX0 (it drafts slower there than Vulkan did: verify batches of 2-4 tokens).
 std::string auto_gguf_device(const Options& o) {
+    // engine#3847 (#3866 row): nemochonk loads at the pin but HRX0 computes wrong logits (NMSE vs. CPU 6.34e-01);
+    // auto places it on the CPU route until st-migrate root-causes the kernel fault (app/arch_guard.h).
+    if (onebit::hrx_arch_guard_cpu_only(gguf_architecture(o.model))) return "cpu";
 #if defined(_WIN32) || !defined(ONEBIT_HRX_SERVER)
     (void)o;
     return "cpu";  // no GPU route in a build without HRX (or on Windows)
@@ -5183,8 +5191,10 @@ int serve_child(const Options& given) {
         for (size_t k = 0; k < backends.size(); ++k) {
             auto& b = backends[k];  // mutable: the fall-back below clears `inproc`, or dispatch would keep answering from
                                     // the route that just failed to load (measured 12-13: 503 "model is loading" forever)
-            std::fprintf(stderr, "1bit serve: %s on %s (%s%s)\n", id.c_str(), b.device.c_str(), b.argv[0].c_str(),
-                         b.embed ? ", embedded in this process" : "");
+            const std::string arch_label = b.device == "cpu"
+                ? onebit::hrx_arch_guard_load_label(gguf_architecture(o.model)) : std::string();
+            std::fprintf(stderr, "1bit serve: %s on %s (%s%s)%s\n", id.c_str(), b.device.c_str(), b.argv[0].c_str(),
+                         b.embed ? ", embedded in this process" : "", arch_label.c_str());
 #if defined(ONEBIT_LLAMA_EMBED)
             if (b.embed && b.device == "cpu") {
                 std::string dis = "1";
@@ -5260,8 +5270,10 @@ int serve_child(const Options& given) {
                     if (b.ctx > 0) { fb.argv.push_back("-c"); fb.argv.push_back(std::to_string(b.ctx)); }
                     else hrx_apply_default_ctx(fb, o_child, sysinfo::memory(), /*report=*/true);
                 }
-                std::fprintf(stderr, "1bit serve: %s on %s (%s), fallback\n", id.c_str(), fb.device.c_str(),
-                             fb.argv.empty() ? "?" : fb.argv[0].c_str());
+                const std::string fb_label = fb.device == "cpu"
+                    ? onebit::hrx_arch_guard_load_label(gguf_architecture(o.model)) : std::string();
+                std::fprintf(stderr, "1bit serve: %s on %s (%s), fallback%s\n", id.c_str(), fb.device.c_str(),
+                             fb.argv.empty() ? "?" : fb.argv[0].c_str(), fb_label.c_str());
                 b.inproc = false;   // dispatch must go to the child now, not to the model that is not in this process
                 children.push_back(start_child(fb, line_for(k)));
                 continue;
@@ -5271,7 +5283,10 @@ int serve_child(const Options& given) {
     }
     for (const auto& b : rag) {
         if (b.port == 0) continue;   // in-process: the encoder is this process (app/embed_serve.h)
-        std::fprintf(stderr, "1bit serve: %s on %s (%s)\n", b.argv[2].c_str(), b.device.c_str(), b.argv[0].c_str());
+        const std::string rag_label = b.device == "cpu"
+            ? onebit::hrx_arch_guard_load_label(gguf_architecture(b.argv[2])) : std::string();
+        std::fprintf(stderr, "1bit serve: %s on %s (%s)%s\n", b.argv[2].c_str(), b.device.c_str(), b.argv[0].c_str(),
+                     rag_label.c_str());
         children.push_back(std::make_unique<Child>(b.argv, b.env, b.port));
     }
     // Launch::device is "hrx", or "hrx reranking" for a role or RAG server: the device is the first word

@@ -177,22 +177,34 @@ def heads_of_row(row, spec):
       in_proj_qkv / attn_qkv   2 * k_heads + value heads blocks of 128 (the k half is 16 on both families)
       in_proj_z  / attn_gate   one block per value head
       out_proj   / ssm_out     one column per value head (dims[-1] = heads * 128)
+      in_proj_a/b / ssm_beta, ssm_alpha  one row per value head (the row count IS the count)
+      ssm_conv1d   blocks of 128 channels: `skip` fixed blocks then one block per value head
     None means this row does not state a count this derivation knows.
     """
     if spec == "vector":
         return int(row["elements"]) if row["dims"][-1] in (1,) or len(row["dims"]) == 1 else row["dims"][-1]
-    axis, _ = spec
+    axis, skip = spec
     head_axis = -(-row["elements"] // row["dims"][-1]) if axis == 0 else row["dims"][-1]
+    shape = row["name"].split(".")[2].split(".")[0]
+    if shape in ("ssm_beta", "ssm_alpha"):
+        # one row per value head (32 in qwen4-35b-a3b, 48 in the 27B family): there is no 128-row block to divide
+        # by, and the % HEAD_ORDER_BLOCK guard below rejected them -- head_fix_of() then returned None and wrote
+        # the container's head order. Measured on the real container: reference corr 0.13 unreordered vs 0.9958
+        # with the 32-map.
+        return head_axis if head_axis > 0 else None
     if head_axis % HEAD_ORDER_BLOCK:
         return None
     blocks = head_axis // HEAD_ORDER_BLOCK
-    shape = row["name"].split(".")[2].split(".")[0]
     if shape == "attn_qkv":
         heads = blocks - 2 * HEAD_ORDER_K_HEADS
     elif shape == "attn_gate":
         heads = blocks
     elif shape == "ssm_out":
         heads = blocks
+    elif shape == "ssm_conv1d":
+        # 64 blocks of 128 channels: 32 fixed (the spec's skip) then the 32 value heads. Measured on the real
+        # container: corr 0.5865 unreordered vs 1.0000 with the 32-map.
+        heads = blocks - skip
     else:
         return None
     return heads if heads > 0 else None
@@ -215,8 +227,13 @@ def head_fix_of(row, heads=None, seen=None):
         return None
     if spec == "vector":
         return spec                          # `ssm_dt.bias` / `ssm_a` are 1-D and DO carry the head axis
-    if len(row["dims"]) < 2 or row.get("force") == GGUF_TYPE_F32:
+    if len(row["dims"]) < 2:
         return None                          # a matrix's head axis is a block of rows or of columns
+    # A forced-F32 row is one of the 1-D side tensors (their spec is "vector", handled above) or ssm_conv1d, which
+    # _llamacpp_rows() also forces to F32 and which still carries the value-head blocks; refusing every forced-F32
+    # row here is what left ssm_conv1d in the container's head order (corr 0.5865 vs 1.0000 with the 32-map).
+    if row.get("force") == GGUF_TYPE_F32 and spec != HEAD_FIX["ssm_conv1d"]:
+        return None
     axis, skip = spec
     row_heads = heads_of_row(row, spec)
     if row_heads is None:
@@ -2649,6 +2666,58 @@ def self_test():
             audit(path)
         assert "would refuse to convert" in buf.getvalue(), buf.getvalue()[-200:]
 
+    def a_32_head_container_reorders_its_per_head_vectors_and_conv():
+        """`ssm_beta`/`ssm_alpha` are one row per value head and `ssm_conv1d` is skip blocks + one block per head;
+        heads_of_row() rejected both (the % 128 guard and no ssm_conv1d branch), so head_fix_of() returned None
+        and they were written in the container's head order -- measured on qwen4-35b-a3b-ht4: corr 0.13 against
+        the reference where the 32-map gives 0.9958, conv1d 0.5865 -> 1.0000."""
+        def row(name, dims):
+            elements = 1
+            for d in dims:
+                elements *= d
+            return dict(name=name, dims=list(dims), elements=elements, dtype=5)
+        cases = (("blk.0.ssm_beta.weight", (32, 2048), (0, 0)),
+                 ("blk.0.ssm_alpha.weight", (32, 2048), (0, 0)),
+                 ("blk.0.ssm_conv1d.weight", (8192, 1, 4), (0, 32)),
+                 ("blk.0.ssm_out.weight", (2048, 4096), (1, 0)))
+        for name, dims, spec in cases:
+            r = row(name, dims)
+            assert HEAD_FIX[name.split(".")[2]] == spec, (name, HEAD_FIX.get(name.split(".")[2]))
+            assert heads_of_row(r, spec) == 32, (name, heads_of_row(r, spec))
+            assert head_fix_of(r) is not None, f"{name} must be reordered (32 heads)"
+        # and the 48-head family keeps its own count
+        assert heads_of_row(row("blk.0.ssm_beta.weight", (48, 2048)), (0, 0)) == 48
+        assert heads_of_row(row("blk.0.ssm_conv1d.weight", (10240, 1, 4)), (0, 32)) == 48   # 32 skip + 48 head blocks
+        # a shape this derivation does not know still says None rather than guessing a count
+        assert heads_of_row(row("blk.0.ssm_beta.weight", (33, 2048)), (0, 0)) == 33   # one row per head: it IS 33
+        assert heads_of_row(row("blk.0.attn_gate.weight", (33, 2048)), (0, 0)) is None
+
+    def the_forced_f32_conv1d_row_is_reordered():
+        """_llamacpp_rows() forces .ssm_conv1d.weight to GGUF_TYPE_F32; head_fix_of() returned None for every
+        forced-F32 row before heads_of_row() was reached, so the real --for-llamacpp path never reordered the
+        conv1d (measured on qwen4-35b-a3b-ht4: corr 0.5865 vs 1.0000 with the 32-map).  The row is built by
+        _llamacpp_rows here, not by hand -- the hand-built dict without `force` is exactly the blind spot."""
+        np = _numpy()
+        rows = [dict(name="layers.0.linear_attn.conv1d.weight", dtype=0, dims=[8192, 1, 4], elements=8192 * 4,
+                     offset=0, bytes=2 * 8192 * 4),
+                dict(name="layers.0.linear_attn.in_proj_z.weight", dtype=2, dims=[32, 2048], elements=32 * 2048,
+                     offset=0, bytes=2 * 32 * 2048)]
+        named, refused = _llamacpp_rows(rows)
+        by = {r["name"]: r for r in named}
+        conv = by.get("blk.0.ssm_conv1d.weight")
+        assert conv is not None and conv.get("force") == GGUF_TYPE_F32, conv
+        assert heads_of_row(conv, (0, 32)) == 32, heads_of_row(conv, (0, 32))
+        assert head_fix_of(conv) == (0, 32), f"the forced-F32 conv1d row must still be reordered: {head_fix_of(conv)}"
+        # the values move: head block i at >= 32 takes container block inv[i]; the 32 skip blocks stay put
+        _, inv = head_order_for(32)
+        v = np.arange(8192 * 4, dtype=np.float32).reshape(8192, 1, 4)
+        got = head_fix_values(v, (0, 32), 8192, heads=32).reshape(v.shape)
+        want = v.copy()
+        for i in range(32):
+            want[32 * 128 + 128 * i:32 * 128 + 128 * (i + 1)] = v[32 * 128 + 128 * inv[i]:32 * 128 + 128 * (inv[i] + 1)]
+        assert np.array_equal(got, want), "the 32 head blocks must be gathered with inv"
+        assert np.array_equal(v[:32 * 128], got[:32 * 128]), "the 32 skip blocks stay put"
+
     def ht_golden_vector():
         np = _numpy()
         want = np.array([bits for _, bits in GOLD_HT_STATES], np.uint16)
@@ -3753,6 +3822,10 @@ def self_test():
               the_dropped_plane_rows_still_count_for_the_plane_check, False),
              ("a 32-head container converts through the join path and a countless reference",
               a_32_head_container_converts_through_the_join_path_and_a_countless_reference, False),
+             ("a 32-head container reorders its per-head vectors and conv1d",
+              a_32_head_container_reorders_its_per_head_vectors_and_conv, False),
+             ("the forced-F32 conv1d row is reordered on the real _llamacpp_rows shape",
+              the_forced_f32_conv1d_row_is_reordered, False),
              ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False),
              ("the zero-centred norms are written as 1 + w, and the gated delta-net norm is not",
               the_zero_centred_norms_are_written_as_one_plus_w, False),

@@ -14,6 +14,7 @@
     {
       "id": "01-ci-workflows",
       "classification": "mixed",
+      "replay": false,
       "files": [
         ".github/ISSUE_TEMPLATE/config.yml",
         ".github/actions/ccache-buckets/action.yml",
@@ -100,7 +101,7 @@
         "slug": "01-ci-workflows",
         "title": "01 ci workflows"
       },
-      "notes": "CI workflows/actions delta isolated so upstream workflow conflicts do not mask code topics; mixed generic CI fixes split before upstream PRs.",
+      "notes": "Not fork CI work: stale upstream .github snapshot frozen at upstream 6f3c0a790 (2026-07-31) (19505acc:.github tree equals 6f3c0a790:.github); only fork change since is ce0ed9aec (#698 LLVM 22.1.8), already upstream (#32548/#32565). Marked replay=false (dropped) so the tree proof stays intact without replaying a revert of upstream CI; align fork .github to upstream or keep as drop-only.",
       "order": 1
     },
     {

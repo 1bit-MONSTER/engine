@@ -41,7 +41,11 @@ results.
   `e4e9fc057c9b24238acf605fdccb2bfc39e83b8c`, engine pin
   `f8c98e95ae6af8000438c7426fba969b26ee97c9`; **15 topics**, 1,166 no-renames
   paths (1149 default rename paths).  The CI-workflow delta (`.github/**`) is
-  its own first topic so its upstream conflicts cannot mask code topics.
+  its own first topic so its upstream conflicts cannot mask code topics; it is
+  marked `replay: false` (stale upstream `.github` snapshot frozen at upstream
+  `6f3c0a790`, only `ce0ed9aec` after that and already upstream) so it stays in
+  the tree proof but replay reports it as `dropped` instead of reverting
+  upstream CI.
   The former `03-hrx-backend-cpp` is split into `03-hrx-backend-cpp` (our
   backend) and `04-hrx-upstream-glue` (vendored upstream snapshot + glue); the
   former `07-generic-llama-ggml` is split into `08-generic-ggml-llama-fixes`

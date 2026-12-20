@@ -27,6 +27,7 @@ Bars from cl-strixguide's PR0 review (comment 7890620462):
 
 usage: tests/embed_server_test.py path/to/1bit path/to/llama-server
 """
+import contextlib
 import json
 import os
 import shutil
@@ -45,15 +46,14 @@ except ImportError:
     print("skip: numpy is not installed")
     sys.exit(77)
 try:
-    import gguf  # noqa: F401
+    from gguf import GGUFWriter, TokenType
 except ImportError:
     sys.path.insert(0, os.path.join(HERE, os.pardir, "third_party", "llama.cpp", "gguf-py"))
     try:
-        import gguf  # noqa: F401
+        from gguf import GGUFWriter, TokenType
     except ImportError:
         print("skip: no gguf module and no third_party/llama.cpp/gguf-py")
         sys.exit(77)
-from gguf import GGUFWriter, TokenType  # noqa: E402
 
 
 def write_model(path, seed=7):
@@ -145,6 +145,7 @@ def wait_health(port, proc, timeout=120):
                 if f.status == 200:
                     return True
         except Exception:
+            # not listening yet (connection refused) while the server starts or loads the model
             pass
         time.sleep(0.1)
     return False
@@ -175,7 +176,8 @@ class Serve:
 
     def log_text(self):
         try:
-            return open(self.log_path).read()
+            with open(self.log_path, encoding="utf-8", errors="replace") as f:
+                return f.read()
         except OSError:
             return ""
 
@@ -246,7 +248,6 @@ def main(argv):
                       f"stream={cse!r}/{rse!r} nonstream={ce!r}/{re_!r}")
                 check((cse, rse) == (csr, rsr), f"prompt {i}: streamed equals same-build child",
                       f"embedded={cse!r}/{rse!r} child={csr!r}/{rsr!r}")
-        emb_log_before_stop = emb.log_text()
         rc_emb = emb.stop()
         rc_ref = ref.stop()
         check(rc_emb == 0, "embedded 1bit serve exits 0 on SIGTERM", f"rc {rc_emb}")
@@ -258,10 +259,10 @@ def main(argv):
         check("llama-server child" not in final_log,
               "embedded run never started a llama-server child", final_log[:300])
     finally:
-        try: emb.stop()
-        except Exception: pass
-        try: ref.stop()
-        except Exception: pass
+        with contextlib.suppress(Exception):
+            emb.stop()
+        with contextlib.suppress(Exception):
+            ref.stop()
         shutil.rmtree(scratch, ignore_errors=True)
     print()
     if FAIL:

@@ -41,7 +41,11 @@ results.
   `e4e9fc057c9b24238acf605fdccb2bfc39e83b8c`, engine pin
   `f8c98e95ae6af8000438c7426fba969b26ee97c9`; **15 topics**, 1,166 no-renames
   paths (1149 default rename paths).  The CI-workflow delta (`.github/**`) is
-  its own first topic so its upstream conflicts cannot mask code topics.
+  its own first topic so its upstream conflicts cannot mask code topics; it is
+  marked `replay: false` (stale upstream `.github` snapshot frozen at upstream
+  `6f3c0a790`, only `ce0ed9aec` after that and already upstream) so it stays in
+  the tree proof but replay reports it as `dropped` instead of reverting
+  upstream CI.
   The former `03-hrx-backend-cpp` is split into `03-hrx-backend-cpp` (our
   backend) and `04-hrx-upstream-glue` (vendored upstream snapshot + glue); the
   former `07-generic-llama-ggml` is split into `08-generic-ggml-llama-fixes`
@@ -81,6 +85,7 @@ results.
       "files": ["src/cpp/...", "test/cpp/..."],
       "deps": [],
       "tests": ["test/cpp/..."],
+      "replay": true,
       "pr": {"slug": "lemonade-generic-server-fixes", "title": "...", "split_required": false},
       "notes": "Path-sliced; hunk-split shared files before filing upstream."
     }
@@ -98,6 +103,13 @@ results.
   `generic` topics are candidates for standalone upstream PRs; `mixed` topics
   must be hunk-split first.
 - `pr` is future upstream-PR metadata, not an instruction to file anything.
+- `replay` (optional, default `true`) may be `false` for a topic that must stay in
+  the manifest/tree proof but must **not** be replayed onto upstream — e.g. a
+  stale upstream snapshot that a fork merge kept, so replaying it would revert
+  upstream work. `validate`, `export` and `verify` still include the topic;
+  `replay` reports it as `dropped` (with its `notes` as the note) and skips it
+  without counting a conflict. Do not mark genuinely landed changes here — let
+  replay detect them as `landed-upstream`.
 - `ignore_whitespace` (default `true`) passes `--ignore-whitespace` to
   `git apply`; Lemonade's mixed CRLF baseline needed it for topic 08.
 - Patches are always generated with
@@ -166,6 +178,10 @@ not a script failure); `patchstack.py` exits 2 on invocation/manifest/IO errors.
 - **`landed-upstream`** — the change is already present (reverse apply check
   succeeds, or applying produces no staged changes); dropped from the replayed
   stack and listed for the next manifest refresh.
+- **`dropped`** — the topic is marked `replay: false` in the manifest; it stays
+  in the manifest/tree proof (`validate`/`export`/`verify`) but replay does not
+  apply it and does not count a conflict.  `--fail-fast` does not turn it into
+  `blocked`.
 - **`conflict`** — neither direct nor three-way apply succeeded; tree is reset
   and the report lists conflict files (from unmerged index entries and/or
   `git apply` error lines), direct error, and three-way error.  Replay

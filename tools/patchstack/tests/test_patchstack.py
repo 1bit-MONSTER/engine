@@ -150,6 +150,45 @@ class PatchstackTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("unknown 99-missing", p.stdout + p.stderr)
 
+    def test_replay_dropped_topic_still_verifies(self) -> None:
+        # A topic marked replay=false stays in the manifest/tree proof but is
+        # not applied during replay and does not count as a conflict.
+        dropped = json.loads(self.manifest_path.read_text())
+        dropped["topics"][0]["replay"] = False
+        dropped["topics"][0]["notes"] = "stale upstream snapshot"
+        path = self.root / "dropped.json"
+        path.write_text(json.dumps(dropped))
+        p = self.run_cli(
+            "verify", "--manifest", str(path), "--repo", str(self.repo),
+            "--work-dir", str(self.root / "verify-dropped"),
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(json.loads(p.stdout)["tree_equal"])
+        git(self.repo, "checkout", "-q", "-b", "upstream-dropped", self.base)
+        upstream = git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        report_json = self.root / "dropped-report.json"
+        p = self.run_cli(
+            "replay", "--manifest", str(path), "--repo", str(self.repo),
+            "--upstream-ref", upstream, "--work-dir", str(self.root / "replay-dropped"),
+            "--report-json", str(report_json), "--fail-on-conflict",
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        report = json.loads(report_json.read_text())
+        statuses = {t["id"]: t["status"] for t in report["topics"]}
+        self.assertEqual(statuses["01-a"], "dropped")
+        self.assertEqual(statuses["02-b"], "clean")
+        self.assertEqual(statuses["03-rest"], "clean")
+        self.assertEqual(report["summary"]["dropped"], 1)
+        self.assertEqual(report["topics"][0]["note"], "stale upstream snapshot")
+        # Non-boolean replay is rejected by load_manifest.
+        bad = json.loads(self.manifest_path.read_text())
+        bad["topics"][0]["replay"] = "no"
+        path = self.root / "bad-replay.json"
+        path.write_text(json.dumps(bad))
+        p = self.run_cli("validate", "--manifest", str(path), "--repo", str(self.repo))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("replay must be true or false", p.stdout + p.stderr)
+
     def test_replay_clean_landed_conflict(self) -> None:
         # Build an independent upstream branch from the base: leaves a.txt
         # untouched (clean), already has b.txt's change (landed), and changed

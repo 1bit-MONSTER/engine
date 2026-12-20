@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "genai.h"
+#include "repack.h"
 
 namespace {
 
@@ -114,6 +115,27 @@ std::string tensor_raw(const std::string& name, const std::vector<int64_t>& dims
 
 std::string tensor(const std::string& name, const std::vector<int64_t>& dims, int dtype, uint64_t bytes) {
     return tensor_raw(name, dims, dtype, std::string(size_t(bytes), '\0'));
+}
+
+// A tensor whose bytes live in an external side file (TensorProto.external_data, field 13:
+// StringStringEntryProto { key = 1, value = 2 }, entries location/offset/length).
+std::string entry(const std::string& k, const std::string& v) {
+    std::string e;
+    str(e, 1, k);
+    str(e, 2, v);
+    return e;
+}
+
+std::string tensor_external(const std::string& name, const std::vector<int64_t>& dims, int dtype,
+                            const std::string& location, uint64_t offset, uint64_t length) {
+    std::string t;
+    for (auto d : dims) ints(t, 1, d);
+    ints(t, 2, dtype);
+    str(t, 8, name);
+    sub(t, 13, entry("location", location));
+    sub(t, 13, entry("offset", std::to_string(offset)));
+    sub(t, 13, entry("length", std::to_string(length)));
+    return t;
 }
 
 std::string value_info(const std::string& name) {
@@ -447,9 +469,16 @@ fs::path write_higher_precision_fixture() {
                          "\"num_key_value_heads\":2,\"num_hidden_layers\":1,\"head_size\":16}}}"));
     std::vector<std::string> inits, nodes;
     const int F32 = 1;
+    // The repack arm reads these bytes back: every (k, n) holds its own value src[k*N + n] = k*N + n + 1,
+    // so a wrong transpose or a wrong qkv_proj row offset gives a wrong number, not just a wrong shape.
     auto w = [&](const std::string& n, const std::vector<int64_t>& d) {
         uint64_t elems = 1; for (auto v : d) elems *= uint64_t(v);
-        inits.push_back(pb::tensor(n, d, F32, elems * 4));
+        std::string raw(elems * 4, '\0');
+        for (uint64_t i = 0; i < elems; ++i) {
+            const float v = float(i + 1);
+            std::memcpy(&raw[i * 4], &v, 4);
+        }
+        inits.push_back(pb::tensor_raw(n, d, F32, raw));
     };
     w("model.layers.0.attn.qkv_proj.MatMul.weight", {64, 128});   // q 64 + k 32 + v 32
     w("model.layers.0.attn.o_proj.MatMul.weight", {64, 64});
@@ -476,6 +505,16 @@ fs::path write_higher_precision_fixture() {
     nodes.push_back(pb::node("Gather", "/model/embed_tokens/Gather", {"/embT", "input_ids"}, {"/emb"}));
     nodes.push_back(pb::node("MatMul", "/lm_head/MatMul", {"/norm", "lm_head.MatMul.weight"}, {"logits"}));
     put_file(dir / "model.onnx", pb::model(pb::graph(nodes, inits, {pb::value_info("input_ids")}, {pb::value_info("logits")})));
+    // A tokenizer small enough to write here (the repack writer reads model.vocab and the merges; the
+    // table is padded to the checkpoint's vocab_size 96). Same shape as onnx_repack_test's fixture.
+    put_file(dir / "tokenizer.json", std::string(
+        R"({"version":"1.0","model":{"type":"BPE","unk_token":"<unk>","vocab":{)"
+        R"("<unk>":0,"<s>":1,"</s>":2,"a":3,"b":4,"c":5,"d":6,"e":7,"f":8,"g":9,"h":10,"i":11,)"
+        R"("j":12,"k":13,"l":14,"m":15,"n":16,"o":17,"p":18,"q":19,"r":20,"s":21,"t":22,"u":23,)"
+        R"("v":24,"w":25,"x":26,"y":27,"z":28,".":29,",":30,"\n":31},)"
+        R"("merges":["a b","c d","e f"]},"added_tokens":[]})"));
+    put_file(dir / "tokenizer_config.json",
+             std::string(R"({"bos_token":"<s>","eos_token":"</s>","unk_token":"<unk>","add_bos_token":true})"));
     return dir;
 }
 
@@ -509,6 +548,231 @@ void test_higher_precision_fixture(const fs::path& dir) {
     const auto* norm = passed_named(m, "blk.0.attn_norm.weight");
     check(norm && !norm->transpose && norm->bytes == 64 * 4, "norms keep the byte-for-byte copy path");
     check(m.plan_tensors == 13, "plan: 13 GGUF tensors (7 projections from 5 MatMul weights + tied embed + 5 norms)");
+    check_near(m.rope_theta, 10000.0, 1e-9, "no cos_cache in this fixture: rope_theta stays the 10000 default");
+    check_eq(m.rope_theta_source, std::string("config.json"), "no cos_cache: rope_theta_source is the declaration");
+}
+
+// ---------------------------------------------------------------- GGUF read-back (repack arm)
+namespace gg {
+
+uint32_t rd32(const char* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
+uint64_t rd64(const char* p) { uint64_t v; std::memcpy(&v, p, 8); return v; }
+
+struct TensorInfo {
+    std::string name;
+    std::vector<uint64_t> dims;
+    uint32_t type = 0;
+    uint64_t offset = 0;
+};
+
+struct Gguf {
+    std::string bytes;
+    std::map<std::string, TensorInfo> tensors;
+    std::map<std::string, double> nums;
+    size_t data_start = 0;
+    const char* at(const TensorInfo& t) const { return bytes.data() + data_start + t.offset; }
+};
+
+Gguf read_gguf(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read " + p.string());
+    Gguf g;
+    g.bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    const char* b = g.bytes.data();
+    size_t at = 0;
+    auto u32 = [&]() { const uint32_t v = rd32(b + at); at += 4; return v; };
+    auto u64 = [&]() { const uint64_t v = rd64(b + at); at += 8; return v; };
+    auto str = [&]() { const uint64_t n = u64(); std::string s(b + at, size_t(n)); at += size_t(n); return s; };
+    if (g.bytes.size() < 24 || std::memcmp(b, "GGUF", 4) != 0) throw std::runtime_error("not a GGUF");
+    at = 4;
+    (void)u32();
+    const uint64_t n_tensors = u64(), n_kv = u64();
+    for (uint64_t i = 0; i < n_kv; ++i) {
+        const std::string key = str();
+        const uint32_t type = u32();
+        double num = 0.0;
+        bool have = false;
+        switch (type) {
+            case 0: num = double(uint8_t(b[at])); have = true; at += 1; break;
+            case 1: { int8_t v; std::memcpy(&v, b + at, 1); num = v; have = true; at += 1; break; }
+            case 2: { uint16_t v; std::memcpy(&v, b + at, 2); num = v; have = true; at += 2; break; }
+            case 3: { int16_t v; std::memcpy(&v, b + at, 2); num = v; have = true; at += 2; break; }
+            case 4: num = double(u32()); have = true; break;
+            case 5: { int32_t v; std::memcpy(&v, b + at, 4); num = v; have = true; at += 4; break; }
+            case 6: { float v; std::memcpy(&v, b + at, 4); num = v; have = true; at += 4; break; }
+            case 7: at += 1; break;
+            case 8: (void)str(); break;
+            case 10: num = double(u64()); have = true; break;
+            case 11: { int64_t v; std::memcpy(&v, b + at, 8); num = v; have = true; at += 8; break; }
+            case 12: { double v; std::memcpy(&v, b + at, 8); num = v; have = true; at += 8; break; }
+            case 9: {
+                const uint32_t et = u32();
+                const uint64_t n = u64();
+                if (et == 8) {
+                    for (uint64_t k = 0; k < n; ++k) (void)str();
+                } else {
+                    const size_t elem = (et == 0 || et == 1 || et == 7) ? 1 : (et == 2 || et == 3) ? 2 : (et <= 6) ? 4 : 8;
+                    at += elem * size_t(n);
+                }
+                break;
+            }
+            default: throw std::runtime_error("unknown GGUF value type " + std::to_string(type));
+        }
+        if (have) g.nums[key] = num;
+    }
+    for (uint64_t i = 0; i < n_tensors; ++i) {
+        TensorInfo t;
+        t.name = str();
+        const uint32_t nd = u32();
+        for (uint32_t d = 0; d < nd; ++d) t.dims.push_back(u64());
+        t.type = u32();
+        t.offset = u64();
+        g.tensors[t.name] = t;
+    }
+    g.data_start = (at + 31) / 32 * 32;
+    return g;
+}
+
+}  // namespace gg
+
+// engine#3859 review: the repack itself, read back out of the GGUF (onnx_repack_test covers the
+// MatMulNBits package; this is the higher-precision one).
+void test_higher_precision_repack(const fs::path& dir) {
+    const fs::path out = dir / "hp.gguf";
+    onebit::onnx::repack::Report rep;
+    try {
+        rep = onebit::onnx::repack::repack(dir.string(), out.string());
+    } catch (const std::exception& e) {
+        check(false, std::string("the higher-precision fixture repacks: ") + e.what());
+        return;
+    }
+    gg::Gguf g;
+    try {
+        g = gg::read_gguf(out);
+    } catch (const std::exception& e) {
+        check(false, std::string("the higher-precision GGUF reads back: ") + e.what());
+        return;
+    }
+    check_eq(static_cast<long long>(rep.tensors), 13, "repack writes the 13 planned tensors");
+    check_eq(static_cast<long long>(g.tensors.size()), 13, "the file carries 13 tensors");
+    // src[k*N + n] = k*N + n + 1, written by the fixture; after the [K,N] -> [K,rows] transpose the GGUF
+    // holds row n = src column (off + n) of length K: element k is src[k*N + off + n].
+    auto src = [](int64_t K, int64_t N, int64_t off, int64_t n, int64_t k) {
+        return float(k * N + (off + n) + 1);
+    };
+    auto check_t = [&](const std::string& name, int64_t K, int64_t N, int64_t off, int64_t rows) {
+        const auto it = g.tensors.find(name);
+        if (it == g.tensors.end()) {
+            check(false, name + ": present in the GGUF");
+            return;
+        }
+        const auto& t = it->second;
+        check_eq(static_cast<long long>(t.type), 0, name + ": F32");
+        check(t.dims.size() == 2 && t.dims[0] == uint64_t(K) && t.dims[1] == uint64_t(rows),
+              name + ": ggml dims [K, rows] (dims[0] is the input width)");
+        if (t.dims.size() != 2 || t.dims[0] != uint64_t(K) || t.dims[1] != uint64_t(rows)) return;
+        long long bad = 0;
+        const char* base = g.at(t);
+        for (int64_t n = 0; n < rows; ++n)
+            for (int64_t k = 0; k < K; ++k) {
+                float got = 0.0f;
+                std::memcpy(&got, base + (n * K + k) * 4, 4);
+                if (got != src(K, N, off, n, k)) ++bad;
+            }
+        check(bad == 0, name + ": every element is the transposed/sliced source value");
+    };
+    check_t("blk.0.attn_q.weight", 64, 128, 0, 64);
+    check_t("blk.0.attn_k.weight", 64, 128, 64, 32);
+    check_t("blk.0.attn_v.weight", 64, 128, 96, 32);
+    check_t("blk.0.attn_output.weight", 64, 64, 0, 64);
+    check_t("blk.0.ffn_gate.weight", 64, 128, 0, 128);
+    check_t("blk.0.ffn_up.weight", 64, 128, 0, 128);
+    check_t("blk.0.ffn_down.weight", 128, 64, 0, 64);
+    check_t("token_embd.weight", 64, 96, 0, 96);
+    check(g.tensors.count("output.weight") == 0, "no second copy of the tied output weight in the file");
+    auto num = [&](const std::string& k, double want, const std::string& what) {
+        const auto it = g.nums.find(k);
+        check(it != g.nums.end() && std::fabs(it->second - want) <= 1e-6 * std::max(1.0, std::fabs(want)), what);
+    };
+    num("qwen3.block_count", 1, "metadata qwen3.block_count = 1");
+    num("qwen3.embedding_length", 64, "metadata qwen3.embedding_length = 64");
+    num("qwen3.feed_forward_length", 128, "metadata qwen3.feed_forward_length = 128 (from gate/up shape)");
+    num("qwen3.attention.head_count", 4, "metadata qwen3.attention.head_count = 4");
+    num("qwen3.attention.head_count_kv", 2, "metadata qwen3.attention.head_count_kv = 2");
+    num("qwen3.attention.key_length", 16, "metadata qwen3.attention.key_length = 16");
+    num("qwen3.context_length", 128, "metadata qwen3.context_length = 128");
+    num("qwen3.vocab_size", 96, "metadata qwen3.vocab_size = 96");
+    num("qwen3.rope.freq_base", 10000.0, "metadata qwen3.rope.freq_base = 10000 (no cos_cache here)");
+}
+
+// ---------------------------------------------------------------- cos_cache theta arms
+// engine#3859 review: the new fit reads cos_cache (inline F32 or an F16 slice of model.onnx.data) and
+// takes rope_theta from it when the correlation clears 0.99. Both fixtures build the cache at theta
+// 1e6 (rows x half = 512 x 8 for head_dim 16); the package declares no rope_theta, so the 10000
+// default is what a reader that did not fit the cache would report.
+uint16_t f32_to_f16(float f) {
+    uint32_t x = 0;
+    std::memcpy(&x, &f, 4);
+    const uint32_t sign = (x >> 16) & 0x8000u;
+    const int32_t e = int32_t((x >> 23) & 0xFFu) - 127 + 15;
+    const uint32_t mant = x & 0x7FFFFFu;
+    if (e <= 0) {
+        if (e < -10) return uint16_t(sign);
+        const uint32_t m = (0x800000u | mant) >> (1 - e);
+        return uint16_t(sign | (m >> 13));
+    }
+    if (e >= 31) return uint16_t(sign | 0x7C00u);
+    return uint16_t(sign | (uint32_t(e) << 10) | (mant >> 13));
+}
+
+fs::path write_cos_cache_fixture(int dtype, bool external) {
+    const fs::path dir = fs::temp_directory_path() /
+        ("onnx_genai_cos_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    put_file(dir / "genai_config.json",
+             std::string("{\"model\":{\"type\":\"qwen3\",\"vocab_size\":32,\"context_length\":128,"
+                         "\"decoder\":{\"filename\":\"model.onnx\",\"hidden_size\":64,\"num_attention_heads\":4,"
+                         "\"num_key_value_heads\":2,\"num_hidden_layers\":1,\"head_size\":16}}}"));
+    const int64_t rows = 512, half = 8;
+    const double theta = 1e6;
+    std::string raw;
+    for (int64_t p = 0; p < rows; ++p)
+        for (int64_t i = 0; i < half; ++i) {
+            const float v = float(std::cos(double(p) / std::pow(theta, 2.0 * double(i) / (2.0 * double(half)))));
+            if (dtype == 1) {
+                raw.append(reinterpret_cast<const char*>(&v), 4);
+            } else {
+                const uint16_t h = f32_to_f16(v);
+                raw.append(reinterpret_cast<const char*>(&h), 2);
+            }
+        }
+    std::vector<std::string> inits, nodes;
+    if (!external) {
+        inits.push_back(pb::tensor_raw("cos_cache", {rows, half}, dtype, raw));
+    } else {
+        // a 32-byte prefix so the slice offset is exercised, not just offset 0
+        std::string side(32, '\x7f');
+        side += raw;
+        put_file(dir / "model.onnx.data", side);
+        inits.push_back(pb::tensor_external("cos_cache", {rows, half}, dtype, "model.onnx.data", 32, uint64_t(raw.size())));
+    }
+    nodes.push_back(pb::node("Cos", "/cos", {"cos_cache"}, {"/cos_out"}));
+    put_file(dir / "model.onnx",
+             pb::model(pb::graph(nodes, inits, {pb::value_info("input_ids")}, {pb::value_info("cos_out")})));
+    return dir;
+}
+
+void test_cos_cache_theta(const fs::path& dir, const std::string& what) {
+    onebit::onnx::genai::Model m;
+    try {
+        m = onebit::onnx::genai::read(dir.string());
+    } catch (const std::exception& e) {
+        check(false, what + " reads: " + e.what());
+        return;
+    }
+    check_near(m.rope_theta, 1e6, 1e-9 * 1e6, what + ": theta 1e6 is recovered from cos_cache");
+    check_eq(m.rope_theta_source, std::string("the graph's cos_cache"), what + ": rope_theta_source names the cos_cache");
 }
 
 }  // namespace
@@ -519,7 +783,14 @@ int main(int argc, char** argv) {
     test_rejections(dir);
     const fs::path hp = write_higher_precision_fixture();
     test_higher_precision_fixture(hp);
+    test_higher_precision_repack(hp);
     fs::remove_all(hp);
+    const fs::path cos_inline = write_cos_cache_fixture(1, false);
+    test_cos_cache_theta(cos_inline, "inline F32 cos_cache");
+    fs::remove_all(cos_inline);
+    const fs::path cos_ext = write_cos_cache_fixture(10, true);
+    test_cos_cache_theta(cos_ext, "external F16 cos_cache slice");
+    fs::remove_all(cos_ext);
 
     const char* real = argc > 1 ? argv[1] : std::getenv("ONEBIT_ONNX_GENAI");
     if (real != nullptr && *real != '\0') test_real_package(real);

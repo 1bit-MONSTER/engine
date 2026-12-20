@@ -21,7 +21,12 @@ which is why the answer used to arrive as a failed load ("no dx kernels for shap
 prints it instead:
 
     tools/q4nx_coverage.py --packs <dir> --kernels <npu/kernels> [--registry FILE] [--markdown]
+    tools/q4nx_coverage.py --kernels <npu/kernels> --release-sets <config/npu-release-sets.config>
     tools/q4nx_coverage.py --self-test
+
+`--release-sets` is the packaging gate (engine#3863): every Q4NX shape named in the release set list
+must be present in the payload with a signed manifest; exit 1 names the missing sets. It needs no
+pack directory and no device.
 
 `<dir>` holds one directory per pack, each with the pack's own `config.json` (metadata only -- no weights
 are read, and nothing here needs a device, a build or a network). The shape is the one the fast lane and
@@ -124,6 +129,21 @@ def payload_sets(kernels: str) -> set:
         if os.path.isfile(os.path.join(d, "manifest")) or os.path.isfile(os.path.join(d, "manifest.json")):
             out.add(name)
     return out
+
+
+def read_release_sets(path: str) -> list:
+    """The set names the release payload must carry: one name per line, blank and #-comment lines ignored."""
+    out = []
+    with open(path) as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if line and line not in out:
+                out.append(line)
+    return out
+
+
+def missing_release_sets(path: str, payload: set) -> list:
+    return [name for name in read_release_sets(path) if name not in payload]
 
 
 def row(name: str, pack_dir: str, families: dict, sets: set, known=()) -> dict:
@@ -272,6 +292,19 @@ def self_test(argv) -> int:
             if needle not in text and "1 served" not in text:
                 print(f"q4nx_coverage: FAIL markdown output lacks {needle!r}", file=sys.stderr)
                 bad += 1
+        # release-set gate: comments and blanks ignored, every named set required in the payload
+        expected = os.path.join(t, "release-sets.txt")
+        with open(expected, "w") as f:
+            f.write("# comment\n\n2560x9728x32x8\n2048x6144x16x8  # missing below\n2560x9728x32x8\n")
+        missing = missing_release_sets(expected, sets)
+        if missing != ["2048x6144x16x8"]:
+            print(f"q4nx_coverage: FAIL release-set gate missing {missing!r}", file=sys.stderr)
+            bad += 1
+        with open(expected, "w") as f:
+            f.write("2560x9728x32x8\n")
+        if missing_release_sets(expected, sets) != []:
+            print("q4nx_coverage: FAIL release-set gate flagged a present set", file=sys.stderr)
+            bad += 1
     print(f"q4nx_coverage: self-test {'ok' if not bad else 'FAILED'} ({bad} failure(s))")
     return 1 if bad else 0
 
@@ -283,20 +316,31 @@ def main(argv=None) -> int:
     ap.add_argument("--registry", default=os.path.join(ROOT, "registry", "architectures.json"),
                     help="registry/architectures.json (default: this checkout's)")
     ap.add_argument("--markdown", action="store_true", help="print a markdown table")
+    ap.add_argument("--release-sets", metavar="FILE",
+                    help="list of set names the payload must carry (config/npu-release-sets.config); exit 1 if missing")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args(argv)
     if a.self_test:
         return self_test(argv)
-    if not (a.packs and a.kernels):
-        ap.error("--packs and --kernels are required (or --self-test)")
-    for p in (a.packs, a.kernels, a.registry):
+    if not a.kernels or (not a.packs and not a.release_sets):
+        ap.error("--kernels and either --packs or --release-sets are required (or --self-test)")
+    for p in [a.kernels, a.registry] + ([a.packs] if a.packs else []) + ([a.release_sets] if a.release_sets else []):
         if not os.path.isdir(p) and not os.path.isfile(p):
             raise SystemExit(f"q4nx_coverage: {p}: no such file or directory")
     if not os.path.isdir(a.kernels):
         raise SystemExit(f"q4nx_coverage: {a.kernels}: not a directory")
-    families, known = registry_families(a.registry)
-    rows = scan(a.packs, families, payload_sets(a.kernels), known)
-    print(render(rows, a.markdown, sets=payload_sets(a.kernels)))
+    sets = payload_sets(a.kernels)
+    if a.packs:
+        families, known = registry_families(a.registry)
+        rows = scan(a.packs, families, sets, known)
+        print(render(rows, a.markdown, sets=sets))
+    if a.release_sets:
+        missing = missing_release_sets(a.release_sets, sets)
+        if missing:
+            print("q4nx_coverage: missing release kernel set(s): " + " ".join(missing), file=sys.stderr)
+            return 1
+        print(f"q4nx_coverage: release sets present ({len(read_release_sets(a.release_sets))}: "
+              + " ".join(read_release_sets(a.release_sets)) + ")")
     return 0
 
 

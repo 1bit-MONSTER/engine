@@ -125,6 +125,12 @@ if [ -d "$build/npu/kernels" ]; then
             python3 "$src/tools/npu_set_scheme.py" check "$set" --release-key || exit 1
         fi
     done
+    # engine#3863: the payload must carry every Q4NX shape the release set list names. This runs on the
+    # staged copy (what the tarball carries), so a payload assembled from an older/local build cannot
+    # silently omit a set the release builds (the v2026.50 1.7B loss).
+    python3 "$src/tools/q4nx_coverage.py" --kernels "$stage/npu/kernels" \
+        --release-sets "$src/config/npu-release-sets.config" || {
+        echo "npu/kernels: the staged payload is missing a release Q4NX set from config/npu-release-sets.config"; exit 1; }
     echo "  npu/kernels: $(ls "$stage/npu/kernels" | wc -l) sets, $(find "$stage/npu/kernels" -name layer1.elf | wc -l) kernels, $(find "$stage/npu/kernels" -name manifest.json -o -name manifest -type f | wc -l) signed manifests"
 fi
 

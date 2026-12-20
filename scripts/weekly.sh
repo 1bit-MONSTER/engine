@@ -163,6 +163,11 @@ build() {
         export ONEBIT_NPU_KEY_ID=${ONEBIT_NPU_KEY_ID:-$_kid}
         guard "$W/npu-kernels/addons/release-kernels.sh" "$BUILD/npu/kernels" "$_kd" \
             > "$LOGS/npu-kernels.log" 2>&1 || { tail -n 5 "$LOGS/npu-kernels.log"; return 1; }
+        # engine#3863: every Q4NX shape the release set list names must be in the payload with a signed
+        # manifest; a local/prebuilt payload that omits one (the v2026.50 1.7B loss) stops the build here.
+        python3 "$SRC/tools/q4nx_coverage.py" --kernels "$BUILD/npu/kernels" \
+            --release-sets "$SRC/config/npu-release-sets.config" >> "$LOGS/npu-kernels.log" 2>&1 ||
+            { tail -n 5 "$LOGS/npu-kernels.log"; return 1; }
         extra+=(-DONEBIT_NPU_PRIVATE="$W/npu-kernels" -DONEBIT_NPU_RELEASE=ON)
         say "NPU kernels $(git -C "$W/npu-kernels" rev-parse --short HEAD): $(ls "$BUILD/npu/kernels" | wc -l) sealed sets"
     fi

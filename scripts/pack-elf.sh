@@ -46,7 +46,7 @@
 #                                   rocBLAS, HSA: the HIP llama-server links them)
 #   pack_needed_closure <tree>      prints "<file>: <lib>" for each NEEDED of each dynamic ELF under <tree> that
 #                                   is found neither inside <tree> through the ELF's own RPATH/RUNPATH nor in
-#                                   PACK_SYSTEM_LIBS, the system libraries the packages declare. readelf only:
+#                                   PACK_SYSTEM_LIBS, the system libraries the packages declare (PACK_SYSTEM_DEPS). readelf only:
 #                                   what the build machine has installed cannot hide a missing file
 #   pack_localize_links <dir>       every symlink under <dir> that is absolute or resolves outside
 #                                   <dir> becomes a copy of what it points to; links inside the tree
@@ -126,15 +126,27 @@ pack_unresolved_needed() {
     done < <(find "$stage" -type f -print0)
 }
 
-# The system libraries a package may leave to the machine, by soname: exactly what the packages declare, so a
-# soname added here needs its package in all three places (PKG_DEB_DEPENDS in scripts/mk-plugin-package.sh,
-# packaging/arch/PKGBUILD's depends; the .rpm gets its Requires from rpm's ELF dependency generator).
-#   glibc              libc6 (>= 2.43)   / glibc    : libc libm libdl libpthread librt ld-linux-x86-64
-#   GCC runtime        libstdc++6, libgomp1 (libgcc-s1 through them) / gcc-libs : libstdc++ libgcc_s libgomp
-#   OpenSSL            libssl3t64 | libssl3 / openssl : libssl libcrypto
-#   PCRE2, zstd, zlib  libpcre2-8-0, libzstd1, zlib1g / pcre2, zstd, zlib : libpcre2-8 libzstd libz
+# The system libraries a package may leave to the machine: ONE table, "<soname> <Debian package> <Arch package>" per
+# line. PACK_SYSTEM_LIBS (what pack_needed_closure allows) is its first column, and tests/pack_needed_closure_test.sh
+# checks that every Debian name is in mk-plugin-package.sh's PKG_DEB_DEPENDS and every Arch name in
+# packaging/arch/PKGBUILD's depends, so a soname cannot be allowed here without being declared there. The .rpm needs
+# no column: rpm's ELF dependency generator writes its Requires from the same NEEDED entries this reads.
+# libgcc_s has no line of its own in the .deb's Depends: libstdc++6 depends on libgcc-s1.
 # Everything else a shipped ELF NEEDs has to be a file in the package.
-PACK_SYSTEM_LIBS=${PACK_SYSTEM_LIBS:-'libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 ld-linux-x86-64.so.2 libstdc++.so.6 libgcc_s.so.1 libgomp.so.1 libssl.so.3 libcrypto.so.3 libpcre2-8.so.0 libzstd.so.1 libz.so.1'}
+PACK_SYSTEM_DEPS='libc.so.6 libc6 glibc
+libm.so.6 libc6 glibc
+libdl.so.2 libc6 glibc
+libpthread.so.0 libc6 glibc
+librt.so.1 libc6 glibc
+ld-linux-x86-64.so.2 libc6 glibc
+libstdc++.so.6 libstdc++6 gcc-libs
+libgcc_s.so.1 libstdc++6 gcc-libs
+libgomp.so.1 libgomp1 gcc-libs
+libssl.so.3 libssl3t64 libssl.so=3-64
+libcrypto.so.3 libssl3t64 libcrypto.so=3-64
+libpcre2-8.so.0 libpcre2-8-0 pcre2
+libzstd.so.1 libzstd1 zstd'
+PACK_SYSTEM_LIBS=${PACK_SYSTEM_LIBS-$(printf '%s\n' "$PACK_SYSTEM_DEPS" | awk '{print $1}' | tr '\n' ' ')}
 
 # pack_needed_closure <tree>: the package's own answer to "will this load on a machine that has only what the package
 # declares?". pack_unresolved_needed above asks ldd, and ldd answers with the build machine's libraries and whatever the
@@ -142,30 +154,35 @@ PACK_SYSTEM_LIBS=${PACK_SYSTEM_LIBS:-'libc.so.6 libm.so.6 libdl.so.2 libpthread.
 # NEEDs libllama-server-impl.so, libllama-common.so.1, libllama.so.1, libggml.so.1 and libggml-base.so.1 in four
 # packages that carried none of them, and every check on the build machine was green. This one reads the ELFs alone:
 # a NEEDED resolves when a file of that name is inside <tree> in a directory the ELF's own RPATH/RUNPATH names
-# ($ORIGIN expanded), or when it is one of PACK_SYSTEM_LIBS. An RPATH entry that leaves <tree> resolves nothing.
+# ($ORIGIN expanded), or when it is one of PACK_SYSTEM_LIBS. Only an $ORIGIN entry counts: an absolute one names a
+# directory of the machine that packed (the stage itself included), which no install has. The file it finds must
+# itself be in <tree> once links are followed - a soname link whose target is outside the tree is a missing library.
+# With both tags present the loader uses DT_RUNPATH and ignores DT_RPATH, and so does this.
 # Prints "<file relative to tree>: <lib>" per miss, empty when closed. NPU kernel sets are AIE ELFs, not host ELFs.
 pack_needed_closure() {
-    local tree f dyn rp lib dir entry found
+    local tree f dyn rp lib dir entry found target
     local parts=()
     tree=$(cd "$1" && pwd -P) || return 2
     while IFS= read -r -d '' f; do
         case "$f" in */npu/kernels/*) continue ;; esac
         pack_is_dynelf "$f" || continue
         dyn=$(readelf -d "$f" 2>/dev/null) || continue
-        rp=$(printf '%s\n' "$dyn" | sed -n 's/.*(R\(UN\)\{0,1\}PATH).*path: \[\(.*\)\]/\2/p' | head -1)
+        rp=$(printf '%s\n' "$dyn" | sed -n 's/.*(RUNPATH).*path: \[\(.*\)\]/\1/p' | head -1)
+        [ -n "$rp" ] || rp=$(printf '%s\n' "$dyn" | sed -n 's/.*(RPATH).*path: \[\(.*\)\]/\1/p' | head -1)
         dir=$(dirname "$f")
-        IFS=: read -r -a parts <<< "$rp"
+        IFS=: read -r -a parts <<< "$rp"     # every entry of the tag, in order
         while IFS= read -r lib; do
             [ -n "$lib" ] || continue
             _pack_matches "$lib" "$PACK_SYSTEM_LIBS" && continue
             found=""
             for entry in "${parts[@]}"; do
-                [ -n "$entry" ] || continue
+                case "$entry" in '$ORIGIN'|'$ORIGIN'/*|'${ORIGIN}'|'${ORIGIN}'/*) ;; *) continue ;; esac
                 entry=${entry//\$\{ORIGIN\}/$dir}
                 entry=${entry//\$ORIGIN/$dir}
                 entry=$(cd "$entry" 2>/dev/null && pwd -P) || continue
                 case "$entry/" in "$tree"/*) ;; *) continue ;; esac
-                [ -e "$entry/$lib" ] && { found=1; break; }
+                target=$(readlink -e "$entry/$lib" 2>/dev/null) || continue      # dangling: not there
+                case "$target" in "$tree"/*) found=1; break ;; esac
             done
             [ -n "$found" ] || echo "${f#"$tree"/}: $lib"
         done < <(printf '%s\n' "$dyn" | sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\]/\1/p')

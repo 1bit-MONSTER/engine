@@ -198,6 +198,23 @@ open_needed=$(pack_needed_closure "$root")
     exit 1; }
 echo "   NEEDED closure: every library is in the payload or a declared system dependency"
 
+# What 1bit opens BY NAME from beside itself is in no NEEDED entry, so the closure above cannot see it. A 1bit built for
+# dynamic backends (it NEEDs libggml.so.*; GGML_BACKEND_DL, the default) carries no backend at all: ggml loads
+# libggml-cpu*.so and libggml-hrx.so from 1bit's directory, and a payload without them starts and then reports "no
+# backends are loaded". `1bit serve` also starts hrx-keepalive from beside itself for every HRX route (engine#4452).
+# libggml-vulkan.so is not in this list: the release build has no Vulkan backend, so no bundle carries one.
+e=$root/opt/1bit/engine
+if readelf -d "$e/1bit" 2>/dev/null | grep -q 'NEEDED.*\[libggml\.so'; then
+    mods=""
+    ls "$e"/libggml-cpu*.so > /dev/null 2>&1 || mods="$mods libggml-cpu*.so"
+    [ -f "$e/libggml-hrx.so" ] || mods="$mods libggml-hrx.so"
+    [ -x "$e/hrx-keepalive" ] || mods="$mods hrx-keepalive"
+    [ -z "$mods" ] || {
+        echo "the payload's 1bit loads its backends as modules from beside itself, and these are not there:$mods" >&2
+        exit 1; }
+    echo "   backend modules: $(ls "$e"/libggml-cpu*.so | wc -l) CPU module(s), libggml-hrx.so, hrx-keepalive"
+fi
+
 # PKG_STAGE_ONLY=<dir>: the payload tree is assembled and checked exactly as above, left at <dir>/root, and no package
 # is built (no dpkg-deb, no docker). tests/pack_needed_closure_test.sh reads the tree this script really makes.
 if [ -n "${PKG_STAGE_ONLY:-}" ]; then echo "$root"; exit 0; fi
@@ -216,6 +233,8 @@ export PKG_MAINTAINER='bong-water-water-bong <bong-water-water-bong@1bit.gg>'
 # The floor is what the payload really has, not a guess: readelf -V on its 1bit reads
 # sqrtf@GLIBC_2.43, so on an older distribution the .deb would install and then refuse to load
 # (docs/install-any-distro.md, "Ubuntu 26.04"). The .rpm gets the same floor from rpm itself.
+# Every system library the payload links is named here: PACK_SYSTEM_DEPS (scripts/pack-elf.sh) is the table, and
+# tests/pack_needed_closure_test.sh fails when a soname it allows has no package in this line.
 export PKG_DEB_DEPENDS='libc6 (>= 2.43), libstdc++6, libgomp1, libssl3t64 | libssl3, zlib1g, libzstd1, libpcre2-8-0'
 # python3 runs loom/loom-fetch (the Loom route's first-use card fetch); the rest of the package runs without it
 export PKG_DEB_RECOMMENDS='lemonade-server, python3 (>= 3.12)'

@@ -24,13 +24,17 @@
 # No CI job builds the packages, so nothing on a pull request could see it either. This test is that check, on
 # compiled fixtures, with no build tree, no GPU, no network and no docker:
 #   1. pack_needed_closure (scripts/pack-elf.sh) passes a closed tree and names a NEEDED library that is missing,
-#      that is in the tree but not where the ELF's RUNPATH looks, or that only an out-of-tree RUNPATH would find;
-#      a declared system library (PACK_SYSTEM_LIBS) is not asked for;
+#      that is in the tree but not where the ELF's RUNPATH looks, that only an out-of-tree or an absolute RUNPATH
+#      would find, or whose soname link points out of the tree; every entry of a RUNPATH is read; a declared system
+#      library (PACK_SYSTEM_LIBS) is not asked for;
 #   2. scripts/mk-plugin-package.sh, run for real on a bundle shaped like package-linux.sh's stage (PKG_STAGE_ONLY:
 #      the payload tree, no package), carries EVERY path of the bundle - the libraries beside 1bit, the ggml modules
 #      nothing NEEDs (1bit dlopens them), hrx-keepalive, and a file no list has ever named - and its 1bit starts with
 #      nothing but the payload on the library path;
-#   3. the same script refuses a bundle whose 1bit needs a library the bundle does not have, and names it.
+#   3. the same script refuses a bundle whose 1bit needs a library the bundle does not have, and names it; and one
+#      without a backend module or hrx-keepalive, which 1bit opens by name and no NEEDED entry shows;
+#   4. every soname PACK_SYSTEM_LIBS allows has its package in the .deb's Depends and in the PKGBUILD's depends
+#      (PACK_SYSTEM_DEPS is the one table; the .rpm's Requires come from rpm's own ELF dependency generator).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=../scripts/pack-elf.sh
@@ -65,7 +69,11 @@ mkbundle() {
     "$cc" -shared -fPIC -o "$b/libllama-server-impl.so" "$w/impl.c" -L"$b" -l:libggml-base.so.1 \
         -Wl,-soname,libllama-server-impl.so "$origin" || return 1
     "$cc" -shared -fPIC -o "$b/libggml-cpu-x64.so" "$w/impl.c" -L"$b" -l:libggml-base.so.1 "$origin" || return 1
-    "$cc" -o "$b/1bit" "$w/main.c" -L"$b" -l:libllama-server-impl.so -l:libggml-base.so.1 "$origin" || return 1
+    "$cc" -shared -fPIC -o "$b/libggml.so.1" "$w/impl.c" -L"$b" -l:libggml-base.so.1 -Wl,-soname,libggml.so.1 "$origin" || return 1
+    "$cc" -shared -fPIC -o "$b/libggml-hrx.so" "$w/impl.c" -L"$b" -l:libggml-base.so.1 "$origin" || return 1
+    # a DL-shaped 1bit: it NEEDs libggml.so.1 (--no-as-needed: the fixture calls nothing in it) and carries no backend
+    "$cc" -o "$b/1bit" "$w/main.c" -L"$b" -l:libllama-server-impl.so -Wl,--no-as-needed -l:libggml.so.1 \
+        -l:libggml-base.so.1 "$origin" || return 1
     "$cc" -o "$b/hrx-keepalive" "$w/plain.c" || return 1
     "$cc" -shared -fPIC -o "$b/hrx/llama/bin/libhsa-runtime64.so.1" "$w/base.c" || return 1
     "$cc" -shared -fPIC -o "$b/hrx/llama/bin/libhsa-amd-aqlprofile64.so.1" "$w/base.c" || return 1
@@ -97,6 +105,12 @@ rm "$t/libggml-base.so.1.2.0"
 out=$(pack_needed_closure "$t" | grep -c ': libggml-base\.so\.1$')
 [ "$out" -ge 2 ] && ok "a dangling soname link is a missing library (for the impl library and for the module)" ||
     no "a dangling libggml-base.so.1 was reported $out times, want one per user (at least 2)"
+# the soname link resolves, but to a file outside the tree: the package would carry the link and not the library
+"$cc" -shared -fPIC -o "$w/libggml-base-outside.so" "$w/base.c" -Wl,-soname,libggml-base.so.1 || exit 2
+ln -sf "$w/libggml-base-outside.so" "$t/libggml-base.so.1"
+out=$(pack_needed_closure "$t" | grep -c ': libggml-base\.so\.1$')
+[ "$out" -ge 2 ] && ok "a soname link whose target is outside the tree is a missing library" ||
+    no "a soname link pointing out of the tree was accepted ($out reports)"
 # a RUNPATH that leaves the tree finds the library on this machine and on no other
 mkdir -p "$w/outside" "$w/tree2"
 "$cc" -shared -fPIC -o "$w/outside/libelsewhere.so" "$w/base.c" -Wl,-soname,libelsewhere.so || exit 2
@@ -105,6 +119,19 @@ mkdir -p "$w/outside" "$w/tree2"
 out=$(pack_needed_closure "$w/tree2")
 [ "$out" = "libuser.so: libelsewhere.so" ] && ok "a RUNPATH that leaves the tree resolves nothing" ||
     no "an out-of-tree RUNPATH was accepted: '$out'"
+# an ABSOLUTE RUNPATH into the tree itself: it finds the library here, where the tree was staged, and nowhere else
+mkdir -p "$w/tree3/lib"
+cp "$w/outside/libelsewhere.so" "$w/tree3/lib/"
+"$cc" -shared -fPIC -o "$w/tree3/libuser.so" "$w/impl.c" -L"$w/tree3/lib" -l:libelsewhere.so \
+    -Wl,--enable-new-dtags,-rpath,"$w/tree3/lib" || exit 2
+out=$(pack_needed_closure "$w/tree3")
+[ "$out" = "libuser.so: libelsewhere.so" ] && ok "an absolute RUNPATH resolves nothing, even into the tree" ||
+    no "an absolute RUNPATH into the stage was accepted: '$out'"
+# every entry of the tag is read, not the first: the library is behind the second one
+"$cc" -shared -fPIC -o "$w/tree3/libsecond.so" "$w/impl.c" -L"$w/tree3/lib" -l:libelsewhere.so \
+    -Wl,--enable-new-dtags,-rpath,'$ORIGIN/nowhere:$ORIGIN/lib' || exit 2
+out=$(pack_needed_closure "$w/tree3" | grep -c '^libsecond\.so:')
+[ "$out" = 0 ] && ok "a library behind the second RUNPATH entry is found" || no "only the first RUNPATH entry was read"
 
 # ── 2. mk-plugin-package.sh on a whole bundle ────────────────────────────────────────────────────────────────────────
 b=$w/bundle; mkbundle "$b" || exit 2
@@ -138,5 +165,32 @@ elif grep -q 'opt/1bit/engine/1bit: libllama-server-impl\.so' "$log"; then
 else
     no "mk-plugin-package.sh failed without naming the library:"; sed 's/^/       /' "$log"
 fi
+
+# a module 1bit opens by name: nothing NEEDs it, so only the packer's own check can miss it
+for gone in libggml-cpu-x64.so libggml-hrx.so hrx-keepalive; do
+    b2=$w/bundle-$gone; mkbundle "$b2" || exit 2
+    rm "${b2:?}/${gone:?}"
+    if PKG_STAGE_ONLY="$w/stage-$gone" env -u LIBHSA -u LD_LIBRARY_PATH bash "$mk" "$b2" "$w/out2" 0.0.0 > "$log" 2>&1; then
+        no "mk-plugin-package.sh packed a dynamic-backend 1bit without $gone"
+    elif grep -q "these are not there:.*${gone%%-x64.so}" "$log"; then ok "mk-plugin-package.sh refuses a payload without $gone"
+    else no "mk-plugin-package.sh failed without naming $gone:"; sed 's/^/       /' "$log"; fi
+done
+
+# ── 4. what is allowed is what is declared ───────────────────────────────────────────────────────────────────────────
+deb=$(sed -n "s/^export PKG_DEB_DEPENDS='\(.*\)'$/\1/p" "$mk")
+arch=$(sed -n "s/^depends=(\(.*\))$/\1/p" "$here/../packaging/arch/PKGBUILD")
+[ -n "$deb" ] && [ -n "$arch" ] || no "could not read PKG_DEB_DEPENDS ('$deb') or the PKGBUILD's depends ('$arch')"
+deb_names=$(printf '%s\n' "$deb" | tr ',|' '\n\n' | sed 's/^ *//; s/ .*//')
+arch_names=$(printf '%s\n' "$arch" | tr ' ' '\n' | tr -d "'" | sed 's/>=.*//')
+undeclared=""
+for so in $PACK_SYSTEM_LIBS; do
+    row=$(printf '%s\n' "$PACK_SYSTEM_DEPS" | awk -v s="$so" '$1 == s')
+    [ -n "$row" ] || { undeclared="$undeclared\n$so: allowed, with no row in PACK_SYSTEM_DEPS"; continue; }
+    d=$(echo "$row" | awk '{print $2}'); a=$(echo "$row" | awk '{print $3}')
+    printf '%s\n' "$deb_names" | grep -qxF "$d" || undeclared="$undeclared\n$so: $d is not in the .deb's Depends"
+    printf '%s\n' "$arch_names" | grep -qxF "$a" || undeclared="$undeclared\n$so: $a is not in the PKGBUILD's depends"
+done
+[ -z "$undeclared" ] && ok "every allowed soname has its package in the .deb and the PKGBUILD ($(echo $PACK_SYSTEM_LIBS | wc -w) sonames)" ||
+    { no "PACK_SYSTEM_LIBS allows what the packages do not declare:"; printf '%b\n' "$undeclared" | sed '/^$/d; s/^/       /'; }
 
 if [ "$fails" = 0 ]; then echo "pack_needed_closure_test: PASS"; else echo "pack_needed_closure_test: $fails FAILED"; exit 1; fi

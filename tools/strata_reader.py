@@ -40,9 +40,10 @@ A split pack (`<name>.strata.part-aa`, ...) carries its header in the first part
     tools/strata_reader.py dump FILE.strata      # the same as JSON
     tools/strata_reader.py --self-test
 
-What this does NOT do yet: the S_K/FWHT-128 weight codecs and the family transcoders into our GGUF
-reader. They come from the same public MIT sources; the synthetic fixtures below exercise the container
-and manifest layer first (it needs no model file).
+What this does NOT do yet: the family transcode into our GGUF reader (S1 manifest offsets to ggml tensors,
+S4 expert bodies, FWHT de-rotation and the per-family tensor-name mapping). The S_K superblock codecs
+(S1.5, S2_K..S6_K, S2_E8P, S8_K) and FWHT-128 are decoded here and pinned bit-exact against golden
+vectors from the public MIT reference; S1.25 is not decoded by that reference and is refused by name.
 """
 from __future__ import annotations
 
@@ -63,6 +64,118 @@ TABLE_OFFSET_16K = 0x20
 SECTION_FMT = struct.Struct("<QQ32sIIQ")          # 64 bytes: offset, length, sha256, section_id, flags, reserved
 EXPERT_FMT = struct.Struct("<HBBHHQIIII")         # 32 bytes: id, gu, dn, cluster, flags, body_offset, body_bytes, dn_offset, aux[2]
 SECTION_NAMES = ("manifest", "trunk", "pre_knowing", "expert_directory", "expert_bodies", "selfcheck")
+# S_K weight codecs (public MIT qwen4_strata_reader.py / Ling hand-off golden): 256 weights per superblock =
+# fp16 D (2 B), four u8 sub-scales u (eff = D*u/255 per 64 weights), packed payload.
+SK_BYTES = {"S1.25": 48, "S1.5": 58, "S2_K": 70, "S2_E8P": 70, "S3_K": 102, "S4_K": 134, "S5_K": 166, "S6_K": 198,
+            "S8_K": 262}
+_F32 = struct.Struct("<f")
+
+
+def f32(x: float) -> float:
+    """Round a Python float to IEEE binary32, matching a float32 numpy step bit for bit."""
+    return _F32.unpack(_F32.pack(x))[0]
+
+
+def _trit5_table() -> list:
+    t = [[0, 0, 0, 0, 0] for _ in range(256)]  # 243..255 stay zero, as in the reference table
+    for v in range(243):
+        x = v
+        for j in range(5):
+            t[v][j] = (x % 3) - 1
+            x //= 3
+    return t
+
+
+_TRIT5 = _trit5_table()
+
+
+def decode_sk(raw: bytes, code: str, e8p_table: bytes | None = None) -> bytes:
+    """Decode S1.5/S2_K..S6_K/S2_E8P/S8_K superblocks to little-endian float32 bytes (256 values each).
+
+    Matches the public MIT reference decode_sk bit for bit for the eight codecs it implements (S1.25 is not
+    decoded by that reference; it stays a named refusal here). S2_E8P needs the 2048-byte sq.e8p_tables (256 x 8).
+    """
+    if code not in SK_BYTES or code == "S1.25":
+        raise StrataError(f"unsupported S_K codec {code!r}")
+    sb = SK_BYTES[code]
+    if len(raw) % sb != 0:
+        raise StrataError(f"{code}: {len(raw)} bytes is not a multiple of the {sb}-byte superblock")
+    if code == "S2_E8P" and (e8p_table is None or len(e8p_table) != 256 * 8):
+        raise StrataError("S2_E8P needs the 2048-byte sq.e8p_tables")
+    out = []
+    for off in range(0, len(raw), sb):
+        D = f32(struct.unpack_from("<e", raw, off)[0])
+        eff = [f32(D * f32(raw[off + 2 + g] / 255.0)) for g in range(4)]
+        pl = raw[off + 6:off + sb]
+        if code == "S2_E8P":
+            for g in range(4):
+                for j in range(8):
+                    idx = pl[g * 16 + 2 * j]
+                    sgn = pl[g * 16 + 2 * j + 1]
+                    for b in range(8):
+                        mag = float(e8p_table[idx * 8 + b])
+                        signed = -mag if (sgn >> b) & 1 else mag
+                        out.append(f32(signed * eff[g]))
+        elif code == "S1.5":
+            trits = []
+            for p in pl:
+                trits.extend(_TRIT5[p])
+            for i in range(256):
+                out.append(f32(f32(trits[i]) * eff[i // 64]))
+        elif code == "S8_K":
+            for i, p in enumerate(pl[:256]):
+                q = p - 256 if p >= 128 else p
+                out.append(f32(f32(q) * eff[i // 64]))
+        else:
+            bits = int(code[1])
+            half = ((1 << bits) - 1) / 2.0
+            qs = []
+            if bits == 2:
+                for p in pl:
+                    qs.extend((p >> (2 * j)) & 3 for j in range(4))
+            elif bits == 3:
+                lo = [((p >> (2 * j)) & 3) for p in pl[:64] for j in range(4)]
+                hi = [((p >> j) & 1) for p in pl[64:96] for j in range(8)]
+                qs = [a | (b << 2) for a, b in zip(lo, hi)]
+            elif bits == 4:
+                for p in pl:
+                    qs.extend((p & 15, (p >> 4) & 15))
+            elif bits == 5:
+                lo = []
+                for p in pl[:128]:
+                    lo.extend((p & 15, (p >> 4) & 15))
+                hi = [((p >> j) & 1) for p in pl[128:160] for j in range(8)]
+                qs = [a | (b << 4) for a, b in zip(lo, hi)]
+            elif bits == 6:
+                lo = []
+                for p in pl[:128]:
+                    lo.extend((p & 15, (p >> 4) & 15))
+                hi = [((p >> (2 * j)) & 3) for p in pl[128:192] for j in range(4)]
+                qs = [a | (b << 4) for a, b in zip(lo, hi)]
+            else:
+                raise StrataError(f"unsupported S_K codec {code!r}")
+            for i, q in enumerate(qs[:256]):
+                out.append(f32(f32(q - half) * eff[i // 64]))
+    return struct.pack(f"<{len(out)}f", *out)
+
+
+def fwht128_cols(values) -> list:
+    """Normalised Sylvester Walsh-Hadamard transform on each consecutive 128-value block (float32 steps)."""
+    a = [f32(float(v)) for v in values]
+    if len(a) % 128 != 0:
+        raise StrataError(f"FWHT-128 needs a multiple of 128 values, got {len(a)}")
+    for base in range(0, len(a), 128):
+        h = 1
+        while h < 128:
+            for start in range(base, base + 128, 2 * h):
+                for j in range(h):
+                    u, v = a[start + j], a[start + j + h]
+                    a[start + j] = f32(u + v)
+                    a[start + j + h] = f32(u - v)
+            h *= 2
+    nrm = f32(1.0 / (128.0 ** 0.5))
+    return [f32(x * nrm) for x in a]
+
 PROFILES = {0: "tiered", 1: "unified", 2: "engram_shard", 3: "vision_shard"}
 HEADER_NEED = 0x20 + NUM_SECTIONS * SECTION_FMT.size + 32
 MAX_MANIFEST = 64 * 1024 * 1024
@@ -513,6 +626,37 @@ def _self_test() -> int:
             check("reject 16k S3 manifest count mismatch", False, "no error")
         except StrataError:
             check("reject 16k S3 manifest count mismatch", True)
+        # S_K codec golden vectors (expected sha256 of float32 bytes from the public MIT reference decode_sk)
+        goldens = {
+            "S1.5": "287c712fca0cd1ef8abb421ccae6ad1aa34440288bede7b7c46eafcfd534e8f3",
+            "S2_K": "e489d33656d7a5b85773e65d7ff2c2bf6a7ba4c2eb9dce75cf2fea76119493e5",
+            "S3_K": "7d76a9f199f8bfed313040b72734f9d00fd66de0f3d467a32ec3687286d5a9ea",
+            "S4_K": "68d591880ea6e8dede3afb2ccff74ef9dc839e20ab86c48d65d596be75a409c0",
+            "S5_K": "4f29d528b6f0bc946c7d42a4cf9b7151c85eb35d8c6bb195a72d8c6ff48105a2",
+            "S6_K": "5db2b8891da1d31fefe79c11d3335ae81bf5e7ef639d7140d4aea4b2462a714a",
+            "S2_E8P": "1b1fb94fd50ecef2181a9ab02ce59c4bfa90832def7d2d313d2133a5b2239b8b",
+            "S8_K": "d60f2640ea275e2280882edf827adc4de7dd903750961e6061cfcb67d6625ab0",
+        }
+        e8p = bytes((i * 37 + 11) % 256 for i in range(2048))
+        for code, want in goldens.items():
+            sb = SK_BYTES[code]
+            raw = bytes([0x00, 0x3c, 255, 128, 64, 1]) + bytes((i * 37 + 11) % 256 for i in range(sb - 6))
+            got = hashlib.sha256(decode_sk(raw, code, e8p if code == "S2_E8P" else None)).hexdigest()
+            check(f"S_K codec {code} golden", got == want, got)
+        try:
+            decode_sk(bytes([0] * 100), "S2_K")
+            check("reject non-multiple S_K length", False, "no error")
+        except StrataError:
+            check("reject non-multiple S_K length", True)
+        try:
+            decode_sk(bytes([0] * 48), "S1.25")
+            check("reject unsupported S1.25", False, "no error")
+        except StrataError:
+            check("reject unsupported S1.25", True)
+        vals = [f32(((i * 37) % 29 - 14) / 7.0) for i in range(256)]
+        fw = fwht128_cols(vals)
+        fwsha = hashlib.sha256(struct.pack(f"<{len(fw)}f", *fw)).hexdigest()
+        check("FWHT-128 golden", fwsha == "ee3d5b30bf7ed61a405793cef937d19f2e4071019fcf7ba6a9406d6f05ee2e31", fwsha)
     print(f"strata_reader self-test: {'ok' if fails == 0 else 'FAIL'} ({fails} failed)")
     return 0 if fails == 0 else 1
 

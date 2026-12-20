@@ -309,6 +309,12 @@ ExternalProject_Add(llama_hrx
         -DLLAMA_BUILD_TESTS=${ONEBIT_HRX_BUILD_TESTS}
         "-DCMAKE_C_FLAGS=${ONEBIT_HRX_PATH_MAP_FLAGS}${ONEBIT_HRX_EXTRA_FLAGS}"
         "-DCMAKE_CXX_FLAGS=${ONEBIT_HRX_PATH_MAP_FLAGS}${ONEBIT_HRX_EXTRA_FLAGS}"
+        # engine#3848 follow-up: the engine now links the embedded server from THIS tree (same compiler and
+        # CPU-backend flags as the shipped child); -Bsymbolic binds the fork's vendored cpp-httplib 0.69
+        # symbols inside its own .so so the engine's 0.47 (exported from the 1bit executable's dynamic symbol
+        # table) cannot interpose them. Measured: -Bsymbolic-functions is not enough (server listens but
+        # /health gets an empty reply); full -Bsymbolic, as PR 0 used on the root libraries, works.
+        "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-Bsymbolic"
         ${_hrx_gpu_private_args}
     # engine#3085: ONEBIT_HRX_BUILD_TESTS=ON passes -DLLAMA_BUILD_TESTS=ON into the fork's configure, and that alone
     # builds NOTHING -- BUILD_COMMAND names three targets and the suites are configured and never compiled, so the rows
@@ -318,6 +324,16 @@ ExternalProject_Add(llama_hrx
     # different suites), which is why both are named.
     BUILD_COMMAND ${_hrx_toolchain_env} ${CMAKE_COMMAND} --build <BINARY_DIR> --target llama-server llama-bench
                   llama-perplexity ${_hrx_test_targets}
+    # engine#3848 follow-up: onebit links the shared libraries of this tree directly (embedded server + the
+    # child are the same clang/CPU-variant build); Ninja needs them declared as byproducts of this project.
+    BUILD_BYPRODUCTS
+        ${CMAKE_BINARY_DIR}/hrx/llama/bin/libllama-server-impl.so
+        ${CMAKE_BINARY_DIR}/hrx/llama/bin/libllama-common.so.1
+        ${CMAKE_BINARY_DIR}/hrx/llama/bin/libmtmd.so.1
+        ${CMAKE_BINARY_DIR}/hrx/llama/bin/libllama.so.1
+        ${CMAKE_BINARY_DIR}/hrx/llama/bin/libggml.so.1
+        ${CMAKE_BINARY_DIR}/hrx/llama/bin/libggml-base.so.1
+        ${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server
     INSTALL_COMMAND ""
     BUILD_ALWAYS ON
     USES_TERMINAL_BUILD ON)

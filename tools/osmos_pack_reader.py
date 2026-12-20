@@ -480,9 +480,70 @@ def parse_manifest(pack_dir: str) -> dict:
     if not isinstance(m.get("model"), str) or not m["model"]:
         raise OsmosError(f"{mpath}: no model path")
     for key in ("shards", "delta", "patch", "overlay", "picks", "lsa", "table", "engram", "drafter"):
-        if key in m and m[key] is not None and not isinstance(m[key], (str, list)):
-            raise OsmosError(f"{mpath}: field {key} must be a path or a list of paths")
+        if key in m and m[key] is not None and not isinstance(m[key], (str, list, dict)):
+            raise OsmosError(f"{mpath}: field {key} must be a path, a list of paths or a table object")
     return m
+
+
+DRAFTER_KINDS = ("dspark", "mtp", "dfly", "dflash", "dflash2", "inline")
+
+
+def _path_list(value) -> list:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and all(isinstance(x, str) for x in value):
+        return list(value)
+    raise OsmosError("pack field is not a path or a list of paths")
+
+
+def resolve_pack_files(pack_dir: str) -> dict:
+    """Resolve an osmos.json's file fields against the pack directory (manifest.py rules).
+
+    Returns {"manifest", "files": {field: [absolute paths]}, "missing": [(field, path)], "drafter_kind"}.
+    table may be a file id/path or {"file": path, "slot": [no, count]}; inline drafter has no files;
+    drafter_kind must be one of DRAFTER_KINDS when present. Does not read model weights.
+    """
+    mpath = os.path.join(pack_dir, "osmos.json") if os.path.isdir(pack_dir) else pack_dir
+    root = os.path.dirname(os.path.abspath(mpath))
+    m = parse_manifest(pack_dir)
+    kind = m.get("drafter_kind")
+    if kind is not None and kind not in DRAFTER_KINDS:
+        raise OsmosError(f"drafter_kind {kind!r}: one of {DRAFTER_KINDS}")
+    files = {"model": [m["model"]]}
+    for key in ("shards", "delta", "patch", "overlay", "picks", "lsa", "engram", "drafter"):
+        if key in m:
+            files[key] = _path_list(m[key])
+    if "table" in m and m["table"] is not None:
+        t = m["table"]
+        if isinstance(t, str):
+            files["table"] = [t]
+        elif isinstance(t, dict):
+            if not isinstance(t.get("file"), str) or not t["file"]:
+                raise OsmosError("table: no file")
+            slot = t.get("slot")
+            if slot is not None and (not isinstance(slot, list) or len(slot) != 2 or
+                                     any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in slot) or
+                                     slot[1] == 0):
+                raise OsmosError("table: slot must be [no, count] with non-negative integers and count > 0")
+            files["table"] = [t["file"]]
+        else:
+            raise OsmosError("table: a path or {file, slot}")
+    if kind == "inline":
+        files["drafter"] = []
+    if "inline" in files["drafter"] and len(files["drafter"]) > 1:
+        raise OsmosError("drafter: 'inline' is a single token, not a list member")
+    out, missing = {}, []
+    for key, paths in files.items():
+        out[key] = []
+        for rel in paths:
+            p = rel if os.path.isabs(rel) else os.path.join(root, rel)
+            out[key].append(p)
+            if rel != "inline" and not os.path.exists(p):
+                missing.append((key, p))
+    return {"manifest": m, "files": out, "missing": missing, "drafter_kind": kind}
+
 
 
 # ----------------------------------------------------------------------------- self-test
@@ -674,6 +735,36 @@ def _self_test() -> int:
         check("is_osmos_pack rejects plain folder/json", not is_osmos_pack(td) and not is_osmos_pack(base))
         m = parse_manifest(pack)
         check("parse_manifest fields", m["pack"] == "synthetic" and m["delta"] == [os.path.basename(delta)])
+        # resolve_pack_files: paths against the pack folder, table object, inline drafter, missing report
+        for name in ("model.gguf", "extra.safetensors", "table.bin", "drafter.bin", "picks.bin"):
+            with open(os.path.join(pack, name), "wb") as f:
+                f.write(b"x")
+        with open(os.path.join(pack, "osmos.json"), "w", encoding="utf-8") as f:
+            json.dump({"pack": "synthetic", "model": "model.gguf", "shards": ["model.gguf"],
+                       "overlay": "extra.safetensors", "table": {"file": "table.bin", "slot": [0, 1]},
+                       "drafter": ["drafter.bin"], "drafter_kind": "dspark", "picks": "picks.bin"}, f)
+        rp = resolve_pack_files(pack)
+        check("resolve_pack_files paths", rp["missing"] == [] and rp["files"]["table"] == [os.path.join(pack, "table.bin")]
+              and rp["files"]["drafter"] == [os.path.join(pack, "drafter.bin")] and rp["drafter_kind"] == "dspark")
+        with open(os.path.join(pack, "osmos.json"), "w", encoding="utf-8") as f:
+            json.dump({"pack": "synthetic", "model": "absent.gguf", "drafter_kind": "inline"}, f)
+        rp2 = resolve_pack_files(pack)
+        check("resolve_pack_files missing + inline drafter", rp2["files"]["drafter"] == []
+              and ("model", os.path.join(pack, "absent.gguf")) in rp2["missing"])
+        with open(os.path.join(pack, "osmos.json"), "w", encoding="utf-8") as f:
+            json.dump({"pack": "synthetic", "model": "model.gguf", "drafter_kind": "bogus"}, f)
+        try:
+            resolve_pack_files(pack)
+            check("reject unknown drafter_kind", False, "no error")
+        except OsmosError:
+            check("reject unknown drafter_kind", True)
+        with open(os.path.join(pack, "osmos.json"), "w", encoding="utf-8") as f:
+            json.dump({"pack": "synthetic", "model": "model.gguf", "table": {"file": "table.bin", "slot": [0, 0]}}, f)
+        try:
+            resolve_pack_files(pack)
+            check("reject bad table slot", False, "no error")
+        except OsmosError:
+            check("reject bad table slot", True)
         badpack = os.path.join(td, "badpack")
         os.makedirs(badpack)
         with open(os.path.join(badpack, "osmos.json"), "w", encoding="utf-8") as f:
@@ -751,10 +842,16 @@ def main(argv=None) -> int:
     try:
         m = parse_manifest(a.pack)
         pack_dir = os.path.dirname(os.path.abspath(a.pack)) if os.path.isfile(a.pack) else a.pack
+        rp = resolve_pack_files(a.pack)
         print(f"pack {m['pack']} model {m['model']} dir {pack_dir}")
         for key in ("shards", "delta", "patch", "overlay", "picks", "lsa", "table", "engram", "drafter"):
             if m.get(key):
                 print(f"  {key}: {m[key]}")
+        if rp["missing"]:
+            for k, p in rp["missing"]:
+                print(f"  MISSING {k}: {p}")
+            if a.command == "verify":
+                raise OsmosError(f"{len(rp['missing'])} pack file(s) are missing")
         if a.command == "verify" and (m.get("delta") or m.get("patch")):
             import tempfile
             with tempfile.TemporaryDirectory(prefix="osmos-verify-") as td:

@@ -2015,7 +2015,6 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
             return false;
         }
     }
-    if (!o.ple.empty() || !o.ple_sidecar.empty()) { why_not = "PLE (--ple/--ple-sidecar) is the child's"; return false; }
     if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
     if (o.parallel > 1) { why_not = "--parallel > 1 is the child's"; return false; }
@@ -6096,7 +6095,7 @@ void usage(FILE* out) {
                  "                  it directly, one hop (docs/serve.md)\n"
                  "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
                  "                  in this process. The default since 12-13: one process, one binary, no child;\n"
-                 "                  features only the child implements (--lora, --mmproj, --mtp, --role, PLE,\n"
+                 "                  features only the child implements (--lora, --mmproj, --mtp, --role,\n"
                  "                  MoE streaming, RAG, --parallel > 1, a DFlash drafter) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
                  "                  [--print-backend-env]   as --print-backend, but only the environment, one\n"

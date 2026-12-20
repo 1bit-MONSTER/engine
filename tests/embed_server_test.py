@@ -246,6 +246,28 @@ def main(argv):
                       f"stream={cse!r}/{rse!r} nonstream={ce!r}/{re_!r}")
                 check((cse, rse) == (csr, rsr), f"prompt {i}: streamed equals same-build child",
                       f"embedded={cse!r}/{rse!r} child={csr!r}/{rsr!r}")
+        sidecar = os.path.join(scratch, "ple-sidecar")
+        os.mkdir(sidecar)
+        emb_ple = Serve(binary, model, ["--ple-sidecar", sidecar], os.path.join(scratch, "embed-ple.log"))
+        ref_ple = Serve(binary, model, ["--llama-child", "--llama-server", child, "--ple-sidecar", sidecar],
+                        os.path.join(scratch, "child-ple.log"))
+        try:
+            check(emb_ple.ready and ref_ple.ready, "--ple-sidecar embedded + same-build child become ready",
+                  f"{emb_ple.ready}/{ref_ple.ready}")
+            if emb_ple.ready and ref_ple.ready:
+                e1 = chat(emb_ple.port, "hello world", False)
+                c1 = chat(ref_ple.port, "hello world", False)
+                check((e1[1], e1[2], e1[3]) == (c1[1], c1[2], c1[3]),
+                      "--ple-sidecar embedded equals same-build child",
+                      f"embedded={e1[1:]!r} child={c1[1:]!r}")
+                plog = emb_ple.log_text()
+                check("embedded in this process" in plog, "--ple-sidecar route is embedded")
+                check("on the llama-server child: PLE" not in plog, "--ple-sidecar did not fall back to the child")
+        finally:
+            with contextlib.suppress(Exception):
+                emb_ple.stop()
+            with contextlib.suppress(Exception):
+                ref_ple.stop()
         rc_emb = emb.stop()
         rc_ref = ref.stop()
         check(rc_emb == 0, "embedded 1bit serve exits 0 on SIGTERM", f"rc {rc_emb}")

@@ -6,7 +6,7 @@
   "fork_tree": "b6b3e25e67a8b3ae24d37f5e61c735ffa710859a",
   "index_tree": "b6b3e25e67a8b3ae24d37f5e61c735ffa710859a",
   "tree_equal": true,
-  "generated_at": "2026-12-20T11:04:20Z",
+  "generated_at": "2026-12-20T12:21:01Z",
   "patches_committed": false,
   "patches_committed_note": "not committed: ~40 MB split over 18 topics; regenerate with patchstack.py export",
   "patches_total_bytes": 40714162,
@@ -37,9 +37,9 @@
     },
     {
       "id": "05-hrx-tests",
-      "sha256": "f1769bf79f9af1348cf6ce9250fc7a00cd2c2f1b957f8297052d74f62531c9d8",
-      "patch_id": "749fb2dcbf0a250488f4a410c549fda2a75e5d77",
-      "bytes": 2907073
+      "sha256": "6027b348c1fb76f1a6cdd126dccc06d2787646a0c39bff96f27376cb2c555dec",
+      "patch_id": "358119c260637a4486b8947a930079ddbb908640",
+      "bytes": 2936398
     },
     {
       "id": "06-generic-build-windows",
@@ -49,9 +49,9 @@
     },
     {
       "id": "07-generic-test-harness",
-      "sha256": "6a94b970e2621815ce75d911f0eb599043d9553cd53107b95995f8e519f355bb",
-      "patch_id": "67278cc4c98d7b3d7ed32a243323cbd14f35fd5f",
-      "bytes": 2145586
+      "sha256": "5be5da05207a4260d7e50e39a722af42ac8ae5cd17871272e832db602f0cd869",
+      "patch_id": "97b0b77a9666061cd4e976cc23f2cdb9a435f23a",
+      "bytes": 351540
     },
     {
       "id": "08-generic-ggml-llama-fixes",
@@ -61,9 +61,9 @@
     },
     {
       "id": "09-fork-quant-types",
-      "sha256": "0b2b55f47db24fe9500253e55155b7bdb055e121d5a4842538ccef55a4095a35",
-      "patch_id": "f7a595faf9076703df256479a051c95dc6ed6a99",
-      "bytes": 67646
+      "sha256": "2065cbedf5882b028373d6b23081129f08fa2b574b580f6e691ece61722fabc3",
+      "patch_id": "dcd6a39c7cefa8e4e32788b1dcb55b9397174469",
+      "bytes": 134008
     },
     {
       "id": "10-hrx-load-and-page-cache",
@@ -79,9 +79,9 @@
     },
     {
       "id": "12-server-multi-instance",
-      "sha256": "3e8a72fa325b8ffe722e727ff570ddf93684a1563c2e611862a31fd0e003096e",
-      "patch_id": "86d30b0d7b99ec1b05ffb51ac48b24807c86d67a",
-      "bytes": 114358
+      "sha256": "57d8e3e052bf9eb74171a1ab25f98cbb0f1080d59d5fb617a0d735ac1adb7677",
+      "patch_id": "445690c0bdd1809d514da8c318d943127114ef2b",
+      "bytes": 157314
     },
     {
       "id": "13-generic-rebase-and-drops",
@@ -91,21 +91,21 @@
     },
     {
       "id": "14-fork-model-families",
-      "sha256": "f79a59d20d1a8e31eb416ad0c6a7cfd7530650abe9a5986114bd37fdf879582f",
-      "patch_id": "cd8a7b74bab212548fc372af6fb553701858e2ed",
-      "bytes": 11740718
+      "sha256": "f4bfa8071229230da84a53f9526fe3845a35585bdda21940b55ca5c399a75252",
+      "patch_id": "a9ebe77a8cd1c9a1e4e420a090072ec480671345",
+      "bytes": 13380904
     },
     {
       "id": "15-qwen4exp-dflash-model-hooks",
-      "sha256": "98a3fa2814f297630fd18955563ba78a31ca3983b611607fde84a86e9bd7afc7",
-      "patch_id": "286a574cb3c439f822b606066e75098841294165",
-      "bytes": 120052
+      "sha256": "354e3eac66fb2b31064d328e4305b93207c46bed5943010fc7f156cba2f65652",
+      "patch_id": "e82e72888c7892f7fa583e4cca1ce0eccf3773db",
+      "bytes": 130988
     },
     {
       "id": "16-inkling-and-other-model-hooks",
-      "sha256": "feeffd973ef7edc3f5894bd546808f8c505f798831e9509e36e0d424468ec9f0",
-      "patch_id": "2a0e0dd1b24bdb7417b96132d0132f5767b3553d",
-      "bytes": 18060
+      "sha256": "25e81e314afa5bfd7f354332dd6401d57c84dfacde0d5467a4fd66f91e4b0e7d",
+      "patch_id": "fac9609dd42715a644ca290803e34db441abe24a",
+      "bytes": 22341
     },
     {
       "id": "17-mtmd-model-fixes",

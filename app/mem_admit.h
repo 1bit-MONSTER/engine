@@ -348,7 +348,12 @@ struct Need {
 // node) tiles the scores, and the flat term stands.
 constexpr uint64_t kComputeBase = 512 * kMiB;
 inline double no_fa_score_copies(const std::string& arch) {
-    return (arch == "inkling2" || arch == "inkling2_loop") ? 3.25 : 2.0;
+    if (arch == "inkling2" || arch == "inkling2_loop") return 3.25;
+    // engine#4644: Nemotron-H/MoE on HRX: the FLASH_ATTN node is unsupported and llama.cpp resolves -fa off, so the
+    // graph materialises the scores. Measured HRX0_HOST compute buffer: 68,626.52 MiB at 1,048,576 and 58,325.27 MiB
+    // at 891,136 (linearly, 0.0654 MiB/token = 1.047 x 32 heads x 512 ubatch x 4 B); 1.05 stays on the safe side.
+    if (arch == "nemotron_h" || arch == "nemotron_h_moe") return 1.05;
+    return 2.0;
 }
 // the graph has no flash attention: -fa off given, or an architecture with no FA node at all (app/fa_default.h: its
 // "on" and "auto" build the non-FA graph too)

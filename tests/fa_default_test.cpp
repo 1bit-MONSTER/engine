@@ -34,5 +34,9 @@ int main() {
     expect("qwen35moe -> llama-server default", onebit::default_flash_attn("qwen35moe"), "");
     expect("unknown -> llama-server default", onebit::default_flash_attn(""), "");
     expect("prefix is not a match", onebit::default_flash_attn("inkling"), "");
+    // engine#4644: Nemotron-H/MoE: the FA node is unsupported on HRX and llama.cpp resolves -fa auto to off
+    expect("nemotron_h -> off", onebit::default_flash_attn("nemotron_h"), "off");
+    expect("nemotron_h_moe -> off", onebit::default_flash_attn("nemotron_h_moe"), "off");
+    expect("nemotron prefix is not a match", onebit::default_flash_attn("nemotron"), "");
     return failures == 0 ? 0 : 1;
 }

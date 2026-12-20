@@ -574,6 +574,39 @@ int main() {
             expect("in-process arm, Qwen4-35B-A3B FA model keeps main's ~917k default, not the 65536 cap",
                    qip.ctx > 900000 && qip.ctx < 1048576 && !qip.capped && qip.roomy);
         }
+        // engine#4644: Nemotron-Labs-Cascade-3-30B-A3B (arch nemotron_h_moe, own ctx 1,048,576, HRX has no FA
+        // support for it: llama.cpp resolves -fa auto to off). The graph materialises the scores: HRX0_HOST compute
+        // buffer 68,626.52 MiB at 1,048,576 and 58,325.27 MiB at 891,136.
+        {
+            std::vector<int32_t> kv(52, 0);
+            for (int i : {5, 12, 19, 26, 33, 40, 47}) kv[size_t(i)] = 2;
+            const std::string nem = Gguf{}.s("general.architecture", "nemotron_h_moe").u32("nemotron_h_moe.block_count", 52)
+                .u32("nemotron_h_moe.context_length", 1048576).u32("nemotron_h_moe.embedding_length", 2688)
+                .u32("nemotron_h_moe.attention.head_count", 32).i32s("nemotron_h_moe.attention.head_count_kv", kv)
+                .u32("nemotron_h_moe.attention.key_length", 128).u32("nemotron_h_moe.attention.value_length", 128)
+                .write(d + "/nemotron_h_moe.gguf", 33585495456ull);
+            // serve adds -fa off for this architecture (app/fa_default.h): the estimate prices the non-FA scores
+            std::vector<std::string> a = {"llama-server", "-m", nem, "--device", "HRX0", "-ngl", "99", "-fa", "off",
+                                          "-c", "1048576"};
+            admit::Need n;
+            admit::add_llama_server(n, a);
+            const admit::ModelNeed m = admit::model_need(nem, 1048576, 4);
+            const uint64_t compute = n.total - m.weights - m.kv - m.state;
+            std::printf("     nemotron_h_moe at ctx 1048576: need %.2f GiB, compute %.2f GiB (measured HRX0_HOST 68,626.52 MiB)\n",
+                        gib(n.total), gib(compute));
+            expect("nemotron_h_moe at ctx 1048576: the compute term covers the measured 68,626 MiB score buffer",
+                   compute >= 60000ull * (1ull << 20));
+            const admit::CtxChoice c = admit::default_ctx({"llama-server", "-m", nem, "--device", "HRX0", "-ngl", "99",
+                                                           "--jinja", "-fa", "off"}, sh);
+            std::printf("     nemotron_h_moe, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld (%.2f GiB), capped %d roomy %d\n",
+                        c.model_ctx, gib(c.need_model), c.ctx, gib(c.need_ctx), c.capped ? 1 : 0, c.roomy ? 1 : 0);
+            expect("nemotron_h_moe with no --ctx-size is served at the 65536 default ceiling, not its own 1,048,576",
+                   c.capped && c.ctx == admit::kDefaultCtxCeiling && c.roomy && c.model_ctx == 1048576);
+            const admit::CtxChoice ip = admit::default_ctx({"llama-server", "-m", nem, "--device", "HRX0", "-ngl", "999",
+                                                           "--jinja"}, sh, admit::kDefaultCtxFloor, /*device_is_hrx=*/true);
+            expect("nemotron_h_moe in-process arm: default_ctx caps at 65536 too",
+                   ip.capped && ip.ctx == admit::kDefaultCtxCeiling && ip.model_ctx == 1048576);
+        }
         // a plain architecture keeps the flat term unless -fa off is asked for (the default context of every other model
         // is unchanged)
         {

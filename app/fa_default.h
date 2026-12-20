@@ -34,6 +34,11 @@ namespace onebit {
 // the -fa value serve adds for this GGUF architecture when the user gave none, or "" for llama-server's own default
 inline std::string default_flash_attn(const std::string & arch) {
     if (arch == "inkling2" || arch == "inkling2_loop") return "off";
+    // engine#4644: Nemotron-H and its MoE variant have FLASH_ATTN nodes, but HRX does not support them and llama.cpp
+    // resolves -fa auto to off at graph build ("resolve_fused_ops: Flash Attention not supported, set to disabled");
+    // the graph actually built is the non-FA one (scores materialised, app/mem_admit.h). Pass off explicitly so the
+    // estimate prices that graph and default_ctx caps the model's huge own context.
+    if (arch == "nemotron_h" || arch == "nemotron_h_moe") return "off";
     return "";
 }
 

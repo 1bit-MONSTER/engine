@@ -9,7 +9,7 @@
   "fork_branch": "1bit/hrx-vulkan-patched",
   "engine_pin": "f8c98e95ae6af8000438c7426fba969b26ee97c9",
   "ignore_whitespace": true,
-  "notes": "Fork delta from merge base 1579b025 to fork tip e4e9fc05 covers 1166 no-renames paths (1149 default rename paths, 1110 in canary wording); engine pin f8c98e95 is 6 commits behind fork tip. Path-sliced first cut; CI-workflow delta is its own first topic. Plan section 6 topics 08-already-upstream-backports and 09-merge-sync-history are commit-history classifications, not file slices: replay reports already-landed/empty topics and the manifest excludes merge commits.\n2026-12-20 split from the first 9-topic cut: 03 -> 03 ours + 04 upstream glue; 07 -> 08 generic clean + 09 quant + 10 HRX load + 11 model hooks + 12 server + 13 generic rebase/drops (per UPSTREAM-PLAN.md \u00a76.7). Topics renumbered 01..15; tree proof unchanged (fill partition only).\n2026-12-20 split 14-fork-model-features -> 14-fork-model-families (62) + 15-qwen4exp-dflash-model-hooks (15) + 16-inkling-and-other-model-hooks (7) + 17-mtmd-model-fixes (9); moved common/onebit-* + kvshare-* (10) -> 12-server-multi-instance and loop-adapter (1) -> 11-model-feature-hooks; 15-docs-and-benchmarks -> 18-docs-and-benchmarks; 18 topics/1166 files, tree proof unchanged (partition only).",
+  "notes": "Fork delta from merge base 1579b025 to fork tip e4e9fc05 covers 1166 no-renames paths (1149 default rename paths, 1110 in canary wording); engine pin f8c98e95 is 6 commits behind fork tip. Path-sliced first cut; CI-workflow delta is its own first topic. Plan section 6 topics 08-already-upstream-backports and 09-merge-sync-history are commit-history classifications, not file slices: replay reports already-landed/empty topics and the manifest excludes merge commits.\n2026-12-20 split from the first 9-topic cut: 03 -> 03 ours + 04 upstream glue; 07 -> 08 generic clean + 09 quant + 10 HRX load + 11 model hooks + 12 server + 13 generic rebase/drops (per UPSTREAM-PLAN.md \u00a76.7). Topics renumbered 01..15; tree proof unchanged (fill partition only).\n2026-12-20 split 14-fork-model-features -> 14-fork-model-families (62) + 15-qwen4exp-dflash-model-hooks (15) + 16-inkling-and-other-model-hooks (7) + 17-mtmd-model-fixes (9); moved common/onebit-* + kvshare-* (10) -> 12-server-multi-instance and loop-adapter (1) -> 11-model-feature-hooks; 15-docs-and-benchmarks -> 18-docs-and-benchmarks; 18 topics/1166 files, tree proof unchanged (partition only).\n2026-12-20 split 07-generic-test-harness per UPSTREAM-PLAN \u00a76.7.4: kept generic harness (23 files); moved HRX test runner (2) -> 05-hrx-tests, fork quant tests/fixtures (8) -> 09-fork-quant-types, server/MTP/speculative (7) -> 12-server-multi-instance, model/load fixtures (24) -> 14-fork-model-families, qwen MTP converters (2) -> 15-qwen4exp-dflash-model-hooks, inkling/server-component (2) -> 16-inkling-and-other-model-hooks; 18 topics/1166 files, tree proof unchanged (partition only).",
   "topics": [
     {
       "id": "01-ci-workflows",
@@ -952,7 +952,9 @@
         "tests/test-hrx-staging-ledger.cpp",
         "tests/test-hrx-top-k-repeat.cpp",
         "tests/test-hrx-transient-arena-charge.cpp",
-        "tests/test-hrx-view-alias-elision.cpp"
+        "tests/test-hrx-view-alias-elision.cpp",
+        "tests/test-testing-suite-skip.cpp",
+        "tests/testing_suite.h"
       ],
       "deps": [
         "03-hrx-backend-cpp"
@@ -995,72 +997,27 @@
       "files": [
         "tests/.gitignore",
         "tests/CMakeLists.txt",
-        "tests/c1_fixture.h",
-        "tests/clover-moe/make_fixture.py",
-        "tests/data/gpt2-tokenizer/README",
-        "tests/data/gpt2-tokenizer/merges.txt",
-        "tests/data/gpt2-tokenizer/tokenizer_config.json",
-        "tests/data/gpt2-tokenizer/vocab.json",
-        "tests/ergo/README.md",
-        "tests/ergo/load-test.sh",
-        "tests/ergo/make_fixture.py",
-        "tests/hyv4/make_fixture.py",
         "tests/llama-archs-child-outcome.h",
-        "tests/ricursive/make_fixture.py",
-        "tests/rocmfp4_fixture.h",
         "tests/snapshots/qwen3.6-27b.schema",
         "tests/test-backend-ops.cpp",
         "tests/test-backend-tensor-get-abort.cpp",
-        "tests/test-c1.cpp",
         "tests/test-chat.cpp",
-        "tests/test-ciru-old43.cpp",
         "tests/test-cli-exit-status.cpp",
-        "tests/test-clover-moe-load.sh",
         "tests/test-cpu-repack-strided.cpp",
         "tests/test-fast-greedy-log.sh",
-        "tests/test-gemma4-load.sh",
         "tests/test-gguf.cpp",
-        "tests/test-gpt2-convert.py",
         "tests/test-grammar-parser.cpp",
-        "tests/test-hy-v4-flash-load.sh",
         "tests/test-jinja.cpp",
-        "tests/test-kimi-k31-load.sh",
         "tests/test-kv-zero.cpp",
-        "tests/test-limite-load.sh",
         "tests/test-llama-archs-classify.cpp",
         "tests/test-llama-archs.cpp",
         "tests/test-lora-inplace.cpp",
-        "tests/test-metis16-load.sh",
-        "tests/test-mistral-large4-load.sh",
         "tests/test-mtmd-impl.cpp",
-        "tests/test-mtp-mmproj-3926.sh",
-        "tests/test-mtp-one-request.sh",
-        "tests/test-onebit-mtp-budget.cpp",
-        "tests/test-ouro-load.sh",
-        "tests/test-ple-sidecar.cpp",
-        "tests/test-quantize-fns.cpp",
-        "tests/test-qwen-mtp-kv.py",
-        "tests/test-qwen4exp-mtp-convert.py",
-        "tests/test-ricursive-load.sh",
         "tests/test-rms-eps-loaded.cpp",
-        "tests/test-rocmfp4-load.cpp",
-        "tests/test-rocmfp4.cpp",
         "tests/test-sampling-fast-greedy.cpp",
         "tests/test-sched-unplaced.cpp",
-        "tests/test-server-component.cpp",
-        "tests/test-server-health.cpp",
-        "tests/test-server-instances.cpp",
-        "tests/test-speculative-clip.cpp",
-        "tests/test-speculative-width.cpp",
         "tests/test-split-tensor-single-device.cpp",
-        "tests/test-testing-suite-skip.cpp",
-        "tests/test-vocab-kv-drift.py",
-        "tests/test-xing4-0-load.sh",
-        "tests/test-zamba2-convert.py",
-        "tests/test-zaya1-load.sh",
-        "tests/test_inkling2_nvfp4.py",
-        "tests/testing_suite.h",
-        "tests/xing4/make_fixture.py"
+        "tests/test-vocab-kv-drift.py"
       ],
       "deps": [
         "06-generic-build-windows"
@@ -1070,7 +1027,7 @@
         "slug": "06-generic-test-harness",
         "title": "06 generic test harness"
       },
-      "notes": "Generic test harness; split HRX rows out; one PR per fix (#715/#725/#692/#721/#723/#724/#587/#630).",
+      "notes": "Generic test-harness files only after \u00a76.7.4 split: generic harness fixes + upstreamable added tests; HRX test runner -> 05, fork quant fixtures/tests -> 09, server/MTP/speculative -> 12, model/load fixtures -> 14/15/16; mixed files (test-backend-ops.cpp, CMakeLists.txt, test-chat.cpp, test-llama-archs.cpp) stay here for later hunk split. Deps unchanged.",
       "order": 7
     },
     {
@@ -1144,7 +1101,15 @@
         "ggml/src/ggml-rocmfp4.h",
         "ggml/src/ggml.c",
         "include/llama.h",
-        "src/llama-quant.cpp"
+        "src/llama-quant.cpp",
+        "tests/c1_fixture.h",
+        "tests/rocmfp4_fixture.h",
+        "tests/test-c1.cpp",
+        "tests/test-ciru-old43.cpp",
+        "tests/test-ple-sidecar.cpp",
+        "tests/test-quantize-fns.cpp",
+        "tests/test-rocmfp4-load.cpp",
+        "tests/test-rocmfp4.cpp"
       ],
       "deps": [
         "06-generic-build-windows"
@@ -1227,6 +1192,13 @@
       "files": [
         "common/onebit-mtp-budget.h",
         "common/onebit-no-gpu.h",
+        "tests/test-mtp-mmproj-3926.sh",
+        "tests/test-mtp-one-request.sh",
+        "tests/test-onebit-mtp-budget.cpp",
+        "tests/test-server-health.cpp",
+        "tests/test-server-instances.cpp",
+        "tests/test-speculative-clip.cpp",
+        "tests/test-speculative-width.cpp",
         "tools/kvshare-adopt-check/CMakeLists.txt",
         "tools/kvshare-adopt-check/kvshare-adopt-check.cpp",
         "tools/kvshare-layout-roundtrip/CMakeLists.txt",
@@ -1346,7 +1318,31 @@
         "src/models/ouro.cpp",
         "src/models/zamba.cpp",
         "src/models/zamba2.cpp",
-        "src/models/zaya.cpp"
+        "src/models/zaya.cpp",
+        "tests/clover-moe/make_fixture.py",
+        "tests/data/gpt2-tokenizer/README",
+        "tests/data/gpt2-tokenizer/merges.txt",
+        "tests/data/gpt2-tokenizer/tokenizer_config.json",
+        "tests/data/gpt2-tokenizer/vocab.json",
+        "tests/ergo/README.md",
+        "tests/ergo/load-test.sh",
+        "tests/ergo/make_fixture.py",
+        "tests/hyv4/make_fixture.py",
+        "tests/ricursive/make_fixture.py",
+        "tests/test-clover-moe-load.sh",
+        "tests/test-gemma4-load.sh",
+        "tests/test-gpt2-convert.py",
+        "tests/test-hy-v4-flash-load.sh",
+        "tests/test-kimi-k31-load.sh",
+        "tests/test-limite-load.sh",
+        "tests/test-metis16-load.sh",
+        "tests/test-mistral-large4-load.sh",
+        "tests/test-ouro-load.sh",
+        "tests/test-ricursive-load.sh",
+        "tests/test-xing4-0-load.sh",
+        "tests/test-zamba2-convert.py",
+        "tests/test-zaya1-load.sh",
+        "tests/xing4/make_fixture.py"
       ],
       "deps": [
         "08-generic-ggml-llama-fixes",
@@ -1382,7 +1378,9 @@
         "src/models/qwen4exp-loop.h",
         "src/models/qwen4exp-ple-sidecar.cpp",
         "src/models/qwen4exp-ple-sidecar.h",
-        "src/models/qwen4exp.cpp"
+        "src/models/qwen4exp.cpp",
+        "tests/test-qwen-mtp-kv.py",
+        "tests/test-qwen4exp-mtp-convert.py"
       ],
       "deps": [
         "08-generic-ggml-llama-fixes",
@@ -1410,7 +1408,9 @@
         "src/models/inkling2-loop.cpp",
         "src/models/lfm-base.cpp",
         "src/models/nanbeige.cpp",
-        "src/models/raon1-mini.cpp"
+        "src/models/raon1-mini.cpp",
+        "tests/test-server-component.cpp",
+        "tests/test_inkling2_nvfp4.py"
       ],
       "deps": [
         "08-generic-ggml-llama-fixes",

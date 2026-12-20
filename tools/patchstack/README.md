@@ -58,7 +58,12 @@ results.
   `16-inkling-and-other-model-hooks`, and `17-mtmd-model-fixes`; the
   onebit-MTP/kvshare files move to `12-server-multi-instance`, loop-adapter
   moves to `11-model-feature-hooks`, and `15-docs-and-benchmarks` renumbers to
-  `18-docs-and-benchmarks` (per §6.7.7).
+  `18-docs-and-benchmarks` (per §6.7.7). The former `06-generic-test-harness`
+  (topic 07) is split per §6.7.4: the 23 generic harness files stay in
+  `07-generic-test-harness`, the HRX test runner moves to `05-hrx-tests`, fork
+  quant tests/fixtures to `09-fork-quant-types`, server/MTP/speculative tests
+  to `12-server-multi-instance`, model/load fixtures to `14`, qwen MTP
+  converters to `15`, and inkling/server-component tests to `16`.
 - `manifests/lemonade.lock.json`, `manifests/llama.cpp.lock.json` — regenerated
   patch SHA-256/patch-id table and tree-equality proof for the pinned refs.
 - `patches/lemonade/*.patch` — **generated data, evidence only; do not

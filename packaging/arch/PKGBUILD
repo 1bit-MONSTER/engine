@@ -37,7 +37,11 @@ url='https://1bit.gg/'
 # Apache-2.0 is the engine's source and the HRX build; the compiled HIP and NPU kernels travel under
 # the 1bit Binary License beside them (/opt/1bit/engine/LICENSE-BINARY)
 license=('Apache-2.0' 'custom:1bit-Binary-License')
-depends=('glibc>=2.43' 'gcc-libs' 'openssl' 'zstd' 'pcre2')
+# OpenSSL by soname, not by package name: the payload NEEDs libcrypto.so.3 and libssl.so.3, and since Arch moved
+# `openssl` to 4.x (December 2026) that package provides libcrypto.so=4-64 only - the 3.x libraries live in `openssl-3`.
+# Depending on 'openssl' installed cleanly and then failed to load ("libcrypto.so.3: cannot open shared object file",
+# scripts/pack-proof.sh's arch row). The soname is provided by whichever package carries it.
+depends=('glibc>=2.43' 'gcc-libs' 'libcrypto.so=3-64' 'libssl.so=3-64' 'zstd' 'pcre2')
 # loom/loom-fetch (the Loom route's first-use card fetch) runs on the system python with its own pinned packages
 optdepends=('python>=3.12: loom-fetch, the Loom route fetching a gated card on first use')
 # the payload is already stripped, so !strip keeps it byte-identical to the other two packages and

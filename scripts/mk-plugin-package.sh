@@ -36,6 +36,7 @@
 # Userspace only: no kernel module, no Python at runtime (scripts/weekly.sh's package checks).
 #
 # LIBHSA overrides the HSA runtime source; the default is the system's libhsa-runtime64.so.1.
+# PKG_STAGE_ONLY=<dir> assembles and checks the payload tree at <dir>/root and builds no package.
 set -euo pipefail
 
 # usage(): the header comment as prose, anchored on the comment block rather than a line range -- two of these ranges had
@@ -57,34 +58,44 @@ libhsa=${LIBHSA:-$bundle/hrx/llama/bin/libhsa-runtime64.so.1}
     echo "the distro's ROCr is not a substitute: it rejects the PM4-emulation probe on gfx1151 and HRX gets no device" >&2
     exit 1; }
 
+# shellcheck source=scripts/pack-elf.sh
+. "$(dirname "$0")/pack-elf.sh"      # pack_needed_closure
+
 pkg=1bit-engine
-root=$(mktemp -d)/root
-trap 'rm -rf "$(dirname "$root")"' EXIT
+if [ -n "${PKG_STAGE_ONLY:-}" ]; then
+    mkdir -p "$PKG_STAGE_ONLY" && root=$(cd "$PKG_STAGE_ONLY" && pwd)/root
+    [ ! -e "$root" ] || { echo "PKG_STAGE_ONLY: $root already exists" >&2; exit 2; }
+else
+    root=$(mktemp -d)/root
+    trap 'rm -rf "$(dirname "$root")"' EXIT
+fi
 mkdir -p "$root/opt/1bit/engine" "$root/usr/share/doc/$pkg" "$root/usr/share/1bit" \
          "$root/usr/bin" "$root/usr/lib/systemd/system/lemond.service.d" "$out"
 
-# the payload: 1bit, its backends, the sealed NPU kernel sets, the licences. LICENSE-BINARY travels with
-# NOTICE-BINARY because LICENSE-BINARY section 2 ("every copy is accompanied by this license and
-# NOTICE-BINARY") covers the HRX/NPU binaries in this payload, and package-linux.sh ships both in the
-# bundle for the same reason.
-# loom/ is the Loom tools (loom-serve, loom-fetch and its pinned Python stack; scripts/stage-loom-tools.sh): 1bit finds
-# them beside itself (/opt/1bit/engine/loom), so a packaged install serves the Loom routes with no ONEBIT_LOOM_* set.
+# The payload is the bundle, whole: everything scripts/package-linux.sh staged beside 1bit, at the same relative path,
+# because that script is the one place that knows what 1bit needs next to it (app/built_path.h). This used to be a
+# second list kept by hand here (1bit hrx npu loom lemonade-hrx + the licences), and it drifted: when the server went
+# in-process, 1bit began to NEED libllama-server-impl.so, libllama-common.so.1, libllama.so.1, libggml.so.1 and
+# libggml-base.so.1 from beside itself, package-linux.sh staged them (with the libggml-cpu-*/libggml-hrx.so modules and
+# hrx-keepalive), this list did not, and the v2026.51 cut built four packages whose 1bit could not start ("error while
+# loading shared libraries: libllama-server-impl.so"). There is no list now, so there is nothing to keep in step.
+# What must be in a bundle is still checked by name, so a wrong directory fails here with a reason:
+#   LICENSE-BINARY + NOTICE-BINARY  LICENSE-BINARY section 2 ("every copy is accompanied by this license and
+#                                   NOTICE-BINARY") covers the HRX/NPU binaries in this payload
+#   loom/                           loom-serve, loom-fetch and its pinned Python stack (scripts/stage-loom-tools.sh): 1bit
+#                                   finds them beside itself, so a packaged install serves the Loom routes with no
+#                                   ONEBIT_LOOM_* set
+#   scripts/, tools/                the GGUF-on-NPU helpers 1bit runs from beside itself (app/built_path.h ->
+#                                   packaged_path("scripts/repack_gguf.py"), packaged_path("tools/gguf_to_q4nx.py"));
+#                                   without them `1bit serve -m model.gguf --device npu` fails with "Q4NX repack script
+#                                   not found"
 [ -x "$bundle/loom/loom-serve" ] && [ -x "$bundle/loom/loom-fetch" ] ||
     { echo "$bundle has no loom/loom-serve + loom/loom-fetch (scripts/stage-loom-tools.sh)" >&2; exit 1; }
-cp -a "$bundle/1bit" "$bundle/hrx" "$bundle/npu" "$bundle/loom" "$bundle/lemonade-hrx" "$bundle/NOTICE" \
-      "$bundle/NOTICE-BINARY" "$bundle/LICENSE" "$bundle/LICENSE-BINARY" "$bundle/README.txt" \
-      "$root/opt/1bit/engine/"
-chmod 0755 "$root/opt/1bit/engine/1bit"
-
-# The GGUF-on-NPU path is public helper scripts, not code compiled into 1bit: the binary looks for them
-# BESIDE ITSELF (app/built_path.h:44-56 -> packaged_path("scripts/repack_gguf.py") at app/serve.cpp:2482,
-# packaged_path("tools/gguf_to_q4nx.py") at app/serve.cpp:2589). Without them `1bit serve -m model.gguf
-# --device npu` fails with "Q4NX repack script not found" even with python3 and the converter installed, so
-# the payload keeps the two directories package-linux.sh stages (scripts/package-linux.sh:98-105).
-for d in "$bundle/scripts" "$bundle/tools"; do
-    [ -d "$d" ] || { echo "not a 1bit bundle: $d is missing (the NPU helper scripts travel beside 1bit)" >&2; exit 1; }
+for f in npu lemonade-hrx NOTICE NOTICE-BINARY LICENSE LICENSE-BINARY README.txt scripts tools; do
+    [ -e "$bundle/$f" ] || { echo "not a 1bit bundle: $bundle/$f is missing (scripts/package-linux.sh stages it)" >&2; exit 1; }
 done
-cp -a "$bundle/scripts" "$bundle/tools" "$root/opt/1bit/engine/"
+cp -a "$bundle/." "$root/opt/1bit/engine/"
+chmod 0755 "$root/opt/1bit/engine/1bit"
 
 # The HSA runtime is NOT a standalone file. A TheRock libhsa lists TheRock's own libraries in NEEDED
 # (librocm_sysdeps_elf.so.1, librocm_sysdeps_drm.so.2, librocm_sysdeps_numa.so.1, librocm_sysdeps_z*…,
@@ -176,6 +187,38 @@ verification steps.
 DOC
 cp "$bundle/NOTICE" "$bundle/LICENSE" "$root/usr/share/doc/$pkg/"
 
+# Every library a shipped program or library NEEDs is in the payload, beside the file that loads it, or is one of the
+# system libraries the packages declare (PACK_SYSTEM_LIBS, scripts/pack-elf.sh). Read from the ELFs, not asked of ldd:
+# on the build machine ldd finds everything, which is how a payload without 1bit's own libraries passed every check
+# until a clean container tried to start it (scripts/pack-proof.sh, v2026.51 cut).
+open_needed=$(pack_needed_closure "$root")
+[ -z "$open_needed" ] || {
+    echo "the payload does not carry a library it needs (in the package beside its user, or declared: PACK_SYSTEM_LIBS):" >&2
+    echo "$open_needed" | sed 's/^/  /' >&2
+    exit 1; }
+echo "   NEEDED closure: every library is in the payload or a declared system dependency"
+
+# What 1bit opens BY NAME from beside itself is in no NEEDED entry, so the closure above cannot see it. A 1bit built for
+# dynamic backends (it NEEDs libggml.so.*; GGML_BACKEND_DL, the default) carries no backend at all: ggml loads
+# libggml-cpu*.so and libggml-hrx.so from 1bit's directory, and a payload without them starts and then reports "no
+# backends are loaded". `1bit serve` also starts hrx-keepalive from beside itself for every HRX route (engine#4452).
+# libggml-vulkan.so is not in this list: the release build has no Vulkan backend, so no bundle carries one.
+e=$root/opt/1bit/engine
+if readelf -d "$e/1bit" 2>/dev/null | grep -q 'NEEDED.*\[libggml\.so'; then
+    mods=""
+    ls "$e"/libggml-cpu*.so > /dev/null 2>&1 || mods="$mods libggml-cpu*.so"
+    [ -f "$e/libggml-hrx.so" ] || mods="$mods libggml-hrx.so"
+    [ -x "$e/hrx-keepalive" ] || mods="$mods hrx-keepalive"
+    [ -z "$mods" ] || {
+        echo "the payload's 1bit loads its backends as modules from beside itself, and these are not there:$mods" >&2
+        exit 1; }
+    echo "   backend modules: $(ls "$e"/libggml-cpu*.so | wc -l) CPU module(s), libggml-hrx.so, hrx-keepalive"
+fi
+
+# PKG_STAGE_ONLY=<dir>: the payload tree is assembled and checked exactly as above, left at <dir>/root, and no package
+# is built (no dpkg-deb, no docker). tests/pack_needed_closure_test.sh reads the tree this script really makes.
+if [ -n "${PKG_STAGE_ONLY:-}" ]; then echo "$root"; exit 0; fi
+
 # What the .deb declares about the package. The .rpm and the Arch package declare their own in their
 # recipes (packaging/rpm/1bit-engine.spec, packaging/arch/PKGBUILD): the dependency names are each
 # family's, and a maintainer of one family should not have to read this script to find them.
@@ -190,6 +233,8 @@ export PKG_MAINTAINER='bong-water-water-bong <bong-water-water-bong@1bit.gg>'
 # The floor is what the payload really has, not a guess: readelf -V on its 1bit reads
 # sqrtf@GLIBC_2.43, so on an older distribution the .deb would install and then refuse to load
 # (docs/install-any-distro.md, "Ubuntu 26.04"). The .rpm gets the same floor from rpm itself.
+# Every system library the payload links is named here: PACK_SYSTEM_DEPS (scripts/pack-elf.sh) is the table, and
+# tests/pack_needed_closure_test.sh fails when a soname it allows has no package in this line.
 export PKG_DEB_DEPENDS='libc6 (>= 2.43), libstdc++6, libgomp1, libssl3t64 | libssl3, zlib1g, libzstd1, libpcre2-8-0'
 # python3 runs loom/loom-fetch (the Loom route's first-use card fetch); the rest of the package runs without it
 export PKG_DEB_RECOMMENDS='lemonade-server, python3 (>= 3.12)'

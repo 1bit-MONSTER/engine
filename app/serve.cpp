@@ -2228,7 +2228,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         if (o.ctx_size > 0) { argv.push_back("-c"); argv.push_back(std::to_string(o.ctx_size)); }
         if (!o.flash_attn.empty()) {
             argv.insert(argv.end(), {"-fa", o.flash_attn});
-        } else if (const std::string fa = default_flash_attn(gguf_architecture(o.model)); !fa.empty()) {
+        } else if (const std::string fa = default_flash_attn(gguf_architecture(o.model), device); !fa.empty()) {
             // engine#3709 (#3804 review): llama-server's -fa auto resolves to ON for an architecture with no FA node,
             // which builds the worse graph; app/fa_default.h says which and why. A value the user gave wins (above).
 #if defined(ONEBIT_LLAMA_EMBED)
@@ -2486,7 +2486,7 @@ static admit::CtxChoice hrx_apply_default_ctx(Launch& l, const Options& o, const
     std::vector<std::string> priced = l.argv;
     if (l.inproc) {
         priced = {"llama-server", "-m", o.model, "-ngl", "999", "--device", "HRX0"};
-        const std::string fa = default_flash_attn(gguf_architecture(o.model));
+        const std::string fa = default_flash_attn(gguf_architecture(o.model), "hrx");
         if (!fa.empty()) { priced.push_back("-fa"); priced.push_back(fa); }
         // --ctx-size always wins: name it so default_ctx leaves the command line alone (it returns 0 on -c)
         if (o.ctx_size > 0) { priced.push_back("-c"); priced.push_back(std::to_string(o.ctx_size)); }
@@ -5204,7 +5204,7 @@ int serve_child(const Options& given) {
                 // loader for every layer the backend takes, which is what the child's `-ngl 99` did.
                 // `default_flash_attn(arch)` is the same value the child would have been started with; the user's own
                 // --flash-attn never reaches here (it selects the child above), so this is exactly the child's input.
-                const std::string fa = default_flash_attn(gguf_architecture(o.model));
+                const std::string fa = default_flash_attn(gguf_architecture(o.model), b.device);
                 // Saying it aloud is the only way an arm can see it without a device: the resolved flash_attn_type is not
                 // observable from outside, and this is a case where the two routes would otherwise differ silently
                 // (engine#3709: AUTO resolves to ON for an architecture with no FA node).

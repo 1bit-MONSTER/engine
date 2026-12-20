@@ -35,8 +35,14 @@ int main() {
     expect("unknown -> llama-server default", onebit::default_flash_attn(""), "");
     expect("prefix is not a match", onebit::default_flash_attn("inkling"), "");
     // engine#4644: Nemotron-H/MoE: the FA node is unsupported on HRX and llama.cpp resolves -fa auto to off
-    expect("nemotron_h -> off", onebit::default_flash_attn("nemotron_h"), "off");
-    expect("nemotron_h_moe -> off", onebit::default_flash_attn("nemotron_h_moe"), "off");
-    expect("nemotron prefix is not a match", onebit::default_flash_attn("nemotron"), "");
+    // engine#4644: the nemotron family is HRX/hybrid-only (HRX resolves FA off there; the CPU's auto resolves ON)
+    expect("nemotron_h on hrx -> off", onebit::default_flash_attn("nemotron_h", "hrx"), "off");
+    expect("nemotron_h_moe on hrx -> off", onebit::default_flash_attn("nemotron_h_moe", "hrx"), "off");
+    expect("nemotron_h_moe on hybrid -> off", onebit::default_flash_attn("nemotron_h_moe", "hybrid"), "off");
+    expect("nemotron_h_moe on a hrx role -> off", onebit::default_flash_attn("nemotron_h_moe", "hrx embedding"), "off");
+    expect("nemotron_h_moe on cpu -> llama-server default", onebit::default_flash_attn("nemotron_h_moe", "cpu"), "");
+    expect("nemotron_h_moe without a device -> llama-server default", onebit::default_flash_attn("nemotron_h_moe"), "");
+    expect("inkling2_loop on cpu stays off (no FA node anywhere)", onebit::default_flash_attn("inkling2_loop", "cpu"), "off");
+    expect("nemotron prefix is not a match", onebit::default_flash_attn("nemotron_h_moe", "hrx2"), "");
     return failures == 0 ? 0 : 1;
 }

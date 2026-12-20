@@ -596,6 +596,18 @@ int main() {
                         gib(n.total), gib(compute));
             expect("nemotron_h_moe at ctx 1048576: the compute term covers the measured 68,626 MiB score buffer",
                    compute >= 60000ull * (1ull << 20));
+            // engine#4644 review: the no-FA pricing is for the HRX/hybrid vehicles only; a CPU launch keeps auto and
+            // the flat compute term
+            admit::Need cpu_n;
+            std::vector<std::string> cpu_a = {"llama-server", "-m", nem, "-ngl", "0", "-c", "1048576"};
+            admit::add_llama_server(cpu_n, cpu_a);
+            expect("a CPU launch of nemotron_h_moe stays on auto: no-FA pricing is HRX-only",
+                   !cpu_n.fa_off && cpu_n.total == m.weights + m.kv + m.state + admit::kComputeBase);
+            admit::Need hrx_auto;
+            std::vector<std::string> hrx_a = {"llama-server", "-m", nem, "--device", "HRX0", "-ngl", "99", "-c", "1048576"};
+            admit::add_llama_server(hrx_auto, hrx_a);
+            expect("an HRX launch of nemotron_h_moe is priced no-FA even without an explicit -fa off",
+                   hrx_auto.fa_off && hrx_auto.total - m.weights - m.kv - m.state >= 60000ull * (1ull << 20));
             const admit::CtxChoice c = admit::default_ctx({"llama-server", "-m", nem, "--device", "HRX0", "-ngl", "99",
                                                            "--jinja", "-fa", "off"}, sh);
             std::printf("     nemotron_h_moe, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld (%.2f GiB), capped %d roomy %d\n",

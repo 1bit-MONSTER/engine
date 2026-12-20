@@ -151,6 +151,17 @@ check "an error witness degrades to \"nothing seen\", it does not lose the JSON"
 # "the box was shared" on the console and "[]" in the machine-readable file for the same measurement.
 check "--strict-render counts a render-only holder in box_shared too" \
     '[ "$(cd "$here/../tools" && python3 -c "import bench; w={\"witness\": [{\"round\": 1, \"before\": {\"foreign\": [], \"render_only\": [{\"pid\": 600, \"cmd\": \"Xwayland\", \"devs\": [\"/dev/dri/renderD128\"]}]}}]}; print(len(bench.box_shared_of({\"a\": w}, [(\"a\", [])], False)), len(bench.box_shared_of({\"a\": w}, [(\"a\", [])], True)))")" = "0 1" ]'
+# engine#3847: rows are measured in-process, and that route reports no `timings`. bench.py then times the
+# request itself (non-streaming usage.prompt_tokens / wall for prompt, streamed chunk spacing for decode)
+# and says so, in the table and in the JSON, rather than failing with "a llama-server route is needed".
+out2=$(FAKE_BACKEND_NO_TIMINGS=1 python3 "$here/../tools/bench.py" -m "$scratch/plain.gguf" --onebit "$bin" --rounds 1 \
+       --prompt-reps 1 --decode-reps 1 --decode-tokens 8 --prompt-chars 500 --log-dir "$scratch/logs2" \
+       --json "$scratch/out2.json" --config "c=--device cpu --llama-server $here/fake_backend.py" 2>>"$scratch/err")
+check "a route without timings is timed by the client and labelled" '[[ "$out2" == *"timed by this client"* ]]'
+check "the client-timed JSON carries timing=client and positive rates" \
+    '[ "$(python3 -c "import json; r=json.load(open(\"$scratch/out2.json\"))[\"results\"][\"c\"]; print(r[\"timing\"] == [\"client\"] and r[\"prompt\"][0] > 0 and r[\"code\"][0] > 0)")" = True ]'
+check "a server-timed run keeps the server rates and says so" \
+    '[ "$(python3 -c "import json; r=json.load(open(\"$scratch/out.json\"))[\"results\"][\"a\"]; print(r[\"timing\"] == [\"server\", \"server\"] and r[\"prompt\"][0] == 500.0)")" = True ]'
 check "no serve left running" '! pgrep -f "serve -m $scratch/plain.gguf" >/dev/null'
 
 if [ $fail -ne 0 ]; then cat "$scratch/err"; for f in "$scratch"/logs/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi

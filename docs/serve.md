@@ -119,6 +119,14 @@ so it also works on its own with any OpenAI client.
 > GiB out -- not a refusal. `--convert` still exits 3 rather than write a GGUF that looks whole when a code is
 > neither copied nor decoded, and `--plan` names each such code with the reason it cannot be read.
 >
+> **Measured: below the 95 % bar** (engine#4170). `peonist-ai/halogen-qwen4-35b-a3b-ht4` (`qwen4-35b-a3b-ht4.hgn`,
+> sha256 `77fe2562…`), converted by this tool at #4668 with `--for-llamacpp` and loaded with its PLE table as a
+> `--ple` sidecar, scores **88.0 % same top-1** (88.015 ± 0.509, chunk-clustered SE 0.612), mean KLD 0.086 and PPL
+> 7.94 against 7.86 on 16 × 512 wikitext-2 on the CPU, against unsloth's `Qwen4-35B-A3B-GGUF` UD-Q4_K_M. That is
+> below the bar this engine holds a format to, and the catalogue row `Qwen4-35B-A3B-Halogen` says so. The writer is
+> exact (881 of 881 tensors against the container's own decode), so the shortfall is the ~4.1-bpw pack's own
+> quantization: the 6-bpw file scored 89.85 % against the same reference (engine#3852).
+>
 > **Head order.** llama.cpp's converter lays the 48 linear-attention value heads out as `16v + k` where the
 > container uses `3k + v`, so a file written in the container's own order is permuted relative to one built by
 > that converter; `linear_attn_head_order()` in `tools/hgn_to_gguf.py` returns the map and its inverse, and

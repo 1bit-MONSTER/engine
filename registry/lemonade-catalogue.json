@@ -3124,7 +3124,7 @@
   },
   "Qwen4-35B-A3B-Halogen": {
    "arch": "",
-   "detail": "recipe halogen serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF, and BOTH catalogue rows on this recipe (Qwen3.8-Flash-Next-Halogen, Qwen4-35B-A3B-Halogen) have their base model supported on loom, so a count of text models we do not serve has to say which of the two it means",
+   "detail": "recipe halogen serves .hgn packs (HGN1 container, its own runtime; the repo holds no .gguf) -- the same base model is served as a GGUF, unsloth/Qwen3.8-Flash-Next-GGUF, and BOTH catalogue rows on this recipe (Qwen3.8-Flash-Next-Halogen, Qwen4-35B-A3B-Halogen) have their base model supported on loom, so a count of text models we do not serve has to say which of the two it means; below the 95 % same-top-1 bar: 88.0 % (16 x 512 wikitext-2, KLD 0.086, PPL 7.94 vs 7.86) against unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_M, converted with tools/hgn_to_gguf.py (engine#4170)",
    "file": "",
    "file_type": null,
    "recipe": "halogen",

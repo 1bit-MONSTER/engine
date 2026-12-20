@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Read the Strata `.strata` v1.x container: header layouts, section table, Section 0 manifest (engine#3854).
+
+The container facts here are written from the public MIT reader in
+https://github.com/Niko1221/Strata (at 1503ce9): engine/include/strata/artifact/strata_layout.hpp,
+engine/include/strata/artifact/strata_reader.hpp, engine/src/artifact/strata_reader.cpp, and
+terminal/strata_control/strata_manifest.py. See NOTICE ("Strata"). Our own code; only the layout
+facts are taken from theirs.
+
+Container (v1.x):
+  magic          8 bytes  "STRATA\\0\\1"
+  at +8          flags u32 (format_minor = flags & 0xff), profile u16, num_sections u16 (= 6)
+  section table  6 entries of 64 bytes: <QQ32sIIQ = file_offset, byte_length, sha256, section_id, flags, reserved
+                 at 0x10 in the 4 KiB layout (every pack up to Strata 0.2.22), at 0x20 in the 16 KiB layout
+                 (the re-adjusted Inkling SQ-20 and later; the u16 at 0x10 is a tile_layout_id, not read here)
+  engram sha     32 bytes right after the table (0x190 in 4 KiB, 0x1a0 in 16 KiB)
+  sections       4 KiB / 16 KiB aligned; S0 is the zstd-compressed JSON manifest (arch, config, ...);
+                 S1 trunk, S2 pre-knowing, S3 expert directory, S4 expert bodies, S5 selfcheck
+
+The two layouts are not named in the file. As in strata_layout.hpp, each section table is validated
+strictly (section_id == index, page alignment, inside the file, no overlap, at least one section) and
+whichever validates is taken; a header that validates as both, or neither, is refused with the reason.
+A split pack (`<name>.strata.part-aa`, ...) carries its header in the first part only.
+
+    tools/strata_reader.py info FILE.strata      # header, layout, section table, manifest
+    tools/strata_reader.py dump FILE.strata      # the same as JSON
+    tools/strata_reader.py --self-test
+
+What this does NOT do yet: the S_K/FWHT-128 weight codecs and the family transcoders into our GGUF
+reader. They come from the same public MIT sources; the synthetic fixtures below exercise the container
+and manifest layer first (it needs no model file).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import struct
+import sys
+import tempfile
+
+MAGIC = b"STRATA\x00\x01"
+NUM_SECTIONS = 6
+PAGE_4K = 4096
+PAGE_16K = 16384
+TABLE_OFFSET_4K = 0x10
+TABLE_OFFSET_16K = 0x20
+SECTION_FMT = struct.Struct("<QQ32sIIQ")          # 64 bytes: offset, length, sha256, section_id, flags, reserved
+SECTION_NAMES = ("manifest", "trunk", "pre_knowing", "expert_directory", "expert_bodies", "selfcheck")
+PROFILES = {0: "tiered", 1: "unified", 2: "engram_shard", 3: "vision_shard"}
+HEADER_NEED = 0x20 + NUM_SECTIONS * SECTION_FMT.size + 32
+MAX_MANIFEST = 64 * 1024 * 1024
+ZSTD_MAGIC = 0xFD2FB528
+
+
+class StrataError(Exception):
+    pass
+
+
+def _probe_table(frame: bytes, table_off: int, page: int, file_size: int):
+    """Validate the six section entries at table_off; return (entries, aligned, ids, ranges, any_section, why)."""
+    entries = []
+    try:
+        for i in range(NUM_SECTIONS):
+            off, length, sha, sid, flags, reserved = SECTION_FMT.unpack_from(frame, table_off + i * SECTION_FMT.size)
+            entries.append({"file_offset": off, "byte_length": length, "sha256": sha,
+                            "section_id": sid, "flags": flags, "reserved": reserved})
+    except struct.error:
+        return None, False, False, False, False, "section table past the header frame"
+    aligned = True
+    ids = True
+    ranges = True
+    any_section = False
+    why = ""
+    for i, e in enumerate(entries):
+        if e["section_id"] != i:
+            ids = False
+            if not why:
+                why = f"entry {i} has section_id {e['section_id']}"
+        if e["byte_length"] == 0:
+            continue
+        any_section = True
+        if e["file_offset"] % page != 0:
+            aligned = False
+            if not why:
+                why = f"section {i} is not {page // 1024} KiB aligned (offset {e['file_offset']})"
+        if e["file_offset"] < PAGE_4K:
+            ranges = False
+            if not why:
+                why = f"section {i} has an impossible offset {e['file_offset']}"
+        elif e["file_offset"] + e["byte_length"] < e["file_offset"]:
+            ranges = False
+            if not why:
+                why = f"section {i} length overflows"
+        elif file_size and e["file_offset"] + e["byte_length"] > file_size:
+            ranges = False
+            if not why:
+                why = f"section {i} ends past the end of the file (truncated file?)"
+    if ranges:
+        live = sorted((e for e in entries if e["byte_length"]), key=lambda e: e["file_offset"])
+        for a, b in zip(live, live[1:]):
+            if b["file_offset"] < a["file_offset"] + a["byte_length"]:
+                ranges = False
+                if not why:
+                    why = f"sections {a['section_id']} and {b['section_id']} overlap"
+                break
+    return entries, aligned, ids, ranges, any_section, why
+
+
+def parse_header_frame(frame: bytes, file_size: int = 0) -> dict:
+    """Parse a .strata header frame (at least HEADER_NEED bytes) into header fields; raises StrataError."""
+    if len(frame) < HEADER_NEED:
+        raise StrataError(f"short .strata header frame: {len(frame)} bytes, need {HEADER_NEED}")
+    if frame[:8] != MAGIC:
+        raise StrataError("invalid .strata magic (expected STRATA\\0\\1)")
+    flags, profile, nsec = struct.unpack_from("<IHH", frame, 8)
+    if nsec != NUM_SECTIONS:
+        raise StrataError(f"unexpected .strata num_sections {nsec} (expected {NUM_SECTIONS})")
+    ea, aa, ia, ra, anya, why_a = _probe_table(frame, TABLE_OFFSET_4K, PAGE_4K, file_size)
+    eb, ab, ib, rb, anyb, why_b = _probe_table(frame, TABLE_OFFSET_16K, PAGE_16K, file_size)
+    strict_a = aa and ia and ra and anya
+    strict_b = ab and ib and rb and anyb
+    if strict_a and strict_b:
+        raise StrataError("ambiguous .strata header: section table reads as both 4 KiB and 16 KiB layout")
+    if strict_b:
+        layout, page, table_off, entries = "16k", PAGE_16K, TABLE_OFFSET_16K, eb
+    elif aa and ia and anya:  # old rule: 4 KiB aligned, section_id == index, at least one section
+        layout, page, table_off, entries = "4k", PAGE_4K, TABLE_OFFSET_4K, ea
+    else:
+        detail = f"4 KiB: {why_a or 'invalid'}; 16 KiB: {why_b or 'invalid'}"
+        raise StrataError(f"neither .strata section table is valid ({detail})")
+    engram_off = table_off + NUM_SECTIONS * SECTION_FMT.size
+    engram_sha = bytes(frame[engram_off:engram_off + 32])
+    tile_layout_id = struct.unpack_from("<H", frame, 0x10)[0] if layout == "16k" else 0
+    return {
+        "flags": flags,
+        "format_minor": flags & 0xFF,
+        "profile": profile,
+        "profile_name": PROFILES.get(profile, f"unknown({profile})"),
+        "layout": layout,
+        "page_size": page,
+        "table_offset": table_off,
+        "tile_layout_id": tile_layout_id,
+        "sections": entries,
+        "engram_sha256": engram_sha,
+    }
+
+
+def read_header(path: str) -> dict:
+    """Open a .strata file and return its parsed header (raises StrataError with the reason)."""
+    if not os.path.isfile(path):
+        raise StrataError(f"not a regular file: {path}")
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        frame = f.read(PAGE_4K)
+    if frame[:8] != MAGIC:
+        raise StrataError("does not begin with a STRATA v1.x header")
+    hdr = parse_header_frame(frame, size)
+    hdr["size"] = size
+    return hdr
+
+
+def read_section(path: str, hdr: dict, section_id: int, verify: bool = False) -> bytes:
+    if not 0 <= section_id < NUM_SECTIONS:
+        raise StrataError(f"bad section id {section_id}")
+    e = hdr["sections"][section_id]
+    if e["byte_length"] == 0:
+        return b""
+    if hdr["size"] and e["file_offset"] + e["byte_length"] > hdr["size"]:
+        raise StrataError(f"section {section_id} ends past the end of the file")
+    with open(path, "rb") as f:
+        f.seek(e["file_offset"])
+        data = f.read(e["byte_length"])
+    if len(data) != e["byte_length"]:
+        raise StrataError(f"section {section_id} short read ({len(data)} of {e['byte_length']} bytes)")
+    if verify:
+        want = e["sha256"]
+        if any(want) and hashlib.sha256(data).digest() != want:
+            raise StrataError(f"section {section_id} sha256 mismatch")
+    return data
+
+
+def _zstd_stored_decode(raw: bytes) -> bytes:
+    """Decode a zstd frame made of stored/RLE blocks only (what the synthetic fixtures and the public
+    strata_manifest.py test fixtures write). Compressed blocks need a zstd module."""
+    if len(raw) < 6 or struct.unpack_from("<I", raw, 0)[0] != ZSTD_MAGIC:
+        raise StrataError("Section 0 is not a zstd frame")
+    d = raw[4]
+    pos = 5
+    single = bool(d >> 5 & 1)
+    if not single:
+        pos += 1
+    pos += (0, 1, 2, 4)[d & 3]
+    pos += {0: 1 if single else 0, 1: 2, 2: 4, 3: 8}[d >> 6]
+    out = bytearray()
+    while True:
+        if pos + 3 > len(raw):
+            raise StrataError("Section 0 zstd frame is cut short")
+        h = raw[pos] | raw[pos + 1] << 8 | raw[pos + 2] << 16
+        pos += 3
+        last, kind, size = h & 1, (h >> 1) & 3, h >> 3
+        if kind == 0:
+            if pos + size > len(raw):
+                raise StrataError("Section 0 stored block is cut short")
+            out += raw[pos:pos + size]
+            pos += size
+        elif kind == 1:
+            if pos + 1 > len(raw):
+                raise StrataError("Section 0 RLE block is cut short")
+            out += raw[pos:pos + 1] * size
+            pos += 1
+        else:
+            raise StrataError("Section 0 uses a compressed zstd block (install zstandard)")
+        if len(out) > MAX_MANIFEST:
+            raise StrataError("Section 0 is larger than Strata reads")
+        if last:
+            return bytes(out)
+
+
+def decompress_manifest(raw: bytes) -> bytes:
+    try:
+        from compression import zstd as module  # Python 3.14
+        return module.decompress(raw)
+    except ImportError:
+        pass
+    try:
+        import zstandard
+        return zstandard.ZstdDecompressor().decompress(raw, max_output_size=MAX_MANIFEST)
+    except ImportError:
+        return _zstd_stored_decode(raw)
+
+
+def read_manifest(path: str, hdr: dict | None = None) -> dict:
+    hdr = hdr or read_header(path)
+    raw = read_section(path, hdr, 0, verify=True)
+    if len(raw) > MAX_MANIFEST:
+        raise StrataError("manifest larger than Strata reads")
+    try:
+        text = decompress_manifest(raw)
+        return json.loads(text.decode("utf-8"))
+    except StrataError:
+        raise
+    except Exception as exc:  # damaged zstd or JSON is a damaged file
+        raise StrataError(f"Section 0 manifest cannot be read: {exc}") from None
+
+
+def _zstd_stored_frame(data: bytes) -> bytes:
+    """A zstd frame with one stored block (the public test fixtures' shape; synthetic manifests are small)."""
+    if len(data) < 256:
+        fhd, fcs = 0x20, bytes([len(data)])
+    else:
+        fhd, fcs = 0x60, struct.pack("<H", len(data))
+    block = (len(data) << 3) | 1  # last=1, kind=0 stored
+    return struct.pack("<I", ZSTD_MAGIC) + bytes([fhd]) + fcs + struct.pack("<I", block)[:3] + data
+
+
+def build_fixture(path: str, layout: str, manifest: dict, section_data: dict, profile: int = 0,
+                  flags: int = 1, tile_layout_id: int = 0x1234) -> dict:
+    """Write a synthetic .strata file in the given layout ('4k'/'16k') and return its expected header.
+    section_data maps section_id -> bytes for non-manifest sections; Section 0 is the stored-zstd manifest."""
+    page, table_off = (PAGE_4K, TABLE_OFFSET_4K) if layout == "4k" else (PAGE_16K, TABLE_OFFSET_16K)
+    sections = {0: _zstd_stored_frame(json.dumps(manifest, separators=(",", ":")).encode())}
+    sections.update({k: bytes(v) for k, v in section_data.items() if k != 0})
+    cur = page
+    entries = []
+    for sid in range(NUM_SECTIONS):
+        data = sections.get(sid, b"")
+        if not data:
+            entries.append({"file_offset": 0, "byte_length": 0, "sha256": b"\0" * 32, "section_id": sid,
+                            "flags": 0, "reserved": 0})
+            continue
+        if sid == 3 and layout == "16k":
+            data = data + b"\0" * (-len(data) % PAGE_16K)  # Section 3 is padded to the page in the 16 KiB layout
+        entries.append({"file_offset": cur, "byte_length": len(data), "sha256": hashlib.sha256(data).digest(),
+                        "section_id": sid, "flags": 0, "reserved": 0})
+        cur += len(data)
+        cur += -cur % page
+    frame = bytearray(page)
+    frame[0:8] = MAGIC
+    struct.pack_into("<IHH", frame, 8, flags, profile, NUM_SECTIONS)
+    if layout == "16k":
+        struct.pack_into("<H", frame, 0x10, tile_layout_id)
+    for i, e in enumerate(entries):
+        SECTION_FMT.pack_into(frame, table_off + i * 64, e["file_offset"], e["byte_length"], e["sha256"],
+                              e["section_id"], e["flags"], e["reserved"])
+    engram = hashlib.sha256(b"engram-" + layout.encode()).digest()
+    frame[table_off + NUM_SECTIONS * 64:table_off + NUM_SECTIONS * 64 + 32] = engram
+    with open(path, "wb") as f:
+        f.write(frame)
+        for sid in range(NUM_SECTIONS):
+            data = sections.get(sid)
+            if not data:
+                continue
+            e = entries[sid]
+            if sid == 3 and layout == "16k":
+                data = data + b"\0" * (-len(data) % PAGE_16K)
+            f.seek(e["file_offset"])
+            f.write(data)
+        f.truncate(cur)
+    return {"layout": layout, "page_size": page, "profile": profile, "tile_layout_id": tile_layout_id if layout == "16k" else 0,
+            "engram_sha256": engram, "sections": entries}
+
+
+def _self_test() -> int:
+    fails = 0
+
+    def check(name: str, cond: bool, detail: str = "") -> None:
+        nonlocal fails
+        if cond:
+            print(f"ok   {name}")
+        else:
+            print(f"FAIL {name}: {detail}")
+            fails += 1
+
+    with tempfile.TemporaryDirectory(prefix="strata-reader-") as td:
+        manifest = {"arch": "qwen4_moe", "config": {"model_type": "qwen4_moe"}, "num_physical_layers": 2,
+                    "layout": "synthetic"}
+        for layout in ("4k", "16k"):
+            p = os.path.join(td, f"fixture-{layout}.strata")
+            exp = build_fixture(p, layout, manifest, {1: b"trunk-bytes" * 64, 5: b"selfcheck" * 8})
+            hdr = read_header(p)
+            check(f"{layout}: layout", hdr["layout"] == layout and hdr["page_size"] == exp["page_size"], str(hdr))
+            check(f"{layout}: profile/flags", hdr["profile"] == 0 and hdr["flags"] == 1, str(hdr["profile"]))
+            if layout == "16k":
+                check("16k: tile_layout_id recorded", hdr["tile_layout_id"] == 0x1234, str(hdr["tile_layout_id"]))
+            else:
+                check("4k: tile_layout_id not read", hdr["tile_layout_id"] == 0, str(hdr["tile_layout_id"]))
+            check(f"{layout}: table offsets match", all(
+                (h["file_offset"], h["byte_length"], h["sha256"]) == (e["file_offset"], e["byte_length"], e["sha256"])
+                for h, e in zip(hdr["sections"], exp["sections"])), "entry mismatch")
+            check(f"{layout}: engram sha", hdr["engram_sha256"] == exp["engram_sha256"])
+            check(f"{layout}: manifest decodes", read_manifest(p, hdr) == manifest, "manifest mismatch")
+            check(f"{layout}: section 1 bytes", read_section(p, hdr, 1, verify=True) == b"trunk-bytes" * 64)
+            check(f"{layout}: section 5 bytes", read_section(p, hdr, 5, verify=True) == b"selfcheck" * 8)
+            # corrupt one byte of section 1: verify catches it
+            with open(p, "r+b") as f:
+                f.seek(exp["sections"][1]["file_offset"])
+                first = f.read(1)
+                f.seek(exp["sections"][1]["file_offset"])
+                f.write(bytes([first[0] ^ 0xFF]))
+            try:
+                read_section(p, hdr, 1, verify=True)
+                check(f"{layout}: corrupted section caught", False, "no error")
+            except StrataError:
+                check(f"{layout}: corrupted section caught", True)
+        # malformed headers
+        bad = bytearray(open(os.path.join(td, "fixture-4k.strata"), "rb").read(PAGE_4K))
+        cases = {
+            "bad magic": bytes([0]) + bytes(bad[1:]),
+            "short frame": bytes(bad[:64]),
+            "wrong num_sections": bytes(bad[:14]) + struct.pack("<H", 5) + bytes(bad[16:]),
+            "unaligned section": None,
+            "truncated file": None,
+        }
+        for name in ("bad magic", "short frame", "wrong num_sections"):
+            try:
+                parse_header_frame(cases[name], 0)
+                check(f"reject {name}", False, "no error")
+            except StrataError:
+                check(f"reject {name}", True)
+        unaligned = bytearray(bad)
+        struct.pack_into("<QQ", unaligned, TABLE_OFFSET_4K + 64, 4096 + 1, 32)  # section 1 offset not page aligned
+        try:
+            parse_header_frame(unaligned, 0)
+            check("reject unaligned section", False, "no error")
+        except StrataError:
+            check("reject unaligned section", True)
+        # 16 KiB layout is taken only on the strict table (as in strata_layout.hpp); overlap / truncation there are refused
+        p16 = os.path.join(td, "fixture-16k.strata")
+        frame16 = bytearray(open(p16, "rb").read(PAGE_16K))
+        off0_16 = struct.unpack_from("<Q", frame16, TABLE_OFFSET_16K)[0]
+        overlap = bytearray(frame16)
+        struct.pack_into("<Q", overlap, TABLE_OFFSET_16K + 64, off0_16)  # section 1 starts where section 0 starts
+        try:
+            parse_header_frame(overlap, 0)
+            check("reject overlapping 16k sections", False, "no error")
+        except StrataError:
+            check("reject overlapping 16k sections", True)
+        e5 = struct.unpack_from("<QQ", frame16, TABLE_OFFSET_16K + 5 * 64)
+        cut16 = e5[0] + e5[1] - 1  # one byte short of section 5's end
+        try:
+            parse_header_frame(bytes(frame16), cut16)
+            check("reject truncated 16k file", False, "no error")
+        except StrataError:
+            check("reject truncated 16k file", True)
+        # the 4 KiB layout keeps the old lenient fallback (a truncated old file still opens and fails at the read)
+        p4 = os.path.join(td, "fixture-4k.strata")
+        size4 = os.path.getsize(p4)
+        hdr4 = parse_header_frame(bytes(bad), size4 - 1)
+        check("4k old header opens lenient on truncated input", hdr4["layout"] == "4k")
+        e1 = struct.unpack_from("<QQ", bad, TABLE_OFFSET_4K + 64)
+        cut4 = e1[0] + e1[1] - 1
+        try:
+            read_section(p4, dict(hdr4, size=cut4), 1)
+            check("truncated 4k section refused at read", False, "no error")
+        except StrataError:
+            check("truncated 4k section refused at read", True)
+        # a file whose name says split part but is not the first part has no header
+        later = os.path.join(td, "pack.strata.part-ab")
+        with open(later, "wb") as f:
+            f.write(b"no header in a later split part")
+        try:
+            read_header(later)
+            check("reject later split part without header", False, "no error")
+        except StrataError:
+            check("reject later split part without header", True)
+    print(f"strata_reader self-test: {'ok' if fails == 0 else 'FAIL'} ({fails} failed)")
+    return 0 if fails == 0 else 1
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Read a Strata .strata v1.x header, section table and manifest")
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("command", nargs="?", choices=("info", "dump"))
+    ap.add_argument("file", nargs="?")
+    a = ap.parse_args(argv)
+    if a.self_test:
+        return _self_test()
+    if not a.command or not a.file:
+        ap.error("info|dump FILE.strata, or --self-test")
+    try:
+        hdr = read_header(a.file)
+        manifest = read_manifest(a.file, hdr) if hdr["sections"][0]["byte_length"] else None
+        out = {"header": {k: v for k, v in hdr.items() if k not in ("sections", "engram_sha256")},
+               "engram_sha256": hdr["engram_sha256"].hex(),
+               "sections": [dict(e, sha256=e["sha256"].hex()) for e in hdr["sections"]],
+               "manifest": manifest}
+        if a.command == "dump":
+            print(json.dumps(out, indent=1))
+        else:
+            print(f"layout {hdr['layout']} page {hdr['page_size']} profile {hdr['profile_name']} "
+                  f"flags {hdr['flags']} size {hdr['size']}")
+            for i, e in enumerate(hdr["sections"]):
+                print(f"  S{i} {SECTION_NAMES[i]:16s} off={e['file_offset']} len={e['byte_length']}")
+            print(f"  manifest arch={manifest.get('arch') if isinstance(manifest, dict) else None}")
+    except StrataError as exc:
+        print(f"strata_reader: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -140,13 +140,11 @@ def wait_health(port, proc, timeout=120):
     while time.time() < end:
         if proc.poll() is not None:
             return False
-        try:
+        # not listening yet (connection refused) while the server starts or loads the model
+        with contextlib.suppress(Exception):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as f:
                 if f.status == 200:
                     return True
-        except Exception:
-            # not listening yet (connection refused) while the server starts or loads the model
-            pass
         time.sleep(0.1)
     return False
 

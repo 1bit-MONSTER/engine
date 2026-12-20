@@ -81,6 +81,18 @@ weight, every tensor copied unchanged and every ignored initializer.
   from `genai_config.json` is what resolves it. A name the table cannot reach is a refusal naming
   both spellings, never a tensor written under a guessed name.
 
+- **Higher-precision packages (engine#3859, Starling fp32 / xiaoyao fp16)** — an ORT GenAI export
+  built with `MatMul` instead of `MatMulNBits` carries plain `FLOAT`/`FLOAT16` initializers named
+  `<proj>.MatMul.weight`: the `.MatMul.weight` suffix is stripped and the tensors are passed through
+  as `F32`/`F16` (no quantisation). The graph stores `[K, N]` row-major while ggml stores
+  `[ne0=K, ne1=N]` with N rows of K, so the repack transposes; a fused `attn.qkv_proj` is split into
+  `blk.<n>.attn_q/k/v.weight` by the package geometry (`q = heads*head_dim`, `k/v = kv_heads*head_dim`);
+  and a `lm_head.MatMul.weight` used by `Transpose->Gather` for the embedding is written once as
+  `token_embd.weight` (tied output, no second copy). These packages often omit `config.json`: the
+  GGUF metadata is synthesized from `genai_config.json` and the graph weights (including
+  `intermediate_size` from the gate/up shape and the token ids from `genai_config.json`), and the
+  external `model.onnx.data` is read for `cos_cache` to fit the RoPE theta.
+
 ## What is refused, and why
 
 Refusals are per weight and by name; the rest of the listing still resolves, because one bad

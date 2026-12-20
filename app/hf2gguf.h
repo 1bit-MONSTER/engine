@@ -44,6 +44,10 @@ struct Options {
     // apart by hashing, which this build cannot do), so without this a Coder checkpoint silently gets
     // `deepseek-llm` and a splitter that treats `_`, digits and punctuation differently from its own.
     std::string pre;
+    // engine#3859: an ORT GenAI package with no config.json (Starling fp32 / xiaoyao fp16): the
+    // repack synthesizes the checkpoint metadata from genai_config.json and the graph geometry.
+    // Empty = read `<opts.dir>/config.json` as before.
+    std::string config_json;
 };
 
 struct Result {

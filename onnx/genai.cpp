@@ -87,6 +87,44 @@ uint64_t tensor_bytes(const OnnxInit& t) {
     return t.location.empty() ? t.raw_len : t.length;
 }
 
+// engine#3859: higher-precision packages keep cos_cache/sin_cache and the weights in the external
+// `model.onnx.data` side file. Reading the cache's slice is enough to fit its theta (the weights stay
+// unread until the repack). Inline data still takes the inline path.
+float f16_bits_to_f32(uint16_t h) {
+    const uint32_t sign = uint32_t(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1Fu, mant = h & 0x3FFu, bits;
+    if (exp == 0) {
+        if (mant == 0) bits = sign;
+        else {
+            exp = 127 - 14;
+            while ((mant & 0x400u) == 0) { mant <<= 1; --exp; }
+            bits = sign | (exp << 23) | ((mant & 0x3FFu) << 13);
+        }
+    } else if (exp == 31) {
+        bits = sign | 0x7F800000u | (mant << 13);
+    } else {
+        bits = sign | ((exp + 127 - 15) << 23) | (mant << 13);
+    }
+    float out;
+    std::memcpy(&out, &bits, 4);
+    return out;
+}
+
+bool read_init_slice(const fs::path& root, const OnnxInit& t, uint64_t need, std::vector<uint8_t>& out) {
+    out.resize(static_cast<size_t>(need));
+    if (t.raw != nullptr) {
+        if (t.raw_len < need) return false;
+        std::memcpy(out.data(), t.raw, static_cast<size_t>(need));
+        return true;
+    }
+    if (t.location.empty()) return false;
+    std::ifstream in(root / t.location, std::ios::binary);
+    if (!in) return false;
+    in.seekg(static_cast<std::streamoff>(t.offset));
+    in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(need));
+    return static_cast<uint64_t>(in.gcount()) == need;
+}
+
 std::string read_file(const fs::path& p) {
     std::ifstream in(p, std::ios::binary);
     if (!in) throw std::runtime_error("cannot read " + p.string());
@@ -132,9 +170,13 @@ double json_num(const json& j, const char* key, double fallback) {
 //
 // The rules are mechanical and the map decides the rest: a name this cannot reach is a refusal
 // naming both spellings, never a tensor written under a guessed name.
+// engine#3859: a higher-precision ORT GenAI export (Starling fp32, xiaoyao fp16) carries plain
+// `MatMul` weights, not `MatMulNBits`: `<proj>.MatMul.weight` is the checkpoint's `<proj>.weight`.
+// The suffix is stripped before the checkpoint spelling (`attn.` -> `self_attn.`) is mapped.
 std::string hf_spelling(const std::string& onnx_name, int64_t layers) {
     std::string n = onnx_name;
-    for (const char* suffix : {".MatMulNBits.qweight", ".MatMulNBits.scales", ".MatMulNBits.qzeros", ".qweight"}) {
+    for (const char* suffix : {".MatMulNBits.qweight", ".MatMulNBits.scales", ".MatMulNBits.qzeros", ".qweight",
+                                ".MatMul.weight"}) {
         const std::string sfx = suffix;
         if (ends_with(n, sfx)) {
             n.resize(n.size() - sfx.size());
@@ -385,6 +427,52 @@ struct Reader {
         return true;
     }
 
+    // engine#3859: higher-precision ORT GenAI packages carry plain `MatMul` weights instead of
+    // `MatMulNBits` nodes. These helpers recognise a plain MatMul weight, the tied logits/embedding
+    // weight (used by Transpose->Gather and by a logits MatMul), and add the [K,N] -> [N,K]
+    // transpose the ggml tensor expects, optionally sliced to one of the fused qkv_proj outputs.
+    bool is_matmul_weight(const std::string& name) const {
+        for (const auto& n : g->nodes)
+            if (n.op == "MatMul" && std::find(n.ins.begin(), n.ins.end(), name) != n.ins.end()) return true;
+        return false;
+    }
+    bool is_embedded_by_gather(const std::string& name) const {
+        for (const auto& n : g->nodes) {
+            if (n.op != "Transpose" || n.ins.empty() || n.ins[0] != name) continue;
+            const std::string out = n.outs.empty() ? std::string() : n.outs[0];
+            for (const auto& m2 : g->nodes)
+                if (m2.op == "Gather" && !m2.ins.empty() && m2.ins[0] == out) return true;
+        }
+        return false;
+    }
+    bool add_transposed(const OnnxInit& t, const std::string& gguf, int64_t K, int64_t N, int64_t off,
+                        int64_t rows) {
+        const uint64_t elem = element_size(t.dtype);
+        const uint64_t need = uint64_t(K) * uint64_t(N) * elem;
+        if (K <= 0 || N <= 0 || rows <= 0 || off < 0 || off + rows > N) return false;
+        if (tensor_bytes(t) != need) {
+            m.refusals.push_back(t.name + ": a MatMul weight of [" + std::to_string(K) + ", " + std::to_string(N) +
+                                 "] needs " + std::to_string(need) + " bytes, the initializer has " +
+                                 std::to_string(tensor_bytes(t)));
+            return false;
+        }
+        Passed p;
+        p.onnx = t.name;
+        p.gguf = gguf;
+        p.dtype = dtype_name(t.dtype);
+        p.dims = {K, rows};
+        p.bytes = uint64_t(K) * uint64_t(rows) * elem;
+        p.external = !t.location.empty();
+        p.raw = Passed::Slab{t.raw, t.location, t.offset};
+        p.transpose = true;
+        p.K = K;
+        p.N = N;
+        p.row_offset = off;
+        p.rows = rows;
+        m.passed.push_back(p);
+        return true;
+    }
+
     // Everything the graph declares that no quantised weight owns. A weight is a tensor with a GGUF
     // name; anything else is named in `ignored` rather than silently dropped, because a constant that
     // mattered would otherwise look like a package that had no such tensor. Then the plan's totals.
@@ -393,6 +481,68 @@ struct Reader {
             if (consumed.count(t.name) != 0) continue;
             if (t.name == m.tie_source) continue;
             std::string why;
+            // A plain MatMul weight (Starling fp32 / xiaoyao fp16 exports): source is [K,N], ggml
+            // stores N rows of K. Split fused qkv_proj into q/k/v; tie lm_head used by Gather.
+            if (is_matmul_weight(t.name) && t.dims.size() == 2 && (t.dtype == kFloat || t.dtype == kFloat16)) {
+                const int64_t K = t.dims[0], N = t.dims[1];
+                const uint64_t need = uint64_t(K) * uint64_t(N) * element_size(t.dtype);
+                if (K <= 0 || N <= 0 || tensor_bytes(t) != need) {
+                    m.refusals.push_back(t.name + ": a MatMul weight of [" + std::to_string(K) + ", " +
+                                         std::to_string(N) + "] needs " + std::to_string(need) + " bytes, the initializer has " +
+                                         std::to_string(tensor_bytes(t)));
+                    continue;
+                }
+                if (ends_with(t.name, ".attn.qkv_proj.MatMul.weight")) {
+                    const std::string suffix = ".attn.qkv_proj.MatMul.weight";
+                    const std::string prefix = t.name.substr(0, t.name.size() - suffix.size());
+                    const int64_t qn = m.heads * m.head_dim, kvn = m.kv_heads * m.head_dim;
+                    if (m.heads <= 0 || m.kv_heads <= 0 || m.head_dim <= 0 || qn + 2 * kvn != N) {
+                        m.refusals.push_back(t.name + ": fused qkv_proj [" + std::to_string(K) + ", " + std::to_string(N) +
+                                             "] does not match q " + std::to_string(qn) + " + k/v " +
+                                             std::to_string(kvn) + " each from the package geometry");
+                        continue;
+                    }
+                    const struct Part { const char* name; int64_t rows, off; } parts[] = {
+                        {".self_attn.q_proj.weight", qn, 0},
+                        {".self_attn.k_proj.weight", kvn, qn},
+                        {".self_attn.v_proj.weight", kvn, qn + kvn},
+                    };
+                    std::vector<std::string> names;
+                    bool ok = true;
+                    for (const auto& part : parts) {
+                        std::string gwhy;
+                        const std::string g = name_for(prefix + part.name, m.arch, &gwhy);
+                        if (g.empty()) {
+                            m.refusals.push_back(t.name + ": " + gwhy);
+                            ok = false;
+                            break;
+                        }
+                        names.push_back(g);
+                    }
+                    if (!ok) continue;
+                    for (size_t i = 0; i < 3; ++i) add_transposed(t, names[i], K, N, parts[i].off, parts[i].rows);
+                    continue;
+                }
+                if (ends_with(t.name, "lm_head.MatMul.weight") && is_embedded_by_gather(t.name)) {
+                    const std::string g = name_for(std::string("model.embed_tokens.weight"), m.arch, &why);
+                    if (g.empty()) {
+                        m.refusals.push_back(t.name + ": " + why);
+                        continue;
+                    }
+                    m.tied_output = true;
+                    m.tie_source = t.name;
+                    add_transposed(t, g, K, N, 0, N);
+                    m.ignored.push_back(t.name + ": tied to " + g + " (embedding Gather + logits MatMul)");
+                    continue;
+                }
+                const std::string gguf = name_for(t.name, m.arch, &why);
+                if (gguf.empty()) {
+                    m.refusals.push_back(t.name + ": " + why);
+                    continue;
+                }
+                add_transposed(t, gguf, K, N, 0, N);
+                continue;
+            }
             const std::string gguf = name_for(t.name, m.arch, &why);
             if (!gguf.empty()) {
                 Passed p;
@@ -491,6 +641,16 @@ Model read(const std::string& dir) {
 
     const OnnxGraphInfo g = onebit::npu::pack_import::parse_onnx_graph(graph.string());
 
+    // Higher-precision exports have no config.json; the MLP width is read from the gate/up weight
+    // shape ([K=hidden, N=intermediate]) for the metadata the GGUF writer emits.
+    for (const auto& t : g.init_tensors) {
+        if (t.dims.size() == 2 &&
+            (ends_with(t.name, ".mlp.gate_proj.MatMul.weight") || ends_with(t.name, ".mlp.up_proj.MatMul.weight"))) {
+            m.intermediate = t.dims[1];
+            break;
+        }
+    }
+
     // engine#3859: which rotary base the graph was exported with. A GenAI export bakes the RoPE tables as
     // initializers, and they were built with the theta the model was TRAINED with, which the package's
     // config.json need not agree with: the pinned package declares 10000 and its own cos_cache fits 1e6.
@@ -501,12 +661,20 @@ Model read(const std::string& dir) {
         m.rope_theta = declared;
         m.rope_theta_source = "config.json";
         for (const auto& t : g.init_tensors) {
-            if (t.name != "cos_cache" || t.dims.size() != 2 || t.dtype != kFloat) continue;
+            if (t.name != "cos_cache" || t.dims.size() != 2 || (t.dtype != kFloat && t.dtype != kFloat16)) continue;
             const int64_t rows = t.dims[0], half = t.dims[1];
-            const uint64_t need = uint64_t(rows) * uint64_t(half) * 4u;
-            if (rows <= 0 || half <= 0 || tensor_bytes(t) < need || t.raw == nullptr) break;
+            const uint64_t elem = element_size(t.dtype);
+            const uint64_t need = uint64_t(rows) * uint64_t(half) * elem;
+            if (rows <= 0 || half <= 0 || tensor_bytes(t) < need) break;
+            std::vector<uint8_t> raw;
+            if (!read_init_slice(root, t, need, raw)) break;
             std::vector<float> cache(static_cast<size_t>(rows * half));
-            std::memcpy(cache.data(), t.raw, static_cast<size_t>(need));
+            if (t.dtype == kFloat) {
+                std::memcpy(cache.data(), raw.data(), static_cast<size_t>(need));
+            } else {
+                const auto* h = reinterpret_cast<const uint16_t*>(raw.data());
+                for (size_t i = 0; i < cache.size(); ++i) cache[i] = f16_bits_to_f32(h[i]);
+            }
             const std::vector<double> cands{declared, 1e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 5e6, 1e7};
             double best = 0.0;
             const double corr =

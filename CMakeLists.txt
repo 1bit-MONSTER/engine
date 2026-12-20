@@ -160,7 +160,7 @@ target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
-                     app/hf2gguf.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
+                     app/hf2gguf.cpp app/hf_pack.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -967,6 +967,8 @@ add_test(NAME base_modes COMMAND bash ${CMAKE_SOURCE_DIR}/tests/base_modes_test.
 add_test(NAME template_pin COMMAND ${CMAKE_SOURCE_DIR}/tests/template_pin.sh $<TARGET_FILE:onebit>)
 add_test(NAME greedy_shortcut COMMAND ${CMAKE_SOURCE_DIR}/tests/greedy_shortcut.sh $<TARGET_FILE:onebit>)
 add_test(NAME device_route COMMAND ${CMAKE_SOURCE_DIR}/tests/device_route.sh $<TARGET_FILE:onebit>)
+add_test(NAME hf_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/hf_serve_test.sh $<TARGET_FILE:onebit>)
+set_tests_properties(hf_serve PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 # where --device npu finds the GGUF repack script: beside 1bit in a package (scripts/package-linux.sh),
 # else ONEBIT_Q4NX_REPACK; no NPU needed (the repack runs before the device)
 add_test(NAME npu_repack_path COMMAND ${CMAKE_SOURCE_DIR}/tests/npu_repack_path.sh $<TARGET_FILE:onebit>)
@@ -2158,6 +2160,16 @@ set_tests_properties(image_serve PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FIL
 # "make it a build dependency" route, the same as oga_pack_test).
 add_dependencies(onebit hf2gguf_map_test)
 add_test(NAME hf2gguf_map COMMAND hf2gguf_map_test)
+
+# engine#3857 item 2: `1bit serve -m <HF safetensors checkpoint>` converts once into the model cache and reuses
+# it (app/hf_pack.h, the shape of genai_pack_test): detection (and that an NPU/Q4NX, GenAI/OGA or Loom dir is not a
+# checkpoint), the cache key, the reuse, and that a refused checkpoint caches nothing -- the converter is injected,
+# so no checkpoint, device or runtime is needed.
+add_executable(hf_pack_test tests/hf_pack_test.cpp app/hf_pack.cpp)
+target_include_directories(hf_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(hf_pack_test PRIVATE onebit_q4nx_cache)
+add_dependencies(onebit hf_pack_test)
+add_test(NAME hf_pack COMMAND hf_pack_test)
 target_include_directories(ple_shards_test PRIVATE ${CMAKE_SOURCE_DIR}/app)
 add_test(NAME ple_shards COMMAND ple_shards_test)
 add_dependencies(onebit ple_shards_test)

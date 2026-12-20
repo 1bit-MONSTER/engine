@@ -146,6 +146,8 @@ def load_manifest(path: pathlib.Path) -> dict:
             raise PatchstackError(
                 f"{path}: topic {tid} order {topic['order']} != position {index + 1}"
             )
+        if "replay" in topic and not isinstance(topic["replay"], bool):
+            raise PatchstackError(f"{path}: topic {tid} replay must be true or false")
     if duplicates:
         raise PatchstackError(f"{path}: duplicate file assignment: " + "; ".join(duplicates[:8]))
     index_by_id = {t["id"]: i for i, t in enumerate(topics)}
@@ -247,6 +249,7 @@ def export_patches(
             {
                 "id": topic["id"],
                 "classification": topic.get("classification", "mixed"),
+                "replay": topic.get("replay", True),
                 "path": str(path),
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "patch_id": patch_id_of(data),
@@ -425,10 +428,16 @@ def replay(
                 "files": len(topic["files"]),
                 "tests": topic.get("tests", []),
                 "pr": topic.get("pr", {}),
+                "replay": topic.get("replay", True),
                 "status": "not-run",
                 "conflict_files": [],
                 "error": "",
             }
+            if topic.get("replay", True) is False:
+                entry["status"] = "dropped"
+                entry["note"] = topic.get("notes") or "topic marked replay=false (not applied)"
+                report_topics.append(entry)
+                continue
             if fail_fast and conflict_seen:
                 entry["status"] = "blocked"
                 entry["error"] = "skipped after earlier conflict (--fail-fast)"
@@ -538,6 +547,7 @@ def replay(
         "clean": sum(1 for t in report_topics if t["status"] == "clean"),
         "rebased": sum(1 for t in report_topics if t["status"] == "rebased"),
         "landed-upstream": sum(1 for t in report_topics if t["status"] == "landed-upstream"),
+        "dropped": sum(1 for t in report_topics if t["status"] == "dropped"),
         "conflict": sum(1 for t in report_topics if t["status"] == "conflict"),
         "blocked": sum(1 for t in report_topics if t["status"] == "blocked"),
         "error": sum(1 for t in report_topics if t["status"] == "error"),
@@ -631,7 +641,7 @@ def write_reports(report: dict, json_path: pathlib.Path | None, md_path: pathlib
             f"Base: `{report['base']}`  ·  Fork ref: `{report['fork_ref']}`",
             "",
             f"**Summary:** topics={s['topics']} clean={s['clean']} rebased={s['rebased']} "
-            f"landed-upstream={s['landed-upstream']} conflict={s['conflict']} "
+            f"landed-upstream={s['landed-upstream']} dropped={s['dropped']} conflict={s['conflict']} "
             f"blocked={s['blocked']} error={s['error']}",
             "",
             "| # | topic | class | status | files | conflict files | notes |",
@@ -641,7 +651,8 @@ def write_reports(report: dict, json_path: pathlib.Path | None, md_path: pathlib
             cf = "<br>".join(t.get("conflict_files", [])[:12])
             if len(t.get("conflict_files", [])) > 12:
                 cf += f" (+{len(t['conflict_files']) - 12})"
-            note = t.get("error", "").splitlines()[0][:160] if t.get("error") else ""
+            note_src = t.get("error") or t.get("note") or ""
+            note = note_src.splitlines()[0][:160] if note_src else ""
             lines.append(
                 f"| {t['order']} | `{t['id']}` | {t['classification']} | "
                 f"**{t['status']}** | {t['files']} | {cf} | {note} |"
@@ -710,7 +721,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     print(
         f"replay {manifest['name']} @ {report['upstream_ref']}: "
         f"clean={s['clean']} rebased={s['rebased']} landed={s['landed-upstream']} "
-        f"conflict={s['conflict']} blocked={s['blocked']} error={s['error']}"
+        f"dropped={s['dropped']} conflict={s['conflict']} blocked={s['blocked']} error={s['error']}"
     )
     if args.fail_on_conflict and (s["conflict"] or s["blocked"] or s["error"]):
         return 1

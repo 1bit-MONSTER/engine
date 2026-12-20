@@ -424,6 +424,80 @@ def read_expert_directory(path: str, hdr: dict, manifest: dict) -> dict:
     return {"entries": entries, "vram_load_order": order}
 
 
+def read_expert_body(path: str, hdr: dict, section4: bytes, body_offset: int, body_bytes: int) -> bytes:
+    """Read one expert body from Section 4 at `body_offset` (StrataExpertEntry.body_offset/body_bytes)."""
+    if body_offset < 0 or body_bytes < 0 or body_offset + body_bytes > len(section4):
+        raise StrataError(f"expert body [{body_offset}, +{body_bytes}) is past the end of Section 4 ({len(section4)} B)")
+    return section4[body_offset:body_offset + body_bytes]
+
+
+def trunk_tensor_names(manifest: dict) -> list:
+    ts = manifest.get("trunk_tensors")
+    if not isinstance(ts, list):
+        raise StrataError("manifest has no trunk_tensors list")
+    return [t.get("name") if isinstance(t, dict) else None for t in ts]
+
+
+def read_trunk_tensor(path: str, hdr: dict, manifest: dict, name: str, decode: bool = False,
+                      e8p_table: bytes | None = None) -> bytes:
+    """Read a Section 1 trunk tensor by manifest name; with decode=True return little-endian float32 bytes.
+
+    Manifest entry fields follow the public MIT qwen4_strata_reader.py: offset (relative to Section 1's file
+    offset), bytes, format (F32/BF16/F16 or an S_K codec name), shape (row-major, K last for S_K rows).
+    """
+    ts = manifest.get("trunk_tensors")
+    if not isinstance(ts, list):
+        raise StrataError("manifest has no trunk_tensors list")
+    ent = next((t for t in ts if isinstance(t, dict) and t.get("name") == name), None)
+    if ent is None:
+        raise StrataError(f"no trunk tensor named {name!r} in the manifest")
+    for k in ("offset", "bytes", "format", "shape"):
+        if k not in ent:
+            raise StrataError(f"trunk tensor {name!r} has no {k}")
+    off, nbytes, fmt, shape = ent["offset"], ent["bytes"], ent["format"], ent["shape"]
+    if not isinstance(off, int) or not isinstance(nbytes, int) or off < 0 or nbytes < 0:
+        raise StrataError(f"trunk tensor {name!r}: bad offset/bytes")
+    if not isinstance(shape, list) or not shape or any(not isinstance(d, int) or d <= 0 for d in shape):
+        raise StrataError(f"trunk tensor {name!r}: bad shape")
+    nvals = 1
+    for d in shape:
+        nvals *= d
+    s1 = hdr["sections"][1]
+    if off + nbytes > s1["byte_length"]:
+        raise StrataError(f"trunk tensor {name!r} [{off}, +{nbytes}) is past the end of Section 1 ({s1['byte_length']} B)")
+    with open(path, "rb") as f:
+        f.seek(s1["file_offset"] + off)
+        raw = f.read(nbytes)
+    if len(raw) != nbytes:
+        raise StrataError(f"trunk tensor {name!r}: short read")
+    if not decode:
+        return raw
+    if fmt == "F32":
+        if nbytes != nvals * 4:
+            raise StrataError(f"trunk tensor {name!r}: F32 {nvals} values need {nvals * 4} B, entry has {nbytes}")
+        return raw
+    if fmt in ("BF16", "F16"):
+        if nbytes != nvals * 2:
+            raise StrataError(f"trunk tensor {name!r}: {fmt} {nvals} values need {nvals * 2} B, entry has {nbytes}")
+        if fmt == "BF16":
+            vals = []
+            for i in range(0, nbytes, 2):
+                bits = struct.unpack_from("<H", raw, i)[0] << 16
+                vals.append(struct.unpack("<f", struct.pack("<I", bits))[0])
+        else:
+            vals = [struct.unpack_from("<e", raw, i)[0] for i in range(0, nbytes, 2)]
+        return struct.pack(f"<{len(vals)}f", *vals)
+    if fmt in SK_BYTES:
+        if len(shape) != 2:
+            raise StrataError(f"trunk tensor {name!r}: S_K tensor shape must be [rows, K], got {shape}")
+        rows, k = shape
+        sb = SK_BYTES[fmt]
+        if k % 256 != 0 or nbytes != rows * (k // 256) * sb:
+            raise StrataError(f"trunk tensor {name!r}: {fmt} [{rows},{k}] needs {rows * (k // 256) * sb} B, entry has {nbytes}")
+        return decode_sk(raw, fmt, e8p_table)
+    raise StrataError(f"trunk tensor {name!r}: unknown format {fmt!r}")
+
+
 def _zstd_stored_frame(data: bytes) -> bytes:
     """A zstd frame with one stored block (the public test fixtures' shape; synthetic manifests are small)."""
     if len(data) < 256:
@@ -657,6 +731,61 @@ def _self_test() -> int:
         fw = fwht128_cols(vals)
         fwsha = hashlib.sha256(struct.pack(f"<{len(fw)}f", *fw)).hexdigest()
         check("FWHT-128 golden", fwsha == "ee3d5b30bf7ed61a405793cef937d19f2e4071019fcf7ba6a9406d6f05ee2e31", fwsha)
+        # manifest-driven Section 1 trunk tensor access + Section 4 expert body
+        # one 70-byte S2_K superblock (fp16 D, four sub-scales, 64-byte payload)
+        s2raw = bytes([0x00, 0x3c, 255, 128, 64, 1]) + bytes((i * 37 + 11) % 256 for i in range(64))
+        f32raw = struct.pack("<4f", 1.5, -2.0, 0.25, 7.0)
+        bf16raw = b"".join(struct.pack("<H", x) for x in (0x3F80, 0x4000, 0xC000, 0x0000))
+        f16raw = b"".join(struct.pack("<e", x) for x in (1.0, -2.0, 0.5, 0.0))
+        s1 = f32raw + bf16raw + f16raw + s2raw
+        ts = [
+            {"name": "a.f32", "offset": 0, "bytes": len(f32raw), "format": "F32", "shape": [2, 2]},
+            {"name": "b.bf16", "offset": len(f32raw), "bytes": len(bf16raw), "format": "BF16", "shape": [4]},
+            {"name": "c.f16", "offset": len(f32raw) + len(bf16raw), "bytes": len(f16raw), "format": "F16", "shape": [4]},
+            {"name": "d.s2", "offset": len(f32raw) + len(bf16raw) + len(f16raw), "bytes": len(s2raw), "format": "S2_K",
+             "shape": [1, 256]},
+        ]
+        man = {"arch": "synthetic", "trunk_tensors": ts}
+        body = b"expert-body-bytes" * 4
+        s3 = EXPERT_FMT.pack(0, 1, 2, 0, 0, 0, len(body), 0, 0, 0)
+        p = os.path.join(td, "trunk.strata")
+        build_fixture(p, "4k", man, {1: s1, 3: s3, 4: body})
+        hdr = read_header(p)
+        check("trunk F32 raw/decode", read_trunk_tensor(p, hdr, man, "a.f32") == f32raw
+              and read_trunk_tensor(p, hdr, man, "a.f32", decode=True) == f32raw)
+        check("trunk BF16 decode", read_trunk_tensor(p, hdr, man, "b.bf16", decode=True)
+              == struct.pack("<4f", 1.0, 2.0, -2.0, 0.0))
+        check("trunk F16 decode", read_trunk_tensor(p, hdr, man, "c.f16", decode=True)
+              == struct.pack("<4f", 1.0, -2.0, 0.5, 0.0))
+        check("trunk S2_K decode matches codec golden",
+              hashlib.sha256(read_trunk_tensor(p, hdr, man, "d.s2", decode=True)).hexdigest()
+              == "e489d33656d7a5b85773e65d7ff2c2bf6a7ba4c2eb9dce75cf2fea76119493e5")
+        try:
+            read_trunk_tensor(p, hdr, man, "nope")
+            check("reject unknown trunk tensor", False, "no error")
+        except StrataError:
+            check("reject unknown trunk tensor", True)
+        badman = {"trunk_tensors": [{"name": "x", "offset": 0, "bytes": len(s1) + 1, "format": "F32",
+                                    "shape": [1, 1]}]}
+        try:
+            read_trunk_tensor(p, hdr, badman, "x")
+            check("reject trunk tensor past Section 1", False, "no error")
+        except StrataError:
+            check("reject trunk tensor past Section 1", True)
+        badfmt = {"trunk_tensors": [{"name": "x", "offset": 0, "bytes": 4, "format": "S9_K", "shape": [1, 1]}]}
+        try:
+            read_trunk_tensor(p, hdr, badfmt, "x", decode=True)
+            check("reject unknown trunk format", False, "no error")
+        except StrataError:
+            check("reject unknown trunk format", True)
+        fd = read_expert_directory(p, hdr, man)
+        check("expert body read", read_expert_body(p, hdr, body, fd["entries"][0]["body_offset"],
+                                                     fd["entries"][0]["body_bytes"]) == body)
+        try:
+            read_expert_body(p, hdr, body, len(body) - 4, 8)
+            check("reject expert body past Section 4", False, "no error")
+        except StrataError:
+            check("reject expert body past Section 4", True)
     print(f"strata_reader self-test: {'ok' if fails == 0 else 'FAIL'} ({fails} failed)")
     return 0 if fails == 0 else 1
 

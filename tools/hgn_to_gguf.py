@@ -1541,13 +1541,15 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
 
-    def planes_present(rows, bad_planes=None):
+    def planes_present(check_rows, bad_planes=None):
         # One implementation of "which planes exist": missing_planes() is what --plan and --audit count with, and it
-        # needs the WHOLE container's rows to resolve a layer's shared `.su`, so it is evaluated once here and the
-        # per-row answer is looked up rather than recomputed.
+        # needs the WHOLE container's rows (the plane rows are dropped from `written`, and `_llamacpp_rows` renames
+        # the tensor rows), so the answer is built once over the container's own `rows` and keyed by the container
+        # name: keying it by id() over the filtered list made every ht tensor look like it was missing its own
+        # .suh/.svh, and `--for-llamacpp` refused the first ht layer of any container that had them.
         if bad_planes is None:
-            bad_planes = {id(r): what for r, what in missing_planes(rows)}
-        for row in rows:                        # checked before the head is written, so no partial file
+            bad_planes = {r.get("orig", r["name"]): what for r, what in missing_planes(rows)}
+        for row in check_rows:                  # checked before the head is written, so no partial file
             if row.get("join_rows"):
                 planes_present(row["join_rows"], bad_planes)   # each half's own planes; the join carries none
                 continue
@@ -1555,8 +1557,9 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                 continue
             # The ht rotation planes come from missing_planes(), the same function --plan and --audit count with: two
             # implementations of "which planes exist" is how the three verbs came to disagree in the first place.
-            if id(row) in bad_planes:
-                raise H.BadContainer(f"{row['name']}: {bad_planes[id(row)]}, so its values cannot be un-rotated")
+            key = row.get("orig", row["name"])
+            if key in bad_planes:
+                raise H.BadContainer(f"{row['name']}: {bad_planes[key]}, so its values cannot be un-rotated")
             for key in _plane_names(row) if row["dtype"] != 16 else ():
                 if key not in by_name:
                     raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so "
@@ -1597,8 +1600,11 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         spec = head_fix_of(row) if arch == "qwen4exp" else None
         if spec is not None:
             rows = -(-row["elements"] // row["dims"][-1])
+            # the count is per model (48 in the 27B family, 32 in qwen4-35b-a3b): read it off the row, do not
+            # fall back to head_fix_values' 48 default on a 32-head container
+            heads = heads_of_row(row, spec) if spec != "vector" else None
             values = head_fix_values(values, spec, rows, log_exp=row["name"].endswith("ssm_a"),
-                                     row_name=row["name"])
+                                     row_name=row["name"], heads=heads)
         return values
 
     def payload_plain(out, row):
@@ -1644,8 +1650,9 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
             spec = head_fix_of(row) if arch == "qwen4exp" else None
             if spec is not None:
                 rows = -(-row["elements"] // row["dims"][-1])
+                heads = heads_of_row(row, spec) if spec != "vector" else None
                 values = head_fix_values(values, spec, rows, log_exp=row["name"].endswith("ssm_a"),
-                                         row_name=row["name"])
+                                         row_name=row["name"], heads=heads)
             out.write(np.asarray(values, dtype="<f4").tobytes())
             return
         if is_planar(row):
@@ -1718,8 +1725,29 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
             if shape in HEAD_FIX and HEAD_FIX[shape] != "vector" and \
                     heads_of_row(row, HEAD_FIX[shape]) is not None:
                 # The count this row's order depends on, from metadata - a refusal here is the row that would
-                # otherwise be written with another model's head order (engine#4377 review).
-                meta_heads_box[0] = qwen4exp_value_heads(_meta_kv(ref), meta_arch, ref)
+                # otherwise be written with another model's head order (engine#4377 review). A reference GGUF can
+                # state no count at all (the unsloth Qwen4-35B-A3B UD-Q4_K_M shards do not): then derive it from
+                # the rows of this container and require them to agree - a disagreement still refuses.
+                try:
+                    meta_heads_box[0] = qwen4exp_value_heads(_meta_kv(ref), meta_arch, ref)
+                except H.BadContainer as e:
+                    derived = set()
+                    for candidate in written:
+                        parts = candidate["name"].split(".")
+                        cand_shape = parts[2].split(".")[0] if len(parts) > 2 else ""
+                        spec_c = HEAD_FIX.get(cand_shape)
+                        if spec_c is None or spec_c == "vector":
+                            continue
+                        h = heads_of_row(candidate, spec_c)
+                        if h is not None:
+                            derived.add(h)
+                    if len(derived) > 1:
+                        raise H.BadContainer(f"{e}; the container's own rows derive {sorted(derived)} value heads")
+                    if len(derived) != 1:
+                        raise
+                    meta_heads_box[0] = derived.pop()
+                    print(f"value heads: {meta_heads_box[0]} derived from the container rows ({ref} states no count)",
+                          file=sys.stderr)
         spec = head_fix_of(row, heads=meta_heads_box[0], seen=head_seen) if arch == "qwen4exp" else None
         if spec is None:
             payload_plain(out, row)
@@ -2618,6 +2646,76 @@ def self_test():
         with contextlib.redirect_stderr(buf), contextlib.redirect_stdout(io.StringIO()):
             audit(path)
         assert "would refuse to convert" in buf.getvalue(), buf.getvalue()[-200:]
+
+    def for_llamacpp_keeps_a_container_whose_ht_planes_are_present():
+        """`--for-llamacpp` refused the first ht tensor of every container that HAD its planes (engine#4431).
+
+        planes_present() builds its answer from missing_planes() over the container, but it was handed `written`
+        -- the plane rows already dropped and the tensor rows renamed -- so its id()-keyed lookup never matched and
+        every ht tensor looked like it was missing its own .suh/.svh.  Measured on the Qwen4-35B-A3B ht4 container
+        (#4170): the first ht layer stopped every --for-llamacpp conversion, while --plan and --audit (which call
+        missing_planes(rows) on the container) called the same container fine.
+        """
+        import contextlib
+        import io
+        name = "layers.0.mlp.down_proj.weight"
+        dims = (128, 256)
+        path = synth([(name, 16, dims, payload_bytes(16, dims), 0, 0x1208),
+                      (name.replace(".weight", ".suh"), 2, (256,), 512, 0, 0),
+                      (name.replace(".weight", ".svh"), 2, (128,), 256, 0, 0)])
+        with tempfile.NamedTemporaryFile(suffix=".ref.gguf", delete=False) as f:
+            f.write(_gguf_head({"version": 2}, [], arch="qwen4exp",
+                               kv=[("general.architecture", GGUF_STRING, "qwen4exp")])[0])
+            ref = f.name
+        tmp.append(ref)
+        out = path + ".gguf"
+        tmp.append(out)
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf), contextlib.redirect_stdout(io.StringIO()):
+            rc = convert(path, out, arch="qwen4exp", ref=ref)
+        assert rc == 0, f"a container with its planes must convert, rc={rc}: {buf.getvalue()[-200:]}"
+        assert [i[0] for i in read_gguf(out)[0]] == ["blk.0.ffn_down.weight"]
+        # and a container that really lacks them still refuses, naming the plane
+        gone = synth([(name, 16, dims, payload_bytes(16, dims), 0, 0x1208)])
+        try:
+            convert(gone, gone + ".gguf", arch="qwen4exp", ref=ref)
+        except H.BadContainer as e:
+            assert "its svh plane is not in the container" in str(e), e
+        else:
+            raise AssertionError("a container with no rotation plane must be refused")
+
+    def value_heads_come_from_the_container_when_the_reference_states_none():
+        """A reference GGUF may state no `linear_num_value_heads` (the unsloth Qwen4-35B-A3B UD-Q4_K_M shards do
+        not): the count is then derived from the container's own head-carrying rows -- agreed across them -- and
+        a container whose rows disagree is still refused rather than written with another model's head order."""
+        import contextlib
+        import io
+        qkv = "layers.0.linear_attn.in_proj_qkv.weight"        # 8192 rows = (2*16 + 32) * 128 -> 32 heads
+        gate = "layers.1.linear_attn.in_proj_z.weight"          # 4096 rows = 32 * 128 -> 32 heads
+        d1, d2 = (8192, 128), (4096, 128)
+        path = synth([(qkv, 5, d1, payload_bytes(5, d1), 0, 2),
+                      (gate, 5, d2, payload_bytes(5, d2), 0, 2)])
+        with tempfile.NamedTemporaryFile(suffix=".ref.gguf", delete=False) as f:
+            f.write(_gguf_head({"version": 2}, [], arch="qwen4exp",
+                               kv=[("general.architecture", GGUF_STRING, "qwen4exp")])[0])
+            ref = f.name
+        tmp.append(ref)
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf), contextlib.redirect_stdout(io.StringIO()):
+            rc = convert(path, path + ".gguf", arch="qwen4exp", ref=ref)
+        assert rc == 0, f"a ref without the head count must convert from the rows, rc={rc}: {buf.getvalue()[-200:]}"
+        assert "value heads: 32 derived from the container rows" in buf.getvalue(), buf.getvalue()[-300:]
+        # a second layer stating 48 heads (10240 rows = (2*16 + 48) * 128) is a disagreement and refuses
+        d3 = (10240, 128)
+        bad = synth([(qkv, 5, d1, payload_bytes(5, d1), 0, 2),
+                     ("layers.2.linear_attn.in_proj_qkv.weight", 5, d3, payload_bytes(5, d3), 0, 2)])
+        try:
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                convert(bad, bad + ".gguf", arch="qwen4exp", ref=ref)
+        except H.BadContainer as e:
+            assert "derive [32, 48]" in str(e), e
+        else:
+            raise AssertionError("two head counts in one container must be refused")
 
     def ht_golden_vector():
         np = _numpy()
@@ -3670,6 +3768,10 @@ def self_test():
               the_reference_fused_pairs_are_fused_once_in_the_loaders_order, False),
              ("plan and audit see a tensor whose rotation plane is missing",
               plan_and_audit_see_a_missing_plane, False),
+             ("--for-llamacpp keeps a container whose ht planes are present",
+              for_llamacpp_keeps_a_container_whose_ht_planes_are_present, False),
+             ("value heads come from the container when the reference states none",
+              value_heads_come_from_the_container_when_the_reference_states_none, False),
              ("head_fix_of dispatches a 32-head container, derives the count and refuses a disagreeing one",
               head_fix_of_dispatches_a_32_head_container, False),
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",

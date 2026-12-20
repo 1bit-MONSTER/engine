@@ -42,6 +42,18 @@ live conversion's temp file would break its rename, so removing them stays your 
 loadable, which is the point — the header is only as wide as the tensors written so far, and a
 reader stops at the short final payload instead of reading garbage.
 
+## Serving without the manual step
+
+`1bit serve -m <checkpoint dir>` accepts a Hugging Face safetensors checkpoint directory directly
+(`config.json` + `*.safetensors`, `app/hf_pack.h`): it runs this converter once (BF16 GGUF) into the model
+cache under the checkpoint's content hash (`<model cache>/hf-checkpoints/<sha>/model.gguf`) and serves
+that GGUF — no `1bit convert-hf` run first. The printed line says which happened:
+`1bit serve: converting the Hugging Face checkpoint <name> once (sha <12>) -> <path>` or
+`... is already converted (sha <12>): serving <path>`; the same LRU bound (`ONEBIT_Q4NX_CACHE_MAX_GIB`)
+covers the entry. `--device npu` refuses a checkpoint directory by name (the conversion is a GGUF; serve
+it on `--device hrx` or `cpu`), and an architecture with no tensor-name map is refused with the same
+`no tensor-name map for architecture ...` message `convert-hf` prints, with nothing cached.
+
 ## The accuracy gate
 
 Conversion correctness is not "it loads". It is the same top-1 as the same checkpoint converted by a

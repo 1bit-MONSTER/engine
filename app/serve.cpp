@@ -133,6 +133,8 @@
 #endif
 
 #include "embed_serve.h"  // the embedding role served in-process from a 1-bit container (engine#1311)
+#include "hf2gguf.h"  // engine#3857 item 2: an HF safetensors checkpoint converts itself on `serve -m`
+#include "hf_pack.h"  // the cache layer of that conversion (app/hf_pack.cpp, mirrors genai_pack)
 #ifdef ONEBIT_LAYA
 #include "encoder.h"
 #include "models.h"
@@ -6637,6 +6639,34 @@ int run_serve(int argc, char** argv) {
     if (o.role == "embedding" && loom_embed_enabled()) {
         std::string card, card_id, card_preset, card_why;
         if (loom_embedding_card_path(o.model, card, card_id, card_preset, card_why)) return serve_child(o);
+    }
+    // engine#3857 item 2 (owner 12-20, the full #3847 bar): a Hugging Face safetensors checkpoint directory
+    // (config.json + *.safetensors) is converted once into the model cache (BF16 GGUF, app/hf2gguf.h) and served
+    // from there -- no manual `1bit convert-hf` step. Same shape as the ORT GenAI hook (engine#3859) above:
+    // before the directory classification, because until it is converted the directory is not a container any
+    // route reads. A checkpoint this build has no tensor-name map for throws out of hf2gguf::convert, the same
+    // "no tensor-name map for architecture ..." refusal convert-hf prints, and nothing is cached.
+    if (hf_pack::is_checkpoint(o.model)) {
+        if (o.device == "npu")
+            throw std::runtime_error("--device npu serves an NPU pack or a Q4NX model directory; " +
+                                     fs::path(o.model).filename().string() +
+                                     " is a Hugging Face safetensors checkpoint, which this converts to a GGUF -- "
+                                     "pass --device hrx or cpu (nothing was converted)");
+        const std::string checkpoint_name = fs::path(o.model).filename().string();
+        const hf_pack::Cached cached = hf_pack::convert_once(
+            o.model, q4nx_cache_root(), [](const std::string& dir, const std::string& out) {
+                onebit::hf2gguf::Options opt;
+                opt.dir = dir;
+                opt.out = out;
+                // empty dtype = convert-hf's default (bf16, exact)
+                const onebit::hf2gguf::Result r = onebit::hf2gguf::convert(opt);
+                std::fprintf(stderr, "  %zu tensors, %.1f MB, %s\n", r.tensors,
+                             static_cast<double>(r.data_bytes) / (1024.0 * 1024.0), r.arch.c_str());
+            });
+        std::fprintf(stderr, "%s\n", (cached.converted ? hf_pack::converted_line(checkpoint_name, cached)
+                                                       : hf_pack::reused_line(checkpoint_name, cached))
+                                         .c_str());
+        o.model = cached.gguf;
     }
     if (o.print_backend) {
         if (fs::is_directory(o.model)) return serve_only("an NPU model directory runs in serve's own process");

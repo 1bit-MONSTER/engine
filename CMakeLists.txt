@@ -3855,6 +3855,10 @@ add_test(NAME pack_origin_rpath COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_orig
 # $ORIGIN, the modules' build-tree deps and 1bit's core libs are copied beside them, and package-linux.sh keeps $ORIGIN on
 # a DL 1bit. Compiled fixtures + text arms, no build.
 add_test(NAME pack_dl_shape COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_dl_shape_test.sh ${CMAKE_SOURCE_DIR})
+# The engine's own packages carry every library their programs NEED (v2026.51 cut: mk-plugin-package.sh's hand-kept list
+# left out the five libraries the in-process server made 1bit load from beside itself; no CI job builds the packages).
+# Runs mk-plugin-package.sh's payload assembly on a compiled fixture bundle and reads the ELFs: no build, no docker.
+add_test(NAME pack_needed_closure COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_needed_closure_test.sh)
 # patch-sfs must not destroy the artifact it was asked to replace (#1491: two pre-pack refusals did `rm -f "$out"` before the
 # output had been reassigned to its .partial name, so a failed cut deleted the previous good SFS). Skips without root, since
 # patch-sfs needs uid/gid and setuid bits - this is the only test here that does, hence the property.

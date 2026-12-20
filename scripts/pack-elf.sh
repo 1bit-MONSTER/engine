@@ -44,6 +44,10 @@
 #                                   touches a GPU), except PACK_EXTERNAL_LIBS, the TheRock runtime
 #                                   the package documents as a requirement (HIP, hipBLAS(Lt),
 #                                   rocBLAS, HSA: the HIP llama-server links them)
+#   pack_needed_closure <tree>      prints "<file>: <lib>" for each NEEDED of each dynamic ELF under <tree> that
+#                                   is found neither inside <tree> through the ELF's own RPATH/RUNPATH nor in
+#                                   PACK_SYSTEM_LIBS, the system libraries the packages declare. readelf only:
+#                                   what the build machine has installed cannot hide a missing file
 #   pack_localize_links <dir>       every symlink under <dir> that is absolute or resolves outside
 #                                   <dir> becomes a copy of what it points to; links inside the tree
 #                                   (libggml.so -> libggml.so.0) stay links. Lemonade's build links
@@ -120,6 +124,52 @@ pack_unresolved_needed() {
         env -u LD_LIBRARY_PATH ROCR_VISIBLE_DEVICES=-1 ldd "$f" 2>/dev/null |
             awk -v f="$f" '$2 == "=>" && $3 == "not" {print f": "$1}'
     done < <(find "$stage" -type f -print0)
+}
+
+# The system libraries a package may leave to the machine, by soname: exactly what the packages declare, so a
+# soname added here needs its package in all three places (PKG_DEB_DEPENDS in scripts/mk-plugin-package.sh,
+# packaging/arch/PKGBUILD's depends; the .rpm gets its Requires from rpm's ELF dependency generator).
+#   glibc              libc6 (>= 2.43)   / glibc    : libc libm libdl libpthread librt ld-linux-x86-64
+#   GCC runtime        libstdc++6, libgomp1 (libgcc-s1 through them) / gcc-libs : libstdc++ libgcc_s libgomp
+#   OpenSSL            libssl3t64 | libssl3 / openssl : libssl libcrypto
+#   PCRE2, zstd, zlib  libpcre2-8-0, libzstd1, zlib1g / pcre2, zstd, zlib : libpcre2-8 libzstd libz
+# Everything else a shipped ELF NEEDs has to be a file in the package.
+PACK_SYSTEM_LIBS=${PACK_SYSTEM_LIBS:-'libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 ld-linux-x86-64.so.2 libstdc++.so.6 libgcc_s.so.1 libgomp.so.1 libssl.so.3 libcrypto.so.3 libpcre2-8.so.0 libzstd.so.1 libz.so.1'}
+
+# pack_needed_closure <tree>: the package's own answer to "will this load on a machine that has only what the package
+# declares?". pack_unresolved_needed above asks ldd, and ldd answers with the build machine's libraries and whatever the
+# build tree still offers, so it cannot see a library the PACKER left behind: the v2026.51 cut shipped a `1bit` that
+# NEEDs libllama-server-impl.so, libllama-common.so.1, libllama.so.1, libggml.so.1 and libggml-base.so.1 in four
+# packages that carried none of them, and every check on the build machine was green. This one reads the ELFs alone:
+# a NEEDED resolves when a file of that name is inside <tree> in a directory the ELF's own RPATH/RUNPATH names
+# ($ORIGIN expanded), or when it is one of PACK_SYSTEM_LIBS. An RPATH entry that leaves <tree> resolves nothing.
+# Prints "<file relative to tree>: <lib>" per miss, empty when closed. NPU kernel sets are AIE ELFs, not host ELFs.
+pack_needed_closure() {
+    local tree f dyn rp lib dir entry found
+    local parts=()
+    tree=$(cd "$1" && pwd -P) || return 2
+    while IFS= read -r -d '' f; do
+        case "$f" in */npu/kernels/*) continue ;; esac
+        pack_is_dynelf "$f" || continue
+        dyn=$(readelf -d "$f" 2>/dev/null) || continue
+        rp=$(printf '%s\n' "$dyn" | sed -n 's/.*(R\(UN\)\{0,1\}PATH).*path: \[\(.*\)\]/\2/p' | head -1)
+        dir=$(dirname "$f")
+        IFS=: read -r -a parts <<< "$rp"
+        while IFS= read -r lib; do
+            [ -n "$lib" ] || continue
+            _pack_matches "$lib" "$PACK_SYSTEM_LIBS" && continue
+            found=""
+            for entry in "${parts[@]}"; do
+                [ -n "$entry" ] || continue
+                entry=${entry//\$\{ORIGIN\}/$dir}
+                entry=${entry//\$ORIGIN/$dir}
+                entry=$(cd "$entry" 2>/dev/null && pwd -P) || continue
+                case "$entry/" in "$tree"/*) ;; *) continue ;; esac
+                [ -e "$entry/$lib" ] && { found=1; break; }
+            done
+            [ -n "$found" ] || echo "${f#"$tree"/}: $lib"
+        done < <(printf '%s\n' "$dyn" | sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\]/\1/p')
+    done < <(find "$tree" -type f -print0)
 }
 
 # Everything in the package has to come from the build being packaged. A binary copied in from another tree

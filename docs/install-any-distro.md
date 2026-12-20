@@ -149,7 +149,8 @@ sudo pacman -U 1bit-engine-<version>-1-x86_64.pkg.tar.zst
 
 Built from `packaging/arch/PKGBUILD` in this repository (an AUR entry can come later), with the
 family's own dependency names: `glibc>=2.43`, `gcc-libs` (which carries `libstdc++`, `libgcc_s` and
-`libgomp`), `openssl`, `zstd`, `pcre2`.
+`libgomp`), OpenSSL 3 by soname (`libcrypto.so=3-64`, `libssl.so=3-64`: the `openssl-3` package now that
+Arch's `openssl` is 4.x), `zstd`, `pcre2`.
 ## Any other distribution
 
 The same floor as above: the tarball carries the same `1bit`, so the distribution needs glibc 2.43 or

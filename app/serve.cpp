@@ -84,6 +84,7 @@
 #include "built_path.h"
 
 #include "gguf_meta.h"
+#include "hf2gguf.h"     // engine#3847 row #3858: a HF safetensors checkpoint loads via convert-at-load
 #include "fa_default.h"   // the -fa serve adds when the user gave none (engine#3709)
 #include "q4nx_cache.h"
 #include "repack.h"  // onnx::repack: what serve runs once per GenAI package (engine#3859)
@@ -6294,6 +6295,84 @@ int run_models(int argc, char** argv) {
     return usage();
 }
 
+// engine#3847 row #3858: a Hugging Face safetensors checkpoint loads straight into `1bit serve`.
+// The directory (config.json + *.safetensors) is converted to a GGUF at load by the same hf2gguf
+// code `1bit convert-hf` uses -- quantised checkpoints decode on the way (Quark FP8/MXFP4, AWQ/GPTQ
+// int4, compressed-tensors W4A16, Quark int8) -- into the loader cache, keyed by the checkpoint's
+// content summary, and the GGUF route serves that file as it serves any .gguf. No manual convert
+// step, and no per-family loader in serve: the per-tensor decode checks stay in hf2gguf.
+bool hf_checkpoint_dir(const std::string& dir) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec) || ec) return false;
+    const fs::path d(dir);
+    if (!fs::is_regular_file(d / "config.json", ec)) return false;
+    // Directory containers that already have their own route or refusal in serve: NPU (model.q4nx),
+    // Ryzen AI OGA pack, libosmos pack, a Loom card.
+    if (fs::exists(d / "model.q4nx", ec) || fs::exists(d / "genai_config.json", ec) ||
+        fs::exists(d / "osmos.json", ec) || fs::exists(d / "model.json", ec))
+        return false;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".safetensors") return true;
+    return false;
+}
+
+std::string hf_checkpoint_cache_root() {
+    if (const char* e = std::getenv("ONEBIT_HF_CACHE"); e && *e) return e;
+    const std::string q = q4nx_cache_default_root();
+    if (q.empty())
+        throw std::runtime_error("no home directory for the HF checkpoint cache: set HOME or ONEBIT_HF_CACHE");
+    return (fs::path(q).parent_path() / "hf2gguf").string();
+}
+
+// The cache key: config.json's bytes + every *.safetensors name:size:mtime, sorted. A checkpoint
+// changed in place gets a new key; the same checkpoint in a moved directory keeps its cache entry.
+std::string hf_checkpoint_key(const std::string& dir) {
+    std::string bytes;
+    {
+        std::ifstream f(fs::path(dir) / "config.json", std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+    std::vector<std::string> names;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+        if (e.path().extension() == ".safetensors") names.push_back(e.path().filename().string());
+    std::sort(names.begin(), names.end());
+    for (const auto& n : names) {
+        std::error_code e2;
+        const auto sz = fs::file_size(fs::path(dir) / n, e2);
+        const auto mt = fs::last_write_time(fs::path(dir) / n, e2).time_since_epoch().count();
+        bytes += "\n" + n + ":" + std::to_string(sz) + ":" + std::to_string(mt);
+    }
+    return sha256_hex(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+}
+
+std::string hf_checkpoint_gguf_at_load(const std::string& dir) {
+    const std::string key = hf_checkpoint_key(dir);
+    const std::string cache = hf_checkpoint_cache_root();
+    const std::string out = cache + "/" + key + ".gguf";
+    std::error_code ec;
+    fs::create_directories(cache, ec);
+    if (fs::is_regular_file(out, ec) && fs::file_size(out, ec) > 0) {
+        std::fprintf(stderr, "1bit serve: %s is a Hugging Face safetensors checkpoint: cached GGUF %s\n",
+                     dir.c_str(), out.c_str());
+        return out;
+    }
+    hf2gguf::Options opt;
+    opt.dir = dir;
+    opt.out = out;
+    const char* dt = std::getenv("ONEBIT_HF_DTYPE");
+    opt.dtype = dt && *dt ? dt : "bf16";
+    opt.quant = "none";
+    opt.name = fs::path(dir).filename().string();
+    std::fprintf(stderr,
+                 "1bit serve: %s is a Hugging Face safetensors checkpoint: converting at load (%s) -> %s\n",
+                 dir.c_str(), opt.dtype.c_str(), out.c_str());
+    const hf2gguf::Result r = hf2gguf::convert(opt);
+    std::fprintf(stderr, "1bit serve: converted at load: arch %s, %zu tensors, %llu data bytes -> %s\n",
+                 r.arch.c_str(), r.tensors, static_cast<unsigned long long>(r.data_bytes), out.c_str());
+    return out;
+}
+
 int run_serve(int argc, char** argv) {
     Options o;
     if (const char* e = std::getenv("ONEBIT_MEM_CHECK"); e && std::string(e) == "0") o.mem_check = false;
@@ -6692,6 +6771,11 @@ int run_serve(int argc, char** argv) {
         o.model = cached.gguf;
     }
 #endif
+    // engine#3847 row #3858: a Hugging Face safetensors checkpoint -- BF16/FP16 or one of the quantised
+    // families convert-hf decodes -- loads straight into serve: convert at load to a cached GGUF, then
+    // the GGUF route below serves that file exactly as it serves any .gguf.
+    if (hf_checkpoint_dir(o.model)) o.model = hf_checkpoint_gguf_at_load(o.model);
+
     if (fs::is_directory(o.model)) {
         if (!o.mmproj.empty()) throw std::runtime_error("--mmproj works on the llama.cpp devices (hrx, cpu)");
         if (o.device != "auto" && o.device != "npu")

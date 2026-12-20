@@ -967,6 +967,10 @@ add_test(NAME base_modes COMMAND bash ${CMAKE_SOURCE_DIR}/tests/base_modes_test.
 add_test(NAME template_pin COMMAND ${CMAKE_SOURCE_DIR}/tests/template_pin.sh $<TARGET_FILE:onebit>)
 add_test(NAME greedy_shortcut COMMAND ${CMAKE_SOURCE_DIR}/tests/greedy_shortcut.sh $<TARGET_FILE:onebit>)
 add_test(NAME device_route COMMAND ${CMAKE_SOURCE_DIR}/tests/device_route.sh $<TARGET_FILE:onebit>)
+# engine#3847 row #3858: a Hugging Face safetensors checkpoint (a quantised family included) loads
+# straight into `1bit serve` -- converted at load to the loader cache, then the GGUF route serves it.
+add_test(NAME serve_hf_checkpoint COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_hf_checkpoint.sh $<TARGET_FILE:onebit>)
+set_tests_properties(serve_hf_checkpoint PROPERTIES SKIP_RETURN_CODE 77)
 # where --device npu finds the GGUF repack script: beside 1bit in a package (scripts/package-linux.sh),
 # else ONEBIT_Q4NX_REPACK; no NPU needed (the repack runs before the device)
 add_test(NAME npu_repack_path COMMAND ${CMAKE_SOURCE_DIR}/tests/npu_repack_path.sh $<TARGET_FILE:onebit>)

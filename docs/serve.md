@@ -710,6 +710,7 @@ without a GPU.
 | `.gguf` | `auto`, `hrx` | the HRX build's llama-server on `HRX0` with our HIP kernels (docs/hrx.md; the fallback route once a model moves to Loom), `--mtp` included; every node on HRX in all 43 configurations of the 2026-10-20 census (#476, #480, #481). `auto` exceptions: below |
 | `.gguf` | `cpu` | the same llama-server with no GPU layers; asked for by name, with the HRX runtime not started (`GGML_HRX_DISABLE=1`), so it never opens `/dev/kfd` (engine #3590). `auto` in a build without HRX (the same plan, without that variable) |
 | `.gguf` | `hybrid` | the HRX llama-server decodes, one slot, from a KV cache a prefill provider computed for the prompt (the NPU engine, named by `--prefill-provider` / `ONEBIT_HYBRID_PREFILL`) and serve restored into the slot; without a provider, HRX prefills too ([hybrid.md](hybrid.md)) |
+| Hugging Face safetensors checkpoint (a directory: `config.json` + `*.safetensors`), quantised families included | `auto`, `cpu`, `hrx` | **converted at load** to a GGUF in the loader cache (`$ONEBIT_HF_CACHE`, else `~/.cache/1bit/hf2gguf`, keyed by the checkpoint's content) by the same `app/hf2gguf` code `1bit convert-hf` runs — Quark FP8/MXFP4, AWQ/GPTQ int4, compressed-tensors W4A16 decode on the way — then the `.gguf` row above for the device asked for (`ONEBIT_HF_DTYPE`, default `bf16`). No manual convert step (engine#3847 row #3858) |
 
 What `--device auto` does with a `.gguf` that HRX has no route for. Until RFC #213 stage 3 these
 fell back to Vulkan (engine #271); with no Vulkan or ROCm build left:

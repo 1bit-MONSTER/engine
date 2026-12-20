@@ -1542,6 +1542,22 @@ bool own_mtp_head(const Options& o, const std::string& device) {
     }
 }
 
+// A model with its own MTP head that this route/config will NOT draft with. Not an error (cpu is documented as
+// no-own-MTP; --parallel > 1 is an operator choice; hybrid takes no drafter), but it must not be silent: serving
+// the trunk with the head unused is the no-op the audit found (acceptance 0, no drafted tokens). Returns the
+// reason text, or empty when something else (another drafter, --no-mtp, a role) already explains it.
+static std::string own_mtp_not_drafted(const Options& o, const std::string& device) {
+    if (o.no_mtp || !o.mtp.empty() || !o.dflash.empty() || !o.role.empty()) return {};
+    if (const char* e = std::getenv("ONEBIT_NO_MTP"); e && *e && std::string(e) != "0") return {};
+    if (fs::path(o.model).extension() != ".gguf") return {};
+    if (!gguf_declares_mtp_head(o.model)) return {};
+    if (gguf_mtp_block(o.model) == MtpBlock::absent) return {};
+    if (device == "cpu") return "cpu has no own-MTP drafting in 1bit serve (use --device hrx, or --mtp HEAD.gguf for an explicit head file)";
+    if (device == "hybrid") return "hybrid restores a KV cache and takes no drafter";
+    if (device == "hrx" && o.parallel > 1) return "--parallel > 1 turns drafting off";
+    return {};
+}
+
 // The backend process for one device: its command line and environment.
 #ifdef ONEBIT_MOE
 uint64_t mem_available() {
@@ -1929,6 +1945,16 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     // the child's own line).
     if (!o.llama_server.empty()) { why_not = "--llama-server"; return false; }
     if (device != "hrx" && device != "cpu") { why_not = "--device " + device; return false; }
+    // A GGUF carrying its own MTP head drafts with it by default on HRX (own_mtp_head). The in-process route has no
+    // drafting loop, so handing it such a model served the trunk with the head silently unused -- no acceptance, no
+    // drafted tokens, only llama's "unused tensor blk.NN.nextn..." lines in the log. A silent MTP no-op is a wrong
+    // route, not a slower one: hand the model to the child, which adds --spec-type draft-mtp, and print why.
+    // This check comes before the HRX-device probe: on a build without the module the same model still belongs to
+    // the child, and the reason the operator needs to see is the MTP head, not the missing device.
+    if (own_mtp_head(o, device)) {
+        why_not = "a model with its own MTP head is the child's (in-process would serve it without drafting)";
+        return false;
+    }
     // engine#4611 follow-up (orchestrator 12-17 06:20): an in-process route that ASKED for hrx but has NO HRX device
     // in THIS process used to load the whole model on the CPU and still print "on hrx (1bit)". Measured 12-17 on the
     // shipped package 1bit (a build without ONEBIT_LLAMA_HRX_DL): `1bit llama-probe` -> "ggml devices (1): [0] CPU",
@@ -1968,6 +1994,9 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 }
 
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
+    if (const std::string why = own_mtp_not_drafted(o, device); !why.empty())
+        std::fprintf(stderr, "1bit serve: %s carries its own MTP head; serving without drafting: %s\n",
+                     o.model.c_str(), why.c_str());
     std::string why_not;
     if (inproc_route_possible(o, device, why_not)) {
         // The default route for a GGUF: this process, no child. argv is a description for --print-backend and for the

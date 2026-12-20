@@ -148,6 +148,19 @@ def load_manifest(path: pathlib.Path) -> dict:
             )
     if duplicates:
         raise PatchstackError(f"{path}: duplicate file assignment: " + "; ".join(duplicates[:8]))
+    index_by_id = {t["id"]: i for i, t in enumerate(topics)}
+    bad_deps: list[str] = []
+    for i, topic in enumerate(topics):
+        deps = topic.get("deps", [])
+        if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+            raise PatchstackError(f"{path}: topic {topic['id']} deps must be a list of topic ids")
+        for dep in deps:
+            if dep not in index_by_id:
+                bad_deps.append(f"{topic['id']} -> unknown {dep}")
+            elif index_by_id[dep] >= i:
+                bad_deps.append(f"{topic['id']} -> {dep} is not earlier in order")
+    if bad_deps:
+        raise PatchstackError(f"{path}: invalid deps: " + "; ".join(bad_deps[:8]))
     return manifest
 
 

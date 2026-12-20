@@ -9,11 +9,10 @@
   "fork_branch": "1bit/hrx-vulkan-patched",
   "engine_pin": "f8c98e95ae6af8000438c7426fba969b26ee97c9",
   "ignore_whitespace": true,
-  "notes": "Fork delta from merge base 1579b025 to fork tip e4e9fc05 covers 1166 no-renames paths (1149 default rename paths, 1110 in canary wording); engine pin f8c98e95 is 6 commits behind fork tip. Path-sliced first cut; CI-workflow delta is its own first topic. Plan section 6 topics 08-already-upstream-backports and 09-merge-sync-history are commit-history classifications, not file slices: replay reports already-landed/empty topics and the manifest excludes merge commits.",
+  "notes": "Fork delta from merge base 1579b025 to fork tip e4e9fc05 covers 1166 no-renames paths (1149 default rename paths, 1110 in canary wording); engine pin f8c98e95 is 6 commits behind fork tip. Path-sliced first cut; CI-workflow delta is its own first topic. Plan section 6 topics 08-already-upstream-backports and 09-merge-sync-history are commit-history classifications, not file slices: replay reports already-landed/empty topics and the manifest excludes merge commits.\n2026-12-20 split from the first 9-topic cut: 03 -> 03 ours + 04 upstream glue; 07 -> 08 generic clean + 09 quant + 10 HRX load + 11 model hooks + 12 server + 13 generic rebase/drops (per UPSTREAM-PLAN.md \u00a76.7). Topics renumbered 01..15; tree proof unchanged (fill partition only).",
   "topics": [
     {
       "id": "01-ci-workflows",
-      "order": 1,
       "classification": "mixed",
       "files": [
         ".github/ISSUE_TEMPLATE/config.yml",
@@ -101,11 +100,11 @@
         "slug": "01-ci-workflows",
         "title": "01 ci workflows"
       },
-      "notes": "CI workflows/actions delta isolated so upstream workflow conflicts do not mask code topics; mixed generic CI fixes split before upstream PRs."
+      "notes": "CI workflows/actions delta isolated so upstream workflow conflicts do not mask code topics; mixed generic CI fixes split before upstream PRs.",
+      "order": 1
     },
     {
       "id": "02-hrx-loom-kernels",
-      "order": 2,
       "classification": "backend-only",
       "files": [
         "ggml/src/ggml-hrx-upstream/kernels/copy/concat_f32.loom",
@@ -497,42 +496,14 @@
         "slug": "02-hrx-loom-kernels",
         "title": "02 hrx loom kernels"
       },
-      "notes": "Loom kernel corpus for our HRX backend; stays fork / coordinate AMD, not a generic upstream PR."
+      "notes": "Loom kernel corpus for our HRX backend; stays fork / coordinate AMD, not a generic upstream PR.",
+      "order": 2
     },
     {
       "id": "03-hrx-backend-cpp",
-      "order": 3,
       "classification": "backend-only",
       "files": [
-        "ggml/include/ggml-hrx-upstream.h",
         "ggml/include/ggml-hrx.h",
-        "ggml/src/ggml-hrx-upstream-glue/CMakeLists.txt",
-        "ggml/src/ggml-hrx-upstream-glue/ggml-hrx-upstream-glue.h",
-        "ggml/src/ggml-hrx-upstream-glue/include/ggml-hrx.h",
-        "ggml/src/ggml-hrx-upstream-glue/upstream-pin.txt",
-        "ggml/src/ggml-hrx-upstream/CMakeLists.txt",
-        "ggml/src/ggml-hrx-upstream/dev_doc/kernel-inventory.cpp",
-        "ggml/src/ggml-hrx-upstream/dev_doc/kernel-inventory.md",
-        "ggml/src/ggml-hrx-upstream/dev_doc/kernel-style-guide.md",
-        "ggml/src/ggml-hrx-upstream/ggml-hrx-arch.cpp",
-        "ggml/src/ggml-hrx-upstream/ggml-hrx-arch.h",
-        "ggml/src/ggml-hrx-upstream/ggml-hrx-common.h",
-        "ggml/src/ggml-hrx-upstream/ggml-hrx-ops.h",
-        "ggml/src/ggml-hrx-upstream/ggml-hrx.cpp",
-        "ggml/src/ggml-hrx-upstream/hrx.cmake",
-        "ggml/src/ggml-hrx-upstream/kernels.h",
-        "ggml/src/ggml-hrx-upstream/kernels/kernels.cmake",
-        "ggml/src/ggml-hrx-upstream/loom-jit.cpp",
-        "ggml/src/ggml-hrx-upstream/loom-jit.h",
-        "ggml/src/ggml-hrx-upstream/loomb.cmake",
-        "ggml/src/ggml-hrx-upstream/ops/binary.cpp",
-        "ggml/src/ggml-hrx-upstream/ops/copy.cpp",
-        "ggml/src/ggml-hrx-upstream/ops/elementwise.cpp",
-        "ggml/src/ggml-hrx-upstream/ops/get-rows.cpp",
-        "ggml/src/ggml-hrx-upstream/ops/mul-mat.cpp",
-        "ggml/src/ggml-hrx-upstream/ops/norm.cpp",
-        "ggml/src/ggml-hrx-upstream/ops/rope.cpp",
-        "ggml/src/ggml-hrx-upstream/ops/softmax.cpp",
         "ggml/src/ggml-hrx/CMakeLists.txt",
         "ggml/src/ggml-hrx/README.md",
         "ggml/src/ggml-hrx/backend-buffer-binding.cpp",
@@ -861,7 +832,6 @@
         "ggml/src/ggml-hrx/tools/generate_kernel_corpus.py",
         "ggml/src/ggml-hrx/tools/tool-utils.h",
         "ggml/src/ggml-hrx/ubatch-token-limits.h",
-        "scripts/sync-hrx-upstream.py",
         "src/llama-hrx-admission.cpp",
         "src/llama-hrx-admission.h"
       ],
@@ -873,11 +843,56 @@
         "slug": "03-hrx-backend-cpp",
         "title": "03 hrx backend cpp"
       },
-      "notes": "HRX backend C++ + upstream experiment glue; stays fork / coordinate AMD. Includes non-Loom files under ggml-hrx-upstream and glue."
+      "notes": "Split from former 03 (ours/ggml-hrx): our own HRX backend C++ files. Upstream now ships a 45-file HRX backend at the same ggml/src/ggml-hrx paths (#33754/#34243/#34244/#34736/#34843); rebase/architecture decision needed before applying. See UPSTREAM-PLAN.md \u00a76.7.2.",
+      "order": 3
     },
     {
-      "id": "04-hrx-tests",
-      "order": 4,
+      "id": "04-hrx-upstream-glue",
+      "classification": "backend-only",
+      "files": [
+        "ggml/include/ggml-hrx-upstream.h",
+        "ggml/src/ggml-hrx-upstream-glue/CMakeLists.txt",
+        "ggml/src/ggml-hrx-upstream-glue/ggml-hrx-upstream-glue.h",
+        "ggml/src/ggml-hrx-upstream-glue/include/ggml-hrx.h",
+        "ggml/src/ggml-hrx-upstream-glue/upstream-pin.txt",
+        "ggml/src/ggml-hrx-upstream/CMakeLists.txt",
+        "ggml/src/ggml-hrx-upstream/dev_doc/kernel-inventory.cpp",
+        "ggml/src/ggml-hrx-upstream/dev_doc/kernel-inventory.md",
+        "ggml/src/ggml-hrx-upstream/dev_doc/kernel-style-guide.md",
+        "ggml/src/ggml-hrx-upstream/ggml-hrx-arch.cpp",
+        "ggml/src/ggml-hrx-upstream/ggml-hrx-arch.h",
+        "ggml/src/ggml-hrx-upstream/ggml-hrx-common.h",
+        "ggml/src/ggml-hrx-upstream/ggml-hrx-ops.h",
+        "ggml/src/ggml-hrx-upstream/ggml-hrx.cpp",
+        "ggml/src/ggml-hrx-upstream/hrx.cmake",
+        "ggml/src/ggml-hrx-upstream/kernels.h",
+        "ggml/src/ggml-hrx-upstream/kernels/kernels.cmake",
+        "ggml/src/ggml-hrx-upstream/loom-jit.cpp",
+        "ggml/src/ggml-hrx-upstream/loom-jit.h",
+        "ggml/src/ggml-hrx-upstream/loomb.cmake",
+        "ggml/src/ggml-hrx-upstream/ops/binary.cpp",
+        "ggml/src/ggml-hrx-upstream/ops/copy.cpp",
+        "ggml/src/ggml-hrx-upstream/ops/elementwise.cpp",
+        "ggml/src/ggml-hrx-upstream/ops/get-rows.cpp",
+        "ggml/src/ggml-hrx-upstream/ops/mul-mat.cpp",
+        "ggml/src/ggml-hrx-upstream/ops/norm.cpp",
+        "ggml/src/ggml-hrx-upstream/ops/rope.cpp",
+        "ggml/src/ggml-hrx-upstream/ops/softmax.cpp",
+        "scripts/sync-hrx-upstream.py"
+      ],
+      "deps": [
+        "02-hrx-loom-kernels"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "03-hrx-backend-cpp",
+        "title": "03 hrx backend cpp"
+      },
+      "notes": "Split from former 03: vendored upstream HRX snapshot (ggml-hrx-upstream), glue, upstream header, sync script. Candidate drop/replace where upstream now ships the same files. See \u00a76.7.2.",
+      "order": 4
+    },
+    {
+      "id": "05-hrx-tests",
       "classification": "backend-only",
       "files": [
         "tests/fusion/MTL.csv",
@@ -946,11 +961,11 @@
         "slug": "04-hrx-tests",
         "title": "04 hrx tests"
       },
-      "notes": "HRX tests stay with the backend; generic test-harness PRs use topic 06 after splitting."
+      "notes": "HRX tests stay with the backend; generic test-harness PRs use topic 06 after splitting.",
+      "order": 5
     },
     {
-      "id": "05-generic-build-windows",
-      "order": 5,
+      "id": "06-generic-build-windows",
       "classification": "generic",
       "files": [
         "CMakeLists.txt",
@@ -970,11 +985,11 @@
         "slug": "05-generic-build-windows",
         "title": "05 generic build windows"
       },
-      "notes": "Build/Windows/HIP/CI-adjacent scripts; split into one PR per fix (#694/#697/#698/#699/#700/#702/#703/#704/#707-#733) after hunk review."
+      "notes": "Build/Windows/HIP/CI-adjacent scripts; split into one PR per fix (#694/#697/#698/#699/#700/#702/#703/#704/#707-#733) after hunk review.",
+      "order": 6
     },
     {
-      "id": "06-generic-test-harness",
-      "order": 6,
+      "id": "07-generic-test-harness",
       "classification": "generic",
       "files": [
         "tests/.gitignore",
@@ -1047,18 +1062,18 @@
         "tests/xing4/make_fixture.py"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
         "slug": "06-generic-test-harness",
         "title": "06 generic test harness"
       },
-      "notes": "Generic test harness; split HRX rows out; one PR per fix (#715/#725/#692/#721/#723/#724/#587/#630)."
+      "notes": "Generic test harness; split HRX rows out; one PR per fix (#715/#725/#692/#721/#723/#724/#587/#630).",
+      "order": 7
     },
     {
-      "id": "07-generic-llama-ggml",
-      "order": 7,
+      "id": "08-generic-ggml-llama-fixes",
       "classification": "generic",
       "files": [
         "common/arg.cpp",
@@ -1069,54 +1084,113 @@
         "common/jinja/runtime.cpp",
         "common/jinja/runtime.h",
         "common/jinja/string.h",
-        "common/jinja/value.h",
         "common/sampling.cpp",
         "common/sampling.h",
         "common/speculative-clip.h",
-        "common/speculative.cpp",
         "common/speculative.h",
         "ggml/include/ggml-backend.h",
-        "ggml/include/ggml.h",
         "ggml/src/ggml-backend-reg.cpp",
-        "ggml/src/ggml-backend.cpp",
+        "ggml/src/ggml-cuda/ssm-conv.cu",
+        "ggml/src/ggml-impl.h",
+        "ggml/src/ggml-vulkan/ggml-vulkan-dmabuf.inc",
+        "ggml/src/gguf.cpp",
+        "src/llama-adapter.cpp",
+        "src/llama-batch.h",
+        "src/llama-ext.h",
+        "src/llama-graph.cpp",
+        "src/llama-graph.h",
+        "src/llama-impl.cpp",
+        "src/llama-model-loader.cpp",
+        "src/llama-model-loader.h",
+        "src/llama-model-saver.cpp",
+        "src/llama-model-saver.h",
+        "src/llama-sampler.cpp",
+        "src/llama-vocab.cpp",
+        "src/llama.cpp",
+        "tools/cli/cli-context.cpp",
+        "tools/cli/cli-exit-status.h",
+        "tools/llama-bench/README.md",
+        "tools/llama-bench/llama-bench.cpp",
+        "tools/perplexity/perplexity.cpp",
+        "tools/quantize/quantize.cpp"
+      ],
+      "deps": [
+        "06-generic-build-windows"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "07-generic-llama-ggml",
+        "title": "07 generic llama ggml"
+      },
+      "notes": "Split from former 07a: generic clean files (37) that apply on upstream a5377922; upstreamable fixes after hunk-splitting mixed files. See \u00a76.7.1.",
+      "order": 8
+    },
+    {
+      "id": "09-fork-quant-types",
+      "classification": "backend-only",
+      "files": [
+        "ggml/include/ggml.h",
         "ggml/src/ggml-c1.c",
         "ggml/src/ggml-c1.h",
-        "ggml/src/ggml-cpu/ggml-cpu.c",
-        "ggml/src/ggml-cpu/ggml-cpu.cpp",
         "ggml/src/ggml-cpu/ops.cpp",
         "ggml/src/ggml-cpu/prism-quants.c",
         "ggml/src/ggml-cpu/prism-quants.h",
         "ggml/src/ggml-cpu/repack.cpp",
-        "ggml/src/ggml-cuda/ssm-conv.cu",
-        "ggml/src/ggml-impl.h",
         "ggml/src/ggml-prism-quants.c",
         "ggml/src/ggml-prism.h",
         "ggml/src/ggml-quants.c",
         "ggml/src/ggml-rocmfp4.c",
         "ggml/src/ggml-rocmfp4.h",
-        "ggml/src/ggml-vulkan/ggml-vulkan-dmabuf.inc",
-        "ggml/src/ggml-vulkan/ggml-vulkan.cpp",
         "ggml/src/ggml.c",
-        "ggml/src/gguf.cpp",
         "include/llama.h",
-        "src/llama-adapter.cpp",
+        "src/llama-quant.cpp"
+      ],
+      "deps": [
+        "06-generic-build-windows"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "07-generic-llama-ggml",
+        "title": "07 generic llama ggml"
+      },
+      "notes": "Split from former 07b: fork quant types/implementations (CIRU/ROCmFP4/Prism/PQ2/PTQ1, ggml.h/ggml.c/llama.h/ops.cpp); rebase onto upstream PTQ1_0=143/type numbering (#29672) and drop duplicate PTQ1_0; not a generic PR.",
+      "order": 9
+    },
+    {
+      "id": "10-hrx-load-and-page-cache",
+      "classification": "backend-only",
+      "files": [
+        "src/llama-mmap.cpp",
+        "src/llama-mmap.h"
+      ],
+      "deps": [
+        "06-generic-build-windows"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "07-generic-llama-ggml",
+        "title": "07 generic llama ggml"
+      },
+      "notes": "Split from former 07c: HRX read-instead-of-mmap/page-cache files (llama-mmap.*); rebase against upstream moe-cache direct I/O; move next to HRX feature work.",
+      "order": 10
+    },
+    {
+      "id": "11-model-feature-hooks",
+      "classification": "backend-only",
+      "files": [
+        "common/speculative.cpp",
         "src/llama-arch.cpp",
         "src/llama-arch.h",
-        "src/llama-batch.h",
         "src/llama-ciru-old43.h",
         "src/llama-context.cpp",
         "src/llama-context.h",
         "src/llama-cparams.h",
         "src/llama-dsv41-compat.h",
-        "src/llama-ext.h",
-        "src/llama-graph.cpp",
-        "src/llama-graph.h",
         "src/llama-hadamard.cpp",
         "src/llama-hadamard.h",
         "src/llama-hparams-loop.cpp",
         "src/llama-hparams.cpp",
         "src/llama-hparams.h",
-        "src/llama-impl.cpp",
         "src/llama-kv-cache-dsv4.cpp",
         "src/llama-kv-cache.cpp",
         "src/llama-kv-cache.h",
@@ -1129,26 +1203,26 @@
         "src/llama-memory-recurrent.cpp",
         "src/llama-memory-recurrent.h",
         "src/llama-memory.h",
-        "src/llama-mmap.cpp",
-        "src/llama-mmap.h",
-        "src/llama-model-loader.cpp",
-        "src/llama-model-loader.h",
-        "src/llama-model-saver.cpp",
-        "src/llama-model-saver.h",
         "src/llama-model.cpp",
         "src/llama-model.h",
-        "src/llama-quant.cpp",
-        "src/llama-sampler.cpp",
-        "src/llama-vocab.cpp",
         "src/llama-zha-dump.cpp",
-        "src/llama-zha-dump.h",
-        "src/llama.cpp",
-        "tools/cli/cli-context.cpp",
-        "tools/cli/cli-exit-status.h",
-        "tools/llama-bench/README.md",
-        "tools/llama-bench/llama-bench.cpp",
-        "tools/perplexity/perplexity.cpp",
-        "tools/quantize/quantize.cpp",
+        "src/llama-zha-dump.h"
+      ],
+      "deps": [
+        "06-generic-build-windows"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "07-generic-llama-ggml",
+        "title": "07 generic llama ggml"
+      },
+      "notes": "Split from former 07d: fork model hooks (arch/context/cparams/hparams/model/memory/kv-share/hadamard/speculative); drop upstream-now Bienenelfe/nextn/speculative hunks (c) and rebase against #35070/#34462/#35028/#35118; move with fork model features.",
+      "order": 11
+    },
+    {
+      "id": "12-server-multi-instance",
+      "classification": "backend-only",
+      "files": [
         "tools/server/server-context.cpp",
         "tools/server/server-context.h",
         "tools/server/server-device-lost.cpp",
@@ -1164,18 +1238,39 @@
         "tools/server/server.cpp"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
         "slug": "07-generic-llama-ggml",
         "title": "07 generic llama ggml"
       },
-      "notes": "Generic llama/ggml/common/tools fixes; split per fix (#695/#693/#687/#633/#592/#616/#618/#621/#623/#628/#624/#650/#632); shared files hunk-split before PR."
+      "notes": "Split from former 07e: fork multi-instance llama_server_handle/device-lost/kv-share/prefill-device server files; rebase against upstream #34350/#33562/#32358; not generic.",
+      "order": 12
     },
     {
-      "id": "08-fork-model-features",
-      "order": 8,
+      "id": "13-generic-rebase-and-drops",
+      "classification": "mixed",
+      "files": [
+        "common/jinja/value.h",
+        "ggml/src/ggml-backend.cpp",
+        "ggml/src/ggml-cpu/ggml-cpu.c",
+        "ggml/src/ggml-cpu/ggml-cpu.cpp",
+        "ggml/src/ggml-vulkan/ggml-vulkan.cpp"
+      ],
+      "deps": [
+        "06-generic-build-windows"
+      ],
+      "tests": [],
+      "pr": {
+        "slug": "07-generic-llama-ggml",
+        "title": "07 generic llama ggml"
+      },
+      "notes": "Split from former 07f: generic files that conflict because upstream moved code (ggml-backend.cpp diagnostics/placement, ggml-cpu.c prefetch, ggml-cpu.cpp NULL vec_dot guard, ggml-vulkan cast) plus common/jinja/value.h (upstream #33820 now owns float_repr: drop ours). Split per fix and drop c hunks in next revision. See \u00a76.7.1.",
+      "order": 13
+    },
+    {
+      "id": "14-fork-model-features",
       "classification": "backend-only",
       "files": [
         "common/onebit-mtp-budget.h",
@@ -1284,18 +1379,23 @@
         "tools/mtmd/mtmd.cpp"
       ],
       "deps": [
-        "07-generic-llama-ggml"
+        "08-generic-ggml-llama-fixes",
+        "09-fork-quant-types",
+        "10-hrx-load-and-page-cache",
+        "11-model-feature-hooks",
+        "12-server-multi-instance",
+        "13-generic-rebase-and-drops"
       ],
       "tests": [],
       "pr": {
         "slug": "08-fork-model-features",
         "title": "08 fork model features"
       },
-      "notes": "Fork-specific model/converter/tooling features (Qwen4/ZAYA/Inkling2/Zamba2/kv-share/Hadamard/ROCmFP4/mtmd); keep or choose individual upstream model PRs by owner; plan 08-already-upstream-backports are detected as landed during replay."
+      "notes": "Fork-specific model/converter/tooling features (Qwen4/ZAYA/Inkling2/Zamba2/kv-share/Hadamard/ROCmFP4/mtmd); keep or choose individual upstream model PRs by owner; plan 08-already-upstream-backports are detected as landed during replay.",
+      "order": 14
     },
     {
-      "id": "09-docs-and-benchmarks",
-      "order": 9,
+      "id": "15-docs-and-benchmarks",
       "classification": "project-only",
       "files": [
         "MERGE-NOTES.md",
@@ -1311,7 +1411,8 @@
         "slug": "09-docs-and-benchmarks",
         "title": "09 docs and benchmarks"
       },
-      "notes": "Docs/benchmarks/notes; stays ours."
+      "notes": "Docs/benchmarks/notes; stays ours.",
+      "order": 15
     }
   ]
 }

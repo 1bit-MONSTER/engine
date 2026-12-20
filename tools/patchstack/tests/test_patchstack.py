@@ -134,6 +134,22 @@ class PatchstackTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("coverage failed", p.stdout + p.stderr)
 
+    def test_validate_rejects_dangling_or_future_deps(self) -> None:
+        broken = json.loads(self.manifest_path.read_text())
+        broken["topics"][0]["deps"] = ["03-rest"]  # later topic
+        path = self.root / "future-dep.json"
+        path.write_text(json.dumps(broken))
+        p = self.run_cli("validate", "--manifest", str(path), "--repo", str(self.repo))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not earlier in order", p.stdout + p.stderr)
+        broken = json.loads(self.manifest_path.read_text())
+        broken["topics"][0]["deps"] = ["99-missing"]
+        path = self.root / "missing-dep.json"
+        path.write_text(json.dumps(broken))
+        p = self.run_cli("validate", "--manifest", str(path), "--repo", str(self.repo))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("unknown 99-missing", p.stdout + p.stderr)
+
     def test_replay_clean_landed_conflict(self) -> None:
         # Build an independent upstream branch from the base: leaves a.txt
         # untouched (clean), already has b.txt's change (landed), and changed

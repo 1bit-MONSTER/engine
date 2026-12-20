@@ -339,8 +339,21 @@ if(ONEBIT_LLAMA_INPROC)
     endif()
     set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
-    set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # engine#3848 PR 0: link the fork's own server libraries into 1bit so the default GGUF route
+        # can run llama_server_run_with_handle in this process (app/llama_embed.cpp). The server
+        # libraries need the fork's common + tools; the Web UI and curl are not needed.
+        set(LLAMA_BUILD_COMMON ON CACHE BOOL "" FORCE)
+        set(LLAMA_BUILD_TOOLS ON CACHE BOOL "" FORCE)
+        set(LLAMA_BUILD_SERVER ON CACHE BOOL "" FORCE)
+        set(LLAMA_BUILD_UI OFF CACHE BOOL "" FORCE)
+        set(LLAMA_USE_PREBUILT_UI OFF CACHE BOOL "" FORCE)
+        set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
+    else()
+        set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
+        set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+        set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    endif()
     # engine#3848 item 1's GPU half, measured on a box-hold ticket: the HRX backend is a ggml BACKEND MODULE, and
     # ggml only loads modules when it is built for it -- with DL off `--ngl 999` places 29/29 layers on the CPU and
     # `GGML_BACKEND_PATH` does nothing; with DL on the same binary loads `libggml-hrx.so` and places 29/29 on HRX0
@@ -432,9 +445,35 @@ if(ONEBIT_LLAMA_INPROC)
         add_compile_definitions(GGML_MAX_NAME=160)
     endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT BUILD_SHARED_LIBS)
+        message(FATAL_ERROR "ONEBIT_LLAMA_INPROC on Linux embeds the fork llama-server (engine#3848 PR 0): "
+                            "BUILD_SHARED_LIBS=OFF would statically mix the fork's cpp-httplib 0.69 with the "
+                            "engine's 0.47 and bypass the -Wl,-Bsymbolic isolation; build with BUILD_SHARED_LIBS=ON")
+    endif()
     target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp app/llama_backends.cpp app/module_file.cpp)
     target_link_libraries(onebit PRIVATE llama ggml)
     target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # engine#3848 PR 0: embedded llama-server foundation. The fork vendors cpp-httplib 0.69 while
+        # engine uses 0.47; nothing crosses the boundary (loopback HTTP only), and -Bsymbolic binds the
+        # fork shared libraries' own httplib symbols locally so 0.47 cannot interpose them. A later PR
+        # unifies on 0.69. tests/embed_httplib_boundary_test.sh guards the boundary at link time.
+        target_sources(onebit PRIVATE app/llama_embed.cpp)
+        target_include_directories(onebit PRIVATE
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/common
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/tools/server)
+        target_link_libraries(onebit PRIVATE llama-server-impl server-context llama-common)
+        target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_EMBED=1)
+        if(TARGET llama-server-impl)
+            target_link_options(llama-server-impl PRIVATE -Wl,-Bsymbolic)
+        endif()
+        if(TARGET llama-common)
+            target_link_options(llama-common PRIVATE -Wl,-Bsymbolic)
+        endif()
+        if(TARGET llama-server)
+            add_dependencies(onebit llama-server)
+        endif()
+    endif()
     # A backend MODULE is not linked into onebit, so nothing in the target graph would build it before the smoke row
     # runs. Where it LANDS reuses #4358's script rather than a second mechanism: ggml resolves modules from the
     # executable's directory (measured: with them in build/bin, `1bit llama-probe` printed `ggml devices (0)`), and
@@ -1096,6 +1135,19 @@ if(ONEBIT_LLAMA_INPROC)
     add_python_test(llama_inproc ${CMAKE_SOURCE_DIR}/tests/llama_inproc_test.py $<TARGET_FILE:onebit>)
     if(TEST llama_inproc)
         set_tests_properties(llama_inproc PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(TARGET llama-server-impl AND TARGET llama-common)
+            add_test(NAME embed_httplib_boundary COMMAND bash ${CMAKE_SOURCE_DIR}/tests/embed_httplib_boundary_test.sh
+                     $<TARGET_FILE:llama-server-impl> $<TARGET_FILE:llama-common>)
+        endif()
+        if(TARGET llama-server)
+            add_test(NAME embed_server COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_server_test.py
+                     $<TARGET_FILE:onebit> $<TARGET_FILE:llama-server>)
+            set_tests_properties(embed_server PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+            set_tests_properties(embed_server PROPERTIES
+                ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py")
+        endif()
     endif()
 endif()
 # engine#1864: the ordering rule itself, checked on the file (no configure, no build): every ${Python3_EXECUTABLE} use has

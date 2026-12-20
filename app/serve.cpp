@@ -99,6 +99,9 @@
 #include "llama_backends.h"   // P3: the Vulkan fact is the roster, not a file
 #if defined(ONEBIT_LLAMA_INPROC)
 #include "llama_inproc.h"     // P2: the GGUF route serves from this process by default (owner 12-13 16:00)
+#if defined(ONEBIT_LLAMA_EMBED)
+#include "llama_embed.h"      // engine#3848 PR 0: embedded fork llama-server on loopback
+#endif
 #endif
 #include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
 #ifdef __APPLE__
@@ -837,10 +840,11 @@ class Child {
 public:
     Child(const std::vector<std::string>& argv, const std::vector<std::string>& env_extra, int port,
           std::string ready_path = "/health", std::function<void(const std::string&)> on_line = nullptr,
-          const std::vector<std::string>& env_override = {})
+          const std::vector<std::string>& env_override = {}, bool embed = false)
         : port_(port), learned_port_(std::make_shared<std::atomic<int>>(port)),
           ready_path_(std::move(ready_path)) {
         (void)on_line;  // the backend's stderr is its own on Windows
+        if (embed) throw std::runtime_error("embedded llama-server is a Linux route (engine#3848)");
         // the command line, each argument quoted the way CommandLineToArgvW reads it back
         std::string cmd;
         for (const auto& a : argv) {
@@ -916,9 +920,20 @@ public:
     // on_line, where given, sees every complete line the backend writes to its stderr (Linux)
     Child(const std::vector<std::string>& argv, const std::vector<std::string>& env_extra, int port,
           std::string ready_path = "/health", std::function<void(const std::string&)> on_line = nullptr,
-          const std::vector<std::string>& env_override = {})
+          const std::vector<std::string>& env_override = {}, bool embed = false)
         : port_(port), learned_port_(std::make_shared<std::atomic<int>>(port)),
           ready_path_(std::move(ready_path)) {
+        if (embed) {
+#if defined(ONEBIT_LLAMA_EMBED)
+            embed_ = true;
+            std::string err;
+            if (!onebit_llama_embed_start(argv, env_extra, env_override, err))
+                throw std::runtime_error("cannot start embedded llama-server: " + err);
+            return;
+#else
+            throw std::runtime_error("embedded llama-server is not built in this binary");
+#endif
+        }
         std::vector<char*> args;
         for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
         args.push_back(nullptr);
@@ -1001,6 +1016,9 @@ public:
     // backend busy in a long dispatch); the escalation stays, a hung backend for ever is worse.
     // A child that already exited (reaped by alive()) needs nothing: no signal, no wait.
     void stop() {
+#if defined(ONEBIT_LLAMA_EMBED)
+        if (embed_) { onebit_llama_embed_stop(); return; }
+#endif
         if (pid_ <= 0 || reap(WNOHANG)) return;
         ::kill(pid_, SIGTERM);
         const int grace = stop_grace_s();
@@ -1015,10 +1033,18 @@ public:
         reap(0);
     }
 
-    bool alive() const { return pid_ > 0 && !reap(WNOHANG); }
+    bool alive() const {
+#if defined(ONEBIT_LLAMA_EMBED)
+        if (embed_) return onebit_llama_embed_running();
+#endif
+        return pid_ > 0 && !reap(WNOHANG);
+    }
 
     // how the child ended ("exit 3", "signal 6"), "" while it runs or before it was reaped
     std::string exit_text() const {
+#if defined(ONEBIT_LLAMA_EMBED)
+        if (embed_) return onebit_llama_embed_running() ? std::string() : "embedded llama-server thread ended";
+#endif
         if (!exited_) return "";
         if (WIFEXITED(status_)) return "exit " + std::to_string(WEXITSTATUS(status_));
         if (WIFSIGNALED(status_)) return "signal " + std::to_string(WTERMSIG(status_));
@@ -1028,6 +1054,9 @@ public:
     // The watchdog's stop: SIGKILL at once (a wedged GPU process does not act on SIGTERM), then
     // up to `wait` for it to go. False when it is still there (stuck in the kernel).
     bool kill_now(std::chrono::seconds wait) {
+#if defined(ONEBIT_LLAMA_EMBED)
+        if (embed_) { (void) wait; onebit_llama_embed_stop(); return true; }
+#endif
         if (reap(WNOHANG)) return true;
         ::kill(pid_, SIGKILL);
         const auto end = std::chrono::steady_clock::now() + wait;
@@ -1037,7 +1066,14 @@ public:
         }
         return false;
     }
-    int pid() const { return int(pid_); }
+    int pid() const {
+#if defined(ONEBIT_LLAMA_EMBED)
+        // An embedded instance is a thread in THIS process: report the process pid for diagnostics and
+        // watchdog lines. wait_ready skips port_owner for embed_; nothing signal-based targets this value.
+        if (embed_) return int(::getpid());
+#endif
+        return int(pid_);
+    }
 #endif
     // the backend's last stderr lines (empty where serve does not pass its stderr through)
     std::vector<std::string> last_lines(size_t n) const { return tail_->last(n); }
@@ -1046,6 +1082,9 @@ public:
     // because the not-ready verdict usually reads it while the child is still an unreaped zombie, and it
     // decodes the code: status_ holds the raw wait status (exit(3) would otherwise print as 768).
     int exit_status() const {
+#if defined(ONEBIT_LLAMA_EMBED)
+        if (embed_) return onebit_llama_embed_exit_status();
+#endif
         if (!exited_ && pid_ > 0) reap(WNOHANG);
         if (!exited_) return -1;
         if (WIFEXITED(status_)) return WEXITSTATUS(status_);
@@ -1117,7 +1156,7 @@ public:
             }
             if (auto r = c->Get(ready_path_); r && r->status == 200) {
 #if defined(__linux__)
-                if (port_owner(pid_, port()) == PortOwner::kOther) {
+                if (!embed_ && port_owner(pid_, port()) == PortOwner::kOther) {
                     // engine#3130: something else owns this port. Two cases, one answer each: our child may still bind it
                     // (or die with EADDRINUSE and let #2537's relaunch fire) -- so keep polling -- but a port held for
                     // good must be refused, so the wait is bounded by ONEBIT_FOREIGN_PORT_GRACE_S. Printed on the first
@@ -1180,6 +1219,7 @@ private:
         pid_ = -1;
         return true;
     }
+    bool embed_ = false;          // engine#3848 PR 0: the instance is a thread in this process, not a child pid
     mutable pid_t pid_ = -1;      // the running child; -1 once reaped (or never started)
     mutable bool exited_ = false; // reaped with a status (status_)
     mutable int status_ = 0;
@@ -1421,6 +1461,9 @@ struct Launch {
     // true: this backend runs in THIS process (onebit_llama_inproc_open), not as a child. argv/env are then a
     // description for --print-backend rather than something to exec.
     bool inproc = false;
+    // engine#3848 PR 0: the fork's own llama-server runs in THIS process on `port` (app/llama_embed.h).
+    // argv/env are the real child command line; serve forwards HTTP to `port` exactly as for a child.
+    bool embed = false;
     bool drop_model = false;
     std::string set_model;
     bool mtp = false;
@@ -1438,7 +1481,8 @@ struct Launch {
 // card while it prepares, so the card's registration state decides (app/loom_route.h, loom_ready).
 template <class OnLine>
 std::unique_ptr<Child> start_child(const Launch& b, OnLine&& on_line) {
-    auto c = std::make_unique<Child>(b.argv, b.env, b.port, b.ready_path, std::forward<OnLine>(on_line), b.env_override);
+    auto c = std::make_unique<Child>(b.argv, b.env, b.port, b.ready_path, std::forward<OnLine>(on_line), b.env_override,
+                                     b.embed);
     if (b.loom)
         c->set_ready_check(
             [id = b.loom_model](const std::string& body, std::string& why) {
@@ -1975,6 +2019,13 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
     if (o.parallel > 1) { why_not = "--parallel > 1 is the child's"; return false; }
+    // engine#3848 PR 0 review (cl-strixguide): --laya builds one backend per device (hrx + cpu); the
+    // embedded instance is one per process (the fork's stream-session manager is process-global), so the
+    // device router keeps every backend a child as it was before the embed.
+    if (o.laya_auto || !o.laya_model.empty()) {
+        why_not = "--laya runs a backend per device; the embedded instance is one per process";
+        return false;
+    }
     if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's"; return false; }
     // The four below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg
     // (app/llama_inproc.h: model, alias, ngl, n_ctx) -- so the in-process route must hand them to the child instead of
@@ -2000,6 +2051,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         std::fprintf(stderr, "1bit serve: %s carries its own MTP head; serving without drafting: %s\n",
                      o.model.c_str(), why.c_str());
     std::string why_not;
+#if defined(ONEBIT_LLAMA_EMBED)
+    // engine#3848 PR 0: the fork's own llama-server runs in this process on the loopback port; build the
+    // real child command line below and mark the launch embedded at the end. The child-only feature
+    // reasons still select the child (each feature PR removes its own reason on top of this base).
+    const bool want_embed = inproc_route_possible(o, device, why_not);
+#else
     if (inproc_route_possible(o, device, why_not)) {
         // The default route for a GGUF: this process, no child. argv is a description for --print-backend and for the
         // one line serve logs, not something to exec (Launch::inproc).
@@ -2014,6 +2071,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         l.argv = {"1bit", "in-process", o.model};
         return l;
     }
+#endif
     // The modes and the flags that NAME the child are not fall-backs: --print-backend exists to print the child's plan,
     // --llama-server names the binary, and --llama-child asked for it -- so none of them adds a line to stderr (the
     // template-pin row counts lines on that path -- CI, 12-13). A feature forced onto the child is a fall-back, and says so.
@@ -2173,6 +2231,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         } else if (const std::string fa = default_flash_attn(gguf_architecture(o.model)); !fa.empty()) {
             // engine#3709 (#3804 review): llama-server's -fa auto resolves to ON for an architecture with no FA node,
             // which builds the worse graph; app/fa_default.h says which and why. A value the user gave wins (above).
+#if defined(ONEBIT_LLAMA_EMBED)
+            if (want_embed)
+                std::fprintf(stderr, "1bit serve: -fa %s for %s in-process (llama's default resolves to %s here; "
+                                     "engine#3709)\n", fa.c_str(), gguf_architecture(o.model).c_str(),
+                             fa == "off" ? "on" : "off");
+#endif
             argv.insert(argv.end(), {"-fa", fa});
         }
         if (o.moe_slots != 0) {
@@ -2403,6 +2467,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         for (const auto& line : recipes.apply(facts, argv, env))
             std::fprintf(stderr, "1bit serve: recipe %s\n", line.c_str());
     }
+#if defined(ONEBIT_LLAMA_EMBED)
+    if (want_embed) {
+        l.embed = true;
+        l.inproc = false;
+    }
+#endif
     return l;
 }
 
@@ -5114,7 +5184,21 @@ int serve_child(const Options& given) {
         for (size_t k = 0; k < backends.size(); ++k) {
             auto& b = backends[k];  // mutable: the fall-back below clears `inproc`, or dispatch would keep answering from
                                     // the route that just failed to load (measured 12-13: 503 "model is loading" forever)
-            std::fprintf(stderr, "1bit serve: %s on %s (%s)\n", id.c_str(), b.device.c_str(), b.argv[0].c_str());
+            std::fprintf(stderr, "1bit serve: %s on %s (%s%s)\n", id.c_str(), b.device.c_str(), b.argv[0].c_str(),
+                         b.embed ? ", embedded in this process" : "");
+#if defined(ONEBIT_LLAMA_EMBED)
+            if (b.embed && b.device == "cpu") {
+                std::string dis = "1";
+                if (const char * env = std::getenv("GGML_HRX_DISABLE")) dis = env;
+                else {
+                    for (const auto & kv : b.env) {
+                        if (kv.rfind("GGML_HRX_DISABLE=", 0) == 0) { dis = kv.substr(17); break; }
+                    }
+                }
+                std::fprintf(stderr, "1bit serve: %s embedded in this process on cpu: ngl 0, GGML_HRX_DISABLE=%s\n",
+                             id.c_str(), dis.c_str());
+            }
+#endif
             if (b.inproc) {
                 // P2 default: the model lives in this process. `ngl` follows the device the route chose: 999 asks the
                 // loader for every layer the backend takes, which is what the child's `-ngl 99` did.

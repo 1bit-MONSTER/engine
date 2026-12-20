@@ -32,6 +32,16 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > field**, with the child's only edge being its prompt-prefix cache (warm 0.094 s vs 0.107 s).
 > Child-only still, therefore `--llama-child`: `GET /slots`, `GET /props`, the backend half of
 > `GET /metrics`, and `/tokenize`-family routes where they are proxy-only.
+>
+> **Since 12-20 (engine#3848 PR 0) the Linux default in-process route embeds the fork's own
+> `llama-server` in `1bit`** (`llama_server_run_with_handle`, reached over loopback from serve, so
+> the answering code is the child's code and a `--llama-child` request reaches the child process).
+> One embedded instance runs per process at a time; its stream-session manager is process-global.
+> If the embedded instance dies, **serve exits non-zero** and Lemonade or systemd restarts it (the
+> child route's mid-run restart does not apply in-process); `--llama-child` still selects the child
+> process for one release. The embedded server uses the fork's vendored cpp-httplib 0.69 while 1bit's
+> own HTTP layer uses 0.47; nothing crosses the boundary (loopback HTTP only), and moving 1bit to 0.69
+> is a follow-up.
 On HRX the whole graph runs on the GPU or the model does not load: 43 of 43 configurations in the
 2026-10-20 census had 0 nodes off HRX. `1bit serve` exposes nothing but an OpenAI-compatible API,
 so it also works on its own with any OpenAI client.

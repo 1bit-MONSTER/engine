@@ -95,6 +95,8 @@ port=$(serve_port_wait "$scratch/serve.log" "$pid") || { echo "FAIL serve never 
 api="http://127.0.0.1:$port"
 for _ in $(seq 1 300); do curl -sf -o /dev/null "$api/health" && break; sleep 0.1; done
 
+check "--laya keeps every device a child (no embedded backend in the device router)" \
+    '[ "$(grep -c "embedded in this process" "$scratch/serve.log" || true)" = 0 ]'
 argv=$(head -1 "$scratch/daemon.log" 2>/dev/null)
 check "serve starts the daemon on the pinned GGUF, typed-decisions, HRX" \
     '[[ "$argv" == *"\"daemon\", \"$scratch/laya/gguf/laya_typed_decisions_q8_0.gguf\", \"--family\", \"typed-decisions\", \"--device\", \"hrx\""* ]]'

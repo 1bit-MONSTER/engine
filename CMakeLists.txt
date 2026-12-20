@@ -451,7 +451,28 @@ if(ONEBIT_LLAMA_INPROC)
                             "engine's 0.47 and bypass the -Wl,-Bsymbolic isolation; build with BUILD_SHARED_LIBS=ON")
     endif()
     target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp app/llama_backends.cpp app/module_file.cpp)
-    target_link_libraries(onebit PRIVATE llama ggml)
+    # engine#3848 follow-up (owner 12-20 15:45): in an HRX source build the embedded server, llama/ggml and the
+    # server libraries come from the SAME external tree as the shipped hrx/llama/bin/llama-server child
+    # (amdclang + GGML_CPU_ALL_VARIANTS=OFF, cmake/hrx.cmake). Linking the root fork here would build the
+    # embedded server with the engine's compiler + all-variants CPU backend, i.e. not like the child the
+    # package ships. CPU-only builds (ONEBIT_HRX=OFF) and drop builds keep the root fork as before.
+    set(_onebit_embed_hrx_external FALSE)
+    if(ONEBIT_HRX AND NOT ONEBIT_BINARY_DROP_HRX_BIN)
+        set(_onebit_embed_hrx_external TRUE)
+    endif()
+    if(_onebit_embed_hrx_external)
+        target_include_directories(onebit PRIVATE
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/common
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/tools/server
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/include
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/include
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/vendor/nlohmann
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/vendor/sheredom
+            ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/tools/mtmd)
+        target_compile_definitions(onebit PRIVATE GGML_BACKEND_DL GGML_SHARED LLAMA_SHARED LLAMA_SUBPROCESS)
+    else()
+        target_link_libraries(onebit PRIVATE llama ggml)
+    endif()
     target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # engine#3848 PR 0: embedded llama-server foundation. The fork vendors cpp-httplib 0.69 while
@@ -462,16 +483,20 @@ if(ONEBIT_LLAMA_INPROC)
         target_include_directories(onebit PRIVATE
             ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/common
             ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/tools/server)
-        target_link_libraries(onebit PRIVATE llama-server-impl server-context llama-common)
         target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_EMBED=1)
-        if(TARGET llama-server-impl)
-            target_link_options(llama-server-impl PRIVATE -Wl,-Bsymbolic)
-        endif()
-        if(TARGET llama-common)
-            target_link_options(llama-common PRIVATE -Wl,-Bsymbolic)
-        endif()
-        if(TARGET llama-server)
-            add_dependencies(onebit llama-server)
+        if(_onebit_embed_hrx_external)
+            # Linked after include(cmake/hrx.cmake) creates the llama_hrx target (and add_dependencies).
+        else()
+            target_link_libraries(onebit PRIVATE llama-server-impl server-context llama-common)
+            if(TARGET llama-server-impl)
+                target_link_options(llama-server-impl PRIVATE -Wl,-Bsymbolic)
+            endif()
+            if(TARGET llama-common)
+                target_link_options(llama-common PRIVATE -Wl,-Bsymbolic)
+            endif()
+            if(TARGET llama-server)
+                add_dependencies(onebit llama-server)
+            endif()
         endif()
     endif()
     # A backend MODULE is not linked into onebit, so nothing in the target graph would build it before the smoke row
@@ -1137,13 +1162,26 @@ if(ONEBIT_LLAMA_INPROC)
         set_tests_properties(llama_inproc PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
     endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        if(TARGET llama-server-impl AND TARGET llama-common)
+        # NOTE: cmake/hrx.cmake is included later in this file, so TARGET llama_hrx is not defined yet here;
+        # _onebit_embed_hrx_external (set with the onebit target above) is the condition.
+        if(_onebit_embed_hrx_external)
+            set(_embed_server_lib "${CMAKE_BINARY_DIR}/hrx/llama/bin/libllama-server-impl.so")
+            set(_embed_common_lib "${CMAKE_BINARY_DIR}/hrx/llama/bin/libllama-common.so.1")
+            set(_embed_child_bin "${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server")
+            add_test(NAME embed_httplib_boundary COMMAND bash ${CMAKE_SOURCE_DIR}/tests/embed_httplib_boundary_test.sh
+                     ${_embed_server_lib} ${_embed_common_lib})
+        elseif(TARGET llama-server-impl AND TARGET llama-common)
             add_test(NAME embed_httplib_boundary COMMAND bash ${CMAKE_SOURCE_DIR}/tests/embed_httplib_boundary_test.sh
                      $<TARGET_FILE:llama-server-impl> $<TARGET_FILE:llama-common>)
         endif()
-        if(TARGET llama-server)
+        if(_onebit_embed_hrx_external)
+            add_test(NAME embed_server COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_server_test.py
+                     $<TARGET_FILE:onebit> ${_embed_child_bin})
+        elseif(TARGET llama-server)
             add_test(NAME embed_server COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_server_test.py
                      $<TARGET_FILE:onebit> $<TARGET_FILE:llama-server>)
+        endif()
+        if(TEST embed_server)
             set_tests_properties(embed_server PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
             set_tests_properties(embed_server PROPERTIES
                 ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py")
@@ -2349,6 +2387,17 @@ if(ONEBIT_HRX)
     # A drop build has no llama_hrx target: the prebuilt server and its libraries come from the drop.
     if(TARGET llama_hrx)
         add_dependencies(onebit llama_hrx)
+    endif()
+    if(ONEBIT_LLAMA_INPROC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND _onebit_embed_hrx_external AND TARGET llama_hrx)
+        set(_hrx_llama_libdir "${CMAKE_BINARY_DIR}/hrx/llama/bin")
+        target_link_libraries(onebit PRIVATE
+            "${_hrx_llama_libdir}/libllama-server-impl.so"
+            "${_hrx_llama_libdir}/libllama-common.so.1"
+            "${_hrx_llama_libdir}/libmtmd.so.1"
+            "${_hrx_llama_libdir}/libllama.so.1"
+            "${_hrx_llama_libdir}/libggml.so.1"
+            "${_hrx_llama_libdir}/libggml-base.so.1")
+        set_property(TARGET onebit APPEND PROPERTY BUILD_RPATH "${_hrx_llama_libdir}")
     endif()
     onebit_build_relative(ONEBIT_HRX_SERVER _onebit_hrx_server)
     # ONEBIT_HRX_LIBHSA (the auto-detected path in the cache) is NOT compiled in. It is a *build-machine* path by

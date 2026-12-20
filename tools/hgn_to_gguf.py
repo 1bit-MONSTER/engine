@@ -1541,13 +1541,15 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         planes.update(_plane_names(row))
     written = [r for r in rows if _refusal(r) is None and r["name"] not in planes]
 
-    def planes_present(rows, bad_planes=None):
+    def planes_present(check_rows, bad_planes=None):
         # One implementation of "which planes exist": missing_planes() is what --plan and --audit count with, and it
         # needs the WHOLE container's rows to resolve a layer's shared `.su`, so it is evaluated once here and the
         # per-row answer is looked up rather than recomputed.
         if bad_planes is None:
-            bad_planes = {id(r): what for r, what in missing_planes(rows)}
-        for row in rows:                        # checked before the head is written, so no partial file
+            # Built from the WHOLE container: the plane rows are dropped from `written`, so keying over the
+            # filtered list made every ht tensor look like it was missing its own .suh/.svh
+            bad_planes = {(r.get("orig", r["name"])): what for r, what in missing_planes(rows)}
+        for row in check_rows:                        # checked before the head is written, so no partial file
             if row.get("join_rows"):
                 planes_present(row["join_rows"], bad_planes)   # each half's own planes; the join carries none
                 continue
@@ -1555,8 +1557,9 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                 continue
             # The ht rotation planes come from missing_planes(), the same function --plan and --audit count with: two
             # implementations of "which planes exist" is how the three verbs came to disagree in the first place.
-            if id(row) in bad_planes:
-                raise H.BadContainer(f"{row['name']}: {bad_planes[id(row)]}, so its values cannot be un-rotated")
+            key = row.get("orig", row["name"])
+            if key in bad_planes:
+                raise H.BadContainer(f"{row['name']}: {bad_planes[key]}, so its values cannot be un-rotated")
             for key in _plane_names(row) if row["dtype"] != 16 else ():
                 if key not in by_name:
                     raise H.BadContainer(f"{row['name']}: its sign plane {key} is not in the container, so "
@@ -1597,8 +1600,9 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         spec = head_fix_of(row) if arch == "qwen4exp" else None
         if spec is not None:
             rows = -(-row["elements"] // row["dims"][-1])
+            heads = heads_of_row(row, spec) if spec != "vector" else None
             values = head_fix_values(values, spec, rows, log_exp=row["name"].endswith("ssm_a"),
-                                     row_name=row["name"])
+                                     row_name=row["name"], heads=heads)
         return values
 
     def payload_plain(out, row):
@@ -1644,8 +1648,11 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
             spec = head_fix_of(row) if arch == "qwen4exp" else None
             if spec is not None:
                 rows = -(-row["elements"] // row["dims"][-1])
+                # 32 value heads here, 48 in the 27B family: the count comes from the row's own geometry
+                # (heads_of_row); using head_fix_values' 48 default raised on in_proj_qkv's 8192-row join.
+                heads = heads_of_row(row, spec) if spec != "vector" else None
                 values = head_fix_values(values, spec, rows, log_exp=row["name"].endswith("ssm_a"),
-                                         row_name=row["name"])
+                                         row_name=row["name"], heads=heads)
             out.write(np.asarray(values, dtype="<f4").tobytes())
             return
         if is_planar(row):
@@ -1749,6 +1756,29 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
         meta_arch = next((value for key, _, value in kv if key == "general.architecture"), None)
         written, unnamed = _llamacpp_rows(written, drafter=drafter, **_drafter_trunk(drafter_from))
         planes_present(written)                 # under their new names, where a split half still needs its planes
+        if meta_heads_box[0] is None:
+            try:
+                meta_heads_box[0] = qwen4exp_value_heads(_meta_kv(ref), meta_arch, ref)
+            except H.BadContainer as e:
+                # A reference can lack the value-head count (measured: Qwen4-35B-A3B-UD-Q4_K_M shard 1 states
+                # qwen4exp.attention.head_count 16 and no qwen4exp.linear_num_value_heads). Derive it from the
+                # container's own head-carrying rows and require them to agree; a disagreement still refuses.
+                derived = set()
+                for row in written:
+                    parts = row["name"].split(".")
+                    shape = parts[2].split(".")[0] if len(parts) > 2 else ""
+                    sp = HEAD_FIX.get(shape)
+                    if sp is None or sp == "vector":
+                        continue
+                    h = heads_of_row(row, sp)
+                    if h is not None:
+                        derived.add(h)
+                if len(derived) > 1:
+                    raise H.BadContainer(f"{e}; the container's rows derive {sorted(derived)} value heads")
+                if len(derived) == 1:          # none derived: leave the refusal to the row that needs it
+                    meta_heads_box[0] = derived.pop()
+                    print(f"value heads: {meta_heads_box[0]} derived from the container rows ({ref} has no count)",
+                          file=sys.stderr)
         for name, why in unnamed:
             print(f"not written: {name} -- {why}", file=sys.stderr)
         if unnamed and not allow_partial:
@@ -3421,6 +3451,51 @@ def self_test():
                                                       ("blk.0.attn_gate.weight", (64, 32), GGML_TYPE_F16)], infos
         assert len(data) - data_at == 48 * 4 + 32 * 64 * 2, len(data) - data_at
 
+    def the_dropped_plane_rows_still_count_for_the_plane_check():
+        """`convert` drops the `.suh`/`.svh` rows from `written` before it checks every ht row's planes; the
+        check ran `missing_planes(written)` and keyed by id, so every ht tensor in the real container said its
+        own plane was not in the container (measured on qwen4-35b-a3b-ht4 after #4652)."""
+        dims = (2, 128, 256)
+        path = synth([("layers.0.mlp.experts.down_proj.weight", 16, dims, payload_bytes(16, dims), 0, 0x1208),
+                      ("layers.0.mlp.experts.down_proj.svh", 2, (256,), 512, 0, 0),
+                      ("layers.0.mlp.experts.down_proj.suh", 2, (256,), 512, 0, 0)])
+        out = path + ".gguf"
+        tmp.append(out)
+        assert convert(path, out) == 0, "an ht row whose planes are in the container converts"
+        assert [i[0] for i in read_gguf(out)[0]] == ["layers.0.mlp.experts.down_proj.weight"]
+
+    def a_32_head_container_converts_through_the_join_path_and_a_countless_reference():
+        """The fused `attn_qkv_gate` goes through `_final_values`, which passed no `heads` to `head_fix_values`,
+        so a 32-head container was reordered with the 48-head map and raised on the 8192-row join (measured on
+        qwen4-35b-a3b-ht4). A reference that omits `linear_num_value_heads` (the real Qwen4-35B-A3B-UD-Q4_K_M
+        shard 1 does) has the count derived from the container's own rows; rows that disagree still refuse."""
+        def ref(with_count):
+            kv = [("general.architecture", GGUF_STRING, "qwen4exp"),
+                  ("qwen4exp.block_count", GGUF_UINT32, 1)]
+            if with_count:
+                kv.append(("qwen4exp.linear_num_value_heads", GGUF_UINT32, 32))
+            with tempfile.NamedTemporaryFile(suffix=".ref.gguf", delete=False) as f:
+                f.write(_gguf_head({"version": 2}, [], arch="qwen4exp", kv=kv)[0])
+                p = f.name
+            tmp.append(p)
+            return p
+        rows = [("layers.0.linear_attn.in_proj_qkv.weight", 2, (8192, 32), 8192 * 64, 0),
+                ("layers.0.linear_attn.in_proj_z.weight", 2, (4096, 32), 4096 * 64, 0)]
+        path = synth(rows)
+        for with_count in (True, False):
+            out = f"{path}.{with_count}.gguf"
+            tmp.append(out)
+            assert convert(path, out, arch="qwen4exp", ref=ref(with_count)) == 0, with_count
+            info = read_gguf(out)[0]
+            assert [(i[0], i[1]) for i in info] == [("blk.0.attn_qkv_gate.weight", (32, 12288))], info
+        bad = synth([("layers.0.linear_attn.in_proj_qkv.weight", 2, (8192, 32), 8192 * 64, 0),
+                     ("layers.0.linear_attn.out_proj.weight", 2, (32, 6144), 32 * 6144 * 2, 0)])
+        try:
+            convert(bad, bad + ".gguf", arch="qwen4exp", ref=ref(False))
+            raise AssertionError("rows that imply different head counts must refuse")
+        except H.BadContainer as e:
+            assert "value heads" in str(e), e
+
     def a_decoded_row_reads_the_same_in_bands():
         """The PLE tensor is one 51 GB row group; read whole it asks for 204 GB of f32, so it is decoded in
         bands, and a band has to be the payload the whole read would have been, byte for byte."""
@@ -3674,6 +3749,10 @@ def self_test():
               head_fix_of_dispatches_a_32_head_container, False),
              ("a 1-D row is written as F32, the branch a decoded payload never reaches",
               a_one_dimensional_row_is_written_as_f32, False),
+             ("the dropped plane rows still count for the plane check",
+              the_dropped_plane_rows_still_count_for_the_plane_check, False),
+             ("a 32-head container converts through the join path and a countless reference",
+              a_32_head_container_converts_through_the_join_path_and_a_countless_reference, False),
              ("a decoded row read in bands is the row read whole", a_decoded_row_reads_the_same_in_bands, False),
              ("the zero-centred norms are written as 1 + w, and the gated delta-net norm is not",
               the_zero_centred_norms_are_written_as_one_plus_w, False),

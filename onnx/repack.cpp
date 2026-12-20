@@ -34,11 +34,14 @@
 
 #include "repack.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -323,17 +326,39 @@ Report repack(const std::string& dir, const std::string& out, bool int8_f16) {
     for (const auto& p : m.passed) {
         onebit::hf2gguf::OutTensor t;
         t.name = p.gguf;
-        for (auto it = p.dims.rbegin(); it != p.dims.rend(); ++it) t.dims.push_back(uint64_t(*it));
         const uint8_t* bytes = src.at(p.raw);
+        uint64_t elem = 0;
         if (p.dtype == "FLOAT") {
             // llama.cpp keeps the norms it is given; every checkpoint route here writes them F32.
             t.dtype = "F32";
+            elem = 4;
         } else if (p.dtype == "FLOAT16") {
             t.dtype = "F16";
+            elem = 2;
         } else {
             throw std::runtime_error(p.onnx + ": a " + p.dtype + " tensor nothing quantises has no ggml type here");
         }
-        t.bytes.assign(reinterpret_cast<const char*>(bytes), reinterpret_cast<const char*>(bytes) + p.bytes);
+        if (p.transpose) {
+            // ONNX MatMul weight [K, N] row-major -> ggml [ne0=K, ne1=N] with N rows of K.
+            // `row_offset`/`rows` select the fused qkv_proj's q/k/v output rows.
+            if (p.K <= 0 || p.N <= 0 || p.rows <= 0 || p.row_offset < 0 || p.row_offset + p.rows > p.N)
+                throw std::runtime_error(p.onnx + ": bad MatMul transpose geometry");
+            t.dims = {uint64_t(p.K), uint64_t(p.rows)};
+            std::vector<char> out(static_cast<size_t>(uint64_t(p.K) * uint64_t(p.rows) * elem));
+            const uint64_t srcN = static_cast<uint64_t>(p.N), K = static_cast<uint64_t>(p.K);
+            for (uint64_t n = 0; n < static_cast<uint64_t>(p.rows); ++n) {
+                const uint64_t src_col = static_cast<uint64_t>(p.row_offset) + n;
+                for (uint64_t k = 0; k < K; ++k) {
+                    const uint64_t si = (k * srcN + src_col) * elem;
+                    const uint64_t di = (n * K + k) * elem;
+                    std::memcpy(out.data() + di, bytes + si, static_cast<size_t>(elem));
+                }
+            }
+            t.bytes = std::move(out);
+        } else {
+            for (auto it = p.dims.rbegin(); it != p.dims.rend(); ++it) t.dims.push_back(uint64_t(*it));
+            t.bytes.assign(reinterpret_cast<const char*>(bytes), reinterpret_cast<const char*>(bytes) + p.bytes);
+        }
         tensors.push_back(std::move(t));
     }
 
@@ -342,6 +367,39 @@ Report repack(const std::string& dir, const std::string& out, bool int8_f16) {
     opt.out = out;
     opt.dtype = "bf16";
     opt.quant = "none";
+    // engine#3859: higher-precision GenAI packages (Starling fp32 / xiaoyao fp16) ship no config.json;
+    // synthesize the checkpoint metadata from genai_config + the graph geometry so the GGUF writer
+    // stays the one conversion uses.
+    std::error_code ec;
+    if (!fs::exists(fs::path(dir) / "config.json", ec)) {
+        nlohmann::json cfg;
+        if (!m.hf_arch.empty()) cfg["architectures"] = nlohmann::json::array({m.hf_arch});
+        cfg["model_type"] = m.model_type.empty() ? m.arch : m.model_type;
+        cfg["num_hidden_layers"] = m.layers;
+        cfg["hidden_size"] = m.hidden;
+        cfg["num_attention_heads"] = m.heads;
+        cfg["num_key_value_heads"] = m.kv_heads;
+        cfg["head_dim"] = m.head_dim;
+        if (m.intermediate > 0) cfg["intermediate_size"] = m.intermediate;
+        cfg["rms_norm_eps"] = 1e-6;
+        cfg["max_position_embeddings"] = m.context;
+        cfg["rope_theta"] = m.rope_theta > 0.0 ? m.rope_theta : 10000.0;
+        cfg["vocab_size"] = m.vocab;
+        cfg["tie_word_embeddings"] = true;
+        cfg["torch_dtype"] = "float32";
+        // The token ids the package's own genai_config.json states (bos 151643 for Qwen3; the
+        // tokenizer_config.json alone leaves bos at the writer's default 0).
+        std::ifstream gin(fs::path(dir) / "genai_config.json");
+        if (gin) {
+            nlohmann::json gj;
+            gin >> gj;
+            if (gj.contains("model") && gj["model"].is_object()) {
+                for (const char* k : {"bos_token_id", "eos_token_id", "pad_token_id", "unk_token_id"})
+                    if (gj["model"].contains(k)) cfg[k] = gj["model"][k];
+            }
+        }
+        opt.config_json = cfg.dump();
+    }
     const auto r = onebit::hf2gguf::write_tensors(opt, m.arch, std::move(tensors), m.rope_theta);
     rep.tensors = r.tensors;
     rep.bytes = r.data_bytes;

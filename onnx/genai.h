@@ -81,6 +81,13 @@ struct Passed {
     std::vector<int64_t> dims;
     uint64_t bytes = 0;
     bool external = false;
+    // A plain `MatMul` weight in ORT's graph is stored [K, N] row-major while a ggml tensor is
+    // [ne0=K, ne1=N] with N rows of K: `transpose` asks the repack to transpose it, and
+    // `row_offset`/`rows` select a slice of the output rows (the fused qkv_proj split into q/k/v).
+    // Non-MatMul tensors keep the old byte-for-byte copy path.
+    bool transpose = false;
+    int64_t K = 0, N = 0;
+    int64_t row_offset = 0, rows = 0;
     // The same byte-addressing a Weight carries: inline (`raw`) or a side file, for a package whose
     // weights are `model.onnx.data`.
     struct Slab {
@@ -97,6 +104,7 @@ struct Model {
     std::string arch, hf_arch;       // "qwen3" and the `architectures[0]` it came from
     std::string model_type;          // genai_config.json's model.type
     int64_t layers = 0, hidden = 0, heads = 0, kv_heads = 0, head_dim = 0, vocab = 0, context = 0;
+    int64_t intermediate = 0;        // MLP width, from the first mlp.gate_proj/up_proj weight (higher-precision exports have no config.json)
     // engine#3859: the rotary base, and where it came from. An exported graph carries precomputed
     // `cos_cache`/`sin_cache` (40960 x 64 for the pinned package) that were built with the theta the model
     // was TRAINED with, while the package's config.json can still declare the architecture default -- the

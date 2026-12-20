@@ -3167,7 +3167,7 @@ Result write_tensors(const Options& opts, const std::string& arch, std::vector<O
     if (tensors.empty()) throw std::runtime_error("there are no tensors to write");
 
     const fs::path dir = opts.dir;
-    const json cfg = read_json(dir / "config.json", true);
+    const json cfg = opts.config_json.empty() ? read_json(dir / "config.json", true) : json::parse(opts.config_json);
     Ctx c = read_ctx(dir, cfg, a);
     // engine#3859: a graph that carries its own cos_cache decides the rotary base, not config.json.
     if (rope_theta > 0.0) c.rope_theta = rope_theta;

@@ -433,12 +433,93 @@ void test_real_package(const std::string& dir) {
     for (const auto& r : m.refusals) std::printf("  refused: %s\n", r.c_str());
 }
 
+fs::path write_higher_precision_fixture() {
+    // engine#3859: a higher-precision GenAI package (plain MatMul F32 weights, fused qkv_proj,
+    // tied lm_head used by Transpose->Gather, no config.json). 1 layer, hidden 64, heads 4,
+    // kv-heads 2, head_dim 16, intermediate 128, vocab 96.
+    const fs::path dir = fs::temp_directory_path() /
+                        ("onnx_genai_hp_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    put_file(dir / "genai_config.json",
+             std::string("{\"model\":{\"type\":\"qwen3\",\"vocab_size\":96,\"context_length\":128,"
+                         "\"decoder\":{\"filename\":\"model.onnx\",\"hidden_size\":64,\"num_attention_heads\":4,"
+                         "\"num_key_value_heads\":2,\"num_hidden_layers\":1,\"head_size\":16}}}"));
+    std::vector<std::string> inits, nodes;
+    const int F32 = 1;
+    auto w = [&](const std::string& n, const std::vector<int64_t>& d) {
+        uint64_t elems = 1; for (auto v : d) elems *= uint64_t(v);
+        inits.push_back(pb::tensor(n, d, F32, elems * 4));
+    };
+    w("model.layers.0.attn.qkv_proj.MatMul.weight", {64, 128});   // q 64 + k 32 + v 32
+    w("model.layers.0.attn.o_proj.MatMul.weight", {64, 64});
+    w("model.layers.0.mlp.gate_proj.MatMul.weight", {64, 128});
+    w("model.layers.0.mlp.up_proj.MatMul.weight", {64, 128});
+    w("model.layers.0.mlp.down_proj.MatMul.weight", {128, 64});
+    w("lm_head.MatMul.weight", {64, 96});
+    w("model.layers.0.input_layernorm.weight", {64});
+    w("model.layers.0.attn.q_norm.layernorm.weight", {16});
+    w("model.layers.0.attn.k_norm.layernorm.weight", {16});
+    w("model.layers.0.post_attention_layernorm.weight", {64});
+    w("model.layers.1.final_norm_layernorm.weight", {64});
+    nodes.push_back(pb::node("MatMul", "/model/layers.0/attn/qkv_proj/MatMul",
+                             {"/x", "model.layers.0.attn.qkv_proj.MatMul.weight"}, {"/qkv"}));
+    nodes.push_back(pb::node("MatMul", "/model/layers.0/attn/o_proj/MatMul",
+                             {"/o_in", "model.layers.0.attn.o_proj.MatMul.weight"}, {"/o"}));
+    nodes.push_back(pb::node("MatMul", "/model/layers.0/mlp/gate_proj/MatMul",
+                             {"/x", "model.layers.0.mlp.gate_proj.MatMul.weight"}, {"/gate"}));
+    nodes.push_back(pb::node("MatMul", "/model/layers.0/mlp/up_proj/MatMul",
+                             {"/x", "model.layers.0.mlp.up_proj.MatMul.weight"}, {"/up"}));
+    nodes.push_back(pb::node("MatMul", "/model/layers.0/mlp/down_proj/MatMul",
+                             {"/up", "model.layers.0.mlp.down_proj.MatMul.weight"}, {"/down"}));
+    nodes.push_back(pb::node("Transpose", "/model/embed_tokens/Transpose", {"lm_head.MatMul.weight"}, {"/embT"}));
+    nodes.push_back(pb::node("Gather", "/model/embed_tokens/Gather", {"/embT", "input_ids"}, {"/emb"}));
+    nodes.push_back(pb::node("MatMul", "/lm_head/MatMul", {"/norm", "lm_head.MatMul.weight"}, {"logits"}));
+    put_file(dir / "model.onnx", pb::model(pb::graph(nodes, inits, {pb::value_info("input_ids")}, {pb::value_info("logits")})));
+    return dir;
+}
+
+void test_higher_precision_fixture(const fs::path& dir) {
+    onebit::onnx::genai::Model m;
+    try {
+        m = onebit::onnx::genai::read(dir.string());
+    } catch (const std::exception& e) {
+        check(false, std::string("higher-precision fixture reads: ") + e.what());
+        return;
+    }
+    check(m.refusals.empty(), "higher-precision MatMul package refuses nothing");
+    check(m.weights.empty(), "plain MatMul weights are not quantised weights");
+    check(m.tied_output, "lm_head.MatMul.weight is detected as the tied embedding/output weight");
+    check_eq(m.intermediate, 128, "intermediate size comes from the gate/up MatMul shape");
+    const auto* q = passed_named(m, "blk.0.attn_q.weight");
+    const auto* k = passed_named(m, "blk.0.attn_k.weight");
+    const auto* v = passed_named(m, "blk.0.attn_v.weight");
+    check(q && q->transpose && q->K == 64 && q->N == 128 && q->rows == 64 && q->row_offset == 0,
+          "qkv_proj is split: q is rows 0..63 of the transposed [64,128] weight");
+    check(k && k->transpose && k->rows == 32 && k->row_offset == 64, "qkv_proj split: k is rows 64..95");
+    check(v && v->transpose && v->rows == 32 && v->row_offset == 96, "qkv_proj split: v is rows 96..127");
+    const auto* o = passed_named(m, "blk.0.attn_output.weight");
+    check(o && o->transpose && o->K == 64 && o->N == 64 && o->rows == 64, "o_proj MatMul weight is transposed");
+    const auto* gate = passed_named(m, "blk.0.ffn_gate.weight");
+    check(gate && gate->transpose && gate->K == 64 && gate->N == 128, "gate_proj MatMul weight is transposed");
+    const auto* emb = passed_named(m, "token_embd.weight");
+    check(emb && emb->transpose && emb->K == 64 && emb->N == 96 && emb->rows == 96,
+          "tied lm_head is written once as token_embd.weight [64,96]");
+    check(passed_named(m, "output.weight") == nullptr, "no second copy of the tied output weight");
+    const auto* norm = passed_named(m, "blk.0.attn_norm.weight");
+    check(norm && !norm->transpose && norm->bytes == 64 * 4, "norms keep the byte-for-byte copy path");
+    check(m.plan_tensors == 13, "plan: 13 GGUF tensors (7 projections from 5 MatMul weights + tied embed + 5 norms)");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const fs::path dir = write_fixture();
     test_fixture(dir);
     test_rejections(dir);
+    const fs::path hp = write_higher_precision_fixture();
+    test_higher_precision_fixture(hp);
+    fs::remove_all(hp);
 
     const char* real = argc > 1 ? argv[1] : std::getenv("ONEBIT_ONNX_GENAI");
     if (real != nullptr && *real != '\0') test_real_package(real);

@@ -25,8 +25,9 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > the same handlers `1bit llama-serve` registers, so the two entry points cannot answer differently.
 > `--llama-child` restores the llama-server child for one release, and the features only the child
 > implements select it on their own, printing why: `--lora`/`--lora-scaled`, `--mmproj`, `--mtp`,
-> `--role`, PLE (`--ple`/`--ple-sidecar`), MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`),
-> RAG (`--embed`/`--rerank`), `--parallel` above 1, and a DFlash drafter. The measured basis: on
+> a GGUF's own MTP head (it drafts by default on `hrx`), `--role`, PLE (`--ple`/`--ple-sidecar`),
+> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG (`--embed`/`--rerank`),
+> `--parallel` above 1, and a DFlash drafter. The measured basis: on
 > Qwen3-0.6B both routes answer the **same 135 characters of reasoning and the same content, field for
 > field**, with the child's only edge being its prompt-prefix cache (warm 0.094 s vs 0.107 s).
 > Child-only still, therefore `--llama-child`: `GET /slots`, `GET /props`, the backend half of
@@ -961,7 +962,11 @@ with the `mtp` label, which Lemonade sets from the same key; both `1bit serve` a
 [one-hop plan](#one-hop-from-lemonade---print-backend) do it. `--mtp-max` and `--mtp-p-min` apply.
 Not on `cpu`, not with `--parallel` > 1, not for `--embedding` / `--reranking`, and `--no-mtp` (or
 `ONEBIT_NO_MTP=1`; Lemonade: `onebit.args=--no-mtp`) turns it off. A file without the key is
-unchanged.
+unchanged. The in-process default route does not draft, so a model with its own MTP head is handed
+to the llama-server child and the fallback line says why (`a model with its own MTP head is the
+child's`); it is never served in-process with the head silently unused. Where the head is present
+but this route does not draft (on `cpu`, `--device hybrid`, or `--parallel` > 1 on `hrx`), serve
+prints why it is serving without drafting instead of ignoring the head silently.
 
 The key is a claim and the tensors are the evidence: serve drafts only when the file also carries
 the block the MTP graph reads (`nextn.eh_proj`, `nextn.enorm`, `nextn.hnorm`). A checkpoint can

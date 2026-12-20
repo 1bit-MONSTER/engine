@@ -178,6 +178,43 @@ check "dispatch followed the fallback and serve exits on the child's load failur
     '[ "$exited" = yes ] && grep -q "failed to load model" "$scratch/fallback.log"'
 kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
 
+# A GGUF that carries its own MTP head drafts by default on HRX. The in-process route has no drafting, so serving it
+# in-process would silently run the trunk with the head unused (llama logs "unused tensor blk.64.nextn..." and the
+# server answers, just without drafting). It must be handed to the child and say why -- the same rule as an explicit
+# --mtp. The header-only fixture declares qwen35.nextn_predict_layers=1 and the three nextn tensors the MTP graph reads.
+python3 - "$scratch" <<'MTPGGUF'
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = (s("general.architecture") + struct.pack("<I", 8) + s("qwen35") +
+      s("qwen35.nextn_predict_layers") + struct.pack("<I", 4) + struct.pack("<I", 1))
+tens = b""
+for i, name in enumerate(("blk.64.nextn.eh_proj.weight", "blk.64.nextn.enorm.weight", "blk.64.nextn.hnorm.weight")):
+    tens += s(name) + struct.pack("<I", 1) + struct.pack("<Q", 1) + struct.pack("<I", 0) + struct.pack("<Q", i * 4)
+open(f"{sys.argv[1]}/own-mtp.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 3, 2) + kv + tens)
+MTPGGUF
+"$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --port 0 >"$scratch/own-mtp.log" 2>&1 &
+pm=$!; PIDS="$PIDS $pm"
+sleep 3
+check "a model with its own MTP head is the child's, named (no silent in-process no-draft)" \
+    'grep -q "on the llama-server child: a model with its own MTP head is the child" "$scratch/own-mtp.log"'
+check "and it is not logged as an in-process route" '! grep -q "served in this process" "$scratch/own-mtp.log"'
+kill -9 $pm 2>/dev/null; wait $pm 2>/dev/null; pm=
+
+# The same model on a route that cannot draft with the head says so instead of running it silently unused.
+"$bin" serve -m "$scratch/own-mtp.gguf" --device cpu --port 0 >"$scratch/own-mtp-cpu.log" 2>&1 &
+pc=$!; PIDS="$PIDS $pc"
+sleep 3
+check "a model with its own MTP head on cpu says drafting is off and why" \
+    'grep -q "carries its own MTP head; serving without drafting: cpu has no own-MTP drafting" "$scratch/own-mtp-cpu.log"'
+kill -9 $pc 2>/dev/null; wait $pc 2>/dev/null; pc=
+
+"$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --parallel 2 --port 0 >"$scratch/own-mtp-par.log" 2>&1 &
+pp=$!; PIDS="$PIDS $pp"
+sleep 3
+check "a model with its own MTP head with --parallel 2 says drafting is off and why" \
+    'grep -q "carries its own MTP head; serving without drafting: --parallel > 1 turns drafting off" "$scratch/own-mtp-par.log"'
+kill -9 $pp 2>/dev/null; wait $pp 2>/dev/null; pp=
+
 # No --ctx-size means the MODEL's own context, as llama-server resolves the child's "no -c" (pi-tfold's fix on this
 # branch). The prompt below is ~5.4k tokens: over any 4096 default, under the 0.6B model's own 40960.
 "$bin" serve -m "$model" --device cpu --port 0 >"$scratch/ctx.log" 2>&1 &

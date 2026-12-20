@@ -135,6 +135,19 @@ NON_TEXT_NOTES = {
                   "the same model's encoder_model.onnx + decoder_model.onnx, e.g. onnx-community/whisper-small",
 }
 
+# A row whose file loads but measures below the 95 % same-top-1 bar says so, with the figure and the reference it
+# was measured against, wherever the row is offered (engine#4170 ruling 3). Keyed by catalogue id, not recipe: the
+# other halogen row (Qwen3.8-Flash-Next-Halogen) is a different pack and has no such measurement.
+ENTRY_QUALITY_NOTES = {
+    # engine#4170: the pack converted by tools/hgn_to_gguf.py at #4668 (8fc3f968), CPU, 16 x 512 wikitext-2:
+    # same top-1 88.015 % +- 0.509 (clustered SE 0.612), mean KLD 0.0863, PPL 7.938 vs 7.858, against unsloth's
+    # Qwen4-35B-A3B UD-Q4_K_M. The writer is exact (881/881 tensors); the gap is the ~4.1-bpw pack's own
+    # quantization (the 6-bpw file scored 89.85 % against the same reference, engine#3852).
+    "Qwen4-35B-A3B-Halogen": "below the 95 % same-top-1 bar: 88.0 % (16 x 512 wikitext-2, KLD 0.086, PPL 7.94 vs "
+                             "7.86) against unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_M, converted with tools/hgn_to_gguf.py "
+                             "(engine#4170)",
+}
+
 STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
 
 # A 1/2-bit checkpoint's failure mode is the quant, not the arch (issue: Bonsai Q1_0). The tensor pass
@@ -687,6 +700,8 @@ def resolve_entry(model_id, spec, fetcher, refresh=False):
         entry["status"] = "non-text"
         note = NON_TEXT_NOTES.get(recipe)
         entry["detail"] = f"recipe {recipe} {note}" if note else f"recipe {recipe} does not serve a GGUF"
+        if model_id in ENTRY_QUALITY_NOTES:
+            entry["detail"] += f"; {ENTRY_QUALITY_NOTES[model_id]}"
         return entry
     checkpoint = spec.get("checkpoint") or ""
     if recipe == "loom" and checkpoint:
@@ -1256,6 +1271,18 @@ def self_test():
         mutated = e["detail"].replace("Qwen3.8-Flash-Next-Halogen", "")
         if names_both_rows(mutated):
             raise AssertionError(f"the note check accepts a note that names one row: {mutated}")
+        # engine#4170 ruling 3: the measured Halogen row carries its below-bar label, with the figure and the
+        # reference; the other halogen row has no such measurement and must not inherit it.
+        def says_below_bar(detail):
+            return "below the 95 % same-top-1 bar" in detail and "88.0 %" in detail and "UD-Q4_K_M" in detail
+
+        q = resolve_entry("Qwen4-35B-A3B-Halogen", {"recipe": "halogen"}, None)
+        if not (says_below_bar(q["detail"]) and names_both_rows(q["detail"])):
+            raise AssertionError(f"the Qwen4 Halogen row must keep the recipe note and add the label: {q['detail']}")
+        if says_below_bar(e["detail"]):
+            raise AssertionError(f"the label belongs to the measured row only: {e['detail']}")
+        if says_below_bar(q["detail"].replace("88.0 %", "")):
+            raise AssertionError("the label check accepts a label without its figure")
         e = resolve_entry("Kokoro-82M", {"recipe": "kokoro"}, None)
         eq(e["status"], "non-text", "an unlisted recipe stays non-text")
         eq(e["detail"], "recipe kokoro does not serve a GGUF", "an unlisted recipe keeps the plain sentence")

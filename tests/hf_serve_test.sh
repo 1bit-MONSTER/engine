@@ -90,6 +90,27 @@ check "second start reuses the cache (no conversion)" \
 g2=$(model_arg "$work/r2.json")
 check "  and serves the same entry" '[ "$g1" = "$g2" ]'
 
+# a quantised checkpoint (Quark FP8 E4M3, one of the families app/hf2gguf decodes per tensor) goes through
+# the same hook: the directory converts at load, the child is given a cached GGUF, and it is its own entry.
+python3 - "$here" "$work/ck-q" <<'PY'
+import os, sys
+here, out = sys.argv[1], sys.argv[2]
+sys.path.insert(0, here)
+import hf2gguf_convert_test as T
+os.makedirs(out)
+T.fp8_checkpoint(out)
+PY
+run "$work/q1.json" "$work/ck-q" --device cpu
+check "a quantised (Quark FP8) checkpoint directory converts at load" \
+      'grep -q "converting the Hugging Face checkpoint" "$work/q1.json.log"'
+gq=$(model_arg "$work/q1.json")
+check "  and the child is given its cached GGUF under hf-checkpoints/" \
+      'test -f "$gq" && case "$gq" in *"/hf-checkpoints/"*.gguf) true ;; *) false ;; esac'
+check "  and it is not the BF16 fixture's cache entry" '[ "$gq" != "$g1" ]'
+run "$work/q2.json" "$work/ck-q" --device cpu
+check "  a second start of the quantised checkpoint reuses the same entry" \
+      'grep -q "already converted" "$work/q2.json.log" && [ "$(model_arg "$work/q2.json")" = "$gq" ]'
+
 # --device npu on a checkpoint dir: refused by name, nothing converted
 out=$(ONEBIT_Q4NX_CACHE="$work/cache-npu" timeout 20 "$bin" serve -m "$work/ck" --device npu --port 1 2>&1); rc=$?
 check "a checkpoint dir on --device npu is refused by name" \

@@ -1062,7 +1062,7 @@
         "tests/xing4/make_fixture.py"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
@@ -1115,7 +1115,7 @@
         "tools/quantize/quantize.cpp"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
@@ -1146,7 +1146,7 @@
         "src/llama-quant.cpp"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
@@ -1164,7 +1164,7 @@
         "src/llama-mmap.h"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
@@ -1209,7 +1209,7 @@
         "src/llama-zha-dump.h"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
@@ -1238,7 +1238,7 @@
         "tools/server/server.cpp"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
@@ -1259,7 +1259,7 @@
         "ggml/src/ggml-vulkan/ggml-vulkan.cpp"
       ],
       "deps": [
-        "05-generic-build-windows"
+        "06-generic-build-windows"
       ],
       "tests": [],
       "pr": {
@@ -1379,7 +1379,12 @@
         "tools/mtmd/mtmd.cpp"
       ],
       "deps": [
-        "07-generic-llama-ggml"
+        "08-generic-ggml-llama-fixes",
+        "09-fork-quant-types",
+        "10-hrx-load-and-page-cache",
+        "11-model-feature-hooks",
+        "12-server-multi-instance",
+        "13-generic-rebase-and-drops"
       ],
       "tests": [],
       "pr": {

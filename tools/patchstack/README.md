@@ -116,10 +116,14 @@ results.
   `defaults.json`, `server_models.json`, docs/tests.  Generic PR order is one
   fix per PR (#82/#84/#85/#41/#57/#37/#39), not one PR for topic 01.
 - **llama.cpp**: `01-ci-workflows` (`.github/**`, isolated) →
-  `02-hrx-loom-kernels` (`.loom`) → `03-hrx-backend-cpp` (HRX C++ + upstream
-  experiment glue) → `04-hrx-tests` → `05-generic-build-windows` →
-  `06-generic-test-harness` → `07-generic-llama-ggml` →
-  `08-fork-model-features` → `09-docs-and-benchmarks`.
+  `02-hrx-loom-kernels` (`.loom`) → `03-hrx-backend-cpp` (our HRX C++) →
+  `04-hrx-upstream-glue` (vendored upstream snapshot + glue) →
+  `05-hrx-tests` → `06-generic-build-windows` →
+  `07-generic-test-harness` → `08-generic-ggml-llama-fixes` (generic clean) →
+  `09-fork-quant-types` → `10-hrx-load-and-page-cache` →
+  `11-model-feature-hooks` → `12-server-multi-instance` →
+  `13-generic-rebase-and-drops` → `14-fork-model-features` →
+  `15-docs-and-benchmarks`.
   Plan §6 topics `08-already-upstream-backports` and `09-merge-sync-history`
   are commit-history classifications, not path slices: replay flags topics
   that became empty/landed upstream, and merge commits are not in the file

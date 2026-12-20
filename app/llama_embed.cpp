@@ -51,7 +51,6 @@
 #include <vector>
 
 #if defined(__linux__)
-#include <dirent.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #endif
@@ -75,27 +74,10 @@ struct embed_state {
     std::vector<char *>      argv_ptrs;
     std::thread              th;
     std::vector<env_save>    saved_env;
-    int                      threads_before = -1;
-    int                      threads_after_stop = -1;
     long                     server_tid = 0;
 };
 
 embed_state g;
-
-#if defined(__linux__)
-int count_threads() {
-    DIR * d = ::opendir("/proc/self/task");
-    if (!d) return -1;
-    int n = 0;
-    while (struct dirent * e = ::readdir(d)) {
-        if (e->d_name[0] != '.') ++n;
-    }
-    ::closedir(d);
-    return n;
-}
-#else
-int count_threads() { return -1; }
-#endif
 
 std::string env_key(const std::string & kv) {
     const size_t eq = kv.find('=');
@@ -217,8 +199,6 @@ bool onebit_llama_embed_start(const std::vector<std::string> & argv,
     g.handle = std::make_unique<llama_server_handle>();
     g.exited.store(false);
     g.rc.store(-999);
-    g.threads_before = count_threads();
-    g.threads_after_stop = -1;
     g.server_tid = 0;
     g.active.store(true);
     common_params * params = g.params.get();
@@ -241,7 +221,6 @@ void onebit_llama_embed_stop() {
     if (!g.active.load() && !g.th.joinable()) return;
     if (g.handle) llama_server_stop(g.handle.get());
     if (g.th.joinable()) g.th.join();
-    g.threads_after_stop = count_threads();
     const int rc = g.rc.load();
     bool server_tid_gone = true;
 #if defined(__linux__)
@@ -251,9 +230,8 @@ void onebit_llama_embed_stop() {
         server_tid_gone = (::access(path, F_OK) != 0);
     }
 #endif
-    std::fprintf(stderr, "1bit serve: embedded llama-server stopped (thread joined, rc=%d, server_tid=%ld gone=%d, "
-                         "threads %d -> %d)\n", rc, g.server_tid, int(server_tid_gone), g.threads_before,
-                 g.threads_after_stop);
+    std::fprintf(stderr, "1bit serve: embedded llama-server stopped (thread joined, rc=%d, server_tid=%ld gone=%d)\n",
+                 rc, g.server_tid, int(server_tid_gone));
     g.handle.reset();
     g.params.reset();
     g.argv_keep.clear();

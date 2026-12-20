@@ -1956,6 +1956,9 @@ set_tests_properties(amdxdna_restart PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME hrx_toolchain_pin COMMAND ${CMAKE_SOURCE_DIR}/tests/hrx_toolchain_pin.sh)
 add_test(NAME pm_route COMMAND ${CMAKE_SOURCE_DIR}/tests/pm_route.sh $<TARGET_FILE:onebit>)
 add_test(NAME bench_selftest COMMAND ${CMAKE_SOURCE_DIR}/tests/bench_selftest.sh $<TARGET_FILE:onebit>)
+# engine#3849 serve-through fallback: an unaccepted architecture goes to Lemonade's llamacpp (vulkan) backend, labelled;
+# --native-only refuses; a native GGUF is unchanged. tests/fake_backend.py in a fabricated lemond cache, no GPU.
+add_test(NAME serve_through COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_through.sh $<TARGET_FILE:onebit>)
 add_test(NAME prism_route COMMAND ${CMAKE_SOURCE_DIR}/tests/prism_route.sh $<TARGET_FILE:onebit>)
 add_test(NAME laya_gguf_route COMMAND ${CMAKE_SOURCE_DIR}/tests/laya_gguf_route.sh $<TARGET_FILE:onebit>)
 # The routing table that ships and the collection.router policy it desugars into (docs/laya-first.md §4).

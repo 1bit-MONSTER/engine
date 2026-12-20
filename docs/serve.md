@@ -1285,6 +1285,32 @@ sha256 and where it came from, `SHA256SUMS` covers it, and the pull path checks 
 served ([template-publishing.md](template-publishing.md)). `tests/template_pin.sh` covers all of the
 above without a GPU.
 
+## Served through Lemonade (`--native-only`, `--through`)
+
+Owner decision 12-20 (engine#3849): a format `1bit serve` cannot yet load natively is handed to Lemonade's own
+backend for that recipe instead of being refused. The full bar applies to native loads. A served-through model is
+**never counted as native**: it says so on its load line, in `/health` and in the `--print-backend` plan.
+
+| recipe | what serves it | when | status |
+|---|---|---|---|
+| `llamacpp` | Lemonade's installed Vulkan `llama-server` (`<lemond cache>/bin/llamacpp/vulkan/`, its `version.txt`), started as serve's child | a GGUF whose `general.architecture` the pinned llama.cpp does not build (the refusal "is not one the pinned llama.cpp builds a model for") | covered |
+| `gufo`, `ds4`, `rocmfpx`, `halogen`, `llamacpp` · `nathanw` / `halobox` | Lemonade runs these in a container (podman/docker) | — | not covered: the appliance ships no container runtime (`os/mini/release-check.sh`, owner 5 Dec); #3849 design comment |
+| `strata`, `flm`, `ryzenai-llm` | Python backend / NPU binary / Windows only | — | not covered yet |
+
+- **Native stays the default.** The fallback runs only after the native route refuses a file by architecture.
+- **The label**:
+  - The load line reads `1bit serve: <model> served through Lemonade llamacpp (vulkan <version>, <binary>): not native (<reason>)`.
+  - `/health` answers `{"status": "ok", "served_through": {"recipe", "backend", "version", "binary", "native": false, "reason"}}`.
+  - The `--print-backend` JSON carries the same `served_through` object. Lemonade's one hop then starts Lemonade's own binary, without serve's HRX warm-up.
+- **The operator's choice wins**:
+  - `--native-only` keeps the refusal and looks for nothing.
+  - `--through llamacpp` serves through Lemonade even where native works, for an A/B.
+  - `--lemonade-cache DIR` names lemond's cache directory.
+- **Where it looks**: `--lemonade-cache`, `$LEMONADE_CACHE_DIR`, `$CACHE_DIRECTORY`, `$XDG_CACHE_HOME/lemonade`, `~/.cache/lemonade`, `/var/cache/lemonade` (lemond's own order). With nothing installed, the refusal names every path it tried and `lemonade backends install llamacpp:vulkan`.
+- **Not through lemond's HTTP API.** Under lemond's `onebit` recipe, asking the same lemond to load a second LLM would evict this serve (one LLM at a time). So serve starts the binary lemond installed and pinned.
+
+`tests/serve_through.sh` (ctest `serve_through`) covers each of these rules without a GPU.
+
 ## ROCmFP4 tensors (ggml types 100/101): loaded, and said to be worse
 
 ROCmFPX's ROCmFP4 format — Lemonade's three `rocmfpx` rows and the PaoAI / jcbtc repos built the

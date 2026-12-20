@@ -329,6 +329,12 @@ struct Options {
     std::string pm_plan_workdir;         // --pm-plan-workdir DIR: where a plan's commands and deliverables land
     std::string pm_plan_allow;           // --pm-plan-allow a,b,c: the commands a plan may run (default: built in)
     std::string lemonade_url = "http://127.0.0.1:8000";  // --lemonade-url: the Lemonade that runs the experts
+    // engine#3849 serve-through fallback (owner 12-20): a GGUF serve cannot load natively is served by Lemonade's own
+    // backend for that recipe instead of refused, and says so. --native-only keeps the refusal; --through RECIPE asks
+    // for the fallback even where native works (A/B); --lemonade-cache names lemond's cache dir (its installed backends).
+    bool native_only = false;
+    std::string through;
+    std::string lemonade_cache;
     bool mem_check = true;               // --no-mem-check (or ONEBIT_MEM_CHECK=0): skip the admission check
     bool mem_check_only = false;         // --mem-check: print the estimate and exit (0 fits, 3 does not)
     // strict placement on HRX (app/hrx_strict.h): the default refuses a graph with a node off HRX;
@@ -1476,6 +1482,9 @@ struct Launch {
     std::string loom_model;  // loom: the card's model.id, which every request must name
     std::string loom_props;  // loom: the /props answer, from the card as loom-serve was started with it (engine#3743)
     std::string loom_label;  // loom, engine#3840: {"route": "untested", ...} for a community card the user opted into
+    // engine#3849 serve-through: Lemonade's own backend serves this file, not this engine. The JSON object /health and
+    // --print-backend carry as "served_through" ({recipe, backend, version, binary, reason}); empty for a native launch.
+    std::string through;
 };
 
 // A Child for this launch, with the launch's readiness rule: loom-serve answers /v1/status at once and lists the
@@ -1694,6 +1703,78 @@ void refuse_missing_arch(const std::string& model) {
         "the part that tracks upstream. tools/ci/arch_drift_check.py names the architectures upstream has that the "
         "pin does not carry; docs/model-coverage.md states what is served. Until the pin carries it, Lemonade's "
         "llamacpp backend serves this file.");
+}
+
+// engine#3849 serve-through fallback (owner decision 12-20). A GGUF whose architecture the pinned llama.cpp does not
+// build (refuse_missing_arch) is handed to Lemonade's own `llamacpp` backend -- the plain Vulkan `llama-server` lemond
+// installs and pins in its cache (`<cache>/bin/llamacpp/vulkan/`, version.txt) -- instead of refused. It runs as
+// serve's child, so dispatch, /health and restarts are the child route's; it is never in-process and never native.
+// Not through lemond's HTTP API: under lemond's `onebit` recipe, asking the same lemond to load a second LLM would
+// evict this serve (max one LLM). Container recipes (gufo, ds4, rocmfpx, halogen, nathanw, halobox) are not covered:
+// the appliance ships no container runtime (os/mini/release-check.sh, owner 5 Dec; #3849 design comment).
+std::vector<std::string> lemonade_cache_dirs(const Options& o) {
+    std::vector<std::string> dirs;
+    auto env = [](const char* k) { const char* v = std::getenv(k); return std::string(v ? v : ""); };
+    if (!o.lemonade_cache.empty()) dirs.push_back(o.lemonade_cache);
+    if (const std::string v = env("LEMONADE_CACHE_DIR"); !v.empty()) dirs.push_back(v);
+    if (const std::string v = env("CACHE_DIRECTORY"); !v.empty()) dirs.push_back(v);
+    if (const std::string v = env("XDG_CACHE_HOME"); !v.empty()) dirs.push_back(v + "/lemonade");
+    if (const std::string v = env("HOME"); !v.empty()) dirs.push_back(v + "/.cache/lemonade");
+    dirs.push_back("/var/cache/lemonade");
+    return dirs;
+}
+
+// Native stays the default: only a GGUF the pinned llama.cpp refuses by architecture goes through, unless the
+// operator asked (--through) or said no (--native-only).
+bool through_wanted(const Options& o, const std::string& device) {
+    if (device != "hrx" && device != "cpu") return false;
+    if (fs::path(o.model).extension() != ".gguf") return false;
+    if (!o.through.empty()) return true;
+    return !o.native_only && hrx_missing_arch(gguf_architecture(o.model));
+}
+
+Launch through_launch(const Options& o, const std::string& device, int child_port) {
+    const std::string arch = gguf_architecture(o.model);
+    const bool asked = !o.through.empty();
+    const std::string reason = asked ? "--through llamacpp asked for it"
+                                     : "architecture \"" + arch + "\" is not one the pinned llama.cpp builds a model for";
+    std::string bin, version, tried;
+    for (const std::string& d : lemonade_cache_dirs(o)) {
+        const fs::path b = fs::path(d) / "bin" / "llamacpp" / "vulkan" / "llama-server";
+        tried += (tried.empty() ? "" : ", ") + b.string();
+        std::error_code ec;
+        if (fs::is_regular_file(b, ec) && ::access(b.c_str(), X_OK) == 0) {
+            bin = b.string();
+            std::ifstream v(b.parent_path() / "version.txt");
+            std::getline(v, version);
+            break;
+        }
+    }
+    if (bin.empty()) {
+        const std::string why = "the serve-through fallback found no Lemonade llamacpp (vulkan) backend: tried " + tried +
+                                ". Install it with `lemonade backends install llamacpp:vulkan`, or name lemond's cache "
+                                "dir with --lemonade-cache (engine#3849, docs/serve.md \"Served through Lemonade\")";
+        if (asked) throw std::runtime_error(o.model + ": " + why);
+        try {
+            refuse_missing_arch(o.model);
+        } catch (const std::runtime_error& e) {
+            throw std::runtime_error(std::string(e.what()) + "\n    " + why + "; --native-only refuses without looking.");
+        }
+    }
+    Launch l;
+    l.device = device;
+    l.port = child_port;
+    l.argv = {bin, "-m", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port), "--jinja", "--metrics"};
+    if (device == "cpu") l.argv.insert(l.argv.end(), {"-ngl", "0"});
+    else l.argv.insert(l.argv.end(), {"-ngl", "99"});
+    if (o.ctx_size > 0) l.argv.insert(l.argv.end(), {"-c", std::to_string(o.ctx_size)});
+    l.ready_path = "/health";
+    l.through = json{{"recipe", "llamacpp"}, {"backend", "vulkan"}, {"version", version}, {"binary", bin},
+                     {"native", false}, {"reason", reason}}.dump();
+    std::fprintf(stderr, "1bit serve: %s served through Lemonade llamacpp (vulkan %s, %s): not native (%s); "
+                         "--native-only refuses instead (engine#3849)\n",
+                 o.model.c_str(), version.empty() ? "?" : version.c_str(), bin.c_str(), reason.c_str());
+    return l;
 }
 
 bool delta_net_arch(const std::string& arch) {
@@ -2064,6 +2145,7 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 }
 
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
+    if (through_wanted(o, device)) return through_launch(o, device, child_port);
     if (onebit::hrx_arch_guard_vehicle(device)) {
         const std::string why = onebit::hrx_arch_guard_refusal(gguf_architecture(o.model), o.model);
         if (!why.empty()) throw std::runtime_error(why);
@@ -3709,8 +3791,11 @@ int print_backend(const Options& o, const Launch& l) {
     out["port"] = l.port;
     out["argv"] = argv;
     out["env"] = env;
-    // a chat backend on HRX: the request Lemonade sends before it marks the model loaded (warmup_wanted)
-    if (o.role.empty() && warmup_wanted(l.device)) {
+    // engine#3849: the one-hop plan names who serves it, so lemond's log says it too (never counted native)
+    if (!l.through.empty()) out["served_through"] = json::parse(l.through);
+    // a chat backend on HRX: the request Lemonade sends before it marks the model loaded (warmup_wanted). Not for a
+    // served-through backend: the warm-up builds HRX programs, and Lemonade's Vulkan llama-server has none.
+    if (o.role.empty() && warmup_wanted(l.device) && l.through.empty()) {
         json warmups = warmup_requests(l.mtp);
         if (!warmups.empty()) {  // ONEBIT_WARMUP=spec on a backend that does not speculate selects none of them
             out["warmup"]  = warmups[0];
@@ -4537,6 +4622,12 @@ int serve_child(const Options& given) {
                 return fail("backend on port " + std::to_string(port) + " answers " + path + " with " + std::to_string(r->status));
         }
         res.status = 200;
+        // engine#3849: a model Lemonade's backend serves says so on every probe; a native one has no such key
+        for (const auto& b : backends)
+            if (!b.through.empty()) {
+                res.set_content(json{{"status", "ok"}, {"served_through", json::parse(b.through)}}.dump(), "application/json");
+                return;
+            }
         res.set_content(R"({"status":"ok"})", "application/json");
     };
     srv.Get("/health", health);
@@ -5307,7 +5398,10 @@ int serve_child(const Options& given) {
         children.push_back(std::make_unique<Child>(b.argv, b.env, b.port));
     }
     // Launch::device is "hrx", or "hrx reranking" for a role or RAG server: the device is the first word
-    auto on_device = [](const Launch& b) { return b.device.substr(0, b.device.find(' ')); };
+    // engine#3849: a served-through child is Lemonade's Vulkan llama-server, not HRX: no HRX warm-up, no HRX placement
+    auto on_device = [](const Launch& b) {
+        return b.through.empty() ? b.device.substr(0, b.device.find(' ')) : std::string("lemonade");
+    };
     // engine#3911: ONE owner per child. children[i] belongs to the startup loop below until that loop has
     // finished with index i - it sits inside children[i]->wait_ready() for up to 600 s and does not hold
     // start_mu - so the loop ITSELF recovers a pre-ready publication failure (the real order: llama-server
@@ -6130,6 +6224,13 @@ void usage(FILE* out) {
                  "                  features only the child implements (--mmproj, --mtp, --systemone,\n"
                  "                  MoE streaming, RAG beside a chat model, --parallel > 1, a DFlash drafter) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
+                 "                  [--native-only]   refuse a GGUF this engine cannot load natively instead of\n"
+                 "                  serving it through Lemonade's own backend (the default, engine#3849)\n"
+                 "                  [--through llamacpp]   serve through Lemonade's llamacpp (vulkan) backend even\n"
+                 "                  where native works, for an A/B; never counted native (docs/serve.md)\n"
+                 "                  [--lemonade-cache DIR]   lemond's cache dir, where its backends are installed\n"
+                 "                  (default: $LEMONADE_CACHE_DIR, $CACHE_DIRECTORY, $XDG_CACHE_HOME/lemonade,\n"
+                 "                  ~/.cache/lemonade, /var/cache/lemonade)\n"
                  "                  [--print-backend-env]   as --print-backend, but only the environment, one\n"
                  "                  NAME=VALUE line each (lemonade-hrx, stock Lemonade's HRX recipe: docs/lemonade.md)\n"
                  "  <model>: an NPU model directory (model.q4nx + npu/, or one a private NPU route serves),\n"
@@ -6620,6 +6721,14 @@ int run_serve(int argc, char** argv) {
         else if (a == "--watchdog") o.watchdog.secs = std::stod(next());
         else if (a == "--watchdog-prompt-tps") o.watchdog.prompt_tps = std::stod(next());
         else if (a == "--lemonade-url") o.lemonade_url = next();
+        else if (a == "--native-only") o.native_only = true;
+        else if (a == "--through") {
+            o.through = next();
+            if (o.through != "llamacpp")
+                throw std::runtime_error("--through " + o.through + ": the serve-through fallback covers the llamacpp recipe "
+                                         "so far (engine#3849); the other recipes are listed in docs/serve.md");
+        }
+        else if (a == "--lemonade-cache") o.lemonade_cache = next();
         else if (a == "-h" || a == "--help") { usage(stdout); return 0; }
         else throw std::runtime_error("unknown option " + a);
 

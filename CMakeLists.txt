@@ -664,6 +664,9 @@ add_test(NAME jit_cache_quarantine COMMAND ${CMAKE_SOURCE_DIR}/tests/jit_cache_q
 # engine#1945: scripts/bump-hrx-sync.sh tells AMD's own commit from a line AMD rebased apart from a commit that
 # is not AMD's. Local git repositories only: no network, no GPU.
 add_test(NAME bump_hrx_sync COMMAND bash ${CMAKE_SOURCE_DIR}/tests/bump_hrx_sync_test.sh ${CMAKE_SOURCE_DIR}/scripts/bump-hrx-sync.sh)
+# engine#1016/#1025: the shipped firewall script's mDNS/port rules hold against a stub iptables — one insert per
+# LAN range, idempotent re-run, no any-source 13305. Pure: stub iptables, no root, no network.
+add_test(NAME mdns_ports_selftest COMMAND bash ${CMAKE_SOURCE_DIR}/os/v3/puppy/mdns-ports-selftest.sh)
 # engine#2102: the sentence a serve owes an operator when no 16-row decode kernel was found (app/npu_decode_note.h). Pure:
 # the silent cases are the ones that matter, and they are arms.
 add_executable(npu_decode_note_test tests/npu_decode_note_test.cpp)

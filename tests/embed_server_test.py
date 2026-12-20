@@ -56,7 +56,7 @@ except ImportError:
         sys.exit(77)
 
 
-def write_model(path, seed=7):
+def write_model(path, seed=7, pooling=None):
     """Tiny seeded GGUF (original byte-token vocab so SPM tokenization works) whose output logits are
     engineered to pick printable-ASCII byte tokens: greedy output is always valid UTF-8, so both the
     non-streamed and SSE arms have non-empty content to compare."""
@@ -81,6 +81,8 @@ def write_model(path, seed=7):
     w.add_eos_token_id(2)
     w.add_unk_token_id(0)
     w.add_chat_template("{% for m in messages %}{{ m['role'] }}: {{ m['content'] }}\n{% endfor %}assistant:")
+    if pooling is not None:
+        w.add_uint32("llama.pooling_type", pooling)
     emb = np.zeros((n_vocab, 64), np.float32)
     emb[:, 0] = 1.0
     out = np.zeros((n_vocab, 64), np.float32)
@@ -268,6 +270,37 @@ def main(argv):
                 emb_ple.stop()
             with contextlib.suppress(Exception):
                 ref_ple.stop()
+        # engine#3848 RAG single-role row: --embedding and --reranking serve the model itself in the embedded server
+        emb_role_model = os.path.join(scratch, "tiny-embedding-role.gguf")
+        write_model(emb_role_model, pooling=1)
+        role_cases = [
+            ("embedding", emb_role_model, "/v1/embeddings", {"input": "hello world"}),
+            ("reranking", model, "/v1/rerank", {"query": "hello", "documents": ["hello world", "the cat"]}),
+        ]
+        for role, rmodel, rpath, rbody in role_cases:
+            emb_r = Serve(binary, rmodel, ["--" + role], os.path.join(scratch, f"embed-{role}.log"))
+            ref_r = Serve(binary, rmodel, ["--llama-child", "--llama-server", child, "--" + role],
+                          os.path.join(scratch, f"child-{role}.log"))
+            try:
+                check(emb_r.ready and ref_r.ready, f"--{role} embedded + same-build child become ready",
+                      f"{emb_r.ready}/{ref_r.ready}")
+                if emb_r.ready and ref_r.ready:
+                    se, _, re = post(emb_r.port, rpath, rbody)
+                    sr, _, rr = post(ref_r.port, rpath, rbody)
+                    check(se == 200 and sr == 200, f"--{role}: both answers 200", f"{se}/{sr}")
+                    try:
+                        je, jr = json.loads(re), json.loads(rr)
+                    except Exception:
+                        je, jr = re, rr
+                    check(je == jr, f"--{role} embedded equals same-build child", f"embedded={re[:160]!r} child={rr[:160]!r}")
+                    rlog = emb_r.log_text()
+                    check("embedded in this process" in rlog, f"--{role} route is embedded")
+                    check("on the llama-server child" not in rlog, f"--{role} did not fall back to the child")
+            finally:
+                with contextlib.suppress(Exception):
+                    emb_r.stop()
+                with contextlib.suppress(Exception):
+                    ref_r.stop()
         rc_emb = emb.stop()
         rc_ref = ref.stop()
         check(rc_emb == 0, "embedded 1bit serve exits 0 on SIGTERM", f"rc {rc_emb}")
@@ -275,7 +308,7 @@ def main(argv):
         final_log = emb.log_text()
         check("embedded llama-server stopped" in final_log, "embedded server stop is logged", final_log[-400:])
         check("gone=1" in final_log, "embedded server thread is gone after stop/join",
-              [l for l in final_log.splitlines() if "embedded llama-server stopped" in l])
+              " | ".join(l for l in final_log.splitlines() if "embedded llama-server stopped" in l))
         check("llama-server child" not in final_log,
               "embedded run never started a llama-server child", final_log[:300])
     finally:

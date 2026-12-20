@@ -25,11 +25,14 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > the same handlers `1bit llama-serve` registers, so the two entry points cannot answer differently.
 > `--llama-child` restores the llama-server child for one release, and the features only the child
 > implements select it on their own, printing why: `--lora`/`--lora-scaled`, `--mmproj`, `--mtp`,
-> a GGUF's own MTP head (it drafts by default on `hrx`), `--role`,
-> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG (`--embed`/`--rerank`),
+> a GGUF's own MTP head (it drafts by default on `hrx`), `--systemone`,
+> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG beside a chat model (`--embed`/`--rerank`),
 > `--parallel` above 1, and a DFlash drafter. PLE (`--ple`/`--ple-sidecar`) runs in the embedded
 > server: its extra GGUF shards and the CIRUPLE1 sidecar directory reach the server on the same argv
-> the child gets. The measured basis: on
+> the child gets. The single-model RAG roles (`--embedding`/`--reranking`) run in the embedded server
+> too: the role flag reaches the server on the same argv the child gets; RAG beside a chat model
+> (`--embed`/`--rerank`) needs up to three servers in one process and stays the child's until
+> multi-instance support. The measured basis: on
 > Qwen3-0.6B both routes answer the **same 135 characters of reasoning and the same content, field for
 > field**, with the child's only edge being its prompt-prefix cache (warm 0.094 s vs 0.107 s).
 > Child-only still, therefore `--llama-child`: `GET /slots`, `GET /props`, the backend half of

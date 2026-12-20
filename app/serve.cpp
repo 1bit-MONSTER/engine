@@ -1068,6 +1068,8 @@ public:
     }
     int pid() const {
 #if defined(ONEBIT_LLAMA_EMBED)
+        // An embedded instance is a thread in THIS process: report the process pid for diagnostics and
+        // watchdog lines. wait_ready skips port_owner for embed_; nothing signal-based targets this value.
         if (embed_) return int(::getpid());
 #endif
         return int(pid_);
@@ -1991,6 +1993,13 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
     if (o.parallel > 1) { why_not = "--parallel > 1 is the child's"; return false; }
+    // engine#3848 PR 0 review (cl-strixguide): --laya builds one backend per device (hrx + cpu); the
+    // embedded instance is one per process (the fork's stream-session manager is process-global), so the
+    // device router keeps every backend a child as it was before the embed.
+    if (o.laya_auto || !o.laya_model.empty()) {
+        why_not = "--laya runs a backend per device; the embedded instance is one per process";
+        return false;
+    }
     if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's"; return false; }
     // The four below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg
     // (app/llama_inproc.h: model, alias, ngl, n_ctx) -- so the in-process route must hand them to the child instead of

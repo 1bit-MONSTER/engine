@@ -207,7 +207,8 @@ bool onebit_llama_embed_start(const std::vector<std::string> & argv,
     char ** av = g.argv_ptrs.data();
     g.th = std::thread([params, handle, argc, av] {
 #if defined(__linux__)
-        g.server_tid = static_cast<long>(::syscall(SYS_gettid));
+        const long tid = static_cast<long>(::syscall(SYS_gettid));
+        if (tid > 0) g.server_tid = tid;
 #endif
         const int rc = llama_server_run_with_handle(*params, argc, av, handle);
         g.rc.store(rc);
@@ -222,7 +223,7 @@ void onebit_llama_embed_stop() {
     if (g.handle) llama_server_stop(g.handle.get());
     if (g.th.joinable()) g.th.join();
     const int rc = g.rc.load();
-    bool server_tid_gone = true;
+    bool server_tid_gone = false;
 #if defined(__linux__)
     if (g.server_tid > 0) {
         char path[128];

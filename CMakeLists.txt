@@ -445,6 +445,11 @@ if(ONEBIT_LLAMA_INPROC)
         add_compile_definitions(GGML_MAX_NAME=160)
     endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT BUILD_SHARED_LIBS)
+        message(FATAL_ERROR "ONEBIT_LLAMA_INPROC on Linux embeds the fork llama-server (engine#3848 PR 0): "
+                            "BUILD_SHARED_LIBS=OFF would statically mix the fork's cpp-httplib 0.69 with the "
+                            "engine's 0.47 and bypass the -Wl,-Bsymbolic isolation; build with BUILD_SHARED_LIBS=ON")
+    endif()
     target_sources(onebit PRIVATE app/llama_probe.cpp app/llama_inproc.cpp app/llama_backends.cpp app/module_file.cpp)
     target_link_libraries(onebit PRIVATE llama ggml)
     target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_INPROC=1)

@@ -25,7 +25,10 @@
 // softmax takes f32) and a transposed-V CONT. Measured at llama.cpp 2eaf63b48 under GGML_HRX_STRICT=1, decode:
 // -fa 0 leaves 242 of 12370 nodes off HRX, -fa 1 leaves 338 (+ SOFT_MAX x 48, CONT x 48).
 //
-// For these architectures serve passes -fa off itself. A value the user gave always wins.
+// For an architecture whose graph has no FLASH_ATTN_EXT node, serve passes -fa off itself. A value the user gave
+// always wins. Nemotron-H / Nemotron-H-MoE join the list: llama.cpp's HRX fused-op resolver turns their
+// Flash Attention nodes off (engine#4644 retest: `nemotron_h_moe` resolve_fused_ops "Flash Attention not supported,
+// set to disabled"), so `-fa auto` would otherwise price them as FA-on and skip the no-FA default-context cap.
 
 #include <string>
 
@@ -33,7 +36,7 @@ namespace onebit {
 
 // the -fa value serve adds for this GGUF architecture when the user gave none, or "" for llama-server's own default
 inline std::string default_flash_attn(const std::string & arch) {
-    if (arch == "inkling2" || arch == "inkling2_loop") return "off";
+    if (arch == "inkling2" || arch == "inkling2_loop" || arch == "nemotron_h" || arch == "nemotron_h_moe") return "off";
     return "";
 }
 

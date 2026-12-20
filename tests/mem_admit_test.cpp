@@ -537,6 +537,36 @@ int main() {
             expect("inkling on a 32 GiB box: the largest roomy context below the ceiling, a multiple of 256",
                    cs.capped && cs.roomy && cs.ctx > admit::kDefaultCtxFloor && cs.ctx < admit::kDefaultCtxCeiling && cs.ctx % 256 == 0);
         }
+        // engine#4644: Nemotron-Labs-Cascade-3-30B-A3B (nemotron_h_moe): HRX resolve_fused_ops turns Flash
+        // Attention off, so the 1M-ctx model has no FA node at all; default_ctx must cap it to 65536 and the
+        // compute term must use the measured 0.0654 MiB/token slope (32 heads, ubatch 512 = 1.047 copies).
+        {
+            std::vector<int32_t> kv(52, 0);
+            for (int i : {5, 12, 19, 26, 33, 42}) kv[size_t(i)] = 2;
+            const std::string nem = Gguf{}.s("general.architecture", "nemotron_h_moe")
+                .u32("nemotron_h_moe.block_count", 52).u32("nemotron_h_moe.context_length", 1048576)
+                .u32("nemotron_h_moe.embedding_length", 2688).u32("nemotron_h_moe.attention.head_count", 32)
+                .i32s("nemotron_h_moe.attention.head_count_kv", kv)
+                .u32("nemotron_h_moe.attention.key_length", 128).u32("nemotron_h_moe.attention.value_length", 128)
+                .write(d + "/nemotron_h_moe.gguf", 33585495456ull);
+            sysinfo::Memory sh = box;
+            sh.gtt_total = 120ull << 30;
+            sh.gtt_used = 512ull << 20;
+            sh.mem_available = 120ull << 30;
+            const std::vector<std::string> nargv = {"llama-server", "-m", nem, "--device", "HRX0", "-ngl", "99", "--jinja"};
+            const admit::CtxChoice c = admit::default_ctx(nargv, sh);
+            auto gib = [](uint64_t b) { return double(b) / double(admit::kGiB); };
+            std::printf("     nemotron_h_moe, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld (%.2f GiB), capped %d roomy %d\n",
+                        c.model_ctx, gib(c.need_model), c.ctx, gib(c.need_ctx), c.capped ? 1 : 0, c.roomy ? 1 : 0);
+            expect("nemotron_h_moe default_ctx caps its 1M ctx to the 65536 ceiling and is roomy on 120 GiB",
+                   c.capped && c.ctx == admit::kDefaultCtxCeiling && c.roomy && c.model_ctx == 1048576);
+            expect("nemotron_h_moe no_fa_score_copies uses the measured 1.05 copies", admit::no_fa_score_copies("nemotron_h_moe") == 1.05);
+            expect("nemotron_h no_fa_score_copies also uses 1.05 copies", admit::no_fa_score_copies("nemotron_h") == 1.05);
+            const admit::ModelNeed mn = admit::model_need(nem, 1048576, 4);
+            const uint64_t compute = admit::compute_need(mn, 512, true);
+            expect("nemotron_h_moe compute at 1M ctx covers the measured 0.0654 MiB/token slope",
+                   compute >= admit::kComputeBase + uint64_t(0.0654 * double(1024 * 1024) * double(1048576)));
+        }
         // engine#3905 review: the cap is for a graph with no flash attention only. A model above kDefaultCtxHuge with flash
         // attention keeps the engine#2986 rule: its own context when that is roomy, else the largest roomy one below it.
         {

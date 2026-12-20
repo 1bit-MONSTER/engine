@@ -29,10 +29,14 @@ int main() {
     // Inkling-2 has no FLASH_ATTN_EXT node, so llama-server's -fa auto resolves to on and builds the worse graph
     expect("inkling2 -> off", onebit::default_flash_attn("inkling2"), "off");
     expect("inkling2_loop -> off", onebit::default_flash_attn("inkling2_loop"), "off");
+    // Nemotron-H/MoE: HRX resolves Flash Attention off for these architectures (engine#4644 retest)
+    expect("nemotron_h -> off", onebit::default_flash_attn("nemotron_h"), "off");
+    expect("nemotron_h_moe -> off", onebit::default_flash_attn("nemotron_h_moe"), "off");
     // everything else keeps llama-server's own default
     expect("qwen3 -> llama-server default", onebit::default_flash_attn("qwen3"), "");
     expect("qwen35moe -> llama-server default", onebit::default_flash_attn("qwen35moe"), "");
     expect("unknown -> llama-server default", onebit::default_flash_attn(""), "");
     expect("prefix is not a match", onebit::default_flash_attn("inkling"), "");
+    expect("nemotron prefix is not a match", onebit::default_flash_attn("nemotron"), "");
     return failures == 0 ? 0 : 1;
 }

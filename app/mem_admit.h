@@ -344,10 +344,11 @@ struct Need {
 // (161198686720 B: 3.13 x 24 heads x 512 x 1048576 x 4 B) and graph_reserve failed. So the compute term is
 // 512 MiB plus, when the graph has no flash attention, kNoFaScoreCopies[arch] x n_head x n_ubatch x n_ctx x 4 B:
 // 2 (the scores and the softmax over them) for a plain graph, 3.25 for Inkling-2 (its per-head kq_b bias and relative
-// attention keep a third copy alive; 3.13 measured). Flash attention (-fa on/auto on an architecture that has the
-// node) tiles the scores, and the flat term stands.
+// attention keep a third copy alive; 3.13 measured), 1.05 for Nemotron-H/MoE (measured retest slope 0.0654 MiB/token at
+// 32 heads, ubatch 512 = 1.047 copies; engine#4644).
 constexpr uint64_t kComputeBase = 512 * kMiB;
 inline double no_fa_score_copies(const std::string& arch) {
+    if (arch == "nemotron_h" || arch == "nemotron_h_moe") return 1.05;
     return (arch == "inkling2" || arch == "inkling2_loop") ? 3.25 : 2.0;
 }
 // the graph has no flash attention: -fa off given, or an architecture with no FA node at all (app/fa_default.h: its

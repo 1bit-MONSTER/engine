@@ -1,0 +1,22 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# Copyright 2026 The 1bit Authors
+#
+# engine#3848 follow-up: there is no journal on the BusyBox-init image; logs are /var/log/messages and
+# /data/logs.  Print the same BusyBox-init hint as systemctl and exit non-zero so optional callers
+# (1bit-release-check's dmesg fallback) treat it as "no journal", not as an empty journal.
+printf '%s\n' '1bit OS uses BusyBox init: /etc/init.d/<service> {start|stop|restart}; logs in /var/log/messages and /data/logs' >&2
+exit 1

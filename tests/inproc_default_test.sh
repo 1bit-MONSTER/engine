@@ -297,6 +297,15 @@ for par in 2 4; do
     kill -9 $ppar 2>/dev/null; wait $ppar 2>/dev/null; ppar=
 done
 
+# engine#3848 --mmproj row: the projector route is the embedded server's (an unreadable projector fails the
+# embedded loader, it must not fall back to the child).
+"$bin" serve -m "$model" --device cpu --mmproj "$scratch/nonexistent.gguf" --port 0 >"$scratch/mmproj.log" 2>&1 &
+pmm=$!; PIDS="$PIDS $pmm"
+for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/mmproj.log" && break; sleep 0.25; done
+check "--mmproj route stays in the embedded server (no child fallback)" \
+    'grep -q "embedded in this process" "$scratch/mmproj.log" && ! grep -q "on the llama-server child" "$scratch/mmproj.log"'
+kill -9 $pmm 2>/dev/null; wait $pmm 2>/dev/null; pmm=
+
 # engine#3848 PLE row: --ple and --ple-sidecar stay in the embedded server (the old gate selected the child).
 mkdir -p "$scratch/ple-sidecar"
 for pleflag in "--ple $model" "--ple-sidecar $scratch/ple-sidecar"; do
@@ -320,7 +329,7 @@ for rflag in --embedding --reranking; do
 done
 
 # ... and the remaining answer-changing features: none may be accepted and ignored (LoRA has its own arm below).
-for flag in "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
+for flag in "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
     "$bin" serve -m "$model" --device cpu $flag --port 0 >"$scratch/answer.log" 2>&1 &
     pk=$!; PIDS="$PIDS $pk"
     sleep 3

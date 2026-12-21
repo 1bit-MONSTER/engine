@@ -413,6 +413,12 @@ keeps the rule above: Qwen4-35B-A3B (1,048,576) on a 120 GiB box still gets 916,
   so serving ctx 65536 (28.02 GiB) by default - pass --ctx-size to choose
 ```
 
+**No blanket default cap.** A default cap for every model was considered and rejected: the
+engine#2986 and engine#3905 rules above are the whole policy. Admission prices the launch and
+refuses with the number when it does not fit, and a model whose default context cannot be admitted
+gets its cap from admission, logged in that one line, never silently; an explicit `--ctx-size`
+always wins.
+
 If a backend still dies at load because llama.cpp could not allocate, serve says so instead of only "did not become
 ready": `backend 0 did not become ready: out of memory loading the model at ctx N (llama.cpp: <its line>); try a
 smaller context, e.g. --ctx-size M`.

@@ -20,6 +20,10 @@ usage: tools/registry_build.py [--check | --check-gaps | --check-pins] [--out re
 Every entry is read from a pinned source, never typed in by hand:
 - HF architecture -> GGUF architecture: the `@ModelBase.register(...)` classes in llama.cpp's
   converter (convert_hf_to_gguf.py and conversion/*.py) in our HRX fork (third_party/llama.cpp).
+  `gguf` is the class-level `model_arch` (a string, which consumers read). When a converter class's
+  `model_arch` is config-dependent (a method assigns `self.model_arch = gguf.MODEL_ARCH.X`, e.g.
+  NemotronHModel switches NEMOTRON_H -> NEMOTRON_H_MOE on num_experts_per_tok), the other named
+  architectures it can emit are recorded beside it in the optional `gguf_also` list.
 - hrx: the GGUF architecture is in the fork's src/llama-arch.cpp (LLM_ARCH_NAMES) and given a
   model class. The same llama-server runs it on the CPU (`1bit serve --device cpu`), so hrx also
   means "runs on the CPU route".
@@ -114,10 +118,14 @@ def model_arch_names(tree):
     return dict(re.findall(r"MODEL_ARCH\.([A-Z0-9_]+)\s*:\s*\"([^\"]+)\"", body))
 
 
-def hf_to_gguf(tree):
-    """{HF architecture: GGUF architecture} from the converter's registered classes."""
-    names = model_arch_names(tree)
-    classes = {}  # class name -> (bases, model_arch or None, registered HF names)
+def converter_classes(tree):
+    """Converter classes: {name: (bases, class-level model_arch or None, registered HF names, body model_archs)}.
+
+    `body model_archs` are the `self.model_arch = gguf.MODEL_ARCH.X` assignments inside the class's own body
+    (methods, excluding nested classes): a class setting its architecture from the checkpoint's config, which is
+    the config-dependent case `gguf_also` records.
+    """
+    classes = {}
     for path in converter_files(tree):
         mod = ast.parse(open(path).read(), path)
         for node in ast.walk(mod):
@@ -132,31 +140,100 @@ def hf_to_gguf(tree):
                     targets = st.targets if isinstance(st, ast.Assign) else [st.target]
                     if any(isinstance(t, ast.Name) and t.id == "model_arch" for t in targets):
                         arch = st.value.attr
+            body_archs = set()
+
+            def visit(st, hf_name_guard):
+                # an assignment guarded by the HF class name (`origin_hf_arch in (...)`) is a per-registered-name
+                # switch, not a checkpoint-config one: without knowing which registered name triggered, the
+                # registry cannot attribute it, so it is left out rather than claimed for every name of the class
+                if isinstance(st, ast.ClassDef):
+                    return  # a nested class's assignments belong to that class
+                if isinstance(st, ast.If):
+                    g = hf_name_guard or any(
+                        (isinstance(n, ast.Name) and n.id in ("origin_hf_arch", "hf_arch"))
+                        or (isinstance(n, ast.Attribute) and n.attr in ("origin_hf_arch", "hf_arch"))
+                        for n in ast.walk(st.test))
+                    for c in st.body + st.orelse:
+                        visit(c, g)
+                    return
+                if (isinstance(st, (ast.Assign, ast.AnnAssign)) and isinstance(st.value, ast.Attribute)
+                        and isinstance(st.value.value, ast.Attribute) and st.value.value.attr == "MODEL_ARCH"):
+                    targets = st.targets if isinstance(st, ast.Assign) else [st.target]
+                    if any(isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name)
+                           and t.value.id == "self" and t.attr == "model_arch" for t in targets):
+                        if not hf_name_guard:
+                            body_archs.add(st.value.attr)
+                for c in ast.iter_child_nodes(st):
+                    visit(c, hf_name_guard)
+
+            for st in node.body:
+                visit(st, False)
             hf = []
             for d in node.decorator_list:
                 if (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "register"):
                     hf += [a.value for a in d.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
-            classes[node.name] = (bases, arch, hf)
+            classes[node.name] = (bases, arch, hf, body_archs)
+    return classes
 
-    def resolve(name, seen=()):
-        if name not in classes or name in seen:
-            return None
-        bases, arch, _ = classes[name]
-        if arch:
-            return arch
-        for b in bases:
-            a = resolve(b, seen + (name,))
-            if a:
-                return a
+
+def _resolve_arch(classes, name, seen=()):
+    if name not in classes or name in seen:
         return None
+    bases, arch, _, _ = classes[name]
+    if arch:
+        return arch
+    for b in bases:
+        a = _resolve_arch(classes, b, seen + (name,))
+        if a:
+            return a
+    return None
 
+
+def hf_to_gguf(tree):
+    """{HF architecture: GGUF architecture} from the converter's registered classes."""
+    names = model_arch_names(tree)
+    classes = converter_classes(tree)
     out = {}
-    for cname, (_, _, hf) in classes.items():
-        arch = resolve(cname)
+    for cname, (_, _, hf, _) in classes.items():
+        arch = _resolve_arch(classes, cname)
         if not arch or arch == "MMPROJ" or arch not in names:
             continue  # vision/audio projector classes carry no text architecture
         for h in hf:
             out.setdefault(h, names[arch])
+    return out
+
+
+def hf_to_gguf_also(tree):
+    """{HF architecture: [other GGUF architecture, ...]} for converter classes whose model_arch is config-dependent.
+
+    A class whose method assigns `self.model_arch = gguf.MODEL_ARCH.X` chooses its architecture from the checkpoint
+    (conversion/nemotron.py NemotronHModel sets NEMOTRON_H_MOE when num_experts_per_tok is present, beside its
+    class-level NEMOTRON_H). `hf_to_gguf()` keeps the class-level `gguf` string; the alternates it can emit are
+    listed here for the registry's optional `gguf_also` field. Only names gguf-py knows are kept, the class's own
+    resolved architecture is left out (it is `gguf` already), and only the class's OWN body counts -- an assignment
+    inherited from a base class (LlamaModel's EAGLE3 draft switch under its 20 registered names) belongs to the
+    base's own mapping, not to every subclass that names it.
+    """
+    names = model_arch_names(tree)
+    classes = converter_classes(tree)
+    out = {}
+    for cname, (bases, _, hf, own) in classes.items():
+        arch = _resolve_arch(classes, cname)
+        if not arch or arch == "MMPROJ" or arch not in names:
+            continue
+        # own body, plus a direct base's body when the base has the SAME primary architecture: a subclass of
+        # NemotronHModel that keeps model_arch = NEMOTRON_H inherits the MoE switch with it. A base with a
+        # different arch (LlamaModel's EAGLE3 switch under GraniteModel, ...) is that base's own mapping.
+        bodies = set(own)
+        for b in bases:
+            if b in classes and _resolve_arch(classes, b) == arch:
+                bodies |= classes[b][3]
+        alts = {names[a] for a in bodies
+                if a in names and names[a] != "clip" and names[a] != names[arch]}
+        if not alts:
+            continue
+        for h in hf:
+            out.setdefault(h, sorted(alts))
     return out
 
 
@@ -310,6 +387,7 @@ def build(tree=None):
         raise SystemExit(77)
     hrx = tree or os.path.join(ROOT, HRX)
     mapping = hf_to_gguf(hrx)
+    also = hf_to_gguf_also(hrx)
     run_hrx = runtime_archs(hrx)
 
     archs = {}
@@ -320,7 +398,10 @@ def build(tree=None):
             backends.append("hrx")
         if hf in NPU_ARCHS:
             backends.append("npu")
-        entry = {"gguf": g, "backends": backends}
+        entry = {"gguf": g}
+        if also.get(hf):
+            entry["gguf_also"] = also[hf]
+        entry["backends"] = backends
         if hf in NPU_ARCHS:
             entry["npu_model_type"] = NPU_ARCHS[hf]
         archs[hf] = entry

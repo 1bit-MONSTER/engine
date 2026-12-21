@@ -95,6 +95,16 @@
   },
   {
    "backend": "hrx",
+   "model": "Nemotron-Labs-Cascade-3-30B-A3B-Q8_0.gguf",
+   "arch": "nemotron_h_moe",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2026-12-21",
+   "engine": "bfd210236993"
+  },
+  {
+   "backend": "hrx",
    "model": "qwen2.5-7b-instruct-q4_k_m-merged.gguf",
    "arch": "qwen2",
    "passed": true,

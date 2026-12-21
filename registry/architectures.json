@@ -204,6 +204,9 @@
   },
   "ChatterboxModel": {
    "gguf": "llama",
+   "gguf_also": [
+    "gpt2"
+   ],
    "backends": [
     "hrx"
    ]
@@ -446,18 +449,27 @@
   },
   "Eagle3DraftModel": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "Eagle3LlamaForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "Eagle3Speculator": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -914,6 +926,9 @@
   },
   "IQuestCoderForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -974,6 +989,9 @@
   },
   "JanusForConditionalGeneration": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1070,6 +1088,9 @@
   },
   "LLAMA": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1100,18 +1121,27 @@
   },
   "LLaMA": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "LLaMAForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "LLaMAModel": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1220,6 +1250,9 @@
   },
   "LlaMAForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1244,6 +1277,9 @@
   },
   "LlamaForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx",
     "npu"
@@ -1252,24 +1288,36 @@
   },
   "LlamaForCausalLMEagle3": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "LlamaForConditionalGeneration": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "LlamaModel": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "LlavaForConditionalGeneration": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1404,6 +1452,9 @@
   },
   "MiniCPMV4_7ForConditionalGeneration": {
    "gguf": "qwen35",
+   "gguf_also": [
+    "qwen35moe"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1470,6 +1521,9 @@
   },
   "MistralForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1482,18 +1536,27 @@
   },
   "MistralModel": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "MixtralForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "MixtralModel": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1566,6 +1629,9 @@
   },
   "Nemotron3_5TranscribeForConditionalGeneration": {
    "gguf": "nemotron_h",
+   "gguf_also": [
+    "nemotron_h_moe"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1578,6 +1644,9 @@
   },
   "NemotronHForCausalLM": {
    "gguf": "nemotron_h",
+   "gguf_also": [
+    "nemotron_h_moe"
+   ],
    "backends": [
     "hrx"
    ]
@@ -2112,6 +2181,9 @@
   },
   "Sarashina2VisionForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -2268,6 +2340,9 @@
   },
   "VLlama3ForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -2298,6 +2373,9 @@
   },
   "VoxtralForConditionalGeneration": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -2316,12 +2394,18 @@
   },
   "XLMRobertaForSequenceClassification": {
    "gguf": "bert",
+   "gguf_also": [
+    "jina-bert-v3"
+   ],
    "backends": [
     "hrx"
    ]
   },
   "XLMRobertaModel": {
    "gguf": "bert",
+   "gguf_also": [
+    "jina-bert-v3"
+   ],
    "backends": [
     "hrx"
    ]
@@ -2400,6 +2484,9 @@
   },
   "llamaForCausalLM": {
    "gguf": "llama",
+   "gguf_also": [
+    "eagle3"
+   ],
    "backends": [
     "hrx"
    ]

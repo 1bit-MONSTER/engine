@@ -33,6 +33,12 @@
 #include <nlohmann/json.hpp>
 
 #include "llama.h"
+#if defined(ONEBIT_LLAMA_EMBED)
+// The vendored reasoning-budget sampler (third_party/llama.cpp/common/reasoning-budget.h): this route has a
+// llama_vocab and a llama_sampler chain it can sit on, so the budget is enforced by the same code llama-server uses,
+// not by a mirror.
+#include "reasoning-budget.h"
+#endif
 #include "ggml-backend.h"
 
 #include <algorithm>
@@ -179,6 +185,23 @@ struct sampler_deleter {
     }
 };
 
+#if defined(ONEBIT_LLAMA_EMBED)
+// Tag / message text -> token ids the way the vendored server tokenizes them (add_special=false, parse_special=true)
+static std::vector<llama_token> budget_tokenize(const llama_vocab * v, const std::string & text) {
+    std::vector<llama_token> out(text.size() + 8);
+    int n = llama_tokenize(v, text.c_str(), static_cast<int>(text.size()), out.data(),
+                           static_cast<int>(out.size()), false, true);
+    if (n < 0) {
+        out.resize(static_cast<size_t>(-n));
+        n = llama_tokenize(v, text.c_str(), static_cast<int>(text.size()), out.data(),
+                           static_cast<int>(out.size()), false, true);
+    }
+    if (n > 0) out.resize(static_cast<size_t>(n));
+    else out.clear();
+    return out;
+}
+#endif
+
 struct gen {
     std::unique_ptr<llama_sampler, sampler_deleter> smpl;
     bool            finished          = false;   // EOG seen, or n_predict reached
@@ -191,7 +214,8 @@ struct gen {
 void gen_free(gen & s) { s.smpl.reset(); }
 
 bool gen_start_impl(inproc & s, const std::string & prompt, int n_predict, float temperature, int top_k,
-                    float top_p, gen & st, std::string & err, uint32_t seed = LLAMA_DEFAULT_SEED) {
+                    float top_p, gen & st, std::string & err, uint32_t seed = LLAMA_DEFAULT_SEED,
+                    int budget = -1, const std::string & budget_message = "") {
     std::vector<llama_token> tokens(prompt.size() + 8);
     int n = llama_tokenize(s.vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), tokens.data(),
                            static_cast<int32_t>(tokens.size()), /*add_special*/ true,
@@ -236,6 +260,28 @@ bool gen_start_impl(inproc & s, const std::string & prompt, int n_predict, float
 
     llama_sampler_chain_params sp = llama_sampler_chain_default_params();
     st.smpl.reset(llama_sampler_chain_init(sp));
+#if defined(ONEBIT_LLAMA_EMBED)
+    if (budget >= 0) {
+        // Reasoning budget: the vendored sampler, first in the chain (its -INFINITY masking on every logit but the
+        // forced token precedes top_k/top_p/temp/dist, so any sampler keeps the forced token). The forced sequence is
+        // the optional message plus the model family's closing think tag; the prompt tokens are accepted first so a
+        // prompt that already opened (or closed) the think block starts the sampler in the matching state, exactly as
+        // the vendored server feeds its prefill tokens.
+        const onebit::npu::answer_detail::FamilyTags tg =
+            onebit::npu::answer_detail::tags_of(onebit::npu::answer_family_of_template(s.chat_template));
+        std::vector<llama_tokens> starts{budget_tokenize(s.vocab, tg.think_open)};
+        std::vector<llama_tokens> ends{budget_tokenize(s.vocab, tg.think_close)};
+        llama_tokens forced;
+        if (!budget_message.empty()) {
+            const llama_tokens m = budget_tokenize(s.vocab, budget_message);
+            forced.insert(forced.end(), m.begin(), m.end());
+        }
+        forced.insert(forced.end(), ends[0].begin(), ends[0].end());
+        llama_sampler * rb = common_reasoning_budget_init(s.vocab, starts, ends, forced, budget);
+        for (llama_token t : tokens) llama_sampler_accept(rb, t);
+        llama_sampler_chain_add(st.smpl.get(), rb);
+    }
+#endif
     if (temperature <= 0.0f) {
         llama_sampler_chain_add(st.smpl.get(), llama_sampler_init_greedy());
     } else {
@@ -271,7 +317,8 @@ bool gen_step_impl(inproc & s, gen & st, std::string & piece, std::string & err)
         st.hit_eog  = true;
         return false;
     }
-    llama_sampler_accept(st.smpl.get(), tok);
+    // llama_sampler_sample() already accepted the token into the chain; accepting it again would advance a
+    // stateful sampler (the reasoning budget) twice per token.
     piece = detok(s.vocab, tok);
     ++st.completion_tokens;
 
@@ -375,10 +422,11 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
 }
 
 bool gen_start(inproc & s, const std::string & prompt, int n_predict, float temperature, int top_k,
-               float top_p, gen & st, std::string & err, uint32_t seed = LLAMA_DEFAULT_SEED) {
+               float top_p, gen & st, std::string & err, uint32_t seed = LLAMA_DEFAULT_SEED,
+               int budget = -1, const std::string & budget_message = "") {
     bool ok = false;
     run_on_infer_thread([&] {
-        ok = gen_start_impl(s, prompt, n_predict, temperature, top_k, top_p, st, err, seed);
+        ok = gen_start_impl(s, prompt, n_predict, temperature, top_k, top_p, st, err, seed, budget, budget_message);
     });
     return ok;
 }
@@ -523,8 +571,25 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
     } catch (const std::exception & e) {
         return fail(400, e.what());
     }
+    // Reasoning budget: on the Linux/embedded build the vendored sampler above enforces it (the field the
+    // llama.cpp/HRX route takes); a build without llama-common keeps the 400 refusal.
+    const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(body);
+    if (rb.invalid) return fail(400, rb.error);
+    int budget = -1;
+    std::string budget_message;
+#if defined(ONEBIT_LLAMA_EMBED)
+    if (rb.requested) {
+        budget = static_cast<int>(std::min<long long>(rb.tokens, 0x7fffffffLL));
+        if (body.contains("reasoning_budget_message") && !body["reasoning_budget_message"].is_null()) {
+            if (!body["reasoning_budget_message"].is_string())
+                return fail(400, "reasoning_budget_message must be a string");
+            budget_message = body["reasoning_budget_message"].get<std::string>();
+        }
+    }
+#else
     if (const std::string why = onebit::reasoning_budget_refusal(body, "the in-process llama route"); !why.empty())
         return fail(400, why);
+#endif
 
     const json & msgs = body["messages"];
     const long long created  = static_cast<long long>(std::time(nullptr));  // OpenAI sends a unix time, not 0
@@ -543,7 +608,8 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
             // the prompt is built HERE, under the lock: `make_prompt` reads `g.model` through
             // `llama_model_chat_template`, and open()/close() free it under this mutex (review, 12-12).
             const std::string prompt = make_prompt(msgs);
-            if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, st, err)) {
+            if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, st, err, LLAMA_DEFAULT_SEED, budget,
+                           budget_message)) {
                 return fail(400, err);
             }
             while (gen_step(g, st, piece, err)) {
@@ -602,7 +668,8 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
     // same rule as the one-shot branch: `make_prompt` touches g.model, and the lock is already held by
     // the stream state here, so the prompt is built inside it rather than before it
     const std::string prompt = make_prompt(msgs);
-    if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, state->st, err)) {
+    if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, state->st, err, LLAMA_DEFAULT_SEED, budget,
+                   budget_message)) {
         state->lock.unlock();
         return fail(400, err);
     }
@@ -756,8 +823,13 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
         if (body.contains("repeat_penalty") && body["repeat_penalty"].get<float>() != 1.0f)
             return fail(400, "repeat_penalty is not supported on this route yet: it changes the sampled token, so "
                              "ignoring it would answer a different request");
-        if (const std::string why = onebit::reasoning_budget_refusal(body, "the in-process llama route"); !why.empty())
-            return fail(400, why);
+        {
+            const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(body);
+            if (rb.invalid) return fail(400, rb.error);
+            if (rb.requested)
+                return fail(400, rb.key + " is only supported on /v1/chat/completions on this route (a raw "
+                                          "completion has no chat template or think block to budget)");
+        }
         // Accepted and inert, and named rather than dropped: `cache_prompt` asks for prefix reuse, and this server clears
         // the memory before every request, so honouring it is impossible and ignoring it cannot change the ANSWER.
         if (body.contains("stream") && body["stream"].get<bool>()) {

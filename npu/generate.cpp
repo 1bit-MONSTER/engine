@@ -40,8 +40,12 @@ struct Chooser {
     std::vector<int> history;
     std::vector<float> buf;
 
-    int pick(Lane& lane, int step) {
+    int pick(Lane& lane, int step, int forced = -1) {
         if (opt.on_logits) opt.on_logits(step, lane);
+        if (forced >= 0) {          // a reasoning-budget forced token: no choice, no penalty; it joins the history
+            history.push_back(forced);
+            return forced;
+        }
         if (!(opt.repetition_penalty > 1.0f)) return lane.argmax();
         lane.logits(buf);
         const int n = int(history.size()), from = std::max(0, n - opt.penalty_window);
@@ -85,7 +89,14 @@ static GenerateResult generate_once(Lane& lane, const Model& model, const std::v
     t0 = clk::now();
     // The prompt's last run already produced the first token's logits.
     int cur = 1;  // slot of the run in flight
-    const int first = chooser.pick(lane, 0);
+    auto pick = [&](int step) {
+        if (opt.on_force) {
+            int forced = -1;
+            if (opt.on_force(step, forced) && forced >= 0) return chooser.pick(lane, step, forced);
+        }
+        return chooser.pick(lane, step);
+    };
+    const int first = pick(0);
     if (emit(first) && opt.max_tokens > 1) {
         lane.prepare(cur, ++ctx);
         lane.launch(cur, first);
@@ -94,7 +105,7 @@ static GenerateResult generate_once(Lane& lane, const Model& model, const std::v
             const bool more = i + 1 < opt.max_tokens;
             if (more) lane.prepare(next, ctx + 1);  // host work overlaps the run in flight
             lane.wait(cur);
-            const int t = chooser.pick(lane, i);
+            const int t = pick(i);
             if (!emit(t) || !more) break;
             lane.launch(next, t);
             ++ctx;

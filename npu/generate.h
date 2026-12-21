@@ -37,6 +37,10 @@ struct GenerateOptions {
     std::function<void(int step, Lane&)> on_logits;
     // Called with each generated token; return false to stop.
     std::function<bool(int token)> on_token;
+    // Reasoning budget: asked before each choice (step = the token index, 0 first). Return true and set `token`
+    // to force that token (the closing think-tag sequence) instead of choosing from the logits; the forced token
+    // still goes through on_token and into the context (app/reasoning_budget.h).
+    std::function<bool(int step, int & token)> on_force;
 };
 
 struct GenerateResult {

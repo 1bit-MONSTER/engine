@@ -283,12 +283,21 @@ option`), but its embedded llama-server reads the environment: starting `1bit se
 (measured: the same reply as the per-request field; `-1` unrestricted, `0` immediate end, `N > 0` tokens).
 The request field also answers to the alias `thinking_budget_tokens`.
 
-**Which rows.** The budget lives in the engine's llama.cpp/embedded-server route: the GGUF and HRX rows
-(`…-1bit`, e.g. `Qwen3-0.6B-1bit`, `Qwen3-4B-1bit`, `Qwen3.8-27B-1bit`). The NPU rows (`…-NPU-1bit`) do not
-read the field yet (the request is answered and the budget ignored); there use
-`chat_template_kwargs.enable_thinking: false` to turn thinking off. Engine builds that still serve GGUF from
-the old in-process loop (the 2026-12-20 package `abb4f8dc`) ignore the field too: the same request answers
-with the thinking uncut.
+**Which rows.** The budget is enforced on `/v1/chat/completions` of this tree's engine builds:
+
+- the GGUF and HRX rows (`…-1bit`, e.g. `Qwen3-0.6B-1bit`, `Qwen3-4B-1bit`, `Qwen3.8-27B-1bit`) through
+  the embedded llama-server, and `1bit llama-serve` (the in-process loop) through the same vendored sampler;
+- the NPU rows (`…-NPU-1bit`, e.g. `Qwen3-0.6B-NPU-1bit`) through `1bit serve` and `1bit forward-serve`: the
+  route counts the thinking tokens, forces the model family's closing think tag (after an optional
+  `reasoning_budget_message`) as tokens, and lets the answer continue under `max_tokens` (`0` closes the
+  block at once, `-1`/unset is unrestricted); the speculative path is off while a request carries a budget.
+
+Routes with no place to force a token answer **400** naming the field instead of ignoring it: the private
+NPU route, the Loom route (where `-1`/null and an empty `reasoning_budget_message` are neutral and dropped)
+and the `--pm` loop; a budget on a raw `/v1/completions` request is refused on these routes too (there is no
+chat template or think block to budget). Engine builds from before this change (the 2026-12-20 package
+`abb4f8dc`) accept and ignore the field: on those, use `chat_template_kwargs.enable_thinking: false` to turn
+thinking off.
 
 ## Sources
 

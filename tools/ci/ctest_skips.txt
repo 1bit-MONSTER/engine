@@ -26,6 +26,7 @@ serve_context_limit_cpu   # returns 77: needs a fixture this configuration does 
 serve_embed_vectors_cpu   # returns 77: needs a fixture this configuration does not have (see the test's own skip message)
 embed_mmproj   # returns 77: needs ONEBIT_MMPROJ_TEST_BASE + ONEBIT_MMPROJ_TEST_MMPROJ (real base + projector GGUF fixtures), unset in CI; same env-gated pattern as the other model-backed rows
 embed_mtp   # returns 77: needs ONEBIT_MTP_TEST_MODEL (+ optional ONEBIT_MTP_TEST_HEAD) real MTP-capable GGUFs, unset in CI; same env-gated pattern as the other model-backed rows
+embed_dflash   # returns 77: needs ONEBIT_DFLASH_TEST_MODEL + ONEBIT_DFLASH_TEST_DRAFT real DFlash GGUFs, unset in CI; same env-gated pattern as the other model-backed rows
 # The audio/whisper rows all wait on the same fixture: a Whisper pack. The build job fetches submodules and nothing else,
 # so ONEBIT_TEST_WHISPER / ONEBIT_TEST_WHISPER_PACK / _PACK_LV3 are unset and each test prints its own SKIP and returns 77.
 audio_exec   # returns 77: ONEBIT_TEST_WHISPER (a pack dir or the encoder .onnx) is unset in CI

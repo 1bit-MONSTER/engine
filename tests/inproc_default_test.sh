@@ -280,12 +280,21 @@ sleep 3
 check "a GGML_HRX_DISABLE the caller set wins in-process" 'grep -q "embedded in this process on cpu: ngl 0, GGML_HRX_DISABLE=0" "$scratch/dis.log"'
 kill -9 $pdis 2>/dev/null; wait $pdis 2>/dev/null
 
-# a child-only feature must be named rather than silently served differently (DFlash; --parallel is embedded now)
-"$bin" serve -m "$model" --device cpu --dflash "$scratch/nonexistent.gguf" --port 0 >"$scratch/childonly.log" 2>&1 &
+# a child-only feature must be named rather than silently served differently (--embed RAG beside a chat model)
+"$bin" serve -m "$model" --device cpu --embed "$scratch/nonexistent.gguf" --port 0 >"$scratch/childonly.log" 2>&1 &
 p3=$!; PIDS="$PIDS $p3"
 sleep 3
-check "a child-only feature (--dflash) names why the child is used" 'grep -q "on the llama-server child: a DFlash drafter" "$scratch/childonly.log"'
+check "a child-only feature (--embed) names why the child is used" 'grep -q "on the llama-server child: RAG" "$scratch/childonly.log"'
 kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
+
+# engine#3848 --dflash row: a DFlash drafter is the embedded server's (a missing draft fails the embedded
+# loader, it must not fall back to the child).
+"$bin" serve -m "$model" --device cpu --dflash "$scratch/nonexistent.gguf" --port 0 >"$scratch/dflash.log" 2>&1 &
+pdf=$!; PIDS="$PIDS $pdf"
+for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/dflash.log" && break; sleep 0.25; done
+check "--dflash route stays in the embedded server (no child fallback)" \
+    'grep -q "embedded in this process" "$scratch/dflash.log" && ! grep -q "on the llama-server child" "$scratch/dflash.log"'
+kill -9 $pdf 2>/dev/null; wait $pdf 2>/dev/null; pdf=
 
 # engine#3848 parallel row: --parallel N stays in the embedded server (N slots in one process)
 for par in 2 4; do

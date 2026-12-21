@@ -111,7 +111,7 @@ sudo 1bit-update --latest
   and `privileged-groups`, as above.
 - **Nine Loom cards are copies** of the v2026.50 payload's files (verified against the pins), because their pinned
   revisions are no longer published. A clean rebuild of the image needs those pins moved.
-- **Six issues stay open:**
+- **Five issues stay open:**
   - [#3723](https://github.com/1bit-MONSTER/engine/issues/3723) — publishing-gate audit: some published quantised files measure below the 95 % same-top-1 bar; their cards
     say so. Prefer the file a card names as its pick.
   - [#3741](https://github.com/1bit-MONSTER/engine/issues/3741) — not every catalogued model is proven on our routes yet.
@@ -119,10 +119,8 @@ sudo 1bit-update --latest
     native safetensors or ONNX checkpoint, when fidelity matters.
   - [#3849](https://github.com/1bit-MONSTER/engine/issues/3849) — Lemonade's container-only recipes are only partly proven natively.
   - [#3883](https://github.com/1bit-MONSTER/engine/issues/3883) — CUDA and Metal: planned, not shipped.
-  - [#4644](https://github.com/1bit-MONSTER/engine/issues/4644) — Nemotron-Labs-Cascade-3-30B-A3B on day 0: an admission fix ([#4692](https://github.com/1bit-MONSTER/engine/pull/4692)) merged after this cut and ships next
-    week; until then pass an explicit `--ctx-size`.
-- **Landed after the cut, not in this release:** LoRA adapters and single-role embedding and reranking in the
-  embedded server ([#4697](https://github.com/1bit-MONSTER/engine/pull/4697), [#4698](https://github.com/1bit-MONSTER/engine/pull/4698), [#4701](https://github.com/1bit-MONSTER/engine/pull/4701)), and llama.cpp `004fa33c4` ([#4688](https://github.com/1bit-MONSTER/engine/pull/4688)).
+- [#4644](https://github.com/1bit-MONSTER/engine/issues/4644) (Nemotron-Labs-Cascade-3-30B-A3B on day 0) was closed on 21 December after a passing retest on main.
+- **Landed after the cut, not in this release:** LoRA adapters in the embedded server ([#4697](https://github.com/1bit-MONSTER/engine/pull/4697)); single-role embedding and reranking, with a guard, in the embedded server ([#4698](https://github.com/1bit-MONSTER/engine/pull/4698), [#4701](https://github.com/1bit-MONSTER/engine/pull/4701)); the llama.cpp pin `004fa33c4` ([#4688](https://github.com/1bit-MONSTER/engine/pull/4688)); an admission fix for Nemotron-Labs-Cascade-3-30B-A3B ([#4692](https://github.com/1bit-MONSTER/engine/pull/4692)).
 - **Secure Boot** needs a one-time key enrolment, as before. The full list is `KNOWN-ISSUES.md` on the image.
 
 ## Release assets for v2026.51
@@ -157,7 +155,7 @@ Run `sudo 1bit-update --latest` on an installed system. No key step is needed: v
 
 ### Is v2026.51 signed?
 
-Yes. The image and packages are signed with the `release-v3` key and `SHA256SUMS` ships with a detached signature `SHA256SUMS.sig`.
+The OS image is a signed image (booted under Secure Boot in the release check), and `SHA256SUMS` ships with a detached signature `SHA256SUMS.sig` made with the `release-v3` key. Check downloads with `sha256sum -c SHA256SUMS`.
 
 ### Is the NPU engine on Linux open source?
 
@@ -165,7 +163,7 @@ No. The NPU engine and its models are closed source; the NPU packs for Qwen3-0.6
 
 ### What is NOT in v2026.51?
 
-LoRA adapters and single-role embedding and reranking in the embedded server, and llama.cpp `004fa33c4`, landed after the cut and ship next. CUDA and Metal are planned, not shipped.
+LoRA adapters ([#4697](https://github.com/1bit-MONSTER/engine/pull/4697)); single-role embedding and reranking, with a guard ([#4698](https://github.com/1bit-MONSTER/engine/pull/4698), [#4701](https://github.com/1bit-MONSTER/engine/pull/4701)); the llama.cpp pin `004fa33c4` ([#4688](https://github.com/1bit-MONSTER/engine/pull/4688)); and a Nemotron-Labs-Cascade-3-30B-A3B admission fix ([#4692](https://github.com/1bit-MONSTER/engine/pull/4692)) landed after the cut and ship next. CUDA and Metal are planned, not shipped.
 
 ## See also
 

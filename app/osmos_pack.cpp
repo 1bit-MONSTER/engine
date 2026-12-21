@@ -317,24 +317,6 @@ bool gguf_u32_meta_raw(const RawGguf& g, const char* key, uint32_t& out) {
     return false;
 }
 
-void copy_region(std::ifstream& src, uint64_t src_off, std::ofstream& dst, uint64_t dst_off, uint64_t nbytes,
-                 const std::string& what) {
-    if (!src) fail(what + ": source stream is not open");
-    src.seekg(static_cast<std::streamoff>(src_off));
-    if (!src) fail(what + ": cannot seek source at " + std::to_string(src_off));
-    dst.seekp(static_cast<std::streamoff>(dst_off));
-    if (!dst) fail(what + ": cannot seek output at " + std::to_string(dst_off));
-    std::vector<char> buf(1u << 20);
-    uint64_t left = nbytes;
-    while (left) {
-        const size_t n = static_cast<size_t>(std::min<uint64_t>(left, buf.size()));
-        src.read(buf.data(), static_cast<std::streamsize>(n));
-        if (!src) fail(what + ": short read from source");
-        dst.write(buf.data(), static_cast<std::streamsize>(n));
-        if (!dst) fail(what + ": short write to output");
-        left -= n;
-    }
-}
 
 uint64_t raw_info_size(const RawTensor& t) {
     return 8 + t.name.size() + 4 + 8 * t.dims.size() + 4 + 8;
@@ -462,11 +444,6 @@ void write_gguf(const std::string& out_path, uint32_t version, uint64_t align, c
             }
         }
     }
-}
-
-RawGguf parse_repl(const std::string& path) {
-    RawGguf g = parse_gguf(path);
-    return g;
 }
 
 std::string basename_of(const std::string& p) { return fs::path(p).filename().string(); }
@@ -703,7 +680,7 @@ std::vector<std::string> reconstruct(const std::vector<std::string>& base_shards
     std::vector<RawTensor> replacements;
     std::vector<RawKv> meta_replace;
     for (const auto& rp : repl_paths) {
-        RawGguf r = parse_repl(rp);
+        RawGguf r = parse_gguf(rp);
         for (auto t : r.tensors) {
             t.src_path = rp;
             t.abs_offset = r.data_start + t.rel_offset;

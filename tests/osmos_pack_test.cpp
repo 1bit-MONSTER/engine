@@ -84,8 +84,8 @@ std::string make_gguf(const std::string& arch, const std::vector<std::string>& e
 }
 
 struct Parsed {
-    std::vector<std::pair<std::string, std::string>> kv;
     struct T { std::string name, data; uint32_t type; uint64_t rel; };
+    std::vector<std::pair<std::string, std::string>> kv;
     std::vector<T> tensors;
     uint64_t data0 = 0;
 };
@@ -134,23 +134,11 @@ Parsed parse(const fs::path& p) {
         for (uint32_t d = 0; d < nd; ++d) ne *= rd64();
         uint32_t ty = rd32();
         uint64_t rel = rd64();
-        static const int blk_e[] = {1,1,32,32,0,0,32,32,32,32,256,256,256,256,256,256,256,256,256,256,32,256,256,256,1,1,1,1,1,256,1,0,0,0,256,256,0,0,0,32,64,128,64};
-        static const int blk_b[] = {4,2,18,20,0,0,22,24,34,36,84,110,144,176,210,292,66,74,98,50,18,110,82,136,1,2,4,8,8,56,2,0,0,0,54,66,0,0,0,17,36,18,18};
-        uint64_t nbytes = (ty < 43 && blk_e[ty]) ? ne / blk_e[ty] * blk_b[ty] : 0;
-        uint64_t data0 = (pos + align - 1) / align * align;  // pos at end of directory; data0 constant after loop
-        (void)data0;
         out.tensors.push_back({name, "", ty, rel});
-        (void)nbytes;
+        (void)ne;
     }
     uint64_t hdr_end = pos;
     out.data0 = (hdr_end + align - 1) / align * align;
-    static const int blk_e[] = {1,1,32,32,0,0,32,32,32,32,256,256,256,256,256,256,256,256,256,256,32,256,256,256,1,1,1,1,1,256,1,0,0,0,256,256,0,0,0,32,64,128,64};
-    static const int blk_b[] = {4,2,18,20,0,0,22,24,34,36,84,110,144,176,210,292,66,74,98,50,18,110,82,136,1,2,4,8,8,56,2,0,0,0,54,66,0,0,0,17,36,18,18};
-    // Recover ne from records by re-parsing dims not kept; use our known test tensors small: simpler store all bytes from rel to next rel / end?
-    for (auto& t : out.tensors) {
-        // find its size from next tensor rel or file end: we need dims; test tensors are known by type = F32/F16 and fixed
-        // decode dims again by scanning is messy; instead use file end for last and compute from type/known dims in test.
-    }
     return out;
 }
 

@@ -299,6 +299,16 @@ for pleflag in "--ple $model" "--ple-sidecar $scratch/ple-sidecar"; do
     kill -9 $pple 2>/dev/null; wait $pple 2>/dev/null; pple=
 done
 
+# engine#3848 RAG single-role row: --embedding/--reranking serve the model itself in the embedded server (not the child).
+for rflag in --embedding --reranking; do
+    "$bin" serve -m "$model" --device cpu $rflag --port 0 >"$scratch/ragrole.log" 2>&1 &
+    pr=$!; PIDS="$PIDS $pr"
+    for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/ragrole.log" && break; sleep 0.25; done
+    check "RAG role ($rflag) stays in the embedded server" \
+        'grep -q "embedded in this process" "$scratch/ragrole.log" && ! grep -q "on the llama-server child" "$scratch/ragrole.log"'
+    kill -9 $pr 2>/dev/null; wait $pr 2>/dev/null; pr=
+done
+
 # ... and the ones that change WHAT IS ANSWERED rather than how fast: --lora is the worst, because serving unadapted
 # weights is a wrong answer nobody can see. Each names itself; none of them may be accepted and ignored.
 for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do

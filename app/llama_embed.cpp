@@ -228,7 +228,12 @@ void onebit_llama_embed_stop() {
     if (g.server_tid > 0) {
         char path[128];
         std::snprintf(path, sizeof path, "/proc/self/task/%ld", g.server_tid);
-        server_tid_gone = (::access(path, F_OK) != 0);
+        // /proc may still show the exited task briefly after pthread_join returns; poll briefly so the log
+        // reflects a joined thread rather than a procfs removal race (the test asserts gone=1).
+        for (int i = 0; i < 200; ++i) {
+            if (::access(path, F_OK) != 0) { server_tid_gone = true; break; }
+            ::usleep(5000);
+        }
     }
 #endif
     std::fprintf(stderr, "1bit serve: embedded llama-server stopped (thread joined, rc=%d, server_tid=%ld gone=%d)\n",

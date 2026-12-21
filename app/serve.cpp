@@ -2033,7 +2033,19 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     if (!o.loras.empty()) { why_not = "LoRA adapters are the child's (in-process would serve the unadapted weights)"; return false; }
     if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (inproc_cfg carries no projector)"; return false; }
     if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (same tokens without it, but the operator asked for drafting)"; return false; }
-    if (!o.role.empty()) { why_not = "a RAG role (--role " + o.role + ") is the child's"; return false; }
+    // engine#3848 RAG single-role row: --embedding/--reranking serve the model itself in that role and run in
+    // the embedded server (the role flag is appended to the same argv the child gets once launch_for returns).
+    // RAG beside a chat model (--embed/--rerank, up to 3 servers per process) stays the child's until the
+    // multi-instance PR, and the --systemone decision role keeps the child path; the older inproc_cfg route
+    // (no ONEBIT_LLAMA_EMBED) has no role support, so it keeps the refusal too.
+#if !defined(ONEBIT_LLAMA_EMBED)
+    if (!o.role.empty()) { why_not = "a RAG role (--" + o.role + ") is the child's (this in-process route carries no role support)"; return false; }
+#else
+    if (!o.role.empty() && o.role != "embedding" && o.role != "reranking") {
+        why_not = "the --" + o.role + " decision role is the child's";
+        return false;
+    }
+#endif
     // These two carry no weight of their own but still change what the operator asked FOR, and neither exists in
     // inproc_cfg: `--flash-attn` names the kernel path the child was measured on, and `--prefix-cache-mb` asks for the
     // child's prefix cache -- the one thing this PR's own numbers credit to the child (warm 0.094 s vs 0.107 s). Both
@@ -6095,8 +6107,8 @@ void usage(FILE* out) {
                  "                  it directly, one hop (docs/serve.md)\n"
                  "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
                  "                  in this process. The default since 12-13: one process, one binary, no child;\n"
-                 "                  features only the child implements (--lora, --mmproj, --mtp, --role,\n"
-                 "                  MoE streaming, RAG, --parallel > 1, a DFlash drafter) select it on their own\n"
+                 "                  features only the child implements (--lora, --mmproj, --mtp, --systemone,\n"
+                 "                  MoE streaming, RAG beside a chat model, --parallel > 1, a DFlash drafter) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
                  "                  [--print-backend-env]   as --print-backend, but only the environment, one\n"
                  "                  NAME=VALUE line each (lemonade-hrx, stock Lemonade's HRX recipe: docs/lemonade.md)\n"

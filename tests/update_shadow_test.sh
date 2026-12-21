@@ -522,5 +522,92 @@ sfs_run
     [ -f "$US/etc/old.conf" ] && [ ! -e "$US/etc/new.conf" ]
 check $? "shadow_restore_for: SHA256SUMS naming puppy_a.sfs restores the v2026.49 dirs instead (rc $(cat "$t/rcS"))"
 
+# ── shadow_move ... check: the move pass's DRY RUN (a --dry-run lists its decisions; nothing is moved or written) ──
+# The move pass runs as root after the slot is written, so a dry run must be able to show its decisions without
+# touching the save layer: each line is the decision the move would make (would move / would leave in place / would
+# drop the whiteout / would make ... transparent), DEST is never created, the upper dir and the release are untouched.
+U7=$t/save7/upper B7=$t/rel7
+mk "$B7/etc/init.d/05onboard-data" "release default of v2026.99"
+mk "$B7/etc/udev/rules.d/90-1bit-npu-power.rules" "the release's NPU power rule"
+mk "$U7/etc/init.d/05onboard-data" "hand edit on the machine"
+mk "$U7/etc/udev/rules.d/90-1bit-npu-power.rules" "hand edited copy of the release rule"
+mk "$U7/etc/udev/rules.d/99-1bit-kfd-render.rules" "the machine's own rule"
+mk "$U7/etc/passwd" "machine state"
+( cd "$U7" && find . -type f | sort | xargs sha256sum ) > "$t/before7"
+D7=$t/save7/1bit-shadowed/dry
+shadow_move "$U7" "$pats" "$D7" "$B7" check > "$t/check7"; rc=$?
+check $rc "shadow_move ... check returns 0 on a tree with shipped paths and a local addition"
+grep -q "would move /etc/init.d/05onboard-data (file) out of the save layer" "$t/check7" &&
+    grep -q "would leave /etc/udev/rules.d/99-1bit-kfd-render.rules in place" "$t/check7"
+check $? "the check lists what would move and what would be left in place (the local addition)"
+! grep -q "   moved /\|   left /" "$t/check7" && ! grep -q "would move /etc/udev/rules.d/99-1bit-kfd-render.rules" "$t/check7" &&
+    ! grep -q "would move /etc/passwd" "$t/check7"
+check $? "and it does not read as a move that happened, nor name the local addition or machine state as moving"
+[ ! -e "$D7" ]; check $? "check creates no DEST directory (no manifest.tsv, no shadowed copies)"
+( cd "$U7" && find . -type f | sort | xargs sha256sum ) > "$t/after7"
+cmp -s "$t/before7" "$t/after7"; check $? "check leaves the upper dir byte-identical"
+shadow_move "$U7" "$pats" "$t/save7/1bit-shadowed/real" "$B7" > "$t/real7"; rc=$?
+[ $rc = 0 ] && grep -q "   moved /etc/init.d/05onboard-data (file) out of the save layer" "$t/real7" &&
+    grep -q "   left /etc/udev/rules.d/99-1bit-kfd-render.rules in place" "$t/real7" &&
+    [ -f "$t/save7/1bit-shadowed/real/etc/init.d/05onboard-data" ] && [ -f "$U7/etc/udev/rules.d/99-1bit-kfd-render.rules" ]
+check $? "the real move afterwards makes the same decisions the check listed"
+
+# the opaque-directory arm of the check: says it would make the dir transparent, does not call the clear, writes nothing
+U8=$t/save8/upper OPQ8=$t/opaque8
+mk "$U8/opt/1bit-package/1bit/npu/kernels/old.elf" "a kernel set someone re-copied by hand"
+mkdir -p "$U8/root/.cache/pip"
+printf '%s\n' "$U8/opt/1bit-package/1bit/npu" > "$OPQ8"
+shadow_have_attr_tools() { return 0; }
+shadow_is_opaque() { grep -qxF "$1" "$OPQ8"; }
+shadow_clear_opaque() { echo "CALLED" >> "$t/cleared8"; return 0; }
+D8=$t/save8/dry
+shadow_move "$U8" "$pats" "$D8" "" check > "$t/check8"; rc=$?
+[ $rc = 0 ] && grep -q "would make /opt/1bit-package/1bit/npu transparent again" "$t/check8" &&
+    [ ! -e "$D8" ] && [ ! -e "$t/cleared8" ] && grep -qxF "$U8/opt/1bit-package/1bit/npu" "$OPQ8" &&
+    [ -f "$U8/opt/1bit-package/1bit/npu/kernels/old.elf" ]
+check $? "check on an opaque directory: says it would make it transparent, does not clear it or create DEST (rc $rc)"
+shadow_is_opaque() { return 1; }
+shadow_clear_opaque() { return 0; }
+
+# ...and on a real .sfs base (the production shape): a stale file under a path the image ships as a symlink
+if command -v mksquashfs > /dev/null 2>&1 && command -v unsquashfs > /dev/null 2>&1; then
+    U9=$t/save9/upper
+    mk "$U9/usr/local/bin/1bit" "stale launcher: a plain file where the release has a link"
+    mk "$U9/etc/init.d/05onboard-data" "hand edit on the machine"
+    shadow_move "$U9" "$pats5" "$t/save9/dry" "$t/rel.sfs" check > "$t/check9"; rc=$?
+    [ $rc = 0 ] && grep -q "would move /usr/local/bin/1bit (file) out of the save layer" "$t/check9" &&
+        grep -q "would move /etc/init.d/05onboard-data (file) out of the save layer" "$t/check9" &&
+        [ ! -e "$t/save9/dry" ] && [ -f "$U9/usr/local/bin/1bit" ] && [ -f "$U9/etc/init.d/05onboard-data" ]
+    check $? "shadow_move ... check on a real .sfs base lists the same moves and moves/creates nothing (rc $rc)"
+
+    # shadow_move_plan: the plan block --dry-run prints, from the set's own list or the running release's fallback
+    P10=$t/set10; mk "$P10/etc/init.d/05onboard-data" "release default of v2026.99"
+    mkdir -p "$P10/etc/1bit"; printf 'etc/init.d/05onboard-data\n' > "$P10/etc/1bit/release-owned"
+    mksquashfs "$P10" "$t/set10.sfs" -noappend -no-progress -all-root > /dev/null 2>&1
+    S10=$t/sets10; mkdir -p "$S10"; cp "$t/set10.sfs" "$S10/puppy_test.sfs"
+    U10=$t/save10/upper; mk "$U10/etc/init.d/05onboard-data" "hand edit"
+    shadow_move_plan "$U10" "$S10" /nonexistent > "$t/plan10"; rc=$?
+    [ $rc = 0 ] && grep -q "^plan: save layer moves, checked against the new release's etc/1bit/release-owned" "$t/plan10" &&
+        grep -q "^plan: would move /etc/init.d/05onboard-data (file) out of the save layer" "$t/plan10" &&
+        [ -f "$U10/etc/init.d/05onboard-data" ]
+    check $? "shadow_move_plan: reads the set's own release-owned list, prints the plan block, moves nothing (rc $rc)"
+    P10b=$t/set10b; mk "$P10b/etc/init.d/05onboard-data" "release default of v2026.99"
+    mksquashfs "$P10b" "$t/set10b.sfs" -noappend -no-progress -all-root > /dev/null 2>&1
+    S10b=$t/sets10b; mkdir -p "$S10b"; cp "$t/set10b.sfs" "$S10b/puppy_old.sfs"
+    printf 'etc/init.d/*\n' > "$t/run10.owned"
+    shadow_move_plan "$U10" "$S10b" "$t/run10.owned" > "$t/plan10b"; rc=$?
+    [ $rc = 0 ] && grep -q "^plan: save layer moves, checked against the RUNNING release's list" "$t/plan10b" &&
+        grep -q "^plan: would move /etc/init.d/05onboard-data (file) out of the save layer" "$t/plan10b" &&
+        [ -f "$U10/etc/init.d/05onboard-data" ]
+    check $? "shadow_move_plan: a set without the list falls back to the running release's list (rc $rc)"
+    S10c=$t/sets10c; mkdir -p "$S10c"
+    shadow_move_plan "$U10" "$S10c" "" > "$t/plan10c"; rc=$?
+    [ $rc = 0 ] && grep -q "^plan: WARNING: the set carries no puppy_\*\.sfs" "$t/plan10c"
+    check $? "shadow_move_plan: a set dir with no puppy_*.sfs warns that nothing was checked (rc $rc)"
+    shadow_move_plan "$U10" "$S10b" /nonexistent > "$t/plan10d"; rc=$?
+    [ $rc = 0 ] && grep -q "^plan: WARNING: no release-owned list in either release" "$t/plan10d"
+    check $? "shadow_move_plan: no list in either release warns too (rc $rc)"
+fi
+
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

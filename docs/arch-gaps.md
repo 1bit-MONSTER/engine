@@ -2245,3 +2245,37 @@ tensors, a loader group for them, a graph tap of the target's post-norm hidden a
 
 **Demand.** One uploader, one repo, published the day before review, no GGUF repack: `watch: report`, nothing
 scheduled, a demand-gated item on engine#3866 and deliberately not one of its 18.
+
+## 2026-12-21: `DoryForCausalLM` — reviewed, not an alias (engine#4705)
+
+The 2026-12-21 watcher run alerted one `!! UNCOVERED` class: `DoryForCausalLM`, on
+`alea-institute/alea-dory-107m-phase0-sw64k` (created 2026-12-21T03:51Z, 0 downloads, 0 likes, a from-scratch
+107M research preview of ALEA's Dory-family model). The class is the NVIDIA Nemotron-Labs Dory 1.0 architecture
+(`nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16`, 2026-10-16, and its NVFP4 copy); the 2026-12-20 census counts 33
+models of the class. Transformers main carries `DoryConfig` / `DoryForCausalLM`; the alea repo ships config.json +
+model.safetensors + tokenizer and no modeling code.
+
+Config and tensor census (`alea-dory-107m-phase0-sw64k`, revision `bb4a27fe8295`):
+
+* `architectures: ["DoryForCausalLM"]`, `model_type: dory`, dtype float32, 426,248,216 B model.safetensors.
+* 24 layers = `n_input_layers` 6 + `n_recurrent_layers` 12 + `n_output_layers` 6, run as `n_recurrent_loops` 3
+  passes over the recurrent section (`recurrent_kv_cache_mode: per_loop`); `layer_types` has 9
+  `sliding_attention` (`sliding_window` 1024) + 3 `full_attention` + 12 `mlp`; `ngpt_alpha_init` 0.05.
+* hidden 512, intermediate 1536, 8 heads / 2 KV, head_dim 64, vocab 65536, 65536, max_position_embeddings 8192,
+  `use_cache: false`, `tie_word_embeddings: false`.
+* 171 tensors: `backbone.embeddings.weight`, `backbone.layers.N.lambda_1` / `lambda_2`, `self_attn.{q,k,v,o,g}_proj.weight`,
+  `self_attn.s_gate`, `self_attn.sqk`, `mlp.{gate,up,down}_proj.weight`, `mlp.suv_gate`, `mlp.suv_up`, `lm_head.weight`,
+  `lm_head.logit_scale`.
+
+**Why it is not an alias.** No mapped family has the looped structure or these tensors: `lambda_1`/`lambda_2` are
+nGPT per-channel residual interpolation rates, `suv_gate`/`suv_up` scale the MLP, `s_gate`/`sqk`/`g_proj` gate the
+attention, and the recurrent section runs three times. No upstream converter registers the class: `grep -i dory`
+over the pinned fork `21d201d75` (`conversion/`, `src/`) and over upstream `convert_hf_to_gguf.py` is empty; there
+is no `dory` MODEL_ARCH and no `dory` GGUF arch. Mapping the name to any existing class would let conversion
+accept a checkpoint whose looped graph the engine cannot run.
+
+**What real support requires:** its own `MODEL_ARCH` and converter (looped forward over the recurrent section,
+per-loop KV cache or `last_loop`), a loader group for the lambda/suv/s_gate tensors, a graph path, and a fixture.
+No GGUF repack of Dory 1.0 exists on HF today; fix/gguf repacks only exist for the unrelated 2024
+`mistral-dory-12b` models. Recorded as reviewed, `watch: "report"`; revisit if a backend ports the converter or a
+repack appears.

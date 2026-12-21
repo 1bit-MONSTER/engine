@@ -35,6 +35,13 @@ exec 8>&- 9>&-
 APP=/opt/1bit/webapp
 PORT=${ONEBIT_WEBAPP_PORT:-8080}
 PROXY=/usr/local/bin/1bit-webapp-proxy
+# the crash supervisor (same helper 10lemonade uses): restarts the proxy when it exits, gives up after 5 restarts in
+# 2 minutes and logs the crash loop, stops cleanly on SIGTERM. The image's busybox has no runsv: without this a
+# crashed proxy stayed down (502/connection refused on 8080) until 24onboard-webapp was restarted by hand.
+SUPERVISE=${ONEBIT_SUPERVISE:-/usr/local/bin/1bit-supervise}
+WEBAPP_LOG=/var/log/1bit-webapp.log
+SUPPID=/run/1bit-webapp-supervisor.pid
+CHILDPID=/run/1bit-webapp.pid
 [ -f "$APP/index.html" ] || exit 0
 [ -x "$PROXY" ] || {
     echo "24onboard-webapp: $PROXY is missing, the chat screen is not served" > /dev/ttyS0 2> /dev/null; exit 0; }
@@ -44,13 +51,25 @@ command -v python3 > /dev/null 2>&1 || {
 # /proc cmdline checked, never by a pattern match - so the next one starts (or no longer starts) the LAN listener
 case "${1:-start}" in
     stop|restart)
+        # the supervisor first: SIGTERM makes it stop the proxy child and exit without restarting (1bit-supervise
+        # --stop waits for that), so a restart from 1bit-update --web-password or rc.shutdown leaves nothing behind.
+        # A proxy started by an older script without a supervisor is still found by its cmdline here.
+        [ -x "$SUPERVISE" ] && "$SUPERVISE" --stop "$SUPPID"
         for p in /proc/[0-9]*; do
             c=$(tr '\0' ' ' < "$p/cmdline" 2> /dev/null) || continue
             case "$c" in *python3*" $PROXY"|*python3*" $PROXY "*) kill "${p#/proc/}" 2> /dev/null ;; esac
         done
+        rm -f "$SUPPID" "$CHILDPID"
         [ "$1" = stop ] && exit 0
         sleep 1 ;;
 esac
+# already running (a repeated start): do not start a second proxy, its bind would fail and the supervisor would
+# only restart-loop it against the first one
+_run=$(cat "$SUPPID" 2> /dev/null)
+if [ -n "$_run" ] && kill -0 "$_run" 2> /dev/null; then
+    echo "24onboard-webapp: already running (supervisor pid $_run)" > /dev/ttyS0 2> /dev/null
+    exit 0
+fi
 # OS updater U5b: the LAN update page exists only while an update credential is set; it needs a certificate, made
 # here once (self-signed P-256, ten years; the key root-only) and named on the console by its fingerprint, which is
 # what a person compares with the one the browser shows the first time
@@ -64,6 +83,14 @@ if [ -s "$CRED" ] && [ -s "$CRT" ]; then
     fp=$(openssl x509 -in "$CRT" -noout -fingerprint -sha256 2> /dev/null | sed 's/^.*=//')
     echo "24onboard-webapp: LAN update page https://<this box>:8444/ (sign in as root), certificate SHA-256 $fp" > /dev/ttyS0 2> /dev/null
 fi
-ONEBIT_WEBAPP_PORT=$PORT setsid "$PROXY" > /var/log/1bit-webapp.log 2>&1 < /dev/null &
-echo "24onboard-webapp: serving $APP on 127.0.0.1:$PORT (key injected for /api/)" > /dev/ttyS0 2> /dev/null
+if [ -x "$SUPERVISE" ]; then
+    ONEBIT_WEBAPP_PORT=$PORT setsid "$SUPERVISE" --name webapp --log "$WEBAPP_LOG" --pidfile "$SUPPID" \
+        --child-pidfile "$CHILDPID" -- "$PROXY" >> "$WEBAPP_LOG" 2>&1 < /dev/null &
+    _i=0
+    while [ "$_i" -lt 50 ] && [ ! -s "$SUPPID" ]; do sleep 0.1 2> /dev/null || sleep 1; _i=$((_i + 1)); done
+    echo "24onboard-webapp: serving $APP on 127.0.0.1:$PORT under 1bit-supervise (supervisor pid $(cat "$SUPPID" 2> /dev/null); key injected for /api/)" > /dev/ttyS0 2> /dev/null
+else
+    ONEBIT_WEBAPP_PORT=$PORT setsid "$PROXY" >> "$WEBAPP_LOG" 2>&1 < /dev/null &
+    echo "24onboard-webapp: serving $APP on 127.0.0.1:$PORT (key injected for /api/)" > /dev/ttyS0 2> /dev/null
+fi
 exit 0

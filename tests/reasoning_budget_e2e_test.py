@@ -34,6 +34,9 @@ followed by "A"*M for the answer, and no real checkpoint is needed.
 
 usage: tests/reasoning_budget_e2e_test.py <path to 1bit>
 """
+import contextlib
+import importlib
+import importlib.util
 import json
 import os
 import shutil
@@ -50,17 +53,17 @@ try:
 except ImportError:  # CI installs numpy; a bare host skips rather than fails
     print("skip: numpy is not installed")
     sys.exit(77)
-try:
-    import yaml  # noqa: F401  (gguf.metadata imports it at module level)
-except ImportError:  # the system python may have numpy without PyYAML; stub it like hf2gguf_convert_test does
+if importlib.util.find_spec("yaml") is None:
+    # gguf.metadata imports yaml at module level; the system python can have numpy without PyYAML, so stub it
+    # the way tests/hf2gguf_convert_test.py does (no import of yaml needed when it is absent).
     import types
     sys.modules["yaml"] = types.ModuleType("yaml")
 try:
-    import gguf  # noqa: F401
+    importlib.import_module("gguf")
 except ImportError:
     sys.path.insert(0, os.path.join(HERE, os.pardir, "third_party", "llama.cpp", "gguf-py"))
     try:
-        import gguf  # noqa: F401
+        importlib.import_module("gguf")
     except ImportError:
         print("skip: no gguf module and no third_party/llama.cpp/gguf-py")
         sys.exit(77)
@@ -158,8 +161,8 @@ class Server:
             cmd = [binary, "llama-serve", "--model", model, "--ngl", "0", "--ctx", "512",
                    "--port", "0", "--alias", "tiny-think"]
         cmd += list(extra)
-        self.log_path = tempfile.mktemp(prefix="reasoning-budget-", suffix=".log")
-        self.log = open(self.log_path, "w")
+        log_fd, self.log_path = tempfile.mkstemp(prefix="reasoning-budget-", suffix=".log")
+        self.log = os.fdopen(log_fd, "w")
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, text=True)
         self.port = None
         # serve prints "1bit serve: ready on http://127.0.0.1:PORT" once the embedded llama-server answers; its own
@@ -170,7 +173,8 @@ class Server:
             if self.proc.poll() is not None:
                 break
             try:
-                text = open(self.log_path).read()
+                with open(self.log_path) as f:
+                    text = f.read()
             except OSError:
                 text = ""
             for line in text.splitlines():
@@ -179,15 +183,16 @@ class Server:
                     try:
                         self.port = int(tail.split()[0].split(":")[-1])
                     except ValueError:
-                        pass
+                        self.port = None  # not the ready line's numeric port (e.g. a log line mentioning the marker)
                     break
             if self.port is not None:
                 break
             time.sleep(0.1)
         if self.port is None:
+            with open(self.log_path) as f:
+                tail = "\n".join(f.read().splitlines()[-8:])
             self.stop()
-            raise SystemExit("server never printed its port; log tail: " +
-                             "\n".join(open(self.log_path).read().splitlines()[-8:]))
+            raise SystemExit("server never printed its port; log tail: " + tail)
 
     def alive(self):
         return self.proc.poll() is None
@@ -202,10 +207,8 @@ class Server:
                 self.proc.wait(timeout=8)
         if not self.log.closed:
             self.log.close()
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(self.log_path)
-        except OSError:
-            pass
 
     def post(self, path, body, timeout=120):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}",
@@ -246,11 +249,22 @@ def msg_of(status, body):
     return {}
 
 
+def error_message(raw):
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return ""  # not JSON: the status check carries the verdict
+    if isinstance(parsed, dict):
+        return parsed.get("error", {}).get("message", "")
+    return ""
+
+
 def main(argv):
     binary = argv[1] if len(argv) > 1 else "build/1bit"
     if not os.path.exists(binary):
         raise SystemExit(f"no {binary}: pass the path to the built 1bit")
-    template = json.load(open(os.path.join(HERE, "data", "templates", "qwen3_flm.json")))["template"]
+    with open(os.path.join(HERE, "data", "templates", "qwen3_flm.json")) as f:
+        template = json.load(f)["template"]
     scratch = tempfile.mkdtemp(prefix="reasoning-budget-")
     model = os.path.join(scratch, "tiny-think.gguf")
     try:
@@ -286,22 +300,14 @@ def main(argv):
             # ---- 2. the 400 refusal text on a route without the hook (raw completions) -------------------------
             st, raw = srv.post("/v1/completions", {"model": "x", "prompt": "hi", "max_tokens": 5,
                                                    "reasoning_budget_tokens": 8})
-            err = ""
-            try:
-                err = json.loads(raw).get("error", {}).get("message", "")
-            except ValueError:
-                pass
+            err = error_message(raw)
             want = ("reasoning_budget_tokens is only supported on /v1/chat/completions on this route "
                     "(a raw completion has no chat template or think block to budget)")
             check(st == 400 and err == want,
                   "raw /v1/completions refuses a budget with the 400 sentence naming the field", f"status {st} body {raw!r}")
 
             st, raw = srv.post("/completion", {"prompt": "hi", "n_predict": 5, "reasoning_budget_tokens": 8})
-            err = ""
-            try:
-                err = json.loads(raw).get("error", {}).get("message", "")
-            except ValueError:
-                pass
+            err = error_message(raw)
             check(st == 400 and err == want,
                   "/completion refuses a budget with the same 400 sentence", f"status {st} body {raw!r}")
 
@@ -375,11 +381,7 @@ def main(argv):
 
             st, raw = ls.post("/v1/completions", {"model": "tiny-think", "prompt": "hi", "max_tokens": 5,
                                                   "reasoning_budget_tokens": 8})
-            err = ""
-            try:
-                err = json.loads(raw).get("error", {}).get("message", "")
-            except ValueError:
-                pass
+            err = error_message(raw)
             check(st == 400 and err == want,
                   "llama-serve raw /v1/completions refuses a budget with the same 400 sentence",
                   f"status {st} body {raw!r}")

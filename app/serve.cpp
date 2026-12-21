@@ -6517,11 +6517,25 @@ int run_serve(int argc, char** argv) {
         else if (a == "--ctv") o.ctv = next();
         else if (a == "--parallel") o.parallel = std::stoi(next());
         else if (a == "--embed") o.embed = next();
-        else if (a == "--embedding" || a == "--embeddings") o.role = "embedding";
-        else if (a == "--reranking") o.role = "reranking";
+        // One role per process: --embedding, --reranking and --systemone each replace the model's serving role;
+        // giving two of them silently kept the last one, so refuse the combination by name instead.
+        else if (a == "--embedding" || a == "--embeddings") {
+            if (!o.role.empty() && o.role != "embedding")
+                throw std::runtime_error("--embedding: only one role per process (already --" + o.role + ")");
+            o.role = "embedding";
+        }
+        else if (a == "--reranking") {
+            if (!o.role.empty() && o.role != "reranking")
+                throw std::runtime_error("--reranking: only one role per process (already --" + o.role + ")");
+            o.role = "reranking";
+        }
         // engine#3741: a decision model (modern-bert + <arch>.decision.type, Laya/Julia-1) answers
         // /v1/systemone; the backend detects the model itself, so this names the role, not a flag.
-        else if (a == "--systemone") o.role = "systemone";
+        else if (a == "--systemone") {
+            if (!o.role.empty() && o.role != "systemone")
+                throw std::runtime_error("--systemone: only one role per process (already --" + o.role + ")");
+            o.role = "systemone";
+        }
         else if (a == "--audio-model") o.audio_model = next();
         else if (a == "--rerank") o.rerank = next();
         else if (a == "--npu-opt") o.npu_opts.push_back(next());

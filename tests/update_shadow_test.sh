@@ -419,5 +419,34 @@ grep -q "shadowed /etc/rel/same (file; identical)" "$t/report8" &&
     [ "${nshadow:-}" = 6 ]
 check $? "shadow_report: the batched scan keeps every per-path decision (identical / differs / link target / file-link cross / absent-from-upper not listed / local addition not counted)"
 
+# ── shadow_report output shapes: the per-entry scan's output is kept for a TAB path, an empty listing, a missing base ─
+tab8=$(printf '\t')
+# 1. a TAB in an upper-only path name: the whole path is reported as a local addition, never cut at the TAB
+TA=$t/rel8a; UA=$t/up8a
+mkdir -p "$TA/etc/rel" "$UA/etc/rel"
+printf 'rel\n' > "$TA/etc/rel/f1"; printf 'rel\n' > "$UA/etc/rel/f1"
+printf 'mine\n' > "$UA/etc/rel/a${tab8}b"
+upper=$UA; shadow_report "$TA" 'etc/rel/*' > "$t/report8a"
+grep -q "/etc/rel/a${tab8}b is not a path this release ships (a local addition): it is left in place" "$t/report8a" &&
+    grep -q "shadowed /etc/rel/f1 (file; identical)" "$t/report8a" &&
+    ! grep -q "rel/a (file" "$t/report8a"
+check $? "shadow_report: a TAB in a path name keeps the full path (local addition line, not split at the TAB)"
+
+# 2. the release listing exists but is EMPTY: every scanned upper entry is named as a local addition
+TE=$t/rel8e; UE=$t/up8e
+mkdir -p "$TE" "$UE/etc/rel"
+printf 'mine\n' > "$UE/etc/rel/x"; ln -s tgt "$UE/etc/rel/l"
+upper=$UE; shadow_report "$TE" 'etc/rel/*' > "$t/report8e"
+grep -q "/etc/rel/x is not a path this release ships (a local addition): it is left in place" "$t/report8e" &&
+    grep -q "/etc/rel/l is not a path this release ships (a local addition): it is left in place" "$t/report8e"
+check $? "shadow_report: an existing but EMPTY release listing names every upper entry (as the per-entry scan did)"
+
+# 3. a missing release base: "unknown" and counted, as shadow_kind reported it (a broken base stays loud)
+UM=$t/up8m
+mkdir -p "$UM/etc/rel"; printf 'mine\n' > "$UM/etc/rel/x"
+upper=$UM; shadow_report "$t/no-such-release" 'etc/rel/*' > "$t/report8m"
+grep -q "shadowed /etc/rel/x (file; unknown)" "$t/report8m" && [ "${nshadow:-}" = 1 ]
+check $? "shadow_report: a missing release base is 'unknown' and counted (a broken base stays loud)"
+
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

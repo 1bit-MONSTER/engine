@@ -134,6 +134,20 @@ def health_served_through(body):
     return st if isinstance(st, dict) else None
 
 
+def record_served_through(results, seen, name, served_through):
+    """Record one round's `/health` served_through for a config, refusing a change between rounds (engine#3849).
+
+    `None` is both "native load" and the initial value, so `seen` (the configs that have had a round) is what
+    tells a first round from a later one: round 1 native then round 2 served through must raise just like the
+    reverse, or the last round silently decides whether the row reads as native.
+    """
+    if name in seen and served_through != results[name]["served_through"]:
+        raise RuntimeError(f"{name}: served_through changed between rounds: "
+                           f"{results[name]['served_through']!r} then {served_through!r}")
+    seen.add(name)
+    results[name]["served_through"] = served_through
+
+
 @contextlib.contextmanager
 def serve(args, name, cfg_args, log_dir):
     port = free_port()
@@ -444,6 +458,7 @@ def main():
     results = {name: {"prompt": [], "witness": [], "timing": [], "served_through": None,
                       **{k: [] for k in DECODE_PROMPTS}}
                for name, _ in configs}
+    served_seen = set()
     for rnd in range(args.rounds):
         for name, cfg_args in configs:
             print(f"round {rnd + 1}/{args.rounds}: {name} {shlex.join(cfg_args)}", file=sys.stderr)
@@ -454,11 +469,7 @@ def main():
             watcher = RoundWitness(args.witness_interval)
             with watcher:
                 with serve(args, name, cfg_args, log_dir) as (port, served_through):
-                    prev = results[name]["served_through"]
-                    if prev is not None and served_through != prev:
-                        raise RuntimeError(f"{name}: served_through changed between rounds: {prev!r} then "
-                                           f"{served_through!r}")
-                    results[name]["served_through"] = served_through
+                    record_served_through(results, served_seen, name, served_through)
                     for k, v in measure(port, args, prompt).items():
                         results[name][k] += v
             results[name]["witness"].append({"round": rnd + 1, "before": before, "after": box_witness(),
@@ -606,6 +617,28 @@ def self_test():
     got = health_served_through(json.dumps({"status": "ok", "served_through": st}).encode())
     check(got == st, "a served_through object from /health is carried into the bench record")
     check(health_served_through(b"not json") is None, "a non-JSON /health body is not a served_through")
+    # 11. native in round 1 then served through in round 2 must raise: None is both "native" and the initial
+    # value, so a `prev is not None` guard missed exactly this direction (review at eabcdfda)
+    res, seen = {"a": {"served_through": None}}, set()
+    record_served_through(res, seen, "a", None)
+    record_served_through(res, seen, "a", None)
+    check(res["a"]["served_through"] is None, "native in every round stays null without raising")
+    try:
+        record_served_through(res, seen, "a", st)
+        check(False, "native -> served through between rounds must raise")
+    except RuntimeError as e:
+        check("changed between rounds" in str(e), "native -> served through between rounds raises")
+    res2, seen2 = {"a": {"served_through": None}}, set()
+    record_served_through(res2, seen2, "a", st)
+    try:
+        record_served_through(res2, seen2, "a", None)
+        check(False, "served through -> native between rounds must raise")
+    except RuntimeError as e:
+        check("changed between rounds" in str(e), "served through -> native between rounds raises")
+    res3, seen3 = {"a": {"served_through": None}}, set()
+    record_served_through(res3, seen3, "a", st)
+    record_served_through(res3, seen3, "a", st)
+    check(res3["a"]["served_through"] == st, "served through in every round is recorded without raising")
 
     print(f"bench self-test: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1

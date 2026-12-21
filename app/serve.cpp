@@ -1120,7 +1120,14 @@ public:
         // when this wait first found no port at all (engine#3130): 0 until then
         std::chrono::steady_clock::time_point silent_since{};
         const long long                          start_ns = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto end = std::chrono::steady_clock::now() + timeout;
+        // engine#3848 multi-instance follow-up: the sequential embedded startup calls wait_ready once
+        // before the normal readiness loop calls it again, so an alive-but-hung embedded load must
+        // share ONE timeout budget across those calls instead of waiting 600 s + 600 s before the
+        // failure is reported. Child processes keep the old per-call deadline (relaunches call it
+        // again after a fresh child is started).
+        const auto wait_now = std::chrono::steady_clock::now();
+        if (embed_ && embed_deadline_.time_since_epoch().count() == 0) embed_deadline_ = wait_now + timeout;
+        const auto end = (embed_ && embed_deadline_.time_since_epoch().count() != 0) ? embed_deadline_ : wait_now + timeout;
         const auto foreign_grace = std::chrono::seconds(foreign_port_grace_s());
         // A previous call already spent the grace on this child (the relaunch loop calls wait_ready again after it
         // breaks), so the second refusal is immediate: the smoke case must exit well inside its 30 s budget.
@@ -1201,6 +1208,7 @@ public:
                         continue;
                     }
                 }
+                if (embed_) embed_deadline_ = {};
                 return true;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
@@ -1229,6 +1237,7 @@ private:
     }
     bool embed_ = false;          // engine#3848 PR 0: the instance is a thread in this process, not a child pid
     llama_embed_handle embed_handle_ = 0;  // engine#3848 multi-instance: this instance's embedded handle
+    mutable std::chrono::steady_clock::time_point embed_deadline_{};  // one wait budget across startup waits
     mutable pid_t pid_ = -1;      // the running child; -1 once reaped (or never started)
     mutable bool exited_ = false; // reaped with a status (status_)
     mutable int status_ = 0;
@@ -2152,11 +2161,11 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (o.parallel > 1) { why_not = "--parallel > 1 is the child's (this in-process route carries one slot)"; return false; }
 #endif
-    // engine#3848 PR 0 review (cl-strixguide): --laya builds one backend per device (hrx + cpu); the
-    // embedded instance is one per process (the fork's stream-session manager is process-global), so the
-    // device router keeps every backend a child as it was before the embed.
+    // engine#3848 multi-instance RAG follow-up: --laya builds and routes one backend per device (hrx + cpu);
+    // the embedded route now runs chat + RAG instances but the device router's lazy per-device backends
+    // are not wired to it yet, so --laya keeps its child backends as it had before the embed.
     if (o.laya_auto || !o.laya_model.empty()) {
-        why_not = "--laya runs a backend per device; the embedded instance is one per process";
+        why_not = "--laya routes among devices; the embedded route is not enabled for the device router";
         return false;
     }
     // The three below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg

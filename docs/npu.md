@@ -897,7 +897,7 @@ Consequences a reader will otherwise trip over:
   (measured 29.2-30.5 ms over 140 misses). The negative and its falsifier are the same line. Two container formats with different kernel families therefore have different
   prefill cost structures, and numbers from one do not explain the other.
 
-An **M≥256 t2s family** is what removes the 8x launch overhead; it is private-repo kernel work (`npu-kernels`) with the same byte-exact gate the M=16
+An **M≥256 t2s family** is what removes the 8x launch overhead; it is closed-source kernel work (`npu-kernels`) with the same byte-exact gate the M=16
 family passes, and the acceptance row is: both Llama3-8B prefill shapes (`K=4096 N=14336`, `K=14336 N=4096`) at M = 256 / 1024 / 16384, ≥ 4 TFLOP/s,
 byte-exact logits against the current path on a fixed prompt set, `amdxdna` counter 0.
 
@@ -1736,7 +1736,7 @@ build's own "no NPU lane" message is what follows.
 
 **The one failure that looks like the pack: `memory error (code 204)`.** When the NPU context will not open on *any*
 model — a container that served yesterday included — the pack is not the problem, and the driver log is quiet because
-the failure never reaches it. The private runtime maps its device heap `MAP_LOCKED`, so it needs an **unlimited
+the failure never reaches it. The closed-source runtime maps its device heap `MAP_LOCKED`, so it needs an **unlimited
 `RLIMIT_MEMLOCK`** (`/etc/security/limits.d/90-1bit-npu-memlock.conf`: `@render - memlock unlimited`, read by
 `pam_limits`, i.e. by a login or a `sudo` session). An agent shell, a tmux kept from before the rule, or any session
 that did not go through PAM carries the kernel default (8 MiB) and, without `CAP_IPC_LOCK`, cannot raise it — `ulimit -l unlimited` then fails silently and every
@@ -1812,7 +1812,7 @@ The prefill GEMM's kernel builds at T values above the 256 rows the shipped sets
 kernel tree's own numeric gate (fp64 reference from the same quantised pool bytes, per-token cosine ≥ 0.99999) —
 so `T > 256` is a capability, not a hazard. What it does **not** buy is throughput: per-row time is flat in T,
 because the weight stream is re-read once per T-tile, and the kernel's own tiling is what bounds a run at this
-size. The gate tool, the toolchain pins it needs, and the per-T rows live in the private kernel repository
+size. The gate tool, the toolchain pins it needs, and the per-T rows live in the closed-source kernel repository
 (`1bit-MONSTER/npu-kernels`, `tools/npu_prefill_tgate.sh`, `docs/npu-prefill-tgate.md`), as does the design.
 
 For this engine, the consequence is the one recorded in [engine#1421](https://github.com/1bit-MONSTER/engine/issues/1421):
@@ -2982,7 +2982,7 @@ The 12-20 missing sets are sizes, not families, so a set is the whole work: `409
 `D3-Lite`), `4096x12288x16x4` (`Qwen3.5-9B`, `D3-Flash`, `Ornith-1.5-9B`), `5120x17408x24x4` (`Qwen3.8-27B`,
 `D3-Turbo`, `D3-Ultra`), `4096x14336x32x8` (`Llama-3.1-8B`, `Deepseek-R1-Distill-Llama-8B`), plus one each
 `1024x5120x16x4`, `1536x9216x12x4`, `2048x11264x16x2`, `2048x6144x8x2`, `2048x8192x32x8`, `2560x10752x20x4`,
-`2560x9216x16x4`, `3072x8192x24x8`. Adding one is a kernel set built and signed (private, `addons/release-kernels.sh`
+`2560x9216x16x4`, `3072x8192x24x8`. Adding one is a kernel set built and signed (closed source, `addons/release-kernels.sh`
 names the shapes it ships) beside the shape in that list; nothing in the engine has to learn a size, which is why the
 table and the shape in the refusal are the engine's share of it.
 
@@ -3226,7 +3226,7 @@ refuses to pack a set without them, `scripts/weekly.sh`'s `package_checks` refus
 sets do not match their manifests (`ONEBIT_SEAL_PUB=<release public key>` also verifies the
 signatures there), and `1bit-release-check`'s `sealed`/`sealed-sig` rows prove the same on the stick
 (the signature where the image has an interpreter and the key). The loader-side requirement,
-`ONEBIT_KCRYPT_REQUIRE_MANIFEST=1` beside `ONEBIT_KCRYPT_REQUIRE_SEALED`, is read by the private NPU
+`ONEBIT_KCRYPT_REQUIRE_MANIFEST=1` beside `ONEBIT_KCRYPT_REQUIRE_SEALED`, is read by the closed-source NPU
 runtime and lands with the pin that makes it honour one - engine #574.
 
 ### Dense Qwen3, checked on the NPU
@@ -3247,7 +3247,7 @@ Measured on Strix Halo, 90 W cap, PCM pad (23 Oct). Decode tok/s is the gate pha
 64-position run; the phase's speed floor is set per model, 60 tok/s at 0.6B and scaled down by the
 model's size for the two larger ones. `chat-short` is `lemonade bench --scenarios chat-short --runs
 3` (mean of three runs, 0 failed) on a private server with one model loaded at a time. The checker
-that runs the phase is private, like the kernels it runs.
+that runs the phase is closed source, like the kernels it runs.
 
 One row is not what a current release ships: the 1.7B was measured on its Q4NX set
 (`2048x6144x16x8`, 23 Oct), which no release has shipped, and since engine#3300 the catalogue offers

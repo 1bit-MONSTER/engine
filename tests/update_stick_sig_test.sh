@@ -292,6 +292,9 @@ r=$(cat "$t/sr.rc")
     ! grep -q "walking it instead" "$t/sr.out" && cmp -s "$sd3/etc/m.conf" "$up3/etc/m.conf"
 check $? "a shadow dir WITH a manifest.tsv still uses the manifest (verified byte for byte), the walk is not reached (rc $r)"
 
+# the upper copy is removed first: an existing differing upper file is KEPT and reported (the manifest-branch
+# invariant), so the copy has to be attempted for the digest check to be reached
+rm -f "$up3/etc/m.conf"
 printf 'tampered\n' > "$sd3/etc/m.conf"
 sr "$sd3" "$up3"
 grep -q "not byte for byte" "$t/sr.out" && [ "$(cat "$t/sr.rc")" != 0 ]

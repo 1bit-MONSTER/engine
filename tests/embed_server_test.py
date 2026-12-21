@@ -46,11 +46,11 @@ except ImportError:
     print("skip: numpy is not installed")
     sys.exit(77)
 try:
-    from gguf import GGUFWriter, TokenType
+    from gguf import GGUFWriter, GGUFType, TokenType
 except ImportError:
     sys.path.insert(0, os.path.join(HERE, os.pardir, "third_party", "llama.cpp", "gguf-py"))
     try:
-        from gguf import GGUFWriter, TokenType
+        from gguf import GGUFWriter, GGUFType, TokenType
     except ImportError:
         print("skip: no gguf module and no third_party/llama.cpp/gguf-py")
         sys.exit(77)
@@ -104,6 +104,25 @@ def write_model(path, seed=7, pooling=None):
         w.add_tensor(f"blk.{i}.ffn_gate.weight", zff)
         w.add_tensor(f"blk.{i}.ffn_up.weight", zff)
         w.add_tensor(f"blk.{i}.ffn_down.weight", zff2)
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+
+
+def write_lora(path, n_vocab, rank=4):
+    """Tiny LoRA adapter GGUF for write_model(): one pair on output.weight that boosts the 'Z' token so the
+    adapted model's greedy answer differs from the base model."""
+    w = GGUFWriter(path, "llama")
+    w.add_type(GGUFType.ADAPTER)
+    w.add_string("adapter.type", "lora")
+    w.add_float32("adapter.lora.alpha", 2.0)
+    a = np.zeros((rank, 64), np.float32)
+    a[0, :] = 1.0
+    b = np.zeros((n_vocab, rank), np.float32)
+    b[3 + ord("Z"), 0] = 10.0
+    w.add_tensor("output.weight.lora_a", a)
+    w.add_tensor("output.weight.lora_b", b)
     w.write_header_to_file()
     w.write_kv_data_to_file()
     w.write_tensors_to_file()
@@ -308,6 +327,32 @@ def main(argv):
                     emb_r.stop()
                 with contextlib.suppress(Exception):
                     ref_r.stop()
+        lora = os.path.join(scratch, "tiny-lora.gguf")
+        write_lora(lora, n_vocab=259)
+        emb_lora = Serve(binary, model, ["--lora", lora], os.path.join(scratch, "embed-lora.log"))
+        ref_lora = Serve(binary, model, ["--llama-child", "--llama-server", child, "--lora", lora],
+                         os.path.join(scratch, "child-lora.log"))
+        try:
+            check(emb_lora.ready and ref_lora.ready, "--lora embedded + same-build child become ready",
+                  f"{emb_lora.ready}/{ref_lora.ready}")
+            if emb_lora.ready and ref_lora.ready:
+                el = chat(emb_lora.port, "hello world", False)
+                cl = chat(ref_lora.port, "hello world", False)
+                base = chat(emb.port, "hello world", False)
+                check((el[1], el[2], el[3]) == (cl[1], cl[2], cl[3]),
+                      "--lora embedded equals same-build child", f"embedded={el[1:]!r} child={cl[1:]!r}")
+                check((el[1], el[2]) != (base[1], base[2]),
+                      "--lora adapter is applied (answer differs from the base model)",
+                      f"lora={el[1:3]!r} base={base[1:3]!r}")
+                llog = emb_lora.log_text()
+                check("embedded in this process" in llog, "--lora route is embedded")
+                check("on the llama-server child: --lora" not in llog, "--lora did not fall back to the child")
+                check("tensor pair(s) match" in llog, "--lora adapter validation ran before launch")
+        finally:
+            with contextlib.suppress(Exception):
+                emb_lora.stop()
+            with contextlib.suppress(Exception):
+                ref_lora.stop()
         rc_emb = emb.stop()
         rc_ref = ref.stop()
         check(rc_emb == 0, "embedded 1bit serve exits 0 on SIGTERM", f"rc {rc_emb}")

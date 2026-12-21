@@ -309,15 +309,25 @@ for rflag in --embedding --reranking; do
     kill -9 $pr 2>/dev/null; wait $pr 2>/dev/null; pr=
 done
 
-# ... and the ones that change WHAT IS ANSWERED rather than how fast: --lora is the worst, because serving unadapted
-# weights is a wrong answer nobody can see. Each names itself; none of them may be accepted and ignored.
-for flag in "--lora $scratch/nonexistent.gguf" "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
+# ... and the remaining answer-changing features: none may be accepted and ignored (LoRA has its own arm below).
+for flag in "--mmproj $scratch/nonexistent.gguf" "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
     "$bin" serve -m "$model" --device cpu $flag --port 0 >"$scratch/answer.log" 2>&1 &
     pk=$!; PIDS="$PIDS $pk"
     sleep 3
     check "an answer-changing feature ($(echo "$flag" | cut -d' ' -f1)) is the child's, named" \
         'grep -q "on the llama-server child" "$scratch/answer.log"'
     kill -9 $pk 2>/dev/null; wait $pk 2>/dev/null
+done
+
+# engine#3848 LoRA row: --lora/--lora-scaled are the embedded route's; an unreadable adapter is refused by
+# check_lora_adapters before any child fallback (a valid adapter is covered by embed_server_test).
+for lflag in "--lora $scratch/nonexistent.gguf" "--lora-scaled $scratch/nonexistent.gguf:1.0"; do
+    "$bin" serve -m "$model" --device cpu $lflag --port 0 >"$scratch/lora.log" 2>&1 &
+    pl=$!; PIDS="$PIDS $pl"
+    for _ in $(seq 1 120); do grep -q "not a readable GGUF adapter" "$scratch/lora.log" && break; sleep 0.25; done
+    check "LoRA flag ($(echo "$lflag" | cut -d' ' -f1)) is validated, not silently sent to a child" \
+        'grep -q "not a readable GGUF adapter" "$scratch/lora.log" && ! grep -q "on the llama-server child" "$scratch/lora.log"'
+    kill -9 $pl 2>/dev/null; wait $pl 2>/dev/null; pl=
 done
 
 if [ "$fail" -ne 0 ]; then echo "1 or more checks failed"; exit 1; fi

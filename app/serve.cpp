@@ -2027,11 +2027,16 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
         return false;
     }
     if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's"; return false; }
-    // The four below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg
+    // The three below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg
     // (app/llama_inproc.h: model, alias, ngl, n_ctx) -- so the in-process route must hand them to the child instead of
-    // accepting the request and ignoring the flag. `--lora` is the one that matters most: serving unadapted weights
-    // silently is a wrong answer a user cannot see (review, 12-13).
-    if (!o.loras.empty()) { why_not = "LoRA adapters are the child's (in-process would serve the unadapted weights)"; return false; }
+    // accepting the request and ignoring the flag.
+    // --lora/--lora-scaled are the embedded fork server's row (engine#3848): on a build with ONEBIT_LLAMA_EMBED the
+    // launch reaches check_lora_adapters() and the embedded server gets the same --lora argv the child does. The older
+    // inproc_cfg route (no ONEBIT_LLAMA_EMBED, non-Linux) has no adapter support, so it keeps the refusal rather than
+    // accepting a valid --lora and serving the unadapted weights with no validation and no log line.
+#if !defined(ONEBIT_LLAMA_EMBED)
+    if (!o.loras.empty()) { why_not = "LoRA adapters are the child's (this in-process route carries no adapter support)"; return false; }
+#endif
     if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (inproc_cfg carries no projector)"; return false; }
     if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (same tokens without it, but the operator asked for drafting)"; return false; }
     // engine#3848 RAG single-role row: --embedding/--reranking serve the model itself in that role and run in
@@ -6122,7 +6127,7 @@ void usage(FILE* out) {
                  "                  it directly, one hop (docs/serve.md)\n"
                  "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
                  "                  in this process. The default since 12-13: one process, one binary, no child;\n"
-                 "                  features only the child implements (--lora, --mmproj, --mtp, --systemone,\n"
+                 "                  features only the child implements (--mmproj, --mtp, --systemone,\n"
                  "                  MoE streaming, RAG beside a chat model, --parallel > 1, a DFlash drafter) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
                  "                  [--print-backend-env]   as --print-backend, but only the environment, one\n"

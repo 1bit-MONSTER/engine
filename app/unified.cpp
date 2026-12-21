@@ -28,7 +28,8 @@
 #include "unified.h"
 #include "npu_queue.h"
 #include "think_split.h"
-#include "reasoning_budget_field.h"  // a budget field this route cannot honour is refused, not ignored
+#include "reasoning_budget.h"        // reasoning_budget_tokens, honoured on chat completions (forced close tag)
+#include "reasoning_budget_field.h"  // the request-field parsing and its 400s
 #include "think_template.h"  // engine#2135: what enable_thinking can mean, read off the pack's template
 
 #include "generate.h"
@@ -220,10 +221,39 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
     // answer is a correct reply to those on every route (npu_tool_grammar.h), and the Lemonade page offers 19 of them
     // with every chat. A demanded call ("required", a named function) still reaches the refusal.
     std::size_t tools_ignored = 0;
-    if (const std::string why = onebit::reasoning_budget_refusal(body, "this NPU route"); !why.empty()) {
+    // Reasoning budget (`reasoning_budget_tokens`, the llama.cpp route's field): honoured here on chat completions
+    // by forcing the closing think tag into the context (app/reasoning_budget.h). A wrong type is refused, and a
+    // budget on a raw completion is refused by name (there is no chat template / think block to budget there).
+    const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(body);
+    if (rb.invalid) {
         res.status = 400;
-        res.set_content(json{{"error", {{"message", why}}}}.dump(), "application/json");
+        res.set_content(json{{"error", {{"message", rb.error}}}}.dump(), "application/json");
         return;
+    }
+    std::string budget_message;
+    if (rb.requested) {
+        if (!chat) {
+            res.status = 400;
+            res.set_content(json{{"error", {{"message", rb.key + " is only supported on /v1/chat/completions on this route"}}}}.dump(),
+                            "application/json");
+            return;
+        }
+        if (e.priv) {
+            // the private NPU route generates through its own session and cannot force a token: refuse, never ignore
+            res.status = 400;
+            res.set_content(json{{"error", {{"message", rb.key + " is not supported on the private NPU route (it cannot force tokens); drop it, or send chat_template_kwargs.enable_thinking: false"}}}}.dump(),
+                            "application/json");
+            return;
+        }
+        if (body.contains("reasoning_budget_message") && !body["reasoning_budget_message"].is_null()) {
+            if (!body["reasoning_budget_message"].is_string()) {
+                res.status = 400;
+                res.set_content(json{{"error", {{"message", "reasoning_budget_message must be a string"}}}}.dump(),
+                                "application/json");
+                return;
+            }
+            budget_message = body["reasoning_budget_message"].get<std::string>();
+        }
     }
     if (chat) {
         tools_ignored = npu::npu_drop_offered_tools(body);
@@ -245,6 +275,7 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
     }
     std::string prompt;
     bool split_reasoning = false, think_opened = false;
+    ThinkPrompt plan_prompt = ThinkPrompt::none;
     try {
         bool thinking = true;
         if (body.contains("chat_template_kwargs") && body["chat_template_kwargs"].is_object())
@@ -266,6 +297,7 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
         }
         split_reasoning = chat && plan.split;
         think_opened = plan.start_inside;
+        plan_prompt = plan.prompt;
     } catch (const std::exception& ex) {
         res.status = 400;
         res.set_content(json{{"error", {{"message", std::string("bad request: ") + ex.what()}}}}.dump(), "application/json");
@@ -289,8 +321,9 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
         res.set_content(R"({"error":{"message":"prompt longer than the context"}})", "application/json");
         return;
     }
-    auto run = [&e, prompt, opt](const std::function<bool(const std::string&)>& on_text,
-                                 const std::function<void()>& on_queue, int wait_ms) mutable {
+    auto run = [&e, prompt, opt, rb, budget_message, think_opened, plan_prompt](
+                   const std::function<bool(const std::string&)>& on_text,
+                   const std::function<void()>& on_queue, int wait_ms) mutable {
         // The tokenizer is const and keeps no per-call state, so it runs before the lock.
         const auto ids = e.tok->encode(prompt);
         if (ids.empty()) throw std::runtime_error("empty prompt");
@@ -303,8 +336,27 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
         std::unique_lock<DeviceSlots> lock(e.mu, std::adopt_lock);
         opt.max_tokens = std::min(opt.max_tokens, room);
         std::string pending;
+        // Reasoning budget, when the request asked for one: Q4NX packs use Qwen's <think> tags (ThinkSplit's pair);
+        // the forced tokens are the optional message + the model's own closing tag, emitted instead of sampling so
+        // they enter the context and the answer continues after them, as the vendored sampler does.
+        std::unique_ptr<onebit::ReasoningBudget> budget;
+        if (rb.requested) {
+            budget = std::make_unique<onebit::ReasoningBudget>(onebit::make_reasoning_budget(
+                int(std::min<long long>(rb.tokens, 0x7fffffffLL)), "<think>", "</think>", budget_message,
+                [&e](const std::string& s) { return e.tok->encode(s); }, think_opened,
+                !think_opened && plan_prompt == ThinkPrompt::empty_block));
+        }
+        opt.on_force = [&](int, int & tok) {
+            if (budget && budget->forcing()) {
+                tok = budget->next_forced();
+                return true;
+            }
+            return false;
+        };
         opt.on_token = [&](int t) {
-            pending += e.tok->decode(t);
+            const std::string piece = e.tok->decode(t);
+            if (budget) budget->accept(t, piece);
+            pending += piece;
             const size_t n = complete_utf8(pending);
             if (n == 0) return true;
             const std::string out = pending.substr(0, n);
